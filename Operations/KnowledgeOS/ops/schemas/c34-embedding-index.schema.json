@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://local.invalid/knowledgeos/c34-embedding-index.schema.json",
-  "title": "KnowledgeOS C34 immutable EmbeddingGemma index manifest",
+  "title": "KnowledgeOS C34 immutable Qwen index manifest",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -73,17 +73,17 @@
       "minLength": 1
     },
     "embedding_model_tag": {
-      "const": "embeddinggemma:300m-qat-q8_0"
+      "const": "qwen3-embedding:8b-q4_K_M"
     },
     "embedding_model_digest": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
     "embedding_dimension": {
-      "const": 768
+      "const": 4096
     },
     "query_prompt_template": {
-      "const": "task: search result | query: {query}"
+      "const": "Instruct: Given a KnowledgeOS search query, retrieve note passages that answer or directly support the query\nQuery: {query}"
     },
     "document_prompt_template": {
       "const": "title: {title} | text: {text}"

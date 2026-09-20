@@ -45,8 +45,8 @@
     },
     "embedding": {
       "type": "array",
-      "minItems": 768,
-      "maxItems": 768,
+      "minItems": 4096,
+      "maxItems": 4096,
       "items": {
         "type": "number"
       }
