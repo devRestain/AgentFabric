@@ -1,0 +1,290 @@
+{
+  "$id": "urn:agentfabric:core:schema:GraphAssignment:0.19.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "work_run_id"
+            ]
+          },
+          {
+            "required": [
+              "work_spec_revision"
+            ]
+          },
+          {
+            "required": [
+              "work_spec_digest"
+            ]
+          },
+          {
+            "required": [
+              "selection_authority"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "required": [
+          "work_run_id",
+          "work_spec_revision",
+          "work_spec_digest",
+          "selection_authority"
+        ]
+      }
+    }
+  ],
+  "description": "Owner-admitted logical node assignment separated from mutable executor instances",
+  "properties": {
+    "admission_receipt_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "confidential",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.human_request"
+      }
+    },
+    "assignment_generation": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_assignment"
+      }
+    },
+    "capability_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "capability_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "capability_version": {
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "executor_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_assignment"
+      }
+    },
+    "graph_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_assignment"
+      }
+    },
+    "graph_revision": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_assignment"
+      }
+    },
+    "node_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_assignment"
+      }
+    },
+    "owner_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "role_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "role_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "role_version": {
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "selection_authority": {
+      "enum": [
+        "explicit_user",
+        "bounded_manager",
+        "owner_officer"
+      ],
+      "maxLength": 15,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.manager_delegation"
+      }
+    },
+    "semantic_digest": {
+      "const": "sha256:2998829dec11f61d635c3c2ddec1127f988e8ad517ab64b27eade9539207f127",
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "semantic_version": {
+      "const": "0.7.0",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "work_run_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.work_run"
+      }
+    },
+    "work_spec_digest": {
+      "maxLength": 71,
+      "minLength": 1,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.work_spec"
+      }
+    },
+    "work_spec_revision": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.work_spec"
+      }
+    }
+  },
+  "required": [
+    "admission_receipt_id",
+    "assignment_generation",
+    "capability_digest",
+    "capability_id",
+    "capability_version",
+    "executor_id",
+    "graph_id",
+    "graph_revision",
+    "node_id",
+    "owner_operation_id",
+    "role_digest",
+    "role_id",
+    "role_version",
+    "semantic_digest",
+    "semantic_version"
+  ],
+  "title": "GraphAssignment",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.19.0",
+    "owner": "Operation",
+    "release_version": "0.19.0",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

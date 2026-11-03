@@ -1,0 +1,25 @@
+# @OPERATION_NAME@ Operation Contract
+
+## Definition and ownership
+
+- Treat this directory as the source and authoring boundary for Operation `@OPERATION_ID@`.
+- Define the domain input, output, evaluation, recovery, and effects before claiming adoption.
+- Keep canonical state and durable control state owned by this Operation with `States/Operations/@OPERATION_ID@/` as the default detachable storage.
+- Assign reconstructable Runtime and shared service execution to the host through private trusted bindings.
+
+## Use the contracts
+
+- Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work.
+- Select exact supported Core and semantic pins without treating membership as permission.
+- Preserve direct human access and implement the applicable nine Capsule responsibilities.
+- Keep routing, export policy, durable delivery intent, and outcomes with this owner when using a shared outbound service.
+- For durable Work adoption, admit exact WorkSpec revisions and preserve bounded Manager delegation and explicit assignment pins.
+- Keep independent criterion evaluation, immutable Graph segments, safe control, and unknown-effect reconciliation with this owner.
+- Implement native Workflow, Worker, Profile binding, and ExOps here; use host Temporal and outbound Discord through limited trusted bindings.
+
+## Maintain the Operation
+
+- Keep maintained source, tests, configuration, and documentation here regardless of Git dirty status.
+- Use workspace `Tmp/` freely for unrelated drafts, experiments, and intermediate verification.
+- Keep README documentation in Korean and agent guidance and machine state in English.
+- Record actual checks and leave unconfigured runtime, migration, service, and host behavior unclaimed.

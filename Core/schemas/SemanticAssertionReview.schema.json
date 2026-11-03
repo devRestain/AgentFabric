@@ -1,0 +1,175 @@
+{
+  "$id": "urn:agentfabric:core:schema:SemanticAssertionReview:0.19.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Append-only scoped review of one exact attributed assertion; withdrawal is another record and never deletes history",
+  "properties": {
+    "assertion_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.assertion_review"
+      }
+    },
+    "assertion_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_assertion"
+      }
+    },
+    "criterion": {
+      "maxLength": 256,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.assertion_review"
+      }
+    },
+    "decision": {
+      "enum": [
+        "supported",
+        "rejected",
+        "insufficient_evidence",
+        "withdrawn"
+      ],
+      "maxLength": 21,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.assertion_review"
+      }
+    },
+    "evidence_reference_ids": {
+      "items": {
+        "maxLength": 96,
+        "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+        "type": "string"
+      },
+      "maxItems": 32,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.evidence_availability"
+      }
+    },
+    "expires_at": {
+      "format": "date-time",
+      "maxLength": 40,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.assertion_review"
+      }
+    },
+    "review_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.assertion_review"
+      }
+    },
+    "review_scope": {
+      "maxLength": 128,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.assertion_review"
+      }
+    },
+    "reviewed_at": {
+      "format": "date-time",
+      "maxLength": 40,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.assertion_review"
+      }
+    },
+    "reviewer_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "semantic_digest": {
+      "const": "sha256:2998829dec11f61d635c3c2ddec1127f988e8ad517ab64b27eade9539207f127",
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "semantic_version": {
+      "const": "0.7.0",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    }
+  },
+  "required": [
+    "assertion_digest",
+    "assertion_id",
+    "criterion",
+    "decision",
+    "evidence_reference_ids",
+    "review_id",
+    "review_scope",
+    "reviewed_at",
+    "reviewer_operation_id",
+    "semantic_digest",
+    "semantic_version"
+  ],
+  "title": "SemanticAssertionReview",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.19.0",
+    "owner": "Operation",
+    "release_version": "0.19.0",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

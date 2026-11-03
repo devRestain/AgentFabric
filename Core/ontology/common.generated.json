@@ -1,0 +1,747 @@
+{
+  "canonicalization": {
+    "digest": "sha256",
+    "encoding": "utf-8",
+    "ensure_ascii": false,
+    "id": "agentfabric.canonical-json.v1",
+    "separators": [
+      ",",
+      ":"
+    ],
+    "sort_keys": true,
+    "trailing_newline": false
+  },
+  "dependencies": [],
+  "dependency_resolution": "exact_local_only_fail_if_missing",
+  "digest_algorithm": "sha256",
+  "evidence_states": [
+    {
+      "id": "present",
+      "meaning": "Evidence was observed and an authorized reference is supplied"
+    },
+    {
+      "id": "absent",
+      "meaning": "Expected evidence was not supplied or could not be found"
+    },
+    {
+      "id": "negative",
+      "meaning": "An observation explicitly supports a negative result"
+    },
+    {
+      "id": "not_applicable",
+      "meaning": "The declared profile or scope does not require this dimension"
+    },
+    {
+      "id": "unknown",
+      "meaning": "Available evidence cannot determine the result"
+    }
+  ],
+  "extension_seams": [
+    {
+      "id": "S06",
+      "implementation": "human action types are inventory only; durable resolution is C05",
+      "state": "seeded"
+    },
+    {
+      "id": "S07",
+      "implementation": "bounded candidate provenance and local delivery are C06; C08 adds append-only scoped assertion reviews and keeps publication authority separate",
+      "state": "seeded"
+    },
+    {
+      "id": "S08",
+      "implementation": "C08 implements exact local release pins, simulated publication receipts and explicit consumer adoption; trusted distribution remains deferred",
+      "state": "seeded"
+    },
+    {
+      "id": "S09",
+      "implementation": "GraphSpec validation deterministic compilation user-pinned assignments and owner-journal checkpoint fencing are implemented by C07; LangGraph adapter compatibility remains unverified",
+      "state": "seeded"
+    },
+    {
+      "id": "S11",
+      "implementation": "add an alignment record only for a demonstrated consumer meaning mismatch",
+      "state": "conditional"
+    }
+  ],
+  "namespace": "agentfabric.core",
+  "package_id": "agentfabric.core.common",
+  "recipient_requirements": [
+    {
+      "contract": "InterOpsEnvelope",
+      "required_terms": [
+        "agentfabric.core.authenticated_principal",
+        "agentfabric.core.operation_identity",
+        "agentfabric.core.logical_resource",
+        "agentfabric.core.semantic_package_pin",
+        "agentfabric.core.policy_action"
+      ]
+    },
+    {
+      "contract": "ResourceReference",
+      "required_terms": [
+        "agentfabric.core.operation_identity",
+        "agentfabric.core.logical_resource",
+        "agentfabric.core.evidence_availability"
+      ]
+    },
+    {
+      "contract": "HumanActionRequest",
+      "required_terms": [
+        "agentfabric.core.human_request",
+        "agentfabric.core.semantic_package_pin",
+        "agentfabric.core.policy_action"
+      ]
+    },
+    {
+      "contract": "StatusSnapshot",
+      "required_terms": [
+        "agentfabric.core.snapshot_freshness",
+        "agentfabric.core.run_outcome",
+        "agentfabric.core.run_evaluation"
+      ]
+    },
+    {
+      "contract": "ExperienceCandidate",
+      "required_terms": [
+        "agentfabric.core.experience_candidate",
+        "agentfabric.core.run_outcome",
+        "agentfabric.core.run_evaluation"
+      ]
+    },
+    {
+      "contract": "ExecutionIntent",
+      "required_terms": [
+        "agentfabric.core.operation_identity",
+        "agentfabric.core.execution_intent"
+      ]
+    },
+    {
+      "contract": "ExecutionReceipt",
+      "required_terms": [
+        "agentfabric.core.operation_identity",
+        "agentfabric.core.execution_receipt"
+      ]
+    },
+    {
+      "contract": "ProcessObservation",
+      "required_terms": [
+        "agentfabric.core.operation_identity",
+        "agentfabric.core.process_observation"
+      ]
+    },
+    {
+      "contract": "RecoveryMarker",
+      "required_terms": [
+        "agentfabric.core.operation_identity",
+        "agentfabric.core.recovery_marker"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Identifies the contract class instantiated by an object",
+      "id": "instanceOf",
+      "object_kinds": [
+        "contract"
+      ],
+      "subject_kinds": [
+        "identity",
+        "resource",
+        "observation"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Identifies the Operation accountable for a resource or state",
+      "id": "ownedBy",
+      "object_kinds": [
+        "operation"
+      ],
+      "subject_kinds": [
+        "identity",
+        "contract",
+        "resource",
+        "work",
+        "state",
+        "policy",
+        "outcome",
+        "evaluation",
+        "human_control",
+        "observation",
+        "status"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects a publisher to a term or contract definition",
+      "id": "defines",
+      "object_kinds": [
+        "contract",
+        "meaning"
+      ],
+      "subject_kinds": [
+        "publisher",
+        "operation"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects a run or request to an exact interpretation pin",
+      "id": "uses",
+      "object_kinds": [
+        "version",
+        "meaning"
+      ],
+      "subject_kinds": [
+        "run",
+        "request",
+        "response",
+        "contract",
+        "exchange"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects an observation to its source evidence",
+      "id": "derivedFrom",
+      "object_kinds": [
+        "evidence",
+        "resource"
+      ],
+      "subject_kinds": [
+        "observation",
+        "evidence",
+        "resource"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects a response to one admitted request correlation",
+      "id": "respondsTo",
+      "object_kinds": [
+        "request",
+        "human_control",
+        "exchange"
+      ],
+      "subject_kinds": [
+        "response",
+        "human_control",
+        "exchange"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects a human action to its exact owner target and revision",
+      "id": "targets",
+      "object_kinds": [
+        "resource",
+        "work",
+        "version"
+      ],
+      "subject_kinds": [
+        "human_control",
+        "request"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects a read-only snapshot to owner source state",
+      "id": "projectionOf",
+      "object_kinds": [
+        "work",
+        "outcome",
+        "state"
+      ],
+      "subject_kinds": [
+        "projection",
+        "status"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects an evaluation to its explicit acceptance criteria",
+      "id": "evaluates",
+      "object_kinds": [
+        "work",
+        "outcome"
+      ],
+      "subject_kinds": [
+        "evaluation"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects an immutable capability release to a consumer lock",
+      "id": "adoptedBy",
+      "object_kinds": [
+        "operation"
+      ],
+      "subject_kinds": [
+        "capability",
+        "version"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects an immutable capability release to its source candidate and review evidence",
+      "id": "publishedFrom",
+      "object_kinds": [
+        "observation",
+        "evidence",
+        "evaluation"
+      ],
+      "subject_kinds": [
+        "capability",
+        "version"
+      ]
+    },
+    {
+      "allowed_use": "descriptive_only_never_authorization_or_truth",
+      "definition": "Connects immutable work segments or lifecycle records to their admitted predecessor",
+      "id": "continues",
+      "object_kinds": [
+        "work",
+        "contract"
+      ],
+      "subject_kinds": [
+        "work",
+        "contract"
+      ]
+    }
+  ],
+  "terms": [
+    {
+      "definition": "Stable identity of one AgentFabric coordination domain",
+      "dimension": "S01",
+      "id": "agentfabric.core.fabric_identity",
+      "kind": "identity",
+      "owner": "Core",
+      "relations": [
+        "instanceOf"
+      ]
+    },
+    {
+      "definition": "Stable identity and authority boundary of one domain Operation",
+      "dimension": "S01",
+      "id": "agentfabric.core.operation_identity",
+      "kind": "identity",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy",
+        "instanceOf"
+      ]
+    },
+    {
+      "definition": "One deployment instance belonging to an Operation",
+      "dimension": "S01",
+      "id": "agentfabric.core.instance_identity",
+      "kind": "identity",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy",
+        "instanceOf"
+      ]
+    },
+    {
+      "definition": "A principal established by a trusted binding outside the message body",
+      "dimension": "S01",
+      "id": "agentfabric.core.authenticated_principal",
+      "kind": "identity",
+      "owner": "HostBinding",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "A revisioned declaration of an Operation and its public contract capabilities",
+      "dimension": "S01",
+      "id": "agentfabric.core.operation_manifest",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy",
+        "uses"
+      ]
+    },
+    {
+      "definition": "A stable term whose namespace, definition and publisher identify its meaning",
+      "dimension": "S02",
+      "id": "agentfabric.core.semantic_term",
+      "kind": "meaning",
+      "owner": "Core",
+      "relations": [
+        "defines"
+      ]
+    },
+    {
+      "definition": "An exact semantic package version and immutable content digest",
+      "dimension": "S02",
+      "id": "agentfabric.core.semantic_package_pin",
+      "kind": "meaning",
+      "owner": "Core",
+      "relations": [
+        "uses"
+      ]
+    },
+    {
+      "definition": "An owner-scoped logical resource reference that does not expose physical storage",
+      "dimension": "S03",
+      "id": "agentfabric.core.logical_resource",
+      "kind": "resource",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "The scoped availability state of evidence bytes or an authorized export",
+      "dimension": "S03",
+      "id": "agentfabric.core.evidence_availability",
+      "kind": "evidence",
+      "owner": "Operation",
+      "relations": [
+        "derivedFrom"
+      ]
+    },
+    {
+      "definition": "An explicit action, resource, purpose and scope evaluated under owner policy",
+      "dimension": "S04",
+      "id": "agentfabric.core.policy_action",
+      "kind": "policy",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "An owner-defined work objective with revisioned acceptance criteria",
+      "dimension": "S05",
+      "id": "agentfabric.core.work_objective",
+      "kind": "work",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Observed execution outcome distinct from evaluation or acceptance",
+      "dimension": "S05",
+      "id": "agentfabric.core.run_outcome",
+      "kind": "outcome",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Evidence-backed evaluation against explicit acceptance criteria",
+      "dimension": "S05",
+      "id": "agentfabric.core.run_evaluation",
+      "kind": "evaluation",
+      "owner": "Operation",
+      "relations": [
+        "evaluates"
+      ]
+    },
+    {
+      "definition": "An attributed claim tied to one source revision; it is not universal truth",
+      "dimension": "S07",
+      "id": "agentfabric.core.semantic_assertion",
+      "kind": "observation",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy",
+        "derivedFrom"
+      ]
+    },
+    {
+      "definition": "A scoped, time-bound review of one exact assertion revision",
+      "dimension": "S07",
+      "id": "agentfabric.core.assertion_review",
+      "kind": "evaluation",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy",
+        "evaluates"
+      ]
+    },
+    {
+      "definition": "An exact supported contract version and content digest",
+      "dimension": "S08",
+      "id": "agentfabric.core.release_pin",
+      "kind": "version",
+      "owner": "Core",
+      "relations": [
+        "uses",
+        "adoptedBy"
+      ]
+    },
+    {
+      "definition": "An immutable capability package with exact content and semantic pins plus retained source provenance",
+      "dimension": "S08",
+      "id": "agentfabric.core.capability_release",
+      "kind": "capability",
+      "owner": "CapabilityPublisher",
+      "relations": [
+        "publishedFrom",
+        "adoptedBy"
+      ]
+    },
+    {
+      "definition": "An explicit consumer-owned lock to one exact capability release and compatible interpretation",
+      "dimension": "S08",
+      "id": "agentfabric.core.capability_adoption",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": [
+        "uses"
+      ]
+    },
+    {
+      "definition": "An owner-persisted decision request bound to a target revision and interpretation",
+      "dimension": "S06",
+      "id": "agentfabric.core.human_request",
+      "kind": "human_control",
+      "owner": "Operation",
+      "relations": [
+        "targets"
+      ]
+    },
+    {
+      "definition": "An authenticated submitted intent correlated to one owner request",
+      "dimension": "S06",
+      "id": "agentfabric.core.human_response",
+      "kind": "human_control",
+      "owner": "Operation",
+      "relations": [
+        "respondsTo",
+        "targets"
+      ]
+    },
+    {
+      "definition": "An owner-authored alert whose display acknowledgement is not incident resolution",
+      "dimension": "S10",
+      "id": "agentfabric.core.alert_event",
+      "kind": "observation",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "An immutable owner-scoped reference resolved only through authorized export",
+      "dimension": "S03",
+      "id": "agentfabric.core.artifact_reference",
+      "kind": "resource",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy",
+        "derivedFrom"
+      ]
+    },
+    {
+      "definition": "A bounded submission, request or correlated response admitted at an owner Gateway",
+      "dimension": "S04",
+      "id": "agentfabric.core.interop_message",
+      "kind": "exchange",
+      "owner": "Core",
+      "relations": [
+        "respondsTo",
+        "uses"
+      ]
+    },
+    {
+      "definition": "A timestamped report with independent alive, ready and healthy signals",
+      "dimension": "S10",
+      "id": "agentfabric.core.health_report",
+      "kind": "status",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Source revision, observed time, freshness and completeness for a derived read view",
+      "dimension": "S10",
+      "id": "agentfabric.core.snapshot_freshness",
+      "kind": "projection",
+      "owner": "Operation",
+      "relations": [
+        "projectionOf"
+      ]
+    },
+    {
+      "definition": "An attributed bounded lifecycle observation submitted for scoped review; admission is not a lesson, truth claim or capability promotion",
+      "dimension": "S07",
+      "id": "agentfabric.core.experience_candidate",
+      "kind": "observation",
+      "owner": "Operation",
+      "relations": [
+        "ownedBy",
+        "derivedFrom"
+      ]
+    },
+    {
+      "definition": "A versioned graph definition with typed inputs and outputs, applicability, and bounded control flow",
+      "dimension": "S09",
+      "id": "agentfabric.core.graph_spec",
+      "kind": "contract",
+      "owner": "Core",
+      "relations": []
+    },
+    {
+      "definition": "An owner-admitted node binding to a logical Operation, executor, role, and capability with exact immutable pins",
+      "dimension": "S09",
+      "id": "agentfabric.core.graph_assignment",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": []
+    },
+    {
+      "definition": "A deterministic compilation of one exact graph and assignment under recorded schema, semantic, policy, compiler, and capability premises",
+      "dimension": "S09",
+      "id": "agentfabric.core.execution_plan",
+      "kind": "contract",
+      "owner": "Core",
+      "relations": []
+    },
+    {
+      "definition": "An owner-held graph execution checkpoint fenced by assignment generation and exact run pins",
+      "dimension": "S09",
+      "id": "agentfabric.core.graph_checkpoint",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": []
+    },
+    {
+      "definition": "An owner-persisted exact effect identity, content digest, generation and fence admitted before dispatch; admission alone is not execution",
+      "dimension": "S04",
+      "id": "agentfabric.core.execution_intent",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": []
+    },
+    {
+      "definition": "An exact correlated effect outcome from an owner execution or recovery adapter; an unknown result does not authorize retry and execution does not prove acceptance",
+      "dimension": "S04",
+      "id": "agentfabric.core.execution_receipt",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": []
+    },
+    {
+      "definition": "An owner-attributed observation of a locked process generation; requesting a lifecycle action is not proof of the observed process state",
+      "dimension": "S04",
+      "id": "agentfabric.core.process_observation",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": []
+    },
+    {
+      "definition": "Minimum owner effect identity, content digest, generation and fence retained until explicit reconciliation of an uncertain execution result",
+      "dimension": "S04",
+      "id": "agentfabric.core.recovery_marker",
+      "kind": "contract",
+      "owner": "Operation",
+      "relations": []
+    },
+    {
+      "definition": "Immutable owner-admitted objective criteria delegation and continuation policy at an exact revision",
+      "dimension": "S05",
+      "id": "agentfabric.core.work_spec",
+      "kind": "contract",
+      "owner": "Core",
+      "relations": [
+        "ownedBy",
+        "uses"
+      ]
+    },
+    {
+      "definition": "One logical owner work lifecycle across execution history runs Graph segments and accepted interactions",
+      "dimension": "S05",
+      "id": "agentfabric.core.work_run",
+      "kind": "work",
+      "owner": "Core",
+      "relations": [
+        "ownedBy",
+        "continues"
+      ]
+    },
+    {
+      "definition": "Immutable GraphRun lineage input references and triggering assessment or admitted steering",
+      "dimension": "S09",
+      "id": "agentfabric.core.graph_segment",
+      "kind": "contract",
+      "owner": "Core",
+      "relations": [
+        "continues"
+      ]
+    },
+    {
+      "definition": "Independent criterion outcome assessment bound to exact work artifacts and segment evaluation evidence",
+      "dimension": "S05",
+      "id": "agentfabric.core.completion_assessment",
+      "kind": "evaluation",
+      "owner": "Core",
+      "relations": [
+        "ownedBy",
+        "evaluates"
+      ]
+    },
+    {
+      "definition": "Unsatisfied or not-run declared criteria from an exact completion assessment without expanded objectives",
+      "dimension": "S05",
+      "id": "agentfabric.core.remaining_work",
+      "kind": "work",
+      "owner": "Core",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Owner-admitted control intent with distinct receipt safe application and correlated effect result",
+      "dimension": "S06",
+      "id": "agentfabric.core.steering_directive",
+      "kind": "human_control",
+      "owner": "Core",
+      "relations": [
+        "ownedBy",
+        "targets",
+        "respondsTo"
+      ]
+    },
+    {
+      "definition": "Admitted bounded Graph composition authority constrained by team Profile pins explicit assignments scope and budget",
+      "dimension": "S04",
+      "id": "agentfabric.core.manager_delegation",
+      "kind": "policy",
+      "owner": "Core",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Stable criterion identity and declared acceptance meaning under an exact criteria revision",
+      "dimension": "S05",
+      "id": "agentfabric.core.acceptance_criterion",
+      "kind": "work",
+      "owner": "Core",
+      "relations": [
+        "ownedBy",
+        "evaluates"
+      ]
+    },
+    {
+      "definition": "Owner responsibility for admitting work objectives criteria delegation and major amendments without requiring a permanent agent",
+      "dimension": "S04",
+      "id": "agentfabric.core.director_admission",
+      "kind": "policy",
+      "owner": "Core",
+      "relations": [
+        "ownedBy"
+      ]
+    }
+  ],
+  "version": "0.7.0"
+}

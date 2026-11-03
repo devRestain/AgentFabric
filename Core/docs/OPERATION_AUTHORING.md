@@ -1,0 +1,35 @@
+# Author and mature an Operation
+
+An Operation owns a coherent domain, its decisions, state, evaluation, recovery, and effects. Projects, tickets, and runs are work contexts inside that owner; a project ID gains meaning with its Operation ID. An Operation exists as an owner even while its implementation is immature. Maturity follows evidence of maintainability, reproducibility, observability, and recovery.
+
+Read the catalog's `capsule_functions` and implement its nine responsibilities: identity/manifest, domain, control/evaluation, Gateway, policy/authority, state/evidence, runtime lifecycle, experience extraction, and human observability. One deterministic program can supply several responsibilities. A Graph, model, separate evaluator, or persistent service is optional.
+
+Start with a direct human request and a bounded domain result. Select exact supported Core/schema/semantic pins, declare the owner's logical resources, inject trusted identity and policy, and evaluate explicit acceptance criteria. Preserve absence as unknown and keep task completion distinct from evaluated acceptance. Add a Graph only when the task needs it; user-selected assignments and owner-validated revisions remain binding.
+
+For the selected durable Work profile, use [EXECUTION_MODEL.md](EXECUTION_MODEL.md) and the catalog's execution policy. The owner admits a WorkSpec after Director planning or direct thin-client target selection. Team work binds its dedicated Manager and task-selected teammates; one Profile work binds a standalone Officer with no Team or Manager. Both routes use immutable sequential Graph segments and independent EvalOfficer assessment. The Operation owns WorkRun, Worker, Workflow, local executor and permission bindings, and domain/control State. Core supplies contracts and static guidance. No runtime adapter is installed by selecting the profile.
+
+When a Work requires a particular domain procedure, define its method with the owning Operation and pin its exact logical identity, version, and content digest in `WorkSpec.method_contract_ref`. Keep required steps and gates distinct from advisory wording. Give the Manager a bounded read view for composition, validate the resulting Graph against the current owner method before admission, and recheck each selected Profile's tool grant at the effect boundary. An optional MCP presentation uses the same owner Application and does not replace its admission or journal. Work without a declared method keeps the optional reference absent.
+
+Implement concrete storage, execution, process, transport, identity, and surface adapters in the Operation that owns their effects. The common port promises are reusable; adapter implementation is part of each Operation's maturity work. C12 is one adoption lane rather than the exclusive home for adapters. Directory creation, downloaded code, capability publication, installation, activation, and domain acceptance each need their own evidence.
+
+Ordinary Operations perform domain work internally. They may send owner-approved standardized information to KnowledgeOS, HermesTrace, and ExecutiveOffice. Only those three foundational Operations initiate cross-Operation information or task requests. Each target Gateway still decides admission. Direct user access remains normal, and ExecutiveOffice is optional consultation or scoped serial use of Operations as tools.
+
+Use the receiver's durable admission receipt to distinguish delivery from learning or adoption. HermesTrace owns review and promotion; each consumer owns capability adoption and exact locks. Resolve evidence through its owner export path. A reference grants no filesystem access.
+
+For Experience, commit an `ExperienceSourceEvent` with an exact `ExperienceSourceReference` before extraction. The source record identifies the owner, record kind, ID, revision and digest; `ArtifactReference` items carry bounded owner-export evidence pointers. A candidate carries these facts without raw logs or free text. The producer Gateway authorizes `INTEROP_EXPORT`; the HermesTrace receiver commits the candidate and correlated receipt before acknowledging it. The HermesTraceHub Inbox Markdown is a rebuildable view of receiver-owned State, not its admission authority.
+
+Provide health/status and human action contracts even in a Graph-less implementation. Kanban consumes read-only exports. Each adopting Operation supplies a Web/CLI control path through its ExOps, with trusted host HTTPS ingress and current owner policy. Reuse HumanAction and effect receipts for received versus applied control. Discord supplies selected outbound issue alerts and Web links through host-owned transport; the Operation owns destination/content policy, durable intent, and outcomes. A human approval enters the owning Operation's admitted control path.
+
+Verify representative domain workflows, current policy revocation, changed pins, retained State, independent restart, and uncertain-result reconciliation as the implementation needs them. Keep claims bounded to observed source/static, semantic, runtime, artifact, deployment, external-service, and device evidence.
+
+## Portable owner and authoring documents
+
+Keep canonical and durable control State owned by the Operation even when stored outside its source at `States/Operations/<operation_id>/`. Preserve outboxes, unresolved outcomes, resume records, and exact pins; rebuild Runtime and rebind host-specific resources. Prevent duplicate canonical writers during any later migration. Use shared host transport while retaining routing, export policy, durable intent, outcomes, and human decisions with the Operation.
+
+Use the adopted document starters under `../templates/`: Korean README, English AGENTS, and English PROJECT_STATE. Begin with unconfigured and unrun claims. Keep maintained source, official tests, configuration, and documents in the Operation; use workspace Tmp freely for unrelated drafts and intermediate algorithms. Directory creation or a completed document does not establish runtime readiness or adoption.
+
+## Ontology authoring
+
+Consult `../ontology/` for the generated view of the catalog's common protocol meanings. Keep the catalog as its sole source and preserve exact interpretation pins. Use the ontology README and AGENTS starters for an Operation-owned `Ontology/` authoring space with term, relation, and alignment pages. Declare existing registry paths and exact selectors before adding meanings; preserve their authority rather than copying their definitions.
+
+Keep maintained domain definitions inside the Operation, durable assertions and review/adoption records in owner State, and domain evidence in the declared Vault. Require participant review and adoption for purpose-bounded mappings, with separate verification of direction, loss, transforms, reverse use, and composition. Record progress in the Operation root PROJECT_STATE. Existing SemanticAssertion records retain their Experience source requirements; a domain authoring page is not a registered package, executable alignment, or expanded recipient profile.

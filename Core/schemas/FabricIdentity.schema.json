@@ -1,0 +1,44 @@
+{
+  "$id": "urn:agentfabric:core:schema:FabricIdentity:0.19.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Stable fabric identity; membership alone never grants permission",
+  "properties": {
+    "fabric_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Fabric",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.fabric_identity"
+      }
+    },
+    "revision": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_manifest"
+      }
+    }
+  },
+  "required": [
+    "fabric_id",
+    "revision"
+  ],
+  "title": "FabricIdentity",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.19.0",
+    "owner": "Core",
+    "release_version": "0.19.0",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

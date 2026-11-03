@@ -1,0 +1,1503 @@
+{
+  "$id": "urn:agentfabric:core:schema:SemanticTerm:0.19.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "namespace": {
+            "pattern": "^agentfabric\\.core(?:\\.|(?![\\s\\S]))"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "publisher_operation_id"
+          ]
+        },
+        "properties": {
+          "namespace": {
+            "const": "agentfabric.core"
+          },
+          "package_digest": {
+            "const": "sha256:2998829dec11f61d635c3c2ddec1127f988e8ad517ab64b27eade9539207f127"
+          },
+          "package_id": {
+            "const": "agentfabric.core.common"
+          },
+          "package_version": {
+            "const": "0.7.0"
+          },
+          "term_id": {
+            "enum": [
+              "agentfabric.core.fabric_identity",
+              "agentfabric.core.operation_identity",
+              "agentfabric.core.instance_identity",
+              "agentfabric.core.authenticated_principal",
+              "agentfabric.core.operation_manifest",
+              "agentfabric.core.semantic_term",
+              "agentfabric.core.semantic_package_pin",
+              "agentfabric.core.logical_resource",
+              "agentfabric.core.evidence_availability",
+              "agentfabric.core.policy_action",
+              "agentfabric.core.work_objective",
+              "agentfabric.core.run_outcome",
+              "agentfabric.core.run_evaluation",
+              "agentfabric.core.semantic_assertion",
+              "agentfabric.core.assertion_review",
+              "agentfabric.core.release_pin",
+              "agentfabric.core.capability_release",
+              "agentfabric.core.capability_adoption",
+              "agentfabric.core.human_request",
+              "agentfabric.core.human_response",
+              "agentfabric.core.alert_event",
+              "agentfabric.core.artifact_reference",
+              "agentfabric.core.interop_message",
+              "agentfabric.core.health_report",
+              "agentfabric.core.snapshot_freshness",
+              "agentfabric.core.experience_candidate",
+              "agentfabric.core.graph_spec",
+              "agentfabric.core.graph_assignment",
+              "agentfabric.core.execution_plan",
+              "agentfabric.core.graph_checkpoint",
+              "agentfabric.core.execution_intent",
+              "agentfabric.core.execution_receipt",
+              "agentfabric.core.process_observation",
+              "agentfabric.core.recovery_marker",
+              "agentfabric.core.work_spec",
+              "agentfabric.core.work_run",
+              "agentfabric.core.graph_segment",
+              "agentfabric.core.completion_assessment",
+              "agentfabric.core.remaining_work",
+              "agentfabric.core.steering_directive",
+              "agentfabric.core.manager_delegation",
+              "agentfabric.core.acceptance_criterion",
+              "agentfabric.core.director_admission"
+            ]
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "package_id": {
+            "const": "agentfabric.core.common"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "namespace": {
+            "const": "agentfabric.core"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.fabric_identity"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Stable identity of one AgentFabric coordination domain"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "instanceOf"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "identity"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.operation_identity"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Stable identity and authority boundary of one domain Operation"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "instanceOf"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "identity"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.instance_identity"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "One deployment instance belonging to an Operation"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "instanceOf"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "identity"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.authenticated_principal"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A principal established by a trusted binding outside the message body"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "identity"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.operation_manifest"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A revisioned declaration of an Operation and its public contract capabilities"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "uses"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.semantic_term"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A stable term whose namespace, definition and publisher identify its meaning"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "defines"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "meaning"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.semantic_package_pin"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An exact semantic package version and immutable content digest"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "uses"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "meaning"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.logical_resource"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-scoped logical resource reference that does not expose physical storage"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "resource"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.evidence_availability"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "The scoped availability state of evidence bytes or an authorized export"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "derivedFrom"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "evidence"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.policy_action"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An explicit action, resource, purpose and scope evaluated under owner policy"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "policy"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.work_objective"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-defined work objective with revisioned acceptance criteria"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "work"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.run_outcome"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Observed execution outcome distinct from evaluation or acceptance"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "outcome"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.run_evaluation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Evidence-backed evaluation against explicit acceptance criteria"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "evaluates"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "evaluation"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.semantic_assertion"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An attributed claim tied to one source revision; it is not universal truth"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "derivedFrom"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "observation"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.assertion_review"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A scoped, time-bound review of one exact assertion revision"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "evaluates"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "evaluation"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.release_pin"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An exact supported contract version and content digest"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "uses",
+                "adoptedBy"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "version"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.capability_release"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An immutable capability package with exact content and semantic pins plus retained source provenance"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "publishedFrom",
+                "adoptedBy"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "capability"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.capability_adoption"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An explicit consumer-owned lock to one exact capability release and compatible interpretation"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "uses"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.human_request"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-persisted decision request bound to a target revision and interpretation"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "targets"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "human_control"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.human_response"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An authenticated submitted intent correlated to one owner request"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "respondsTo",
+                "targets"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "human_control"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.alert_event"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-authored alert whose display acknowledgement is not incident resolution"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "observation"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.artifact_reference"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An immutable owner-scoped reference resolved only through authorized export"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "derivedFrom"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "resource"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.interop_message"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A bounded submission, request or correlated response admitted at an owner Gateway"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "respondsTo",
+                "uses"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "exchange"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.health_report"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A timestamped report with independent alive, ready and healthy signals"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "status"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.snapshot_freshness"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Source revision, observed time, freshness and completeness for a derived read view"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "projectionOf"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "projection"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.experience_candidate"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An attributed bounded lifecycle observation submitted for scoped review; admission is not a lesson, truth claim or capability promotion"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "derivedFrom"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "observation"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.graph_spec"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A versioned graph definition with typed inputs and outputs, applicability, and bounded control flow"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.graph_assignment"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-admitted node binding to a logical Operation, executor, role, and capability with exact immutable pins"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.execution_plan"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "A deterministic compilation of one exact graph and assignment under recorded schema, semantic, policy, compiler, and capability premises"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.graph_checkpoint"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-held graph execution checkpoint fenced by assignment generation and exact run pins"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.execution_intent"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-persisted exact effect identity, content digest, generation and fence admitted before dispatch; admission alone is not execution"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.execution_receipt"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An exact correlated effect outcome from an owner execution or recovery adapter; an unknown result does not authorize retry and execution does not prove acceptance"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.process_observation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "An owner-attributed observation of a locked process generation; requesting a lifecycle action is not proof of the observed process state"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.recovery_marker"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Minimum owner effect identity, content digest, generation and fence retained until explicit reconciliation of an uncertain execution result"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": []
+            },
+            "maxItems": 0,
+            "minItems": 0
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.work_spec"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Immutable owner-admitted objective criteria delegation and continuation policy at an exact revision"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "uses"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.work_run"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "One logical owner work lifecycle across execution history runs Graph segments and accepted interactions"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "continues"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "work"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.graph_segment"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Immutable GraphRun lineage input references and triggering assessment or admitted steering"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "continues"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "contract"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.completion_assessment"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Independent criterion outcome assessment bound to exact work artifacts and segment evaluation evidence"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "evaluates"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "evaluation"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.remaining_work"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Unsatisfied or not-run declared criteria from an exact completion assessment without expanded objectives"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "work"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.steering_directive"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Owner-admitted control intent with distinct receipt safe application and correlated effect result"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "targets",
+                "respondsTo"
+              ]
+            },
+            "maxItems": 3,
+            "minItems": 3
+          },
+          "term_kind": {
+            "const": "human_control"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.manager_delegation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Admitted bounded Graph composition authority constrained by team Profile pins explicit assignments scope and budget"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "policy"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.acceptance_criterion"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Stable criterion identity and declared acceptance meaning under an exact criteria revision"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy",
+                "evaluates"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "term_kind": {
+            "const": "work"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    },
+    {
+      "if": {
+        "properties": {
+          "term_id": {
+            "const": "agentfabric.core.director_admission"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "const": "Owner responsibility for admitting work objectives criteria delegation and major amendments without requiring a permanent agent"
+          },
+          "relation_ids": {
+            "items": {
+              "enum": [
+                "ownedBy"
+              ]
+            },
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "term_kind": {
+            "const": "policy"
+          }
+        }
+      },
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+    }
+  ],
+  "description": "A stable namespaced term with an identified publisher and exact package pin",
+  "properties": {
+    "definition": {
+      "maxLength": 512,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_term"
+      }
+    },
+    "label": {
+      "maxLength": 128,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_term"
+      }
+    },
+    "namespace": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_term"
+      }
+    },
+    "package_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "package_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "package_version": {
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "publisher_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "relation_ids": {
+      "items": {
+        "maxLength": 96,
+        "pattern": "^[a-z][A-Za-z0-9]{0,63}(?![\\s\\S])",
+        "type": "string"
+      },
+      "maxItems": 32,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_term"
+      }
+    },
+    "term_id": {
+      "maxLength": 192,
+      "pattern": "^[a-z][a-z0-9_.-]{0,95}(\\.[a-z][a-z0-9_.-]{0,95})+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CoreOrOperationPublisher",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_term"
+      }
+    },
+    "term_kind": {
+      "enum": [
+        "contract",
+        "evaluation",
+        "evidence",
+        "exchange",
+        "human_control",
+        "identity",
+        "meaning",
+        "observation",
+        "outcome",
+        "policy",
+        "projection",
+        "resource",
+        "status",
+        "version",
+        "work"
+      ],
+      "maxLength": 13,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "TermPublisher",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_term"
+      }
+    }
+  },
+  "required": [
+    "definition",
+    "label",
+    "namespace",
+    "package_digest",
+    "package_id",
+    "package_version",
+    "relation_ids",
+    "term_id",
+    "term_kind"
+  ],
+  "title": "SemanticTerm",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.19.0",
+    "owner": "CoreOrOperationPublisher",
+    "release_version": "0.19.0",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

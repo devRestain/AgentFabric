@@ -1,0 +1,30 @@
+# Seed Adoption Guidance
+
+## Definition and contents
+
+- Use this directory for explanations that help an agent adopt the static seed.
+- Use `HOST_LAYOUT.md` for local directory setup and relative shared path configuration.
+- Use `OPERATION_AUTHORING.md` for domain ownership, Capsule responsibilities, and progressive implementation.
+- Use `COMMON_PORTS.md` for adapter seams, retained State, durable admission, and recovery promises.
+- Use `EXECUTION_MODEL.md` for Work contracts, bounded Manager composition, independent evaluation, safe control, and Operation-owned Temporal adoption.
+- Use `EXOPS_GATEWAY.md` for the common owner ExOps interface, durable command seam, and host surface/export boundary.
+- Keep these guides flat; add a subdirectory only for a distinct audience or authoring workflow.
+
+## Use the guidance
+
+- Select the guide for the current adoption task and follow its references to authoritative catalog sections.
+- Resolve private host configuration separately from public protocol records.
+- Assign concrete implementation choices to the owning Operation and record evidence at that boundary.
+- Distinguish setup instructions and static examples from observations of an installed or deployed system.
+
+## Write explanations
+
+- Explain how to apply a contract without defining a competing policy or version table.
+- Keep examples portable and make their required owner decisions explicit.
+- Update affected explanations when the catalog changes and preserve historical implementation evidence outside this directory.
+- Keep local verification reports and deferred development tasks outside the adoption guides.
+
+## Apply the environment model
+
+- Use `OWNERSHIP_AND_PORTABILITY.md` for detachable owner State, host Runtime, shared services, independent Vaults, and deferred Bootstrap.
+- Refer Operation authors to adopted document starters without introducing host provisioning machinery.

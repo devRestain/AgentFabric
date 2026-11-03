@@ -1,0 +1,2 @@
+# Keep text artifacts consistent across hosts, including digest-pinned JSON.
+* text=auto eol=lf

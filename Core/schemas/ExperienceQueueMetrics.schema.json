@@ -1,0 +1,261 @@
+{
+  "$id": "urn:agentfabric:core:schema:ExperienceQueueMetrics:0.19.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Bounded owner-local queue counters; counters report delivery bookkeeping and never domain success",
+  "properties": {
+    "admitted_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "capacity_deferred_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "eligible_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "evicted_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "expired_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "in_flight_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "ineligible_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "measured_at": {
+      "format": "date-time",
+      "maxLength": 40,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "owner_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "pending_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "pending_payload_bytes": {
+      "maximum": 16384,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "quarantined_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "queue_byte_capacity": {
+      "maximum": 16384,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "queue_capacity": {
+      "maximum": 4,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "redacted_semantic_tag_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "rejected_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "retry_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "source_cursor": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "source_event_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "triage_unavailable_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    }
+  },
+  "required": [
+    "admitted_count",
+    "capacity_deferred_count",
+    "eligible_count",
+    "evicted_count",
+    "expired_count",
+    "in_flight_count",
+    "ineligible_count",
+    "measured_at",
+    "owner_operation_id",
+    "pending_count",
+    "pending_payload_bytes",
+    "quarantined_count",
+    "queue_byte_capacity",
+    "queue_capacity",
+    "redacted_semantic_tag_count",
+    "rejected_count",
+    "retry_count",
+    "source_cursor",
+    "source_event_count",
+    "triage_unavailable_count"
+  ],
+  "title": "ExperienceQueueMetrics",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.19.0",
+    "owner": "Operation",
+    "release_version": "0.19.0",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

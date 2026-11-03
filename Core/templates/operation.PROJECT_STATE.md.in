@@ -1,0 +1,11 @@
+/state version=1
+/project id=@OPERATION_ID@
+/status value=planned
+/checkpoint revision=UNKNOWN dirty=unknown updated=1970-01-01T00:00:00+00:00
+/goal phase=current id=OPERATION_AUTHORING state=planned action="Define domain responsibilities and initial owner contracts"
+/accept id=OPERATION_AUTHORING.A1 state=unconfigured action="Specify domain input output evaluation recovery and effects" evidence=none
+/accept id=OPERATION_AUTHORING.A2 state=unconfigured action="Select exact Core pins and trusted host bindings" evidence=none
+/evidence id=E_RUNTIME class=runtime result=unconfigured source=none observed="Leave runtime adapters unconfigured until selected"
+/evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
+/evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
+/handoff state=incomplete action="Replace placeholders and timestamp before defining the initial domain slice"
