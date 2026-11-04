@@ -36,33 +36,6 @@
       "meaning": "Available evidence cannot determine the result"
     }
   ],
-  "extension_seams": [
-    {
-      "id": "S06",
-      "implementation": "human action types are inventory only; durable resolution is C05",
-      "state": "seeded"
-    },
-    {
-      "id": "S07",
-      "implementation": "bounded candidate provenance and local delivery are C06; C08 adds append-only scoped assertion reviews and keeps publication authority separate",
-      "state": "seeded"
-    },
-    {
-      "id": "S08",
-      "implementation": "C08 implements exact local release pins, simulated publication receipts and explicit consumer adoption; trusted distribution remains deferred",
-      "state": "seeded"
-    },
-    {
-      "id": "S09",
-      "implementation": "GraphSpec validation deterministic compilation user-pinned assignments and owner-journal checkpoint fencing are implemented by C07; LangGraph adapter compatibility remains unverified",
-      "state": "seeded"
-    },
-    {
-      "id": "S11",
-      "implementation": "add an alignment record only for a demonstrated consumer meaning mismatch",
-      "state": "conditional"
-    }
-  ],
   "namespace": "agentfabric.core",
   "package_id": "agentfabric.core.common",
   "recipient_requirements": [
@@ -743,5 +716,5 @@
       ]
     }
   ],
-  "version": "0.7.0"
+  "version": "0.7.1"
 }

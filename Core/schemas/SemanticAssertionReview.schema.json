@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:SemanticAssertionReview:0.19.0",
+  "$id": "urn:agentfabric:core:schema:SemanticAssertionReview:0.20.1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Append-only scoped review of one exact attributed assertion; withdrawal is another record and never deletes history",
@@ -123,7 +123,7 @@
       }
     },
     "semantic_digest": {
-      "const": "sha256:2998829dec11f61d635c3c2ddec1127f988e8ad517ab64b27eade9539207f127",
+      "const": "sha256:73fe9df29be7720d87486b2a91511f96b831c6dfa7558a38746647a70704d54e",
       "maxLength": 71,
       "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
       "type": "string",
@@ -136,7 +136,7 @@
       }
     },
     "semantic_version": {
-      "const": "0.7.0",
+      "const": "0.7.1",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -166,9 +166,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.19.0",
+    "catalog_version": "0.20.1",
     "owner": "Operation",
-    "release_version": "0.19.0",
+    "release_version": "0.20.1",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

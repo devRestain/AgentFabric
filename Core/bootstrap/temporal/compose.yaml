@@ -1,0 +1,62 @@
+# Registry identities observed on linux/arm64; no multiarchitecture claim.
+services:
+  postgres:
+    image: postgres:16.14@sha256:95206741a5b214807675e14165369d05b93a9cf692223b616d07cca227e74b0b
+    platform: linux/arm64
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${AF_TEMPORAL_DB_PASSWORD:?Private database password required}
+    volumes:
+      - type: bind
+        source: ${AF_TEMPORAL_STATE:?Private State directory required}/postgres
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d postgres"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    restart: "no"
+  schema:
+    profiles: [schema]
+    image: temporalio/admin-tools:1.31.3@sha256:76a70ead160808b54acdbc98944dfc07990d9637dda999118a2d9ee1f58b9bc9
+    platform: linux/arm64
+    environment:
+      SQL_PASSWORD: ${AF_TEMPORAL_DB_PASSWORD:?Private database password required}
+      AF_SCHEMA_DATABASE: ${AF_SCHEMA_DATABASE:-temporal}
+      AF_SCHEMA_INITIALIZE: ${AF_SCHEMA_INITIALIZE:-no}
+    volumes:
+      - ./setup-postgres.sh:/opt/agentfabric/setup-postgres.sh:ro
+    entrypoint: [/bin/sh, /opt/agentfabric/setup-postgres.sh]
+    networks: [private]
+    restart: "no"
+  server:
+    image: temporalio/server:1.31.3@sha256:b4a78d2186e558aa3502be08d576086c3a82fccdf6184cb4c819eb27bea7bd63
+    platform: linux/arm64
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${AF_TEMPORAL_DB_PASSWORD:?Private database password required}
+      POSTGRES_SEEDS: postgres
+      BIND_ON_IP: 0.0.0.0
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/agentfabric.yaml
+    volumes:
+      - ./dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/agentfabric.yaml:ro
+    networks: [private]
+    healthcheck:
+      test: [CMD, nc, -z, localhost, "7233"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+    restart: "no"
+networks:
+  private:
+    internal: true

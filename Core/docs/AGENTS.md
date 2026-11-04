@@ -26,5 +26,5 @@
 
 ## Apply the environment model
 
-- Use `OWNERSHIP_AND_PORTABILITY.md` for detachable owner State, host Runtime, shared services, independent Vaults, and deferred Bootstrap.
-- Refer Operation authors to adopted document starters without introducing host provisioning machinery.
+- Use `OWNERSHIP_AND_PORTABILITY.md` for detachable owner State, host Runtime, shared services, independent Vaults, and optional pinned bootstrap.
+- Refer Operation authors to adopted document starters and the separate optional host helper without making provisioning a Core adoption prerequisite.

@@ -2,7 +2,7 @@
 
 여러 Operation이 함께 사용하는 프로토콜의 뜻을 확인하는 공간이다. 공통 의미의 원본은 [Core catalog](../contracts/catalog.json)의 `semantic_bundle` 하나다. [common.generated.json](common.generated.json)은 그 객체를 그대로 생성한 배포용 표현이며, 별도로 편집하지 않는다.
 
-패키지는 `agentfabric.core.common`, namespace는 `agentfabric.core`, 의미 버전은 `0.7.0`이다. 정확한 semantic digest는 [CoreRelease schema](../schemas/CoreRelease.schema.json)의 `properties.semantic_digest.const`로 확인한다. [release manifest](../release/manifest.json)는 catalog와 생성 파일의 정확한 바이트를 고정한다. 생성 파일 자체의 파일 hash와 의미 객체를 canonical JSON으로 계산한 semantic digest는 계산 대상이 다르다.
+패키지는 `agentfabric.core.common`, namespace는 `agentfabric.core`, 의미 버전은 `0.7.1`이다. 이 patch는 오래된 구현 진행 메타데이터만 제거하며 43개 용어·12개 관계의 정의와 각 용어 pin은 바꾸지 않는다. 정확한 semantic digest는 [CoreRelease schema](../schemas/CoreRelease.schema.json)의 `properties.semantic_digest.const`로 확인한다. [release manifest](../release/manifest.json)는 catalog와 생성 파일의 정확한 바이트를 고정한다. 생성 파일 자체의 파일 hash와 의미 객체를 canonical JSON으로 계산한 semantic digest는 계산 대상이 다르다.
 
 Core는 공통 프로토콜 용어를 관리한다. 각 Operation은 자기 도메인의 용어·관계·주장을 관리하고, 도메인 사이의 정렬은 참여 소유자가 목적과 범위를 정하여 채택한다. 같은 이름, 검색 유사도, 계층 관계나 온톨로지 소속만으로 의미의 교환 가능성·진실성·권한을 확정하지 않는다.
 

@@ -1,21 +1,21 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "catalog_version": "0.19.0",
-  "core_release_version": "0.19.0",
+  "catalog_version": "0.20.1",
+  "core_release_version": "0.20.1",
   "capsule_contract_version": "2.0.0",
-  "schema_bundle_version": "0.19.0",
-  "python_binding_version": "0.19.0",
+  "schema_bundle_version": "0.20.1",
+  "python_binding_version": "0.20.1",
   "resource_binding_api_version": "0.3.0",
   "host_binding_api_version": "0.3.0",
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
   "supported_combinations": [
     {
-      "core_release": "0.19.0",
+      "core_release": "0.20.1",
       "capsule_contract": "2.0.0",
-      "schema_bundle": "0.19.0",
-      "semantic_bundle": "0.7.0",
-      "python_binding": "0.19.0",
+      "schema_bundle": "0.20.1",
+      "semantic_bundle": "0.7.1",
+      "python_binding": "0.20.1",
       "resource_binding_api": "0.3.0",
       "host_binding_api": "0.3.0"
     }
@@ -223,6 +223,8 @@
       "README.md",
       "docs",
       "setup-host.sh",
+      "bootstrap-host.sh",
+      "bootstrap",
       "contracts/catalog.json",
       "contracts/source_ownership.json",
       "schemas",
@@ -314,7 +316,7 @@
   },
   "semantic_bundle": {
     "package_id": "agentfabric.core.common",
-    "version": "0.7.0",
+    "version": "0.7.1",
     "namespace": "agentfabric.core",
     "digest_algorithm": "sha256",
     "dependencies": [],
@@ -1019,33 +1021,6 @@
         ]
       }
     ],
-    "extension_seams": [
-      {
-        "id": "S06",
-        "state": "seeded",
-        "implementation": "human action types are inventory only; durable resolution is C05"
-      },
-      {
-        "id": "S07",
-        "state": "seeded",
-        "implementation": "bounded candidate provenance and local delivery are C06; C08 adds append-only scoped assertion reviews and keeps publication authority separate"
-      },
-      {
-        "id": "S08",
-        "state": "seeded",
-        "implementation": "C08 implements exact local release pins, simulated publication receipts and explicit consumer adoption; trusted distribution remains deferred"
-      },
-      {
-        "id": "S09",
-        "state": "seeded",
-        "implementation": "GraphSpec validation deterministic compilation user-pinned assignments and owner-journal checkpoint fencing are implemented by C07; LangGraph adapter compatibility remains unverified"
-      },
-      {
-        "id": "S11",
-        "state": "conditional",
-        "implementation": "add an alignment record only for a demonstrated consumer meaning mismatch"
-      }
-    ],
     "canonicalization": {
       "id": "agentfabric.canonical-json.v1",
       "encoding": "utf-8",
@@ -1069,8 +1044,6 @@
         "PrincipalBinding",
         "OperationManifest"
       ],
-      "first_behavior_card": "C01",
-      "implementation_state": "exact Core pins validated by the local ReferenceCapsule fixture",
       "extension": "none"
     },
     {
@@ -1078,8 +1051,6 @@
       "owner": "Operation",
       "authority": "owner",
       "contracts": [],
-      "first_behavior_card": "C03",
-      "implementation_state": "owner-supplied domain handler in the integrated ReferenceCapsule; discarded standalone C03 inspection is excluded",
       "extension": "Operation_owned_domain_contracts"
     },
     {
@@ -1101,8 +1072,6 @@
         "CompletionAssessment",
         "RemainingWork"
       ],
-      "first_behavior_card": "C03",
-      "implementation_state": "deterministic local Graph runner and checkpoint-bound integrated owner evaluation",
       "extension": "none"
     },
     {
@@ -1113,8 +1082,6 @@
         "InterOpsEnvelope",
         "ErrorRecord"
       ],
-      "first_behavior_card": "C03",
-      "implementation_state": "injected owner Gateway admission and response correlation in the integrated local workflow",
       "extension": "none"
     },
     {
@@ -1125,8 +1092,6 @@
         "PolicyDecision",
         "ResourceReference"
       ],
-      "first_behavior_card": "C03",
-      "implementation_state": "synthetic C02 principal and owner-scoped resource policy fixture",
       "extension": "none"
     },
     {
@@ -1138,8 +1103,6 @@
         "EvidenceObservation",
         "ArtifactReference"
       ],
-      "first_behavior_card": "C02",
-      "implementation_state": "C02 path-free resource binding and C05 owner-journal State fixture",
       "extension": "none"
     },
     {
@@ -1152,8 +1115,6 @@
         "GraphRunLock",
         "GraphCheckpoint"
       ],
-      "first_behavior_card": "C03/C09",
-      "implementation_state": "C09 local Capsule install, activation, lifecycle, and recovery fixture",
       "extension": "none"
     },
     {
@@ -1170,9 +1131,7 @@
         "ExperienceDeliveryReceipt",
         "ExperienceQueueMetrics"
       ],
-      "first_behavior_card": "C06/C08",
-      "implementation_state": "bounded local producer and synthetic admission peer; review and promotion deferred",
-      "extension": "C06 candidate production, deduplicated delivery and owner-mediated evidence only"
+      "extension": "candidate_production_deduplicated_delivery_and_owner_mediated_evidence_only"
     },
     {
       "id": "human_observability",
@@ -1187,8 +1146,6 @@
         "ArtifactReference",
         "SteeringDirective"
       ],
-      "first_behavior_card": "C04/C05",
-      "implementation_state": "C04 read-only projection and C05 human-action owner journal fixture",
       "extension": "none"
     }
   ],
@@ -10814,86 +10771,77 @@
       "owner": "Operation",
       "input_contract": "OperationManifest",
       "output_contract": "HealthReport",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "preflight",
       "owner": "Operation",
       "input_contract": "OperationManifest",
       "output_contract": "HealthReport",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "start",
       "owner": "Operation",
       "input_contract": "OperationManifest",
       "output_contract": "HealthReport",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "inspect_readiness",
       "owner": "Operation",
       "input_contract": "HealthReport",
       "output_contract": "StatusSnapshot",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "drain",
       "owner": "Operation",
       "input_contract": "OperationManifest",
       "output_contract": "HealthReport",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "stop",
       "owner": "Operation",
       "input_contract": "OperationManifest",
       "output_contract": "HealthReport",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "recover",
       "owner": "Operation",
       "input_contract": "OperationManifest",
       "output_contract": "StatusSnapshot",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "upgrade",
       "owner": "Operation",
       "input_contract": "CapabilityLock",
       "output_contract": "OperationManifest",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     },
     {
       "id": "decommission",
       "owner": "Operation",
       "input_contract": "OperationManifest",
       "output_contract": "HealthReport",
-      "authority": "owner",
-      "implementation_state": "local_reference_capsule_fixture"
+      "authority": "owner"
     }
   ],
   "serialization_profile": {
     "date_time": "rfc3339_uppercase_T_Z_no_leap_seconds",
     "format_assertion": "required_in_python_binding_using_stdlib_datetime_checker",
     "integer": "json_schema_integral_numbers_excluding_booleans",
-    "duplicate_object_keys": "reject_at_future_c03_wire_parser"
+    "duplicate_object_keys": "reject_at_wire_parser"
   },
   "seed_profile": {
     "kind": "static_contract_seed",
     "requires_running_core": false,
     "requires_python": false,
     "requires_docker": false,
-    "optional_behavior": "explicit_local_directory_setup",
+    "optional_behavior": "explicit_local_directory_setup_or_scoped_pinned_host_bootstrap",
     "operation_implementation_owner": "each_operation",
     "project_meaning": "work_context_within_one_operation",
     "top_level_projects_directory": "withdrawn",
@@ -11029,7 +10977,10 @@
         "authoring_guidance",
         "adopted_Operation_document_templates"
       ],
-      "implementation_owner": "contract_responsible_owner"
+      "implementation_owner": "contract_responsible_owner",
+      "usability": "smallest_usable_owner_workflow_before_optional_machinery",
+      "checks": "at_actual_trust_and_effect_boundaries_not_unrelated_global_readiness",
+      "authority": "one_owner_admission_and_journal_reused_by_all_surfaces"
     },
     "ownership": {
       "operation": [
@@ -11046,6 +10997,7 @@
         "WorkRun_logical_identity",
         "Graph_segment_lineage",
         "Workflow_and_Worker",
+        "frontend_HTML_and_JavaScript",
         "command_and_effect_journals"
       ],
       "host": [
@@ -11070,7 +11022,6 @@
       "vault": "independently_governed_durable_knowledge",
       "shared_discord": {
         "definition_location": "Services",
-        "implementation_state": "inactive_client_source_only",
         "host_service_owns": [
           "client",
           "credentials",
@@ -11084,6 +11035,8 @@
           "durable_delivery_intent",
           "delivery_outcomes"
         ],
+        "identity": "one_distinct_outbound_bot_per_Operation_bound_in_private_host_configuration",
+        "attention": "approval_needed_and_resume_needed_notices_link_existing_admitted_owner_Web_or_native_control",
         "direction": "outbound_only",
         "confers_request_or_human_decision_authority": false
       },
@@ -11091,7 +11044,6 @@
         "history_logical_owner": "Operation",
         "persistence_owner": "host",
         "worker_owner": "Operation",
-        "native_binding_state": "unimplemented",
         "queue_and_namespace_names_grant_authority": false
       }
     },
@@ -11124,20 +11076,27 @@
       "vault": "separately_governed_not_implicitly_transferred",
       "canonical_writer": "prevent_duplicate_activation_and_preserve_unresolved_fences_until_owner_reconciliation",
       "approval": "preserve_history_and_revalidate_current_target_policy_and_binding_before_effects",
-      "export_import_implementation": "deferred",
       "active_Temporal_history": "not_transferred_by_Operation_folder_copy_drain_quiesce_or_rebind_service"
     },
     "bootstrap": {
-      "definition": "Prepare an AgentFabric environment on another host where Operations can land using Core contracts",
-      "implementation_state": "abstract",
-      "priority": "low",
-      "implementation_trigger": "actual_need_to_use_another_host"
+      "definition": "Optional pinned helper to prepare an AgentFabric host without granting Operation authority",
+      "entrypoint": "bootstrap-host.sh",
+      "recipes_and_pins": "bootstrap",
+      "scope": "explicitly_selected_host_owned_Temporal_PostgreSQL_and_directory_scoped_Hermes_dependencies",
+      "durable_host_state": "Temporal_database_and_credentials_under_States/System/Temporal_Hermes_home_and_profile_under_States/System/Hermes",
+      "reconstructable_runtime": "Hermes_tools_and_caches_under_Runtimes/Hermes-runtime",
+      "default": "installation_without_service_start_or_Operation_adoption",
+      "existing_setup": "setup-host.sh_and_executable_host_layout_1.0.0_unchanged",
+      "preservation": "no_live_Operation_State_Vault_credentials_global_shell_or_existing_service_changes"
     },
     "documentation": {
       "maintained_readme": "Korean_human_readable",
       "agents": "English_directory_function_ownership_and_usage",
       "project_state": "English_owner_scoped_machine_state",
       "functional_directory_guidance": "maintained_boundaries_only",
+      "current_guidance": "concise_current_ownership_and_usage_not_completed_work_orders_or_duplicate_inventory",
+      "adoption_evidence": "current_implementation_and_deployment_state_belongs_to_owner_scoped_evidence",
+      "history": "retain_required_active_and_unresolved_pins_and_historical_evidence_without_obsolete_executable_authority",
       "inherited_guidance": [
         "private_data",
         "generated_fixtures",
@@ -11206,7 +11165,7 @@
     }
   },
   "execution_policy": {
-    "version": "1.2.0",
+    "version": "1.3.0",
     "profile": "sequential_graph",
     "default_continuation_budget": "none_require_owner_input",
     "roles": {
@@ -11277,18 +11236,20 @@
     },
     "surfaces": {
       "primary": "each_Operation_Web_and_CLI_through_ExOps",
-      "ingress": "trusted_Tailscale_Serve_HTTPS",
-      "identity": "map_trusted_proxy_identity_to_owner_policy_deny_direct_spoofing",
-      "web_actions": "new_work_status_evidence_results_questions_approvals_pause_cancel_and_steering",
+      "ingress": "loopback_only_with_automatic_Host_Origin_and_JSON_mutation_checks_and_no_cross_origin_permissions",
+      "identity": "trusted_startup_owner_actor_mapped_to_current_owner_policy_no_login_account_or_manual_token_gate",
+      "frontend": "Operation_owned_frontend_directory_with_HTML_and_JavaScript_status_and_administration_source_no_required_framework",
+      "web_actions": "applicable_owner_admitted_work_and_administration_controls",
+      "status": "progress_pending_human_actions_and_outcomes_distinguish_received_applied_and_unknown",
       "freshness": "observed_time_and_stale_or_unavailable_runtime_health",
-      "discord": "owner_selected_outbound_attention_and_Web_links_never_decisions",
+      "KnowledgeOS": "document_workflows_remain_native_Obsidian_Web_is_status_and_administration",
+      "discord": "distinct_Operation_bot_outbound_approval_needed_and_resume_needed_attention_links_existing_admitted_Web_or_native_control_never_decisions",
+      "remote_exposure": "outside_selected_loopback_boundary_requires_separate_adoption",
       "kanban": "optional_read_only_secondary_projection",
       "InterOps": "unchanged_no_shared_client_bypass"
     },
     "runtime_adoption": {
       "binding": "isolated_Operation_Temporal_LangGraph",
-      "status": "not_implemented",
-      "dependency_state": "Public_Preview_selected_verify_exact_versions_before_adoption",
       "pins": "immutable_owner_binding_artifact_with_SDK_LangGraph_runner_Profile_and_image_digests",
       "history_transfer": "drain_quiesce_or_rebind_existing_service_with_one_writer",
       "recovery_evidence": "Worker_Service_restart_separate_from_host_disk_backup_restore"
@@ -11358,14 +11319,15 @@
     }
   },
   "exops_gateway_contract": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "definition": "Each Operation owns its human and external-client boundary for direct work, control, observation, and permitted outbound exports",
     "authority_owner": "target_Operation",
     "transport_owner": "host_Services_only_for_connections_credentials_rate_limits_and_trusted_ingress",
     "separate_from": "InterOps_Operation_to_Operation_request_admission",
     "ingress": {
-      "accepted_origins": ["direct_user_CLI", "trusted_private_Web"],
-      "identity": "map_authenticated_actor_to_current_owner_policy; proxy_headers_are_trusted_only_from_the_bound_local_ingress",
+      "accepted_origins": ["direct_user_CLI", "loopback_Web"],
+      "identity": "trusted_startup_owner_actor_mapped_to_current_owner_policy_never_caller_supplied_proxy_headers",
+      "web_boundary": "loopback_binding_automatic_Host_and_Origin_checks_JSON_only_mutations_no_cross_origin_permissions_no_login_or_manual_token",
       "new_work": "Director_admits_exact_WorkSpec_revision_before_WorkRun_start",
       "control": "target_existing_HumanActionRequest_or_SteeringDirective_with_exact_owner_run_action_revision_generation_and_expiry",
       "unknown_or_foreign_owner": "deny",
@@ -11395,9 +11357,9 @@
       "query": "read_only_runtime_observation_not_canonical_owner_state"
     },
     "surfaces": {
-      "web": "trusted_private_ingress_to_owner_ExOps;_mutation_origin_and_action_revision_checked",
+      "web": "Operation_owned_frontend_HTML_and_JavaScript_to_loopback_owner_ExOps_with_automatic_boundary_and_action_revision_checks",
       "kanban": "GET_only_passive_owner_export;no_write_dispatch_or_approval_endpoint",
-      "discord": "outbound_owner_selected_notice_and_Web_link;no_inbound_decision_or_request_authority",
+      "discord": "distinct_per_Operation_outbound_bot_attention_and_existing_admitted_Web_or_native_link_no_inbound_decision_or_request_authority",
       "staleness": "expose_observed_time_and_runtime_unavailable_separately_from_domain_progress"
     },
     "shared_service_bypass": "forbidden_for_foreign_owner_state_InterOps_request_approval_or_domain_effect"

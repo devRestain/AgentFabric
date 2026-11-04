@@ -4,6 +4,8 @@ Operation 작성에 직접 필요한 루트 문서 세 개와 온톨로지 작�
 
 Durable Work를 채택할 때는 [실행 계약 지침](../docs/EXECUTION_MODEL.md)에 따라 WorkSpec·Manager 위임·독립 평가·Web 개입·공용 서비스 경계를 실제 Operation 문서에 구체화한다. 초안은 해당 책임을 설명하는 출발점이며 Worker나 서비스 운영을 구성하지 않는다.
 
+Operation 초안은 `frontend/`의 HTML·JavaScript 상태/관리 원본, 기존 ExOps를 통한 기능 제어와 domain native client 경계, 오래된/사용 불가 관찰과 접수·적용·알 수 없는 결과의 구분을 설명한다. 전용 outbound Discord bot은 재개·승인 필요 알림을 승인된 Web 또는 native 제어로 연결하고 결정 권한은 갖지 않는다. 초안은 framework나 실행 scaffold를 추가하지 않으며, 복사한 뒤에도 화면·bot·실제 채택은 미구성이다.
+
 | 파일 | 용도 | 작성 언어 |
 |---|---|---|
 | [operation.README.md.in](operation.README.md.in) | 사람이 읽는 목적·사용 방법·구조 안내 | 한국어 |

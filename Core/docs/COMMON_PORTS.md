@@ -32,6 +32,6 @@ Existing classifications, eligibility/redaction, candidate/outbox bounds, and de
 
 ## Host services and logical persistence
 
-Operation-owned port policy and durable intent may use a host-owned shared transport adapter. Shared Discord credentials/connections/rate limits belong to Services; destination policy, export decisions, persistent delivery intent, and outcomes remain with the Operation. The existing abstract outbound ports do not implement that host service.
+Operation-owned port policy and durable intent may use a host-owned shared transport adapter. Each Operation has a distinct outbound Discord bot identity privately bound by the host. Credentials/connections/rate limits belong to Services; destination policy, export decisions, persistent delivery intent, and outcomes remain with the Operation. Approval-needed and resume-needed notices link to existing admitted Web/native control. The injected reference outbound ports alone prove neither real API delivery nor an adopting Operation's journal.
 
 OwnerJournal persists detachable Operation State rather than reconstructable Runtime. Apply latest-100 and 12-hour retention to the contracted records, retain unresolved effect markers until owner reconciliation, and avoid applying those limits to arbitrary Tmp drafts. Host-binding and migration responsibilities are defined in OWNERSHIP_AND_PORTABILITY.md without adding transfer wire schemas.

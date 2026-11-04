@@ -6,6 +6,19 @@
 - Define the domain input, output, evaluation, recovery, and effects before claiming adoption.
 - Keep canonical state and durable control state owned by this Operation with `States/Operations/@OPERATION_ID@/` as the default detachable storage.
 - Assign reconstructable Runtime and shared service execution to the host through private trusted bindings.
+- Own `frontend/` as the HTML and JavaScript source for this Operation's status and permitted administration.
+- Keep this Operation's distinct outbound Discord bot bound through a private host binding that carries host-owned credentials and connections.
+
+## Provide the human surface
+
+- Build `frontend/` as self-contained HTML and JavaScript that reads owner status and administrative paths, keeping domain functionality optional.
+- Serve the frontend on loopback with automatic Host, Origin, and JSON checks and no CORS; do not add a login, account, or manual-token gate.
+- Route every functional control through this Operation's existing ExOps ports instead of adding a second backend or duplicated authority.
+- Retain the domain-specific native client boundary wherever the domain requires native interaction or device access.
+- Display stale or unavailable observation separately from received, applied, and unknown control outcomes.
+- Publish resume-needed and approval-needed notices through the Operation's bot with links to the admitted Web or native control path.
+- Keep bot routing, content policy, durable delivery intent, and delivery outcomes with this Operation; treat a send receipt as delivery rather than a human decision.
+- Grant Discord no inbound decision authority; admit every decision through this Operation's control path.
 
 ## Use the contracts
 
@@ -20,6 +33,9 @@
 ## Maintain the Operation
 
 - Keep maintained source, tests, configuration, and documentation here regardless of Git dirty status.
+- Check the affected trust or effect boundary at use time instead of requiring unrelated full-tree freshness or a manual gate.
+- Keep current guidance, source, and evidence in operative paths; retire superseded guidance and rebuildable inactive material from those paths.
+- Preserve owner knowledge, active pins, and unresolved outcomes whenever retiring or rebuilding other material.
 - Use workspace `Tmp/` freely for unrelated drafts, experiments, and intermediate verification.
 - Keep README documentation in Korean and agent guidance and machine state in English.
 - Record actual checks and leave unconfigured runtime, migration, service, and host behavior unclaimed.
