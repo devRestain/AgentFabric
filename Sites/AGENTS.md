@@ -4,7 +4,7 @@
 
 - Treat this repository as the single HTML presentation monorepo for the AgentFabric hub and every Operation.
 - Keep logical content ownership with the Operation named by each namespace's `site.json`.
-- Use the pinned KnowledgeOS development container through this repository's Makefile.
+- Use the pinned KnowledgeOS development container through this repository's Makefile for build, check and test; static serving requires only Python 3.12+ and OperationKit.
 - Keep State, credentials, Vault contents and runtime installations outside this publication.
 
 ## Project Structure
@@ -31,8 +31,8 @@
 
 ## Publication and Handoff
 
-- Serve only exact manifest-listed files through OperationKit ExOps with `make serve AGENTFABRIC_ROOT=<path>`.
-- Publish the container port only on host loopback and use the documented private Tailscale Serve path for tailnet readers.
+- Serve only exact manifest-listed files through OperationKit ExOps with `make serve AGENTFABRIC_ROOT=<path>` (or `python3 -B -m operationkit.sites`) using Python 3.12+ and OperationKit without requiring a Docker image.
+- Bind the static HTTP server only on host loopback and use the documented private Tailscale Serve path for tailnet readers.
 - Set the selected tailnet Host explicitly and never activate Serve, Funnel or an Operation runtime as part of documentation generation.
 - Restart only the static Sites server after merging changed export manifests.
 - Check keyboard navigation, search, narrow layouts, diagram controls and prose readability in a browser.
