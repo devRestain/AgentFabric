@@ -1,0 +1,155 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>tests/test_operating.py · HermesTrace 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">HermesTrace</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>tests/test_operating.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>8fca91703645d7c2e702fda586ca883b56f93393072447082b5ad905674a9c38</code></p><pre><code>&quot;&quot;&quot;HermesTrace owner durability, dedupe, and admission limits.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import hmac
+import socket
+import struct
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import hermestrace.operating as operating
+import pytest
+from hermestrace.operating import (
+    CoreBoundary,
+    HermesTraceOwnerInbox,
+    InterOpsError,
+    InterOpsServer,
+    canonical,
+    digest,
+)
+
+NOW = datetime(2026, 10, 6, 3, 0, tzinfo=UTC)
+
+
+def fixture(core: CoreBoundary, number: int = 1):
+    terms = [&quot;agentfabric.core.experience_candidate&quot;, &quot;agentfabric.core.run_outcome&quot;,
+             &quot;agentfabric.core.run_evaluation&quot;]
+    candidate = {
+        &quot;candidate_id&quot;: f&quot;exp.knowledgeos.{number}&quot;, &quot;owner_operation_id&quot;: &quot;knowledgeos&quot;,
+        &quot;source_event_id&quot;: f&quot;event.{number}&quot;, &quot;source_revision&quot;: &quot;revision.r1&quot;,
+        &quot;source_record&quot;: {&quot;owner_operation_id&quot;: &quot;knowledgeos&quot;,
+                          &quot;record_kind&quot;: &quot;owner_lifecycle_event&quot;, &quot;record_id&quot;: f&quot;event.{number}&quot;,
+                          &quot;source_revision&quot;: &quot;revision.r1&quot;, &quot;content_digest&quot;: digest(f&quot;event{number}&quot;.encode())},
+        &quot;category&quot;: &quot;policy_denial&quot;, &quot;classification&quot;: &quot;internal&quot;, &quot;outcome_state&quot;: &quot;denied&quot;,
+        &quot;evaluation_state&quot;: &quot;not_evaluated&quot;, &quot;occurred_at&quot;: NOW.isoformat(),
+        &quot;evidence_references&quot;: [], &quot;semantic_term_ids&quot;: terms,
+        &quot;observation_summary&quot;: &quot;bounded policy denial&quot;, &quot;candidate_fingerprint&quot;: digest(b&quot;fingerprint&quot;),
+        &quot;idempotency_key&quot;: f&quot;exp:knowledgeos:{number}&quot;, &quot;extractor_version&quot;: &quot;0.2.0&quot;,
+        &quot;redaction_policy_version&quot;: &quot;knowledgeos.experience.v1&quot;,
+        &quot;core_version&quot;: core.pins[&quot;core_version&quot;], &quot;core_digest&quot;: core.pins[&quot;core_digest&quot;],
+        &quot;semantic_version&quot;: core.pins[&quot;semantic_version&quot;],
+        &quot;semantic_digest&quot;: core.pins[&quot;semantic_digest&quot;], &quot;capability_pins&quot;: [],
+    }
+    envelope = {
+        **core.pins, &quot;message_id&quot;: f&quot;message.knowledgeos.{number}&quot;,
+        &quot;message_kind&quot;: &quot;standard_submission&quot;, &quot;request_id&quot;: f&quot;request.knowledgeos.{number}&quot;,
+        &quot;idempotency_key&quot;: candidate[&quot;idempotency_key&quot;],
+        &quot;sender_operation_id&quot;: &quot;knowledgeos&quot;, &quot;sender_principal_id&quot;: &quot;knowledgeos.local&quot;,
+        &quot;recipient_operation_id&quot;: &quot;hermestrace&quot;, &quot;purpose&quot;: &quot;experience_submission&quot;,
+        &quot;action&quot;: &quot;submit&quot;, &quot;scope&quot;: &quot;experience&quot;, &quot;resource_owner_operation_id&quot;: &quot;hermestrace&quot;,
+        &quot;resource_kind&quot;: &quot;exchange&quot;, &quot;resource_id&quot;: &quot;exchange.hermestrace.experience&quot;,
+        &quot;payload_type&quot;: &quot;experience.candidate&quot;, &quot;payload_reference_id&quot;: candidate[&quot;candidate_id&quot;],
+        &quot;payload_digest&quot;: digest(canonical(candidate)),
+        &quot;payload_size_bytes&quot;: len(canonical(candidate)), &quot;classification&quot;: &quot;internal&quot;,
+        &quot;semantic_term_ids&quot;: terms, &quot;issued_at&quot;: NOW.isoformat(), &quot;ttl_seconds&quot;: 43200,
+        &quot;hop_count&quot;: 0, &quot;revision&quot;: 1,
+    }
+    return envelope, candidate
+
+
+def test_owner_receipt_survives_restart_and_rebuilds_view(tmp_path: Path, monkeypatch):
+    core = CoreBoundary(Path(&quot;/workspace/Core&quot;))
+    state, inbox = tmp_path / &quot;state&quot;, tmp_path / &quot;Inbox&quot;
+    state.mkdir(mode=0o700)
+    inbox.mkdir()
+    receiver = HermesTraceOwnerInbox(state, inbox, core, clock=lambda: NOW)
+    envelope, candidate = fixture(core)
+    receipt = receiver.admit(envelope, candidate)
+    assert receipt[&quot;admission_level&quot;] == &quot;owner_durable&quot;
+    view = inbox / receiver.filename(candidate[&quot;candidate_id&quot;])
+    assert view.read_bytes() == receiver.render(candidate, receipt)
+    view.unlink()
+    restarted = HermesTraceOwnerInbox(state, inbox, core, clock=lambda: NOW)
+    assert restarted.query_admission(sender_operation_id=&quot;knowledgeos&quot;,
+                                     idempotency_key=candidate[&quot;idempotency_key&quot;],
+                                     request_digest=core.validate_submission(envelope, candidate, NOW)) == receipt
+    assert restarted.reconcile() == 1
+    assert restarted.admit(envelope, candidate) == receipt
+    assert len(list(inbox.glob(&quot;*.md&quot;))) == 1
+    altered = copy.deepcopy(candidate)
+    altered[&quot;observation_summary&quot;] = &quot;changed&quot;
+    changed_envelope = copy.deepcopy(envelope)
+    changed_envelope[&quot;payload_digest&quot;] = digest(canonical(altered))
+    changed_envelope[&quot;payload_size_bytes&quot;] = len(canonical(altered))
+    with pytest.raises(InterOpsError) as conflict:
+        restarted.admit(changed_envelope, altered)
+    assert conflict.value.code == &quot;IDEMPOTENCY_CONFLICT&quot;
+    monkeypatch.setattr(operating, &quot;_MAX_ITEMS&quot;, 1)
+    second_envelope, second = fixture(core, 2)
+    with pytest.raises(InterOpsError) as full:
+        restarted.admit(second_envelope, second)
+    assert full.value.code == &quot;RATE_LIMITED&quot;
+    assert len(restarted._read()[0][&quot;entries&quot;]) == 1
+
+
+def test_private_evidence_and_expired_envelope_are_rejected(tmp_path: Path):
+    core = CoreBoundary(Path(&quot;/workspace/Core&quot;))
+    state, inbox = tmp_path / &quot;state&quot;, tmp_path / &quot;Inbox&quot;
+    state.mkdir(mode=0o700)
+    inbox.mkdir()
+    receiver = HermesTraceOwnerInbox(state, inbox, core, clock=lambda: NOW)
+    envelope, candidate = fixture(core)
+    candidate[&quot;evidence_references&quot;] = [{
+        &quot;artifact_id&quot;: &quot;artifact.private&quot;, &quot;owner_operation_id&quot;: &quot;knowledgeos&quot;,
+        &quot;source_revision&quot;: &quot;revision.1&quot;, &quot;content_digest&quot;: digest(b&quot;private&quot;),
+        &quot;classification&quot;: &quot;confidential&quot;, &quot;availability&quot;: &quot;available_by_owner_export&quot;,
+        &quot;media_type&quot;: &quot;text/plain&quot;, &quot;size_bytes&quot;: 7,
+    }]
+    envelope[&quot;payload_digest&quot;] = digest(canonical(candidate))
+    envelope[&quot;payload_size_bytes&quot;] = len(canonical(candidate))
+    with pytest.raises(InterOpsError) as private:
+        receiver.admit(envelope, candidate)
+    assert private.value.code == &quot;SCOPE_DENIED&quot;
+    envelope, candidate = fixture(core)
+    envelope[&quot;issued_at&quot;] = (NOW - timedelta(hours=13)).isoformat()
+    with pytest.raises(InterOpsError) as expired:
+        receiver.admit(envelope, candidate)
+    assert expired.value.code == &quot;EXPIRED&quot;
+    assert not list(inbox.iterdir()) and not (state / &quot;inbox.json&quot;).exists()
+
+
+def test_socket_rejects_wrong_credential_without_owner_mutation(tmp_path: Path):
+    core = CoreBoundary(Path(&quot;/workspace/Core&quot;))
+    state, inbox, sockets = (tmp_path / name for name in (&quot;state&quot;, &quot;Inbox&quot;, &quot;sockets&quot;))
+    state.mkdir(mode=0o700)
+    inbox.mkdir()
+    sockets.mkdir(mode=0o700)
+    credential = tmp_path / &quot;credential&quot;
+    credential.write_bytes(b&quot;a&quot; * 32)
+    credential.chmod(0o600)
+    receiver = HermesTraceOwnerInbox(state, inbox, core, clock=lambda: NOW)
+    path = sockets / &quot;interops.sock&quot;
+    with InterOpsServer(path, credential, receiver) as server:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            handled = pool.submit(server.handle_request)
+            body = canonical({&quot;method&quot;: &quot;query_admission&quot;, &quot;sender_operation_id&quot;: &quot;knowledgeos&quot;,
+                              &quot;idempotency_key&quot;: &quot;exp:knowledgeos:1&quot;,
+                              &quot;request_digest&quot;: digest(b&quot;request&quot;)})
+            forged = hmac.new(b&quot;b&quot; * 32, body, hashlib.sha256).digest()
+            with socket.socket(socket.AF_UNIX) as connection:
+                connection.settimeout(2)
+                connection.connect(str(path))
+                connection.sendall(struct.pack(&quot;!I&quot;, len(body)) + forged + body)
+                assert connection.recv(1) == b&quot;&quot;
+            handled.result(timeout=2)
+    assert not (state / &quot;inbox.json&quot;).exists() and not list(inbox.iterdir())</code></pre></main></body></html>

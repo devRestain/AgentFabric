@@ -1,0 +1,271 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c6_review.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c6_review.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>9f278337cac8fad5f5a0acfe9e653a005ea6cca985f4581448960efd05b535cd</code></p><pre><code>&quot;&quot;&quot;Human review decisions, exact-preimage effects and C2 undo; never repeat unknown effects.&quot;&quot;&quot;
+from __future__ import annotations
+
+import logging
+
+from .. import proposals
+from ..capabilities import Done
+from ..engine import ActionEffects
+from ..notes import FrontmatterEditor
+from ..policy import effective
+from ..standardize import LINK_KEYS
+from operationkit.canonical import digest
+
+from ..util import iso
+from ..vault import PROPOSALS_DIR, RESERVED_REQUESTS, Vault, VaultPathError
+from .c5_stewardship import target_path
+
+CAPABILITY = &quot;C6&quot;
+log = logging.getLogger(&quot;knowledgeos.review&quot;)
+ALLOWED_KEYS = {&quot;type&quot;, &quot;status&quot;, &quot;title&quot;, &quot;tags&quot;, &quot;aliases&quot;, *LINK_KEYS}
+
+
+def register(reg):
+    reg.command(&quot;review.apply&quot;, apply)
+    reg.command(&quot;review.reject&quot;, reject)
+    reg.command(&quot;review.undo&quot;, undo)
+
+
+def _lock(adm):
+    try:
+        path = adm.owner.vault.normalize(adm.params[&quot;path&quot;])
+    except VaultPathError:
+        adm.refuse(&quot;invalid note path&quot;)
+    return adm.owner.store.lock(&quot;review/&quot; + digest(path))
+
+
+class _Effects(ActionEffects):
+    &quot;&quot;&quot;Vault proposals remain applicable even after their originating State is lost.&quot;&quot;&quot;
+    def __init__(self, adm, work_id, action_id):
+        work = adm.owner.get_work(work_id)
+        self.retained = work is not None
+        if not work:
+            work = {&quot;work_id&quot;: work_id, &quot;workspec&quot;: {&quot;capability&quot;: CAPABILITY, &quot;mode&quot;: &quot;review&quot;, &quot;params&quot;: {}, &quot;inputs&quot;: []}}
+        super().__init__(adm.owner, work, adm.request_id, adm.actor, action_id)
+
+    def _note_effect(self, op, path, state, **extra):
+        if self.retained:
+            super()._note_effect(op, path, state, **extra)
+
+
+def _note(adm):
+    try:
+        path = adm.owner.vault.normalize(adm.params[&quot;path&quot;])
+    except VaultPathError:
+        adm.refuse(&quot;invalid note path&quot;)
+    if Vault.ignored(path) or Vault.system(path) or path.startswith(RESERVED_REQUESTS):
+        adm.refuse(&quot;this path cannot be changed by review&quot;)
+    note = adm.owner.vault.read(path)
+    if note is None:
+        adm.refuse(&quot;note no longer exists; read the original request receipt for its outcome&quot;)
+    if effective(note) == &quot;deny&quot;:
+        adm.refuse(&quot;ai_policy deny&quot;)
+    if not note.valid or note.conflict:
+        adm.refuse(&quot;invalid or conflict-marked note&quot;)
+    if note.sha != adm.params[&quot;digest&quot;]:
+        adm.refuse(&quot;note changed after the client read it; read it again before deciding&quot;)
+    return note
+
+
+def _proposal(adm):
+    note = _note(adm)
+    if not note.path.startswith(PROPOSALS_DIR + &quot;/&quot;):
+        adm.refuse(&quot;review applies only to a proposal in the review queue&quot;)
+    proposal = proposals.parse(note)
+    if proposal is None:
+        adm.refuse(&quot;invalid proposal or ambiguous checklist&quot;)
+    return note, proposal
+
+
+def _start(adm, work_id):
+    # These commands settle in admission. Persist &#x27;running&#x27; before effects so recovery cannot re-admit them.
+    adm.owner.store.update(&quot;requests&quot;, adm.request_id, lambda r: r.update(status=&quot;running&quot;))
+    retained = work_id if adm.owner.get_work(work_id) else None
+    return adm.owner.record_action(retained, adm.request_id, adm.command, &quot;received&quot;)
+
+
+def _finish_action(adm, work_id, action_id, done):
+    retained = work_id if adm.owner.get_work(work_id) else None
+    state = done.outcome[&quot;state&quot;]
+    adm.owner.record_action(retained, adm.request_id, adm.command, state, action_id)
+    done.work_id = retained
+    done.outcome[&quot;action_id&quot;] = action_id
+    return done
+
+
+def _unknown(adm, work_id, action_id):
+    unknown = adm.owner.add_unknown(&quot;action&quot;, {&quot;request_id&quot;: adm.request_id, &quot;action_id&quot;: action_id, &quot;work_id&quot;: work_id})
+    return _finish_action(adm, work_id, action_id, Done(status=&quot;unknown&quot;, outcome={&quot;state&quot;: &quot;unknown&quot;, &quot;unknown_id&quot;: unknown},
+                         notice=&quot;Review outcome unknown; inspect this receipt and reconcile before any new action&quot;))
+
+
+def _feedback_change(change):
+    if change[&quot;op&quot;] == &quot;move&quot;:
+        return {&quot;op&quot;: &quot;move&quot;, &quot;to&quot;: change[&quot;to&quot;]}
+    values = change.get(&quot;values&quot;)
+    if values is not None:
+        return {&quot;keys&quot;: list(values), &quot;values&quot;: {key: value for key, value in values.items() if key in (&quot;type&quot;, &quot;status&quot;)}}
+    key = change[&quot;key&quot;]
+    if key in LINK_KEYS:
+        return {&quot;key&quot;: key, &quot;count&quot;: len(change.get(&quot;value&quot;, []))}
+    if key in (&quot;title&quot;, &quot;aliases&quot;):
+        return {&quot;key&quot;: key}
+    return {&quot;key&quot;: key, &quot;value&quot;: change.get(&quot;value&quot;)}
+
+
+def _learning(adm, proposal, action_id, decision):
+    from .. import learning
+    for change in proposal.changes:
+        role = change.get(&quot;role&quot;, &quot;stewardship&quot;)
+        outcome = &quot;rejected&quot; if decision == &quot;rejected&quot; else &quot;applied&quot; if change[&quot;change_id&quot;] in proposal.checked else &quot;unchecked&quot;
+        learning.record_feedback(adm.owner, role=role, work_id=proposal.work_id, kind=&quot;proposal_change&quot;,
+                                 outcome=outcome, change=_feedback_change(change))
+    if decision == &quot;rejected&quot;:
+        learning.on_review(adm.owner, proposal.work_id, &quot;rejected&quot;)
+        learning.signal(adm.owner, category=&quot;proposal_rejected&quot;, source={&quot;kind&quot;: &quot;actions&quot;, &quot;id&quot;: action_id}, outcome_state=&quot;denied&quot;)
+    elif any(change[&quot;change_id&quot;] not in proposal.checked for change in proposal.changes):
+        learning.signal(adm.owner, category=&quot;proposal_partially_applied&quot;, source={&quot;kind&quot;: &quot;actions&quot;, &quot;id&quot;: action_id}, outcome_state=&quot;completed&quot;)
+
+
+def _learn_safely(fn, *args):
+    try:
+        fn(*args)
+    except Exception:
+        # The human effect is already committed; learning cannot change its recorded outcome.
+        log.exception(&quot;review feedback could not be recorded&quot;)
+
+
+def _mark_record(owner, proposal, **fields):
+    record = owner.store.get(&quot;proposals&quot;, proposal.proposal_id)
+    if record:
+        owner.store.update(&quot;proposals&quot;, proposal.proposal_id, lambda r: r.update(**fields))
+
+
+def _stale(adm, effects, note, proposal):
+    editor = FrontmatterEditor(note)
+    editor.set(&quot;status&quot;, &quot;stale&quot;)
+    editor.set(&quot;kos_stale_at&quot;, iso(adm.owner.clock.now()))
+    raw = editor.render()
+    marked = effects.replace(note.path, note.sha, raw)
+    if marked:
+        from operationkit.canonical import sha256
+        _mark_record(adm.owner, proposal, status=&quot;stale&quot;, stale_at=iso(adm.owner.clock.now()), sha=sha256(raw))
+    return Done(status=&quot;unmet&quot;, outcome={&quot;state&quot;: &quot;not_applied&quot;, &quot;accepted&quot;: True, &quot;proposal&quot;: note.path, &quot;stale&quot;: marked},
+                notice=&quot;Accepted, not applied: target changed or disappeared. Request organize again to regenerate; reject a user-edited stale proposal first if needed.&quot;)
+
+
+def _validate_changes(adm, proposal):
+    for change in proposal.changes:
+        if change[&quot;op&quot;] == &quot;move&quot;:
+            folder = change[&quot;to&quot;]
+            if Vault.ignored(folder + &quot;/note.md&quot;) or Vault.system(folder + &quot;/&quot;) or Vault.review(folder + &quot;/&quot;) or (folder + &quot;/&quot;).startswith(RESERVED_REQUESTS):
+                adm.refuse(&quot;proposal cannot move a note into a reserved or ignored folder&quot;)
+        elif set(change.get(&quot;values&quot;, {change.get(&quot;key&quot;): change.get(&quot;value&quot;)})) - ALLOWED_KEYS:
+            adm.refuse(&quot;proposal changes properties outside review&#x27;s admitted scope&quot;)
+
+
+def apply(adm):
+    with _lock(adm):
+        note, proposal = _proposal(adm)
+        _validate_changes(adm, proposal)
+        identity = proposal.target_id or proposal.target_path
+        with adm.owner.store.lock(&quot;proposal-target/&quot; + digest(identity)):
+            action_id = _start(adm, proposal.work_id)
+            effects = _Effects(adm, proposal.work_id, action_id)
+            try:
+                done = _apply(adm, effects, note, proposal)
+            except Exception:
+                log.exception(&quot;apply outcome unknown&quot;)
+                return _unknown(adm, proposal.work_id, action_id)
+            done = _finish_action(adm, proposal.work_id, action_id, done)
+            if done.outcome[&quot;state&quot;] == &quot;applied&quot;:
+                _learn_safely(_learning, adm, proposal, action_id, &quot;applied&quot;)
+            return done
+
+
+def _apply(adm, effects, note, proposal):
+    path = target_path(adm.owner, proposal)
+    target = adm.owner.vault.read(path) if path else None
+    if target is None or target.sha != proposal.target_sha or effective(target) == &quot;deny&quot;:
+        return _stale(adm, effects, note, proposal)
+    if not target.valid or target.conflict or Vault.ignored(path) or Vault.system(path) or Vault.review(path) or path.startswith(RESERVED_REQUESTS):
+        return Done(status=&quot;refused&quot;, outcome={&quot;state&quot;: &quot;not_applied&quot;}, notice=&quot;Target is invalid, conflict-marked or reserved; nothing applied&quot;)
+    raw, destination = proposals.apply(target, proposal.changes, proposal.checked)
+    if destination:
+        if adm.owner.vault.exists(destination):
+            return Done(status=&quot;unmet&quot;, outcome={&quot;state&quot;: &quot;not_applied&quot;}, notice=&quot;Move destination already exists; nothing applied&quot;)
+        written = effects.move(path, proposal.target_sha, destination, raw) is not None
+    else:
+        # Even an unchecked/no-op decision must compare the preimage at the write boundary.
+        written = effects.replace(path, proposal.target_sha, raw)
+    if not written:
+        return _stale(adm, effects, note, proposal)
+    deleted = effects.delete_own(note.path, note.sha)
+    _mark_record(adm.owner, proposal, status=&quot;applied&quot;, applied_at=iso(adm.owner.clock.now()))
+    return Done(outcome={&quot;state&quot;: &quot;applied&quot;, &quot;target&quot;: destination or path,
+                         &quot;applied&quot;: [c[&quot;change_id&quot;] for c in proposal.changes if c[&quot;change_id&quot;] in proposal.checked],
+                         &quot;unchecked&quot;: [c[&quot;change_id&quot;] for c in proposal.changes if c[&quot;change_id&quot;] not in proposal.checked],
+                         &quot;proposal_deleted&quot;: deleted},
+                notice=&quot;Checked changes applied&quot; + (&quot;; proposal deleted&quot; if deleted else &quot;; proposal changed during apply and was not deleted; do not apply it again&quot;))
+
+
+def reject(adm):
+    with _lock(adm):
+        note, proposal = _proposal(adm)
+        action_id = _start(adm, proposal.work_id)
+        try:
+            deleted = _Effects(adm, proposal.work_id, action_id).delete_own(note.path, note.sha)
+            if deleted:
+                _mark_record(adm.owner, proposal, status=&quot;rejected&quot;, rejected_at=iso(adm.owner.clock.now()))
+        except Exception:
+            log.exception(&quot;rejection effect outcome unknown&quot;)
+            return _unknown(adm, proposal.work_id, action_id)
+        done = _finish_action(adm, proposal.work_id, action_id,
+                              Done(status=&quot;completed&quot; if deleted else &quot;unmet&quot;, outcome={&quot;state&quot;: &quot;applied&quot; if deleted else &quot;not_applied&quot;, &quot;rejected&quot;: deleted},
+                                   notice=&quot;Proposal rejected and deleted&quot; if deleted else &quot;Proposal changed; rejection recorded but deletion not applied&quot;))
+        if deleted:
+            _learn_safely(_learning, adm, proposal, action_id, &quot;rejected&quot;)
+        return done
+
+
+def undo(adm):
+    with _lock(adm):
+        note = _note(adm)
+        if Vault.review(note.path) or note.type in (&quot;home&quot;, &quot;system&quot;, &quot;proposal&quot;, &quot;report&quot;):
+            adm.refuse(&quot;this note has no undoable standardization&quot;)
+        matches = [row for row in adm.owner.store.list(&quot;changes&quot;) if row.get(&quot;kind&quot;) in (&quot;manual&quot;, &quot;batch&quot;, &quot;autofix&quot;)
+                   and (row[&quot;path&quot;] == note.path or (note.note_id and row.get(&quot;note_id&quot;) == note.note_id))]
+        if not matches:
+            adm.refuse(&quot;No standardization change remains in State. Use Git history.&quot;)
+        # Clock timestamps have second precision; effect-journal order breaks same-second ties.
+        order = {(row.get(&quot;request_id&quot;), row.get(&quot;result&quot;)): index
+                 for index, row in enumerate(adm.owner.store.read_stream(&quot;effects&quot;))
+                 if row.get(&quot;kind&quot;) == &quot;outcome&quot; and row.get(&quot;state&quot;) == &quot;applied&quot;}
+        change = max(matches, key=lambda row: (row[&quot;at&quot;], order.get((row[&quot;request_id&quot;], row[&quot;result_sha&quot;]), -1)))
+        work_id = change[&quot;work_id&quot;]
+        action_id = _start(adm, work_id)
+        try:
+            raw = adm.owner.store.get_blob(change[&quot;preimage_blob&quot;])
+            if change.get(&quot;undone_at&quot;) or note.sha != change[&quot;result_sha&quot;] or raw is None:
+                return _finish_action(adm, work_id, action_id, Done(status=&quot;refused&quot;, outcome={&quot;state&quot;: &quot;not_applied&quot;},
+                                      notice=&quot;Cannot undo: the note changed, the change was undone, or its preimage is unavailable. Use Git history.&quot;))
+            if not _Effects(adm, work_id, action_id).replace(note.path, change[&quot;result_sha&quot;], raw):
+                return _finish_action(adm, work_id, action_id, Done(status=&quot;refused&quot;, outcome={&quot;state&quot;: &quot;not_applied&quot;}, notice=&quot;Note changed; nothing undone. Use Git history.&quot;))
+            adm.owner.store.update(&quot;changes&quot;, change[&quot;change_id&quot;], lambda row: row.update(undone_at=iso(adm.owner.clock.now()), undo_request_id=adm.request_id))
+            from .c2_standardize import _advance
+            _advance(adm.owner, {note.path: change[&quot;preimage_sha&quot;]})
+        except Exception:
+            log.exception(&quot;undo effect outcome unknown&quot;)
+            return _unknown(adm, work_id, action_id)
+        done = _finish_action(adm, work_id, action_id, Done(outcome={&quot;state&quot;: &quot;applied&quot;, &quot;change_id&quot;: change[&quot;change_id&quot;], &quot;target&quot;: note.path}, notice=&quot;Last standardization undone&quot;))
+        def learn():
+            from ..learning import signal
+            signal(adm.owner, category=&quot;undo&quot;, source={&quot;kind&quot;: &quot;actions&quot;, &quot;id&quot;: action_id}, outcome_state=&quot;completed&quot;)
+        _learn_safely(learn)
+        return done</code></pre></main></body></html>

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "operations": [
+    "knowledgeos",
+    "hermestrace"
+  ],
+  "files": {
+    "assets/site.css": {
+      "owner": "agentfabric",
+      "sha256": "62a72aa053fc66d098c4a0893b9b6e33b982922339caed095a089c86a12297ef"
+    },
+    "assets/wiki.css": {
+      "owner": "agentfabric",
+      "sha256": "cbb72c4d5e99ed127cfdb441acf0e6930b6d010951d4ab77d5406bc041e08aee"
+    },
+    "index.html": {
+      "owner": "agentfabric",
+      "sha256": "175b3d54a020de3b20a10465c38dd8b141fe541465f5b2e4956e0fd318c625e8"
+    }
+  }
+}

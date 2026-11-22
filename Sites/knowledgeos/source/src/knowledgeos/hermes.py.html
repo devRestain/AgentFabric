@@ -1,0 +1,549 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/hermes.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/hermes.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>d49151e83f898104da9e8691cc8272552f6c23b4b3fa515ecd28c2e062ea559b</code></p><pre><code>&quot;&quot;&quot;Hermes host adapters (Blueprint §4.4, §4.5; capabilities C8, C9).
+
+- ``HermesHost``: the configured ``hermes`` binary and Hermes home (``settings.hermes``).
+- ``AcpClient``: a small ACP client (JSON-RPC 2.0, one JSON message per line over stdio) for
+  ``hermes -p &lt;profile&gt; acp``. ``roles.HermesRunner`` drives it; a role&#x27;s tools reach the Owner
+  only through the per-session ``kos`` MCP server (``knowledgeos.mcp_shim``).
+- Installation from source declarations: ``config/roles.json`` + ``roles/`` become one Hermes
+  profile distribution per role plus the model-free ``kos-ops`` distribution that only sends
+  Discord notices. Distributions are generated under Runtime and installed with
+  ``hermes profile install|update``. Credentials are never installed; the report says
+  ``present`` (profile-local), ``borrowed`` (root pool for the role&#x27;s provider) or ``needs credential``.
+- ``SendNotifier``: C8 delivery through ``hermes -p kos-ops send`` (outbound only).
+
+``settings.hermes`` keys: ``binary`` (enables Hermes), ``home`` (absolute Hermes root; default
+``$HERMES_HOME`` or ``~/.hermes``), ``python`` and ``pythonpath`` (how Hermes starts the shim;
+default this interpreter and this source tree),
+``setup_timeout_seconds`` (120), ``turn_timeout_seconds`` (1800), ``command_timeout_seconds`` (120).
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import yaml
+
+from .catalog import Catalog
+from .config import LOOPBACK_HOSTS, ConfigError, OwnerConfig
+from operationkit.canonical import sha256
+from operationkit.hermes import distribution_manifest, model_settings, profile_settings, soul_document
+
+OPS_PROFILE = &quot;kos-ops&quot;
+PACKAGE_PARENT = str(Path(__file__).resolve().parents[1])
+# Blueprint §4.4 &quot;disabled everywhere&quot; plus every other built-in toolset except the learning
+# ones (memory, skills), which §4.5 needs. Platform toolsets are also an explicit empty list.
+DISABLED_TOOLSETS = (
+    &quot;terminal&quot;, &quot;file&quot;, &quot;browser&quot;, &quot;web&quot;, &quot;code_execution&quot;, &quot;delegation&quot;, &quot;cronjob&quot;, &quot;vision&quot;, &quot;image_gen&quot;,
+    &quot;tts&quot;, &quot;clarify&quot;, &quot;kanban&quot;, &quot;computer_use&quot;, &quot;connections&quot;, &quot;session_search&quot;, &quot;todo&quot;,
+)
+SAFE_ENV = (&quot;PATH&quot;, &quot;HOME&quot;, &quot;USER&quot;, &quot;LOGNAME&quot;, &quot;LANG&quot;, &quot;LC_ALL&quot;, &quot;LC_CTYPE&quot;, &quot;TMPDIR&quot;, &quot;TERM&quot;, &quot;SHELL&quot;)
+ROLE_OWNED = [&quot;SOUL.md&quot;, &quot;config.yaml&quot;, &quot;distribution.yaml&quot;]  # skills stay profile-owned (§4.5)
+OPS_OWNED = [&quot;config.yaml&quot;, &quot;distribution.yaml&quot;, &quot;gateway.parked&quot;]
+CHANNEL_RE = re.compile(r&quot;^\d+(?::\d+)?$&quot;)
+LEDGER = &quot;.curator_ledger.jsonl&quot;
+LEDGER_ROWS = 20
+TAIL_CHARS = 400
+
+
+# ---------------------------------------------------------------- host
+
+
+@dataclass(frozen=True)
+class HermesHost:
+    binary: str
+    home: Path
+    python: str = sys.executable
+    pythonpath: str = PACKAGE_PARENT
+    setup_timeout: float = 120.0
+    turn_timeout: float = 1800.0
+    command_timeout: float = 120.0
+
+    def profile_dir(self, profile: str) -&gt; Path:
+        return self.home / &quot;profiles&quot; / profile
+
+    def argv(self, *args: str, profile: str | None = None) -&gt; list[str]:
+        &quot;&quot;&quot;Always pass ``-p`` explicitly: Hermes otherwise uses a sticky active profile.&quot;&quot;&quot;
+        return [self.binary, *((&quot;-p&quot;, profile) if profile else ()), *args]
+
+    def env(self) -&gt; dict[str, str]:
+        &quot;&quot;&quot;A minimal environment: Owner secrets never reach Hermes subprocesses.&quot;&quot;&quot;
+        env = {key: os.environ[key] for key in SAFE_ENV if key in os.environ}
+        env[&quot;HERMES_HOME&quot;] = str(self.home)
+        return env
+
+    def run(self, argv: list[str], *, data: bytes | None = None, timeout: float | None = None) -&gt; subprocess.CompletedProcess:
+        return subprocess.run(
+            argv,
+            input=data,
+            stdin=subprocess.DEVNULL if data is None else None,
+            capture_output=True,
+            env=self.env(),
+            timeout=timeout or self.command_timeout,
+            check=False,
+        )
+
+
+def host_from_config(config: OwnerConfig) -&gt; HermesHost | None:
+    &quot;&quot;&quot;The Hermes host from ``settings.hermes``; ``None`` when no binary is configured.&quot;&quot;&quot;
+    settings = config.settings.get(&quot;hermes&quot;, {})
+    if not isinstance(settings, dict) or not settings.get(&quot;binary&quot;):
+        return None
+    home = Path(str(settings.get(&quot;home&quot;) or os.environ.get(&quot;HERMES_HOME&quot;) or &quot;~/.hermes&quot;)).expanduser()
+    if not home.is_absolute():
+        raise ConfigError(&quot;settings.hermes.home must be an absolute path&quot;)
+    try:
+        return HermesHost(
+            binary=str(settings[&quot;binary&quot;]),
+            home=home,
+            python=str(settings.get(&quot;python&quot;) or sys.executable),
+            pythonpath=str(settings.get(&quot;pythonpath&quot;, PACKAGE_PARENT)),
+            setup_timeout=float(settings.get(&quot;setup_timeout_seconds&quot;, 120)),
+            turn_timeout=float(settings.get(&quot;turn_timeout_seconds&quot;, 1800)),
+            command_timeout=float(settings.get(&quot;command_timeout_seconds&quot;, 120)),
+        )
+    except (TypeError, ValueError) as error:
+        raise ConfigError(f&quot;invalid settings.hermes: {error}&quot;) from error
+
+
+# ---------------------------------------------------------------- profile state
+
+
+def skill_digest(skills: Path) -&gt; str:
+    &quot;&quot;&quot;sha256 over sorted relative paths (length-prefixed UTF-8) and exact file bytes.&quot;&quot;&quot;
+    files = sorted(path for path in skills.rglob(&quot;*&quot;) if path.is_file()) if skills.is_dir() else []
+    hasher = hashlib.sha256()
+    for path in files:
+        # Skills must remain inside their own profile, including linked files.
+        if not path.resolve().is_relative_to(skills.resolve()):
+            raise ConfigError(&quot;skill path escapes its role profile&quot;)
+        name = path.relative_to(skills).as_posix().encode(&quot;utf-8&quot;)
+        content = path.read_bytes()
+        hasher.update(len(name).to_bytes(8, &quot;big&quot;))
+        hasher.update(name)
+        hasher.update(len(content).to_bytes(8, &quot;big&quot;))
+        hasher.update(content)
+    return hasher.hexdigest()
+
+
+def _pool_has(auth: Path, provider: str) -&gt; bool:
+    &quot;&quot;&quot;Key presence only: ``auth.json`` holds a ``credential_pool[provider]`` list with a dict
+    entry, or a ``providers[provider]`` login state. No value is inspected, kept or validated.&quot;&quot;&quot;
+    try:
+        data = json.loads(auth.read_text(encoding=&quot;utf-8&quot;))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    pool, states = data.get(&quot;credential_pool&quot;), data.get(&quot;providers&quot;)
+    entries = pool.get(provider) if isinstance(pool, dict) else None
+    state = states.get(provider) if isinstance(states, dict) else None
+    return (isinstance(entries, list) and any(isinstance(entry, dict) for entry in entries)) or (
+        isinstance(state, dict) and bool(state))
+
+
+def credential(home: Path, *, root: Path | None = None, provider: str | None = None, model: bool = True,
+               base_url: str | None = None) -&gt; str:
+    &quot;&quot;&quot;Credential state by key presence only (never validated, no value read or printed):
+
+    - ``not required``: the route is a loopback endpoint (a local Ollama server).
+    - ``present``: profile-local ``auth.json`` carries the role&#x27;s provider (``credential_pool``
+      entry or ``providers`` state), or a non-empty ``.env`` exists (``kos-ops`` Discord token).
+    - ``borrowed``: the profile has none for the provider, so Hermes 0.22.5 reads the root
+      Hermes home&#x27;s ``auth.json`` pool for it (``read_credential_pool`` fallback, applied only
+      when the profile has zero entries for the provider; refreshes write through to root).
+    - ``needs credential``: neither exists.
+    &quot;&quot;&quot;
+    if model and base_url and urlsplit(base_url).hostname in LOOPBACK_HOSTS:
+        return &quot;not required&quot;
+    env = home / &quot;.env&quot;
+    if env.is_file() and env.stat().st_size &gt; 0:
+        return &quot;present&quot;
+    if not model or not provider:
+        return &quot;needs credential&quot;
+    if _pool_has(home / &quot;auth.json&quot;, provider):
+        return &quot;present&quot;
+    if root is not None and root != home and _pool_has(root / &quot;auth.json&quot;, provider):
+        return &quot;borrowed&quot;
+    return &quot;needs credential&quot;
+
+
+def _profile_model(home: Path) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;The model block pinned in the installed profile&#x27;s ``config.yaml``.&quot;&quot;&quot;
+    try:
+        settings = yaml.safe_load((home / &quot;config.yaml&quot;).read_text(encoding=&quot;utf-8&quot;))
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    model = settings.get(&quot;model&quot;) if isinstance(settings, dict) else None
+    return model if isinstance(model, dict) else {}
+
+
+def ledger_tail(path: Path) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;The newest skill-ledger rows, scalar fields only, bounded.&quot;&quot;&quot;
+    try:
+        lines = path.read_text(&quot;utf-8&quot;, errors=&quot;replace&quot;).splitlines()[-LEDGER_ROWS:]
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            rows.append({
+                str(key): value[:200] if isinstance(value, str) else value
+                for key, value in entry.items()
+                if value is None or isinstance(value, (str, int, float, bool))
+            })
+    return rows
+
+
+def profile_state(host: HermesHost, profile: str) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;What the console shows per role profile: install, skills, SOUL, credential, ledger.&quot;&quot;&quot;
+    home = host.profile_dir(profile)
+    if not home.is_dir():
+        return {&quot;installed&quot;: False, &quot;skill_digest&quot;: None, &quot;soul_digest&quot;: None,
+                &quot;credential&quot;: &quot;needs credential&quot;, &quot;ledger&quot;: []}
+    soul = home / &quot;SOUL.md&quot;
+    pinned = _profile_model(home)
+    return {
+        &quot;installed&quot;: True,
+        &quot;skill_digest&quot;: skill_digest(home / &quot;skills&quot;),
+        &quot;soul_digest&quot;: sha256(soul.read_bytes()) if soul.is_file() else None,
+        &quot;credential&quot;: credential(home, root=host.home, provider=pinned.get(&quot;provider&quot;), base_url=pinned.get(&quot;base_url&quot;)),
+        &quot;ledger&quot;: ledger_tail(home / &quot;skills&quot; / LEDGER),
+    }
+
+
+# ---------------------------------------------------------------- ACP client
+
+
+class AcpError(Exception):
+    &quot;&quot;&quot;The agent answered a request with a JSON-RPC error.&quot;&quot;&quot;
+
+    def __init__(self, method: str, error: Any):
+        message = str(error.get(&quot;message&quot;, &quot;&quot;)) if isinstance(error, dict) else str(error)
+        self.code = error.get(&quot;code&quot;) if isinstance(error, dict) else None
+        # Hermes says &quot;turn outcome is unknown ... do not resend&quot; when it lost the turn.
+        self.unknown = &quot;outcome&quot; in message.lower() and &quot;unknown&quot; in message.lower()
+        super().__init__(f&quot;{method}: JSON-RPC error {self.code}: {message[:TAIL_CHARS]}&quot;)
+
+
+class AcpLost(Exception):
+    &quot;&quot;&quot;No answer: the process exited, the transport closed or the deadline passed.&quot;&quot;&quot;
+
+
+class AcpClient:
+    &quot;&quot;&quot;One ``hermes acp`` subprocess. Requests the agent sends to the client are answered
+    by ``on_request(method, params) -&gt; result`` (raise ``LookupError`` for &quot;not offered&quot;).&quot;&quot;&quot;
+
+    def __init__(self, argv: list[str], *, cwd: Path, env: dict[str, str],
+                 on_request: Callable[[str, dict[str, Any]], Any]):
+        self._proc = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=cwd, env=env, start_new_session=True,
+        )
+        self._on_request = on_request
+        self._write_lock = threading.Lock()
+        self._cond = threading.Condition()
+        self._answers: dict[int, dict[str, Any] | None] = {}
+        self._next = 0
+        self._closed = False
+        self._reader = threading.Thread(target=self._read, name=&quot;kos-acp&quot;, daemon=True)
+        self._reader.start()
+
+    @property
+    def returncode(self) -&gt; int | None:
+        return self._proc.poll()
+
+    def request(self, method: str, params: dict[str, Any], timeout: float) -&gt; dict[str, Any]:
+        with self._cond:
+            if self._closed:
+                raise AcpLost(f&quot;{method}: transport closed (exit {self._proc.poll()})&quot;)
+            self._next += 1
+            request_id = self._next
+            self._answers[request_id] = None
+        self._send({&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;id&quot;: request_id, &quot;method&quot;: method, &quot;params&quot;: params})
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while self._answers.get(request_id) is None and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining &lt;= 0:
+                    self._answers.pop(request_id, None)
+                    raise AcpLost(f&quot;{method}: no answer within {timeout:g} s&quot;)
+                self._cond.wait(remaining)
+            answer = self._answers.pop(request_id, None)
+        if answer is None:
+            self._proc.poll()
+            raise AcpLost(f&quot;{method}: transport closed (exit {self._proc.returncode})&quot;)
+        if &quot;error&quot; in answer:
+            raise AcpError(method, answer[&quot;error&quot;])
+        result = answer.get(&quot;result&quot;)
+        return result if isinstance(result, dict) else {}
+
+    def notify(self, method: str, params: dict[str, Any]) -&gt; None:
+        with contextlib.suppress(AcpLost):
+            self._send({&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;method&quot;: method, &quot;params&quot;: params})
+
+    def close(self, grace: float = 2.0) -&gt; None:
+        with contextlib.suppress(OSError, ValueError):
+            self._proc.stdin.close()  # type: ignore[union-attr]
+        try:
+            self._proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            self.kill()
+        self._reader.join(timeout=1)
+
+    def kill(self) -&gt; None:
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            if self._proc.poll() is not None:
+                break
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(self._proc.pid, signum)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self._proc.wait(timeout=1)
+        with contextlib.suppress(OSError, ValueError):
+            self._proc.stdin.close()  # type: ignore[union-attr]
+        self._reader.join(timeout=1)
+
+    def _send(self, message: dict[str, Any]) -&gt; None:
+        data = (json.dumps(message, ensure_ascii=False) + &quot;\n&quot;).encode(&quot;utf-8&quot;)
+        with self._write_lock:
+            try:
+                self._proc.stdin.write(data)  # type: ignore[union-attr]
+                self._proc.stdin.flush()  # type: ignore[union-attr]
+            except (OSError, ValueError) as error:
+                raise AcpLost(f&quot;transport closed: {error}&quot;) from error
+
+    def _read(self) -&gt; None:
+        stdout = self._proc.stdout
+        assert stdout is not None
+        try:
+            while line := stdout.readline():
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue  # not protocol output
+                if not isinstance(message, dict):
+                    continue
+                if &quot;method&quot; in message:
+                    if &quot;id&quot; in message:
+                        self._answer(message)
+                    continue  # notifications (session/update) carry nothing the Owner relies on
+                with self._cond:
+                    if message.get(&quot;id&quot;) in self._answers:
+                        self._answers[message[&quot;id&quot;]] = message
+                        self._cond.notify_all()
+        finally:
+            with self._cond:
+                self._closed = True
+                self._cond.notify_all()
+
+    def _answer(self, message: dict[str, Any]) -&gt; None:
+        params = message.get(&quot;params&quot;) if isinstance(message.get(&quot;params&quot;), dict) else {}
+        try:
+            reply = {&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;id&quot;: message[&quot;id&quot;], &quot;result&quot;: self._on_request(str(message[&quot;method&quot;]), params)}
+        except LookupError:
+            reply = {&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;id&quot;: message[&quot;id&quot;],
+                     &quot;error&quot;: {&quot;code&quot;: -32601, &quot;message&quot;: f&quot;{message[&#x27;method&#x27;]} is not offered by KnowledgeOS&quot;}}
+        with contextlib.suppress(AcpLost):
+            self._send(reply)
+
+
+# ---------------------------------------------------------------- installation
+
+
+def _yaml(data: dict[str, Any], source: str) -&gt; str:
+    header = f&quot;# Generated by `knowledgeos install` from {source}. Edit the source, not this file.\n&quot;
+    return header + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+
+
+def _distribution(profile: str, description: str, owned: list[str], files: dict[str, str]) -&gt; dict[str, str]:
+    manifest = distribution_manifest(profile, description, owned, files)
+    return {&quot;distribution.yaml&quot;: _yaml(manifest, &quot;KnowledgeOS source declarations&quot;), **files}
+
+
+def _write_tree(target: Path, files: dict[str, str]) -&gt; None:
+    &quot;&quot;&quot;Regenerate ``target`` with exactly ``files``. The path is stable because
+    ``hermes profile update`` re-reads the recorded install source.&quot;&quot;&quot;
+    staging = target.with_name(f&quot;.{target.name}.staging-{os.getpid()}&quot;)
+    shutil.rmtree(staging, ignore_errors=True)
+    for rel, content in files.items():
+        path = staging / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding=&quot;utf-8&quot;)
+    shutil.rmtree(target, ignore_errors=True)
+    staging.rename(target)
+
+
+def _distributions(config: OwnerConfig) -&gt; Path:
+    return config.runtime / &quot;hermes&quot; / &quot;distributions&quot;
+
+
+def _tail(data: bytes) -&gt; str:
+    return data.decode(&quot;utf-8&quot;, &quot;replace&quot;).strip()[-TAIL_CHARS:]
+
+
+def _execute(host: HermesHost, argv: list[str], dry_run: bool) -&gt; dict[str, Any]:
+    if dry_run:
+        return {&quot;status&quot;: &quot;planned&quot;}
+    try:
+        result = host.run(argv)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {&quot;status&quot;: &quot;failed&quot;, &quot;error&quot;: str(error)}
+    if result.returncode == 0:
+        return {&quot;status&quot;: &quot;done&quot;}
+    return {&quot;status&quot;: &quot;failed&quot;, &quot;error&quot;: f&quot;exit {result.returncode}: {_tail(result.stderr or result.stdout)}&quot;}
+
+
+def _install(host: HermesHost, profile: str, distribution: Path, dry_run: bool) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;``profile install`` for a new profile, ``profile update --force-config`` for an existing
+    one (declared configuration wins; user-owned memories, skills and credentials stay).&quot;&quot;&quot;
+    existing = host.profile_dir(profile).is_dir()
+    if existing:
+        argv = host.argv(&quot;profile&quot;, &quot;update&quot;, profile, &quot;--force-config&quot;, &quot;-y&quot;)
+    else:
+        argv = host.argv(&quot;profile&quot;, &quot;install&quot;, str(distribution), &quot;--name&quot;, profile, &quot;-y&quot;)
+    entry = {&quot;profile&quot;: profile, &quot;action&quot;: &quot;update&quot; if existing else &quot;install&quot;,
+             &quot;distribution&quot;: str(distribution), &quot;command&quot;: argv}
+    entry.update(_execute(host, argv, dry_run))
+    return entry
+
+
+def _roles_document(config: OwnerConfig) -&gt; dict[str, Any]:
+    path = config.root / &quot;config&quot; / &quot;roles.json&quot;
+    try:
+        document = json.loads(path.read_text(encoding=&quot;utf-8&quot;))
+    except (OSError, ValueError) as error:
+        raise ConfigError(f&quot;cannot read {path}: {error}&quot;) from error
+    if not isinstance(document, dict) or not isinstance(document.get(&quot;roles&quot;), dict):
+        raise ConfigError(&quot;config/roles.json needs a roles object&quot;)
+    return document
+
+
+def role_files(config: OwnerConfig, role: str, declared: dict[str, Any], common: str) -&gt; dict[str, str]:
+    &quot;&quot;&quot;``SOUL.md`` (COMMON + role SOUL) and ``config.yaml`` with the pinned model route, its
+    optional endpoint (``base_url``, ``ollama_num_ctx``) and ``reasoning_effort``.&quot;&quot;&quot;
+    try:
+        model = model_settings(declared)
+    except ValueError as error:
+        raise ConfigError(f&quot;role {role} {error}&quot;) from error
+    settings = {&quot;model&quot;: model[&quot;model&quot;], **profile_settings(learning=True, disabled_toolsets=DISABLED_TOOLSETS)}
+    settings[&quot;agent&quot;].update(model.get(&quot;agent&quot;, {}))
+    soul = (config.root / declared[&quot;soul&quot;]).read_text(encoding=&quot;utf-8&quot;)
+    files = {&quot;SOUL.md&quot;: soul_document(common, soul), &quot;config.yaml&quot;: _yaml(settings, &quot;config/roles.json&quot;)}
+    return _distribution(declared[&quot;profile&quot;], f&quot;KnowledgeOS {role} role&quot;, ROLE_OWNED, files)
+
+
+def install_profiles(config: OwnerConfig, host: HermesHost, *, dry_run: bool = False) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Generate and install one profile per model role in ``config/roles.json``, then the
+    ``kos-ops`` profile that only sends Discord notices.&quot;&quot;&quot;
+    document = _roles_document(config)
+    common = (config.root / document[&quot;common&quot;]).read_text(encoding=&quot;utf-8&quot;)
+    entries = []
+    for role, declared in sorted(document[&quot;roles&quot;].items()):
+        target = _distributions(config) / declared[&quot;profile&quot;]
+        _write_tree(target, role_files(config, role, declared, common))
+        entry = {&quot;role&quot;: role, **_install(host, declared[&quot;profile&quot;], target, dry_run)}
+        provider = declared[&quot;model_route&quot;].split(&quot;/&quot;, 1)[0]
+        entry[&quot;credential&quot;] = credential(host.profile_dir(declared[&quot;profile&quot;]), root=host.home, provider=provider,
+                                         base_url=declared.get(&quot;base_url&quot;))
+        entries.append(entry)
+    operations = _install_operations(config, host, document, dry_run)
+    return {&quot;target&quot;: &quot;profiles&quot;, &quot;dry_run&quot;: dry_run, &quot;hermes_home&quot;: str(host.home), &quot;profiles&quot;: entries,
+            &quot;operations&quot;: operations,
+            &quot;ok&quot;: all(entry[&quot;status&quot;] != &quot;failed&quot; for entry in [*entries, operations])}
+
+
+def _install_operations(config: OwnerConfig, host: HermesHost, document: dict[str, Any], dry_run: bool) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;The ``kos-ops`` profile runs no model and no scheduler. It is parked so its Discord token
+    cannot start an inbound adapter; the Owner only calls ``hermes -p kos-ops send``.&quot;&quot;&quot;
+    profile = (document.get(&quot;operations_profile&quot;) or {}).get(&quot;profile&quot;)
+    if not isinstance(profile, str) or not profile:
+        raise ConfigError(&quot;config/roles.json needs operations_profile.profile&quot;)
+    files = {&quot;config.yaml&quot;: _yaml(profile_settings(learning=False, disabled_toolsets=DISABLED_TOOLSETS), &quot;config/roles.json&quot;),
+             &quot;gateway.parked&quot;: &quot;KnowledgeOS outbound-only: the gateway stays parked; the Owner only runs `hermes -p kos-ops send`.\n&quot;}
+    target = _distributions(config) / profile
+    _write_tree(target, _distribution(profile, &quot;KnowledgeOS outbound Discord delivery (no model)&quot;, OPS_OWNED, files))
+    entry = _install(host, profile, target, dry_run)
+    entry[&quot;credential&quot;] = credential(host.profile_dir(profile), model=False)
+    return entry
+
+
+# ---------------------------------------------------------------- notifier
+
+
+def render_notice(notice: dict[str, Any]) -&gt; str:
+    &quot;&quot;&quot;Plain text of a composed notice: title, lines, links. Nothing is added or decided.&quot;&quot;&quot;
+    parts = [notice.get(&quot;title&quot;), *notice.get(&quot;lines&quot;, []), *notice.get(&quot;links&quot;, [])]
+    return &quot;\n&quot;.join(str(part) for part in parts if part)
+
+
+def send_outcome(returncode: int, stdout: bytes) -&gt; str:
+    &quot;&quot;&quot;Exit 0 with Hermes success/skipped is delivered; exit 1 with a parsed failure
+    is not delivered; malformed, contradictory or missing receipts are unknown.&quot;&quot;&quot;
+    text = stdout.decode(&quot;utf-8&quot;, &quot;replace&quot;).strip()
+    payload: Any = None
+    for candidate in (text, text.splitlines()[-1] if text else &quot;&quot;):
+        try:
+            payload = json.loads(candidate)
+            break
+        except ValueError:
+            continue
+    if not isinstance(payload, dict):
+        return &quot;unknown&quot;
+    if returncode == 0 and (payload.get(&quot;success&quot;) is True or payload.get(&quot;skipped&quot;) is True) and not payload.get(&quot;error&quot;):
+        return &quot;delivered&quot;
+    if returncode == 1 and payload.get(&quot;success&quot;) is not True and (payload.get(&quot;error&quot;) or payload.get(&quot;success&quot;) is False):
+        return &quot;not_delivered&quot;
+    return &quot;unknown&quot;
+
+
+class SendNotifier:
+    &quot;&quot;&quot;The Owner&#x27;s notifier (``owner.post_notice``) through ``hermes -p kos-ops send``. One
+    attempt per notice; Owner settles unknown deliveries and never re-sends them.&quot;&quot;&quot;
+
+    def __init__(self, host: HermesHost, channel: str, *, timeout: float = 10.0, profile: str = OPS_PROFILE):
+        if not CHANNEL_RE.match(channel):
+            raise ConfigError(&quot;C8.discord_channel must be a numeric Discord channel ID, optionally :&lt;thread ID&gt;&quot;)
+        self.host = host
+        self.timeout = timeout
+        self.argv = host.argv(&quot;send&quot;, &quot;--to&quot;, f&quot;discord:{channel}&quot;, &quot;--json&quot;, &quot;--file&quot;, &quot;-&quot;, profile=profile)
+
+    def __call__(self, notice: dict[str, Any]) -&gt; str:
+        try:
+            result = self.host.run(self.argv, data=render_notice(notice).encode(&quot;utf-8&quot;), timeout=self.timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            return &quot;unknown&quot;
+        return send_outcome(result.returncode, result.stdout)
+
+
+def notifier_from_config(config: OwnerConfig, host: HermesHost | None) -&gt; SendNotifier | None:
+    &quot;&quot;&quot;The default C8 notifier: Hermes ``send`` to ``C8.discord_channel`` unless a custom
+    ``C8.notifier_command`` is configured (C8 runs that one itself).&quot;&quot;&quot;
+    settings = {**Catalog(config.root).settings(&quot;C8&quot;), **config.settings.get(&quot;C8&quot;, {})}
+    channel = settings.get(&quot;discord_channel&quot;)
+    if settings.get(&quot;notifier_command&quot;) or host is None or not channel:
+        return None
+    return SendNotifier(host, str(channel), timeout=float(settings.get(&quot;notifier_timeout_seconds&quot;, 10)))</code></pre></main></body></html>

@@ -1,0 +1,70 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/scheduler.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/scheduler.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>a3e0bddca54d1933b2fe558e399a86cf21389391d25b60b20883208d6b970d2f</code></p><pre><code>&quot;&quot;&quot;Job schedule slots (C7): a five-field cron expression limited to minute and hour fields.
+
+Day-of-month, month and weekday must be ``*``: every declared job runs hourly or daily.
+Times are Asia/Seoul wall-clock times, the Owner&#x27;s time zone.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+
+from .util import SEOUL
+
+PART = re.compile(r&quot;^(?:\*|(\d+)(?:-(\d+))?)(?:/(\d+))?$&quot;)
+
+
+def _field(text: str, low: int, high: int, expression: str) -&gt; set[int]:
+    values: set[int] = set()
+    for part in text.split(&quot;,&quot;):
+        match = PART.match(part)
+        if match is None:
+            raise ValueError(f&quot;unsupported job schedule: {expression}&quot;)
+        first, last, step = match.groups()
+        start = int(first) if first else low
+        end = int(last) if last else high if not first or step else start
+        increment = int(step) if step else 1
+        if not low &lt;= start &lt;= end &lt;= high or increment &lt; 1:
+            raise ValueError(f&quot;unsupported job schedule: {expression}&quot;)
+        values.update(range(start, end + 1, increment))
+    return values
+
+
+class Schedule:
+    &quot;&quot;&quot;The slots of one declared schedule, such as ``30 * * * *`` or ``0 6 * * *``.&quot;&quot;&quot;
+
+    def __init__(self, expression: str):
+        fields = expression.split()
+        if len(fields) != 5 or fields[2:] != [&quot;*&quot;, &quot;*&quot;, &quot;*&quot;]:
+            raise ValueError(f&quot;unsupported job schedule: {expression}&quot;)
+        minutes = _field(fields[0], 0, 59, expression)
+        hours = _field(fields[1], 0, 23, expression)
+        self._times = sorted((hour, minute) for hour in hours for minute in minutes)
+
+    def latest(self, now: datetime) -&gt; datetime:
+        &quot;&quot;&quot;The most recent slot at or before ``now``.&quot;&quot;&quot;
+        local = now.astimezone(SEOUL)
+        for back in (0, 1):
+            day = (local - timedelta(days=back)).replace(hour=0, minute=0, second=0, microsecond=0)
+            for hour, minute in reversed(self._times):
+                slot = day.replace(hour=hour, minute=minute)
+                if slot &lt;= local:
+                    return slot
+        raise AssertionError(&quot;a schedule has a slot every day&quot;)
+
+    def next(self, now: datetime) -&gt; datetime:
+        &quot;&quot;&quot;The first slot after ``now``.&quot;&quot;&quot;
+        local = now.astimezone(SEOUL)
+        for ahead in (0, 1):
+            day = (local + timedelta(days=ahead)).replace(hour=0, minute=0, second=0, microsecond=0)
+            for hour, minute in self._times:
+                slot = day.replace(hour=hour, minute=minute)
+                if slot &gt; local:
+                    return slot
+        raise AssertionError(&quot;a schedule has a slot every day&quot;)</code></pre></main></body></html>

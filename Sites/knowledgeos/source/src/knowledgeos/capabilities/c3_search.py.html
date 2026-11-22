@@ -1,0 +1,152 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c3_search.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c3_search.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>4b685e5f386256dfa8433d731a486896428002a9b15b753458d5ecf48e29f81c</code></p><pre><code>&quot;&quot;&quot;Capability C3 Search: the EmbeddingOfficer (static) keeps the local vector index current.
+
+``index.embed`` (user, or actor ``schedule/embed`` for the C7 ``embed`` job) admits the eligible
+notes that have no current vectors, snapshotted with their exact bytes, plus the embedded
+notes that are gone or no longer eligible. The step chunks the snapshots; the static checks
+confirm eligibility and chunking; the effect sends each chunk to the local embedding service
+and commits the vectors (``knowledgeos.semantic``). A run with nothing to do settles at
+admission with no Work. Each run stops starting notes before the Activity window closes and
+reports what is still pending; the next run continues.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from ..capabilities import Done, Registry, WorkDraft
+from ..engine import EffectContext, StepContext
+from ..owner import Admission, Owner
+from ..policy import effective
+from ..semantic import Pending, SemanticStore, chunk, ineligible_reason, texts_for
+from ..vault import VaultPathError
+
+CAPABILITY = &quot;C3&quot;
+OFFICER = &quot;EmbeddingOfficer&quot;
+ACTIVITY_SECONDS = 120
+SLACK_SECONDS = 10
+
+
+def register(reg: Registry) -&gt; None:
+    reg.command(&quot;index.embed&quot;, admit)
+    reg.officer(OFFICER, step=officer_step, finish=finish)
+    reg.check(&quot;idx.eligible_only&quot;, check_eligible)
+    reg.check(&quot;idx.chunks_cover_body&quot;, check_chunks)
+
+
+def _store(owner: Owner) -&gt; SemanticStore | None:
+    backend = owner.index.semantic_backend
+    return backend if isinstance(backend, SemanticStore) else None
+
+
+def admit(adm: Admission) -&gt; WorkDraft | Done:
+    store = _store(adm.owner)
+    if store is None:
+        adm.refuse(&quot;semantic search is not configured (settings C3.semantic needs ollama_url and model)&quot;)
+    plan = store.plan(adm.owner.index.refresh())
+    targets = plan.embed[: store.max_notes]
+    if not targets and not plan.remove:
+        return Done(
+            outcome={&quot;embedded&quot;: 0, &quot;unchanged&quot;: plan.current, &quot;removed&quot;: 0, &quot;failed&quot;: 0, &quot;pending&quot;: 0,
+                     &quot;model&quot;: store.model},
+            notice=&quot;Semantic index is current&quot;,
+        )
+    return WorkDraft(
+        mode=&quot;embed&quot;,
+        targets=targets,
+        params={&quot;remove&quot;: plan.remove, &quot;unchanged&quot;: plan.current, &quot;deferred&quot;: len(plan.embed) - len(targets)},
+    )
+
+
+def officer_step(ctx: StepContext) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Chunk every admitted snapshot; embedding text and vectors come only from these bytes.&quot;&quot;&quot;
+    notes = [
+        {&quot;path&quot;: item[&quot;path&quot;], &quot;sha&quot;: item[&quot;sha&quot;], &quot;chunks&quot;: [list(span) for span in chunk(ctx.snapshot(item[&quot;path&quot;]))]}
+        for item in ctx.inputs()
+    ]
+    return {&quot;notes&quot;: notes, &quot;remove&quot;: ctx.params[&quot;remove&quot;], &quot;unchanged&quot;: ctx.params[&quot;unchanged&quot;],
+            &quot;deferred&quot;: ctx.params[&quot;deferred&quot;]}
+
+
+def _judgment(target: str | None, ok: bool, reason: str) -&gt; dict[str, Any]:
+    return {&quot;target&quot;: target, &quot;verdict&quot;: &quot;satisfied&quot; if ok else &quot;unmet&quot;, &quot;reason&quot;: reason}
+
+
+def check_eligible(ctx: StepContext, artifact: dict[str, Any]) -&gt; list[dict[str, Any]]:
+    inputs = {item[&quot;path&quot;]: item for item in ctx.inputs()}
+    judgments = []
+    for entry in artifact[&quot;notes&quot;]:
+        path = entry[&quot;path&quot;]
+        item = inputs.get(path)
+        if item is None or item[&quot;sha&quot;] != entry[&quot;sha&quot;]:
+            judgments.append(_judgment(path, False, &quot;planned note is not an admitted snapshot&quot;))
+            continue
+        note = ctx.snapshot(path)
+        reason = ineligible_reason(path, item[&quot;policy&quot;], note.type, note.conflict)
+        if reason is None and path in artifact[&quot;remove&quot;]:
+            reason = &quot;also listed for removal&quot;
+        judgments.append(_judgment(path, reason is None, f&quot;not eligible: {reason}&quot; if reason else &quot;eligible for embedding&quot;))
+    return judgments
+
+
+def check_chunks(ctx: StepContext, artifact: dict[str, Any]) -&gt; list[dict[str, Any]]:
+    inputs = {item[&quot;path&quot;] for item in ctx.inputs()}
+    judgments = []
+    for entry in artifact[&quot;notes&quot;]:
+        path = entry[&quot;path&quot;]
+        ok = path in inputs and entry[&quot;chunks&quot;] == [list(span) for span in chunk(ctx.snapshot(path))]
+        judgments.append(_judgment(path, ok, &quot;chunks match the snapshot&#x27;s body&quot; if ok else &quot;chunks differ from the snapshot&#x27;s body&quot;))
+    return judgments
+
+
+def _eligible_now(owner: Owner, path: str) -&gt; bool:
+    &quot;&quot;&quot;Policy of the note&#x27;s current content, checked immediately before anything is sent.&quot;&quot;&quot;
+    try:
+        note = owner.vault.read(path)
+    except VaultPathError:
+        return False
+    return note is not None and ineligible_reason(
+        path, effective(note), note.type, note.conflict
+    ) is None
+
+
+def _budget_seconds(owner: Owner, store: SemanticStore) -&gt; float:
+    &quot;&quot;&quot;Time to start new notes: the Activity window minus one request timeout and slack.&quot;&quot;&quot;
+    window = int(owner.config.settings.get(&quot;runtime&quot;, {}).get(&quot;activity_timeout_seconds&quot;, ACTIVITY_SECONDS))
+    return max(1.0, window - store.timeout - SLACK_SECONDS)
+
+
+def finish(ctx: EffectContext, artifact: dict[str, Any]) -&gt; Done:
+    owner = ctx.owner
+    store = _store(owner)
+    if store is None:
+        return Done(status=&quot;failed&quot;, notice=&quot;Semantic search is not configured; nothing embedded&quot;)
+    pending = []
+    for entry in artifact[&quot;notes&quot;]:
+        spans = [(start, end) for start, end in entry[&quot;chunks&quot;]]
+        pending.append(Pending(entry[&quot;path&quot;], entry[&quot;sha&quot;], spans, texts_for(ctx.snapshot(entry[&quot;path&quot;]), spans)))
+    counts = store.apply(
+        pending,
+        artifact[&quot;remove&quot;],
+        deadline=time.monotonic() + _budget_seconds(owner, store),
+        allowed=lambda path: _eligible_now(owner, path),
+        guard=ctx._guard,
+    )
+    error = counts.pop(&quot;error&quot;)
+    counts[&quot;unchanged&quot;] += artifact[&quot;unchanged&quot;]
+    counts[&quot;pending&quot;] += artifact[&quot;deferred&quot;]
+    outcome = {**counts, &quot;model&quot;: store.model}
+    summary = f&quot;{counts[&#x27;embedded&#x27;]} embedded, {counts[&#x27;removed&#x27;]} removed, {counts[&#x27;pending&#x27;]} pending&quot;
+    if error:
+        return Done(
+            status=&quot;failed&quot;,
+            outcome={**outcome, &quot;error&quot;: error},
+            notice=f&quot;Embedding stopped: {error}. {summary}; existing vectors kept; not retried before the next run&quot;,
+        )
+    return Done(outcome=outcome, notice=f&quot;Semantic index updated: {summary}&quot;)</code></pre></main></body></html>

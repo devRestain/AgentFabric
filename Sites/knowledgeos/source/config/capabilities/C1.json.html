@@ -1,0 +1,33 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/capabilities/C1.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>config/capabilities/C1.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>601f0f6d814033f06b11516feb5096c5c6fc169a7516acc13c78c6ba44432946</code></p><pre><code>{
+  &quot;id&quot;: &quot;C1&quot;, &quot;name&quot;: &quot;Organize&quot;, &quot;version&quot;: &quot;1&quot;,
+  &quot;target&quot;: {&quot;kind&quot;: &quot;team&quot;, &quot;name&quot;: &quot;curation&quot;, &quot;manager&quot;: &quot;curation_manager&quot;, &quot;pool&quot;: {
+    &quot;scout&quot;: {&quot;runtime&quot;: &quot;static&quot;, &quot;addresses&quot;: [&quot;org.links_read&quot;, &quot;org.tags_marked&quot;]},
+    &quot;classifier&quot;: {&quot;runtime&quot;: &quot;model&quot;, &quot;submission&quot;: &quot;submit_handoff&quot;, &quot;addresses&quot;: [&quot;org.enums_valid&quot;, &quot;org.tags_marked&quot;, &quot;org.classification_supported&quot;]},
+    &quot;linker&quot;: {&quot;runtime&quot;: &quot;model&quot;, &quot;submission&quot;: &quot;submit_handoff&quot;, &quot;addresses&quot;: [&quot;org.links_read&quot;, &quot;org.links_supported&quot;]}
+  }},
+  &quot;evaluation&quot;: {&quot;officer&quot;: &quot;EvalOfficer&quot;, &quot;role&quot;: &quot;eval_officer&quot;, &quot;runtime&quot;: &quot;model&quot;, &quot;profile&quot;: &quot;kos-eval&quot;},
+  &quot;budget&quot;: {&quot;segments&quot;: 2, &quot;producer_invocations&quot;: 6, &quot;same_gap_repeats&quot;: 1},
+  &quot;commands&quot;: {
+    &quot;organize&quot;: {&quot;origins&quot;: [&quot;user&quot;], &quot;params&quot;: {
+      &quot;paths&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 500},
+      &quot;digests&quot;: {&quot;type&quot;: &quot;object&quot;, &quot;values&quot;: &quot;string&quot;, &quot;default&quot;: {}}
+    }},
+    &quot;organize.auto&quot;: {&quot;origins&quot;: [&quot;schedule&quot;], &quot;params&quot;: {}}
+  },
+  &quot;modes&quot;: {&quot;organize&quot;: {&quot;criteria&quot;: [&quot;org.enums_valid&quot;, &quot;org.links_read&quot;, &quot;org.tags_marked&quot;, &quot;org.one_open_proposal&quot;, &quot;org.classification_supported&quot;, &quot;org.links_supported&quot;]}},
+  &quot;criteria&quot;: {
+    &quot;org.enums_valid&quot;: {&quot;runtime&quot;: &quot;static&quot;, &quot;text&quot;: &quot;Every classification uses a valid type and status and every link uses an admitted relation property&quot;},
+    &quot;org.links_read&quot;: {&quot;runtime&quot;: &quot;static&quot;, &quot;text&quot;: &quot;Every link and capture attachment targets evidence read in this Work&quot;},
+    &quot;org.tags_marked&quot;: {&quot;runtime&quot;: &quot;static&quot;, &quot;text&quot;: &quot;Each tag outside the readable existing vocabulary is marked new; existing tags are not marked new&quot;},
+    &quot;org.one_open_proposal&quot;: {&quot;runtime&quot;: &quot;static&quot;, &quot;text&quot;: &quot;There is at most one open proposal per target; an existing proposal is regenerated, never duplicated&quot;},
+    &quot;org.classification_supported&quot;: {&quot;runtime&quot;: &quot;model&quot;, &quot;text&quot;: &quot;Each target&#x27;s classification, title, tags and folder choice is supported by its cited note content&quot;},
+    &quot;org.links_supported&quot;: {&quot;runtime&quot;: &quot;model&quot;, &quot;text&quot;: &quot;Each proposed link or capture attachment is supported by the cited note content; an omitted linker proposes no links&quot;}
+  },
+  &quot;settings&quot;: {&quot;max_candidates&quot;: 5}
+}</code></pre></main></body></html>

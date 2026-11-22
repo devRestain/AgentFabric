@@ -1,0 +1,48 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/hermestrace/local_server.py · HermesTrace 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">HermesTrace</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/hermestrace/local_server.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>7c7a7521593408d910230a161cc3e6c0f3bd644dbae58db1d4a27db0342188da</code></p><pre><code>&quot;&quot;&quot;Explicit local-only HermesTrace InterOps service entrypoint.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+import signal
+from pathlib import Path
+
+from .operating import CoreBoundary, HermesTraceOwnerInbox, InterOpsError, InterOpsServer
+
+
+def main() -&gt; int:
+    parser = argparse.ArgumentParser(
+        description=&quot;Serve the adopted Core InterOps boundary; retained State is never migrated automatically.&quot;)
+    parser.add_argument(&quot;--core&quot;, type=Path, required=True)
+    parser.add_argument(&quot;--state&quot;, type=Path, required=True)
+    parser.add_argument(&quot;--inbox&quot;, type=Path, required=True)
+    parser.add_argument(&quot;--socket&quot;, type=Path, required=True)
+    parser.add_argument(&quot;--credential-file&quot;, type=Path, required=True)
+    options = parser.parse_args()
+    try:
+        core = CoreBoundary(options.core)
+        inbox = HermesTraceOwnerInbox(options.state, options.inbox, core)
+    except InterOpsError as error:
+        parser.exit(2, f&quot;{error.code}: {error}\n&quot;)
+    stopping = False
+
+    def stop(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    with InterOpsServer(options.socket, options.credential_file, inbox) as server:
+        server.timeout = 0.2
+        while not stopping:
+            server.handle_request()
+    return 0
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

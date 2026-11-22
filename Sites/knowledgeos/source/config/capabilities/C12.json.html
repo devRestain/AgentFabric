@@ -1,0 +1,37 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/capabilities/C12.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>config/capabilities/C12.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>fac341329c0a9fa4db35da8a1c7bc8372985d84881fe70624aa3dc4a1f59d6ee</code></p><pre><code>{
+  &quot;id&quot;: &quot;C12&quot;,
+  &quot;name&quot;: &quot;Daily notes&quot;,
+  &quot;version&quot;: &quot;1&quot;,
+  &quot;target&quot;: {&quot;kind&quot;: &quot;officer&quot;, &quot;name&quot;: &quot;DailyOfficer&quot;, &quot;runtime&quot;: &quot;static&quot;},
+  &quot;evaluation&quot;: {&quot;officer&quot;: &quot;EvalOfficer&quot;, &quot;runtime&quot;: &quot;static&quot;},
+  &quot;budget&quot;: {&quot;segments&quot;: 1, &quot;producer_invocations&quot;: 1},
+  &quot;commands&quot;: {
+    &quot;daily.run&quot;: {&quot;origins&quot;: [&quot;user&quot;, &quot;schedule&quot;], &quot;params&quot;: {}}
+  },
+  &quot;modes&quot;: {
+    &quot;daily&quot;: {&quot;criteria&quot;: [&quot;day.carry_exact&quot;]}
+  },
+  &quot;criteria&quot;: {
+    &quot;day.carry_exact&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Every carried item is an open top-level checkbox item of an admitted earlier daily note, today&#x27;s note keeps every existing line in order and only gains carried items, and each source changes only the carried items&#x27; checkbox marks to [&gt;]&quot;
+    }
+  },
+  &quot;settings&quot;: {
+    &quot;folder&quot;: &quot;10_Journal/Daily&quot;,
+    &quot;reminder&quot;: {
+      &quot;greeting&quot;: &quot;좋은 아침이에요. {month}월 {day}일 {weekday}요일, 오늘 챙길 일 {count}가지를 정리해 왔어요.&quot;,
+      &quot;item&quot;: &quot;• {name}&quot;,
+      &quot;due_today&quot;: &quot;• {name} (오늘까지)&quot;,
+      &quot;overdue&quot;: &quot;• {name} (기한이 지났어요)&quot;,
+      &quot;more&quot;: &quot;• 그리고 {count}가지가 더 있어요&quot;,
+      &quot;closing&quot;: &quot;하나씩 천천히 해 봐요. 오늘 다 못 해도 괜찮아요, 남은 일은 내일 노트로 잘 넘겨 둘게요.&quot;
+    }
+  }
+}</code></pre></main></body></html>

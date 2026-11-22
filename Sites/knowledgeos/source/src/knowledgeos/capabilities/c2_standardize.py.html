@@ -1,0 +1,462 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c2_standardize.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c2_standardize.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>47b63c9e19fd3e88a03fe9ab8f6e359a7895305b4f9f0e0df0e3fac46f845862</code></p><pre><code>&quot;&quot;&quot;Capability C2 Standardize: the StandardizationOfficer (static) and its static checks.
+
+Paths (docs/CAPABILITIES.md C2):
+- manual: ``standardize.preview`` -&gt; Work waits as ``awaiting_confirmation`` with the exact
+  planned bytes; ``standardize.confirm`` applies them with exact preimages;
+  ``standardize.cancel`` writes nothing and leaves no change-log entry.
+- batch: ``standardize.batch {path, apply}`` for the CLI ``--dry-run`` / ``--apply``.
+- automatic: ``standardize.auto`` (actor ``schedule/standardize``), the C7 ``standardize``
+  job&#x27;s command: notes whose content changed since the last automatic run, honoring the
+  quiet period; writes are autofix change-log entries.
+
+Every write records preimage and result digests, the exact delta and the preimage blob in
+``changes/&lt;change_id&gt;.json`` for undo (C6).
+
+Rule 9 (closed-set judgment fields) is asked of System One inside the Officer step, only for
+notes whose current policy allows remote model use for the Work&#x27;s origin. Accepted values are
+ordinary planned changes on every path; anything else leaves the field unchanged. A note whose
+question could not be asked because System One failed or the Activity window ran out is not
+settled by the automatic cursor, so the next run asks again.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from ..capabilities import Done, Registry, WorkDraft
+from ..engine import EffectContext, StepContext
+from ..notes import Note, parse
+from ..owner import Admission, Owner
+from ..policy import approved, effective
+from ..standardize import (
+    JUDGED_KEYS,
+    STATUSES,
+    Question,
+    diff,
+    note_skip_reason,
+    path_skip_reason,
+    plan,
+    verify,
+)
+from ..system_one import SystemOneUnavailable, note_input
+from operationkit.canonical import sha256
+
+from ..util import iso, new_id, new_uuid
+from ..vault import VaultPathError
+
+CAPABILITY = &quot;C2&quot;
+OFFICER = &quot;StandardizationOfficer&quot;
+PERMANENT_SKIPS = (&quot;conflict&quot;, &quot;not_utf8&quot;, &quot;invalid_yaml&quot;, &quot;duplicate_id&quot;, &quot;navigation&quot;)
+RETRY_REASONS = (&quot;unavailable&quot;, &quot;deferred&quot;)  # asked again by the next automatic run
+ACTIVITY_SECONDS = 120
+SLACK_SECONDS = 10
+
+
+def register(reg: Registry) -&gt; None:
+    reg.command(&quot;standardize.preview&quot;, admit_preview)
+    reg.command(&quot;standardize.confirm&quot;, admit_confirm)
+    reg.command(&quot;standardize.cancel&quot;, admit_cancel)
+    reg.command(&quot;standardize.batch&quot;, admit_batch)
+    reg.command(&quot;standardize.auto&quot;, admit_auto)
+    reg.officer(OFFICER, step=officer_step, finish=finish)
+    reg.check(&quot;std.skips_respected&quot;, check_skips)
+    reg.check(&quot;std.result_valid&quot;, lambda ctx, artifact: _verified(ctx, artifact, &quot;result_valid&quot;))
+    reg.check(&quot;std.properties_preserved&quot;, lambda ctx, artifact: _verified(ctx, artifact, &quot;properties_preserved&quot;))
+    reg.check(&quot;std.minimal_diff&quot;, lambda ctx, artifact: _verified(ctx, artifact, &quot;minimal_diff&quot;))
+    reg.check(&quot;std.decisions_grounded&quot;, check_decisions)
+    reg.view(&quot;changes&quot;, list_changes, get_change)
+
+
+# ---------------------------------------------------------------- admission
+
+
+def admit_preview(adm: Admission) -&gt; WorkDraft:
+    targets, skipped = adm.resolve(adm.params[&quot;paths&quot;], adm.params[&quot;digests&quot;], strict=False, exclude=path_skip_reason)
+    return WorkDraft(mode=&quot;manual&quot;, targets=targets, skipped=skipped, params={&quot;paths&quot;: adm.params[&quot;paths&quot;]})
+
+
+def admit_batch(adm: Admission) -&gt; WorkDraft:
+    targets, skipped = adm.resolve([adm.params[&quot;path&quot;]], strict=False, exclude=path_skip_reason)
+    return WorkDraft(mode=&quot;batch&quot;, targets=targets, skipped=skipped, params=dict(adm.params))
+
+
+def admit_auto(adm: Admission) -&gt; WorkDraft:
+    &quot;&quot;&quot;Notes whose content differs from what the last automatic run saw, minus the quiet period.&quot;&quot;&quot;
+    owner = adm.owner
+    seen = _cursor(owner)[&quot;seen&quot;]
+    quiet_seconds = 60 * adm.setting(&quot;quiet_period_minutes&quot;, 10)
+    now = owner.clock.now().timestamp()
+    docs = owner.index.refresh()
+    duplicate_ids = set(owner.index.duplicate_ids(docs))
+    targets: list[str] = []
+    skipped: list[dict[str, str]] = []
+    settled: dict[str, str] = {}
+    for path, doc in sorted(docs.items()):
+        if doc.policy == &quot;deny&quot; or path_skip_reason(path) or seen.get(path) == doc.sha:
+            continue
+        if now - doc.mtime &lt; quiet_seconds:
+            skipped.append({&quot;path&quot;: path, &quot;reason&quot;: &quot;quiet_period&quot;})  # reconsidered next run
+        elif reason := Admission.problem(doc, duplicate_ids):
+            skipped.append({&quot;path&quot;: path, &quot;reason&quot;: reason})
+            settled[path] = doc.sha or &quot;&quot;
+        else:
+            targets.append(path)
+    return WorkDraft(mode=&quot;automatic&quot;, targets=targets, skipped=skipped, params={&quot;settled&quot;: settled})
+
+
+def admit_confirm(adm: Admission) -&gt; Done:
+    work = _preview(adm)
+    return adm.owner.engine.resume(work[&quot;work_id&quot;], &quot;confirm&quot;, _confirm, adm.request_id, adm.actor)
+
+
+def admit_cancel(adm: Admission) -&gt; Done:
+    work = _preview(adm)
+    return adm.owner.engine.resume(work[&quot;work_id&quot;], &quot;cancel&quot;, _cancel, adm.request_id, adm.actor)
+
+
+def _preview(adm: Admission) -&gt; dict[str, Any]:
+    work = adm.work(adm.params[&quot;preview_id&quot;])
+    spec = work[&quot;workspec&quot;]
+    if spec[&quot;capability&quot;] != CAPABILITY or spec[&quot;mode&quot;] != &quot;manual&quot;:
+        adm.refuse(f&quot;{adm.params[&#x27;preview_id&#x27;]} is not a standardization preview&quot;)
+    return work
+
+
+# ---------------------------------------------------------------- Officer
+
+
+def officer_step(ctx: StepContext) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Plan every snapshotted input; rule-9 questions go to System One. Results are State blobs.&quot;&quot;&quot;
+    duplicate_ids = set(ctx.owner.index.duplicate_ids())
+    judge = _Judge(ctx)
+    notes: list[dict[str, Any]] = []
+    unchanged: list[str] = []
+    undecided: list[dict[str, str]] = []
+    skipped = list(ctx.workspec[&quot;skipped&quot;])
+    for item in ctx.inputs():
+        path = item[&quot;path&quot;]
+        note = ctx.snapshot(path)
+        uuid = new_uuid()  # one id per note across re-plans
+        rules = {&quot;policy&quot;: item[&quot;policy&quot;], &quot;created&quot;: ctx.first_seen(path), &quot;new_id&quot;: lambda value=uuid: value,
+                 &quot;duplicate_ids&quot;: duplicate_ids}
+        planned = plan(path, note, **rules)
+        decisions: dict[str, str] = {}
+        records: list[dict[str, Any]] = []
+        asked: set[str] = set()
+        # A type decision may raise a status question, so re-plan until nothing new is decided.
+        while pending := [question for question in planned.questions if question.key not in asked]:
+            asked.update(question.key for question in pending)
+            accepted = []
+            for record in judge.ask(path, note, pending):
+                if record[&quot;value&quot;] is None:
+                    undecided.append({&quot;path&quot;: path, &quot;key&quot;: record[&quot;key&quot;], &quot;reason&quot;: record[&quot;reason&quot;]})
+                else:
+                    accepted.append(record)
+            if not accepted:
+                break
+            records.extend(accepted)
+            decisions.update({record[&quot;key&quot;]: record[&quot;value&quot;] for record in accepted})
+            planned = plan(path, note, decisions=decisions, **rules)
+        if planned.skip:
+            skipped.append({&quot;path&quot;: path, &quot;reason&quot;: planned.skip})
+        elif not planned.changed:
+            unchanged.append(path)
+        else:
+            assert planned.result is not None
+            notes.append(
+                {
+                    &quot;path&quot;: path,
+                    &quot;preimage&quot;: item[&quot;sha&quot;],
+                    &quot;result&quot;: ctx.put_blob(planned.result),
+                    &quot;changes&quot;: [change.as_dict() for change in planned.changes],
+                    &quot;diff&quot;: diff(path, note.raw, planned.result),
+                    &quot;decisions&quot;: records,
+                }
+            )
+    return {&quot;mode&quot;: ctx.mode, &quot;notes&quot;: notes, &quot;unchanged&quot;: unchanged, &quot;skipped&quot;: skipped, &quot;undecided&quot;: undecided,
+            &quot;system_one&quot;: judge.state, &quot;min_confidence&quot;: judge.min_confidence}
+
+
+class _Judge:
+    &quot;&quot;&quot;System One for one Officer step: one request per note, stopped after the first failure or
+    when the Activity window is nearly spent.&quot;&quot;&quot;
+
+    def __init__(self, ctx: StepContext):
+        self.ctx = ctx
+        self.system_one = ctx.owner.system_one
+        self.min_confidence = self.system_one.min_confidence if self.system_one else None
+        self.state = &quot;ready&quot; if self.system_one else &quot;unconfigured&quot;
+        window = int(ctx.owner.config.settings.get(&quot;runtime&quot;, {}).get(&quot;activity_timeout_seconds&quot;, ACTIVITY_SECONDS))
+        timeout = float(self.system_one.settings.timeout_seconds) if self.system_one else 0.0
+        self.deadline = time.monotonic() + max(1.0, window - timeout - SLACK_SECONDS)
+
+    def ask(self, path: str, note: Note, questions: list[Question]) -&gt; list[dict[str, Any]]:
+        &quot;&quot;&quot;One record per question: ``{key, before, value, confidence, reason}``; ``value`` is the
+        accepted choice or None.&quot;&quot;&quot;
+        def records(reason: str, answers: dict[str, Any] | None = None) -&gt; list[dict[str, Any]]:
+            out = []
+            for question in questions:
+                answer = (answers or {}).get(question.key)
+                value, why = (self.system_one.accepted(answer, question.ask()) if answers is not None
+                              else (None, reason))
+                out.append({&quot;key&quot;: question.key, &quot;before&quot;: question.current, &quot;value&quot;: value,
+                            &quot;confidence&quot;: (answer or {}).get(&quot;confidence&quot;), &quot;reason&quot;: why})
+            return out
+
+        if self.system_one is None:
+            return records(&quot;unconfigured&quot;)
+        if self.state != &quot;ready&quot;:
+            return records(&quot;unavailable&quot;)
+        if time.monotonic() &gt; self.deadline:
+            return records(&quot;deferred&quot;)
+        if not _sendable(self.ctx, path):
+            return records(&quot;policy&quot;)
+        try:
+            answers = self.system_one.decide(
+                note_input(note, self.system_one.max_input_chars), [question.ask() for question in questions],
+                purpose=&quot;standardize&quot;, ref=self.ctx.work_id)
+        except SystemOneUnavailable as error:
+            self.state = f&quot;unavailable: {error}&quot;
+            return records(&quot;unavailable&quot;)
+        return records(&quot;&quot;, answers)
+
+
+def _sendable(ctx: StepContext, path: str) -&gt; bool:
+    &quot;&quot;&quot;The note&#x27;s current policy is ``approve`` (checked just before sending; a moved, deleted or
+    newly denied note fails closed).&quot;&quot;&quot;
+    try:
+        current = ctx.owner.vault.read(path)
+    except VaultPathError:
+        return False
+    return current is not None and approved(effective(current))
+
+
+def finish(ctx: EffectContext, artifact: dict[str, Any]) -&gt; Done:
+    planned = _planned_outcome(ctx.work_id, artifact)
+    count = len(artifact[&quot;notes&quot;])
+    if ctx.mode == &quot;manual&quot;:
+        if not count:
+            return Done(outcome=planned, notice=_summary(&quot;Nothing to standardize&quot;, artifact))
+        return Done(
+            outcome=planned,
+            notice=_summary(f&quot;{count} note(s) would change; confirm to apply&quot;, artifact),
+            work_status=&quot;awaiting_confirmation&quot;,
+        )
+    if ctx.mode == &quot;batch&quot; and not ctx.params.get(&quot;apply&quot;):
+        return Done(
+            outcome={**planned, &quot;dry_run&quot;: True},
+            notice=_summary(f&quot;Dry run: {count} note(s) would change; nothing written&quot;, artifact),
+        )
+    applied, not_applied = _apply(ctx, artifact, &quot;autofix&quot; if ctx.mode == &quot;automatic&quot; else &quot;batch&quot;)
+    if ctx.mode == &quot;automatic&quot;:
+        settled = dict(ctx.params.get(&quot;settled&quot;, {}))
+        for path in artifact[&quot;unchanged&quot;]:
+            settled[path] = _input_sha(ctx, path) or &quot;&quot;
+        for item in artifact[&quot;skipped&quot;]:
+            if item[&quot;reason&quot;] in PERMANENT_SKIPS and (sha := _input_sha(ctx, item[&quot;path&quot;])):
+                settled[item[&quot;path&quot;]] = sha
+        for entry in artifact[&quot;notes&quot;]:
+            if entry[&quot;path&quot;] in applied:
+                settled[entry[&quot;path&quot;]] = entry[&quot;result&quot;]  # blob key == result sha
+        for item in artifact.get(&quot;undecided&quot;, []):
+            if item[&quot;reason&quot;] in RETRY_REASONS:
+                settled.pop(item[&quot;path&quot;], None)  # its question is asked again next run
+        _advance(ctx.owner, settled)
+    return _applied_done(applied, not_applied, planned)
+
+
+def _confirm(ctx: EffectContext, artifact: dict[str, Any]) -&gt; Done:
+    applied, not_applied = _apply(ctx, artifact, &quot;manual&quot;)
+    return _applied_done(applied, not_applied, {&quot;preview_id&quot;: ctx.work_id})
+
+
+def _cancel(ctx: EffectContext, artifact: dict[str, Any]) -&gt; Done:
+    return Done(
+        outcome={&quot;preview_id&quot;: ctx.work_id, &quot;cancelled&quot;: True},
+        notice=&quot;Preview cancelled; nothing written&quot;,
+        work_status=&quot;cancelled&quot;,
+    )
+
+
+def _apply(ctx: EffectContext, artifact: dict[str, Any], kind: str) -&gt; tuple[list[str], list[dict[str, str]]]:
+    &quot;&quot;&quot;Write each planned result with its exact preimage; log each applied change.&quot;&quot;&quot;
+    applied: list[str] = []
+    not_applied: list[dict[str, str]] = []
+    for entry in artifact[&quot;notes&quot;]:
+        path = entry[&quot;path&quot;]
+        data = ctx.blob(entry[&quot;result&quot;])
+        if not ctx.replace(path, entry[&quot;preimage&quot;], data):
+            not_applied.append({&quot;path&quot;: path, &quot;reason&quot;: &quot;changed since it was read; nothing written&quot;})
+            continue
+        change_id = new_id(&quot;change&quot;)
+        ctx.owner.store.put(
+            &quot;changes&quot;,
+            change_id,
+            {
+                &quot;change_id&quot;: change_id,
+                &quot;kind&quot;: kind,
+                &quot;work_id&quot;: ctx.work_id,
+                &quot;request_id&quot;: ctx.request_id,
+                &quot;path&quot;: path,
+                &quot;note_id&quot;: parse(path, data).note_id,
+                &quot;preimage_sha&quot;: entry[&quot;preimage&quot;],
+                &quot;preimage_blob&quot;: entry[&quot;preimage&quot;],
+                &quot;result_sha&quot;: sha256(data),
+                &quot;result_blob&quot;: entry[&quot;result&quot;],
+                &quot;delta&quot;: {&quot;changes&quot;: entry[&quot;changes&quot;], &quot;diff&quot;: entry[&quot;diff&quot;], &quot;decisions&quot;: entry.get(&quot;decisions&quot;, [])},
+                &quot;at&quot;: iso(ctx.clock.now()),
+                &quot;undone_at&quot;: None,
+            },
+        )
+        applied.append(path)
+    return applied, not_applied
+
+
+def _applied_done(applied: list[str], not_applied: list[dict[str, str]], outcome: dict[str, Any]) -&gt; Done:
+    outcome = {**outcome, &quot;applied&quot;: applied, &quot;not_applied&quot;: not_applied}
+    if not_applied:
+        changed = &quot;, &quot;.join(item[&quot;path&quot;] for item in not_applied)
+        return Done(
+            status=&quot;unmet&quot;,
+            outcome=outcome,
+            notice=f&quot;Applied {len(applied)}; not written because the note changed: {changed}. Preview again.&quot;,
+        )
+    return Done(outcome=outcome, notice=f&quot;Standardized {len(applied)} note(s)&quot;)
+
+
+def _planned_outcome(work_id: str, artifact: dict[str, Any]) -&gt; dict[str, Any]:
+    return {
+        &quot;preview_id&quot;: work_id,
+        &quot;notes&quot;: [
+            {&quot;path&quot;: entry[&quot;path&quot;], &quot;changes&quot;: entry[&quot;changes&quot;], &quot;diff&quot;: entry[&quot;diff&quot;],
+             &quot;decisions&quot;: entry.get(&quot;decisions&quot;, [])}
+            for entry in artifact[&quot;notes&quot;]
+        ],
+        &quot;skipped&quot;: artifact[&quot;skipped&quot;],
+        &quot;unchanged&quot;: len(artifact[&quot;unchanged&quot;]),
+        &quot;undecided&quot;: artifact.get(&quot;undecided&quot;, []),
+        &quot;system_one&quot;: artifact.get(&quot;system_one&quot;, &quot;unconfigured&quot;),
+    }
+
+
+def _summary(text: str, artifact: dict[str, Any]) -&gt; str:
+    skipped = len(artifact[&quot;skipped&quot;])
+    text = f&quot;{text}; {skipped} skipped&quot; if skipped else text
+    state = artifact.get(&quot;system_one&quot;, &quot;unconfigured&quot;)
+    return f&quot;{text}; System One {state}&quot; if state.startswith(&quot;unavailable&quot;) else text
+
+
+def _input_sha(ctx: StepContext, path: str) -&gt; str | None:
+    return next((item[&quot;sha&quot;] for item in ctx.inputs() if item[&quot;path&quot;] == path), None)
+
+
+# ---------------------------------------------------------------- automatic cursor
+
+
+def _cursor(owner: Owner) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Content digests the automatic path last settled per path (``standardize_seen.jsonl``).&quot;&quot;&quot;
+
+    def load() -&gt; dict[str, Any]:
+        seen: dict[str, str] = {}
+        for entry in owner.store.read_stream(&quot;standardize_seen&quot;):
+            seen[entry[&quot;path&quot;]] = entry[&quot;sha&quot;]
+        return {&quot;seen&quot;: seen, &quot;lock&quot;: threading.Lock()}
+
+    return owner.cache(&quot;C2.cursor&quot;, load)
+
+
+def _advance(owner: Owner, settled: dict[str, str]) -&gt; None:
+    cursor = _cursor(owner)
+    with cursor[&quot;lock&quot;]:
+        for path, sha in sorted(settled.items()):
+            if cursor[&quot;seen&quot;].get(path) != sha:
+                cursor[&quot;seen&quot;][path] = sha
+                owner.store.append(&quot;standardize_seen&quot;, {&quot;path&quot;: path, &quot;sha&quot;: sha})
+
+
+# ---------------------------------------------------------------- static EvalOfficer checks
+
+
+def _judgment(target: str | None, ok: bool, reason: str) -&gt; dict[str, Any]:
+    return {&quot;target&quot;: target, &quot;verdict&quot;: &quot;satisfied&quot; if ok else &quot;unmet&quot;, &quot;reason&quot;: reason}
+
+
+def check_skips(ctx: StepContext, artifact: dict[str, Any]) -&gt; list[dict[str, Any]]:
+    duplicate_ids = set(ctx.owner.index.duplicate_ids())
+    policies = {item[&quot;path&quot;]: item for item in ctx.inputs()}
+    judgments = []
+    for entry in artifact[&quot;notes&quot;]:
+        path = entry[&quot;path&quot;]
+        item = policies.get(path)
+        if item is None or item[&quot;sha&quot;] != entry[&quot;preimage&quot;]:
+            judgments.append(_judgment(path, False, &quot;planned write is not for an admitted snapshot&quot;))
+            continue
+        reason = path_skip_reason(path) or note_skip_reason(ctx.snapshot(path), item[&quot;policy&quot;], duplicate_ids)
+        judgments.append(_judgment(path, reason is None, reason or &quot;eligible&quot;))
+    return judgments
+
+
+def _verified(ctx: StepContext, artifact: dict[str, Any], aspect: str) -&gt; list[dict[str, Any]]:
+    memo = ctx.memo.setdefault(&quot;c2.verify&quot;, {})
+    judgments = []
+    for entry in artifact[&quot;notes&quot;]:
+        path = entry[&quot;path&quot;]
+        if path not in memo:
+            changed = [change[&quot;key&quot;] for change in entry[&quot;changes&quot;]]
+            memo[path] = verify(path, ctx.snapshot(path), ctx.blob(entry[&quot;result&quot;]), changed)
+        problem = memo[path][aspect]
+        judgments.append(_judgment(path, problem is None, problem or &quot;ok&quot;))
+    return judgments
+
+
+def check_decisions(ctx: StepContext, artifact: dict[str, Any]) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;Every System One change is an offered value of a judged field, matches an accepted answer
+    at or above the recorded confidence threshold, and its note was sendable for the Work origin.&quot;&quot;&quot;
+    policies = {item[&quot;path&quot;]: item[&quot;policy&quot;] for item in ctx.inputs()}
+    threshold = artifact.get(&quot;min_confidence&quot;)
+    judgments = []
+    for entry in artifact[&quot;notes&quot;]:
+        path = entry[&quot;path&quot;]
+        judged = [change for change in entry[&quot;changes&quot;] if change[&quot;rule&quot;] == &quot;system_one&quot;]
+        if not judged:
+            continue
+        note_type = parse(path, ctx.blob(entry[&quot;result&quot;])).type
+        records = {record[&quot;key&quot;]: record for record in entry.get(&quot;decisions&quot;, [])}
+        problem = None
+        if not approved(policies.get(path, &quot;deny&quot;)):
+            problem = &quot;a System One value was decided for a note whose policy is deny&quot;
+        for change in judged:
+            record = records.get(change[&quot;key&quot;])
+            if problem:
+                break
+            if change[&quot;key&quot;] not in JUDGED_KEYS or (change[&quot;key&quot;] == &quot;status&quot; and note_type not in STATUSES) \
+                    or change[&quot;after&quot;] not in Question(change[&quot;key&quot;], None, note_type).choices():
+                problem = f&quot;{change[&#x27;key&#x27;]} is not a System One field with {change[&#x27;after&#x27;]!r} on offer&quot;
+            elif record is None or record[&quot;value&quot;] != change[&quot;after&quot;] or threshold is None \
+                    or not isinstance(record.get(&quot;confidence&quot;), (int, float)) or record[&quot;confidence&quot;] &lt; threshold:
+                problem = f&quot;{change[&#x27;key&#x27;]} has no accepted System One answer at confidence {threshold}&quot;
+        judgments.append(_judgment(path, problem is None, problem or &quot;grounded&quot;))
+    return judgments
+
+
+# ---------------------------------------------------------------- read view
+
+
+def list_changes(owner: Owner, query: dict[str, str]) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;Change log, newest first; ``?path=`` filters by note path. Diffs are in the detail view.&quot;&quot;&quot;
+    path = query.get(&quot;path&quot;)
+    records = [record for record in owner.store.list(&quot;changes&quot;) if path is None or record[&quot;path&quot;] == path]
+    records.sort(key=lambda record: (record[&quot;at&quot;], record[&quot;change_id&quot;]), reverse=True)
+    return [{key: value for key, value in record.items() if key != &quot;delta&quot;} for record in records]
+
+
+def get_change(owner: Owner, change_id: str) -&gt; dict[str, Any] | None:
+    return owner.store.get(&quot;changes&quot;, change_id)</code></pre></main></body></html>

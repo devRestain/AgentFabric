@@ -1,0 +1,329 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/cli.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/cli.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>ab4f674b1eee8e87093cda7ce68bbce66739987850276e1de57031a6b6229521</code></p><pre><code>&quot;&quot;&quot;``knowledgeos`` CLI (Blueprint §3.3). Except ``serve`` and source-distribution
+installation, commands call the running Owner over its loopback ExOps API.
+
+Endpoint: ``--endpoint``, else the ``--config`` file&#x27;s host and port, else
+``$KNOWLEDGEOS_ENDPOINT``, else ``http://127.0.0.1:8765``.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import signal
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any
+
+from .config import DEFAULT_PORT, ConfigError, load
+
+TERMINAL = (&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;refused&quot;, &quot;cancelled&quot;, &quot;unknown&quot;)
+
+
+class CliError(Exception):
+    pass
+
+
+class Client:
+    def __init__(self, endpoint: str, timeout: float = 30.0):
+        self.endpoint = endpoint.rstrip(&quot;/&quot;)
+        self.timeout = timeout
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(self, method: str, path: str, body: dict[str, Any] | None = None) -&gt; tuple[int, Any]:
+        data = None if body is None else json.dumps(body).encode(&quot;utf-8&quot;)
+        headers = {} if data is None else {&quot;Content-Type&quot;: &quot;application/json&quot;}
+        request = urllib.request.Request(self.endpoint + path, data=data, method=method, headers=headers)
+        try:
+            with self._opener.open(request, timeout=self.timeout) as response:
+                return response.status, _decode(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, _decode(error.read())
+        except (urllib.error.URLError, OSError) as error:
+            raise CliError(f&quot;cannot reach the Owner at {self.endpoint}: {error}&quot;) from error
+
+    def request(
+        self, command: str, params: dict[str, Any], actor: str | None = None, wait: float = 600.0
+    ) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Submit a request and poll its receipt until it settles.&quot;&quot;&quot;
+        body: dict[str, Any] = {&quot;request_id&quot;: str(uuid.uuid4()), &quot;command&quot;: command, &quot;params&quot;: params}
+        if actor:
+            body[&quot;actor&quot;] = actor
+        status, receipt = self.call(&quot;POST&quot;, &quot;/api/requests&quot;, body)
+        if status not in (200, 202) or not isinstance(receipt, dict):
+            raise CliError(f&quot;request rejected ({status}): {receipt}&quot;)
+        return self.poll(body[&quot;request_id&quot;], receipt, wait)
+
+    def poll(self, request_id: str, receipt: dict[str, Any] | None = None, wait: float = 600.0) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Poll a receipt until it settles.&quot;&quot;&quot;
+        deadline = time.monotonic() + wait
+        while receipt is None or receipt.get(&quot;status&quot;) not in TERMINAL:
+            if receipt is not None and time.monotonic() &gt; deadline:
+                raise CliError(f&quot;request {request_id} is still {receipt.get(&#x27;status&#x27;)}; check it later&quot;)
+            if receipt is not None:
+                time.sleep(0.1)
+            status, receipt = self.call(&quot;GET&quot;, f&quot;/api/requests/{request_id}&quot;)
+            if status != 200:
+                raise CliError(f&quot;receipt lookup failed ({status})&quot;)
+        return receipt
+
+
+def _decode(data: bytes) -&gt; Any:
+    try:
+        return json.loads(data or b&quot;null&quot;)
+    except json.JSONDecodeError:
+        return {&quot;error&quot;: data.decode(&quot;utf-8&quot;, &quot;replace&quot;)[:200]}
+
+
+def _print_json(value: Any) -&gt; None:
+    print(json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def _endpoint(args: argparse.Namespace) -&gt; str:
+    if args.endpoint:
+        return args.endpoint
+    if args.config:
+        return load(args.config).endpoint
+    return os.environ.get(&quot;KNOWLEDGEOS_ENDPOINT&quot;, f&quot;http://127.0.0.1:{DEFAULT_PORT}&quot;)
+
+
+def _value(value: Any) -&gt; str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- commands
+
+
+def cmd_serve(args: argparse.Namespace) -&gt; int:
+    from .exops import create_server
+    from .hermes import host_from_config, notifier_from_config
+    from .owner import Owner
+    from .roles import HermesRunner
+
+    logging.basicConfig(level=logging.INFO, format=&quot;%(asctime)s %(name)s %(levelname)s %(message)s&quot;)
+    config = load(args.config)
+    host = host_from_config(config)
+    runner = HermesRunner(host, config.runtime, config.endpoint) if host else None
+    owner = Owner(config, runner=runner, notifier=notifier_from_config(config, host))
+    try:
+        exops = create_server(owner).start()
+    except BaseException:
+        owner.close()
+        raise
+    if runner is not None:
+        runner.owner_url = exops.url
+    stop = threading.Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, lambda *_: stop.set())
+    print(f&quot;KnowledgeOS ExOps listening on {exops.url}&quot;, flush=True)
+    try:
+        stop.wait()
+    finally:
+        owner.close()
+        exops.stop()
+    return 0
+
+
+def cmd_health(args: argparse.Namespace, client: Client) -&gt; int:
+    status, health = client.call(&quot;GET&quot;, &quot;/api/health&quot;)
+    _print_json(health)
+    return 0 if status == 200 and health.get(&quot;healthy&quot;) else 1
+
+
+def _embed(client: Client) -&gt; int:
+    &quot;&quot;&quot;Run ``index.embed`` Works until none is pending. Each run is bounded by the Activity
+    window, so a large first embedding takes several; it stops when a run makes no progress.&quot;&quot;&quot;
+    totals = {&quot;embedded&quot;: 0, &quot;removed&quot;: 0}
+    while True:
+        receipt = client.request(&quot;index.embed&quot;, {})
+        outcome = receipt.get(&quot;outcome&quot;) or {}
+        for key in totals:
+            totals[key] += outcome.get(key, 0)
+        progress = outcome.get(&quot;embedded&quot;, 0) or outcome.get(&quot;removed&quot;, 0)
+        if receipt[&quot;status&quot;] != &quot;completed&quot; or not outcome.get(&quot;pending&quot;) or not progress:
+            break
+    _print_json({
+        **totals, &quot;unchanged&quot;: outcome.get(&quot;unchanged&quot;, 0), &quot;pending&quot;: outcome.get(&quot;pending&quot;, 0),
+        &quot;failed&quot;: outcome.get(&quot;failed&quot;, 0), &quot;model&quot;: outcome.get(&quot;model&quot;), &quot;status&quot;: receipt[&quot;status&quot;],
+        &quot;notice&quot;: receipt.get(&quot;notice&quot;),
+    })
+    return 0 if receipt[&quot;status&quot;] == &quot;completed&quot; else 1
+
+
+def cmd_index(args: argparse.Namespace, client: Client) -&gt; int:
+    if args.action == &quot;rebuild&quot;:
+        status, result = client.call(&quot;POST&quot;, &quot;/api/index/rebuild&quot;, {})
+        _print_json(result)
+        return 0 if status == 200 else 1
+    if args.action == &quot;embed&quot;:
+        return _embed(client)
+    status, result = client.call(&quot;GET&quot;, &quot;/api/index/verify&quot;)
+    _print_json(result)
+    return 0 if status == 200 and result.get(&quot;ok&quot;) else 1
+
+
+def cmd_vault_check(args: argparse.Namespace, client: Client) -&gt; int:
+    status, result = client.call(&quot;GET&quot;, &quot;/api/vault-check&quot;)
+    _print_json(result)
+    if status != 200:
+        return 1
+    return 1 if result[&quot;invalid_yaml&quot;] or result[&quot;conflicts&quot;] or result[&quot;duplicate_ids&quot;] else 0
+
+
+def cmd_standardize(args: argparse.Namespace, client: Client) -&gt; int:
+    receipt = client.request(&quot;standardize.batch&quot;, {&quot;path&quot;: args.path, &quot;apply&quot;: bool(args.apply)})
+    outcome = receipt.get(&quot;outcome&quot;) or {}
+    for note in outcome.get(&quot;notes&quot;, []):
+        print(note[&quot;path&quot;])
+        for change in note[&quot;changes&quot;]:
+            print(f&quot;  {change[&#x27;key&#x27;]}: {_value(change[&#x27;before&#x27;])} -&gt; {_value(change[&#x27;after&#x27;])} ({change[&#x27;rule&#x27;]})&quot;)
+        for line in note[&quot;diff&quot;].splitlines():
+            print(f&quot;    {line}&quot;)
+    for item in outcome.get(&quot;skipped&quot;, []):
+        print(f&quot;skipped {item[&#x27;path&#x27;]}: {item[&#x27;reason&#x27;]}&quot;)
+    for item in outcome.get(&quot;not_applied&quot;, []):
+        print(f&quot;not written {item[&#x27;path&#x27;]}: {item[&#x27;reason&#x27;]}&quot;)
+    if args.dry_run:
+        print(&quot;dry run: nothing written&quot;)
+    print(f&quot;{receipt[&#x27;status&#x27;]}: {receipt.get(&#x27;notice&#x27;) or &#x27;&#x27;}&quot;)
+    return 0 if receipt[&quot;status&quot;] == &quot;completed&quot; else 1
+
+
+def cmd_work(args: argparse.Namespace, client: Client) -&gt; int:
+    status, work = client.call(&quot;GET&quot;, f&quot;/api/works/{args.work_id}&quot;)
+    if status != 200:
+        print(f&quot;knowledgeos: no Work {args.work_id}&quot;, file=sys.stderr)
+        return 1
+    _print_json(work)
+    return 0
+
+
+def cmd_job(args: argparse.Namespace, client: Client) -&gt; int:
+    &quot;&quot;&quot;Trigger a job, then follow its separately admitted execution request.&quot;&quot;&quot;
+    trigger = client.request(&quot;job.run&quot;, {&quot;job&quot;: args.job}, actor=f&quot;schedule/{args.job}&quot;)
+    child_id = (trigger.get(&quot;outcome&quot;) or {}).get(&quot;request_id&quot;)
+    execution = client.poll(child_id) if trigger[&quot;status&quot;] == &quot;completed&quot; and child_id else None
+    _print_json({&quot;trigger&quot;: trigger, &quot;execution&quot;: execution})
+    return 0 if execution is not None and execution[&quot;status&quot;] == &quot;completed&quot; else 1
+
+
+def cmd_reconcile(args: argparse.Namespace, client: Client) -&gt; int:
+    if not args.yes:
+        raise CliError(&quot;reconciliation records your observation; confirm with --yes&quot;)
+    receipt = client.request(&quot;outcome.reconcile&quot;, {&quot;unknown_id&quot;: args.unknown_id, &quot;resolution&quot;: args.resolution})
+    _print_json(receipt)
+    return 0 if receipt[&quot;status&quot;] == &quot;completed&quot; else 1
+
+
+def cmd_install(args: argparse.Namespace) -&gt; int:
+    from .hermes import host_from_config, install_profiles
+
+    if not args.config:
+        raise CliError(&quot;installation requires --config (Runtime, control root and settings.hermes)&quot;)
+    config = load(args.config)
+    if args.target != &quot;service&quot; and (args.plist or args.label):
+        raise CliError(&quot;--plist and --label apply only to `install service`&quot;)
+    if args.target == &quot;service&quot;:
+        from . import service
+
+        try:
+            report = service.install(
+                config, Path(args.config).expanduser().resolve(), label=args.label or service.LABEL,
+                plist=Path(args.plist) if args.plist else None, dry_run=args.dry_run,
+            )
+        except (service.ServiceError, OSError) as error:
+            raise CliError(f&quot;cannot install the Owner service: {error}&quot;) from error
+        _print_json(report)
+        return 0 if report[&quot;ok&quot;] else 1
+    host = host_from_config(config)
+    if host is None:
+        raise CliError(&quot;installation requires settings.hermes.binary&quot;)
+    try:
+        report = install_profiles(config, host, dry_run=args.dry_run)
+    except OSError as error:
+        raise CliError(f&quot;cannot generate distribution: {error}&quot;) from error
+    _print_json(report)
+    return 0 if report[&quot;ok&quot;] else 1
+
+
+# ---------------------------------------------------------------- parser
+
+
+def build_parser() -&gt; argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(&quot;--endpoint&quot;, help=&quot;Owner ExOps URL, e.g. http://127.0.0.1:8765&quot;)
+    common.add_argument(&quot;--config&quot;, help=&quot;Owner config JSON (used for the endpoint)&quot;)
+    parser = argparse.ArgumentParser(prog=&quot;knowledgeos&quot;, description=&quot;KnowledgeOS maintenance CLI&quot;)
+    sub = parser.add_subparsers(dest=&quot;command&quot;, required=True)
+    serve = sub.add_parser(&quot;serve&quot;, help=&quot;run the Owner and its ExOps backend&quot;)
+    serve.add_argument(&quot;--config&quot;, required=True)
+    serve.set_defaults(handler=cmd_serve, endpoint=None)
+    sub.add_parser(&quot;health&quot;, parents=[common], help=&quot;Owner health&quot;).set_defaults(handler=cmd_health)
+    index = sub.add_parser(&quot;index&quot;, parents=[common], help=&quot;search index maintenance&quot;)
+    index.add_argument(&quot;action&quot;, choices=[&quot;rebuild&quot;, &quot;verify&quot;, &quot;embed&quot;])
+    index.set_defaults(handler=cmd_index)
+    sub.add_parser(&quot;vault-check&quot;, parents=[common], help=&quot;invalid YAML, conflicts, duplicate IDs&quot;).set_defaults(
+        handler=cmd_vault_check
+    )
+    standardize = sub.add_parser(&quot;standardize&quot;, parents=[common], help=&quot;batch standardization (C2)&quot;)
+    standardize.add_argument(&quot;path&quot;, help=&quot;note or folder path in the Vault (&#x27;.&#x27; for all)&quot;)
+    mode = standardize.add_mutually_exclusive_group(required=True)
+    mode.add_argument(&quot;--dry-run&quot;, action=&quot;store_true&quot;, help=&quot;print planned changes; write nothing&quot;)
+    mode.add_argument(&quot;--apply&quot;, action=&quot;store_true&quot;, help=&quot;write the changes&quot;)
+    standardize.set_defaults(handler=cmd_standardize)
+    work = sub.add_parser(&quot;work&quot;, help=&quot;Work records&quot;)
+    work_sub = work.add_subparsers(dest=&quot;work_command&quot;, required=True)
+    export = work_sub.add_parser(&quot;export&quot;, parents=[common], help=&quot;print one Work record as JSON&quot;)
+    export.add_argument(&quot;work_id&quot;)
+    export.set_defaults(handler=cmd_work)
+    job = sub.add_parser(&quot;job&quot;, help=&quot;scheduled jobs (C7)&quot;)
+    job_sub = job.add_subparsers(dest=&quot;job_command&quot;, required=True)
+    run = job_sub.add_parser(&quot;run&quot;, parents=[common], help=&quot;run a declared job now&quot;)
+    run.add_argument(&quot;job&quot;)
+    run.set_defaults(handler=cmd_job)
+    reconcile = sub.add_parser(&quot;reconcile&quot;, parents=[common], help=&quot;record a human observation of an unknown outcome&quot;)
+    reconcile.add_argument(&quot;unknown_id&quot;)
+    reconcile.add_argument(&quot;--resolution&quot;, choices=[&quot;applied&quot;, &quot;not_applied&quot;], required=True)
+    reconcile.add_argument(&quot;--yes&quot;, action=&quot;store_true&quot;, help=&quot;confirm this observation (never reruns the effect)&quot;)
+    reconcile.set_defaults(handler=cmd_reconcile)
+    install = sub.add_parser(
+        &quot;install&quot;, parents=[common], help=&quot;install Hermes profiles or the Owner LaunchAgent from source&quot;
+    )
+    install.add_argument(&quot;target&quot;, choices=[&quot;profiles&quot;, &quot;service&quot;])
+    install.add_argument(
+        &quot;--dry-run&quot;, action=&quot;store_true&quot;,
+        help=&quot;profiles: generate only under Runtime, do not invoke Hermes; service: print plist and argv, write nothing&quot;,
+    )
+    install.add_argument(&quot;--label&quot;, help=&quot;service: launchd label (default com.agentfabric.knowledgeos.owner)&quot;)
+    install.add_argument(&quot;--plist&quot;, help=&quot;service: plist path (default ~/Library/LaunchAgents/&lt;label&gt;.plist)&quot;)
+    install.set_defaults(handler=cmd_install)
+    return parser
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.handler is cmd_serve:
+            return cmd_serve(args)
+        if args.handler is cmd_install:
+            return cmd_install(args)
+        return args.handler(args, Client(_endpoint(args)))
+    except (CliError, ConfigError) as error:
+        print(f&quot;knowledgeos: {error}&quot;, file=sys.stderr)
+        return 2
+
+
+if __name__ == &quot;__main__&quot;:
+    sys.exit(main())</code></pre></main></body></html>

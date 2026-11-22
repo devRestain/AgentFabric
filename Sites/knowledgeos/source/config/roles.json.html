@@ -1,0 +1,84 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/roles.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">KnowledgeOS</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>config/roles.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>890701ba006bc026d957f41e9e6ace55ceda241e77f448f88413656b5af7da39</code></p><pre><code>{
+  &quot;common&quot;: &quot;roles/COMMON.md&quot;,
+  &quot;operations_profile&quot;: {&quot;profile&quot;: &quot;kos-ops&quot;, &quot;model_route&quot;: null, &quot;purpose&quot;: &quot;outbound Discord delivery and the bot token&quot;},
+  &quot;roles&quot;: {
+    &quot;director&quot;: {
+      &quot;profile&quot;: &quot;kos-director&quot;,
+      &quot;soul&quot;: &quot;roles/kos-director/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-sol&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;catalog_view&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_workspec&quot;]
+    },
+    &quot;curation_manager&quot;: {
+      &quot;profile&quot;: &quot;kos-curation-manager&quot;,
+      &quot;soul&quot;: &quot;roles/kos-curation-manager/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-sol&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;team_view&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_graph&quot;, &quot;submit_team_review&quot;]
+    },
+    &quot;thinking_manager&quot;: {
+      &quot;profile&quot;: &quot;kos-thinking-manager&quot;,
+      &quot;soul&quot;: &quot;roles/kos-thinking-manager/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-sol&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;team_view&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_graph&quot;, &quot;submit_team_review&quot;]
+    },
+    &quot;classifier&quot;: {
+      &quot;profile&quot;: &quot;kos-classifier&quot;,
+      &quot;soul&quot;: &quot;roles/kos-classifier/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-terra&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;work_context&quot;, &quot;read&quot;, &quot;search&quot;, &quot;related&quot;, &quot;system_one&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_handoff&quot;]
+    },
+    &quot;linker&quot;: {
+      &quot;profile&quot;: &quot;kos-linker&quot;,
+      &quot;soul&quot;: &quot;roles/kos-linker/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-terra&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;work_context&quot;, &quot;read&quot;, &quot;search&quot;, &quot;related&quot;, &quot;system_one&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_handoff&quot;]
+    },
+    &quot;connector&quot;: {
+      &quot;profile&quot;: &quot;kos-connector&quot;,
+      &quot;soul&quot;: &quot;roles/kos-connector/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-terra&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;work_context&quot;, &quot;read&quot;, &quot;search&quot;, &quot;related&quot;, &quot;system_one&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_handoff&quot;]
+    },
+    &quot;challenger&quot;: {
+      &quot;profile&quot;: &quot;kos-challenger&quot;,
+      &quot;soul&quot;: &quot;roles/kos-challenger/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-sol&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;work_context&quot;, &quot;read&quot;, &quot;search&quot;, &quot;related&quot;, &quot;system_one&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_handoff&quot;]
+    },
+    &quot;synthesizer&quot;: {
+      &quot;profile&quot;: &quot;kos-synthesizer&quot;,
+      &quot;soul&quot;: &quot;roles/kos-synthesizer/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-sol&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;work_context&quot;, &quot;read&quot;, &quot;search&quot;, &quot;related&quot;, &quot;system_one&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_report&quot;]
+    },
+    &quot;eval_officer&quot;: {
+      &quot;profile&quot;: &quot;kos-eval&quot;,
+      &quot;soul&quot;: &quot;roles/kos-eval/SOUL.md&quot;,
+      &quot;model_route&quot;: &quot;openai-codex/gpt-6.1-sol&quot;,
+      &quot;reasoning_effort&quot;: &quot;high&quot;,
+      &quot;tools&quot;: [&quot;eval_view&quot;, &quot;feedback&quot;],
+      &quot;submissions&quot;: [&quot;submit_evaluation&quot;]
+    }
+  }
+}</code></pre></main></body></html>

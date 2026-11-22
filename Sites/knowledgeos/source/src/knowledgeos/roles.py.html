@@ -1,0 +1,400 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/roles.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/roles.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>4840714d5e127b7413cfbd683b7c6d25218357be304abac6711bc911e2e9c0ce</code></p><pre><code>&quot;&quot;&quot;Model role invocation: bindings, sessions and runners (Blueprint §4.4).
+
+A ``RoleSession`` is bound to one Work and one step. The binding, not model input,
+decides which tools exist; only tools granted to the role in ``config/roles.json`` are
+callable. A submission is validated by the Owner; a failing submission gets one
+corrective turn with diagnostics and a second failure ends the step as failed. A
+submission that claims authority the role does not have (``AuthorityViolation``) is
+rejected at once, without a corrective turn.
+
+``ScriptedRunner`` drives sessions from per-role Python callables in tests.
+``HermesRunner`` exposes the same bound tools over a per-session MCP transport.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import secrets
+import tempfile
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from .catalog import Catalog
+
+MAX_SUBMISSIONS = 2
+
+
+class ToolDenied(PermissionError):
+    &quot;&quot;&quot;The tool is not granted to this role in this Work binding.&quot;&quot;&quot;
+
+
+class RoleUnavailable(RuntimeError):
+    &quot;&quot;&quot;The role&#x27;s profile, model route or credential is unavailable. Never rerouted.&quot;&quot;&quot;
+
+
+class RoleOutcomeUnknown(RuntimeError):
+    &quot;&quot;&quot;The invocation&#x27;s outcome cannot be observed (e.g. a timeout). Never re-run.&quot;&quot;&quot;
+
+
+class AuthorityViolation(Exception):
+    &quot;&quot;&quot;Raised by a validator: the submission addresses authority the role does not have.&quot;&quot;&quot;
+
+
+@dataclass(frozen=True)
+class RoleBinding:
+    work_id: str
+    step_id: str
+    role: str
+    profile: str
+    model_route: str | None
+    tools: tuple[str, ...]
+    submission_tool: str | None
+
+
+def binding(
+    catalog: Catalog, role: str, work_id: str, step_id: str, submission: str | None = None
+) -&gt; RoleBinding:
+    &quot;&quot;&quot;Bind a declared role to one Work step. ``submission`` picks the submission tool when
+    the role declares several (Managers: ``submit_graph`` or ``submit_team_review``).&quot;&quot;&quot;
+    declared = catalog.role(role)
+    if declared is None:
+        raise RoleUnavailable(f&quot;role {role} is not declared in config/roles.json&quot;)
+    submissions = list(declared.get(&quot;submissions&quot;, ()))
+    if submission is None and len(submissions) == 1:
+        submission = submissions[0]
+    if submission not in submissions:
+        raise RoleUnavailable(f&quot;role {role} has no submission tool {submission}&quot;)
+    return RoleBinding(
+        work_id=work_id,
+        step_id=step_id,
+        role=role,
+        profile=declared[&quot;profile&quot;],
+        model_route=declared.get(&quot;model_route&quot;),
+        tools=tuple(declared.get(&quot;tools&quot;, ())),
+        submission_tool=submission,
+    )
+
+
+Validator = Callable[[Any], list[str]]
+
+
+@dataclass
+class RoleSession:
+    &quot;&quot;&quot;One role invocation. ``tools`` maps tool names to Owner callables for this Work.
+
+    Only tools granted by the binding are exposed. The binding&#x27;s submission tool maps to
+    ``submit``; ``validate(payload)`` returns diagnostics (empty when valid).
+    &quot;&quot;&quot;
+
+    binding: RoleBinding
+    tools: dict[str, Callable[..., Any]]
+    validate: Validator
+    context: dict[str, Any] = field(default_factory=dict)
+    submission: Any = None
+    attempts: int = 0
+    diagnostics: list[str] = field(default_factory=list)
+    corrective: list[str] = field(default_factory=list)
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    violation: str | None = None
+
+    @property
+    def role(self) -&gt; str:
+        return self.binding.role
+
+    @property
+    def accepted(self) -&gt; bool:
+        return self.submission is not None
+
+    @property
+    def failed(self) -&gt; bool:
+        return not self.accepted and self.attempts &gt;= MAX_SUBMISSIONS
+
+    def tool_names(self) -&gt; list[str]:
+        names = [name for name in self.binding.tools if name in self.tools]
+        if self.binding.submission_tool and self.binding.submission_tool not in names:
+            names.append(self.binding.submission_tool)
+        return names
+
+    def call(self, name: str, **args: Any) -&gt; Any:
+        &quot;&quot;&quot;Invoke a granted tool by name (how runners reach the Owner).&quot;&quot;&quot;
+        self.calls.append({&quot;tool&quot;: name})
+        if name == self.binding.submission_tool:
+            return self.submit(args.get(&quot;payload&quot;, args))
+        if name not in self.binding.tools or name not in self.tools:
+            raise ToolDenied(f&quot;{self.role} has no tool {name}&quot;)
+        return self.tools[name](**args)
+
+    def submit(self, payload: Any) -&gt; dict[str, Any]:
+        if self.accepted or self.failed:
+            return {&quot;ok&quot;: False, &quot;diagnostics&quot;: [&quot;the submission for this step is closed&quot;], &quot;final&quot;: True}
+        self.attempts += 1
+        try:
+            problems = list(self.validate(payload))
+        except AuthorityViolation as violation:  # rejected outright: no corrective turn
+            self.violation = str(violation)
+            self.attempts = MAX_SUBMISSIONS
+            self.diagnostics = [f&quot;authority violation: {violation}&quot;]
+            return {&quot;ok&quot;: False, &quot;diagnostics&quot;: self.diagnostics, &quot;final&quot;: True}
+        except Exception as error:  # noqa: BLE001 - validator extension boundary; retain failure diagnostics
+            problems = [f&quot;invalid submission: {error}&quot;]
+        if not problems:
+            self.submission = payload
+            return {&quot;ok&quot;: True}
+        self.diagnostics = problems
+        return {&quot;ok&quot;: False, &quot;diagnostics&quot;: problems, &quot;final&quot;: self.attempts &gt;= MAX_SUBMISSIONS}
+
+
+class RoleRunner(Protocol):
+    &quot;&quot;&quot;Runs one role turn: the role calls ``session.call`` until it submits or stops.&quot;&quot;&quot;
+
+    def invoke(self, session: RoleSession) -&gt; None: ...
+
+    def identity(self, binding: RoleBinding) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Profile name, model route and skill-set digest, taken once at session start.&quot;&quot;&quot;
+        ...
+
+
+def run_session(runner: RoleRunner, session: RoleSession) -&gt; RoleSession:
+    &quot;&quot;&quot;One turn plus at most one corrective turn with diagnostics (Blueprint §4.3).&quot;&quot;&quot;
+    runner.invoke(session)
+    if not session.accepted and not session.failed:
+        session.corrective = session.diagnostics or [&quot;no submission was made&quot;]
+        runner.invoke(session)
+        if not session.accepted and session.attempts &lt; MAX_SUBMISSIONS:
+            session.attempts = MAX_SUBMISSIONS  # stopped again without a valid submission
+    return session
+
+
+Script = Callable[[RoleSession], None]
+
+
+class ScriptedRunner:
+    &quot;&quot;&quot;Test runner: ``scripts[role](session)`` plays the role by calling session tools.
+
+    A script may be a list of callables, consumed one per invocation (the corrective turn
+    is the next invocation). ``invocations`` records what ran, without content.
+    &quot;&quot;&quot;
+
+    def __init__(self, scripts: dict[str, Script | list[Script]] | None = None):
+        self.scripts: dict[str, Script | list[Script]] = dict(scripts or {})
+        self.invocations: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+
+    def script(self, role: str, fn: Script | list[Script]) -&gt; None:
+        with self._lock:
+            self.scripts[role] = fn
+
+    def identity(self, binding: RoleBinding) -&gt; dict[str, Any]:
+        return {&quot;profile&quot;: binding.profile, &quot;model_route&quot;: binding.model_route, &quot;skill_digest&quot;: &quot;scripted&quot;}
+
+    def invoke(self, session: RoleSession) -&gt; None:
+        with self._lock:
+            script = self.scripts.get(session.role)
+            if isinstance(script, list):
+                script = script.pop(0) if script else None
+            self.invocations.append(
+                {
+                    &quot;role&quot;: session.role,
+                    &quot;work_id&quot;: session.binding.work_id,
+                    &quot;step_id&quot;: session.binding.step_id,
+                    &quot;submission&quot;: session.binding.submission_tool,
+                    &quot;corrective&quot;: bool(session.corrective),
+                }
+            )
+        if script is None:
+            raise RoleUnavailable(f&quot;no scripted response for role {session.role}&quot;)
+        script(session)
+
+    def invoked(self, role: str | None = None) -&gt; list[dict[str, Any]]:
+        with self._lock:
+            return [entry for entry in self.invocations if role is None or entry[&quot;role&quot;] == role]
+
+
+DESCRIPTIONS = {
+    &quot;system_one&quot;: &quot;Ask a fast model one closed question about a note read in this Work (handle). With choices &quot;
+                  &quot;it picks one of them; without choices it gives a yes/no probability. The classifier may omit &quot;
+                  &quot;question for a target&#x27;s type/status suggestion. Advisory only; at most 10 requests per step.&quot;,
+}
+
+
+def tool_manifest(session: RoleSession) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;Stable schemas: the binding chooses the tool names; the Owner chooses the Work.&quot;&quot;&quot;
+    result = []
+    for name in session.tool_names():
+        properties: dict[str, Any] = {}
+        required = []
+        if name.startswith(&quot;submit_&quot;):
+            properties = {&quot;payload&quot;: {&quot;type&quot;: &quot;object&quot;}}
+            required = [&quot;payload&quot;]
+        elif name in (&quot;read&quot;, &quot;related&quot;, &quot;system_one&quot;):
+            properties = {&quot;handle&quot;: {&quot;type&quot;: &quot;string&quot;}}
+            required = [&quot;handle&quot;]
+        elif name == &quot;search&quot;:
+            properties = {&quot;query&quot;: {&quot;type&quot;: &quot;string&quot;}}
+            required = [&quot;query&quot;]
+        if name in (&quot;search&quot;, &quot;related&quot;):
+            properties[&quot;limit&quot;] = {&quot;type&quot;: &quot;integer&quot;, &quot;minimum&quot;: 1, &quot;maximum&quot;: 20}
+        if name == &quot;system_one&quot;:
+            properties[&quot;question&quot;] = {&quot;type&quot;: &quot;string&quot;, &quot;maxLength&quot;: 300}
+            properties[&quot;choices&quot;] = {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;maxLength&quot;: 100},
+                                     &quot;minItems&quot;: 2, &quot;maxItems&quot;: 10}
+        result.append({
+            &quot;name&quot;: name,
+            &quot;description&quot;: DESCRIPTIONS.get(name, f&quot;{name.replace(&#x27;_&#x27;, &#x27; &#x27;)} for this bound {session.role} step.&quot;),
+            &quot;inputSchema&quot;: {&quot;type&quot;: &quot;object&quot;, &quot;properties&quot;: properties, &quot;required&quot;: required,
+                            &quot;additionalProperties&quot;: False},
+        })
+    return result
+
+
+class HermesRunner:
+    &quot;&quot;&quot;One Hermes ACP process per role step, including its single corrective turn.
+
+    The token table belongs to this Owner&#x27;s runner; no token, Work identifier or scope
+    supplied by a model can change its binding. Tokens expire at the step boundary.
+    &quot;&quot;&quot;
+
+    def __init__(self, host, runtime: Path, owner_url: str = &quot;&quot;):
+        self.host = host
+        self.runtime = Path(runtime)
+        self.owner_url = owner_url
+        self._guard = threading.Lock()
+        self._sessions: dict[str, RoleSession] = {}
+        self._live: dict[int, tuple[Any, str, str, Path]] = {}
+
+    def identity(self, binding: RoleBinding) -&gt; dict[str, Any]:
+        from .hermes import skill_digest
+
+        home = self.host.profile_dir(binding.profile)
+        if not home.is_dir():
+            raise RoleUnavailable(f&quot;profile {binding.profile} is not installed&quot;)
+        return {&quot;profile&quot;: binding.profile, &quot;model_route&quot;: binding.model_route,
+                &quot;skill_digest&quot;: skill_digest(home / &quot;skills&quot;)}
+
+    def profile_state(self, profile: str) -&gt; dict[str, Any]:
+        from .hermes import profile_state
+
+        return profile_state(self.host, profile)
+
+    def session_for(self, token: str) -&gt; RoleSession | None:
+        with self._guard:
+            return self._sessions.get(token)
+
+    @staticmethod
+    def _client_request(method: str, params: dict[str, Any]) -&gt; dict[str, Any]:
+        # No filesystem/terminal capabilities are advertised. Permission is only granted
+        # for our session-local MCP server, never for a built-in or another integration.
+        if method != &quot;session/request_permission&quot;:
+            raise LookupError(method)
+        call = params.get(&quot;toolCall&quot;, {})
+        title = str(call.get(&quot;title&quot;, &quot;&quot;)).lower()
+        if &quot;kos&quot; in title:
+            for option in params.get(&quot;options&quot;, []):
+                if option.get(&quot;kind&quot;) == &quot;allow_once&quot;:
+                    return {&quot;outcome&quot;: {&quot;outcome&quot;: &quot;selected&quot;, &quot;optionId&quot;: option[&quot;optionId&quot;]}}
+        return {&quot;outcome&quot;: {&quot;outcome&quot;: &quot;cancelled&quot;}}
+
+    def _open(self, session: RoleSession) -&gt; tuple[Any, str, str, Path]:
+        from .hermes import AcpClient, AcpError, AcpLost
+
+        if not self.owner_url:
+            raise RoleUnavailable(&quot;Owner ExOps URL is not bound&quot;)
+        token = secrets.token_urlsafe(32)
+        workdir = self.runtime / &quot;hermes&quot; / &quot;works&quot; / session.binding.work_id
+        workdir.mkdir(parents=True, exist_ok=True)
+        cwd = Path(tempfile.mkdtemp(prefix=session.binding.step_id + &quot;-&quot;, dir=workdir))
+        with self._guard:
+            self._sessions[token] = session
+        client = None
+        try:
+            client = AcpClient(self.host.argv(&quot;acp&quot;, profile=session.binding.profile),
+                               cwd=cwd, env=self.host.env(), on_request=self._client_request)
+            client.request(&quot;initialize&quot;, {&quot;protocolVersion&quot;: 1, &quot;clientInfo&quot;: {&quot;name&quot;: &quot;knowledgeos&quot;, &quot;version&quot;: &quot;1&quot;},
+                                         &quot;clientCapabilities&quot;: {&quot;fs&quot;: {&quot;readTextFile&quot;: False, &quot;writeTextFile&quot;: False},
+                                                                &quot;terminal&quot;: False}}, self.host.setup_timeout)
+            env = [{&quot;name&quot;: &quot;KOS_OWNER_URL&quot;, &quot;value&quot;: self.owner_url},
+                   {&quot;name&quot;: &quot;KOS_BINDING&quot;, &quot;value&quot;: token}]
+            if self.host.pythonpath:
+                env.append({&quot;name&quot;: &quot;PYTHONPATH&quot;, &quot;value&quot;: self.host.pythonpath})
+            opened = client.request(&quot;session/new&quot;, {
+                &quot;cwd&quot;: str(cwd),
+                &quot;mcpServers&quot;: [{&quot;name&quot;: &quot;kos&quot;, &quot;command&quot;: self.host.python,
+                                &quot;args&quot;: [&quot;-m&quot;, &quot;knowledgeos.mcp_shim&quot;], &quot;env&quot;: env}],
+            }, self.host.setup_timeout)
+            session_id = opened.get(&quot;sessionId&quot;)
+            if not isinstance(session_id, str) or not session_id:
+                raise RoleUnavailable(&quot;Hermes session/new returned no sessionId&quot;)
+            return client, session_id, token, cwd
+        except (OSError, AcpError, AcpLost, RoleUnavailable) as error:
+            with self._guard:
+                self._sessions.pop(token, None)
+            if client is not None:
+                client.kill()
+            self._remove_cwd(cwd)
+            raise RoleUnavailable(f&quot;{session.binding.profile}: {error}&quot;) from error
+
+    @staticmethod
+    def _remove_cwd(cwd: Path) -&gt; None:
+        # Never delete files left by Hermes: the directory was empty at admission.
+        try:
+            cwd.rmdir()
+            cwd.parent.rmdir()
+        except OSError:
+            pass
+
+    def _close(self, live: tuple[Any, str, str, Path], *, kill: bool = False) -&gt; None:
+        client, _, token, cwd = live
+        with self._guard:
+            self._sessions.pop(token, None)
+        if kill:
+            client.kill()
+        else:
+            client.close()
+        self._remove_cwd(cwd)
+
+    def invoke(self, session: RoleSession) -&gt; None:
+        from .hermes import AcpError, AcpLost
+
+        with self._guard:
+            live = self._live.pop(id(session), None)
+        live = live or self._open(session)
+        client, session_id, _, _ = live
+        keep = False
+        try:
+            instruction = (
+                f&quot;Perform your bound {session.role} step. Read your context/view tool and feedback first. &quot;
+                f&quot;Use only the tools offered by this session. Submit through {session.binding.submission_tool}; &quot;
+                &quot;final response text is not a submission. Your installed SOUL and COMMON rules apply.&quot;
+            )
+            if session.corrective:
+                instruction = &quot;Correct the rejected submission in this same bound step. Diagnostics:\n&quot; + &quot;\n&quot;.join(session.corrective)
+            try:
+                result = client.request(&quot;session/prompt&quot;, {&quot;sessionId&quot;: session_id,
+                                        &quot;prompt&quot;: [{&quot;type&quot;: &quot;text&quot;, &quot;text&quot;: instruction}]}, self.host.turn_timeout)
+            except AcpError as error:
+                if error.unknown:
+                    raise RoleOutcomeUnknown(str(error)) from error
+                raise RoleUnavailable(str(error)) from error
+            except AcpLost as error:
+                client.notify(&quot;session/cancel&quot;, {&quot;sessionId&quot;: session_id})
+                raise RoleOutcomeUnknown(f&quot;{error}; prompt not re-sent&quot;) from error
+            stop = result.get(&quot;stopReason&quot;, result.get(&quot;stop_reason&quot;))
+            if stop != &quot;end_turn&quot;:
+                raise RoleUnavailable(f&quot;{session.binding.profile} stopped with {stop!r}, not end_turn&quot;)
+            if client.returncode not in (None, 0):
+                raise RoleUnavailable(f&quot;{session.binding.profile} exited {client.returncode}&quot;)
+            keep = not session.accepted and not session.failed and not session.corrective
+        finally:
+            if keep:
+                with self._guard:
+                    self._live[id(session)] = live
+            else:
+                self._close(live, kill=not keep and not session.accepted)</code></pre></main></body></html>

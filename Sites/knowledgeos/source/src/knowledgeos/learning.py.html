@@ -1,0 +1,607 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/learning.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/learning.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>833905dd5ac74c2bef3b795e7f49670dfdc31e72d31991b3f8a93aaadd2270f9</code></p><pre><code>&quot;&quot;&quot;C9 Learning and Experience (Blueprint §4.5; CAPABILITIES C9).
+
+Role level: ``record_feedback`` appends rows to the State stream ``feedback``; each role&#x27;s
+``feedback`` tool shows the rows for that role (``Engine._feedback``). Rows never hold
+note text, titles, paths, note IDs or digests.
+
+Fabric level: ``signal`` commits a Core ``ExperienceSourceEvent`` that holds an exact
+``ExperienceSourceReference`` to one owner State record (kind, id, revision, digest). It
+then extracts eligible signals into an ``ExperienceCandidate`` and ``ExperienceOutboxEntry``
+in ``experience/&lt;id&gt;.json``. Unverified TeamReview proposals stay local source events:
+``routine_progress`` is not Candidate-eligible under Core, and no automatic promotion runs.
+Candidates carry references, categories, digests and fixed summaries, never note text.
+``deliver`` sends eligible candidates through the authenticated Unix InterOps helper.
+Only a correlated durable receiver receipt proves delivery. Unavailable receivers leave
+candidates pending; ambiguous sends only query the original receipt and are never re-sent.
+Records expire under retention. Hooks log their failures without failing KnowledgeOS.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from datetime import timedelta
+from typing import Any
+
+from . import interops
+from operationkit.canonical import canonical, digest, sha256
+
+from .util import iso, parse_iso
+
+log = logging.getLogger(&quot;knowledgeos.learning&quot;)
+
+CAPABILITY = &quot;C9&quot;
+KIND = &quot;experience&quot;
+WATCH = &quot;report_watch&quot;
+OUTBOX_LOCK = &quot;C9.outbox&quot;
+EXTRACTOR_VERSION = &quot;1.0.0&quot;
+REDACTION_POLICY = &quot;knowledgeos.references_only.v1&quot;
+TERMS = [&quot;agentfabric.core.experience_candidate&quot;, &quot;agentfabric.core.run_outcome&quot;, &quot;agentfabric.core.run_evaluation&quot;]
+OUTCOMES = (&quot;completed&quot;, &quot;failed&quot;, &quot;timed_out&quot;, &quot;aborted&quot;, &quot;denied&quot;, &quot;recovered&quot;, &quot;unknown&quot;)
+# KnowledgeOS signal -&gt; (Core category, evaluation_state, fixed observation summary)
+SIGNALS = {
+    &quot;work_unmet&quot;: (&quot;failure&quot;, &quot;fail&quot;, &quot;A Work ended unmet: its result did not satisfy every completion criterion.&quot;),
+    &quot;work_failed&quot;: (&quot;failure&quot;, &quot;not_evaluated&quot;, &quot;A Work failed visibly and was not retried or rerouted.&quot;),
+    &quot;work_unknown&quot;: (&quot;failure&quot;, &quot;unknown&quot;, &quot;A Work ended with an unknown outcome and was not re-run.&quot;),
+    &quot;proposal_rejected&quot;: (&quot;human_correction&quot;, &quot;fail&quot;, &quot;The user rejected a KnowledgeOS proposal.&quot;),
+    &quot;proposal_partially_applied&quot;: (&quot;human_correction&quot;, &quot;fail&quot;, &quot;The user applied a proposal with some changes unchecked.&quot;),
+    &quot;undo&quot;: (&quot;human_correction&quot;, &quot;fail&quot;, &quot;The user undid a recorded standardization change.&quot;),
+    &quot;job_blocked&quot;: (&quot;policy_denial&quot;, &quot;not_evaluated&quot;, &quot;A scheduled job run was refused because the job is paused.&quot;),
+    &quot;privacy_refusal&quot;: (&quot;policy_denial&quot;, &quot;not_evaluated&quot;, &quot;A request was refused by a note&#x27;s ai_policy.&quot;),
+    &quot;teamreview_proposal&quot;: (&quot;routine_progress&quot;, &quot;not_evaluated&quot;,
+                            &quot;A Manager proposed an improvement; the proposal itself has not been evaluated.&quot;),
+}
+# Work status -&gt; (signal, Core outcome_state). Unmet keeps completion distinct from acceptance.
+WORK_SIGNALS = {&quot;unmet&quot;: (&quot;work_unmet&quot;, &quot;completed&quot;), &quot;failed&quot;: (&quot;work_failed&quot;, &quot;failed&quot;),
+                &quot;unknown&quot;: (&quot;work_unknown&quot;, &quot;unknown&quot;)}
+# KnowledgeOS delivery state -&gt; Core ExperienceOutboxEntry.delivery_state
+CORE_STATE = {&quot;pending&quot;: &quot;pending&quot;, &quot;delivering&quot;: &quot;in_flight&quot;, &quot;delivered&quot;: &quot;admitted&quot;, &quot;rejected&quot;: &quot;rejected&quot;,
+              &quot;unknown&quot;: &quot;quarantined&quot;}
+CORE_NAME = re.compile(r&quot;^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$&quot;)
+TOKEN = re.compile(r&quot;[a-z0-9][a-z0-9_-]{0,39}&quot;)
+MAX_EVIDENCE = 8
+TEXT_LIMIT = 200
+LIST_LIMIT = 20
+
+
+# ---------------------------------------------------------------- role feedback
+
+
+def _bounded(value: Any) -&gt; Any:
+    if isinstance(value, str):
+        return value[:TEXT_LIMIT]
+    if isinstance(value, list):
+        return [_bounded(item) for item in value[:LIST_LIMIT]]
+    if isinstance(value, dict):
+        return {str(key)[:TEXT_LIMIT]: _bounded(item) for key, item in list(value.items())[:LIST_LIMIT]}
+    return value
+
+
+def record_feedback(
+    owner, *, role: str, work_id: str, kind: str, outcome: str,
+    change: dict | None = None, detail: dict | None = None,
+) -&gt; None:
+    &quot;&quot;&quot;Append one feedback row for ``role``&#x27;s own earlier output. Callers keep note text,
+    titles, paths, note IDs and digests out of ``change`` and ``detail``; strings are cut.&quot;&quot;&quot;
+    owner.store.append(&quot;feedback&quot;, {
+        &quot;role&quot;: role,
+        &quot;work_id&quot;: work_id,
+        &quot;kind&quot;: kind,
+        &quot;outcome&quot;: outcome,
+        &quot;change&quot;: _bounded(change),
+        &quot;detail&quot;: _bounded(detail),
+        &quot;at&quot;: iso(owner.clock.now()),
+    })
+
+
+def feedback_view(owner, query: dict[str, str]) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;``GET /api/feedback[?role=]``: each role&#x27;s learning record, newest first.&quot;&quot;&quot;
+    role = query.get(&quot;role&quot;)
+    rows = [row for row in owner.store.read_stream(&quot;feedback&quot;) if not role or row.get(&quot;role&quot;) == role]
+    return list(reversed(rows[-200:]))
+
+
+# ---------------------------------------------------------------- Experience signals
+
+
+def _token(text: str) -&gt; str:
+    &quot;&quot;&quot;One Core identifier segment: the text itself when it fits, else a digest of it.&quot;&quot;&quot;
+    return text if TOKEN.fullmatch(text) else &quot;h&quot; + sha256(text.encode(&quot;utf-8&quot;))[:24]
+
+
+def _owner_record(owner, item: dict[str, Any]) -&gt; tuple[str, str, dict[str, Any]]:
+    kind, record_id = item.get(&quot;kind&quot;), item.get(&quot;id&quot;)
+    record = owner.store.get(kind, record_id) if isinstance(kind, str) and isinstance(record_id, str) else None
+    if record is None:
+        raise ValueError(f&quot;no owner record {kind}/{record_id}&quot;)
+    return kind, record_id, record
+
+
+def _source_reference(owner, kind: str, record_id: str, record: dict[str, Any]) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Core ``ExperienceSourceReference`` to the exact committed revision of an owner record.&quot;&quot;&quot;
+    content = digest(record)
+    return {
+        &quot;content_digest&quot;: f&quot;sha256:{content}&quot;,
+        &quot;owner_operation_id&quot;: owner.config.operation_id,
+        &quot;record_id&quot;: f&quot;knowledgeos.{_token(kind)}.{_token(record_id)}&quot;,
+        &quot;record_kind&quot;: &quot;owner_lifecycle_event&quot;,
+        &quot;source_revision&quot;: f&quot;r{content[:16]}&quot;,
+    }
+
+
+def _artifact(owner, item: dict[str, Any]) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Core ``ArtifactReference`` to a committed owner record; no byte-export port exists.&quot;&quot;&quot;
+    kind, record_id, record = _owner_record(owner, item)
+    data = canonical(record)
+    content = owner.store.put_blob(data)
+    return {
+        &quot;artifact_id&quot;: f&quot;knowledgeos.{_token(kind)}.{_token(record_id)}&quot;,
+        &quot;availability&quot;: &quot;unavailable&quot;,
+        &quot;classification&quot;: &quot;confidential&quot;,
+        &quot;content_digest&quot;: f&quot;sha256:{content}&quot;,
+        &quot;media_type&quot;: &quot;application/json&quot;,
+        &quot;owner_operation_id&quot;: owner.config.operation_id,
+        &quot;size_bytes&quot;: len(data),
+        &quot;source_revision&quot;: f&quot;r{content[:16]}&quot;,
+    }
+
+
+def signal(
+    owner, *, category: str, source: dict, outcome_state: str, evidence: list[dict] | None = None,
+) -&gt; str:
+    &quot;&quot;&quot;Commit a source event, returning the candidate ID when eligible or the event ID
+    when local-only (unverified TeamReview proposals; no automatic later promotion).
+
+    ``source`` is ``{&quot;kind&quot;: &lt;State record kind&gt;, &quot;id&quot;: &lt;record id&gt;, &quot;part&quot;?: &lt;token&gt;}`` and
+    names an existing record. Its exact revision is retained and digested. ``part`` separates
+    observations about one record; ``evidence`` items use ``{kind, id}``. Repeating the same
+    signal about the same record revision returns the original ID. Invalid categories,
+    outcome states or missing source records raise ``ValueError``.
+    &quot;&quot;&quot;
+    if category not in SIGNALS:
+        raise ValueError(f&quot;unknown Experience signal {category!r}&quot;)
+    if outcome_state not in OUTCOMES:
+        raise ValueError(f&quot;outcome_state must be one of {&#x27;, &#x27;.join(OUTCOMES)}&quot;)
+    kind, record_id, record = _owner_record(owner, source)
+    reference = _source_reference(owner, kind, record_id, record)
+    references: list[dict[str, Any]] = []
+    for item in evidence or []:
+        found = _artifact(owner, item)
+        if found not in references:
+            references.append(found)
+            if len(references) == MAX_EVIDENCE:
+                break
+    part = source.get(&quot;part&quot;)
+    key = digest({&quot;signal&quot;: category, &quot;source&quot;: reference, &quot;part&quot;: part})
+    candidate_id = f&quot;knowledgeos.candidate.{key[:32]}&quot;
+    core_category, evaluation, summary = SIGNALS[category]
+    eligible = core_category != &quot;routine_progress&quot;
+    event_id = f&quot;knowledgeos.event.{key[:32]}&quot;
+    experience_id = candidate_id if eligible else event_id
+    if kind == &quot;works&quot;:
+        spec = record.get(&quot;workspec&quot;) or {}
+        summary += f&quot; Capability {spec.get(&#x27;capability&#x27;)}, command {spec.get(&#x27;command&#x27;)}.&quot;
+    now = iso(owner.clock.now())
+    event: dict[str, Any] = {
+        &quot;category&quot;: core_category,
+        &quot;classification&quot;: &quot;internal&quot;,
+        &quot;evaluation_state&quot;: evaluation,
+        &quot;event_id&quot;: event_id,
+        &quot;evidence_references&quot;: references[:MAX_EVIDENCE],
+        &quot;occurred_at&quot;: now,
+        &quot;outcome_state&quot;: outcome_state,
+        &quot;owner_operation_id&quot;: owner.config.operation_id,
+        &quot;semantic_term_ids&quot;: TERMS,
+        &quot;source_record&quot;: reference,
+    }
+    if CORE_NAME.fullmatch(owner.config.instance_id) and len(owner.config.instance_id) &lt;= 96:
+        event[&quot;source_instance_id&quot;] = owner.config.instance_id
+    if kind == &quot;works&quot; and CORE_NAME.fullmatch(record_id) and len(record_id) &lt;= 96:
+        event[&quot;source_run_id&quot;] = record_id
+    entry = {
+        &quot;experience_id&quot;: experience_id,
+        &quot;event_id&quot;: event_id,
+        &quot;candidate_id&quot;: candidate_id if eligible else None,
+        &quot;signal&quot;: category,
+        &quot;source&quot;: {&quot;kind&quot;: kind, &quot;id&quot;: record_id, **({&quot;part&quot;: part} if part is not None else {})},
+        &quot;key&quot;: key,
+        &quot;source_blob&quot;: owner.store.put_json_blob(record),
+        &quot;summary&quot;: summary,
+        &quot;created_at&quot;: now,
+        &quot;updated_at&quot;: now,
+        &quot;delivery&quot;: &quot;pending&quot; if eligible else &quot;local_only&quot;,
+        &quot;source_event&quot;: event,
+        &quot;candidate&quot;: None,
+        &quot;outbox&quot;: None,
+        &quot;receipt&quot;: None,
+        &quot;interops&quot;: None,
+        &quot;unknown_id&quot;: None,
+    }
+    with owner.store.lock(OUTBOX_LOCK):  # the source event is committed before extraction
+        if owner.store.get(KIND, experience_id) is not None:
+            return experience_id
+        if eligible and any(item.get(&quot;kind&quot;) == &quot;experience_delivery&quot;
+                            and item.get(&quot;ref&quot;, {}).get(&quot;candidate_id&quot;) == candidate_id
+                            for item in owner.store.list(&quot;unknowns&quot;)):
+            return candidate_id  # unknown delivery tombstones survive bounded-outbox eviction/expiry
+        _evict(owner)
+        owner.store.create(KIND, experience_id, entry)
+    if eligible:
+        try:
+            _extract(owner, candidate_id)
+        except Exception:  # retried by the next delivery pass
+            log.exception(&quot;Experience extraction for %s deferred&quot;, candidate_id)
+    owner.cache(&quot;C9.wake&quot;, threading.Event).set()
+    return experience_id
+
+
+def _extract(owner, candidate_id: str) -&gt; None:
+    &quot;&quot;&quot;Build the Core candidate and outbox entry from the committed source event.&quot;&quot;&quot;
+    from .core_records import pins
+
+    pin = pins(owner.config.root)
+    retention = timedelta(days=float(owner.setting(CAPABILITY, &quot;retention_days&quot;, 30)))
+    recipient = owner.setting(CAPABILITY, &quot;recipient_operation_id&quot;, &quot;hermestrace&quot;)
+
+    def change(entry: dict[str, Any]) -&gt; None:
+        if entry[&quot;delivery&quot;] == &quot;local_only&quot; or entry[&quot;candidate&quot;] is not None:
+            return
+        event, key = entry[&quot;source_event&quot;], entry[&quot;key&quot;]
+        event_digest = digest(event)
+        event_reference = {
+            &quot;content_digest&quot;: &quot;sha256:&quot; + event_digest,
+            &quot;owner_operation_id&quot;: event[&quot;owner_operation_id&quot;],
+            &quot;record_id&quot;: event[&quot;event_id&quot;],
+            &quot;record_kind&quot;: &quot;owner_lifecycle_event&quot;,
+            &quot;source_revision&quot;: &quot;r&quot; + event_digest[:16],
+        }
+        candidate: dict[str, Any] = {
+            &quot;candidate_id&quot;: candidate_id,
+            &quot;category&quot;: event[&quot;category&quot;],
+            &quot;classification&quot;: &quot;internal&quot;,
+            &quot;core_digest&quot;: pin[&quot;core_digest&quot;],
+            &quot;core_version&quot;: pin[&quot;core_version&quot;],
+            &quot;evaluation_state&quot;: event[&quot;evaluation_state&quot;],
+            &quot;evidence_references&quot;: [],  # owner evidence has no export port; retain it only on the local event
+            &quot;extractor_version&quot;: EXTRACTOR_VERSION,
+            &quot;idempotency_key&quot;: f&quot;knowledgeos:experience:{key}&quot;,
+            &quot;observation_summary&quot;: entry[&quot;summary&quot;],
+            &quot;occurred_at&quot;: event[&quot;occurred_at&quot;],
+            &quot;outcome_state&quot;: event[&quot;outcome_state&quot;],
+            &quot;owner_operation_id&quot;: event[&quot;owner_operation_id&quot;],
+            &quot;redaction_policy_version&quot;: REDACTION_POLICY,
+            &quot;semantic_digest&quot;: pin[&quot;semantic_digest&quot;],
+            &quot;semantic_term_ids&quot;: TERMS,
+            &quot;semantic_version&quot;: pin[&quot;semantic_version&quot;],
+            &quot;source_event_id&quot;: event[&quot;event_id&quot;],
+            &quot;source_record&quot;: event_reference,
+            &quot;source_revision&quot;: event_reference[&quot;source_revision&quot;],
+            **{name: event[name] for name in (&quot;source_instance_id&quot;, &quot;source_run_id&quot;) if name in event},
+        }
+        candidate[&quot;candidate_fingerprint&quot;] = &quot;sha256:&quot; + digest(
+            {name: value for name, value in candidate.items() if name not in (&quot;candidate_id&quot;, &quot;idempotency_key&quot;)}
+        )
+        expires = iso(parse_iso(entry[&quot;created_at&quot;]) + retention)
+        entry[&quot;candidate&quot;] = candidate
+        entry[&quot;outbox&quot;] = {
+            &quot;attempt_count&quot;: 0,
+            &quot;candidate_id&quot;: candidate_id,
+            &quot;created_at&quot;: entry[&quot;created_at&quot;],
+            &quot;delivery_state&quot;: CORE_STATE[entry[&quot;delivery&quot;]],
+            &quot;expires_at&quot;: expires,
+            &quot;idempotency_key&quot;: candidate[&quot;idempotency_key&quot;],
+            &quot;next_attempt_at&quot;: entry[&quot;created_at&quot;],
+            &quot;outbox_id&quot;: f&quot;knowledgeos.outbox.{key[:32]}&quot;,
+            &quot;owner_operation_id&quot;: event[&quot;owner_operation_id&quot;],
+            &quot;payload_digest&quot;: &quot;sha256:&quot; + sha256(canonical(candidate)),
+            &quot;priority&quot;: 3,
+            &quot;recipient_operation_id&quot;: recipient,
+            &quot;retention_until&quot;: expires,
+        }
+
+    owner.store.update(KIND, candidate_id, change)
+
+
+def _remove(owner, kind: str, record_id: str) -&gt; None:
+    &quot;&quot;&quot;Drop one State record (outbox eviction, retention expiry, finished report watch).&quot;&quot;&quot;
+    with owner.store.lock(f&quot;{kind}/{record_id}&quot;):
+        (owner.store.root / kind / f&quot;{record_id}.json&quot;).unlink(missing_ok=True)
+
+
+def _evict(owner) -&gt; None:
+    &quot;&quot;&quot;Keep at most ``C9.outbox_limit`` records, counting the one about to be added: the
+    oldest settled records go first, then the oldest pending ones. A send evicted while
+    in flight keeps an unknown record and can never be sent again. Called under OUTBOX_LOCK.&quot;&quot;&quot;
+    limit = max(1, int(owner.setting(CAPABILITY, &quot;outbox_limit&quot;, 4)))
+    entries = owner.store.list(KIND)
+    excess = len(entries) - limit + 1
+    if excess &lt;= 0:
+        return
+    rank = {&quot;delivered&quot;: 0, &quot;rejected&quot;: 0, &quot;local_only&quot;: 0, &quot;unknown&quot;: 1, &quot;pending&quot;: 2, &quot;delivering&quot;: 3}
+    victims = sorted(entries,
+                     key=lambda e: (rank[e[&quot;delivery&quot;]], e[&quot;created_at&quot;], e[&quot;experience_id&quot;]))
+    for entry in victims[:excess]:
+        log.info(&quot;Experience capacity reached: evicting %s (%s)&quot;, entry[&quot;experience_id&quot;], entry[&quot;delivery&quot;])
+        if entry[&quot;delivery&quot;] == &quot;delivering&quot;:
+            _unknown_delivery(owner, entry, reason=&quot;outbox_capacity&quot;)
+        _remove(owner, KIND, entry[&quot;experience_id&quot;])
+
+
+# ---------------------------------------------------------------- delivery to HermesTrace
+
+
+def _set_delivery(owner, candidate_id: str, delivery: str, entry: dict | None = None, **outbox: Any) -&gt; None:
+    now = iso(owner.clock.now())
+
+    def change(record: dict[str, Any]) -&gt; None:
+        record.update(delivery=delivery, updated_at=now, **(entry or {}))
+        record[&quot;outbox&quot;].pop(&quot;last_error_code&quot;, None)
+        record[&quot;outbox&quot;].update(delivery_state=CORE_STATE[delivery], **outbox)
+
+    with owner.store.lock(f&quot;{KIND}/{candidate_id}&quot;):
+        if owner.store.get(KIND, candidate_id) is not None:
+            owner.store.update(KIND, candidate_id, change)
+
+
+def _unknown_delivery(owner, entry: dict[str, Any], **detail: Any) -&gt; str:
+    if entry.get(&quot;unknown_id&quot;):
+        return entry[&quot;unknown_id&quot;]
+    with owner.store.lock(&quot;C9.unknowns&quot;):
+        for record in owner.store.list(&quot;unknowns&quot;):
+            if record.get(&quot;kind&quot;) == &quot;experience_delivery&quot; and record.get(&quot;ref&quot;, {}).get(&quot;candidate_id&quot;) == entry[&quot;candidate_id&quot;]:
+                return record[&quot;unknown_id&quot;]
+        return owner.add_unknown(&quot;experience_delivery&quot;, {
+            &quot;candidate_id&quot;: entry[&quot;candidate_id&quot;],
+            &quot;request_digest&quot;: (entry.get(&quot;interops&quot;) or {}).get(&quot;request_digest&quot;),
+            &quot;idempotency_key&quot;: entry[&quot;outbox&quot;][&quot;idempotency_key&quot;],
+            &quot;payload_digest&quot;: entry[&quot;outbox&quot;][&quot;payload_digest&quot;],
+            **detail,
+        })
+
+
+def _send(owner, entry: dict[str, Any]) -&gt; str:
+    &quot;&quot;&quot;Persist the exact envelope before dispatch; unknown sends only query that envelope&#x27;s receipt.&quot;&quot;&quot;
+    candidate_id = entry[&quot;candidate_id&quot;]
+    retry_at = iso(owner.clock.now() + timedelta(seconds=float(owner.setting(CAPABILITY, &quot;delivery_interval_seconds&quot;, 60))))
+    with owner.store.lock(OUTBOX_LOCK):
+        entry = owner.store.get(KIND, candidate_id)
+        if entry is None:
+            return &quot;pending&quot;
+        if entry[&quot;interops&quot;] is None:
+            prepared = interops.prepare(owner, entry)
+            owner.store.update(KIND, candidate_id, lambda record: record.update(interops=prepared))
+            entry[&quot;interops&quot;] = prepared
+        if entry[&quot;delivery&quot;] == &quot;pending&quot;:
+            _set_delivery(owner, candidate_id, &quot;delivering&quot;)
+    # The initial snapshot remains pending so the helper may admit once. Stored delivering
+    # and recovered unknown snapshots are query-only; neither can replay admission.
+    result = interops.deliver(owner, entry)
+    state = result[&quot;delivery&quot;]
+    if entry[&quot;delivery&quot;] != &quot;pending&quot; and state == &quot;pending&quot;:
+        state = &quot;unknown&quot;
+    fields = {&quot;delivery_error_code&quot;: result.get(&quot;last_error_code&quot;)}
+    outbox = {&quot;attempt_count&quot;: 0 if state == &quot;pending&quot; else 1}
+    if state == &quot;unknown&quot;:
+        fields[&quot;unknown_id&quot;] = _unknown_delivery(owner, entry)
+        outbox[&quot;last_error_code&quot;] = &quot;OUTCOME_UNKNOWN&quot;
+    elif state == &quot;pending&quot;:
+        outbox.update(last_error_code=&quot;UNAVAILABLE&quot;, next_attempt_at=retry_at)
+    elif result[&quot;receipt&quot;] is not None:
+        fields[&quot;receipt&quot;] = result[&quot;receipt&quot;]
+        outbox[&quot;receipt_id&quot;] = result[&quot;receipt&quot;][&quot;receipt_id&quot;]
+    _set_delivery(owner, candidate_id, state, fields, **outbox)
+    return state
+
+
+def deliver(owner) -&gt; dict[str, int]:
+    &quot;&quot;&quot;Expire retained records, extract eligible events, send pending candidates or query
+    uncertain admissions. An unset or unreachable receiver never blocks KnowledgeOS.&quot;&quot;&quot;
+    counts = dict.fromkeys((&quot;delivered&quot;, &quot;rejected&quot;, &quot;pending&quot;, &quot;unknown&quot;, &quot;expired&quot;), 0)
+    with owner.cache(&quot;C9.pass&quot;, threading.Lock):
+        now = owner.clock.now()
+        for entry in sorted(owner.store.list(KIND), key=lambda e: (e[&quot;created_at&quot;], e[&quot;experience_id&quot;])):
+            candidate_id = entry[&quot;candidate_id&quot;]
+            try:
+                outbox = entry[&quot;outbox&quot;]
+                expires = (parse_iso(outbox[&quot;retention_until&quot;]) if outbox else
+                           parse_iso(entry[&quot;created_at&quot;]) + timedelta(days=float(owner.setting(CAPABILITY, &quot;retention_days&quot;, 30))))
+                if expires &lt;= now:
+                    _remove(owner, KIND, entry[&quot;experience_id&quot;])
+                    counts[&quot;expired&quot;] += 1
+                    continue
+                if entry[&quot;delivery&quot;] == &quot;local_only&quot;:
+                    continue
+                if entry[&quot;candidate&quot;] is None:
+                    _extract(owner, candidate_id)
+                    entry = owner.store.get(KIND, candidate_id)
+                outbox = entry[&quot;outbox&quot;]
+                if entry[&quot;delivery&quot;] not in (&quot;pending&quot;, &quot;delivering&quot;, &quot;unknown&quot;) \
+                        or parse_iso(outbox[&quot;next_attempt_at&quot;]) &gt; now or not interops.configured(owner):
+                    continue
+                counts[_send(owner, entry)] += 1
+            except Exception:  # an evicted record or a deferred extraction; the next pass retries
+                log.exception(&quot;Experience delivery pass skipped %s&quot;, candidate_id)
+    return counts
+
+
+def experience_view(owner, query: dict[str, str]) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;``GET /api/experience[?delivery=]``: candidates and local-only source events, newest first.&quot;&quot;&quot;
+    delivery = query.get(&quot;delivery&quot;)
+    entries = [e for e in owner.store.list(KIND) if not delivery or e[&quot;delivery&quot;] == delivery]
+    return sorted(entries, key=lambda e: (e[&quot;created_at&quot;], e[&quot;experience_id&quot;]), reverse=True)
+
+
+def experience_item(owner, experience_id: str) -&gt; dict[str, Any] | None:
+    return owner.store.get(KIND, experience_id)
+
+
+# ---------------------------------------------------------------- synthesizer report feedback
+
+
+def _watch_report(owner, work: dict[str, Any]) -&gt; None:
+    &quot;&quot;&quot;Remember a created report so later edits, promotion or deletion become feedback.&quot;&quot;&quot;
+    path = (work.get(&quot;outcome&quot;) or {}).get(&quot;report&quot;)
+    note = owner.vault.read(path) if isinstance(path, str) else None
+    if note is None:
+        return
+    owner.store.create(WATCH, work[&quot;work_id&quot;], {
+        &quot;work_id&quot;: work[&quot;work_id&quot;], &quot;path&quot;: path, &quot;note_id&quot;: note.note_id, &quot;sha&quot;: note.sha,
+        &quot;state&quot;: &quot;created&quot;, &quot;observed_at&quot;: iso(owner.clock.now()),
+    })
+
+
+def observe_reports(owner) -&gt; None:
+    &quot;&quot;&quot;Report edits (content changed), promotion (``type`` no longer ``report``) and deletion
+    become ``synthesizer`` feedback once each. Idle passes write nothing.&quot;&quot;&quot;
+    watches = owner.store.list(WATCH)
+    if not watches:
+        return
+    docs = owner.index.refresh()
+    for watch in watches:
+        doc = docs.get(watch[&quot;path&quot;])
+        if doc is not None and doc.policy == &quot;deny&quot;:
+            continue
+        if doc is None and watch[&quot;note_id&quot;]:
+            matches = [d for d in docs.values() if d.note_id == watch[&quot;note_id&quot;]]
+            if len(matches) &gt; 1:
+                continue
+            doc = matches[0] if matches else None
+        if doc is None:
+            state = &quot;deleted&quot;
+        elif doc.policy == &quot;deny&quot; or doc.sha is None:
+            continue
+        elif doc.type != &quot;report&quot;:
+            state = &quot;promoted&quot;
+        elif doc.sha != watch[&quot;sha&quot;]:
+            state = &quot;edited&quot;
+        else:
+            continue
+        if state == watch[&quot;state&quot;]:
+            continue
+        record_feedback(owner, role=&quot;synthesizer&quot;, work_id=watch[&quot;work_id&quot;], kind=&quot;report&quot;, outcome=state)
+        if state == &quot;edited&quot;:
+            owner.store.update(WATCH, watch[&quot;work_id&quot;], lambda r, state=state: r.update(state=state, observed_at=iso(owner.clock.now())))
+        else:
+            _remove(owner, WATCH, watch[&quot;work_id&quot;])
+
+
+# ---------------------------------------------------------------- hooks (never raise)
+
+
+def on_work_status(owner, work: dict[str, Any]) -&gt; None:
+    &quot;&quot;&quot;Engine hook after a Work status change: end-state signals and report watching.&quot;&quot;&quot;
+    try:
+        status = work[&quot;status&quot;]
+        if status in WORK_SIGNALS:
+            category, outcome = WORK_SIGNALS[status]
+            signal(owner, category=category, source={&quot;kind&quot;: &quot;works&quot;, &quot;id&quot;: work[&quot;work_id&quot;]}, outcome_state=outcome)
+        elif status == &quot;completed&quot;:
+            _watch_report(owner, work)
+    except Exception:
+        log.exception(&quot;learning hook failed for Work %s&quot;, work.get(&quot;work_id&quot;))
+
+
+def on_assessment(owner, work_id: str, manager: str, segment: int, steps: list[str], assessment: dict) -&gt; None:
+    &quot;&quot;&quot;The Manager&#x27;s Graph was assessed: feedback ``assessment`` for that Manager.&quot;&quot;&quot;
+    try:
+        record_feedback(owner, role=manager, work_id=work_id, kind=&quot;assessment&quot;, outcome=assessment[&quot;status&quot;],
+                        change={&quot;steps&quot;: list(steps)}, detail={&quot;segment&quot;: segment, &quot;unmet&quot;: assessment[&quot;unmet&quot;]})
+    except Exception:
+        log.exception(&quot;assessment feedback failed for Work %s&quot;, work_id)
+
+
+def on_team_review(owner, work_id: str, manager: str, review: dict) -&gt; None:
+    &quot;&quot;&quot;Manager feedback and one local-only ExperienceSourceEvent per unverified proposal.&quot;&quot;&quot;
+    try:
+        ratings = {name: value[&quot;rating&quot;] for name, value in review.get(&quot;ratings&quot;, {}).items()}
+        record_feedback(owner, role=manager, work_id=work_id, kind=&quot;team_review&quot;, outcome=review[&quot;status&quot;],
+                        detail={&quot;ratings&quot;: ratings, &quot;proposals&quot;: len(review.get(&quot;proposals&quot;, []))})
+        for index, _ in enumerate(review.get(&quot;proposals&quot;, [])):
+            signal(owner, category=&quot;teamreview_proposal&quot;, source={&quot;kind&quot;: &quot;works&quot;, &quot;id&quot;: work_id, &quot;part&quot;: f&quot;p{index}&quot;},
+                   outcome_state=&quot;completed&quot;)
+    except Exception:
+        log.exception(&quot;TeamReview learning failed for Work %s&quot;, work_id)
+
+
+def on_review(owner, work_id: str, decision: str) -&gt; None:
+    &quot;&quot;&quot;C6 hook: a user ``rejected`` the result of ``work_id``. When the model EvalOfficer
+    rated that result satisfied, it gets ``eval_overruled`` feedback. Otherwise nothing.&quot;&quot;&quot;
+    try:
+        work = owner.get_work(work_id) if decision == &quot;rejected&quot; else None
+        if work is None:
+            return
+        for segment in reversed(work[&quot;segments&quot;]):
+            if segment.get(&quot;assessment&quot;) and (segment.get(&quot;evaluation&quot;) or {}).get(&quot;judgments&quot;):
+                break
+        else:
+            return
+        if segment[&quot;assessment&quot;][&quot;status&quot;] != &quot;satisfied&quot;:
+            return
+        rated = sorted({j[&quot;criterion&quot;] for j in segment[&quot;evaluation&quot;][&quot;judgments&quot;]
+                        if j.get(&quot;runtime&quot;) == &quot;model&quot; and j[&quot;verdict&quot;] == &quot;satisfied&quot;})
+        if rated:
+            role = (work[&quot;workspec&quot;].get(&quot;evaluation&quot;) or {}).get(&quot;role&quot;, &quot;eval_officer&quot;)
+            record_feedback(owner, role=role, work_id=work_id, kind=&quot;eval_overruled&quot;, outcome=&quot;rejected&quot;,
+                            detail={&quot;criteria&quot;: rated})
+    except Exception:
+        log.exception(&quot;review learning failed for Work %s&quot;, work_id)
+
+
+def on_refusal(owner, request_id: str, reason: str) -&gt; None:
+    &quot;&quot;&quot;Owner hook for a refused request: a refusal by ``ai_policy`` is a privacy refusal.&quot;&quot;&quot;
+    try:
+        if re.search(r&quot;(?:^|: )ai_policy deny\b&quot;, reason or &quot;&quot;):
+            signal(owner, category=&quot;privacy_refusal&quot;, source={&quot;kind&quot;: &quot;requests&quot;, &quot;id&quot;: request_id},
+                   outcome_state=&quot;denied&quot;)
+    except Exception:
+        log.exception(&quot;privacy refusal signal failed for %s&quot;, request_id)
+
+
+def on_job_blocked(owner, job: str) -&gt; None:
+    &quot;&quot;&quot;C7 hook: a run of a paused job was refused (one signal per paused-state revision).&quot;&quot;&quot;
+    try:
+        signal(owner, category=&quot;job_blocked&quot;, source={&quot;kind&quot;: &quot;jobs&quot;, &quot;id&quot;: job}, outcome_state=&quot;denied&quot;)
+    except Exception:
+        log.exception(&quot;blocked job signal failed for %s&quot;, job)
+
+
+# ---------------------------------------------------------------- worker
+
+
+def start(owner) -&gt; None:
+    &quot;&quot;&quot;Startup recovery and the periodic outbox/report observer (stopped by ``owner.close``).&quot;&quot;&quot;
+    for entry in owner.store.list(KIND):
+        if entry[&quot;delivery&quot;] == &quot;delivering&quot;:  # stopped during a send: unknown, never re-sent
+            unknown_id = _unknown_delivery(owner, entry)
+            _set_delivery(owner, entry[&quot;candidate_id&quot;], &quot;unknown&quot;, {&quot;unknown_id&quot;: unknown_id},
+                          last_error_code=&quot;OUTCOME_UNKNOWN&quot;)
+    stop = threading.Event()
+    wake = owner.cache(&quot;C9.wake&quot;, threading.Event)
+    interval = float(owner.setting(CAPABILITY, &quot;delivery_interval_seconds&quot;, 60))
+
+    def loop() -&gt; None:
+        while not stop.is_set():
+            try:
+                deliver(owner)
+                observe_reports(owner)
+            except Exception:
+                log.exception(&quot;Experience pass failed&quot;)
+            wake.wait(interval)
+            wake.clear()
+
+    thread = threading.Thread(target=loop, name=&quot;kos-experience&quot;, daemon=True)
+    thread.start()
+
+    def close() -&gt; None:
+        stop.set()
+        wake.set()
+        thread.join()
+
+    owner.on_close(close)</code></pre></main></body></html>

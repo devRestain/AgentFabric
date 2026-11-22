@@ -1,0 +1,51 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/capabilities/C3.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>config/capabilities/C3.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>96f66eb5548b97968ee1229dcbc02265d483a47f096e68cd130ab55b6bb50daf</code></p><pre><code>{
+  &quot;id&quot;: &quot;C3&quot;,
+  &quot;name&quot;: &quot;Search&quot;,
+  &quot;version&quot;: &quot;1&quot;,
+  &quot;target&quot;: {&quot;kind&quot;: &quot;owner_service&quot;},
+  &quot;budget&quot;: {&quot;segments&quot;: 1, &quot;producer_invocations&quot;: 1},
+  &quot;commands&quot;: {
+    &quot;index.embed&quot;: {
+      &quot;origins&quot;: [&quot;user&quot;, &quot;schedule&quot;],
+      &quot;target_kind&quot;: &quot;officer&quot;,
+      &quot;target&quot;: &quot;EmbeddingOfficer&quot;,
+      &quot;params&quot;: {}
+    }
+  },
+  &quot;modes&quot;: {
+    &quot;keyword&quot;: {&quot;criteria&quot;: []},
+    &quot;semantic&quot;: {&quot;criteria&quot;: []},
+    &quot;related&quot;: {&quot;criteria&quot;: []},
+    &quot;embed&quot;: {&quot;criteria&quot;: [&quot;idx.eligible_only&quot;, &quot;idx.chunks_cover_body&quot;]}
+  },
+  &quot;criteria&quot;: {
+    &quot;idx.eligible_only&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Every planned note is an admitted snapshot that is eligible for embedding (effective ai_policy approve, outside 99_System/, not a proposal, no merge-conflict markers), and no planned note is also listed for removal&quot;
+    },
+    &quot;idx.chunks_cover_body&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Each planned note&#x27;s chunk line ranges are exactly those derived from its admitted snapshot&#x27;s body&quot;
+    }
+  },
+  &quot;settings&quot;: {
+    &quot;default_limit&quot;: 20,
+    &quot;max_limit&quot;: 100,
+    &quot;semantic&quot;: {
+      &quot;ollama_url&quot;: &quot;http://127.0.0.1:11434&quot;,
+      &quot;model&quot;: &quot;qwen3-embedding:8b-q4_K_M&quot;,
+      &quot;batch_size&quot;: 16,
+      &quot;timeout_seconds&quot;: 60,
+      &quot;max_notes&quot;: 100,
+      &quot;related_neighbors&quot;: 5,
+      &quot;related_min_score&quot;: 0.5,
+      &quot;related_min_probability&quot;: 0.5
+    }
+  }
+}</code></pre></main></body></html>

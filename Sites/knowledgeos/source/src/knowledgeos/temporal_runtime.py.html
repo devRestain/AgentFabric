@@ -1,0 +1,258 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/temporal_runtime.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/temporal_runtime.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e1c72d38edb541d7022a78dbe9db233e21f7691602fb28d63b3bf215c3fb9f77</code></p><pre><code>&quot;&quot;&quot;Operation-owned Temporal Worker and the pinned LangGraph registration inventory.
+
+Imported only by Engine.start(); read-only Owner/Core tools need no Temporal SDK import.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import itertools
+import threading
+import time
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from importlib import metadata
+from pathlib import Path
+from typing import Any
+
+from temporalio import activity
+from temporalio.client import Client
+from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.langgraph import LangGraphPlugin
+from temporalio.worker import Worker
+
+from .capabilities import Done
+from .core_records import core_name
+from .temporal_workflow import ActionWorkflow, WorkWorkflow, topology
+from operationkit.canonical import digest
+
+# The Activity dispatch window, measured on this worker&#x27;s monotonic clock. The Temporal
+# server&#x27;s clock (a container VM after host sleep) can lag the host by minutes, so its
+# ``started_time`` is never compared with the host wall clock.
+_WINDOW = threading.local()
+WINDOW_MARGIN_SECONDS = 1.0
+
+
+def source_digest(distribution: str) -&gt; str:
+    installed = metadata.distribution(distribution)
+    hasher = hashlib.sha256()
+    for entry in sorted(installed.files or [], key=str):
+        if entry.suffix == &quot;.py&quot;:
+            hasher.update(str(entry).encode() + b&quot;\0&quot;)
+            hasher.update(installed.locate_file(entry).read_bytes() + b&quot;\0&quot;)
+    return &quot;sha256:&quot; + hasher.hexdigest()
+
+
+class TemporalRuntime:
+    def __init__(self, engine: Any):
+        self.engine = engine
+        self.owner = engine.owner
+        config = self.owner.config
+        options = config.settings.get(&quot;runtime&quot;, {})
+        self.address = options.get(&quot;address&quot;, &quot;127.0.0.1:7233&quot;)
+        self.namespace = options.get(&quot;namespace&quot;, &quot;knowledgeos&quot;)
+        self.task_queue = options.get(&quot;task_queue&quot;) or &quot;knowledgeos-&quot; + hashlib.sha256(
+            str(config.state.resolve()).encode()).hexdigest()[:24]
+        self.timeout = int(options.get(&quot;activity_timeout_seconds&quot;, 120))
+        self.connect_timeout = float(options.get(&quot;connect_timeout_seconds&quot;, 10))
+        if self.timeout &lt; 1 or self.connect_timeout &lt;= 0:
+            raise ValueError(&quot;runtime Activity and connection timeouts must be positive&quot;)
+        self.graphs: dict[str, Any] = {}
+        self.topologies: dict[tuple[str, ...], dict[str, Any]] = {}
+        inventory: set[tuple[str, ...]] = {(officer.name,) for officer in self.owner.registry.officers.values()}
+        for declaration in self.owner.catalog.capabilities().values():
+            pool = tuple((declaration.get(&quot;target&quot;) or {}).get(&quot;pool&quot;, {}))
+            for length in range(1, len(pool) + 1):
+                inventory.update(itertools.permutations(pool, length))
+        for roles in sorted(inventory):
+            nodes = [(core_name(role), role) for role in roles]
+            names = [name for name, _ in nodes] + [&quot;evaluation&quot;]
+            if len(names) != len(set(names)):
+                raise ValueError(&quot;runtime graph node identities collide&quot;)
+            key = &quot;knowledgeos.&quot; + digest(names)
+            registered = topology(nodes)
+            self.graphs[key] = registered
+            self.topologies[roles] = {
+                &quot;graph_key&quot;: key, &quot;node_ids&quot;: list(registered.nodes),
+                &quot;edges&quot;: [list(pair) for pair in sorted(registered.edges)
+                          if pair[0] in registered.nodes and pair[1] in registered.nodes],
+            }
+        libraries = (&quot;temporalio&quot;, &quot;temporalio-langgraph&quot;, &quot;langgraph&quot;)
+        source = hashlib.sha256()
+        package = Path(__file__).resolve().parent
+        for path in sorted(package.rglob(&quot;*.py&quot;)):
+            source.update(path.relative_to(package).as_posix().encode() + b&quot;\0&quot; + path.read_bytes() + b&quot;\0&quot;)
+        if package.parent.name == &quot;src&quot;:
+            manifest = (package.parent.parent / &quot;pyproject.toml&quot;).read_bytes()
+            project = tomllib.loads(manifest.decode(&quot;utf-8&quot;))[&quot;project&quot;]
+            if project[&quot;name&quot;] != &quot;knowledgeos&quot;:
+                raise ValueError(&quot;runtime source manifest does not identify KnowledgeOS&quot;)
+            engine_version = project[&quot;version&quot;]
+            engine_release = {&quot;mode&quot;: &quot;source_project&quot;,
+                              &quot;manifest_digest&quot;: &quot;sha256:&quot; + hashlib.sha256(manifest).hexdigest()}
+        else:
+            engine_version = metadata.version(&quot;knowledgeos&quot;)
+            engine_release = {&quot;mode&quot;: &quot;installed_distribution&quot;}
+        self.binding = {
+            &quot;engine_id&quot;: &quot;agentfabric.operation.temporal_langgraph&quot;,
+            &quot;engine_version&quot;: engine_version,
+            &quot;engine_release&quot;: engine_release,
+            &quot;libraries&quot;: {name: metadata.version(name) for name in libraries},
+            &quot;library_source_digests&quot;: {name: source_digest(name) for name in libraries},
+            &quot;implementation_source_digest&quot;: &quot;sha256:&quot; + source.hexdigest(),
+            &quot;source_revision&quot;: self.owner.identity,
+            &quot;address&quot;: self.address, &quot;namespace&quot;: self.namespace, &quot;task_queue&quot;: self.task_queue,
+            &quot;topology_digest&quot;: &quot;sha256:&quot; + digest(list(self.topologies.values())),
+        }
+        self.binding_digest = digest(self.binding)
+        self.generations: dict[str, int] = {}
+        self._shutdown_task = None
+        engine.runtime = self
+        for work in self.owner.store.list(&quot;works&quot;):
+            # Historical terminal and awaiting-human Work is never rewritten by a restart.
+            if work[&quot;status&quot;] in (&quot;admitted&quot;, &quot;running&quot;) and (work.get(&quot;runtime&quot;) or {}).get(
+                    &quot;binding_digest&quot;) == self.binding_digest:
+                self.pin(work[&quot;work_id&quot;])
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever, name=&quot;kos-temporal&quot;, daemon=True)
+        self._thread.start()
+        self._executor = ThreadPoolExecutor(max_workers=max(2, config.workers), thread_name_prefix=&quot;kos-activity&quot;)
+        self._closed = False
+        try:
+            self._call(self._start())
+        except BaseException:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join()
+            self._loop.close()
+            engine.runtime = None
+            raise
+
+    def _call(self, operation):
+        return asyncio.run_coroutine_threadsafe(operation, self._loop).result()
+
+
+    async def _start(self) -&gt; None:
+        self.client = await asyncio.wait_for(
+            Client.connect(self.address, namespace=self.namespace), self.connect_timeout)
+        self.worker = Worker(
+            self.client, task_queue=self.task_queue, workflows=[WorkWorkflow, ActionWorkflow],
+            activities=[self.execute_phase], activity_executor=self._executor,
+            max_concurrent_activities=max(2, self.owner.config.workers),
+            graceful_shutdown_timeout=timedelta(seconds=self.timeout),
+            plugins=[LangGraphPlugin(graphs=self.graphs)],
+        )
+        await self.worker.__aenter__()
+
+    @activity.defn(name=&quot;knowledgeos.phase&quot;)
+    def execute_phase(self, payload: dict[str, Any]) -&gt; dict[str, Any]:
+        timeout = activity.info().start_to_close_timeout
+        _WINDOW.deadline = (None if timeout is None
+                            else time.monotonic() + timeout.total_seconds() - WINDOW_MARGIN_SECONDS)
+        try:
+            return self.engine.activity(payload)
+        finally:
+            _WINDOW.deadline = None
+
+    def pin(self, work_id: str) -&gt; dict[str, Any]:
+        def bind(work: dict[str, Any]) -&gt; None:
+            if work.get(&quot;runtime&quot;):
+                pin = work[&quot;runtime&quot;]
+                if pin[&quot;binding_digest&quot;] != self.binding_digest:
+                    raise ValueError(&quot;recorded runtime binding changed; revised admission is required&quot;)
+                if work_id not in self.generations:
+                    if not pin.pop(&quot;graceful_handoff&quot;, False):
+                        pin[&quot;generation&quot;] += 1
+                    self.generations[work_id] = pin[&quot;generation&quot;]
+                return
+            work[&quot;runtime&quot;] = {
+                &quot;binding&quot;: self.binding, &quot;binding_digest&quot;: self.binding_digest,
+                &quot;workflow_id&quot;: self.workflow_id(work_id), &quot;phases&quot;: {},
+                &quot;role_declarations_digest&quot;: digest(self.owner.catalog.roles()),
+                &quot;role_declarations&quot;: self.owner.catalog.roles(),
+                &quot;cancel_requested&quot;: False, &quot;generation&quot;: 1,
+                &quot;input_manifest_blob&quot;: self.owner.store.put_json_blob(work[&quot;workspec&quot;][&quot;inputs&quot;]),
+                &quot;capability_declaration&quot;: self.owner.catalog.capability(work[&quot;workspec&quot;][&quot;capability&quot;]),
+            }
+            self.generations[work_id] = 1
+        return self.owner.update_work(work_id, bind)[&quot;runtime&quot;]
+
+    def workflow_id(self, work_id: str) -&gt; str:
+        return self.owner.config.operation_id + &quot;:&quot; + work_id
+
+    def payload(self, work_id: str, request_id: str | None, actor: str | None) -&gt; dict[str, Any]:
+        pin = self.pin(work_id)
+        return {&quot;work_id&quot;: work_id, &quot;request_id&quot;: request_id, &quot;actor&quot;: actor,
+                &quot;binding_digest&quot;: pin[&quot;binding_digest&quot;], &quot;timeout&quot;: self.timeout}
+
+    async def _run(self, payload: dict[str, Any], action: bool = False) -&gt; dict[str, Any]:
+        workflow_id = self.workflow_id(payload[&quot;work_id&quot;])
+        if action:
+            workflow_id += &quot;:&quot; + payload[&quot;action_id&quot;]
+        try:
+            handle = await self.client.start_workflow(
+                ActionWorkflow.run if action else WorkWorkflow.run, payload, id=workflow_id,
+                task_queue=self.task_queue, id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
+        except WorkflowAlreadyStartedError:
+            handle = self.client.get_workflow_handle(workflow_id)
+        return await handle.result()
+
+    def run(self, work_id: str, request_id: str | None, actor: str | None) -&gt; Done:
+        return Done(**self._call(self._run(self.payload(work_id, request_id, actor))))
+
+    def action(self, payload: dict[str, Any]) -&gt; Done:
+        return Done(**self._call(self._run(payload, action=True)))
+
+    async def _cancel(self, work_id: str) -&gt; None:
+        handle = self.client.get_workflow_handle(self.workflow_id(work_id))
+        await handle.signal(WorkWorkflow.cancel)
+
+    def cancel(self, work_id: str) -&gt; None:
+        self._call(self._cancel(work_id))
+
+    async def _describe(self, work_id: str) -&gt; dict[str, Any]:
+        handle = self.client.get_workflow_handle(self.workflow_id(work_id))
+        description = await handle.describe()
+        return {&quot;workflow_id&quot;: handle.id, &quot;run_id&quot;: description.run_id,
+                &quot;status&quot;: description.status.name, &quot;task_queue&quot;: description.task_queue}
+
+    def describe(self, work_id: str) -&gt; dict[str, Any]:
+        return self._call(self._describe(work_id))
+
+    async def _shutdown(self) -&gt; None:
+        if self._shutdown_task is None:
+            self._shutdown_task = asyncio.create_task(self.worker.shutdown())
+        await self._shutdown_task
+
+    def assert_activity_current(self) -&gt; None:
+        if activity.in_activity():
+            deadline = getattr(_WINDOW, &quot;deadline&quot;, None)
+            if activity.is_cancelled() or (deadline is not None and time.monotonic() &gt;= deadline):
+                raise RuntimeError(&quot;Activity dispatch window closed; stale effects/commits are fenced&quot;)
+
+    def prepare_shutdown(self) -&gt; None:
+        for work_id in tuple(self.generations):
+            work = self.owner.get_work(work_id)
+            if work and work[&quot;status&quot;] in (&quot;admitted&quot;, &quot;running&quot;):
+                self.owner.update_work(work_id, lambda row: row[&quot;runtime&quot;].update(graceful_handoff=True))
+
+
+    def close(self) -&gt; None:
+        if not self._closed:
+            self._closed = True
+            self._call(self._shutdown())
+            self._executor.shutdown(wait=True)
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join()
+            self._loop.close()</code></pre></main></body></html>

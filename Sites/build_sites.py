@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Build/check the static Sites publication; serve it only through OperationKit ExOps."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import posixpath
+import os
+import re
+import sys
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+
+from operationkit.wiki import (
+    ASSETS, BuildError, SpecificationExtension, WikiConfig, build as build_wiki,
+    export_sources, load_data,
+)
+from site_checks import Parsed, REMOTE_JS, SCHEME, css_loads_remote, normalize
+
+ROOT = Path(__file__).resolve().parent
+MANIFEST = ROOT / "sites.json"
+EXPORT_MANIFEST = "export-manifest.json"
+
+
+def bounded(root: Path, relative: str) -> Path:
+    path = PurePosixPath(relative)
+    if not relative or path.is_absolute() or any(part in {"..", ".git"} for part in path.parts):
+        raise BuildError(f"invalid publication path: {relative}")
+    target = root
+    for part in path.parts:
+        target /= part
+        if target.is_symlink():
+            raise BuildError(f"publication paths cannot be symlinks: {relative}")
+    return target
+
+
+def configuration(entry: dict, fabric_root: Path) -> WikiConfig:
+    operation_id = entry["id"]
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", operation_id) or entry["owner"] != operation_id:
+        raise BuildError("Operation id and owner must match the lowercase URL namespace")
+    if entry["surfaces"] != {"landing": f"/{operation_id}/", "wiki": f"/{operation_id}/wiki/"}:
+        raise BuildError(f"{operation_id}: advertise only the implemented landing and wiki")
+    source_parts = PurePosixPath(entry["source_root"]).parts
+    if len(source_parts) != 2 or source_parts[0] != "Operations":
+        raise BuildError(f"{operation_id}: source_root must name its owning Operation")
+    operation_root = bounded(fabric_root, entry["source_root"])
+    source = entry["wiki_source"]
+    if source != {"root": "sites", "path": f"{operation_id}/_source"}:
+        raise BuildError("canonical wiki originals must live in their Sites namespace")
+    source_path = bounded(ROOT, source["path"])
+    public_sources = tuple(entry["public_sources"])
+    if len(public_sources) != len(set(public_sources)):
+        raise BuildError(f"{operation_id}: duplicate public source")
+    for relative in public_sources:
+        path = PurePosixPath(relative)
+        if any(part.lower() in {"state", "states", "runtime", "runtimes", "credentials", ".git"}
+               or part.startswith(".") for part in path.parts):
+            raise BuildError(f"runtime/private files are not public source: {relative}")
+        bounded(operation_root, relative)
+    wiki = entry["wiki"]
+    extension = None
+    if wiki.get("extension"):
+        if operation_id != "knowledgeos" or wiki["extension"]["kind"] != "knowledgeos-specification":
+            raise BuildError("unknown Operation-owned specification adapter")
+        # The adapter is explicit: generic wikis never load KnowledgeOS state syntax.
+        sys.path.insert(0, str(operation_root / "scripts"))
+        from validate_state import StateError, parse_line
+
+        def parse_state(line: str, number: int):
+            try:
+                return parse_line(line, number)
+            except StateError as error:
+                raise ValueError(str(error)) from error
+
+        extension = SpecificationExtension(tuple(wiki["extension"]["capabilities"]), parse_state)
+    return WikiConfig(
+        operation_id=operation_id, title=entry["title"], operation_root=operation_root,
+        source=source_path,
+        groups=tuple((label, tuple(slugs)) for label, slugs in wiki["groups"]),
+        documents={key: (value["path"], value["title"]) for key, value in wiki.get("documents", {}).items()},
+        labels=wiki.get("labels", {}), public_sources=public_sources,
+        source_base=wiki.get("source_base", "docs/wiki"), extension=extension,
+        diagrams=tuple(wiki.get("diagrams", [])), purpose_map=tuple(wiki.get("purpose_map", [])),
+    )
+
+
+def esc(value: str) -> str:
+    return html.escape(value, quote=True)
+
+
+def page(title: str, body: str, prefix: str = "") -> bytes:
+    return f'''<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#f5f6f3">
+<title>{esc(title)}</title><link rel="stylesheet" href="{prefix}assets/wiki.css"><link rel="stylesheet" href="{prefix}assets/site.css"></head>
+<body class="wiki site"><a class="skip" href="#content">본문으로</a>
+<header class="site-header"><a href="{prefix}index.html" translate="no">AgentFabric</a><span>Operation이 소유하는 설명과 근거</span></header>
+<main id="content" class="site-main">{body}</main>
+<footer class="site-footer">정적 설명 사이트입니다. 실행 중인 서비스의 성공이나 배포 상태를 표시하지 않습니다.</footer></body></html>
+'''.encode("utf-8")
+
+
+def landing(entry: dict) -> bytes:
+    purposes = []
+    for item in entry["wiki"].get("purpose_map", []):
+        purposes.append(
+            f'<details class="purpose-step"><summary>{esc(item["purpose"])}</summary>'
+            f'<p>{esc(item["explanation"])}</p><p><a href="wiki/{esc(item["page"])}.html">위키에서 흐름 읽기</a> · '
+            f'<a href="source/{esc(item["source"])}.html">선별된 근거 코드 읽기</a></p></details>'
+        )
+    body = f'''<nav class="breadcrumb" aria-label="위치"><a href="../index.html">AgentFabric</a> › <span aria-current="page">{esc(entry["title"])}</span></nav>
+<h1 translate="no">{esc(entry["title"])}</h1><p class="lead">{esc(entry["summary"])}</p>
+<p class="availability">{esc(entry["availability"])}</p>
+<p class="entry-link"><a href="wiki/index.html">{esc(entry["title"])} 기술 위키 읽기</a></p>
+<h2>하고 싶은 일에서 코드까지</h2><p>질문을 펼치면 쉬운 설명, 실제 처리 흐름, 그 근거인 코드를 차례로 볼 수 있습니다.</p>
+<section class="purpose-map" aria-label="목적과 코드 연결">{"".join(purposes)}</section>
+<h2>이곳과 실행 화면의 차이</h2><p>위키는 소스에 구현된 동작을 설명합니다. 실행·변경 요청은 소유 Operation의 ExOps가 처리합니다. 이 페이지는 Owner·State·Vault에 접근하지 않으며, 실행되지 않은 콘솔을 연결하지 않습니다.</p>
+<p><a href="wiki/status.html">현재 구현과 확인 범위</a>를 먼저 읽으면 구현, 계획, 실제 관찰을 구별할 수 있습니다.</p>'''
+    return page(f"{entry['title']} · AgentFabric", body, "../")
+
+
+def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, bytes], dict[str, str], list[WikiConfig]]:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    if manifest["schema_version"] != 1:
+        raise BuildError("unsupported sites.json version")
+    outputs: dict[str, bytes] = {}
+    owners: dict[str, str] = {}
+    configs = []
+
+    def add(relative: str, content: bytes, owner: str):
+        bounded(ROOT, relative)
+        if relative in outputs:
+            raise BuildError(f"duplicate publication path: {relative}")
+        outputs[relative], owners[relative] = content, owner
+
+    registered = manifest["operations"]
+    if len(registered) != len(set(registered)) or any(not re.fullmatch(r"[a-z][a-z0-9-]*", op) for op in registered):
+        raise BuildError("registration must contain unique Operation IDs")
+    if operation is not None and operation not in registered:
+        raise BuildError(f"Operation is not registered: {operation}")
+    selected = [operation] if operation else registered
+    rows = []
+    for operation_id in selected:
+        entry = json.loads(bounded(ROOT, f"{operation_id}/site.json").read_text())
+        if entry["id"] != operation_id:
+            raise BuildError("registration and Operation metadata disagree")
+        config = configuration(entry, fabric_root)
+        configs.append(config)
+        base = config.operation_id
+        add(f"{base}/index.html", landing(entry), base)
+        for relative, content in build_wiki(config).items():
+            add(f"{base}/wiki/{relative}", content, base)
+        for relative, content in export_sources(config).items():
+            add(f"{base}/source/{relative}", content, base)
+        rows.append(f'<tr><th scope="row"><a href="{base}/index.html" translate="no">{esc(config.title)}</a></th>'
+                    f'<td>{esc(entry["summary"])}</td><td><a href="{base}/wiki/index.html">기술 위키</a></td></tr>')
+        published = {relative: {"owner": owner, "sha256": hashlib.sha256(outputs[relative]).hexdigest()}
+                     for relative, owner in sorted(owners.items()) if owner == base}
+        outputs[f"{base}/{EXPORT_MANIFEST}"] = (json.dumps({"version": 1, "files": published}, ensure_ascii=False, indent=2) + "\n").encode()
+    if operation is not None:
+        return outputs, owners, configs
+    body = '''<h1>무엇을 만드는지,<br>코드가 어떻게 이어지는지.</h1>
+<p class="lead">AgentFabric은 각자의 목적과 권한을 가진 Operation이 함께 일하는 환경입니다. 여기서는 실행 버튼 대신, 목적에서 실제 구현까지 이어지는 길을 읽습니다.</p>
+<h2>Operation을 고르세요</h2><div class="table-wrap"><table class="operation-index"><thead><tr><th>Operation</th><th>무엇을 하나요</th><th>처음 읽을 곳</th></tr></thead><tbody>''' + "".join(rows) + '''</tbody></table></div>
+<h2>같은 사이트, 다른 소유자</h2><p>각 Operation은 자신의 설명과 공개 근거를 책임집니다. 기술 위키는 모두 제공하고, 사용 화면·상태 화면·콘솔은 실제 구현과 연결이 있을 때만 추가합니다.</p>
+<p>페이지의 “구현됨”은 코드의 범위를 뜻합니다. 실행 중·전달 성공·검토 완료는 각 Operation의 별도 근거가 있어야 합니다. 이 사이트는 비공개 tailnet 열람을 위한 정적 문서이며, 인터넷 공개나 서비스 기동을 자동으로 설정하지 않습니다.</p>'''
+    add("index.html", page("AgentFabric · 목적에서 구현까지", body), "agentfabric")
+    add("assets/wiki.css", (ASSETS / "wiki.css").read_bytes(), "agentfabric")
+    add("assets/site.css", (ROOT / "content/site.css").read_bytes(), "agentfabric")
+    published = {relative: {"owner": owner, "sha256": hashlib.sha256(outputs[relative]).hexdigest()}
+                 for relative, owner in sorted(owners.items()) if owner == "agentfabric"}
+    outputs[EXPORT_MANIFEST] = (json.dumps({"version": 1, "operations": registered, "files": published}, ensure_ascii=False, indent=2) + "\n").encode()
+    return outputs, owners, configs
+
+
+def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
+    failures = []
+    parsed = {}
+    available = dict(outputs)
+    root_manifest = ROOT / EXPORT_MANIFEST
+    if EXPORT_MANIFEST not in outputs and root_manifest.is_file():
+        for relative in json.loads(root_manifest.read_text())["files"]:
+            path = bounded(ROOT, relative)
+            if path.is_file():
+                available.setdefault(relative, path.read_bytes())
+    for relative, content in outputs.items():
+        path = bounded(ROOT, relative)
+        if not path.is_file() or path.read_bytes() != content:
+            failures.append(f"{relative}: missing or stale (run make build)")
+        if relative.endswith(".html"):
+            parser = Parsed()
+            parser.feed(content.decode())
+            parsed[relative] = parser
+        elif relative.endswith(".css") and css_loads_remote(content.decode()):
+            failures.append(f"{relative}: remote CSS resource")
+        elif relative.endswith(".js") and not relative.endswith("/search-index.js") and REMOTE_JS.search(content.decode()):
+            failures.append(f"{relative}: network-capable script")
+    for relative, parser in parsed.items():
+        failures.extend(f"{relative}: {v}" for v in parser.violations)
+        failures.extend(f"{relative}: duplicate id {v}" for v in parser.duplicate_ids)
+        if any(SCHEME.match(url.strip()) for _, url in parser.loads):
+            failures.append(f"{relative}: remote resource load")
+        if any(css_loads_remote(style) for style in parser.styles) or any(s.strip() for s in parser.scripts):
+            failures.append(f"{relative}: inline executable or remote style")
+        for _, url in parser.links:
+            if SCHEME.match(url):
+                continue
+            path, _, anchor = url.partition("#")
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(relative), unquote(path))) if path else relative
+            if target.endswith("/"):
+                target += "index.html"
+            if target not in available:
+                failures.append(f"{relative}: unpublished target {url} (build shared hub once before scoped checks)")
+            elif anchor and target in parsed and unquote(anchor) not in parsed[target].ids:
+                failures.append(f"{relative}: missing anchor {url}")
+    for config in configs:
+        if config.extension is None:
+            continue
+        data = load_data(config)
+        pages = [p for name, p in parsed.items() if name.startswith(f"{config.operation_id}/wiki/")]
+        ids = set().union(*(p.ids for p in pages))
+        text = normalize(" ".join(" ".join(p.text) for p in pages))
+        for cap in config.extension.capabilities:
+            if f"{config.operation_id}/wiki/{cap.lower()}.html" not in parsed:
+                failures.append(f"{config.operation_id}: missing capability page {cap}")
+        for rows in data.acceptance.values():
+            for acceptance, _ in rows:
+                if acceptance not in ids:
+                    failures.append(f"{config.operation_id}: missing acceptance {acceptance}")
+        for record in data.records:
+            if record.name in {"goal", "accept", "blocker", "decision", "evidence"} and record.fields.get("id") not in ids:
+                failures.append(f"{config.operation_id}: missing state record {record.fields.get('id')}")
+            elif record.name == "handoff" and normalize(record.fields.get("action", "")) not in text:
+                failures.append(f"{config.operation_id}: missing handoff line {record.line}")
+    for config in configs:
+        if config.operation_id == "knowledgeos":
+            for legacy in (config.operation_root / "docs/wiki").glob("*.html"):
+                failures.append(f"obsolete duplicate wiki output: {legacy}")
+    return failures
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fabric-root", type=Path, default=os.environ.get("AGENTFABRIC_ROOT"),
+                        help="explicit AgentFabric checkout for approved owner code/spec exports")
+    parser.add_argument("--operation", help="build/check only this Operation namespace")
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args(argv)
+    if args.fabric_root is None:
+        parser.error("--fabric-root or AGENTFABRIC_ROOT is required, including in independent Sites worktrees")
+    try:
+        outputs, owners, configs = build(args.fabric_root.resolve(), args.operation)
+        if args.check:
+            failures = check(outputs, configs)
+            if failures:
+                print("\n".join(failures), file=sys.stderr)
+                return 1
+            print(f"sites-check: {len(configs)} Operations, {len(outputs) - 1} published files; links, coverage and local assets checked")
+            return 0
+        manifests = [relative for relative in outputs if relative.endswith(EXPORT_MANIFEST)]
+        for relative_manifest in manifests:
+            old = bounded(ROOT, relative_manifest)
+            if old.exists():
+                prior = json.loads(old.read_text())["files"]
+                for relative in prior.keys() - outputs.keys():
+                    expected_owner = relative_manifest.split("/")[0] if "/" in relative_manifest else "agentfabric"
+                    if expected_owner != "agentfabric" and not relative.startswith(expected_owner + "/"):
+                        raise BuildError("prior manifest crosses an Operation namespace")
+                    bounded(ROOT, relative).unlink(missing_ok=True)
+        for relative, content in sorted(outputs.items(), key=lambda item: item[0].endswith(EXPORT_MANIFEST)):
+            path = bounded(ROOT, relative)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists() or path.read_bytes() != content:
+                path.write_bytes(content)
+        print(f"sites: {len(configs)} Operations, {len(owners)} published files in {ROOT}")
+        return 0
+    except (BuildError, OSError, ValueError, KeyError) as error:
+        print(f"sites failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

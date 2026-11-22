@@ -1,0 +1,166 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/temporal_workflow.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/temporal_workflow.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e58c86ad4190d91da59cd55ccbd0ac31aabb7a52e7e3a8180f8d851c02b0eab3</code></p><pre><code>&quot;&quot;&quot;Deterministic orchestration only; never import Owner, State, tools or model adapters here.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+from datetime import timedelta
+from itertools import pairwise
+from typing import Any, TypedDict
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
+
+with workflow.unsafe.imports_passed_through():
+    from langgraph.graph import END, START, StateGraph
+    from temporalio.langgraph import graph
+
+
+class GraphState(TypedDict, total=False):
+    work_id: str
+    request_id: str | None
+    actor: str | None
+    binding_digest: str
+    segment: int
+    timeout: int
+    done: dict[str, Any] | None
+    assessment: dict[str, Any]
+    remaining: dict[str, Any] | None
+
+
+async def phase(state: dict[str, Any], operation: str, **fields: Any) -&gt; dict[str, Any]:
+    return await workflow.execute_activity(
+        &quot;knowledgeos.phase&quot;, {**state, &quot;operation&quot;: operation, **fields},
+        start_to_close_timeout=timedelta(seconds=state[&quot;timeout&quot;]),
+        retry_policy=RetryPolicy(maximum_attempts=1),
+        activity_id=fields.get(&quot;phase_id&quot;, operation + &quot;.&quot; + str(state.get(&quot;segment&quot;, 0))),
+    )
+
+
+def topology(steps: list[tuple[str, str]]) -&gt; StateGraph:
+    &quot;&quot;&quot;The exact registered graph; the evaluation Profile has three durable subphases.&quot;&quot;&quot;
+    builder = StateGraph(GraphState)
+
+    def producer(role: str):
+        async def execute(state: GraphState) -&gt; dict[str, Any]:
+            if state.get(&quot;done&quot;):
+                return {}
+            return await phase(state, &quot;produce&quot;, role=role,
+                               phase_id=f&quot;s{state[&#x27;segment&#x27;]}.produce.{role}&quot;)
+        return execute
+
+    async def evaluate(state: GraphState) -&gt; dict[str, Any]:
+        if state.get(&quot;done&quot;):
+            return {}
+        for operation in (&quot;evaluate_static&quot;, &quot;evaluate_model&quot;, &quot;evaluate_commit&quot;):
+            result = await phase(state, operation, phase_id=f&quot;s{state[&#x27;segment&#x27;]}.{operation}&quot;)
+            if result.get(&quot;done&quot;) or operation == &quot;evaluate_commit&quot;:
+                return result
+        return {}
+
+    names = [name for name, _ in steps] + [&quot;evaluation&quot;]
+    for name, role in steps:
+        builder.add_node(name, producer(role), metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+    builder.add_node(&quot;evaluation&quot;, evaluate, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+    builder.add_edge(START, names[0])
+    for source, target in pairwise(names):
+        builder.add_edge(source, target)
+    builder.add_edge(names[-1], END)
+    return builder
+
+
+@workflow.defn(name=&quot;knowledgeos.work.v1&quot;)
+class WorkWorkflow:
+    def __init__(self) -&gt; None:
+        self.cancel_requested = False
+        self.stage = &quot;admitted&quot;
+
+    @workflow.signal
+    def cancel(self) -&gt; None:
+        self.cancel_requested = True
+
+    @workflow.query
+    def progress(self) -&gt; dict[str, Any]:
+        return {&quot;stage&quot;: self.stage, &quot;cancel_requested&quot;: self.cancel_requested}
+
+    @workflow.run
+    async def run(self, state: dict[str, Any]) -&gt; dict[str, Any]:
+        used_segments = 0
+        used_producers = 0
+        gaps: dict[str, int] = {}
+        try:
+            admitted = await phase(state, &quot;begin&quot;)
+            if admitted.get(&quot;done&quot;):
+                return await phase(state, &quot;settle&quot;, done=admitted[&quot;done&quot;])
+            budget = admitted[&quot;budget&quot;]
+            while True:
+                if self.cancel_requested:
+                    done = {&quot;status&quot;: &quot;cancelled&quot;, &quot;notice&quot;: &quot;Work cancelled at a safe Activity boundary&quot;}
+                    break
+                self.stage = &quot;composition&quot;
+                composed = await phase(state, &quot;compose&quot;, phase_id=f&quot;s{used_segments}.compose&quot;)
+                if composed.get(&quot;done&quot;):
+                    done = composed[&quot;done&quot;]
+                    break
+                opened = await phase(state, &quot;open&quot;, steps=composed[&quot;steps&quot;],
+                                     phase_id=f&quot;s{used_segments}.open&quot;)
+                if opened.get(&quot;done&quot;):
+                    done = opened[&quot;done&quot;]
+                    break
+                used_segments += 1
+                used_producers += len(composed[&quot;steps&quot;])
+                state = {**state, &quot;segment&quot;: opened[&quot;segment&quot;]}
+                self.stage = &quot;graph&quot;
+                result = await graph(opened[&quot;graph_key&quot;]).compile().ainvoke(state)
+                if result.get(&quot;done&quot;):
+                    done = result[&quot;done&quot;]
+                    break
+                assessment = result[&quot;assessment&quot;]
+                if assessment[&quot;status&quot;] == &quot;satisfied&quot;:
+                    self.stage = &quot;commit&quot;
+                    committed = await phase(state, &quot;commit&quot;)
+                    done = committed[&quot;done&quot;]
+                    if done[&quot;status&quot;] == &quot;completed&quot; and admitted[&quot;team&quot;]:
+                        self.stage = &quot;team_review&quot;
+                        reviewed = await phase(state, &quot;review&quot;)
+                        if reviewed.get(&quot;done&quot;):
+                            done = reviewed[&quot;done&quot;]
+                    break
+                remaining = result[&quot;remaining&quot;]
+                signature = remaining[&quot;gap_signature&quot;]
+                gaps[signature] = gaps.get(signature, 0) + 1
+                stop = None
+                if used_segments &gt;= budget[&quot;segments&quot;]:
+                    stop = f&quot;segment budget of {budget[&#x27;segments&#x27;]} used&quot;
+                elif used_producers &gt;= budget[&quot;producer_invocations&quot;]:
+                    stop = f&quot;producer budget of {budget[&#x27;producer_invocations&#x27;]} used&quot;
+                elif gaps[signature] &gt; budget[&quot;same_gap_repeats&quot;]:
+                    stop = &quot;the same gap remained after a successor&quot;
+                if stop or not admitted[&quot;team&quot;]:
+                    done = {&quot;status&quot;: &quot;unmet&quot;, &quot;outcome&quot;: {&quot;unmet&quot;: assessment[&quot;unmet&quot;],
+                            &quot;remaining_work&quot;: remaining[&quot;public&quot;]},
+                            &quot;notice&quot;: &quot;Result did not pass evaluation (&quot; + (stop or &quot;Officer evaluation&quot;)
+                                      + &quot;); nothing written: &quot; + &quot;, &quot;.join(assessment[&quot;unmet&quot;])}
+                    break
+        except ActivityError as error:
+            # A timed-out/crashed Activity may have dispatched an external effect. The Owner
+            # resolves its durable intent; the Workflow never retries the invocation.
+            return await phase(state, &quot;recover&quot;, error=str(error))
+        self.stage = &quot;settled&quot;
+        return await phase(state, &quot;settle&quot;, done=done)
+
+
+@workflow.defn(name=&quot;knowledgeos.action.v1&quot;)
+class ActionWorkflow:
+    @workflow.run
+    async def run(self, state: dict[str, Any]) -&gt; dict[str, Any]:
+        try:
+            return await phase(state, &quot;action&quot;, phase_id=&quot;action.&quot; + state[&quot;action_id&quot;])
+        except ActivityError as error:
+            return await phase(state, &quot;recover_action&quot;, error=str(error),
+                               phase_id=&quot;recover_action.&quot; + state[&quot;action_id&quot;])</code></pre></main></body></html>

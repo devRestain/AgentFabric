@@ -1,0 +1,193 @@
+{
+  "id": "knowledgeos",
+  "title": "KnowledgeOS",
+  "summary": "자유롭게 쓴 노트를 정리하고, 쌓인 생각으로 다음 생각을 돕습니다.",
+  "owner": "knowledgeos",
+  "source_root": "Operations/KnowledgeOS",
+  "wiki_source": {
+    "root": "sites",
+    "path": "knowledgeos/_source"
+  },
+  "surfaces": {
+    "landing": "/knowledgeos/",
+    "wiki": "/knowledgeos/wiki/"
+  },
+  "availability": "소스에 구현된 기능을 설명합니다. 이 사이트는 Owner를 시작하거나 Vault를 변경하지 않습니다.",
+  "wiki": {
+    "groups": [
+      [
+        "시작하기",
+        [
+          "index",
+          "philosophy",
+          "usage"
+        ]
+      ],
+      [
+        "구조",
+        [
+          "architecture",
+          "glossary"
+        ]
+      ],
+      [
+        "기능",
+        [
+          "c1",
+          "c2",
+          "c3",
+          "c4",
+          "c5",
+          "c6",
+          "c7",
+          "c8",
+          "c9",
+          "c10",
+          "c11",
+          "c12"
+        ]
+      ],
+      [
+        "현황",
+        [
+          "status",
+          "roadmap"
+        ]
+      ]
+    ],
+    "labels": {
+      "index": "개요",
+      "philosophy": "운용 원칙",
+      "usage": "사용 가이드",
+      "architecture": "구조",
+      "glossary": "용어",
+      "status": "현재 상태",
+      "roadmap": "로드맵"
+    },
+    "documents": {
+      "CAPABILITIES": {
+        "path": "docs/CAPABILITIES.md",
+        "title": "기능 명세"
+      },
+      "TRACE": {
+        "path": "docs/CAPABILITY_TRACE.md",
+        "title": "인수 예시 추적표"
+      },
+      "STATE": {
+        "path": "PROJECT_STATE.md",
+        "title": "프로젝트 상태"
+      },
+      "USER": {
+        "path": "USER_FEATURE_SPEC.md",
+        "title": "사용자 기능 명세"
+      },
+      "BLUEPRINT": {
+        "path": "OBSIDIAN_VAULT_BLUEPRINT.md",
+        "title": "Blueprint"
+      },
+      "README": {
+        "path": "README.md",
+        "title": "README"
+      }
+    },
+    "extension": {
+      "kind": "knowledgeos-specification",
+      "capabilities": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5",
+        "C6",
+        "C7",
+        "C8",
+        "C9",
+        "C10",
+        "C11",
+        "C12"
+      ]
+    },
+    "diagrams": [
+      "system-map",
+      "semantic-pipeline",
+      "review-flow"
+    ],
+    "purpose_map": [
+      {
+        "purpose": "메모를 정리하고 싶어요",
+        "explanation": "분류·링크 역할의 제안을 독립 평가한 뒤 검토할 변경안으로 만듭니다. 원본 적용은 사용자의 선택입니다.",
+        "page": "c1",
+        "source": "src/knowledgeos/capabilities/c1_organize.py"
+      },
+      {
+        "purpose": "왜 이 검색 결과가 나왔나요?",
+        "explanation": "키워드와 의미 검색이 후보를 찾는 경로를 구별합니다. 의미 검색에는 별도의 임베딩 구성이 필요합니다.",
+        "page": "c3",
+        "source": "src/knowledgeos/search.py"
+      },
+      {
+        "purpose": "파일에 쓰는 시점이 궁금해요",
+        "explanation": "요청 접수, 모델 결과, 검토, Owner 효과는 다른 단계입니다. 검토 흐름에서 원본 확인과 결과 불명을 함께 읽습니다.",
+        "page": "c6",
+        "source": "src/knowledgeos/proposals.py"
+      }
+    ]
+  },
+  "public_sources": [
+    "OBSIDIAN_VAULT_BLUEPRINT.md",
+    "PROJECT_STATE.md",
+    "README.md",
+    "USER_FEATURE_SPEC.md",
+    "config/capabilities/C1.json",
+    "config/capabilities/C10.json",
+    "config/capabilities/C11.json",
+    "config/capabilities/C12.json",
+    "config/capabilities/C2.json",
+    "config/capabilities/C3.json",
+    "config/capabilities/C4.json",
+    "config/capabilities/C5.json",
+    "config/capabilities/C6.json",
+    "config/capabilities/C7.json",
+    "config/capabilities/C8.json",
+    "config/capabilities/C9.json",
+    "config/jobs.json",
+    "config/roles.json",
+    "docs/CAPABILITIES.md",
+    "docs/CAPABILITY_TRACE.md",
+    "frontend/app.js",
+    "roles/COMMON.md",
+    "roles/kos-curation-manager/SOUL.md",
+    "src/knowledgeos/capabilities/c10_gateway.py",
+    "src/knowledgeos/capabilities/c11_console.py",
+    "src/knowledgeos/capabilities/c12_daily.py",
+    "src/knowledgeos/capabilities/c1_organize.py",
+    "src/knowledgeos/capabilities/c2_standardize.py",
+    "src/knowledgeos/capabilities/c3_search.py",
+    "src/knowledgeos/capabilities/c4_enhance.py",
+    "src/knowledgeos/capabilities/c5_stewardship.py",
+    "src/knowledgeos/capabilities/c6_review.py",
+    "src/knowledgeos/capabilities/c7_jobs.py",
+    "src/knowledgeos/capabilities/c8_notify.py",
+    "src/knowledgeos/capabilities/c9_learning.py",
+    "src/knowledgeos/cli.py",
+    "src/knowledgeos/engine.py",
+    "src/knowledgeos/evidence.py",
+    "src/knowledgeos/exops.py",
+    "src/knowledgeos/hermes.py",
+    "src/knowledgeos/interops.py",
+    "src/knowledgeos/learning.py",
+    "src/knowledgeos/owner.py",
+    "src/knowledgeos/proposals.py",
+    "src/knowledgeos/role_questions.py",
+    "src/knowledgeos/roles.py",
+    "src/knowledgeos/scheduler.py",
+    "src/knowledgeos/search.py",
+    "src/knowledgeos/semantic.py",
+    "src/knowledgeos/service.py",
+    "src/knowledgeos/standardize.py",
+    "src/knowledgeos/system_one.py",
+    "src/knowledgeos/temporal_runtime.py",
+    "src/knowledgeos/temporal_workflow.py",
+    "thin-client/main.js"
+  ]
+}

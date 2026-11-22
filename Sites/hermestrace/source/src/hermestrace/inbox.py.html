@@ -1,0 +1,229 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/hermestrace/inbox.py · HermesTrace 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">HermesTrace</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/hermestrace/inbox.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>eedcc6f66bfe644b4e2b3190779f268a9407274c90a8ebb46467161b45fede2e</code></p><pre><code>&quot;&quot;&quot;HermesTrace-owned durable Inbox and rebuildable Markdown projection.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import os
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from agentfabric_core.contracts import (
+    ContractViolation,
+    canonical_json,
+    validate_record,
+    verify_release_manifest,
+)
+from agentfabric_core.receiver import DurableExperienceReceiver
+
+_EXTENSION = &quot;hermestrace.inbox.v1&quot;
+_MARKER = &quot;&lt;!-- HermesTrace Inbox generated view; edit the owning State through its Operation --&gt;&quot;
+_CAPACITY = 100
+
+
+def _time(value: datetime) -&gt; str:
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise ContractViolation(&quot;INVALID_PAYLOAD&quot;, &quot;Inbox clock must be timezone aware&quot;)
+    return value.astimezone(timezone.utc).isoformat(timespec=&quot;seconds&quot;).replace(&quot;+00:00&quot;, &quot;Z&quot;)
+
+
+class HermesTraceInboxStore:
+    &quot;&quot;&quot;Commit candidate and receipt in one HermesTrace owner journal revision.&quot;&quot;&quot;
+
+    def __init__(self, owner, *, clock=lambda: datetime.now(timezone.utc), capacity=_CAPACITY):
+        if owner.owner_operation_id != &quot;hermestrace&quot;:
+            raise ContractViolation(&quot;SCOPE_DENIED&quot;, &quot;Inbox State must belong to HermesTrace&quot;)
+        if type(capacity) is not int or not 1 &lt;= capacity &lt;= _CAPACITY:
+            raise ContractViolation(&quot;INVALID_PAYLOAD&quot;, &quot;Inbox capacity must be within the 100-item bound&quot;)
+        self.owner = owner
+        self.owner_operation_id = owner.owner_operation_id
+        self.capacity = capacity
+        self.clock = clock
+        self.core_digest = verify_release_manifest(owner.core_root)[&quot;release_digest&quot;]
+        self._validate(self.snapshot())
+
+    def _empty(self):
+        return {&quot;version&quot;: 1, &quot;owner_operation_id&quot;: self.owner_operation_id,
+                &quot;core_digest&quot;: self.core_digest, &quot;next_sequence&quot;: 1, &quot;entries&quot;: {}}
+
+    def _validate(self, state):
+        if not isinstance(state, dict) or set(state) != set(self._empty()) or (
+            state[&quot;version&quot;] != 1 or state[&quot;owner_operation_id&quot;] != self.owner_operation_id
+            or state[&quot;core_digest&quot;] != self.core_digest or type(state[&quot;next_sequence&quot;]) is not int
+            or state[&quot;next_sequence&quot;] &lt; 1 or not isinstance(state[&quot;entries&quot;], dict)
+            or len(state[&quot;entries&quot;]) &gt; self.capacity
+        ):
+            raise ContractViolation(&quot;OUTCOME_UNKNOWN&quot;, &quot;HermesTrace Inbox State is incompatible&quot;)
+        candidate_ids = set()
+        for key, row in state[&quot;entries&quot;].items():
+            if not isinstance(key, str) or not isinstance(row, dict) or set(row) != {
+                &quot;key&quot;, &quot;request_digest&quot;, &quot;candidate&quot;, &quot;receipt&quot;
+            } or row[&quot;key&quot;] != key:
+                raise ContractViolation(&quot;OUTCOME_UNKNOWN&quot;, &quot;HermesTrace Inbox entry is malformed&quot;)
+            validate_record(&quot;ExperienceCandidate&quot;, row[&quot;candidate&quot;], core_root=self.owner.core_root)
+            validate_record(&quot;ExperienceDeliveryReceipt&quot;, row[&quot;receipt&quot;], core_root=self.owner.core_root)
+            candidate = row[&quot;candidate&quot;]
+            receipt = row[&quot;receipt&quot;]
+            if candidate[&quot;candidate_id&quot;] in candidate_ids or (
+                receipt[&quot;candidate_id&quot;] != candidate[&quot;candidate_id&quot;]
+                or receipt[&quot;owner_operation_id&quot;] != candidate[&quot;owner_operation_id&quot;]
+                or receipt[&quot;idempotency_key&quot;] != candidate[&quot;idempotency_key&quot;]
+                or receipt[&quot;payload_digest&quot;] != &quot;sha256:&quot; + hashlib.sha256(canonical_json(candidate)).hexdigest()
+                or receipt[&quot;recipient_operation_id&quot;] != self.owner_operation_id
+                or receipt[&quot;admission_level&quot;] != &quot;owner_durable&quot;
+            ):
+                raise ContractViolation(&quot;OUTCOME_UNKNOWN&quot;, &quot;HermesTrace Inbox correlation is inconsistent&quot;)
+            candidate_ids.add(candidate[&quot;candidate_id&quot;])
+        return state
+
+    def snapshot(self):
+        current = self.owner.extension_snapshot(_EXTENSION)
+        return copy.deepcopy(current if current is not None else self._empty())
+
+    def admit(self, *, key, content_digest, receipt, payload, expires_at=None):
+        del expires_at  # Receiver TTL bounds admission; unreviewed Inbox entries do not expire.
+        validate_record(&quot;ExperienceCandidate&quot;, payload, core_root=self.owner.core_root)
+        if not isinstance(key, str) or not key or len(key) &gt; 256 or (
+            not isinstance(content_digest, str) or len(content_digest) != 71
+            or not content_digest.startswith(&quot;sha256:&quot;)
+        ):
+            raise ContractViolation(&quot;INVALID_PAYLOAD&quot;, &quot;Inbox admission identity is invalid&quot;)
+
+        def change(current):
+            state = self._validate(current if current is not None else self._empty())
+            prior = state[&quot;entries&quot;].get(key)
+            if prior is not None:
+                if prior[&quot;request_digest&quot;] != content_digest or prior[&quot;candidate&quot;] != payload:
+                    raise ContractViolation(&quot;IDEMPOTENCY_CONFLICT&quot;, &quot;Inbox key changed its effective content&quot;)
+                return state, copy.deepcopy(prior[&quot;receipt&quot;])
+            if any(row[&quot;candidate&quot;][&quot;candidate_id&quot;] == payload[&quot;candidate_id&quot;] for row in state[&quot;entries&quot;].values()):
+                raise ContractViolation(&quot;IDEMPOTENCY_CONFLICT&quot;, &quot;Candidate identity already has another Inbox key&quot;)
+            if len(state[&quot;entries&quot;]) &gt;= self.capacity:
+                raise ContractViolation(&quot;RATE_LIMITED&quot;, &quot;HermesTrace Inbox has reached its unreviewed capacity&quot;)
+            committed = copy.deepcopy(receipt)
+            committed.update(source_revision=f&quot;revision.{state[&#x27;next_sequence&#x27;]}&quot;, received_at=_time(self.clock()))
+            validate_record(&quot;ExperienceDeliveryReceipt&quot;, committed, core_root=self.owner.core_root)
+            state[&quot;entries&quot;][key] = {&quot;key&quot;: key, &quot;request_digest&quot;: content_digest,
+                                     &quot;candidate&quot;: copy.deepcopy(payload), &quot;receipt&quot;: committed}
+            state[&quot;next_sequence&quot;] += 1
+            return state, copy.deepcopy(committed)
+
+        return self.owner.update_extension(_EXTENSION, change)
+
+    def query(self, *, key, content_digest):
+        state = self._validate(self.snapshot())
+        row = state[&quot;entries&quot;].get(key)
+        if row is None:
+            return None
+        if row[&quot;request_digest&quot;] != content_digest:
+            raise ContractViolation(&quot;IDEMPOTENCY_CONFLICT&quot;, &quot;Admission query changed effective content&quot;)
+        return copy.deepcopy(row[&quot;receipt&quot;])
+
+    def entries(self):
+        return [copy.deepcopy(row) for row in self._validate(self.snapshot())[&quot;entries&quot;].values()]
+
+
+class InboxProjection:
+    &quot;&quot;&quot;Write immutable, path-safe views after durable receiver admission.&quot;&quot;&quot;
+
+    def __init__(self, inbox_directory: Path):
+        self.inbox_directory = Path(inbox_directory)
+
+    @staticmethod
+    def filename(candidate_id):
+        return hashlib.sha256(candidate_id.encode(&quot;utf-8&quot;)).hexdigest()[:24] + &quot;.md&quot;
+
+    @staticmethod
+    def render(candidate, receipt):
+        source = candidate[&quot;source_record&quot;]
+        lines = [_MARKER, &quot;&quot;, &quot;# Experience candidate&quot;, &quot;&quot;,
+                 f&quot;- Candidate: `{candidate[&#x27;candidate_id&#x27;]}`&quot;,
+                 f&quot;- Source Operation: `{candidate[&#x27;owner_operation_id&#x27;]}`&quot;,
+                 f&quot;- Source event: `{candidate[&#x27;source_event_id&#x27;]}`&quot;,
+                 f&quot;- Source: `{source[&#x27;record_kind&#x27;]}` / `{source[&#x27;record_id&#x27;]}` / `{source[&#x27;source_revision&#x27;]}`&quot;,
+                 f&quot;- Source digest: `{source[&#x27;content_digest&#x27;]}`&quot;,
+                 f&quot;- Category: `{candidate[&#x27;category&#x27;]}`&quot;,
+                 f&quot;- Outcome: `{candidate[&#x27;outcome_state&#x27;]}`&quot;,
+                 f&quot;- Evaluation: `{candidate[&#x27;evaluation_state&#x27;]}`&quot;,
+                 f&quot;- Observed: `{candidate[&#x27;occurred_at&#x27;]}`&quot;,
+                 f&quot;- Candidate fingerprint: `{candidate[&#x27;candidate_fingerprint&#x27;]}`&quot;,
+                 f&quot;- Core: `{candidate[&#x27;core_version&#x27;]}` / `{candidate[&#x27;core_digest&#x27;]}`&quot;,
+                 f&quot;- Admission receipt: `{receipt[&#x27;receipt_id&#x27;]}`&quot;,
+                 &quot;- Review: `pending`&quot;, &quot;&quot;, &quot;## Evidence pointers&quot;, &quot;&quot;]
+        if candidate[&quot;evidence_references&quot;]:
+            for reference in candidate[&quot;evidence_references&quot;]:
+                lines.append(f&quot;- `{reference[&#x27;artifact_id&#x27;]}` / `{reference[&#x27;source_revision&#x27;]}` / &quot;
+                             f&quot;`{reference[&#x27;content_digest&#x27;]}` / `{reference[&#x27;availability&#x27;]}`&quot;)
+        else:
+            lines.append(&quot;- No exportable evidence pointer was included.&quot;)
+        lines.extend([&quot;&quot;, &quot;Admission records an observation for later review; it does not validate or promote it.&quot;, &quot;&quot;])
+        return &quot;\n&quot;.join(lines).encode(&quot;utf-8&quot;)
+
+    def reconcile(self, store: HermesTraceInboxStore):
+        root = self.inbox_directory
+        root.mkdir(parents=True, exist_ok=True)
+        if root.is_symlink() or not root.is_dir():
+            raise ContractViolation(&quot;SCOPE_DENIED&quot;, &quot;Inbox projection target is not a directory&quot;)
+        created = 0
+        for row in store.entries():
+            candidate = row[&quot;candidate&quot;]
+            data = self.render(candidate, row[&quot;receipt&quot;])
+            target = root / self.filename(candidate[&quot;candidate_id&quot;])
+            if target.is_symlink():
+                raise ContractViolation(&quot;SCOPE_DENIED&quot;, &quot;Inbox view cannot follow a symlink&quot;)
+            if target.exists():
+                if target.read_bytes() != data:
+                    raise ContractViolation(&quot;SCOPE_DENIED&quot;, &quot;Existing Inbox view differs; preserve user content&quot;)
+                continue
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=root, prefix=&quot;.inbox-&quot;, delete=False) as output:
+                    temporary = Path(output.name)
+                    output.write(data)
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.link(temporary, target)
+                directory_fd = os.open(root, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+                created += 1
+            finally:
+                if temporary is not None and temporary.exists():
+                    temporary.unlink()
+        return created
+
+
+class HermesTraceIngress:
+    &quot;&quot;&quot;Gateway admission with best-effort, recoverable Hub projection.&quot;&quot;&quot;
+
+    def __init__(self, registry, store: HermesTraceInboxStore, projection: InboxProjection, *, clock=lambda: datetime.now(timezone.utc)):
+        self.store = store
+        self.projection = projection
+        self.receiver = DurableExperienceReceiver(registry, store, clock=clock)
+        self.last_projection_error = None
+
+    def admit(self, caller, envelope, candidate):
+        receipt = self.receiver.admit(caller, envelope, candidate)
+        try:
+            self.projection.reconcile(self.store)
+            self.last_projection_error = None
+        except (OSError, ContractViolation) as error:
+            self.last_projection_error = str(error)
+        return receipt
+
+    def query_admission(self, caller, **arguments):
+        return self.receiver.query_admission(caller, **arguments)
+
+    def reconcile_projection(self):
+        count = self.projection.reconcile(self.store)
+        self.last_projection_error = None
+        return count</code></pre></main></body></html>

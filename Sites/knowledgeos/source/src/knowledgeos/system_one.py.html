@@ -1,0 +1,225 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/system_one.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/system_one.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>311f50a86e72d8497d2ade3d486cd5585e01ad77028a61f1241bcaf667ea30e7</code></p><pre><code>&quot;&quot;&quot;System One: fast closed-set judgments through the OpenAI Decisions API (Blueprint §4.2).
+
+System One is an Owner service, not a role: Owner code asks it typed questions (``choice`` or
+``predicate``) about one input and acts only on answers that are in the offered set and reach
+the configured confidence. It never writes, never sees a note whose ``ai_policy`` is not
+``approve`` (callers check ``policy.approved``) and never decides privacy fields. A call made for a Work or request
+(``ref``) is recorded in the ``system_one`` State stream with question names, an input digest
+and token usage, never content; a read-surface call (no ``ref``) writes no State and is only
+logged. A failed call is reported to the caller and never retried.
+
+Settings (``settings.system_one``): ``api_key_file`` (absolute path of a private 0600 file;
+absent means unconfigured), ``url`` (default the OpenAI Decisions endpoint; ``http`` only on
+loopback), ``model`` (default ``gpt-6-luna``), ``timeout_seconds`` (20), ``min_confidence``
+(0.7) and ``max_input_chars`` (8000).
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import http.client
+import json
+import logging
+import stat
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from .config import LOOPBACK_HOSTS, ConfigError
+from .notes import Note
+from operationkit.canonical import canonical, sha256
+
+log = logging.getLogger(&quot;knowledgeos.system_one&quot;)
+
+DEFAULT_URL = &quot;https://api.openai.com/v1/decisions&quot;
+DEFAULT_MODEL = &quot;gpt-6-luna&quot;
+NONE_OF_THESE = &quot;none_of_these&quot;
+
+
+class SystemOneUnavailable(Exception):
+    &quot;&quot;&quot;System One is unconfigured, unreachable or answered with an error.&quot;&quot;&quot;
+
+
+@dataclass(frozen=True)
+class Settings:
+    api_key_file: Path
+    url: str = DEFAULT_URL
+    model: str = DEFAULT_MODEL
+    timeout_seconds: float = 20.0
+    min_confidence: float = 0.7
+    max_input_chars: int = 8000
+
+
+def build(values: dict[str, Any], record: Callable[[dict[str, Any]], None]) -&gt; SystemOne | None:
+    &quot;&quot;&quot;System One from ``settings.system_one``, or None when no key file is configured.&quot;&quot;&quot;
+    key_file = values.get(&quot;api_key_file&quot;)
+    if not key_file:
+        return None
+    if not isinstance(key_file, str) or not Path(key_file).is_absolute():
+        raise ConfigError(&quot;system_one api_key_file must be an absolute path&quot;)
+    settings = Settings(
+        Path(key_file),
+        url=values.get(&quot;url&quot;, DEFAULT_URL),
+        model=values.get(&quot;model&quot;, DEFAULT_MODEL),
+        timeout_seconds=values.get(&quot;timeout_seconds&quot;, 20.0),
+        min_confidence=values.get(&quot;min_confidence&quot;, 0.7),
+        max_input_chars=values.get(&quot;max_input_chars&quot;, 8000),
+    )
+    parts = urlsplit(settings.url) if isinstance(settings.url, str) else None
+    if parts is None or not (parts.scheme == &quot;https&quot; or (parts.scheme == &quot;http&quot; and parts.hostname in LOOPBACK_HOSTS)):
+        raise ConfigError(f&quot;system_one url must be https (or http on loopback), not {settings.url!r}&quot;)
+    if not isinstance(settings.model, str) or not settings.model:
+        raise ConfigError(&quot;system_one model must be a non-empty string&quot;)
+    if not _number(settings.timeout_seconds) or settings.timeout_seconds &lt;= 0:
+        raise ConfigError(&quot;system_one timeout_seconds must be positive&quot;)
+    if not _number(settings.min_confidence) or not 0 &lt; settings.min_confidence &lt;= 1:
+        raise ConfigError(&quot;system_one min_confidence must be in (0, 1]&quot;)
+    if not isinstance(settings.max_input_chars, int) or isinstance(settings.max_input_chars, bool) \
+            or settings.max_input_chars &lt; 200:
+        raise ConfigError(&quot;system_one max_input_chars must be an integer of at least 200&quot;)
+    return SystemOne(settings, record)
+
+
+def _number(value: Any) -&gt; bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def choice(name: str, instructions: str, choices: dict[str, str]) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;A choice question over ``{value: description}`` plus the ``none_of_these`` fallback.&quot;&quot;&quot;
+    options = [{&quot;value&quot;: value, &quot;description&quot;: text} for value, text in choices.items()]
+    options.append({&quot;value&quot;: NONE_OF_THESE, &quot;description&quot;: &quot;None of the other options clearly applies.&quot;})
+    return {&quot;type&quot;: &quot;choice&quot;, &quot;name&quot;: name, &quot;instructions&quot;: instructions, &quot;choices&quot;: options}
+
+
+def predicate(name: str, instructions: str) -&gt; dict[str, Any]:
+    return {&quot;type&quot;: &quot;predicate&quot;, &quot;name&quot;: name, &quot;instructions&quot;: instructions}
+
+
+def note_input(note: Note, max_chars: int, label: str = &quot;note&quot;) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;One user message carrying a note as JSON: path, title, frontmatter and a body excerpt.&quot;&quot;&quot;
+    return [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: [
+        {&quot;type&quot;: &quot;input_text&quot;, &quot;text&quot;: f&quot;The {label} is a Markdown note from the user&#x27;s Obsidian Vault.&quot;},
+        {&quot;type&quot;: &quot;input_json&quot;, &quot;data&quot;: note_json(note, max_chars)},
+    ]}]
+
+
+def note_json(note: Note, max_chars: int) -&gt; dict[str, Any]:
+    frontmatter = json.loads(json.dumps(note.data if note.valid else {}, ensure_ascii=False, default=str))
+    return {&quot;path&quot;: note.path, &quot;title&quot;: note.title, &quot;frontmatter&quot;: frontmatter, &quot;body&quot;: note.body[:max_chars]}
+
+
+class SystemOne:
+    def __init__(self, settings: Settings, record: Callable[[dict[str, Any]], None]):
+        self.settings = settings
+        self.min_confidence = float(settings.min_confidence)
+        self.max_input_chars = settings.max_input_chars
+        self._record = record
+        self._opener = urllib.request.build_opener()
+
+    def status(self) -&gt; str:
+        &quot;&quot;&quot;``ready`` when the key file is usable; no request is sent.&quot;&quot;&quot;
+        try:
+            self._key()
+        except SystemOneUnavailable:
+            return &quot;unavailable&quot;
+        return &quot;ready&quot;
+
+    def _key(self) -&gt; str:
+        path = self.settings.api_key_file
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+                raise SystemOneUnavailable(&quot;the API key file must be a private 0600 regular file&quot;)
+            key = path.read_text(encoding=&quot;utf-8&quot;).strip()
+        except (OSError, UnicodeDecodeError) as error:
+            raise SystemOneUnavailable(f&quot;the API key file is unreadable ({type(error).__name__})&quot;) from error
+        if not key or any(char.isspace() for char in key):
+            raise SystemOneUnavailable(&quot;the API key file must contain one key&quot;)
+        return key
+
+    def decide(self, input: Any, questions: list[dict[str, Any]], *, purpose: str, ref: str | None = None,
+               ) -&gt; dict[str, dict[str, Any]]:
+        &quot;&quot;&quot;Ask questions about one input; answers by question name. Refusals are kept as
+        ``{&quot;type&quot;: &quot;refusal&quot;}``. Raises ``SystemOneUnavailable``; never retried.&quot;&quot;&quot;
+        entry: dict[str, Any] = {&quot;purpose&quot;: purpose, &quot;ref&quot;: ref, &quot;model&quot;: self.settings.model,
+                                 &quot;questions&quot;: [question[&quot;name&quot;] for question in questions],
+                                 &quot;input_sha&quot;: sha256(canonical(input))}
+        try:
+            answers, usage = self._post(input, questions)
+        except SystemOneUnavailable as error:
+            self._note({**entry, &quot;outcome&quot;: &quot;failed&quot;, &quot;error&quot;: str(error)})
+            raise
+        self._note({**entry, &quot;outcome&quot;: &quot;answered&quot;, &quot;usage&quot;: usage})
+        return answers
+
+    def _note(self, entry: dict[str, Any]) -&gt; None:
+        if entry[&quot;ref&quot;] is None:
+            log.info(&quot;system_one %s %s: %s&quot;, entry[&quot;purpose&quot;], entry[&quot;questions&quot;], entry[&quot;outcome&quot;])
+        else:
+            self._record(entry)
+
+    def _post(self, input: Any, questions: list[dict[str, Any]]) -&gt; tuple[dict[str, dict[str, Any]], Any]:
+        body = json.dumps({&quot;model&quot;: self.settings.model, &quot;input&quot;: input, &quot;questions&quot;: questions},
+                          ensure_ascii=False).encode(&quot;utf-8&quot;)
+        request = urllib.request.Request(self.settings.url, data=body, method=&quot;POST&quot;, headers={
+            &quot;Content-Type&quot;: &quot;application/json&quot;, &quot;Authorization&quot;: f&quot;Bearer {self._key()}&quot;})
+        try:
+            with self._opener.open(request, timeout=float(self.settings.timeout_seconds)) as response:
+                payload = json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            raise SystemOneUnavailable(f&quot;Decisions API answered HTTP {error.code}{_detail(error)}&quot;) from error
+        except (OSError, http.client.HTTPException) as error:
+            reason = getattr(error, &quot;reason&quot;, None) or error
+            raise SystemOneUnavailable(f&quot;Decisions API unreachable: {type(reason).__name__}&quot;) from error
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise SystemOneUnavailable(&quot;Decisions API sent an invalid response&quot;) from error
+        rows = payload.get(&quot;answers&quot;) if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or len(rows) != len(questions):
+            raise SystemOneUnavailable(&quot;Decisions API sent malformed answers&quot;)
+        answers: dict[str, dict[str, Any]] = {}
+        for question, row in zip(questions, rows, strict=True):
+            if not isinstance(row, dict) or row.get(&quot;name&quot;) != question[&quot;name&quot;] \
+                    or row.get(&quot;type&quot;) not in (question[&quot;type&quot;], &quot;refusal&quot;):
+                raise SystemOneUnavailable(&quot;Decisions API sent malformed answers&quot;)
+            answers[question[&quot;name&quot;]] = row
+        return answers, payload.get(&quot;usage&quot;)
+
+    def accepted(self, answer: dict[str, Any] | None, question: dict[str, Any]) -&gt; tuple[str | None, str]:
+        &quot;&quot;&quot;The chosen value when it is offered, not ``none_of_these`` and confident enough;
+        otherwise None and the reason (``refused``, ``none_of_these`` or ``low_confidence``).&quot;&quot;&quot;
+        if not answer or answer.get(&quot;type&quot;) != &quot;choice&quot;:
+            return None, &quot;refused&quot;
+        value = answer.get(&quot;choice&quot;)
+        if value not in {option[&quot;value&quot;] for option in question[&quot;choices&quot;]}:
+            return None, &quot;refused&quot;
+        if value == NONE_OF_THESE:
+            return None, NONE_OF_THESE
+        confidence = answer.get(&quot;confidence&quot;)
+        if not _number(confidence) or confidence &lt; self.min_confidence:
+            return None, &quot;low_confidence&quot;
+        return value, &quot;accepted&quot;
+
+    def holds(self, answer: dict[str, Any] | None, threshold: float | None = None) -&gt; bool | None:
+        &quot;&quot;&quot;A predicate&#x27;s verdict at ``threshold`` (default ``min_confidence``); None on refusal.&quot;&quot;&quot;
+        if not answer or answer.get(&quot;type&quot;) != &quot;predicate&quot; or not _number(answer.get(&quot;probability&quot;)):
+            return None
+        return answer[&quot;probability&quot;] &gt;= (self.min_confidence if threshold is None else threshold)
+
+
+def _detail(error: urllib.error.HTTPError) -&gt; str:
+    try:
+        message = json.loads(error.read(2000)).get(&quot;error&quot;)
+        if isinstance(message, dict):
+            message = message.get(&quot;message&quot;)
+    except (OSError, ValueError, AttributeError):
+        return &quot;&quot;
+    return f&quot;: {message[:200]}&quot; if isinstance(message, str) and message else &quot;&quot;</code></pre></main></body></html>

@@ -1,0 +1,328 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c12_daily.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c12_daily.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e88c7e6458ffb04ad6ebc0bac7c9e6f709018b6c16ab587bb42c3e5298f805bd</code></p><pre><code>&quot;&quot;&quot;C12: exact daily-note handoff and the privacy-filtered morning reminder.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from pathlib import PurePosixPath
+from typing import Any
+
+from ..capabilities import Done, Registry, WorkDraft
+from ..engine import EffectContext, StepContext
+from ..notes import UUID4_RE, Note, parse
+from ..owner import Admission, Owner
+from ..policy import effective
+from ..standardize import path_skip_reason
+from ..util import SEOUL, iso, new_uuid
+from ..vault import VaultPathError
+
+CAPABILITY = &quot;C12&quot;
+OFFICER = &quot;DailyOfficer&quot;
+OPEN_ITEM = re.compile(r&quot;^(?:[-*+]|\d+[.)]) \[(?P&lt;mark&gt;[ /])\] +(?P&lt;text&gt;\S.*)&quot;)
+HEADING = re.compile(r&quot;^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$&quot;)
+FENCE = re.compile(r&quot;^[ \t]*(`{3,})&quot;)
+DUE = re.compile(r&quot;📅 (\d{4}-\d{2}-\d{2})(?!\d)&quot;)
+TASK_TAG = re.compile(r&quot;(?&lt;![\w/#-])#task(?![\w/-])&quot;)
+TASK_FIELDS = re.compile(
+    r&quot;[📅⏳🛫➕✅❌]\s*\d{4}-\d{2}-\d{2}|[⏫🔼🔽🔺⏬]|🔁[^📅⏳🛫➕✅❌⏫🔼🔽🔺⏬#]*&quot;)
+
+
+def register(reg: Registry) -&gt; None:
+    reg.command(&quot;daily.run&quot;, admit)
+    reg.officer(OFFICER, officer_step, finish)
+    reg.check(&quot;day.carry_exact&quot;, check)
+
+
+def _skip(note: Note) -&gt; str | None:
+    if reason := path_skip_reason(note.path):
+        return reason
+    if effective(note) == &quot;deny&quot;:
+        return &quot;deny&quot;
+    if note.conflict:
+        return &quot;conflict&quot;
+    if note.decode_error:
+        return &quot;not_utf8&quot;
+    if note.yaml_error is not None:
+        return &quot;invalid_yaml&quot;
+    return None
+
+
+def _day(stem: str) -&gt; date | None:
+    try:
+        result = date.fromisoformat(stem)
+    except ValueError:
+        return None
+    return result if result.isoformat() == stem else None
+
+
+def _scan(note: Note) -&gt; tuple[list[dict[str, Any]], list[tuple[int, str]]]:
+    &quot;&quot;&quot;Keep source line positions; code and comments cannot introduce items or headings.&quot;&quot;&quot;
+    lines = note.text.splitlines(keepends=True)
+    items, headings = [], []
+    section, comment, fence = &quot;task&quot;, False, 0
+    for index in range(note.body_start_line - 1, len(lines)):
+        line = lines[index].rstrip(&quot;\r\n&quot;)
+        visible = &quot;&quot;
+        rest = line
+        if fence:
+            marker = FENCE.match(line)
+            if marker and len(marker[1]) &gt;= fence:
+                fence = 0
+            continue
+        while rest:
+            if comment:
+                end = rest.find(&quot;--&gt;&quot;)
+                if end &lt; 0:
+                    break
+                comment, rest = False, rest[end + 3:]
+            else:
+                start = rest.find(&quot;&lt;!--&quot;)
+                if start &lt; 0:
+                    visible += rest
+                    break
+                visible += rest[:start]
+                comment, rest = True, rest[start + 4:]
+        marker = FENCE.match(visible)
+        if marker:
+            fence = len(marker[1])
+            continue
+        heading = HEADING.fullmatch(visible)
+        if heading:
+            title = heading[1]
+            headings.append((index, title))
+            section = &quot;schedule&quot; if title.startswith(&quot;일정&quot;) else &quot;task&quot;
+            continue
+        match = OPEN_ITEM.match(visible)
+        if match is None or not OPEN_ITEM.match(line):
+            continue
+        end = index + 1
+        while end &lt; len(lines) and lines[end].strip() and lines[end].startswith((&quot; &quot;, &quot;\t&quot;)):
+            end += 1
+        items.append({&quot;section&quot;: section, &quot;line&quot;: index, &quot;mark&quot;: match.start(&quot;mark&quot;),
+                      &quot;lines&quot;: lines[index:end], &quot;text&quot;: match[&quot;text&quot;]})
+    return items, headings
+
+
+def admit(adm: Admission) -&gt; WorkDraft:
+    owner = adm.owner
+    now = owner.clock.now()
+    today = now.astimezone(SEOUL).date()
+    folder = owner.vault.normalize(adm.setting(&quot;folder&quot;, &quot;10_Journal/Daily&quot;).rstrip(&quot;/&quot;))
+    path = f&quot;{folder}/{today.isoformat()}.md&quot;
+    current = owner.vault.read(path)
+    params = {&quot;date&quot;: today.isoformat(), &quot;path&quot;: path, &quot;created&quot;: iso(now)}
+    # A denied or malformed today is not snapshotted into State and cannot trigger disclosure.
+    if current is not None and (reason := _skip(current)):
+        return WorkDraft(mode=&quot;daily&quot;, params={**params, &quot;today_blocked&quot;: reason})
+    targets = [path] if current is not None else []
+    for source in sorted(owner.vault.iter_paths(folder)):
+        source_path = PurePosixPath(source)
+        source_day = _day(source_path.stem)
+        if source_path.parent.as_posix() != folder or source_day is None or source_day &gt;= today:
+            continue
+        note = owner.vault.read(source)
+        if note is not None and not _skip(note) and _scan(note)[0]:
+            targets.append(source)
+    return WorkDraft(mode=&quot;daily&quot;, targets=targets, params=params)
+
+
+def _encode(note: Note, lines: list[str]) -&gt; str:
+    return (&quot;\ufeff&quot; if note.bom else &quot;&quot;) + &quot;&quot;.join(lines)
+
+
+def _insert(note: Note, carried: dict[str, list[str]]) -&gt; str:
+    lines = note.text.splitlines(keepends=True)
+    headings = _scan(note)[1]
+    insertions = []
+    missing = []
+    for section, title in ((&quot;schedule&quot;, &quot;일정&quot;), (&quot;task&quot;, &quot;할 일&quot;)):
+        if not carried[section]:
+            continue
+        choices = [entry for entry in headings if entry[1].startswith(title)]
+        if not choices and section == &quot;task&quot;:
+            choices = [entry for entry in headings if entry[1].startswith(&quot;작업&quot;)]
+        text = &quot;&quot;.join(carried[section])
+        if not choices:
+            missing.append(f&quot;{note.newline}## {title}{note.newline}{text}&quot;)
+            continue
+        start = choices[0][0]
+        end = next((index for index, _ in headings if index &gt; start), len(lines))
+        while end &gt; start + 1 and not lines[end - 1].strip():
+            end -= 1
+        insertions.append((end, text))
+    for position, text in sorted(insertions, reverse=True):
+        if position and not lines[position - 1].endswith((&quot;\n&quot;, &quot;\r&quot;)):
+            lines[position - 1] += note.newline
+        lines[position:position] = [text]
+    if missing:
+        if lines and not lines[-1].endswith((&quot;\n&quot;, &quot;\r&quot;)):
+            lines[-1] += note.newline
+        lines.extend(missing)
+    return _encode(note, lines)
+
+
+def _plan(ctx: StepContext, identifier: str | None) -&gt; dict[str, Any]:
+    path = ctx.params[&quot;path&quot;]
+    result = {&quot;date&quot;: ctx.params[&quot;date&quot;], &quot;path&quot;: path, &quot;id&quot;: identifier,
+              &quot;today&quot;: None, &quot;sources&quot;: [], &quot;carried&quot;: 0}
+    if ctx.params.get(&quot;today_blocked&quot;):
+        return result
+    inputs = {item[&quot;path&quot;]: item for item in ctx.inputs()}
+    today = ctx.snapshot(path) if path in inputs else None
+    seen = set(today.text.splitlines()) if today is not None else set()
+    newline = today.newline if today is not None else &quot;\n&quot;
+    carried = {&quot;schedule&quot;: [], &quot;task&quot;: []}
+    for item in ctx.inputs():
+        if item[&quot;path&quot;] == path:
+            continue
+        note = ctx.snapshot(item[&quot;path&quot;])
+        open_items = _scan(note)[0]
+        if not open_items:
+            continue
+        lines = note.text.splitlines(keepends=True)
+        for entry in open_items:
+            first = entry[&quot;lines&quot;][0].rstrip(&quot;\r\n&quot;)
+            if first not in seen:
+                carried[entry[&quot;section&quot;]].extend(line.rstrip(&quot;\r\n&quot;) + newline for line in entry[&quot;lines&quot;])
+                seen.add(first)
+                result[&quot;carried&quot;] += 1
+            index, mark = entry[&quot;line&quot;], entry[&quot;mark&quot;]
+            lines[index] = lines[index][:mark] + &quot;&gt;&quot; + lines[index][mark + 1:]
+        result[&quot;sources&quot;].append({&quot;path&quot;: note.path, &quot;preimage&quot;: note.sha, &quot;data&quot;: _encode(note, lines)})
+    if today is None:
+        data = (f&#x27;---\nid: &quot;{identifier}&quot;\ntype: daily\ncreated: {ctx.params[&quot;created&quot;]}\n&#x27;
+                &quot;tags:\n  - journal/daily\nai_policy: approve\nsensitivity: personal\n---\n&quot;
+                &quot;## 메모\n&lt;!-- - 떠오른 생각, 들은 말, 나중에 볼 링크를 한 줄씩 --&gt;\n\n&quot;
+                &quot;## 할 일\n&lt;!-- - [ ] #task 할 일 이름 📅 YYYY-MM-DD --&gt;\n\n&quot;
+                &quot;## 일정\n&lt;!-- - HH:MM 일정 제목, 위치 --&gt;\n&quot;
+                &quot;&lt;!-- - [ ] YYYY-MM-DD HH:MM 일정 제목, 위치 (끝날 때까지 다음 날로 넘어감) --&gt;\n\n&quot;
+                &quot;## 하루 정리\n- 오늘 가장 잘한 일:\n- 아쉬웠던 점과 그 이유:\n&quot;
+                &quot;- 새로 알게 된 것:\n- 고마웠던 사람이나 순간:\n- 내일 가장 먼저 할 일:\n&quot;)
+        result[&quot;today&quot;] = {&quot;preimage&quot;: None, &quot;data&quot;: _insert(parse(path, data.encode(&quot;utf-8&quot;)), carried)}
+    else:
+        result[&quot;today&quot;] = {&quot;preimage&quot;: today.sha, &quot;data&quot;: _insert(today, carried)}
+    return result
+
+
+def officer_step(ctx: StepContext) -&gt; dict[str, Any]:
+    missing = not ctx.params.get(&quot;today_blocked&quot;) and ctx.params[&quot;path&quot;] not in {
+        item[&quot;path&quot;] for item in ctx.inputs()}
+    return _plan(ctx, new_uuid() if missing else None)
+
+
+def check(ctx: StepContext, artifact: dict[str, Any]) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;Rebuild exact results from admitted bytes, never from the current Vault.&quot;&quot;&quot;
+    path = ctx.params[&quot;path&quot;]
+    folder = PurePosixPath(path).parent
+    today = date.fromisoformat(ctx.params[&quot;date&quot;])
+    ok = True
+    for item in ctx.inputs():
+        note = ctx.snapshot(item[&quot;path&quot;])
+        if _skip(note):
+            ok = False
+        if note.path != path:
+            source = PurePosixPath(note.path)
+            source_day = _day(source.stem)
+            ok = ok and source.parent == folder and source_day is not None and source_day &lt; today
+    identifier = artifact.get(&quot;id&quot;)
+    missing = not ctx.params.get(&quot;today_blocked&quot;) and path not in {item[&quot;path&quot;] for item in ctx.inputs()}
+    ok = ok and (bool(isinstance(identifier, str) and UUID4_RE.fullmatch(identifier)) if missing
+                 else identifier is None)
+    ok = ok and artifact == _plan(ctx, identifier)
+    return [{&quot;target&quot;: path, &quot;verdict&quot;: &quot;satisfied&quot; if ok else &quot;unmet&quot;,
+             &quot;reason&quot;: &quot;Exact daily carry and checkbox-only source marks match admitted snapshots&quot; if ok
+             else &quot;Daily carry differs from the admitted notes or their exact permitted changes&quot;}]
+
+
+def _task_name(text: str) -&gt; str:
+    if not TASK_TAG.search(text):
+        return &quot;&quot;
+    return &quot; &quot;.join(TASK_FIELDS.sub(&quot;&quot;, TASK_TAG.sub(&quot;&quot;, text)).split())
+
+
+def _reminder(owner: Owner, path: str, day: str) -&gt; str | None:
+    # One reminder per daily note: a note deleted and recreated for the same day is a new handoff.
+    current = owner.vault.read(path)
+    item_id = f&quot;daily/{day}/{(current.note_id if current is not None else None) or &#x27;none&#x27;}&quot;
+    with owner.store.lock(f&quot;C12.{day}&quot;):
+        previous = next(
+            (notice for notice in owner.store.list(&quot;notices&quot;) if notice.get(&quot;item_id&quot;) == item_id), None)
+        if previous is not None:
+            return previous[&quot;notice_id&quot;]
+        template = owner.setting(&quot;C12&quot;, &quot;reminder&quot;)
+        tasks = []
+        if current is not None:
+            if _skip(current):
+                return None
+            for item in _scan(current)[0]:
+                if name := _task_name(item[&quot;text&quot;]):
+                    tasks.append((name, None))
+        folder = str(PurePosixPath(path).parent) + &quot;/&quot;
+        for other in owner.vault.iter_paths():
+            if other.startswith((folder, &quot;99_System/&quot;, &quot;01_AI_Review/&quot;)):
+                continue
+            try:
+                note = owner.vault.read(other)
+            except VaultPathError:
+                continue
+            if note is None or not note.valid or note.conflict:
+                continue
+            # Read current bytes and policy at disclosure, not an admission-time index or snapshot.
+            if effective(note) == &quot;deny&quot;:
+                continue
+            for item in _scan(note)[0]:
+                name = _task_name(item[&quot;text&quot;])
+                match = DUE.search(item[&quot;text&quot;])
+                due = _day(match[1]) if match else None
+                if name and due is not None and due.isoformat() &lt;= day:
+                    label = &quot;overdue&quot; if due.isoformat() &lt; day else &quot;due_today&quot;
+                    tasks.append((name, label))
+        if not tasks:
+            return None
+        lines = [template[label or &quot;item&quot;].format(name=name) for name, label in tasks[:20]]
+        if len(tasks) &gt; 20:
+            lines.append(template[&quot;more&quot;].format(count=len(tasks) - 20))
+        lines.extend([&quot;&quot;, template[&quot;closing&quot;]])
+        today = date.fromisoformat(day)
+        title = template[&quot;greeting&quot;].format(
+            month=today.month, day=today.day, weekday=&quot;월화수목금토일&quot;[today.weekday()], count=len(tasks))
+        notice = owner.post_notice(&quot;daily&quot;, title, [], item_id=item_id, lines=lines)
+        return notice[&quot;notice_id&quot;]
+
+
+def finish(ctx: EffectContext, artifact: dict[str, Any]) -&gt; Done:
+    owner, path = ctx.owner, artifact[&quot;path&quot;]
+    outcome = {&quot;date&quot;: artifact[&quot;date&quot;], &quot;path&quot;: path, &quot;created&quot;: False, &quot;carried&quot;: 0,
+               &quot;marked&quot;: [], &quot;not_applied&quot;: [], &quot;notice_id&quot;: None}
+    if ctx.params.get(&quot;today_blocked&quot;):
+        return Done(outcome=outcome)
+    planned = artifact[&quot;today&quot;]
+    current = owner.vault.read(path)
+    if current is not None and _skip(current):
+        outcome[&quot;not_applied&quot;].append(path)
+        return Done(outcome=outcome)
+    if planned[&quot;preimage&quot;] is None:
+        applied = ctx.create(path, planned[&quot;data&quot;].encode(&quot;utf-8&quot;), exact=True) is not None
+        outcome[&quot;created&quot;] = applied
+    elif planned[&quot;data&quot;].encode(&quot;utf-8&quot;) != ctx.snapshot(path).raw:
+        applied = ctx.replace(path, planned[&quot;preimage&quot;], planned[&quot;data&quot;].encode(&quot;utf-8&quot;))
+    else:
+        applied = current is not None and current.sha == planned[&quot;preimage&quot;]
+    if applied:
+        outcome[&quot;carried&quot;] = artifact[&quot;carried&quot;]
+        for source in artifact[&quot;sources&quot;]:
+            if ctx.replace(source[&quot;path&quot;], source[&quot;preimage&quot;], source[&quot;data&quot;].encode(&quot;utf-8&quot;)):
+                outcome[&quot;marked&quot;].append(source[&quot;path&quot;])
+            else:
+                outcome[&quot;not_applied&quot;].append(source[&quot;path&quot;])
+    else:
+        outcome[&quot;not_applied&quot;].append(path)
+    ctx._guard()
+    outcome[&quot;notice_id&quot;] = _reminder(owner, path, artifact[&quot;date&quot;])
+    return Done(outcome=outcome)</code></pre></main></body></html>

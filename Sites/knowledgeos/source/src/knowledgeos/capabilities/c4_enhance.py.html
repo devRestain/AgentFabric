@@ -1,0 +1,529 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c4_enhance.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c4_enhance.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>d61d0eb946e725dff93fe7852f255f1d70cfd02bf0720112255ee9988ce47970</code></p><pre><code>&quot;&quot;&quot;Capability C4 Enhance: the Thinking Team (docs/CAPABILITIES.md C4).
+
+``enhance {mode, path?, digest?, question?, window?}``:
+- ``develop`` strengthens one idea, knowledge or question note (``path``).
+- ``ask`` answers a ``question`` from the Vault (``path`` optionally names a question note).
+  A question no readable note addresses completes as &quot;not covered&quot; with no Work and no report.
+- ``review`` interprets a project note (``path``) within a date ``window`` ``{from, to}``: the
+  window selects which notes and changes to interpret; it is not a task filter.
+
+The ThinkingManager composes the Graph from the pool declared in ``C4.json``: ``retriever``
+(static, below), ``connector``, ``challenger`` and ``synthesizer`` (always the last producer).
+The Owner renders the synthesizer&#x27;s report into ``01_AI_Review/Reports/`` (create-only): its
+language follows the focal note (ask: the question), every claim is labeled, citations are
+wikilinks with line locators and short hashes, and it states when an input changed after
+the snapshot. Refuses deny, missing and unreadable inputs.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, time
+from typing import Any
+
+from .. import role_questions
+from ..capabilities import Done, Registry, WorkDraft
+from ..engine import EffectContext, StepContext
+from ..evidence import Unavailable
+from ..notes import render_list, render_scalar
+from ..owner import Admission, Owner
+from ..policy import strictest
+from ..search import SearchIndex
+from ..util import SEOUL, iso, new_uuid
+from ..vault import PROPOSALS_DIR, REPORTS_DIR, SYSTEM_ROOT, VaultPathError
+
+CAPABILITY = &quot;C4&quot;
+TEAM = &quot;ThinkingTeam&quot;
+LABELS = (&quot;cited&quot;, &quot;inference&quot;, &quot;not_found&quot;)
+LABEL_TEXT = {
+    &quot;en&quot;: {&quot;cited&quot;: &quot;cited&quot;, &quot;inference&quot;: &quot;inference&quot;, &quot;not_found&quot;: &quot;not found&quot;},
+    &quot;ko&quot;: {&quot;cited&quot;: &quot;인용&quot;, &quot;inference&quot;: &quot;추론&quot;, &quot;not_found&quot;: &quot;찾지 못함&quot;},
+}
+MODE_TITLE = {
+    &quot;en&quot;: {&quot;develop&quot;: &quot;Develop&quot;, &quot;ask&quot;: &quot;Ask&quot;, &quot;review&quot;: &quot;Review&quot;},
+    &quot;ko&quot;: {&quot;develop&quot;: &quot;발전&quot;, &quot;ask&quot;: &quot;묻기&quot;, &quot;review&quot;: &quot;돌아보기&quot;},
+}
+CHANGED = {
+    &quot;en&quot;: &quot;Input changed after the snapshot: {links}. This report cites the snapshot this Work read.&quot;,
+    &quot;ko&quot;: &quot;입력 노트가 스냅샷 이후 바뀌었습니다: {links}. 이 보고서는 작업이 읽은 스냅샷을 인용합니다.&quot;,
+}
+OBJECTIVES = {
+    &quot;develop&quot;: &quot;Strengthen the user&#x27;s thinking about the focal note with what the Vault already holds.&quot;,
+    &quot;ask&quot;: &quot;Answer the user&#x27;s question from the Vault, separating what the notes say from inference.&quot;,
+    &quot;review&quot;: &quot;Interpret the project&#x27;s notes and changes within the window: what moved, stalled and is open.&quot;,
+}
+HANDOFFS = {
+    &quot;connector&quot;: (&quot;related&quot;, &quot;connections&quot;, &quot;tensions&quot;),
+    &quot;challenger&quot;: (&quot;gaps&quot;, &quot;counterpoints&quot;, &quot;open_questions&quot;),
+}
+MODE_PARAMS = {  # (required, optional) parameters besides mode
+    &quot;develop&quot;: ({&quot;path&quot;}, {&quot;digest&quot;}),
+    &quot;ask&quot;: ({&quot;question&quot;}, {&quot;path&quot;, &quot;digest&quot;}),
+    &quot;review&quot;: ({&quot;path&quot;, &quot;window&quot;}, {&quot;digest&quot;}),
+}
+HANGUL = re.compile(r&quot;[\uac00-\ud7a3]&quot;)
+PARTICLES = (&quot;에서&quot;, &quot;으로&quot;, &quot;에게&quot;, &quot;까지&quot;, &quot;부터&quot;, &quot;처럼&quot;, &quot;은&quot;, &quot;는&quot;, &quot;이&quot;, &quot;가&quot;, &quot;을&quot;, &quot;를&quot;, &quot;의&quot;, &quot;에&quot;, &quot;도&quot;, &quot;와&quot;, &quot;과&quot;, &quot;로&quot;)
+STOPWORDS = {&quot;the&quot;, &quot;and&quot;, &quot;what&quot;, &quot;how&quot;, &quot;why&quot;, &quot;who&quot;, &quot;when&quot;, &quot;where&quot;, &quot;which&quot;, &quot;is&quot;, &quot;are&quot;, &quot;was&quot;, &quot;were&quot;, &quot;of&quot;,
+             &quot;to&quot;, &quot;in&quot;, &quot;an&quot;, &quot;for&quot;, &quot;on&quot;, &quot;with&quot;, &quot;does&quot;, &quot;do&quot;, &quot;did&quot;, &quot;can&quot;, &quot;about&quot;, &quot;this&quot;, &quot;that&quot;, &quot;my&quot;, &quot;me&quot;}
+CLAIM_CHARS = 2000
+
+
+def register(reg: Registry) -&gt; None:
+    reg.command(&quot;enhance&quot;, admit)
+    reg.team(
+        TEAM,
+        static={&quot;retriever&quot;: retriever},
+        validate={
+            &quot;connector&quot;: handoff_validator(&quot;connector&quot;),
+            &quot;challenger&quot;: handoff_validator(&quot;challenger&quot;),
+            &quot;synthesizer&quot;: validate_report,
+        },
+        tools={&quot;system_one&quot;: role_questions.ask},
+        context=team_context,
+        finish=finish,
+    )
+    reg.check(&quot;enh.citations_read&quot;, check_citations_read)
+    reg.check(&quot;enh.claims_labeled&quot;, check_claims_labeled)
+    reg.check(&quot;enh.sections_present&quot;, check_sections_present)
+
+
+# ---------------------------------------------------------------- admission
+
+
+def admit(adm: Admission) -&gt; WorkDraft | Done:
+    mode = adm.params[&quot;mode&quot;]
+    required, optional = MODE_PARAMS[mode]
+    given = {name for name in (&quot;path&quot;, &quot;digest&quot;, &quot;question&quot;, &quot;window&quot;) if name in adm.params}
+    if missing := required - given:
+        adm.refuse(f&quot;enhance {mode} needs {&#x27;, &#x27;.join(sorted(missing))}&quot;)
+    if extra := given - required - optional:
+        adm.refuse(f&quot;enhance {mode} does not use {&#x27;, &#x27;.join(sorted(extra))}&quot;)
+    if &quot;digest&quot; in given and &quot;path&quot; not in given:
+        adm.refuse(&quot;digest belongs to path&quot;)
+    params: dict[str, Any] = {}
+    targets: list[str] = []
+    if &quot;path&quot; in given:
+        path, doc = _focal(adm, adm.params[&quot;path&quot;], adm.params.get(&quot;digest&quot;))
+        if mode == &quot;review&quot; and doc.type != &quot;project&quot;:
+            adm.refuse(f&quot;{path}: review needs a project note&quot;)
+        targets, params[&quot;path&quot;] = [path], path
+    if mode == &quot;ask&quot;:
+        params[&quot;question&quot;] = adm.params[&quot;question&quot;].strip()
+        if not params[&quot;question&quot;]:
+            adm.refuse(&quot;the question is empty&quot;)
+        if not targets and not keyword_candidates(adm.owner, params[&quot;question&quot;], 1):
+            return Done(
+                status=&quot;completed&quot;,
+                outcome={&quot;mode&quot;: &quot;ask&quot;, &quot;covered&quot;: False, &quot;report&quot;: None},
+                notice=&quot;Not covered: no readable note in the Vault addresses this question; no report written&quot;,
+            )
+    if mode == &quot;review&quot;:
+        params[&quot;window&quot;] = _window(adm, adm.params[&quot;window&quot;])
+    return WorkDraft(mode=mode, targets=targets, params=params)
+
+
+def _exclude(path: str) -&gt; str | None:
+    if path.startswith(SYSTEM_ROOT):
+        return &quot;a system note&quot;
+    if path.startswith(PROPOSALS_DIR + &quot;/&quot;):
+        return &quot;a KnowledgeOS proposal&quot;
+    return None
+
+
+def _focal(adm: Admission, raw: str, digest: str | None) -&gt; tuple[str, Any]:
+    &quot;&quot;&quot;Exactly one readable note: missing, deny, conflicting and unreadable inputs are refused.&quot;&quot;&quot;
+    normalized = None
+    if not raw.startswith(&quot;id:&quot;):
+        try:
+            normalized = adm.owner.vault.normalize(raw.strip().rstrip(&quot;/&quot;))
+        except VaultPathError:
+            adm.refuse(f&quot;invalid path: {raw}&quot;)
+    digests = {normalized: digest} if digest and normalized else None
+    targets, _ = adm.resolve([raw], digests, strict=True, exclude=_exclude)
+    if len(targets) != 1 or (normalized is not None and targets[0] != normalized):
+        adm.refuse(&quot;enhance works on exactly one note&quot;)
+    path = targets[0]
+    doc = adm.owner.index.refresh()[path]
+    if doc.type in (&quot;report&quot;, &quot;proposal&quot;):
+        adm.refuse(f&quot;{path}: a KnowledgeOS {doc.type} is not evidence until its type changes&quot;)
+    return path, doc
+
+
+def _bound(text: str, end: bool) -&gt; datetime | None:
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        return moment if moment.tzinfo else moment.replace(tzinfo=SEOUL)
+    return datetime.combine(day, time.max if end else time.min, SEOUL)
+
+
+def _window(adm: Admission, window: dict[str, str]) -&gt; dict[str, str]:
+    if set(window) != {&quot;from&quot;, &quot;to&quot;}:
+        adm.refuse(&quot;window needs exactly from and to&quot;)
+    start, stop = _bound(window[&quot;from&quot;], False), _bound(window[&quot;to&quot;], True)
+    if start is None or stop is None:
+        adm.refuse(&quot;window dates must be ISO-8601 dates&quot;)
+    if start &gt; stop:
+        adm.refuse(&quot;window from is after to&quot;)
+    return {&quot;from&quot;: window[&quot;from&quot;], &quot;to&quot;: window[&quot;to&quot;]}
+
+
+# ---------------------------------------------------------------- retrieval
+
+
+def terms(text: str) -&gt; list[str]:
+    &quot;&quot;&quot;Search terms from a title or question: words of 2+ characters, Korean particles dropped.&quot;&quot;&quot;
+    found: list[str] = []
+    for word in re.findall(r&quot;\w+&quot;, text.casefold()):
+        if HANGUL.search(word):
+            for particle in PARTICLES:
+                if len(word) &gt; len(particle) + 1 and word.endswith(particle):
+                    word = word[: -len(particle)]
+                    break
+        if len(word) &gt;= 2 and word not in STOPWORDS and not word.isdigit() and word not in found:
+            found.append(word)
+    return found[:12]
+
+
+def keyword_candidates(owner: Owner, text: str, limit: int) -&gt; list[tuple[str, list[str]]]:
+    &quot;&quot;&quot;Notes matching any term, ranked by matched terms; role audience, approved notes only.&quot;&quot;&quot;
+    scores: dict[str, int] = {}
+    for term in terms(text):
+        for hit in owner.index.keyword(term, audience=&quot;role&quot;, limit=50)[&quot;results&quot;]:
+            scores[hit[&quot;path&quot;]] = scores.get(hit[&quot;path&quot;], 0) + 1
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+    return [(path, [&quot;keyword&quot;]) for path, _ in ranked[:limit]]
+
+
+def _in_window(owner: Owner, path: str, mtime: float, window: dict[str, str]) -&gt; bool:
+    start, stop = _bound(window[&quot;from&quot;], False), _bound(window[&quot;to&quot;], True)
+    assert start is not None and stop is not None
+    moments = [datetime.fromtimestamp(mtime, SEOUL)]
+    note = owner.vault.read(path)
+    created = note.data.get(&quot;created&quot;) if note is not None else None
+    if isinstance(created, str):
+        moment = _bound(created.strip(), False)
+        if moment is not None:
+            moments.append(moment)
+    return any(start &lt;= moment &lt;= stop for moment in moments)
+
+
+def _review_candidates(ctx: StepContext, project: str, limit: int) -&gt; list[tuple[str, list[str]]]:
+    &quot;&quot;&quot;Notes linked with the project or in its folder whose creation or change is in the window.&quot;&quot;&quot;
+    owner = ctx.owner
+    docs = owner.index.refresh()
+    reasons: dict[str, list[str]] = {}
+    for hit in owner.index.related(project, audience=&quot;role&quot;, limit=100)[&quot;results&quot;]:
+        reasons[hit[&quot;path&quot;]] = list(hit.get(&quot;reasons&quot;, []))
+    folder = project.rsplit(&quot;/&quot;, 1)[0] if &quot;/&quot; in project else None
+    if folder:
+        for path, doc in docs.items():
+            if path.startswith(folder + &quot;/&quot;) and path != project and SearchIndex.visible(doc, &quot;role&quot;):
+                reasons.setdefault(path, []).append(&quot;project_folder&quot;)
+    window = ctx.params[&quot;window&quot;]
+    chosen = [
+        (path, why) for path, why in reasons.items()
+        if path in docs and _in_window(owner, path, docs[path].mtime, window)
+    ]
+    chosen.sort(key=lambda item: (-docs[item[0]].mtime, item[0]))
+    return chosen[:limit]
+
+
+def retriever(ctx: StepContext) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Static teammate: evidence candidates through C3 within the Work policy, read as evidence.&quot;&quot;&quot;
+    evidence = ctx.evidence
+    limit = int(ctx.setting(&quot;max_candidates&quot;, 8))
+    inputs = ctx.inputs()
+    artifact: dict[str, Any] = {&quot;mode&quot;: ctx.mode, &quot;focus&quot;: None, &quot;candidates&quot;: []}
+    focal = inputs[0][&quot;path&quot;] if inputs else None
+    if focal is not None:
+        try:
+            handles = evidence.read_note(focal, by=&quot;retriever&quot;)
+        except Unavailable as error:
+            raise LookupError(f&quot;the focal note is no longer readable: {error}&quot;) from error
+        artifact[&quot;focus&quot;] = {&quot;title&quot;: inputs[0][&quot;title&quot;], &quot;handles&quot;: handles}
+    if ctx.mode == &quot;review&quot;:
+        assert focal is not None
+        found = _review_candidates(ctx, focal, limit)
+        artifact[&quot;window&quot;] = ctx.params[&quot;window&quot;]
+    else:
+        ranked: dict[str, list[str]] = {}
+        if focal is not None:
+            for hit in ctx.owner.index.related(focal, audience=&quot;role&quot;, limit=limit * 2,
+                                               system_one=ctx.owner.system_one)[&quot;results&quot;]:
+                ranked[hit[&quot;path&quot;]] = list(hit.get(&quot;reasons&quot;, []))
+        text = ctx.params[&quot;question&quot;] if ctx.mode == &quot;ask&quot; else inputs[0][&quot;title&quot;]
+        for path, why in keyword_candidates(ctx.owner, text, limit * 2):
+            ranked.setdefault(path, []).extend(why)
+        found = list(ranked.items())
+        if ctx.mode == &quot;ask&quot;:
+            artifact[&quot;question&quot;] = ctx.params[&quot;question&quot;]
+    for path, why in found:
+        if len(artifact[&quot;candidates&quot;]) &gt;= limit:
+            break
+        if path == focal:
+            continue
+        try:
+            handles = evidence.read_note(path, by=&quot;retriever&quot;)
+        except Unavailable:
+            continue
+        if not handles:
+            continue
+        entry = evidence.get(handles[0]) or {}
+        artifact[&quot;candidates&quot;].append(
+            {
+                &quot;title&quot;: entry.get(&quot;title&quot;),
+                &quot;type&quot;: entry.get(&quot;type&quot;),
+                &quot;reasons&quot;: why,
+                &quot;handles&quot;: handles,
+                &quot;excerpt&quot;: evidence.chunk_text(handles[0]).strip()[:160],
+            }
+        )
+    return artifact
+
+
+# ---------------------------------------------------------------- role context and validation
+
+
+def sections(ctx: StepContext) -&gt; list[dict[str, str]]:
+    return ctx.owner.catalog.capability(CAPABILITY)[&quot;modes&quot;][ctx.mode][&quot;sections&quot;]
+
+
+def language(ctx: StepContext) -&gt; str:
+    &quot;&quot;&quot;``ko`` when the focal note (ask: the question) contains Hangul, else ``en``.&quot;&quot;&quot;
+    if ctx.mode == &quot;ask&quot;:
+        text = ctx.params.get(&quot;question&quot;, &quot;&quot;)
+    else:
+        inputs = ctx.inputs()
+        note = ctx.snapshot(inputs[0][&quot;path&quot;]) if inputs else None
+        text = f&quot;{note.title}\n{note.body}&quot; if note is not None else &quot;&quot;
+    return &quot;ko&quot; if HANGUL.search(text) else &quot;en&quot;
+
+
+def team_context(ctx: StepContext, by: str) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;C4 part of ``work_context``: objective, language, section IDs, focal handles, question, window.&quot;&quot;&quot;
+    view: dict[str, Any] = {
+        &quot;objective&quot;: OBJECTIVES[ctx.mode],
+        &quot;language&quot;: language(ctx),
+        &quot;sections&quot;: [section[&quot;id&quot;] for section in sections(ctx)],
+    }
+    inputs = ctx.inputs()
+    if inputs:
+        view[&quot;focus&quot;] = {&quot;title&quot;: inputs[0][&quot;title&quot;], &quot;handles&quot;: ctx.evidence.note_handles(inputs[0][&quot;path&quot;], by=by)}
+    if ctx.mode == &quot;ask&quot;:
+        view[&quot;question&quot;] = ctx.params[&quot;question&quot;]
+    if ctx.mode == &quot;review&quot;:
+        view[&quot;window&quot;] = ctx.params[&quot;window&quot;]
+    return view
+
+
+def _claim_problems(where: str, claims: Any, read: set[str], labeled: bool) -&gt; list[str]:
+    if not isinstance(claims, list):
+        return [f&quot;{where} must be a list of claims&quot;]
+    problems = []
+    allowed = {&quot;text&quot;, &quot;citations&quot;, &quot;label&quot;} if labeled else {&quot;text&quot;, &quot;citations&quot;}
+    for number, claim in enumerate(claims, start=1):
+        at = f&quot;{where}[{number}]&quot;
+        if not isinstance(claim, dict):
+            problems.append(f&quot;{at}: a claim is an object {sorted(allowed)}&quot;)
+            continue
+        if extra := set(claim) - allowed:
+            problems.append(f&quot;{at}: unknown fields {&#x27;, &#x27;.join(sorted(map(str, extra)))}&quot;)
+        text = claim.get(&quot;text&quot;)
+        if not isinstance(text, str) or not text.strip():
+            problems.append(f&quot;{at}: needs text&quot;)
+        elif len(text) &gt; CLAIM_CHARS:
+            problems.append(f&quot;{at}: text is longer than {CLAIM_CHARS} characters&quot;)
+        citations = claim.get(&quot;citations&quot;, [])
+        if not isinstance(citations, list) or not all(isinstance(item, str) for item in citations):
+            problems.append(f&quot;{at}: citations must be a list of evidence handles&quot;)
+            citations = []
+        unread = [item for item in citations if item not in read]
+        if unread:
+            problems.append(f&quot;{at}: {&#x27;, &#x27;.join(unread)} was not read in this Work; cite only handles you read&quot;)
+        if labeled:
+            label = claim.get(&quot;label&quot;)
+            if label not in LABELS:
+                problems.append(f&quot;{at}: label must be cited, inference or not_found&quot;)
+            elif label == &quot;cited&quot; and not citations:
+                problems.append(f&quot;{at}: a cited claim needs at least one citation&quot;)
+        elif not citations:
+            problems.append(f&quot;{at}: every claim needs at least one citation&quot;)
+    return problems
+
+
+def handoff_validator(teammate: str):
+    keys = HANDOFFS[teammate]
+
+    def validate(ctx: StepContext, payload: Any) -&gt; list[str]:
+        if not isinstance(payload, dict):
+            return [f&quot;submit {{{&#x27;, &#x27;.join(repr(k) for k in keys)}}}, each a list of claims&quot;]
+        problems = []
+        if extra := set(payload) - set(keys):
+            problems.append(f&quot;unknown fields {&#x27;, &#x27;.join(sorted(map(str, extra)))}; use {&#x27;, &#x27;.join(keys)}&quot;)
+        read = ctx.evidence.read_handles()
+        for key in keys:
+            problems.extend(_claim_problems(key, payload.get(key, []), read, labeled=False))
+        return problems
+
+    return validate
+
+
+def validate_report(ctx: StepContext, payload: Any) -&gt; list[str]:
+    if not isinstance(payload, dict) or set(payload) != {&quot;sections&quot;} or not isinstance(payload[&quot;sections&quot;], dict):
+        return [&#x27;submit {&quot;sections&quot;: {&quot;&lt;section id&gt;&quot;: [claim, ...]}}&#x27;]
+    ids = [section[&quot;id&quot;] for section in sections(ctx)]
+    given = payload[&quot;sections&quot;]
+    problems = [
+        f&quot;missing section {sid}; a section the Vault cannot fill gets one not_found claim&quot;
+        for sid in ids if sid not in given
+    ]
+    problems.extend(f&quot;unknown section {sid}; sections are {&#x27;, &#x27;.join(ids)}&quot; for sid in given if sid not in ids)
+    read = ctx.evidence.read_handles()
+    for sid in ids:
+        if sid not in given:
+            continue
+        if isinstance(given[sid], list) and not given[sid]:
+            problems.append(f&quot;section {sid} has no claim&quot;)
+        problems.extend(_claim_problems(sid, given[sid], read, labeled=True))
+    return problems
+
+
+# ---------------------------------------------------------------- static EvalOfficer checks
+
+
+def _claims(artifact: Any) -&gt; list[tuple[str, dict[str, Any]]]:
+    found = []
+    for sid, claims in artifact[&quot;sections&quot;].items():
+        for claim in claims:
+            found.append((sid, claim))
+    return found
+
+
+def _cited(artifact: Any) -&gt; list[str]:
+    cited: list[str] = []
+    for _, claim in _claims(artifact):
+        for handle in claim.get(&quot;citations&quot;, []):
+            if handle not in cited:
+                cited.append(handle)
+    return cited
+
+
+def check_citations_read(ctx: StepContext, artifact: Any) -&gt; list[dict[str, Any]]:
+    read = ctx.evidence.read_handles()
+    unread = [handle for handle in _cited(artifact) if handle not in read]
+    if not unread:
+        return [{&quot;target&quot;: None, &quot;verdict&quot;: &quot;satisfied&quot;, &quot;reason&quot;: &quot;every citation was read in this Work&quot;}]
+    return [{&quot;target&quot;: h, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: f&quot;{h} was not read in this Work&quot;} for h in unread]
+
+
+def check_claims_labeled(ctx: StepContext, artifact: Any) -&gt; list[dict[str, Any]]:
+    found = []
+    for sid, claim in _claims(artifact):
+        label = claim.get(&quot;label&quot;)
+        if label not in LABELS:
+            found.append({&quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: f&quot;a claim in {sid} is not labeled&quot;})
+        elif label == &quot;cited&quot; and not claim.get(&quot;citations&quot;):
+            found.append({&quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: f&quot;a cited claim in {sid} has no citation&quot;})
+    return found or [{&quot;target&quot;: None, &quot;verdict&quot;: &quot;satisfied&quot;, &quot;reason&quot;: &quot;every claim is labeled&quot;}]
+
+
+def check_sections_present(ctx: StepContext, artifact: Any) -&gt; list[dict[str, Any]]:
+    ids = [section[&quot;id&quot;] for section in sections(ctx)]
+    given = artifact[&quot;sections&quot;]
+    found = [{&quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: f&quot;section {sid} is missing or empty&quot;}
+             for sid in ids if not given.get(sid)]
+    found.extend({&quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: f&quot;section {sid} is not a {ctx.mode} section&quot;}
+                 for sid in given if sid not in ids)
+    return found or [{&quot;target&quot;: None, &quot;verdict&quot;: &quot;satisfied&quot;, &quot;reason&quot;: &quot;every section is present&quot;}]
+
+
+# ---------------------------------------------------------------- report
+
+
+def _file_title(text: str) -&gt; str:
+    cleaned = re.sub(r&quot;\s+&quot;, &quot; &quot;, re.sub(r&#x27;[\\/:*?&quot;&lt;&gt;|#^\[\]]&#x27;, &quot; &quot;, text)).strip()
+    return cleaned[:80].rstrip() or &quot;Report&quot;
+
+
+def _title(ctx: StepContext, lang: str) -&gt; str:
+    head = MODE_TITLE[lang][ctx.mode]
+    inputs = ctx.inputs()
+    if ctx.mode == &quot;ask&quot;:
+        question = re.sub(r&quot;\s+&quot;, &quot; &quot;, ctx.params[&quot;question&quot;]).strip()
+        return f&quot;{head} — {question[:60]}&quot;
+    if ctx.mode == &quot;review&quot;:
+        window = ctx.params[&quot;window&quot;]
+        return f&quot;{head} — {inputs[0][&#x27;title&#x27;]} ({window[&#x27;from&#x27;]} – {window[&#x27;to&#x27;]})&quot;
+    return f&quot;{head} — {inputs[0][&#x27;title&#x27;]}&quot;
+
+
+def finish(ctx: EffectContext, artifact: dict[str, Any]) -&gt; Done:
+    &quot;&quot;&quot;Render the synthesizer&#x27;s report and create it in ``01_AI_Review/Reports/``.&quot;&quot;&quot;
+    evidence = ctx.evidence
+    table = evidence.table()
+    lang = language(ctx)
+    inputs = ctx.inputs()
+    read = [handle for handle, entry in table.items() if entry[&quot;read&quot;]]
+    shas: dict[str, set[str]] = {}
+    for item in inputs:
+        shas.setdefault(item[&quot;path&quot;], set()).add(item[&quot;sha&quot;])
+    for handle in read:
+        shas.setdefault(table[handle][&quot;path&quot;], set()).add(table[handle][&quot;sha&quot;])
+    policy = strictest([item[&quot;policy&quot;] for item in inputs] + [table[handle][&quot;policy&quot;] for handle in read])
+    changed = []
+    for path, seen in shas.items():
+        current = ctx.owner.vault.read(path)
+        if current is None or current.sha not in seen:
+            changed.append(path)
+    title = _title(ctx, lang)
+    links = [f&quot;[[{path.removesuffix(&#x27;.md&#x27;)}]]&quot; for path in shas]
+    lines = [
+        &quot;---&quot;,
+        f&quot;id: {new_uuid()}&quot;,
+        &quot;type: report&quot;,
+        f&quot;created: {iso(ctx.clock.now())}&quot;,
+        f&quot;title: {render_scalar(title)}&quot;,
+        f&quot;ai_policy: {policy}&quot;,
+        f&quot;kos_work: {ctx.work_id}&quot;,
+        f&quot;kos_mode: {ctx.mode}&quot;,
+        f&quot;inputs: {render_list(links)}&quot;,
+        &quot;---&quot;,
+        &quot;&quot;,
+        f&quot;# {title}&quot;,
+        &quot;&quot;,
+    ]
+    if changed:
+        statement = CHANGED[lang].format(links=&quot;, &quot;.join(f&quot;[[{path.removesuffix(&#x27;.md&#x27;)}]]&quot; for path in changed))
+        lines += [f&quot;&gt; {statement}&quot;, &quot;&quot;]
+    labels = LABEL_TEXT[lang]
+    for section in sections(ctx):
+        lines += [f&quot;## {section[lang]}&quot;, &quot;&quot;]
+        for claim in artifact[&quot;sections&quot;].get(section[&quot;id&quot;], []):
+            text = re.sub(r&quot;\s+&quot;, &quot; &quot;, claim[&quot;text&quot;]).strip()
+            cited = &quot;; &quot;.join(evidence.wikilink(handle) for handle in claim.get(&quot;citations&quot;, []))
+            lines.append(f&quot;- [{labels[claim[&#x27;label&#x27;]]}] {text}&quot; + (f&quot; — {cited}&quot; if cited else &quot;&quot;))
+        lines.append(&quot;&quot;)
+    data = &quot;\n&quot;.join(lines).encode(&quot;utf-8&quot;)
+    name = f&quot;{ctx.clock.now().strftime(&#x27;%Y-%m-%d&#x27;)} {_file_title(title)}.md&quot;
+    final = ctx.create(f&quot;{REPORTS_DIR}/{name}&quot;, data)
+    return Done(
+        status=&quot;completed&quot;,
+        outcome={
+            &quot;mode&quot;: ctx.mode,
+            &quot;report&quot;: final,
+            &quot;citations&quot;: [evidence.citation(handle) for handle in _cited(artifact)],
+            &quot;inputs_changed&quot;: changed,
+        },
+        notice=f&quot;Report written: {final}&quot;,
+    )</code></pre></main></body></html>

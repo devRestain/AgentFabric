@@ -1,0 +1,28 @@
+.site-header { display:flex; justify-content:space-between; gap:1rem; align-items:center; padding:1rem clamp(1rem,5vw,5rem); border-block-end:1px solid var(--border); }
+.site-header > a { font-size:1.3rem; font-weight:700; text-decoration:none; }
+.site-header > span { color:var(--muted); font-size:.9rem; }
+.site-main { max-width:76rem; margin:auto; padding:clamp(2rem,7vw,6rem) clamp(1rem,5vw,4rem); }
+.site-main h1 { font-size:clamp(2.2rem,5.5vw,4.5rem); line-height:1.2; font-weight:650; letter-spacing:-.045em; text-wrap:balance; margin:0 0 1.5rem; }
+.site-main h2 { font-size:1.5rem; margin-block:3rem 1rem; text-wrap:balance; }
+.site-main p { max-width:72ch; }
+.site-main .lead { font-size:clamp(1.1rem,2vw,1.3rem); max-width:54ch; line-height:1.8; }
+.site-main .breadcrumb { margin-block-end:2rem; }
+.site-main .availability { border-inline-start:3px solid var(--border-strong); padding-inline-start:1rem; color:var(--muted); }
+.site-main .entry-link a { display:inline-flex; align-items:center; min-height:48px; font-weight:650; }
+.operation-index { width:100%; border-collapse:collapse; }
+.operation-index th, .operation-index td { padding:1.25rem .8rem; text-align:start; border-block-end:1px solid var(--border); }
+.operation-index thead th { font-size:.9rem; color:var(--muted); font-weight:500; }
+.operation-index tbody th { font-size:1.2rem; }
+.operation-index td:last-child { min-width:7rem; }
+.site-footer { margin:0 clamp(1rem,5vw,5rem); border-block-start:1px solid var(--border); padding-block:1.4rem; color:var(--muted); font-size:.9rem; }
+.site a, .site summary { touch-action:manipulation; }
+@media (max-width:600px) {
+  .site-header { flex-wrap:wrap; }
+  .site-header > span { width:100%; }
+  .operation-index, .operation-index tbody, .operation-index tr, .operation-index td, .operation-index tbody th { display:block; }
+  .operation-index thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .operation-index tbody tr { padding-block:1rem; border-block-end:1px solid var(--border-strong); }
+  .operation-index tbody th, .operation-index td { border:0; padding:.35rem .4rem; }
+  .operation-index a { display:inline-flex; align-items:center; min-height:44px; }
+}
+@media (prefers-reduced-motion:reduce) { .site { scroll-behavior:auto; } }

@@ -1,0 +1,89 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/role_questions.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/role_questions.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>c4d2ae96cf01d9b634a39c6c8f8e7c54c4d640eff158315b04ded7505e4d03f7</code></p><pre><code>&quot;&quot;&quot;Role tool ``system_one``: a model teammate asks System One one closed-set question about a
+note it read in this Work (CAPABILITIES, System One section).
+
+``question`` with ``choices`` is a ``choice`` over those values plus ``none_of_these``; without
+``choices`` it is a ``predicate``. The note version the Work disclosed is sent only when that
+version and the current file are both ``approve``. Each step may send at most
+``STEP_LIMIT`` requests; the answer is advisory and Owner code never writes it anywhere.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+from typing import Any
+
+from .notes import parse
+from .policy import approved, effective, strictest
+from .system_one import SystemOneUnavailable, choice, note_input, predicate
+
+STEP_LIMIT = 10
+ADVISORY = &quot;System One answer; advisory only. Decide from the notes you read.&quot;
+MAX_QUESTION = 300
+MAX_CHOICE = 100
+MAX_CHOICES = 10
+
+
+def _problem(question: Any, choices: Any) -&gt; str | None:
+    if not isinstance(question, str) or not question.strip() or len(question) &gt; MAX_QUESTION:
+        return f&quot;question must be 1-{MAX_QUESTION} characters&quot;
+    if choices is None:
+        return None
+    if (not isinstance(choices, list) or not 2 &lt;= len(choices) &lt;= MAX_CHOICES
+            or not all(isinstance(c, str) and c.strip() and len(c) &lt;= MAX_CHOICE and c != &quot;none_of_these&quot;
+                       for c in choices)
+            or len(set(choices)) != len(choices)):
+        return f&quot;choices must be 2-{MAX_CHOICES} distinct values of 1-{MAX_CHOICE} characters&quot;
+    return None
+
+
+def reserve(ctx, by: str) -&gt; bool:
+    &quot;&quot;&quot;Count one request against step ``by``; False when the step reached ``STEP_LIMIT``.&quot;&quot;&quot;
+    granted = []
+
+    def count(work: dict[str, Any]) -&gt; None:
+        used = work.setdefault(&quot;system_one_calls&quot;, {})
+        granted.append(used.get(by, 0) &lt; STEP_LIMIT)
+        if granted[0]:
+            used[by] = used.get(by, 0) + 1
+
+    ctx.owner.update_work(ctx.work_id, count)
+    return granted[0]
+
+
+def ask(ctx, by: str, handle: Any = None, question: Any = None, choices: Any = None) -&gt; dict[str, Any]:
+    entry = ctx.evidence.get(handle) if isinstance(handle, str) else None
+    if entry is None or not entry[&quot;read&quot;]:
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;not_read&quot;, &quot;reason&quot;: &quot;handle must name a note read in this Work&quot;}
+    if problem := _problem(question, choices):
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;invalid&quot;, &quot;reason&quot;: problem}
+    service = ctx.owner.system_one
+    if service is None:
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;unconfigured&quot;}
+    current = ctx.owner.vault.read(entry[&quot;path&quot;])
+    if current is None or not approved(strictest([effective(current), entry[&quot;policy&quot;]])):
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;denied&quot;, &quot;reason&quot;: &quot;the note&#x27;s ai_policy is not approve&quot;}
+    if not reserve(ctx, by):
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;limit_reached&quot;, &quot;reason&quot;: f&quot;at most {STEP_LIMIT} requests per step&quot;}
+    data = ctx.owner.store.get_blob(entry[&quot;blob&quot;])
+    if data is None:
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;unavailable&quot;}
+    asked = (choice(&quot;answer&quot;, question, {value: value for value in choices}) if choices is not None
+             else predicate(&quot;answer&quot;, question))
+    try:
+        answers = service.decide(note_input(parse(entry[&quot;path&quot;], data), service.max_input_chars), [asked],
+                                 purpose=f&quot;{ctx.capability}.role_question&quot;, ref=ctx.work_id)
+    except SystemOneUnavailable:
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;unavailable&quot;}
+    answer = answers.get(&quot;answer&quot;)
+    if choices is not None:
+        value, reason = service.accepted(answer, asked)
+        return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;answered&quot;, &quot;advisory&quot;: ADVISORY, &quot;choice&quot;: value, &quot;reason&quot;: reason,
+                &quot;confidence&quot;: (answer or {}).get(&quot;confidence&quot;)}
+    holds = service.holds(answer)
+    return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;answered&quot;, &quot;advisory&quot;: ADVISORY, &quot;holds&quot;: holds,
+            &quot;probability&quot;: (answer or {}).get(&quot;probability&quot;) if holds is not None else None}</code></pre></main></body></html>

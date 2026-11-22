@@ -1,0 +1,16 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/capabilities/C7.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>config/capabilities/C7.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>a436b5a678732fe6c5efb8efe6c489dcc4d0f910fbb283336c1f7ef864231bbe</code></p><pre><code>{
+  &quot;id&quot;: &quot;C7&quot;, &quot;name&quot;: &quot;Scheduled jobs&quot;, &quot;version&quot;: &quot;1&quot;,
+  &quot;target&quot;: {&quot;kind&quot;: &quot;owner_service&quot;, &quot;name&quot;: &quot;Scheduler&quot;, &quot;runtime&quot;: &quot;static&quot;},
+  &quot;commands&quot;: {
+    &quot;job.run&quot;: {&quot;origins&quot;: [&quot;schedule&quot;], &quot;params&quot;: {&quot;job&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 64}}},
+    &quot;job.pause&quot;: {&quot;origins&quot;: [&quot;user&quot;], &quot;params&quot;: {&quot;job&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 64}}},
+    &quot;job.resume&quot;: {&quot;origins&quot;: [&quot;user&quot;], &quot;params&quot;: {&quot;job&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 64}}}
+  },
+  &quot;settings&quot;: {&quot;scheduler_enabled&quot;: true, &quot;startup_delay_minutes&quot;: 3, &quot;tick_seconds&quot;: 30}
+}</code></pre></main></body></html>

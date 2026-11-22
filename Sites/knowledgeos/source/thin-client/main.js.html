@@ -1,0 +1,1057 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>thin-client/main.js · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">KnowledgeOS</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>thin-client/main.js</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>a63b5b7cbecf4cc11486f6193eaea210e1880f4583af7c365d987ac5aceefd1c</code></p><pre><code>&quot;use strict&quot;;
+// KnowledgeOS Thin Client (Blueprint §3.1, capability C11): one command surface.
+// Requests carry note paths and the SHA-256 of the bytes last seen, never note text.
+// Owner 시작/중지 only signal the Owner&#x27;s launchd service and report what /api/health shows.
+const { ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting, SuggestModal, TFile, TFolder, requestUrl, setIcon, setTooltip } = require(&quot;obsidian&quot;);
+
+const DEFAULT_ENDPOINT = &quot;http://127.0.0.1:8765&quot;;
+const SIDEBAR_VIEW = &quot;knowledgeos-sidebar&quot;;
+const LOOPBACK_HOSTS = new Set([&quot;127.0.0.1&quot;, &quot;localhost&quot;, &quot;[::1]&quot;]);
+const HTTP_TIMEOUT_MS = 10000;
+const HEALTH_INTERVAL_MS = 30000;
+const POLL_MIN_MS = 500;
+const POLL_MAX_MS = 5000;
+const SETTLE_DEADLINE_MS = 30 * 60 * 1000;
+const SEARCH_LIMIT = 20;
+const SETTLED = new Set([&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;refused&quot;, &quot;cancelled&quot;, &quot;unknown&quot;]);
+const ERROR_STATUSES = new Set([&quot;failed&quot;, &quot;refused&quot;, &quot;unknown&quot;]);
+const DEFAULT_OWNER_LABEL = &quot;com.agentfabric.knowledgeos.owner&quot;;
+const OWNER_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const LAUNCHCTL_TIMEOUT_MS = 20000;
+// Owner start/stop wait for /api/health in at most this many observations, one second apart.
+const OWNER_POLL_MS = 1000;
+const OWNER_START_POLLS = 60;
+const OWNER_STOP_POLLS = 30;
+const OWNER_START_SECONDS = (OWNER_START_POLLS * OWNER_POLL_MS) / 1000;
+const OWNER_STOP_SECONDS = (OWNER_STOP_POLLS * OWNER_POLL_MS) / 1000;
+const STATUS_LABELS = {
+  completed: &quot;완료&quot;,
+  unmet: &quot;기준 미충족&quot;,
+  failed: &quot;실패&quot;,
+  refused: &quot;거부됨&quot;,
+  cancelled: &quot;취소됨&quot;,
+  unknown: &quot;결과 불명&quot;,
+};
+const CONNECTION_LABELS = { unknown: &quot;확인 중&quot;, up: &quot;연결됨&quot;, down: &quot;연결 끊김&quot; };
+
+class NetworkError extends Error {}
+
+function sleep(ms) {
+  return new Promise((resolve) =&gt; window.setTimeout(resolve, ms));
+}
+
+function blockerText(probe) {
+  return probe.blockers.length ? ` (blockers: ${probe.blockers.join(&quot;, &quot;)})` : &quot;&quot;;
+}
+
+function isNote(file) {
+  return file instanceof TFile &amp;&amp; file.extension === &quot;md&quot;;
+}
+
+function collectNotes(items) {
+  const seen = new Map();
+  const visit = (item) =&gt; {
+    if (item instanceof TFolder) item.children.forEach(visit);
+    else if (isNote(item) &amp;&amp; !seen.has(item.path)) seen.set(item.path, item);
+  };
+  items.forEach(visit);
+  return [...seen.values()];
+}
+
+async function sha256Hex(buffer) {
+  const hash = await globalThis.crypto.subtle.digest(&quot;SHA-256&quot;, buffer);
+  return Array.from(new Uint8Array(hash), (byte) =&gt; byte.toString(16).padStart(2, &quot;0&quot;)).join(&quot;&quot;);
+}
+
+function localDate(date) {
+  const pad = (value) =&gt; String(value).padStart(2, &quot;0&quot;);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function resultPath(receipt) {
+  const outcome = receipt.outcome;
+  if (outcome &amp;&amp; typeof outcome === &quot;object&quot;) {
+    for (const key of [&quot;result_path&quot;, &quot;report_path&quot;, &quot;proposal_path&quot;, &quot;path&quot;]) {
+      if (typeof outcome[key] === &quot;string&quot; &amp;&amp; outcome[key]) return outcome[key];
+    }
+  }
+  const match = /\[\[([^\]|#]+)/.exec(receipt.notice || &quot;&quot;);
+  return match ? match[1] : null;
+}
+
+// Commands that act on notes. scope: &quot;targets&quot; (note, selection, folder), &quot;note&quot;, &quot;proposal&quot;.
+const NOTE_ACTIONS = [
+  { id: &quot;standardize-preview&quot;, name: &quot;규격화 미리보기&quot;, icon: &quot;list-checks&quot;, scope: &quot;targets&quot;, run: (p, items, ui) =&gt; p.standardizePreview(items, ui) },
+  { id: &quot;organize&quot;, name: &quot;정리 요청&quot;, icon: &quot;folder-tree&quot;, scope: &quot;targets&quot;, run: (p, items, ui) =&gt; p.organize(items, ui) },
+  { id: &quot;enhance-develop&quot;, name: &quot;강화: 발전&quot;, icon: &quot;sprout&quot;, scope: &quot;note&quot;, run: (p, file, ui) =&gt; p.enhanceDevelop(file, ui) },
+  { id: &quot;enhance-ask&quot;, name: &quot;강화: 묻기&quot;, icon: &quot;help-circle&quot;, scope: &quot;note&quot;, run: (p, file, ui) =&gt; p.enhanceAsk(file, ui) },
+  { id: &quot;enhance-review&quot;, name: &quot;강화: 돌아보기&quot;, icon: &quot;calendar-range&quot;, scope: &quot;note&quot;, run: (p, file, ui) =&gt; p.enhanceReview(file, ui) },
+  { id: &quot;related-notes&quot;, name: &quot;관련 노트&quot;, icon: &quot;links&quot;, scope: &quot;note&quot;, run: (p, file, ui) =&gt; p.relatedNotes(file, ui) },
+  { id: &quot;review-apply&quot;, name: &quot;적용&quot;, icon: &quot;check&quot;, scope: &quot;proposal&quot;, run: (p, file, ui) =&gt; p.reviewDecision(file, &quot;review.apply&quot;, &quot;적용&quot;, ui) },
+  { id: &quot;review-reject&quot;, name: &quot;거절&quot;, icon: &quot;x&quot;, scope: &quot;proposal&quot;, run: (p, file, ui) =&gt; p.reviewDecision(file, &quot;review.reject&quot;, &quot;거절&quot;, ui) },
+  { id: &quot;review-undo&quot;, name: &quot;자동 변경 되돌리기&quot;, icon: &quot;undo-2&quot;, scope: &quot;note&quot;, run: (p, file, ui) =&gt; p.reviewUndo(file, ui) },
+];
+
+class InputModal extends Modal {
+  constructor(app, title, fields, onSubmit) {
+    super(app);
+    this.title = title;
+    this.fields = fields;
+    this.onSubmit = onSubmit;
+    this.values = Object.fromEntries(fields.map((field) =&gt; [field.key, field.value || &quot;&quot;]));
+  }
+
+  onOpen() {
+    this.titleEl.setText(this.title);
+    this.contentEl.empty();
+    for (const field of this.fields) {
+      const setting = new Setting(this.contentEl).setName(field.label);
+      const bind = (component) =&gt; component
+        .setPlaceholder(field.placeholder || &quot;&quot;)
+        .setValue(this.values[field.key])
+        .onChange((value) =&gt; { this.values[field.key] = value; });
+      if (field.multiline) setting.addTextArea(bind);
+      else setting.addText(bind);
+    }
+    new Setting(this.contentEl).addButton((button) =&gt; button
+      .setButtonText(&quot;요청&quot;)
+      .setCta()
+      .onClick(() =&gt; this.submit()));
+  }
+
+  submit() {
+    const values = Object.fromEntries(Object.entries(this.values).map(([key, value]) =&gt; [key, String(value).trim()]));
+    if (this.fields.some((field) =&gt; !values[field.key])) {
+      new Notice(&quot;모든 입력란을 채워 주세요.&quot;);
+      return;
+    }
+    this.close();
+    void this.onSubmit(values);
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
+// Values System One decided (C2 rule 9), shown above the diff with their confidence.
+function decisionLines(note) {
+  return (note.decisions || []).map((d) =&gt; `System One: ${d.key} → ${d.value} (${Math.round(d.confidence * 100)}%)`);
+}
+
+class PreviewModal extends Modal {
+  constructor(app, outcome, decide) {
+    super(app);
+    this.outcome = outcome;
+    this.decide = decide;
+    this.decided = false;
+  }
+
+  onOpen() {
+    this.titleEl.setText(&quot;규격화 미리보기&quot;);
+    this.contentEl.empty();
+    for (const note of this.outcome.notes || []) {
+      this.contentEl.createEl(&quot;h4&quot;, { text: note.path });
+      for (const line of decisionLines(note)) this.contentEl.createEl(&quot;p&quot;, { text: line });
+      this.contentEl.createEl(&quot;pre&quot;, { text: note.diff || &quot;&quot; });
+    }
+    for (const skipped of this.outcome.skipped || []) {
+      this.contentEl.createEl(&quot;p&quot;, { text: `건너뜀: ${skipped.path} (${skipped.reason})` });
+    }
+    new Setting(this.contentEl)
+      .addButton((button) =&gt; button.setButtonText(&quot;적용&quot;).setCta().onClick(() =&gt; this.finish(true)))
+      .addButton((button) =&gt; button.setButtonText(&quot;취소&quot;).onClick(() =&gt; this.finish(false)));
+  }
+
+  finish(confirmed) {
+    if (this.decided) return;
+    this.decided = true;
+    this.close();
+    void this.decide(confirmed);
+  }
+
+  onClose() {
+    this.contentEl.empty();
+    if (!this.decided) {
+      this.decided = true;
+      void this.decide(false);
+    }
+  }
+}
+
+class ResultsModal extends SuggestModal {
+  constructor(app, plugin, results) {
+    super(app);
+    this.plugin = plugin;
+    this.results = results;
+    this.setPlaceholder(&quot;결과 거르기&quot;);
+  }
+
+  getSuggestions(query) {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return this.results;
+    return this.results.filter((result) =&gt;
+      `${result.title || &quot;&quot;} ${result.path} ${result.excerpt || &quot;&quot;}`.toLowerCase().includes(needle));
+  }
+
+  renderSuggestion(result, el) {
+    el.createEl(&quot;div&quot;, { text: result.title || result.path });
+    const where = result.line ? `${result.path}:${result.line}` : result.path;
+    el.createEl(&quot;small&quot;, { text: result.excerpt ? `${where} — ${result.excerpt}` : where });
+  }
+
+  onChooseSuggestion(result) {
+    void this.plugin.openNote(result.path, result.line);
+  }
+}
+
+class ThinClientSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    this.containerEl.empty();
+    new Setting(this.containerEl)
+      .setName(&quot;KnowledgeOS endpoint&quot;)
+      .setDesc(`Loopback ExOps 주소 (기본 ${DEFAULT_ENDPOINT})`)
+      .addText((text) =&gt; text
+        .setPlaceholder(DEFAULT_ENDPOINT)
+        .setValue(this.plugin.settings.endpoint)
+        .onChange((value) =&gt; this.plugin.updateEndpoint(value)));
+    new Setting(this.containerEl)
+      .setName(&quot;Owner launchd 라벨&quot;)
+      .setDesc(`Owner 시작·중지가 다루는 LaunchAgent 라벨 (기본 ${DEFAULT_OWNER_LABEL})`)
+      .addText((text) =&gt; text
+        .setPlaceholder(DEFAULT_OWNER_LABEL)
+        .setValue(this.plugin.settings.ownerLabel)
+        .onChange((value) =&gt; this.plugin.updateOwnerLabel(value)));
+  }
+}
+
+class KnowledgeOSSidebar extends ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.modes = { enhance: &quot;develop&quot;, find: &quot;semantic&quot; };
+    this.drafts = {};
+  }
+
+  getViewType() { return SIDEBAR_VIEW; }
+  getDisplayText() { return &quot;KnowledgeOS&quot;; }
+  getIcon() { return &quot;network&quot;; }
+
+  async onOpen() {
+    this.contentEl.empty();
+    this.contentEl.addClass(&quot;kos-sidebar&quot;);
+    this.noteEl = this.contentEl.createDiv({ cls: &quot;kos-sidebar-note&quot; });
+    const actions = this.contentEl.createDiv({ cls: &quot;kos-sidebar-actions&quot; });
+    this.navigation = new Map();
+    for (const [id, label] of [
+      [&quot;standardize&quot;, &quot;규격화&quot;], [&quot;organize&quot;, &quot;정리&quot;],
+      [&quot;enhance&quot;, &quot;강화&quot;], [&quot;find&quot;, &quot;찾기&quot;],
+    ]) {
+      this.navigation.set(id, this.button(actions, label, null, () =&gt; this.select(id)));
+    }
+    this.panelEl = this.contentEl.createDiv({ cls: &quot;kos-sidebar-panel&quot;, attr: { role: &quot;region&quot;, &quot;aria-label&quot;: &quot;기능&quot; } });
+    this.feedbackEl = this.contentEl.createDiv({ cls: &quot;kos-sidebar-feedback&quot;, attr: { role: &quot;status&quot;, &quot;aria-live&quot;: &quot;polite&quot; } });
+    this.proposalEl = this.contentEl.createDiv({ cls: &quot;kos-sidebar-proposal&quot; });
+    this.button(this.proposalEl, &quot;적용&quot;, &quot;check&quot;, (button) =&gt; this.run(button, () =&gt; this.noteAction(&quot;review-apply&quot;)));
+    this.button(this.proposalEl, &quot;거절&quot;, &quot;x&quot;, (button) =&gt; this.run(button, () =&gt; this.noteAction(&quot;review-reject&quot;)));
+    const footer = this.contentEl.createDiv({ cls: &quot;kos-sidebar-footer&quot; });
+    this.status = footer.createSpan({ cls: &quot;kos-sidebar-status&quot;, attr: { role: &quot;status&quot;, &quot;aria-live&quot;: &quot;polite&quot; } });
+    this.power = this.button(footer, &quot;&quot;, &quot;power&quot;, () =&gt; this.invoke(() =&gt;
+      this.plugin.connection === &quot;up&quot; ? this.plugin.ownerStop(this.surface()) : this.plugin.ownerStart(this.surface())));
+    this.more = this.button(footer, &quot;&quot;, &quot;ellipsis&quot;, () =&gt; this.select(&quot;more&quot;), &quot;더보기&quot;);
+    this.select(&quot;find&quot;);
+    this.refresh();
+  }
+
+  button(parent, label, icon, run, tooltip = label) {
+    const button = parent.createEl(&quot;button&quot;, {
+      cls: label ? &quot;kos-sidebar-action&quot; : &quot;kos-sidebar-icon&quot;,
+      attr: { type: &quot;button&quot;, &quot;aria-label&quot;: tooltip },
+    });
+    setTooltip(button, tooltip);
+    if (icon) setIcon(button.createSpan({ attr: { &quot;aria-hidden&quot;: &quot;true&quot; } }), icon);
+    if (label) button.createSpan({ text: label });
+    if (run) button.addEventListener(&quot;click&quot;, () =&gt; run(button));
+    return button;
+  }
+
+  select(section, mode = this.modes[section], force = false) {
+    if (!force &amp;&amp; this.section === section &amp;&amp; this.mode === mode) return;
+    this.cancelPreview?.();
+    this.section = section;
+    this.mode = mode;
+    if (mode) this.modes[section] = mode;
+    for (const [id, button] of this.navigation) button.setAttribute(&quot;aria-pressed&quot;, String(id === section));
+    this.more.setAttribute(&quot;aria-expanded&quot;, String(section === &quot;more&quot;));
+    this.panelEl.empty();
+    const body = { root: this.panelEl.createDiv({ cls: &quot;kos-sidebar-body&quot; }) };
+    this.body = body;
+    const choices = section === &quot;enhance&quot;
+      ? [[&quot;develop&quot;, &quot;발전&quot;], [&quot;ask&quot;, &quot;묻기&quot;], [&quot;review&quot;, &quot;돌아보기&quot;]]
+      : section === &quot;find&quot; ? [[&quot;semantic&quot;, &quot;의미 검색&quot;], [&quot;related&quot;, &quot;관련 노트&quot;]] : [];
+    if (choices.length) {
+      const modes = body.root.createDiv({ cls: &quot;kos-sidebar-modes&quot; });
+      for (const [id, label] of choices) {
+        const button = this.button(modes, label, null, () =&gt; this.select(section, id));
+        button.setAttribute(&quot;aria-pressed&quot;, String(id === mode));
+      }
+    }
+    body.controls = body.root.createDiv({ cls: &quot;kos-sidebar-controls&quot; });
+    body.output = body.root.createDiv({ cls: &quot;kos-sidebar-output&quot; });
+    if (section === &quot;standardize&quot;) this.actionButton(body.controls, &quot;미리보기&quot;, &quot;standardize-preview&quot;);
+    else if (section === &quot;organize&quot;) this.actionButton(body.controls, &quot;정리 요청&quot;, &quot;organize&quot;);
+    else if (section === &quot;enhance&quot;) {
+      if (mode === &quot;develop&quot;) this.actionButton(body.controls, &quot;발전 요청&quot;, &quot;enhance-develop&quot;);
+      else this.noteAction(mode === &quot;ask&quot; ? &quot;enhance-ask&quot; : &quot;enhance-review&quot;);
+    } else if (section === &quot;find&quot;) {
+      if (mode === &quot;related&quot;) this.actionButton(body.controls, &quot;관련 노트 찾기&quot;, &quot;related-notes&quot;);
+      else this.plugin.semanticSearch(this.surface());
+    } else if (section === &quot;more&quot;) {
+      this.plugin.freeText(this.surface());
+      const tools = body.root.createDiv({ cls: &quot;kos-sidebar-tools&quot; });
+      this.actionButton(tools, &quot;되돌리기&quot;, &quot;review-undo&quot;);
+      this.button(tools, &quot;관리 콘솔&quot;, &quot;external-link&quot;, () =&gt; this.plugin.openConsole(this.surface()));
+    }
+  }
+
+  actionButton(parent, label, id) {
+    const action = NOTE_ACTIONS.find((candidate) =&gt; candidate.id === id);
+    const button = this.button(parent, label, action.icon, (el) =&gt; this.run(el, () =&gt; this.noteAction(id)));
+    button.disabled = !this.available(action, this.plugin.contextFile);
+    return button;
+  }
+
+  available(action, file) {
+    return action.id === &quot;enhance-ask&quot; || this.plugin.accepts(action, file);
+  }
+
+  noteAction(id) {
+    const action = NOTE_ACTIONS.find((candidate) =&gt; candidate.id === id);
+    const file = this.plugin.contextFile;
+    if (!this.available(action, file)) return;
+    if (file &amp;&amp; this.app.vault.getAbstractFileByPath(file.path) !== file) {
+      this.notify(&quot;노트를 다시 열어 주세요.&quot;);
+      return;
+    }
+    return this.invoke(() =&gt; action.run(this.plugin, action.scope === &quot;targets&quot; ? [file] : file, this.surface()));
+  }
+
+  // Each action owns its output region; late responses cannot replace a different panel or note.
+  surface() {
+    const body = this.body;
+    return {
+      notify: (text, sticky, path) =&gt; this.notify(text, sticky, path),
+      input: (title, fields, submit) =&gt; {
+        if (this.body === body) this.input(body.controls, title, fields, submit);
+      },
+      preview: (outcome, decide) =&gt; this.body === body
+        ? this.preview(body.output, outcome, decide) : decide(false),
+      results: (results) =&gt; {
+        if (this.body !== body) return;
+        body.output.empty();
+        for (const result of results) {
+          const row = body.output.createDiv({ cls: &quot;kos-sidebar-result&quot; });
+          this.noteLink(row, result.title || result.path, result.path, result.line);
+          row.createEl(&quot;small&quot;, { text: `${result.path}${result.line ? `:${result.line}` : &quot;&quot;}` });
+          if (result.excerpt) row.createEl(&quot;p&quot;, { text: result.excerpt });
+        }
+      },
+      clear: () =&gt; body.output.empty(),
+    };
+  }
+
+  input(parent, title, fields, submit) {
+    const form = parent.createEl(&quot;form&quot;, { cls: &quot;kos-sidebar-form&quot;, attr: { &quot;aria-label&quot;: title } });
+    form.noValidate = true;
+    const values = this.drafts[title] ||= Object.fromEntries(fields.map((field) =&gt; [field.key, field.value || &quot;&quot;]));
+    const inputs = fields.map((field) =&gt; {
+      const label = form.createEl(&quot;label&quot;, { cls: &quot;kos-sidebar-field&quot; });
+      label.createSpan({ text: field.label });
+      const errorId = `kos-field-${globalThis.crypto.randomUUID()}`;
+      const input = label.createEl(field.multiline ? &quot;textarea&quot; : &quot;input&quot;, {
+        attr: { name: field.key, &quot;aria-describedby&quot;: errorId, autocomplete: &quot;off&quot; },
+      });
+      input.value = values[field.key];
+      input.placeholder = field.placeholder || &quot;&quot;;
+      if (field.multiline) input.rows = 4;
+      const error = label.createSpan({ cls: &quot;kos-sidebar-field-error&quot;, attr: { id: errorId } });
+      input.addEventListener(&quot;input&quot;, () =&gt; {
+        values[field.key] = input.value;
+        error.setText(&quot;&quot;);
+        input.setAttribute(&quot;aria-invalid&quot;, &quot;false&quot;);
+      });
+      return { key: field.key, input, error };
+    });
+    const button = this.button(form, title === &quot;의미 검색&quot; ? &quot;검색&quot; : &quot;요청&quot;, &quot;arrow-up&quot;, null);
+    button.setAttribute(&quot;type&quot;, &quot;submit&quot;);
+    form.addEventListener(&quot;submit&quot;, (event) =&gt; {
+      event.preventDefault();
+      if (button.disabled) return;
+      const submitted = Object.fromEntries(inputs.map(({ key, input }) =&gt; [key, input.value.trim()]));
+      const missing = inputs.filter(({ key }) =&gt; !submitted[key]);
+      for (const { input, error } of missing) {
+        error.setText(&quot;입력해 주세요.&quot;);
+        input.setAttribute(&quot;aria-invalid&quot;, &quot;true&quot;);
+      }
+      if (missing.length) return missing[0].input.focus();
+      return this.run(button, () =&gt; submit(submitted));
+    });
+  }
+
+  preview(parent, outcome, decide) {
+    parent.empty();
+    for (const note of outcome.notes || []) {
+      parent.createEl(&quot;h4&quot;, { text: note.path });
+      for (const line of decisionLines(note)) parent.createEl(&quot;p&quot;, { text: line });
+      parent.createEl(&quot;pre&quot;, { text: note.diff || &quot;&quot; });
+    }
+    for (const skipped of outcome.skipped || []) parent.createEl(&quot;p&quot;, { text: `건너뜀: ${skipped.path} (${skipped.reason})` });
+    return new Promise((resolve) =&gt; {
+      let decided = false;
+      const finish = async (confirmed) =&gt; {
+        if (decided) return;
+        decided = true;
+        this.cancelPreview = null;
+        apply.disabled = cancel.disabled = true;
+        try { await decide(confirmed); } finally { resolve(); }
+      };
+      const buttons = parent.createDiv({ cls: &quot;kos-sidebar-tools&quot; });
+      const apply = this.button(buttons, &quot;적용&quot;, &quot;check&quot;, () =&gt; finish(true));
+      const cancel = this.button(buttons, &quot;취소&quot;, &quot;x&quot;, () =&gt; finish(false));
+      this.cancelPreview = () =&gt; void finish(false);
+    });
+  }
+
+  noteLink(parent, title, path, line) {
+    const link = parent.createEl(&quot;a&quot;, { text: title, attr: { href: &quot;#&quot; } });
+    link.addEventListener(&quot;click&quot;, (event) =&gt; {
+      event.preventDefault();
+      return this.invoke(() =&gt; this.plugin.openNote(path, line));
+    });
+  }
+
+  notify(text, _sticky, path) {
+    this.feedbackEl.empty();
+    this.feedbackEl.createSpan({ text: text.replace(/^KnowledgeOS /, &quot;&quot;) });
+    if (path) this.noteLink(this.feedbackEl, path, path);
+  }
+
+  async run(button, action) {
+    if (button.disabled) return;
+    button.disabled = true;
+    try { await this.invoke(action); } finally { button.disabled = false; }
+  }
+
+  async invoke(run) {
+    try { return await run(); } catch (error) { this.notify(error.message); }
+  }
+
+  refresh() {
+    if (!this.noteEl) return;
+    const { contextFile: file, connection, inflight, lifecycleBusy } = this.plugin;
+    this.noteEl.setText(file ? file.basename : &quot;노트 선택&quot;);
+    setTooltip(this.noteEl, file ? file.path : &quot;노트 선택&quot;);
+    if (this.target !== file || this.targetPath !== file?.path) {
+      this.target = file;
+      this.targetPath = file?.path;
+      this.select(this.section, this.mode, true);
+    }
+    this.proposalEl.hidden = !file || !this.plugin.isProposal(file);
+    this.status.setText(`${CONNECTION_LABELS[connection]}${inflight ? ` · ${inflight}` : &quot;&quot;}`);
+    this.power.disabled = connection === &quot;unknown&quot; || Boolean(lifecycleBusy);
+    const powerLabel = lifecycleBusy ? &quot;Owner 전환 중…&quot; : connection === &quot;up&quot; ? &quot;Owner 중지&quot; : &quot;Owner 시작&quot;;
+    this.power.setAttribute(&quot;aria-label&quot;, powerLabel);
+    this.power.setAttribute(&quot;aria-pressed&quot;, String(connection === &quot;up&quot;));
+    setTooltip(this.power, powerLabel);
+  }
+
+  async onClose() {
+    this.body = null;
+    this.cancelPreview?.();
+  }
+}
+
+class KnowledgeOSThinClient extends Plugin {
+  async onload() {
+    const stored = await this.loadData();
+    this.stored = stored &amp;&amp; typeof stored === &quot;object&quot; ? stored : {};
+    const text = (key) =&gt; (typeof this.stored[key] === &quot;string&quot; ? this.stored[key].trim() : &quot;&quot;);
+    this.settings = {
+      endpoint: text(&quot;endpoint&quot;) || DEFAULT_ENDPOINT,
+      ownerLabel: text(&quot;ownerLabel&quot;) || DEFAULT_OWNER_LABEL,
+    };
+    this.connection = &quot;unknown&quot;;
+    this.inflight = 0;
+    this.contextFile = isNote(this.app.workspace.getActiveFile()) ? this.app.workspace.getActiveFile() : null;
+    this.registerView(SIDEBAR_VIEW, (leaf) =&gt; new KnowledgeOSSidebar(leaf, this));
+    this.addRibbonIcon(&quot;network&quot;, &quot;KnowledgeOS&quot;, () =&gt; void this.openSidebar());
+    this.addCommand({ id: &quot;open-sidebar&quot;, name: &quot;사이드바 열기&quot;, callback: () =&gt; void this.openSidebar() });
+    // Keep the last note when the command tab takes focus; never persist navigation.
+    this.registerEvent(this.app.workspace.on(&quot;file-open&quot;, (file) =&gt; {
+      if (file) this.contextFile = isNote(file) ? file : null;
+      this.refreshSidebars();
+    }));
+    this.registerEvent(this.app.metadataCache.on(&quot;changed&quot;, () =&gt; this.refreshSidebars()));
+    this.registerEvent(this.app.vault.on(&quot;rename&quot;, () =&gt; this.refreshSidebars()));
+    this.registerEvent(this.app.vault.on(&quot;delete&quot;, (file) =&gt; {
+      if (this.contextFile === file) this.contextFile = null;
+      this.refreshSidebars();
+    }));
+    this.statusEl = this.addStatusBarItem();
+    this.renderStatus();
+
+    for (const action of NOTE_ACTIONS) {
+      if (action.id === &quot;enhance-ask&quot;) continue;
+      this.addCommand({
+        id: action.id,
+        name: action.name,
+        checkCallback: (checking) =&gt; {
+          const file = this.app.workspace.getActiveFile();
+          if (!this.accepts(action, file)) return false;
+          if (!checking) void action.run(this, action.scope === &quot;targets&quot; ? [file] : file);
+          return true;
+        },
+      });
+    }
+    this.addCommand({
+      id: &quot;enhance-ask&quot;,
+      name: &quot;강화: 묻기&quot;,
+      callback: () =&gt; {
+        const file = this.app.workspace.getActiveFile();
+        void this.enhanceAsk(isNote(file) ? file : null);
+      },
+    });
+    this.addCommand({ id: &quot;free-text&quot;, name: &quot;자유 요청&quot;, callback: () =&gt; this.freeText() });
+    this.addCommand({ id: &quot;semantic-search&quot;, name: &quot;의미 검색&quot;, callback: () =&gt; this.semanticSearch() });
+    this.addCommand({ id: &quot;open-console&quot;, name: &quot;관리 콘솔 열기&quot;, callback: () =&gt; this.openConsole() });
+    this.addCommand({ id: &quot;owner-start&quot;, name: &quot;Owner 시작&quot;, callback: () =&gt; void this.ownerStart() });
+    this.addCommand({ id: &quot;owner-stop&quot;, name: &quot;Owner 중지&quot;, callback: () =&gt; void this.ownerStop() });
+
+    this.registerEvent(this.app.workspace.on(&quot;file-menu&quot;, (menu, file) =&gt; {
+      if (file instanceof TFolder) this.addMenuItems(menu, [file], &quot;targets&quot;);
+      else if (isNote(file)) this.addMenuItems(menu, file, &quot;note&quot;);
+    }));
+    this.registerEvent(this.app.workspace.on(&quot;files-menu&quot;, (menu, files) =&gt; {
+      this.addMenuItems(menu, files, &quot;targets&quot;);
+    }));
+    this.registerEvent(this.app.workspace.on(&quot;editor-menu&quot;, (menu, _editor, info) =&gt; {
+      const file = info &amp;&amp; info.file;
+      if (isNote(file)) this.addMenuItems(menu, file, &quot;note&quot;);
+    }));
+
+    this.addSettingTab(new ThinClientSettingTab(this.app, this));
+    this.registerInterval(window.setInterval(() =&gt; void this.checkHealth(), HEALTH_INTERVAL_MS));
+    void this.checkHealth();
+  }
+
+  async openSidebar() {
+    const active = this.app.workspace.getActiveFile();
+    if (active) this.contextFile = isNote(active) ? active : null;
+    let leaf = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW)[0];
+    if (!leaf) {
+      leaf = this.app.workspace.getRightLeaf(false);
+      if (!leaf) return;
+      await leaf.setViewState({ type: SIDEBAR_VIEW, active: true });
+    }
+    await this.app.workspace.revealLeaf(leaf);
+    this.refreshSidebars();
+  }
+
+  refreshSidebars() {
+    for (const leaf of this.app.workspace.getLeavesOfType(SIDEBAR_VIEW)) leaf.view.refresh();
+  }
+
+  onunload() {
+    this.app.workspace.detachLeavesOfType(SIDEBAR_VIEW);
+  }
+
+  accepts(action, file) {
+    if (!isNote(file)) return false;
+    return action.scope !== &quot;proposal&quot; || this.isProposal(file);
+  }
+
+  isProposal(file) {
+    const cache = this.app.metadataCache.getFileCache(file);
+    return Boolean(cache &amp;&amp; cache.frontmatter &amp;&amp; cache.frontmatter.type === &quot;proposal&quot;);
+  }
+
+  // context &quot;targets&quot;: items is a list of files/folders; &quot;note&quot;: items is a single note.
+  addMenuItems(menu, items, context) {
+    const actions = context === &quot;targets&quot;
+      ? NOTE_ACTIONS.filter((action) =&gt; action.scope === &quot;targets&quot;)
+      : NOTE_ACTIONS.filter((action) =&gt; this.accepts(action, items));
+    for (const action of actions) {
+      menu.addItem((item) =&gt; item
+        .setTitle(`KnowledgeOS: ${action.name}`)
+        .setIcon(action.icon)
+        .onClick(() =&gt; void action.run(this, context === &quot;note&quot; &amp;&amp; action.scope === &quot;targets&quot; ? [items] : items)));
+    }
+  }
+
+  // Only a user edit writes settings, and only the keys the user has set.
+  async saveSetting(key, value) {
+    this.stored = { ...this.stored, [key]: value };
+    await this.saveData(this.stored);
+  }
+
+  async updateEndpoint(value) {
+    this.settings.endpoint = value.trim() || DEFAULT_ENDPOINT;
+    await this.saveSetting(&quot;endpoint&quot;, this.settings.endpoint);
+    void this.checkHealth();
+  }
+
+  async updateOwnerLabel(value) {
+    this.settings.ownerLabel = value.trim() || DEFAULT_OWNER_LABEL;
+    await this.saveSetting(&quot;ownerLabel&quot;, this.settings.ownerLabel);
+  }
+
+  // ---- status bar ------------------------------------------------------------
+
+  setConnection(state) {
+    if (this.connection === state) return;
+    this.connection = state;
+    this.renderStatus();
+  }
+
+  renderStatus() {
+    this.statusEl.setText(`KOS ${CONNECTION_LABELS[this.connection]} · 진행 ${this.inflight}`);
+    this.refreshSidebars();
+  }
+
+  async checkHealth() {
+    try {
+      await this.http(&quot;GET&quot;, &quot;/api/health&quot;);
+    } catch (error) {
+      if (!(error instanceof NetworkError)) this.setConnection(&quot;down&quot;);
+    }
+  }
+
+  // ---- transport ---------------------------------------------------------------
+
+  baseUrl() {
+    let url;
+    try {
+      url = new URL(this.settings.endpoint);
+    } catch (error) {
+      throw new Error(`endpoint가 올바른 URL이 아닙니다: ${this.settings.endpoint}`);
+    }
+    if (url.protocol !== &quot;http:&quot; || !LOOPBACK_HOSTS.has(url.hostname)) {
+      throw new Error(`endpoint는 loopback http 주소여야 합니다: ${this.settings.endpoint}`);
+    }
+    return url.origin;
+  }
+
+  async http(method, path, body) {
+    const options = { url: this.baseUrl() + path, method, throw: false };
+    if (body !== undefined) {
+      options.contentType = &quot;application/json&quot;;
+      options.body = body;
+    }
+    let timer;
+    const timeout = new Promise((_, reject) =&gt; {
+      timer = window.setTimeout(() =&gt; reject(new NetworkError(&quot;응답 시간 초과&quot;)), HTTP_TIMEOUT_MS);
+    });
+    let response;
+    try {
+      response = await Promise.race([requestUrl(options), timeout]);
+    } catch (error) {
+      this.setConnection(&quot;down&quot;);
+      throw error instanceof NetworkError ? error : new NetworkError((error &amp;&amp; error.message) || String(error));
+    } finally {
+      window.clearTimeout(timer);
+    }
+    this.setConnection(&quot;up&quot;);
+    let data = null;
+    try {
+      data = JSON.parse(response.text);
+    } catch (error) {
+      data = null;
+    }
+    return { status: response.status, data };
+  }
+
+  receiptFrom(response) {
+    if ((response.status === 200 || response.status === 202) &amp;&amp; response.data &amp;&amp; response.data.request_id) {
+      return response.data;
+    }
+    if (response.status &gt;= 500) throw new NetworkError(`HTTP ${response.status}`);
+    if (response.status === 409) throw new Error(&quot;같은 요청 ID가 다른 내용으로 이미 접수되었습니다 (conflict).&quot;);
+    const reason = response.data &amp;&amp; response.data.error ? response.data.error : &quot;unexpected response&quot;;
+    throw new Error(`HTTP ${response.status}: ${reason}`);
+  }
+
+  // Submit once, then only look the request up. A lookup that finds nothing (404) means the Owner
+  // never received it, so the identical body with the same request_id is sent again.
+  async settle(requestId, body) {
+    const deadline = Date.now() + SETTLE_DEADLINE_MS;
+    let receipt = null;
+    let mustLookUp = false;
+    let delay = POLL_MIN_MS;
+    while (Date.now() &lt; deadline) {
+      try {
+        if (!receipt &amp;&amp; !mustLookUp) {
+          mustLookUp = true;
+          receipt = this.receiptFrom(await this.http(&quot;POST&quot;, &quot;/api/requests&quot;, body));
+        } else {
+          const response = await this.http(&quot;GET&quot;, `/api/requests/${encodeURIComponent(requestId)}`);
+          if (response.status === 404 &amp;&amp; !receipt) {
+            mustLookUp = false;
+            continue;
+          }
+          receipt = this.receiptFrom(response);
+        }
+        if (SETTLED.has(receipt.status)) return receipt;
+      } catch (error) {
+        if (!(error instanceof NetworkError)) throw error;
+      }
+      await sleep(delay);
+      delay = Math.min(delay * 2, POLL_MAX_MS);
+    }
+    throw new Error(`요청 ${requestId}의 결과를 아직 확인하지 못했습니다. 관리 콘솔에서 확인하세요.`);
+  }
+
+  async request(label, command, params, announceCompleted = true, surface = null) {
+    const requestId = globalThis.crypto.randomUUID();
+    const body = JSON.stringify({ request_id: requestId, command, params });
+    this.inflight += 1;
+    this.renderStatus();
+    if (surface) surface.notify(`${label}: 진행 중…`);
+    try {
+      const receipt = await this.settle(requestId, body);
+      if (announceCompleted || receipt.status !== &quot;completed&quot;) this.announce(label, receipt, surface);
+      return receipt;
+    } catch (error) {
+      this.notify(`KnowledgeOS ${label}: ${error.message}`, true, null, surface);
+      return null;
+    } finally {
+      this.inflight -= 1;
+      this.renderStatus();
+    }
+  }
+
+  // ---- feedback ------------------------------------------------------------------
+
+  announce(label, receipt, surface = null) {
+    const status = STATUS_LABELS[receipt.status] || receipt.status;
+    const text = `KnowledgeOS ${label}: ${status}${receipt.notice ? ` — ${receipt.notice}` : &quot;&quot;}`;
+    this.notify(text, ERROR_STATUSES.has(receipt.status), resultPath(receipt), surface);
+  }
+
+  notify(text, sticky, path = null, surface = null) {
+    if (surface) return surface.notify(text, sticky, path);
+    let message = text;
+    if (path &amp;&amp; typeof createFragment === &quot;function&quot;) {
+      message = createFragment((fragment) =&gt; {
+        fragment.appendText(`${text} `);
+        const link = fragment.createEl(&quot;a&quot;, { text: path, href: &quot;#&quot; });
+        link.addEventListener(&quot;click&quot;, (event) =&gt; {
+          event.preventDefault();
+          void this.openNote(path);
+        });
+      });
+    } else if (path) {
+      message = `${text} → ${path}`;
+    }
+    return new Notice(message, sticky ? 0 : undefined);
+  }
+
+  async openNote(path, line) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (file instanceof TFile) {
+      await this.app.workspace.getLeaf(false).openFile(file, line ? { eState: { line: Math.max(0, line - 1) } } : {});
+    } else {
+      await this.app.workspace.openLinkText(path, &quot;&quot;, false);
+    }
+  }
+
+  // ---- references ------------------------------------------------------------------
+
+  async digestOf(file) {
+    return sha256Hex(await this.app.vault.readBinary(file));
+  }
+
+  async noteReference(file) {
+    return { path: file.path, digest: await this.digestOf(file) };
+  }
+
+  async targetReferences(items) {
+    const notes = collectNotes(items);
+    const paths = [];
+    const digests = {};
+    for (const note of notes) {
+      paths.push(note.path);
+      digests[note.path] = await this.digestOf(note);
+    }
+    return { paths, digests };
+  }
+
+  // ---- commands ----------------------------------------------------------------------
+
+  prompt(title, fields, submit, surface) {
+    if (surface) surface.input(title, fields, submit);
+    else new InputModal(this.app, title, fields, submit).open();
+  }
+
+  async standardizePreview(items, surface = null) {
+    const params = await this.targetReferences(items);
+    if (!params.paths.length) {
+      this.notify(&quot;규격화할 Markdown 노트가 없습니다.&quot;, false, null, surface);
+      return;
+    }
+    const receipt = await this.request(&quot;규격화 미리보기&quot;, &quot;standardize.preview&quot;, params, false, surface);
+    if (!receipt || receipt.status !== &quot;completed&quot;) return;
+    const outcome = receipt.outcome || {};
+    if (!(outcome.notes || []).length) {
+      const skipped = (outcome.skipped || []).length;
+      this.notify(`KnowledgeOS 규격화 미리보기: 바꿀 내용이 없습니다${skipped ? ` (건너뜀 ${skipped})` : &quot;&quot;}.`, false, null, surface);
+      return;
+    }
+    const decide = (confirmed) =&gt; confirmed
+      ? this.request(&quot;규격화 적용&quot;, &quot;standardize.confirm&quot;, { preview_id: outcome.preview_id }, true, surface)
+      : this.request(&quot;규격화 취소&quot;, &quot;standardize.cancel&quot;, { preview_id: outcome.preview_id }, true, surface);
+    if (surface) await surface.preview(outcome, decide);
+    else new PreviewModal(this.app, outcome, decide).open();
+  }
+
+  async organize(items, surface = null) {
+    const params = await this.targetReferences(items);
+    if (!params.paths.length) {
+      this.notify(&quot;정리할 Markdown 노트가 없습니다.&quot;, false, null, surface);
+      return;
+    }
+    await this.request(&quot;정리 요청&quot;, &quot;organize&quot;, params, true, surface);
+  }
+
+  async enhanceDevelop(file, surface = null) {
+    await this.request(&quot;강화: 발전&quot;, &quot;enhance&quot;, { mode: &quot;develop&quot;, ...(await this.noteReference(file)) }, true, surface);
+  }
+
+  enhanceAsk(file, surface = null) {
+    this.prompt(&quot;강화: 묻기&quot;, [{ key: &quot;question&quot;, label: &quot;질문&quot;, multiline: true }], async ({ question }) =&gt; {
+      const reference = file ? await this.noteReference(file) : {};
+      await this.request(&quot;강화: 묻기&quot;, &quot;enhance&quot;, { mode: &quot;ask&quot;, question, ...reference }, true, surface);
+    }, surface);
+  }
+
+  enhanceReview(file, surface = null) {
+    const today = new Date();
+    const weekAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7);
+    this.prompt(&quot;강화: 돌아보기&quot;, [
+      { key: &quot;from&quot;, label: &quot;시작일&quot;, value: localDate(weekAgo), placeholder: &quot;YYYY-MM-DD&quot; },
+      { key: &quot;to&quot;, label: &quot;종료일&quot;, value: localDate(today), placeholder: &quot;YYYY-MM-DD&quot; },
+    ], async ({ from, to }) =&gt; {
+      const valid = /^\d{4}-\d{2}-\d{2}$/;
+      if (!valid.test(from) || !valid.test(to) || from &gt; to) {
+        this.notify(&quot;날짜는 YYYY-MM-DD 형식이고 시작일이 종료일보다 늦을 수 없습니다.&quot;, true, null, surface);
+        return;
+      }
+      await this.request(&quot;강화: 돌아보기&quot;, &quot;enhance&quot;, { mode: &quot;review&quot;, ...(await this.noteReference(file)), window: { from, to } }, true, surface);
+    }, surface);
+  }
+
+  freeText(surface = null) {
+    this.prompt(&quot;자유 요청&quot;, [{ key: &quot;text&quot;, label: &quot;요청&quot;, multiline: true }], async ({ text }) =&gt; {
+      await this.request(&quot;자유 요청&quot;, &quot;free_text&quot;, { text }, true, surface);
+    }, surface);
+  }
+
+  async relatedNotes(file, surface = null) {
+    await this.search(&quot;관련 노트&quot;, { mode: &quot;related&quot;, path: file.path, limit: SEARCH_LIMIT }, surface);
+  }
+
+  semanticSearch(surface = null) {
+    this.prompt(&quot;의미 검색&quot;, [{ key: &quot;query&quot;, label: &quot;검색어&quot; }], async ({ query }) =&gt; {
+      await this.search(&quot;의미 검색&quot;, { mode: &quot;semantic&quot;, query, limit: SEARCH_LIMIT }, surface);
+    }, surface);
+  }
+
+  async search(label, payload, surface = null) {
+    this.inflight += 1;
+    this.renderStatus();
+    if (surface) {
+      surface.clear();
+      surface.notify(`${label}: 찾는 중…`);
+    }
+    try {
+      const response = await this.http(&quot;POST&quot;, &quot;/api/search&quot;, JSON.stringify(payload));
+      const data = response.data || {};
+      if (response.status !== 200) {
+        this.notify(`KnowledgeOS ${label}: HTTP ${response.status} ${data.error || &quot;&quot;}`.trim(), true, null, surface);
+        return;
+      }
+      if (data.status === &quot;unavailable&quot;) {
+        this.notify(`KnowledgeOS ${label}: 검색을 사용할 수 없습니다 (unavailable). 결과가 없습니다.`, false, null, surface);
+        return;
+      }
+      const results = data.results || [];
+      if (!results.length) {
+        this.notify(`KnowledgeOS ${label}: 결과가 없습니다.`, false, null, surface);
+        return;
+      }
+      if (surface) {
+        surface.results(results);
+        surface.notify(`${label}: ${results.length}`);
+      } else new ResultsModal(this.app, this, results).open();
+    } catch (error) {
+      this.notify(`KnowledgeOS ${label}: ${error.message}`, true, null, surface);
+    } finally {
+      this.inflight -= 1;
+      this.renderStatus();
+    }
+  }
+
+  async reviewDecision(file, command, label, surface = null) {
+    await this.request(label, command, await this.noteReference(file), true, surface);
+  }
+
+  async reviewUndo(file, surface = null) {
+    await this.request(&quot;자동 변경 되돌리기&quot;, &quot;review.undo&quot;, await this.noteReference(file), true, surface);
+  }
+
+  openConsole(surface = null) {
+    try {
+      window.open(`${this.baseUrl()}/`);
+    } catch (error) {
+      this.notify(`KnowledgeOS 관리 콘솔: ${error.message}`, true, null, surface);
+    }
+  }
+
+  // ---- Owner lifecycle ------------------------------------------------------------------
+  // The Owner is an on-demand launchd user service (`knowledgeos install service`). These commands
+  // only signal launchd and then report what GET /api/health shows; they send no note text.
+
+  ownerStart(surface = null) {
+    return this.ownerLifecycle(&quot;Owner 시작&quot;, async (say) =&gt; {
+      const { label, target } = this.ownerService();
+      const before = await this.probeOwner();
+      if (before.state === &quot;ready&quot;) return say(&quot;이미 실행 중입니다 (health 정상).&quot;, false);
+      if (before.state === &quot;unready&quot;) return say(`이미 실행 중이지만 준비되지 않았습니다${blockerText(before)}.`, true);
+      const launched = await this.runLaunchctl([&quot;kickstart&quot;, target]);
+      if (!launched.ok) return say(this.launchctlProblem(launched, label).text, true);
+      const { reached, probe } = await this.pollOwner((state) =&gt; state === &quot;ready&quot;, OWNER_START_POLLS);
+      if (reached) return say(&quot;시작되었습니다 (health 정상).&quot;, false);
+      if (probe.state === &quot;unready&quot;) {
+        return say(`Owner가 응답하지만 약 ${OWNER_START_SECONDS}초 후에도 준비되지 않았습니다${blockerText(probe)}.`, true);
+      }
+      return say(`시작을 요청했지만 약 ${OWNER_START_SECONDS}초 안에 health 응답이 없습니다. Runtime logs의 owner.err.log를 확인하세요.`, true);
+    }, surface);
+  }
+
+  ownerStop(surface = null) {
+    return this.ownerLifecycle(&quot;Owner 중지&quot;, async (say) =&gt; {
+      const { label, target } = this.ownerService();
+      const before = await this.probeOwner();
+      const sent = await this.runLaunchctl([&quot;kill&quot;, &quot;SIGTERM&quot;, target]);
+      if (!sent.ok) {
+        const problem = this.launchctlProblem(sent, label);
+        if (problem.kind !== &quot;idle&quot;) return say(problem.text, true);
+        if (before.state === &quot;down&quot;) return say(&quot;실행 중이 아닙니다 (launchd에 등록되어 있고 프로세스는 없습니다).&quot;, false);
+        return say(&quot;launchd가 관리하는 Owner 프로세스는 없지만 endpoint는 응답합니다. 터미널 등에서 직접 실행한 Owner일 수 있어 중지하지 않았습니다.&quot;, true);
+      }
+      const { reached } = await this.pollOwner((state) =&gt; state === &quot;down&quot;, OWNER_STOP_POLLS);
+      if (!reached) return say(`SIGTERM을 보냈지만 약 ${OWNER_STOP_SECONDS}초 후에도 Owner가 응답합니다. 종료 중이거나 아직 실행 중입니다.`, true);
+      if (before.state === &quot;down&quot;) return say(&quot;SIGTERM을 보냈습니다. 보내기 전에도 health 응답이 없어 중지 여부를 확인할 수 없습니다 (unknown).&quot;, true);
+      return say(&quot;중지되었습니다 (health 응답 없음).&quot;, false);
+    }, surface);
+  }
+
+  // One lifecycle operation at a time; `act` reports through `say(text, sticky)`.
+  async ownerLifecycle(title, act, surface = null) {
+    const say = (text, sticky) =&gt; void this.notify(`KnowledgeOS ${title}: ${text}`, sticky, null, surface);
+    if (this.lifecycleBusy) {
+      say(&quot;이미 진행 중인 Owner 시작/중지가 있습니다.&quot;, false);
+      return;
+    }
+    this.lifecycleBusy = true;
+    this.inflight += 1;
+    this.renderStatus();
+    try {
+      await act(say);
+    } catch (error) {
+      say(error.message, true);
+    } finally {
+      this.lifecycleBusy = false;
+      this.inflight -= 1;
+      this.renderStatus();
+    }
+  }
+
+  ownerService() {
+    const label = this.settings.ownerLabel;
+    if (!OWNER_LABEL_PATTERN.test(label)) throw new Error(`launchd 라벨이 올바르지 않습니다: ${label}`);
+    return { label, target: `gui/${process.getuid()}/${label}` };
+  }
+
+  // Resolves with the exit code (null when launchctl never ran), a Node errno string or &quot;&quot;, and its output.
+  runLaunchctl(args) {
+    return new Promise((resolve) =&gt; {
+      try {
+        const { execFile } = require(&quot;child_process&quot;);
+        execFile(&quot;launchctl&quot;, args, { timeout: LAUNCHCTL_TIMEOUT_MS }, (error, stdout, stderr) =&gt; {
+          const output = `${stderr || &quot;&quot;}${stdout || &quot;&quot;}`.trim();
+          if (!error) resolve({ ok: true, code: 0, errno: &quot;&quot;, output });
+          else resolve({
+            ok: false,
+            code: typeof error.code === &quot;number&quot; ? error.code : null,
+            errno: typeof error.code === &quot;string&quot; ? error.code : &quot;&quot;,
+            output: output || error.message,
+          });
+        });
+      } catch (error) {
+        resolve({ ok: false, code: null, errno: &quot;EXEC&quot;, output: error.message });
+      }
+    });
+  }
+
+  // kind: &quot;missing&quot; (no launchctl), &quot;unregistered&quot; (not loaded in launchd), &quot;idle&quot; (loaded, no process), &quot;failed&quot;.
+  launchctlProblem(result, label) {
+    if (result.errno === &quot;ENOENT&quot;) {
+      return { kind: &quot;missing&quot;, text: &quot;launchctl을 실행할 수 없습니다 (macOS 데스크톱에서만 지원).&quot; };
+    }
+    if (result.code === 113 || /could not find service/i.test(result.output)) {
+      return {
+        kind: &quot;unregistered&quot;,
+        text: `launchd에 ${label} 서비스가 등록되어 있지 않습니다. 터미널에서 \`knowledgeos install service --config &lt;owner.json&gt;\`을 먼저 실행하세요.`,
+      };
+    }
+    const idle = result.code === 3 || /no such process/i.test(result.output);
+    return { kind: idle ? &quot;idle&quot; : &quot;failed&quot;, text: `launchctl 실패 (코드 ${result.code === null ? &quot;없음&quot; : result.code}): ${result.output}` };
+  }
+
+  // One health observation: &quot;ready&quot;, &quot;unready&quot; (answers, blockers listed) or &quot;down&quot; (no answer).
+  async probeOwner() {
+    try {
+      const response = await this.http(&quot;GET&quot;, &quot;/api/health&quot;);
+      const data = response.data || {};
+      const ready = response.status === 200 &amp;&amp; data.ready === true;
+      return { state: ready ? &quot;ready&quot; : &quot;unready&quot;, blockers: Array.isArray(data.blockers) ? data.blockers : [] };
+    } catch (error) {
+      if (error instanceof NetworkError) return { state: &quot;down&quot;, blockers: [] };
+      throw error;
+    }
+  }
+
+  // Bounded: at most `polls` observations, OWNER_POLL_MS apart. `reached` says whether `done(state)` held.
+  async pollOwner(done, polls) {
+    let probe = { state: &quot;down&quot;, blockers: [] };
+    for (let attempt = 0; attempt &lt; polls; attempt += 1) {
+      await sleep(OWNER_POLL_MS);
+      probe = await this.probeOwner();
+      if (done(probe.state)) return { reached: true, probe };
+    }
+    return { reached: false, probe };
+  }
+}
+
+module.exports = KnowledgeOSThinClient;</code></pre></main></body></html>

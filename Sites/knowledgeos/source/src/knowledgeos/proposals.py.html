@@ -1,0 +1,272 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/proposals.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/proposals.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>b1015314dfdd5378b94317f2f2956dc445f9a7a6b25b57ba211680ef50326be3</code></p><pre><code>&quot;&quot;&quot;Vault-borne, independently applicable proposal notes (Blueprint §5.6).&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import difflib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+
+from .notes import FrontmatterEditor, Note, render_value
+from .notes import parse as parse_note
+from .policy import ORDER, effective, strictest
+from operationkit.canonical import canonical, digest, sha256
+
+from .util import iso, new_uuid
+from .vault import PROPOSALS_DIR
+
+CHANGE_ID = re.compile(r&quot;^[A-Za-z0-9][A-Za-z0-9-]{0,63}$&quot;)
+CHECK = re.compile(r&quot;^- \[([ xX])\] .+ \^([A-Za-z0-9-]+)\s*$&quot;, re.MULTILINE)
+BLOCK = re.compile(r&quot;^(`{3,})json[ \t]+kos-changes[ \t]*\r?\n(.*?)^\1[ \t]*$&quot;, re.MULTILINE | re.DOTALL)
+PROPERTY = re.compile(r&quot;[A-Za-z_][\w-]*&quot;)
+FIELD_ORDER = (&quot;type&quot;, &quot;status&quot;, &quot;title&quot;)  # order of keys one multi-property `set` writes
+
+
+@dataclass
+class Proposal:
+    path: str
+    proposal_id: str
+    target: str
+    target_id: str | None
+    target_path: str
+    target_sha: str
+    changes: list[dict[str, Any]]
+    checked: set[str]
+    status: str
+    work_id: str
+
+
+def _changes(changes: list[dict[str, Any]]) -&gt; list[dict[str, Any]]:
+    result = []
+    ids = set()
+    for index, item in enumerate(changes, 1):
+        change = dict(item)
+        change.setdefault(&quot;change_id&quot;, f&quot;c{index}&quot;)
+        cid = change[&quot;change_id&quot;]
+        if not isinstance(cid, str) or not CHANGE_ID.fullmatch(cid) or cid in ids:
+            raise ValueError(&quot;invalid or duplicate change_id&quot;)
+        ids.add(cid)
+        op = change.get(&quot;op&quot;)
+        if op == &quot;set&quot; and &quot;values&quot; in change:
+            # One checklist item that sets several properties together (e.g. type and status).
+            values = change[&quot;values&quot;]
+            if &quot;key&quot; in change or &quot;value&quot; in change or not isinstance(values, dict) or not values:
+                raise ValueError(&quot;set with values takes a non-empty mapping instead of key and value&quot;)
+            for key, value in values.items():
+                if not isinstance(key, str) or not PROPERTY.fullmatch(key):
+                    raise ValueError(&quot;invalid property key&quot;)
+                if not (value is None or isinstance(value, (str, int, float, bool))):
+                    raise ValueError(&quot;set requires scalars&quot;)
+        elif op in (&quot;set&quot;, &quot;merge_list&quot;):
+            if &quot;values&quot; in change:
+                raise ValueError(&quot;values belongs to set&quot;)
+            key = change.get(&quot;key&quot;)
+            if not isinstance(key, str) or not PROPERTY.fullmatch(key):
+                raise ValueError(&quot;invalid property key&quot;)
+            value = change.get(&quot;value&quot;)
+            if op == &quot;set&quot; and not (value is None or isinstance(value, (str, int, float, bool))):
+                raise ValueError(&quot;set requires a scalar&quot;)
+            if op == &quot;merge_list&quot; and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+                raise ValueError(&quot;merge_list requires strings&quot;)
+        elif op == &quot;move&quot; and &quot;values&quot; not in change:
+            folder = change.get(&quot;to&quot;)
+            if not isinstance(folder, str) or not folder.strip() or any(p in (&quot;..&quot;, &quot;.&quot;) for p in folder.split(&quot;/&quot;)):
+                raise ValueError(&quot;invalid move folder&quot;)
+            if folder.startswith((&quot;/&quot;, &quot;.&quot;)) or &quot;\\&quot; in folder or &quot;:&quot; in folder:
+                raise ValueError(&quot;invalid move folder&quot;)
+        else:
+            raise ValueError(&quot;unknown proposal operation&quot;)
+        if set(change) - {&quot;change_id&quot;, &quot;op&quot;, &quot;key&quot;, &quot;value&quot;, &quot;values&quot;, &quot;to&quot;, &quot;role&quot;, &quot;evidence&quot;, &quot;description&quot;}:
+            raise ValueError(&quot;unknown change field&quot;)
+        result.append(change)
+    return result
+
+
+def _ordered(values: dict[str, Any]) -&gt; list[tuple[str, Any]]:
+    return sorted(values.items(), key=lambda item: FIELD_ORDER.index(item[0]) if item[0] in FIELD_ORDER else len(FIELD_ORDER))
+
+
+def apply(target_note: Note, changes: list[dict[str, Any]], checked: set[str]) -&gt; tuple[bytes, str | None]:
+    &quot;&quot;&quot;Apply checked property changes only; moves keep the original filename.&quot;&quot;&quot;
+    if not target_note.valid or target_note.conflict:
+        raise ValueError(&quot;target is invalid or has conflict markers&quot;)
+    editor = FrontmatterEditor(target_note)
+    values = dict(target_note.data)
+    destination = None
+    changed = False
+    for change in _changes(changes):
+        if change[&quot;change_id&quot;] not in checked:
+            continue
+        if change[&quot;op&quot;] == &quot;move&quot;:
+            destination = str(PurePosixPath(change[&quot;to&quot;]) / PurePosixPath(target_note.path).name)
+        else:
+            pairs = _ordered(change[&quot;values&quot;]) if &quot;values&quot; in change else [(change[&quot;key&quot;], change.get(&quot;value&quot;))]
+            for key, value in pairs:
+                if change[&quot;op&quot;] == &quot;merge_list&quot;:
+                    before = values.get(key, [])
+                    merged = list(before) if isinstance(before, list) else ([before] if before else [])
+                    for item in value:
+                        if item not in merged:
+                            merged.append(item)
+                    value = merged
+                if key not in values or values[key] != value:
+                    editor.set(key, value, keep_block=True)
+                    values[key] = value
+                    changed = True
+    return (editor.render() if changed else target_note.raw), (destination if destination != target_note.path else None)
+
+
+def _fenced(language: str, text: str) -&gt; str:
+    fence = &quot;`&quot; * max(3, 1 + max((len(m.group()) for m in re.finditer(r&quot;`+&quot;, text)), default=0))
+    return f&quot;{fence}{language}\n{text.rstrip()}\n{fence}\n&quot;
+
+
+def render(target_note: Note, changes: list[dict[str, Any]], *, work_id: str, capability: str,
+           created: str, inputs: list[Note] | None = None, proposal_id: str | None = None,
+           status: str = &quot;open&quot;, kind: str = &quot;organize&quot;) -&gt; bytes:
+    changes = _changes(changes)
+    if status not in (&quot;open&quot;, &quot;stale&quot;):
+        raise ValueError(&quot;invalid proposal status&quot;)
+    sources = [target_note, *(inputs or [])]
+    policy = strictest(effective(note) for note in sources)
+    if policy == &quot;deny&quot;:
+        raise ValueError(&quot;deny input&quot;)
+    fields = {
+        &quot;id&quot;: proposal_id or new_uuid(), &quot;type&quot;: &quot;proposal&quot;, &quot;status&quot;: status, &quot;created&quot;: created,
+        &quot;ai_policy&quot;: policy, &quot;kos_work&quot;: work_id, &quot;kos_capability&quot;: capability,
+        &quot;target&quot;: f&quot;[[{target_note.path.removesuffix(&#x27;.md&#x27;)}]]&quot;, &quot;target_id&quot;: target_note.note_id,
+        &quot;target_path&quot;: target_note.path, &quot;target_sha256&quot;: target_note.sha,
+        &quot;inputs&quot;: list(dict.fromkeys(f&quot;[[{note.path.removesuffix(&#x27;.md&#x27;)}]]&quot; for note in sources)),
+    }
+    lines = [&quot;---&quot;, *(f&quot;{key}: {render_value(value)}&quot; for key, value in fields.items()), &quot;---&quot;, &quot;&quot;, f&quot;# {kind.capitalize()}&quot;, &quot;&quot;]
+    machine = []
+    for change in changes:
+        entry = dict(change)
+        description = entry.pop(&quot;description&quot;, None)
+        if not description:
+            if entry[&quot;op&quot;] == &quot;move&quot;:
+                description = f&quot;Move to {entry[&#x27;to&#x27;]}/&quot;
+            elif &quot;values&quot; in entry:
+                description = &quot;, &quot;.join(f&quot;{key}: {render_value(value)}&quot; for key, value in _ordered(entry[&quot;values&quot;]))
+            else:
+                description = f&quot;{entry[&#x27;key&#x27;]}: {render_value(entry.get(&#x27;value&#x27;))}&quot;
+        description = &quot; &quot;.join(str(description).split())
+        lines.append(f&quot;- [x] {description} ^{entry[&#x27;change_id&#x27;]}&quot;)
+        machine.append(entry)
+    result, destination = apply(target_note, changes, {c[&quot;change_id&quot;] for c in changes})
+    delta = &quot;&quot;.join(difflib.unified_diff(target_note.text.splitlines(keepends=True), result.decode(&#x27;utf-8-sig&#x27;).splitlines(keepends=True), f&quot;a/{target_note.path}&quot;, f&quot;b/{destination or target_note.path}&quot;))
+    return (&quot;\n&quot;.join(lines) + &quot;\n\n## Diff\n\n&quot; + _fenced(&quot;diff&quot;, delta) + &quot;\n## Change data\n\n&quot; + _fenced(&quot;json kos-changes&quot;, canonical(machine).decode())).encode()
+
+
+def parse(note: Note) -&gt; Proposal | None:
+    if not note.valid or note.conflict or note.type != &quot;proposal&quot;:
+        return None
+    data = note.data
+    blocks = list(BLOCK.finditer(note.body))
+    if len(blocks) != 1 or data.get(&quot;status&quot;) not in (&quot;open&quot;, &quot;stale&quot;):
+        return None
+    try:
+        raw = json.loads(blocks[0].group(2))
+        if not isinstance(raw, list):
+            return None
+        changes = _changes(raw)
+        if not all(isinstance(data.get(k), str) and data[k] for k in (&quot;id&quot;, &quot;target&quot;, &quot;target_path&quot;, &quot;target_sha256&quot;, &quot;kos_work&quot;)):
+            return None
+        if not re.fullmatch(r&quot;[a-f0-9]{64}&quot;, data[&quot;target_sha256&quot;]):
+            return None
+    except (ValueError, TypeError, KeyError):
+        return None
+    # Fenced examples cannot impersonate a checklist item.
+    checklist = re.sub(r&quot;^(`{3,})[^\n]*\n.*?^\1[ \t]*$&quot;, &quot;&quot;, note.body, flags=re.MULTILINE | re.DOTALL)
+    checks = CHECK.findall(checklist)
+    if len({cid for _, cid in checks}) != len(checks):
+        return None
+    if {cid for _, cid in checks} - {change[&quot;change_id&quot;] for change in changes}:
+        return None
+    checked = {cid for flag, cid in checks if flag.lower() == &quot;x&quot;}
+    return Proposal(note.path, data[&quot;id&quot;], data[&quot;target&quot;], data.get(&quot;target_id&quot;), data[&quot;target_path&quot;], data[&quot;target_sha256&quot;], changes, checked, data[&quot;status&quot;], data[&quot;kos_work&quot;])
+
+
+def open_for_target(owner, target_path_or_id: str) -&gt; list[str]:
+    key = target_path_or_id.removeprefix(&quot;id:&quot;)
+    docs = owner.index.refresh()
+    target_id = docs[key].note_id if key in docs and docs[key].policy != &quot;deny&quot; else key
+    paths = []
+    for path in owner.vault.iter_paths(PROPOSALS_DIR):
+        note = owner.vault.read(path)
+        if note is None or effective(note) == &quot;deny&quot;:
+            continue
+        if note.type == &quot;proposal&quot; and note.status == &quot;open&quot; and (
+            note.data.get(&quot;target_path&quot;) == key or (target_id is not None and note.data.get(&quot;target_id&quot;) == target_id)
+        ):
+            paths.append(path)
+    return sorted(paths)
+
+
+def write_or_regenerate(effect_ctx, target_note: Note, changes: list[dict[str, Any]], *, kind: str,
+                        inputs: list[Note] | None = None, capability: str | None = None,
+                        refresh_stale: bool = False) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Never duplicate an open proposal or overwrite a user-edited/unrecorded one.
+
+    A stale proposal reserves its target. With ``refresh_stale`` (an explicit new user request)
+    a stale proposal whose bytes still match State&#x27;s record is regenerated in place as open.
+    &quot;&quot;&quot;
+    owner = effect_ctx.owner
+    identity = target_note.note_id or target_note.path
+    with owner.store.lock(f&quot;proposal-target/{digest(identity)}&quot;):
+        current = owner.vault.read(target_note.path)
+        if current is None or current.sha != target_note.sha or effective(current) == &quot;deny&quot;:
+            return {&quot;status&quot;: &quot;target_changed&quot;, &quot;path&quot;: None}
+        for source in inputs or []:
+            observed = owner.vault.read(source.path)
+            if observed is None or ORDER.index(effective(observed)) &gt; ORDER.index(effective(source)):
+                return {&quot;status&quot;: &quot;input_restricted&quot;, &quot;path&quot;: None}
+        existing = open_for_target(owner, target_note.path)
+        if not existing:
+            for path in owner.vault.iter_paths(PROPOSALS_DIR):
+                waiting = owner.vault.read(path)
+                if waiting and waiting.type == &quot;proposal&quot; and waiting.status == &quot;stale&quot; and (
+                    waiting.data.get(&quot;target_path&quot;) == target_note.path
+                    or (target_note.note_id and waiting.data.get(&quot;target_id&quot;) == target_note.note_id)
+                ):
+                    record = owner.store.get(&quot;proposals&quot;, waiting.note_id) if waiting.note_id else None
+                    if not (refresh_stale and record and record.get(&quot;sha&quot;) == waiting.sha):
+                        return {&quot;status&quot;: &quot;stale&quot;, &quot;path&quot;: path}
+                    existing = [path]
+                    break
+        old = owner.vault.read(existing[0]) if existing else None
+        record = owner.store.get(&quot;proposals&quot;, old.note_id) if old and old.note_id else None
+        if old and (not record or record.get(&quot;sha&quot;) != old.sha):
+            return {&quot;status&quot;: &quot;user_edited&quot;, &quot;path&quot;: old.path}
+        # Preserve provenance on an unchanged regeneration so a new Work alone never rewrites a note.
+        options = {
+            &quot;work_id&quot;: old.data.get(&quot;kos_work&quot;, effect_ctx.work_id) if old else effect_ctx.work_id,
+            &quot;capability&quot;: capability or effect_ctx.capability,
+            &quot;created&quot;: old.data.get(&quot;created&quot;, iso(effect_ctx.clock.now())) if old else iso(effect_ctx.clock.now()),
+            &quot;proposal_id&quot;: old.note_id if old else None, &quot;inputs&quot;: inputs, &quot;kind&quot;: kind,
+        }
+        raw = render(target_note, changes, **options)
+        if old and raw == old.raw:
+            return {&quot;status&quot;: &quot;unchanged&quot;, &quot;path&quot;: old.path}
+        if old:
+            options[&quot;work_id&quot;] = effect_ctx.work_id
+            raw = render(target_note, changes, **options)
+            if not effect_ctx.replace(old.path, old.sha, raw):
+                return {&quot;status&quot;: &quot;user_edited&quot;, &quot;path&quot;: old.path}
+            path = old.path
+        else:
+            title = re.sub(r&#x27;[\\/:*?&quot;&lt;&gt;|\[\]#\r\n]&#x27;, &quot;-&quot;, target_note.title).strip(&quot; .&quot;)[:140] or &quot;Note&quot;
+            short = re.sub(r&quot;[^\w -]&quot;, &quot;&quot;, kind).strip()[:40] or &quot;proposal&quot;
+            path = effect_ctx.create(f&quot;{PROPOSALS_DIR}/{title} — {short}.md&quot;, raw)
+        note = parse_note(path, raw)
+        owner.store.put(&quot;proposals&quot;, note.note_id, {&quot;id&quot;: note.note_id, &quot;path&quot;: path, &quot;sha&quot;: sha256(raw), &quot;target&quot;: identity,
+                                                    &quot;target_path&quot;: target_note.path, &quot;work&quot;: effect_ctx.work_id, &quot;status&quot;: &quot;open&quot;})
+        return {&quot;status&quot;: &quot;regenerated&quot; if old else &quot;created&quot;, &quot;path&quot;: path}</code></pre></main></body></html>

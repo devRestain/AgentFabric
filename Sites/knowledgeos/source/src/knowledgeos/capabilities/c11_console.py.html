@@ -1,0 +1,126 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c11_console.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c11_console.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>78549a4f4b891cbd2ebb4c12d927451ba8d8cf1e57cd9f2817eafff59a39b808</code></p><pre><code>&quot;&quot;&quot;C11 user surfaces admitted through the shared ExOps request path: free text (mapped by the
+model Director, ``Owner.director.free_text``) and the console&#x27;s administration actions.&quot;&quot;&quot;
+from __future__ import annotations
+
+import json
+import time
+
+from .. import core_records
+from ..store import NAME_RE, StoreError
+from ..util import iso
+from . import Done, Refused
+
+CAPABILITY = &quot;C11&quot;
+
+
+def register(reg):
+    reg.command(&quot;free_text&quot;, lambda adm: adm.owner.director.free_text(adm))
+    reg.command(&quot;work.cancel&quot;, cancel)
+    reg.command(&quot;outcome.reconcile&quot;, reconcile)
+    reg.command(&quot;teamreview.considered&quot;, considered)
+    reg.route(&quot;GET&quot;, &quot;/api/works/{work_id}/core&quot;, work_core)
+
+
+def cancel(adm):
+    owner = adm.owner
+    work = adm.work(adm.params[&quot;work_id&quot;])
+    work_id = work[&quot;work_id&quot;]
+    if work[&quot;status&quot;] in (&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;cancelled&quot;, &quot;unknown&quot;):
+        raise Refused(f&quot;Work {work_id} is already {work[&#x27;status&#x27;]}&quot;)
+    action_id = owner.record_action(work_id, adm.request_id, &quot;work.cancel&quot;, &quot;received&quot;)
+    try:
+        status = owner.cancel_work(work_id)
+        deadline = time.monotonic() + max(0, min(float(adm.setting(&quot;cancel_observation_seconds&quot;, 5)), 30))
+        while status == &quot;cancelling&quot;:
+            current = owner.get_work(work_id)
+            observed = current[&quot;status&quot;] if current else &quot;unknown&quot;
+            if observed in (&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;cancelled&quot;, &quot;unknown&quot;):
+                status = observed
+                break
+            if time.monotonic() &gt;= deadline:
+                break
+            time.sleep(0.02)
+    except Refused as refusal:
+        owner.record_action(work_id, adm.request_id, &quot;work.cancel&quot;, &quot;not_applied&quot;, action_id)
+        return Done(status=&quot;refused&quot;, notice=refusal.reason, work_id=work_id,
+                    outcome={&quot;state&quot;: &quot;not_applied&quot;})
+    except (OSError, StoreError, json.JSONDecodeError, UnicodeDecodeError):
+        status = &quot;unknown&quot;
+    state = &quot;applied&quot; if status == &quot;cancelled&quot; else &quot;unknown&quot; if status in (&quot;unknown&quot;, &quot;cancelling&quot;) else &quot;not_applied&quot;
+    owner.record_action(work_id, adm.request_id, &quot;work.cancel&quot;, state, action_id)
+    outcome = {&quot;work_id&quot;: work_id, &quot;status&quot;: status, &quot;state&quot;: state, &quot;action_id&quot;: action_id}
+    if state == &quot;unknown&quot;:
+        outcome[&quot;unknown_id&quot;] = owner.add_unknown(&quot;cancellation&quot;, {&quot;work_id&quot;: work_id, &quot;request_id&quot;: adm.request_id, &quot;action_id&quot;: action_id})
+    return Done(status=&quot;unknown&quot; if state == &quot;unknown&quot; else &quot;completed&quot;, outcome=outcome,
+                work_id=work_id, notice=&quot;Work cancelled; nothing more will run&quot; if status == &quot;cancelled&quot; else f&quot;Cancellation {state}: Work {status}&quot;)
+
+
+def reconcile(adm):
+    owner = adm.owner
+    unknown_id = adm.params[&quot;unknown_id&quot;]
+    if not NAME_RE.fullmatch(unknown_id) or &quot;..&quot; in unknown_id:
+        raise Refused(&quot;invalid unknown outcome ID&quot;)
+    resolution = adm.params[&quot;resolution&quot;]
+    with owner.store.lock(f&quot;unknowns/{unknown_id}&quot;):
+        unknown = owner.store.get(&quot;unknowns&quot;, unknown_id)
+        if unknown is None:
+            raise Refused(&quot;no such unknown outcome&quot;)
+        if unknown.get(&quot;resolution&quot;) is not None:
+            raise Refused(&quot;outcome has already been reconciled&quot;)
+        target_work = unknown.get(&quot;ref&quot;, {}).get(&quot;work_id&quot;)
+        work_id = target_work if isinstance(target_work, str) and owner.get_work(target_work) else None
+        action_id = owner.record_action(work_id, adm.request_id, &quot;outcome.reconcile&quot;, &quot;received&quot;)
+        try:
+            owner.store.update(&quot;unknowns&quot;, unknown_id, lambda record: record.update(
+                resolution=resolution, resolved_at=iso(owner.clock.now()), resolved_by=adm.actor,
+                request_id=adm.request_id, action_id=action_id))
+        except (OSError, StoreError, json.JSONDecodeError, UnicodeDecodeError):
+            owner.record_action(work_id, adm.request_id, &quot;outcome.reconcile&quot;, &quot;unknown&quot;, action_id)
+            return Done(status=&quot;unknown&quot;, outcome={&quot;unknown_id&quot;: unknown_id, &quot;state&quot;: &quot;unknown&quot;, &quot;action_id&quot;: action_id},
+                        notice=&quot;Reconciliation outcome could not be observed&quot;)
+        owner.record_action(work_id, adm.request_id, &quot;outcome.reconcile&quot;, &quot;applied&quot;, action_id)
+    # This records the human observation, never repeats the original effect or rewrites its history.
+    return Done(outcome={&quot;unknown_id&quot;: unknown_id, &quot;resolution&quot;: resolution, &quot;state&quot;: &quot;applied&quot;, &quot;action_id&quot;: action_id},
+                notice=&quot;Unknown outcome reconciled&quot;)
+
+
+def considered(adm):
+    owner = adm.owner
+    work = adm.work(adm.params[&quot;work_id&quot;])
+    work_id = work[&quot;work_id&quot;]
+    index = adm.params[&quot;proposal_index&quot;]
+
+    def change(current):
+        current[&quot;team_review&quot;][&quot;proposals&quot;][index].update(considered=True, considered_at=iso(owner.clock.now()))
+        current[&quot;updated_at&quot;] = iso(owner.clock.now())
+
+    with owner.store.lock(f&quot;works/{work_id}&quot;):
+        review = (owner.get_work(work_id) or {}).get(&quot;team_review&quot;) or {}
+        proposals = review.get(&quot;proposals&quot;, [])
+        if review.get(&quot;status&quot;) != &quot;recorded&quot; or index &lt; 0 or index &gt;= len(proposals) or not isinstance(proposals[index], dict):
+            raise Refused(&quot;no recorded TeamReview proposal at that index&quot;)
+        action_id = owner.record_action(work_id, adm.request_id, &quot;teamreview.considered&quot;, &quot;received&quot;)
+        try:
+            owner.update_work(work_id, change)
+        except (OSError, StoreError, json.JSONDecodeError, UnicodeDecodeError):
+            owner.record_action(work_id, adm.request_id, &quot;teamreview.considered&quot;, &quot;unknown&quot;, action_id)
+            unknown_id = owner.add_unknown(&quot;action&quot;, {&quot;work_id&quot;: work_id, &quot;request_id&quot;: adm.request_id, &quot;action_id&quot;: action_id})
+            return Done(status=&quot;unknown&quot;, outcome={&quot;unknown_id&quot;: unknown_id, &quot;state&quot;: &quot;unknown&quot;}, work_id=work_id)
+        owner.record_action(work_id, adm.request_id, &quot;teamreview.considered&quot;, &quot;applied&quot;, action_id)
+    return Done(outcome={&quot;work_id&quot;: work_id, &quot;proposal_index&quot;: index, &quot;considered&quot;: True,
+                         &quot;state&quot;: &quot;applied&quot;, &quot;action_id&quot;: action_id}, work_id=work_id,
+                notice=&quot;TeamReview proposal marked considered; no role or catalog changed&quot;)
+
+
+def work_core(owner, req):
+    &quot;&quot;&quot;Read-only Core records compiled from one Work record (Blueprint §7).&quot;&quot;&quot;
+    work = owner.get_work(req.params[&quot;work_id&quot;])
+    if work is None:
+        return 404, {&quot;error&quot;: &quot;not found&quot;}
+    return core_records.compile_work(owner, work)</code></pre></main></body></html>
