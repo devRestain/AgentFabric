@@ -11,6 +11,10 @@ The catalog's `architecture_contract` defines Core as the portable static AgentF
 | Host/shared subsystem State | Explicit subsystem | States/System; no implicit global Operation or Graph authority |
 | Vault | Independent governed owner | Durable knowledge under Vaults; separate transfer and access decisions |
 | Temporary work | Workspace development | Flexible drafts, experiments, intermediate algorithms, reports, and optional reference mechanisms under Tmp |
+| Sites | Respective Operation | One sibling HTML Git monorepo; canonical presentation/wiki authoring at Sites/<operation_id>/_source; global hub, per-Operation landing and mandatory wiki; optional implemented usage/status/console; owner ExOps exports only, no canonical State or effects |
+| OperationKit | Shared implementation maintainers | Optional sibling reusable ExOps/wiki mechanisms; owner policy/adapters/content stay with each Operation; no package needed to read Core |
+
+Sites collaboration uses Operation-specific branches and independent Git worktrees followed by GitHub PR review/merge. Domain code/specifications stay with each Operation. Resolve bounded references/exports with an explicit Fabric root so builds work from arbitrary Sites worktrees; build only the selected Operation, with hub regeneration separate. Remote configuration, push and merge are user-managed, not automated orchestration.
 
 Physical State placement does not transfer logical ownership. Moving an Operation conceptually carries its definition and persistent State, rebuilds Runtime, and rebinds secrets, local endpoints, devices, and shared services. Caches, PIDs, sockets, container IDs, and host-local leases/locks are reconstructable host artifacts. Preserve unresolved owner markers and their original fences until explicit reconciliation; prevent duplicate canonical writer activation. Preserve approval history and revalidate current targets, policy, and bindings before effects. Actual export/import requires an owner-selected implementation and evidence, not a folder-copy assumption.
 

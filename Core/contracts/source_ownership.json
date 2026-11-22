@@ -1232,9 +1232,6 @@
         },
         "then": {
           "properties": {
-            "allowed_request_kinds": {
-              "maxItems": 0
-            },
             "operation_id": {
               "not": {
                 "enum": [
@@ -8336,7 +8333,7 @@
       "bounds": {
         "items_max_length": 96,
         "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-        "max_items": 3,
+        "max_items": 64,
         "unique_items": true
       },
       "contract": "PrincipalBinding",

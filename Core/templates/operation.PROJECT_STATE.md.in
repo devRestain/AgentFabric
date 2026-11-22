@@ -5,6 +5,9 @@
 /goal phase=current id=OPERATION_AUTHORING state=planned action="Define domain responsibilities and initial owner contracts"
 /accept id=OPERATION_AUTHORING.A1 state=unconfigured action="Specify domain input output evaluation recovery and effects" evidence=none
 /accept id=OPERATION_AUTHORING.A2 state=unconfigured action="Select exact Core pins and trusted host bindings" evidence=none
+/accept id=OPERATION_AUTHORING.A3 state=unconfigured action="Author canonical presentation/wiki in Sites/@OPERATION_ID@/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals" evidence=none
+/accept id=OPERATION_AUTHORING.A4 state=unconfigured action="Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented" evidence=none
+/accept id=OPERATION_AUTHORING.A5 state=unconfigured action="Use Operation-specific Sites branch/worktree and GitHub PR and verify explicit-Fabric-root selected-Operation build without rewriting other sites or hub" evidence=none
 /evidence id=E_RUNTIME class=runtime result=unconfigured source=none observed="Leave runtime adapters unconfigured until selected"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
 /evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"

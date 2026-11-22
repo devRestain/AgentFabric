@@ -18,8 +18,18 @@
 - Configure shared local paths using the host layout guide.
 - Preserve owner data and resolve existing setup conflicts before mutation.
 - Prefer the smallest usable owner workflow and put checks at actual trust and effect boundaries, not unrelated global readiness gates.
-- Keep Operation-owned HTML/JavaScript status and administration source under its `frontend/`; all controls reuse the owner's ExOps admission and journal.
-- Use loopback Web access with automatic Host/Origin and JSON mutation checks, no cross-origin permissions, and no login, account, or manually copied token gate.
+- Use `docs/OPERATION_STATE.md` and the catalog's `project_state_v1` for one Operation-root authored coordination ledger; evidence is supporting observation, generated status is read-only, and neither replaces durable runtime State.
+- Keep specs as behavior, AGENTS as instructions, and README/wiki as explanation; require no parallel PLAN/TASKS/STATUS/DECISIONS/VERIFICATION/HISTORY ledgers or child state files.
+- Check coordination semantics at admission, completion and handoff without adding a per-edit parsing/freshness mandate; applicable root validator instructions still apply, and historical references/unresolved effects remain preserved.
+- Keep each Operation's content and presentation in the sibling `Sites/` HTML monorepo: `/` is the global hub, `/<operation_id>/` its landing, and `/<operation_id>/wiki/` its mandatory beginner-friendly technical wiki; advertise usage/status/console only when implemented.
+- Author canonical wiki/presentation source inside `Sites/<operation_id>/_source`; the Operation retains logical content ownership and domain source/specifications.
+- Use Operation-specific Sites branches and independent Git worktrees, then GitHub PR review/merge; do not automate remote setup, push, or merge.
+- Build from any Sites worktree using an explicit Fabric root and bounded source/specification references or owner exports; selected-Operation builds must not rewrite other sites or the global hub.
+- Keep purpose, source map, inputs/processing/outputs, actual-versus-planned behavior, source/specification references, and accessible visuals current in the wiki.
+- Route Sites exports and controls through owner ExOps; presentation owns neither canonical State nor domain effects.
+- Let each owner select ExOps ingress, exposure, and authentication with safe local defaults and no silent public bind; apply automatic Host/Origin/JSON/CSRF checks appropriate to the selected mode, never substituting authentication for authorization.
+- Permit any authenticated Operation to initiate with explicit sender `INTEROP_REQUEST` scope and recipient authorization; preserve purpose, scope, expiry, correlation, exact pins, and the one-hop bound.
+- Keep optional reusable ExOps/wiki implementation in sibling `OperationKit/`, not Core; reading Core requires no package installation.
 - Bind one distinct outbound Discord bot per Operation; attention links enter existing admitted Web/native control and never apply a decision.
 
 ## Maintain the seed

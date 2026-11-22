@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:CapabilityPromotionReceipt:0.20.1",
+  "$id": "urn:agentfabric:core:schema:CapabilityPromotionReceipt:0.21.1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Explicit local simulation of HermesTrace publication or revocation; it grants no institutional authority",
@@ -112,9 +112,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.20.1",
+    "catalog_version": "0.21.1",
     "owner": "HermesTraceFixture",
-    "release_version": "0.20.1",
+    "release_version": "0.21.1",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

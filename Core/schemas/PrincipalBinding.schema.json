@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:PrincipalBinding:0.20.1",
+  "$id": "urn:agentfabric:core:schema:PrincipalBinding:0.21.1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -71,9 +71,6 @@
       },
       "then": {
         "properties": {
-          "allowed_request_kinds": {
-            "maxItems": 0
-          },
           "operation_id": {
             "not": {
               "enum": [
@@ -126,7 +123,7 @@
         "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
         "type": "string"
       },
-      "maxItems": 3,
+      "maxItems": 64,
       "type": "array",
       "uniqueItems": true,
       "x-agentfabric-field": {
@@ -185,9 +182,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.20.1",
+    "catalog_version": "0.21.1",
     "owner": "HostBinding",
-    "release_version": "0.20.1",
+    "release_version": "0.21.1",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

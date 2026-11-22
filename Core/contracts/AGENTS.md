@@ -13,6 +13,8 @@
 - Apply host layout only to private local configuration; keep public records path-free.
 - Distinguish contractual responsibility from a concrete Operation adapter and its demonstrated guarantees.
 - Connect Work records to existing GraphAssignment, RunEvaluation, HumanAction, and effect records instead of defining a second authority or receipt system.
+- Keep InterOps requester and submission admission owner-policy-driven, never granted by foundation routing roles.
+- Keep mandatory Sites wiki responsibilities distinct from optional consoles and owner-selected ExOps exposure/authentication; optional OperationKit implementation stays outside the seed.
 
 ## Author definitions
 

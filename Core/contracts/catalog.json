@@ -1,21 +1,21 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "catalog_version": "0.20.1",
-  "core_release_version": "0.20.1",
+  "catalog_version": "0.21.1",
+  "core_release_version": "0.21.1",
   "capsule_contract_version": "2.0.0",
-  "schema_bundle_version": "0.20.1",
-  "python_binding_version": "0.20.1",
+  "schema_bundle_version": "0.21.1",
+  "python_binding_version": "0.21.1",
   "resource_binding_api_version": "0.3.0",
   "host_binding_api_version": "0.3.0",
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
   "supported_combinations": [
     {
-      "core_release": "0.20.1",
+      "core_release": "0.21.1",
       "capsule_contract": "2.0.0",
-      "schema_bundle": "0.20.1",
+      "schema_bundle": "0.21.1",
       "semantic_bundle": "0.7.1",
-      "python_binding": "0.20.1",
+      "python_binding": "0.21.1",
       "resource_binding_api": "0.3.0",
       "host_binding_api": "0.3.0"
     }
@@ -86,21 +86,18 @@
       "hermestrace",
       "executiveoffice"
     ],
-    "foundation_request_kinds": [
+    "request_kinds": [
       "information_request",
       "task_request"
     ],
-    "standard_submission_recipients": [
-      "knowledgeos",
-      "hermestrace",
-      "executiveoffice"
-    ],
+    "foundation_roles": "descriptive_routing_only_never_request_authority",
+    "standard_submission_recipients": "explicit_sender_and_recipient_owner_policy",
     "standard_submission_purposes": [
       "status",
       "experience_submission"
     ],
-    "ordinary_operation_requests": "deny",
-    "ordinary_peer_live_dependencies": "deny",
+    "operation_requests": "any_authenticated_Operation_with_explicit_sender_INTEROP_REQUEST_and_recipient_authorization",
+    "peer_dependencies": "explicit_purpose_scope_expiry_and_correlation_only",
     "human_direct_owner_ingress": "allow_without_executiveoffice",
     "response_requires_prior_correlation": true,
     "response_grants_request_authority": false,
@@ -1264,7 +1261,7 @@
           "type": "array",
           "requiredness": "required",
           "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-          "max_items": 3,
+          "max_items": 64,
           "owner": "HostBinding",
           "privacy": "internal",
           "term": "agentfabric.core.operation_identity",
@@ -1352,9 +1349,6 @@
                     "executiveoffice"
                   ]
                 }
-              },
-              "allowed_request_kinds": {
-                "maxItems": 0
               }
             }
           },
@@ -10997,7 +10991,8 @@
         "WorkRun_logical_identity",
         "Graph_segment_lineage",
         "Workflow_and_Worker",
-        "frontend_HTML_and_JavaScript",
+        "Sites_content_and_presentation",
+        "optional_frontend_HTML_and_JavaScript",
         "command_and_effect_journals"
       ],
       "host": [
@@ -11097,6 +11092,118 @@
       "current_guidance": "concise_current_ownership_and_usage_not_completed_work_orders_or_duplicate_inventory",
       "adoption_evidence": "current_implementation_and_deployment_state_belongs_to_owner_scoped_evidence",
       "history": "retain_required_active_and_unresolved_pins_and_historical_evidence_without_obsolete_executable_authority",
+      "state_documents": {
+        "coordination": {
+          "path": "PROJECT_STATE.md",
+          "required": true,
+          "authored_instances_per_Operation": 1,
+          "authority": "sole_authored_coordination_truth_for_declared_Operation_scope",
+          "protocol": "project_state_v1"
+        },
+        "evidence_artifacts": {
+          "required": false,
+          "role": "referenced_logs_test_results_and_observations_not_independent_status_authority"
+        },
+        "status_projection": {
+          "required": false,
+          "authored": false,
+          "access": "read_only",
+          "fields": ["source", "source_revision", "observed_at", "availability"],
+          "authority": "derived_observation_never_separate_coordination_ledger"
+        },
+        "other_document_roles": {
+          "specification": "defines_adopted_behavior_not_progress",
+          "AGENTS.md": "instructions_ownership_and_verification_duties_not_progress",
+          "README_and_wiki": "human_explanation_not_coordination_authority",
+          "durable_runtime_State": "separate_domain_execution_decision_receipt_and_effect_authority"
+        },
+        "additional_required_ledgers": [],
+        "existing_directive_roles": {
+          "goal_and_handoff": "tasks_and_next_action",
+          "decision_and_scope": "coordination_choices_not_runtime_decisions",
+          "accept_and_evidence": "goal_acceptance_and_bounded_observations",
+          "blocker": "blocking_conditions_and_resolution"
+        },
+        "verification_boundary": "admission_completion_and_handoff_not_mandatory_per_edit_parse_or_full_tree_freshness",
+        "existing_root_validator_instructions": "remain_applicable",
+        "history": "bounded_relevant_completed_or_cancelled_goals_preserve_references_active_pins_and_unresolved_effects",
+        "retention": "no_automatic_deletion_or_execution_record_100_detail_12_hour_policy_for_documents"
+      },
+      "project_state_v1": {
+        "encoding": "UTF_8_LF_one_directive_per_nonempty_line_no_prose_or_blank_lines",
+        "field_syntax": "space_separated_key_equals_scalar_or_double_quoted_value_unique_keys_exact_declared_fields",
+        "scalar_pattern": "^[A-Za-z0-9._:/_+\\-]+$",
+        "quoted_escapes": ["double_quote", "backslash"],
+        "identifier_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+        "goal_identifier_pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+        "action_and_observed_pattern": "^[A-Za-z]+(?:[ -][A-Za-z0-9][A-Za-z0-9._/-]*)*$",
+        "timestamp_pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+        "header_order": ["state", "project", "status", "checkpoint"],
+        "body_order": "goals_and_supporting_records_without_an_additional_sorting_or_grouping_requirement",
+        "final_directive": "handoff",
+        "directives": {
+          "state": {"required_fields": ["version"], "cardinality": "exactly_one", "values": {"version": ["1"]}},
+          "project": {"required_fields": ["id"], "cardinality": "exactly_one"},
+          "status": {"required_fields": ["value"], "cardinality": "exactly_one", "values": {"value": ["planned", "active", "blocked", "complete", "unknown"]}},
+          "checkpoint": {"required_fields": ["revision", "dirty", "updated"], "cardinality": "exactly_one", "values": {"dirty": ["true", "false", "unknown"]}},
+          "goal": {"required_fields": ["phase", "id", "state", "action"], "cardinality": "exactly_one_current_at_most_one_next_optional_bounded_history", "values": {"phase": ["current", "next", "history"], "state": ["planned", "active", "blocked", "complete", "deferred", "cancelled"]}},
+          "accept": {"required_fields": ["id", "state", "action", "evidence"], "cardinality": "zero_or_more_unique_ids", "values": {"state": ["pass", "fail", "blocked", "not_run", "unconfigured", "unknown"]}},
+          "evidence": {"required_fields": ["id", "class", "result", "source", "observed"], "cardinality": "zero_or_more_unique_ids", "values": {"class": ["static", "semantic", "runtime", "artifact", "deployment", "external_service", "device"], "result": ["pass", "fail", "blocked", "not_run", "unconfigured", "unknown"]}},
+          "blocker": {"required_fields": ["id", "state", "action", "source"], "cardinality": "zero_or_more", "values": {"state": ["open", "resolved"]}},
+          "decision": {"required_fields": ["id", "state", "action", "source"], "cardinality": "zero_or_more", "values": {"state": ["accepted", "rejected", "pending"]}},
+          "scope": {"required_fields": ["id", "state", "action"], "cardinality": "zero_or_more", "values": {"state": ["in", "out", "pending"]}},
+          "handoff": {"required_fields": ["state", "action"], "cardinality": "exactly_one", "values": {"state": ["ready", "incomplete", "blocked"]}}
+        },
+        "relationships": {
+          "project_id": "declared_Operation_coordination_scope_identifier",
+          "checkpoint_revision": "nonempty_observed_revision_or_UNKNOWN",
+          "checkpoint_updated": "RFC3339_timestamp_with_timezone",
+          "goal_ids": "unique_across_current_next_and_history",
+          "next_goal": "planned_only",
+          "history_goal": "complete_or_cancelled_only_bounded_to_relevant_traceability",
+          "accept_id": "existing_goal_id_dot_nonempty_criterion_id",
+          "accept_evidence": "one_existing_evidence_id_or_none",
+          "current_goal_complete": "at_least_one_accept_all_pass_each_references_pass_evidence_with_resolvable_source",
+          "current_goal_blocked": "at_least_one_open_blocker",
+          "source_resolution": "resolve_cited_evidence_at_semantic_boundary_never_infer_runtime_or_effect_success_from_document_syntax",
+          "evidence_classes": "distinct_observation_scopes_never_promote_static_to_runtime_deployment_external_service_or_device"
+        }
+      },
+      "sites": {
+        "location": "sibling_Sites_single_HTML_monorepo",
+        "global_landing": "/",
+        "global_landing_purpose": "AgentFabric_hub_links_registered_Operations",
+        "operation_landing": "/<operation_id>/",
+        "mandatory_wiki": "/<operation_id>/wiki/",
+        "wiki_audience": "beginners_and_technical_readers",
+        "wiki_content": [
+          "purpose",
+          "source_map",
+          "inputs_processing_outputs",
+          "source_and_specification_references",
+          "actual_implementation_versus_planned",
+          "accessible_visual_explanations"
+        ],
+        "optional_pages": ["usage", "status", "console"],
+        "advertisement": "only_actually_implemented_pages",
+        "content_and_presentation_owner": "respective_Operation",
+        "canonical_presentation_source": "Sites/<operation_id>/_source",
+        "domain_source_and_specifications": "remain_with_respective_Operation",
+        "source_imports": "explicit_bounded_references_or_owner_exports_resolved_from_explicit_Fabric_root_never_assumed_sibling_worktree_paths",
+        "operation_build": "works_from_arbitrary_Sites_worktree_and_changes_only_selected_Operation_output",
+        "hub_build": "explicit_separate_action_not_rewritten_on_every_Operation_edit",
+        "collaboration": "one_Sites_repository_Operation_specific_branches_and_independent_Git_worktrees_then_GitHub_PR_merge",
+        "remote_automation": "none_no_automatic_remote_setup_push_or_merge",
+        "exports_and_actions": "owner_ExOps_admission_only",
+        "authority": "no_canonical_State_or_domain_effect_ownership"
+      },
+      "operationkit": {
+        "location": "optional_sibling_OperationKit",
+        "owns": "reusable_ExOps_and_wiki_implementation",
+        "operation_owns": "policy_domain_adapters_content_and_adoption",
+        "required_to_read_Core": false,
+        "grants_authority": false
+      },
       "inherited_guidance": [
         "private_data",
         "generated_fixtures",
@@ -11235,18 +11342,19 @@
       "major_amendment": "new_Director_admitted_WorkSpec_revision"
     },
     "surfaces": {
-      "primary": "each_Operation_Web_and_CLI_through_ExOps",
-      "ingress": "loopback_only_with_automatic_Host_Origin_and_JSON_mutation_checks_and_no_cross_origin_permissions",
-      "identity": "trusted_startup_owner_actor_mapped_to_current_owner_policy_no_login_account_or_manual_token_gate",
-      "frontend": "Operation_owned_frontend_directory_with_HTML_and_JavaScript_status_and_administration_source_no_required_framework",
+      "primary": "owner_selected_Web_CLI_or_native_surfaces_through_ExOps",
+      "ingress": "owner_selected_exposure_with_safe_local_defaults_no_silent_public_bind",
+      "identity": "owner_selected_authentication_never_substitutes_current_authorization",
+      "frontend": "Operation_owned_Sites_content_mandatory_wiki_optional_usage_status_console",
       "web_actions": "applicable_owner_admitted_work_and_administration_controls",
       "status": "progress_pending_human_actions_and_outcomes_distinguish_received_applied_and_unknown",
       "freshness": "observed_time_and_stale_or_unavailable_runtime_health",
       "KnowledgeOS": "document_workflows_remain_native_Obsidian_Web_is_status_and_administration",
       "discord": "distinct_Operation_bot_outbound_approval_needed_and_resume_needed_attention_links_existing_admitted_Web_or_native_control_never_decisions",
-      "remote_exposure": "outside_selected_loopback_boundary_requires_separate_adoption",
+      "remote_exposure": "explicit_owner_adoption_of_bind_audience_authentication_and_browser_security",
       "kanban": "optional_read_only_secondary_projection",
-      "InterOps": "unchanged_no_shared_client_bypass"
+      "InterOps": "any_authorized_Operation_no_shared_client_bypass",
+      "browser_security": "automatic_Host_Origin_JSON_mutation_and_CSRF_checks_appropriate_to_selected_mode_no_implicit_CORS"
     },
     "runtime_adoption": {
       "binding": "isolated_Operation_Temporal_LangGraph",
@@ -11319,15 +11427,16 @@
     }
   },
   "exops_gateway_contract": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "definition": "Each Operation owns its human and external-client boundary for direct work, control, observation, and permitted outbound exports",
     "authority_owner": "target_Operation",
     "transport_owner": "host_Services_only_for_connections_credentials_rate_limits_and_trusted_ingress",
     "separate_from": "InterOps_Operation_to_Operation_request_admission",
     "ingress": {
-      "accepted_origins": ["direct_user_CLI", "loopback_Web"],
-      "identity": "trusted_startup_owner_actor_mapped_to_current_owner_policy_never_caller_supplied_proxy_headers",
-      "web_boundary": "loopback_binding_automatic_Host_and_Origin_checks_JSON_only_mutations_no_cross_origin_permissions_no_login_or_manual_token",
+      "accepted_origins": "owner_selected_CLI_Web_native_or_authenticated_external_clients",
+      "identity": "owner_selected_trusted_authentication_never_untrusted_proxy_headers_or_authorization_substitute",
+      "web_boundary": "explicit_owner_bind_exposure_and_authentication_safe_local_defaults_no_silent_public_bind_automatic_mode_appropriate_Host_Origin_JSON_mutation_and_CSRF_checks_no_implicit_CORS",
+      "selected_Sites_profile": "Tailscale_Serve_on_server_to_private_tailnet_with_local_upstream_no_extra_login_or_token_framework_required_no_Funnel_or_automatic_external_activation",
       "new_work": "Director_admits_exact_WorkSpec_revision_before_WorkRun_start",
       "control": "target_existing_HumanActionRequest_or_SteeringDirective_with_exact_owner_run_action_revision_generation_and_expiry",
       "unknown_or_foreign_owner": "deny",
@@ -11357,7 +11466,8 @@
       "query": "read_only_runtime_observation_not_canonical_owner_state"
     },
     "surfaces": {
-      "web": "Operation_owned_frontend_HTML_and_JavaScript_to_loopback_owner_ExOps_with_automatic_boundary_and_action_revision_checks",
+      "web": "optional_Operation_owned_Sites_usage_status_or_console_using_owner_ExOps_admission",
+      "wiki": "mandatory_beginner_friendly_Operation_wiki_in_sibling_Sites_via_owner_ExOps_exports",
       "kanban": "GET_only_passive_owner_export;no_write_dispatch_or_approval_endpoint",
       "discord": "distinct_per_Operation_outbound_bot_attention_and_existing_admitted_Web_or_native_link_no_inbound_decision_or_request_authority",
       "staleness": "expose_observed_time_and_runtime_unavailable_separately_from_domain_progress"

@@ -35,17 +35,23 @@ Capsule의 9개 논리 기능은 identity/manifest, domain, control/evaluation, 
 
 [Operation 작성 지침](docs/OPERATION_AUTHORING.md)에서 직접적인 사용자 요청과 작은 domain 결과부터 시작한다. 가장 작은 사용 가능한 owner workflow를 만들고, 실제 trust/effect 경계에서 필요한 검사를 적용한다. 관계없는 전역 준비 상태나 과거 완료 계획으로 일상 사용을 막지 않는다. [실행 모델](docs/EXECUTION_MODEL.md), [ExOps Gateway 계약](docs/EXOPS_GATEWAY.md), [공통 포트](docs/COMMON_PORTS.md), [48개 스키마](schemas/AGENTS.md), [문서 템플릿](templates/README.md)을 선택하고 [manifest](release/manifest.json)의 정확한 버전과 digest를 사용한다.
 
-현재 Core·catalog·schema·reference binding은 `0.20.1`이다. 이번 개정은 공통 철학, frontend 소유권, loopback ExOps, Operation별 bot과 선택적 bootstrap을 정리하며 새 record나 runtime framework를 추가하지 않는다. 이전 `cancellation`/`aborted` Experience 의미와 안전한 owner CANCEL·receipt·WorkRun 확인은 유지한다. 기존 Operation의 source 채택과 실제 State pin 전환은 별도 결정이며 자동 갱신하지 않는다. 기존 adopter는 workspace의 가변 Core 대신 자신이 선택한 보존 release에 연결한다.
+현재 Core·catalog·schema·reference binding은 `0.21.1`이다. `0.21.0`의 승인된 모든 Operation InterOps 요청, owner 선택 ExOps 노출·인증, Sites 필수 wiki·선택 화면과 선택적 OperationKit 경계에 더해, 이번 patch는 [Operation 상태 문서](docs/OPERATION_STATE.md)의 최소 역할과 기존 `project_state_v1`을 정의한다. 루트 PROJECT_STATE 하나가 authored coordination을 소유하며 별도 계획·상태 원장을 강제하지 않는다. 새 wire record나 runtime framework는 추가하지 않는다. Experience 의미, exact digest·unknown-major 거부는 유지하며 기존 Operation 채택·State pin을 자동 변경하지 않는다.
 
-[공통 온톨로지](ontology/README.md)는 semantic package `0.7.1`의 43개 용어·12개 관계·10개 의미 차원을 드러낸다. 이 patch는 hash 대상 안의 낡은 구현 진행 inventory만 제거하며 실제 정의와 개별 용어 버전은 바꾸지 않는다. 원본은 catalog 하나이며 `ontology/common.generated.json`은 생성 표현이다. Operation은 자기 `Ontology/`에서 기존 registry를 참조하며 도메인 정의를 작성하고, 실제 package·정렬 채택과 진행은 해당 소유자가 기록한다.
+[공통 온톨로지](ontology/README.md)는 semantic package `0.7.1`의 43개 용어·12개 관계·10개 의미 차원을 드러낸다. 이번 개정은 실제 정의와 개별 용어 버전을 바꾸지 않는다. 원본은 catalog 하나이며 `ontology/common.generated.json`은 생성 표현이다. Operation은 자기 `Ontology/`에서 기존 registry를 참조하며 도메인 정의를 작성하고, 실제 package·정렬 채택과 진행은 해당 소유자가 기록한다.
 
 기본 영속 저장소 `States/Operations/<operation_id>/`는 **해당 Operation이 소유하는 분리 가능한 저장소**다. 디렉토리가 Operation 코드 밖에 있어도 소유권은 바뀌지 않는다. 이동할 정의·canonical state·지속적인 outbox·미해결 결과·재개 상태, 재생성할 host Runtime, 다시 연결할 secrets·endpoint·장치·공용 서비스를 구분한다. Vault는 독립 관리 대상이다.
 
-각 Operation은 `frontend/`에 HTML·JavaScript 상태/관리 source를 두고 자기 ExOps backend로 제공한다. 상태에는 진행, 관찰 시각, stale/unavailable runtime, 대기 중 human action, 접수·적용·unknown 결과를 구분한다. 필요한 domain 기능만 추가하며 frontend framework나 공용 frontend 서비스는 필요하지 않다. KnowledgeOS의 문서 작업 UX는 native Obsidian에 남고 Web은 상태와 관리용이다.
+형제 디렉토리 `Sites/`는 하나의 HTML monorepo다. `/`는 AgentFabric 전체 hub, `/<operation_id>/`는 Operation landing, `/<operation_id>/wiki/`는 **필수** 초보자 친화 기술 wiki다. 각 Operation이 자기 내용과 표현을 소유하며 목적, source map, 입력·처리·출력, source/spec 참조, 실제 구현과 계획의 구분, 접근 가능한 시각 설명을 유지한다. usage/status/console은 선택 사항이며 실제 구현된 화면만 안내한다. Sites는 owner ExOps가 허용한 export만 소비하고 canonical State나 효과를 소유하지 않는다.
 
-선택한 Web 경계는 loopback이다. Host·Origin·JSON mutation 검사를 자동 적용하고 cross-origin 권한을 열지 않는다. trusted startup owner actor를 현재 owner policy에 연결하며 별도 로그인·계정·수동 token 복사를 요구하지 않는다. 원격 노출이나 다중 사용자 ingress는 별도 결정이다. Web/CLI/native는 하나의 owner admission과 journal을 재사용한다.
+Wiki와 화면의 canonical 작성 원본은 `Sites/<operation_id>/_source` 안에 둔다. Operation은 논리적 내용 소유권과 domain 코드·spec을 유지한다. Sites는 단일 독립 Git 저장소이며 Operation별 branch·독립 worktree에서 편집하고 GitHub PR로 merge한다. 임의 worktree에서도 명시적 Fabric root를 통해 제한된 source/spec 참조나 owner export를 가져와 해당 Operation만 build한다. 다른 site나 global hub는 매번 재작성하지 않고 hub build는 별도 작업으로 둔다. Remote 설정·push·merge 자동화나 추가 orchestration은 필요하지 않다.
 
-공용 Discord transport는 Operation마다 **서로 다른 outbound bot identity**를 private host 설정으로 연결한다. Host는 token·connection·rate limit을, Operation은 routing·공개 정책·durable notice intent·결과를 소유한다. 승인 필요·재개 필요 알림은 기존 admitted Web/native 제어로 연결하며 message·reaction·button·link 방문은 결정을 적용하지 않는다. 초기 InterOps 요청자는 KnowledgeOS·HermesTrace·ExecutiveOffice로 제한되며 일반 Operation은 내부 domain 실행을 완결한다.
+ExOps의 ingress·bind·노출·인증은 owner가 선택한다. 안전한 local 기본값을 유지할 수 있으나 loopback이나 무로그인이 공통 의무는 아니다. 공개 bind와 인터넷 접근은 묵시적으로 켜지 않는다. 선택한 모드에 맞는 Host·Origin·JSON mutation·CSRF 검사를 자동 적용하고 CORS는 명시적으로 허용한다. 로그인·session·token 등 인증은 현재 대상에 대한 owner 권한 검사를 대체하지 않는다. 모든 제어는 하나의 admission/journal을 재사용한다. 상태 화면이 있으면 관찰 시각, stale/unavailable, 진행, 대기 중 결정, 접수·적용·unknown을 구분한다.
+
+현재 선택한 Sites 배포 방식은 server의 local upstream → Tailscale Serve → private tailnet이다. Tailscale 접근 경계를 쓰며 추가 로그인/token framework는 의무가 아니다. Funnel이나 자동 외부 공개는 포함하지 않는다. 이 계약 설명만으로 실제 Serve 실행을 주장하지 않는다.
+
+형제 `OperationKit/`는 선택적 공용 ExOps/wiki 구현을 소유한다. Core를 읽는 데 설치할 패키지는 없고, policy·domain adapter·내용·채택은 각 Operation이 소유한다.
+
+공용 Discord transport는 Operation마다 서로 다른 outbound bot identity를 private host 설정으로 연결한다. Host는 token·connection·rate limit을, Operation은 routing·공개 정책·durable notice intent·결과를 소유한다. 알림은 admitted Web/native 제어로 연결하며 message·reaction·button·방문은 결정을 적용하지 않는다. 모든 인증된 Operation은 sender의 명시적 `INTEROP_REQUEST` 범위와 recipient 승인을 받아 요청할 수 있다. KnowledgeOS·HermesTrace·ExecutiveOffice는 설명적인 routing 역할일 뿐 권한을 주지 않는다. 목적·범위·expiry·correlation·payload/digest·exact pin과 one-hop 제한, Experience 경계는 유지한다. 표준 제출 대상도 양쪽 owner policy로 정한다.
 
 Host는 Temporal Service·PostgreSQL과 제한된 transport를, Operation은 Workflow·Worker·Profile binding과 ExOps를 소유한다. Temporal 이력과 Operation State는 별도 저장소다. State 폴더 복사만으로 실행 이력이 이동하지 않으며 정적 계약이나 합성 참조는 실제 서비스·device 운영을 증명하지 않는다.
 

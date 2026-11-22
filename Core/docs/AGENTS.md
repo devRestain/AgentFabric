@@ -5,6 +5,7 @@
 - Use this directory for explanations that help an agent adopt the static seed.
 - Use `HOST_LAYOUT.md` for local directory setup and relative shared path configuration.
 - Use `OPERATION_AUTHORING.md` for domain ownership, Capsule responsibilities, and progressive implementation.
+- Use `OPERATION_STATE.md` for the minimal document-role model and existing project_state_v1 grammar, without adding parallel coordination ledgers or runtime State authority.
 - Use `COMMON_PORTS.md` for adapter seams, retained State, durable admission, and recovery promises.
 - Use `EXECUTION_MODEL.md` for Work contracts, bounded Manager composition, independent evaluation, safe control, and Operation-owned Temporal adoption.
 - Use `EXOPS_GATEWAY.md` for the common owner ExOps interface, durable command seam, and host surface/export boundary.
@@ -16,6 +17,8 @@
 - Resolve private host configuration separately from public protocol records.
 - Assign concrete implementation choices to the owning Operation and record evidence at that boundary.
 - Distinguish setup instructions and static examples from observations of an installed or deployed system.
+- Explain the mandatory Sites wiki and optional implemented usage/status/console without turning presentation into State/effect authority.
+- Describe the selected local-upstream/Tailscale Serve private-tailnet profile plainly; do not mandate extra login/token machinery or enable Funnel/external exposure.
 
 ## Write explanations
 

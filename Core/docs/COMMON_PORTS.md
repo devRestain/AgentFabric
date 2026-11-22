@@ -18,7 +18,7 @@ The HermesTrace Inbox slice supplies a local adopting receiver. It uses a separa
 
 `WorkExecution` and `WorkControl` reference the catalog's single execution policy. They connect existing Graph, evaluation, HumanAction, OwnerJournal, and EffectExecutor promises to WorkSpec/WorkRun, immutable segments, and received-versus-applied steering. These are contract promises rather than new implementations in the reference composition factory. See EXECUTION_MODEL.md for the selected Temporal ownership and adoption boundary.
 
-The common ExOps responsibilities are defined by `contracts/catalog.json:exops_gateway_contract` and explained in `EXOPS_GATEWAY.md`. They bind direct Web/CLI ingress to the owning Operation's existing work, HumanAction, steering, journal and export ports. A host client carries an admitted dispatch or permitted view; it does not gain an owner store or InterOps requester identity.
+The common ExOps responsibilities are defined by `contracts/catalog.json:exops_gateway_contract` and explained in `EXOPS_GATEWAY.md`. Owner-selected Web/CLI/native ingress reuses work, HumanAction, steering, journal and export ports; exposure/authentication choices never replace authorization. Sites consumes owner-admitted exports for its mandatory landing/wiki and any optional implemented usage/status/console, without State/effect authority. Optional sibling OperationKit can supply reusable mechanisms; reading Core requires no package. The selected Sites profile is local upstream through Tailscale Serve to the private tailnet, without extra login/token framework mandates or automatic Funnel/external activation. A host client gains neither an owner store nor InterOps requester authority.
 
 ## Cancellation observations
 
