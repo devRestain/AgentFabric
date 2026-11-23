@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/interops.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>27ac8eefa0fba881261c7ddfda01f005569bfb11aa318af74a71198161596fe3</code></p><pre><code>&quot;&quot;&quot;References-only Experience transport to the actual HermesTrace Unix adapter.
+<p>SHA-256 <code>7ddf30e36e89451429d05792e5147deabc5d0b1ea08cfa377e6ca7a68e27214e</code></p><pre><code>&quot;&quot;&quot;References-only Experience transport to the actual HermesTrace Unix adapter.
 
 Learning owns eligibility and durable outbox transitions. A dispatched request is never
 replayed automatically: recovery queries its original effective request digest.
@@ -24,6 +24,7 @@ from operationkit.interops import MAX_FRAME, Unavailable, exchange, load_secret,
 
 from .core_records import pins
 from .util import iso, parse_iso
+
 _ID = re.compile(r&quot;[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*&quot;)
 _TIMESTAMP = re.compile(r&quot;[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})&quot;)
 _RECEIPT_FIELDS = {&quot;admission_level&quot;, &quot;candidate_id&quot;, &quot;disposition&quot;, &quot;idempotency_key&quot;,
@@ -67,8 +68,15 @@ def status(owner) -&gt; str:
 def _profile(owner) -&gt; tuple[dict, dict, dict]:
     &quot;&quot;&quot;Bind catalog/schema metadata to the Operation&#x27;s exact selected Core release.&quot;&quot;&quot;
     selected = pins(owner.config.root)
+    adoption = json.loads((owner.config.root / &quot;config&quot; / &quot;core-adoption.json&quot;).read_text(encoding=&quot;utf-8&quot;))
     root = Path(os.environ.get(&quot;KNOWLEDGEOS_CORE_ROOT&quot;) or owner.config.root.parents[1] / &quot;Core&quot;)
-    manifest = json.loads((root / &quot;release/manifest.json&quot;).read_bytes())
+    manifest_path = root / &quot;release/manifest.json&quot;
+    if manifest_path.is_symlink():
+        raise ValueError(&quot;InterOps Core manifest differs from KnowledgeOS adoption&quot;)
+    manifest_bytes = manifest_path.read_bytes()
+    if &quot;sha256:&quot; + sha256(manifest_bytes) != adoption[&quot;core_manifest_sha256&quot;]:
+        raise ValueError(&quot;InterOps Core manifest differs from KnowledgeOS adoption&quot;)
+    manifest = json.loads(manifest_bytes)
     body = {name: manifest[name] for name in (&quot;core_release_version&quot;, &quot;files&quot;)}
     if manifest[&quot;release_digest&quot;] != &quot;sha256:&quot; + sha256(canonical(body)) \
             or manifest[&quot;release_digest&quot;] != selected[&quot;core_digest&quot;]:
@@ -88,7 +96,8 @@ def _profile(owner) -&gt; tuple[dict, dict, dict]:
     actual = {&quot;core_version&quot;: catalog[&quot;core_release_version&quot;], &quot;core_digest&quot;: manifest[&quot;release_digest&quot;],
               &quot;schema_version&quot;: catalog[&quot;schema_bundle_version&quot;], &quot;semantic_version&quot;: semantic[&quot;version&quot;],
               &quot;semantic_digest&quot;: &quot;sha256:&quot; + sha256(canonical(semantic))}
-    if actual != selected:
+    if (actual != selected or catalog[&quot;catalog_version&quot;] != selected[&quot;core_version&quot;]
+            or semantic.get(&quot;package_id&quot;) != adoption[&quot;semantic_package_id&quot;]):
         raise ValueError(&quot;InterOps Core catalog pins differ from KnowledgeOS adoption&quot;)
     return selected, catalog, schema
 

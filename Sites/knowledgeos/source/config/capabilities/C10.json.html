@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>config/capabilities/C10.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>de397184974ab5614e70fae30ed319204da30347498f5dabbf27e17047ed80e7</code></p><pre><code>{
+<p>SHA-256 <code>dbac83dade37753ad5be716fc0736c05ebf263e132969a2a37d3d4ccb5c750e7</code></p><pre><code>{
   &quot;id&quot;: &quot;C10&quot;,
   &quot;name&quot;: &quot;Gateway&quot;,
   &quot;version&quot;: &quot;1&quot;,
@@ -14,12 +14,19 @@
   &quot;commands&quot;: {
     &quot;gateway.intake&quot;: {
       &quot;origins&quot;: [&quot;gateway&quot;],
-      &quot;params&quot;: {&quot;envelope&quot;: {&quot;type&quot;: &quot;object&quot;, &quot;required&quot;: true}}
+      &quot;params&quot;: {
+        &quot;envelope&quot;: {&quot;type&quot;: &quot;object&quot;, &quot;required&quot;: true},
+        &quot;signature&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 128}
+      }
     }
   },
   &quot;modes&quot;: {&quot;intake&quot;: {&quot;criteria&quot;: [&quot;gateway.capture_valid&quot;]}},
   &quot;criteria&quot;: {
     &quot;gateway.capture_valid&quot;: {&quot;runtime&quot;: &quot;static&quot;, &quot;text&quot;: &quot;The new capture preserves the submitted text and sender provenance, with ai_policy approve&quot;}
   },
-  &quot;settings&quot;: {&quot;authorized_operations&quot;: {}}
+  &quot;settings&quot;: {
+    &quot;authorized_operations&quot;: {},
+    &quot;default_ttl_seconds&quot;: 300,
+    &quot;max_ttl_seconds&quot;: 43200
+  }
 }</code></pre></main></body></html>

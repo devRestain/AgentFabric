@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>OBSIDIAN_VAULT_BLUEPRINT.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>854d229f8d0028b6b11fd55de0be3cdbf31e514c9d39745a0e083291859d9053</code></p><pre><code><span id="knowledgeos-blueprint"></span># KnowledgeOS Blueprint
+<p>SHA-256 <code>18f5ef34452f202415e61ba32a5092f10f9d69e0e1d8ab691d3dbb722a913232</code></p><pre><code><span id="knowledgeos-blueprint"></span># KnowledgeOS Blueprint
 
 KnowledgeOS turns the ideas and notes the user writes freely in the KnowledgeHub Vault into reusable, findable knowledge and uses that accumulated knowledge to strengthen the user&#x27;s thinking. This document is the system contract: surfaces, the execution organization, the Vault data model, effect rules, AgentFabric Core conformance and engineering constraints. The user-facing intent is [USER_FEATURE_SPEC.md](USER_FEATURE_SPEC.md); per-capability behavior and acceptance examples are in [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
@@ -135,7 +135,11 @@ One KnowledgeOS-specific bot delivers actionable-only review digests and conflic
 
 <span id="35-mobile"></span>### 3.5 Mobile
 
-The Vault syncs to iPhone and iPad through Git and GitHub with Working Copy, and the user edits there in Obsidian. KnowledgeOS has no mobile component. Changes arriving through a pull on the Mac are processed by scheduled jobs like any other edit. Mobile request and template flows are follow-up work (§9). This contract reserves their interfaces:
+The Vault syncs to iPhone and iPad through Git and GitHub with Working Copy, and the user edits there in Obsidian. KnowledgeOS has no mobile component. Changes arriving through a pull on the Mac are processed by scheduled jobs like any other edit. Mobile request and template flows are follow-up work (§9).
+
+An optional copyable Obsidian profile is maintained at `config/obsidian-mobile/profile/` outside the Vault. It configures QuickAdd, Note Toolbar, Templater, Tasks and Homepage for local mobile document work: a new Inbox capture, `Mobile.md`, the existing daily-note path and ordinary search. It is not a KnowledgeOS mobile client or a request transport. Preparing the package never installs it into a live `.obsidian*` directory, changes the Mac profile, changes Git ignore or sync rules, or starts the Owner. Plugin installation and copying settings into the phone&#x27;s existing configuration folder are separate user actions. Existing mobile settings must be backed up before replacement.
+
+The mobile request follow-up reserves these interfaces:
 
 - The frontmatter property `kos_request`.
 - The folder `00_Inbox/Requests/`.

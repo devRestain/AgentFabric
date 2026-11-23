@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>README.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e1ac082c69425dd904544ca1e0d67b8efa4fab2762ccd9bf3f25270bb24f2e41</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
+<p>SHA-256 <code>1dc07b01470d7fcbed2a9846893445e4b088f7683460747fb1fe2a5ba4e49662</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
 
 KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 다시 쓸 수 있는 형태로 정리·축적하고, 축적된 생각으로 사고를 강화하는 AgentFabric Operation입니다.
 
@@ -39,9 +39,11 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 <span id="소유와-경계"></span>## 소유와 경계
 
 - 이 디렉터리는 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
-- State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 loopback(`127.0.0.1`)에만 바인딩합니다.
-- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다.
+- State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 KnowledgeOS 소유자가 선택한 로컬 정책에 따라 별도 로그인·토큰 없이 loopback(`127.0.0.1`)에만 바인딩하며, 문서 작업은 Obsidian 네이티브 경계에 두고 `frontend/` 브라우저 관리 콘솔은 선택 표면으로 유지합니다.
+- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다. Core `0.21.1`에 맞춘 소스 정렬과 `Runtimes/knowledgeos/.venv` 고정 설치·`States/Operations/knowledgeos/` 수동 호환성 채택은 기존 이력·미해결 기록·과거 고정값을 덮어쓰지 않으며, 기존 소유자 선택 온디맨드 중지 정책과 C7 예약 설정을 그대로 유지하고 이번 채택 범위에서는 Owner를 기동하지 않았습니다.
+- 다른 Operation과의 InterOps 요청·수신은 기반 역할 이름만으로 자동 허용되지 않으며, 발신 측의 명시적 `INTEROP_REQUEST` 권한, 발신자별 `0600` 자격 증명 서명 인증, 수신 측의 Gateway 허용이 모두 있을 때만 처리합니다.
 - 실행 기록과 결과는 Temporal 서버에 보존되지만, Work의 소유와 판단은 KnowledgeOS가 가집니다.
+- 작업 조정 상태의 유일한 원본 원장은 `Core/docs/OPERATION_STATE.md` 기준의 [PROJECT_STATE.md](PROJECT_STATE.md)이며, 별도 상태 문서를 추가하지 않습니다.
 
 <span id="사용"></span>## 사용
 
@@ -60,6 +62,17 @@ make wiki-check                  # KnowledgeOS 범위의 신선도·인수/상�
 
 위키는 [작성 철학](../../Sites/knowledgeos/wiki/philosophy.html)에 따라 실제 입력에서 결과까지의 구현 선택을 자연어로 설명합니다. 처리 순서와 기본값은 현재 코드·설정으로 확인하며, 구현 근거와 실제 실행 관찰을 구별합니다. Sites의 문서 변경은 독립 worktree의 GitHub PR로 리뷰·병합하며, 소유 Operation의 명세·코드 근거는 명시한 AgentFabric 소스 경로에서만 읽습니다.
 
+<span id="iphone용-obsidian-설정"></span>### iPhone용 Obsidian 설정
+
+`config/obsidian-mobile/profile/`은 실제 Vault 설정과 분리한 복사용 모바일 프로필입니다. QuickAdd·Note Toolbar·Templater·Tasks·Homepage만 사용하며, Mac의 `.obsidian-mac/`, Vault 문서, `.gitignore`, 기존 GitHub–Working Copy Pro 동기화는 수정하지 않습니다. 이 묶음은 모바일 KnowledgeOS 실행기나 새 동기화 파이프라인이 아닙니다.
+
+1. iPhone에서 기존 모바일 설정 폴더를 별도로 백업하고 Obsidian을 종료합니다. `.obsidian-mac`은 대상이 아닙니다.
+2. 권장 플러그인을 설치한 뒤 `profile/`의 내용을 **iPhone이 이미 사용하는 설정 폴더**에 복사합니다. 폴더 이름과 Working Copy 연결은 바꾸지 않습니다. 패키지에 플러그인 실행 파일이 함께 제공된 경우에는 해당 고정 버전을 그대로 사용할 수 있습니다.
+3. Obsidian을 다시 열고 커뮤니티 플러그인을 허용합니다. `Mobile.md`와 하단 **홈·오늘·입력·찾기**를 확인합니다. **입력**은 코어 고유 노트 생성으로 타임스탬프 이름의 `00_Inbox/` 새 노트를 연 뒤 기본 편집기에서 입력합니다. 입력 본문을 실행 구문으로 재해석하는 QuickAdd Capture나 Mac 전용 캡처 매크로는 사용하지 않습니다.
+4. **오늘**은 QuickAdd가 기존 `99_System/Templates/T10_Daily.md`를 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있는 파일은 수정하지 않고 엽니다. 새 Daily에 원시 Templater 문법이 남지 않는지 확인합니다. Tasks는 기존 `#task` 필터를 유지하고 이월된 `[&gt;]`를 `NON_TASK`로 구분합니다.
+
+설정 준비와 iPhone 적용은 별개입니다. iPhone 연결이나 설정 폴더 복사, Apple 단축어 설치, Git commit/pull/push, Mac Owner 기동은 이 패키지가 자동 실행하지 않습니다. 설치 버전 Templater에는 폴더별 자동 실행 제외 기능이 없어 **새 파일 자동 실행을 끕니다**. 원시 템플릿을 생성하는 우회 경로를 막기 위해 모바일의 코어 Daily Notes도 끄고 **오늘** 버튼만 사용합니다. 외부 단축어가 필요하면 코어 `obsidian://daily` 대신 `obsidian://quickadd?choice=Today`를 사용하며, 다른 Vault가 열려 있다면 `vault=KnowledgeHub`도 지정합니다.
+
 <span id="모바일에서-위키-읽기"></span>### 모바일에서 위키 읽기
 
 위키는 휴대폰 브라우저에서도 읽을 수 있습니다. 좁은 화면에서는 검색창이 별도 줄을 쓰고 본문은 화면 폭에 맞춥니다. 넓은 표·코드는 영역 안에서 가로 스크롤하며, 그림은 **그림 크게 보기 / 그림 전체 보기**로 전환합니다.
@@ -73,6 +86,15 @@ make wiki-check                  # KnowledgeOS 범위의 신선도·인수/상�
 ```sh
 make test TESTS=&quot;$(make -s trace-check | tail -n 1)&quot;
 ```
+
+호스트 Runtime(`Runtimes/knowledgeos/.venv`)을 Core 고정값과 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
+
+```sh
+UV_PROJECT_ENVIRONMENT=/path/to/Runtimes/knowledgeos/.venv \
+  uv sync --project /path/to/Operations/KnowledgeOS --frozen --no-dev
+```
+
+일반적인 Owner 시작(예: Thin Client의 **Owner 시작** 또는 `launchctl kickstart`)은 `startup_delay_minutes` 경과 후 꺼져 있던 동안 놓친 예약 슬롯(C7)·복구·알림을 실행할 수 있으며, 기존 온디맨드·C7 예약 정책을 유지한 채 이번 비활성 설치·호환성 채택에서는 Owner 기동을 수행하지 않았습니다.
 
 Owner 실행과 유지보수 CLI(`python -m knowledgeos.cli` 또는 설치된 `knowledgeos`):
 

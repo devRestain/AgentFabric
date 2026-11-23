@@ -120,7 +120,17 @@ Obsidian에서 오늘 데일리 노트(`10_Journal/Daily/YYYY-MM-DD.md`)를 **�
 - **System One (`gpt-6-luna`)**: Owner가 OpenAI Decisions API에 직접 보내는 선택형 판단 서비스입니다(규격화 규칙 9, `system_one` 팀원 도구, 관련 노트 거르기, 문서 관리 상태 제안, 자유 요청 사전 거름). `api_key_file`(Git·Vault 밖 `0600` 파일)이 없거나 실패해도 모든 기능은 System One 없이 동작하던 대로 이어집니다. `GET /api/health`의 `system_one`이 `ready`인지로 확인할 수 있습니다.
 - **Hermes 모델 경로**: 현재 `config/roles.json`은 `classifier`·`linker`·`connector`에 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`에 `openai-codex/gpt-6.1-sol`을 지정하며 추론 노력은 모두 `high`입니다. 한 모델 단계는 하나의 Temporal Activity 안에서 끝나야 하며 기본 시간 제한은 120초(실제 호스트 `owner.json`은 600초)입니다([[architecture]]).
 - **Discord 알림 (`kos-ops`)**: 매일 07:00 할 일 알림(이름만), 매일 08:00 검토 요약(볼 것이 있을 때만), 즉시 알림(Vault 충돌과 해결 안 된 효과·액션 결과 불명만). Discord는 발송 전용이라 답장·반응으로 승인이나 명령을 받지 않습니다([[c8]]).
-- **모바일**: 현재 모바일 전용 KnowledgeOS는 없습니다. iPhone·iPad에서는 Obsidian과 Working Copy로 GitHub에 동기화해 쓰면 Mac의 Owner가 받아서 규격화·정리하며, Discord의 `obsidian://` 링크는 모바일에서도 열립니다. 단축어·모바일 요청 후속(M1~M3)은 [[roadmap]]을 보세요.
+- **모바일**: 현재 모바일 전용 KnowledgeOS는 없습니다. iPhone·iPad에서는 Obsidian과 기존 Working Copy Pro 흐름으로 문서를 동기화합니다. Mac의 Owner가 켜져 있을 때만 기존 예약 작업이 받은 변경을 처리합니다. 단축어·모바일 요청 후속(M1~M3)은 [[roadmap]]을 보세요.
+
+### 복사용 iPhone 설정 묶음
+
+`config/obsidian-mobile/profile/`은 Vault 밖에서 준비하는 Obsidian 설정이며 실제 iPhone 적용과는 다릅니다. Mac의 `.obsidian-mac/`, Vault 문서, Git 무시 규칙과 Working Copy 연결은 수정하지 않습니다. 기존 모바일 설정을 백업한 뒤 **iPhone이 이미 쓰는 설정 폴더**에 복사하며, Mac 설정 폴더를 대상으로 삼거나 새 동기화 경로를 만들지 않습니다.
+
+**입력**은 코어 고유 노트 생성으로 타임스탬프 이름의 `00_Inbox/` 새 노트를 연 뒤 기본 편집기에서 작성합니다. 설치된 QuickAdd Capture는 입력 본문을 실행 구문으로 다시 해석하므로 사용하지 않습니다. Note Toolbar는 **홈·오늘·입력·찾기** 네 동작만 제공합니다. 홈은 기존 `Mobile.md`, 오늘은 신뢰한 Daily 템플릿을 명시적으로 실행하는 QuickAdd 명령, 입력은 고유 노트 생성, 찾기는 코어 Quick Switcher로 연결됩니다. Mac 전용 Thin Client 버튼이나 Owner 시작 동작은 없습니다.
+
+**오늘**은 `T10_Daily.md`를 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있으면 수정 없이 엽니다. 설치 버전 Templater는 자동 실행 제외 폴더를 지원하지 않아 새 파일 자동 실행을 끕니다. 원시 템플릿 생성 우회를 막기 위해 모바일의 코어 Daily Notes도 끄며, Mac 설정은 유지합니다. Tasks는 `#task`를 유지하고 이월된 `[>]`를 `NON_TASK`로 구분하며, Homepage는 데스크톱 `Home.md`가 아닌 `Mobile.md`를 엽니다. 기기에서 새 Daily에 템플릿 구문이 남지 않는지와 이월 항목이 열린 작업으로 다시 보이지 않는지 확인해야 합니다.
+
+이 묶음은 Apple 단축어 설치, Git 조작, 모바일 요청 접수, 제안 적용이나 원격 API를 추가하지 않습니다. 소스 범위는 [모바일 계약](../../OBSIDIAN_VAULT_BLUEPRINT.md#35-mobile), 검증·기기 적용 상태는 [[status]]에서 구분합니다.
 
 ## 4. 문제가 생겼을 때
 
