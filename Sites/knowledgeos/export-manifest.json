@@ -7,19 +7,19 @@
     },
     "knowledgeos/source/OBSIDIAN_VAULT_BLUEPRINT.md.html": {
       "owner": "knowledgeos",
-      "sha256": "cb0164e798780eae526e1b06f89e39c657b14352b4dbc1b299482d2686015bf7"
+      "sha256": "23462cb4ec7a33fb6040ed3dc657a06c2fa6ab3cce62ea2ae3488a3de3cb9dc0"
     },
     "knowledgeos/source/PROJECT_STATE.md.html": {
       "owner": "knowledgeos",
-      "sha256": "523f3a0e45d88b4af095f2e334209eef4dd7e05ccd485c123833f643787d00cd"
+      "sha256": "947530e9cda1b68e6e099509db7f17a29c01d243507eb8be9eea17385e8e8ee6"
     },
     "knowledgeos/source/README.md.html": {
       "owner": "knowledgeos",
-      "sha256": "b41b8cea75f47800718fed5804ef823c124df8a4629ac289c71e8dab1d9bcb61"
+      "sha256": "6e3cd18e2912aa376406d16e768d5442ca41ec4f167c22f098c2ab4f8bdf7a44"
     },
     "knowledgeos/source/USER_FEATURE_SPEC.md.html": {
       "owner": "knowledgeos",
-      "sha256": "d5833e478dc96d142692442a3a7d077d1a0a34f32216cde9747d98111512fbdf"
+      "sha256": "af8b4197dd60e0ed9804398a0120639a4e77540cd4d938f8e98a2fb5d9ff7742"
     },
     "knowledgeos/source/config/capabilities/C1.json.html": {
       "owner": "knowledgeos",
@@ -79,7 +79,7 @@
     },
     "knowledgeos/source/docs/CAPABILITIES.md.html": {
       "owner": "knowledgeos",
-      "sha256": "7c19148e3d985d507abf785eb43c69cd6fd7b61b5d08d367d7621700086fd393"
+      "sha256": "f5ab881ef2c5279a0a212790f2a7c150223e12d29ae8a71261d85ac7cf182c7f"
     },
     "knowledgeos/source/docs/CAPABILITY_TRACE.md.html": {
       "owner": "knowledgeos",
@@ -227,11 +227,11 @@
     },
     "knowledgeos/wiki/architecture.html": {
       "owner": "knowledgeos",
-      "sha256": "b1da854c8b901d566ecacbb622e4614163657683d10217292a2854f4971ccc12"
+      "sha256": "e7e5b2ea64d73f6f4f9b59e917b4810ca97281d65d033f711d863f4a29a215d7"
     },
     "knowledgeos/wiki/assets/search-index.js": {
       "owner": "knowledgeos",
-      "sha256": "3aff1eb55e736926ca9c8cc1abb67f1a383a80884b3b4af502631d3d847c2caa"
+      "sha256": "7b7ab5d591f585da3e1f182e72ac2e2aadffc8bfe0198da24c9b46884a3c4e31"
     },
     "knowledgeos/wiki/assets/wiki.css": {
       "owner": "knowledgeos",
@@ -243,75 +243,75 @@
     },
     "knowledgeos/wiki/c1.html": {
       "owner": "knowledgeos",
-      "sha256": "b55d9314f98dec0441403e522933579c1268e2bdbaf1aca8e4a39149f254ff95"
+      "sha256": "727030849b78695825fdebd82f9350b9821e436638f7483a670901a01bb62878"
     },
     "knowledgeos/wiki/c10.html": {
       "owner": "knowledgeos",
-      "sha256": "5635bda1fb7152e392c1988f52a84dff4309f50efa9ba00376cb01a2333b92c4"
+      "sha256": "e40ff60246ade13c0e8b12900666930e7e1bda99c7eab3582f01a64e50f22613"
     },
     "knowledgeos/wiki/c11.html": {
       "owner": "knowledgeos",
-      "sha256": "641c503d7eb060ae3c518fb9ff43d63b156ab0e6cee19b6856331a7584324d31"
+      "sha256": "3c1a96c1ac4cb7de8f355538d1e3f0e6d73b1606e373d537cc2da34fbeceb3db"
     },
     "knowledgeos/wiki/c12.html": {
       "owner": "knowledgeos",
-      "sha256": "43d02e7ea356e0cac0cf322915603c101726a65d17c16a72d8cde2ad8a774e70"
+      "sha256": "e102501cfc933651147f336917050c939b310d7b2da63218c5f08eb6f1acf412"
     },
     "knowledgeos/wiki/c2.html": {
       "owner": "knowledgeos",
-      "sha256": "3cbf7ffa07b1ea3992624dcfea5fbe1a2a134858f47e91e8842f1dcac42afded"
+      "sha256": "a108cd240353b6391be69b85de4118e011771f0aec54df4b50e32f14270ad3fd"
     },
     "knowledgeos/wiki/c3.html": {
       "owner": "knowledgeos",
-      "sha256": "fee22d181c073fbaeabb188a5cc5e0b5eabfdb8cb4a43837a6f0bea4a8a74826"
+      "sha256": "3ad5b2322005184b88584748087dc5490647f2f4beb445f68215a48402cb1a74"
     },
     "knowledgeos/wiki/c4.html": {
       "owner": "knowledgeos",
-      "sha256": "8d7e24e3a575d3e7a49b7284745966e839eb7f725a7468c8e5121d51be308f87"
+      "sha256": "b6f826fafee2e365fd121f4a6f43909d40a14832aefdd5dea9ac566513aca1a0"
     },
     "knowledgeos/wiki/c5.html": {
       "owner": "knowledgeos",
-      "sha256": "5b8c968f8bf10e32b6d0bb6badb91b3100cc931b5a57bef1a2178f0bef13ee60"
+      "sha256": "57b5ea2baf3c155dd059c227c97cb30da0c8877d64a3a39ac1147c5184edacf7"
     },
     "knowledgeos/wiki/c6.html": {
       "owner": "knowledgeos",
-      "sha256": "9656680c8f6a1e9cab3f4f76003945c4ea7c5c549cbf058be0953cb95ea8356a"
+      "sha256": "e8cc4e42c049472aa9aded998aa7cb2a77ce8a6f8c95ecbe351ef262a3206e57"
     },
     "knowledgeos/wiki/c7.html": {
       "owner": "knowledgeos",
-      "sha256": "26a1435f027cc78f86bcff8089f78d4a3d82de0f70fbdebd062e165dd5871216"
+      "sha256": "6a83b5b5cb55dce379929adbf5e67659b795f37c9e0fc82506d1835fb363395c"
     },
     "knowledgeos/wiki/c8.html": {
       "owner": "knowledgeos",
-      "sha256": "f90dc4346ac43f5f23e614334ceb1d4b0ef26e77b74d745ad5177d7de436ec42"
+      "sha256": "4bee746c616b7a051cac76c391516d8f9b057fd30229c344d4d6176972d56629"
     },
     "knowledgeos/wiki/c9.html": {
       "owner": "knowledgeos",
-      "sha256": "de600a5ee17600727f52ed9fe07b4cbe76290f546bc9d1bd4ec87543919de761"
+      "sha256": "d9783e262a54bac71be392b5bca14faa7b689ea236754729b747d82163cfd14b"
     },
     "knowledgeos/wiki/glossary.html": {
       "owner": "knowledgeos",
-      "sha256": "25eebbc79e9ca7fdd82104db1e85fe392900b1ead9433294f3433b07fb826363"
+      "sha256": "25667a21ce0288051d457490bf44975f9bc502da3b24272136f8cb8082497476"
     },
     "knowledgeos/wiki/index.html": {
       "owner": "knowledgeos",
-      "sha256": "0cb50f65b3881506c74c2337af7f26e4d178a612a8f9533fb8f31249ac0c2df2"
+      "sha256": "c37fc0a599fb58fb3ea7d75fd0c745e98649b6e1ad1f35ab1ceb18efa380b3f0"
     },
     "knowledgeos/wiki/philosophy.html": {
       "owner": "knowledgeos",
-      "sha256": "dbf03e6d283a5315692724d44ab5a44d6321de46bba0a2c407d85cb09e614434"
+      "sha256": "ec3287d8a88144c11b5a9db40184f605b539804365caf0390849867613f37b73"
     },
     "knowledgeos/wiki/roadmap.html": {
       "owner": "knowledgeos",
-      "sha256": "500c25e2906616ca20f0690703b70f13e19f552d16b23397424792262a95ffd8"
+      "sha256": "2dd5f473436e3decabcbf0a15a798ce5e4e419f13e9e0058150deb636d4186c3"
     },
     "knowledgeos/wiki/status.html": {
       "owner": "knowledgeos",
-      "sha256": "2564b21c516927445859acaa6e1c5cd996a81fc5fdfa5be71e6bd46d6a22f480"
+      "sha256": "39b8813bcc3dcc98e67ba730816645f69419c148fdce543c40c756a01cba1b02"
     },
     "knowledgeos/wiki/usage.html": {
       "owner": "knowledgeos",
-      "sha256": "903f7f3d52b96104eb74da5ceead38853ee21d997ec87ac76d6c9c0fb325a451"
+      "sha256": "d140381c2d326856d8bc13a8eaa6b3c00f185d30e450b4f3b89e1d1f6f56a0d8"
     }
   }
 }

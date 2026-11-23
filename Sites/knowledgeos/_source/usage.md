@@ -124,13 +124,30 @@ Obsidian에서 오늘 데일리 노트(`10_Journal/Daily/YYYY-MM-DD.md`)를 **�
 
 ### 맥북에서 관리하는 iPhone 설정
 
-현재 모바일 설정은 Vault의 `.obsidian-phone/`에서 맥북으로 관리합니다. 최초 구성은 `config/obsidian-mobile/profile/`의 설정 JSON 10개와 고정 버전 플러그인 파일을 채택한 것이며, 별도 업데이터는 없습니다. `.gitignore`에서 `.obsidian-phone` 전용 규칙을 모두 제거해 폴더 전체가 기존 GitHub–Working Copy Pro 동기화 대상이 됩니다. 공통 `.DS_Store`·임시 파일 제외는 유지하므로 일부 파일은 여전히 제외되며, 그 외 모바일 workspace·캐시도 생성되면 동기화될 수 있습니다. Mac의 `.obsidian-mac/`과 Mac용 무시 규칙은 변경하지 않습니다.
+현재 모바일 설정은 Vault의 `.obsidian-phone/`에서 맥북으로 관리하고, `config/obsidian-mobile/profile/`에는 참조 프리셋을 유지합니다. 별도 업데이터는 없습니다. 폴더 전체가 기존 GitHub–Working Copy Pro 동기화 대상이며 공통 `.DS_Store`·임시 파일 제외만 유지하므로 workspace·캐시도 생성되면 동기화될 수 있습니다. Mac의 `.obsidian-mac/`과 Mac용 무시 규칙은 변경하지 않습니다.
 
 기존 Mac 동기화로 변경을 GitHub에 올리고 iPhone Working Copy에서 pull한 뒤, iPhone Obsidian의 **Settings → Files and links → Override config folder**를 `.obsidian-phone`으로 지정하고 앱을 다시 불러옵니다. 기존 모바일 설정은 전환 전에 백업합니다. 로컬 파일 배치와 Git 추적 가능 여부는 원격 전송·iPhone 실제 적용과 다르며, 새 동기화 파이프라인이나 디렉터리 연결은 만들지 않습니다.
 
-**입력**은 코어 고유 노트 생성으로 타임스탬프 이름의 `00_Inbox/` 새 노트를 연 뒤 기본 편집기에서 작성합니다. 설치된 QuickAdd Capture는 입력 본문을 실행 구문으로 다시 해석하므로 사용하지 않습니다. Note Toolbar는 **홈·오늘·입력·찾기** 네 동작만 제공합니다. 홈은 기존 `Mobile.md`, 오늘은 신뢰한 Daily 템플릿을 명시적으로 실행하는 QuickAdd 명령, 입력은 고유 노트 생성, 찾기는 코어 Quick Switcher로 연결됩니다. Mac 전용 Thin Client 버튼이나 Owner 시작 동작은 없습니다.
+#### 새 노트 만들기
 
-**오늘**은 `T10_Daily.md`를 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있으면 수정 없이 엽니다. 설치 버전 Templater는 자동 실행 제외 폴더를 지원하지 않아 새 파일 자동 실행을 끕니다. 원시 템플릿 생성 우회를 막기 위해 모바일의 코어 Daily Notes도 끄며, Mac 설정은 유지합니다. Tasks는 `#task`를 유지하고 이월된 `[>]`를 `NON_TASK`로 구분하며, Homepage는 데스크톱 `Home.md`가 아닌 `Mobile.md`를 엽니다. 기기에서 새 Daily에 템플릿 구문이 남지 않는지와 이월 항목이 열린 작업으로 다시 보이지 않는지 확인해야 합니다.
+하단 **새노트**는 QuickAdd 선택 목록을 엽니다. **아이디어·질문·지식·자료·프로젝트**는 제목 한 번만 물은 뒤 기존 Vault 템플릿을 렌더링합니다. 별칭은 빈 목록으로 시작하므로 모바일에서 YAML이나 별칭을 따로 입력할 필요가 없습니다. 프로젝트에는 허브 노트와 `Working/`·`Artifacts/` 폴더를 준비하고, 같은 이름의 기존 노트는 덮어쓰지 않습니다.
+
+**입력**은 코어 고유 노트 생성으로 타임스탬프 이름의 Inbox 노트를 열어 기본 편집기에서 작성합니다. 제목에 QuickAdd·Templater 실행 구문을 넣는 입력은 거부하며, 본문은 QuickAdd Capture를 거치지 않습니다. Mac의 기존 생성 명령은 바뀌지 않습니다.
+
+**오늘 / Today**는 `T10_Daily.md`를 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있으면 수정 없이 엽니다. Templater 새 파일 자동 실행과 모바일 코어 Daily Notes는 계속 끄므로 외부 문서가 자동으로 템플릿 코드로 실행되거나 Daily에 원시 구문이 남는 우회를 피합니다. Tasks는 `#task`와 이월된 `[>]`의 `NON_TASK` 구분을 유지하며, 시작 화면은 `Home.md`가 아닌 `Mobile.md`입니다.
+
+#### 노트에 맞춰 바뀌는 하단 툴바
+
+폰과 태블릿에서 **홈 · 오늘 · 새노트 · 문맥별 동작 · 찾기**의 다섯 자리를 유지합니다. Note Toolbar는 폴더보다 먼저 노트의 기존 `type`을 읽으므로 노트를 옮겨도 알맞은 툴바가 따라옵니다. 노트에 새 속성을 추가하거나 내용을 바꾸지 않습니다.
+
+- **capture**에서는 포착함을 열어 다음에 처리할 입력을 봅니다.
+- **daily·project**에서는 할 일 대시보드로 이동합니다.
+- **idea**에서는 질문을, **question·source**에서는 지식을, **knowledge**에서는 자료를 새로 만듭니다. 현재 노트를 수정하거나 자동 연결하지 않으며, 새 노트의 연결은 편집기에서 작성합니다.
+- 알려진 종류가 아닌 **AI 검토 폴더** 노트에는 검토함을, 그 외에는 일반 입력 버튼을 제공합니다. 공통 매핑은 중첩 폴더까지 포함합니다.
+
+홈은 `Mobile.md`, 찾기는 코어 Quick Switcher이며 Mac에는 이 툴바가 표시되지 않습니다. 모바일용 AI 실행·제안 적용·거절·Owner 시작 버튼은 추가하지 않습니다. 실제 기기에서는 앱을 다시 불러온 뒤 노트 종류별 전환, 제목 입력 취소, 기존 노트 보존과 Daily 렌더링을 확인합니다.
+
+폰 프로필의 `appearance.json`은 `mobile-toolbar` CSS 스니펫을 켭니다. 플러그인 원본은 건드리지 않고 실제 누르는 요소를 최소 **44×44px**로 늘립니다. 좁은 화면에서는 라벨을 숨기거나 가로로 넘기지 않고 두 줄로 배치될 수 있습니다. Mac 테마에는 적용하지 않습니다.
 
 이 구성은 소유자가 명시적으로 선택한 설정 유지보수입니다. KnowledgeOS Owner 런타임이 Git 명령을 실행하거나 `.obsidian*/`·기기 로컬 경로에 쓰는 기능을 추가하지 않으며, Apple 단축어 설치·모바일 요청 접수·제안 적용·원격 API도 추가하지 않습니다. 소스 범위는 [모바일 계약](../../OBSIDIAN_VAULT_BLUEPRINT.md#35-mobile), 검증·기기 적용 상태는 [[status]]에서 구분합니다.
 
