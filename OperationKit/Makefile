@@ -1,13 +1,12 @@
 .PHONY: test
 
-KNOWLEDGEOS_DEV_IMAGE ?= agentfabric-knowledgeos-dev:py3.12.8-uv0.8.14
+PYTHON ?= python3
 TESTS ?= tests
 
+UNITTEST_ARGS := $(if $(filter-out tests,$(strip $(TESTS))),-v $(TESTS),discover -v -s tests)
+ifeq ($(strip $(TESTS)),)
+UNITTEST_ARGS := discover -v -s tests
+endif
+
 test:
-	docker run --rm --network none --read-only --cap-drop ALL \
-		--security-opt no-new-privileges --user "$$(id -u):$$(id -g)" \
-		--tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 \
-		--env PYTHONPATH=/workspace/OperationKit/src --env PYTHONDONTWRITEBYTECODE=1 \
-		--mount "type=bind,src=$(CURDIR),dst=/workspace/OperationKit,readonly" \
-		--workdir /workspace/OperationKit "$(KNOWLEDGEOS_DEV_IMAGE)" \
-		python -m pytest $(TESTS)
+	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$(CURDIR)/src" $(PYTHON) -m unittest $(UNITTEST_ARGS)
