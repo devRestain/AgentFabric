@@ -15,8 +15,8 @@ additional authority.
 |---|---|---|
 | Primary Sites checkout | Main worktree holding `main`, shared `sites.json`, hub files, and the ignored `worktrees/` directory | Resolved from Git, never guessed |
 | Working worktree | `PRIMARY/worktrees/<operation_id>-<site_name>/` on branch `<operation_id>/<site_name>` | One per maintained surface |
-| `AGENTFABRIC_ROOT` | Owner fabric checkout containing `Operations/<Owner>/` sources and `OperationKit/` | Passed explicitly to every make target |
-| `OPERATIONKIT_ROOT` | OperationKit checkout providing shared rendering/search/assets | Defaults to `$(AGENTFABRIC_ROOT)/OperationKit`; override only when developing shared rendering in its own worktree |
+| `AGENTFABRIC_ROOT` | Owner fabric checkout containing `Operations/<Owner>/` sources and `OperationKit/` | Required for `make build` and `REQUIRE_SOURCES=1`; optional for standalone `make check`/`test`/`serve` |
+| `OPERATIONKIT_ROOT` | OperationKit checkout providing shared rendering/search/assets | Defaults to `$(AGENTFABRIC_ROOT)/OperationKit` (or sibling `../OperationKit`); override only when developing shared rendering in its own worktree |
 
 Resolve the primary checkout from Git metadata:
 
@@ -104,41 +104,50 @@ reports the branch is already checked out, switch to that registered path.
 
 ## 5. Generate and verify inside the working worktree
 
-The pinned KnowledgeOS development container is reached through this Makefile;
-static serving does not need it. Regenerate for input, metadata, or shared
-publication changes; an edit limited to root `AGENTS.md`, root `README.md`, or
-this workflow skill skips generation and preview only, then continues at commit
-(§6) and the evidence report (§11). Authored Operation wiki `_source/*.md` is a
-publication input, not part of that exemption. Choose exactly one of the two
-command blocks below, never both: Operation-scoped for an Operation change,
-shared only for actual shared generation, registration, navigation, or asset
-changes.
+`Sites` runs and verifies directly with Python 3.12+ standard library and
+`OperationKit` without any Docker image or downstream Operation runtime.
+`make test`, standalone `make check`, and `make serve` succeed even when
+downstream `Operations/*` checkouts are absent; `make build` and source-backed
+`make check ... REQUIRE_SOURCES=1` require `AGENTFABRIC_ROOT` containing the
+owning Operation checkout. Regenerate for input, metadata, or shared publication
+changes; an edit limited to root `AGENTS.md`, root `README.md`, or this workflow
+skill skips generation and preview only, then continues at commit (§6) and the
+evidence report (§11). Authored Operation wiki `_source/*.md` is a publication
+input, not part of that exemption. Choose exactly one of the command blocks
+below, never both: Operation-scoped for an Operation change, shared only for
+actual shared generation, registration, navigation, or asset changes.
 
 ```sh
 cd "$SITE"
 
-# Operation-scoped: writes only this Operation's namespace
+# Standalone published verification and unit tests (no Docker or Operations/* required)
+make test
+make check
+
+# Operation-scoped build and source-backed check: writes only this Operation's namespace
 make build OPERATION="$OPERATION_ID" AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT"
-make check OPERATION="$OPERATION_ID" AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT"
+make check OPERATION="$OPERATION_ID" AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT" REQUIRE_SOURCES=1
 make test AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT"
 
 # Actual shared generation, registration, navigation, or asset change (and first generation)
 make build AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT"
-make check AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT"
+make check AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT" REQUIRE_SOURCES=1
 make test AGENTFABRIC_ROOT="$AGENTFABRIC_ROOT"
 
 # Optional renderer override, for the shared-rendering case only: uncomment,
 # customize, and place above the make commands it should affect. Left commented
-# out (the normal case), $(AGENTFABRIC_ROOT)/OperationKit remains the default.
+# out (the normal case), $(AGENTFABRIC_ROOT)/OperationKit (or ../OperationKit) remains the default.
 # export OPERATIONKIT_ROOT=/path/to/OperationKit
 ```
 
 Set `OPERATIONKIT_ROOT` as an exported variable (or an explicit make argument on
 each target) only for that optional case; never set it while running shared
-targets against the default renderer. `make check` re-generates and compares,
-validates internal links and headings, the KnowledgeOS acceptance/state adapter
-wiring, and rejects remote asset loading. `make test` runs the Operation-scoped
-build tests.
+targets against the default renderer. `make check` validates published
+manifests, SHA-256 digests, internal links and headings, and rejects remote
+asset loading; when owner source checkouts are supplied (or enforced with
+`REQUIRE_SOURCES=1`), it also re-generates and compares against them and runs any
+Operation-owned `_adapter.py` checks. `make test` runs the Sites build and
+independence tests.
 Fix causes rather than deleting or relaxing checks.
 
 Optional local preview, bounded by the exact export manifest:
