@@ -10,7 +10,7 @@
 
 현재 인계 기록은 두 갈래 후속 경계를 가리킵니다.
 
-- **고정 `Sites` 통합 브랜치와 별도 서버 운영 배포:** 일회용 로컬 미리보기 브라우저 확인은 통과했습니다([[E_CORE_0211_WIKI_BROWSER]]). 위 원장의 과거 인계에 적힌 작업 브랜치들을 이제 `sites/knowledgeos`에 모아 관리합니다. 기본 `Sites/worktrees/knowledgeos/` 작업실에서 위키를 계속 갱신하고 이 고정 브랜치의 GitHub PR로 통합합니다. 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 PR 병합과 별개의 명시적 소유자 승인으로 진행합니다([[E_CORE_0211_LIVE_REMOTE_WIKI]]).
+- **고정 위키 브랜치와 별도 서버 운영 배포:** 일회용 로컬 미리보기 브라우저 확인은 통과했습니다([[E_CORE_0211_WIKI_BROWSER]]). 위 원장의 과거 인계에 적힌 작업 브랜치들을 이제 `knowledgeos/wiki`에 모아 관리합니다. 기본 `Sites/worktrees/knowledgeos-wiki/` 작업실에서 위키를 계속 갱신하고 이 고정 브랜치의 GitHub PR로 통합합니다. 향후 다른 사용 화면은 `knowledgeos/<화면이름>` 브랜치로 분리하되, 전역 홈페이지에서 KnowledgeOS 홈페이지를 거쳐 각 구현된 화면으로 들어가는 탐색 구조를 유지합니다. 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 PR 병합과 별개의 명시적 소유자 승인으로 진행합니다([[E_CORE_0211_LIVE_REMOTE_WIKI]]).
 - **이번 채택 범위 밖의 미실행(`not_run`) 운영·외부 항목:** `Runtimes/knowledgeos/.venv`의 Core `0.21.1` 고정 설치와 `States/Operations/knowledgeos/` 수동 호환성 채택(과거 98개 Work·10개 과거 admitted 바인딩·미해결 3개 unknown·Core `0.20.1` Experience 후보 4개 보존)은 완료되었고 Owner는 여전히 중지 상태입니다([[E_CORE_0211_LIVE_BACKUP]], [[E_CORE_0211_LIVE_RUNTIME]], [[E_CORE_0211_LIVE_STATE]], [[E_CORE_0211_LIVE_VERIFY]]). 기존 온디맨드 중지 정책과 C7 예약 정책은 그대로 유지되며, 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 놓친 예약 슬롯·복구·알림이 실행될 수 있습니다. 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Discord·`HermesTrace` 연동([[E_CORE_0211_LIVE_EXTERNAL]])과 Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]])은 새로운 차단 조건이 아니라 이번 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다.
 
 라이브 KnowledgeOS를 다시 가동한 뒤에 이어서 확인할 중지 이전 실사용 항목은 세 가지입니다.
