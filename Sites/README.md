@@ -9,6 +9,14 @@ AgentFabric과 각 Operation을 설명하는 하나의 HTML 모노레포입니�
 
 KnowledgeOS의 기존 19개 해설과 검색·목차·기능별 인수 연결을 유지합니다. HermesTrace는 현재 수신 코드의 접수·영수증·Inbox 재구성을 설명하며, 검토·승격·배포 백엔드가 있다고 주장하지 않습니다.
 
+## 사이트 연결 원칙
+
+AgentFabric 전역 홈페이지에서 Operation을 선택하고, 해당 Operation 홈페이지에서 위키·콘솔·목적별 사용 화면으로 들어갑니다. Operation 홈페이지는 그 Operation의 공통 입구이며, 각 하위 화면에는 Operation 홈페이지와 전역 홈페이지로 돌아가는 탐색 경로를 둡니다.
+
+경로는 `/<operation_id>/` 아래에 모읍니다. 현재의 `/` → `/knowledgeos/` → `/knowledgeos/wiki/` 구조를 다른 표면에도 적용합니다. 향후 콘솔이 구현되면 `/knowledgeos/console/`처럼 연결할 수 있지만, 지금 존재하는 화면처럼 링크하거나 빈 페이지를 만들지는 않습니다. 위키는 필수이고 콘솔·사용 화면은 필요할 때만 추가합니다.
+
+현재 생성기는 소개와 위키만 지원합니다. 새 표면을 실제로 추가할 때 소유 `site.json`, 생성기와 정확한 내보내기 목록을 함께 확장합니다. 탐색 구조나 브랜치 이름은 실행 권한을 부여하지 않으며, 사용 화면의 요청·변경은 계속 소유 Operation의 ExOps 경계를 따릅니다.
+
 ## 어디를 고치나요?
 
 | 위치 | 역할 |
@@ -49,15 +57,17 @@ KnowledgeOS 소스 저장소의 `make wiki`와 `make wiki-check`는 이 생성�
 
 원고는 평문 Markdown, `[[page]]`, `{{sources}}`, `{{map}}`을 사용합니다. KnowledgeOS는 선택한 adapter를 통해 `{{acceptance:C1}}`, `{{state:evidence}}`를 추가로 사용합니다. `{{svg:system-map}}`처럼 Operation metadata에서 허용한 그림만 넣습니다. 그림 옆 설명은 같은 흐름을 문장으로 풀어 주어야 합니다. 초록빛 회색 종이, 잉크색 글자, 보라색 링크와 로컬 Pretendard·시스템 글꼴을 사용하며 외부 폰트나 CDN을 읽지 않습니다.
 
-## Operation별 고정 작업실과 GitHub PR
+## Operation·표면별 고정 작업실과 GitHub PR
 
-KnowledgeOS 위키는 **`sites/knowledgeos` 브랜치와 `Sites/worktrees/knowledgeos/` 작업 폴더를 계속 재사용**합니다. 작은 업데이트마다 브랜치·폴더·PR을 새로 만들지 않습니다. 다른 Operation도 `sites/<id>`와 `Sites/worktrees/<id>/`를 사용합니다.
+고정 브랜치는 **`<operation_id>/<site_name>`**, 작업 폴더는 **`Sites/worktrees/<operation_id>-<site_name>/`**로 둡니다. KnowledgeOS 위키는 `knowledgeos/wiki`와 `Sites/worktrees/knowledgeos-wiki/`를 계속 재사용합니다. 작은 업데이트마다 브랜치·폴더·PR을 새로 만들지 않습니다.
 
-`Sites/worktrees/`는 `.gitignore`에 포함되는 로컬 작업 공간입니다. 모든 Sites worktree는 기본 Sites 저장소의 이 경로 아래에 만들며 Fabric의 `Tmp/`나 다른 worktree 안에 만들지 않습니다. 각 worktree는 저장소 전체의 작업 사본이지만, 일반 KnowledgeOS PR에서는 `knowledgeos/`만 수정합니다.
+`knowledgeos`는 브랜치 이름을 묶는 접두어이지 실제 부모 브랜치가 아닙니다. Git에서는 `knowledgeos`와 `knowledgeos/wiki`를 동시에 만들 수 없습니다. 향후 실제 작업할 표면에 맞춰 `knowledgeos/home`, `knowledgeos/console`, `knowledgeos/<사용화면이름>` 등을 만들며, 아직 필요하지 않은 브랜치를 미리 만들지는 않습니다. `sites/` 접두어는 사용하지 않습니다.
+
+`Sites/worktrees/`는 `.gitignore`에 포함되는 로컬 작업 공간입니다. 모든 Sites worktree는 기본 Sites 저장소의 이 경로 아래에 만들며 Fabric의 `Tmp/`나 다른 worktree 안에 만들지 않습니다. 각 worktree는 저장소 전체의 작업 사본이지만, 일반 KnowledgeOS PR에서는 담당 표면과 관련된 `knowledgeos/` 변경만 담습니다.
 
 ```sh
-# 이미 만들어진 KnowledgeOS 작업실에서 계속 작업
-cd /path/to/AgentFabric/Sites/worktrees/knowledgeos
+# 이미 만들어진 KnowledgeOS 위키 작업실에서 계속 작업
+cd /path/to/AgentFabric/Sites/worktrees/knowledgeos-wiki
 git status
 make build OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
 make check OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
@@ -67,37 +77,37 @@ make test AGENTFABRIC_ROOT=/path/to/AgentFabric
 git add knowledgeos/
 git diff --cached --stat
 git commit -m "docs(knowledgeos): 위키 갱신"
-git push -u origin sites/knowledgeos
+git push -u origin knowledgeos/wiki
 ```
 
-`sites/knowledgeos` → `main` PR 하나를 열고, 병합 전의 추가 수정은 같은 브랜치에 push합니다. 추가 커밋은 열린 PR에 자동으로 들어갑니다. 병합 후에도 고정 브랜치를 삭제하지 않습니다. GitHub에서는 **Create a merge commit** 방식을 권장하며, squash·rebase 병합을 했다면 기존 이력과 먼저 조정합니다.
+`knowledgeos/wiki` → `main` PR 하나를 열고, 병합 전의 추가 수정은 같은 브랜치에 push합니다. 추가 커밋은 열린 PR에 자동으로 들어갑니다. 병합 후에도 고정 브랜치를 삭제하지 않습니다. GitHub에서는 **Create a merge commit** 방식을 권장하며, squash·rebase 병합을 했다면 기존 이력과 먼저 조정합니다.
 
 ```sh
 # PR이 병합된 다음, 미커밋 변경이 없는 상태에서 다음 주기 준비
 git -C /path/to/AgentFabric/Sites pull --ff-only origin main
-cd /path/to/AgentFabric/Sites/worktrees/knowledgeos
+cd /path/to/AgentFabric/Sites/worktrees/knowledgeos-wiki
 git fetch origin
 git merge origin/main
 ```
 
-다음 업데이트 묶음은 같은 브랜치로 새 PR을 만듭니다. push·PR 병합·운영 서버 배포는 서로 별개이며 자동으로 실행하지 않습니다.
+다음 업데이트 묶음은 같은 브랜치로 새 PR을 만듭니다. 다른 표면도 각자의 고정 브랜치와 PR을 재사용합니다. 현재 빌드·manifest는 표면이 아니라 Operation 단위이므로, 같은 Operation의 여러 표면이 공유하는 `site.json`과 내보내기 목록은 담당자끼리 조정하고 최신 통합 내용을 반영한 뒤 생성합니다. 브랜치 분리는 공유 파일의 충돌을 없애 주지 않습니다.
 
 ### 병렬 에이전트 작업이 필요할 때만 분리
 
-고정 작업실은 한 통합 담당자만 수정합니다. 병렬 작업자는 현재 `sites/knowledgeos`에서 임시 브랜치를 만들고, 기본 Sites 저장소의 `worktrees/` 아래에 별도 작업실을 둡니다.
+고정 작업실은 한 통합 담당자만 수정합니다. 병렬 작업자는 담당 표면의 현재 브랜치에서 임시 브랜치를 만들고 별도 작업실을 둡니다.
 
 ```sh
 git -C /path/to/AgentFabric/Sites worktree add \
-  -b task/knowledgeos-example \
-  /path/to/AgentFabric/Sites/worktrees/knowledgeos-example \
-  sites/knowledgeos
+  -b task/knowledgeos-wiki-example \
+  /path/to/AgentFabric/Sites/worktrees/knowledgeos-wiki-example \
+  knowledgeos/wiki
 ```
 
 임시 브랜치의 검토된 원고 변경은 로컬에서 고정 브랜치로 통합합니다. 같은 파일의 충돌은 원고부터 해결하고, 최종 HTML·검색 색인·manifest는 고정 작업실에서 생성·검사한 뒤 함께 커밋합니다. 임시 브랜치마다 원격 push나 PR을 만들 필요는 없습니다. 작업이 모두 보존되고 미커밋 변경이 없는지 확인한 후 임시 worktree를 정리합니다.
 
-초기 설치에서 고정 브랜치가 없다면 `git fetch origin` 후 `git worktree add -b sites/knowledgeos /path/to/AgentFabric/Sites/worktrees/knowledgeos origin/main`으로 한 번만 만듭니다. 원격에 이미 있다면 `git worktree add --track -b sites/knowledgeos /path/to/AgentFabric/Sites/worktrees/knowledgeos origin/sites/knowledgeos`를 사용합니다. 로컬 브랜치만 이미 있다면 `git worktree add /path/to/AgentFabric/Sites/worktrees/knowledgeos sites/knowledgeos`로 연결합니다.
+새 표면의 고정 브랜치가 로컬·원격에 모두 없다면 `git fetch origin` 후 `git worktree add -b <operation_id>/<site_name> /path/to/AgentFabric/Sites/worktrees/<operation_id>-<site_name> origin/main`으로 한 번만 만듭니다. 원격 브랜치가 이미 있다면 `--track -b <operation_id>/<site_name>`과 `origin/<operation_id>/<site_name>`을 사용하고, 로컬 브랜치만 이미 있다면 `-b` 없이 그 브랜치를 연결합니다.
 
-공통 등록이나 표현을 바꾸면 명시적인 공통 변경으로 전체 생성·검사합니다. 원격 설정·push·PR 생성·merge·원격 브랜치 삭제는 소유자의 명시적 요청으로만 수행합니다.
+공통 등록이나 표현을 바꾸면 명시적인 공통 변경으로 전체 생성·검사합니다. 원격 설정·push·PR 생성·merge·원격 브랜치 삭제·운영 배포는 서로 별개이며 소유자의 명시적 요청으로만 수행합니다.
 
 ## 로컬 제공과 비공개 Tailscale Serve
 
