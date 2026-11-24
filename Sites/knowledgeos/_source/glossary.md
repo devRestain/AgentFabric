@@ -39,7 +39,9 @@ KnowledgeOS 위키와 화면에서는 코드·명세와 같은 단어를 쓰기 
 | **Authority violation (권한 위반)** | 모델이 기준·예산·경로·EvalOfficer 위치 같은 권한 밖 필드를 정하려 드는 것. 교정 턴 없이 즉시 거절됩니다 | [[ORG-5]] |
 | **TeamReview** | Team 작업 완료 뒤 Manager가 남기는 팀원 평점(1~5)과 개선 제안(최대 3개). 조언일 뿐 역할·카탈로그를 자동으로 바꾸지 않습니다 | [[ENH-7]] |
 | **Scheduler / Notifier** | Owner 안에서 선언된 예약 작업을 실행하는 스케줄러와, 완성된 알림을 모델 없는 `kos-ops` Profile로 Discord에 보내는 발송기 | [[c7]], [[c8]] |
-| **ExOps / InterOps / HermesTrace** | ExOps는 Thin Client·콘솔·CLI가 공유하는 loopback HTTP 서버(`127.0.0.1:8765`), InterOps는 다른 Operation과 정보를 주고받는 통로, HermesTrace는 근거 있는 Experience 후보를 받는 외부 Operation입니다 | [[c11]], [[c10]], [[c9]] |
+| **ExOps / InterOps / HermesTrace** | ExOps는 소유자 선택에 따라 Thin Client·선택적 로컬 콘솔·CLI가 공유하는 무로그인 loopback HTTP 경계(`127.0.0.1:8765`), InterOps는 기반 역할 이름이 아니라 발신 `INTEROP_REQUEST`, 발신자별 `0600` 키 HMAC 서명 인증, 수신 허가를 모두 갖춘 Operation 간 교환 경계(C10은 경량 로컬 HTTP 프로필), HermesTrace는 근거 있는 Experience 후보를 받는 외부 Operation입니다(HermesTrace 연동·활성화는 현재 유보) | [[c11]], [[c10]], [[c9]] |
+| **Core 고정값 (`core-adoption.json`) · `OperationKit`** | [core-adoption.json](../../config/core-adoption.json)은 KnowledgeOS가 따르는 정적 `Core` 버전·다이제스트 고정값이고, `OperationKit`은 정적 `Core/` 밖에서 이미 재사용 중인 선택적 보조 패키지(JSON·ExOps·InterOps·Hermes·위키 헬퍼)로 Owner 권한을 대신 갖지 않습니다 | [[architecture]] |
+| **`PROJECT_STATE.md` (유일한 조정 원장)** | `Core/docs/OPERATION_STATE.md` 규칙을 따르는 KnowledgeOS의 유일한 작성 대상 작업 조정 원장입니다. 이 위키의 [[status]]는 그 원장을 투영한 읽기 전용 화면입니다 | [[status]] |
 | **Ollama** | 의미 검색용 임베딩 벡터(기본 `qwen3-embedding:8b-q4_K_M`)를 생성하는 로컬 서버. Owner가 loopback HTTP로 직접 호출합니다 | [[c3]] |
 | **LaunchAgent / `/api/health`** | Owner를 온디맨드 macOS 사용자 서비스(`RunAtLoad`·`KeepAlive` 꺼짐)로 등록하는 방식과, Thin Client·콘솔이 Owner 준비 상태를 판정하는 조회 경로 | [[c11]] |
 

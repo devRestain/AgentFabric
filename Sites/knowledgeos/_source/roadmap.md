@@ -8,11 +8,22 @@
 
 {{state:handoff}}
 
-읽기 쉽게 풀면 세 가지입니다.
+현재 인계 기록은 두 갈래 후속 경계를 가리킵니다.
+
+- **고정 `Sites` 통합 브랜치와 별도 서버 운영 배포:** 일회용 로컬 미리보기 브라우저 확인은 통과했습니다([[E_CORE_0211_WIKI_BROWSER]]). 위 원장의 과거 인계에 적힌 작업 브랜치들을 이제 `sites/knowledgeos`에 모아 관리합니다. 기본 `Sites/worktrees/knowledgeos/` 작업실에서 위키를 계속 갱신하고 이 고정 브랜치의 GitHub PR로 통합합니다. 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 PR 병합과 별개의 명시적 소유자 승인으로 진행합니다([[E_CORE_0211_LIVE_REMOTE_WIKI]]).
+- **이번 채택 범위 밖의 미실행(`not_run`) 운영·외부 항목:** `Runtimes/knowledgeos/.venv`의 Core `0.21.1` 고정 설치와 `States/Operations/knowledgeos/` 수동 호환성 채택(과거 98개 Work·10개 과거 admitted 바인딩·미해결 3개 unknown·Core `0.20.1` Experience 후보 4개 보존)은 완료되었고 Owner는 여전히 중지 상태입니다([[E_CORE_0211_LIVE_BACKUP]], [[E_CORE_0211_LIVE_RUNTIME]], [[E_CORE_0211_LIVE_STATE]], [[E_CORE_0211_LIVE_VERIFY]]). 기존 온디맨드 중지 정책과 C7 예약 정책은 그대로 유지되며, 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 놓친 예약 슬롯·복구·알림이 실행될 수 있습니다. 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Discord·`HermesTrace` 연동([[E_CORE_0211_LIVE_EXTERNAL]])과 Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]])은 새로운 차단 조건이 아니라 이번 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다.
+
+라이브 KnowledgeOS를 다시 가동한 뒤에 이어서 확인할 중지 이전 실사용 항목은 세 가지입니다.
 
 1. **Home·Tasks 화면 확인.** 데일리의 기한 없는 할 일이 실제 Obsidian 보기에서 나타나고, 과거 노트의 `[>]` 이월 항목은 숨겨지는지 확인합니다. 파일 처리와 Discord 전달은 실행 기록이 있지만 최신 보기의 장치 관찰은 남아 있습니다([[E_HOME_TASKS_DEVICE]], [[c12]]).
 2. **열린 정리 제안의 사용자 검토.** 제안을 적용할지 거절할지는 사용자가 결정합니다. 에이전트가 문서를 정비한다는 이유로 대신 결정하지 않습니다([[c6]]).
 3. **관련 노트·선택 질문 문턱 조정.** `related_min_score`, `related_min_probability`, `min_confidence`를 실제 노트 결과와 비교합니다. 각각 벡터 후보 문턱, 관련성 판단 확률 문턱, 선택형 답의 채택 문턱입니다([[c3]], [[c2]]).
+
+## Core 0.21.1 소스·호스트 Runtime·수동 State 호환성 채택 (Owner 중지 유지)
+
+- **소스·위키 정렬 완료:** [core-adoption.json](../../config/core-adoption.json)의 Core `0.21.1` 고정값 갱신, `InterOps`(`/interops/*`)의 발신자별 HMAC 인증·카탈로그 기반 `gateway` 전용 접수 우회 차단·신선도·`ResourceReference` 경계 보완, [PROJECT_STATE.md](../../PROJECT_STATE.md) 원장 정산, 고정 컨테이너 추적·린트·집중 테스트, 독립 `Sites` 워크트리 `knowledgeos` 네임스페이스 빌드·`wiki-check`, 일회용 로컬 미리보기 브라우저 확인이 완료되었습니다([[E_CORE_0211_STATIC]], [[E_CORE_0211_RUNTIME]], [[E_CORE_0211_WIKI_ARTIFACT]], [[E_CORE_0211_WIKI_BROWSER]]).
+- **호스트 Runtime 고정 설치 및 수동 State 호환성 채택 완료:** `0o700`/`0o600` 복구 백업(778개 파일 복원 검증)을 만든 뒤 `Runtimes/knowledgeos/.venv`에 `uv sync --frozen --no-dev`로 로컬 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치했고(기존 서드파티 45개 불변), 실제 `States/Operations/knowledgeos/` 778개 파일을 고쳐 쓰지 않고도 복원 사본에서 98개 Work 컴파일 호환성과 0건의 JSON 오류/미결 인텐트를 확인했습니다([[E_CORE_0211_LIVE_BACKUP]], [[E_CORE_0211_LIVE_RUNTIME]], [[E_CORE_0211_LIVE_STATE]], [[E_CORE_0211_LIVE_VERIFY]]).
+- **분리된 미실행 후속 범위:** 메인 `Sites` PR 통합, 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포, C7 놓친 예약 슬롯 정책을 포함한 Owner 기동, 외부 모델·Discord·`HermesTrace` 활성화, Obsidian GUI·물리 기기 확인은 이 채택과 분리된 미실행 후속 범위입니다.
 
 ## 별도 실행 근거가 필요한 경로
 
@@ -43,13 +54,13 @@ Blueprint §9에 남아 있는 열린 질문입니다.
 
 이는 기능이 없다는 뜻이 아니라 기본값과 도구 선택의 적합성을 평가하는 일입니다. [Blueprint의 열린 질문](../../OBSIDIAN_VAULT_BLUEPRINT.md#9-open-questions-and-follow-ups)이 원본입니다.
 
-## 아직 구현하지 않은 모바일 요청 기능
+## 모바일: 구현된 흐름과 예약된 후속
 
-현재 모바일에서는 Obsidian으로 노트를 쓰고 Working Copy 등으로 동기화합니다. Mac이 그 파일을 받은 뒤 기존 예약 작업이 처리하는 흐름은 사용할 수 있지만, **모바일에 요청 표시를 붙여 KnowledgeOS를 호출하는 아래 경로는 아직 비활성**입니다.
+현재 모바일에서는 Obsidian으로 노트를 쓰고 Working Copy로 동기화합니다. M1의 템플릿·다섯 단축어는 구현과 서명 파일 준비가 되어 있으며, 실제 iPhone·iPad 가져오기와 동작 확인은 별도입니다([[usage]]). Mac이 동기화된 파일을 받은 뒤 기존 예약 작업이 처리하는 흐름과 달리, **모바일 요청 표시로 KnowledgeOS를 호출하는 M2와 GitHub Actions M3는 아직 예약 상태**입니다.
 
-| 후속 기능 | 만들려는 것 | 시작 전에 정할 것 |
+| 항목 | 현재 범위 | 남은 확인·결정 |
 |---|---|---|
-| M1 템플릿·동기화 단축어 | Apple 단축어로 표준 노트를 만들고 Working Copy 동기화를 실행 | 생성 노트가 규격화 계약을 만족하는 인수 기준 |
+| M1 템플릿·동기화 단축어 | 표준 노트 생성과 Working Copy 동기화를 위한 다섯 단축어 구현·서명 파일 준비 | 실제 기기에서 가져오기·생성·받기·보내기 확인; 기존 구현·검증 범위는 [[usage]]와 [[status]] 참조 |
 | M2 Vault를 통한 요청 | `kos_request` 또는 `00_Inbox/Requests/`를 Mac이 읽어 접수 | 기기 간 요청 신원, 중복 방지, 결과 알림 |
 | M3 GitHub Actions | push된 노트의 YAML·충돌·중복 ID를 결정적으로 검사 | 결과 전달 방식; Git 작성자를 늘릴 경우 계약 개정 |
 

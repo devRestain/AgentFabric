@@ -49,18 +49,55 @@ KnowledgeOS 소스 저장소의 `make wiki`와 `make wiki-check`는 이 생성�
 
 원고는 평문 Markdown, `[[page]]`, `{{sources}}`, `{{map}}`을 사용합니다. KnowledgeOS는 선택한 adapter를 통해 `{{acceptance:C1}}`, `{{state:evidence}}`를 추가로 사용합니다. `{{svg:system-map}}`처럼 Operation metadata에서 허용한 그림만 넣습니다. 그림 옆 설명은 같은 흐름을 문장으로 풀어 주어야 합니다. 초록빛 회색 종이, 잉크색 글자, 보라색 링크와 로컬 Pretendard·시스템 글꼴을 사용하며 외부 폰트나 CDN을 읽지 않습니다.
 
-## 독립 worktree와 GitHub PR
+## Operation별 고정 작업실과 GitHub PR
 
-Operation별 원고·metadata·생성 결과가 모두 Sites 안에 있으므로 각 Operation이 독립 worktree에서 자신의 하위 트리만 수정할 수 있습니다. 소유 소스·명세를 사본으로 만들 때에만 명시한 `AGENTFABRIC_ROOT`를 읽습니다.
+KnowledgeOS 위키는 **`sites/knowledgeos` 브랜치와 `Sites/worktrees/knowledgeos/` 작업 폴더를 계속 재사용**합니다. 작은 업데이트마다 브랜치·폴더·PR을 새로 만들지 않습니다. 다른 Operation도 `sites/<id>`와 `Sites/worktrees/<id>/`를 사용합니다.
+
+`Sites/worktrees/`는 `.gitignore`에 포함되는 로컬 작업 공간입니다. 모든 Sites worktree는 기본 Sites 저장소의 이 경로 아래에 만들며 Fabric의 `Tmp/`나 다른 worktree 안에 만들지 않습니다. 각 worktree는 저장소 전체의 작업 사본이지만, 일반 KnowledgeOS PR에서는 `knowledgeos/`만 수정합니다.
 
 ```sh
-git -C /path/to/AgentFabric/Sites worktree add -b sites/knowledgeos /path/to/worktrees/sites-knowledgeos
-cd /path/to/worktrees/sites-knowledgeos
+# 이미 만들어진 KnowledgeOS 작업실에서 계속 작업
+cd /path/to/AgentFabric/Sites/worktrees/knowledgeos
+git status
 make build OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
 make check OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
+make test AGENTFABRIC_ROOT=/path/to/AgentFabric
+
+# 혼자 사용하는 작업실에서 변경을 확인한 뒤 원고·생성 결과를 함께 커밋
+git add knowledgeos/
+git diff --cached --stat
+git commit -m "docs(knowledgeos): 위키 갱신"
+git push -u origin sites/knowledgeos
 ```
 
-`knowledgeos/`의 원고·metadata·생성 결과·파일 manifest를 같은 커밋에 담아 GitHub PR로 제출합니다. 공통 등록이나 표현을 바꾸면 별도 공통 변경으로 전체 생성·검사합니다. 일반 Git/GitHub 리뷰와 merge를 사용하며 별도 작업 조율 서비스를 만들지 않습니다. 원격 저장소 연결·push·PR 생성·merge는 소유자가 수행합니다. 이 구현은 원격 연결을 만들거나 자동 push하지 않습니다.
+`sites/knowledgeos` → `main` PR 하나를 열고, 병합 전의 추가 수정은 같은 브랜치에 push합니다. 추가 커밋은 열린 PR에 자동으로 들어갑니다. 병합 후에도 고정 브랜치를 삭제하지 않습니다. GitHub에서는 **Create a merge commit** 방식을 권장하며, squash·rebase 병합을 했다면 기존 이력과 먼저 조정합니다.
+
+```sh
+# PR이 병합된 다음, 미커밋 변경이 없는 상태에서 다음 주기 준비
+git -C /path/to/AgentFabric/Sites pull --ff-only origin main
+cd /path/to/AgentFabric/Sites/worktrees/knowledgeos
+git fetch origin
+git merge origin/main
+```
+
+다음 업데이트 묶음은 같은 브랜치로 새 PR을 만듭니다. push·PR 병합·운영 서버 배포는 서로 별개이며 자동으로 실행하지 않습니다.
+
+### 병렬 에이전트 작업이 필요할 때만 분리
+
+고정 작업실은 한 통합 담당자만 수정합니다. 병렬 작업자는 현재 `sites/knowledgeos`에서 임시 브랜치를 만들고, 기본 Sites 저장소의 `worktrees/` 아래에 별도 작업실을 둡니다.
+
+```sh
+git -C /path/to/AgentFabric/Sites worktree add \
+  -b task/knowledgeos-example \
+  /path/to/AgentFabric/Sites/worktrees/knowledgeos-example \
+  sites/knowledgeos
+```
+
+임시 브랜치의 검토된 원고 변경은 로컬에서 고정 브랜치로 통합합니다. 같은 파일의 충돌은 원고부터 해결하고, 최종 HTML·검색 색인·manifest는 고정 작업실에서 생성·검사한 뒤 함께 커밋합니다. 임시 브랜치마다 원격 push나 PR을 만들 필요는 없습니다. 작업이 모두 보존되고 미커밋 변경이 없는지 확인한 후 임시 worktree를 정리합니다.
+
+초기 설치에서 고정 브랜치가 없다면 `git fetch origin` 후 `git worktree add -b sites/knowledgeos /path/to/AgentFabric/Sites/worktrees/knowledgeos origin/main`으로 한 번만 만듭니다. 원격에 이미 있다면 `git worktree add --track -b sites/knowledgeos /path/to/AgentFabric/Sites/worktrees/knowledgeos origin/sites/knowledgeos`를 사용합니다. 로컬 브랜치만 이미 있다면 `git worktree add /path/to/AgentFabric/Sites/worktrees/knowledgeos sites/knowledgeos`로 연결합니다.
+
+공통 등록이나 표현을 바꾸면 명시적인 공통 변경으로 전체 생성·검사합니다. 원격 설정·push·PR 생성·merge·원격 브랜치 삭제는 소유자의 명시적 요청으로만 수행합니다.
 
 ## 로컬 제공과 비공개 Tailscale Serve
 
