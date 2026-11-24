@@ -1,32 +1,37 @@
 # OperationKit
 
-Operation이 선택해서 사용하는 작은 Python 공통 라이브러리입니다. 정적인 Core의 일부가 아니며, 별도 데몬·상태 저장소·사용자 계정·로그인 화면을 만들지 않습니다. Python 3.12 이상에서 실행되며 런타임 외부 의존성이 없습니다. 패키지 빌드에만 Hatchling을 사용합니다.
+OperationKit은 AgentFabric 환경을 구성하는 **상위 공급자 계층**이자, 하위 Operation들이 선택해서 소비하는 작고 정적인 Python 공통 라이브러리입니다. 정적인 Core의 일부가 아니며, 별도 데몬·상태 저장소·사용자 계정·로그인 화면·전용 컨테이너 이미지를 만들지 않습니다. Python 3.12 이상에서 실행되며 런타임과 검증 모두 표준 라이브러리만 사용합니다. 패키지 빌드 메타데이터에만 Hatchling을 선언합니다.
 
 ## 내용과 책임
 
 | 모듈 | 제공하는 것 | 제공하지 않는 것 |
 | --- | --- | --- |
-| `canonical` | 기존 Operation과 동일한 canonical JSON, SHA-256 | 새 상태나 다른 해시 규약 |
+| `canonical` | Operation 공통 canonical JSON, SHA-256 | 새 상태나 다른 해시 규약 |
 | `exops` | Req, Router, 로컬 HTTP 서버, Host/Origin·JSON 경계 | 요청을 승인하거나 다른 Owner의 효과를 실행하는 권한 |
 | `sites` | 생성된 `export-manifest.json`에 명시된 파일만 GET/HEAD 제공 | 디렉터리 목록, 소스 원본 전체 공개, State·자격 증명 제공 |
 | `interops` | 크기 제한·HMAC 프레이밍, 단일 Unix socket 교환, 명시적 발신자 grant 검사 | 재시도, 영수증 저장, Experience 구현 |
 | `hermes` | 순수 profile/settings/model route 검증·매핑 | provider 호출, 계정 설정, 설치, ACP 프로세스·세션 |
-| `wiki` | Operation 위키 렌더링과 공통 시각 자료 | 도메인 명세나 위키 원본의 소유권 |
+| `wiki` | 범용 Operation 위키 렌더링과 `SpecificationExtension`·`diagrams` 주입 경계 | 도메인 명세나 위키 원본, 하위 Operation 전용 다이어그램의 소유권 |
+| `wiki_svg` | `SvgCanvas` 및 정적 `wiki.css` 클래스 기반 범용 SVG 레이아웃 기본 요소 | 특정 Operation의 시스템·기능·워크플로 다이어그램 |
 
-KnowledgeOS는 이 패키지를 실제 ExOps 서버, canonical/digest 호출, InterOps 전송, Hermes profile 생성에서 사용합니다. Operation별 route·admission·tool 정책·프로필 저장은 KnowledgeOS에 남습니다. HermesTrace/Experience backend의 구현이나 마이그레이션은 이 변경의 범위가 아닙니다.
+하위 Operation은 ExOps 서버, canonical/digest 호출, InterOps 전송, Hermes profile 생성, 위키 빌드에 이 패키지를 선택적으로 소비할 수 있습니다. Operation별 route·admission·tool 정책·프로필 저장·전용 다이어그램은 해당 Operation 또는 형제 Sites 저장소에 남습니다.
 
-## 설치와 개발
+## 설치와 검증
 
-KnowledgeOS의 `pyproject.toml`은 `../../OperationKit`을 명시적인 로컬 패키지 의존성으로 선언합니다. 실제 실행 환경도 두 저장소를 같은 형제 배치로 두고 **KnowledgeOS 환경에서 `uv sync --frozen`으로 함께 설치**해야 합니다. 테스트의 `PYTHONPATH`만 맞추는 것으로 런타임 설치를 대신하지 않습니다. 기존 실행 중인 환경은 자동으로 바꾸지 않습니다.
+OperationKit은 하위 Operation이나 특정 Docker 이미지 없이 독립적으로 검증됩니다.
 
 ```sh
-# 이미 준비된 Python 3.12.8 / uv 0.8.14 개발 이미지 사용
+# Python 3.12+ 표준 라이브러리(unittest)만으로 전체 검증
 make test
-# 범위를 줄일 때
+
+# 특정 테스트 파일만 실행
 make test TESTS='tests/test_exops.py tests/test_sites.py tests/test_interops.py tests/test_hermes.py'
+
+# 다른 Python 인터프리터 지정
+make test PYTHON=python3.12
 ```
 
-이미지 이름은 `agentfabric-knowledgeos-dev:py3.12.8-uv0.8.14`이며, `KNOWLEDGEOS_DEV_IMAGE`으로 같은 도구 체인의 고정 이미지 digest를 지정할 수 있습니다. 의존성 잠금 갱신과 이미지 재빌드는 KnowledgeOS의 `make lock`, `make image-build`가 담당합니다. 빌드는 KnowledgeOS의 Dockerfile·패키지 선언·lock과 선택한 OperationKit checkout의 패키지 선언·Python 모듈·위키 CSS/JS만 임시 context에 복사해 tar/stdin으로 전달합니다. buildx나 새 호스트 도구는 필요하지 않으며 workspace 전체나 Git·가상환경·State·Runtime을 이미지 빌드에 보내지 않습니다.
+하위 Operation은 `pyproject.toml` 등에서 이 저장소를 로컬 패키지 의존성으로 참조해 설치할 수 있으며, OperationKit은 어떤 하위 Operation에도 역의존하지 않습니다.
 
 ## Sites: 개인 tailnet에서만 보기
 

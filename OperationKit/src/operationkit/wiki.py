@@ -15,13 +15,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
-
-from . import wiki_svg
 
 SOURCE_BASE = "docs/wiki"
 ASSETS = Path(__file__).with_name("wiki_assets")
+
+DiagramRenderer = Callable[[dict[str, Any]], str]
 
 
 @dataclass(frozen=True)
@@ -46,8 +46,15 @@ class WikiConfig:
     public_sources: tuple[str, ...] = ()
     source_base: str = SOURCE_BASE
     extension: SpecificationExtension | None = None
-    diagrams: tuple[str, ...] = ()
+    diagrams: Mapping[str, DiagramRenderer] = field(default_factory=dict)
     purpose_map: tuple[dict[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.diagrams, Mapping) or any(
+            not isinstance(name, str) or not name or not callable(renderer)
+            for name, renderer in self.diagrams.items()
+        ):
+            raise TypeError("diagrams must map nonempty diagram names to callable renderers")
 
     def nav_order(self) -> list[str]:
         return [slug for _, slugs in self.groups for slug in slugs]
@@ -233,7 +240,9 @@ def load_data(config: WikiConfig) -> Data:
             acceptance[current].append((match.group(1), match.group(2)))
             acc_cap[match.group(1)] = current
     if sorted(acceptance, key=lambda c: int(c[1:])) != list(extension.capabilities):
-        raise BuildError(f"CAPABILITIES sections {sorted(acceptance)} differ from the Operation adapter")
+        raise BuildError(
+            f"{extension.acceptance_document} sections {sorted(acceptance)} differ from the Operation adapter"
+        )
 
     trace: dict[str, tuple[list[str], list[str]]] = {}
     for line in texts[extension.trace_document].split("\n"):
@@ -244,15 +253,18 @@ def load_data(config: WikiConfig) -> Data:
             trace[cells[0]] = (re.findall(r"`([^`]+)`", cells[1]), re.findall(r"`([^`]+)`", cells[2]))
 
     records = []
+    state_doc = config.documents[extension.state_document][0]
     for number, line in enumerate(texts[extension.state_document].split("\n"), 1):
         if line.startswith("/"):
             try:
                 records.append(extension.parse_state(line, number))
             except ValueError as error:
-                raise BuildError(f"PROJECT_STATE.md: {error}") from error
+                raise BuildError(f"{state_doc}: {error}") from error
 
     summary = []
-    _, _, lines = section(texts[extension.acceptance_document], "Capability summary", "CAPABILITIES")
+    _, _, lines = section(
+        texts[extension.acceptance_document], "Capability summary", extension.acceptance_document
+    )
     for line in lines:
         if line.startswith("| C"):
             cells = split_cells(line)
@@ -590,13 +602,13 @@ class Renderer:
         if name == "map":
             return self.purpose_map()
         if name == "svg":
-            if arg not in self.site.config.diagrams:
+            renderer = self.site.config.diagrams.get(arg)
+            if renderer is None:
                 raise BuildError(f"diagram is not enabled for this Operation: {arg}")
-            try:
-                svg = wiki_svg.render(arg, self.site.svg_data)
-            except KeyError as error:
-                raise BuildError(f"{self.page.slug}: unknown svg {arg}") from error
-            for href in re.findall(r'href="([a-z0-9]+)\.html"', svg):
+            svg = renderer(self.site.svg_data)
+            if not isinstance(svg, str):
+                raise BuildError(f"{self.page.slug}: diagram {arg} did not return SVG text")
+            for href in re.findall(r'href="([a-z][a-z0-9-]*)\.html"', svg):
                 if href not in self.site.pages:
                     raise BuildError(f"svg {arg}: link to unknown page {href}")
                 if href != self.page.slug:
@@ -608,10 +620,12 @@ class Renderer:
 
     def include(self, arg: str) -> str:
         doc, _, key = arg.partition("#")
-        if doc not in self.site.config.documents or doc in {"TRACE", "STATE"} or not key:
+        ext = self.site.config.extension
+        blocked = {ext.trace_document, ext.state_document} if ext is not None else set()
+        if doc not in self.site.config.documents or doc in blocked or not key:
             raise BuildError(f"{self.page.slug}: bad include {arg}")
         title, level, lines = section(self.site.data.texts[doc], key.strip(), doc)
-        if doc == "CAPABILITIES":
+        if ext is not None and doc == ext.acceptance_document:
             lines = [ACC_RE.sub(lambda m: f"- **[[{m.group(1)}]]** {m.group(2)}", line) for line in lines]
         rel = self.site.config.documents[doc][0]
         authored_level = self.heading_level
@@ -628,6 +642,9 @@ class Renderer:
         rows = self.site.data.acceptance.get(cap)
         if rows is None:
             raise BuildError(f"{self.page.slug}: unknown capability {cap}")
+        ext = self.site.config.extension
+        acc_rel = self.site.config.documents[ext.acceptance_document][0] if ext is not None else ""
+        acc_base = posixpath.dirname(acc_rel) or "."
         out = [
             '<div class="table-wrap"><table class="acceptance">',
             "<thead><tr><th>ID</th><th>인수 예시 (원문)</th><th>구현</th><th>테스트</th></tr></thead><tbody>",
@@ -645,7 +662,7 @@ class Renderer:
                 tests_html = "추적 없음"
             out.append(
                 f'<tr><td class="acc-id"><a class="acc-id" id="{acc}" href="#{acc}">{acc}</a></td>'
-                f'<td class="acc-example">{self.inline(example, base="docs")}</td>'
+                f'<td class="acc-example">{self.inline(example, base=acc_base)}</td>'
                 f'<td class="acc-impl">{impl_html}</td><td class="acc-tests">{tests_html}</td></tr>'
             )
         out.append("</tbody></table></div>")
