@@ -69,6 +69,10 @@
       "owner": "knowledgeos",
       "sha256": "78dc70f2870727d157ba109f19bca68afd02f38dbc2728f3a037558b9656ea61"
     },
+    "knowledgeos/source/config/core-adoption.json.html": {
+      "owner": "knowledgeos",
+      "sha256": "772f1b8602fa1bd62099f96161dd8473c64a73ecca33d3d4fda1a08ffcd12807"
+    },
     "knowledgeos/source/config/jobs.json.html": {
       "owner": "knowledgeos",
       "sha256": "be72a905dbc46f78be58ad1e7346e3237dbcfdabfd159fd14ecf7852a1ff9d7d"
@@ -149,6 +153,10 @@
       "owner": "knowledgeos",
       "sha256": "b220281d2ee82308de069d745ff1e53b0b85e82fb55957f0fb10323bdf576f8f"
     },
+    "knowledgeos/source/src/knowledgeos/core_records.py.html": {
+      "owner": "knowledgeos",
+      "sha256": "8d8e7b0a22ebaf0c71a5e19d8cebc363eb881d629bd8ad6002e265fbaddc3c7b"
+    },
     "knowledgeos/source/src/knowledgeos/engine.py.html": {
       "owner": "knowledgeos",
       "sha256": "a85083e8d99aef34438438f9e0ee07658f9060b647134261b7bdda2d64b2ffdb"
@@ -220,6 +228,10 @@
     "knowledgeos/source/src/knowledgeos/temporal_workflow.py.html": {
       "owner": "knowledgeos",
       "sha256": "fe2afd578fcac5e9fc76d03282f40cbdb8efa27d0912532166b3b77d472b7433"
+    },
+    "knowledgeos/source/src/knowledgeos/vault.py.html": {
+      "owner": "knowledgeos",
+      "sha256": "cae08709f2c3eb50fb6c5793ee7f881f31056bcef2b4f2a0956594fa7d2b784b"
     },
     "knowledgeos/source/thin-client/main.js.html": {
       "owner": "knowledgeos",
