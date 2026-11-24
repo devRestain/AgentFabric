@@ -64,7 +64,7 @@ make check OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
 
 ## 로컬 제공과 비공개 Tailscale Serve
 
-파일은 OperationKit의 **ExOps 정적 내보내기** 구현으로만 제공합니다. `python -m http.server`로 Fabric 루트를 제공하지 않습니다. 정적 전용 서버에는 Owner API나 두 번째 백엔드가 없습니다.
+파일은 OperationKit의 **ExOps 정적 내보내기** 구현으로만 제공합니다. `make serve`는 표준 라이브러리만 쓰는 OperationKit을 호스트 Python 3.12+로 직접 실행하므로 정적 서빙에는 Docker 이미지가 필요하지 않습니다. `python -m http.server`로 Fabric 루트를 제공하지 않으며, 정적 전용 서버에는 Owner API나 두 번째 백엔드가 없습니다.
 
 ```sh
 # 호스트에는 127.0.0.1:8766만 열립니다.
@@ -80,7 +80,7 @@ tailscale serve status
 
 Tailscale Serve의 HTTPS 주소로 같은 비공개 tailnet에서 읽습니다. 접근 대상은 tailnet 정책으로 정하며 **Funnel이나 공개 인터넷 배포는 사용하지 않습니다.** 로그인·토큰 입력 체계는 추가하지 않습니다. 위 명령은 안내일 뿐 여기서 Serve, 서비스, 네트워크를 활성화하지 않습니다.
 
-컨테이너 안의 `0.0.0.0:8766`은 Docker 포트 전달용 바인딩이고, 호스트 공개 포트는 `127.0.0.1`로 제한됩니다. `PORT`를 바꾸면 Serve의 목적지 포트도 같이 바꿉니다. 특정 소유자만 제공하려면 `OPERATION=knowledgeos`를 줄 수 있으며, 이 경우 다른 소유자·허브는 제공되지 않아 전체 AgentFabric 탐색은 사용할 수 없습니다. 전체 사이트 열람에는 범위를 생략합니다. 생성·merge 뒤 파일 목록을 다시 읽도록 **이 정적 서버만** 재시작하며 Operation Owner를 재시작할 필요는 없습니다.
+정적 서버는 호스트의 `127.0.0.1:$(PORT)` 루프백에만 직접 바인딩합니다. `PYTHON` 변수로 Python 실행 파일을 바꿀 수 있으며, `PORT`를 바꾸면 Serve의 목적지 포트도 같이 바꿉니다. 특정 소유자만 제공하려면 `OPERATION=knowledgeos`를 줄 수 있으며, 이 경우 다른 소유자·허브는 제공되지 않아 전체 AgentFabric 탐색은 사용할 수 없습니다. 전체 사이트 열람에는 범위를 생략합니다. 생성·merge 뒤 파일 목록을 다시 읽도록 **이 정적 서버만** 재시작하며 Operation Owner를 재시작할 필요는 없습니다.
 
 ## 확인 범위
 

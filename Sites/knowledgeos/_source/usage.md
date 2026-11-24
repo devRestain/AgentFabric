@@ -122,7 +122,7 @@ Obsidian에서 오늘 데일리 노트(`10_Journal/Daily/YYYY-MM-DD.md`)를 **�
 - **System One (`gpt-6-luna`)**: Owner가 OpenAI Decisions API에 직접 보내는 선택형 판단 서비스입니다(규격화 규칙 9, `system_one` 팀원 도구, 관련 노트 거르기, 문서 관리 상태 제안, 자유 요청 사전 거름). `api_key_file`(Git·Vault 밖 `0600` 파일)이 없거나 실패해도 모든 기능은 System One 없이 동작하던 대로 이어집니다. `GET /api/health`의 `system_one`이 `ready`인지로 확인할 수 있습니다.
 - **Hermes 모델 경로**: 현재 `config/roles.json`은 `classifier`·`linker`·`connector`에 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`에 `openai-codex/gpt-6.1-sol`을 지정하며 추론 노력은 모두 `high`입니다. 한 모델 단계는 하나의 Temporal Activity 안에서 끝나야 하며 기본 시간 제한은 120초(실제 호스트 `owner.json`은 600초)입니다([[architecture]]).
 - **Discord 알림 (`kos-ops`)**: 매일 07:00 할 일 알림(이름만), 매일 08:00 검토 요약(볼 것이 있을 때만), 즉시 알림(Vault 충돌과 해결 안 된 효과·액션 결과 불명만). Discord는 발송 전용이라 답장·반응으로 승인이나 명령을 받지 않습니다([[c8]]).
-- **모바일**: 현재 모바일 전용 KnowledgeOS는 없습니다. iPhone·iPad에서는 Obsidian과 기존 Working Copy Pro 흐름으로 문서를 동기화합니다. Mac의 Owner가 켜져 있을 때만 기존 예약 작업이 받은 변경을 처리합니다. 단축어·모바일 요청 후속(M1~M3)은 [[roadmap]]을 보세요.
+- **모바일**: KnowledgeOS Owner의 모바일 런타임은 없습니다. iPhone·iPad에서는 Obsidian과 기존 Working Copy Pro 흐름으로 문서를 동기화하고, Mac의 Owner가 켜져 있을 때만 기존 예약 작업이 받은 변경을 처리합니다. M1의 다섯 단축어(캡처·음성·오늘·받기·보내기)는 기존 Obsidian URL과 Working Copy native intent를 사용하며 새 파이프라인을 만들지 않습니다. M2 모바일 요청과 M3 GitHub Actions는 [[roadmap]]의 예약 후속입니다.
 
 ### 자유롭게 꾸미는 iPhone 설정
 
@@ -150,11 +150,17 @@ Notebook Navigator 추가만으로 기존 QuickAdd·Today·Note Toolbar를 교�
 
 **입력**은 코어 고유 노트 생성으로 타임스탬프 이름의 Inbox 노트를 열어 기본 편집기에서 작성합니다. 제목에 QuickAdd·Templater 실행 구문을 넣는 입력은 거부하며, 본문은 QuickAdd Capture를 거치지 않습니다. Mac의 기존 생성 명령은 바뀌지 않습니다.
 
-**오늘 / Today**는 `T10_Daily.md`를 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있으면 수정 없이 엽니다. Templater 새 파일 자동 실행과 모바일 코어 Daily Notes는 계속 끄므로 외부 문서가 자동으로 템플릿 코드로 실행되거나 Daily에 원시 구문이 남는 우회를 피합니다. Tasks는 `#task`와 이월된 `[>]`의 `NON_TASK` 구분을 유지하며, 시작 화면은 `Home.md`가 아닌 `Mobile.md`입니다.
+**오늘 / Today**는 `T10_Daily.md`를 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있으면 수정 없이 엽니다. Templater 새 파일 자동 실행은 폰과 Mac 모두 끄므로 Git으로 들어온 외부 문서가 자동으로 템플릿 코드로 실행되지 않습니다. Mac의 기존 Daily Note 버튼과 `Mod+Shift+E` 단축키는 폰과 같은 QuickAdd Today를 호출하고, Core Daily Notes 직접 생성은 Templater를 자동 실행하지 않습니다. Core Daily Notes를 직접 호출하는 외부 호출자는 이 전환 밖입니다. 모바일 코어 Daily Notes도 끄며, Tasks는 `#task`와 이월된 `[>]`의 `NON_TASK` 구분을 유지하고 시작 화면은 `Home.md`가 아닌 `Mobile.md`입니다.
+
+#### 캡처·오늘·동기화 단축어와 서명 배포
+
+`KOS 캡처`와 `KOS 음성`은 공유 입력이나 받아쓰기를 고정 capture frontmatter 뒤의 원문으로 넣고 `obsidian://new`로 엽니다. QuickAdd Capture나 Templater로 본문을 재해석하지 않습니다. `KOS 오늘`은 `obsidian://quickadd?vault=…&choice=Today`를 사용하고 `obsidian://daily`를 사용하지 않습니다. `KOS 받기`는 확인 뒤 native Working Copy pull을 호출하고 오류 문자열이 있으면 멈춘 뒤 저장소 상태를 엽니다. `KOS 보내기`는 staged 파일 이름과 커밋 메시지를 확인하고 staged만 commit한 뒤 push하며, 오류 문자열을 확인하고 빈 push 결과를 완료로 표시하지 않습니다. 다섯 단축어 모두 iPhone/iPad 기기 확인을 먼저 통과해야 합니다. `KOS 캡처`의 실제 frontmatter는 `tests/test_mobile_automation.py::test_actual_capture_frontmatter_is_std7_unchanged`에서 공개 C2 `standardize.preview`로 STD-7 무변경을 확인합니다.
+
+Operation의 `build_shortcuts.py`가 생성 원본입니다. Mac에서 `shortcuts sign --mode anyone`으로 서명한 파일을 Vault `99_System/Shortcuts/`에 두고 기존 GitHub–Working Copy로 전달합니다. 서명은 정의만 Apple에 전송하므로 민감 정보를 넣지 않습니다. 현재 다섯 파일이 준비되었으며 폰 1회 가져오기가 필요합니다. 폰에서는 Working Copy에서 각 파일을 한 번 열어 Shortcuts로 가져오고, 가져오기 질문에서 KnowledgeOS Vault 이름과 Working Copy 저장소 이름을 확인합니다. 저장소 이름이 `KnowledgeHub`가 아니면 동기화 메뉴의 `Git 상태` URI도 함께 바꿉니다. 기존 AppleScript note opener는 Today 생성 경로가 아니며, M2 모바일 요청과 M3 GitHub Actions는 예약 상태입니다.
 
 #### 노트에 맞춰 바뀌는 하단 툴바
 
-폰과 태블릿에서 **홈 · 오늘 · 새노트 · 문맥별 동작 · 찾기**의 다섯 자리를 유지합니다. Note Toolbar는 폴더보다 먼저 노트의 기존 `type`을 읽으므로 노트를 옮겨도 알맞은 툴바가 따라옵니다. 노트에 새 속성을 추가하거나 내용을 바꾸지 않습니다.
+폰과 태블릿에서 기존 네 버튼의 위치와 선택을 유지하고 다섯 번째 **동기화** 메뉴를 덧붙입니다. 메뉴는 **받기·보내기·Git 상태**를 제공하며, 동기화 툴바 자체는 별도 행으로 표시하지 않습니다. **Git 상태** URI는 기본 `KnowledgeHub` Working Copy 저장소를 가리키므로 저장소 이름이 다르면 이 URI도 바꾸거나 키가 없는 상태 열기를 사용합니다. Note Toolbar는 폴더보다 먼저 노트의 기존 `type`을 읽으므로 노트를 옮겨도 알맞은 툴바가 따라옵니다. 노트에 새 속성을 추가하거나 내용을 바꾸지 않습니다.
 
 - **capture**에서는 포착함을 열어 다음에 처리할 입력을 봅니다.
 - **daily·project**에서는 할 일 대시보드로 이동합니다.
