@@ -231,7 +231,7 @@
     },
     "knowledgeos/wiki/assets/search-index.js": {
       "owner": "knowledgeos",
-      "sha256": "155c453aa4e17fde73ae353dd8d9e553772afd89ac53f5820fd0ca6c4871675b"
+      "sha256": "f7b0d8e51168faf096d51d17c3388806df2e6cd0047967f0ca921954d4a572da"
     },
     "knowledgeos/wiki/assets/wiki.css": {
       "owner": "knowledgeos",
@@ -311,7 +311,7 @@
     },
     "knowledgeos/wiki/usage.html": {
       "owner": "knowledgeos",
-      "sha256": "4d1c38dfc10b45615d06ea84628fec40a4873412e74ae6ce3083507451335538"
+      "sha256": "1993297543de15a6e5065f08341153e65d987caa84229180fac3fbc11c519a0e"
     }
   }
 }
