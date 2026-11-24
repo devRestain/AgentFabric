@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>README.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e1ac082c69425dd904544ca1e0d67b8efa4fab2762ccd9bf3f25270bb24f2e41</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
+<p>SHA-256 <code>129339ad82e25851ff3906083fb009382d2977b99967f487deeb8b92b58bb1ab</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
 
 KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 다시 쓸 수 있는 형태로 정리·축적하고, 축적된 생각으로 사고를 강화하는 AgentFabric Operation입니다.
 
@@ -39,9 +39,11 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 <span id="소유와-경계"></span>## 소유와 경계
 
 - 이 디렉터리는 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
-- State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 loopback(`127.0.0.1`)에만 바인딩합니다.
-- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다.
+- State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 KnowledgeOS 소유자가 선택한 로컬 정책에 따라 별도 로그인·토큰 없이 loopback(`127.0.0.1`)에만 바인딩하며, 문서 작업은 Obsidian 네이티브 경계에 두고 `frontend/` 브라우저 관리 콘솔은 선택 표면으로 유지합니다.
+- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다. Core `0.21.1`에 맞춘 소스 정렬과 `Runtimes/knowledgeos/.venv` 고정 설치·`States/Operations/knowledgeos/` 수동 호환성 채택은 기존 이력·미해결 기록·과거 고정값을 덮어쓰지 않으며, 기존 소유자 선택 온디맨드 중지 정책과 C7 예약 설정을 그대로 유지하고 이번 채택 범위에서는 Owner를 기동하지 않았습니다.
+- 다른 Operation과의 InterOps 요청·수신은 기반 역할 이름만으로 자동 허용되지 않으며, 발신 측의 명시적 `INTEROP_REQUEST` 권한, 발신자별 `0600` 자격 증명 서명 인증, 수신 측의 Gateway 허용이 모두 있을 때만 처리합니다.
 - 실행 기록과 결과는 Temporal 서버에 보존되지만, Work의 소유와 판단은 KnowledgeOS가 가집니다.
+- 작업 조정 상태의 유일한 원본 원장은 `Core/docs/OPERATION_STATE.md` 기준의 [PROJECT_STATE.md](PROJECT_STATE.md)이며, 별도 상태 문서를 추가하지 않습니다.
 
 <span id="사용"></span>## 사용
 
@@ -60,6 +62,34 @@ make wiki-check                  # KnowledgeOS 범위의 신선도·인수/상�
 
 위키는 [작성 철학](../../Sites/knowledgeos/wiki/philosophy.html)에 따라 실제 입력에서 결과까지의 구현 선택을 자연어로 설명합니다. 처리 순서와 기본값은 현재 코드·설정으로 확인하며, 구현 근거와 실제 실행 관찰을 구별합니다. Sites의 문서 변경은 독립 worktree의 GitHub PR로 리뷰·병합하며, 소유 Operation의 명세·코드 근거는 명시한 AgentFabric 소스 경로에서만 읽습니다.
 
+<span id="iphone용-obsidian-설정"></span>### iPhone용 Obsidian 설정
+
+`Vaults/KnowledgeHub/.obsidian-phone/`은 MacBook에서 관리하는 현재 iPhone용 Obsidian 설정의 기준 위치이며, `config/obsidian-mobile/profile/`에는 같은 구성을 재현하는 참조 프리셋을 유지합니다. 자동 업데이터나 새 동기화 파이프라인은 없습니다. `.obsidian-phone/` 트리 전체를 기존 GitHub–Working Copy Pro로 동기화하고 공통 `.DS_Store`·임시 파일 제외만 유지하므로 workspace·캐시도 생성되면 동기화될 수 있습니다. Mac appearance JSON·테마·플러그인 원본·다른 프로필·Mac용 Git 무시 규칙은 그대로이며, Mac 프로필에서는 Home/Mobile용 `knowledgeos-home` 스타일시트 내용만 승인되어 바뀌었습니다. Vault의 `Home.md`·`Mobile.md`는 아래 대시보드 내용으로 갱신되었습니다. 새 업데이터·빌드·동기화 파이프라인은 없습니다.
+
+`Home.md`와 `Mobile.md`는 Obsidian Reading View에서 Markdown·Core Bases·Tasks만으로 동작하는 대시보드입니다. Home은 할 일·대기 제안·Inbox, 전체 폭 프로젝트, 열린 질문·읽는 중인 자료, 30일 방치 아이디어의 일곱 구획을 유지하고, Mobile은 설명 없이 할 일·Inbox·읽기 전용 AI 검토(제안과 보고서)·진행 중 프로젝트·전체 목록 순서로 시작하며, 16px 본문과 44×44 동작을 씁니다. 작은 목록은 limit이 있는 추가 compact Base view를 쓰고, 각 구획의 링크는 원래 full view나 dashboard를 엽니다. 스타일 원본은 `99_System/CSS/dashboard.css`이며 같은 `knowledgeos-home` 사본이 실제 Mac/폰 스니펫과 참조 프리셋에 있습니다. `mobile-toolbar`는 폰의 다섯 자리 툴바용으로 폰에만 남습니다. 기존 다섯 자리 툴바와 일곱 QuickAdd 명령은 그대로입니다. 폰 소스와 실제 appearance는 `[mobile-toolbar, knowledgeos-home]`을 켭니다. 프로필 준비와 Mac 렌더링은 실제 iPhone 실행·원격 전달과 별개입니다.
+
+1. 기존에 쓰던 모바일 설정이 있다면 전환 전에 백업합니다. `.obsidian-mac`은 대상이 아닙니다.
+2. Mac에서 평소 쓰는 기존 Git 동기화 절차로 변경을 GitHub에 push한 뒤, iPhone Working Copy Pro에서 평소대로 pull합니다. 숨김 폴더(`.obsidian-phone`)가 iOS 파일 앱에 직접 보이지 않아도 정상이며, 새 디렉터리 연결을 만들지 않고 기존 Working Copy 워크플로를 그대로 씁니다.
+3. iPhone Obsidian에서 **Settings → Files and links → Override config folder**를 `.obsidian-phone`으로 지정하고 앱을 다시 불러옵니다(커뮤니티 플러그인 허용 필요 시 확인). 시작 화면은 `Mobile.md`이며, 하단에는 **홈 · 오늘 · 새노트 · 문맥별 동작 · 찾기**가 표시됩니다.
+4. **새노트**에서 QuickAdd의 **입력 · 아이디어 · 질문 · 지식 · 자료 · 프로젝트 · Today**를 고릅니다. 입력은 타임스탬프 이름의 Inbox 노트를 열어 기본 편집기로 작성합니다. 다섯 유형은 제목 한 번만 묻고 기존 템플릿으로 만들며, 별칭은 빈 목록으로 시작합니다. 실행 구문이 든 제목은 거부하고 기존 노트는 덮어쓰지 않습니다.
+5. 노트의 `type`에 따라 네 번째 버튼이 바뀝니다. 노트를 다른 폴더로 옮겨도 종류별 툴바가 유지되며, 알 수 없는 종류도 공통 툴바를 사용합니다.
+
+| 현재 노트 | 네 번째 버튼 |
+|---|---|
+| 일반·홈 | 입력 |
+| capture | 포착함 |
+| daily·project | 할일 |
+| idea | 질문 만들기 |
+| question·source | 지식 만들기 |
+| knowledge | 자료 만들기 |
+| AI 검토 폴더의 분류되지 않은 노트 | 검토함 |
+
+**오늘 / Today**는 신뢰된 `T10_Daily.md`만 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있으면 수정 없이 엽니다. 새 Daily에 원시 Templater 문법이 남지 않는지 확인합니다. Tasks는 기존 `#task`와 이월된 `[&gt;]`의 `NON_TASK` 구분을 유지합니다.
+
+폰 프로필의 `mobile-toolbar` CSS 스니펫은 버튼의 최소 터치 영역을 44×44px로 늘립니다. 좁은 화면에서는 라벨을 숨기지 않고 두 줄로 배치될 수 있으며, Mac 프로필에는 폰 전용 `mobile-toolbar`를 추가하지 않고 공유 `knowledgeos-home` 사본만 Home/Mobile에 적용합니다.
+
+원격 Git 조작, iPhone 설정 변경, Apple 단축어 설치와 Mac Owner 기동은 자동으로 수행하지 않습니다. 이는 사용자 선택 설정 유지보수이며 Owner 런타임의 플러그인 관리가 아닙니다. 플러그인 5개(QuickAdd·Note Toolbar·Templater·Tasks·Homepage)는 그대로 유지합니다. 제목·본문을 실행 구문으로 재해석하는 QuickAdd Capture와 Mac 캡처 매크로를 사용하지 않으며, Templater의 **새 파일 자동 실행**과 모바일 코어 **Daily Notes**도 계속 끕니다. 외부 단축어가 필요하면 코어 `obsidian://daily` 대신 `obsidian://quickadd?choice=Today`를 사용하고, 다른 Vault가 열려 있다면 `vault=KnowledgeHub`도 지정합니다.
+
 <span id="모바일에서-위키-읽기"></span>### 모바일에서 위키 읽기
 
 위키는 휴대폰 브라우저에서도 읽을 수 있습니다. 좁은 화면에서는 검색창이 별도 줄을 쓰고 본문은 화면 폭에 맞춥니다. 넓은 표·코드는 영역 안에서 가로 스크롤하며, 그림은 **그림 크게 보기 / 그림 전체 보기**로 전환합니다.
@@ -73,6 +103,15 @@ make wiki-check                  # KnowledgeOS 범위의 신선도·인수/상�
 ```sh
 make test TESTS=&quot;$(make -s trace-check | tail -n 1)&quot;
 ```
+
+호스트 Runtime(`Runtimes/knowledgeos/.venv`)을 Core 고정값과 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
+
+```sh
+UV_PROJECT_ENVIRONMENT=/path/to/Runtimes/knowledgeos/.venv \
+  uv sync --project /path/to/Operations/KnowledgeOS --frozen --no-dev
+```
+
+일반적인 Owner 시작(예: Thin Client의 **Owner 시작** 또는 `launchctl kickstart`)은 `startup_delay_minutes` 경과 후 꺼져 있던 동안 놓친 예약 슬롯(C7)·복구·알림을 실행할 수 있으며, 기존 온디맨드·C7 예약 정책을 유지한 채 이번 비활성 설치·호환성 채택에서는 Owner 기동을 수행하지 않았습니다.
 
 Owner 실행과 유지보수 CLI(`python -m knowledgeos.cli` 또는 설치된 `knowledgeos`):
 

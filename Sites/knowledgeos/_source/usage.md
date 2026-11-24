@@ -120,7 +120,46 @@ Obsidian에서 오늘 데일리 노트(`10_Journal/Daily/YYYY-MM-DD.md`)를 **�
 - **System One (`gpt-6-luna`)**: Owner가 OpenAI Decisions API에 직접 보내는 선택형 판단 서비스입니다(규격화 규칙 9, `system_one` 팀원 도구, 관련 노트 거르기, 문서 관리 상태 제안, 자유 요청 사전 거름). `api_key_file`(Git·Vault 밖 `0600` 파일)이 없거나 실패해도 모든 기능은 System One 없이 동작하던 대로 이어집니다. `GET /api/health`의 `system_one`이 `ready`인지로 확인할 수 있습니다.
 - **Hermes 모델 경로**: 현재 `config/roles.json`은 `classifier`·`linker`·`connector`에 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`에 `openai-codex/gpt-6.1-sol`을 지정하며 추론 노력은 모두 `high`입니다. 한 모델 단계는 하나의 Temporal Activity 안에서 끝나야 하며 기본 시간 제한은 120초(실제 호스트 `owner.json`은 600초)입니다([[architecture]]).
 - **Discord 알림 (`kos-ops`)**: 매일 07:00 할 일 알림(이름만), 매일 08:00 검토 요약(볼 것이 있을 때만), 즉시 알림(Vault 충돌과 해결 안 된 효과·액션 결과 불명만). Discord는 발송 전용이라 답장·반응으로 승인이나 명령을 받지 않습니다([[c8]]).
-- **모바일**: 현재 모바일 전용 KnowledgeOS는 없습니다. iPhone·iPad에서는 Obsidian과 Working Copy로 GitHub에 동기화해 쓰면 Mac의 Owner가 받아서 규격화·정리하며, Discord의 `obsidian://` 링크는 모바일에서도 열립니다. 단축어·모바일 요청 후속(M1~M3)은 [[roadmap]]을 보세요.
+- **모바일**: 현재 모바일 전용 KnowledgeOS는 없습니다. iPhone·iPad에서는 Obsidian과 기존 Working Copy Pro 흐름으로 문서를 동기화합니다. Mac의 Owner가 켜져 있을 때만 기존 예약 작업이 받은 변경을 처리합니다. 단축어·모바일 요청 후속(M1~M3)은 [[roadmap]]을 보세요.
+
+### 맥북에서 관리하는 iPhone 설정
+
+현재 모바일 설정은 Vault의 `.obsidian-phone/`에서 맥북으로 관리하고, `config/obsidian-mobile/profile/`에는 참조 프리셋을 유지합니다. 별도 업데이터는 없습니다. 폴더 전체가 기존 GitHub–Working Copy Pro 동기화 대상이며 공통 `.DS_Store`·임시 파일 제외만 유지하므로 workspace·캐시도 생성되면 동기화될 수 있습니다. Mac appearance JSON·테마·플러그인 원본·다른 프로필·Mac용 무시 규칙은 그대로이며, Mac 프로필에서는 승인된 Home/Mobile 스타일시트 내용만 바뀌었습니다. Vault의 `Home.md`·`Mobile.md`는 아래 대시보드 내용으로 갱신되었습니다.
+
+기존 Mac 동기화로 변경을 GitHub에 올리고 iPhone Working Copy에서 pull한 뒤, iPhone Obsidian의 **Settings → Files and links → Override config folder**를 `.obsidian-phone`으로 지정하고 앱을 다시 불러옵니다. 기존 모바일 설정은 전환 전에 백업합니다. 로컬 파일 배치와 Git 추적 가능 여부는 원격 전송·iPhone 실제 적용과 다르며, 새 동기화 파이프라인이나 디렉터리 연결은 만들지 않습니다.
+
+#### 새 노트 만들기
+
+하단 **새노트**는 QuickAdd 선택 목록을 엽니다. **아이디어·질문·지식·자료·프로젝트**는 제목 한 번만 물은 뒤 기존 Vault 템플릿을 렌더링합니다. 별칭은 빈 목록으로 시작하므로 모바일에서 YAML이나 별칭을 따로 입력할 필요가 없습니다. 프로젝트에는 허브 노트와 `Working/`·`Artifacts/` 폴더를 준비하고, 같은 이름의 기존 노트는 덮어쓰지 않습니다.
+
+**입력**은 코어 고유 노트 생성으로 타임스탬프 이름의 Inbox 노트를 열어 기본 편집기에서 작성합니다. 제목에 QuickAdd·Templater 실행 구문을 넣는 입력은 거부하며, 본문은 QuickAdd Capture를 거치지 않습니다. Mac의 기존 생성 명령은 바뀌지 않습니다.
+
+**오늘 / Today**는 `T10_Daily.md`를 명시적으로 렌더링해 `10_Journal/Daily/YYYY-MM-DD.md`를 만들며, 이미 있으면 수정 없이 엽니다. Templater 새 파일 자동 실행과 모바일 코어 Daily Notes는 계속 끄므로 외부 문서가 자동으로 템플릿 코드로 실행되거나 Daily에 원시 구문이 남는 우회를 피합니다. Tasks는 `#task`와 이월된 `[>]`의 `NON_TASK` 구분을 유지하며, 시작 화면은 `Home.md`가 아닌 `Mobile.md`입니다.
+
+#### 노트에 맞춰 바뀌는 하단 툴바
+
+폰과 태블릿에서 **홈 · 오늘 · 새노트 · 문맥별 동작 · 찾기**의 다섯 자리를 유지합니다. Note Toolbar는 폴더보다 먼저 노트의 기존 `type`을 읽으므로 노트를 옮겨도 알맞은 툴바가 따라옵니다. 노트에 새 속성을 추가하거나 내용을 바꾸지 않습니다.
+
+- **capture**에서는 포착함을 열어 다음에 처리할 입력을 봅니다.
+- **daily·project**에서는 할 일 대시보드로 이동합니다.
+- **idea**에서는 질문을, **question·source**에서는 지식을, **knowledge**에서는 자료를 새로 만듭니다. 현재 노트를 수정하거나 자동 연결하지 않으며, 새 노트의 연결은 편집기에서 작성합니다.
+- 알려진 종류가 아닌 **AI 검토 폴더** 노트에는 검토함을, 그 외에는 일반 입력 버튼을 제공합니다. 공통 매핑은 중첩 폴더까지 포함합니다.
+
+홈은 `Mobile.md`, 찾기는 코어 Quick Switcher이며 Mac에는 이 툴바가 표시되지 않습니다. 모바일용 AI 실행·제안 적용·거절·Owner 시작 버튼은 추가하지 않습니다. 실제 기기에서는 앱을 다시 불러온 뒤 노트 종류별 전환, 제목 입력 취소, 기존 노트 보존과 Daily 렌더링을 확인합니다.
+
+폰 소스와 실제 `.obsidian-phone`의 `appearance.json`은 `mobile-toolbar`와 `knowledgeos-home`을 켭니다. `mobile-toolbar`는 다섯 자리 하단 툴바의 실제 누르는 요소를 최소 **44×44px**로 늘리며, 라벨을 숨기거나 가로로 넘기지 않고 두 줄로 배치될 수 있습니다. `knowledgeos-home`은 Home/Mobile의 16px 본문, 범위형 44×44 동작과 노트 폭 기반 배치를 맡습니다. 플러그인 원본·Mac appearance JSON·Mac 테마는 바꾸지 않습니다.
+
+이 구성은 소유자가 명시적으로 선택한 설정 유지보수입니다. KnowledgeOS Owner 런타임이 Git 명령을 실행하거나 `.obsidian*/`·기기 로컬 경로에 쓰는 기능을 추가하지 않으며, Apple 단축어 설치·모바일 요청 접수·제안 적용·원격 API도 추가하지 않습니다. 소스 범위는 [모바일 계약](../../OBSIDIAN_VAULT_BLUEPRINT.md#35-mobile), 검증·기기 적용 상태는 [[status]]에서 구분합니다.
+
+### Home과 Mobile 대시보드
+
+`Home.md`와 `Mobile.md`는 별도 앱이 아니라 Obsidian Reading View가 frontmatter와 Markdown checkbox를 읽어 그리는 작업 화면입니다. Home은 할 일·대기 제안·Inbox, 전체 폭 진행 프로젝트, 열린 질문·읽는 중인 자료, 30일 방치 아이디어의 일곱 구획을 유지합니다. Mobile은 설명문 없이 할 일·Inbox·읽기 전용 AI 검토·진행 중 프로젝트·전체 목록 순서로 이어집니다. AI 검토는 원래 Queue 포함 규칙대로 제안과 report를 함께 보여 주며 적용·거절·Owner 시작 버튼은 두지 않습니다.
+
+각 구획은 Obsidian native 기능으로 입력을 고르고 출력을 만듭니다. Tasks query는 완료 여부와 기한·데일리 범위로 고르고 due·priority로 정렬한 뒤 Home 6·Mobile 5로 제한하며 count·backlink·tag는 숨깁니다. Bases의 추가 compact view는 Home 3(아이디어 2), Mobile 5이며, 원래 Home Projects의 Now view는 5를 유지합니다. 결과는 Obsidian이 직접 그리며 빈 결과를 예시 행으로 채우지 않습니다. 각 구획 제목의 링크는 바꾸지 않은 원래 full Base view나 dashboard를 열어 전체 목록으로 이어집니다.
+
+스타일 원본은 `99_System/CSS/dashboard.css`입니다. 같은 `knowledgeos-home` 사본을 실제 Mac 스니펫 `.obsidian-mac/snippets/`, 폰 스니펫 `.obsidian-phone/snippets/`, 참조 프리셋 `config/obsidian-mobile/profile/snippets/`에 두고 모든 규칙을 두 노트에만 한정합니다. `@container`는 앱 viewport가 아니라 실제 노트 폭을 따르므로 좁은 분할 창에서도 같은 파일이 동작합니다. `mobile-toolbar`는 폰의 다섯 자리 하단 툴바와 44×44px 동작에만 남고, `knowledgeos-home`은 16px 본문과 범위형 44×44 동작을 맡습니다. 기존 다섯 자리 툴바와 일곱 QuickAdd 명령은 그대로입니다. 폰 소스와 실제 appearance는 `[mobile-toolbar, knowledgeos-home]`을 켭니다. 새 업데이터·빌드·동기화 파이프라인은 없습니다.
+
+이 화면들은 Obsidian 안에서만 읽고 쓰며, 프로필 준비와 Mac 렌더링은 실제 iPhone 런타임·원격 전달과 별개입니다. 이 화면들은 Owner 시작·제공자 호출·Discord 전송·동기화를 새로 수행하지 않습니다.
 
 ## 4. 문제가 생겼을 때
 
