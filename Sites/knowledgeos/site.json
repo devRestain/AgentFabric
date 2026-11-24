@@ -150,6 +150,7 @@
     "config/capabilities/C7.json",
     "config/capabilities/C8.json",
     "config/capabilities/C9.json",
+    "config/core-adoption.json",
     "config/jobs.json",
     "config/roles.json",
     "docs/CAPABILITIES.md",
@@ -170,6 +171,7 @@
     "src/knowledgeos/capabilities/c8_notify.py",
     "src/knowledgeos/capabilities/c9_learning.py",
     "src/knowledgeos/cli.py",
+    "src/knowledgeos/core_records.py",
     "src/knowledgeos/engine.py",
     "src/knowledgeos/evidence.py",
     "src/knowledgeos/exops.py",
@@ -188,6 +190,7 @@
     "src/knowledgeos/system_one.py",
     "src/knowledgeos/temporal_runtime.py",
     "src/knowledgeos/temporal_workflow.py",
+    "src/knowledgeos/vault.py",
     "thin-client/main.js"
   ]
 }

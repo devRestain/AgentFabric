@@ -4,23 +4,45 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/capabilities/c10_gateway.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>d60480ca52da53a28a8c8edd05c9a4f94546fc208b82a70793dbb77274c28de2</code></p><pre><code>&quot;&quot;&quot;C10: authorized local InterOps intake and policy-bounded keyword exports.&quot;&quot;&quot;
+<p>SHA-256 <code>64bfba056aa1da6c60f637ec3dc06f57c20e355f397c6994fb946abd6302d9f1</code></p><pre><code>&quot;&quot;&quot;C10: authenticated compact local InterOps intake and policy-bounded keyword exports.
+
+Compact local HTTP profile over the Owner loopback boundary (not a full Core
+InterOpsEnvelope wire adapter): each authorized peer requires an explicit owner grant
+and a private 0600 32-byte credential file loaded via ``operationkit.interops.load_secret``.
+Callers authenticate with an HMAC-SHA256 proof binding method, route and canonical JSON
+body; body ``sender_operation_id`` alone never authenticates an Operation.
+&quot;&quot;&quot;
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from operationkit.canonical import canonical, digest
+from operationkit.interops import load_secret, sender_grant
 
 from ..notes import UUID4_RE, parse, render_scalar
 from ..policy import DEFAULT_POLICY, approved, effective
-from operationkit.canonical import digest
-from operationkit.interops import sender_grant
-
 from ..util import iso, new_id, new_uuid
+from ..vault import resource_reference
 from . import Done, Refused, WorkDraft
 
 CAPABILITY = &quot;C10&quot;
+INTAKE_ROUTE = &quot;/interops/intake&quot;
+QUERY_ROUTE = &quot;/interops/query&quot;
+SENDER_HEADER = &quot;x-interops-sender&quot;
+SIGNATURE_HEADER = &quot;x-interops-signature&quot;
 IDENTIFIER = re.compile(r&quot;[a-z][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)*&quot;)
+TIMESTAMP_RE = re.compile(
+    r&quot;\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})&quot;
+)
+SIGNATURE_RE = re.compile(r&quot;hmac-sha256:[0-9a-f]{64}&quot;)
 PURPOSES = (&quot;status&quot;, &quot;consultation&quot;, &quot;domain_task&quot;, &quot;experience_submission&quot;, &quot;human_control&quot;)
+DEFAULT_TTL_SECONDS = 300
+MAX_TTL_SECONDS = 43200
 
 
 def register(reg):
@@ -28,18 +50,134 @@ def register(reg):
     # A static Owner effect, not a new autonomous/model role.
     reg.officer(&quot;Owner&quot;, prepare_capture, finish_capture)
     reg.check(&quot;gateway.capture_valid&quot;, check_capture)
-    reg.route(&quot;POST&quot;, &quot;/interops/intake&quot;, intake)
-    reg.route(&quot;POST&quot;, &quot;/interops/query&quot;, query)
+    reg.route(&quot;POST&quot;, INTAKE_ROUTE, intake)
+    reg.route(&quot;POST&quot;, QUERY_ROUTE, query)
 
 
 def error_record(code, message):
     return {&quot;code&quot;: code, &quot;message&quot;: message[:512], &quot;retry_disposition&quot;: &quot;never&quot;}
 
 
+def _error_status(error: dict[str, Any]) -&gt; int:
+    return 400 if error.get(&quot;code&quot;) == &quot;INVALID_PAYLOAD&quot; else 403
+
+
+def sign_request(secret: bytes, method: str, route: str, body: dict[str, Any]) -&gt; str:
+    &quot;&quot;&quot;HMAC-SHA256 binding HTTP method, route path and canonical JSON body.&quot;&quot;&quot;
+    payload = canonical({&quot;method&quot;: method, &quot;route&quot;: route, &quot;body&quot;: body})
+    return &quot;hmac-sha256:&quot; + hmac.new(secret, payload, hashlib.sha256).hexdigest()
+
+
+def _load_peer_secret(grant: Any) -&gt; bytes | None:
+    if not isinstance(grant, dict):
+        return None
+    credential = grant.get(&quot;credential_file&quot;)
+    if not isinstance(credential, str) or not credential or not Path(credential).is_absolute():
+        return None
+    try:
+        return load_secret(Path(credential))
+    except (OSError, ValueError):
+        return None
+
+
+def authenticate(
+    owner,
+    sender_header: Any,
+    signature: Any,
+    method: str,
+    route: str,
+    body: dict[str, Any],
+) -&gt; tuple[str | None, dict[str, str] | None]:
+    &quot;&quot;&quot;Verify per-sender HMAC before any gateway State write.&quot;&quot;&quot;
+    if not isinstance(sender_header, str) or len(sender_header) &gt; 64 or not IDENTIFIER.fullmatch(sender_header):
+        return None, error_record(&quot;UNAUTHENTICATED&quot;, &quot;Authenticated InterOps sender identity is required&quot;)
+    if body.get(&quot;sender_operation_id&quot;) != sender_header:
+        return None, error_record(&quot;FORBIDDEN&quot;, &quot;Authenticated sender does not match sender_operation_id&quot;)
+    if not isinstance(signature, str) or not SIGNATURE_RE.fullmatch(signature):
+        return None, error_record(&quot;UNAUTHENTICATED&quot;, &quot;Signed InterOps authentication is required&quot;)
+    operations = owner.setting(CAPABILITY, &quot;authorized_operations&quot;, {})
+    grant = operations.get(sender_header) if isinstance(operations, dict) else None
+    secret = _load_peer_secret(grant)
+    if secret is None:
+        return None, error_record(&quot;UNAUTHENTICATED&quot;, &quot;Operation has no valid local InterOps credential&quot;)
+    expected = sign_request(secret, method, route, body)
+    if not hmac.compare_digest(signature, expected):
+        return None, error_record(&quot;UNAUTHENTICATED&quot;, &quot;InterOps request signature is invalid&quot;)
+    return sender_header, None
+
+
+def _parse_timestamp(value: Any) -&gt; datetime | None:
+    if not isinstance(value, str) or len(value) &gt; 40 or not TIMESTAMP_RE.fullmatch(value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _max_ttl(owner) -&gt; int:
+    configured = owner.setting(CAPABILITY, &quot;max_ttl_seconds&quot;, MAX_TTL_SECONDS)
+    if type(configured) is int and 1 &lt;= configured &lt;= MAX_TTL_SECONDS:
+        return configured
+    return MAX_TTL_SECONDS
+
+
+def _default_ttl(owner) -&gt; int:
+    maximum = _max_ttl(owner)
+    configured = owner.setting(CAPABILITY, &quot;default_ttl_seconds&quot;, DEFAULT_TTL_SECONDS)
+    if type(configured) is int and 1 &lt;= configured &lt;= maximum:
+        return configured
+    return min(DEFAULT_TTL_SECONDS, maximum)
+
+
+def check_freshness(owner, body: dict[str, Any]) -&gt; dict[str, str] | None:
+    issued = _parse_timestamp(body[&quot;issued_at&quot;])
+    if issued is None:
+        return error_record(&quot;INVALID_PAYLOAD&quot;, &quot;issued_at must be an ISO-8601 timestamp with offset&quot;)
+    maximum = _max_ttl(owner)
+    ttl = body.get(&quot;ttl_seconds&quot;, _default_ttl(owner))
+    if type(ttl) is not int or not 1 &lt;= ttl &lt;= maximum:
+        return error_record(&quot;INVALID_PAYLOAD&quot;, f&quot;ttl_seconds must be an integer between 1 and {maximum}&quot;)
+    now = owner.clock.now()
+    if issued &gt; now:
+        return error_record(&quot;INVALID_PAYLOAD&quot;, &quot;issued_at cannot be in the future&quot;)
+    if now &gt;= issued + timedelta(seconds=ttl):
+        return error_record(&quot;EXPIRED&quot;, &quot;InterOps request lifetime has ended&quot;)
+    return None
+
+
+def _validate_common_fields(body: dict[str, Any]) -&gt; str | None:
+    if &quot;recipient_operation_id&quot; in body:
+        recipient = body[&quot;recipient_operation_id&quot;]
+        if not isinstance(recipient, str) or len(recipient) &gt; 64 or not IDENTIFIER.fullmatch(recipient):
+            return &quot;invalid recipient_operation_id&quot;
+    if &quot;scope&quot; in body:
+        scope = body[&quot;scope&quot;]
+        if not isinstance(scope, str) or not scope.strip() or len(scope) &gt; 256:
+            return &quot;invalid scope&quot;
+    if &quot;ttl_seconds&quot; in body:
+        ttl = body[&quot;ttl_seconds&quot;]
+        if type(ttl) is not int or not 1 &lt;= ttl &lt;= MAX_TTL_SECONDS:
+            return &quot;invalid ttl_seconds&quot;
+    if &quot;hop_count&quot; in body:
+        hop = body[&quot;hop_count&quot;]
+        if type(hop) is not int or hop &lt; 0:
+            return &quot;invalid hop_count&quot;
+    return None
+
+
 def validate_envelope(body):
-    required = {&quot;message_id&quot;, &quot;sender_operation_id&quot;, &quot;idempotency_key&quot;, &quot;purpose&quot;, &quot;issued_at&quot;, &quot;payload&quot;, &quot;export_policy&quot;}
-    if set(body) != required:
-        return &quot;intake requires exactly message_id, sender_operation_id, idempotency_key, purpose, issued_at, payload and export_policy&quot;
+    required = {
+        &quot;message_id&quot;, &quot;sender_operation_id&quot;, &quot;idempotency_key&quot;,
+        &quot;purpose&quot;, &quot;issued_at&quot;, &quot;payload&quot;, &quot;export_policy&quot;,
+    }
+    optional = {&quot;recipient_operation_id&quot;, &quot;scope&quot;, &quot;ttl_seconds&quot;, &quot;hop_count&quot;}
+    if not required &lt;= set(body) or set(body) - (required | optional):
+        return (
+            &quot;intake requires message_id, sender_operation_id, idempotency_key, purpose, &quot;
+            &quot;issued_at, payload and export_policy&quot;
+        )
     for key in (&quot;message_id&quot;, &quot;sender_operation_id&quot;):
         value = body[key]
         maximum = 64 if key == &quot;sender_operation_id&quot; else 96
@@ -50,25 +188,59 @@ def validate_envelope(body):
         return &quot;invalid idempotency_key&quot;
     if body[&quot;purpose&quot;] not in PURPOSES:
         return &quot;invalid purpose&quot;
-    issued = body[&quot;issued_at&quot;]
-    if not isinstance(issued, str) or len(issued) &gt; 40 or not re.fullmatch(r&quot;\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})&quot;, issued):
+    if _parse_timestamp(body[&quot;issued_at&quot;]) is None:
         return &quot;issued_at must be an ISO-8601 timestamp with offset&quot;
-    try:
-        datetime.fromisoformat(issued)
-    except ValueError:
-        return &quot;invalid issued_at&quot;
+    common_error = _validate_common_fields(body)
+    if common_error:
+        return common_error
     payload = body[&quot;payload&quot;]
-    if not isinstance(payload, dict) or not {&quot;title&quot;, &quot;text&quot;} &lt;= set(payload) or set(payload) - {&quot;title&quot;, &quot;text&quot;, &quot;capture_kind&quot;, &quot;source_url&quot;}:
+    if (
+        not isinstance(payload, dict)
+        or not {&quot;title&quot;, &quot;text&quot;} &lt;= set(payload)
+        or set(payload) - {&quot;title&quot;, &quot;text&quot;, &quot;capture_kind&quot;, &quot;source_url&quot;}
+    ):
         return &quot;payload requires title and text; only capture_kind and source_url are optional&quot;
     for field, maximum in ((&quot;title&quot;, 200), (&quot;text&quot;, 16384), (&quot;source_url&quot;, 2048)):
-        if field in payload and (not isinstance(payload[field], str) or not payload[field].strip() or len(payload[field].encode(&quot;utf-8&quot;)) &gt; maximum):
+        if field in payload and (
+            not isinstance(payload[field], str)
+            or not payload[field].strip()
+            or len(payload[field].encode(&quot;utf-8&quot;)) &gt; maximum
+        ):
             return f&quot;invalid payload {field}&quot;
     if payload.get(&quot;capture_kind&quot;, &quot;text&quot;) not in (&quot;text&quot;, &quot;link&quot;, &quot;voice&quot;, &quot;image&quot;):
         return &quot;invalid capture_kind&quot;
     export = body[&quot;export_policy&quot;]
-    if not isinstance(export, dict) or set(export) != {&quot;git_sync_allowed&quot;} or not isinstance(export[&quot;git_sync_allowed&quot;], bool):
+    if (
+        not isinstance(export, dict)
+        or set(export) != {&quot;git_sync_allowed&quot;}
+        or not isinstance(export[&quot;git_sync_allowed&quot;], bool)
+    ):
         return &quot;export_policy requires boolean git_sync_allowed&quot;
     return None
+
+
+def validate_query(body):
+    required = {&quot;sender_operation_id&quot;, &quot;purpose&quot;, &quot;query&quot;, &quot;issued_at&quot;}
+    optional = {
+        &quot;request_id&quot;, &quot;recipient_operation_id&quot;, &quot;scope&quot;, &quot;ttl_seconds&quot;,
+        &quot;hop_count&quot;, &quot;max_results&quot;, &quot;max_excerpt_chars&quot;,
+    }
+    if not required &lt;= set(body) or set(body) - (required | optional):
+        return &quot;Query requires sender_operation_id, purpose, issued_at and bounded nonempty query&quot;
+    sender = body.get(&quot;sender_operation_id&quot;)
+    if not isinstance(sender, str) or len(sender) &gt; 64 or not IDENTIFIER.fullmatch(sender):
+        return &quot;invalid sender_operation_id&quot;
+    if &quot;request_id&quot; in body:
+        req_id = body[&quot;request_id&quot;]
+        if not isinstance(req_id, str) or len(req_id) &gt; 96 or not IDENTIFIER.fullmatch(req_id):
+            return &quot;invalid request_id&quot;
+    if body.get(&quot;purpose&quot;) not in PURPOSES:
+        return &quot;invalid purpose&quot;
+    if not isinstance(body.get(&quot;query&quot;), str) or not body[&quot;query&quot;].strip() or len(body[&quot;query&quot;]) &gt; 1024:
+        return &quot;Query requires bounded nonempty query&quot;
+    if _parse_timestamp(body.get(&quot;issued_at&quot;)) is None:
+        return &quot;issued_at must be an ISO-8601 timestamp with offset&quot;
+    return _validate_common_fields(body)
 
 
 def request_id(body):
@@ -83,34 +255,67 @@ def ensure_record(owner, gateway_id, body, kind):
                 from ..owner import Conflict
                 raise Conflict(gateway_id)
             return existing
-        record = {&quot;gateway_id&quot;: gateway_id, &quot;kind&quot;: kind, &quot;digest&quot;: digest(body),
-                  &quot;received_at&quot;: iso(owner.clock.now()), &quot;decisions&quot;: [], &quot;error&quot;: None}
+        record = {
+            &quot;gateway_id&quot;: gateway_id, &quot;kind&quot;: kind, &quot;digest&quot;: digest(body),
+            &quot;received_at&quot;: iso(owner.clock.now()), &quot;decisions&quot;: [], &quot;error&quot;: None,
+        }
         owner.store.put(&quot;gateway&quot;, gateway_id, record)
         return record
 
 
-def authorization(owner, body, action):
+def authorization(owner, sender, body, action, *, check_expiry=True):
+    if sender == owner.config.operation_id:
+        return None, error_record(&quot;SCOPE_DENIED&quot;, &quot;Cross-Operation request sender must differ from recipient&quot;)
+    if &quot;recipient_operation_id&quot; in body and body[&quot;recipient_operation_id&quot;] != owner.config.operation_id:
+        return None, error_record(&quot;SCOPE_DENIED&quot;, &quot;Recipient operation does not match this Operation&quot;)
+    if body.get(&quot;hop_count&quot;, 0) &gt; 1:
+        return None, error_record(&quot;HOP_LIMIT&quot;, &quot;InterOps request exceeds the one-hop bound&quot;)
     operations = owner.setting(CAPABILITY, &quot;authorized_operations&quot;, {})
-    grant, code = sender_grant(operations, body[&quot;sender_operation_id&quot;], action, body[&quot;purpose&quot;])
+    grant, code = sender_grant(operations, sender, action, body[&quot;purpose&quot;])
     if code is not None:
-        message = f&quot;Operation is not authorized for {action}&quot; if code == &quot;FORBIDDEN&quot; else &quot;Purpose is not authorized&quot;
+        message = (
+            f&quot;Operation is not authorized for {action}&quot; if code == &quot;FORBIDDEN&quot; else &quot;Purpose is not authorized&quot;
+        )
         return None, error_record(code, message)
+    if _load_peer_secret(grant) is None:
+        return None, error_record(&quot;UNAUTHENTICATED&quot;, &quot;Operation has no valid local InterOps credential&quot;)
+    scope = body.get(&quot;scope&quot;, action)
+    allowed_scopes = grant.get(&quot;scopes&quot;)
+    if allowed_scopes is not None:
+        if not isinstance(allowed_scopes, (list, tuple)) or scope not in allowed_scopes:
+            return None, error_record(&quot;SCOPE_DENIED&quot;, &quot;Scope is not authorized&quot;)
+    elif scope != action:
+        return None, error_record(&quot;SCOPE_DENIED&quot;, &quot;Scope is not authorized&quot;)
+    if check_expiry:
+        freshness_error = check_freshness(owner, body)
+        if freshness_error is not None:
+            return None, freshness_error
     if action == &quot;intake&quot; and not body[&quot;export_policy&quot;][&quot;git_sync_allowed&quot;]:
         return None, error_record(&quot;FORBIDDEN&quot;, &quot;Export policy forbids storage in a Git-synchronized Vault&quot;)
     return grant, None
 
 
-def decide(owner, gateway_id, body, action, stage):
-    grant, error = authorization(owner, body, action)
-    decision = {&quot;action&quot;: &quot;submit&quot; if action == &quot;intake&quot; else &quot;export&quot;, &quot;decision&quot;: &quot;deny&quot; if error else &quot;allow&quot;,
-                &quot;policy_revision&quot;: owner.catalog.version(CAPABILITY),
-                &quot;principal_id&quot;: &quot;operation/&quot; + body[&quot;sender_operation_id&quot;], &quot;purpose&quot;: body[&quot;purpose&quot;],
-                &quot;reason_code&quot;: error[&quot;code&quot;] if error else &quot;AUTHORIZED&quot;, &quot;resource_kind&quot;: &quot;vault&quot;,
-                &quot;resource_owner_operation_id&quot;: owner.config.operation_id, &quot;scope&quot;: action,
-                &quot;stage&quot;: stage, &quot;observed_at&quot;: iso(owner.clock.now())}
+def decide(owner, gateway_id, sender, body, action, stage, *, check_expiry=True):
+    grant, error = authorization(owner, sender, body, action, check_expiry=check_expiry)
+    principal = (grant.get(&quot;principal_id&quot;) if isinstance(grant, dict) else None) or (&quot;operation.&quot; + sender)
+    decision = {
+        &quot;action&quot;: &quot;submit&quot; if action == &quot;intake&quot; else &quot;export&quot;,
+        &quot;decision&quot;: &quot;deny&quot; if error else &quot;allow&quot;,
+        &quot;policy_revision&quot;: owner.catalog.version(CAPABILITY),
+        &quot;principal_id&quot;: principal,
+        &quot;purpose&quot;: body[&quot;purpose&quot;],
+        &quot;reason_code&quot;: error[&quot;code&quot;] if error else &quot;AUTHORIZED&quot;,
+        &quot;resource_kind&quot;: &quot;vault&quot;,
+        &quot;resource_owner_operation_id&quot;: owner.config.operation_id,
+        &quot;scope&quot;: body.get(&quot;scope&quot;, action),
+        &quot;stage&quot;: stage,
+        &quot;observed_at&quot;: iso(owner.clock.now()),
+    }
+
     def change(record):
         record[&quot;decisions&quot;].append(decision)
         record[&quot;error&quot;] = error
+
     owner.store.update(&quot;gateway&quot;, gateway_id, change)
     return grant, error
 
@@ -120,44 +325,75 @@ def intake(owner, req):
     invalid = validate_envelope(body)
     if invalid:
         return 400, {&quot;error&quot;: error_record(&quot;INVALID_PAYLOAD&quot;, invalid)}
+    sender, auth_error = authenticate(
+        owner,
+        req.headers.get(SENDER_HEADER),
+        req.headers.get(SIGNATURE_HEADER),
+        req.method,
+        INTAKE_ROUTE,
+        body,
+    )
+    if auth_error or sender is None:
+        return 403, {&quot;status&quot;: &quot;refused&quot;, &quot;error&quot;: auth_error}
     gateway_id = request_id(body)
     ensure_record(owner, gateway_id, body, &quot;intake&quot;)
     # Replays return the committed receipt rather than repeating a write or policy effect.
-    _, error = authorization(owner, body, &quot;intake&quot;)
+    _, error = authorization(owner, sender, body, &quot;intake&quot;, check_expiry=True)
     if error:
-        decide(owner, gateway_id, body, &quot;intake&quot;, &quot;boundary&quot;)
-        return 403, {&quot;gateway_id&quot;: gateway_id, &quot;status&quot;: &quot;refused&quot;, &quot;error&quot;: error}
-    receipt, created = owner.submit({&quot;request_id&quot;: gateway_id, &quot;command&quot;: &quot;gateway.intake&quot;, &quot;params&quot;: {&quot;envelope&quot;: body}},
-                                    actor=&quot;operation/&quot; + body[&quot;sender_operation_id&quot;])
+        decide(owner, gateway_id, sender, body, &quot;intake&quot;, &quot;boundary&quot;, check_expiry=True)
+        return _error_status(error), {&quot;gateway_id&quot;: gateway_id, &quot;status&quot;: &quot;refused&quot;, &quot;error&quot;: error}
+    receipt, created = owner.submit(
+        {
+            &quot;request_id&quot;: gateway_id,
+            &quot;command&quot;: &quot;gateway.intake&quot;,
+            &quot;params&quot;: {&quot;envelope&quot;: body, &quot;signature&quot;: req.headers[SIGNATURE_HEADER]},
+        },
+        actor=&quot;operation/&quot; + sender,
+    )
     return (202 if created else 200), receipt
 
 
 def admit_intake(adm):
     body = adm.params[&quot;envelope&quot;]
+    signature = adm.params[&quot;signature&quot;]
     invalid = validate_envelope(body)
     if invalid:
         raise Refused(invalid)
-    if adm.actor != &quot;operation/&quot; + body[&quot;sender_operation_id&quot;] or adm.request_id != request_id(body):
+    if not adm.actor.startswith(&quot;operation/&quot;):
         raise Refused(&quot;Gateway sender and stable request identity must match the envelope&quot;)
+    actor_sender = adm.actor.split(&quot;/&quot;, 1)[1]
+    if actor_sender != body[&quot;sender_operation_id&quot;] or adm.request_id != request_id(body):
+        raise Refused(&quot;Gateway sender and stable request identity must match the envelope&quot;)
+    sender, auth_error = authenticate(adm.owner, actor_sender, signature, &quot;POST&quot;, INTAKE_ROUTE, body)
+    if auth_error or sender is None:
+        return Done(status=&quot;refused&quot;, outcome={&quot;error&quot;: auth_error}, notice=auth_error[&quot;message&quot;])
     ensure_record(adm.owner, adm.request_id, body, &quot;intake&quot;)
-    _, error = decide(adm.owner, adm.request_id, body, &quot;intake&quot;, &quot;admission&quot;)
+    _, error = decide(adm.owner, adm.request_id, sender, body, &quot;intake&quot;, &quot;admission&quot;, check_expiry=True)
     if error:
         return Done(status=&quot;refused&quot;, outcome={&quot;error&quot;: error}, notice=error[&quot;message&quot;])
-    return WorkDraft(mode=&quot;intake&quot;, params={&quot;envelope&quot;: body})
+    return WorkDraft(mode=&quot;intake&quot;, params={&quot;envelope&quot;: body, &quot;signature&quot;: signature})
 
 
 def prepare_capture(ctx):
     body = ctx.params[&quot;envelope&quot;]
     payload = body[&quot;payload&quot;]
     received = ctx.owner.store.get(&quot;gateway&quot;, ctx.work[&quot;request_id&quot;])[&quot;received_at&quot;]
-    fields = {&quot;id&quot;: new_uuid(), &quot;type&quot;: &quot;capture&quot;, &quot;status&quot;: &quot;unprocessed&quot;, &quot;created&quot;: received,
-              &quot;ai_policy&quot;: DEFAULT_POLICY, &quot;title&quot;: payload[&quot;title&quot;],
-              &quot;captured_from&quot;: &quot;operation/&quot; + body[&quot;sender_operation_id&quot;], &quot;capture_kind&quot;: payload.get(&quot;capture_kind&quot;, &quot;text&quot;),
-              &quot;kos_provenance&quot;: body[&quot;message_id&quot;], &quot;kos_provenance_sender&quot;: body[&quot;sender_operation_id&quot;],
-              &quot;kos_provenance_received_at&quot;: received}
+    fields = {
+        &quot;id&quot;: new_uuid(), &quot;type&quot;: &quot;capture&quot;, &quot;status&quot;: &quot;unprocessed&quot;, &quot;created&quot;: received,
+        &quot;ai_policy&quot;: DEFAULT_POLICY, &quot;title&quot;: payload[&quot;title&quot;],
+        &quot;captured_from&quot;: &quot;operation/&quot; + body[&quot;sender_operation_id&quot;],
+        &quot;capture_kind&quot;: payload.get(&quot;capture_kind&quot;, &quot;text&quot;),
+        &quot;kos_provenance&quot;: body[&quot;message_id&quot;], &quot;kos_provenance_sender&quot;: body[&quot;sender_operation_id&quot;],
+        &quot;kos_provenance_received_at&quot;: received,
+    }
     if &quot;source_url&quot; in payload:
         fields[&quot;source_url&quot;] = payload[&quot;source_url&quot;]
-    text = &quot;---\n&quot; + &quot;&quot;.join(f&quot;{key}: {render_scalar(value)}\n&quot; for key, value in fields.items()) + &quot;---\n&quot; + payload[&quot;text&quot;]
+    text = (
+        &quot;---\n&quot;
+        + &quot;&quot;.join(f&quot;{key}: {render_scalar(value)}\n&quot; for key, value in fields.items())
+        + &quot;---\n&quot;
+        + payload[&quot;text&quot;]
+    )
     title = re.sub(r&#x27;[\\/:*?&quot;&lt;&gt;|\x00-\x1f\x7f]&#x27;, &quot;-&quot;, payload[&quot;title&quot;]).strip(&quot; .&quot;)[:100] or &quot;Capture&quot;
     return {&quot;path&quot;: f&quot;00_Inbox/{title}.md&quot;, &quot;blob&quot;: ctx.put_blob(text.encode(&quot;utf-8&quot;))}
 
@@ -165,63 +401,121 @@ def prepare_capture(ctx):
 def check_capture(ctx, artifact):
     note = parse(artifact[&quot;path&quot;], ctx.blob(artifact[&quot;blob&quot;]))
     body = ctx.params[&quot;envelope&quot;]
-    ok = (note.valid and bool(UUID4_RE.fullmatch(note.data.get(&quot;id&quot;, &quot;&quot;))) and note.type == &quot;capture&quot;
-          and note.status == &quot;unprocessed&quot; and note.body == body[&quot;payload&quot;][&quot;text&quot;]
-          and note.data.get(&quot;captured_from&quot;) == &quot;operation/&quot; + body[&quot;sender_operation_id&quot;]
-          and note.data.get(&quot;ai_policy&quot;) == DEFAULT_POLICY)
-    return [{&quot;target&quot;: None, &quot;verdict&quot;: &quot;satisfied&quot; if ok else &quot;unmet&quot;, &quot;reason&quot;: &quot;Capture preserves intake and default policy&quot;}]
+    ok = (
+        note.valid and bool(UUID4_RE.fullmatch(note.data.get(&quot;id&quot;, &quot;&quot;))) and note.type == &quot;capture&quot;
+        and note.status == &quot;unprocessed&quot; and note.body == body[&quot;payload&quot;][&quot;text&quot;]
+        and note.data.get(&quot;captured_from&quot;) == &quot;operation/&quot; + body[&quot;sender_operation_id&quot;]
+        and note.data.get(&quot;ai_policy&quot;) == DEFAULT_POLICY
+    )
+    return [{
+        &quot;target&quot;: None,
+        &quot;verdict&quot;: &quot;satisfied&quot; if ok else &quot;unmet&quot;,
+        &quot;reason&quot;: &quot;Capture preserves intake and default policy&quot;,
+    }]
 
 
 def finish_capture(ctx, artifact):
-    _, error = decide(ctx.owner, ctx.work[&quot;request_id&quot;], ctx.params[&quot;envelope&quot;], &quot;intake&quot;, &quot;effect&quot;)
+    body = ctx.params[&quot;envelope&quot;]
+    signature = ctx.params.get(&quot;signature&quot;)
+    sender, auth_error = authenticate(
+        ctx.owner, body[&quot;sender_operation_id&quot;], signature, &quot;POST&quot;, INTAKE_ROUTE, body
+    )
+    if auth_error or sender is None:
+        return Done(status=&quot;refused&quot;, outcome={&quot;error&quot;: auth_error}, notice=auth_error[&quot;message&quot;])
+    _, error = decide(
+        ctx.owner, ctx.work[&quot;request_id&quot;], sender, body, &quot;intake&quot;, &quot;effect&quot;, check_expiry=False
+    )
     if error:
         return Done(status=&quot;refused&quot;, outcome={&quot;error&quot;: error}, notice=error[&quot;message&quot;])
     path = ctx.create(artifact[&quot;path&quot;], ctx.blob(artifact[&quot;blob&quot;]))
-    ctx.owner.store.update(&quot;gateway&quot;, ctx.work[&quot;request_id&quot;], lambda record: record.update(path=path, work_id=ctx.work_id))
+    ctx.owner.store.update(
+        &quot;gateway&quot;, ctx.work[&quot;request_id&quot;], lambda record: record.update(path=path, work_id=ctx.work_id)
+    )
     return Done(outcome={&quot;path&quot;: path}, notice=&quot;Captured submission in &quot; + path)
 
 
 def query(owner, req):
     body = req.body or {}
-    if (set(body) - {&quot;sender_operation_id&quot;, &quot;purpose&quot;, &quot;query&quot;, &quot;max_results&quot;, &quot;max_excerpt_chars&quot;}
-            or not isinstance(body.get(&quot;sender_operation_id&quot;), str) or not IDENTIFIER.fullmatch(body[&quot;sender_operation_id&quot;])
-            or body.get(&quot;purpose&quot;) not in PURPOSES or not isinstance(body.get(&quot;query&quot;), str)
-            or not body[&quot;query&quot;].strip() or len(body[&quot;query&quot;]) &gt; 1024):
-        return 400, {&quot;error&quot;: error_record(&quot;INVALID_PAYLOAD&quot;, &quot;Query requires sender_operation_id, purpose and bounded nonempty query&quot;)}
+    invalid = validate_query(body)
+    if invalid:
+        return 400, {&quot;error&quot;: error_record(&quot;INVALID_PAYLOAD&quot;, invalid)}
+    sender, auth_error = authenticate(
+        owner,
+        req.headers.get(SENDER_HEADER),
+        req.headers.get(SIGNATURE_HEADER),
+        req.method,
+        QUERY_ROUTE,
+        body,
+    )
+    if auth_error or sender is None:
+        return 403, {&quot;error&quot;: auth_error}
     gateway_id = new_id(&quot;gateway-query&quot;)
+    correlation_id = body.get(&quot;request_id&quot;) or gateway_id
     ensure_record(owner, gateway_id, body, &quot;query&quot;)
-    grant, error = decide(owner, gateway_id, body, &quot;query&quot;, &quot;admission&quot;)
+    grant, error = decide(owner, gateway_id, sender, body, &quot;query&quot;, &quot;admission&quot;, check_expiry=True)
     if error:
-        return 403, {&quot;gateway_id&quot;: gateway_id, &quot;error&quot;: error}
+        return _error_status(error), {
+            &quot;gateway_id&quot;: gateway_id, &quot;correlation_id&quot;: correlation_id, &quot;error&quot;: error,
+        }
     limits = {}
     for key, hard_maximum in ((&quot;max_results&quot;, 100), (&quot;max_excerpt_chars&quot;, 160)):
         maximum = grant.get(key)
         requested = body.get(key, maximum)
-        if (type(maximum) is not int or maximum &lt; 1 or type(requested) is not int or requested &lt; 1):
-            return 400, {&quot;error&quot;: error_record(&quot;INVALID_PAYLOAD&quot;, &quot;Positive integer result and excerpt limits are required&quot;)}
+        if type(maximum) is not int or maximum &lt; 1 or type(requested) is not int or requested &lt; 1:
+            return 400, {
+                &quot;error&quot;: error_record(&quot;INVALID_PAYLOAD&quot;, &quot;Positive integer result and excerpt limits are required&quot;)
+            }
         limits[key] = min(requested, maximum, hard_maximum)
     admitted = {}
+
     def exportable(doc):
         if not approved(doc.policy):
             return False
         admitted[doc.path] = doc.sha
         return True
+
     found = owner.index.keyword(body[&quot;query&quot;], audience=&quot;role&quot;, allow=exportable, limit=limits[&quot;max_results&quot;])
-    _, error = decide(owner, gateway_id, body, &quot;query&quot;, &quot;effect&quot;)
+    _, error = decide(owner, gateway_id, sender, body, &quot;query&quot;, &quot;effect&quot;, check_expiry=False)
     if error:
-        return 403, {&quot;gateway_id&quot;: gateway_id, &quot;error&quot;: error}
+        return _error_status(error), {
+            &quot;gateway_id&quot;: gateway_id, &quot;correlation_id&quot;: correlation_id, &quot;error&quot;: error,
+        }
     results = []
     for item in found[&quot;results&quot;]:
         current = owner.vault.read(item[&quot;path&quot;])
-        if (current is None or current.sha != admitted.get(item[&quot;path&quot;]) or current.conflict or current.type in (&quot;report&quot;, &quot;proposal&quot;)
-                or not approved(effective(current))):
+        if (
+            current is None
+            or current.sha != admitted.get(item[&quot;path&quot;])
+            or current.conflict
+            or current.type in (&quot;report&quot;, &quot;proposal&quot;)
+            or not approved(effective(current))
+        ):
             continue
         lines = current.text.splitlines()
         # A fresh policy check must not disclose stale indexed bytes after an edit.
         if current.title != item[&quot;title&quot;] or not 0 &lt; item[&quot;line&quot;] &lt;= len(lines):
             continue
         excerpt = lines[item[&quot;line&quot;] - 1].strip()[:limits[&quot;max_excerpt_chars&quot;]]
-        results.append({&quot;title&quot;: current.title, &quot;path&quot;: item[&quot;path&quot;], &quot;line&quot;: item[&quot;line&quot;],
-                        &quot;locator&quot;: {&quot;path&quot;: item[&quot;path&quot;], &quot;line&quot;: item[&quot;line&quot;]}, &quot;excerpt&quot;: excerpt})
-    owner.store.update(&quot;gateway&quot;, gateway_id, lambda record: record.update(result_count=len(results), limits=limits))
-    return {&quot;status&quot;: &quot;ok&quot;, &quot;gateway_id&quot;: gateway_id, &quot;results&quot;: results}</code></pre></main></body></html>
+        results.append({
+            &quot;title&quot;: current.title,
+            &quot;path&quot;: item[&quot;path&quot;],
+            &quot;line&quot;: item[&quot;line&quot;],
+            &quot;locator&quot;: {&quot;path&quot;: item[&quot;path&quot;], &quot;line&quot;: item[&quot;line&quot;]},
+            &quot;excerpt&quot;: excerpt,
+            &quot;resource_reference&quot;: resource_reference(item[&quot;path&quot;], current, effective(current)),
+        })
+    scope = body.get(&quot;scope&quot;, &quot;query&quot;)
+    owner.store.update(
+        &quot;gateway&quot;,
+        gateway_id,
+        lambda record: record.update(correlation_id=correlation_id, result_count=len(results), limits=limits),
+    )
+    return {
+        &quot;status&quot;: &quot;ok&quot;,
+        &quot;gateway_id&quot;: gateway_id,
+        &quot;correlation_id&quot;: correlation_id,
+        &quot;recipient_operation_id&quot;: owner.config.operation_id,
+        &quot;purpose&quot;: body[&quot;purpose&quot;],
+        &quot;scope&quot;: scope,
+        &quot;results&quot;: results,
+    }</code></pre></main></body></html>

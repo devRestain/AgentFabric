@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/exops.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>d3bccb2275b612f5cfef12a49a06c0e4914ce301af9020b0841f1830911be187</code></p><pre><code>&quot;&quot;&quot;KnowledgeOS routes, Owner admission and composition of the shared HTTP boundary.&quot;&quot;&quot;
+<p>SHA-256 <code>d54b625798beb8ef7ae9df61227754c68b8770cf7f5674c342f07832f8c81502</code></p><pre><code>&quot;&quot;&quot;KnowledgeOS routes, Owner admission and composition of the shared HTTP boundary.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -25,6 +25,10 @@ def _found(value: Any) -&gt; Any:
 
 def _submit(owner: Owner, req: Req) -&gt; Any:
     assert req.body is not None
+    command = req.body.get(&quot;command&quot;) if isinstance(req.body, dict) else None
+    declared = owner.catalog.command(command) if isinstance(command, str) else None
+    if declared is not None and set(declared[1].get(&quot;origins&quot;, [&quot;user&quot;])) == {&quot;gateway&quot;}:
+        return 403, {&quot;error&quot;: f&quot;{command} requires an authenticated InterOps route&quot;}
     receipt, created = owner.submit(req.body)
     return (202 if created else 200), receipt
 
