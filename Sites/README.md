@@ -35,100 +35,18 @@ AgentFabric 전역 홈페이지에서 Operation을 선택하고, 해당 Operatio
 
 코드 근거는 실행 가능한 원본 파일이 아니라 `<pre><code>` 텍스트 뷰입니다. 문서 안의 추가 링크는 원문 텍스트이며 자동으로 다른 파일을 내보내지 않습니다. State·Vault·자격 증명·저장소 전체를 제공하지 않습니다. `PROJECT_STATE.md`는 명시적으로 선별한 개발 근거 문서이지 실제 Owner State 디렉터리가 아닙니다.
 
-## 컨테이너에서 생성·검사
+## 작업 흐름과 스킬
 
-호스트에 프로젝트 의존성을 설치하지 않습니다. KnowledgeOS가 고정한 개발 이미지(Python 3.12.8, uv 0.8.14)를 재사용합니다. `AGENTFABRIC_ROOT`는 모든 Sites worktree에서 **명시적으로** 지정해야 하며 부모 디렉터리를 추측하지 않습니다. 선택한 OperationKit worktree는 `OPERATIONKIT_ROOT`로 지정할 수 있습니다.
+원고는 평문 Markdown과 `[[page]]`, `{{sources}}`, `{{map}}`을 사용합니다. KnowledgeOS는 선택한 adapter를 통해 `{{acceptance:C1}}`, `{{state:evidence}}`를 추가로 사용하며, 그림은 `{{svg:system-map}}`처럼 Operation metadata에서 허용한 항목만 넣고 본문으로 같은 흐름을 풀어 줍니다. 외부 폰트나 CDN 없이 로컬 Pretendard·시스템 글꼴을 사용합니다.
 
-```sh
-# 이미지가 없을 때 소유 프로젝트의 정식 이미지 생성 경로 사용
-make -C /path/to/AgentFabric/Operations/KnowledgeOS image-build
+- **생성·검사**: 호스트에 프로젝트 의존성을 설치하지 않고 Makefile을 통해 KnowledgeOS 고정 개발 이미지(Python 3.12.8, uv 0.8.14)로 실행합니다. 모든 worktree에서 `AGENTFABRIC_ROOT`를 명시적으로 지정하며, 공통 렌더러 작업 시에만 `OPERATIONKIT_ROOT`를 별도 지정합니다. 일반 Operation 수정은 `OPERATION=<id>` 범위로 실행하고, 최초 생성이나 공통 등록·허브·생성기·자산 변경 시에만 전체 생성을 실행합니다. (`Operations/KnowledgeOS`의 `make wiki`/`make wiki-check`도 이 생성기의 `--operation knowledgeos` 호출이며, 예전 `docs/wiki/*.html` 원고는 유지하지 않습니다.)
+- **고정 브랜치·worktree와 PR**: 유지 표면마다 고정 브랜치 `<operation_id>/<site_name>`과 기본 Sites 저장소 아래 고정 worktree `Sites/worktrees/<operation_id>-<site_name>/`를 재사용합니다(`sites/` 접두어나 단독 `<operation_id>` 부모 브랜치 미사용). 병렬 편집이 필요할 때만 임시 worktree를 같은 `Sites/worktrees/` 아래에 분리해 로컬로 통합하며, 표면당 열린 PR 하나를 유지하고 병합 후에도 고정 브랜치를 보존합니다. 현재 빌드·manifest는 Operation 단위이므로 같은 Operation의 여러 표면이 공유하는 `site.json`과 내보내기 목록은 담당자끼리 조정합니다.
+- **외부 작업 경계**: 원격 설정·push·PR 생성·병합·원격 브랜치 삭제·운영 배포는 서로 별개이며 소유자의 명시적 요청으로만 수행합니다.
 
-# 최초 생성, 공통 등록·허브·공통 자산 변경 시 전체 생성
-make build AGENTFABRIC_ROOT=/path/to/AgentFabric
-make check AGENTFABRIC_ROOT=/path/to/AgentFabric
+단계별 명령, worktree 생성·갱신·정리, 병렬 통합, PR 절차는 프로젝트 로컬 스킬 [`.omp/skills/sites-workflow/SKILL.md`](.omp/skills/sites-workflow/SKILL.md) (`sites-workflow`)에 정리되어 있습니다. 규범 정책은 [AGENTS.md](AGENTS.md)가 소유하며, 스킬은 실행 절차서일 뿐 추가 권한을 부여하지 않습니다. OMP는 이 프로젝트에서 새로 시작하거나 다시 불러온 세션에서 프로젝트 로컬 `.omp/skills/`의 스킬을 자동으로 발견합니다.
 
-# 일반적인 Operation 전용 변경: 다른 Operation·허브·공통 파일을 쓰지 않음
-make build OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
-make check OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
-make test AGENTFABRIC_ROOT=/path/to/AgentFabric
-```
+## 정적 제공과 확인 범위
 
-KnowledgeOS 소스 저장소의 `make wiki`와 `make wiki-check`는 이 생성기의 `--operation knowledgeos` 호출입니다. `SITES_ROOT=/path/to/sites-worktree OPERATIONKIT_ROOT=/path/to/kit-worktree`로 독립 worktree를 선택할 수 있습니다. 예전 `Operations/KnowledgeOS/docs/wiki/*.html`이나 외부 설명 원고는 유지하지 않습니다.
+파일은 Docker 이미지 없이 호스트 Python 3.12+와 OperationKit의 **ExOps 정적 내보내기**(`make serve`)로만 제공합니다. 서버는 호스트 루프백(`127.0.0.1`)에만 바인딩해 manifest에 등록된 파일만 제공하며, Owner API나 두 번째 백엔드를 두지 않습니다. 비공개 tailnet 공유 시에는 `TAILNET_HOST` 지정과 소유자의 별도 호스트 Tailscale Serve 실행이 필요하며, **Funnel이나 공개 인터넷 배포, Operation Owner 자동 기동은 사용하지 않습니다.** 생성·병합 후에는 정적 Sites 서버만 재시작합니다.
 
-원고는 평문 Markdown, `[[page]]`, `{{sources}}`, `{{map}}`을 사용합니다. KnowledgeOS는 선택한 adapter를 통해 `{{acceptance:C1}}`, `{{state:evidence}}`를 추가로 사용합니다. `{{svg:system-map}}`처럼 Operation metadata에서 허용한 그림만 넣습니다. 그림 옆 설명은 같은 흐름을 문장으로 풀어 주어야 합니다. 초록빛 회색 종이, 잉크색 글자, 보라색 링크와 로컬 Pretendard·시스템 글꼴을 사용하며 외부 폰트나 CDN을 읽지 않습니다.
-
-## Operation·표면별 고정 작업실과 GitHub PR
-
-고정 브랜치는 **`<operation_id>/<site_name>`**, 작업 폴더는 **`Sites/worktrees/<operation_id>-<site_name>/`**로 둡니다. KnowledgeOS 위키는 `knowledgeos/wiki`와 `Sites/worktrees/knowledgeos-wiki/`를 계속 재사용합니다. 작은 업데이트마다 브랜치·폴더·PR을 새로 만들지 않습니다.
-
-`knowledgeos`는 브랜치 이름을 묶는 접두어이지 실제 부모 브랜치가 아닙니다. Git에서는 `knowledgeos`와 `knowledgeos/wiki`를 동시에 만들 수 없습니다. 향후 실제 작업할 표면에 맞춰 `knowledgeos/home`, `knowledgeos/console`, `knowledgeos/<사용화면이름>` 등을 만들며, 아직 필요하지 않은 브랜치를 미리 만들지는 않습니다. `sites/` 접두어는 사용하지 않습니다.
-
-`Sites/worktrees/`는 `.gitignore`에 포함되는 로컬 작업 공간입니다. 모든 Sites worktree는 기본 Sites 저장소의 이 경로 아래에 만들며 Fabric의 `Tmp/`나 다른 worktree 안에 만들지 않습니다. 각 worktree는 저장소 전체의 작업 사본이지만, 일반 KnowledgeOS PR에서는 담당 표면과 관련된 `knowledgeos/` 변경만 담습니다.
-
-```sh
-# 이미 만들어진 KnowledgeOS 위키 작업실에서 계속 작업
-cd /path/to/AgentFabric/Sites/worktrees/knowledgeos-wiki
-git status
-make build OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
-make check OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric
-make test AGENTFABRIC_ROOT=/path/to/AgentFabric
-
-# 혼자 사용하는 작업실에서 변경을 확인한 뒤 원고·생성 결과를 함께 커밋
-git add knowledgeos/
-git diff --cached --stat
-git commit -m "docs(knowledgeos): 위키 갱신"
-git push -u origin knowledgeos/wiki
-```
-
-`knowledgeos/wiki` → `main` PR 하나를 열고, 병합 전의 추가 수정은 같은 브랜치에 push합니다. 추가 커밋은 열린 PR에 자동으로 들어갑니다. 병합 후에도 고정 브랜치를 삭제하지 않습니다. GitHub에서는 **Create a merge commit** 방식을 권장하며, squash·rebase 병합을 했다면 기존 이력과 먼저 조정합니다.
-
-```sh
-# PR이 병합된 다음, 미커밋 변경이 없는 상태에서 다음 주기 준비
-git -C /path/to/AgentFabric/Sites pull --ff-only origin main
-cd /path/to/AgentFabric/Sites/worktrees/knowledgeos-wiki
-git fetch origin
-git merge origin/main
-```
-
-다음 업데이트 묶음은 같은 브랜치로 새 PR을 만듭니다. 다른 표면도 각자의 고정 브랜치와 PR을 재사용합니다. 현재 빌드·manifest는 표면이 아니라 Operation 단위이므로, 같은 Operation의 여러 표면이 공유하는 `site.json`과 내보내기 목록은 담당자끼리 조정하고 최신 통합 내용을 반영한 뒤 생성합니다. 브랜치 분리는 공유 파일의 충돌을 없애 주지 않습니다.
-
-### 병렬 에이전트 작업이 필요할 때만 분리
-
-고정 작업실은 한 통합 담당자만 수정합니다. 병렬 작업자는 담당 표면의 현재 브랜치에서 임시 브랜치를 만들고 별도 작업실을 둡니다.
-
-```sh
-git -C /path/to/AgentFabric/Sites worktree add \
-  -b task/knowledgeos-wiki-example \
-  /path/to/AgentFabric/Sites/worktrees/knowledgeos-wiki-example \
-  knowledgeos/wiki
-```
-
-임시 브랜치의 검토된 원고 변경은 로컬에서 고정 브랜치로 통합합니다. 같은 파일의 충돌은 원고부터 해결하고, 최종 HTML·검색 색인·manifest는 고정 작업실에서 생성·검사한 뒤 함께 커밋합니다. 임시 브랜치마다 원격 push나 PR을 만들 필요는 없습니다. 작업이 모두 보존되고 미커밋 변경이 없는지 확인한 후 임시 worktree를 정리합니다.
-
-새 표면의 고정 브랜치가 로컬·원격에 모두 없다면 `git fetch origin` 후 `git worktree add -b <operation_id>/<site_name> /path/to/AgentFabric/Sites/worktrees/<operation_id>-<site_name> origin/main`으로 한 번만 만듭니다. 원격 브랜치가 이미 있다면 `--track -b <operation_id>/<site_name>`과 `origin/<operation_id>/<site_name>`을 사용하고, 로컬 브랜치만 이미 있다면 `-b` 없이 그 브랜치를 연결합니다.
-
-공통 등록이나 표현을 바꾸면 명시적인 공통 변경으로 전체 생성·검사합니다. 원격 설정·push·PR 생성·merge·원격 브랜치 삭제·운영 배포는 서로 별개이며 소유자의 명시적 요청으로만 수행합니다.
-
-## 로컬 제공과 비공개 Tailscale Serve
-
-파일은 OperationKit의 **ExOps 정적 내보내기** 구현으로만 제공합니다. `make serve`는 표준 라이브러리만 쓰는 OperationKit을 호스트 Python 3.12+로 직접 실행하므로 정적 서빙에는 Docker 이미지가 필요하지 않습니다. `python -m http.server`로 Fabric 루트를 제공하지 않으며, 정적 전용 서버에는 Owner API나 두 번째 백엔드가 없습니다.
-
-```sh
-# 호스트에는 127.0.0.1:8766만 열립니다.
-make serve AGENTFABRIC_ROOT=/path/to/AgentFabric
-
-# 서버에서 tailnet으로 제공할 때 선택한 정확한 Host를 허용합니다.
-make serve AGENTFABRIC_ROOT=/path/to/AgentFabric TAILNET_HOST=server.example.ts.net
-
-# 별도 호스트 터미널에서 소유자가 명시적으로 실행합니다.
-tailscale serve --bg http://127.0.0.1:8766
-tailscale serve status
-```
-
-Tailscale Serve의 HTTPS 주소로 같은 비공개 tailnet에서 읽습니다. 접근 대상은 tailnet 정책으로 정하며 **Funnel이나 공개 인터넷 배포는 사용하지 않습니다.** 로그인·토큰 입력 체계는 추가하지 않습니다. 위 명령은 안내일 뿐 여기서 Serve, 서비스, 네트워크를 활성화하지 않습니다.
-
-정적 서버는 호스트의 `127.0.0.1:$(PORT)` 루프백에만 직접 바인딩합니다. `PYTHON` 변수로 Python 실행 파일을 바꿀 수 있으며, `PORT`를 바꾸면 Serve의 목적지 포트도 같이 바꿉니다. 특정 소유자만 제공하려면 `OPERATION=knowledgeos`를 줄 수 있으며, 이 경우 다른 소유자·허브는 제공되지 않아 전체 AgentFabric 탐색은 사용할 수 없습니다. 전체 사이트 열람에는 범위를 생략합니다. 생성·merge 뒤 파일 목록을 다시 읽도록 **이 정적 서버만** 재시작하며 Operation Owner를 재시작할 필요는 없습니다.
-
-## 확인 범위
-
-`make check`는 재생성 결과의 일치, 모든 내부 링크와 heading, KnowledgeOS 인수·상태 기록의 연결, 원격 리소스 로딩 금지를 검사합니다. 브라우저에서 검색·키보드 탐색·모바일 폭·그림 확대·설명 가독성은 별도로 확인해야 합니다. 빌드·테스트 통과가 실제 Operation 실행이나 전달·검토 성공을 뜻하지 않습니다.
+`make check`는 재생성 결과 일치, 내부 링크·heading, KnowledgeOS 인수·상태 연결, 원격 리소스 로딩 금지를 검사합니다. 검색·키보드 탐색·좁은 화면·그림 조작·설명 가독성은 브라우저에서 별도로 확인해야 하며, 빌드·정적 검사 통과가 실제 Operation 실행이나 전달·검토 성공을 뜻하지 않습니다.
