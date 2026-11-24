@@ -14,6 +14,8 @@
   - **비활성 정적·수동 범위 한정**: 이 검증은 비활성 설치 및 수동 호환성 확인(`installed_runtime_passive_compatibility_only_not_live_owner_activation`)이며 Owner가 꺼져 있고 포트 `8765`가 닫혀 있으며 Temporal `knowledgeos` 네임스페이스 활성 워크플로가 0건임을 확인했습니다([[E_CORE_0211_LIVE_VERIFY]]). 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 기존 C7 설정에 따라 놓친 예약 슬롯·복구·알림이 실행될 수 있으며, 해당 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Ollama·Discord·HermesTrace 연동([[E_CORE_0211_LIVE_EXTERNAL]]), Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]]), 비공개 tailnet에 연결된 별도 서버 컴퓨터의 운영 정적 위키 배포([[E_CORE_0211_LIVE_REMOTE_WIKI]])는 이 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다(새로운 런타임 차단이 아님).
   - 아래 부록의 `E_REAL_*` 기록은 중지 이전 판의 보존된 과거 실행 관찰이며, 최신 상태는 [PROJECT_STATE.md](../../PROJECT_STATE.md) 원장에서 확인합니다.
 
+위 `not_run` 구분은 Core 채택 당시의 검증 범위입니다. 이후 네이티브 대시보드 작업에서는 Mac의 Home·Mobile 전체·좁은 폭 렌더를 별도로 확인했습니다([[E_NATIVE_DASHBOARD_MAC]]). 이 관찰을 실제 iPhone 실행이나 Working Copy 적용 완료로 확대하지 않습니다([[E_NATIVE_DASHBOARD_DEVICE]]).
+
 ## 실제 환경에서 확인한 핵심 경로
 
 **정리와 강화**는 실제 Obsidian 요청에서 Hermes 모델 역할을 거쳐 제안과 보고서를 만든 기록이 있습니다. 사용자가 제안을 적용한 기록도 있습니다([[E_REAL_ROLE_SMOKE]], [[E_USER_PROPOSAL_APPLY]]). 이 초기 스모크가 이후의 모든 역할 설정 변경까지 증명하지는 않습니다.

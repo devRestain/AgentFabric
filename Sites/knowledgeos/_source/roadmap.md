@@ -10,7 +10,7 @@
 
 현재 인계 기록은 두 갈래 후속 경계를 가리킵니다.
 
-- **독립 `Sites` 브랜치 통합과 별도 서버 운영 배포:** 일회용 로컬 미리보기 브라우저 확인은 통과했습니다([[E_CORE_0211_WIKI_BROWSER]]). 이후 `sites/knowledgeos-core-0211-20261122` 브랜치의 메인 `Sites` GitHub PR·병합과, 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 소유자의 명시적 승인으로 진행합니다([[E_CORE_0211_LIVE_REMOTE_WIKI]]).
+- **고정 `Sites` 통합 브랜치와 별도 서버 운영 배포:** 일회용 로컬 미리보기 브라우저 확인은 통과했습니다([[E_CORE_0211_WIKI_BROWSER]]). 위 원장의 과거 인계에 적힌 작업 브랜치들을 이제 `sites/knowledgeos`에 모아 관리합니다. 기본 `Sites/worktrees/knowledgeos/` 작업실에서 위키를 계속 갱신하고 이 고정 브랜치의 GitHub PR로 통합합니다. 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 PR 병합과 별개의 명시적 소유자 승인으로 진행합니다([[E_CORE_0211_LIVE_REMOTE_WIKI]]).
 - **이번 채택 범위 밖의 미실행(`not_run`) 운영·외부 항목:** `Runtimes/knowledgeos/.venv`의 Core `0.21.1` 고정 설치와 `States/Operations/knowledgeos/` 수동 호환성 채택(과거 98개 Work·10개 과거 admitted 바인딩·미해결 3개 unknown·Core `0.20.1` Experience 후보 4개 보존)은 완료되었고 Owner는 여전히 중지 상태입니다([[E_CORE_0211_LIVE_BACKUP]], [[E_CORE_0211_LIVE_RUNTIME]], [[E_CORE_0211_LIVE_STATE]], [[E_CORE_0211_LIVE_VERIFY]]). 기존 온디맨드 중지 정책과 C7 예약 정책은 그대로 유지되며, 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 놓친 예약 슬롯·복구·알림이 실행될 수 있습니다. 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Discord·`HermesTrace` 연동([[E_CORE_0211_LIVE_EXTERNAL]])과 Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]])은 새로운 차단 조건이 아니라 이번 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다.
 
 라이브 KnowledgeOS를 다시 가동한 뒤에 이어서 확인할 중지 이전 실사용 항목은 세 가지입니다.
@@ -54,13 +54,13 @@ Blueprint §9에 남아 있는 열린 질문입니다.
 
 이는 기능이 없다는 뜻이 아니라 기본값과 도구 선택의 적합성을 평가하는 일입니다. [Blueprint의 열린 질문](../../OBSIDIAN_VAULT_BLUEPRINT.md#9-open-questions-and-follow-ups)이 원본입니다.
 
-## 아직 구현하지 않은 모바일 요청 기능
+## 모바일: 구현된 흐름과 예약된 후속
 
-현재 모바일에서는 Obsidian으로 노트를 쓰고 Working Copy 등으로 동기화합니다. Mac이 그 파일을 받은 뒤 기존 예약 작업이 처리하는 흐름은 사용할 수 있지만, **모바일에 요청 표시를 붙여 KnowledgeOS를 호출하는 아래 경로는 아직 비활성**입니다.
+현재 모바일에서는 Obsidian으로 노트를 쓰고 Working Copy로 동기화합니다. M1의 템플릿·다섯 단축어는 구현과 서명 파일 준비가 되어 있으며, 실제 iPhone·iPad 가져오기와 동작 확인은 별도입니다([[usage]]). Mac이 동기화된 파일을 받은 뒤 기존 예약 작업이 처리하는 흐름과 달리, **모바일 요청 표시로 KnowledgeOS를 호출하는 M2와 GitHub Actions M3는 아직 예약 상태**입니다.
 
-| 후속 기능 | 만들려는 것 | 시작 전에 정할 것 |
+| 항목 | 현재 범위 | 남은 확인·결정 |
 |---|---|---|
-| M1 템플릿·동기화 단축어 | Apple 단축어로 표준 노트를 만들고 Working Copy 동기화를 실행 | 생성 노트가 규격화 계약을 만족하는 인수 기준 |
+| M1 템플릿·동기화 단축어 | 표준 노트 생성과 Working Copy 동기화를 위한 다섯 단축어 구현·서명 파일 준비 | 실제 기기에서 가져오기·생성·받기·보내기 확인; 기존 구현·검증 범위는 [[usage]]와 [[status]] 참조 |
 | M2 Vault를 통한 요청 | `kos_request` 또는 `00_Inbox/Requests/`를 Mac이 읽어 접수 | 기기 간 요청 신원, 중복 방지, 결과 알림 |
 | M3 GitHub Actions | push된 노트의 YAML·충돌·중복 ID를 결정적으로 검사 | 결과 전달 방식; Git 작성자를 늘릴 경우 계약 개정 |
 
