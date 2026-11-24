@@ -2,10 +2,10 @@
 
 ## Scope and Authority
 
-- Treat this repository as the single HTML publication monorepo for the AgentFabric hub and every Operation; logical content ownership stays with the Operation named in each `<operation_id>/site.json`.
+- Treat this repository as the single HTML publication monorepo for the AgentFabric hub and every Operation; logical content ownership stays with the Operation named in each `<operation_id>/site.json`, and Sites itself remains an upstream publication layer independent of any downstream Operation's presence, runtime, or container images.
 - Read the project-local `sites-workflow` skill (`.omp/skills/sites-workflow/SKILL.md`) before performing Sites maintenance; it is the operational playbook and never an independent policy authority.
 - Keep State, Vault contents, credentials, and runtime installations out of this publication.
-- Keep reusable Markdown rendering, SVG, and shared wiki assets in the sibling `OperationKit` repository.
+- Keep reusable Markdown rendering, SVG canvas primitives, and shared wiki assets in the sibling `OperationKit` repository; keep Operation-specific diagrams in `<operation_id>/_diagrams.py` and optional Operation-specific adapters in `<operation_id>/_adapter.py`, never hardcoded in shared `Sites` tooling (`Makefile`, `build_sites.py`, `site_checks.py`).
 
 ## Structure and Navigation
 
@@ -23,8 +23,8 @@
 - Allow a persistent branch and worktree for an explicitly scoped, real new-surface implementation before completion, but never publish or advertise speculative placeholders.
 - Assign one integrator per fixed worktree, branch temporary parallel tasks from the owning surface branch, combine reviewed task commits locally, resolve source/metadata conflicts before regenerating, and retire temporary worktrees only after confirming no uncommitted or unpreserved work remains.
 - Keep one open PR per maintained surface, retain the fixed branch after merge (reconciling `origin/main` or squash/rebase merges explicitly), and never force-rewrite history or discard user work.
-- Pass `AGENTFABRIC_ROOT` explicitly from every worktree and set `OPERATIONKIT_ROOT` only when developing shared rendering in a separate worktree.
-- Run pinned-container, operation-scoped build, check, and test for affected publication changes (including authored wiki Markdown), committing authored source, metadata, generated output, and export manifest together; run a full build only for initial generation or actual shared registration, generator, navigation, or asset changes, and exempt only workflow-guide edits limited to `AGENTS.md`, `README.md`, and the `sites-workflow` skill.
+- Pass `AGENTFABRIC_ROOT` when building or verifying against owner source checkouts, and set `OPERATIONKIT_ROOT` only when developing shared rendering in a separate worktree (defaulting to `$(AGENTFABRIC_ROOT)/OperationKit` or sibling `../OperationKit`).
+- Run `make test`, standalone `make check`, and `make serve` using Python 3.12+ standard library and `OperationKit` without requiring Docker or downstream `Operations/*` checkouts; run operation-scoped `make build` and `make check AGENTFABRIC_ROOT=... REQUIRE_SOURCES=1` for affected publication changes (including authored wiki Markdown), committing authored source, metadata, generated output, and export manifest together; run a full build only for initial generation or actual shared registration, generator, navigation, or asset changes, and exempt only workflow-guide edits limited to `AGENTS.md`, `README.md`, and the `sites-workflow` skill.
 - Coordinate shared Operation-wide `site.json` and export manifests across surface branches until surface-scoped generation exists.
 
 ## Serving, External Actions, and Reporting

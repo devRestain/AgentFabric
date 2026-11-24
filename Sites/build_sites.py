@@ -5,23 +5,27 @@ from __future__ import annotations
 import argparse
 import hashlib
 import html
+import importlib.util
 import json
-import posixpath
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
+from operationkit.sites import PublishedSite
 from operationkit.wiki import (
-    ASSETS, BuildError, SpecificationExtension, WikiConfig, build as build_wiki,
-    export_sources, load_data,
+    ASSETS, BuildError, DiagramRenderer, SpecificationExtension, WikiConfig,
+    build as build_wiki, export_sources, load_data,
 )
 from site_checks import Parsed, REMOTE_JS, SCHEME, css_loads_remote, normalize
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = ROOT / "sites.json"
 EXPORT_MANIFEST = "export-manifest.json"
+_OP_ID = re.compile(r"[a-z][a-z0-9-]*")
+_PRIVATE_PARTS = {"state", "states", "runtime", "runtimes", "credentials", ".git"}
 
 
 def bounded(root: Path, relative: str) -> Path:
@@ -36,45 +40,112 @@ def bounded(root: Path, relative: str) -> Path:
     return target
 
 
-def configuration(entry: dict, fabric_root: Path) -> WikiConfig:
-    operation_id = entry["id"]
-    if not re.fullmatch(r"[a-z][a-z0-9-]*", operation_id) or entry["owner"] != operation_id:
+def _load_module(operation_id: str, filename: str, label: str):
+    module_path = bounded(ROOT, f"{operation_id}/{filename}")
+    if not module_path.is_file():
+        raise BuildError(f"{operation_id}: {label} require {operation_id}/{filename}")
+    module_name = f"_sites_{filename.removesuffix('.py').strip('_')}_{operation_id.replace('-', '_')}"
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise BuildError(f"{operation_id}: unable to load {operation_id}/{filename}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_diagrams(operation_id: str, requested: object) -> dict[str, DiagramRenderer]:
+    """Load Operation-owned diagram renderers explicitly allowlisted in ``site.json``."""
+    if not requested:
+        return {}
+    if (not isinstance(requested, list)
+            or any(not isinstance(name, str) or not name for name in requested)
+            or len(requested) != len(set(requested))):
+        raise BuildError(f"{operation_id}: invalid diagram list")
+    module = _load_module(operation_id, "_diagrams.py", "diagrams")
+    available = getattr(module, "DIAGRAMS", None)
+    if not isinstance(available, dict):
+        raise BuildError(f"{operation_id}: _diagrams.py must define DIAGRAMS")
+    renderers: dict[str, DiagramRenderer] = {}
+    for name in requested:
+        renderer = available.get(name)
+        if not callable(renderer):
+            raise BuildError(f"{operation_id}: unknown diagram {name}")
+        renderers[name] = renderer
+    return renderers
+
+
+def load_adapter(operation_id: str, *, required: bool = False):
+    """Load an optional Operation-owned adapter module from ``<operation_id>/_adapter.py``."""
+    module_path = bounded(ROOT, f"{operation_id}/_adapter.py")
+    if not module_path.is_file():
+        if required:
+            raise BuildError(f"{operation_id}: extension requires {operation_id}/_adapter.py")
+        return None
+    return _load_module(operation_id, "_adapter.py", "extension")
+
+
+def load_manifest() -> dict:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    if manifest.get("schema_version") != 1:
+        raise BuildError("unsupported sites.json version")
+    registered = manifest.get("operations")
+    if (not isinstance(registered, list)
+            or len(registered) != len(set(registered))
+            or any(not isinstance(op, str) or not _OP_ID.fullmatch(op) for op in registered)):
+        raise BuildError("registration must contain unique Operation IDs")
+    return manifest
+
+
+def load_entry(operation_id: str) -> dict:
+    entry = json.loads(bounded(ROOT, f"{operation_id}/site.json").read_text(encoding="utf-8"))
+    return validate_entry(entry, operation_id)
+
+
+def validate_entry(entry: dict, operation_id: str) -> dict:
+    if entry.get("id") != operation_id:
+        raise BuildError("registration and Operation metadata disagree")
+    if not _OP_ID.fullmatch(operation_id) or entry.get("owner") != operation_id:
         raise BuildError("Operation id and owner must match the lowercase URL namespace")
-    if entry["surfaces"] != {"landing": f"/{operation_id}/", "wiki": f"/{operation_id}/wiki/"}:
+    if entry.get("surfaces") != {"landing": f"/{operation_id}/", "wiki": f"/{operation_id}/wiki/"}:
         raise BuildError(f"{operation_id}: advertise only the implemented landing and wiki")
     source_parts = PurePosixPath(entry["source_root"]).parts
     if len(source_parts) != 2 or source_parts[0] != "Operations":
         raise BuildError(f"{operation_id}: source_root must name its owning Operation")
-    operation_root = bounded(fabric_root, entry["source_root"])
-    source = entry["wiki_source"]
-    if source != {"root": "sites", "path": f"{operation_id}/_source"}:
+    if entry.get("wiki_source") != {"root": "sites", "path": f"{operation_id}/_source"}:
         raise BuildError("canonical wiki originals must live in their Sites namespace")
-    source_path = bounded(ROOT, source["path"])
+    bounded(ROOT, entry["wiki_source"]["path"])
     public_sources = tuple(entry["public_sources"])
     if len(public_sources) != len(set(public_sources)):
         raise BuildError(f"{operation_id}: duplicate public source")
     for relative in public_sources:
         path = PurePosixPath(relative)
-        if any(part.lower() in {"state", "states", "runtime", "runtimes", "credentials", ".git"}
-               or part.startswith(".") for part in path.parts):
+        if any(part.lower() in _PRIVATE_PARTS or part.startswith(".") for part in path.parts):
             raise BuildError(f"runtime/private files are not public source: {relative}")
+    wiki = entry["wiki"]
+    load_diagrams(operation_id, wiki.get("diagrams", []))
+    if wiki.get("extension"):
+        load_adapter(operation_id, required=True)
+    return entry
+
+
+def configuration(entry: dict, fabric_root: Path) -> WikiConfig:
+    operation_id = entry["id"]
+    validate_entry(entry, operation_id)
+    operation_root = bounded(fabric_root, entry["source_root"])
+    if not operation_root.is_dir():
+        raise BuildError(f"{operation_id}: owner source checkout not found: {operation_root}")
+    source_path = bounded(ROOT, entry["wiki_source"]["path"])
+    public_sources = tuple(entry["public_sources"])
+    for relative in public_sources:
         bounded(operation_root, relative)
     wiki = entry["wiki"]
-    extension = None
+    extension: SpecificationExtension | None = None
     if wiki.get("extension"):
-        if operation_id != "knowledgeos" or wiki["extension"]["kind"] != "knowledgeos-specification":
-            raise BuildError("unknown Operation-owned specification adapter")
-        # The adapter is explicit: generic wikis never load KnowledgeOS state syntax.
-        sys.path.insert(0, str(operation_root / "scripts"))
-        from validate_state import StateError, parse_line
-
-        def parse_state(line: str, number: int):
-            try:
-                return parse_line(line, number)
-            except StateError as error:
-                raise ValueError(str(error)) from error
-
-        extension = SpecificationExtension(tuple(wiki["extension"]["capabilities"]), parse_state)
+        adapter = load_adapter(operation_id, required=True)
+        builder = getattr(adapter, "build_extension", None)
+        if not callable(builder):
+            raise BuildError(f"{operation_id}: _adapter.py must define build_extension")
+        extension = builder(wiki["extension"], operation_root)
     return WikiConfig(
         operation_id=operation_id, title=entry["title"], operation_root=operation_root,
         source=source_path,
@@ -82,7 +153,8 @@ def configuration(entry: dict, fabric_root: Path) -> WikiConfig:
         documents={key: (value["path"], value["title"]) for key, value in wiki.get("documents", {}).items()},
         labels=wiki.get("labels", {}), public_sources=public_sources,
         source_base=wiki.get("source_base", "docs/wiki"), extension=extension,
-        diagrams=tuple(wiki.get("diagrams", [])), purpose_map=tuple(wiki.get("purpose_map", [])),
+        diagrams=load_diagrams(operation_id, wiki.get("diagrams", [])),
+        purpose_map=tuple(wiki.get("purpose_map", [])),
     )
 
 
@@ -122,9 +194,7 @@ def landing(entry: dict) -> bytes:
 
 
 def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, bytes], dict[str, str], list[WikiConfig]]:
-    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    if manifest["schema_version"] != 1:
-        raise BuildError("unsupported sites.json version")
+    manifest = load_manifest()
     outputs: dict[str, bytes] = {}
     owners: dict[str, str] = {}
     configs = []
@@ -136,16 +206,12 @@ def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, by
         outputs[relative], owners[relative] = content, owner
 
     registered = manifest["operations"]
-    if len(registered) != len(set(registered)) or any(not re.fullmatch(r"[a-z][a-z0-9-]*", op) for op in registered):
-        raise BuildError("registration must contain unique Operation IDs")
     if operation is not None and operation not in registered:
         raise BuildError(f"Operation is not registered: {operation}")
     selected = [operation] if operation else registered
     rows = []
     for operation_id in selected:
-        entry = json.loads(bounded(ROOT, f"{operation_id}/site.json").read_text())
-        if entry["id"] != operation_id:
-            raise BuildError("registration and Operation metadata disagree")
+        entry = load_entry(operation_id)
         config = configuration(entry, fabric_root)
         configs.append(config)
         base = config.operation_id
@@ -175,28 +241,21 @@ def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, by
     return outputs, owners, configs
 
 
-def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
+def _inspect_asset(relative: str, content: bytes, parsed: dict[str, Parsed]) -> list[str]:
     failures = []
-    parsed = {}
-    available = dict(outputs)
-    root_manifest = ROOT / EXPORT_MANIFEST
-    if EXPORT_MANIFEST not in outputs and root_manifest.is_file():
-        for relative in json.loads(root_manifest.read_text())["files"]:
-            path = bounded(ROOT, relative)
-            if path.is_file():
-                available.setdefault(relative, path.read_bytes())
-    for relative, content in outputs.items():
-        path = bounded(ROOT, relative)
-        if not path.is_file() or path.read_bytes() != content:
-            failures.append(f"{relative}: missing or stale (run make build)")
-        if relative.endswith(".html"):
-            parser = Parsed()
-            parser.feed(content.decode())
-            parsed[relative] = parser
-        elif relative.endswith(".css") and css_loads_remote(content.decode()):
-            failures.append(f"{relative}: remote CSS resource")
-        elif relative.endswith(".js") and not relative.endswith("/search-index.js") and REMOTE_JS.search(content.decode()):
-            failures.append(f"{relative}: network-capable script")
+    if relative.endswith(".html"):
+        parser = Parsed()
+        parser.feed(content.decode("utf-8"))
+        parsed[relative] = parser
+    elif relative.endswith(".css") and css_loads_remote(content.decode("utf-8")):
+        failures.append(f"{relative}: remote CSS resource")
+    elif relative.endswith(".js") and not relative.endswith("/search-index.js") and REMOTE_JS.search(content.decode("utf-8")):
+        failures.append(f"{relative}: network-capable script")
+    return failures
+
+
+def _validate_html_documents(parsed: dict[str, Parsed], available: set[str] | dict[str, bytes]) -> list[str]:
+    failures = []
     for relative, parser in parsed.items():
         failures.extend(f"{relative}: {v}" for v in parser.violations)
         failures.extend(f"{relative}: duplicate id {v}" for v in parser.duplicate_ids)
@@ -215,6 +274,67 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
                 failures.append(f"{relative}: unpublished target {url} (build shared hub once before scoped checks)")
             elif anchor and target in parsed and unquote(anchor) not in parsed[target].ids:
                 failures.append(f"{relative}: missing anchor {url}")
+    return failures
+
+
+def check_published(operation: str | None = None) -> tuple[list[str], int, list[str]]:
+    """Verify committed publication artifacts and manifests without requiring owner source checkouts."""
+    manifest = load_manifest()
+    registered = manifest["operations"]
+    if operation is not None and operation not in registered:
+        raise BuildError(f"Operation is not registered: {operation}")
+    selected = [operation] if operation else registered
+
+    site = PublishedSite(ROOT)
+    root_manifest = json.loads(bounded(ROOT, EXPORT_MANIFEST).read_bytes())
+    failures: list[str] = []
+    if root_manifest.get("operations", []) != registered:
+        failures.append("export-manifest.json: operations list differs from sites.json")
+
+    expected: dict[str, dict] = {}
+    if operation is None:
+        expected.update(root_manifest["files"])
+    for op in selected:
+        load_entry(op)
+        op_manifest = json.loads(bounded(ROOT, f"{op}/{EXPORT_MANIFEST}").read_bytes())
+        files = op_manifest["files"]
+        for required_page in (f"{op}/index.html", f"{op}/wiki/index.html"):
+            if required_page not in files:
+                failures.append(f"{op}: missing required published surface {required_page}")
+        expected.update(files)
+
+    parsed: dict[str, Parsed] = {}
+    for relative, record in sorted(expected.items()):
+        path = bounded(ROOT, relative)
+        if not path.is_file():
+            failures.append(f"{relative}: missing published file")
+            continue
+        content = path.read_bytes()
+        digest = record.get("sha256")
+        if not isinstance(digest, str) or hashlib.sha256(content).hexdigest() != digest:
+            failures.append(f"{relative}: sha256 mismatch against export manifest")
+        failures.extend(_inspect_asset(relative, content, parsed))
+
+    failures.extend(_validate_html_documents(parsed, set(site.files)))
+    return failures, len(expected), selected
+
+
+def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
+    failures = []
+    parsed: dict[str, Parsed] = {}
+    available = dict(outputs)
+    root_manifest = ROOT / EXPORT_MANIFEST
+    if EXPORT_MANIFEST not in outputs and root_manifest.is_file():
+        for relative in json.loads(root_manifest.read_text())["files"]:
+            path = bounded(ROOT, relative)
+            if path.is_file():
+                available.setdefault(relative, path.read_bytes())
+    for relative, content in outputs.items():
+        path = bounded(ROOT, relative)
+        if not path.is_file() or path.read_bytes() != content:
+            failures.append(f"{relative}: missing or stale (run make build)")
+        failures.extend(_inspect_asset(relative, content, parsed))
+    failures.extend(_validate_html_documents(parsed, available))
     for config in configs:
         if config.extension is None:
             continue
@@ -235,9 +355,10 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
             elif record.name == "handoff" and normalize(record.fields.get("action", "")) not in text:
                 failures.append(f"{config.operation_id}: missing handoff line {record.line}")
     for config in configs:
-        if config.operation_id == "knowledgeos":
-            for legacy in (config.operation_root / "docs/wiki").glob("*.html"):
-                failures.append(f"obsolete duplicate wiki output: {legacy}")
+        adapter = load_adapter(config.operation_id, required=False)
+        owner_check = getattr(adapter, "check_owner_root", None) if adapter is not None else None
+        if callable(owner_check):
+            failures.extend(owner_check(config.operation_root))
     return failures
 
 
@@ -247,18 +368,57 @@ def main(argv: list[str] | None = None) -> int:
                         help="explicit AgentFabric checkout for approved owner code/spec exports")
     parser.add_argument("--operation", help="build/check only this Operation namespace")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--require-sources", action="store_true",
+                        help="fail --check if any selected Operation's owner source_root is absent")
     args = parser.parse_args(argv)
-    if args.fabric_root is None:
-        parser.error("--fabric-root or AGENTFABRIC_ROOT is required, including in independent Sites worktrees")
+    if not args.check and args.fabric_root is None:
+        parser.error("--fabric-root or AGENTFABRIC_ROOT is required for make build")
     try:
-        outputs, owners, configs = build(args.fabric_root.resolve(), args.operation)
         if args.check:
-            failures = check(outputs, configs)
+            failures, published_count, selected = check_published(args.operation)
+            checked_sources: list[str] = []
+            skipped_sources: list[str] = []
+            if args.fabric_root is not None:
+                fabric_root = args.fabric_root.resolve()
+                for op in selected:
+                    entry = load_entry(op)
+                    op_root = bounded(fabric_root, entry["source_root"])
+                    if op_root.is_dir():
+                        checked_sources.append(op)
+                    else:
+                        skipped_sources.append(op)
+                        if args.require_sources:
+                            failures.append(f"{op}: owner source checkout not found: {op_root}")
+                if not failures and checked_sources:
+                    if args.operation is None and not skipped_sources:
+                        outputs, _, configs = build(fabric_root, None)
+                        failures.extend(check(outputs, configs))
+                    else:
+                        for op in checked_sources:
+                            outputs, _, configs = build(fabric_root, op)
+                            failures.extend(check(outputs, configs))
+            elif args.require_sources:
+                failures.append("--require-sources requires --fabric-root or AGENTFABRIC_ROOT")
             if failures:
                 print("\n".join(failures), file=sys.stderr)
                 return 1
-            print(f"sites-check: {len(configs)} Operations, {len(outputs) - 1} published files; links, coverage and local assets checked")
+            if checked_sources and not skipped_sources:
+                source_note = f"source freshness verified for {', '.join(checked_sources)}"
+            elif checked_sources:
+                source_note = (
+                    f"source freshness verified for {', '.join(checked_sources)}; "
+                    f"skipped absent checkouts: {', '.join(skipped_sources)}"
+                )
+            elif skipped_sources:
+                source_note = f"source freshness skipped (absent checkouts: {', '.join(skipped_sources)})"
+            else:
+                source_note = "source freshness skipped (no --fabric-root)"
+            print(
+                f"sites-check: {len(selected)} Operations, {published_count} published files; "
+                f"manifests, SHA-256, links and local assets checked ({source_note})"
+            )
             return 0
+        outputs, owners, configs = build(args.fabric_root.resolve(), args.operation)
         manifests = [relative for relative in outputs if relative.endswith(EXPORT_MANIFEST)]
         for relative_manifest in manifests:
             old = bounded(ROOT, relative_manifest)
@@ -276,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
                 path.write_bytes(content)
         print(f"sites: {len(configs)} Operations, {len(owners)} published files in {ROOT}")
         return 0
-    except (BuildError, OSError, ValueError, KeyError) as error:
+    except (BuildError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"sites failed: {error}", file=sys.stderr)
         return 1
 

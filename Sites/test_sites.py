@@ -1,11 +1,20 @@
 """Operation-scoped publication must not rewrite a neighbor or the shared hub."""
+import ast
+import http.client
 import json
+import re
+import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import build_sites
+from operationkit.exops import ExOpsServer
+from operationkit.sites import PublishedSite
+
+DOWNSTREAM_CONSUMERS = ("knowledge" + "os", "hermes" + "trace")
 
 
 class ScopedBuildTests(unittest.TestCase):
@@ -64,6 +73,213 @@ class ScopedBuildTests(unittest.TestCase):
         (self.root / "escape").symlink_to(self.fabric, target_is_directory=True)
         with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
             build_sites.bounded(self.root, "escape/README.md")
+
+    def test_operation_diagrams_injected_from_owner_module_and_allowlist_enforced(self):
+        (self.root / "sample/_diagrams.py").write_text(
+            "from operationkit.wiki_svg import SvgCanvas\n\n"
+            "def _overview(data):\n"
+            "    canvas = SvgCanvas('overview', 240, 100, '개요')\n"
+            "    canvas.box(20, 20, 200, 50, ['상태 보기'], href='status.html')\n"
+            "    return canvas.render()\n\n"
+            "DIAGRAMS = {'overview': _overview, 'disabled': _overview}\n"
+        )
+        metadata = json.loads((self.root / "sample/site.json").read_text())
+        metadata["wiki"]["diagrams"] = ["overview"]
+        (self.root / "sample/site.json").write_text(json.dumps(metadata))
+        (self.root / "sample/_source/index.md").write_text("# 작은 Operation\n\n[[status]]\n\n{{svg:overview}}\n")
+
+        outputs, _, _ = build_sites.build(self.fabric, "sample")
+        index_html = outputs["sample/wiki/index.html"].decode()
+        self.assertIn('<figure class="diagram diagram-overview">', index_html)
+        self.assertIn("<svg ", index_html)
+        exported = json.loads(outputs["sample/export-manifest.json"])["files"]
+        self.assertNotIn("sample/_diagrams.py", exported)
+
+        (self.root / "sample/_source/index.md").write_text("# 작은 Operation\n\n{{svg:disabled}}\n")
+        with self.assertRaisesRegex(build_sites.BuildError, "not enabled"):
+            build_sites.build(self.fabric, "sample")
+
+        metadata["wiki"]["diagrams"] = ["missing"]
+        (self.root / "sample/site.json").write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(build_sites.BuildError, "unknown diagram"):
+            build_sites.build(self.fabric, "sample")
+
+    def test_diagram_module_missing_or_symlink_rejected(self):
+        metadata = json.loads((self.root / "sample/site.json").read_text())
+        metadata["wiki"]["diagrams"] = ["overview"]
+        (self.root / "sample/site.json").write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(build_sites.BuildError, "_diagrams.py"):
+            build_sites.build(self.fabric, "sample")
+
+        outside = self.base / "outside_diagrams.py"
+        outside.write_text("DIAGRAMS = {}\n")
+        (self.root / "sample/_diagrams.py").symlink_to(outside)
+        with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
+            build_sites.build(self.fabric, "sample")
+
+    def test_operation_adapter_extension_and_owner_check_loaded_generically(self):
+        owner = self.fabric / "Operations/Sample"
+        (owner / "capabilities.md").write_text(
+            "# 기능\n\n## Capability summary\n\n"
+            "| C1 | Receive | Owner | Receiver | Receipt |\n\n"
+            "## C1 Receive\n\n- **RCV-1** A receipt is durable.\n"
+        )
+        (owner / "trace.md").write_text("| RCV-1 | `receiver.py` | `test_receive` |\n")
+        (owner / "state.md").write_text("/goal id=g1 phase=development state=active action=접수 구현\n")
+        (self.root / "sample/_source/status.md").write_text(
+            "# 현재 범위\n\n{{acceptance:C1}}\n\n{{state:goals}}\n"
+        )
+        (self.root / "sample/_adapter.py").write_text(
+            "from types import SimpleNamespace\n"
+            "from operationkit.wiki import SpecificationExtension\n\n"
+            "def build_extension(spec, operation_root):\n"
+            "    return SpecificationExtension(\n"
+            "        tuple(spec['capabilities']),\n"
+            "        lambda line, number: SimpleNamespace(\n"
+            "            name='goal',\n"
+            "            fields={'id': 'g1', 'phase': 'development', 'state': 'active', 'action': '접수 구현'},\n"
+            "            line=number,\n"
+            "        ),\n"
+            "    )\n\n"
+            "def check_owner_root(operation_root):\n"
+            "    return ['legacy file found'] if (operation_root / 'legacy.html').exists() else []\n"
+        )
+        metadata = json.loads((self.root / "sample/site.json").read_text())
+        metadata["public_sources"] = ["README.md", "capabilities.md", "trace.md", "state.md"]
+        metadata["wiki"]["documents"] = {
+            "CAPABILITIES": {"path": "capabilities.md", "title": "기능"},
+            "TRACE": {"path": "trace.md", "title": "추적"},
+            "STATE": {"path": "state.md", "title": "상태"},
+        }
+        metadata["wiki"]["extension"] = {"kind": "sample-spec", "capabilities": ["C1"]}
+        (self.root / "sample/site.json").write_text(json.dumps(metadata))
+
+        outputs, _, configs = build_sites.build(self.fabric, "sample")
+        status_html = outputs["sample/wiki/status.html"].decode()
+        self.assertIn('id="RCV-1"', status_html)
+        self.assertIn('id="g1"', status_html)
+        exported = json.loads(outputs["sample/export-manifest.json"])["files"]
+        self.assertNotIn("sample/_adapter.py", exported)
+
+        (owner / "legacy.html").write_text("stale")
+        self.assertIn("legacy file found", build_sites.check(outputs, configs))
+
+        outside = self.base / "outside_adapter.py"
+        outside.write_text("def build_extension(spec, root): return None\n")
+        (self.root / "sample/_adapter.py").unlink()
+        (self.root / "sample/_adapter.py").symlink_to(outside)
+        with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
+            build_sites.build(self.fabric, "sample")
+
+    def test_standalone_check_succeeds_without_owner_source_checkout(self):
+        (self.root / "sites.json").write_text(json.dumps({"schema_version": 1, "operations": ["sample"]}))
+        (self.root / "content").mkdir()
+        (self.root / "content/site.css").write_text("body { color: inherit; }\n")
+        self.assertEqual(build_sites.main(["--fabric-root", str(self.fabric)]), 0)
+
+        shutil.rmtree(self.fabric / "Operations/Sample")
+        self.assertEqual(build_sites.main(["--check"]), 0)
+        self.assertEqual(build_sites.main(["--check", "--fabric-root", str(self.fabric)]), 0)
+        self.assertEqual(build_sites.main(["--check", "--fabric-root", str(self.fabric), "--require-sources"]), 1)
+
+        (self.root / "sample/wiki/index.html").write_text("tampered")
+        self.assertEqual(build_sites.main(["--check"]), 1)
+
+
+class PublishedSiteVerificationTests(unittest.TestCase):
+    def test_published_site_passes_standalone_check_without_operations_checkout(self):
+        failures, published_count, selected = build_sites.check_published()
+        self.assertEqual(failures, [])
+        self.assertGreater(published_count, 0)
+        self.assertEqual(selected, build_sites.load_manifest()["operations"])
+
+    def test_registered_operations_diagrams_match_published_svg(self):
+        sample_data = {
+            "caps": [
+                {"id": "C1", "name": "Organize", "target": "Vault", "roles": "Manager", "writes": "Proposal"},
+                {"id": "C7", "name": "Jobs", "target": "C1, C3", "roles": "Scheduler", "writes": "Receipt"},
+                {"id": "C11", "name": "Surface", "target": "Owner", "roles": "Client", "writes": "Request"},
+            ],
+            "acceptance": {"C1": ["ORG-1"], "C7": ["JOB-1"]},
+            "records": [
+                {"kind": "accept", "id": "A1", "state": "pass"},
+                {"kind": "evidence", "id": "E1", "result": "pass"},
+                {"kind": "blocker", "id": "B1", "state": "open"},
+            ],
+        }
+        for op in build_sites.load_manifest()["operations"]:
+            entry = build_sites.load_entry(op)
+            requested = entry["wiki"].get("diagrams", [])
+            if not requested:
+                continue
+            renderers = build_sites.load_diagrams(op, requested)
+            rendered_by_name = {name: renderer({}) for name, renderer in renderers.items()}
+            for page in sorted((build_sites.ROOT / op / "wiki").glob("*.html")):
+                text = page.read_text(encoding="utf-8")
+                for match in re.finditer(
+                    r'<figure class="diagram diagram-([a-z0-9-]+)">\s*(<svg\b.*?</svg>)\s*</figure>',
+                    text,
+                    flags=re.S,
+                ):
+                    name, svg = match.group(1), match.group(2)
+                    with self.subTest(operation=op, page=page.name, diagram=name):
+                        self.assertIn(name, rendered_by_name)
+                        self.assertEqual(svg, rendered_by_name[name])
+            module = build_sites._load_module(op, "_diagrams.py", "diagrams")
+            for name, renderer in module.DIAGRAMS.items():
+                with self.subTest(operation=op, diagram=name):
+                    svg = renderer(sample_data)
+                    self.assertTrue(svg.startswith("<svg "))
+                    self.assertTrue(svg.endswith("</svg>"))
+                    self.assertEqual(svg, renderer(sample_data))
+
+    def test_published_site_serves_independently_via_operationkit_exops(self):
+        server = ExOpsServer(site=PublishedSite(build_sites.ROOT)).start()
+        self.addCleanup(server.stop)
+
+        def status_of(path: str) -> int:
+            connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=3)
+            try:
+                connection.request("GET", path)
+                response = connection.getresponse()
+                response.read()
+                return response.status
+            finally:
+                connection.close()
+
+        self.assertEqual(status_of("/"), 200)
+        for op in build_sites.load_manifest()["operations"]:
+            with self.subTest(operation=op):
+                self.assertEqual(status_of(f"/{op}/"), 200)
+                self.assertEqual(status_of(f"/{op}/wiki/"), 200)
+                self.assertEqual(status_of(f"/{op}/site.json"), 404)
+                self.assertEqual(status_of(f"/{op}/_diagrams.py"), 404)
+                self.assertEqual(status_of(f"/{op}/_adapter.py"), 404)
+        self.assertEqual(status_of("/export-manifest.json"), 404)
+
+    def test_sites_tooling_is_stdlib_and_independent_of_downstream_operations(self):
+        allowed = sys.stdlib_module_names | {"operationkit", "build_sites", "site_checks"}
+        for filename in ("build_sites.py", "site_checks.py", "test_sites.py"):
+            path = build_sites.ROOT / filename
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [alias.name.split(".", 1)[0] for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    names = [node.module.split(".", 1)[0]]
+                else:
+                    continue
+                for name in names:
+                    with self.subTest(file=filename, module=name):
+                        self.assertIn(name, allowed)
+
+        for filename in ("Makefile", "build_sites.py", "site_checks.py"):
+            content = (build_sites.ROOT / filename).read_text(encoding="utf-8").lower()
+            with self.subTest(file=filename):
+                for consumer in DOWNSTREAM_CONSUMERS:
+                    self.assertNotIn(consumer, content)
+                self.assertNotIn("docker", content)
+                self.assertNotIn("pytest", content)
 
 
 if __name__ == "__main__":
