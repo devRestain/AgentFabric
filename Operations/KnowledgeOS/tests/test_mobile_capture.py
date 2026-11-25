@@ -7,15 +7,23 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "tests" / "capture_note_node.mjs"
 
 
 def test_capture_note_contract_and_c2_std7(kos, vault) -> None:
+    mounted = os.environ.get("KNOWLEDGEOS_VAULT_SYSTEM")
+    system = Path(mounted) if mounted else ROOT.parents[1] / "Vaults/KnowledgeHub/99_System"
+    if not (system / "Scripts" / "QuickAdd" / "CaptureNote.js").is_file():
+        pytest.skip("Vault CaptureNote.js is not mounted (KNOWLEDGEOS_VAULT_SYSTEM)")
+    env = os.environ.copy()
+    env.setdefault("KNOWLEDGEOS_VAULT_SYSTEM", str(system))
     result = subprocess.run(
         ["node", str(HARNESS)],
         cwd=ROOT,
-        env=os.environ.copy(),
+        env=env,
         capture_output=True,
         text=True,
         timeout=120,

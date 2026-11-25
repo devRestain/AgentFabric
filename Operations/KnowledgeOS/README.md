@@ -1,8 +1,8 @@
 # KnowledgeOS
 
-KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 다시 쓸 수 있는 형태로 정리·축적하고, 축적된 생각으로 사고를 강화하는 AgentFabric Operation입니다.
+KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 다시 쓸 수 있는 형태로 정리·축적하고, 축적된 생각으로 사고를 강화하는 AgentFabric Operation(`Operations/KnowledgeOS/`)입니다.
 
-동작 기준은 [기능 명세](docs/CAPABILITIES.md)이며, 각 인수 시나리오가 어떤 구현과 테스트로 확인되는지는 [기능 추적표](docs/CAPABILITY_TRACE.md)에 있습니다. 처음 보는 분은 별도 Sites 모노레포의 [KnowledgeOS 위키](../../Sites/knowledgeos/wiki/index.html)를 먼저 읽어 보세요.
+동작 기준은 [기능 명세](docs/CAPABILITIES.md)이며, 각 인수 시나리오가 어떤 구현과 테스트로 확인되는지는 [기능 추적표](docs/CAPABILITY_TRACE.md)에 있습니다. 처음 보는 분은 같은 저장소의 [KnowledgeOS 위키](../../Sites/knowledgeos/wiki/index.html)를 먼저 읽어 보세요.
 
 ## 문서
 
@@ -27,14 +27,14 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 | `frontend/` | 관리 콘솔(브라우저) |
 | `thin-client/` | Obsidian Thin Client 플러그인 소스 |
 | `tests/` | 공개 인터페이스 기준 계약 테스트 |
-| `scripts/` | 추적표 검사(`trace_check.py`), 상태 검증(`validate_state.py`), Sites의 KnowledgeOS 범위 생성·검사 호출(`build_wiki.py`, `wiki_check.py`) |
-| `../../Sites/knowledgeos/` | 소개·위키·선별 공개 근거 사본과 유일한 설명 원고(`_source/`); 별도 Git 모노레포 |
+| `scripts/` | 추적표 검사(`trace_check.py`) (상태 검증은 루트 `Validation/project_state.py`, 위키 생성·검사는 `Sites/` 사용) |
+| `../../Sites/knowledgeos/` | 소개·위키·선별 공개 근거 사본과 유일한 설명 원고(`Sites/knowledgeos/_source/`) |
 
 ## 소유와 경계
 
-- 이 디렉터리는 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
+- 이 디렉터리(`Operations/KnowledgeOS/`)는 AgentFabric 모노레포 안의 KnowledgeOS 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
 - State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 KnowledgeOS 소유자가 선택한 로컬 정책에 따라 별도 로그인·토큰 없이 loopback(`127.0.0.1`)에만 바인딩하며, 문서 작업은 Obsidian 네이티브 경계에 두고 `frontend/` 브라우저 관리 콘솔은 선택 표면으로 유지합니다.
-- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다. Core `0.21.1`에 맞춘 소스 정렬과 `Runtimes/knowledgeos/.venv` 고정 설치·`States/Operations/knowledgeos/` 수동 호환성 채택은 기존 이력·미해결 기록·과거 고정값을 덮어쓰지 않으며, 기존 소유자 선택 온디맨드 중지 정책과 C7 예약 설정을 그대로 유지하고 이번 채택 범위에서는 Owner를 기동하지 않았습니다.
+- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다(현재 소스 고정값 Core `0.22.0`). 호스트 Runtime(`Runtimes/knowledgeos/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
 - 다른 Operation과의 InterOps 요청·수신은 기반 역할 이름만으로 자동 허용되지 않으며, 발신 측의 명시적 `INTEROP_REQUEST` 권한, 발신자별 `0600` 자격 증명 서명 인증, 수신 측의 Gateway 허용이 모두 있을 때만 처리합니다.
 - 실행 기록과 결과는 Temporal 서버에 보존되지만, Work의 소유와 판단은 KnowledgeOS가 가집니다.
 - 작업 조정 상태의 유일한 원본 원장은 `Core/docs/OPERATION_STATE.md` 기준의 [PROJECT_STATE.md](PROJECT_STATE.md)이며, 별도 상태 문서를 추가하지 않습니다.
@@ -45,17 +45,17 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 개발 이미지와 검증은 모두 프로젝트 컨테이너에서 실행합니다.
 
 ```sh
-make image-build                 # 개발 이미지(Python 3.12.8, uv 0.8.14, Node.js, 고정 Temporal CLI 1.5.1)
-make trace-check                 # 추적표가 인수 ID와 정확히 일치하는지 검사하고 노드 목록 출력
-make test TESTS="<노드 ID들>"     # 지정한 테스트만 실행(네트워크 차단, 읽기 전용 소스)
-make state-check                 # PROJECT_STATE.md 검증
-make wiki                        # Sites/knowledgeos/_source/로 Sites/knowledgeos/wiki/ 생성
-make wiki-check                  # KnowledgeOS 범위의 신선도·인수/상태 연결·링크 검사
+make image-build                                 # 개발 이미지(Python 3.12.8, uv 0.8.14, Node.js, 고정 Temporal CLI 1.5.1)
+make trace-check                                 # 추적표가 인수 ID와 정확히 일치하는지 검사하고 노드 목록 출력
+make test TESTS="<노드 ID들>"                     # 지정한 테스트만 실행(네트워크 차단, 읽기 전용 소스)
+make state-check                                 # 루트 Validation/project_state.py로 PROJECT_STATE.md 검증
+make -C ../../Sites build OPERATION=knowledgeos  # Sites/knowledgeos/_source/로 Sites/knowledgeos/wiki/ 생성
+make -C ../../Sites check OPERATION=knowledgeos  # KnowledgeOS 범위의 신선도·인수/상태 연결·링크 검사
 ```
 
-바뀐 기능에 맞춰 명세와 Sites의 `knowledgeos/_source/` 설명을 함께 갱신합니다. 설명 원고와 생성 결과는 하나의 Sites 저장소에만 두며, 예전 `docs/wiki/` HTML 별칭은 만들지 않습니다. Operation별 독립 Sites worktree에서는 `make wiki SITES_ROOT=/path/to/sites-worktree`와 대응하는 `make wiki-check`로 자신의 범위만 생성·검사합니다. 선택한 재사용 구현 worktree는 `OPERATIONKIT_ROOT=/path/to/OperationKit`로 지정할 수 있습니다. 공통 허브나 등록을 바꿀 때만 Sites에서 전체를 생성합니다.
+바뀐 기능에 맞춰 명세와 `Sites/knowledgeos/_source/` 설명을 함께 갱신합니다. 설명 원고와 생성 결과는 `Sites/knowledgeos/`에만 두며, 예전 `docs/wiki/` HTML 별칭은 만들지 않습니다. KnowledgeOS 범위 위키 생성·검사는 `Sites/` 타깃(`make -C ../../Sites build OPERATION=knowledgeos`, `make -C ../../Sites check OPERATION=knowledgeos`)으로 실행하고, 공통 허브나 등록을 바꿀 때만 `Sites/`에서 전체를 생성합니다.
 
-위키는 [작성 철학](../../Sites/knowledgeos/wiki/philosophy.html)에 따라 실제 입력에서 결과까지의 구현 선택을 자연어로 설명합니다. 처리 순서와 기본값은 현재 코드·설정으로 확인하며, 구현 근거와 실제 실행 관찰을 구별합니다. Sites의 문서 변경은 독립 worktree의 GitHub PR로 리뷰·병합하며, 소유 Operation의 명세·코드 근거는 명시한 AgentFabric 소스 경로에서만 읽습니다.
+위키는 [작성 철학](../../Sites/knowledgeos/wiki/philosophy.html)에 따라 실제 입력에서 결과까지의 구현 선택을 자연어로 설명합니다. 처리 순서와 기본값은 현재 코드·설정으로 확인하며, 구현 근거와 실제 실행 관찰을 구별합니다. 브랜치·PR 등 Git 절차는 루트 `AGENTS.md`의 Git 워크플로를 따릅니다.
 
 ### iPhone용 Obsidian 설정
 

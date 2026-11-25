@@ -26,7 +26,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     PYTHONUNBUFFERED=1 \
     HOME=/tmp
 WORKDIR /opt/AgentFabric/Operations/KnowledgeOS
-COPY KnowledgeOS/pyproject.toml KnowledgeOS/uv.lock ./
+COPY Operations/KnowledgeOS/pyproject.toml Operations/KnowledgeOS/uv.lock ./
 COPY OperationKit /opt/AgentFabric/OperationKit
 RUN uv sync --frozen --no-install-project --group dev
 WORKDIR /workspace/Operations/KnowledgeOS

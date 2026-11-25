@@ -7,12 +7,21 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from bases_eval import matches
 from conftest import conforming_note
 
 from knowledgeos.notes import parse
 from knowledgeos.proposals import parse as parse_proposal
 from knowledgeos.util import iso
+
+
+def _vault_system() -> Path:
+    mounted = os.environ.get("KNOWLEDGEOS_VAULT_SYSTEM")
+    system = Path(mounted) if mounted else Path(__file__).resolve().parents[3] / "Vaults/KnowledgeHub/99_System"
+    if not (system / "Bases").is_dir():
+        pytest.skip("Vault Bases are not mounted (KNOWLEDGEOS_VAULT_SYSTEM)")
+    return system
 
 
 def digest(kos):
@@ -26,22 +35,20 @@ def proposal_paths(vault):
 
 
 def test_DOC_1_old_capture_in_inbox_base_and_digest(kos, vault, clock):
+    system = _vault_system()
     path = "00_Inbox/Four days.md"
     text = conforming_note("capture", "unprocessed").replace("2026-11-01T09:00:00+09:00", iso(clock.now() - timedelta(days=4)))
     vault.write(path, text, age=timedelta(days=4))
-    system = os.environ.get("KNOWLEDGEOS_VAULT_SYSTEM")
-    assert system, "KNOWLEDGEOS_VAULT_SYSTEM must name the read-only 99_System mount provided by make test"
-    assert matches(Path(system) / "Bases/Inbox.base", "Older than 3 days", parse(path, vault.read(path)), mtime=clock.now() - timedelta(days=4), now=clock.now())
+    assert matches(system / "Bases/Inbox.base", "Older than 3 days", parse(path, vault.read(path)), mtime=clock.now() - timedelta(days=4), now=clock.now())
     assert digest(kos)["outcome"]["counts"]["inbox_older_3_days"] == 1
     vault.write(path, text.replace("status: unprocessed", "status: processed"))
-    assert not matches(Path(system) / "Bases/Inbox.base", "Older than 3 days", parse(path, vault.read(path)), mtime=clock.now(), now=clock.now())
+    assert not matches(system / "Bases/Inbox.base", "Older than 3 days", parse(path, vault.read(path)), mtime=clock.now(), now=clock.now())
     assert digest(kos)["outcome"]["counts"]["inbox_older_3_days"] == 0
 
 
 def test_review_base_mobile_queue_and_home_proposals_keep_queue_semantics(vault, clock):
-    system = os.environ.get("KNOWLEDGEOS_VAULT_SYSTEM")
-    assert system, "KNOWLEDGEOS_VAULT_SYSTEM must name the read-only 99_System mount provided by make test"
-    base = Path(system) / "Bases/Review.base"
+    system = _vault_system()
+    base = system / "Bases/Review.base"
     now = clock.now()
     mtime = now - timedelta(hours=1)
     notes = {

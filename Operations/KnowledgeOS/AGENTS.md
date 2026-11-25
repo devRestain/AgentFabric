@@ -2,7 +2,7 @@
 
 ## Project scope
 
-- Treat this checkout as the KnowledgeOS control and source boundary.
+- Treat `Operations/KnowledgeOS/` in the AgentFabric monorepo as the KnowledgeOS control and source boundary.
 - Bind the independent KnowledgeHub Vault, owner State (`States/Operations/knowledgeos/`) and host Runtime separately; never alias or nest them.
 - Keep Operation State, Runtime and credentials outside Git and outside the Vault.
 - Separate source Core adoption (`config/core-adoption.json`) from live owner State migration and Runtime activation.
@@ -20,7 +20,7 @@
 - Preserve Core contracts and schemas unchanged; resolve implementation gaps without weakening capability acceptance examples.
 - Use `Ontology/` for domain term, relation and alignment authoring while treating the Blueprint Vault contract as the authoritative type, property and relation definition.
 - Treat `Tmp/active/knowledgeos-spec-references-2026-11-19/REFERENCES.md` as non-normative reference material.
-- Keep the mandatory owner-readable technical wiki in the independent Sites monorepo at `Sites/knowledgeos/`, with its only explanation originals under `knowledgeos/_source/`.
+- Keep the mandatory owner-readable technical wiki in `Sites/knowledgeos/`, with its only explanation originals under `Sites/knowledgeos/_source/`.
 - Explain each feature's actual inputs, processing sequence, outputs, Hermes Profiles, Graph composition and Temporal boundaries from current implementation evidence, following Sites `knowledgeos/_source/philosophy.md` instead of repeating common principles or copying specifications into feature bodies.
 - Treat each wiki update as a spec review: fix conflicts between `docs/CAPABILITIES.md`, the Blueprint, `USER_FEATURE_SPEC.md` and `PROJECT_STATE.md` in the lower-precedence document in the same session, and drop answered Blueprint §9 questions.
 
@@ -32,8 +32,8 @@
 
 ## Verification and state
 
-- Keep root `PROJECT_STATE.md` as the sole authored coordination ledger under `Core/docs/OPERATION_STATE.md` without adding parallel ledgers; preserve history and unresolved records and validate with `make state-check` after every write.
+- Keep `Operations/KnowledgeOS/PROJECT_STATE.md` as the sole authored coordination ledger under `Core/docs/OPERATION_STATE.md` without adding parallel ledgers; preserve history and unresolved records and validate with `make state-check` after every write.
 - Record static, runtime, deployment and device evidence separately; mark unrun checks accurately.
-- Run `git diff --check` in every changed Git root before handoff.
-- Update affected wiki explanations in an independent Sites worktree, regenerate only the KnowledgeOS namespace with `make wiki SITES_ROOT=<worktree>`, pass `make wiki-check SITES_ROOT=<worktree>`, and review changed pages in a browser before handoff.
+- Follow the root `AGENTS.md` Git workflow and run `git diff --check` before handoff.
+- Update affected wiki explanations in `Sites/knowledgeos/_source/`, regenerate and check the KnowledgeOS namespace with `make -C ../../Sites build OPERATION=knowledgeos` and `make -C ../../Sites check OPERATION=knowledgeos`, and review changed pages in a browser before handoff.
 - Keep README documents in Korean and directory guidance and machine state in English.

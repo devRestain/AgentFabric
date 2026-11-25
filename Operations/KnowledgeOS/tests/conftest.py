@@ -425,9 +425,8 @@ def kos(make_kos) -> Kos:
 
 
 def core_root() -> Path:
-    """The pinned AgentFabric Core checkout: ``$KNOWLEDGEOS_CORE_ROOT`` or ``<AgentFabric>/Core``."""
-    configured = os.environ.get("KNOWLEDGEOS_CORE_ROOT")
-    root = Path(configured) if configured else Path(__file__).resolve().parents[3] / "Core"
+    """The AgentFabric monorepo ``Core/`` directory."""
+    root = Path(__file__).resolve().parents[3] / "Core"
     assert (root / "schemas").is_dir(), f"AgentFabric Core schemas not found under {root}"
     return root
 

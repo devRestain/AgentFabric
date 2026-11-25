@@ -1,4 +1,4 @@
-"""C9 composition with a Core-0.21.1-validated authenticated Unix InterOps receiver."""
+"""C9 composition with a Core-0.22.0-validated authenticated Unix InterOps receiver."""
 
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ class CoreReceiverBoundary:
 
 
 class ReceiverInbox:
-    """Minimal durable test receiver using Core 0.21.1 receipt validation."""
+    """Minimal durable test receiver using Core 0.22.0 receipt validation."""
 
     def __init__(self, state_root: Path, boundary: CoreReceiverBoundary, *, clock):
         self.state_root = state_root
