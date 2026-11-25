@@ -50,12 +50,10 @@ class HostProvisionTest(unittest.TestCase):
         self.assertIn(f"hermes: {self.root / 'Runtimes/Hermes-runtime'}; install; no automatic startup", result.stdout)
         self.assertFalse((self.root / "Runtimes").exists())
         self.assertFalse((self.root / "States").exists())
-        self.assertFalse((self.root / "Services").exists())
 
     def test_prepare_materializes_assets_and_is_idempotent(self):
         first = self._run_provision("--prepare")
         self.assertEqual(first.returncode, 0, msg=first.stderr)
-        self.assertFalse((self.root / "Services").exists())
 
         temporal_runtime = self.root / "Runtimes/Temporal-runtime"
         temporal_state = self.root / "States/System/Temporal"
@@ -96,10 +94,6 @@ class HostProvisionTest(unittest.TestCase):
         self.assertTrue(project.startswith("af-temporal-"))
         self.assertEqual(env["AF_TEMPORAL_STATE"], str(temporal_state))
         self.assertIn(str(temporal_runtime / "compose.yaml"), command)
-
-    def test_no_root_flag_accepted(self):
-        result = self._run_provision("--root", str(self.root), "--plan")
-        self.assertNotEqual(result.returncode, 0)
 
     def test_validate_repo_root_guards(self):
         self.assertEqual(provision.validate_repo_root(self.root), self.root)

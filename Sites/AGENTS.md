@@ -13,7 +13,7 @@
 - Generate landing pages, wiki HTML, source viewers, and exact-file export manifests rather than hand-editing generated files.
 - Export only files listed in the owning Operation's `public_sources` as escaped, non-executable source viewers, and serve only exact manifest entries.
 - Support only the current builder's landing and wiki surfaces until new surfaces are implemented; advertise optional usage, status, console, or task surfaces—and wire them through owner metadata, generation, and export manifests—only when implemented and connected.
-- Preserve navigation from the AgentFabric homepage to each Operation landing page to its implemented wiki, console, and task pages under owner-namespaced routes (`/<operation_id>/...`), with links back to the Operation landing page and Fabric homepage.
+- Preserve navigation from the AgentFabric homepage to each Operation landing page to its implemented wiki, console, and task pages under owner-namespaced routes (`/<operation_id>/...`), with links back to the Operation landing page and AgentFabric homepage.
 - Retain owning Operation ExOps authority regardless of navigation, distinguish source implementation, planned surfaces, and observed execution throughout navigation, and keep status pages as explanatory or generated views of `PROJECT_STATE.md` rather than a second authored coordination ledger.
 
 ## Workflow, Build, and Verification

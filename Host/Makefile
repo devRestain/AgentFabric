@@ -1,7 +1,9 @@
 .PHONY: test plan
 
+PYTHON ?= python3
+
 test:
-	python3 -m unittest discover -s . -p 'test_*.py'
+	$(PYTHON) -m unittest discover -s . -p 'test_*.py'
 
 plan:
-	python3 provision.py --plan
+	$(PYTHON) provision.py --plan

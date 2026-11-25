@@ -51,7 +51,7 @@
 
 1. 필요한 명세·추적표와 `PROJECT_STATE.md`의 관련 사실을 맞춥니다. 동작을 바꾸지 않은 집필 작업 때문에 무관한 규칙이나 과거 증거를 다시 쓰지는 않습니다.
 2. 모노레포 루트에서 `make -C Sites build OPERATION=knowledgeos`로 이 Operation만 생성합니다.
-3. 같은 위치에서 `make -C Sites check OPERATION=knowledgeos`로 인수 ID·상태 기록 누락, 깨진 링크, 원격 자원 로딩, 생성 결과의 낡음을 검사합니다. 공통 등록·내비게이션·자산을 바꿀 때만 Operation 범위를 생략해 `make -C Sites build`로 전체를 생성합니다(모노레포 밖에 소스가 있는 Operation은 기존 게시 출력을 유지합니다).
+3. 같은 위치에서 `make -C Sites check OPERATION=knowledgeos`로 인수 ID·상태 기록 누락, 깨진 링크, 원격 자원 로딩, 생성 결과의 낡음을 검사합니다. 공통 등록·내비게이션·자산을 바꿀 때만 Operation 범위를 생략해 `make -C Sites build`로 전체를 생성합니다.
 4. 브라우저에서 본문을 읽고 탐색·검색·좁은 화면을 확인합니다. 자동 검사는 문장이 이해되는지, 실행 순서를 정확히 설명했는지 대신 판정하지 못합니다.
 
 위키를 갱신하는 일 자체는 Owner 재시작, Profile 재설치, Vault 수정, 외부 전송을 요구하지 않습니다.

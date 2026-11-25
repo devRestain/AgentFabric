@@ -180,16 +180,16 @@ def landing(entry: dict) -> bytes:
         purposes.append(
             f'<details class="purpose-step"><summary>{esc(item["purpose"])}</summary>'
             f'<p>{esc(item["explanation"])}</p><p><a href="wiki/{esc(item["page"])}.html">위키에서 흐름 읽기</a> · '
-            f'<a href="source/{esc(item["source"])}.html">선별된 근거 코드 읽기</a></p></details>'
+            f'<a href="source/{esc(item["source"])}.html">선별된 근거 문서·코드 읽기</a></p></details>'
         )
     body = f'''<nav class="breadcrumb" aria-label="위치"><a href="../index.html">AgentFabric</a> › <span aria-current="page">{esc(entry["title"])}</span></nav>
 <h1 translate="no">{esc(entry["title"])}</h1><p class="lead">{esc(entry["summary"])}</p>
 <p class="availability">{esc(entry["availability"])}</p>
 <p class="entry-link"><a href="wiki/index.html">{esc(entry["title"])} 기술 위키 읽기</a></p>
-<h2>하고 싶은 일에서 코드까지</h2><p>질문을 펼치면 쉬운 설명, 실제 처리 흐름, 그 근거인 코드를 차례로 볼 수 있습니다.</p>
-<section class="purpose-map" aria-label="목적과 코드 연결">{"".join(purposes)}</section>
-<h2>이곳과 실행 화면의 차이</h2><p>위키는 소스에 구현된 동작을 설명합니다. 실행·변경 요청은 소유 Operation의 ExOps가 처리합니다. 이 페이지는 Owner·State·Vault에 접근하지 않으며, 실행되지 않은 콘솔을 연결하지 않습니다.</p>
-<p><a href="wiki/status.html">현재 구현과 확인 범위</a>를 먼저 읽으면 구현, 계획, 실제 관찰을 구별할 수 있습니다.</p>'''
+<h2>하고 싶은 일에서 근거까지</h2><p>질문을 펼치면 쉬운 설명, 처리 흐름, 선별된 근거 문서·코드를 차례로 볼 수 있습니다.</p>
+<section class="purpose-map" aria-label="목적과 근거 연결">{"".join(purposes)}</section>
+<h2>이곳과 실행 화면의 차이</h2><p>위키는 Operation의 소스와 문서를 바탕으로 동작을 설명하며 구현과 계획을 구분합니다. 실행·변경 요청은 소유 Operation의 ExOps가 처리합니다. 이 페이지는 Owner·State·Vault에 접근하지 않으며, 실행되지 않은 콘솔을 연결하지 않습니다.</p>
+<p><a href="wiki/status.html">현재 상태와 확인 범위</a>를 먼저 읽으면 구현, 계획, 실제 관찰을 구별할 수 있습니다.</p>'''
     return page(f"{entry['title']} · AgentFabric", body, "../")
 
 
