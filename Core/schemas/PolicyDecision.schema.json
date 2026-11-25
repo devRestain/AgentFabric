@@ -1,0 +1,153 @@
+{
+  "$id": "urn:agentfabric:core:schema:PolicyDecision:0.21.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Owner policy outcome for an explicit action, resource, purpose and scope",
+  "properties": {
+    "action": {
+      "enum": [
+        "read",
+        "export",
+        "execute",
+        "submit",
+        "request",
+        "human_control"
+      ],
+      "maxLength": 13,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "decision": {
+      "enum": [
+        "allow",
+        "deny",
+        "review"
+      ],
+      "maxLength": 6,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "policy_revision": {
+      "maxLength": 96,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "principal_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.authenticated_principal"
+      }
+    },
+    "purpose": {
+      "enum": [
+        "status",
+        "consultation",
+        "domain_task",
+        "experience_submission",
+        "human_control"
+      ],
+      "maxLength": 21,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "reason_code": {
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "resource_kind": {
+      "enum": [
+        "operation",
+        "runtime",
+        "state",
+        "work",
+        "artifact",
+        "secret",
+        "exchange",
+        "vault"
+      ],
+      "maxLength": 9,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.logical_resource"
+      }
+    },
+    "resource_owner_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.logical_resource"
+      }
+    },
+    "scope": {
+      "maxLength": 256,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "confidential",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    }
+  },
+  "required": [
+    "action",
+    "decision",
+    "policy_revision",
+    "principal_id",
+    "purpose",
+    "reason_code",
+    "resource_kind",
+    "resource_owner_operation_id",
+    "scope"
+  ],
+  "title": "PolicyDecision",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.21.1",
+    "owner": "Operation",
+    "release_version": "0.21.1",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

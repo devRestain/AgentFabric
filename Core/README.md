@@ -1,0 +1,88 @@
+# AgentFabric Core
+
+Core는 **AgentFabric 환경과 Operation Capsule을 정의하는 이식 가능한 정적 계약 계층**이다. 공통 계약·스키마·작성 지침·문서 템플릿을 제공한다. 실제 domain 실행, canonical state, host의 Runtime과 공용 서비스, Vault의 지식은 각 소유자가 관리한다. Core를 읽거나 계약에 맞춰 Operation을 작성하는 데 상시 실행 프로그램·Python 패키지·컨테이너·외부 계정은 필요하지 않다.
+
+사람은 이 README로 전체 기능과 책임을 살펴보고, 에이전트는 [AGENTS.md](AGENTS.md), [계약 catalog](contracts/catalog.json), 해당 디렉토리의 지침과 소유자의 상태 문서를 사용한다. README는 사람이 읽는 한국어 안내이고, AGENTS는 영어 작업 지침이며, PROJECT_STATE는 영어 machine-state 기록이다.
+
+## 목적별 기능과 파이프라인
+
+아래 목록은 현재 48개 record와 주요 책임을 모두 포함한다. 정적 계약과 선택적 개발 참조의 존재는 실제 Operation 채택이나 운영 성공을 뜻하지 않는다. 현재 구현·설치·복구 증거는 해당 소유자의 상태와 보고서에서 확인한다.
+
+| 목적 | 기능과 관련 record | 파이프라인과 채택 경계 |
+|---|---|---|
+| 정체성과 Capsule 선언 | `FabricIdentity`, `PrincipalBinding`, `OperationManifest` | 소유자 식별 → trusted principal 연결 → manifest와 exact pin 확인 |
+| 버전과 바이트 식별 | `CoreRelease`, `CapabilityLock` | catalog → 파생 산출물 → manifest/digest → 정확한 지원 조합 선택 |
+| 공통 의미와 검토 | `SemanticTerm`, `SemanticAssertion`, `SemanticAssertionReview` | 공통 의미 pin → 출처가 있는 주장 → 범위가 정해진 검토; 도메인 채택은 참여 소유자 결정 |
+| 논리 자원과 host 연결 | `ResourceReference`, `ResourceBinding`, `HostBinding` | 논리 ID → private trusted binding → 현재 owner 권한과 backend capability 확인 |
+| Gateway와 권한 | `InterOpsEnvelope`, `PolicyDecision`, `ErrorRecord` | identity·requester topology·pin·policy 확인 → owner handler → 상관된 응답 |
+| 산출물과 증거 | `ArtifactReference`, `EvidenceObservation` | owner 저장 → digest/출처 고정 → 허용된 증거 export; 참조만으로 접근 권한을 주지 않음 |
+| 진행·건강·수락 평가 | `StatusSnapshot`, `HealthReport`, `RunEvaluation` | 현재 관찰 → alive/ready/healthy 구분 → checkpoint 기준 평가 → stale/unknown을 보존하는 상태 표시 |
+| 사람의 결정 | `HumanActionRequest`, `HumanActionResponse`, `SteeringDirective` | 요청 영속화 → Web/CLI/native 입력 → 정확한 대상 확인 → 접수·결정·안전한 적용 구분 |
+| 효과 실행과 복구 | `ExecutionIntent`, `ExecutionReceipt`, `RecoveryMarker`, `ProcessObservation` | intent 저장 → fence/policy 확인 → 실행 → 결과 기록; 불확실하면 재시도 전 reconcile |
+| Experience 교환 | `ExperienceSourceReference`, `ExperienceSourceEvent`, `ExperienceCandidate`, `ExperienceOutboxEntry`, `ExperienceDeliveryReceipt`, `ExperienceQueueMetrics` | owner 출처 → 최소화 → durable outbox → 수신자 admission → receipt/dedupe; 전달과 학습·채택 구분 |
+| Graph 작성과 실행 | `GraphSpec`, `GraphNode`, `GraphEdge`, `GraphAssignment`, `GraphRunLock`, `GraphCheckpoint`, `GraphRunSnapshot`, `GraphSegment` | 허용된 구성과 사용자 pin → 불변 segment → owner 실행 → checkpoint 평가 → successor lineage |
+| 목표·위임·계속 실행 | `WorkSpec`, `WorkRun`, `CompletionAssessment`, `RemainingWork` | 전담 Manager·필요 teammate 또는 단독 Officer → 독립 EvalOfficer → 동일 대상의 예산 내 후속 작업 또는 새 owner 판단 |
+| Capability 공유와 채택 | `CapabilityRelease`, `CapabilityAdoptionLock`, `CapabilityPromotionReceipt` | 검토 → release → 실행하지 않는 materialization → 명시적 owner 승인 → lock 채택/rollback |
+| 관찰과 알림 | `AlertEvent`, 기존 상태·Graph·human-action record | owner export → 읽기 전용 Kanban 또는 Operation별 outbound bot → owner 전송 결과; 전송은 사람의 결정이 아님 |
+| Capsule 생명주기 | manifest·lock·health·recovery record와 lifecycle 계약 | 설치 → owner 승인 → 활성 세대 → start/readiness → drain/stop/recover → upgrade/decommission |
+| 조립과 공통 포트 | `HostBinding`, `Identity`, `Composition`, `OwnerJournal`, `EffectExecutor`, `ProcessLifecycle`, `Transport`, `ReceiverStore`, `WorkExecution`, `WorkControl` | owner 의존성·trusted binding 주입 → 하나의 admission/journal 재사용; 조립 자체는 실행·권한 부여가 아님 |
+| 상태 보존과 이동성 | retention·ownership·portability 계약 | 정의·영속 상태 보존 → Runtime 재구성 → host binding 재연결 → 단일 writer로 재개; Temporal 이력은 별도 |
+| 선택적 Bootstrap | `bootstrap-host.sh`와 `bootstrap/`의 고정 recipe | 선택한 Temporal/PostgreSQL·Hermes 의존성 설치; 기본 service 시작·Operation 채택·State migration 없음 |
+
+Capsule의 9개 논리 기능은 identity/manifest, domain, control/evaluation, Gateway, policy/authority, state/evidence, runtime lifecycle, experience extraction, human/observability다. 이는 필수 책임의 구분이며 agent·프로세스·컨테이너 개수를 강제하지 않는다. 한 결정적 프로그램이 여러 책임을 수행할 수 있다.
+
+## 작성과 소유권
+
+[Operation 작성 지침](docs/OPERATION_AUTHORING.md)에서 직접적인 사용자 요청과 작은 domain 결과부터 시작한다. 가장 작은 사용 가능한 owner workflow를 만들고, 실제 trust/effect 경계에서 필요한 검사를 적용한다. 관계없는 전역 준비 상태나 과거 완료 계획으로 일상 사용을 막지 않는다. [실행 모델](docs/EXECUTION_MODEL.md), [ExOps Gateway 계약](docs/EXOPS_GATEWAY.md), [공통 포트](docs/COMMON_PORTS.md), [48개 스키마](schemas/AGENTS.md), [문서 템플릿](templates/README.md)을 선택하고 [manifest](release/manifest.json)의 정확한 버전과 digest를 사용한다.
+
+현재 Core·catalog·schema·reference binding은 `0.21.1`이다. `0.21.0`의 승인된 모든 Operation InterOps 요청, owner 선택 ExOps 노출·인증, Sites 필수 wiki·선택 화면과 선택적 OperationKit 경계에 더해, 이번 patch는 [Operation 상태 문서](docs/OPERATION_STATE.md)의 최소 역할과 기존 `project_state_v1`을 정의한다. 루트 PROJECT_STATE 하나가 authored coordination을 소유하며 별도 계획·상태 원장을 강제하지 않는다. 새 wire record나 runtime framework는 추가하지 않는다. Experience 의미, exact digest·unknown-major 거부는 유지하며 기존 Operation 채택·State pin을 자동 변경하지 않는다.
+
+[공통 온톨로지](ontology/README.md)는 semantic package `0.7.1`의 43개 용어·12개 관계·10개 의미 차원을 드러낸다. 이번 개정은 실제 정의와 개별 용어 버전을 바꾸지 않는다. 원본은 catalog 하나이며 `ontology/common.generated.json`은 생성 표현이다. Operation은 자기 `Ontology/`에서 기존 registry를 참조하며 도메인 정의를 작성하고, 실제 package·정렬 채택과 진행은 해당 소유자가 기록한다.
+
+기본 영속 저장소 `States/Operations/<operation_id>/`는 **해당 Operation이 소유하는 분리 가능한 저장소**다. 디렉토리가 Operation 코드 밖에 있어도 소유권은 바뀌지 않는다. 이동할 정의·canonical state·지속적인 outbox·미해결 결과·재개 상태, 재생성할 host Runtime, 다시 연결할 secrets·endpoint·장치·공용 서비스를 구분한다. Vault는 독립 관리 대상이다.
+
+형제 디렉토리 `Sites/`는 하나의 HTML monorepo다. `/`는 AgentFabric 전체 hub, `/<operation_id>/`는 Operation landing, `/<operation_id>/wiki/`는 **필수** 초보자 친화 기술 wiki다. 각 Operation이 자기 내용과 표현을 소유하며 목적, source map, 입력·처리·출력, source/spec 참조, 실제 구현과 계획의 구분, 접근 가능한 시각 설명을 유지한다. usage/status/console은 선택 사항이며 실제 구현된 화면만 안내한다. Sites는 owner ExOps가 허용한 export만 소비하고 canonical State나 효과를 소유하지 않는다.
+
+Wiki와 화면의 canonical 작성 원본은 `Sites/<operation_id>/_source` 안에 둔다. Operation은 논리적 내용 소유권과 domain 코드·spec을 유지한다. Sites는 단일 독립 Git 저장소이며 Operation별 branch·독립 worktree에서 편집하고 GitHub PR로 merge한다. 임의 worktree에서도 명시적 Fabric root를 통해 제한된 source/spec 참조나 owner export를 가져와 해당 Operation만 build한다. 다른 site나 global hub는 매번 재작성하지 않고 hub build는 별도 작업으로 둔다. Remote 설정·push·merge 자동화나 추가 orchestration은 필요하지 않다.
+
+ExOps의 ingress·bind·노출·인증은 owner가 선택한다. 안전한 local 기본값을 유지할 수 있으나 loopback이나 무로그인이 공통 의무는 아니다. 공개 bind와 인터넷 접근은 묵시적으로 켜지 않는다. 선택한 모드에 맞는 Host·Origin·JSON mutation·CSRF 검사를 자동 적용하고 CORS는 명시적으로 허용한다. 로그인·session·token 등 인증은 현재 대상에 대한 owner 권한 검사를 대체하지 않는다. 모든 제어는 하나의 admission/journal을 재사용한다. 상태 화면이 있으면 관찰 시각, stale/unavailable, 진행, 대기 중 결정, 접수·적용·unknown을 구분한다.
+
+현재 선택한 Sites 배포 방식은 server의 local upstream → Tailscale Serve → private tailnet이다. Tailscale 접근 경계를 쓰며 추가 로그인/token framework는 의무가 아니다. Funnel이나 자동 외부 공개는 포함하지 않는다. 이 계약 설명만으로 실제 Serve 실행을 주장하지 않는다.
+
+형제 `OperationKit/`는 선택적 공용 ExOps/wiki 구현을 소유한다. Core를 읽는 데 설치할 패키지는 없고, policy·domain adapter·내용·채택은 각 Operation이 소유한다.
+
+공용 Discord transport는 Operation마다 서로 다른 outbound bot identity를 private host 설정으로 연결한다. Host는 token·connection·rate limit을, Operation은 routing·공개 정책·durable notice intent·결과를 소유한다. 알림은 admitted Web/native 제어로 연결하며 message·reaction·button·방문은 결정을 적용하지 않는다. 모든 인증된 Operation은 sender의 명시적 `INTEROP_REQUEST` 범위와 recipient 승인을 받아 요청할 수 있다. KnowledgeOS·HermesTrace·ExecutiveOffice는 설명적인 routing 역할일 뿐 권한을 주지 않는다. 목적·범위·expiry·correlation·payload/digest·exact pin과 one-hop 제한, Experience 경계는 유지한다. 표준 제출 대상도 양쪽 owner policy로 정한다.
+
+Host는 Temporal Service·PostgreSQL과 제한된 transport를, Operation은 Workflow·Worker·Profile binding과 ExOps를 소유한다. Temporal 이력과 Operation State는 별도 저장소다. State 폴더 복사만으로 실행 이력이 이동하지 않으며 정적 계약이나 합성 참조는 실제 서비스·device 운영을 증명하지 않는다.
+
+## 디렉토리 설정과 개발 자료
+
+[Host layout 지침](docs/HOST_LAYOUT.md)의 `setup-host.sh`는 디렉토리와 상대 경로 설정만 마련하며 layout `1.0.0`과 기존 동작을 유지한다. 별도의 선택적 `bootstrap-host.sh`는 명시적으로 선택한 host-owned Temporal/PostgreSQL과 directory-scoped Hermes 의존성을 준비한다. 정확한 pin은 `bootstrap/` recipe만 소유한다. host의 영속 Temporal DB·credential은 `States/System/Temporal`, Hermes home·profile은 `States/System/Hermes`에 두고 재구성 가능한 tool·cache는 `Runtimes/Hermes-runtime`에 둔다. 설치는 service 시작·Operation 채택·기존 live State/Vault/credential migration·global shell 변경을 뜻하지 않는다. Core를 읽고 채택하는 데 bootstrap은 필요하지 않다.
+
+유지되는 상세 이력은 최신 100개, 미처리 요청과 dedupe는 12시간을 기본으로 한다. 필요한 active state와 미해결 효과의 최소 identity/digest/fence는 owner가 해결할 때까지 보존한다. 이 정책은 자유로운 Tmp 초안에 일괄 적용하는 보존 규칙이 아니다.
+
+개발 workspace의 `Tmp/CoreDevelopment/`에는 선택적 참조 구현·generator·검증·산출물 이력이 있고, `Tmp/ReferenceCapsule/`에는 폐기 가능한 합성 workflow가 있다. Operation 작성과 무관한 미정리 파일·실험·중간 검증도 `Tmp/`에 둔다. Git에서 수정 중이라는 이유로 유지 소스를 옮기지 않는다. 실제 설치·실행·migration·외부 서비스·다른 host 운영은 해당 작업의 증거가 필요하다.
+
+현재 지침은 유지되는 책임과 사용법에 집중하고 완료된 work order와 중복 구현 inventory를 제거한다. 현재 adoption은 owner 증거로 판단한다. active/unresolved pin에 필요한 artifact와 역사적 증거는 보존하되 과거 계획을 새 실행 권한으로 사용하지 않는다.
+
+## Git으로 다른 머신에 가져오기
+
+이 디렉토리는 `Core/`만 포함하는 독립 Git 저장소로 관리한다. 계약·생성 스키마·온톨로지·문서·템플릿·manifest, `setup-host.sh`, 선택적 `bootstrap-host.sh`와 recipe를 함께 버전 관리한다. `.gitignore`는 host 메타데이터, 편집기 설정과 환경변수·키 파일을 제외하고 `.gitattributes`는 텍스트를 LF로 유지한다. 다른 파일 속 비밀정보는 자동 보호되지 않으므로 커밋 전에 확인한다.
+
+GitHub에 빈 저장소를 만든 뒤, 이 디렉토리에서 최초 커밋과 원격 연결을 수행한다.
+
+```sh
+git add .
+git diff --cached
+git commit -m "Initial AgentFabric Core"
+git remote add origin <GitHub-저장소-URL>
+git push -u origin main
+```
+
+다른 머신에서는 원하는 Fabric 루트에서 다음 명령을 실행한다.
+
+```sh
+git clone <GitHub-저장소-URL> Core
+```
+
+clone에는 Operation·State·Runtime·서비스·Vault나 개발 workspace의 `Tmp/`가 포함되지 않는다. Core의 정적 자료는 그대로 사용할 수 있고, 선택적 host 디렉토리 설정은 [Host layout 지침](docs/HOST_LAYOUT.md)을 따른다.

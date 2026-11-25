@@ -1,0 +1,148 @@
+{
+  "$id": "urn:agentfabric:core:schema:CapabilityLock:0.21.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Consumer-owned exact immutable capability and Core pins used by a run",
+  "properties": {
+    "capability_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "capability_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "capability_version": {
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "CapabilityPublisher",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "consumer_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "core_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "core_version": {
+      "const": "0.21.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "run_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.run_outcome"
+      }
+    },
+    "schema_version": {
+      "const": "0.21.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "semantic_digest": {
+      "const": "sha256:73fe9df29be7720d87486b2a91511f96b831c6dfa7558a38746647a70704d54e",
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "semantic_version": {
+      "const": "0.7.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    }
+  },
+  "required": [
+    "capability_digest",
+    "capability_id",
+    "capability_version",
+    "consumer_operation_id",
+    "core_digest",
+    "core_version",
+    "run_id",
+    "schema_version",
+    "semantic_digest",
+    "semantic_version"
+  ],
+  "title": "CapabilityLock",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.21.1",
+    "owner": "Operation",
+    "release_version": "0.21.1",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

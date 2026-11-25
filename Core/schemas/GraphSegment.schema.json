@@ -1,0 +1,520 @@
+{
+  "$id": "urn:agentfabric:core:schema:GraphSegment:0.21.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "segment_index": {
+            "minimum": 2
+          }
+        },
+        "required": [
+          "segment_index"
+        ]
+      },
+      "then": {
+        "required": [
+          "predecessor_graph_run_id",
+          "trigger_reference_id",
+          "trigger_digest"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "segment_index": {
+            "const": 1
+          }
+        },
+        "required": [
+          "segment_index"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "predecessor_graph_run_id"
+              ]
+            },
+            {
+              "required": [
+                "trigger_reference_id"
+              ]
+            },
+            {
+              "required": [
+                "trigger_digest"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "trigger_kind": {
+            "const": "initial"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "segment_index": {
+            "minimum": 2
+          }
+        },
+        "required": [
+          "segment_index"
+        ]
+      },
+      "then": {
+        "properties": {
+          "trigger_kind": {
+            "enum": [
+              "remaining_work",
+              "steering",
+              "work_revision"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "description": "Immutable admitted GraphRun lineage and exact input references for one sequential WorkRun segment",
+  "properties": {
+    "core_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "core_version": {
+      "const": "0.21.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "graph_digest": {
+      "maxLength": 71,
+      "minLength": 1,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_spec"
+      }
+    },
+    "graph_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_spec"
+      }
+    },
+    "graph_revision": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_spec"
+      }
+    },
+    "graph_run_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_segment"
+      }
+    },
+    "input_references": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "maxLength": 96,
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "availability": {
+            "enum": [
+              "available_by_owner_export",
+              "unavailable",
+              "expired",
+              "revoked",
+              "unknown"
+            ],
+            "maxLength": 25,
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.evidence_availability"
+            }
+          },
+          "classification": {
+            "enum": [
+              "public",
+              "internal",
+              "confidential",
+              "restricted"
+            ],
+            "maxLength": 12,
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "content_digest": {
+            "maxLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "export_capability_id": {
+            "maxLength": 96,
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "restricted",
+              "requiredness": "optional",
+              "semantic_term": "agentfabric.core.policy_action"
+            }
+          },
+          "media_type": {
+            "maxLength": 96,
+            "pattern": "^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "owner_operation_id": {
+            "maxLength": 96,
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.operation_identity"
+            }
+          },
+          "size_bytes": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "source_revision": {
+            "maxLength": 96,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          }
+        },
+        "required": [
+          "artifact_id",
+          "availability",
+          "classification",
+          "content_digest",
+          "media_type",
+          "owner_operation_id",
+          "size_bytes",
+          "source_revision"
+        ],
+        "type": "object"
+      },
+      "maxItems": 32,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.artifact_reference"
+      }
+    },
+    "owner_operation_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "predecessor_graph_run_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.graph_segment"
+      }
+    },
+    "schema_version": {
+      "const": "0.21.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "segment_digest": {
+      "maxLength": 71,
+      "minLength": 1,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_segment"
+      }
+    },
+    "segment_index": {
+      "maximum": 256,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_segment"
+      }
+    },
+    "semantic_digest": {
+      "const": "sha256:73fe9df29be7720d87486b2a91511f96b831c6dfa7558a38746647a70704d54e",
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "semantic_version": {
+      "const": "0.7.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "target_criterion_ids": {
+      "items": {
+        "maxLength": 96,
+        "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+        "type": "string"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.acceptance_criterion"
+      }
+    },
+    "trigger_digest": {
+      "maxLength": 71,
+      "minLength": 1,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.graph_segment"
+      }
+    },
+    "trigger_kind": {
+      "enum": [
+        "initial",
+        "remaining_work",
+        "steering",
+        "work_revision"
+      ],
+      "maxLength": 14,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.graph_segment"
+      }
+    },
+    "trigger_reference_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.graph_segment"
+      }
+    },
+    "work_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.work_spec"
+      }
+    },
+    "work_run_id": {
+      "maxLength": 96,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.work_run"
+      }
+    },
+    "work_spec_digest": {
+      "maxLength": 71,
+      "minLength": 1,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.work_spec"
+      }
+    },
+    "work_spec_revision": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.work_spec"
+      }
+    }
+  },
+  "required": [
+    "core_digest",
+    "core_version",
+    "graph_digest",
+    "graph_id",
+    "graph_revision",
+    "graph_run_id",
+    "input_references",
+    "owner_operation_id",
+    "schema_version",
+    "segment_digest",
+    "segment_index",
+    "semantic_digest",
+    "semantic_version",
+    "target_criterion_ids",
+    "trigger_kind",
+    "work_id",
+    "work_run_id",
+    "work_spec_digest",
+    "work_spec_revision"
+  ],
+  "title": "GraphSegment",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.21.1",
+    "owner": "Operation",
+    "release_version": "0.21.1",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}

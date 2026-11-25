@@ -1,0 +1,310 @@
+{
+  "$id": "urn:agentfabric:core:schema:ResourceBinding:0.21.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "resource_kind": {
+            "const": "secret"
+          }
+        },
+        "required": [
+          "resource_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "allowed_modes": {
+            "items": {
+              "enum": [
+                "read"
+              ]
+            },
+            "maxItems": 1
+          },
+          "allowed_purposes": {
+            "items": {
+              "enum": [
+                "domain_task"
+              ]
+            },
+            "maxItems": 1
+          }
+        }
+      },
+      "x-agentfabric-error": "SCOPE_DENIED"
+    }
+  ],
+  "description": "Trusted owner and logical-resource policy; physical roots remain private to the local binding",
+  "properties": {
+    "allowed_modes": {
+      "items": {
+        "enum": [
+          "read",
+          "write",
+          "create",
+          "replace",
+          "export"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "allowed_purposes": {
+      "items": {
+        "enum": [
+          "status",
+          "consultation",
+          "domain_task",
+          "experience_submission",
+          "human_control"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "authorized_principal_ids": {
+      "items": {
+        "maxLength": 96,
+        "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "restricted",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.authenticated_principal"
+      }
+    },
+    "backend_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.logical_resource"
+      }
+    },
+    "binding_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.logical_resource"
+      }
+    },
+    "core_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "core_version": {
+      "const": "0.21.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "host_binding_api_version": {
+      "const": "0.3.0",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "owner_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "python_binding_version": {
+      "const": "0.21.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "required_capabilities": {
+      "items": {
+        "enum": [
+          "read",
+          "write",
+          "atomic_replace",
+          "create",
+          "fsync",
+          "compare_and_swap"
+        ],
+        "type": "string"
+      },
+      "maxItems": 6,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.policy_action"
+      }
+    },
+    "resource_binding_api_version": {
+      "const": "0.3.0",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "resource_kind": {
+      "enum": [
+        "operation",
+        "runtime",
+        "state",
+        "work",
+        "artifact",
+        "secret",
+        "exchange",
+        "vault"
+      ],
+      "maxLength": 9,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "HostBinding",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.logical_resource"
+      }
+    },
+    "schema_version": {
+      "const": "0.21.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      }
+    },
+    "semantic_digest": {
+      "const": "sha256:73fe9df29be7720d87486b2a91511f96b831c6dfa7558a38746647a70704d54e",
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    },
+    "semantic_version": {
+      "const": "0.7.1",
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.semantic_package_pin"
+      }
+    }
+  },
+  "required": [
+    "allowed_modes",
+    "allowed_purposes",
+    "authorized_principal_ids",
+    "backend_id",
+    "binding_id",
+    "core_digest",
+    "core_version",
+    "host_binding_api_version",
+    "owner_operation_id",
+    "python_binding_version",
+    "required_capabilities",
+    "resource_binding_api_version",
+    "resource_kind",
+    "schema_version",
+    "semantic_digest",
+    "semantic_version"
+  ],
+  "title": "ResourceBinding",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "catalog_version": "0.21.1",
+    "owner": "HostBinding",
+    "release_version": "0.21.1",
+    "source_of_truth": "contracts/catalog.json",
+    "unknown_field_policy": "reject"
+  }
+}
