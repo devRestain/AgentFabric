@@ -1,23 +1,14 @@
-# Host layout and shared work paths
+# Host layout and optional provisioning
 
-The catalog's `host_layout` defines the seed layout. Core is static material at `Core/`. Domain software lives under `Operations/`; reconstructable installations live under `Runtimes/`; mutable owner state lives under `States/`; durable domain knowledge lives under `Vaults/`; development and disposable material live under `Tmp/`. A project is an Operation's work context, so the layout has no top-level Projects directory.
+## Directory layout
 
-After placing Core inside a user-designated Fabric root, an agent may read the catalog and create this structure itself, or run the generated POSIX shell script:
+The AgentFabric monorepo checkout provides the layout declared by the catalog's `host_layout`; no setup step or path configuration file is needed. Core is static material at `Core/`. Domain software lives under `Operations/`; reconstructable installations live under `Runtimes/`; mutable owner state lives under `States/`; durable domain knowledge lives under `Vaults/`; development and disposable material live under `Tmp/`. A project is an Operation's work context, so the layout has no top-level Projects directory.
 
-```sh
-sh /absolute/fabric/root/Core/setup-host.sh /absolute/fabric/root
-sh /absolute/fabric/root/Core/setup-host.sh /absolute/fabric/root example
-```
-
-The optional Operation ID creates source, runtime, state, work, artifacts, and exchange directories for that owner. The script creates directories and the relative shared path configuration only. It preserves existing files, rejects symlinks and path conflicts, and accepts an existing configuration only when its exact bytes match. Existing data needs an explicitly selected adoption or migration; directory creation does not convert it.
-
-`States/System/Fabric/paths.json` contains relative paths and a layout version. Resolve them against the designated Fabric root when configuring an Operation or its agent. Keep physical paths in private local configuration; logical public ResourceReference values never carry them. Each Operation may choose a concrete backend and additional private layout while exposing the same contracted identities and ownership.
-
-The setup script needs a POSIX shell and basic local utilities. Reading this seed needs no interpreter, container, service, account, or dependency installation. The seed does not edit global shell settings or automatically start software.
+The contents of `States/`, `Vaults/`, `Runtimes/`, and `Tmp/` belong to the machine and are never tracked. Vault content comes from separately managed Vault repositories cloned under `Vaults/`. `host_layout.operation_paths` names where one Operation's source, runtime, state, work, artifacts, and exchange belong; its owner creates the machine-owned ones when needed. Keep physical paths in private local configuration; logical public ResourceReference values never carry them. Existing data needs an explicitly selected adoption or migration.
 
 ## Optional Core-only provisioning
 
-`setup-host.sh` remains directory-only and executable layout 1.0.0 is unchanged. The separate `bootstrap-host.sh` optionally installs shared Temporal infrastructure and a scoped Hermes runtime from **Core alone**. Reading Core never requires these products. It does not adopt a current installation, copy account configuration, create Operation namespaces/clients/Workers, install a UI, or register autostart.
+`bootstrap-host.sh` optionally installs shared Temporal infrastructure and a scoped Hermes runtime using only the files in `Core/`. Reading Core never requires these products. It does not adopt a current installation, copy account configuration, create Operation namespaces/clients/Workers, install a UI, or register autostart.
 
 Prerequisites are preinstalled Python 3.11+, a POSIX shell, Git and extraction utilities for Hermes, and Docker with Compose and a reachable Linux daemon for Temporal. Network access and sufficient disk space are needed for installation, not planning/preparation. The helper never installs host prerequisites, global Python/npm packages, shell startup files, global launchers, or global PATH entries.
 
@@ -25,7 +16,7 @@ Hermes supports native macOS and **glibc Linux** on ARM64/x86_64 in this helper.
 
 Hermes subprocesses also receive small runtime-local refusal commands ahead of host package managers and `sudo`; unexpected upstream native-library repair cannot silently install system packages. This affects only the scoped process environment, not the account's PATH.
 
-Place this Core copy at `<root>/Core`; the canonical absolute root must already exist and must have no symlink ancestors. Spaces and Unicode are supported. Select `--component temporal`, `--component hermes`, or the default `all`:
+`--root` names the directory containing the invoked `Core/`, normally the monorepo checkout root. It must be an existing canonical absolute path with no symlink ancestors. Spaces and Unicode are supported. Select `--component temporal`, `--component hermes`, or the default `all`:
 
 ```sh
 ROOT='/absolute/disposable/fabric verification'
@@ -49,7 +40,7 @@ Temporal has no published host ports. `status` prints this root's project/networ
 
 ### Installation ownership and pins
 
-The helper materializes reconstructable assets in `Services/temporal/` and `Runtimes/Hermes-runtime/`, and durable host subsystem state in `States/System/Temporal/` and `States/System/Hermes/`. It does not change the shared path configuration, Operation State/source, or Vaults. PostgreSQL data and fresh private credentials live together in `States/System/Temporal/`; protect and back up both as host service state, not as an Operation export. Credential files are created with mode 0600 and are never printed. Runtime/service asset deletion must not delete or relocate this durable state.
+The helper materializes reconstructable assets in `Services/temporal/` and `Runtimes/Hermes-runtime/`, and durable host subsystem state in `States/System/Temporal/` and `States/System/Hermes/`. It does not change Operation State/source or Vaults. PostgreSQL data and fresh private credentials live together in `States/System/Temporal/`; protect and back up both as host service state, not as an Operation export. Credential files are created with mode 0600 and are never printed. Runtime/service asset deletion must not delete or relocate this durable state.
 
 The two nonsecret container bind-mount inputs, `setup-postgres.sh` and `dynamicconfig.yaml`, are materialized with mode 0644 so the containers' non-root user can read them on native Docker hosts. Private credentials and ownership markers remain mode 0600 within private host directories.
 
@@ -61,7 +52,7 @@ All selected destinations are checked before installation writes. Nonempty unown
 
 ### Disposable exercise and cleanup
 
-Use an unrelated fresh directory containing **only a Core copy**, not the current Services/Runtimes/States trees. Run plan/prepare, repeat prepare and compare generated recipes/credential bytes, then perform the selected installs and explicit Temporal start/status commands above. Run the Hermes version command without provider authentication, gateway startup, scheduled work, or model calls. Bootstrap behavior tests are maintained outside Core in `Tmp/CoreDevelopment/conformance/test_bootstrap_host.py`; offline tests are not proof of a real installation.
+Use an unrelated fresh directory containing **only a Core copy**, not the current Services/Runtimes/States trees. Run plan/prepare, repeat prepare and compare generated recipes/credential bytes, then perform the selected installs and explicit Temporal start/status commands above. Run the Hermes version command without provider authentication, gateway startup, scheduled work, or model calls. No offline bootstrap conformance test is currently maintained.
 
 For a disposable root, `stop` is the safe ordinary cleanup. To remove all disposable installation data afterward, first check the exact root and preserve any desired evidence:
 

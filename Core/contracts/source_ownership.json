@@ -11634,7 +11634,7 @@
       "source": "contracts/catalog.json"
     }
   ],
-  "generated_by": "AgentFabric development generator outside the static seed",
+  "generated_by": "AgentFabric catalog derivation; maintained generators belong in the monorepo Validation directory",
   "generated_files": [
     {
       "generated_from": "contracts/catalog.json:semantic_bundle",
@@ -11880,11 +11880,6 @@
       "generated_from": "contracts/catalog.json:types",
       "mutable_by_hand": false,
       "path": "schemas/WorkSpec.schema.json"
-    },
-    {
-      "generated_from": "contracts/catalog.json:host_layout",
-      "mutable_by_hand": false,
-      "path": "setup-host.sh"
     }
   ],
   "source_of_truth": "contracts/catalog.json"

@@ -3,7 +3,7 @@
 ## Definition and contents
 
 - Use this directory for explanations that help an agent adopt the static seed.
-- Use `HOST_LAYOUT.md` for local directory setup and relative shared path configuration.
+- Use `HOST_LAYOUT.md` for the monorepo directory layout and optional host bootstrap.
 - Use `OPERATION_AUTHORING.md` for domain ownership, Capsule responsibilities, and progressive implementation.
 - Use `OPERATION_STATE.md` for the minimal document-role model and existing project_state_v1 grammar, without adding parallel coordination ledgers or runtime State authority.
 - Use `COMMON_PORTS.md` for adapter seams, retained State, durable admission, and recovery promises.
@@ -30,4 +30,4 @@
 ## Apply the environment model
 
 - Use `OWNERSHIP_AND_PORTABILITY.md` for detachable owner State, host Runtime, shared services, independent Vaults, and optional pinned bootstrap.
-- Refer Operation authors to adopted document starters and the separate optional host helper without making provisioning a Core adoption prerequisite.
+- Refer Operation authors to adopted document starters and the separate optional bootstrap helper without making provisioning a Core adoption prerequisite.

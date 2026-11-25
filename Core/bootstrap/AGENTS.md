@@ -9,7 +9,6 @@
 
 - Materialize reconstructable service/runtime assets beneath the explicit target's `Services/temporal` and `Runtimes/Hermes-runtime` directories.
 - Preserve Temporal data and private credentials under `States/System/Temporal`, and durable Hermes home/profile state under `States/System/Hermes`.
-- Preserve `setup-host.sh` and its executable directory-layout contract independently of provisioning.
 
 ## Use and maintenance
 
@@ -17,3 +16,4 @@
 - Invoke upstream Hermes PM and source completion rather than duplicating environment management or using a plain editable pip install.
 - Refuse conflicting ownership or recipe bytes without adopting, resetting, or deleting an existing installation.
 - Include bootstrap payload changes in the Core release manifest through the catalog allowlist.
+- No offline bootstrap conformance test is currently maintained; leave bootstrap behavior unclaimed unless it was exercised.

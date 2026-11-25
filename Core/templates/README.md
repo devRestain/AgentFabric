@@ -4,7 +4,7 @@ Operation 작성에 직접 필요한 루트 문서 세 개와 온톨로지 작�
 
 Durable Work를 채택할 때는 [실행 계약 지침](../docs/EXECUTION_MODEL.md)에 따라 WorkSpec·Manager 위임·독립 평가·Web 개입·공용 서비스 경계를 실제 Operation 문서에 구체화한다. 초안은 해당 책임을 설명하는 출발점이며 Worker나 서비스 운영을 구성하지 않는다.
 
-Operation 초안은 형제 `Sites/`의 필수 landing/wiki와 선택적인 usage/status/console을 설명한다. `/`는 전체 hub이며 각 Operation은 자기 내용·표현을 소유한다. Wiki는 목적·source map·입력/처리/출력·source/spec 참조·실제/계획 구분·접근 가능한 시각 설명을 담는다. Sites는 owner ExOps export만 표시하고 State나 효과를 소유하지 않는다. ExOps 노출·인증은 owner가 고르며 안전한 local 기본값, 묵시적 공개 bind 금지, 모드에 맞는 자동 browser 보호와 별도 권한 검사를 지킨다. 선택적 `OperationKit/`는 공용 ExOps/wiki 구현이며 Core 읽기에 필요 없다. 전용 outbound bot은 알림만 보내고 결정을 적용하지 않는다. 복사 후에도 wiki·선택 화면·bot·실제 채택은 미구성이다.
+Operation 초안은 monorepo `Sites/`의 필수 landing/wiki와 선택적인 usage/status/console을 설명한다. `/`는 전체 hub이며 각 Operation은 자기 내용·표현을 소유한다. Wiki는 목적·source map·입력/처리/출력·source/spec 참조·실제/계획 구분·접근 가능한 시각 설명을 담는다. Sites는 owner ExOps export만 표시하고 State나 효과를 소유하지 않는다. ExOps 노출·인증은 owner가 고르며 안전한 local 기본값, 묵시적 공개 bind 금지, 모드에 맞는 자동 browser 보호와 별도 권한 검사를 지킨다. 선택적 `OperationKit/`는 공용 ExOps/wiki 구현이며 Core 읽기에 필요 없다. 전용 outbound bot은 알림만 보내고 결정을 적용하지 않는다. 복사 후에도 wiki·선택 화면·bot·실제 채택은 미구성이다.
 
 | 파일 | 용도 | 작성 언어 |
 |---|---|---|

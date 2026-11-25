@@ -17,6 +17,6 @@
 ## Maintain the view
 
 - Change common definitions in the catalog rather than editing the generated view.
-- Regenerate this projection and its ownership entry through the development generator outside Core.
+- Regenerate this projection and its ownership entry outside Core, from tooling in the monorepo `Validation/` directory; no ontology generator is currently maintained.
 - Verify projection bytes against the catalog before freezing the static release.
 - Record implementation and verification progress in the owning project state rather than in this directory.

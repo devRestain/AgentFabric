@@ -6,7 +6,7 @@
 - Define the domain input, output, evaluation, recovery, and effects before claiming adoption.
 - Keep canonical state and durable control state owned by this Operation with `States/Operations/@OPERATION_ID@/` as the default detachable storage.
 - Assign reconstructable Runtime and shared service execution to the host through private trusted bindings.
-- Own this Operation's landing and mandatory beginner-friendly technical wiki content/presentation in sibling `Sites/`; usage/status/console are optional and advertised only when implemented.
+- Own this Operation's landing and mandatory beginner-friendly technical wiki content/presentation in the monorepo `Sites/`; usage/status/console are optional and advertised only when implemented.
 - Keep this Operation's distinct outbound Discord bot bound through a private host binding that carries host-owned credentials and connections.
 
 ## Provide the human surface
@@ -14,11 +14,11 @@
 - Publish `/@OPERATION_ID@/` and `/@OPERATION_ID@/wiki/` through owner ExOps exports; the global `/` hub links registered Operations.
 - Explain purpose, source map, inputs/processing/outputs, source/specification references, actual versus planned behavior, and accessible visuals in the wiki.
 - Author canonical presentation/wiki content in `Sites/@OPERATION_ID@/_source`, not an Operation-local duplicate wiki; retain domain source/specifications and logical content ownership here.
-- Use an Operation-specific Sites branch and independent Git worktree, then GitHub PR review/merge; remote setup, push and merge remain user-managed.
-- Build only this Operation from any Sites worktree with an explicit Fabric root and bounded source/specification references or owner exports; do not rewrite other sites or the global hub.
+- Change source and Sites content under the root AGENTS.md Git workflow; an Operation maintained outside the monorepo participates through the same contracts.
+- Build only this Operation from bounded source/specification references or owner exports; do not rewrite other sites or the global hub.
 - Select ExOps ingress, exposure, audience and authentication explicitly, using safe local defaults and no silent public bind; automatically apply mode-appropriate Host/Origin/JSON/CSRF protections with no implicit CORS.
 - Never substitute authentication for current target authorization; Sites owns neither canonical State nor effects, and every control reuses owner ExOps admission/journal.
-- Reuse optional sibling `OperationKit/` ExOps/wiki implementation when useful; keep policy and domain adapters here, with no package prerequisite to read Core.
+- Reuse the optional monorepo `OperationKit/` ExOps/wiki implementation when useful; keep policy and domain adapters here, with no package prerequisite to read Core.
 - For the selected Sites host profile, use local upstream plus Tailscale Serve to the private tailnet; no extra login/token framework is mandated, and neither Funnel nor external activation is automatic.
 - Retain the domain-specific native client boundary wherever the domain requires native interaction or device access.
 - Display stale or unavailable observation separately from received, applied, and unknown control outcomes.
@@ -47,6 +47,6 @@
 - Check the affected trust or effect boundary at use time instead of requiring unrelated full-tree freshness or a manual gate.
 - Keep current guidance, source, and evidence in operative paths; retire superseded guidance and rebuildable inactive material from those paths.
 - Preserve owner knowledge, active pins, and unresolved outcomes whenever retiring or rebuilding other material.
-- Use workspace `Tmp/` freely for unrelated drafts, experiments, and intermediate verification.
+- Use workspace `Tmp/` freely for unrelated drafts, experiments, and intermediate verification; its contents are never tracked.
 - Keep README documentation in Korean and agent guidance and machine state in English.
 - Record actual checks and leave unconfigured runtime, migration, service, and host behavior unclaimed.

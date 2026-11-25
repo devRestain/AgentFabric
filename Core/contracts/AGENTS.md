@@ -14,11 +14,11 @@
 - Distinguish contractual responsibility from a concrete Operation adapter and its demonstrated guarantees.
 - Connect Work records to existing GraphAssignment, RunEvaluation, HumanAction, and effect records instead of defining a second authority or receipt system.
 - Keep InterOps requester and submission admission owner-policy-driven, never granted by foundation routing roles.
-- Keep mandatory Sites wiki responsibilities distinct from optional consoles and owner-selected ExOps exposure/authentication; optional OperationKit implementation stays outside the seed.
+- Keep mandatory Sites wiki responsibilities distinct from optional consoles and owner-selected ExOps exposure/authentication; optional implementation stays in the monorepo `OperationKit/`, outside the seed.
 
 ## Author definitions
 
-- Change the catalog before regenerating derived schemas, ownership, or setup output.
+- Change the catalog before regenerating derived schemas or the ownership index; maintained generators belong in the monorepo `Validation/` directory.
 - Define each meaning and policy once and reference it from consuming contracts.
 - Preserve explicit owner boundaries when adding a field or port.
 - Reject changed bytes under an already frozen version and coordinate a new artifact identity through `../release/`.

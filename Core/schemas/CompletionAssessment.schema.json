@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:CompletionAssessment:0.21.1",
+  "$id": "urn:agentfabric:core:schema:CompletionAssessment:0.22.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Independent EvalOfficer assessment of every exact WorkSpec criterion using immutable artifacts and existing RunEvaluations",
@@ -66,7 +66,7 @@
       }
     },
     "core_version": {
-      "const": "0.21.1",
+      "const": "0.22.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -349,7 +349,7 @@
       }
     },
     "schema_version": {
-      "const": "0.21.1",
+      "const": "0.22.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -458,9 +458,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.21.1",
+    "catalog_version": "0.22.0",
     "owner": "Operation",
-    "release_version": "0.21.1",
+    "release_version": "0.22.0",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

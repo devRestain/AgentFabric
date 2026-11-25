@@ -1,21 +1,21 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "catalog_version": "0.21.1",
-  "core_release_version": "0.21.1",
+  "catalog_version": "0.22.0",
+  "core_release_version": "0.22.0",
   "capsule_contract_version": "2.0.0",
-  "schema_bundle_version": "0.21.1",
-  "python_binding_version": "0.21.1",
+  "schema_bundle_version": "0.22.0",
+  "python_binding_version": "0.22.0",
   "resource_binding_api_version": "0.3.0",
   "host_binding_api_version": "0.3.0",
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
   "supported_combinations": [
     {
-      "core_release": "0.21.1",
+      "core_release": "0.22.0",
       "capsule_contract": "2.0.0",
-      "schema_bundle": "0.21.1",
+      "schema_bundle": "0.22.0",
       "semantic_bundle": "0.7.1",
-      "python_binding": "0.21.1",
+      "python_binding": "0.22.0",
       "resource_binding_api": "0.3.0",
       "host_binding_api": "0.3.0"
     }
@@ -219,7 +219,6 @@
       "AGENTS.md",
       "README.md",
       "docs",
-      "setup-host.sh",
       "bootstrap-host.sh",
       "bootstrap",
       "contracts/catalog.json",
@@ -1160,11 +1159,6 @@
     {
       "path": "contracts/source_ownership.json",
       "generated_from": "contracts/catalog.json:generated_sources",
-      "authority": "generated"
-    },
-    {
-      "path": "setup-host.sh",
-      "generated_from": "contracts/catalog.json:host_layout",
       "authority": "generated"
     }
   ],
@@ -10835,39 +10829,28 @@
     "requires_running_core": false,
     "requires_python": false,
     "requires_docker": false,
-    "optional_behavior": "explicit_local_directory_setup_or_scoped_pinned_host_bootstrap",
+    "optional_behavior": "scoped_pinned_host_bootstrap",
     "operation_implementation_owner": "each_operation",
     "project_meaning": "work_context_within_one_operation",
     "top_level_projects_directory": "withdrawn",
-    "verification_location": "workspace_development_tooling_outside_seed",
-    "reference_python_binding": "optional_development_reference_outside_seed",
+    "verification_location": "monorepo_Validation_directory_outside_seed",
+    "reference_python_binding": "not_currently_maintained",
     "environment_definition": "portable_static_AgentFabric_environment_and_Operation_Capsule_contract_layer",
     "document_templates": "adopted_Operation_starters_only"
   },
   "host_layout": {
-    "version": "1.0.0",
+    "version": "2.0.0",
+    "provided_by": "AgentFabric_monorepo_checkout",
     "core_location": "Core",
     "directories": [
       "Operations",
       "Runtimes",
       "States",
-      "States/System",
-      "States/System/Fabric",
-      "States/Operations",
       "Vaults",
       "Tmp"
     ],
-    "local_path_config": "States/System/Fabric/paths.json",
-    "path_config": {
-      "layout_version": "1.0.0",
-      "core": "Core",
-      "operations": "Operations",
-      "runtimes": "Runtimes",
-      "system_state": "States/System",
-      "operation_state": "States/Operations",
-      "vaults": "Vaults",
-      "temporary": "Tmp"
-    },
+    "machine_owned_directories": ["States", "Vaults", "Runtimes", "Tmp"],
+    "machine_owned_contents": "never_tracked",
     "operation_paths": {
       "source": "Operations/<operation_id>",
       "runtime": "Runtimes/<operation_id>-runtime",
@@ -10876,8 +10859,6 @@
       "artifact": "States/Operations/<operation_id>/artifacts",
       "exchange": "States/Operations/<operation_id>/exchange"
     },
-    "existing_path_policy": "preserve_or_reject_conflict",
-    "symlink_policy": "reject",
     "public_path_policy": "keep_physical_paths_in_owner_trusted_configuration_only"
   },
   "retention_policy": {
@@ -11081,7 +11062,6 @@
       "durable_host_state": "Temporal_database_and_credentials_under_States/System/Temporal_Hermes_home_and_profile_under_States/System/Hermes",
       "reconstructable_runtime": "Hermes_tools_and_caches_under_Runtimes/Hermes-runtime",
       "default": "installation_without_service_start_or_Operation_adoption",
-      "existing_setup": "setup-host.sh_and_executable_host_layout_1.0.0_unchanged",
       "preservation": "no_live_Operation_State_Vault_credentials_global_shell_or_existing_service_changes"
     },
     "documentation": {
@@ -11170,7 +11150,7 @@
         }
       },
       "sites": {
-        "location": "sibling_Sites_single_HTML_monorepo",
+        "location": "single_HTML_Sites_directory_of_the_AgentFabric_monorepo",
         "global_landing": "/",
         "global_landing_purpose": "AgentFabric_hub_links_registered_Operations",
         "operation_landing": "/<operation_id>/",
@@ -11189,16 +11169,16 @@
         "content_and_presentation_owner": "respective_Operation",
         "canonical_presentation_source": "Sites/<operation_id>/_source",
         "domain_source_and_specifications": "remain_with_respective_Operation",
-        "source_imports": "explicit_bounded_references_or_owner_exports_resolved_from_explicit_Fabric_root_never_assumed_sibling_worktree_paths",
-        "operation_build": "works_from_arbitrary_Sites_worktree_and_changes_only_selected_Operation_output",
+        "source_imports": "explicit_bounded_references_or_owner_exports",
+        "operation_build": "changes_only_selected_Operation_output",
         "hub_build": "explicit_separate_action_not_rewritten_on_every_Operation_edit",
-        "collaboration": "one_Sites_repository_Operation_specific_branches_and_independent_Git_worktrees_then_GitHub_PR_merge",
+        "collaboration": "AgentFabric_monorepo_root_AGENTS_Git_workflow",
         "remote_automation": "none_no_automatic_remote_setup_push_or_merge",
         "exports_and_actions": "owner_ExOps_admission_only",
         "authority": "no_canonical_State_or_domain_effect_ownership"
       },
       "operationkit": {
-        "location": "optional_sibling_OperationKit",
+        "location": "optional_OperationKit_directory_of_the_AgentFabric_monorepo",
         "owns": "reusable_ExOps_and_wiki_implementation",
         "operation_owns": "policy_domain_adapters_content_and_adoption",
         "required_to_read_Core": false,
@@ -11221,6 +11201,8 @@
     },
     "temporary_workspace": {
       "location": "Tmp",
+      "version_control": "contents_never_tracked",
+      "maintained_generators_and_verifiers": "monorepo_Validation_directory",
       "uses": [
         "non_Operation_drafts",
         "notes",
@@ -11467,7 +11449,7 @@
     },
     "surfaces": {
       "web": "optional_Operation_owned_Sites_usage_status_or_console_using_owner_ExOps_admission",
-      "wiki": "mandatory_beginner_friendly_Operation_wiki_in_sibling_Sites_via_owner_ExOps_exports",
+      "wiki": "mandatory_beginner_friendly_Operation_wiki_in_monorepo_Sites_via_owner_ExOps_exports",
       "kanban": "GET_only_passive_owner_export;no_write_dispatch_or_approval_endpoint",
       "discord": "distinct_per_Operation_outbound_bot_attention_and_existing_admitted_Web_or_native_link_no_inbound_decision_or_request_authority",
       "staleness": "expose_observed_time_and_runtime_unavailable_separately_from_domain_progress"

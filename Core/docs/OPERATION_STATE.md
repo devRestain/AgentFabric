@@ -56,6 +56,6 @@ A next goal is `planned`. Historical goals are only `complete` or `cancelled`; k
 /handoff state=incomplete action="Write the wiki source and check references"
 ```
 
-Use the Operation state starter for initial unconfigured claims. Check semantics at adoption/admission, goal completion and handoff. This contract does not mandate parsing, full-tree freshness or a new gate on every edit; existing applicable root validator instructions still apply. Development conformance exercises the established KnowledgeOS parser as a compatibility consumer, not as a Core-reading dependency.
+Use the Operation state starter for initial unconfigured claims. Check semantics at adoption/admission, goal completion and handoff. This contract does not mandate parsing, full-tree freshness or a new gate on every edit; existing applicable root validator instructions still apply. The monorepo's `Validation/project_state.py` checks this syntax; it is not a Core-reading dependency.
 
 Preserve referenced historical evidence, active pins, unresolved decisions and unresolved effects. Do not automatically delete owner history or apply execution-record latest-100/12-hour retention to coordination documents. Updating this documentation does not migrate runtime State or normalize an Operation's existing history.

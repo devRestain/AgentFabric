@@ -3,7 +3,7 @@
 ## Definition and contents
 
 - Treat `manifest.json` as the exact file inventory and digest for the current static seed release.
-- Keep historical manifests, archives, checksums, builders, and verification reports in development storage outside Core.
+- Keep earlier manifests in Git history; keep the release tool in `Validation/core_release.py` and verification reports outside Core.
 - Keep this directory flat; it contains artifact identity rather than distribution or runtime machinery.
 
 ## Adopt an artifact
@@ -16,6 +16,6 @@
 ## Freeze an identity
 
 - Bump the Core release version before freezing changed payload bytes.
-- Generate the manifest with external development tooling and preserve prior frozen artifacts unchanged.
+- From the repository root, freeze with `python3 Validation/core_release.py --write` and verify with `python3 Validation/core_release.py`; preserve prior frozen artifacts unchanged.
 - Exclude `manifest.json` itself from its payload digest according to the catalog digest policy.
 - Freeze all child instruction files with the payload so adoption guidance has the same immutable identity.
