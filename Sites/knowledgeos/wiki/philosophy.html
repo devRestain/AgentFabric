@@ -56,11 +56,11 @@
 </tbody></table></div>
 <p>명세는 목표 동작의 기준이고 코드는 구현 사실의 근거입니다. 코드를 읽었다는 이유로 명세의 성공 기준을 낮추지 않습니다. 위키는 둘의 대응을 이해시키는 문서이지, 어느 쪽도 대신하는 새 계약이 아닙니다.</p>
 <h2 id="원고를-고치고-배포본을-만드는-방법">원고를 고치고 배포본을 만드는 방법<a class="anchor" href="#원고를-고치고-배포본을-만드는-방법" aria-label="이 제목 링크">#</a></h2>
-<p>설명 원고는 Sites 저장소의 <code>knowledgeos/_source/*.md</code>에서만 고칩니다. Operation이 내용의 정확성을 책임지고 Sites가 모든 소개·위키·공개 근거 사본을 한 모노레포로 관리합니다. 생성된 HTML과 <code>wiki/assets/</code>는 직접 편집하지 않습니다.</p>
+<p>설명 원고는 모노레포의 <code>Sites/knowledgeos/_source/*.md</code>에서만 고칩니다. Operation이 내용의 정확성을 책임지고 <code>Sites/</code>가 모든 소개·위키·공개 근거 사본을 함께 관리합니다. 생성된 HTML과 <code>wiki/assets/</code>는 직접 편집하지 않습니다.</p>
 <ol>
 <li>필요한 명세·추적표와 <code>PROJECT_STATE.md</code>의 관련 사실을 맞춥니다. 동작을 바꾸지 않은 집필 작업 때문에 무관한 규칙이나 과거 증거를 다시 쓰지는 않습니다.</li>
-<li>Sites 독립 worktree에서 <code>make build OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric</code>으로 이 Operation만 생성합니다. KnowledgeOS 소스 저장소의 <code>make wiki</code>도 같은 범위의 생성기를 호출합니다.</li>
-<li>같은 위치에서 <code>make check OPERATION=knowledgeos AGENTFABRIC_ROOT=/path/to/AgentFabric</code>으로 인수 ID·상태 기록 누락, 깨진 링크, 원격 자원 로딩, 생성 결과의 낡음을 검사합니다. 공통 등록·내비게이션을 바꿀 때만 Operation 범위를 생략해 전체를 생성합니다.</li>
+<li>모노레포 루트에서 <code>make -C Sites build OPERATION=knowledgeos</code>로 이 Operation만 생성합니다.</li>
+<li>같은 위치에서 <code>make -C Sites check OPERATION=knowledgeos</code>로 인수 ID·상태 기록 누락, 깨진 링크, 원격 자원 로딩, 생성 결과의 낡음을 검사합니다. 공통 등록·내비게이션·자산을 바꿀 때만 Operation 범위를 생략해 <code>make -C Sites build</code>로 전체를 생성합니다(모노레포 밖에 소스가 있는 Operation은 기존 게시 출력을 유지합니다).</li>
 <li>브라우저에서 본문을 읽고 탐색·검색·좁은 화면을 확인합니다. 자동 검사는 문장이 이해되는지, 실행 순서를 정확히 설명했는지 대신 판정하지 못합니다.</li>
 </ol>
 <p>위키를 갱신하는 일 자체는 Owner 재시작, Profile 재설치, Vault 수정, 외부 전송을 요구하지 않습니다.</p>
@@ -75,16 +75,16 @@
 <p>다음 해시는 생성기가 읽은 명세·상태 문서의 판을 식별합니다. 구현 파일 전체의 검증이나 현재 실행 환경의 상태를 뜻하지는 않습니다.</p>
 <div class="table-wrap"><table class="sources">
 <thead><tr><th>문서</th><th>경로</th><th>SHA-256</th></tr></thead><tbody>
-<tr><td>기능 명세</td><td><a class="repo" href="../source/docs/CAPABILITIES.md.html"><code>docs/CAPABILITIES.md</code></a></td><td><code>0685d033f4ad56e5</code></td></tr>
+<tr><td>기능 명세</td><td><a class="repo" href="../source/docs/CAPABILITIES.md.html"><code>docs/CAPABILITIES.md</code></a></td><td><code>280e79183e059742</code></td></tr>
 <tr><td>인수 예시 추적표</td><td><a class="repo" href="../source/docs/CAPABILITY_TRACE.md.html"><code>docs/CAPABILITY_TRACE.md</code></a></td><td><code>115b17ed34f99e79</code></td></tr>
-<tr><td>프로젝트 상태</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>aeb2de043f430e21</code></td></tr>
-<tr><td>사용자 기능 명세</td><td><a class="repo" href="../source/USER_FEATURE_SPEC.md.html"><code>USER_FEATURE_SPEC.md</code></a></td><td><code>77cd6f3e3779b902</code></td></tr>
-<tr><td>Blueprint</td><td><a class="repo" href="../source/OBSIDIAN_VAULT_BLUEPRINT.md.html"><code>OBSIDIAN_VAULT_BLUEPRINT.md</code></a></td><td><code>0e69a1ab82eb912c</code></td></tr>
-<tr><td>README</td><td><a class="repo" href="../source/README.md.html"><code>README.md</code></a></td><td><code>b2769e271a56d19f</code></td></tr>
+<tr><td>프로젝트 상태</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>4b85dda307afd7d5</code></td></tr>
+<tr><td>사용자 기능 명세</td><td><a class="repo" href="../source/USER_FEATURE_SPEC.md.html"><code>USER_FEATURE_SPEC.md</code></a></td><td><code>b67cb51727dbd40a</code></td></tr>
+<tr><td>Blueprint</td><td><a class="repo" href="../source/OBSIDIAN_VAULT_BLUEPRINT.md.html"><code>OBSIDIAN_VAULT_BLUEPRINT.md</code></a></td><td><code>7324777ed38201df</code></td></tr>
+<tr><td>README</td><td><a class="repo" href="../source/README.md.html"><code>README.md</code></a></td><td><code>3f42dd7ebc41140c</code></td></tr>
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>18ac244a4a2251f7</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>be2ab524ecb8870a</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
