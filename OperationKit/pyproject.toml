@@ -1,7 +1,7 @@
 [project]
 name = "operationkit"
 version = "0.1.0"
-description = "Optional stdlib-only HTTP, static export, InterOps and Hermes helpers"
+description = "Stdlib-only ExOps HTTP, Sites serving, InterOps, Hermes, and wiki/SVG helpers"
 requires-python = ">=3.12"
 dependencies = []
 

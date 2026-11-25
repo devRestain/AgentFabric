@@ -1,13 +1,13 @@
 # OperationKit Contract
 
-- Keep OperationKit an upstream AgentFabric provider layer independent from static Core and from any adopting Operation, its State, its runtime installations, or its container images.
-- Keep OperationKit as static as possible: ship pure Python helpers under `src/operationkit` and packaged static assets with no daemons, state stores, lockfiles, Docker image lifecycle, or host dev dependencies.
+- OperationKit is the shared Python 3.12+ standard-library-only implementation library of the AgentFabric monorepo (`OperationKit/`), consumed by Operations (path dependency `../../OperationKit`) and `Sites/`. Keep it independent of `Core/` static contracts, Operations, State, runtime installations, and container images; OperationKit never imports Operations or third-party packages.
+- Keep OperationKit static: ship pure Python helpers under `src/operationkit` and packaged static assets with no daemons, state stores, lockfiles, Docker image lifecycle, or host dev dependencies.
 - Keep both runtime and test imports strictly Python 3.12+ standard-library-only.
-- Keep Owner admission, authorization grants, effect execution, credentials, profile persistence and sessions in the adopting Operation.
-- Keep Sites authoring, generated HTML, and Operation-specific diagrams in the adopting Operation or sibling Sites repository. Share only generic rendering mechanics, SVG canvas primitives, and packaged static assets here.
+- Keep Owner admission, authorization grants, effect execution, credentials, profile persistence, and sessions in the owning Operation.
+- Keep Sites/Operation authoring, generated HTML, and Operation-specific diagrams in `Sites/`. Share only generic rendering mechanics, SVG canvas primitives, and packaged static assets here.
 - Serve Sites from its explicit emitted-file manifest, never a workspace directory or an Operation's State or credentials.
 - Use a local HTTP listener behind privately configured Tailscale Serve. Do not activate Serve/Funnel or add login accounts or token infrastructure.
 - Keep exact Host/Origin and JSON mutation checks for private Owner APIs; static educational assets do not require Origin checks.
 - Preserve canonical JSON bytes and uncertain InterOps outcomes. Never retry requests or reinterpret transport success as owner admission.
-- Run `make test` with Python 3.12+ `unittest` (`PYTHONDONTWRITEBYTECODE=1`); do not require Docker, `pytest`, or external packages to verify OperationKit.
-- Keep README Korean and this contract English. Add focused behavioral tests when changing an export, framing or validation boundary.
+- Run `make test` (or `make -C OperationKit test`) with Python 3.12+ `unittest` (`PYTHONDONTWRITEBYTECODE=1`); do not require Docker, `pytest`, or external packages.
+- Keep `README.md` Korean and this `AGENTS.md` concise English; follow the root `AGENTS.md` Git workflow. Add focused behavioral tests when changing an export, framing, or validation boundary.

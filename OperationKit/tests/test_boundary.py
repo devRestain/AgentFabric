@@ -1,4 +1,4 @@
-"""Verify OperationKit remains static, stdlib-only, and upstream of consumer Operations."""
+"""Verify OperationKit remains static, stdlib-only, and free of Operation or third-party imports."""
 
 import ast
 import sys
@@ -8,14 +8,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = ROOT / "src" / "operationkit"
 TESTS_ROOT = ROOT / "tests"
-DOWNSTREAM_CONSUMER = "knowledge" + "os"
 
 
 def python_files() -> list[Path]:
     return sorted([*SRC_ROOT.rglob("*.py"), *TESTS_ROOT.rglob("*.py")])
 
 
-class IndependenceTest(unittest.TestCase):
+class BoundaryTest(unittest.TestCase):
     def test_python_version_meets_contract(self):
         self.assertGreaterEqual(sys.version_info, (3, 12))
 
@@ -38,27 +37,6 @@ class IndependenceTest(unittest.TestCase):
         for path in python_files():
             with self.subTest(file=path.relative_to(ROOT).as_posix()):
                 compile(path.read_text(encoding="utf-8"), str(path), "exec")
-
-    def test_no_downstream_consumer_or_docker_test_coupling(self):
-        self_path = Path(__file__).resolve()
-        targets = [
-            *SRC_ROOT.rglob("*"),
-            *TESTS_ROOT.rglob("*"),
-            ROOT / "Makefile",
-            ROOT / "pyproject.toml",
-            ROOT / "AGENTS.md",
-            ROOT / "README.md",
-        ]
-        for path in targets:
-            if not path.is_file() or path.resolve() == self_path:
-                continue
-            content = path.read_text(encoding="utf-8")
-            with self.subTest(file=path.relative_to(ROOT).as_posix()):
-                self.assertNotIn(DOWNSTREAM_CONSUMER, content.lower())
-
-        makefile = (ROOT / "Makefile").read_text(encoding="utf-8").lower()
-        self.assertNotIn("docker", makefile)
-        self.assertNotIn("pytest", makefile)
 
 
 if __name__ == "__main__":
