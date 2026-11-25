@@ -5,7 +5,7 @@
 - `Core/`: the Operation seed — contracts (catalog, schemas, ontology), authoring docs, templates, and the tools in `Core/tools/` that create Operations (`seed.py`), verify their conformance, validate `PROJECT_STATE.md` ledgers and freeze the Core release. Reading Core requires no tooling.
 - `Operations/<OperationName>/`: Operation sources, each seeded from Core and owning its runtime environment, tests and `PROJECT_STATE.md`. HermesTrace (owner of the global Experience objects) and KnowledgeOS are foundation Operations.
 - `OperationKit/`: shared stdlib-only Python library used by Operations and Sites; it never imports an Operation.
-- `Sites/`: presentation for the Fabric hub and every Operation; the owning Operation keeps logical content ownership.
+- `Sites/`: presentation for the AgentFabric hub and every Operation; the owning Operation keeps logical content ownership.
 - `Host/`: optional host provisioning of shared Temporal and a scoped Hermes runtime; outside the Core release.
 - `States/`, `Vaults/`, `Runtimes/`, `Tmp/`: machine-owned. The repository tracks only the empty directories; never commit their contents and never cite a `Tmp/` path as evidence or reference material (naming `Tmp/` as scratch space or the worktree location is fine). Vault knowledge lives in separately managed Vault repositories cloned under `Vaults/`.
 - Read each component's `AGENTS.md` before changing it; component rules refine these root rules.
