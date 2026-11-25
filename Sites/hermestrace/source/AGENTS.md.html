@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">HermesTrace</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>AGENTS.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>00b27ce5995614ea52374562fd36e48d57a9615511cf22b273dcb557275af681</code></p><pre><code><span id="hermestrace-operation-contract"></span># HermesTrace Operation Contract
+<p>SHA-256 <code>66c85ad7c207c605fd2d1d415191164019767ecafeab7b151d47da3f6245430b</code></p><pre><code><span id="hermestrace-operation-contract"></span># HermesTrace Operation Contract
 
 <span id="definition-and-ownership"></span>## Definition and ownership
 
@@ -26,7 +26,7 @@
 - Reject new admissions at capacity instead of evicting unreviewed candidates.
 - Rebuild the HermesTraceHub Inbox Markdown from HermesTrace State; never treat it as admission authority.
 - Record review as attributed `SemanticAssertion` and append-only scoped `SemanticAssertionReview` records; admission establishes no truth, lesson or promotion.
-- Publish or revoke a `CapabilityRelease` only through an explicit promotion decision; `CapabilityPromotionReceipt` currently admits only the `hermestrace_fixture` simulation, so real promotion authority requires a new Core release first.
+- Publish or revoke a `CapabilityRelease` only through an explicit promotion decision; Core defines `CapabilityPromotionReceipt` with owner `HermesTrace` and authority `hermestrace`, while HermesTrace promotion itself remains planned and unimplemented.
 
 <span id="keep-the-boundaries"></span>## Keep the boundaries
 
@@ -56,7 +56,7 @@
 <span id="use-the-contracts"></span>## Use the contracts
 
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work.
-- Keep the exact Core pins in `config/core-adoption.json`; adopt a new Core release only by owner decision with `python3 Core/tools/seed.py pin HermesTrace`.
+- Keep the exact Core pins in `config/core-adoption.json` equal to the current release; re-adopt with `python3 Core/tools/seed.py pin HermesTrace` in the change that introduces a new Core release (pinning changes no live State or Runtime).
 - Keep one root `PROJECT_STATE.md` as this Operation&#x27;s sole authored coordination truth under Core `docs/OPERATION_STATE.md`; use existing goals/handoff, decisions/scope, acceptance/evidence and blockers instead of mandatory parallel ledgers.
 - Keep evidence artifacts optional and referenced; any status projection is generated/read-only with source, source_revision, observed_at and availability, never another authored status authority.
 - Keep specifications as behavior, AGENTS as instructions, README/wiki as explanation and durable runtime State as separate domain/execution authority.

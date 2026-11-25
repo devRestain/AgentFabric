@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>README.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>396c4480ad41b4da7670d64b3e2d31e5584493aa849a56ac357fbecb8ad180dd</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
+<p>SHA-256 <code>3b43da04f8ab4a52cb709d6e79b53c3916350e3691ed1abd85064803d018a481</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
 
 KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 다시 쓸 수 있는 형태로 정리·축적하고, 축적된 생각으로 사고를 강화하는 AgentFabric Operation(`Operations/KnowledgeOS/`)입니다.
 
@@ -40,7 +40,7 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 
 - 이 디렉터리(`Operations/KnowledgeOS/`)는 AgentFabric 모노레포 안의 KnowledgeOS 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
 - State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 KnowledgeOS 소유자가 선택한 로컬 정책에 따라 별도 로그인·토큰 없이 loopback(`127.0.0.1`)에만 바인딩하며, 문서 작업은 Obsidian 네이티브 경계에 두고 `frontend/` 브라우저 관리 콘솔은 선택 표면으로 유지합니다.
-- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다(현재 소스 고정값 Core `0.23.0`). 호스트 Runtime(`Runtimes/knowledgeos/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
+- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`에 고정된 Core 릴리스를 따릅니다. 호스트 Runtime(`Runtimes/knowledgeos/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
 - 다른 Operation과의 InterOps 요청·수신은 기반 역할 이름만으로 자동 허용되지 않으며, 발신 측의 명시적 `INTEROP_REQUEST` 권한, 발신자별 `0600` 자격 증명 서명 인증, 수신 측의 Gateway 허용이 모두 있을 때만 처리합니다.
 - 실행 기록과 결과는 Temporal 서버에 보존되지만, Work의 소유와 판단은 KnowledgeOS가 가집니다.
 - 작업 조정 상태의 유일한 원본 원장은 `Core/docs/OPERATION_STATE.md` 기준의 [PROJECT_STATE.md](PROJECT_STATE.md)이며, 별도 상태 문서를 추가하지 않습니다.

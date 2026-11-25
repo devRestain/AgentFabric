@@ -57,13 +57,13 @@
 <p>영수증의 <code>disposition</code>은 <code>admitted</code>(접수) 또는 <code>rejected</code>(거절)입니다. <code>admission_level</code>이 <code>owner_durable</code>이면 받는 쪽 State에 저장되었다는 뜻이며, 검토나 승격을 뜻하지 않습니다.</p>
 <h2 id="검토와-승격-계획">검토와 승격 (계획)<a class="anchor" href="#검토와-승격-계획" aria-label="이 제목 링크">#</a></h2>
 <p>접수한 후보는 사실도 교훈도 아닙니다. 계획한 순서는 <strong>후보 → 별도의 주장 → 범위가 정해진 검토 → 승격 판단</strong>입니다. 검토는 <code>supported</code>, <code>rejected</code>, <code>insufficient_evidence</code>, <code>withdrawn</code> 가운데 하나를 덧붙여 기록하며, 철회해도 이전 기록을 지우지 않습니다.</p>
-<p>승격은 <code>CapabilityRelease</code>로 발행하거나 철회하는 일입니다. 현재 Core의 <code>CapabilityPromotionReceipt</code>는 <code>hermestrace_fixture</code>라는 <strong>로컬 모의 권한만</strong> 허용하며 어떤 실제 권한도 주지 않습니다. HermesTrace가 진짜로 승격하려면 새 Core release에서 실제 권한 값을 먼저 정해야 합니다.</p>
+<p>승격은 <code>CapabilityRelease</code>로 발행하거나 철회하는 일입니다. Core 계약의 <code>CapabilityPromotionReceipt</code>는 소유자 <code>HermesTrace</code>와 실제 승격 권한 <code>hermestrace</code>를 정의하고 있으며, 이를 실행하는 HermesTrace 구현은 아직 계획 상태입니다.</p>
 <h2 id="채택">채택<a class="anchor" href="#채택" aria-label="이 제목 링크">#</a></h2>
 <p>승격된 능력이 자동으로 설치되지는 않습니다. 쓰려는 Operation이 사람의 승인 절차를 거쳐 자기 <code>CapabilityAdoptionLock</code>을 남기고, 실행할 때 <code>CapabilityLock</code>으로 정확한 버전과 digest를 고정합니다. HermesTrace는 다른 Operation의 설정이나 State를 바꾸지 않습니다.</p>
 <p>책임의 경계는 <a class="wikilink" href="boundaries.html">소유와 경계</a>에서 이어서 읽습니다. 작업 지침 원문은 <a class="repo" href="../source/AGENTS.md.html">AGENTS.md</a>입니다.</p>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="boundaries.html">소유와 경계</a></li><li><a href="status.html">현재 상태</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>66c54ef4d1d9fbc6</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>ae382baad3eb9650</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

@@ -20,7 +20,7 @@
 - Reject new admissions at capacity instead of evicting unreviewed candidates.
 - Rebuild the HermesTraceHub Inbox Markdown from HermesTrace State; never treat it as admission authority.
 - Record review as attributed `SemanticAssertion` and append-only scoped `SemanticAssertionReview` records; admission establishes no truth, lesson or promotion.
-- Publish or revoke a `CapabilityRelease` only through an explicit promotion decision; `CapabilityPromotionReceipt` currently admits only the `hermestrace_fixture` simulation, so real promotion authority requires a new Core release first.
+- Publish or revoke a `CapabilityRelease` only through an explicit promotion decision; Core defines `CapabilityPromotionReceipt` with owner `HermesTrace` and authority `hermestrace`, while HermesTrace promotion itself remains planned and unimplemented.
 
 ## Keep the boundaries
 
@@ -50,7 +50,7 @@
 ## Use the contracts
 
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work.
-- Keep the exact Core pins in `config/core-adoption.json`; adopt a new Core release only by owner decision with `python3 Core/tools/seed.py pin HermesTrace`.
+- Keep the exact Core pins in `config/core-adoption.json` equal to the current release; re-adopt with `python3 Core/tools/seed.py pin HermesTrace` in the change that introduces a new Core release (pinning changes no live State or Runtime).
 - Keep one root `PROJECT_STATE.md` as this Operation's sole authored coordination truth under Core `docs/OPERATION_STATE.md`; use existing goals/handoff, decisions/scope, acceptance/evidence and blockers instead of mandatory parallel ledgers.
 - Keep evidence artifacts optional and referenced; any status projection is generated/read-only with source, source_revision, observed_at and availability, never another authored status authority.
 - Keep specifications as behavior, AGENTS as instructions, README/wiki as explanation and durable runtime State as separate domain/execution authority.

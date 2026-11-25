@@ -7,11 +7,11 @@
     },
     "hermestrace/source/AGENTS.md.html": {
       "owner": "hermestrace",
-      "sha256": "a88bff5f846dd52b1bb40aa91cb32a6d355c5b15a829884c89be16a37ba8066f"
+      "sha256": "728eac1ebc7118ec9d8f5af122a05f977d3767e5c6f14b7df7bad8534ba3976f"
     },
     "hermestrace/source/PROJECT_STATE.md.html": {
       "owner": "hermestrace",
-      "sha256": "1df8079d9cdd39b657e2204ddcd13a0232ebf2e36c4776d6f9ee344681dcb7b8"
+      "sha256": "11ec1dd6a1e56c293c63f78bcfc61e5873318826c806413a6aa17182bb8314f4"
     },
     "hermestrace/source/README.md.html": {
       "owner": "hermestrace",
@@ -19,7 +19,7 @@
     },
     "hermestrace/wiki/assets/search-index.js": {
       "owner": "hermestrace",
-      "sha256": "3bf1ba4eb1fd68db8b10b92bde243c204d73d33a15ae5990bb2310cf571b1aa9"
+      "sha256": "f3b3b6854b761f55e38846c7c67b66de4c0ff17ab1e38e9a1e8e9b0b7d410b19"
     },
     "hermestrace/wiki/assets/wiki.css": {
       "owner": "hermestrace",
@@ -31,19 +31,19 @@
     },
     "hermestrace/wiki/boundaries.html": {
       "owner": "hermestrace",
-      "sha256": "12d0d33cb50ba2d6a515fcbebd24f8bb2369e55ba97c01e85855083bcd1d9a10"
+      "sha256": "dc71e0569b39a2be9cc417691f9e713941e6752e1d6a6143ffe2f851033e4aba"
     },
     "hermestrace/wiki/index.html": {
       "owner": "hermestrace",
-      "sha256": "ec373060afff7ffd609ef6604ec72bf59918db59f0a62eb5b578d6cc1c147b3b"
+      "sha256": "2325e78cf67efc46de5753bb75e376816d9ab00c89ed4969c616e35becd0e226"
     },
     "hermestrace/wiki/lifecycle.html": {
       "owner": "hermestrace",
-      "sha256": "922faaf54ee4df1430bd985ae36db228526838a7bdd898abfa2834c350793e01"
+      "sha256": "250fd0eaeedc6e11dec594f53a6e1a54c81264ac0a1cac7f2ee12f638c143723"
     },
     "hermestrace/wiki/status.html": {
       "owner": "hermestrace",
-      "sha256": "183ac0eac3a9a9ea382dbe4746a386febd2a3496b875671dee11cd9db6e0fd21"
+      "sha256": "d0866d937d29d65e8c079d2788d09235d2c3aee87c39f05b489800e82ad87016"
     }
   }
 }

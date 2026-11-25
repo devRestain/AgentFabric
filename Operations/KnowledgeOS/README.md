@@ -34,7 +34,7 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 
 - 이 디렉터리(`Operations/KnowledgeOS/`)는 AgentFabric 모노레포 안의 KnowledgeOS 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
 - State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 KnowledgeOS 소유자가 선택한 로컬 정책에 따라 별도 로그인·토큰 없이 loopback(`127.0.0.1`)에만 바인딩하며, 문서 작업은 Obsidian 네이티브 경계에 두고 `frontend/` 브라우저 관리 콘솔은 선택 표면으로 유지합니다.
-- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`으로 고정해 따릅니다(현재 소스 고정값 Core `0.23.0`). 호스트 Runtime(`Runtimes/knowledgeos/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
+- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`에 고정된 Core 릴리스를 따릅니다. 호스트 Runtime(`Runtimes/knowledgeos/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
 - 다른 Operation과의 InterOps 요청·수신은 기반 역할 이름만으로 자동 허용되지 않으며, 발신 측의 명시적 `INTEROP_REQUEST` 권한, 발신자별 `0600` 자격 증명 서명 인증, 수신 측의 Gateway 허용이 모두 있을 때만 처리합니다.
 - 실행 기록과 결과는 Temporal 서버에 보존되지만, Work의 소유와 판단은 KnowledgeOS가 가집니다.
 - 작업 조정 상태의 유일한 원본 원장은 `Core/docs/OPERATION_STATE.md` 기준의 [PROJECT_STATE.md](PROJECT_STATE.md)이며, 별도 상태 문서를 추가하지 않습니다.

@@ -43,7 +43,7 @@ HermesTrace가 지켜야 할 접수 규칙은 다음과 같습니다(계획).
 
 접수한 후보는 사실도 교훈도 아닙니다. 계획한 순서는 **후보 → 별도의 주장 → 범위가 정해진 검토 → 승격 판단**입니다. 검토는 `supported`, `rejected`, `insufficient_evidence`, `withdrawn` 가운데 하나를 덧붙여 기록하며, 철회해도 이전 기록을 지우지 않습니다.
 
-승격은 `CapabilityRelease`로 발행하거나 철회하는 일입니다. 현재 Core의 `CapabilityPromotionReceipt`는 `hermestrace_fixture`라는 **로컬 모의 권한만** 허용하며 어떤 실제 권한도 주지 않습니다. HermesTrace가 진짜로 승격하려면 새 Core release에서 실제 권한 값을 먼저 정해야 합니다.
+승격은 `CapabilityRelease`로 발행하거나 철회하는 일입니다. Core 계약의 `CapabilityPromotionReceipt`는 소유자 `HermesTrace`와 실제 승격 권한 `hermestrace`를 정의하고 있으며, 이를 실행하는 HermesTrace 구현은 아직 계획 상태입니다.
 
 ## 채택
 
