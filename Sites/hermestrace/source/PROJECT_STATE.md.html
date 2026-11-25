@@ -1,0 +1,35 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>PROJECT_STATE.md · HermesTrace 근거</title>
+<link rel="stylesheet" href="../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">HermesTrace</a> › <a href="../wiki/index.html">위키</a></nav>
+<h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>a3f2d01bd83a6cdb383f0972471e114df11b8c98d7bbf9a42cf932db2d65ff34</code></p><pre><code>/state version=1
+/project id=hermestrace
+/status value=planned
+/checkpoint revision=UNKNOWN dirty=unknown updated=2026-11-25T09:47:53Z
+/goal phase=current id=RECEIVER state=planned action=&quot;Implement Experience admission with owner-durable receipts and a rebuildable HermesTraceHub Inbox view&quot;
+/goal phase=next id=REVIEW_PROMOTION state=planned action=&quot;Implement scoped review and promotion authority with consumer-owned adoption&quot;
+/accept id=RECEIVER.A1 state=unconfigured action=&quot;Specify receiver input output capacity retention recovery and effects&quot; evidence=none
+/accept id=RECEIVER.A2 state=unconfigured action=&quot;Select trusted host bindings for transport credentials State and Runtime&quot; evidence=none
+/accept id=RECEIVER.A3 state=not_run action=&quot;Admit experience_submission only under explicit sender grant and recipient policy after envelope pin schema digest size classification expiry and hop checks&quot; evidence=E_RECEIVER
+/accept id=RECEIVER.A4 state=not_run action=&quot;Commit candidate content identity and correlated owner_durable receipt atomically before acknowledgement&quot; evidence=E_RECEIVER
+/accept id=RECEIVER.A5 state=not_run action=&quot;Replay the same receipt for identical content conflict on changed content and answer admission queries after restart&quot; evidence=E_RECEIVER
+/accept id=RECEIVER.A6 state=not_run action=&quot;Reject new admissions at capacity without evicting unreviewed candidates&quot; evidence=E_RECEIVER
+/accept id=RECEIVER.A7 state=not_run action=&quot;Rebuild the HermesTraceHub Inbox Markdown view from receiver State without using it as admission authority&quot; evidence=E_RECEIVER
+/accept id=RECEIVER.A8 state=not_run action=&quot;Verify admission and admission query with a real producer Operation&quot; evidence=E_INTEROP
+/accept id=RECEIVER.A9 state=unconfigured action=&quot;Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented&quot; evidence=none
+/accept id=REVIEW_PROMOTION.A1 state=not_run action=&quot;Record attributed assertions and append-only scoped reviews of admitted candidates&quot; evidence=E_REVIEW
+/accept id=REVIEW_PROMOTION.A2 state=not_run action=&quot;Publish and revoke capability releases under a Core-defined HermesTrace promotion authority that replaces the hermestrace_fixture simulation&quot; evidence=E_REVIEW
+/accept id=REVIEW_PROMOTION.A3 state=not_run action=&quot;Verify that a consumer adopts a promoted capability only through its own exact adoption lock&quot; evidence=E_INTEROP
+/evidence id=E_RECEIVER class=runtime result=not_run source=none observed=&quot;Leave receiver behavior unclaimed until it is implemented and tested&quot;
+/evidence id=E_REVIEW class=semantic result=not_run source=none observed=&quot;Leave review and promotion behavior unclaimed until implemented&quot;
+/evidence id=E_INTEROP class=external_service result=not_run source=none observed=&quot;Defer exchange with producer and consumer Operations until a receiver exists&quot;
+/evidence id=E_ADOPTION class=deployment result=not_run source=none observed=&quot;Defer operational adoption until owner acceptance&quot;
+/evidence id=E_HOST class=device result=not_run source=none observed=&quot;Defer another physical host until required&quot;
+/decision id=D_ROLE state=accepted action=&quot;Own Experience admission review and promotion while producers keep source records and consumers keep adoption&quot; source=../../Core/docs/OPERATION_AUTHORING.md
+/decision id=D_PLANNED state=accepted action=&quot;Keep HermesTrace planned with documents and Core pins until a working receiver slice is implemented&quot; source=user_request
+/decision id=D_PROMOTION_AUTHORITY state=pending action=&quot;Define real promotion authority in a new Core release before publishing capabilities&quot; source=../../Core/contracts/catalog.json
+/scope id=S_CODE state=out action=&quot;Add no source tests container or Runtime before the receiver slice starts&quot;
+/scope id=S_LIVE state=out action=&quot;Leave live State Vault service credential and external activation unchanged&quot;
+/handoff state=incomplete action=&quot;Specify the receiver slice from Core ReceiverStore promises then implement and test it with OperationKit InterOps framing and confirm compatibility with the KnowledgeOS C9 admit and query_admission requests&quot;</code></pre></main></body></html>

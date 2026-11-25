@@ -1,0 +1,9 @@
+{
+  "core_release_version": "0.23.0",
+  "core_digest": "sha256:1147f44a61930a26dfb896cade2492121e6401c06b8d8b2355645bf0349c9041",
+  "core_manifest_sha256": "sha256:21251d85704a1d9d8c36da47646caacc23bc54ed5d81c232c1d60dbee810c50b",
+  "schema_version": "0.23.0",
+  "semantic_package_id": "agentfabric.core.common",
+  "semantic_version": "0.7.1",
+  "semantic_digest": "sha256:73fe9df29be7720d87486b2a91511f96b831c6dfa7558a38746647a70704d54e"
+}
