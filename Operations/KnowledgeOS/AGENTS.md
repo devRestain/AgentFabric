@@ -19,7 +19,6 @@
 - Treat each acceptance example in `docs/CAPABILITIES.md` as an executable test through a public interface.
 - Preserve Core contracts and schemas unchanged; resolve implementation gaps without weakening capability acceptance examples.
 - Use `Ontology/` for domain term, relation and alignment authoring while treating the Blueprint Vault contract as the authoritative type, property and relation definition.
-- Treat `Tmp/active/knowledgeos-spec-references-2026-11-19/REFERENCES.md` as non-normative reference material.
 - Keep the mandatory owner-readable technical wiki in `Sites/knowledgeos/`, with its only explanation originals under `Sites/knowledgeos/_source/`.
 - Explain each feature's actual inputs, processing sequence, outputs, Hermes Profiles, Graph composition and Temporal boundaries from current implementation evidence, following Sites `knowledgeos/_source/philosophy.md` instead of repeating common principles or copying specifications into feature bodies.
 - Treat each wiki update as a spec review: fix conflicts between `docs/CAPABILITIES.md`, the Blueprint, `USER_FEATURE_SPEC.md` and `PROJECT_STATE.md` in the lower-precedence document in the same session, and drop answered Blueprint §9 questions.

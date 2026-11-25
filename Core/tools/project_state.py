@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Validate a project-state protocol file using only the Python standard library."""
+"""Validate a project-state protocol file using only the Python standard library.
+
+Usage: python3 Core/tools/project_state.py <PROJECT_STATE.md>
+
+Checks Core's project_state_v1 syntax and, for a ledger inside this repository,
+the source provenance rule described in Core/docs/OPERATION_STATE.md.
+"""
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -32,6 +39,15 @@ EVIDENCE_CLASSES = {
 }
 PROJECT_STATES = {"planned", "active", "blocked", "complete", "unknown"}
 HANDOFF_STATES = {"ready", "incomplete", "blocked"}
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MACHINE_OWNED = {"States", "Vaults", "Runtimes"}
+SCRATCH_DIRECTORY = "Tmp"
+# A bare name (no "/") is read as a file only with one of these suffixes.
+FILE_SUFFIXES = (
+    ".md", ".py", ".js", ".json", ".yaml", ".yml", ".toml", ".sh",
+    ".html", ".css", ".swift", ".txt", ".log", ".lock",
+)
 
 
 @dataclass
@@ -325,19 +341,80 @@ def validate(records: list[Record]) -> None:
         raise StateError("/handoff must be the final directive")
 
 
+def source_paths(value: str) -> list[str]:
+    """Return the entries of a ``source`` value that name files.
+
+    Entries are separated by ";". Commands (any whitespace), URLs, absolute paths
+    and plain labels such as ``user_request`` are not file references.
+    """
+    paths = []
+    for entry in value.split(";"):
+        entry = entry.strip()
+        if not entry or any(char.isspace() for char in entry) or "://" in entry:
+            continue
+        path = entry.split("::", 1)[0].split("#", 1)[0]
+        if path.startswith(("/", "~")):
+            continue
+        if "/" in path or path.endswith(FILE_SUFFIXES):
+            paths.append(path)
+    return paths
+
+
+def in_scratch(path: Path, repo_root: Path) -> bool:
+    """Compare without case, for case-insensitive filesystems."""
+    if not path.is_relative_to(repo_root):
+        return False
+    parts = path.relative_to(repo_root).parts
+    return bool(parts) and parts[0].casefold() == SCRATCH_DIRECTORY.casefold()
+
+
+def check_sources(records: list[Record], ledger: Path, repo_root: Path = REPO_ROOT) -> None:
+    """Reject sources in scratch space and files that do not exist.
+
+    Paths are relative to the ledger's directory. A ledger outside the repository
+    is not checked, nor is a path that leaves the repository.
+    """
+    ledger_dir = ledger.resolve().parent
+    if not ledger_dir.is_relative_to(repo_root):
+        return
+    errors = []
+    for record in records:
+        for path in source_paths(record.fields.get("source", "")):
+            cited = ledger_dir / path
+            target = Path(os.path.normpath(cited))
+            # realpath follows symlinks, so a link cannot alias scratch space.
+            if any(in_scratch(each, repo_root) for each in (target, Path(os.path.realpath(cited)))):
+                errors.append(f"line {record.line}: source {path} is scratch space")
+                continue
+            if not target.is_relative_to(repo_root):
+                continue
+            parts = target.relative_to(repo_root).parts
+            if parts and parts[0] not in MACHINE_OWNED and not target.exists():
+                errors.append(f"line {record.line}: source {path} does not exist")
+    if errors:
+        raise StateError("\n".join(errors))
+
+
+def load(ledger: Path) -> list[Record]:
+    """Parse and validate one ledger; raise StateError, OSError or UnicodeError."""
+    content = ledger.read_bytes().decode("utf-8")
+    if "\r" in content:
+        raise StateError("CR characters are not allowed; use LF line endings")
+    lines = content.splitlines()
+    if not lines or any(not line for line in lines):
+        raise StateError("blank lines are not allowed")
+    records = [parse_line(line, index) for index, line in enumerate(lines, start=1)]
+    validate(records)
+    check_sources(records, ledger)
+    return records
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate a project-state protocol file.")
     parser.add_argument("state_file", type=Path)
     args = parser.parse_args()
     try:
-        content = args.state_file.read_text(encoding="utf-8")
-        if "\r" in content:
-            raise StateError("CR characters are not allowed; use LF line endings")
-        lines = content.splitlines()
-        if not lines or any(not line for line in lines):
-            raise StateError("blank lines are not allowed")
-        records = [parse_line(line, index) for index, line in enumerate(lines, start=1)]
-        validate(records)
+        load(args.state_file)
     except (OSError, UnicodeError, StateError) as exc:
         print(f"INVALID: {exc}", file=sys.stderr)
         return 1

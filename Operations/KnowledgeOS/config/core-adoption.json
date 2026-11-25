@@ -1,8 +1,8 @@
 {
-  "core_release_version": "0.22.0",
-  "core_digest": "sha256:a37eea62ae798dbe0cbf280e00cc8bd16c0564c349c9b6e905a040f19a125ca8",
-  "core_manifest_sha256": "sha256:0e706dd4c9cd15863e64e9ffb3131f5d671bc53e22e9b1df02b4f831c192f644",
-  "schema_version": "0.22.0",
+  "core_release_version": "0.24.0",
+  "core_digest": "sha256:ed205da2619c73b84c0473df16dacf9b46a73ee604526b1dca586074cf062775",
+  "core_manifest_sha256": "sha256:cb55d5580f7b0e4d09895f9d12adebd294fbf0ac36687cb8b644b6361df760d2",
+  "schema_version": "0.24.0",
   "semantic_package_id": "agentfabric.core.common",
   "semantic_version": "0.7.1",
   "semantic_digest": "sha256:73fe9df29be7720d87486b2a91511f96b831c6dfa7558a38746647a70704d54e"

@@ -1,4 +1,7 @@
 {
   "schema_version": 1,
-  "operations": ["knowledgeos", "hermestrace"]
+  "operations": [
+    "knowledgeos",
+    "hermestrace"
+  ]
 }

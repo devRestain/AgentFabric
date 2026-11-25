@@ -13,6 +13,7 @@
   },
   "availability": "소스에 구현된 기능을 설명합니다. 이 사이트는 Owner를 시작하거나 Vault를 변경하지 않습니다.",
   "wiki": {
+    "source_base": ".",
     "groups": [
       [
         "시작하기",

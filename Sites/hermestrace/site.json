@@ -1,7 +1,7 @@
 {
   "id": "hermestrace",
   "title": "HermesTrace",
-  "summary": "다른 Operation이 보낸 경험 후보를 검증하고, 접수 근거를 보존합니다.",
+  "summary": "다른 Operation이 보낸 경험을 접수·검토·승격하는 역할을 맡을 계획 단계의 Operation입니다.",
   "owner": "hermestrace",
   "source_root": "Operations/HermesTrace",
   "wiki_source": {
@@ -11,73 +11,49 @@
     "landing": "/hermestrace/",
     "wiki": "/hermestrace/wiki/"
   },
-  "availability": "현재 구현은 로컬 수신·중복 방지·접수 영수증·Inbox 재구성입니다. 검토·승격·배포 백엔드는 구현된 것으로 안내하지 않습니다.",
+  "availability": "계획 단계입니다. 구현·실행 환경·운영 채택은 없으며, 이 사이트는 Core 계약으로 정해진 흐름과 앞으로 구현할 역할을 설명합니다.",
   "wiki": {
     "source_base": ".",
     "groups": [
-      [
-        "시작하기",
-        [
-          "index",
-          "usage"
-        ]
-      ],
-      [
-        "구현 읽기",
-        [
-          "receiver",
-          "boundaries"
-        ]
-      ],
-      [
-        "현황",
-        [
-          "status"
-        ]
-      ]
+      ["시작하기", ["index"]],
+      ["구조", ["lifecycle", "boundaries"]],
+      ["현황", ["status"]]
     ],
     "labels": {
-      "index": "무엇을 하나요",
-      "usage": "읽는 순서",
-      "receiver": "후보를 받는 과정",
-      "boundaries": "권한과 데이터 경계",
-      "status": "현재 구현과 계획"
+      "index": "개요",
+      "lifecycle": "경험의 흐름",
+      "boundaries": "소유와 경계",
+      "status": "현재 상태"
     },
     "documents": {
-      "RECEIVER": {
-        "path": "src/hermestrace/operating.py",
-        "title": "현재 수신기"
-      },
-      "TESTS": {
-        "path": "tests/test_operating.py",
-        "title": "수신기 계약 테스트"
-      },
-      "GUIDE": {
-        "path": "README.md",
-        "title": "Operation 안내"
-      }
+      "README": {"path": "README.md", "title": "README"},
+      "AGENTS": {"path": "AGENTS.md", "title": "작업 지침"},
+      "STATE": {"path": "PROJECT_STATE.md", "title": "상태 원장"}
     },
     "purpose_map": [
       {
-        "purpose": "받았다는 말은 어디까지인가요?",
-        "explanation": "admitted는 소유 State에 후보와 영수증이 함께 기록됐다는 뜻입니다. 내용의 타당성 평가나 다른 Operation의 채택을 뜻하지 않습니다.",
-        "page": "receiver",
-        "source": "src/hermestrace/operating.py"
+        "purpose": "HermesTrace는 무엇을 맡을 예정인가요?",
+        "explanation": "다른 Operation이 보낸 경험 후보를 접수하고 검토해 승격하는 역할입니다. 아직 구현이 없는 계획이며, 근거는 코드가 아니라 사람이 읽는 안내 문서입니다.",
+        "page": "index",
+        "source": "README.md"
       },
       {
-        "purpose": "같은 후보가 다시 오면 어떻게 되나요?",
-        "explanation": "같은 발신자·멱등 키와 같은 실효 내용이면 기존 영수증을 돌려줍니다. 같은 키의 다른 내용은 충돌로 거절합니다.",
-        "page": "receiver",
-        "source": "tests/test_operating.py"
+        "purpose": "보낸 경험은 언제 채택되나요?",
+        "explanation": "전달, 검토, 승격, 채택은 서로 다른 단계입니다. Core 계약이 정한 흐름을 설명하며, 근거는 작업 지침 문서입니다.",
+        "page": "lifecycle",
+        "source": "AGENTS.md"
+      },
+      {
+        "purpose": "지금 무엇이 구현되어 있나요?",
+        "explanation": "구현된 동작은 없습니다. 계획한 목표와 아직 실행하지 않은 확인 항목은 상태 원장에 있습니다.",
+        "page": "status",
+        "source": "PROJECT_STATE.md"
       }
     ]
   },
   "public_sources": [
     "README.md",
-    "src/hermestrace/operating.py",
-    "src/hermestrace/inbox.py",
-    "src/hermestrace/local_server.py",
-    "tests/test_operating.py",
-    "tests/test_inbox.py"
+    "AGENTS.md",
+    "PROJECT_STATE.md"
   ]
 }

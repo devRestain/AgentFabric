@@ -19,13 +19,13 @@ class ScopedBuildTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
-        self.fabric = self.base / "fabric"
-        self.root = self.fabric / "Sites"
+        self.repo = self.base / "repo"
+        self.root = self.repo / "Sites"
         source = self.root / "sample/_source"
         source.mkdir(parents=True)
         (source / "index.md").write_text("# 작은 Operation\n\n[[status]]\n")
         (source / "status.md").write_text("# 현재 범위\n\n소스를 읽은 설명입니다.\n")
-        owner = self.fabric / "Operations/Sample"
+        owner = self.repo / "Operations/Sample"
         owner.mkdir(parents=True)
         (owner / "README.md").write_text("# 공개 근거\n")
         (self.root / "sites.json").write_text(json.dumps({"schema_version": 1, "operations": ["sample", "neighbor"]}))
@@ -40,14 +40,14 @@ class ScopedBuildTests(unittest.TestCase):
         patcher = patch.multiple(
             build_sites,
             ROOT=self.root,
-            FABRIC_ROOT=self.fabric,
+            REPO_ROOT=self.repo,
             MANIFEST=self.root / "sites.json",
         )
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def test_scoped_build_reads_no_neighbor_and_emits_only_owned_namespace(self):
-        outputs, owners, _ = build_sites.build(self.fabric, "sample")
+        outputs, owners, _ = build_sites.build(self.repo, "sample")
         self.assertTrue(all(path.startswith("sample/") for path in outputs))
         self.assertEqual(set(owners.values()), {"sample"})
         self.assertIn("sample/export-manifest.json", outputs)
@@ -69,10 +69,10 @@ class ScopedBuildTests(unittest.TestCase):
 
     def test_unregistered_operation_is_rejected(self):
         with self.assertRaisesRegex(build_sites.BuildError, "not registered"):
-            build_sites.build(self.fabric, "missing")
+            build_sites.build(self.repo, "missing")
 
     def test_publication_paths_do_not_follow_symlinks(self):
-        (self.root / "escape").symlink_to(self.fabric, target_is_directory=True)
+        (self.root / "escape").symlink_to(self.repo, target_is_directory=True)
         with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
             build_sites.bounded(self.root, "escape/README.md")
 
@@ -90,7 +90,7 @@ class ScopedBuildTests(unittest.TestCase):
         (self.root / "sample/site.json").write_text(json.dumps(metadata))
         (self.root / "sample/_source/index.md").write_text("# 작은 Operation\n\n[[status]]\n\n{{svg:overview}}\n")
 
-        outputs, _, _ = build_sites.build(self.fabric, "sample")
+        outputs, _, _ = build_sites.build(self.repo, "sample")
         index_html = outputs["sample/wiki/index.html"].decode()
         self.assertIn('<figure class="diagram diagram-overview">', index_html)
         self.assertIn("<svg ", index_html)
@@ -99,133 +99,102 @@ class ScopedBuildTests(unittest.TestCase):
 
         (self.root / "sample/_source/index.md").write_text("# 작은 Operation\n\n{{svg:disabled}}\n")
         with self.assertRaisesRegex(build_sites.BuildError, "not enabled"):
-            build_sites.build(self.fabric, "sample")
+            build_sites.build(self.repo, "sample")
 
         metadata["wiki"]["diagrams"] = ["missing"]
         (self.root / "sample/site.json").write_text(json.dumps(metadata))
         with self.assertRaisesRegex(build_sites.BuildError, "unknown diagram"):
-            build_sites.build(self.fabric, "sample")
+            build_sites.build(self.repo, "sample")
 
     def test_diagram_module_missing_or_symlink_rejected(self):
         metadata = json.loads((self.root / "sample/site.json").read_text())
         metadata["wiki"]["diagrams"] = ["overview"]
         (self.root / "sample/site.json").write_text(json.dumps(metadata))
         with self.assertRaisesRegex(build_sites.BuildError, "_diagrams.py"):
-            build_sites.build(self.fabric, "sample")
+            build_sites.build(self.repo, "sample")
 
         outside = self.base / "outside_diagrams.py"
         outside.write_text("DIAGRAMS = {}\n")
         (self.root / "sample/_diagrams.py").symlink_to(outside)
         with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
-            build_sites.build(self.fabric, "sample")
+            build_sites.build(self.repo, "sample")
 
-    def test_operation_adapter_extension_and_owner_check_loaded_generically(self):
-        owner = self.fabric / "Operations/Sample"
-        (owner / "capabilities.md").write_text(
-            "# 기능\n\n## Capability summary\n\n"
-            "| C1 | Receive | Owner | Receiver | Receipt |\n\n"
-            "## C1 Receive\n\n- **RCV-1** A receipt is durable.\n"
+    def test_operation_adapter_extension_and_publication_check_loaded_generically(self):
+        owner = self.repo / "Operations/Sample"
+        (owner / "specs.md").write_text(
+            "# 명세\n\n## Feature overview\n\n"
+            "| FEAT-A | Receive | Owner |\n\n"
+            "## FEAT-A Receive\n\n- **REQ-1** A receipt is durable.\n"
         )
-        (owner / "trace.md").write_text("| RCV-1 | `receiver.py` | `test_receive` |\n")
-        (owner / "state.md").write_text("/goal id=g1 phase=development state=active action=접수 구현\n")
+        (owner / "links.md").write_text("| REQ-1 | `receiver.py` | `test_receive` |\n")
+        (owner / "ledger.md").write_text("/task id=t1 status=active summary=접수 구현\n")
         (self.root / "sample/_source/status.md").write_text(
-            "# 현재 범위\n\n{{acceptance:C1}}\n\n{{state:goals}}\n"
+            "# 현재 범위\n\n{{acceptance:FEAT-A}}\n\n{{state:tasks}}\n"
         )
         (self.root / "sample/_adapter.py").write_text(
+            "import re\n"
             "from types import SimpleNamespace\n"
-            "from operationkit.wiki import SpecificationExtension\n\n"
+            "from operationkit.wiki import SpecificationExtension, StateColumn, StateTable\n\n"
             "def build_extension(spec, operation_root):\n"
             "    return SpecificationExtension(\n"
-            "        tuple(spec['capabilities']),\n"
-            "        lambda line, number: SimpleNamespace(\n"
-            "            name='goal',\n"
-            "            fields={'id': 'g1', 'phase': 'development', 'state': 'active', 'action': '접수 구현'},\n"
+            "        capabilities=tuple(spec['capabilities']),\n"
+            "        parse_state=lambda line, number: SimpleNamespace(\n"
+            "            name='task',\n"
+            "            fields={'id': 't1', 'status': 'active', 'summary': '접수 구현'},\n"
             "            line=number,\n"
             "        ),\n"
+            "        acceptance_document='SPECS',\n"
+            "        trace_document='LINKS',\n"
+            "        state_document='LEDGER',\n"
+            "        capability_heading_pattern=re.compile(r'^## (FEAT-[A-Z]+) '),\n"
+            "        acceptance_pattern=re.compile(r'^- \\*\\*([A-Z]+-\\d+)\\*\\* (.*)$'),\n"
+            "        state_tables={'tasks': StateTable('task', (\n"
+            "            StateColumn('ID', 'id', 'id'),\n"
+            "            StateColumn('상태', 'status', 'badge'),\n"
+            "            StateColumn('요약', 'summary', 'text'),\n"
+            "        ))},\n"
             "    )\n\n"
-            "def check_owner_root(operation_root):\n"
-            "    return ['legacy file found'] if (operation_root / 'legacy.html').exists() else []\n"
+            "def check_publication(config, data, parsed):\n"
+            "    return ['missing custom check'] if 'sample/wiki/missing.html' not in parsed else []\n"
         )
         metadata = json.loads((self.root / "sample/site.json").read_text())
-        metadata["public_sources"] = ["README.md", "capabilities.md", "trace.md", "state.md"]
+        metadata["public_sources"] = ["README.md", "specs.md", "links.md", "ledger.md"]
         metadata["wiki"]["documents"] = {
-            "CAPABILITIES": {"path": "capabilities.md", "title": "기능"},
-            "TRACE": {"path": "trace.md", "title": "추적"},
-            "STATE": {"path": "state.md", "title": "상태"},
+            "SPECS": {"path": "specs.md", "title": "명세"},
+            "LINKS": {"path": "links.md", "title": "추적"},
+            "LEDGER": {"path": "ledger.md", "title": "원장"},
         }
-        metadata["wiki"]["extension"] = {"kind": "sample-spec", "capabilities": ["C1"]}
+        metadata["wiki"]["extension"] = {"kind": "sample-spec", "capabilities": ["FEAT-A"]}
         (self.root / "sample/site.json").write_text(json.dumps(metadata))
 
-        outputs, _, configs = build_sites.build(self.fabric, "sample")
+        outputs, _, configs = build_sites.build(self.repo, "sample")
         status_html = outputs["sample/wiki/status.html"].decode()
-        self.assertIn('id="RCV-1"', status_html)
-        self.assertIn('id="g1"', status_html)
+        self.assertIn('id="REQ-1"', status_html)
+        self.assertIn('id="t1"', status_html)
         exported = json.loads(outputs["sample/export-manifest.json"])["files"]
         self.assertNotIn("sample/_adapter.py", exported)
-
-        (owner / "legacy.html").write_text("stale")
-        self.assertIn("legacy file found", build_sites.check(outputs, configs))
+        self.assertIn("missing custom check", build_sites.check(outputs, configs))
 
         outside = self.base / "outside_adapter.py"
         outside.write_text("def build_extension(spec, root): return None\n")
         (self.root / "sample/_adapter.py").unlink()
         (self.root / "sample/_adapter.py").symlink_to(outside)
         with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
-            build_sites.build(self.fabric, "sample")
+            build_sites.build(self.repo, "sample")
 
-    def test_check_verifies_published_files_when_operation_source_is_absent(self):
+    def test_full_build_and_check_require_in_repo_operation_source(self):
         (self.root / "sites.json").write_text(json.dumps({"schema_version": 1, "operations": ["sample"]}))
         (self.root / "content").mkdir()
         (self.root / "content/site.css").write_text("body { color: inherit; }\n")
         self.assertEqual(build_sites.main([]), 0)
         self.assertEqual(build_sites.main(["--check"]), 0)
 
-        (self.fabric / "Operations/Sample/README.md").write_text("# 변경된 공개 근거\n")
+        (self.repo / "Operations/Sample/README.md").write_text("# 변경된 공개 근거\n")
         self.assertEqual(build_sites.main(["--check"]), 1)
 
-        shutil.rmtree(self.fabric / "Operations/Sample")
-        self.assertEqual(build_sites.main(["--check"]), 0)
-
-        (self.root / "sample/wiki/index.html").write_text("tampered")
+        shutil.rmtree(self.repo / "Operations/Sample")
         self.assertEqual(build_sites.main(["--check"]), 1)
-
-    def test_full_build_preserves_absent_source_operation_and_rebuilds_hub_and_present_operations(self):
-        (self.root / "content").mkdir()
-        (self.root / "content/site.css").write_text("body { color: inherit; }\n")
-        neighbor_meta = {
-            "id": "neighbor", "title": "Neighbor", "owner": "neighbor", "summary": "외부 Operation",
-            "source_root": "Operations/Neighbor", "wiki_source": {"path": "neighbor/_source"},
-            "surfaces": {"landing": "/neighbor/", "wiki": "/neighbor/wiki/"}, "availability": "게시본 유지",
-            "public_sources": ["README.md"],
-            "wiki": {"source_base": ".", "groups": [["시작", ["index"]]], "documents": {}},
-        }
-        (self.root / "neighbor/wiki").mkdir(parents=True)
-        (self.root / "neighbor/site.json").write_text(json.dumps(neighbor_meta))
-        neighbor_landing = b"<!doctype html><html lang='ko'><head><title>Neighbor</title></head><body><h1>Neighbor</h1><a href='wiki/index.html'>wiki</a></body></html>"
-        neighbor_wiki = b"<!doctype html><html lang='ko'><head><title>Neighbor Wiki</title></head><body><h1>Neighbor Wiki</h1><a href='../index.html'>home</a></body></html>"
-        (self.root / "neighbor/index.html").write_bytes(neighbor_landing)
-        (self.root / "neighbor/wiki/index.html").write_bytes(neighbor_wiki)
-        neighbor_manifest = json.dumps({
-            "version": 1,
-            "files": {
-                "neighbor/index.html": {"owner": "neighbor", "sha256": hashlib.sha256(neighbor_landing).hexdigest()},
-                "neighbor/wiki/index.html": {"owner": "neighbor", "sha256": hashlib.sha256(neighbor_wiki).hexdigest()},
-            },
-        }, indent=2) + "\n"
-        (self.root / "neighbor/export-manifest.json").write_text(neighbor_manifest)
-
-        self.assertEqual(build_sites.main([]), 0)
-        self.assertEqual((self.root / "neighbor/index.html").read_bytes(), neighbor_landing)
-        self.assertEqual((self.root / "neighbor/wiki/index.html").read_bytes(), neighbor_wiki)
-        self.assertEqual((self.root / "neighbor/export-manifest.json").read_text(), neighbor_manifest)
-        hub_html = (self.root / "index.html").read_text()
-        self.assertIn('href="sample/index.html"', hub_html)
-        self.assertIn('href="neighbor/index.html"', hub_html)
-        self.assertTrue((self.root / "sample/wiki/index.html").is_file())
-        self.assertEqual(build_sites.main(["--check"]), 0)
-
-        with self.assertRaisesRegex(build_sites.BuildError, "owner source directory not found"):
-            build_sites.build(self.fabric, "neighbor")
+        self.assertEqual(build_sites.main([]), 1)
 
 
 class PublishedSiteVerificationTests(unittest.TestCase):

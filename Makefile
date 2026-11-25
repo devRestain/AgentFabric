@@ -1,21 +1,25 @@
-.PHONY: check core-release project-state operationkit sites
+.PHONY: check core operations operationkit host sites
 
 PYTHON ?= python3
-STATE_LEDGERS := $(wildcard Operations/*/PROJECT_STATE.md)
+export PYTHONDONTWRITEBYTECODE = 1
 
 # Host-only checks (Python 3.12+, no Docker). Operation suites run from their own directories.
-check: core-release project-state operationkit sites
+check: core operations operationkit host sites
 
-core-release:
-	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) Validation/core_release.py
+# Core release manifest and the seed/release/ledger tools.
+core:
+	$(PYTHON) Core/tools/release.py
+	$(PYTHON) -m unittest discover -s Core/tools
 
-project-state:
-	@set -e; for ledger in $(STATE_LEDGERS); do \
-		echo "$$ledger"; PYTHONDONTWRITEBYTECODE=1 $(PYTHON) Validation/project_state.py "$$ledger"; \
-	done
+# Seeded structure, Core pins and PROJECT_STATE ledgers of every Operation.
+operations:
+	$(PYTHON) Core/tools/seed.py check
 
 operationkit:
 	$(MAKE) -C OperationKit test PYTHON=$(PYTHON)
+
+host:
+	$(MAKE) -C Host test PYTHON=$(PYTHON)
 
 sites:
 	$(MAKE) -C Sites test check PYTHON=$(PYTHON)

@@ -1,22 +1,22 @@
 # AgentFabric
 
-AgentFabric의 공통 계약, 공통 구현, Operation 소스와 Sites 표현을 하나의 Git 저장소에서 관리하는 monorepo입니다. 한 기능에 필요한 계약·구현·소비자·문서 변경을 하나의 커밋과 하나의 PR로 검토할 수 있습니다.
+AgentFabric의 공통 계약과 Operation seed, 공통 구현, Operation 소스와 Sites 표현을 하나의 Git 저장소에서 관리하는 monorepo입니다. 한 기능에 필요한 계약·구현·소비자·문서 변경을 하나의 커밋과 하나의 PR로 검토할 수 있습니다.
 
 ## 디렉터리
 
 | 경로 | 역할 | Git 추적 |
 |---|---|---|
-| `Core/` | 정적 계약 계층: catalog, schema, ontology, 작성 지침, 템플릿, 릴리스 manifest | 추적 |
+| `Core/` | 새 Operation의 seed: 계약(catalog·schema·ontology), 작성 지침, 템플릿, 그리고 Operation 생성·적합성 검사·`PROJECT_STATE.md` 검증·릴리스 고정 도구(`Core/tools/`) | 추적 |
+| `Operations/` | Core에서 생성한 Operation 소스. 경험(Experience)을 소유하는 `HermesTrace/`와 `KnowledgeOS/`가 기반 Operation | 추적 |
 | `OperationKit/` | Operation과 Sites가 함께 쓰는 표준 라이브러리 전용 Python 구현 | 추적 |
-| `Operations/` | Operation 소스 (`Operations/KnowledgeOS/` 등). 각자 실행 환경·lockfile·테스트·`PROJECT_STATE.md`를 가짐 | 추적 |
-| `Sites/` | Fabric 허브와 Operation별 랜딩·위키 HTML. 내용의 논리적 소유자는 각 Operation | 추적 |
-| `Validation/` | Core 밖에 두어야 하는 개발용 검증기·생성기 (Core 릴리스 manifest, `PROJECT_STATE.md` 검증) | 추적 |
+| `Sites/` | AgentFabric 허브와 Operation별 랜딩·위키 HTML. 내용의 논리적 소유자는 각 Operation | 추적 |
+| `Host/` | 공유 Temporal과 격리된 Hermes 런타임을 설치하는 선택적 호스트 준비 도구 (Core 릴리스와 별개) | 추적 |
 | `States/` | Operation과 시스템의 실행 상태 | 디렉터리만 추적, 내용은 머신 소유 |
 | `Vaults/` | 지식 Vault. 별도 private Vault 저장소를 이 아래에 clone | 디렉터리만 추적, 내용은 머신 소유 |
-| `Runtimes/` | 재구성 가능한 설치물 | 디렉터리만 추적, 내용은 머신 소유 |
+| `Runtimes/` | 재구성 가능한 설치물 (`Host/`가 만드는 Temporal·Hermes 런타임 포함) | 디렉터리만 추적, 내용은 머신 소유 |
 | `Tmp/` | 실험·중간 산출물·linked worktree (`Tmp/worktrees/`) | 디렉터리만 추적, 내용은 머신 소유 |
 
-`Services/temporal/`(Core bootstrap이 만드는 Temporal 서비스 자산)도 머신 소유이므로 추적하지 않습니다. 무시 규칙은 루트 `.gitignore` 하나에만 있습니다.
+무시 규칙은 루트 `.gitignore` 하나에만 있습니다.
 
 ## 새 머신에서 시작하기
 
@@ -28,11 +28,21 @@ cd AgentFabric
 make check
 ```
 
-clone만으로 표준 디렉터리 구조가 준비되므로 별도의 디렉터리 생성 스크립트나 경로 설정 파일이 필요하지 않습니다.
+clone만으로 표준 디렉터리 구조가 준비됩니다. 공유 서비스가 필요하면 `Host/README.md`를 따릅니다.
+
+## 새 Operation 만들기
+
+```sh
+python3 Core/tools/seed.py new <OperationName> --id <operation_id>
+python3 Core/tools/seed.py check <OperationName>
+make -C Sites build
+```
+
+Core가 정한 공통 구조(안내·지침·`PROJECT_STATE.md`·Core 채택 고정값·Sites 이름공간)가 만들어지고 Sites에 등록됩니다.
 
 ## 검증
 
-- `make check`: Core 릴리스 manifest, 각 Operation의 `PROJECT_STATE.md`, OperationKit 테스트, Sites 테스트와 게시물 검사를 호스트의 Python 3.12+로 실행합니다.
+- `make check`: Core 릴리스, 모든 Operation의 구조·고정값·`PROJECT_STATE.md`, OperationKit·Host·Sites 테스트와 Sites 게시물 검사를 호스트의 Python 3.12+로 실행합니다.
 - Operation 전용 테스트는 해당 디렉터리에서 실행합니다. 예: `make -C Operations/KnowledgeOS image-build test` (Docker 필요).
 
 ## 작업 방식

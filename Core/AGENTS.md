@@ -1,20 +1,20 @@
-# AgentFabric Static Core Seed
+# AgentFabric Core Seed
 
 ## Definition and directory ownership
 
-- Treat this directory as the static contract directory of the AgentFabric monorepo: the portable AgentFabric environment and Operation Capsule contract layer.
-- Use `contracts/` for normative definitions, `schemas/` for derived validation, `ontology/` for the generated common meaning view, `docs/` for adoption guidance, `templates/` for Operation document starters, and `release/` for artifact identity.
+- Treat this directory as the seed of the AgentFabric monorepo: the portable environment and Operation Capsule contract layer from which every Operation obtains the common Operation structure.
+- Use `contracts/` for normative definitions, `schemas/` for derived validation, `ontology/` for the generated common meaning view, `docs/` for adoption guidance, `templates/` for the Operation seed templates, `tools/` for seed and verification tooling, and `release/` for artifact identity.
 - Read each child directory's `AGENTS.md` when using or changing its material.
-- Use Core as static reference material; do not require a Core daemon, Python package, Docker environment, or external account.
+- Reading Core needs no tooling; creating and verifying Operations uses `tools/` with Python 3.12+ and the standard library only. Require no Core daemon, installed package, Docker environment, or external account.
 
 ## Use the seed
 
+- Create an Operation with `python3 Core/tools/seed.py new <OperationName> [--id <id>]`; verify with `seed.py check` and re-adopt Core pins with `seed.py pin`. All three first verify the Core release.
 - Read the applicable catalog sections and directory guides for authoring; reserve README files for Korean human orientation.
 - Apply the catalog and generated schemas when writing an Operation; keep its implementation outside this directory.
 - Apply `execution_policy` for Work admission, bounded Manager delegation, independent evaluation, immutable segments, safe control, and selected Temporal ownership.
 - Keep native Workflows, Workers, LangGraph bindings, host clients, Web backends, and Discord transports outside Core.
-- Take the directory layout from the monorepo checkout (see the host layout guide); use optional `bootstrap-host.sh` only for explicitly selected pinned host dependencies.
-- Let Operations maintained outside this monorepo participate through the same contracts.
+- Take the directory layout from the monorepo checkout (see the host layout guide); host provisioning belongs to the top-level `Host/`, outside Core.
 - Preserve owner data and resolve existing setup conflicts before mutation.
 - Prefer the smallest usable owner workflow and put checks at actual trust and effect boundaries, not unrelated global readiness gates.
 - Use `docs/OPERATION_STATE.md` and the catalog's `project_state_v1` for one Operation-root authored coordination ledger; evidence is supporting observation, generated status is read-only, and neither replaces durable runtime State.
@@ -33,15 +33,15 @@
 
 ## Maintain the seed
 
-- Keep reference code, fixtures, verification, generators, and archive history outside the shareable seed; maintain verifiers and generators in the monorepo's tracked `Validation/`.
-- For a release, bump the version pins, freeze with `python3 Validation/core_release.py --write` from the repository root, and verify with `python3 Validation/core_release.py`.
-- No schema, ontology, or ownership-index generator is currently maintained; add one under `Validation/` before changing catalog types or the semantic bundle.
+- Keep seed tooling and Core contract verifiers in `tools/`; keep reference implementations, fixtures, and archive history out of Core.
+- Treat every payload byte change, tooling and templates included, as a release. From the repository root, run `python3 Core/tools/release.py bump <version>`, freeze with `release.py --write`, verify with `release.py`, then re-adopt every Operation with `seed.py pin` in the same change.
+- No schema, ontology, or ownership-index generator is currently maintained; add one under `tools/` before changing catalog types or the semantic bundle.
 - Keep inherited instructions here and put directory-specific instructions in the responsible child file.
 - Add a child instruction file when adding a new Core directory; state its purpose, child meanings, and usage without copying parent rules.
 
 ## Apply ownership
 
 - Keep mutable Operation State, host Runtime, shared service execution, and independent Vault knowledge with their declared owners.
-- Keep optional pinned bootstrap recipes separate from contract adoption; installation does not adopt an Operation or start a service.
-- Use `Tmp/` freely for unrelated drafts, experiments, and intermediate checks without per-folder documentation gates; its contents are never tracked.
+- Keep host provisioning separate from contract adoption; installing host dependencies does not adopt an Operation or start a service.
+- Use `Tmp/` scratch space freely for unrelated drafts, experiments, and intermediate checks without per-folder documentation gates; its contents are never tracked or cited from tracked files.
 - Keep current guidance concise and owner-scoped; retire superseded executable instructions and duplicate implementation inventory while preserving required active/unresolved pins and historical evidence.

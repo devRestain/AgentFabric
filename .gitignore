@@ -13,8 +13,6 @@
 !/Runtimes/.gitkeep
 /Tmp/*
 !/Tmp/.gitkeep
-# Reconstructable Temporal service assets materialized by Core/bootstrap-host.sh.
-/Services/temporal/
 
 # --- Credentials (tracked examples stay shareable) ----------------------------
 .env

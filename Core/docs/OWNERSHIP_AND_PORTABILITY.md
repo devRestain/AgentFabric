@@ -1,16 +1,16 @@
 # Environment ownership and Operation portability
 
-The catalog's `architecture_contract` defines Core as the portable static AgentFabric environment and Operation Capsule contract layer. Core is a static directory of the AgentFabric monorepo and carries definitions, derived schemas, guidance, and adopted document starters. Each instantiated component retains its own execution, state, and authority. Operations maintained outside the monorepo participate through the same contracts.
+The catalog's `architecture_contract` defines Core as the portable AgentFabric environment and Operation Capsule contract layer and the Operation seed. Core is a directory of the AgentFabric monorepo and carries definitions, derived schemas, guidance, seed templates, and the standard-library tools that seed and verify Operations. Each instantiated component retains its own execution, state, and authority.
 
 | Component | Logical owner | Default placement and responsibility |
 |---|---|---|
 | Operation definition | Operation | Code, configuration, identity, and domain contracts in Operations |
 | Persistent Operation State | Operation | Detachable storage at States/Operations/<operation_id>; canonical state, durable control records, outboxes, unresolved outcomes, resume records, and exact pins |
 | Runtime | Host | Reconstructable installation and dependencies under Runtimes |
-| Shared services | Host | Service execution under Services; private credentials, endpoints, connections, and transport limits |
+| Shared services | Host | Installations under `Runtimes/<Subsystem>-runtime` from provisioning source in `Host/`; private credentials, endpoints, connections, and transport limits |
 | Host/shared subsystem State | Explicit subsystem | States/System; no implicit global Operation or Graph authority |
 | Vault | Independent governed owner | Durable knowledge under Vaults; separate transfer and access decisions |
-| Temporary work | Workspace development | Flexible drafts, experiments, intermediate algorithms, and reports under Tmp; never tracked |
+| Temporary work | Repository development | Flexible drafts, experiments, intermediate algorithms, and reports under Tmp; never tracked or cited from tracked files |
 | Sites | Respective Operation | One HTML directory of the monorepo; canonical presentation/wiki authoring at Sites/<operation_id>/_source; global hub, per-Operation landing and mandatory wiki; optional implemented usage/status/console; owner ExOps exports only, no canonical State or effects |
 | OperationKit | Shared implementation maintainers | Optional reusable ExOps/wiki mechanisms in the monorepo; owner policy/adapters/content stay with each Operation; no package needed to read Core |
 
@@ -22,10 +22,10 @@ Selected Temporal persistence is host-owned shared execution history with Operat
 
 A shared Discord transport binds one distinct outbound bot identity per Operation. The host owns private tokens, connections, and transport rate limits. The Operation owns logical destinations, route/export policy, approved content, durable delivery intent, and outcomes. Approval-needed and resume-needed notices link to existing admitted Web/native controls. The transport remains outbound-only and does not acquire requester, human-decision, or canonical-state authority.
 
-The optional `bootstrap-host.sh` helper prepares explicitly selected host-owned Temporal/PostgreSQL and directory-scoped Hermes dependencies from pinned recipes under `bootstrap/`. Those assets, not a second version table in the catalog, own exact dependency pins. Durable host-owned Temporal database/credentials live under `States/System/Temporal`; Hermes home/profile live under `States/System/Hermes`. Reconstructable Hermes tools/caches remain under `Runtimes/Hermes-runtime`. Installation does not start services, select an Operation adoption, migrate existing owner State, transfer existing credentials, or modify the global shell. Reading/adopting Core needs no Python, Docker, account, or running service; the helper has its own prerequisites. See [HOST_LAYOUT.md](HOST_LAYOUT.md) for commands and effects.
+Host provisioning lives in the top-level `Host/` directory, outside the Core seed and its release identity. Its recipes, not a version table in the catalog, own exact dependency pins, prerequisites, commands and effects; see `Host/README.md`. Durable host-owned subsystem State lives under `States/System/<Subsystem>` and reconstructable installations under `Runtimes/<Subsystem>-runtime`. Installing host dependencies does not adopt an Operation or migrate existing owner State. Reading Core needs no tooling, and seeding or verifying an Operation needs only Python 3.12+.
 
-Maintained README documents are Korean human orientation. AGENTS instructions describe directory functions and usage in English. PROJECT_STATE records English machine state at its declared owner scope. Operation starters begin unconfigured and unrun; they do not establish installation or adoption.
+Maintained README documents are Korean human orientation. AGENTS instructions describe directory functions and usage in English. PROJECT_STATE records English machine state at its declared owner scope. Seeded Operation documents begin unconfigured and unrun; they do not establish installation or adoption.
 
-Use Tmp freely for non-Operation unfinished work and intermediate verification. Naming, nesting, formats, registration, per-folder documents/state, and prevalidation are not mandatory. Keep maintained Operation source, tests, configuration, and documents with their owner regardless of Git dirty status. Existing workspace/container boundaries still apply. Promote accepted results to the maintained owner and leave useful experiments and evidence in Tmp.
+Use Tmp freely for non-Operation unfinished work and intermediate verification. Naming, nesting, formats, registration, per-folder documents/state, and prevalidation are not mandatory. Keep maintained Operation source, tests, configuration, and documents with their owner regardless of Git dirty status. Existing repository and container boundaries still apply. Promote accepted results to the maintained owner and keep throwaway experiments in Tmp and move any evidence a tracked file must cite to its owner.
 
 Keep current guidance focused on maintained ownership and use. Remove superseded work orders and duplicate deployment inventory from the current path; keep current adoption evidence with the owner. Preserve historical evidence and exact artifacts required by active or unresolved pins without treating their completed implementation plans as new authority. The latest100/12-hour owner-record policy is not blanket deletion permission for drafts, Vaults, or historical evidence.

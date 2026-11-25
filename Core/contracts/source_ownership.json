@@ -637,91 +637,6 @@
         }
       }
     ],
-    "HostBinding": [
-      {
-        "if": {
-          "properties": {
-            "backend_id": {
-              "const": "container_filesystem"
-            }
-          },
-          "required": [
-            "backend_id"
-          ]
-        },
-        "then": {
-          "properties": {
-            "atomicity_guarantee": {
-              "const": "per_file_replace"
-            },
-            "availability_guarantee": {
-              "const": "available_while_bound"
-            },
-            "durability_limit": {
-              "const": "temporary_fixture_only"
-            },
-            "storage_scope": {
-              "const": "container_local_fixture"
-            },
-            "supported_capabilities": {
-              "items": {
-                "enum": [
-                  "read",
-                  "write",
-                  "create",
-                  "atomic_replace",
-                  "fsync",
-                  "compare_and_swap"
-                ]
-              },
-              "maxItems": 6,
-              "minItems": 6
-            }
-          }
-        },
-        "x-agentfabric-error": "INVALID_PAYLOAD"
-      },
-      {
-        "if": {
-          "properties": {
-            "backend_id": {
-              "const": "simulated_memory"
-            }
-          },
-          "required": [
-            "backend_id"
-          ]
-        },
-        "then": {
-          "properties": {
-            "atomicity_guarantee": {
-              "const": "not_guaranteed"
-            },
-            "availability_guarantee": {
-              "const": "may_be_unavailable"
-            },
-            "durability_limit": {
-              "const": "in_memory_only"
-            },
-            "storage_scope": {
-              "const": "simulated_fixture"
-            },
-            "supported_capabilities": {
-              "items": {
-                "enum": [
-                  "read",
-                  "write",
-                  "create"
-                ]
-              },
-              "maxItems": 3,
-              "minItems": 3
-            }
-          }
-        },
-        "x-agentfabric-error": "INVALID_PAYLOAD"
-      }
-    ],
     "HumanActionRequest": [
       {
         "if": {
@@ -2360,12 +2275,12 @@
     {
       "bounds": {
         "enum": [
-          "hermestrace_fixture"
+          "hermestrace"
         ]
       },
       "contract": "CapabilityPromotionReceipt",
       "field": "authority",
-      "owner": "HermesTraceFixture",
+      "owner": "HermesTrace",
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.capability_release",
@@ -2417,7 +2332,7 @@
       },
       "contract": "CapabilityPromotionReceipt",
       "field": "issued_at",
-      "owner": "HermesTraceFixture",
+      "owner": "HermesTrace",
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.capability_release",
@@ -2432,7 +2347,7 @@
       },
       "contract": "CapabilityPromotionReceipt",
       "field": "publication_state",
-      "owner": "HermesTraceFixture",
+      "owner": "HermesTrace",
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.capability_release",
@@ -2445,7 +2360,7 @@
       },
       "contract": "CapabilityPromotionReceipt",
       "field": "receipt_id",
-      "owner": "HermesTraceFixture",
+      "owner": "HermesTrace",
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.capability_release",
@@ -2458,7 +2373,7 @@
       },
       "contract": "CapabilityPromotionReceipt",
       "field": "review_digest",
-      "owner": "HermesTraceFixture",
+      "owner": "HermesTrace",
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.assertion_review",
@@ -3930,7 +3845,6 @@
     {
       "bounds": {
         "enum": [
-          "fixture_process_local",
           "owner_durable"
         ]
       },
@@ -6897,7 +6811,6 @@
     {
       "bounds": {
         "enum": [
-          "temporary_fixture_only",
           "in_memory_only",
           "local_filesystem_only"
         ]
@@ -7017,8 +6930,6 @@
     {
       "bounds": {
         "enum": [
-          "container_local_fixture",
-          "simulated_fixture",
           "owner_local"
         ]
       },
@@ -11634,7 +11545,7 @@
       "source": "contracts/catalog.json"
     }
   ],
-  "generated_by": "AgentFabric catalog derivation; maintained generators belong in the monorepo Validation directory",
+  "generated_by": "AgentFabric catalog derivation; maintained generators belong in Core/tools",
   "generated_files": [
     {
       "generated_from": "contracts/catalog.json:semantic_bundle",

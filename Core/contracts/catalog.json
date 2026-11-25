@@ -1,21 +1,21 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "catalog_version": "0.22.0",
-  "core_release_version": "0.22.0",
+  "catalog_version": "0.24.0",
+  "core_release_version": "0.24.0",
   "capsule_contract_version": "2.0.0",
-  "schema_bundle_version": "0.22.0",
-  "python_binding_version": "0.22.0",
+  "schema_bundle_version": "0.24.0",
+  "python_binding_version": "0.24.0",
   "resource_binding_api_version": "0.3.0",
   "host_binding_api_version": "0.3.0",
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
   "supported_combinations": [
     {
-      "core_release": "0.22.0",
+      "core_release": "0.24.0",
       "capsule_contract": "2.0.0",
-      "schema_bundle": "0.22.0",
+      "schema_bundle": "0.24.0",
       "semantic_bundle": "0.7.1",
-      "python_binding": "0.22.0",
+      "python_binding": "0.24.0",
       "resource_binding_api": "0.3.0",
       "host_binding_api": "0.3.0"
     }
@@ -219,8 +219,7 @@
       "AGENTS.md",
       "README.md",
       "docs",
-      "bootstrap-host.sh",
-      "bootstrap",
+      "tools",
       "contracts/catalog.json",
       "contracts/source_ownership.json",
       "schemas",
@@ -233,8 +232,10 @@
     "manifest_excluded_from_payload": true,
     "path_order": "relative_posix_lexicographic",
     "path_encoding": "utf-8",
+    "excluded_path_parts": [".*", "__pycache__"],
     "file_bytes": "exact",
-    "manifest_canonical_json": "utf-8_sorted_keys_compact_no_trailing_newline",
+    "canonical_json": "utf-8_sorted_keys_compact_no_trailing_newline",
+    "manifest_canonical_json": "utf-8_sorted_keys_indent_2_with_trailing_newline",
     "release_digest_input": "canonical_json({core_release_version, files:[{path,sha256}]})",
     "semantic_digest_input": "canonical_json(semantic_bundle_object_without_digest_field)",
     "same_version_changed_bytes": "reject_before_manifest_write",
@@ -2399,8 +2400,6 @@
           "type": "string",
           "requiredness": "required",
           "enum": [
-            "container_local_fixture",
-            "simulated_fixture",
             "owner_local"
           ],
           "owner": "HostBinding",
@@ -2412,7 +2411,6 @@
           "type": "string",
           "requiredness": "required",
           "enum": [
-            "temporary_fixture_only",
             "in_memory_only",
             "local_filesystem_only"
           ],
@@ -2524,91 +2522,6 @@
           "term": "agentfabric.core.release_pin",
           "pin_source": "host_binding_api_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
-        }
-      ],
-      "constraints": [
-        {
-          "if": {
-            "properties": {
-              "backend_id": {
-                "const": "container_filesystem"
-              }
-            },
-            "required": [
-              "backend_id"
-            ]
-          },
-          "then": {
-            "properties": {
-              "supported_capabilities": {
-                "items": {
-                  "enum": [
-                    "read",
-                    "write",
-                    "create",
-                    "atomic_replace",
-                    "fsync",
-                    "compare_and_swap"
-                  ]
-                },
-                "minItems": 6,
-                "maxItems": 6
-              },
-              "availability_guarantee": {
-                "const": "available_while_bound"
-              },
-              "atomicity_guarantee": {
-                "const": "per_file_replace"
-              },
-              "storage_scope": {
-                "const": "container_local_fixture"
-              },
-              "durability_limit": {
-                "const": "temporary_fixture_only"
-              }
-            }
-          },
-          "x-agentfabric-error": "INVALID_PAYLOAD"
-        },
-        {
-          "if": {
-            "properties": {
-              "backend_id": {
-                "const": "simulated_memory"
-              }
-            },
-            "required": [
-              "backend_id"
-            ]
-          },
-          "then": {
-            "properties": {
-              "supported_capabilities": {
-                "items": {
-                  "enum": [
-                    "read",
-                    "write",
-                    "create"
-                  ]
-                },
-                "minItems": 3,
-                "maxItems": 3
-              },
-              "availability_guarantee": {
-                "const": "may_be_unavailable"
-              },
-              "atomicity_guarantee": {
-                "const": "not_guaranteed"
-              },
-              "storage_scope": {
-                "const": "simulated_fixture"
-              },
-              "durability_limit": {
-                "const": "in_memory_only"
-              }
-            }
-          },
-          "x-agentfabric-error": "INVALID_PAYLOAD"
         }
       ]
     },
@@ -2981,9 +2894,9 @@
       ]
     },
     "CapabilityPromotionReceipt": {
-      "owner": "HermesTraceFixture",
+      "owner": "HermesTrace",
       "unknown_fields": "reject",
-      "description": "Explicit local simulation of HermesTrace publication or revocation; it grants no institutional authority",
+      "description": "HermesTrace publication or revocation of a reviewed capability release; consumer adoption is a separate lock",
       "fields": [
         {
           "name": "receipt_id",
@@ -2991,7 +2904,7 @@
           "requiredness": "required",
           "max_length": 96,
           "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-          "owner": "HermesTraceFixture",
+          "owner": "HermesTrace",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         },
@@ -3030,9 +2943,9 @@
           "type": "string",
           "requiredness": "required",
           "enum": [
-            "hermestrace_fixture"
+            "hermestrace"
           ],
-          "owner": "HermesTraceFixture",
+          "owner": "HermesTrace",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         },
@@ -3044,7 +2957,7 @@
             "published",
             "revoked"
           ],
-          "owner": "HermesTraceFixture",
+          "owner": "HermesTrace",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         },
@@ -3054,7 +2967,7 @@
           "requiredness": "required",
           "max_length": 71,
           "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
-          "owner": "HermesTraceFixture",
+          "owner": "HermesTrace",
           "privacy": "internal",
           "term": "agentfabric.core.assertion_review"
         },
@@ -3064,7 +2977,7 @@
           "requiredness": "required",
           "max_length": 40,
           "format": "date-time",
-          "owner": "HermesTraceFixture",
+          "owner": "HermesTrace",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         }
@@ -7571,7 +7484,6 @@
           "type": "string",
           "requiredness": "required",
           "enum": [
-            "fixture_process_local",
             "owner_durable"
           ],
           "owner": "Operation",
@@ -10825,26 +10737,77 @@
     "duplicate_object_keys": "reject_at_wire_parser"
   },
   "seed_profile": {
-    "kind": "static_contract_seed",
+    "kind": "operation_seed",
     "requires_running_core": false,
-    "requires_python": false,
     "requires_docker": false,
-    "optional_behavior": "scoped_pinned_host_bootstrap",
+    "reading_requires_tooling": false,
+    "tooling": {
+      "directory": "tools",
+      "language": "python>=3.12_standard_library_only",
+      "release": "tools/release.py",
+      "operation_seed": "tools/seed.py",
+      "operation_seed_commands": ["new", "check", "pin"],
+      "project_state": "tools/project_state.py"
+    },
     "operation_implementation_owner": "each_operation",
-    "project_meaning": "work_context_within_one_operation",
-    "top_level_projects_directory": "withdrawn",
-    "verification_location": "monorepo_Validation_directory_outside_seed",
     "reference_python_binding": "not_currently_maintained",
-    "environment_definition": "portable_static_AgentFabric_environment_and_Operation_Capsule_contract_layer",
-    "document_templates": "adopted_Operation_starters_only"
+    "environment_definition": "portable_AgentFabric_environment_and_Operation_Capsule_contract_layer_with_Operation_seed",
+    "operation_structure": {
+      "name_pattern": "^[A-Z][A-Za-z0-9]*$",
+      "id_pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "default_id": "lowercase_operation_name",
+      "template_placeholders": "@OPERATION_ID@_@OPERATION_NAME@_@CREATED_AT@_uppercased_adoption_pin_names_and_hand_substituted_@ONTOLOGY_SOURCE@_in_optional_templates",
+      "operation_files": [
+        {"path": "README.md", "template": "operation.README.md.in"},
+        {"path": "AGENTS.md", "template": "operation.AGENTS.md.in"},
+        {"path": "PROJECT_STATE.md", "template": "operation.PROJECT_STATE.md.in"},
+        {"path": "config/core-adoption.json", "template": "operation.core-adoption.json.in"}
+      ],
+      "site_files": [
+        {"path": "site.json", "template": "site.json.in"},
+        {"path": "_source/index.md", "template": "site.index.md.in"},
+        {"path": "_source/status.md", "template": "site.status.md.in"}
+      ],
+      "registration": {"path": "Sites/sites.json", "list": "operations"},
+      "site_linkage": {
+        "descriptor": "site.json",
+        "required_values": {
+          "id": "@OPERATION_ID@",
+          "owner": "@OPERATION_ID@",
+          "source_root": "Operations/@OPERATION_NAME@",
+          "wiki_source": {"path": "@OPERATION_ID@/_source"}
+        },
+        "registration_rule": "each_Operation_id_is_registered_exactly_once_and_each_registered_id_belongs_to_the_Operation_declaring_it"
+      },
+      "forbidden_component_files": [".gitignore", ".gitattributes"],
+      "adoption": {
+        "path": "config/core-adoption.json",
+        "pins": [
+          "core_release_version",
+          "core_digest",
+          "core_manifest_sha256",
+          "schema_version",
+          "semantic_package_id",
+          "semantic_version",
+          "semantic_digest"
+        ]
+      },
+      "optional_templates": [
+        "ontology.README.md.in",
+        "ontology.AGENTS.md.in"
+      ]
+    }
   },
   "host_layout": {
-    "version": "2.0.0",
+    "version": "2.2.0",
     "provided_by": "AgentFabric_monorepo_checkout",
     "core_location": "Core",
     "directories": [
+      "Host",
+      "OperationKit",
       "Operations",
       "Runtimes",
+      "Sites",
       "States",
       "Vaults",
       "Tmp"
@@ -10852,12 +10815,17 @@
     "machine_owned_directories": ["States", "Vaults", "Runtimes", "Tmp"],
     "machine_owned_contents": "never_tracked",
     "operation_paths": {
-      "source": "Operations/<operation_id>",
+      "source": "Operations/<OperationName>",
+      "site": "Sites/<operation_id>",
       "runtime": "Runtimes/<operation_id>-runtime",
       "state": "States/Operations/<operation_id>",
       "work": "States/Operations/<operation_id>/work",
       "artifact": "States/Operations/<operation_id>/artifacts",
       "exchange": "States/Operations/<operation_id>/exchange"
+    },
+    "system_paths": {
+      "runtime": "Runtimes/<Subsystem>-runtime",
+      "state": "States/System/<Subsystem>"
     },
     "public_path_policy": "keep_physical_paths_in_owner_trusted_configuration_only"
   },
@@ -10944,13 +10912,14 @@
   },
   "architecture_contract": {
     "core": {
-      "role": "portable_static_environment_and_Capsule_contract_layer",
+      "role": "portable_environment_and_Capsule_contract_layer_and_Operation_seed",
       "owns": [
         "common_contracts",
         "generated_schemas",
         "generated_common_semantic_view",
         "authoring_guidance",
-        "adopted_Operation_document_templates"
+        "Operation_seed_templates",
+        "Operation_seed_and_contract_verification_tooling"
       ],
       "implementation_owner": "contract_responsible_owner",
       "usability": "smallest_usable_owner_workflow_before_optional_machinery",
@@ -10997,7 +10966,6 @@
       },
       "vault": "independently_governed_durable_knowledge",
       "shared_discord": {
-        "definition_location": "Services",
         "host_service_owns": [
           "client",
           "credentials",
@@ -11053,16 +11021,6 @@
       "canonical_writer": "prevent_duplicate_activation_and_preserve_unresolved_fences_until_owner_reconciliation",
       "approval": "preserve_history_and_revalidate_current_target_policy_and_binding_before_effects",
       "active_Temporal_history": "not_transferred_by_Operation_folder_copy_drain_quiesce_or_rebind_service"
-    },
-    "bootstrap": {
-      "definition": "Optional pinned helper to prepare an AgentFabric host without granting Operation authority",
-      "entrypoint": "bootstrap-host.sh",
-      "recipes_and_pins": "bootstrap",
-      "scope": "explicitly_selected_host_owned_Temporal_PostgreSQL_and_directory_scoped_Hermes_dependencies",
-      "durable_host_state": "Temporal_database_and_credentials_under_States/System/Temporal_Hermes_home_and_profile_under_States/System/Hermes",
-      "reconstructable_runtime": "Hermes_tools_and_caches_under_Runtimes/Hermes-runtime",
-      "default": "installation_without_service_start_or_Operation_adoption",
-      "preservation": "no_live_Operation_State_Vault_credentials_global_shell_or_existing_service_changes"
     },
     "documentation": {
       "maintained_readme": "Korean_human_readable",
@@ -11191,18 +11149,12 @@
         "user_notes",
         "frozen_history"
       ],
-      "operation_starters": [
-        "templates/operation.README.md.in",
-        "templates/operation.AGENTS.md.in",
-        "templates/operation.PROJECT_STATE.md.in",
-        "templates/ontology.README.md.in",
-        "templates/ontology.AGENTS.md.in"
-      ]
+      "operation_templates": "seed_profile.operation_structure"
     },
-    "temporary_workspace": {
+    "temporary_work": {
       "location": "Tmp",
       "version_control": "contents_never_tracked",
-      "maintained_generators_and_verifiers": "monorepo_Validation_directory",
+      "maintained_generators_and_verifiers": "Core_tools_directory_or_owning_component",
       "uses": [
         "non_Operation_drafts",
         "notes",
@@ -11218,7 +11170,7 @@
       "requires_registration": false,
       "requires_per_folder_documents_or_state": false,
       "requires_Tmp_specific_approval_or_prevalidation": false,
-      "scope_and_container_policy": "inherit_existing_workspace_rules",
+      "scope_and_container_policy": "inherit_existing_repository_and_container_rules",
       "promotion": "move_accepted_results_to_maintained_owner",
       "retention": "no_automatic_Operation_history_policy_for_drafts"
     },
@@ -11412,7 +11364,7 @@
     "version": "1.2.0",
     "definition": "Each Operation owns its human and external-client boundary for direct work, control, observation, and permitted outbound exports",
     "authority_owner": "target_Operation",
-    "transport_owner": "host_Services_only_for_connections_credentials_rate_limits_and_trusted_ingress",
+    "transport_owner": "host_only_for_connections_credentials_rate_limits_and_trusted_ingress",
     "separate_from": "InterOps_Operation_to_Operation_request_admission",
     "ingress": {
       "accepted_origins": "owner_selected_CLI_Web_native_or_authenticated_external_clients",

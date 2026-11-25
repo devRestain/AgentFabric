@@ -14,7 +14,7 @@ The normative definitions are `contracts/catalog.json:architecture_contract.docu
 | README and Sites wiki | Human explanation; wiki presentation source stays in `Sites/<operation_id>/_source`, not a second state authority |
 | Durable runtime State | Separate owner domain/execution records, decisions, receipts, effects, unresolved outcomes and exact pins |
 
-Do not require PLAN, TASKS, STATUS, DECISIONS, VERIFICATION or HISTORY documents. Existing `/goal`, `/decision`, `/scope`, `/accept`, `/evidence`, `/blocker` and `/handoff` already cover coordination. Optional longer rationale or evidence may be linked, but it must not duplicate current status. Workspace coordination references an Operation's state rather than becoming another authored ledger for that Operation. No child-directory state files are required.
+Do not require PLAN, TASKS, STATUS, DECISIONS, VERIFICATION or HISTORY documents. Existing `/goal`, `/decision`, `/scope`, `/accept`, `/evidence`, `/blocker` and `/handoff` already cover coordination. Optional longer rationale or evidence may be linked, but it must not duplicate current status. Repository-level coordination references an Operation's state rather than becoming another authored ledger for that Operation. No child-directory state files are required.
 
 ## Existing project_state_v1 syntax
 
@@ -40,6 +40,18 @@ Acceptance states and evidence results are `pass`, `fail`, `blocked`, `not_run`,
 
 A next goal is `planned`. Historical goals are only `complete` or `cancelled`; keep only relevant bounded traceability, without retroactively rewriting historical acceptance. A blocked current goal needs an open blocker. A complete current goal needs at least one acceptance record, all current-goal criteria `pass`, and a referenced `pass` evidence record for each criterion. At completion/handoff, resolve the actual evidence sources and keep claims within their observed scope. Syntax success alone does not prove that sources exist or effects succeeded.
 
+## Source provenance
+
+A ledger in this repository must not cite scratch space, and must not cite files that do not exist in the checkout. `Core/tools/project_state.py` applies this to every `source` field:
+
+- A value is a `;`-separated list. An entry names a file when it has no whitespace and either contains `/` or ends in a common source or document suffix (`.md`, `.py`, `.json`, `.log` and similar). A `::selector` or `#anchor` suffix is ignored.
+- Commands such as `"make test"`, URLs, absolute paths and labels such as `user_request` or `none` are not checked.
+- File entries are relative to the ledger's directory. Entries under the repository's `Tmp/` are rejected in any letter case, including paths that reach it through a symlink.
+- An entry under machine-owned `States/`, `Vaults/` or `Runtimes/` is allowed without an existence check. Every other entry inside the repository must exist.
+- A ledger outside the repository, and an entry leaving it, are not checked.
+
+Passing this rule shows only that the cited files exist; it does not verify what they say.
+
 ## Example
 
 ```text
@@ -51,11 +63,11 @@ A next goal is `planned`. Historical goals are only `complete` or `cancelled`; k
 /goal phase=next id=EXPORT state=planned action="Publish an approved wiki export"
 /accept id=WIKI.A1 state=not_run action="Check source references" evidence=none
 /evidence id=E_STATIC class=static result=not_run source=none observed="Leave source checks unclaimed until run"
-/decision id=D_LAYOUT state=accepted action="Keep presentation source in Sites" source=Core/docs/OPERATION_AUTHORING.md
+/decision id=D_LAYOUT state=accepted action="Keep presentation source in Sites" source=../../Core/docs/OPERATION_AUTHORING.md
 /scope id=S_RUNTIME state=out action="Leave runtime activation unchanged"
 /handoff state=incomplete action="Write the wiki source and check references"
 ```
 
-Use the Operation state starter for initial unconfigured claims. Check semantics at adoption/admission, goal completion and handoff. This contract does not mandate parsing, full-tree freshness or a new gate on every edit; existing applicable root validator instructions still apply. The monorepo's `Validation/project_state.py` checks this syntax; it is not a Core-reading dependency.
+Use the Operation state template, materialized by `Core/tools/seed.py new`, for initial unconfigured claims. Check semantics at adoption/admission, goal completion and handoff. This contract does not mandate parsing, full-tree freshness or a new gate on every edit; existing applicable root validator instructions still apply. `Core/tools/project_state.py` checks this syntax and the source provenance rule above; it is not a Core-reading dependency.
 
 Preserve referenced historical evidence, active pins, unresolved decisions and unresolved effects. Do not automatically delete owner history or apply execution-record latest-100/12-hour retention to coordination documents. Updating this documentation does not migrate runtime State or normalize an Operation's existing history.

@@ -2,7 +2,7 @@
 
 이 페이지는 KnowledgeOS를 **Obsidian에서 실제로 누르고, 클릭 뒤에 어떤 일이 벌어지는지 확인하며, 콘솔·CLI·예약 작업까지 운영하는 순서**를 안내합니다. 각 기능의 상세한 내부 판단과 규칙은 해당 기능 페이지([[c1]]~[[c12]])에서 이어서 읽을 수 있습니다.
 
-한 가지만 먼저 잡으면 헷갈리지 않습니다. **문서 작성·검토는 Obsidian 안에서** 그대로 유지하고, **상태 확인·작업 취소·예약 일시정지·결과 불명 기록은 소유자가 선택해 둔 Mac 로컬 브라우저 관리 콘솔(`frontend/`, 별도 로그인·토큰 없는 `127.0.0.1:8765` loopback 전용)과 CLI에서** 합니다. Core `0.21.1`에서도 이 Mac 로컬·Obsidian 네이티브 경계는 바뀌지 않으며, 정적 `Sites` 위키의 운영 배포 대상인 비공개 tailnet 연결 별도 서버 컴퓨터와 분리됩니다. Obsidian을 꺼도 Mac의 온디맨드 서비스(LaunchAgent)로 동작하는 **Owner**가 켜져 있어야 요청이 처리되고 예약 작업도 돕니다([[architecture]], [[status]]).
+한 가지만 먼저 잡으면 헷갈리지 않습니다. **문서 작성·검토는 Obsidian 안에서** 그대로 유지하고, **상태 확인·작업 취소·예약 일시정지·결과 불명 기록은 소유자가 선택해 둔 Mac 로컬 브라우저 관리 콘솔(`frontend/`, 별도 로그인·토큰 없는 `127.0.0.1:8765` loopback 전용)과 CLI에서** 합니다. `config/core-adoption.json`에 고정된 Core 릴리스에서도 이 Mac 로컬·Obsidian 네이티브 경계는 바뀌지 않으며, 정적 `Sites` 위키의 운영 배포 대상인 비공개 tailnet 연결 별도 서버 컴퓨터와 분리됩니다. Obsidian을 꺼도 Mac의 온디맨드 서비스(LaunchAgent)로 동작하는 **Owner**가 켜져 있어야 요청이 처리되고 예약 작업도 돕니다([[architecture]], [[status]]).
 
 ## 하고 싶은 일 → 누를 것과 뒤에서 벌어지는 일
 
@@ -154,9 +154,9 @@ Notebook Navigator 추가만으로 기존 QuickAdd·Today·Note Toolbar를 교�
 
 #### 캡처·오늘·동기화 단축어와 서명 배포
 
-`KOS 캡처`와 `KOS 음성`은 공유 입력이나 받아쓰기를 고정 capture frontmatter 뒤의 원문으로 넣고 `obsidian://new`로 엽니다. QuickAdd Capture나 Templater로 본문을 재해석하지 않습니다. `KOS 오늘`은 `obsidian://quickadd?vault=…&choice=Today`를 사용하고 `obsidian://daily`를 사용하지 않습니다. `KOS 받기`는 확인 뒤 native Working Copy pull을 호출하고 오류 문자열이 있으면 멈춘 뒤 저장소 상태를 엽니다. `KOS 보내기`는 staged 파일 이름과 커밋 메시지를 확인하고 staged만 commit한 뒤 push하며, 오류 문자열을 확인하고 빈 push 결과를 완료로 표시하지 않습니다. 다섯 단축어 모두 iPhone/iPad 기기 확인을 먼저 통과해야 합니다. `KOS 캡처`의 실제 frontmatter는 `tests/test_mobile_automation.py::test_actual_capture_frontmatter_is_std7_unchanged`에서 공개 C2 `standardize.preview`로 STD-7 무변경을 확인합니다.
+`KOS 캡처`와 `KOS 음성`은 공유 입력이나 받아쓰기를 고정 capture frontmatter 뒤의 원문으로 넣고 `obsidian://new`로 엽니다. QuickAdd Capture나 Templater로 본문을 재해석하지 않습니다. `KOS 오늘`은 `obsidian://quickadd?vault=…&choice=Today`를 사용하고 `obsidian://daily`를 사용하지 않습니다. `KOS 받기`는 확인 뒤 native Working Copy pull을 호출하고 오류 문자열이 있으면 멈춘 뒤 저장소 상태를 엽니다. `KOS 보내기`는 staged 파일 이름과 커밋 메시지를 확인하고 staged만 commit한 뒤 push하며, 오류 문자열을 확인하고 빈 push 결과를 완료로 표시하지 않습니다. 단축어는 iPhone/iPad 기기 확인을 먼저 통과해야 합니다. `KOS 캡처`의 실제 frontmatter는 `tests/test_mobile_capture.py::test_capture_note_contract_and_c2_std7`에서 공개 C2 `standardize.preview`로 STD-7 무변경을 확인합니다.
 
-Operation의 `build_shortcuts.py`가 생성 원본입니다. Mac에서 `shortcuts sign --mode anyone`으로 서명한 파일을 Vault `99_System/Shortcuts/`에 두고 기존 GitHub–Working Copy로 전달합니다. 서명은 정의만 Apple에 전송하므로 민감 정보를 넣지 않습니다. 현재 다섯 파일이 준비되었으며 폰 1회 가져오기가 필요합니다. 폰에서는 Working Copy에서 각 파일을 한 번 열어 Shortcuts로 가져오고, 가져오기 질문에서 KnowledgeOS Vault 이름과 Working Copy 저장소 이름을 확인합니다. 저장소 이름이 `KnowledgeHub`가 아니면 동기화 메뉴의 `Git 상태` URI도 함께 바꿉니다. 기존 AppleScript note opener는 Today 생성 경로가 아니며, M2 모바일 요청과 M3 GitHub Actions는 예약 상태입니다.
+Operation의 `config/obsidian-mobile/automation/shortcuts_author.py`가 생성 원본입니다. Mac에서 `shortcuts sign --mode anyone`으로 서명한 파일을 Vault `99_System/Shortcuts/`에 두고 기존 GitHub–Working Copy로 전달합니다. 서명은 정의만 Apple에 전송하므로 민감 정보를 넣지 않습니다. 폰에서는 Working Copy에서 각 파일을 한 번 열어 Shortcuts로 가져오고, 가져오기 질문에서 KnowledgeOS Vault 이름과 Working Copy 저장소 이름을 확인합니다. 저장소 이름이 `KnowledgeHub`가 아니면 동기화 메뉴의 `Git 상태` URI도 함께 바꿉니다. 기존 AppleScript note opener는 Today 생성 경로가 아니며, M2 모바일 요청과 M3 GitHub Actions는 예약 상태입니다.
 
 #### 노트에 맞춰 바뀌는 하단 툴바
 
@@ -171,7 +171,7 @@ Operation의 `build_shortcuts.py`가 생성 원본입니다. Mac에서 `shortcut
 
 참조 프리셋의 `appearance.json`은 `mobile-toolbar`와 `knowledgeos-home`을 켭니다. `mobile-toolbar`는 다섯 자리 하단 툴바의 실제 누르는 요소를 최소 **44×44px**로 늘리며, 라벨을 숨기거나 가로로 넘기지 않고 두 줄로 배치될 수 있습니다. `knowledgeos-home`은 Home/Mobile의 16px 본문, 범위형 44×44 동작과 노트 폭 기반 배치를 맡습니다. 사용자는 스니펫을 바꾸거나 끌 수 있으며 유지보수는 요청하지 않은 개인 외형을 바꾸지 않습니다.
 
-이 구성은 소유자가 명시적으로 선택한 설정 유지보수입니다. KnowledgeOS Owner 런타임이 Git 명령을 실행하거나 `.obsidian*/`·기기 로컬 경로에 쓰는 기능을 추가하지 않으며, Apple 단축어 설치·모바일 요청 접수·제안 적용·원격 API도 추가하지 않습니다. 소스 범위는 [모바일 계약](../../OBSIDIAN_VAULT_BLUEPRINT.md#35-mobile), 검증·기기 적용 상태는 [[status]]에서 구분합니다.
+이 구성은 소유자가 명시적으로 선택한 설정 유지보수입니다. KnowledgeOS Owner 런타임이 Git 명령을 실행하거나 `.obsidian*/`·기기 로컬 경로에 쓰는 기능을 추가하지 않으며, Apple 단축어 설치·모바일 요청 접수·제안 적용·원격 API도 추가하지 않습니다. 소스 범위는 [모바일 계약](OBSIDIAN_VAULT_BLUEPRINT.md#35-mobile), 검증·기기 적용 상태는 [[status]]에서 구분합니다.
 
 ### Home과 Mobile 대시보드
 
@@ -201,4 +201,4 @@ Operation의 `build_shortcuts.py`가 생성 원본입니다. Mac에서 `shortcut
 ## 참고 자료
 
 - **실제 호스트·Obsidian 확인 범위와 남은 일**: [[status]], [[roadmap]]
-- **소스·설정**: [Thin Client](../../thin-client/main.js), [CLI](../../src/knowledgeos/cli.py), [콘솔 화면](../../frontend/app.js), [역할·모델 설정](../../config/roles.json), [예약 작업 설정](../../config/jobs.json), [CAPABILITIES](../CAPABILITIES.md), [USER_FEATURE_SPEC](../../USER_FEATURE_SPEC.md)
+- **소스·설정**: [Thin Client](thin-client/main.js), [CLI](src/knowledgeos/cli.py), [콘솔 화면](frontend/app.js), [역할·모델 설정](config/roles.json), [예약 작업 설정](config/jobs.json), [CAPABILITIES](docs/CAPABILITIES.md), [USER_FEATURE_SPEC](USER_FEATURE_SPEC.md)

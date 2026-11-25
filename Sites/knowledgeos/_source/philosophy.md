@@ -36,12 +36,12 @@
 
 | 알고 싶은 사실 | 확인할 자료 |
 |---|---|
-| 사용자에게 제공해야 하는 동작 | 최상위 [기능 명세](../CAPABILITIES.md), [사용자 의도](../../USER_FEATURE_SPEC.md), [시스템 제약](../../OBSIDIAN_VAULT_BLUEPRINT.md) |
+| 사용자에게 제공해야 하는 동작 | 최상위 [기능 명세](docs/CAPABILITIES.md), [사용자 의도](USER_FEATURE_SPEC.md), [시스템 제약](OBSIDIAN_VAULT_BLUEPRINT.md) |
 | 실제 처리 순서와 분기 | `src/knowledgeos/`의 기능 처리기·Owner·실행 엔진 |
 | 팀원 풀·평가 기준·모델·예약 시각 | `config/capabilities/`, `config/roles.json`, `config/jobs.json` |
 | 역할이 받는 지침과 실제 도구 연결 | `roles/`, `roles.py`, `hermes.py` |
-| 설치·실행·장치에서 확인한 범위 | [PROJECT_STATE.md](../../PROJECT_STATE.md) |
-| 어떤 인수 예시가 어디에 연결되는가 | [기능 추적표](../CAPABILITY_TRACE.md) |
+| 설치·실행·장치에서 확인한 범위 | [PROJECT_STATE.md](PROJECT_STATE.md) |
+| 어떤 인수 예시가 어디에 연결되는가 | [기능 추적표](docs/CAPABILITY_TRACE.md) |
 
 명세는 목표 동작의 기준이고 코드는 구현 사실의 근거입니다. 코드를 읽었다는 이유로 명세의 성공 기준을 낮추지 않습니다. 위키는 둘의 대응을 이해시키는 문서이지, 어느 쪽도 대신하는 새 계약이 아닙니다.
 
@@ -51,7 +51,7 @@
 
 1. 필요한 명세·추적표와 `PROJECT_STATE.md`의 관련 사실을 맞춥니다. 동작을 바꾸지 않은 집필 작업 때문에 무관한 규칙이나 과거 증거를 다시 쓰지는 않습니다.
 2. 모노레포 루트에서 `make -C Sites build OPERATION=knowledgeos`로 이 Operation만 생성합니다.
-3. 같은 위치에서 `make -C Sites check OPERATION=knowledgeos`로 인수 ID·상태 기록 누락, 깨진 링크, 원격 자원 로딩, 생성 결과의 낡음을 검사합니다. 공통 등록·내비게이션·자산을 바꿀 때만 Operation 범위를 생략해 `make -C Sites build`로 전체를 생성합니다(모노레포 밖에 소스가 있는 Operation은 기존 게시 출력을 유지합니다).
+3. 같은 위치에서 `make -C Sites check OPERATION=knowledgeos`로 인수 ID·상태 기록 누락, 깨진 링크, 원격 자원 로딩, 생성 결과의 낡음을 검사합니다. 공통 등록·내비게이션·자산을 바꿀 때만 Operation 범위를 생략해 `make -C Sites build`로 전체를 생성합니다.
 4. 브라우저에서 본문을 읽고 탐색·검색·좁은 화면을 확인합니다. 자동 검사는 문장이 이해되는지, 실행 순서를 정확히 설명했는지 대신 판정하지 못합니다.
 
 위키를 갱신하는 일 자체는 Owner 재시작, Profile 재설치, Vault 수정, 외부 전송을 요구하지 않습니다.
@@ -66,7 +66,7 @@
 
 좁은 화면에서는 메뉴 버튼으로 목차를 열고 검색창으로 전체 위키를 찾습니다. 넓은 표와 코드는 해당 영역 안에서 좌우로 움직이며, 그림은 **그림 크게 보기 / 그림 전체 보기**로 전환합니다.
 
-사이트의 ExOps 정적 내보내기 서버는 로컬에서만 듣고, 서버의 **Tailscale Serve**로 비공개 tailnet에 연결합니다. 현재 세션에서 원격 접속이나 배포를 활성화했다는 뜻은 아닙니다. 실제 명령과 선택한 tailnet 호스트 설정은 Sites README를 따릅니다. 공개 인터넷용 Funnel은 사용하지 않습니다.
+사이트의 ExOps 정적 내보내기 서버는 로컬에서만 듣고, 서버의 **Tailscale Serve**로 비공개 tailnet에 연결합니다. 현재 세션에서 원격 접속이나 배포를 활성화했다는 뜻은 아닙니다. 실제 정적 제공 명령(`make -C Sites serve`)은 `Sites/README.md`를, `operationkit.sites`·`tailscale serve`·컨테이너 예시는 `OperationKit/README.md`를, 호스트 인프라 프로비저닝은 `Host/README.md`를 따릅니다. 공개 인터넷용 Funnel은 사용하지 않습니다.
 
 근거 링크는 Sites 안의 명시적으로 선별된 파일 사본으로 연결됩니다. 코드는 실행하지 않는 텍스트로, 문서는 원문의 링크 문법까지 텍스트로 제공합니다. 링크를 살리려고 저장소 전체를 노출하거나 State·Vault·자격 증명을 복사하지 않습니다. 검색 색인에도 본문이 들어 있으므로 공개 대상을 바꾸면 소유자가 내용을 검토합니다.
 

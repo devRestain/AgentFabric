@@ -1,0 +1,77 @@
+# Host 프로비저닝
+
+`Host/`는 저장소 최상위에 놓이는 호스트 인프라 프로비저닝 디렉터리로, `Core/` 시드 및 Core 릴리스 매니페스트와 분리되어 있습니다. Core를 읽거나 채택하는 데 이 디렉터리의 도구를 실행할 필요는 없습니다.
+
+`Host/provision.sh`(또는 `python3 Host/provision.py`)는 공유 Temporal 인프라와 범위가 제한된 Hermes 런타임을 선택적으로 설치합니다. 기존 설치를 자동 채택하거나, 계정 설정을 복사하거나, Operation 네임스페이스/클라이언트/Worker를 생성하거나, UI를 설치하거나, 자동 시작을 등록하지 않습니다.
+
+## 사전 요구사항
+
+- 공통: 사전 설치된 Python 3.11+, POSIX 셸
+- Hermes: `git`, `tar` 및 압축 해제 유틸리티
+- Temporal: Docker, Docker Compose, 접근 가능한 Linux 데몬
+- 네트워크 접근과 충분한 디스크 공간은 실제 설치 시에만 필요하며, `--plan` 및 `--prepare` 단계에서는 필요하지 않습니다.
+
+이 도구는 호스트 사전 요구사항, 전역 Python/npm 패키지, 셸 시작 파일, 전역 런처, 전역 `PATH` 항목을 설치하지 않습니다.
+
+- **Hermes 플랫폼 지원**: 네이티브 macOS 및 **glibc Linux** (ARM64/x86_64). Linux 호스트에는 `libatomic.so.1`, `libstdc++.so.6`, `libgcc_s.so.1`이 미리 설치되어 있어야 하며, 누락 시 upstream PM이 시스템 패키지 설치를 시도하기 전에 사전 점검에서 거부합니다. musl Linux와 네이티브 Windows는 지원하지 않습니다.
+- **시스템 패키지 설치 차단**: Hermes 하위 프로세스에는 호스트 패키지 관리자(`sudo`, `apt-get`, `dnf`, `yum`, `zypper`, `pacman`, `apk`, `brew`)보다 우선하는 런타임 로컬 거부 래퍼가 배치되어 예기치 않은 시스템 패키지 설치를 막습니다. 이는 범위가 제한된 하위 프로세스 환경에만 적용되며 계정 `PATH`는 건드리지 않습니다.
+- **Temporal 아키텍처**: Temporal 레시피는 `linux/arm64` 플랫폼과 관측된 레지스트리 다이제스트로 고정되어 있습니다. ARM64 Docker에서 실행하거나, x86_64 Docker 호스트에서는 작동하는 ARM64 에뮬레이션을 명시적으로 제공해야 합니다. 이 다이제스트는 멀티아키텍처 동등성을 주장하지 않습니다.
+
+## 계획, 준비, 설치
+
+저장소 루트는 `Host/provision.py`의 위치에서 자동으로 파생됩니다(`--root` 옵션 없음). 저장소 루트는 심볼릭 링크 조상과 제어 문자가 없는 정규 절대 경로여야 하며, 공백과 유니코드 경로를 지원합니다. `--component`로 `temporal`, `hermes`, 또는 기본값 `all`을 선택할 수 있습니다.
+
+```sh
+sh Host/provision.sh --plan
+sh Host/provision.sh --prepare
+# --prepare는 다운로드, 데몬 접근, 설치, 빌드, 서비스 시작을 수행하지 않습니다.
+sh Host/provision.sh --component temporal
+sh Host/provision.sh --component hermes
+```
+
+설치 단계는 Temporal 이미지를 pull하고 Hermes를 설치/빌드하기만 하며 **어떤 서비스도 시작하지 않습니다.** 이후 아래 명령을 명시적으로 실행합니다.
+
+```sh
+python3 Runtimes/Temporal-runtime/service.py start
+python3 Runtimes/Temporal-runtime/service.py status
+python3 Runtimes/Temporal-runtime/service.py stop
+Runtimes/Hermes-runtime/bin/hermes --version
+```
+
+Temporal은 호스트 포트를 노출하지 않습니다. `status`는 현재 저장소 루트의 Compose 프로젝트 및 내부 네트워크 이름을 출력하며, 인가된 Operation 클라이언트는 해당 private 네트워크에 참여해 `server:7233`을 사용합니다. 네임스페이스, 워커 큐, SDK 클라이언트, Web UI, 도메인 마운트는 포함되지 않습니다.
+
+- `start`는 PostgreSQL 준비를 기다린 뒤 없는 공유 데이터베이스만 생성하고, 실제 `schema_version` 테이블을 검사해 미적용 스키마를 적용한 다음 Server 헬스를 기다립니다. `start`를 반복 실행해도 기존 데이터베이스는 보존됩니다.
+- `stop`은 현재 저장소 루트의 컨테이너와 네트워크만 제거하며 private 데이터베이스 파일은 그대로 유지합니다.
+- 어떤 서비스에도 재시작/자동 시작 정책을 두지 않습니다.
+
+## 설치 소유권 및 핀
+
+프로비저너는 재구성 가능한 런타임 자산을 `Runtimes/Temporal-runtime/`과 `Runtimes/Hermes-runtime/`에, 영구 호스트 서브시스템 상태를 `States/System/Temporal/`과 `States/System/Hermes/`에 배치합니다. Operation 소스/State나 `Vaults/`는 변경하지 않습니다.
+
+- **Temporal 상태와 권한**: PostgreSQL 데이터와 새로 생성된 private 자격증명(`credentials.json`, mode `0600`, 출력 금지)이 `States/System/Temporal/`에 함께 저장됩니다. 런타임 자산 디렉터리를 삭제해도 이 영구 상태는 삭제되거나 이동되지 않습니다.
+- **컨테이너 바인드 마운트 권한**: 비비밀 입력 파일인 `setup-postgres.sh`와 `dynamicconfig.yaml`은 컨테이너 비루트 사용자(UID 1000)가 읽을 수 있도록 mode `0644`로 생성됩니다. 자격증명과 소유권 마커(`.host-provision.json`)는 private 디렉터리 내부에서 mode `0600`으로 유지됩니다.
+- **Temporal 핀**: `Host/temporal/compose.yaml`이 핀 기준이며, PostgreSQL 16.14와 Temporal Server/admin-tools 1.31.3을 레지스트리 다이제스트와 `linux/arm64` 플랫폼으로 고정합니다.
+- **Hermes 핀**: 공식 `NousResearch/hermes-agent` 저장소의 커밋 `bf0203a794a07aac3ff764972ab9087baa4e4f4e`(v0.22.5)을 설치합니다. 도구와 의존성 버전은 upstream 저장소의 `pm/lock.json`, `pm/uv.lock`, 루트 `uv.lock`, npm 락파일이 제어합니다. upstream PM은 기본 `all` extras로 런타임/애플리케이션 세대를 생성하며 `agent-browser`와 `cua-driver`는 제외합니다. 소스 완료 단계는 CLI/TUI/Web 산출물을 빌드하고 Desktop은 제외합니다.
+- **Hermes 격리**: Hermes는 `cli.expose_on_path: false` 설정으로 `States/System/Hermes/`에 새 영구 홈을 갖습니다(프로필, 세션, 설정, 하위 프로세스 `private-home/`, upstream PM의 `installs/`). 재구성 가능한 도구, 캐시, 소스/산출물은 `Runtimes/Hermes-runtime/` 아래에 유지되며, 래퍼는 `HERMES_RUNTIME_DIR`을 해당 런타임의 `tools/`에 명시적으로 바인딩하고 공급자 자격증명이나 사용자 Python/uv/npm/Git 설정을 상속하지 않습니다.
+- **사전 점검 및 멱등성**: 쓰기 전에 모든 대상 경로를 검사합니다. 비어 있지 않은 미소유 디렉터리, 심볼릭 링크 조상/리프, 변경된 관리 자산, 다른 루트의 소유권 마커, 변경된 레시피는 덮어쓰지 않고 거부합니다. 이미 완료된 동일 설치를 다시 실행하면 재설치, 자격증명 회전, 이미지 pull, 서비스 재시작을 수행하지 않습니다. 중단된 동일 소유 설치는 데이터 삭제 없이 Git/upstream PM 및 PostgreSQL 스키마 상태를 통해 재개됩니다. 원래 자격증명 파일이 없는 데이터베이스는 거부됩니다. 같은 루트에 대해 프로비저닝이나 `start`를 동시에 실행하지 말고, 충돌하거나 변경된 설치는 소유권 마커를 지우지 말고 명시적으로 중지·조정해야 합니다.
+
+## 오프라인 검증 및 일회용 실습 정리
+
+네트워크나 Docker 없이 오프라인으로 `--plan`과 `--prepare` 동작을 확인하려면 아래 단위 테스트를 실행합니다.
+
+```sh
+make -C Host test
+```
+
+실제 설치와 서비스 기동을 검증할 때는 라이브 체크아웃 대신 `Tmp/worktrees/<slug>/` 워크트리나 별도의 일회용 클론에서 실행하십시오. Temporal Compose 프로젝트 이름은 정규 저장소 루트의 해시에서 파생되므로 체크아웃마다 격리됩니다. Hermes 확인 시에는 공급자 인증, 게이트웨이 시작, 예약 작업, 모델 호출 없이 `--version`만 실행합니다.
+
+일회용 체크아웃의 일반 정리는 `stop`으로 충분합니다. 일회용 설치 데이터를 모두 제거하려면 정확한 체크아웃 경로를 먼저 확인하고 필요한 증거를 보존한 뒤 실행합니다.
+
+```sh
+python3 Runtimes/Temporal-runtime/service.py stop
+# 주의: 아래 명령은 일회용 체크아웃에서만 실행하십시오. 라이브 호스트 상태를 삭제하지 마십시오.
+rm -rf -- Runtimes/Temporal-runtime Runtimes/Hermes-runtime \
+  States/System/Temporal States/System/Hermes
+```
+
+전역 Docker prune, 볼륨 삭제, 자격증명 복사, 기존 서비스 재시작은 호스트 프로비저닝 범위에 포함되지 않습니다.

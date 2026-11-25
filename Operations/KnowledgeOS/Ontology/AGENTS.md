@@ -20,4 +20,4 @@
 - Require each participant's explicit adoption before treating a cross-domain mapping as operative.
 - Keep canonical note evidence in the existing Vault and persistent review or adoption records in owner-controlled State.
 - Preserve the current Core namespace, recipient admission, and Experience assertion scope when consulting shared definitions.
-- Keep this directory free of a second machine-state source and store unrelated probes in workspace Tmp.
+- Keep this directory free of a second machine-state source and store unrelated probes in `Tmp/`.

@@ -15,7 +15,6 @@ The spec is a living contract, not a phase document. These rules keep it from ro
 - **Stay small.** Prefer removing a rule to adding one. Add a type, property, role, capability or check only when real use needs it.
 - **Owner-readable implementation guide.** Keep the mandatory beginner-readable technical wiki in `Sites/knowledgeos/wiki/`, with sole explanation originals in `Sites/knowledgeos/_source/`. The Operation owns content accuracy; Sites owns all HTML presentations and bounded public source copies. Follow `Sites/knowledgeos/_source/philosophy.md`: explain concrete inputs, processing, outputs and Hermes Profile, Graph and Temporal connections from current implementation evidence. Preserve acceptance and state references generated from authoritative Operation documents without creating another state ledger. Build and check the KnowledgeOS namespace with `make -C ../../Sites build OPERATION=knowledgeos` and `make -C ../../Sites check OPERATION=knowledgeos`, review changed pages in a browser, and follow the root `AGENTS.md` Git workflow. Publish only approved source/spec copies; never serve the monorepo root. Serve the static export through ExOps and private Tailscale Serve without activating deployment or requiring a universal console.
 - **Spec and wiki move together.** Updating the wiki is also a periodic spec review: when writing or regenerating pages exposes a conflict between `docs/CAPABILITIES.md`, this Blueprint, `USER_FEATURE_SPEC.md` and `PROJECT_STATE.md`, fix the lower-precedence document in the same session instead of leaving a warning in the wiki, and remove §9 open questions that implementation has already answered.
-- **Reference material.** `Tmp/active/knowledgeos-spec-references-2026-11-19/REFERENCES.md` maps earlier source that matches this direction. It is non-normative, and the spec wins on conflict.
 
 ## 1. Scope
 
@@ -48,7 +47,7 @@ Out of scope:
 | `Vaults/KnowledgeHub/` | User (canonical) | Notes, attachments, templates, Bases, KnowledgeOS reports and proposals | Backed up through the user's GitHub private repository |
 | `Operations/KnowledgeOS/` | KnowledgeOS | Source, spec, capability catalog, role definitions, scheduled-job declarations, Thin Client, console, tests | Git |
 | `States/Operations/knowledgeos/` | KnowledgeOS | Request receipts, Work records, input snapshots, autofix change log, notice and Experience outboxes, the derived semantic vector index (`semantic/`) | Losable; never the only copy of user knowledge |
-| `Runtimes/knowledgeos/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
+| `Runtimes/knowledgeos-runtime/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
 | Hermes KnowledgeOS profile homes under `States/System/Hermes/` | Host | Per-role model credential reference, skills, memory and sessions; the operations profile's Discord bot token | Host-owned; credentials are never copied |
 
 Principle: **anything the user would miss lives in the Vault.** State holds only operational records. Losing State loses in-flight Work, undo shortcuts and pending notices, never accepted knowledge. Nothing from State, Runtime or Hermes homes is written into the Vault, so none of it is pushed to GitHub.

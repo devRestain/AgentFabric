@@ -42,4 +42,4 @@
 
 각 기능은 실제 예시와 처리 순서로 설명합니다. 필요할 때 Profile·Graph·Temporal 연결을 짚고, 결과 파일과 달라지는 분기를 이어서 설명합니다. 페이지 끝의 근거 링크와 인수 표는 더 확인하고 싶을 때 쓰는 참고 자료입니다. 본문을 이해하기 위해 코드를 열 필요는 없어야 합니다.
 
-소스로 확인한 동작과 실제 호스트에서 관찰된 범위는 다릅니다. Core `0.21.1` 소스 정렬과 호스트 `Runtimes/knowledgeos/.venv` 고정 설치, `States/Operations/knowledgeos/` 수동 호환성 채택까지는 완료되었지만, 기존 온디맨드 정책을 유지하며 이번 범위에서는 Owner를 기동하지 않았습니다. 유일한 작업 조정 원장([PROJECT_STATE.md](../../PROJECT_STATE.md))을 투영한 [[status]]에서 확인 범위와 현재 구분을, [[roadmap]]에서 남은 일을 볼 수 있습니다. 집필 기준은 [[philosophy]]에 있습니다.
+소스로 확인한 동작과 실제 호스트에서 관찰된 범위는 다릅니다. 현재 소스는 `config/core-adoption.json`에 고정된 Core 릴리스에 정렬되어 있으며(라이브 Runtime·State 미활성화, 현재 Runtime 표준 경로는 `Runtimes/knowledgeos-runtime/`이며 다음 소유자 승인 활성화 시 재구성), 과거 Core `0.21.1` 채택 당시 호스트 `Runtimes/knowledgeos/.venv` 고정 설치와 `States/Operations/knowledgeos/` 수동 호환성 채택까지는 완료되었고 기존 온디맨드 정책을 유지하며 Owner를 기동하지 않았습니다. 유일한 작업 조정 원장([PROJECT_STATE.md](PROJECT_STATE.md))을 투영한 [[status]]에서 확인 범위와 현재 구분을, [[roadmap]]에서 남은 일을 볼 수 있습니다. 집필 기준은 [[philosophy]]에 있습니다.

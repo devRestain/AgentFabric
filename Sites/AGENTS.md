@@ -9,18 +9,18 @@
 
 ## Structure and Navigation
 
-- Register Operation IDs in `sites.json` and owner metadata in `<operation_id>/site.json`; author each mandatory beginner-readable technical wiki canonically in `<operation_id>/_source/`.
+- Register Operation IDs in `sites.json` and owner metadata in `<operation_id>/site.json`; author each mandatory beginner-readable technical wiki canonically in `<operation_id>/_source/`. New Operations are seeded with `python3 Core/tools/seed.py new <OperationName> [--id <id>]`, which creates the `Sites/<id>/` namespace and registers it in `sites.json`.
 - Generate landing pages, wiki HTML, source viewers, and exact-file export manifests rather than hand-editing generated files.
 - Export only files listed in the owning Operation's `public_sources` as escaped, non-executable source viewers, and serve only exact manifest entries.
 - Support only the current builder's landing and wiki surfaces until new surfaces are implemented; advertise optional usage, status, console, or task surfaces—and wire them through owner metadata, generation, and export manifests—only when implemented and connected.
-- Preserve navigation from the AgentFabric homepage to each Operation landing page to its implemented wiki, console, and task pages under owner-namespaced routes (`/<operation_id>/...`), with links back to the Operation landing page and Fabric homepage.
+- Preserve navigation from the AgentFabric homepage to each Operation landing page to its implemented wiki, console, and task pages under owner-namespaced routes (`/<operation_id>/...`), with links back to the Operation landing page and AgentFabric homepage.
 - Retain owning Operation ExOps authority regardless of navigation, distinguish source implementation, planned surfaces, and observed execution throughout navigation, and keep status pages as explanatory or generated views of `PROJECT_STATE.md` rather than a second authored coordination ledger.
 
 ## Workflow, Build, and Verification
 
 - Follow the root `AGENTS.md` Git workflow (short-lived topic branches, linked worktrees under `Tmp/worktrees/`, one PR per independently approvable change—which may include an Operation's source change together with its `Sites/` update).
 - Run `make -C Sites test`, `make -C Sites check`, `make -C Sites build`, and `make -C Sites serve` using host Python 3.12+ standard library and `OperationKit/src` without Docker.
-- `build_sites.py` resolves sibling components from the monorepo root directly. During a full `make -C Sites build`, the hub and Operations whose `source_root` is present in the monorepo are rebuilt, while Operations whose source lives outside the monorepo (such as HermesTrace) keep their published files untouched. During `make -C Sites check`, the hub and in-repo Operations are verified for source freshness and adapter checks, while external Operations are verified from their published files and manifests.
+- `build_sites.py` resolves components from the repository root directly. Every registered Operation must have its source directory under `Operations/`. During a full `make -C Sites build`, the hub and every registered Operation are rebuilt. During `make -C Sites check`, the hub and every registered Operation are verified for published manifests, digests, links, source freshness, and any `_adapter.py` publication checks.
 - Run operation-scoped `make -C Sites build OPERATION=<id>` and `make -C Sites check OPERATION=<id>` for affected Operation changes (including authored wiki Markdown), committing authored source, metadata, generated output, and export manifest together; run a full build only for initial generation or actual shared registration, generator, navigation, or asset changes, and exempt only documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`, and `.omp/skills/sites-workflow/SKILL.md`.
 - Allow a new surface only for an explicitly scoped, real implementation; never publish or advertise speculative placeholders.
 

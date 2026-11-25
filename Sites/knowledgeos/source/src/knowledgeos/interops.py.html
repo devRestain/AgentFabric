@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/interops.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>7ddf30e36e89451429d05792e5147deabc5d0b1ea08cfa377e6ca7a68e27214e</code></p><pre><code>&quot;&quot;&quot;References-only Experience transport to the actual HermesTrace Unix adapter.
+<p>SHA-256 <code>486d7684a77a6198208907c71d2900b978cce8897ef5c68f727043597eba4453</code></p><pre><code>&quot;&quot;&quot;References-only Experience transport to an authenticated Unix InterOps receiver.
 
 Learning owns eligibility and durable outbox transitions. A dispatched request is never
 replayed automatically: recovery queries its original effective request digest.
@@ -13,7 +13,6 @@ replayed automatically: recovery queries its original effective request digest.
 from __future__ import annotations
 
 import json
-import os
 import re
 import socket
 from pathlib import Path
@@ -65,11 +64,15 @@ def status(owner) -&gt; str:
         return &quot;unreachable&quot;
 
 
+def _core_root(owner) -&gt; Path:
+    return owner.config.root.parents[1] / &quot;Core&quot;
+
+
 def _profile(owner) -&gt; tuple[dict, dict, dict]:
     &quot;&quot;&quot;Bind catalog/schema metadata to the Operation&#x27;s exact selected Core release.&quot;&quot;&quot;
     selected = pins(owner.config.root)
     adoption = json.loads((owner.config.root / &quot;config&quot; / &quot;core-adoption.json&quot;).read_text(encoding=&quot;utf-8&quot;))
-    root = Path(os.environ.get(&quot;KNOWLEDGEOS_CORE_ROOT&quot;) or owner.config.root.parents[1] / &quot;Core&quot;)
+    root = _core_root(owner)
     manifest_path = root / &quot;release/manifest.json&quot;
     if manifest_path.is_symlink():
         raise ValueError(&quot;InterOps Core manifest differs from KnowledgeOS adoption&quot;)

@@ -2,7 +2,7 @@
 
 ## Definition and contents
 
-- Treat `catalog.json` as the normative source for record types, nested field ownership, shared meanings, compatibility, retention, host layout, common ports, execution and ExOps policies, environment ownership, portability, and document roles.
+- Treat `catalog.json` as the normative source for record types, nested field ownership, shared meanings, compatibility, retention, the Operation seed structure, host layout, common ports, execution and ExOps policies, environment ownership, portability, and document roles.
 - Treat `source_ownership.json` as the generated index connecting derived files and fields to that source.
 - Keep this directory flat; create a subdirectory only when its separately owned contract family needs one.
 
@@ -14,11 +14,12 @@
 - Distinguish contractual responsibility from a concrete Operation adapter and its demonstrated guarantees.
 - Connect Work records to existing GraphAssignment, RunEvaluation, HumanAction, and effect records instead of defining a second authority or receipt system.
 - Keep InterOps requester and submission admission owner-policy-driven, never granted by foundation routing roles.
-- Keep mandatory Sites wiki responsibilities distinct from optional consoles and owner-selected ExOps exposure/authentication; optional implementation stays in the monorepo `OperationKit/`, outside the seed.
+- Keep mandatory Sites wiki responsibilities distinct from optional consoles and owner-selected ExOps exposure/authentication; optional implementation stays in the monorepo `OperationKit/`, outside Core.
 
 ## Author definitions
 
-- Change the catalog before regenerating derived schemas or the ownership index; maintained generators belong in the monorepo `Validation/` directory.
+- Change the catalog before regenerating derived schemas or the ownership index; maintained generators belong in `../tools/`.
+- Change `seed_profile.operation_structure` together with `../templates/` and `../tools/seed.py`.
 - Define each meaning and policy once and reference it from consuming contracts.
 - Preserve explicit owner boundaries when adding a field or port.
 - Reject changed bytes under an already frozen version and coordinate a new artifact identity through `../release/`.

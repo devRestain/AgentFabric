@@ -5,11 +5,11 @@
 <body class="wiki site"><a class="skip" href="#content">본문으로</a>
 <header class="site-header"><a href="../index.html" translate="no">AgentFabric</a><span>Operation이 소유하는 설명과 근거</span></header>
 <main id="content" class="site-main"><nav class="breadcrumb" aria-label="위치"><a href="../index.html">AgentFabric</a> › <span aria-current="page">HermesTrace</span></nav>
-<h1 translate="no">HermesTrace</h1><p class="lead">다른 Operation이 보낸 경험 후보를 검증하고, 접수 근거를 보존합니다.</p>
-<p class="availability">현재 구현은 로컬 수신·중복 방지·접수 영수증·Inbox 재구성입니다. 검토·승격·배포 백엔드는 구현된 것으로 안내하지 않습니다.</p>
+<h1 translate="no">HermesTrace</h1><p class="lead">다른 Operation이 보낸 경험을 접수·검토·승격하는 역할을 맡을 계획 단계의 Operation입니다.</p>
+<p class="availability">계획 단계입니다. 구현·실행 환경·운영 채택은 없으며, 이 사이트는 Core 계약으로 정해진 흐름과 앞으로 구현할 역할을 설명합니다.</p>
 <p class="entry-link"><a href="wiki/index.html">HermesTrace 기술 위키 읽기</a></p>
-<h2>하고 싶은 일에서 코드까지</h2><p>질문을 펼치면 쉬운 설명, 실제 처리 흐름, 그 근거인 코드를 차례로 볼 수 있습니다.</p>
-<section class="purpose-map" aria-label="목적과 코드 연결"><details class="purpose-step"><summary>받았다는 말은 어디까지인가요?</summary><p>admitted는 소유 State에 후보와 영수증이 함께 기록됐다는 뜻입니다. 내용의 타당성 평가나 다른 Operation의 채택을 뜻하지 않습니다.</p><p><a href="wiki/receiver.html">위키에서 흐름 읽기</a> · <a href="source/src/hermestrace/operating.py.html">선별된 근거 코드 읽기</a></p></details><details class="purpose-step"><summary>같은 후보가 다시 오면 어떻게 되나요?</summary><p>같은 발신자·멱등 키와 같은 실효 내용이면 기존 영수증을 돌려줍니다. 같은 키의 다른 내용은 충돌로 거절합니다.</p><p><a href="wiki/receiver.html">위키에서 흐름 읽기</a> · <a href="source/tests/test_operating.py.html">선별된 근거 코드 읽기</a></p></details></section>
-<h2>이곳과 실행 화면의 차이</h2><p>위키는 소스에 구현된 동작을 설명합니다. 실행·변경 요청은 소유 Operation의 ExOps가 처리합니다. 이 페이지는 Owner·State·Vault에 접근하지 않으며, 실행되지 않은 콘솔을 연결하지 않습니다.</p>
-<p><a href="wiki/status.html">현재 구현과 확인 범위</a>를 먼저 읽으면 구현, 계획, 실제 관찰을 구별할 수 있습니다.</p></main>
+<h2>하고 싶은 일에서 근거까지</h2><p>질문을 펼치면 쉬운 설명, 처리 흐름, 선별된 근거 문서·코드를 차례로 볼 수 있습니다.</p>
+<section class="purpose-map" aria-label="목적과 근거 연결"><details class="purpose-step"><summary>HermesTrace는 무엇을 맡을 예정인가요?</summary><p>다른 Operation이 보낸 경험 후보를 접수하고 검토해 승격하는 역할입니다. 아직 구현이 없는 계획이며, 근거는 코드가 아니라 사람이 읽는 안내 문서입니다.</p><p><a href="wiki/index.html">위키에서 흐름 읽기</a> · <a href="source/README.md.html">선별된 근거 문서·코드 읽기</a></p></details><details class="purpose-step"><summary>보낸 경험은 언제 채택되나요?</summary><p>전달, 검토, 승격, 채택은 서로 다른 단계입니다. Core 계약이 정한 흐름을 설명하며, 근거는 작업 지침 문서입니다.</p><p><a href="wiki/lifecycle.html">위키에서 흐름 읽기</a> · <a href="source/AGENTS.md.html">선별된 근거 문서·코드 읽기</a></p></details><details class="purpose-step"><summary>지금 무엇이 구현되어 있나요?</summary><p>구현된 동작은 없습니다. 계획한 목표와 아직 실행하지 않은 확인 항목은 상태 원장에 있습니다.</p><p><a href="wiki/status.html">위키에서 흐름 읽기</a> · <a href="source/PROJECT_STATE.md.html">선별된 근거 문서·코드 읽기</a></p></details></section>
+<h2>이곳과 실행 화면의 차이</h2><p>위키는 Operation의 소스와 문서를 바탕으로 동작을 설명하며 구현과 계획을 구분합니다. 실행·변경 요청은 소유 Operation의 ExOps가 처리합니다. 이 페이지는 Owner·State·Vault에 접근하지 않으며, 실행되지 않은 콘솔을 연결하지 않습니다.</p>
+<p><a href="wiki/status.html">현재 상태와 확인 범위</a>를 먼저 읽으면 구현, 계획, 실제 관찰을 구별할 수 있습니다.</p></main>
 <footer class="site-footer">정적 설명 사이트입니다. 실행 중인 서비스의 성공이나 배포 상태를 표시하지 않습니다.</footer></body></html>

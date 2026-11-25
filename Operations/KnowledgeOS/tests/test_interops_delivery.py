@@ -1,4 +1,4 @@
-"""C9 composition with a Core-0.22.0-validated authenticated Unix InterOps receiver."""
+"""C9 composition with a pinned-Core-validated authenticated Unix InterOps receiver."""
 
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ class CoreReceiverBoundary:
 
 
 class ReceiverInbox:
-    """Minimal durable test receiver using Core 0.22.0 receipt validation."""
+    """Minimal durable test receiver using the pinned Core receipt validation."""
 
     def __init__(self, state_root: Path, boundary: CoreReceiverBoundary, *, clock):
         self.state_root = state_root
@@ -500,6 +500,7 @@ def test_LRN_interops_refuses_mismatched_core_manifest(make_kos, vault, tmp_path
         "release_digest": "sha256:" + "0" * 64,
     }
     (fake_core / "release/manifest.json").write_bytes(canonical(fake_manifest))
-    monkeypatch.setenv("KNOWLEDGEOS_CORE_ROOT", str(fake_core))
+    assert interops._core_root(kos.owner) == kos.owner.config.root.parents[1] / "Core"
+    monkeypatch.setattr(interops, "_core_root", lambda _owner: fake_core)
     with pytest.raises(ValueError, match="differs from KnowledgeOS adoption"):
         interops.prepare(kos.owner, entry)

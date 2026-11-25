@@ -22,4 +22,4 @@ Operation `@OPERATION_ID@`가 자기 도메인의 용어·관계·필요한 의�
 
 용어·관계는 **기존 원본 확인 → 작성 → 소유자 검토 → 계약 반영 또는 채택 준비**로 관리한다. 정렬은 실제 불일치가 있을 때 **목적과 방향을 정한 제안 → 참여자 검토 → 변환 검증 → 버전 고정과 수신자 채택**으로 구체화한다. 역방향 사용과 정렬의 합성은 별도로 검토한다.
 
-공통 의미는 Fabric의 `Core/ontology/`와 기존 record schema를 함께 참조한다. 일반 도메인 주장을 Experience 중심의 `SemanticAssertion` 계약에 맞춘 것으로 가정하지 않는다. 온톨로지 전용 서비스나 runtime은 이 문서 초안의 사용 조건이 아니다.
+공통 의미는 AgentFabric의 `Core/ontology/`와 기존 record schema를 함께 참조한다. 일반 도메인 주장을 Experience 중심의 `SemanticAssertion` 계약에 맞춘 것으로 가정하지 않는다. 온톨로지 전용 서비스나 runtime은 이 문서 초안의 사용 조건이 아니다.

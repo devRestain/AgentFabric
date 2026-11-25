@@ -12,11 +12,11 @@ Durable Work를 채택하면 WorkSpec 수락, 제한된 Manager의 순차 Graph 
 
 AgentFabric monorepo의 `Sites/` HTML 디렉토리에서 `/`는 전체 AgentFabric hub, `/@OPERATION_ID@/`는 landing, `/@OPERATION_ID@/wiki/`는 필수 초보자 친화 기술 wiki다. 이 Operation은 목적, source map, 입력·처리·출력, source/spec 참조, 실제 구현과 계획, 접근 가능한 시각 설명을 소유한다. usage/status/console은 선택 사항이며 실제 구현된 것만 안내한다. Sites는 owner ExOps가 승인한 export를 표시하며 canonical State나 효과를 소유하지 않는다. 제어가 있으면 기존 ExOps admission/journal을 재사용한다. 상태 화면은 stale/unavailable 관찰과 접수·적용·unknown 결과를 구분한다.
 
-Wiki·화면의 canonical 작성 원본은 `Sites/@OPERATION_ID@/_source` 안에 둔다. 이 Operation은 논리적 내용 소유권과 domain 코드·spec을 유지하며 별도 wiki 원본을 중복 관리하지 않는다. 변경은 루트 `AGENTS.md`의 Git workflow를 따른다. 제한된 source/spec 참조 또는 승인 export로 해당 Operation의 화면만 build하며 매 편집마다 다른 site/global hub를 재작성하지 않는다. Hub build는 별도 명시 작업이며 push·merge 자동화는 제공하지 않는다. monorepo 밖에서 유지하는 Operation도 같은 계약으로 참여한다.
+Wiki·화면의 canonical 작성 원본은 `Sites/@OPERATION_ID@/_source` 안에 둔다. 이 Operation은 논리적 내용 소유권과 domain 코드·spec을 유지하며 별도 wiki 원본을 중복 관리하지 않는다. 변경은 루트 `AGENTS.md`의 Git workflow를 따른다. 제한된 source/spec 참조 또는 승인 export로 해당 Operation의 화면만 build하며 매 편집마다 다른 site/global hub를 재작성하지 않는다. Hub build는 별도 명시 작업이며 push·merge 자동화는 제공하지 않는다.
 
 각 Operation은 host private binding으로 자격 증명과 연결을 제공받는 전용 outbound Discord bot 하나를 갖는다. 재개 필요와 승인 필요 알림은 이 bot이 보내고, 실제 결정은 승인된 Web 또는 native 제어 경로에서 한다. Discord에는 결정 권한이 없다. Routing, content 정책, 전달 의도와 결과는 이 Operation이 소유하며 전송 접수는 사람의 결정이 아니다.
 
-ExOps ingress·노출·인증·audience는 owner가 명시적으로 선택하고 안전한 local 기본값을 사용할 수 있다. 묵시적인 공개 bind는 금지하며 Host·Origin·JSON mutation·CSRF 검사는 선택 모드에 맞게 자동 적용한다. 인증은 현재 owner 권한 검사를 대체하지 않는다. 선택적 `OperationKit/` 디렉토리의 공용 ExOps/wiki 구현을 재사용할 수 있지만 Core 읽기에 패키지는 필요 없다. Wiki export·선택 화면·bot·실제 채택은 아직 구성되지 않았으며 이 starter는 검증 완료를 뜻하지 않는다.
+ExOps ingress·노출·인증·audience는 owner가 명시적으로 선택하고 안전한 local 기본값을 사용할 수 있다. 묵시적인 공개 bind는 금지하며 Host·Origin·JSON mutation·CSRF 검사는 선택 모드에 맞게 자동 적용한다. 인증은 현재 owner 권한 검사를 대체하지 않는다. 선택적 `OperationKit/` 디렉토리의 공용 ExOps/wiki 구현을 재사용할 수 있지만 Core 읽기에 패키지는 필요 없다. Wiki export·선택 화면·bot·실제 채택은 아직 구성되지 않았으며 이 seed 문서는 검증 완료를 뜻하지 않는다.
 
 선택한 Sites host 구성은 server의 local upstream을 Tailscale Serve로 private tailnet에만 제공한다. 추가 login/token framework는 의무가 아니며 Funnel이나 외부 공개를 자동 활성화하지 않는다. Owner export/action 권한 검사는 그대로 적용한다.
 
@@ -28,4 +28,4 @@ Operation ID는 `@OPERATION_ID@`다. 코드·설정·canonical state·지속적�
 
 진행·다음 작업·coordination 결정·수락·증거·blocker·handoff는 루트 `PROJECT_STATE.md` 하나가 소유한다. Core의 `docs/OPERATION_STATE.md`와 `project_state_v1`을 따르며 별도 PLAN/TASKS/STATUS/DECISIONS/VERIFICATION/HISTORY 원장은 의무가 아니다. Log·test 결과는 참조 증거이고 status 화면은 source/revision/관찰 시각/availability가 있는 생성된 읽기 전용 표현이다. Spec은 동작, AGENTS는 지침, README/wiki는 설명, durable runtime State는 실제 domain·실행 권위로 구분한다.
 
-이 README는 한국어 사용자 안내다. 영어 `AGENTS.md`는 작업 지침이고 영어 `PROJECT_STATE.md`는 진행과 증거의 권위다. Operation 작성에 직접 필요하지 않은 실험·초안·중간 검증은 workspace `Tmp/`를 자유롭게 사용한다.
+이 README는 한국어 사용자 안내다. 영어 `AGENTS.md`는 작업 지침이고 영어 `PROJECT_STATE.md`는 진행과 증거의 권위다. Operation 작성에 직접 필요하지 않은 실험·초안·중간 검증은 `Tmp/` 임시 공간을 자유롭게 사용하되 추적 파일에서 참조하지 않는다.
