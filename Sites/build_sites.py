@@ -18,10 +18,10 @@ from operationkit.wiki import (
     ASSETS, BuildError, DiagramRenderer, SpecificationExtension, WikiConfig,
     build as build_wiki, export_sources, load_data,
 )
-from site_checks import Parsed, REMOTE_JS, SCHEME, css_loads_remote, normalize
+from site_checks import Parsed, REMOTE_JS, SCHEME, css_loads_remote
 
 ROOT = Path(__file__).resolve().parent
-FABRIC_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "sites.json"
 EXPORT_MANIFEST = "export-manifest.json"
 _OP_ID = re.compile(r"[a-z][a-z0-9-]*")
@@ -128,10 +128,10 @@ def validate_entry(entry: dict, operation_id: str) -> dict:
     return entry
 
 
-def configuration(entry: dict, fabric_root: Path) -> WikiConfig:
+def configuration(entry: dict, repo_root: Path) -> WikiConfig:
     operation_id = entry["id"]
     validate_entry(entry, operation_id)
-    operation_root = bounded(fabric_root, entry["source_root"])
+    operation_root = bounded(repo_root, entry["source_root"])
     if not operation_root.is_dir():
         raise BuildError(f"{operation_id}: owner source directory not found: {operation_root}")
     source_path = bounded(ROOT, entry["wiki_source"]["path"])
@@ -152,7 +152,7 @@ def configuration(entry: dict, fabric_root: Path) -> WikiConfig:
         groups=tuple((label, tuple(slugs)) for label, slugs in wiki["groups"]),
         documents={key: (value["path"], value["title"]) for key, value in wiki.get("documents", {}).items()},
         labels=wiki.get("labels", {}), public_sources=public_sources,
-        source_base=wiki.get("source_base", "docs/wiki"), extension=extension,
+        source_base=wiki.get("source_base", "."), extension=extension,
         diagrams=load_diagrams(operation_id, wiki.get("diagrams", [])),
         purpose_map=tuple(wiki.get("purpose_map", [])),
     )
@@ -193,7 +193,7 @@ def landing(entry: dict) -> bytes:
     return page(f"{entry['title']} · AgentFabric", body, "../")
 
 
-def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, bytes], dict[str, str], list[WikiConfig]]:
+def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, bytes], dict[str, str], list[WikiConfig]]:
     manifest = load_manifest()
     outputs: dict[str, bytes] = {}
     owners: dict[str, str] = {}
@@ -214,9 +214,7 @@ def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, by
         entry = load_entry(operation_id)
         rows.append(f'<tr><th scope="row"><a href="{operation_id}/index.html" translate="no">{esc(entry["title"])}</a></th>'
                     f'<td>{esc(entry["summary"])}</td><td><a href="{operation_id}/wiki/index.html">기술 위키</a></td></tr>')
-        if operation is None and not bounded(fabric_root, entry["source_root"]).is_dir():
-            continue
-        config = configuration(entry, fabric_root)
+        config = configuration(entry, repo_root)
         configs.append(config)
         base = config.operation_id
         add(f"{base}/index.html", landing(entry), base)
@@ -280,7 +278,7 @@ def _validate_html_documents(parsed: dict[str, Parsed], available: set[str] | di
 
 
 def check_published(operation: str | None = None) -> tuple[list[str], int, list[str]]:
-    """Verify published artifacts and manifests without requiring local Operation source."""
+    """Verify published artifacts, manifests, digests, and links in the published tree."""
     manifest = load_manifest()
     registered = manifest["operations"]
     if operation is not None and operation not in registered:
@@ -331,16 +329,6 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
             path = bounded(ROOT, relative)
             if path.is_file():
                 available.setdefault(relative, path.read_bytes())
-    elif EXPORT_MANIFEST in outputs:
-        for op in json.loads(outputs[EXPORT_MANIFEST])["operations"]:
-            if f"{op}/{EXPORT_MANIFEST}" in outputs:
-                continue
-            op_manifest = bounded(ROOT, f"{op}/{EXPORT_MANIFEST}")
-            if op_manifest.is_file():
-                for relative in json.loads(op_manifest.read_text())["files"]:
-                    path = bounded(ROOT, relative)
-                    if path.is_file():
-                        available.setdefault(relative, path.read_bytes())
     for relative, content in outputs.items():
         path = bounded(ROOT, relative)
         if not path.is_file() or path.read_bytes() != content:
@@ -352,25 +340,15 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
             continue
         data = load_data(config)
         pages = [p for name, p in parsed.items() if name.startswith(f"{config.operation_id}/wiki/")]
-        ids = set().union(*(p.ids for p in pages))
-        text = normalize(" ".join(" ".join(p.text) for p in pages))
-        for cap in config.extension.capabilities:
-            if f"{config.operation_id}/wiki/{cap.lower()}.html" not in parsed:
-                failures.append(f"{config.operation_id}: missing capability page {cap}")
+        ids = set().union(*(p.ids for p in pages)) if pages else set()
         for rows in data.acceptance.values():
             for acceptance, _ in rows:
                 if acceptance not in ids:
                     failures.append(f"{config.operation_id}: missing acceptance {acceptance}")
-        for record in data.records:
-            if record.name in {"goal", "accept", "blocker", "decision", "evidence"} and record.fields.get("id") not in ids:
-                failures.append(f"{config.operation_id}: missing state record {record.fields.get('id')}")
-            elif record.name == "handoff" and normalize(record.fields.get("action", "")) not in text:
-                failures.append(f"{config.operation_id}: missing handoff line {record.line}")
-    for config in configs:
         adapter = load_adapter(config.operation_id, required=False)
-        owner_check = getattr(adapter, "check_owner_root", None) if adapter is not None else None
-        if callable(owner_check):
-            failures.extend(owner_check(config.operation_root))
+        pub_check = getattr(adapter, "check_publication", None) if adapter is not None else None
+        if callable(pub_check):
+            failures.extend(pub_check(config, data, parsed))
     return failures
 
 
@@ -379,45 +357,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operation", help="build/check only this Operation namespace")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
-    fabric_root = FABRIC_ROOT.resolve()
+    repo_root = REPO_ROOT.resolve()
     try:
         if args.check:
             failures, published_count, selected = check_published(args.operation)
-            checked_sources: list[str] = []
-            published_only: list[str] = []
-            for op in selected:
-                entry = load_entry(op)
-                op_root = bounded(fabric_root, entry["source_root"])
-                if op_root.is_dir():
-                    checked_sources.append(op)
-                else:
-                    published_only.append(op)
-            if not failures and (args.operation is None or checked_sources):
-                if args.operation is None:
-                    outputs, _, configs = build(fabric_root, None)
-                    failures.extend(check(outputs, configs))
-                else:
-                    for op in checked_sources:
-                        outputs, _, configs = build(fabric_root, op)
-                        failures.extend(check(outputs, configs))
+            if not failures:
+                outputs, _, configs = build(repo_root, args.operation)
+                failures.extend(check(outputs, configs))
             if failures:
                 print("\n".join(failures), file=sys.stderr)
                 return 1
-            if checked_sources and not published_only:
-                source_note = f"source freshness verified for {', '.join(checked_sources)}"
-            elif checked_sources:
-                source_note = (
-                    f"source freshness verified for {', '.join(checked_sources)}; "
-                    f"published-only (no local source): {', '.join(published_only)}"
-                )
-            else:
-                source_note = f"published-only (no local source): {', '.join(published_only)}"
             print(
                 f"sites-check: {len(selected)} Operations, {published_count} published files; "
-                f"manifests, SHA-256, links and local assets checked ({source_note})"
+                f"manifests, SHA-256, links, local assets and source freshness verified for {', '.join(selected)}"
             )
             return 0
-        outputs, owners, configs = build(fabric_root, args.operation)
+        outputs, owners, configs = build(repo_root, args.operation)
         manifests = [relative for relative in outputs if relative.endswith(EXPORT_MANIFEST)]
         for relative_manifest in manifests:
             old = bounded(ROOT, relative_manifest)
@@ -433,11 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists() or path.read_bytes() != content:
                 path.write_bytes(content)
-        rebuilt = {config.operation_id for config in configs}
-        selected = [args.operation] if args.operation else load_manifest()["operations"]
-        kept = [op for op in selected if op not in rebuilt]
-        kept_note = f" (kept published-only: {', '.join(kept)})" if kept else ""
-        print(f"sites: {len(configs)} Operations, {len(owners)} published files in {ROOT}{kept_note}")
+        print(f"sites: {len(configs)} Operations, {len(owners)} published files in {ROOT}")
         return 0
     except (BuildError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"sites failed: {error}", file=sys.stderr)

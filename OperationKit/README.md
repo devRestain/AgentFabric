@@ -38,7 +38,7 @@ make test PYTHON=python3.12
 
 ## Sites: 개인 tailnet에서만 보기
 
-Sites는 `/` 허브와 `/<operation_id>/`, 필수 `/<operation_id>/wiki/`를 함께 생성하며 원고와 생성 결과는 `Sites/`에 위치합니다. 배포자는 생성 결과와 emitted-file manifest만 서버에 두면 됩니다. `sites.json`, `.git`, `_source`, workspace 원본은 자동 제공하지 않습니다. 교육용 source 링크는 Sites 빌더가 명시적 `public_sources` 목록으로 만든 escaped HTML 뷰어만 게시합니다.
+Sites는 `/` 허브와 `/<operation_id>/`, 필수 `/<operation_id>/wiki/`를 함께 생성하며 원고와 생성 결과는 `Sites/`에 위치합니다. 배포자는 생성 결과와 emitted-file manifest만 서버에 두면 됩니다. `sites.json`, `.git`, `_source`, 저장소 원본은 자동 제공하지 않습니다. 교육용 source 링크는 Sites 빌더가 명시적 `public_sources` 목록으로 만든 escaped HTML 뷰어만 게시합니다.
 
 ```sh
 python -m operationkit.sites --root ../Sites --port 8766 \

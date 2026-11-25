@@ -1,8 +1,7 @@
 {
   "version": 1,
   "operations": [
-    "knowledgeos",
-    "hermestrace"
+    "knowledgeos"
   ],
   "files": {
     "assets/site.css": {
@@ -15,7 +14,7 @@
     },
     "index.html": {
       "owner": "agentfabric",
-      "sha256": "175b3d54a020de3b20a10465c38dd8b141fe541465f5b2e4956e0fd318c625e8"
+      "sha256": "2c99075cab3fc00dc9a491adbec4f69339ba7d5742defa5cde27828edd9c5bbb"
     }
   }
 }

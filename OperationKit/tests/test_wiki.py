@@ -1,10 +1,14 @@
+import re
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from operationkit.wiki import BuildError, SpecificationExtension, WikiConfig, build, export_sources, markdown_ids
+from operationkit.wiki import (
+    BuildError, SpecificationExtension, StateColumn, StateTable, WikiConfig,
+    build, export_sources, markdown_ids,
+)
 from operationkit.wiki_svg import SvgCanvas, clip_edge, fit_text, format_number, text_width
 
 
@@ -28,7 +32,6 @@ class WikiTest(unittest.TestCase):
             operation_root=owner,
             source=source,
             groups=(("시작하기", ("index", "usage")),),
-            source_base=".",
             documents={"GUIDE": ("README.md", "근거 설명")},
             public_sources=("README.md",),
             purpose_map=({
@@ -41,13 +44,13 @@ class WikiTest(unittest.TestCase):
 
     def test_generic_wiki_requires_no_specification_extension(self):
         wiki = self.make_wiki()
+        self.assertEqual(wiki.source_base, ".")
         outputs = build(wiki)
         self.assertEqual(
             set(outputs),
             {"index.html", "usage.html", "assets/wiki.css", "assets/wiki.js", "assets/search-index.js"},
         )
         index = outputs["index.html"].decode()
-        self.assertNotIn("C12", index)
         self.assertIn('<a href="../../index.html">AgentFabric</a>', index)
         self.assertIn('<details class="purpose-step"', index)
         self.assertIn("../source/README.md.html", index)
@@ -83,7 +86,7 @@ class WikiTest(unittest.TestCase):
 
     def test_generic_wiki_cannot_use_unconfigured_acceptance_extension(self):
         wiki = self.make_wiki()
-        (wiki.source / "usage.md").write_text("# 사용법\n\n{{acceptance:C1}}\n")
+        (wiki.source / "usage.md").write_text("# 사용법\n\n{{acceptance:FEAT-A}}\n")
         with self.assertRaisesRegex(BuildError, "extension"):
             build(wiki)
 
@@ -108,35 +111,52 @@ class WikiTest(unittest.TestCase):
     def test_specification_extension_is_explicit_and_preserves_acceptance(self):
         wiki = self.make_wiki()
         documents = {
-            "CAPABILITIES": ("capabilities.md", "기능 명세"),
-            "TRACE": ("trace.md", "인수 연결"),
-            "STATE": ("state.md", "소유 상태"),
+            "SPECS": ("specs.md", "요구 명세"),
+            "LINKS": ("links.md", "추적 연결"),
+            "LEDGER": ("ledger.md", "상태 원장"),
         }
-        (wiki.operation_root / "capabilities.md").write_text(
-            "# 기능\n\n## Capability summary\n\n"
-            "| C1 | Receive | Owner | Receiver | Receipt |\n\n"
-            "## C1 Receive\n\n- **RCV-1** A receipt is durable.\n"
+        (wiki.operation_root / "specs.md").write_text(
+            "# 명세\n\n## Feature overview\n\n"
+            "| FEAT-A | Receive | Owner |\n\n"
+            "## FEAT-A Receive\n\n- **REQ-1** A receipt is durable.\n"
         )
-        (wiki.operation_root / "trace.md").write_text("| RCV-1 | `receiver.py` | `test_receive` |\n")
-        (wiki.operation_root / "state.md").write_text("/goal source-controlled state\n")
-        (wiki.source / "usage.md").write_text("# 사용법\n\n{{acceptance:C1}}\n\n{{state:goals}}\n")
+        (wiki.operation_root / "links.md").write_text("| REQ-1 | `receiver.py` | `test_receive` |\n")
+        (wiki.operation_root / "ledger.md").write_text("/task id=t1 status=active summary=접수 구현\n")
+        (wiki.source / "usage.md").write_text("# 사용법\n\n{{acceptance:FEAT-A}}\n\n{{state:tasks}}\n")
         extension = SpecificationExtension(
-            ("C1",),
-            lambda line, number: SimpleNamespace(
-                name="goal",
-                fields={"id": "g1", "phase": "development", "state": "active", "action": "접수 구현"},
+            capabilities=("FEAT-A",),
+            parse_state=lambda line, number: SimpleNamespace(
+                name="task",
+                fields={"id": "t1", "status": "active", "summary": "접수 구현"},
                 line=number,
             ),
+            acceptance_document="SPECS",
+            trace_document="LINKS",
+            state_document="LEDGER",
+            capability_heading_pattern=re.compile(r"^## (FEAT-[A-Z]+) "),
+            acceptance_pattern=re.compile(r"^- \*\*([A-Z]+-\d+)\*\* (.*)$"),
+            state_tables={
+                "tasks": StateTable(
+                    record_name="task",
+                    columns=(
+                        StateColumn("ID", "id", "id"),
+                        StateColumn("상태", "status", "badge"),
+                        StateColumn("요약", "summary", "text"),
+                    ),
+                ),
+            },
+            summary_heading="Feature overview",
+            summary_columns=("id", "name", "owner"),
         )
         configured = replace(
             wiki,
             documents=documents,
             extension=extension,
-            public_sources=(*wiki.public_sources, "capabilities.md", "trace.md", "state.md"),
+            public_sources=(*wiki.public_sources, "specs.md", "links.md", "ledger.md"),
         )
         output = build(configured)["usage.html"].decode()
-        self.assertIn('id="RCV-1"', output)
-        self.assertIn('id="g1"', output)
+        self.assertIn('id="REQ-1"', output)
+        self.assertIn('id="t1"', output)
         self.assertIn("receiver.py", output)
         self.assertIn("test_receive", output)
 

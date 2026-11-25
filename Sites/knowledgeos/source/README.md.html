@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>README.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>3f42dd7ebc41140cb6b43ef652dcb6f86b18ad9f4bc99117394edd2261453cb1</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
+<p>SHA-256 <code>e000024e67c45055478fcf14b6f2f76dc65edeeeed4fa1ef3c65c22b8e738a52</code></p><pre><code><span id="knowledgeos"></span># KnowledgeOS
 
 KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 다시 쓸 수 있는 형태로 정리·축적하고, 축적된 생각으로 사고를 강화하는 AgentFabric Operation(`Operations/KnowledgeOS/`)입니다.
 
@@ -33,7 +33,7 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 | `frontend/` | 관리 콘솔(브라우저) |
 | `thin-client/` | Obsidian Thin Client 플러그인 소스 |
 | `tests/` | 공개 인터페이스 기준 계약 테스트 |
-| `scripts/` | 추적표 검사(`trace_check.py`) (상태 검증은 루트 `Validation/project_state.py`, 위키 생성·검사는 `Sites/` 사용) |
+| `scripts/` | 추적표 검사(`trace_check.py`) (상태 검증은 루트 `Core/tools/project_state.py`, 위키 생성·검사는 `Sites/` 사용) |
 | `../../Sites/knowledgeos/` | 소개·위키·선별 공개 근거 사본과 유일한 설명 원고(`Sites/knowledgeos/_source/`) |
 
 <span id="소유와-경계"></span>## 소유와 경계
@@ -54,12 +54,12 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 make image-build                                 # 개발 이미지(Python 3.12.8, uv 0.8.14, Node.js, 고정 Temporal CLI 1.5.1)
 make trace-check                                 # 추적표가 인수 ID와 정확히 일치하는지 검사하고 노드 목록 출력
 make test TESTS=&quot;&lt;노드 ID들&gt;&quot;                     # 지정한 테스트만 실행(네트워크 차단, 읽기 전용 소스)
-make state-check                                 # 루트 Validation/project_state.py로 PROJECT_STATE.md 검증
+make state-check                                 # 루트 Core/tools/project_state.py로 PROJECT_STATE.md 검증
 make -C ../../Sites build OPERATION=knowledgeos  # Sites/knowledgeos/_source/로 Sites/knowledgeos/wiki/ 생성
 make -C ../../Sites check OPERATION=knowledgeos  # KnowledgeOS 범위의 신선도·인수/상태 연결·링크 검사
 ```
 
-바뀐 기능에 맞춰 명세와 `Sites/knowledgeos/_source/` 설명을 함께 갱신합니다. 설명 원고와 생성 결과는 `Sites/knowledgeos/`에만 두며, 예전 `docs/wiki/` HTML 별칭은 만들지 않습니다. KnowledgeOS 범위 위키 생성·검사는 `Sites/` 타깃(`make -C ../../Sites build OPERATION=knowledgeos`, `make -C ../../Sites check OPERATION=knowledgeos`)으로 실행하고, 공통 허브나 등록을 바꿀 때만 `Sites/`에서 전체를 생성합니다.
+바뀐 기능에 맞춰 명세와 `Sites/knowledgeos/_source/` 설명을 함께 갱신합니다. 위키 원고는 `Sites/knowledgeos/_source/`에만 두고 생성 결과는 `Sites/knowledgeos/`에 두며, 두 번째 출력 트리를 만들지 않습니다. KnowledgeOS 범위 위키 생성·검사는 `Sites/` 타깃(`make -C ../../Sites build OPERATION=knowledgeos`, `make -C ../../Sites check OPERATION=knowledgeos`)으로 실행하고, 공통 허브나 등록을 바꿀 때만 `Sites/`에서 전체를 생성합니다.
 
 위키는 [작성 철학](../../Sites/knowledgeos/wiki/philosophy.html)에 따라 실제 입력에서 결과까지의 구현 선택을 자연어로 설명합니다. 처리 순서와 기본값은 현재 코드·설정으로 확인하며, 구현 근거와 실제 실행 관찰을 구별합니다. 브랜치·PR 등 Git 절차는 루트 `AGENTS.md`의 Git 워크플로를 따릅니다.
 
@@ -200,8 +200,4 @@ knowledgeos install service --config owner.json             # ~/Library/LaunchAg
 
 <span id="검증-범위"></span>## 검증 범위
 
-테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes와 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 실제 HermesTrace 수신기, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.
-
-<span id="퇴역-자산"></span>## 퇴역 자산
-
-이전 구현의 소스, 내부 상태, Runtime, 역할 profile, 합성 Vault 노트는 복구용 아카이브(`Tmp/archive/knowledgeos-legacy-2026-11-19/`, 0600 권한)에 보관한 뒤 삭제했습니다.</code></pre></main></body></html>
+테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes와 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 실제 HermesTrace 수신기, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.</code></pre></main></body></html>

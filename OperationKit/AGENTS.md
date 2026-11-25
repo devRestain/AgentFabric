@@ -5,7 +5,7 @@
 - Keep both runtime and test imports strictly Python 3.12+ standard-library-only.
 - Keep Owner admission, authorization grants, effect execution, credentials, profile persistence, and sessions in the owning Operation.
 - Keep Sites/Operation authoring, generated HTML, and Operation-specific diagrams in `Sites/`. Share only generic rendering mechanics, SVG canvas primitives, and packaged static assets here.
-- Serve Sites from its explicit emitted-file manifest, never a workspace directory or an Operation's State or credentials.
+- Serve Sites from its explicit emitted-file manifest, never a repository source directory or an Operation's State or credentials.
 - Use a local HTTP listener behind privately configured Tailscale Serve. Do not activate Serve/Funnel or add login accounts or token infrastructure.
 - Keep exact Host/Origin and JSON mutation checks for private Owner APIs; static educational assets do not require Origin checks.
 - Preserve canonical JSON bytes and uncertain InterOps outcomes. Never retry requests or reinterpret transport success as owner admission.

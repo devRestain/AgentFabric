@@ -1,18 +1,18 @@
 # 현재 확인된 범위
 
-기능 페이지는 현재 소스가 어떻게 동작하는지를 설명합니다. 이 페이지는 **그 동작을 실제로 어디까지 실행해 보았는지**를 따로 보여 줍니다. 근거는 [PROJECT_STATE.md](../../PROJECT_STATE.md)에 기록된 관찰입니다. 이번 위키 집필에서는 KnowledgeOS 작업이나 Vault 변경을 새로 실행하지 않았습니다.
+기능 페이지는 현재 소스가 어떻게 동작하는지를 설명합니다. 이 페이지는 **그 동작을 실제로 어디까지 실행해 보았는지**를 따로 보여 줍니다. 근거는 [PROJECT_STATE.md](PROJECT_STATE.md)에 기록된 관찰입니다. 이번 위키 집필에서는 KnowledgeOS 작업이나 Vault 변경을 새로 실행하지 않았습니다.
 
-이 페이지는 별도의 상태 원장이 아닙니다. `Core/docs/OPERATION_STATE.md` 규칙에 따라 Operation 루트의 [PROJECT_STATE.md](../../PROJECT_STATE.md)가 유일한 작성 대상 작업 조정 원장이며, 아래 기계 기록은 그 판에서 생성한 읽기용 뷰이고 수동 본문은 그 범위를 설명합니다. 하단 digest는 생성 근거의 판을 식별할 뿐 현재 실행 상태가 아닙니다. 실시간 관찰 시각·서비스 상태는 이 정적 페이지에서 수집하지 않습니다.
+이 페이지는 별도의 상태 원장이 아닙니다. `Core/docs/OPERATION_STATE.md` 규칙에 따라 Operation 루트의 [PROJECT_STATE.md](PROJECT_STATE.md)가 유일한 작성 대상 작업 조정 원장이며, 아래 기계 기록은 그 판에서 생성한 읽기용 뷰이고 수동 본문은 그 범위를 설명합니다. 하단 digest는 생성 근거의 판을 식별할 뿐 현재 실행 상태가 아닙니다. 실시간 관찰 시각·서비스 상태는 이 정적 페이지에서 수집하지 않습니다.
 
-## 현재 중지 상태와 Core 0.21.1 채택 경계
+## 현재 중지 상태와 Core 0.23.0 소스 고정값 경계
 
-- **라이브 Owner 서비스는 이번 채택 범위에서 기동하지 않았습니다**: `ARCHITECTURE.md`와 루트 `PROJECT_STATE.md` 기준으로 KnowledgeOS Owner(`127.0.0.1:8765`, LaunchAgent `com.agentfabric.knowledgeos.owner`)는 기존 소유자 선택 온디맨드 중지 정책과 C7 예약 설정을 그대로 유지하며 중지 상태(`not_run`)로 두었습니다([README](../../README.md)).
-- **Core `0.21.1` 소스 정렬과 호스트 Runtime 고정 설치·수동 State 호환성 채택 완료**:
-  - **소스·위키 로컬 확인**: [core-adoption.json](../../config/core-adoption.json), [core_records.py](../../src/knowledgeos/core_records.py), [interops.py](../../src/knowledgeos/interops.py), [c10_gateway.py](../../src/knowledgeos/capabilities/c10_gateway.py), [exops.py](../../src/knowledgeos/exops.py)가 Core `0.21.1` 고정값과 InterOps 인증 경계로 정렬되었으며, 고정 개발 컨테이너의 추적·린트·집중 테스트·의미 검증·`Sites` 게시 검사(`make -C Sites check OPERATION=knowledgeos`)([[E_CORE_0211_STATIC]], [[E_CORE_0211_SEMANTIC]], [[E_CORE_0211_RUNTIME]], [[E_CORE_0211_WIKI_ARTIFACT]]) 및 일회용 Mac loopback 미리보기(`127.0.0.1:8766`) 브라우저 확인([[E_CORE_0211_WIKI_BROWSER]])을 통과했습니다.
-  - **호스트 Runtime 고정 설치와 복구용 백업**: `0o700` 비공개 백업(`owner-state.tar.gz` 778개 파일 복원 해시·권한 100% 일치 포함)을 확보한 뒤([[E_CORE_0211_LIVE_BACKUP]]), `Runtimes/knowledgeos/.venv`에 격리된 `uv sync --frozen --no-dev`로 로컬 편집 가능 패키지 `knowledgeos==0.1.0`과 `operationkit==0.1.0`만 추가했습니다(기존 서드파티 45개 패키지 불변, `hatchling` 빌드 의존성은 격리 빌드 캐시로 보완, `.pth` 우회 미사용). 빈 `PYTHONPATH`와 LaunchAgent `PYTHONPATH` 모두에서 CLI `--help`·Core `0.21.1`·의미 번들 `0.7.1` 고정값·카탈로그(12 기능·9 역할·5 예약 작업)·Hermes profile 10개 드리프트 0건·`owner.json`/plist 무변경을 확인했습니다([[E_CORE_0211_LIVE_RUNTIME]]).
+- **라이브 Owner 서비스는 중지 상태를 유지합니다**: [[architecture]]와 루트 [PROJECT_STATE.md](PROJECT_STATE.md) 기준으로 KnowledgeOS Owner(`127.0.0.1:8765`, LaunchAgent `com.agentfabric.knowledgeos.owner`)는 기존 소유자 선택 온디맨드 중지 정책과 C7 예약 설정을 그대로 유지하며 중지 상태(`not_run`)로 두었습니다([README](README.md)).
+- **현재 소스 고정값(Core `0.23.0`)과 과거 Core `0.21.1` 호스트 Runtime·수동 State 호환성 채택 이력**:
+  - **현재 소스·위키 정렬**: [core-adoption.json](config/core-adoption.json), [core_records.py](src/knowledgeos/core_records.py), [interops.py](src/knowledgeos/interops.py), [c10_gateway.py](src/knowledgeos/capabilities/c10_gateway.py), [exops.py](src/knowledgeos/exops.py)의 현재 소스 고정값은 Core `0.23.0`으로 정렬됩니다(라이브 Runtime·State 재활성화 없음). 과거 Core `0.21.1` 정렬 당시 고정 개발 컨테이너의 추적·린트·집중 테스트·의미 검증·`Sites` 게시 검사(`make -C Sites check OPERATION=knowledgeos`)([[E_CORE_0211_STATIC]], [[E_CORE_0211_SEMANTIC]], [[E_CORE_0211_RUNTIME]], [[E_CORE_0211_WIKI_ARTIFACT]]) 및 일회용 Mac loopback 미리보기(`127.0.0.1:8766`) 브라우저 확인([[E_CORE_0211_WIKI_BROWSER]])을 통과했습니다.
+  - **과거 Core `0.21.1` 호스트 Runtime 고정 설치와 복구용 백업**: 당시 `0o700` 비공개 백업(`owner-state.tar.gz` 778개 파일 복원 해시·권한 100% 일치 포함)을 확보한 뒤([[E_CORE_0211_LIVE_BACKUP]]), `Runtimes/knowledgeos/.venv`에 격리된 `uv sync --frozen --no-dev`로 로컬 편집 가능 패키지 `knowledgeos==0.1.0`과 `operationkit==0.1.0`만 추가했습니다(기존 서드파티 45개 패키지 불변, `hatchling` 빌드 의존성은 격리 빌드 캐시로 보완, `.pth` 우회 미사용). 빈 `PYTHONPATH`와 LaunchAgent `PYTHONPATH` 모두에서 CLI `--help`·Core `0.21.1`·의미 번들 `0.7.1` 고정값·카탈로그(12 기능·9 역할·5 예약 작업)·Hermes profile 10개 드리프트 0건·`owner.json`/plist 무변경을 확인했습니다([[E_CORE_0211_LIVE_RUNTIME]]).
   - **State 형식 재작성 없는 수동 호환성 채택**: 별도 State 형식·전역 버전 마이그레이션 없이 복원 사본에서 JSON 전체 파싱 오류 0건, 미결 효과 인텐트 0건, 과거 98개 Work의 `compile_work` 호환성(과거 10개 admitted 바인딩·미해결 3개 unknown·Core `0.20.1`/`0.7.1` 대기 Experience 후보 4개 보존)을 확인했고 실제 `States/Operations/knowledgeos/` 778개 파일 해시는 수정 전후 100% 동일합니다([[E_CORE_0211_LIVE_STATE]]).
   - **비활성 정적·수동 범위 한정**: 이 검증은 비활성 설치 및 수동 호환성 확인(`installed_runtime_passive_compatibility_only_not_live_owner_activation`)이며 Owner가 꺼져 있고 포트 `8765`가 닫혀 있으며 Temporal `knowledgeos` 네임스페이스 활성 워크플로가 0건임을 확인했습니다([[E_CORE_0211_LIVE_VERIFY]]). 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 기존 C7 설정에 따라 놓친 예약 슬롯·복구·알림이 실행될 수 있으며, 해당 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Ollama·Discord·HermesTrace 연동([[E_CORE_0211_LIVE_EXTERNAL]]), Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]]), 비공개 tailnet에 연결된 별도 서버 컴퓨터의 운영 정적 위키 배포([[E_CORE_0211_LIVE_REMOTE_WIKI]])는 이 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다(새로운 런타임 차단이 아님).
-  - 아래 부록의 `E_REAL_*` 기록은 중지 이전 판의 보존된 과거 실행 관찰이며, 최신 상태는 [PROJECT_STATE.md](../../PROJECT_STATE.md) 원장에서 확인합니다.
+  - 아래 부록의 `E_REAL_*` 기록은 중지 이전 판의 보존된 과거 실행 관찰이며, 최신 상태는 [PROJECT_STATE.md](PROJECT_STATE.md) 원장에서 확인합니다.
 
 위 `not_run` 구분은 Core 채택 당시의 검증 범위입니다. 이후 네이티브 대시보드 작업에서는 Mac의 Home·Mobile 전체·좁은 폭 렌더를 별도로 확인했습니다([[E_NATIVE_DASHBOARD_MAC]]). 이 관찰을 실제 iPhone 실행이나 Working Copy 적용 완료로 확대하지 않습니다([[E_NATIVE_DASHBOARD_DEVICE]]).
 
@@ -36,7 +36,7 @@
 
 공유 `system_one` 도구는 내부 처리기에서 선택지 목록을 받도록 만들어져 있지만, **현재 Hermes와 Owner를 잇는 HTTP 입력 검사가 그 목록을 받지 못합니다.** 도구 선언은 `choices`를 문자열 배열로 내보내는 반면 ExOps 검사는 문자열·객체·정수만 처리하므로, 배열을 실어 보내면 도구 본체에 도달하기 전에 `invalid argument choices`로 거절되는 구조입니다.
 
-이는 [도구 선언](../../src/knowledgeos/roles.py)과 [HTTP 검사](../../src/knowledgeos/exops.py)를 대조한 정적 확인입니다. 이번에 실제 모델 호출로 재현한 결과는 아닙니다. 선택지 없는 예/아니오 질문이나 분류기의 대상 힌트 호출과는 다른 경로입니다. 기존 인프로세스 집중 테스트가 이 HTTP 연결까지 확인한 것으로 읽으면 안 됩니다.
+이는 [도구 선언](src/knowledgeos/roles.py)과 [HTTP 검사](src/knowledgeos/exops.py)를 대조한 정적 확인입니다. 이번에 실제 모델 호출로 재현한 결과는 아닙니다. 선택지 없는 예/아니오 질문이나 분류기의 대상 힌트 호출과는 다른 경로입니다. 기존 인프로세스 집중 테스트가 이 HTTP 연결까지 확인한 것으로 읽으면 안 됩니다.
 
 이 집필 작업은 런타임을 수정하지 않습니다. 필요한 수정과 HTTP 경계 검증을 [[roadmap]]에 남겼으며, 기능 페이지에서도 해당 경로를 완전히 검증된 실제 동작으로 단정하지 않습니다.
 

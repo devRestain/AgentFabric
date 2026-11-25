@@ -18,7 +18,7 @@
 <article class="page">
 <h1 id="top">C10 Gateway (다른 Operation과의 교환)</h1>
 <p>C10은 AgentFabric 안의 다른 Operation이 KnowledgeOS에 정보를 맡기거나(<strong>받기</strong>, intake) 허가된 범위 안에서 검색 결과를 물어볼 수 있게 하는(<strong>묻기</strong>, query) 교환 창구입니다. 인증된 요청이 들어오면 Owner Gateway가 발신자 서명·수신 허가·시한·정책을 먼저 검사해 접수하고, 제한된 결과(포착 노트 1건 또는 짧은 발췌와 <code>ResourceReference</code> 목록)만 돌려줍니다. 사용자가 Obsidian이나 CLI에서 누르는 전용 명령은 없으며, 결과는 평소처럼 Obsidian 인박스와 로컬 관리 콘솔에서 확인합니다.</p>
-<p>Core <code>0.21.1</code> 기준으로 KnowledgeOS(및 ExecutiveOffice·HermesTrace)의 <strong>기반 Operation(<code>foundation</code>) 구분은 경로 안내용 설명 이름일 뿐, 요청 권한이나 자동 수신 허가를 주지 않습니다.</strong> 일반 Operation이든 기반 Operation이든 교차 교환을 하려면 발신 측의 명시적 <code>INTEROP_REQUEST</code> 권한, 발신자별 <code>0600</code> 자격 증명 서명 인증, 수신 측 KnowledgeOS의 명시적 허가(<code>C10.authorized_operations</code>)가 모두 필요합니다(<a class="repo" href="../source/docs/CAPABILITIES.md.html#c10-gateway">CAPABILITIES C10</a>, <a class="repo" href="../source/USER_FEATURE_SPEC.md.html">USER_FEATURE_SPEC</a>). KnowledgeOS 소스의 <code>c10_gateway.py</code>는 선택적 보조 패키지 <code>OperationKit</code>의 <code>load_secret</code>·<code>sender_grant</code>·<code>canonical</code> 헬퍼(<code>OperationKit/src/operationkit/interops.py</code>, <code>canonical.py</code>)를 호출해 고정 기반 허용 목록 없이 명시적 설정과 서명만 검사하며, 권한 판단 자체는 KnowledgeOS Owner가 보유합니다.</p>
+<p>Core <code>0.23.0</code> 기준으로 KnowledgeOS(및 ExecutiveOffice·HermesTrace)의 <strong>기반 Operation(<code>foundation</code>) 구분은 경로 안내용 설명 이름일 뿐, 요청 권한이나 자동 수신 허가를 주지 않습니다.</strong> 일반 Operation이든 기반 Operation이든 교차 교환을 하려면 발신 측의 명시적 <code>INTEROP_REQUEST</code> 권한, 발신자별 <code>0600</code> 자격 증명 서명 인증, 수신 측 KnowledgeOS의 명시적 허가(<code>C10.authorized_operations</code>)가 모두 필요합니다(<a class="repo" href="../source/docs/CAPABILITIES.md.html#c10-gateway">CAPABILITIES C10</a>, <a class="repo" href="../source/USER_FEATURE_SPEC.md.html">USER_FEATURE_SPEC</a>). KnowledgeOS 소스의 <code>c10_gateway.py</code>는 선택적 보조 패키지 <code>OperationKit</code>의 <code>load_secret</code>·<code>sender_grant</code>·<code>canonical</code> 헬퍼(<code>OperationKit/src/operationkit/interops.py</code>, <code>canonical.py</code>)를 호출해 고정 기반 허용 목록 없이 명시적 설정과 서명만 검사하며, 권한 판단 자체는 KnowledgeOS Owner가 보유합니다.</p>
 <h2 id="경량-로컬-http-프로필과-런타임-접점">경량 로컬 HTTP 프로필과 런타임 접점<a class="anchor" href="#경량-로컬-http-프로필과-런타임-접점" aria-label="이 제목 링크">#</a></h2>
 <p>Gateway가 Owner의 loopback ExOps HTTP 서버에 열어 두는 엔드포인트는 두 개입니다. 이 두 경로는 Core의 29개 필드 전체 <code>InterOpsEnvelope</code> 와이어 어댑터를 구현한 것이 아니라, <strong>Owner loopback 경계 위에서 동작하는 경량 로컬 HTTP 프로필(compact local profile)</strong>입니다(<a class="wikilink" href="c9.html">C9</a>의 HermesTrace Unix 소켓 전송만 전체 <code>InterOpsEnvelope</code> 스키마를 사용합니다).</p>
 <div class="table-wrap"><table>
@@ -130,7 +130,7 @@ kos_provenance_received_at: &quot;&lt;수신 시각&gt;&quot;</code></pre>
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="architecture.html">구조</a></li><li><a href="glossary.html">용어</a></li><li><a href="c1.html">C1 정리</a></li><li><a href="c3.html">C3 검색</a></li><li><a href="c9.html">C9 학습·Experience</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>be2ab524ecb8870a</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>2c8f483159bfe42e</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

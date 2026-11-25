@@ -1,4 +1,4 @@
-"""Serve only owner-authorized emitted Sites assets, never a workspace tree."""
+"""Serve only owner-authorized emitted Sites assets, never a repository source tree."""
 
 from __future__ import annotations
 

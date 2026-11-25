@@ -36,12 +36,12 @@
 
 | 알고 싶은 사실 | 확인할 자료 |
 |---|---|
-| 사용자에게 제공해야 하는 동작 | 최상위 [기능 명세](../CAPABILITIES.md), [사용자 의도](../../USER_FEATURE_SPEC.md), [시스템 제약](../../OBSIDIAN_VAULT_BLUEPRINT.md) |
+| 사용자에게 제공해야 하는 동작 | 최상위 [기능 명세](docs/CAPABILITIES.md), [사용자 의도](USER_FEATURE_SPEC.md), [시스템 제약](OBSIDIAN_VAULT_BLUEPRINT.md) |
 | 실제 처리 순서와 분기 | `src/knowledgeos/`의 기능 처리기·Owner·실행 엔진 |
 | 팀원 풀·평가 기준·모델·예약 시각 | `config/capabilities/`, `config/roles.json`, `config/jobs.json` |
 | 역할이 받는 지침과 실제 도구 연결 | `roles/`, `roles.py`, `hermes.py` |
-| 설치·실행·장치에서 확인한 범위 | [PROJECT_STATE.md](../../PROJECT_STATE.md) |
-| 어떤 인수 예시가 어디에 연결되는가 | [기능 추적표](../CAPABILITY_TRACE.md) |
+| 설치·실행·장치에서 확인한 범위 | [PROJECT_STATE.md](PROJECT_STATE.md) |
+| 어떤 인수 예시가 어디에 연결되는가 | [기능 추적표](docs/CAPABILITY_TRACE.md) |
 
 명세는 목표 동작의 기준이고 코드는 구현 사실의 근거입니다. 코드를 읽었다는 이유로 명세의 성공 기준을 낮추지 않습니다. 위키는 둘의 대응을 이해시키는 문서이지, 어느 쪽도 대신하는 새 계약이 아닙니다.
 

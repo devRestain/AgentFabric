@@ -18,10 +18,22 @@ from urllib.parse import unquote
 from collections.abc import Callable, Mapping
 from typing import Any
 
-SOURCE_BASE = "docs/wiki"
 ASSETS = Path(__file__).with_name("wiki_assets")
 
 DiagramRenderer = Callable[[dict[str, Any]], str]
+
+
+@dataclass(frozen=True)
+class StateColumn:
+    header: str
+    field: str = ""
+    kind: str = "text"
+
+
+@dataclass(frozen=True)
+class StateTable:
+    record_name: str
+    columns: tuple[StateColumn, ...]
 
 
 @dataclass(frozen=True)
@@ -29,9 +41,15 @@ class SpecificationExtension:
     """Optional Operation-owned acceptance/trace/state adapter; generic wikis need none."""
     capabilities: tuple[str, ...]
     parse_state: Callable[[str, int], Any]
-    acceptance_document: str = "CAPABILITIES"
-    trace_document: str = "TRACE"
-    state_document: str = "STATE"
+    acceptance_document: str
+    trace_document: str
+    state_document: str
+    capability_heading_pattern: re.Pattern[str]
+    acceptance_pattern: re.Pattern[str]
+    state_tables: Mapping[str, StateTable]
+    summary_heading: str | None = None
+    summary_columns: tuple[str, ...] = ()
+    wikilink_label: Callable[[str, str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -44,7 +62,7 @@ class WikiConfig:
     documents: dict[str, tuple[str, str]] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
     public_sources: tuple[str, ...] = ()
-    source_base: str = SOURCE_BASE
+    source_base: str = "."
     extension: SpecificationExtension | None = None
     diagrams: Mapping[str, DiagramRenderer] = field(default_factory=dict)
     purpose_map: tuple[dict[str, str], ...] = ()
@@ -78,16 +96,7 @@ def public_file(config: WikiConfig, relative: str) -> Path:
 def source_href(relative: str) -> str:
     return "../source/" + relative + ".html"
 
-STATE_KINDS = {
-    "goals": "goal",
-    "accepts": "accept",
-    "blockers": "blocker",
-    "decisions": "decision",
-    "evidence": "evidence",
-    "handoff": "handoff",
-}
 CALLOUT_TITLES = {"note": "참고", "tip": "도움말", "warning": "주의", "status": "상태"}
-ACC_RE = re.compile(r"^- \*\*([A-Z]+-\d+)\*\* (.*)$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LIST_RE = re.compile(r"^( *)([-*+]|\d+[.)])\s+(.*)$")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,})\s*([\w-]*)\s*$")
@@ -226,20 +235,20 @@ def load_data(config: WikiConfig) -> Data:
     acc_cap: dict[str, str] = {}
     current = None
     for line in texts[extension.acceptance_document].split("\n"):
-        heading = re.match(r"^## (C\d+) ", line)
+        heading = extension.capability_heading_pattern.match(line)
         if heading:
             current = heading.group(1)
             acceptance[current] = []
             continue
         if line.startswith("## "):
             current = None
-        match = ACC_RE.match(line)
+        match = extension.acceptance_pattern.match(line)
         if match:
             if current is None:
                 raise BuildError(f"acceptance ID {match.group(1)} outside a capability section")
             acceptance[current].append((match.group(1), match.group(2)))
             acc_cap[match.group(1)] = current
-    if sorted(acceptance, key=lambda c: int(c[1:])) != list(extension.capabilities):
+    if set(acceptance) != set(extension.capabilities):
         raise BuildError(
             f"{extension.acceptance_document} sections {sorted(acceptance)} differ from the Operation adapter"
         )
@@ -262,20 +271,25 @@ def load_data(config: WikiConfig) -> Data:
                 raise BuildError(f"{state_doc}: {error}") from error
 
     summary = []
-    _, _, lines = section(
-        texts[extension.acceptance_document], "Capability summary", extension.acceptance_document
-    )
-    for line in lines:
-        if line.startswith("| C"):
+    if extension.summary_heading:
+        _, _, lines = section(
+            texts[extension.acceptance_document], extension.summary_heading, extension.acceptance_document
+        )
+        known_caps = set(extension.capabilities)
+        for line in lines:
+            if not line.startswith("| ") or TABLE_SEP_RE.match(line):
+                continue
             cells = split_cells(line)
-            summary.append(dict(zip(["id", "name", "target", "roles", "writes"], cells)))
+            if cells and cells[0] in known_caps:
+                summary.append(dict(zip(extension.summary_columns, cells)))
     return Data(texts, digests, acceptance, acc_cap, trace, records, summary)
 
 
-def svg_data(data: Data) -> dict:
+def svg_data(data: Data, extension: SpecificationExtension | None = None) -> dict:
+    allowed_names = {table.record_name for table in extension.state_tables.values()} if extension else set()
     records = []
     for record in data.records:
-        if record.name in STATE_KINDS.values():
+        if record.name in allowed_names:
             fields = record.fields
             records.append({
                 "kind": record.name,
@@ -316,7 +330,7 @@ class Site:
         self.config = config
         self.data = data
         self.pages = pages
-        self.svg_data = svg_data(data)
+        self.svg_data = svg_data(data, config.extension)
         self.state_page: dict[str, str] = {}
         self.acc_page: dict[str, str] = {}
         for slug in config.nav_order():
@@ -331,9 +345,14 @@ class Site:
                 for acc, _ in data.acceptance[cap]:
                     self.acc_page.setdefault(acc, slug)
         self.record_page: dict[str, str] = {}
+        record_kind = (
+            {table.record_name: kind for kind, table in config.extension.state_tables.items()}
+            if config.extension is not None
+            else {}
+        )
         for record in data.records:
             record_id = record.fields.get("id")
-            kind = next((k for k, v in STATE_KINDS.items() if v == record.name), None)
+            kind = record_kind.get(record.name)
             if record_id and kind in self.state_page:
                 self.record_page.setdefault(record_id, self.state_page[kind])
 
@@ -371,7 +390,8 @@ class Renderer:
         pages = self.site.pages
         if target.lower() in pages:
             slug = target.lower()
-            default = slug.upper() if re.fullmatch(r"c\d+", slug) else pages[slug].label
+            ext = self.site.config.extension
+            default = ext.wikilink_label(slug, pages[slug].label) if (ext and ext.wikilink_label) else pages[slug].label
         elif target in self.site.data.acc_cap:
             slug = self.site.acc_page.get(target, self.site.data.acc_cap[target].lower())
             anchor, default = anchor or target, target
@@ -626,7 +646,7 @@ class Renderer:
             raise BuildError(f"{self.page.slug}: bad include {arg}")
         title, level, lines = section(self.site.data.texts[doc], key.strip(), doc)
         if ext is not None and doc == ext.acceptance_document:
-            lines = [ACC_RE.sub(lambda m: f"- **[[{m.group(1)}]]** {m.group(2)}", line) for line in lines]
+            lines = [ext.acceptance_pattern.sub(lambda m: f"- **[[{m.group(1)}]]** {m.group(2)}", line) for line in lines]
         rel = self.site.config.documents[doc][0]
         authored_level = self.heading_level
         target = min(authored_level + 1, 6)
@@ -680,43 +700,35 @@ class Renderer:
         return f'<a class="record-ref" href="{esc(self.page_href(page, record_id))}"><code>{esc(record_id)}</code></a>'
 
     def state(self, kind: str) -> str:
-        if kind not in STATE_KINDS:
+        ext = self.site.config.extension
+        table = ext.state_tables.get(kind) if ext is not None else None
+        if table is None:
             raise BuildError(f"{self.page.slug}: unknown state table {kind}")
-        records = [r for r in self.site.data.records if r.name == STATE_KINDS[kind]]
-        columns = {
-            "goals": ["ID", "단계", "상태", "목표"],
-            "accepts": ["ID", "상태", "인수 조건", "근거"],
-            "blockers": ["ID", "상태", "조치", "출처"],
-            "decisions": ["ID", "상태", "결정", "출처"],
-            "evidence": ["ID", "분류", "결과", "관찰", "출처"],
-            "handoff": ["#", "상태", "다음 작업"],
-        }[kind]
+        records = [r for r in self.site.data.records if r.name == table.record_name]
         out = [f'<div class="table-wrap"><table class="state state-{kind}">', "<thead><tr>"]
-        out += [f"<th>{col}</th>" for col in columns]
+        out += [f"<th>{esc(col.header)}</th>" for col in table.columns]
         out.append("</tr></thead><tbody>")
         for number, record in enumerate(records, 1):
             fields = record.fields
-            record_id = fields.get("id") or f"handoff-{number}"
+            record_id = fields.get("id") or f"{kind}-{number}"
             anchor = self.new_id(record_id)
             if anchor != record_id:
                 raise BuildError(f"{self.page.slug}: duplicate state anchor {record_id}")
-            cells = [f'<code>{esc(record_id)}</code>' if fields.get("id") else str(number)]
-            if kind == "goals":
-                cells += [self.badge(fields.get("phase")), self.badge(fields.get("state")), esc(fields.get("action", ""))]
-            elif kind == "accepts":
-                refs = [self.record_link(e) for e in fields.get("evidence", "").split(",") if e]
-                cells += [self.badge(fields.get("state")), esc(fields.get("action", "")), " ".join(refs)]
-            elif kind in {"blockers", "decisions"}:
-                cells += [self.badge(fields.get("state")), esc(fields.get("action", "")), f'<code>{esc(fields.get("source", ""))}</code>']
-            elif kind == "evidence":
-                cells += [
-                    self.badge(fields.get("class")),
-                    self.badge(fields.get("result")),
-                    esc(fields.get("observed", "")),
-                    f'<code>{esc(fields.get("source", ""))}</code>',
-                ]
-            else:
-                cells += [self.badge(fields.get("state")), esc(fields.get("action", ""))]
+            cells = []
+            for col in table.columns:
+                if col.kind == "id":
+                    cells.append(f"<code>{esc(record_id)}</code>")
+                elif col.kind == "index":
+                    cells.append(str(number))
+                elif col.kind == "badge":
+                    cells.append(self.badge(fields.get(col.field)))
+                elif col.kind == "code":
+                    cells.append(f'<code>{esc(fields.get(col.field, ""))}</code>')
+                elif col.kind == "refs":
+                    refs = [self.record_link(e) for e in fields.get(col.field, "").split(",") if e]
+                    cells.append(" ".join(refs))
+                else:
+                    cells.append(esc(fields.get(col.field, "")))
             out.append(f'<tr id="{esc(record_id)}">' + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
         out.append("</tbody></table></div>")
         return "\n".join(out)
@@ -774,7 +786,7 @@ def load_pages(config: WikiConfig) -> dict[str, Page]:
         label = config.labels.get(slug) or re.sub(r"\s*\([^)]*\)\s*$", "", title)
         page = Page(slug, text, title, label, group_of[slug])
         page.state_kinds = set(re.findall(r"^\{\{state:(\w+)\}\}$", text, re.M))
-        page.acc_caps = set(re.findall(r"^\{\{acceptance:(C\d+)\}\}$", text, re.M))
+        page.acc_caps = {cap.strip() for cap in re.findall(r"^\{\{acceptance:([^}]+)\}\}$", text, re.M) if cap.strip()}
         pages[slug] = page
     return pages
 
