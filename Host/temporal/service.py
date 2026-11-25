@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 DIRECTORY = Path(__file__).absolute().parent
+MARKER = ".host-provision.json"
 
 
 def safe(path, directory):
@@ -22,16 +23,16 @@ def safe(path, directory):
 
 def configuration():
     safe(DIRECTORY, True)
-    for name in ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", ".core-bootstrap.json"):
+    for name in ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", MARKER):
         safe(DIRECTORY / name, False)
-    marker = json.loads((DIRECTORY / ".core-bootstrap.json").read_text())
+    marker = json.loads((DIRECTORY / MARKER).read_text())
     root = DIRECTORY.parents[1]
     if marker.get("root") != str(root) or marker.get("component") != "temporal":
         raise ValueError("Service was moved or has unrecognized ownership; rebind explicitly")
     state = root / "States/System/Temporal"
     safe(state, True)
-    safe(state / ".core-bootstrap.json", False)
-    if json.loads((state / ".core-bootstrap.json").read_text()) != marker:
+    safe(state / MARKER, False)
+    if json.loads((state / MARKER).read_text()) != marker:
         raise ValueError("Temporal service and durable State ownership differ")
     safe(state / "postgres", True)
     credentials = state / "credentials.json"

@@ -1,4 +1,4 @@
-"""Optional Core-only provisioning. No service is started by installation."""
+"""Host provisioning for shared Temporal and scoped Hermes. No service is started by installation."""
 from __future__ import annotations
 
 import argparse
@@ -15,10 +15,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hermes_env import hermes_environment, state_directory
+
 HERMES_COMMIT = "bf0203a794a07aac3ff764972ab9087baa4e4f4e"
 HERMES_REPOSITORY = "https://github.com/NousResearch/hermes-agent.git"
 ASSETS = Path(__file__).absolute().parent
-MARKER = ".core-bootstrap.json"
+REPO_ROOT = ASSETS.parent
+MARKER = ".host-provision.json"
+OWNER = "AgentFabric Host provisioning"
 TEMPORAL_FILES = ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", "service.py")
 
 
@@ -36,6 +40,17 @@ def safe_path(path, directory=True):
         fail(f"Refuse conflicting path type: {path}")
 
 
+def validate_repo_root(root):
+    if any(character in str(root) for character in "\n\r\x00"):
+        fail("Repository root must not contain control characters")
+    if not root.is_absolute() or str(root) == "/" or root.resolve() != root:
+        fail("Repository root must be an absolute canonical non-root path without symlink ancestors")
+    safe_path(root)
+    if not root.is_dir():
+        fail(f"Repository root is not a directory: {root}")
+    return root
+
+
 def exact_file(path, expected):
     safe_path(path, directory=False)
     if path.exists() and path.read_bytes() != expected:
@@ -46,7 +61,7 @@ def create_file(path, content, mode=0o600):
     if path.exists():
         return
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    descriptor, temporary = tempfile.mkstemp(prefix=".bootstrap-write-", dir=path.parent)
+    descriptor, temporary = tempfile.mkstemp(prefix=".host-provision-write-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(content)
@@ -66,36 +81,6 @@ def git_output(source, *args, env=None):
     return subprocess.check_output(["git", "-C", str(source), *args], text=True, env=env).strip()
 
 
-def state_directory(component, target):
-    return target.parents[1] / "States/System" / ("Temporal" if component == "temporal" else "Hermes")
-
-
-def hermes_environment(target):
-    state = state_directory("hermes", target)
-    # Deliberately do not inherit provider credentials, Python/uv overrides or user config.
-    env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT") if key in os.environ}
-    env["PATH"] = str(target / "no-system-packages") + os.pathsep + env.get("PATH", os.defpath)
-    env.update({
-        "HOME": str(state / "private-home"),
-        "HERMES_HOME": str(state),
-        "HERMES_RUNTIME_DIR": str(target / "tools"),
-        "XDG_CACHE_HOME": str(target / "cache"),
-        "XDG_CONFIG_HOME": str(state / "private-home/.config"),
-        "XDG_DATA_HOME": str(state / "private-home/.local/share"),
-        "UV_CACHE_DIR": str(target / "cache/uv"),
-        "UV_PYTHON_INSTALL_DIR": str(target / "bootstrap-python"),
-        "UV_PYTHON_BIN_DIR": str(state / "private-home/bin"),
-        "UV_NO_CONFIG": "1",
-        "NPM_CONFIG_CACHE": str(target / "cache/npm"),
-        "NPM_CONFIG_USERCONFIG": str(state / "private-home/.npmrc"),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "PYTHONNOUSERSITE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-    })
-    return env
-
-
 def generated_files(component, target):
     if component == "temporal":
         return {name: (ASSETS / "temporal" / name).read_bytes() for name in TEMPORAL_FILES}
@@ -108,13 +93,13 @@ exec python3 -B "$runtime/launch.py" "$@"
     launcher = """import os
 from pathlib import Path
 import sys
-from bootstrap import hermes_environment
+from hermes_env import hermes_environment
 root = Path(__file__).absolute().parent
 os.execve(str(root / 'hermes-agent/.hermes/bin/hermes'),
           [str(root / 'hermes-agent/.hermes/bin/hermes'), *sys.argv[1:]],
           hermes_environment(root))
 """
-    files = {"bootstrap.py": Path(__file__).read_bytes(), "launch.py": launcher.encode(),
+    files = {"hermes_env.py": (ASSETS / "hermes_env.py").read_bytes(), "launch.py": launcher.encode(),
              "bin/hermes": wrapper.encode()}
     # Upstream PM can auto-repair Linux libatomic through host package managers.
     # Preflight diagnoses missing libraries; these subprocess-local guards forbid repair.
@@ -128,8 +113,7 @@ def receipt(component, root, files):
     digest = hashlib.sha256()
     for name, data in sorted(files.items()):
         digest.update(name.encode() + b"\0" + data + b"\0")
-    digest.update(Path(__file__).read_bytes())
-    return {"owner": "AgentFabric Core optional bootstrap", "component": component,
+    return {"owner": OWNER, "component": component,
             "root": str(root), "recipe_sha256": digest.hexdigest()}
 
 
@@ -139,7 +123,7 @@ def preflight_owned(directory, identity):
     safe_path(marker, directory=False)
     if marker.exists():
         if json.loads(marker.read_text()) != identity:
-            fail(f"Different bootstrap ownership/root/recipe: {directory}")
+            fail(f"Different host provisioning ownership/root/recipe: {directory}")
     elif directory.exists() and any(directory.iterdir()):
         fail(f"Refuse unowned nonempty installation/state: {directory}")
 
@@ -192,16 +176,16 @@ def prerequisites(components):
         required = ("docker",) if component == "temporal" else ("git", "tar")
         for executable in required:
             if not shutil.which(executable):
-                fail(f"Preinstall {executable}; bootstrap never installs host prerequisites")
+                fail(f"Preinstall {executable}; host provisioning never installs host prerequisites")
         if component == "temporal":
             run(["docker", "compose", "version"])
             run(["docker", "info", "--format", "{{.OSType}}"])
         else:
             if platform.system() not in ("Darwin", "Linux") or platform.machine() not in ("arm64", "aarch64", "x86_64", "AMD64"):
-                fail("Hermes bootstrap supports macOS and glibc Linux on arm64/x86_64 only")
+                fail("Hermes provisioning supports macOS and glibc Linux on arm64/x86_64 only")
             if platform.system() == "Linux":
                 if platform.libc_ver()[0] != "glibc":
-                    fail("Hermes bootstrap requires glibc Linux (musl/native Windows are not supported)")
+                    fail("Hermes provisioning requires glibc Linux (musl/native Windows are not supported)")
                 for library in ("libatomic.so.1", "libstdc++.so.6", "libgcc_s.so.1"):
                     try:
                         ctypes.CDLL(library)
@@ -234,23 +218,15 @@ def install_hermes(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True, type=Path, help="Existing absolute Fabric root containing this Core")
     parser.add_argument("--component", choices=("all", "temporal", "hermes"), default="all")
     parser.add_argument("--prepare", action="store_true", help="Materialize private recipes only; no Docker/network/install")
     parser.add_argument("--plan", action="store_true", help="Read-only preflight and readable plan; no dependencies needed")
     args = parser.parse_args()
-    root = args.root
-    if not root.is_absolute() or str(root) == "/" or root.resolve() != root:
-        fail("Fabric root must be an absolute canonical non-root path without symlink ancestors")
-    safe_path(root)
-    if not root.is_dir() or ASSETS.parent != root / "Core":
-        fail("Place Core at the target root/Core and invoke that copy's bootstrap-host.sh")
-    if any(character in str(root) for character in "\n\r\x00"):
-        fail("Fabric root must not contain control characters")
+    root = validate_repo_root(REPO_ROOT)
     components = ("temporal", "hermes") if args.component == "all" else (args.component,)
     selected = []
     for component in components:
-        target = root / ("Services/temporal" if component == "temporal" else "Runtimes/Hermes-runtime")
+        target = root / ("Runtimes/Temporal-runtime" if component == "temporal" else "Runtimes/Hermes-runtime")
         files = generated_files(component, target)
         identity = receipt(component, root, files)
         preflight(component, target, identity, files)
@@ -297,5 +273,5 @@ if __name__ == "__main__":
             fail("Preinstalled Python 3.11+ is required")
         main()
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
-        print(f"bootstrap-host: {error}", file=sys.stderr)
+        print(f"host-provision: {error}", file=sys.stderr)
         raise SystemExit(2)
