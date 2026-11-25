@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>KnowledgeOS 콘솔</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 이동</a>
+<header class="masthead">
+  <span class="brand">KnowledgeOS <small>운영 콘솔</small></span>
+  <span id="health-badge" class="badge s-warn" role="status" aria-live="polite" aria-atomic="true" title="Owner 상태">상태 확인 중</span>
+  <span id="health-observed" class="observed"></span>
+  <button id="health-refresh" class="icon" type="button" aria-label="상태 새로 조회" title="상태 새로 조회">⟳</button>
+</header>
+<section id="health" class="health" aria-label="Owner 상태">
+  <dl id="health-facts" class="facts"></dl>
+  <div id="health-deps" class="chips" aria-label="의존성"></div>
+  <ul id="health-blockers" class="blockers"></ul>
+</section>
+<nav class="tabs" aria-label="보기">
+  <a href="#works" data-tab="works">🗂 작업</a>
+  <a href="#jobs" data-tab="jobs">⏱ 예약</a>
+  <a href="#unknowns" data-tab="unknowns">❓ 결과 불명</a>
+  <a href="#attention" data-tab="attention">⚠ 주의</a>
+  <a href="#notices" data-tab="notices">🔔 알림</a>
+  <a href="#experience" data-tab="experience">📤 Experience</a>
+  <a href="#roles" data-tab="roles">🧭 역할</a>
+  <a href="#requests" data-tab="requests">🧾 요청</a>
+</nav>
+<div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true">관측 전용 화면입니다. 관리 요청은 ExOps 접수를 거치며 자동 재전송하지 않습니다.</div>
+<main id="main" tabindex="-1">
+  <section data-view="works" hidden>
+    <div class="head"><h1>작업</h1><span class="observed" data-observed-for="works"></span><button class="icon" type="button" data-refresh="works" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <div id="works-body"></div>
+  </section>
+  <section data-view="work" hidden>
+    <div class="head"><a class="back" href="#works" aria-label="작업 목록" title="작업 목록">←</a><h1>작업 상세</h1><span class="observed" data-observed-for="work"></span><button class="icon" type="button" data-refresh="work" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <div id="work-body"></div>
+  </section>
+  <section data-view="jobs" hidden>
+    <div class="head"><h1>예약 작업</h1><span class="observed" data-observed-for="jobs"></span><button class="icon" type="button" data-refresh="jobs" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <div id="jobs-body"></div>
+  </section>
+  <section data-view="unknowns" hidden>
+    <div class="head"><h1>결과 불명</h1><span class="observed" data-observed-for="unknowns"></span><button class="icon" type="button" data-refresh="unknowns" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <p class="hint">결과 불명 효과는 자동으로 재시도하지 않습니다. 실제 상태를 직접 확인한 뒤에만 확인 기록을 남기세요.</p>
+    <div id="unknowns-body"></div>
+  </section>
+  <section data-view="attention" hidden>
+    <div class="head"><h1>주의 항목</h1><span class="observed" data-observed-for="attention"></span><button class="icon" type="button" data-refresh="attention" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <p class="hint">Bases로 표현할 수 없는 계산된 항목입니다. 노트 편집은 Obsidian에서 합니다.</p>
+    <div id="attention-body"></div>
+  </section>
+  <section data-view="notices" hidden>
+    <div class="head"><h1>알림 기록</h1><span class="observed" data-observed-for="notices"></span><button class="icon" type="button" data-refresh="notices" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <div id="notices-body"></div>
+  </section>
+  <section data-view="experience" hidden>
+    <div class="head"><h1>Experience outbox</h1><span class="observed" data-observed-for="experience"></span><button class="icon" type="button" data-refresh="experience" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <p class="hint">로컬 관측은 미평가 SourceEvent만 보관합니다. Candidate 생성이나 외부 전달을 뜻하지 않습니다.</p>
+    <div id="experience-body"></div>
+  </section>
+  <section data-view="roles" hidden>
+    <div class="head"><h1>역할 · profile · 학습 기록</h1><span class="observed" data-observed-for="roles"></span><button class="icon" type="button" data-refresh="roles" aria-label="새로 조회" title="새로 조회">⟳</button></div>
+    <div id="roles-body"></div>
+  </section>
+  <section data-view="requests" hidden>
+    <div class="head"><h1>관리 요청 결과</h1></div>
+    <p class="hint">이 화면에서 보낸 요청입니다(새로고침하면 지워집니다). 접수됨 → 적용됨 또는 결과 불명 순으로 표시합니다.</p>
+    <div id="requests-body"></div>
+  </section>
+</main>
+<footer>로컬 Owner의 관측값만 표시합니다. 문서 작업은 Obsidian에서 합니다.</footer>
+</body>
+</html>
