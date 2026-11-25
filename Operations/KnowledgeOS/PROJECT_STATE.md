@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=blocked
-/checkpoint revision=c25acbd dirty=true updated=2026-11-24T18:03:48Z
+/checkpoint revision=1ad38db dirty=true updated=2026-11-25T09:19:16Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -19,6 +19,7 @@
 /goal phase=history id=KNOWLEDGEOS_EXISTING_GIT_DELIVERY_AND_PHONE_IMPORT state=cancelled action="Supersede the prior five Shortcut phone import plan after the owner import failed without reopening it or claiming a pass"
 /goal phase=current id=KNOWLEDGEOS_MOBILE_AUTOMATION_REWRITE state=blocked action="Deliver the three locally signed Shortcut clients with native metadata and artifact integrity proven while awaiting owner iPhone validation"
 /goal phase=history id=KNOWLEDGEOS_NATIVE_REFERENCE_ACQUISITION state=complete action="Inspect unexecuted owner exports and resolve explicit KnowledgeHub entities changed-file filtering path review and commit-all-modified fields"
+/goal phase=history id=KNOWLEDGEOS_VAULT_USABILITY_REDESIGN state=complete action="Rework templates capture names Bases visuals and Mac and phone Note Toolbars for inline-title use while preserving view names filters and Owner policy"
 /goal phase=next id=KNOWLEDGEOS_THREE_SHORTCUT_PHONE_VALIDATION state=planned action="Transfer the three signed clients capture receiver and phone configuration through the owner selected route and validate actual iPhone import and execution"
 /decision id=D_SPEC_REBASE state=accepted action="Use USER_FEATURE_SPEC OBSIDIAN_VAULT_BLUEPRINT and docs/CAPABILITIES as the living specification with spec governance in Blueprint section zero" source=user_request
 /decision id=D_SPEC_ORGANIZATION state=accepted action="Keep Director Manager teammate Officer and EvalOfficer roles with exclusive responsibilities one Hermes profile per model role a minimal invocation Thin Client community plugins browser and CLI management manual and automatic standardization and mobile follow ups" source=user_request
@@ -317,4 +318,16 @@
 /decision id=D_CORE_0240_SOURCE_REPIN state=accepted action="Adopt Core 0.24.0 source pins in config/core-adoption.json on 2026-11-25 without live Runtime or State activation" source=user_request
 /decision id=D_RUNTIME_PATH_CONVENTION_20261125 state=accepted action="Adopt Core host_layout runtime path Runtimes/knowledgeos-runtime/ on 2026-11-25 and re-materialize the live host Runtime formerly at Runtimes/knowledgeos/ there on the next owner-approved activation without live change now" source=user_request
 /blocker id=B_THREE_SHORTCUT_PHONE_VALIDATION state=open action="Obtain owner transfer import and actual iPhone observations for all three replacement clients without treating static metadata or signing as device execution" source=user_request
+/decision id=D_VAULT_USABILITY_REDESIGN state=accepted action="Use inline titles without template title properties keep capture time only in created place all toolbars below properties with five Mac and four phone items and fix phone Pull and Push as direct run-shortcut buttons" source=user_request
+/scope id=S_VAULT_USABILITY_REDESIGN state=in action="Edit eight templates QuickAdd capture naming CaptureNote naming five Bases shared CSS copies both Note Toolbar profiles phone inline title and five guides"
+/accept id=KNOWLEDGEOS_VAULT_USABILITY_REDESIGN.TOOLBARS state=pass action="Place seven Mac toolbars at most five items and nine phone toolbars at most four items below properties with resolving targets and fixed Pull Push URIs" evidence=E_USABILITY_TOOLBAR_CONFIG
+/accept id=KNOWLEDGEOS_VAULT_USABILITY_REDESIGN.TEMPLATES_CAPTURE state=pass action="Remove template title properties and time digits from capture names while passing template capture daily and receiver tests" evidence=E_USABILITY_TESTS
+/accept id=KNOWLEDGEOS_VAULT_USABILITY_REDESIGN.BASES state=pass action="Add evaluated badge and cover formulas cards and grouping without changing view names or filters" evidence=E_USABILITY_BASES
+/accept id=KNOWLEDGEOS_VAULT_USABILITY_REDESIGN.MAC_RENDER state=pass action="Observe actual Mac Obsidian toolbars below properties and rendered Base cards" evidence=E_USABILITY_MAC_RENDER
+/evidence id=E_USABILITY_TOOLBAR_CONFIG class=artifact result=pass source=../../Tmp/knowledgehub-usability-20261125/check_toolbars.py observed="Check all Mac and phone toolbars at props with expected labels resolving commands files and choices unchanged root settings no Sync menu or zk-prefixer and byte-identical reference profile"
+/evidence id=E_USABILITY_TESTS class=runtime result=pass source="make test TESTS=tests/test_c2_standardize.py tests/test_c12_daily.py tests/test_c5_stewardship.py tests/test_mobile_capture.py" observed="Pass 52 canonical container tests including STD-7 template conformance DAY-5 Review Base queues and readable capture names with sanitization caps fallbacks and collision suffixes"
+/evidence id=E_USABILITY_BASES class=semantic result=pass source="../../Tmp/knowledgehub-usability-20261125/check_bases.py;obsidian base:query" observed="Match original base and view filters and view names and evaluate all 21 views in Obsidian 1.13.7 with Korean badges and property display names"
+/evidence id=E_USABILITY_MAC_RENDER class=device result=pass source=../../Tmp/knowledgehub-usability-20261125/shots observed="Observe Knowledge Home toolbars at props with five expected labels and a colored Knowledge card in actual Mac Obsidian then restore the daily note and focus emulation"
+/evidence id=E_USABILITY_PHONE_DEVICE class=device result=not_run source=../../Vaults/KnowledgeHub/.obsidian-phone observed="Leave iPhone toolbar rendering phone QuickAdd capture inline titles Base cards and Shortcuts URI behavior unverified"
+/evidence id=E_USABILITY_REMOTE class=deployment result=not_run source=../../Vaults/KnowledgeHub observed="Leave Vault Git push Sites PR merge and production deployment unrun"
 /handoff state=blocked action="Transfer the three local signed clients capture receiver and phone configuration through the owner selected route then validate the iPhone cases without assuming remote delivery or starting Owner"
