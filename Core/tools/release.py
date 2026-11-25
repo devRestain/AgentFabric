@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Verify (default) or freeze (--write) Core/release/manifest.json.
 
+Usage: python3 Core/tools/release.py [--write]
+
 The payload, digest inputs and same-version rule follow
 Core/contracts/catalog.json:digest_policy.
 """
@@ -10,7 +12,7 @@ import json
 import sys
 from pathlib import Path
 
-CORE = Path(__file__).resolve().parents[1] / "Core"
+CORE = Path(__file__).resolve().parents[1]
 
 
 def build_manifest():
@@ -39,27 +41,46 @@ def build_manifest():
     return CORE / policy["manifest_path"], manifest
 
 
+def encode(manifest):
+    return (json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def mismatch(actual, manifest):
+    """Describe how the frozen manifest bytes differ from the current payload."""
+    frozen = json.loads(actual) if actual is not None else {}
+    old = {f["path"]: f["sha256"] for f in frozen.get("files", [])}
+    new = {f["path"]: f["sha256"] for f in manifest["files"]}
+    changed = sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p))
+    return (f"manifest mismatch for {manifest['core_release_version']}: "
+            f"{', '.join(changed) or 'manifest metadata or formatting'}")
+
+
+def verified():
+    """Return the frozen manifest and its bytes; exit when the payload differs."""
+    path, manifest = build_manifest()
+    expected = encode(manifest)
+    actual = path.read_bytes() if path.is_file() else None
+    if actual != expected:
+        sys.exit(mismatch(actual, manifest))
+    return manifest, expected
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--write", action="store_true",
                         help="freeze the manifest for the catalog's core_release_version")
     args = parser.parse_args()
     path, manifest = build_manifest()
     version = manifest["core_release_version"]
-    expected = (json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+    expected = encode(manifest)
     actual = path.read_bytes() if path.is_file() else None
     if actual != expected:
-        frozen = json.loads(actual) if actual is not None else {}
-        if args.write:
-            if frozen.get("core_release_version") == version:
-                sys.exit(f"{version} is already frozen with different bytes; bump core_release_version")
-            path.write_bytes(expected)
-        else:
-            old = {f["path"]: f["sha256"] for f in frozen.get("files", [])}
-            new = {f["path"]: f["sha256"] for f in manifest["files"]}
-            changed = sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p))
-            sys.exit(f"manifest mismatch for {version}: "
-                     f"{', '.join(changed) or 'manifest metadata or formatting'}")
+        if not args.write:
+            sys.exit(mismatch(actual, manifest))
+        if actual is not None and json.loads(actual).get("core_release_version") == version:
+            sys.exit(f"{version} is already frozen with different bytes; bump core_release_version")
+        path.write_bytes(expected)
     print(f"core_release_version {version}")
     print(f"files {len(manifest['files'])}")
     print(f"release_digest {manifest['release_digest']}")

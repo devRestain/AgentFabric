@@ -4,7 +4,7 @@
 
 - Treat `common.generated.json` as the generated view of `contracts/catalog.json:semantic_bundle`.
 - Use the Korean README to locate the common terms, relations, dimensions, and authoring boundaries.
-- Keep this directory limited to static common meaning and its usage guidance.
+- Keep this directory limited to common meaning and its usage guidance.
 
 ## Use the common meanings
 
@@ -17,6 +17,6 @@
 ## Maintain the view
 
 - Change common definitions in the catalog rather than editing the generated view.
-- Regenerate this projection and its ownership entry outside Core, from tooling in the monorepo `Validation/` directory; no ontology generator is currently maintained.
-- Verify projection bytes against the catalog before freezing the static release.
+- Regenerate this projection and its ownership entry with tooling in `../tools/`; no ontology generator is currently maintained.
+- Verify projection bytes against the catalog before freezing the release.
 - Record implementation and verification progress in the owning project state rather than in this directory.

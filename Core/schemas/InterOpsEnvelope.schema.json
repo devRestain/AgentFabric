@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:InterOpsEnvelope:0.22.0",
+  "$id": "urn:agentfabric:core:schema:InterOpsEnvelope:0.23.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -432,7 +432,7 @@
       }
     },
     "core_version": {
-      "const": "0.22.0",
+      "const": "0.23.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -653,7 +653,7 @@
       }
     },
     "schema_version": {
-      "const": "0.22.0",
+      "const": "0.23.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -786,9 +786,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.22.0",
+    "catalog_version": "0.23.0",
     "owner": "Core",
-    "release_version": "0.22.0",
+    "release_version": "0.23.0",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

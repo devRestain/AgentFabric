@@ -15,6 +15,6 @@
 
 ## Maintain derived output
 
-- Regenerate schemas from the catalog with tooling maintained in the monorepo `Validation/` directory, outside Core; no schema generator is currently maintained, and a release-only bump replaces version pins mechanically.
+- Regenerate schemas from the catalog with tooling in `../tools/`; no schema generator is currently maintained, and a release-only bump replaces version pins mechanically.
 - Preserve the exact generated inventory and remove stale schema types only through a versioned catalog revision.
 - Do not edit generated schema fields, constraints, IDs, or metadata by hand.

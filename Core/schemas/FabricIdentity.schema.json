@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:FabricIdentity:0.22.0",
+  "$id": "urn:agentfabric:core:schema:FabricIdentity:0.23.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Stable fabric identity; membership alone never grants permission",
@@ -35,9 +35,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.22.0",
+    "catalog_version": "0.23.0",
     "owner": "Core",
-    "release_version": "0.22.0",
+    "release_version": "0.23.0",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

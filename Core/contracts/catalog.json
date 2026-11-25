@@ -1,21 +1,21 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "catalog_version": "0.22.0",
-  "core_release_version": "0.22.0",
+  "catalog_version": "0.23.0",
+  "core_release_version": "0.23.0",
   "capsule_contract_version": "2.0.0",
-  "schema_bundle_version": "0.22.0",
-  "python_binding_version": "0.22.0",
+  "schema_bundle_version": "0.23.0",
+  "python_binding_version": "0.23.0",
   "resource_binding_api_version": "0.3.0",
   "host_binding_api_version": "0.3.0",
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
   "supported_combinations": [
     {
-      "core_release": "0.22.0",
+      "core_release": "0.23.0",
       "capsule_contract": "2.0.0",
-      "schema_bundle": "0.22.0",
+      "schema_bundle": "0.23.0",
       "semantic_bundle": "0.7.1",
-      "python_binding": "0.22.0",
+      "python_binding": "0.23.0",
       "resource_binding_api": "0.3.0",
       "host_binding_api": "0.3.0"
     }
@@ -219,8 +219,7 @@
       "AGENTS.md",
       "README.md",
       "docs",
-      "bootstrap-host.sh",
-      "bootstrap",
+      "tools",
       "contracts/catalog.json",
       "contracts/source_ownership.json",
       "schemas",
@@ -10825,21 +10824,61 @@
     "duplicate_object_keys": "reject_at_wire_parser"
   },
   "seed_profile": {
-    "kind": "static_contract_seed",
+    "kind": "operation_seed",
     "requires_running_core": false,
-    "requires_python": false,
     "requires_docker": false,
-    "optional_behavior": "scoped_pinned_host_bootstrap",
+    "reading_requires_tooling": false,
+    "tooling": {
+      "directory": "tools",
+      "language": "python>=3.12_standard_library_only",
+      "release": "tools/release.py",
+      "operation_seed": "tools/seed.py",
+      "operation_seed_commands": ["new", "check", "pin"],
+      "project_state": "tools/project_state.py"
+    },
     "operation_implementation_owner": "each_operation",
     "project_meaning": "work_context_within_one_operation",
     "top_level_projects_directory": "withdrawn",
-    "verification_location": "monorepo_Validation_directory_outside_seed",
     "reference_python_binding": "not_currently_maintained",
-    "environment_definition": "portable_static_AgentFabric_environment_and_Operation_Capsule_contract_layer",
-    "document_templates": "adopted_Operation_starters_only"
+    "environment_definition": "portable_AgentFabric_environment_and_Operation_Capsule_contract_layer_with_Operation_seed",
+    "operation_structure": {
+      "name_pattern": "^[A-Z][A-Za-z0-9]*$",
+      "id_pattern": "^[a-z][a-z0-9-]*$",
+      "default_id": "lowercase_operation_name",
+      "template_placeholders": "@OPERATION_ID@_@OPERATION_NAME@_@CREATED_AT@_and_uppercased_adoption_pin_names",
+      "operation_files": [
+        {"path": "README.md", "template": "operation.README.md.in"},
+        {"path": "AGENTS.md", "template": "operation.AGENTS.md.in"},
+        {"path": "PROJECT_STATE.md", "template": "operation.PROJECT_STATE.md.in"},
+        {"path": "config/core-adoption.json", "template": "operation.core-adoption.json.in"}
+      ],
+      "site_files": [
+        {"path": "site.json", "template": "site.json.in"},
+        {"path": "_source/index.md", "template": "site.index.md.in"},
+        {"path": "_source/status.md", "template": "site.status.md.in"}
+      ],
+      "registration": {"path": "Sites/sites.json", "list": "operations"},
+      "forbidden_component_files": [".gitignore", ".gitattributes"],
+      "adoption": {
+        "path": "config/core-adoption.json",
+        "pins": [
+          "core_release_version",
+          "core_digest",
+          "core_manifest_sha256",
+          "schema_version",
+          "semantic_package_id",
+          "semantic_version",
+          "semantic_digest"
+        ]
+      },
+      "optional_templates": [
+        "ontology.README.md.in",
+        "ontology.AGENTS.md.in"
+      ]
+    }
   },
   "host_layout": {
-    "version": "2.0.0",
+    "version": "2.1.0",
     "provided_by": "AgentFabric_monorepo_checkout",
     "core_location": "Core",
     "directories": [
@@ -10852,12 +10891,17 @@
     "machine_owned_directories": ["States", "Vaults", "Runtimes", "Tmp"],
     "machine_owned_contents": "never_tracked",
     "operation_paths": {
-      "source": "Operations/<operation_id>",
+      "source": "Operations/<OperationName>",
+      "site": "Sites/<operation_id>",
       "runtime": "Runtimes/<operation_id>-runtime",
       "state": "States/Operations/<operation_id>",
       "work": "States/Operations/<operation_id>/work",
       "artifact": "States/Operations/<operation_id>/artifacts",
       "exchange": "States/Operations/<operation_id>/exchange"
+    },
+    "system_paths": {
+      "runtime": "Runtimes/<Subsystem>-runtime",
+      "state": "States/System/<Subsystem>"
     },
     "public_path_policy": "keep_physical_paths_in_owner_trusted_configuration_only"
   },
@@ -10944,13 +10988,14 @@
   },
   "architecture_contract": {
     "core": {
-      "role": "portable_static_environment_and_Capsule_contract_layer",
+      "role": "portable_environment_and_Capsule_contract_layer_and_Operation_seed",
       "owns": [
         "common_contracts",
         "generated_schemas",
         "generated_common_semantic_view",
         "authoring_guidance",
-        "adopted_Operation_document_templates"
+        "Operation_seed_templates",
+        "Operation_seed_and_contract_verification_tooling"
       ],
       "implementation_owner": "contract_responsible_owner",
       "usability": "smallest_usable_owner_workflow_before_optional_machinery",
@@ -10997,7 +11042,6 @@
       },
       "vault": "independently_governed_durable_knowledge",
       "shared_discord": {
-        "definition_location": "Services",
         "host_service_owns": [
           "client",
           "credentials",
@@ -11053,16 +11097,6 @@
       "canonical_writer": "prevent_duplicate_activation_and_preserve_unresolved_fences_until_owner_reconciliation",
       "approval": "preserve_history_and_revalidate_current_target_policy_and_binding_before_effects",
       "active_Temporal_history": "not_transferred_by_Operation_folder_copy_drain_quiesce_or_rebind_service"
-    },
-    "bootstrap": {
-      "definition": "Optional pinned helper to prepare an AgentFabric host without granting Operation authority",
-      "entrypoint": "bootstrap-host.sh",
-      "recipes_and_pins": "bootstrap",
-      "scope": "explicitly_selected_host_owned_Temporal_PostgreSQL_and_directory_scoped_Hermes_dependencies",
-      "durable_host_state": "Temporal_database_and_credentials_under_States/System/Temporal_Hermes_home_and_profile_under_States/System/Hermes",
-      "reconstructable_runtime": "Hermes_tools_and_caches_under_Runtimes/Hermes-runtime",
-      "default": "installation_without_service_start_or_Operation_adoption",
-      "preservation": "no_live_Operation_State_Vault_credentials_global_shell_or_existing_service_changes"
     },
     "documentation": {
       "maintained_readme": "Korean_human_readable",
@@ -11191,18 +11225,12 @@
         "user_notes",
         "frozen_history"
       ],
-      "operation_starters": [
-        "templates/operation.README.md.in",
-        "templates/operation.AGENTS.md.in",
-        "templates/operation.PROJECT_STATE.md.in",
-        "templates/ontology.README.md.in",
-        "templates/ontology.AGENTS.md.in"
-      ]
+      "operation_templates": "seed_profile.operation_structure"
     },
-    "temporary_workspace": {
+    "temporary_work": {
       "location": "Tmp",
       "version_control": "contents_never_tracked",
-      "maintained_generators_and_verifiers": "monorepo_Validation_directory",
+      "maintained_generators_and_verifiers": "Core_tools_directory_or_owning_component",
       "uses": [
         "non_Operation_drafts",
         "notes",
@@ -11218,7 +11246,7 @@
       "requires_registration": false,
       "requires_per_folder_documents_or_state": false,
       "requires_Tmp_specific_approval_or_prevalidation": false,
-      "scope_and_container_policy": "inherit_existing_workspace_rules",
+      "scope_and_container_policy": "inherit_existing_repository_and_container_rules",
       "promotion": "move_accepted_results_to_maintained_owner",
       "retention": "no_automatic_Operation_history_policy_for_drafts"
     },
@@ -11412,7 +11440,7 @@
     "version": "1.2.0",
     "definition": "Each Operation owns its human and external-client boundary for direct work, control, observation, and permitted outbound exports",
     "authority_owner": "target_Operation",
-    "transport_owner": "host_Services_only_for_connections_credentials_rate_limits_and_trusted_ingress",
+    "transport_owner": "host_only_for_connections_credentials_rate_limits_and_trusted_ingress",
     "separate_from": "InterOps_Operation_to_Operation_request_admission",
     "ingress": {
       "accepted_origins": "owner_selected_CLI_Web_native_or_authenticated_external_clients",

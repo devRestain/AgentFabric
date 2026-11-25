@@ -2,8 +2,9 @@
 
 ## Definition and contents
 
-- Use this directory for explanations that help an agent adopt the static seed.
-- Use `HOST_LAYOUT.md` for the monorepo directory layout and optional host bootstrap.
+- Use this directory for explanations that help an agent adopt the Core seed.
+- Use `HOST_LAYOUT.md` for the monorepo directory layout.
+- Use `OWNERSHIP_AND_PORTABILITY.md` for detachable owner State, host Runtime, shared services, independent Vaults, and portability.
 - Use `OPERATION_AUTHORING.md` for domain ownership, Capsule responsibilities, and progressive implementation.
 - Use `OPERATION_STATE.md` for the minimal document-role model and existing project_state_v1 grammar, without adding parallel coordination ledgers or runtime State authority.
 - Use `COMMON_PORTS.md` for adapter seams, retained State, durable admission, and recovery promises.
@@ -17,6 +18,7 @@
 - Resolve private host configuration separately from public protocol records.
 - Assign concrete implementation choices to the owning Operation and record evidence at that boundary.
 - Distinguish setup instructions and static examples from observations of an installed or deployed system.
+- Keep host provisioning instructions in the top-level `Host/`, not in these guides.
 - Explain the mandatory Sites wiki and optional implemented usage/status/console without turning presentation into State/effect authority.
 - Describe the selected local-upstream/Tailscale Serve private-tailnet profile plainly; do not mandate extra login/token machinery or enable Funnel/external exposure.
 
@@ -29,5 +31,4 @@
 
 ## Apply the environment model
 
-- Use `OWNERSHIP_AND_PORTABILITY.md` for detachable owner State, host Runtime, shared services, independent Vaults, and optional pinned bootstrap.
-- Refer Operation authors to adopted document starters and the separate optional bootstrap helper without making provisioning a Core adoption prerequisite.
+- Refer Operation authors to `tools/seed.py` and `templates/` without making host provisioning a Core adoption prerequisite.

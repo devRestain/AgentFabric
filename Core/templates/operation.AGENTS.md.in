@@ -29,6 +29,7 @@
 ## Use the contracts
 
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work.
+- Keep the exact Core pins in `config/core-adoption.json`; adopt a new Core release only by owner decision with `python3 Core/tools/seed.py pin @OPERATION_NAME@`.
 - Keep one root `PROJECT_STATE.md` as this Operation's sole authored coordination truth under Core `docs/OPERATION_STATE.md`; use existing goals/handoff, decisions/scope, acceptance/evidence and blockers instead of mandatory parallel ledgers.
 - Keep evidence artifacts optional and referenced; any status projection is generated/read-only with source, source_revision, observed_at and availability, never another authored status authority.
 - Keep specifications as behavior, AGENTS as instructions, README/wiki as explanation and durable runtime State as separate domain/execution authority.
@@ -47,6 +48,12 @@
 - Check the affected trust or effect boundary at use time instead of requiring unrelated full-tree freshness or a manual gate.
 - Keep current guidance, source, and evidence in operative paths; retire superseded guidance and rebuildable inactive material from those paths.
 - Preserve owner knowledge, active pins, and unresolved outcomes whenever retiring or rebuilding other material.
-- Use workspace `Tmp/` freely for unrelated drafts, experiments, and intermediate verification; its contents are never tracked.
+- Use `Tmp/` scratch space freely for unrelated drafts, experiments, and intermediate verification; never cite it from tracked files.
 - Keep README documentation in Korean and agent guidance and machine state in English.
 - Record actual checks and leave unconfigured runtime, migration, service, and host behavior unclaimed.
+
+## Verify
+
+- From the repository root, run `make check` and `python3 Core/tools/seed.py check @OPERATION_NAME@` (seeded files, `PROJECT_STATE.md`, Core pins, Sites linkage).
+- After changing an exported source or wiki source, run `make -C Sites build OPERATION=@OPERATION_ID@` and `make -C Sites check OPERATION=@OPERATION_ID@`, and keep source and generated output together.
+- Run `git diff --check`, and report every unrun check.
