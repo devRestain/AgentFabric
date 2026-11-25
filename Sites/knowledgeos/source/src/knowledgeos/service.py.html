@@ -1,0 +1,149 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/service.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/service.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>9941636f62224974ca9fe32c99461dd23ab3550cd7cb4dea7e9319c539a66aef</code></p><pre><code>&quot;&quot;&quot;Owner LaunchAgent (``knowledgeos install service``; Blueprint §3.3, capability C11).
+
+The Owner runs on the host because it spawns ``hermes`` itself. This module installs it as an
+on-demand macOS user service: the plist is loaded into ``gui/&lt;uid&gt;`` but neither runs at load
+nor restarts (``RunAtLoad`` and ``KeepAlive`` false). The Obsidian Thin Client starts and stops
+it with ``launchctl kickstart`` / ``kill``, so the Owner outlives Obsidian.
+
+launchd gives the service only a minimal environment, so ``PATH`` (the Hermes binary directory
+first), ``HERMES_HOME`` and ``PYTHONPATH`` (this source tree, as the Hermes adapter uses) are
+written into the plist. Credentials are never written.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import contextlib
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .config import OwnerConfig
+from .hermes import host_from_config
+
+LABEL = &quot;com.agentfabric.knowledgeos.owner&quot;
+LABEL_PATTERN = re.compile(r&quot;[A-Za-z0-9][A-Za-z0-9._-]*&quot;)
+SYSTEM_PATH = (&quot;/usr/bin&quot;, &quot;/bin&quot;, &quot;/usr/sbin&quot;, &quot;/sbin&quot;)
+SOURCE_PARENT = str(Path(__file__).resolve().parents[1])
+LAUNCHCTL_TIMEOUT = 60.0
+# ``launchctl bootout`` of a service that is not loaded: 3 (no such process) or 113 (service not found).
+NOT_LOADED = (3, 113)
+
+
+class ServiceError(Exception):
+    pass
+
+
+def default_plist(label: str) -&gt; Path:
+    return Path.home() / &quot;Library&quot; / &quot;LaunchAgents&quot; / f&quot;{label}.plist&quot;
+
+
+def _path_entries(binary: str | None) -&gt; list[str]:
+    entries: list[str] = []
+    if binary:
+        expanded = os.path.expanduser(binary)
+        located = expanded if os.path.isabs(expanded) else shutil.which(expanded)
+        if located:
+            entries.append(os.path.dirname(os.path.abspath(located)))
+    entries += os.environ.get(&quot;PATH&quot;, &quot;&quot;).split(os.pathsep)
+    entries += SYSTEM_PATH
+    return list(dict.fromkeys(entry for entry in entries if os.path.isabs(entry)))
+
+
+def build_plist(config: OwnerConfig, config_path: Path, label: str) -&gt; dict[str, Any]:
+    host = host_from_config(config)
+    logs = config.runtime / &quot;logs&quot;
+    environment = {
+        &quot;PATH&quot;: os.pathsep.join(_path_entries(host.binary if host else None)),
+        &quot;PYTHONPATH&quot;: SOURCE_PARENT,
+    }
+    if host is not None:
+        environment[&quot;HERMES_HOME&quot;] = str(host.home)
+    elif os.environ.get(&quot;HERMES_HOME&quot;):
+        environment[&quot;HERMES_HOME&quot;] = str(Path(os.environ[&quot;HERMES_HOME&quot;]).expanduser().absolute())
+    return {
+        &quot;Label&quot;: label,
+        &quot;ProgramArguments&quot;: [
+            os.path.abspath(sys.executable), &quot;-m&quot;, &quot;knowledgeos.cli&quot;, &quot;serve&quot;, &quot;--config&quot;, str(config_path),
+        ],
+        &quot;RunAtLoad&quot;: False,
+        &quot;KeepAlive&quot;: False,
+        &quot;ProcessType&quot;: &quot;Interactive&quot;,
+        &quot;StandardOutPath&quot;: str(logs / &quot;owner.out.log&quot;),
+        &quot;StandardErrorPath&quot;: str(logs / &quot;owner.err.log&quot;),
+        &quot;EnvironmentVariables&quot;: environment,
+    }
+
+
+def _write_plist(path: Path, document: dict[str, Any]) -&gt; None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f&quot;.{path.name}.&quot;)
+    try:
+        with os.fdopen(descriptor, &quot;wb&quot;) as stream:
+            stream.write(plistlib.dumps(document))
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def _launchctl(argv: list[str]) -&gt; dict[str, Any]:
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=LAUNCHCTL_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        return {&quot;argv&quot;: argv, &quot;returncode&quot;: None, &quot;output&quot;: f&quot;{type(error).__name__}: {error}&quot;}
+    return {&quot;argv&quot;: argv, &quot;returncode&quot;: done.returncode, &quot;output&quot;: (done.stdout + done.stderr).strip()}
+
+
+def install(
+    config: OwnerConfig,
+    config_path: Path,
+    *,
+    label: str = LABEL,
+    plist: Path | None = None,
+    dry_run: bool = False,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Write the plist, then replace any loaded service of this label with the new definition.
+
+    The service ends loaded and not running. ``dry_run`` reports the plist and ``launchctl``
+    argv without writing or invoking anything.
+    &quot;&quot;&quot;
+    if not LABEL_PATTERN.fullmatch(label):
+        raise ServiceError(f&quot;invalid launchd label {label!r}&quot;)
+    document = build_plist(config, config_path, label)
+    path = Path(plist).expanduser().resolve() if plist else default_plist(label)
+    domain = f&quot;gui/{os.getuid()}&quot;
+    steps = [[&quot;launchctl&quot;, &quot;bootout&quot;, f&quot;{domain}/{label}&quot;], [&quot;launchctl&quot;, &quot;bootstrap&quot;, domain, str(path)]]
+    report: dict[str, Any] = {
+        &quot;target&quot;: &quot;service&quot;, &quot;dry_run&quot;: dry_run, &quot;ok&quot;: True, &quot;label&quot;: label,
+        &quot;plist_path&quot;: str(path), &quot;plist&quot;: document, &quot;launchctl&quot;: [{&quot;argv&quot;: argv} for argv in steps],
+    }
+    if dry_run:
+        return report
+    if shutil.which(&quot;launchctl&quot;) is None:
+        raise ServiceError(&quot;installing the Owner service needs launchctl on PATH (macOS)&quot;)
+    os.makedirs(config.runtime / &quot;logs&quot;, mode=0o700, exist_ok=True)
+    _write_plist(path, document)
+    bootout = _launchctl(steps[0])
+    report[&quot;launchctl&quot;] = [bootout]
+    report[&quot;was_loaded&quot;] = bootout[&quot;returncode&quot;] == 0
+    if bootout[&quot;returncode&quot;] != 0 and bootout[&quot;returncode&quot;] not in NOT_LOADED:
+        report[&quot;ok&quot;] = False
+        return report
+    bootstrap = _launchctl(steps[1])
+    report[&quot;launchctl&quot;].append(bootstrap)
+    report[&quot;loaded&quot;] = report[&quot;ok&quot;] = bootstrap[&quot;returncode&quot;] == 0
+    return report</code></pre></main></body></html>

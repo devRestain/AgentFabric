@@ -1,0 +1,1076 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/owner.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/owner.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e235920ec9de0bf2c13baf93671624e91fa58470fc81c32904d3b12ca1b7773b</code></p><pre><code>&quot;&quot;&quot;The Owner: admission, State, snapshots, effects, notices and read APIs (Blueprint §4.1, §6).
+
+``Owner.submit`` commits an idempotent receipt and answers at once; a worker thread then
+runs the static Director (``Director.admit``), creates the Work with its snapshotted
+inputs and hands it to the single engine. Capability behavior comes from the modules in
+``knowledgeos.capabilities``; declarations come from the catalog.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import logging
+import re
+import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any, NoReturn
+
+from . import core_records, roles, semantic, system_one
+from .capabilities import Done, Refused, WorkDraft, build_registry
+from .catalog import Catalog
+from .config import OwnerConfig
+from .engine import Engine
+from .policy import effective, strictest
+from .roles import RoleRunner
+from .search import Doc, SearchIndex
+from .store import NAME_RE, Store
+from operationkit.canonical import digest
+
+from .util import Clock, iso, new_id
+from .vault import Vault, VaultPathError
+
+log = logging.getLogger(&quot;knowledgeos.owner&quot;)
+
+RECEIPT_FIELDS = (&quot;request_id&quot;, &quot;command&quot;, &quot;actor&quot;, &quot;received_at&quot;, &quot;status&quot;, &quot;work_id&quot;, &quot;outcome&quot;, &quot;notice&quot;)
+TERMINAL = (&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;refused&quot;, &quot;cancelled&quot;, &quot;unknown&quot;)
+ACTOR_RE = re.compile(r&quot;^(user/local|schedule/[a-z][a-z0-9_-]{0,63}|operation/[a-z][a-z0-9_.-]{0,63})$&quot;)
+ORIGINS = {&quot;user&quot;: &quot;user&quot;, &quot;schedule&quot;: &quot;schedule&quot;, &quot;operation&quot;: &quot;gateway&quot;}
+PARAM_TYPES: dict[str, type | tuple[type, ...]] = {
+    &quot;string&quot;: str,
+    &quot;boolean&quot;: bool,
+    &quot;integer&quot;: int,
+    &quot;array&quot;: list,
+    &quot;object&quot;: dict,
+}
+TARGET_PROBLEMS = {
+    &quot;deny&quot;: &quot;ai_policy deny&quot;,
+    &quot;conflict&quot;: &quot;merge-conflict markers&quot;,
+    &quot;invalid_yaml&quot;: &quot;unparseable YAML frontmatter&quot;,
+    &quot;duplicate_id&quot;: &quot;id shared with another note&quot;,
+    &quot;ignored&quot;: &quot;not a note KnowledgeOS processes&quot;,
+}
+# Free text (Blueprint §4.2): fields only the catalog sets, params only the Owner computes,
+# and params that name notes (the model passes target refs from ``catalog_view``).
+DIRECTOR_AUTHORITY = (&quot;criteria&quot;, &quot;budget&quot;, &quot;evaluation&quot;, &quot;target&quot;, &quot;target_kind&quot;, &quot;workspec&quot;, &quot;inputs&quot;, &quot;route&quot;,
+                      &quot;model_route&quot;, &quot;mode_criteria&quot;)
+OWNER_PARAMS = (&quot;digest&quot;, &quot;digests&quot;)
+TARGET_PARAMS = (&quot;path&quot;, &quot;paths&quot;)
+MAX_TARGETS = 20
+LINK_RE = re.compile(r&quot;\[\[([^\]|#]+)&quot;)
+
+
+class BadRequest(ValueError):
+    &quot;&quot;&quot;A malformed request envelope (HTTP 400); no receipt is created.&quot;&quot;&quot;
+
+
+class Conflict(Exception):
+    &quot;&quot;&quot;Same request ID with different content (HTTP 409).&quot;&quot;&quot;
+
+
+def origin_of(actor: str) -&gt; str:
+    return ORIGINS[actor.split(&quot;/&quot;, 1)[0]]
+
+
+@functools.cache
+def implementation_identity() -&gt; str:
+    &quot;&quot;&quot;Digest of this package&#x27;s source, computed once per process (Blueprint §8.2).&quot;&quot;&quot;
+    package = Path(__file__).resolve().parent
+    hasher = hashlib.sha256()
+    for path in sorted(package.rglob(&quot;*.py&quot;)):
+        hasher.update(path.relative_to(package).as_posix().encode() + b&quot;\0&quot; + path.read_bytes() + b&quot;\0&quot;)
+    return hasher.hexdigest()[:16]
+
+
+def validate_params(schema: dict[str, dict[str, Any]], params: dict[str, Any]) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Check params against the catalog command&#x27;s ``params`` declaration.&quot;&quot;&quot;
+    unknown = sorted(set(params) - set(schema))
+    if unknown:
+        raise Refused(f&quot;unknown parameter: {&#x27;, &#x27;.join(unknown)}&quot;)
+    checked: dict[str, Any] = {}
+    for name, rule in schema.items():
+        if name not in params:
+            if rule.get(&quot;required&quot;):
+                raise Refused(f&quot;missing parameter: {name}&quot;)
+            if &quot;default&quot; in rule:
+                checked[name] = rule[&quot;default&quot;]
+            continue
+        value = params[name]
+        expected = PARAM_TYPES[rule[&quot;type&quot;]]
+        if not isinstance(value, expected) or (rule[&quot;type&quot;] == &quot;integer&quot; and isinstance(value, bool)):
+            raise Refused(f&quot;parameter {name} must be {rule[&#x27;type&#x27;]}&quot;)
+        if &quot;enum&quot; in rule and value not in rule[&quot;enum&quot;]:
+            raise Refused(f&quot;parameter {name} must be one of {&#x27;, &#x27;.join(map(str, rule[&#x27;enum&#x27;]))}&quot;)
+        if isinstance(value, (list, str)) and (len(value) &lt; rule.get(&quot;min&quot;, 0) or len(value) &gt; rule.get(&quot;max&quot;, 10_000)):
+            raise Refused(f&quot;parameter {name} has an invalid length&quot;)
+        if (rule[&quot;type&quot;] == &quot;array&quot; and &quot;items&quot; in rule
+                and any(not isinstance(item, PARAM_TYPES[rule[&quot;items&quot;]]) for item in value)):
+            raise Refused(f&quot;parameter {name} items must be {rule[&#x27;items&#x27;]}&quot;)
+        if (rule[&quot;type&quot;] == &quot;object&quot; and &quot;values&quot; in rule
+                and any(not isinstance(item, PARAM_TYPES[rule[&quot;values&quot;]]) for item in value.values())):
+            raise Refused(f&quot;parameter {name} values must be {rule[&#x27;values&#x27;]}&quot;)
+        checked[name] = value
+    return checked
+
+
+class Admission:
+    &quot;&quot;&quot;The static Director&#x27;s view of one structured request, passed to command ``admit``.&quot;&quot;&quot;
+
+    def __init__(
+        self,
+        owner: Owner,
+        record: dict[str, Any],
+        capability: str,
+        declaration: dict[str, Any],
+        params: dict[str, Any],
+    ):
+        self.owner = owner
+        self.request_id: str = record[&quot;request_id&quot;]
+        self.command: str = record[&quot;command&quot;]
+        self.actor: str = record[&quot;actor&quot;]
+        self.origin = origin_of(self.actor)
+        self.capability = capability
+        self.declaration = declaration
+        self.params = params
+
+    def refuse(self, reason: str) -&gt; NoReturn:
+        raise Refused(reason)
+
+    def setting(self, key: str, default: Any = None) -&gt; Any:
+        return self.owner.setting(self.capability, key, default)
+
+    def work(self, work_id: Any) -&gt; dict[str, Any]:
+        if not isinstance(work_id, str) or not NAME_RE.match(work_id):
+            self.refuse(&quot;invalid Work ID&quot;)
+        work = self.owner.get_work(work_id)
+        if work is None:
+            self.refuse(f&quot;no Work {work_id}&quot;)
+        return work
+
+    def resolve(
+        self,
+        paths: Iterable[str],
+        digests: dict[str, str] | None = None,
+        *,
+        strict: bool = True,
+        exclude: Callable[[str], str | None] | None = None,
+    ) -&gt; tuple[list[str], list[dict[str, str]]]:
+        &quot;&quot;&quot;Resolve note paths, folders (``&quot;.&quot;`` is the whole Vault) and ``id:&lt;id&gt;`` targets.
+
+        Missing, invalid and ambiguous-ID targets and digest mismatches are refused. Notes
+        with a problem (deny, conflict markers, invalid YAML, duplicate ID) are refused when
+        ``strict`` and otherwise returned in ``skipped``. ``exclude(path)`` names
+        capability-specific path exclusions: silently dropped inside folders, skipped when
+        named explicitly.
+        &quot;&quot;&quot;
+        docs = self.owner.index.refresh()
+        duplicate_ids = set(self.owner.index.duplicate_ids(docs))
+        digests = digests or {}
+        targets: list[str] = []
+        skipped: list[dict[str, str]] = []
+        for raw in paths:
+            if not isinstance(raw, str) or not raw.strip():
+                self.refuse(&quot;empty target&quot;)
+            folder = False
+            if raw.startswith(&quot;id:&quot;):
+                matches = sorted(p for p, d in docs.items() if d.policy != &quot;deny&quot; and d.note_id == raw[3:])
+                if not matches:
+                    self.refuse(f&quot;no note with id {raw[3:]}&quot;)
+                if len(matches) &gt; 1:
+                    self.refuse(f&quot;id {raw[3:]} is ambiguous: {len(matches)} notes share it&quot;)
+                candidates = matches
+            elif raw.strip() == &quot;.&quot;:
+                candidates, folder = sorted(docs), True
+            else:
+                try:
+                    rel = self.owner.vault.normalize(raw.strip().rstrip(&quot;/&quot;))
+                    location = self.owner.vault.abs(rel)
+                except VaultPathError:
+                    self.refuse(f&quot;invalid or excluded path: {raw}&quot;)
+                if location.is_dir():
+                    candidates, folder = sorted(p for p in docs if p.startswith(rel + &quot;/&quot;)), True
+                elif rel in docs:
+                    candidates = [rel]
+                elif location.is_file():
+                    if strict:
+                        self.refuse(f&quot;{rel}: {TARGET_PROBLEMS[&#x27;ignored&#x27;]}&quot;)
+                    skipped.append({&quot;path&quot;: rel, &quot;reason&quot;: &quot;ignored&quot;})
+                    continue
+                else:
+                    self.refuse(f&quot;not found: {rel}&quot;)
+            for path in candidates:
+                doc = docs[path]
+                reason = exclude(path) if exclude else None
+                if reason and folder:
+                    continue
+                if not folder and doc.policy != &quot;deny&quot; and path in digests and digests[path] != doc.sha:
+                    self.refuse(f&quot;{path} changed after the client read it; run the command again&quot;)
+                reason = reason or self.problem(doc, duplicate_ids)
+                if reason:
+                    if strict:
+                        self.refuse(f&quot;{path}: {TARGET_PROBLEMS.get(reason, reason)}&quot;)
+                    if not any(item[&quot;path&quot;] == path for item in skipped):
+                        skipped.append({&quot;path&quot;: path, &quot;reason&quot;: reason})
+                elif path not in targets:
+                    targets.append(path)
+        return targets, skipped
+
+    @staticmethod
+    def problem(doc: Doc, duplicate_ids: set[str]) -&gt; str | None:
+        &quot;&quot;&quot;The generic target problem for an indexed note, or None.&quot;&quot;&quot;
+        if doc.policy == &quot;deny&quot;:
+            return &quot;deny&quot;
+        if doc.conflict:
+            return &quot;conflict&quot;
+        if not doc.valid:
+            return &quot;invalid_yaml&quot;
+        if doc.note_id in duplicate_ids:
+            return &quot;duplicate_id&quot;
+        return None
+
+
+def derived_request_id(request_id: str) -&gt; str:
+    &quot;&quot;&quot;The deterministic ID of the structured request a free-text request was mapped to.&quot;&quot;&quot;
+    return &quot;freetext-&quot; + digest({&quot;request&quot;: request_id})[:32]
+
+
+class Director:
+    &quot;&quot;&quot;Admission (Blueprint §4.2). Structured requests are admitted by static code. Free text
+    goes to the ``kos-director`` model, which only drafts one structured request; that draft
+    passes the same static admission, and the Owner admits it as a derived request.&quot;&quot;&quot;
+
+    def __init__(self, owner: Owner):
+        self.owner = owner
+
+    def admit(self, record: dict[str, Any]) -&gt; WorkDraft | Done:
+        owner = self.owner
+        declared = owner.catalog.command(record[&quot;command&quot;])
+        command = owner.registry.commands.get(record[&quot;command&quot;])
+        if declared is None or command is None:
+            raise Refused(f&quot;unknown command {record[&#x27;command&#x27;]}&quot;)
+        capability, declaration = declared
+        origin = origin_of(record[&quot;actor&quot;])
+        if origin not in declaration.get(&quot;origins&quot;, [&quot;user&quot;]):
+            raise Refused(f&quot;{record[&#x27;command&#x27;]} is not available to {record[&#x27;actor&#x27;]}&quot;)
+        if origin == &quot;schedule&quot; and record[&quot;actor&quot;].split(&quot;/&quot;, 1)[1] not in owner.catalog.jobs():
+            raise Refused(f&quot;{record[&#x27;actor&#x27;]} is not a declared job&quot;)
+        params = validate_params(declaration.get(&quot;params&quot;, {}), record[&quot;params&quot;])
+        return command.admit(Admission(owner, record, capability, declaration, params))
+
+    # ------------------------------------------------------------ free text
+
+    def free_text(self, adm: Admission) -&gt; Done:
+        &quot;&quot;&quot;``free_text {text}``: the model submits ``{command, params}`` or ``{refuse}``.
+
+        When System One is configured it first judges, from the request text alone, whether any
+        offered command could apply; a confident ``none_of_these`` refuses at once with no
+        Director session. Every other answer (and a failure) leaves the Director path unchanged.
+        A valid draft is admitted as the derived request ``derived_request_id(request_id)``,
+        processed in this worker, and this receipt settles with its outcome. A refusal, a
+        draft still invalid after the corrective turn, or an unavailable route admits no Work.
+        &quot;&quot;&quot;
+        owner = self.owner
+        text = adm.params[&quot;text&quot;].strip()
+        if not text:
+            adm.refuse(&quot;the request is empty&quot;)
+        # The model call may have effects outside the Owner&#x27;s view: never re-admit after a stop.
+        owner._update_receipt(adm.request_id, status=&quot;running&quot;)
+        child_id = derived_request_id(adm.request_id)
+        decision, nothing_fits = self._prefilter(adm, text)
+        trail = {} if decision is None else {&quot;system_one&quot;: decision}
+        if nothing_fits:
+            return self._unmapped(adm, &quot;refused&quot;, &quot;refused&quot;, None, trail,
+                                  &quot;Free text not admitted: System One found no KnowledgeOS command for this request&quot;)
+        drafted: dict[str, Any] = {}
+        invocation: dict[str, Any] | None = None
+        try:
+            if owner.runner is None:
+                raise roles.RoleUnavailable(&quot;no role runner is configured&quot;)
+            binding = roles.binding(owner.catalog, &quot;director&quot;, adm.request_id, &quot;director&quot;, &quot;submit_workspec&quot;)
+            invocation = dict(owner.runner.identity(binding))
+            targets = self._targets(text)
+            view = self._catalog_view(text, adm.origin, targets)
+            session = roles.RoleSession(
+                binding,
+                {&quot;catalog_view&quot;: lambda: view, &quot;feedback&quot;: lambda: owner.engine._feedback(&quot;director&quot;)},
+                lambda payload: self._draft_problems(adm, child_id, payload, view, targets, drafted),
+                context={&quot;invocation&quot;: invocation},
+            )
+            roles.run_session(owner.runner, session)
+        except roles.RoleOutcomeUnknown as error:
+            unknown_id = owner.add_unknown(&quot;role_invocation&quot;, {&quot;request_id&quot;: adm.request_id, &quot;role&quot;: &quot;director&quot;})
+            return self._unmapped(adm, &quot;unknown&quot;, &quot;unknown&quot;, invocation, {**trail, &quot;unknown_id&quot;: unknown_id},
+                                  f&quot;Director outcome unknown ({error}); not re-run, no Work admitted&quot;)
+        except roles.RoleUnavailable as error:
+            return self._unmapped(adm, &quot;failed&quot;, &quot;unavailable&quot;, invocation, trail,
+                                  f&quot;Free text not admitted: the Director is unavailable ({error}); not retried or rerouted&quot;)
+        except Exception as error:
+            log.exception(&quot;director failed for %s&quot;, adm.request_id)
+            return self._unmapped(adm, &quot;failed&quot;, &quot;unavailable&quot;, invocation, trail,
+                                  f&quot;Free text not admitted: the Director failed ({type(error).__name__}); not retried&quot;)
+        if not session.accepted:
+            reason = f&quot;authority violation: {session.violation}&quot; if session.violation else (
+                &quot;; &quot;.join(session.diagnostics) or &quot;no submission was made&quot;)
+            return self._unmapped(adm, &quot;refused&quot;, &quot;invalid&quot;, invocation, trail,
+                                  f&quot;Free text not admitted: the Director could not form a valid request ({reason})&quot;)
+        if &quot;refuse&quot; in session.submission:
+            return self._unmapped(adm, &quot;refused&quot;, &quot;refused&quot;, invocation, trail,
+                                  f&quot;Free text not admitted: {session.submission[&#x27;refuse&#x27;].strip()}&quot;)
+        derived = drafted[&quot;request&quot;]
+        try:
+            _, created = owner.submit(derived, actor=adm.actor, process=False)
+        except Conflict:
+            return self._unmapped(adm, &quot;failed&quot;, &quot;invalid&quot;, invocation, trail,
+                                  f&quot;Free text not admitted: derived request {child_id} exists with other content&quot;)
+        if created:
+            owner._process(child_id)
+        child = owner.store.get(&quot;requests&quot;, child_id) or {}
+        status = child.get(&quot;status&quot;) if child.get(&quot;status&quot;) in TERMINAL else &quot;unknown&quot;
+        self._feedback(adm, &quot;refused&quot; if status == &quot;refused&quot; else &quot;admitted&quot;, derived[&quot;command&quot;], child.get(&quot;work_id&quot;))
+        mapped = f&quot;Free text mapped to {derived[&#x27;command&#x27;]}&quot;
+        return Done(
+            status=status,
+            outcome={&quot;derived_request_id&quot;: child_id, &quot;command&quot;: derived[&quot;command&quot;], &quot;invocation&quot;: invocation,
+                     &quot;outcome&quot;: child.get(&quot;outcome&quot;), **trail},
+            notice=f&quot;{mapped}: {child[&#x27;notice&#x27;]}&quot; if child.get(&quot;notice&quot;) else mapped,
+            work_id=child.get(&quot;work_id&quot;),
+        )
+
+    def _prefilter(self, adm: Admission, text: str) -&gt; tuple[dict[str, Any] | str | None, bool]:
+        &quot;&quot;&quot;System One&#x27;s one closed question: which offered command could this request mean?
+
+        Only the request text is sent. Returns the decision for the receipt (None when System One
+        is unconfigured, ``unavailable`` on failure) and whether it confidently found no command.&quot;&quot;&quot;
+        one = self.owner.system_one
+        if one is None:
+            return None, False
+        offered = {}
+        for item in self._catalog_view(text, adm.origin, {})[&quot;commands&quot;]:
+            modes = f&quot; (modes: {&#x27;, &#x27;.join(item[&#x27;modes&#x27;])})&quot; if item[&quot;modes&quot;] else &quot;&quot;
+            offered[item[&quot;command&quot;]] = f&quot;{item[&#x27;name&#x27;] or item[&#x27;command&#x27;]}{modes}&quot;
+        if not offered:
+            return None, False
+        question = system_one.choice(
+            &quot;free_text_command&quot;,
+            &quot;The input is a request a user typed into their personal knowledge-note assistant. Choose the one &quot;
+            &quot;command that could fulfil it, or none_of_these when the request is not about the user&#x27;s &quot;
+            &quot;Markdown notes (for example weather, email or general chat).&quot;,
+            offered)
+        content = [{&quot;type&quot;: &quot;input_text&quot;, &quot;text&quot;: text[:one.max_input_chars]}]
+        try:
+            answers = one.decide([{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: content}], [question],
+                                 purpose=&quot;free_text&quot;, ref=adm.request_id)
+        except system_one.SystemOneUnavailable:
+            return &quot;unavailable&quot;, False
+        answer = answers.get(question[&quot;name&quot;]) or {}
+        _, reason = one.accepted(answer, question)
+        confidence = answer.get(&quot;confidence&quot;) if answer.get(&quot;type&quot;) == &quot;choice&quot; else None
+        decision = {&quot;choice&quot;: answer.get(&quot;choice&quot;) if answer.get(&quot;type&quot;) == &quot;choice&quot; else None,
+                    &quot;confidence&quot;: confidence}
+        confident = isinstance(confidence, (int, float)) and not isinstance(confidence, bool) \
+            and confidence &gt;= one.min_confidence
+        return decision, reason == system_one.NONE_OF_THESE and confident
+
+    def _unmapped(self, adm: Admission, status: str, feedback: str, invocation: dict[str, Any] | None,
+                  extra: dict[str, Any], notice: str) -&gt; Done:
+        &quot;&quot;&quot;A free-text request that admits no Work; the notice says why.&quot;&quot;&quot;
+        self._feedback(adm, feedback, None, None)
+        return Done(status=status, notice=notice,
+                    outcome={&quot;derived_request_id&quot;: None, &quot;command&quot;: None, &quot;invocation&quot;: invocation, **extra})
+
+    def _feedback(self, adm: Admission, outcome: str, command: str | None, work_id: str | None) -&gt; None:
+        &quot;&quot;&quot;Director learning signal (C9): admissions and clarification failures, no request text.&quot;&quot;&quot;
+        from .learning import record_feedback
+
+        record_feedback(self.owner, role=&quot;director&quot;, work_id=work_id or &quot;&quot;, kind=&quot;admission&quot;, outcome=outcome,
+                        change={&quot;command&quot;: command}, detail={&quot;request_id&quot;: adm.request_id})
+
+    def _targets(self, text: str) -&gt; dict[str, dict[str, Any]]:
+        &quot;&quot;&quot;Notes the request names (title, wikilink or path), as refs ``t1``, ``t2``, ...
+
+        Never deny, system or proposal notes.&quot;&quot;&quot;
+        index = self.owner.index
+        docs = index.refresh()
+        folded = text.casefold()
+        linked = {index.resolve(match.group(1), docs) for match in LINK_RE.finditer(text)}
+        found = []
+        for path, doc in sorted(docs.items()):
+            if not SearchIndex.visible(doc, &quot;people&quot;):
+                continue
+            title = doc.title.casefold()
+            if path in linked or (len(title) &gt;= 2 and title in folded) or path.casefold().removesuffix(&quot;.md&quot;) in folded:
+                found.append(doc)
+        return {
+            f&quot;t{number}&quot;: {&quot;path&quot;: doc.path, &quot;sha&quot;: doc.sha, &quot;title&quot;: doc.title, &quot;type&quot;: doc.type, &quot;status&quot;: doc.status}
+            for number, doc in enumerate(found[:MAX_TARGETS], 1)
+        }
+
+    def _catalog_view(self, text: str, origin: str, targets: dict[str, dict[str, Any]]) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Tool ``catalog_view``: offered commands with modes and params, and target refs.
+        No note content, paths, IDs or digests.&quot;&quot;&quot;
+        catalog = self.owner.catalog
+        commands = []
+        for name in self.owner.setting(&quot;C11&quot;, &quot;free_text_commands&quot;, []):
+            declared = catalog.command(name)
+            if declared is None or name not in self.owner.registry.commands:
+                continue
+            capability, declaration = declared
+            if origin not in declaration.get(&quot;origins&quot;, [&quot;user&quot;]):
+                continue
+            params: dict[str, Any] = {}
+            for param, rule in declaration.get(&quot;params&quot;, {}).items():
+                if param in OWNER_PARAMS:
+                    continue
+                shown = {key: rule[key] for key in (&quot;type&quot;, &quot;required&quot;, &quot;enum&quot;, &quot;default&quot;, &quot;items&quot;, &quot;values&quot;, &quot;min&quot;, &quot;max&quot;)
+                         if key in rule}
+                if param in TARGET_PARAMS:
+                    shown = {&quot;type&quot;: rule[&quot;type&quot;], &quot;required&quot;: bool(rule.get(&quot;required&quot;)), &quot;values&quot;: &quot;target refs&quot;}
+                params[param] = shown
+            entry = catalog.capability(capability) or {}
+            commands.append({&quot;command&quot;: name, &quot;capability&quot;: capability, &quot;name&quot;: entry.get(&quot;name&quot;),
+                             &quot;modes&quot;: sorted(entry.get(&quot;modes&quot;, {})), &quot;params&quot;: params})
+        return {
+            &quot;request&quot;: text,
+            &quot;commands&quot;: commands,
+            &quot;targets&quot;: [{&quot;ref&quot;: ref, **{key: item[key] for key in (&quot;title&quot;, &quot;type&quot;, &quot;status&quot;)}}
+                        for ref, item in targets.items()],
+            &quot;submission&quot;: {&quot;command&quot;: &quot;&lt;command&gt;&quot;, &quot;params&quot;: {}, &quot;or&quot;: {&quot;refuse&quot;: &quot;&lt;short reason&gt;&quot;}},
+        }
+
+    def _draft_problems(self, adm: Admission, child_id: str, payload: Any, view: dict[str, Any],
+                        targets: dict[str, dict[str, Any]], drafted: dict[str, Any]) -&gt; list[str]:
+        &quot;&quot;&quot;Validate a draft through the static admission; a valid one is kept in ``drafted``.&quot;&quot;&quot;
+        if not isinstance(payload, dict):
+            return [&quot;the submission must be an object&quot;]
+        if authority := sorted(set(payload) &amp; set(DIRECTOR_AUTHORITY)):
+            raise roles.AuthorityViolation(f&quot;{&#x27;, &#x27;.join(authority)} come from the catalog, never from the Director&quot;)
+        if &quot;refuse&quot; in payload:
+            reason = payload[&quot;refuse&quot;]
+            if set(payload) != {&quot;refuse&quot;}:
+                return [&quot;refuse takes no other fields&quot;]
+            if not isinstance(reason, str) or not reason.strip() or len(reason) &gt; 500:
+                return [&quot;refuse needs a short reason (1-500 characters)&quot;]
+            return []
+        if set(payload) != {&quot;command&quot;, &quot;params&quot;}:
+            return [&quot;submit exactly {command, params} or {refuse}&quot;]
+        command, params = payload[&quot;command&quot;], payload[&quot;params&quot;]
+        if command not in {item[&quot;command&quot;] for item in view[&quot;commands&quot;]}:
+            return [f&quot;command {command!r} is not offered; choose one from catalog_view or refuse&quot;]
+        if not isinstance(params, dict):
+            return [&quot;params must be an object&quot;]
+        if computed := sorted(set(params) &amp; set(OWNER_PARAMS)):
+            return [f&quot;{&#x27;, &#x27;.join(computed)} are computed by the Owner; omit them&quot;]
+        declaration = self.owner.catalog.command(command)[1].get(&quot;params&quot;, {})  # type: ignore[index]
+        expanded = dict(params)
+        named: list[str] = []
+        for param in TARGET_PARAMS:
+            if param not in params:
+                continue
+            value = params[param]
+            refs = value if isinstance(value, list) else [value]
+            unknown = [ref for ref in refs if not isinstance(ref, str) or ref not in targets]
+            if unknown:
+                return [f&quot;{param} must name target refs from catalog_view, not {unknown!r}&quot;]
+            paths = [targets[ref][&quot;path&quot;] for ref in refs]
+            expanded[param] = paths if isinstance(value, list) else paths[0]
+            named.extend(paths)
+        if &quot;digest&quot; in declaration and &quot;path&quot; in expanded and isinstance(expanded[&quot;path&quot;], str):
+            expanded[&quot;digest&quot;] = next(t[&quot;sha&quot;] for t in targets.values() if t[&quot;path&quot;] == expanded[&quot;path&quot;])
+        if &quot;digests&quot; in declaration and named:
+            expanded[&quot;digests&quot;] = {t[&quot;path&quot;]: t[&quot;sha&quot;] for t in targets.values() if t[&quot;path&quot;] in named}
+        record = {&quot;request_id&quot;: child_id, &quot;command&quot;: command, &quot;actor&quot;: adm.actor, &quot;params&quot;: expanded}
+        try:
+            self.admit(record)  # dry run: the offered commands&#x27; admission has no side effects
+        except Refused as refusal:
+            reason = refusal.reason
+            for ref, item in targets.items():
+                reason = reason.replace(item[&quot;path&quot;], ref)
+            return [f&quot;admission refused: {reason}&quot;]
+        drafted[&quot;request&quot;] = {&quot;request_id&quot;: child_id, &quot;command&quot;: command, &quot;params&quot;: expanded}
+        return []
+
+
+class Owner:
+    def __init__(
+        self,
+        config: OwnerConfig,
+        runner: RoleRunner | None = None,
+        clock: Clock | None = None,
+        notifier: Callable[[dict[str, Any]], Any] | None = None,
+    ):
+        self.config = config
+        self.runner = runner
+        self.clock = clock or Clock()
+        self.notifier = notifier
+        self.identity = implementation_identity()
+        self.store = Store(config.state)
+        config.runtime.mkdir(parents=True, exist_ok=True)
+        self.vault = Vault(config.vault)
+        self.catalog = Catalog(config.root)
+        self.registry = build_registry(self.catalog)
+        self.index = SearchIndex(self.vault, observe=self._observe)
+        self.index.semantic_backend = semantic.build(config, self.catalog)
+        self.system_one = system_one.build(
+            config.settings.get(&quot;system_one&quot;, {}),
+            lambda entry: self.store.append(&quot;system_one&quot;, {&quot;at&quot;: iso(self.clock.now()), **entry}),
+        )
+        self.engine = Engine(self)
+        self.director = Director(self)
+        self._caches: dict[str, Any] = {}
+        self._cache_lock = threading.Lock()
+        self._first_seen_lock = threading.Lock()
+        self._first_seen: dict[str, str] = {}
+        self._shutdown_callbacks: list[Callable[[], None]] = []
+        self._quiesce_callbacks: list[Callable[[], None]] = []
+        self._admission_lock = threading.RLock()
+        self._admission_done = threading.Condition(self._admission_lock)
+        self._active_admissions = 0
+        self._closing = False
+        for entry in self.store.read_stream(&quot;first_seen&quot;):
+            self._first_seen.setdefault(entry[&quot;path&quot;], entry[&quot;at&quot;])
+        self._persisted_first_seen = set(self._first_seen)
+        self._executor = ThreadPoolExecutor(max_workers=config.workers, thread_name_prefix=&quot;kos-work&quot;)
+        try:
+            self.engine.start()
+            self._recover()
+            for start in self.registry.starters:
+                start(self)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -&gt; None:
+        &quot;&quot;&quot;Drain request workers and capability observers before stopping the runtime.&quot;&quot;&quot;
+        with ExitStack() as cleanup:
+            cleanup.callback(self.engine.close)
+            for callback in self._shutdown_callbacks:
+                cleanup.callback(callback)
+            self._shutdown_callbacks.clear()
+            with ExitStack() as quiesce:
+                for callback in self._quiesce_callbacks:
+                    quiesce.callback(callback)
+                self._quiesce_callbacks.clear()
+            with self._admission_done:
+                self._closing = True
+                while self._active_admissions:
+                    self._admission_done.wait()
+                self.engine.prepare_shutdown()
+            self._executor.shutdown(wait=True)
+
+    def on_close(self, callback: Callable[[], None]) -&gt; None:
+        &quot;&quot;&quot;Register a capability observer&#x27;s stop-and-join callback.&quot;&quot;&quot;
+        self._shutdown_callbacks.append(callback)
+
+    def on_quiesce(self, callback: Callable[[], None]) -&gt; None:
+        &quot;&quot;&quot;Register a stop-and-join callback for a source of new requests (the job scheduler);
+        ``close`` runs it before refusing new requests and draining workers.&quot;&quot;&quot;
+        self._quiesce_callbacks.append(callback)
+
+    # ------------------------------------------------------------ shared services
+
+    def setting(self, capability: str, key: str, default: Any = None) -&gt; Any:
+        override = self.config.settings.get(capability, {})
+        if key in override:
+            return override[key]
+        return self.catalog.settings(capability).get(key, default)
+
+    def cache(self, key: str, factory: Callable[[], Any]) -&gt; Any:
+        &quot;&quot;&quot;A per-Owner object for a capability module (cursors, in-memory views).&quot;&quot;&quot;
+        with self._cache_lock:
+            if key not in self._caches:
+                self._caches[key] = factory()
+            return self._caches[key]
+
+    def _observe(self, path: str) -&gt; None:
+        &quot;&quot;&quot;Remember observations without making read-only requests write State.&quot;&quot;&quot;
+        with self._first_seen_lock:
+            self._first_seen.setdefault(path, iso(self.clock.now()))
+
+    def first_seen(self, path: str) -&gt; str:
+        &quot;&quot;&quot;Commit a first observation only from admitted work that needs it.&quot;&quot;&quot;
+        self._observe(path)
+        with self._first_seen_lock:
+            moment = self._first_seen[path]
+            if path not in self._persisted_first_seen:
+                self.store.append(&quot;first_seen&quot;, {&quot;path&quot;: path, &quot;at&quot;: moment})
+                self._persisted_first_seen.add(path)
+            return moment
+
+    def journal(self, work_id: str | None, request_id: str | None = None) -&gt; Callable[[str, dict[str, Any]], None]:
+        &quot;&quot;&quot;An effect journal recorder for ``Vault`` effects: intent before effect, then outcome.&quot;&quot;&quot;
+        current: dict[str, str | None] = {&quot;effect_id&quot;: None}
+
+        def record(kind: str, payload: dict[str, Any]) -&gt; None:
+            if kind == &quot;intent&quot;:
+                current[&quot;effect_id&quot;] = new_id(&quot;effect&quot;)
+            entry = {
+                &quot;kind&quot;: kind,
+                &quot;effect_id&quot;: current[&quot;effect_id&quot;],
+                &quot;work_id&quot;: work_id,
+                &quot;request_id&quot;: request_id,
+                &quot;at&quot;: iso(self.clock.now()),
+                **payload,
+            }
+            self.store.append(&quot;effects&quot;, entry)
+
+        return record
+
+    def record_action(
+        self, work_id: str | None, request_id: str | None, action: str, state: str, action_id: str | None = None
+    ) -&gt; str:
+        &quot;&quot;&quot;A KnowledgeOS action record: ``received`` first, then applied, not_applied or unknown.
+
+        ``response`` is the Core HumanActionResponse for the submitted action, fixed at receipt;
+        acceptance and effect completion stay in ``state`` (owned by this Operation).
+        &quot;&quot;&quot;
+        now = iso(self.clock.now())
+        if action_id is None:
+            action_id = new_id(&quot;action&quot;)
+            work = self.get_work(work_id) if work_id else None
+            record = {
+                &quot;action_id&quot;: action_id,
+                &quot;work_id&quot;: work_id,
+                &quot;request_id&quot;: request_id,
+                &quot;action&quot;: action,
+                &quot;state&quot;: state,
+                &quot;received_at&quot;: now,
+                &quot;updated_at&quot;: now,
+                &quot;response&quot;: core_records.human_action_response(
+                    self, action_id=action_id, action=action, request_id=request_id, work=work, received_at=now
+                ),
+            }
+            self.store.put(&quot;actions&quot;, action_id, record)
+            if work_id:
+                self.update_work(work_id, lambda work: work.setdefault(&quot;actions&quot;, []).append(action_id))
+        else:
+            self.store.update(&quot;actions&quot;, action_id, lambda record: record.update(state=state, updated_at=now))
+        return action_id
+
+    def add_unknown(self, kind: str, ref: dict[str, Any], observed: str = &quot;unknown&quot;) -&gt; str:
+        unknown_id = new_id(&quot;unknown&quot;)
+        record = {
+            &quot;unknown_id&quot;: unknown_id,
+            &quot;kind&quot;: kind,
+            &quot;ref&quot;: ref,
+            &quot;observed&quot;: observed,
+            &quot;recorded_at&quot;: iso(self.clock.now()),
+            &quot;resolution&quot;: None,
+        }
+        self.store.put(&quot;unknowns&quot;, unknown_id, record)
+        return unknown_id
+
+    def post_notice(
+        self, kind: str, title: str, links: Iterable[str] = (), item_id: str | None = None,
+        *, lines: Iterable[str] = (), counts: dict[str, int] | None = None,
+    ) -&gt; dict:
+        &quot;&quot;&quot;Record a notice in the outbox, then deliver it once through the notifier.
+
+        A delivery whose outcome cannot be observed stays ``unknown`` and is never re-sent.
+        &quot;&quot;&quot;
+        notice_id = new_id(&quot;notice&quot;)
+        notice = {
+            &quot;notice_id&quot;: notice_id,
+            &quot;kind&quot;: kind,
+            &quot;title&quot;: title,
+            &quot;links&quot;: list(links),
+            &quot;item_id&quot;: item_id,
+            &quot;lines&quot;: list(lines),
+            &quot;counts&quot;: counts or {},
+            &quot;created_at&quot;: iso(self.clock.now()),
+            &quot;delivery&quot;: &quot;pending&quot; if self.notifier else &quot;unconfigured&quot;,
+        }
+        self.store.put(&quot;notices&quot;, notice_id, notice)
+        if self.notifier is None:
+            return notice
+        self.store.update(&quot;notices&quot;, notice_id, lambda record: record.update(delivery=&quot;delivering&quot;))
+        try:
+            result = self.notifier(notice)
+            state = &quot;delivered&quot; if result in (None, True, &quot;delivered&quot;) else &quot;not_delivered&quot; if result == &quot;not_delivered&quot; else &quot;unknown&quot;
+        except Exception:
+            log.exception(&quot;notice %s delivery outcome unknown&quot;, notice_id)
+            state = &quot;unknown&quot;
+        if state == &quot;unknown&quot;:
+            self.add_unknown(&quot;notice&quot;, {&quot;notice_id&quot;: notice_id})
+        return self.store.update(&quot;notices&quot;, notice_id, lambda record: record.update(delivery=state))
+
+    # ------------------------------------------------------------ Works
+
+    def get_work(self, work_id: str) -&gt; dict[str, Any] | None:
+        if not isinstance(work_id, str) or not NAME_RE.match(work_id):
+            return None
+        return self.store.get(&quot;works&quot;, work_id)
+
+    def update_work(self, work_id: str, change: Callable[[dict[str, Any]], Any]) -&gt; dict[str, Any]:
+        return self.store.update(&quot;works&quot;, work_id, change)
+
+    def cancel_work(self, work_id: str) -&gt; str:
+        &quot;&quot;&quot;Console cancellation: ``cancelled`` at once when waiting, else ``cancelling``.&quot;&quot;&quot;
+        return self.engine.cancel(work_id)
+
+    def _snapshot(self, path: str) -&gt; dict[str, Any]:
+        note = self.vault.read(path)
+        if note is None:
+            raise Refused(f&quot;not found: {path}&quot;)
+        policy = effective(note)
+        if policy == &quot;deny&quot;:
+            raise Refused(f&quot;{path}: ai_policy deny&quot;)
+        return {
+            &quot;path&quot;: path,
+            &quot;sha&quot;: note.sha,
+            &quot;blob&quot;: self.store.put_blob(note.raw),
+            &quot;note_id&quot;: note.note_id,
+            &quot;policy&quot;: policy,
+            &quot;title&quot;: note.title,
+        }
+
+    def _create_work(self, record: dict[str, Any], draft: WorkDraft) -&gt; str:
+        capability, declaration = self.catalog.command(record[&quot;command&quot;])  # type: ignore[misc]
+        entry = self.catalog.capability(capability) or {}
+        target = entry.get(&quot;target&quot;, {})
+        inputs = [self._snapshot(path) for path in draft.targets]
+        now = iso(self.clock.now())
+        workspec = {
+            &quot;capability&quot;: capability,
+            &quot;capability_version&quot;: entry[&quot;version&quot;],
+            &quot;command&quot;: record[&quot;command&quot;],
+            &quot;mode&quot;: draft.mode,
+            &quot;target_kind&quot;: declaration.get(&quot;target_kind&quot;, target.get(&quot;kind&quot;, &quot;officer&quot;)),
+            &quot;target&quot;: draft.target or declaration.get(&quot;target&quot;) or target.get(&quot;name&quot;),
+            &quot;criteria&quot;: self.catalog.criteria(capability, draft.mode),
+            &quot;budget&quot;: self.catalog.budget(capability, draft.mode),
+            &quot;evaluation&quot;: entry.get(&quot;evaluation&quot;, {&quot;officer&quot;: &quot;EvalOfficer&quot;, &quot;runtime&quot;: &quot;static&quot;}),
+            &quot;origin&quot;: origin_of(record[&quot;actor&quot;]),
+            &quot;policy&quot;: strictest(item[&quot;policy&quot;] for item in inputs),
+            &quot;inputs&quot;: inputs,
+            &quot;skipped&quot;: draft.skipped,
+            &quot;params&quot;: draft.params,
+        }
+        work_id = new_id(&quot;work&quot;)
+        work = {
+            &quot;work_id&quot;: work_id,
+            &quot;request_id&quot;: record[&quot;request_id&quot;],
+            &quot;actor&quot;: record[&quot;actor&quot;],
+            &quot;status&quot;: &quot;admitted&quot;,
+            &quot;created_at&quot;: now,
+            &quot;updated_at&quot;: now,
+            &quot;workspec&quot;: workspec,
+            &quot;segments&quot;: [],
+            &quot;effects&quot;: [],
+            &quot;actions&quot;: [],
+            &quot;remaining_work&quot;: None,
+            &quot;team_review&quot;: None,
+            &quot;outcome&quot;: None,
+            &quot;notice&quot;: None,
+            &quot;implementation&quot;: {&quot;source_revision&quot;: self.identity},
+        }
+        self.store.put(&quot;works&quot;, work_id, work)
+        return work_id
+
+    # ------------------------------------------------------------ requests
+
+    def submit(
+        self, request: dict[str, Any], actor: str | None = None, *, process: bool = True
+    ) -&gt; tuple[dict[str, Any], bool]:
+        &quot;&quot;&quot;Commit a receipt and start processing. Returns ``(receipt, created)``.
+
+        The same request ID with the same content returns the original receipt; with
+        different content it raises ``Conflict``. The content digest includes the
+        capability version (Blueprint §6.6). ``process=False`` only commits the receipt: the
+        caller (the free-text Director) runs ``_process`` itself in its own worker.
+        &quot;&quot;&quot;
+        if not isinstance(request, dict):
+            raise BadRequest(&quot;request must be a JSON object&quot;)
+        request_id = request.get(&quot;request_id&quot;)
+        command = request.get(&quot;command&quot;)
+        params = request.get(&quot;params&quot;, {})
+        actor = actor or request.get(&quot;actor&quot;) or &quot;user/local&quot;
+        if not isinstance(request_id, str) or not NAME_RE.match(request_id) or len(request_id) &gt; 128:
+            raise BadRequest(&quot;request_id must be 1-128 characters [A-Za-z0-9._-]&quot;)
+        if not isinstance(command, str) or not command:
+            raise BadRequest(&quot;command must be a string&quot;)
+        if not isinstance(params, dict):
+            raise BadRequest(&quot;params must be an object&quot;)
+        if not isinstance(actor, str) or not ACTOR_RE.match(actor):
+            raise BadRequest(&quot;invalid actor&quot;)
+        unknown = set(request) - {&quot;request_id&quot;, &quot;command&quot;, &quot;params&quot;, &quot;actor&quot;}
+        if unknown:
+            raise BadRequest(f&quot;unknown request fields: {&#x27;, &#x27;.join(sorted(unknown))}&quot;)
+        declared = self.catalog.command(command)
+        capability = declared[0] if declared else None
+        content = {
+            &quot;command&quot;: command,
+            &quot;params&quot;: params,
+            &quot;actor&quot;: actor,
+            &quot;capability&quot;: capability,
+            &quot;version&quot;: self.catalog.version(capability) if capability else None,
+        }
+        record = {
+            &quot;request_id&quot;: request_id,
+            &quot;command&quot;: command,
+            &quot;actor&quot;: actor,
+            &quot;received_at&quot;: iso(self.clock.now()),
+            &quot;status&quot;: &quot;received&quot;,
+            &quot;work_id&quot;: None,
+            &quot;outcome&quot;: None,
+            &quot;notice&quot;: None,
+            &quot;params&quot;: params,
+            &quot;digest&quot;: digest(content),
+        }
+        with self._admission_lock:
+            with self.store.lock(f&quot;requests/{request_id}&quot;):
+                if self._closing:
+                    existing = self.store.get(&quot;requests&quot;, request_id)
+                    if existing is None:
+                        raise BadRequest(&quot;Owner is shutting down; new requests are not accepted&quot;)
+                    if existing.get(&quot;digest&quot;) != record[&quot;digest&quot;]:
+                        raise Conflict(request_id)
+                    return self.public_receipt(existing), False
+                if not self.store.create(&quot;requests&quot;, request_id, record):
+                    existing = self.store.get(&quot;requests&quot;, request_id) or {}
+                    if existing.get(&quot;digest&quot;) != record[&quot;digest&quot;]:
+                        raise Conflict(request_id)
+                    return self.public_receipt(existing), False
+            if process:
+                self._executor.submit(self._process, request_id)
+        return self.public_receipt(record), True
+
+    @staticmethod
+    def public_receipt(record: dict[str, Any]) -&gt; dict[str, Any]:
+        return {name: record.get(name) for name in RECEIPT_FIELDS}
+
+    def _update_receipt(self, request_id: str, **fields: Any) -&gt; None:
+        self.store.update(&quot;requests&quot;, request_id, lambda record: record.update(fields))
+
+    def _settle(self, request_id: str, done: Done) -&gt; None:
+        fields: dict[str, Any] = {
+            &quot;status&quot;: done.status,
+            &quot;outcome&quot;: done.outcome,
+            &quot;notice&quot;: done.notice,
+            &quot;settled_at&quot;: iso(self.clock.now()),
+        }
+        if done.work_id:
+            fields[&quot;work_id&quot;] = done.work_id
+        self._update_receipt(request_id, **fields)
+
+    def _process(self, request_id: str) -&gt; None:
+        with self._admission_lock:
+            record = self.store.get(&quot;requests&quot;, request_id)
+            if self._closing or record is None or record[&quot;status&quot;] not in (&quot;received&quot;, &quot;admitted&quot;, &quot;running&quot;):
+                return
+            self._active_admissions += 1
+        try:
+            try:
+                try:
+                    action = self.engine.reattach_action(request_id)
+                    if action is not None:
+                        self._settle(request_id, action)
+                        return
+                    existing_work = self.get_work(record[&quot;work_id&quot;]) if record.get(&quot;work_id&quot;) else None
+                    if existing_work is not None and existing_work.get(&quot;runtime&quot;):
+                        work_id = existing_work[&quot;work_id&quot;]
+                    elif record[&quot;status&quot;] == &quot;received&quot; and not record.get(&quot;work_id&quot;):
+                        admitted = self.director.admit(record)
+                        if isinstance(admitted, Done):
+                            self._settle(request_id, admitted)
+                            return
+                        work_id = self._create_work(record, admitted)
+                    else:
+                        return
+                    self.engine.prepare_work(work_id)
+                except Refused as refusal:
+                    self._settle(request_id, Done(status=&quot;refused&quot;, notice=refusal.reason))
+                    from .learning import on_refusal
+
+                    on_refusal(self, request_id, refusal.reason)
+                    return
+                self._update_receipt(request_id, status=&quot;admitted&quot;, work_id=work_id)
+                self._update_receipt(request_id, status=&quot;running&quot;)
+            finally:
+                with self._admission_done:
+                    self._active_admissions -= 1
+                    self._admission_done.notify_all()
+            self._settle(request_id, self.engine.run(work_id, request_id, record[&quot;actor&quot;]))
+        except Exception as error:
+            log.exception(&quot;request %s failed&quot;, request_id)
+            self._settle(request_id, Done(status=&quot;failed&quot;, notice=f&quot;request failed: {error}&quot;))
+
+    def get_request(self, request_id: str) -&gt; dict[str, Any] | None:
+        if not NAME_RE.match(request_id or &quot;&quot;):
+            return None
+        record = self.store.get(&quot;requests&quot;, request_id)
+        return None if record is None else self.public_receipt(record)
+
+    # ------------------------------------------------------------ recovery
+
+    def _recover(self) -&gt; None:
+        &quot;&quot;&quot;Reconcile exact Vault intents and reattach Temporal-bound execution.
+
+        Legacy unbound in-flight records remain unknown; external calls are never replayed.
+        &quot;&quot;&quot;
+        open_intents: dict[str, dict[str, Any]] = {}
+        for entry in self.store.read_stream(&quot;effects&quot;):
+            if entry.get(&quot;kind&quot;) == &quot;intent&quot;:
+                open_intents[entry.get(&quot;effect_id&quot;)] = entry
+            elif entry.get(&quot;kind&quot;) == &quot;outcome&quot;:
+                open_intents.pop(entry.get(&quot;effect_id&quot;), None)
+        for effect_id, intent in open_intents.items():
+            try:
+                state = self.vault.observe_effect(intent)
+            except Exception:
+                log.exception(&quot;could not reconcile Vault effect %s&quot;, effect_id)
+                state = &quot;unknown&quot;
+            self.store.append(
+                &quot;effects&quot;,
+                {
+                    &quot;kind&quot;: &quot;outcome&quot;,
+                    &quot;effect_id&quot;: effect_id,
+                    &quot;work_id&quot;: intent.get(&quot;work_id&quot;),
+                    &quot;op&quot;: intent.get(&quot;op&quot;),
+                    &quot;path&quot;: intent.get(&quot;path&quot;),
+                    &quot;state&quot;: state,
+                    &quot;recovered&quot;: True,
+                    &quot;at&quot;: iso(self.clock.now()),
+                },
+            )
+            if state not in (&quot;applied&quot;, &quot;not_applied&quot;):
+                self.add_unknown(&quot;effect&quot;, {&quot;effect_id&quot;: effect_id, &quot;path&quot;: intent.get(&quot;path&quot;)}, state)
+        restart = []
+        for record in self.store.list(&quot;requests&quot;):
+            if record[&quot;status&quot;] == &quot;received&quot; and not record.get(&quot;work_id&quot;):
+                restart.append(record[&quot;request_id&quot;])
+            elif record[&quot;status&quot;] in (&quot;received&quot;, &quot;admitted&quot;, &quot;running&quot;):
+                work = self.get_work(record[&quot;work_id&quot;]) if record.get(&quot;work_id&quot;) else None
+                if work is not None and work.get(&quot;runtime&quot;):
+                    restart.append(record[&quot;request_id&quot;])
+                else:
+                    self._settle(
+                        record[&quot;request_id&quot;],
+                        Done(status=&quot;unknown&quot;, notice=&quot;the Owner stopped during this request; outcome unknown&quot;),
+                    )
+                    self.add_unknown(&quot;request&quot;, {&quot;request_id&quot;: record[&quot;request_id&quot;], &quot;work_id&quot;: record.get(&quot;work_id&quot;)})
+        for work in self.store.list(&quot;works&quot;):
+            if work[&quot;status&quot;] in (&quot;admitted&quot;, &quot;running&quot;) and not work.get(&quot;runtime&quot;):
+                self.engine._set_status(work[&quot;work_id&quot;], &quot;unknown&quot;, notice=&quot;the Owner stopped during this Work&quot;)
+        for request_id in restart:
+            self._executor.submit(self._process, request_id)
+
+    # ------------------------------------------------------------ read APIs
+
+    def health(self) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Core HealthReport fields plus the KnowledgeOS ``dependencies`` extension.&quot;&quot;&quot;
+        blockers = []
+        if not self.vault.root.is_dir():
+            blockers.append(&quot;vault_not_found&quot;)
+        if not self.store.root.is_dir():
+            blockers.append(&quot;state_not_found&quot;)
+        try:
+            core_records.pins(self.config.root)
+        except core_records.AdoptionError:
+            blockers.append(&quot;core_adoption_invalid&quot;)
+        dependencies = {
+            &quot;search_semantic&quot;: &quot;ready&quot; if self.index.semantic_ready() else &quot;unavailable&quot;,
+            &quot;system_one&quot;: self.system_one.status() if self.system_one else &quot;unconfigured&quot;,
+            &quot;notifier&quot;: &quot;configured&quot; if self.notifier else &quot;unconfigured&quot;,
+            &quot;hermestrace&quot;: &quot;unconfigured&quot;,
+            &quot;role_runner&quot;: &quot;configured&quot; if self.runner else &quot;unconfigured&quot;,
+        }
+        for name, probe in self.registry.dependencies.items():
+            try:
+                dependencies[name] = probe(self)
+            except Exception as error:
+                log.exception(&quot;dependency %s probe failed&quot;, name)
+                dependencies[name] = f&quot;error: {error}&quot;
+        return {
+            &quot;operation_id&quot;: self.config.operation_id,
+            &quot;instance_id&quot;: self.config.instance_id,
+            &quot;alive&quot;: True,
+            &quot;ready&quot;: not blockers,
+            &quot;healthy&quot;: not blockers,
+            &quot;blockers&quot;: blockers,
+            &quot;observed_at&quot;: iso(self.clock.now()),
+            &quot;source_revision&quot;: self.identity,
+            &quot;dependencies&quot;: dependencies,
+        }
+
+    def works(self, limit: int = 200) -&gt; list[dict[str, Any]]:
+        summaries = []
+        for work in self.store.list(&quot;works&quot;):
+            spec = work[&quot;workspec&quot;]
+            summaries.append(
+                {
+                    &quot;work_id&quot;: work[&quot;work_id&quot;],
+                    &quot;request_id&quot;: work[&quot;request_id&quot;],
+                    &quot;actor&quot;: work[&quot;actor&quot;],
+                    &quot;status&quot;: work[&quot;status&quot;],
+                    &quot;capability&quot;: spec[&quot;capability&quot;],
+                    &quot;command&quot;: spec[&quot;command&quot;],
+                    &quot;mode&quot;: spec[&quot;mode&quot;],
+                    &quot;target&quot;: spec[&quot;target&quot;],
+                    &quot;created_at&quot;: work[&quot;created_at&quot;],
+                    &quot;updated_at&quot;: work[&quot;updated_at&quot;],
+                    &quot;notice&quot;: work.get(&quot;notice&quot;),
+                }
+            )
+        summaries.sort(key=lambda item: (item[&quot;created_at&quot;], item[&quot;work_id&quot;]), reverse=True)
+        return summaries[:limit]
+
+    def notices(self) -&gt; list[dict[str, Any]]:
+        return sorted(self.store.list(&quot;notices&quot;), key=lambda item: item[&quot;created_at&quot;], reverse=True)
+
+    def unknowns(self) -&gt; list[dict[str, Any]]:
+        return sorted(self.store.list(&quot;unknowns&quot;), key=lambda item: item[&quot;recorded_at&quot;], reverse=True)
+
+    def roles_view(self) -&gt; list[dict[str, Any]]:
+        return [{&quot;role&quot;: role, **declared} for role, declared in sorted(self.catalog.roles().items())]
+
+    def search(self, body: dict[str, Any]) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;C3 for people (Thin Client, console): read-only, no receipt.&quot;&quot;&quot;
+        mode = body.get(&quot;mode&quot;)
+        if mode not in (&quot;keyword&quot;, &quot;semantic&quot;, &quot;related&quot;):
+            raise BadRequest(&quot;mode must be keyword, semantic or related&quot;)
+        limit = body.get(&quot;limit&quot;, self.setting(&quot;C3&quot;, &quot;default_limit&quot;, 20))
+        maximum = self.setting(&quot;C3&quot;, &quot;max_limit&quot;, 100)
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 &lt;= limit &lt;= maximum:
+            raise BadRequest(&quot;invalid limit&quot;)
+        if mode == &quot;related&quot;:
+            path = body.get(&quot;path&quot;)
+            if not isinstance(path, str):
+                raise BadRequest(&quot;related needs a path&quot;)
+            try:
+                path = self.vault.normalize(path)
+            except VaultPathError as error:
+                raise BadRequest(str(error)) from error
+            return self.index.related(path, limit=limit, system_one=self.system_one)
+        query = body.get(&quot;query&quot;)
+        if not isinstance(query, str) or not query.strip():
+            raise BadRequest(f&quot;{mode} search needs a query&quot;)
+        if mode == &quot;semantic&quot;:
+            return self.index.semantic(query, limit=limit)
+        return self.index.keyword(query, limit=limit)
+
+    def index_rebuild(self) -&gt; dict[str, Any]:
+        return {**self.index.rebuild(), &quot;rebuilt_at&quot;: iso(self.clock.now())}
+
+    def index_verify(self) -&gt; dict[str, Any]:
+        return {**self.index.verify(), &quot;observed_at&quot;: iso(self.clock.now())}
+
+    def vault_check(self) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Invalid YAML, conflict markers and duplicate IDs (deny notes are never listed).&quot;&quot;&quot;
+        docs = self.index.refresh()
+        visible = {path: doc for path, doc in docs.items() if doc.policy != &quot;deny&quot;}
+        return {
+            &quot;checked&quot;: len(visible),
+            &quot;invalid_yaml&quot;: sorted(path for path, doc in visible.items() if not doc.valid),
+            &quot;conflicts&quot;: sorted(path for path, doc in visible.items() if doc.conflict),
+            &quot;duplicate_ids&quot;: self.index.duplicate_ids(docs),
+            &quot;observed_at&quot;: iso(self.clock.now()),
+        }</code></pre></main></body></html>

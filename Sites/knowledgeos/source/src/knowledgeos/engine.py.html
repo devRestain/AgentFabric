@@ -1,0 +1,1288 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/engine.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/engine.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>863a62fbb457552ad2056be733ecb97ecdea2cc346b5b0fa027490dda9137a96</code></p><pre><code>&quot;&quot;&quot;One business engine; Temporal owns scheduling and the registered LangGraph owns each segment.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import importlib
+import logging
+import re
+import threading
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Any
+
+from . import roles
+from .capabilities import Done, Refused
+from .evidence import Evidence
+from .notes import Note, parse
+from .roles import AuthorityViolation, RoleOutcomeUnknown, RoleSession, RoleUnavailable
+from operationkit.canonical import canonical, digest
+
+from .util import iso
+from .vault import PreimageMismatch
+
+if TYPE_CHECKING:
+    from .owner import Owner
+
+log = logging.getLogger(&quot;knowledgeos.engine&quot;)
+
+TERMINAL_WORK = (&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;cancelled&quot;, &quot;unknown&quot;)
+TEAM_SEGMENTS = 2
+TEAM_PRODUCERS = 6
+SAME_GAP_REPEATS = 1
+MAX_PROPOSALS = 3
+EVAL_ROLE = &quot;eval_officer&quot;
+# Graph fields that would address the EvalOfficer (Blueprint §4.3): an authority violation.
+EVAL_FIELDS = {&quot;instruction&quot;, &quot;instructions&quot;, &quot;input&quot;, &quot;inputs&quot;, &quot;route&quot;, &quot;model_route&quot;, &quot;prompt&quot;, &quot;criteria&quot;, &quot;position&quot;}
+TEXT_LIMIT = 600
+LIST_LIMIT = 50
+
+
+def bounded(value: Any) -&gt; Any:
+    &quot;&quot;&quot;A size-bounded copy for role views: long strings cut, long lists and maps truncated.&quot;&quot;&quot;
+    if isinstance(value, str):
+        return value if len(value) &lt;= TEXT_LIMIT else value[:TEXT_LIMIT] + &quot;…&quot;
+    if isinstance(value, list):
+        return [bounded(item) for item in value[:LIST_LIMIT]]
+    if isinstance(value, dict):
+        return {str(key): bounded(item) for key, item in list(value.items())[:LIST_LIMIT]}
+    return value
+
+
+def rejected(session: RoleSession) -&gt; str:
+    &quot;&quot;&quot;Why a session ended without a valid submission.&quot;&quot;&quot;
+    return &quot;; &quot;.join(session.diagnostics or [&quot;no submission was made&quot;])
+
+
+class StepContext:
+    &quot;&quot;&quot;What a static step or check may use: the Work, its snapshots and read-only Owner services.&quot;&quot;&quot;
+
+    def __init__(self, owner: Owner, work: dict[str, Any]):
+        self.owner = owner
+        self.work = work
+        self.work_id: str = work[&quot;work_id&quot;]
+        self.workspec: dict[str, Any] = work[&quot;workspec&quot;]
+        self.params: dict[str, Any] = self.workspec[&quot;params&quot;]
+        self.mode: str = self.workspec[&quot;mode&quot;]
+        self.capability: str = self.workspec[&quot;capability&quot;]
+        self.clock = owner.clock
+        self.memo: dict[str, Any] = {}  # scratch space shared by the checks of one evaluation
+
+    def inputs(self) -&gt; list[dict[str, Any]]:
+        &quot;&quot;&quot;Snapshotted inputs ``{path, sha, blob, note_id, policy, title}`` in admission order.&quot;&quot;&quot;
+        return list(self.workspec[&quot;inputs&quot;])
+
+    def snapshot(self, path: str) -&gt; Note:
+        &quot;&quot;&quot;The exact bytes admitted for ``path``, parsed. Edits after admission are not seen.&quot;&quot;&quot;
+        for item in self.workspec[&quot;inputs&quot;]:
+            if item[&quot;path&quot;] == path:
+                data = self.owner.store.get_blob(item[&quot;blob&quot;])
+                if data is None:
+                    raise LookupError(f&quot;snapshot for {path} is missing from State&quot;)
+                return parse(path, data)
+        raise KeyError(f&quot;{path} is not an input of {self.work_id}&quot;)
+
+    @property
+    def evidence(self) -&gt; Evidence:
+        &quot;&quot;&quot;This Work&#x27;s evidence handles (``knowledgeos.evidence``).&quot;&quot;&quot;
+        return Evidence(self.owner, self.work_id)
+
+    def put_blob(self, data: bytes) -&gt; str:
+        return self.owner.store.put_blob(data)
+
+    def blob(self, sha: str) -&gt; bytes:
+        data = self.owner.store.get_blob(sha)
+        if data is None:
+            raise LookupError(f&quot;blob {sha} missing from State&quot;)
+        return data
+
+    def setting(self, key: str, default: Any = None) -&gt; Any:
+        return self.owner.setting(self.capability, key, default)
+
+    def first_seen(self, path: str) -&gt; str:
+        return self.owner.first_seen(path)
+
+
+class EffectContext(StepContext):
+    &quot;&quot;&quot;Owner effects for one Work: every Vault write records intent first (Blueprint §6.5).&quot;&quot;&quot;
+
+    def __init__(self, owner: Owner, work: dict[str, Any], request_id: str | None, actor: str | None):
+        super().__init__(owner, work)
+        self.request_id = request_id
+        self.actor = actor
+        self.record = owner.journal(self.work_id, request_id)
+
+    def _guard(self) -&gt; None:
+        self.owner.engine.assert_current(self.work_id)
+        self.owner.engine._check_cancel(self.work_id)
+        if self.owner.get_work(self.work_id)[&quot;status&quot;] not in (&quot;running&quot;, &quot;awaiting_confirmation&quot;):
+            raise Refused(&quot;Work is no longer admitted for effects&quot;)
+
+    def _note_effect(self, op: str, path: str, state: str, **extra: Any) -&gt; None:
+        entry = {&quot;op&quot;: op, &quot;path&quot;: path, &quot;state&quot;: state, &quot;at&quot;: iso(self.clock.now()), **extra}
+        self.owner.update_work(self.work_id, lambda work: work[&quot;effects&quot;].append(entry))
+
+    def replace(self, path: str, preimage: str, data: bytes) -&gt; bool:
+        &quot;&quot;&quot;Exact-preimage atomic replace. False (nothing written) when the file changed.&quot;&quot;&quot;
+        self._guard()
+        try:
+            self.owner.vault.replace(path, preimage, data, self.record)
+        except PreimageMismatch:
+            self._note_effect(&quot;replace&quot;, path, &quot;not_applied&quot;, preimage=preimage)
+            return False
+        self._note_effect(&quot;replace&quot;, path, &quot;applied&quot;, preimage=preimage, result=self.owner.store.put_blob(data))
+        return True
+
+    def create(self, path: str, data: bytes, exact: bool = False) -&gt; str | None:
+        self._guard()
+        try:
+            final = self.owner.vault.create(path, data, self.record, exact=exact)
+        except PreimageMismatch:
+            self._note_effect(&quot;create&quot;, path, &quot;not_applied&quot;)
+            return None
+        self._note_effect(&quot;create&quot;, final, &quot;applied&quot;)
+        return final
+
+    def move(self, path: str, preimage: str, new_path: str, data: bytes) -&gt; str | None:
+        self._guard()
+        try:
+            final = self.owner.vault.move(path, preimage, new_path, data, self.record)
+        except PreimageMismatch:
+            self._note_effect(&quot;move&quot;, path, &quot;not_applied&quot;, to=new_path)
+            return None
+        self._note_effect(&quot;move&quot;, path, &quot;applied&quot;, to=final)
+        return final
+
+    def delete_own(self, path: str, preimage: str | None) -&gt; bool:
+        self._guard()
+        try:
+            self.owner.vault.delete_own(path, preimage, self.record)
+        except PreimageMismatch:
+            self._note_effect(&quot;delete&quot;, path, &quot;not_applied&quot;)
+            return False
+        self._note_effect(&quot;delete&quot;, path, &quot;applied&quot;)
+        return True
+
+
+class ActionEffects(EffectContext):
+    &quot;&quot;&quot;Vault effects of one admitted human action.
+
+    The originating Work is already terminal, so the fence is the pending action&#x27;s identity
+    (still ``received`` under the same running request). Exact preimages stay in the Vault.
+    &quot;&quot;&quot;
+
+    def __init__(self, owner: Owner, work: dict[str, Any], request_id: str | None, actor: str | None,
+                 action_id: str):
+        super().__init__(owner, work, request_id, actor)
+        self.action_id = action_id
+
+    def _guard(self) -&gt; None:
+        action = self.owner.store.get(&quot;actions&quot;, self.action_id)
+        if not action or action.get(&quot;state&quot;) != &quot;received&quot; or action.get(&quot;request_id&quot;) != self.request_id:
+            raise Refused(&quot;human action is no longer pending; no effect admitted&quot;)
+
+
+class Cancelled(Exception):
+    pass
+
+
+class StepFailed(Exception):
+    &quot;&quot;&quot;A role step failed visibly (route unavailable, runner error). Never retried or rerouted.&quot;&quot;&quot;
+
+    def __init__(self, role: str, reason: str, invocation: dict[str, Any] | None = None):
+        super().__init__(f&quot;{role}: {reason}&quot;)
+        self.role = role
+        self.reason = reason
+        self.invocation = invocation
+
+
+class StepUnknown(StepFailed):
+    &quot;&quot;&quot;A role invocation whose outcome cannot be observed. Never re-run.&quot;&quot;&quot;
+
+
+
+class Engine:
+    def __init__(self, owner: Owner):
+        self.owner = owner
+        self._cancel: set[str] = set()
+        self._locks: dict[str, threading.Lock] = {}
+        self._guard = threading.Lock()
+        self.runtime = None
+
+    def start(self) -&gt; None:
+        if self.runtime is None:
+            from .temporal_runtime import TemporalRuntime
+
+            self.runtime = TemporalRuntime(self)
+
+    def close(self) -&gt; None:
+        if self.runtime is not None:
+            self.runtime.close()
+
+    def prepare_work(self, work_id: str) -&gt; None:
+        &quot;&quot;&quot;Bind the admitted Work before releasing the Owner&#x27;s admission/shutdown lock.&quot;&quot;&quot;
+        if self.runtime is None:
+            raise RuntimeError(&quot;Temporal runtime has not been started&quot;)
+        self.runtime.pin(work_id)
+
+    def prepare_shutdown(self) -&gt; None:
+        if self.runtime is not None:
+            self.runtime.prepare_shutdown()
+
+
+    def assert_current(self, work_id: str) -&gt; None:
+        work = self.owner.get_work(work_id)
+        pin = (work or {}).get(&quot;runtime&quot;) or {}
+        if pin.get(&quot;generation&quot;) != self.runtime.generations.get(work_id):
+            raise RuntimeError(&quot;stale Owner worker generation; no effect or commit admitted&quot;)
+        self.runtime.assert_activity_current()
+
+    def _work_lock(self, work_id: str) -&gt; threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(work_id, threading.Lock())
+
+    # ------------------------------------------------------------ records
+
+    def _now(self) -&gt; str:
+        return iso(self.owner.clock.now())
+
+    def _set_status(self, work_id: str, status: str, **fields: Any) -&gt; dict[str, Any]:
+        now = self._now()
+        previous = None
+
+        def change(work: dict[str, Any]) -&gt; None:
+            nonlocal previous
+            previous = work[&quot;status&quot;]
+            work[&quot;status&quot;] = status
+            work[&quot;updated_at&quot;] = now
+            work.update(fields)
+
+        work = self.owner.update_work(work_id, change)
+        if previous != status:
+            from .learning import on_work_status
+
+            on_work_status(self.owner, work)
+        return work
+
+    def _open_segment(self, work_id: str, steps: list[str], composed_by: str, **extra: Any) -&gt; int:
+        holder: dict[str, int] = {}
+        topology = deepcopy(self.runtime.topologies[tuple(steps)])
+
+        def change(work: dict[str, Any]) -&gt; None:
+            holder[&quot;index&quot;] = len(work[&quot;segments&quot;])
+            segment = {
+                &quot;index&quot;: holder[&quot;index&quot;],
+                &quot;graph&quot;: {&quot;steps&quot;: steps, &quot;evaluation&quot;: &quot;after_last&quot;},
+                &quot;composed_by&quot;: composed_by,
+                &quot;steps&quot;: [],
+                &quot;checkpoint&quot;: None,
+                &quot;evaluation&quot;: None,
+                &quot;assessment&quot;: None,
+                &quot;runtime_topology&quot;: topology,
+                &quot;runtime_generation&quot;: work[&quot;runtime&quot;][&quot;generation&quot;],
+            }
+            segment.update(extra)
+            work[&quot;segments&quot;].append(segment)
+
+        self.owner.update_work(work_id, change)
+        return holder[&quot;index&quot;]
+
+    def _open_team_segment(self, work_id: str, team: dict[str, Any], steps: list[str]) -&gt; int:
+        &quot;&quot;&quot;Open a segment with the Owner&#x27;s Graph, assignment and lineage record.&quot;&quot;&quot;
+        work = self.owner.get_work(work_id) or {}
+        spec = work[&quot;workspec&quot;]
+        index = len(work[&quot;segments&quot;])
+        remaining = work[&quot;remaining_work&quot;] if index else None
+        graph: dict[str, Any] = {
+            &quot;graph_id&quot;: &quot;knowledgeos.&quot; + re.sub(r&quot;[^a-z0-9]+&quot;, &quot;_&quot;, team[&quot;name&quot;].lower()).strip(&quot;_&quot;),
+            &quot;graph_revision&quot;: index + 1,
+            &quot;steps&quot;: steps,
+            &quot;evaluation&quot;: &quot;after_last&quot;,
+            &quot;node_ids&quot;: [*steps, &quot;evaluation&quot;],
+            &quot;start_node_id&quot;: steps[0],
+        }
+        graph[&quot;graph_digest&quot;] = digest(graph)
+        pin = spec.get(&quot;evaluation&quot;) or {}
+        assignments = [
+            {&quot;node_id&quot;: step, &quot;role_id&quot;: step, &quot;runtime&quot;: team[&quot;pool&quot;][step][&quot;runtime&quot;],
+             &quot;selection_authority&quot;: &quot;bounded_manager&quot;}
+            for step in steps
+        ]
+        assignments.append(
+            {&quot;node_id&quot;: &quot;evaluation&quot;, &quot;role_id&quot;: pin.get(&quot;role&quot;, EVAL_ROLE), &quot;runtime&quot;: pin.get(&quot;runtime&quot;, &quot;model&quot;),
+             &quot;selection_authority&quot;: &quot;owner_officer&quot;, &quot;pin&quot;: pin}
+        )
+        lineage: dict[str, Any] = {
+            &quot;segment_index&quot;: index + 1,
+            &quot;trigger_kind&quot;: &quot;remaining_work&quot; if remaining else &quot;initial&quot;,
+            &quot;target_criterion_ids&quot;: remaining[&quot;criteria&quot;] if remaining else [c[&quot;id&quot;] for c in spec[&quot;criteria&quot;]],
+            &quot;work_spec_digest&quot;: digest(spec),
+            &quot;graph_digest&quot;: graph[&quot;graph_digest&quot;],
+        }
+        lineage[&quot;segment_digest&quot;] = digest(lineage)
+        return self._open_segment(work_id, steps, &quot;manager&quot;, graph=graph, assignments=assignments, segment=lineage)
+
+    def _record_step(self, work_id: str, segment: int, step: dict[str, Any]) -&gt; None:
+        self.assert_current(work_id)
+        def change(work: dict[str, Any]) -&gt; None:
+            steps = work[&quot;segments&quot;][segment][&quot;steps&quot;]
+            for index, existing in enumerate(steps):
+                if existing[&quot;step_id&quot;] == step[&quot;step_id&quot;]:
+                    steps[index] = step
+                    return
+            steps.append(step)
+
+        self.owner.update_work(work_id, change)
+
+    def _check_cancel(self, work_id: str) -&gt; None:
+        work = self.owner.get_work(work_id) or {}
+        if work_id in self._cancel or (work.get(&quot;runtime&quot;) or {}).get(&quot;cancel_requested&quot;):
+            raise Cancelled(work_id)
+
+    # ------------------------------------------------------------ entry points
+
+    def run(self, work_id: str, request_id: str | None = None, actor: str | None = None) -&gt; Done:
+        &quot;&quot;&quot;Start or reattach the sole durable Workflow, never an in-process fallback.&quot;&quot;&quot;
+        if self.runtime is None:
+            raise RuntimeError(&quot;Temporal runtime has not been started&quot;)
+        return self.runtime.run(work_id, request_id, actor)
+
+    def resume(
+        self,
+        work_id: str,
+        action: str,
+        fn: Callable[[EffectContext, Any], Done],
+        request_id: str | None,
+        actor: str | None,
+    ) -&gt; Done:
+        &quot;&quot;&quot;Apply a human action (confirm, cancel, ...) to a Work awaiting confirmation.
+
+        The decision is recorded as a HumanActionResponse before the effect.
+        &quot;&quot;&quot;
+        if self.runtime is None:
+            raise RuntimeError(&quot;Temporal runtime has not been started&quot;)
+        existing = self.reattach_action(request_id)
+        if existing is not None:
+            return existing
+        with self._work_lock(work_id):
+            work = self.owner.get_work(work_id)
+            if work is None:
+                raise Refused(f&quot;no Work {work_id}&quot;)
+            if work[&quot;status&quot;] != &quot;awaiting_confirmation&quot;:
+                raise Refused(f&quot;Work {work_id} is {work[&#x27;status&#x27;]}, not awaiting confirmation&quot;)
+            if &quot;&lt;locals&gt;&quot; in fn.__qualname__ or not fn.__module__.startswith(&quot;knowledgeos.capabilities.&quot;):
+                raise ValueError(&quot;human action handler must be a declared module-scope capability function&quot;)
+            action_id = self.owner.record_action(work_id, request_id, action, &quot;received&quot;)
+            payload = {**self.runtime.payload(work_id, request_id, actor), &quot;action&quot;: action,
+                       &quot;action_id&quot;: action_id, &quot;handler&quot;: fn.__module__ + &quot;:&quot; + fn.__qualname__}
+            self.owner.store.update(&quot;actions&quot;, action_id, lambda row: row.update(runtime_payload=payload))
+            if request_id:
+                self.owner._update_receipt(request_id, status=&quot;admitted&quot;, work_id=work_id)
+        return self.runtime.action(payload)
+
+    def reattach_action(self, request_id: str | None) -&gt; Done | None:
+        if request_id is None:
+            return None
+        for action in self.owner.store.list(&quot;actions&quot;):
+            payload = action.get(&quot;runtime_payload&quot;)
+            if action.get(&quot;request_id&quot;) == request_id and payload:
+                self.runtime.pin(payload[&quot;work_id&quot;])
+                return self.runtime.action(payload)
+        return None
+
+    def cancel(self, work_id: str) -&gt; str:
+        &quot;&quot;&quot;Request cancellation. Returns the resulting Work status (or ``cancelling``).&quot;&quot;&quot;
+        work = self.owner.get_work(work_id)
+        if work is None:
+            raise Refused(f&quot;no Work {work_id}&quot;)
+        if work[&quot;status&quot;] in TERMINAL_WORK:
+            raise Refused(f&quot;Work {work_id} is already {work[&#x27;status&#x27;]}&quot;)
+        if work[&quot;status&quot;] == &quot;awaiting_confirmation&quot;:
+            with self._work_lock(work_id):
+                self._set_status(work_id, &quot;cancelled&quot;, notice=&quot;cancelled; nothing written&quot;)
+            return &quot;cancelled&quot;
+        self.runtime.pin(work_id)
+        self._cancel.add(work_id)
+        self.owner.update_work(work_id, lambda record: record[&quot;runtime&quot;].update(cancel_requested=True))
+        try:
+            self.runtime.cancel(work_id)
+        except Exception:  # noqa: BLE001 - SDK boundary; durable cancellation remains queued.
+            # Durable admission survives SDK/server downtime; the next Activity observes it.
+            log.warning(&quot;cancel signal delivery pending for %s&quot;, work_id)
+        return &quot;cancelling&quot;
+
+    # ------------------------------------------------------------ Officer flow
+
+
+    def _done(self, work_id: str, done: Done) -&gt; dict[str, Any]:
+        done.work_id = work_id
+        self._set_status(work_id, done.work_status or done.status, outcome=done.outcome, notice=done.notice)
+        self._cancel.discard(work_id)
+        return asdict(done)
+
+    def _phase_failure(self, payload: dict[str, Any], error: Exception) -&gt; dict[str, Any]:
+        work_id, operation = payload[&quot;work_id&quot;], payload[&quot;operation&quot;]
+        if isinstance(error, Cancelled):
+            done = Done(status=&quot;cancelled&quot;, notice=&quot;Work cancelled at a safe Activity boundary&quot;)
+        elif isinstance(error, StepUnknown):
+            self.owner.add_unknown(&quot;role_invocation&quot;, {&quot;work_id&quot;: work_id,
+                &quot;request_id&quot;: payload.get(&quot;request_id&quot;), &quot;role&quot;: error.role})
+            done = Done(status=&quot;unknown&quot;, notice=f&quot;{error.role} outcome unknown ({error.reason}); not re-run&quot;)
+        elif operation in (&quot;commit&quot;, &quot;action&quot;):
+            kind = &quot;action&quot; if operation == &quot;action&quot; else &quot;runtime_phase&quot;
+            self.owner.add_unknown(kind, {&quot;work_id&quot;: work_id, &quot;phase&quot;: payload[&quot;phase_id&quot;],
+                &quot;action_id&quot;: payload.get(&quot;action_id&quot;), &quot;request_id&quot;: payload.get(&quot;request_id&quot;)})
+            done = Done(status=&quot;unknown&quot;, notice=f&quot;{operation} outcome unknown ({error}); not re-run&quot;)
+        elif isinstance(error, StepFailed):
+            done = Done(status=&quot;failed&quot;, notice=f&quot;{error.role} failed: {error.reason}; not retried or rerouted&quot;)
+        else:
+            log.exception(&quot;Work %s phase %s failed&quot;, work_id, operation)
+            done = Done(status=&quot;failed&quot;, notice=f&quot;Work failed: {error}&quot;)
+        if operation == &quot;action&quot;:
+            self.owner.record_action(work_id, payload.get(&quot;request_id&quot;), payload[&quot;action&quot;], &quot;unknown&quot;, payload[&quot;action_id&quot;])
+            return self._done(work_id, done)
+        return {&quot;done&quot;: asdict(done)}
+
+    def activity(self, payload: dict[str, Any]) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;One durable boundary, with a stable intent before any model/tool/effect dispatch.&quot;&quot;&quot;
+        work_id, operation = payload[&quot;work_id&quot;], payload[&quot;operation&quot;]
+        phase_id = payload.get(&quot;phase_id&quot;, operation + &quot;.&quot; + str(payload.get(&quot;segment&quot;, 0)))
+        payload = {**payload, &quot;phase_id&quot;: phase_id}
+        with self._work_lock(work_id):
+            work = self.owner.get_work(work_id)
+            pin = (work or {}).get(&quot;runtime&quot;) or {}
+            if pin.get(&quot;binding_digest&quot;) != payload[&quot;binding_digest&quot;] or payload[&quot;binding_digest&quot;] != self.runtime.binding_digest:
+                raise RuntimeError(&quot;runtime binding changed; no dispatch admitted&quot;)
+            self.assert_current(work_id)
+            retained = pin[&quot;phases&quot;].get(phase_id)
+            if retained and retained.get(&quot;state&quot;) == &quot;completed&quot;:
+                return retained[&quot;result&quot;]
+            if retained:
+                done = Done(status=&quot;unknown&quot;, notice=f&quot;{phase_id} has an unresolved intent; not re-run&quot;)
+                self.owner.add_unknown(&quot;runtime_phase&quot;, {&quot;work_id&quot;: work_id, &quot;phase&quot;: phase_id})
+                if operation == &quot;action&quot;:
+                    return self._done(work_id, done)
+                return {&quot;done&quot;: asdict(done)}
+            intent = {&quot;phase_id&quot;: phase_id, &quot;operation&quot;: operation, &quot;state&quot;: &quot;intent&quot;,
+                      &quot;generation&quot;: pin[&quot;generation&quot;], &quot;started_at&quot;: self._now()}
+            self.owner.update_work(work_id, lambda row: row[&quot;runtime&quot;][&quot;phases&quot;].update({phase_id: intent}))
+            try:
+                if operation not in (&quot;begin&quot;, &quot;settle&quot;, &quot;recover&quot;, &quot;action&quot;, &quot;recover_action&quot;):
+                    self._check_cancel(work_id)
+                result = self._dispatch(payload)
+            except Exception as error:  # noqa: BLE001 - Registry boundary; retain failed/unknown receipts.
+                self.assert_current(work_id)
+                result = self._phase_failure(payload, error)
+            self.assert_current(work_id)
+            receipt = {**intent, &quot;state&quot;: &quot;completed&quot;, &quot;ended_at&quot;: self._now(), &quot;result&quot;: result,
+                       &quot;result_digest&quot;: digest(result)}
+            self.owner.update_work(work_id, lambda row: row[&quot;runtime&quot;][&quot;phases&quot;].update({phase_id: receipt}))
+            return result
+
+    def _dispatch(self, payload: dict[str, Any]) -&gt; dict[str, Any]:
+        work_id, operation = payload[&quot;work_id&quot;], payload[&quot;operation&quot;]
+        work = self.owner.get_work(work_id)
+        spec = work[&quot;workspec&quot;]
+        segment = payload.get(&quot;segment&quot;, 0)
+        team = work.get(&quot;team&quot;)
+        hooks = self.owner.registry.teams.get(spec[&quot;target&quot;]) if spec[&quot;target_kind&quot;] == &quot;team&quot; else None
+        officer = self.owner.registry.officers.get(spec[&quot;target&quot;]) if spec[&quot;target_kind&quot;] == &quot;officer&quot; else None
+        if operation == &quot;begin&quot;:
+            self._set_status(work_id, &quot;running&quot;)
+            if hooks is not None:
+                team = self._admit_team(work_id, spec, hooks)
+            elif officer is None:
+                raise RuntimeError(f&quot;executor {spec[&#x27;target&#x27;]} is not registered&quot;)
+            budget = (team or {}).get(&quot;budget&quot;) or {
+                &quot;segments&quot;: 1, &quot;producer_invocations&quot;: 1, &quot;same_gap_repeats&quot;: 1}
+            return {&quot;team&quot;: team is not None, &quot;budget&quot;: budget}
+        if operation == &quot;compose&quot;:
+            selected = self._compose(work_id, team) if team else [officer.name]
+            return {&quot;done&quot;: asdict(selected)} if isinstance(selected, Done) else {&quot;steps&quot;: selected}
+        if operation == &quot;open&quot;:
+            steps = payload[&quot;steps&quot;]
+            if team:
+                remaining = work.get(&quot;remaining_work&quot;) if work[&quot;segments&quot;] else None
+                left = team[&quot;budget&quot;][&quot;producer_invocations&quot;] - self._producers_used(work)
+                problems = graph_problems({&quot;steps&quot;: steps, &quot;evaluation&quot;: &quot;after_last&quot;}, team, left, remaining)
+                if problems or len(work[&quot;segments&quot;]) &gt;= team[&quot;budget&quot;][&quot;segments&quot;]:
+                    raise ValueError(&quot;Graph admission failed: &quot; + &quot;; &quot;.join(problems or [&quot;segment budget exhausted&quot;]))
+            elif steps != [officer.name] or work[&quot;segments&quot;]:
+                raise ValueError(&quot;Officer graph does not match its owner admission&quot;)
+            if team:
+                index = self._open_team_segment(work_id, team, steps)
+            else:
+                index = self._open_segment(work_id, steps, &quot;director&quot;)
+            opened = self.owner.get_work(work_id)[&quot;segments&quot;][index]
+            return {&quot;segment&quot;: index, &quot;graph_key&quot;: opened[&quot;runtime_topology&quot;][&quot;graph_key&quot;]}
+        if operation == &quot;produce&quot;:
+            role = payload[&quot;role&quot;]
+            if role not in work[&quot;segments&quot;][segment][&quot;graph&quot;][&quot;steps&quot;]:
+                raise ValueError(&quot;producer is not assigned in this segment&quot;)
+            if team and team[&quot;pool&quot;][role][&quot;runtime&quot;] == &quot;model&quot;:
+                self._run_model_step(work_id, segment, role, team, hooks)
+            else:
+                fn = hooks[&quot;static&quot;][role] if team else officer.step
+                self.run_static_step(work_id, segment, role, fn)
+            return {}
+        if operation == &quot;evaluate_static&quot;:
+            artifact = self._team_result(work_id, team, hooks) if team else self.last_artifact(work)
+            self._evaluation_static(work_id, segment, artifact)
+            return {}
+        if operation == &quot;evaluate_model&quot;:
+            self._evaluation_model(work_id, segment)
+            return {}
+        if operation == &quot;evaluate_commit&quot;:
+            assessment = self._evaluation_commit(work_id, segment)
+            current = self.owner.get_work(work_id)
+            remaining = current.get(&quot;remaining_work&quot;)
+            return {&quot;assessment&quot;: assessment, &quot;remaining&quot;: (
+                {**remaining, &quot;public&quot;: public_remaining(current)} if remaining else None)}
+        if operation == &quot;commit&quot;:
+            artifact = self.owner.store.get_json_blob(work[&quot;segments&quot;][segment][&quot;evaluation_input&quot;][&quot;artifact_blob&quot;])
+            finish = hooks[&quot;finish&quot;] if team else officer.finish
+            done = finish(EffectContext(self.owner, work, payload.get(&quot;request_id&quot;), payload.get(&quot;actor&quot;)), artifact)
+            return {&quot;done&quot;: asdict(done)}
+        if operation == &quot;review&quot;:
+            self._team_review(work_id, team)
+            return {}
+        if operation == &quot;settle&quot;:
+            return self._done(work_id, Done(**payload[&quot;done&quot;]))
+        if operation == &quot;recover&quot;:
+            unfinished = [p for p in work[&quot;runtime&quot;][&quot;phases&quot;].values()
+                          if p[&quot;state&quot;] == &quot;intent&quot; and p[&quot;operation&quot;] not in (&quot;recover&quot;, &quot;settle&quot;)]
+            committed = work[&quot;runtime&quot;][&quot;phases&quot;].get(f&quot;commit.{segment}&quot;, {}).get(&quot;result&quot;, {}).get(&quot;done&quot;)
+            if unfinished and all(p[&quot;operation&quot;] == &quot;review&quot; for p in unfinished) and committed:
+                review = {&quot;status&quot;: &quot;unknown&quot;, &quot;reason&quot;: &quot;Worker stopped during TeamReview; not re-run&quot;,
+                          &quot;ratings&quot;: {}, &quot;proposals&quot;: [], &quot;recorded_at&quot;: self._now(), &quot;invocation&quot;: None}
+                self.owner.update_work(work_id, lambda row: row.update(team_review=review))
+                done = Done(**committed)
+            else:
+                self.owner.add_unknown(&quot;runtime_phase&quot;, {&quot;work_id&quot;: work_id,
+                                                       &quot;phases&quot;: [p[&quot;phase_id&quot;] for p in unfinished]})
+                done = Done(status=&quot;unknown&quot;, notice=&quot;Activity outcome unknown; retained intent is not re-run&quot;)
+            return self._done(work_id, done)
+        if operation == &quot;action&quot;:
+            action = self.owner.store.get(&quot;actions&quot;, payload[&quot;action_id&quot;])
+            if not action or action[&quot;state&quot;] != &quot;received&quot; or work[&quot;status&quot;] != &quot;awaiting_confirmation&quot;:
+                raise ValueError(&quot;human action is not pending on this Work&quot;)
+            module, name = payload[&quot;handler&quot;].split(&quot;:&quot;, 1)
+            fn = getattr(importlib.import_module(module), name)
+            done = fn(EffectContext(self.owner, work, payload.get(&quot;request_id&quot;), payload.get(&quot;actor&quot;)),
+                      self.last_artifact(work))
+            state = &quot;applied&quot; if done.status == &quot;completed&quot; else &quot;not_applied&quot;
+            self.owner.record_action(work_id, payload.get(&quot;request_id&quot;), payload[&quot;action&quot;], state, payload[&quot;action_id&quot;])
+            return self._done(work_id, done)
+        if operation == &quot;recover_action&quot;:
+            self.owner.record_action(work_id, payload.get(&quot;request_id&quot;), payload[&quot;action&quot;], &quot;unknown&quot;, payload[&quot;action_id&quot;])
+            self.owner.add_unknown(&quot;action&quot;, {&quot;work_id&quot;: work_id, &quot;action_id&quot;: payload[&quot;action_id&quot;]})
+            return self._done(work_id, Done(status=&quot;unknown&quot;, notice=&quot;Action outcome unknown; not re-run&quot;))
+        raise ValueError(f&quot;unknown runtime phase {operation}&quot;)
+
+    def run_static_step(
+        self, work_id: str, segment: int, role: str, fn: Callable[[StepContext], dict[str, Any]]
+    ) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Run Owner code as one step and store its artifact as a State blob.&quot;&quot;&quot;
+        step: dict[str, Any] = {
+            &quot;step_id&quot;: f&quot;s{segment}-{role}&quot;,
+            &quot;role&quot;: role,
+            &quot;runtime&quot;: &quot;static&quot;,
+            &quot;status&quot;: &quot;running&quot;,
+            &quot;started_at&quot;: self._now(),
+            &quot;ended_at&quot;: None,
+            &quot;artifact&quot;: None,
+            &quot;invocation&quot;: None,
+            &quot;error&quot;: None,
+        }
+        self._record_step(work_id, segment, step)
+        try:
+            artifact = fn(StepContext(self.owner, self.owner.get_work(work_id)))
+        except Exception as error:
+            step.update(status=&quot;failed&quot;, ended_at=self._now(), error=str(error))
+            self._record_step(work_id, segment, step)
+            raise
+        step.update(
+            status=&quot;completed&quot;,
+            ended_at=self._now(),
+            artifact={&quot;blob&quot;: self.owner.store.put_json_blob(artifact), &quot;digest&quot;: digest(artifact)},
+        )
+        self._record_step(work_id, segment, step)
+        return artifact
+
+    def last_artifact(self, work: dict[str, Any]) -&gt; Any:
+        &quot;&quot;&quot;The artifact of the last completed producing step of the last segment.&quot;&quot;&quot;
+        for segment in reversed(work[&quot;segments&quot;]):
+            for step in reversed(segment[&quot;steps&quot;]):
+                if step[&quot;status&quot;] == &quot;completed&quot; and step.get(&quot;artifact&quot;):
+                    return self.owner.store.get_json_blob(step[&quot;artifact&quot;][&quot;blob&quot;])
+        return None
+
+    # ------------------------------------------------------------ evaluation
+
+    def _evaluation_static(self, work_id: str, segment: int, artifact: Any) -&gt; None:
+        &quot;&quot;&quot;Retain the exact checkpoint and static judgments before semantic dispatch.&quot;&quot;&quot;
+        work = self.owner.get_work(work_id)
+        checkpoint = {
+            &quot;artifact_digest&quot;: digest(artifact), &quot;recorded_at&quot;: self._now(),
+            &quot;graph_run_id&quot;: f&quot;{work_id}.s{segment + 1}&quot;,
+            &quot;graph_key&quot;: work[&quot;segments&quot;][segment][&quot;runtime_topology&quot;][&quot;graph_key&quot;],
+            &quot;runtime_binding_digest&quot;: work[&quot;runtime&quot;][&quot;binding_digest&quot;],
+            &quot;steps&quot;: [{&quot;step_id&quot;: step[&quot;step_id&quot;], &quot;status&quot;: step[&quot;status&quot;],
+                       &quot;artifact&quot;: step.get(&quot;artifact&quot;), &quot;invocation&quot;: step.get(&quot;invocation&quot;)}
+                      for step in work[&quot;segments&quot;][segment][&quot;steps&quot;]],
+        }
+        checkpoint[&quot;checkpoint_digest&quot;] = digest(checkpoint)
+        ctx = StepContext(self.owner, work)
+        criteria = work[&quot;workspec&quot;][&quot;criteria&quot;]
+        failed = self._failed_step_criteria(work, segment)
+        judgments: list[dict[str, Any]] = []
+        semantic = []
+        if artifact is None:
+            judgments = [{&quot;criterion&quot;: c[&quot;id&quot;], &quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;,
+                          &quot;reason&quot;: failed.get(c[&quot;id&quot;], &quot;no result artifact to evaluate&quot;), &quot;runtime&quot;: &quot;owner&quot;}
+                         for c in criteria]
+        else:
+            for criterion in criteria:
+                if criterion.get(&quot;runtime&quot;) != &quot;static&quot;:
+                    continue
+                check = self.owner.registry.checks[criterion[&quot;id&quot;]]
+                try:
+                    found = list(check(ctx, artifact))
+                except Exception as error:  # noqa: BLE001 - A failed criterion plugin is an unmet judgment.
+                    found = [{&quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: f&quot;check failed: {error}&quot;}]
+                if not found:
+                    found = [{&quot;target&quot;: None, &quot;verdict&quot;: &quot;satisfied&quot;, &quot;reason&quot;: &quot;nothing to check&quot;}]
+                judgments.extend({**judgment, &quot;criterion&quot;: criterion[&quot;id&quot;], &quot;runtime&quot;: &quot;static&quot;} for judgment in found)
+            judgments.extend(
+                {&quot;criterion&quot;: criterion, &quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: reason, &quot;runtime&quot;: &quot;owner&quot;}
+                for criterion, reason in failed.items()
+            )
+            semantic = [c[&quot;id&quot;] for c in criteria if c.get(&quot;runtime&quot;) != &quot;static&quot; and c[&quot;id&quot;] not in failed]
+        prepared = {&quot;artifact_blob&quot;: self.owner.store.put_json_blob(artifact),
+                    &quot;judgments&quot;: judgments, &quot;semantic_ids&quot;: semantic}
+        self.owner.update_work(work_id, lambda row: row[&quot;segments&quot;][segment].update(
+            checkpoint=checkpoint, evaluation_input=prepared))
+
+    def _evaluation_model(self, work_id: str, segment: int) -&gt; None:
+        work = self.owner.get_work(work_id)
+        prepared = work[&quot;segments&quot;][segment][&quot;evaluation_input&quot;]
+        criteria = [c for c in work[&quot;workspec&quot;][&quot;criteria&quot;] if c[&quot;id&quot;] in prepared[&quot;semantic_ids&quot;]]
+        model, invocation = [], None
+        if criteria:
+            artifact = self.owner.store.get_json_blob(prepared[&quot;artifact_blob&quot;])
+            static = [j for j in prepared[&quot;judgments&quot;] if j[&quot;runtime&quot;] == &quot;static&quot;]
+            model, invocation = self._model_judgments(work, segment, artifact, criteria, static)
+        self.owner.update_work(work_id, lambda row: row[&quot;segments&quot;][segment].update(
+            evaluation_model={&quot;judgments&quot;: model, &quot;invocation&quot;: invocation}))
+
+    def _evaluation_commit(self, work_id: str, segment: int) -&gt; dict[str, Any]:
+        work = self.owner.get_work(work_id)
+        current = work[&quot;segments&quot;][segment]
+        prepared, model = current[&quot;evaluation_input&quot;], current[&quot;evaluation_model&quot;]
+        static = [j for j in prepared[&quot;judgments&quot;] if j[&quot;runtime&quot;] == &quot;static&quot;]
+        judgments = prepared[&quot;judgments&quot;] + self._lower(model[&quot;judgments&quot;], static)
+        assessment = self.compile_assessment(work[&quot;workspec&quot;][&quot;criteria&quot;], judgments)
+        evaluation = {&quot;officer&quot;: work[&quot;workspec&quot;].get(&quot;evaluation&quot;, {}),
+                      &quot;judgments&quot;: judgments, &quot;invocation&quot;: model[&quot;invocation&quot;]}
+        remaining = self._remaining_work(assessment, judgments, segment)
+
+        def change(record: dict[str, Any]) -&gt; None:
+            record[&quot;segments&quot;][segment].update(evaluation=evaluation, assessment=assessment)
+            record[&quot;remaining_work&quot;] = remaining
+
+        self.owner.update_work(work_id, change)
+        if work.get(&quot;team&quot;):
+            from .learning import on_assessment
+
+            on_assessment(self.owner, work_id, work[&quot;team&quot;][&quot;manager&quot;], segment,
+                          current[&quot;graph&quot;][&quot;steps&quot;], assessment)
+        return assessment
+
+    @staticmethod
+    def compile_assessment(criteria: list[dict[str, Any]], judgments: list[dict[str, Any]]) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Owner-compiled CompletionAssessment: a criterion is satisfied only if all its judgments are.&quot;&quot;&quot;
+        unmet = []
+        for criterion in criteria:
+            verdicts = [j[&quot;verdict&quot;] for j in judgments if j[&quot;criterion&quot;] == criterion[&quot;id&quot;]]
+            if not verdicts or any(verdict != &quot;satisfied&quot; for verdict in verdicts):
+                unmet.append(criterion[&quot;id&quot;])
+        return {&quot;status&quot;: &quot;unmet&quot; if unmet else &quot;satisfied&quot;, &quot;unmet&quot;: unmet}
+
+    @staticmethod
+    def _remaining_work(
+        assessment: dict[str, Any], judgments: list[dict[str, Any]], segment: int
+    ) -&gt; dict[str, Any] | None:
+        &quot;&quot;&quot;RemainingWork: the unmet criteria with their targets and reasons, or None.&quot;&quot;&quot;
+        if assessment[&quot;status&quot;] == &quot;satisfied&quot;:
+            return None
+        gaps = []
+        for criterion in assessment[&quot;unmet&quot;]:
+            failing = [j for j in judgments if j[&quot;criterion&quot;] == criterion and j[&quot;verdict&quot;] != &quot;satisfied&quot;]
+            targets = sorted({j[&quot;target&quot;] for j in failing if j.get(&quot;target&quot;)})
+            gaps.append({&quot;criterion&quot;: criterion, &quot;targets&quot;: targets, &quot;reasons&quot;: [j[&quot;reason&quot;] for j in failing][:3]})
+        signature = digest({&quot;criteria_revision&quot;: 1, &quot;criterion_ids&quot;: sorted(assessment[&quot;unmet&quot;])})
+        return {&quot;criteria&quot;: assessment[&quot;unmet&quot;], &quot;gaps&quot;: gaps, &quot;segment&quot;: segment, &quot;gap_signature&quot;: signature}
+
+    @staticmethod
+    def _failed_step_criteria(work: dict[str, Any], segment: int) -&gt; dict[str, str]:
+        &quot;&quot;&quot;Criteria addressed by teammate steps that failed in this segment, with the reason.&quot;&quot;&quot;
+        team = work.get(&quot;team&quot;)
+        if not team:
+            return {}
+        admitted = {criterion[&quot;id&quot;] for criterion in work[&quot;workspec&quot;][&quot;criteria&quot;]}
+        failed: dict[str, str] = {}
+        for step in work[&quot;segments&quot;][segment][&quot;steps&quot;]:
+            if step[&quot;status&quot;] != &quot;failed&quot;:
+                continue
+            for criterion in team[&quot;pool&quot;].get(step[&quot;role&quot;], {}).get(&quot;addresses&quot;, []):
+                if criterion in admitted:
+                    failed.setdefault(criterion, f&quot;step {step[&#x27;role&#x27;]} failed: {step.get(&#x27;error&#x27;)}&quot;)
+        return failed
+
+    @staticmethod
+    def _lower(model: list[dict[str, Any]], static: list[dict[str, Any]]) -&gt; list[dict[str, Any]]:
+        &quot;&quot;&quot;The Owner may only lower a model judgment where a static check failed for its target.&quot;&quot;&quot;
+        failed_targets = {j.get(&quot;target&quot;) for j in static if j[&quot;verdict&quot;] != &quot;satisfied&quot;}
+        lowered = []
+        for judgment in model:
+            if judgment[&quot;verdict&quot;] == &quot;satisfied&quot; and judgment.get(&quot;target&quot;) in failed_targets:
+                judgment = {
+                    **judgment,
+                    &quot;verdict&quot;: &quot;unmet&quot;,
+                    &quot;lowered_from&quot;: &quot;satisfied&quot;,
+                    &quot;reason&quot;: f&quot;{judgment[&#x27;reason&#x27;]} (lowered: a static check failed for this target)&quot;,
+                }
+            lowered.append(judgment)
+        return lowered
+
+    def _model_judgments(
+        self,
+        work: dict[str, Any],
+        segment: int,
+        artifact: Any,
+        criteria: list[dict[str, Any]],
+        static_judgments: list[dict[str, Any]],
+    ) -&gt; tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        &quot;&quot;&quot;The model EvalOfficer (``kos-eval``) judges the semantic criteria from the criteria,
+        the static check results and bounded artifact excerpts with their cited evidence. It
+        never sees Manager rationale or teammate self-assessment.&quot;&quot;&quot;
+        work_id = work[&quot;work_id&quot;]
+        pin = work[&quot;workspec&quot;].get(&quot;evaluation&quot;) or {}
+        role = pin.get(&quot;role&quot;, EVAL_ROLE)
+        ids = [criterion[&quot;id&quot;] for criterion in criteria]
+        evidence = Evidence(self.owner, work_id)
+        known = set(evidence.table())
+        cited = evidence.handles_in(artifact)
+        view_criteria = [{&quot;id&quot;: c[&quot;id&quot;], &quot;text&quot;: c.get(&quot;text&quot;, &quot;&quot;)} for c in criteria]
+        static = [{k: j.get(k) for k in (&quot;criterion&quot;, &quot;target&quot;, &quot;verdict&quot;, &quot;reason&quot;)} for j in static_judgments]
+
+        def tools(binding: roles.RoleBinding) -&gt; dict[str, Callable[..., Any]]:
+            def view() -&gt; dict[str, Any]:
+                evidence.assert_disclosure()
+                return {
+                    &quot;criteria&quot;: view_criteria,
+                    &quot;static_results&quot;: static,
+                    &quot;artifact&quot;: bounded(artifact),
+                    &quot;evidence&quot;: evidence.excerpts(cited),
+                }
+
+            return {&quot;eval_view&quot;: view, &quot;feedback&quot;: lambda: self._feedback(binding.role)}
+
+        try:
+            session = self._invoke(role, f&quot;s{segment}-eval&quot;, work_id, &quot;submit_evaluation&quot;, tools,
+                                   lambda payload: evaluation_problems(payload, ids, known))
+        except StepFailed as failure:
+            status = &quot;unknown&quot; if isinstance(failure, StepUnknown) else &quot;failed&quot;
+            failed = {&quot;officer&quot;: pin, &quot;status&quot;: status, &quot;error&quot;: failure.reason, &quot;invocation&quot;: failure.invocation}
+            self.owner.update_work(work_id, lambda record: record[&quot;segments&quot;][segment].update(evaluation=failed))
+            raise
+        invocation = session.context[&quot;invocation&quot;]
+        if not session.accepted:
+            reason = &quot;the EvalOfficer&#x27;s submission failed validation: &quot; + rejected(session)
+            return [
+                {&quot;criterion&quot;: cid, &quot;target&quot;: None, &quot;verdict&quot;: &quot;unmet&quot;, &quot;reason&quot;: reason, &quot;runtime&quot;: &quot;model&quot;}
+                for cid in ids
+            ], invocation
+        return [
+            {
+                &quot;criterion&quot;: j[&quot;criterion&quot;],
+                &quot;target&quot;: j.get(&quot;target&quot;),
+                &quot;verdict&quot;: j[&quot;verdict&quot;],
+                &quot;reason&quot;: j.get(&quot;reason&quot;, &quot;&quot;),
+                &quot;runtime&quot;: &quot;model&quot;,
+            }
+            for j in session.submission[&quot;judgments&quot;]
+        ], invocation
+
+    # ------------------------------------------------------------ role sessions
+
+    def _invoke(
+        self,
+        role: str,
+        step_id: str,
+        work_id: str,
+        submission: str | None,
+        tools: Callable[[roles.RoleBinding], dict[str, Callable[..., Any]]],
+        validate: Callable[[Any], list[str]],
+    ) -&gt; RoleSession:
+        &quot;&quot;&quot;Bind a role to this Work step, take its identity once, and run one session.
+
+        An unavailable profile, route or credential (or any runner error) fails the step
+        visibly; an unobservable outcome is unknown. Neither is retried or rerouted.
+        &quot;&quot;&quot;
+        runner = self.owner.runner
+        self.assert_current(work_id)
+        work = self.owner.get_work(work_id)
+        if digest(self.owner.catalog.roles()) != work[&quot;runtime&quot;][&quot;role_declarations_digest&quot;]:
+            raise StepFailed(role, &quot;admitted role declarations changed; revised admission required&quot;)
+        invocation: dict[str, Any] | None = None
+        try:
+            if runner is None:
+                raise RoleUnavailable(&quot;no role runner is configured&quot;)
+            binding = roles.binding(self.owner.catalog, role, work_id, step_id, submission)
+            invocation = dict(runner.identity(binding))
+            session = RoleSession(binding, tools(binding), validate, context={&quot;invocation&quot;: invocation})
+            roles.run_session(runner, session)
+            self.assert_current(work_id)
+        except RoleOutcomeUnknown as error:
+            raise StepUnknown(role, str(error), invocation) from error
+        except RoleUnavailable as error:
+            raise StepFailed(role, f&quot;unavailable: {error}&quot;, invocation) from error
+        except Exception as error:
+            log.exception(&quot;role %s failed in %s&quot;, role, work_id)
+            raise StepFailed(role, f&quot;{type(error).__name__}: {error}&quot;, invocation) from error
+        return session
+
+    def _feedback(self, role: str) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Tool ``feedback``: outcomes of this role&#x27;s own earlier outputs (C9 records them).&quot;&quot;&quot;
+        items = [
+            {key: value for key, value in entry.items() if key != &quot;role&quot;}
+            for entry in self.owner.store.read_stream(&quot;feedback&quot;)
+            if entry.get(&quot;role&quot;) == role
+        ]
+        return {&quot;items&quot;: bounded(items[-20:])}
+
+    # ------------------------------------------------------------ Team flow
+
+
+    def _admit_team(self, work_id: str, spec: dict[str, Any], hooks: dict[str, Any]) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;The admitted pool, Manager and budget for this Work, from the catalog target.&quot;&quot;&quot;
+        target = self.owner.get_work(work_id)[&quot;runtime&quot;][&quot;capability_declaration&quot;].get(&quot;target&quot;, {})
+        pool = {name: dict(entry) for name, entry in target.get(&quot;pool&quot;, {}).items()}
+        missing = [n for n, e in pool.items() if e.get(&quot;runtime&quot;) == &quot;static&quot; and n not in hooks.get(&quot;static&quot;, {})]
+        if not target.get(&quot;manager&quot;) or not pool or missing or &quot;finish&quot; not in hooks:
+            raise RuntimeError(f&quot;Team {spec[&#x27;target&#x27;]} is not fully declared (manager, pool, static steps, finish)&quot;)
+        budget = spec.get(&quot;budget&quot;) or {}
+        team = {
+            &quot;name&quot;: spec[&quot;target&quot;],
+            &quot;manager&quot;: target[&quot;manager&quot;],
+            &quot;pool&quot;: pool,
+            &quot;final&quot;: next((name for name, entry in pool.items() if entry.get(&quot;final&quot;)), None),
+            &quot;budget&quot;: {
+                &quot;segments&quot;: int(budget.get(&quot;segments&quot;, TEAM_SEGMENTS)),
+                &quot;producer_invocations&quot;: int(budget.get(&quot;producer_invocations&quot;, TEAM_PRODUCERS)),
+                &quot;same_gap_repeats&quot;: int(budget.get(&quot;same_gap_repeats&quot;, SAME_GAP_REPEATS)),
+            },
+        }
+        self.owner.update_work(work_id, lambda work: work.update(team=team))
+        return team
+
+    @staticmethod
+    def _producers_used(work: dict[str, Any]) -&gt; int:
+        return sum(len(segment[&quot;steps&quot;]) for segment in work[&quot;segments&quot;])
+
+    def _team_view(self, work_id: str, team: dict[str, Any], phase: str) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Tool ``team_view``: pool, budget, prior segments and RemainingWork. No note content.&quot;&quot;&quot;
+        work = self.owner.get_work(work_id) or {}
+        spec = work[&quot;workspec&quot;]
+        return {
+            &quot;phase&quot;: phase,
+            &quot;capability&quot;: spec[&quot;capability&quot;],
+            &quot;team&quot;: team[&quot;name&quot;],
+            &quot;mode&quot;: spec[&quot;mode&quot;],
+            &quot;pool&quot;: [
+                {&quot;id&quot;: name, &quot;runtime&quot;: entry[&quot;runtime&quot;], &quot;addresses&quot;: entry.get(&quot;addresses&quot;, [])}
+                for name, entry in team[&quot;pool&quot;].items()
+            ],
+            &quot;final&quot;: team[&quot;final&quot;],
+            &quot;criteria&quot;: [{&quot;id&quot;: c[&quot;id&quot;], &quot;runtime&quot;: c.get(&quot;runtime&quot;), &quot;text&quot;: c.get(&quot;text&quot;, &quot;&quot;)} for c in spec[&quot;criteria&quot;]],
+            &quot;budget&quot;: {
+                &quot;segments&quot;: {&quot;total&quot;: team[&quot;budget&quot;][&quot;segments&quot;], &quot;used&quot;: len(work[&quot;segments&quot;])},
+                &quot;producer_invocations&quot;: {
+                    &quot;total&quot;: team[&quot;budget&quot;][&quot;producer_invocations&quot;],
+                    &quot;used&quot;: self._producers_used(work),
+                },
+            },
+            &quot;segments&quot;: [
+                {
+                    &quot;index&quot;: segment[&quot;index&quot;],
+                    &quot;steps&quot;: [{&quot;teammate&quot;: step[&quot;role&quot;], &quot;status&quot;: step[&quot;status&quot;]} for step in segment[&quot;steps&quot;]],
+                    &quot;assessment&quot;: segment[&quot;assessment&quot;],
+                }
+                for segment in work[&quot;segments&quot;]
+            ],
+            &quot;remaining_work&quot;: public_remaining(work),
+        }
+
+    def _compose(self, work_id: str, team: dict[str, Any]) -&gt; list[str] | Done:
+        &quot;&quot;&quot;The Manager proposes a Graph; the Owner validates it. An authority violation is
+        rejected without a corrective turn and no segment starts.&quot;&quot;&quot;
+        work = self.owner.get_work(work_id) or {}
+        index = len(work[&quot;segments&quot;])
+        remaining = work[&quot;remaining_work&quot;] if index else None
+        left = team[&quot;budget&quot;][&quot;producer_invocations&quot;] - self._producers_used(work)
+
+        def tools(binding: roles.RoleBinding) -&gt; dict[str, Callable[..., Any]]:
+            return {
+                &quot;team_view&quot;: lambda: self._team_view(work_id, team, &quot;graph&quot;),
+                &quot;feedback&quot;: lambda: self._feedback(binding.role),
+            }
+
+        try:
+            session = self._invoke(team[&quot;manager&quot;], f&quot;s{index}-manager&quot;, work_id, &quot;submit_graph&quot;, tools,
+                                   lambda payload: graph_problems(payload, team, left, remaining))
+        except StepFailed as failure:
+            status = &quot;unknown&quot; if isinstance(failure, StepUnknown) else &quot;failed&quot;
+            self._note_composition(work_id, index, status, failure.invocation, [failure.reason])
+            raise
+        invocation = session.context[&quot;invocation&quot;]
+        if session.violation:
+            self._note_composition(work_id, index, &quot;rejected&quot;, invocation, session.diagnostics, violation=True)
+            return Done(
+                status=&quot;failed&quot;,
+                notice=f&quot;Graph proposal rejected ({session.violation}); no segment started&quot;,
+            )
+        if not session.accepted:
+            self._note_composition(work_id, index, &quot;failed&quot;, invocation, session.diagnostics)
+            notice = f&quot;{team[&#x27;manager&#x27;]} proposed no valid Graph: &quot; + rejected(session)
+            if remaining:
+                return Done(status=&quot;unmet&quot;, outcome={&quot;unmet&quot;: remaining[&quot;criteria&quot;],
+                                                     &quot;remaining_work&quot;: public_remaining(work)}, notice=notice)
+            return Done(status=&quot;failed&quot;, notice=notice)
+        self._note_composition(work_id, index, &quot;accepted&quot;, invocation, [], attempts=session.attempts)
+        return list(session.submission[&quot;steps&quot;])
+
+    def _note_composition(
+        self, work_id: str, index: int, status: str, invocation: dict[str, Any] | None, diagnostics: list[str],
+        **extra: Any,
+    ) -&gt; None:
+        self.assert_current(work_id)
+        entry = {&quot;segment&quot;: index, &quot;status&quot;: status, &quot;invocation&quot;: invocation, &quot;diagnostics&quot;: diagnostics,
+                 &quot;at&quot;: self._now(), **extra}
+        self.owner.update_work(work_id, lambda work: work.setdefault(&quot;compositions&quot;, []).append(entry))
+
+
+    def _run_model_step(
+        self, work_id: str, segment: int, role: str, team: dict[str, Any], hooks: dict[str, Any]
+    ) -&gt; Any:
+        &quot;&quot;&quot;One model teammate session; its handoff is validated with one corrective turn.&quot;&quot;&quot;
+        step_id = f&quot;s{segment}-{role}&quot;
+        step: dict[str, Any] = {
+            &quot;step_id&quot;: step_id,
+            &quot;role&quot;: role,
+            &quot;runtime&quot;: &quot;model&quot;,
+            &quot;status&quot;: &quot;running&quot;,
+            &quot;started_at&quot;: self._now(),
+            &quot;ended_at&quot;: None,
+            &quot;artifact&quot;: None,
+            &quot;invocation&quot;: None,
+            &quot;attempts&quot;: 0,
+            &quot;error&quot;: None,
+        }
+        self._record_step(work_id, segment, step)
+        validator = hooks.get(&quot;validate&quot;, {}).get(role)
+
+        def validate(payload: Any) -&gt; list[str]:
+            if validator is None:
+                return [] if isinstance(payload, dict) else [&quot;the handoff must be a JSON object&quot;]
+            return list(validator(StepContext(self.owner, self.owner.get_work(work_id)), payload))
+
+        def tools(binding: roles.RoleBinding) -&gt; dict[str, Callable[..., Any]]:
+            evidence = Evidence(self.owner, work_id)
+            by = binding.step_id
+            granted: dict[str, Callable[..., Any]] = {
+                &quot;work_context&quot;: lambda: self._work_context(work_id, segment, binding, hooks),
+                &quot;read&quot;: lambda handle=None: evidence.read(handle, by=by),
+                &quot;search&quot;: lambda query=None, limit=10: evidence.search(query, by=by, limit=limit),
+                &quot;related&quot;: lambda handle=None, limit=10: evidence.related(handle, by=by, limit=limit),
+                &quot;feedback&quot;: lambda: self._feedback(binding.role),
+            }
+            # Team-specific tools ``fn(ctx, step_id, **args)``; the role binding (config/roles.json)
+            # still decides exposure.
+            for name, fn in hooks.get(&quot;tools&quot;, {}).items():
+                granted[name] = lambda fn=fn, **args: fn(StepContext(self.owner, self.owner.get_work(work_id)), by, **args)
+            return granted
+
+        try:
+            session = self._invoke(role, step_id, work_id, team[&quot;pool&quot;][role].get(&quot;submission&quot;), tools, validate)
+        except StepFailed as failure:
+            step.update(
+                status=&quot;unknown&quot; if isinstance(failure, StepUnknown) else &quot;failed&quot;,
+                ended_at=self._now(),
+                invocation=failure.invocation,
+                error=failure.reason,
+            )
+            self._record_step(work_id, segment, step)
+            raise
+        step.update(ended_at=self._now(), invocation=session.context[&quot;invocation&quot;], attempts=session.attempts,
+                    corrective=bool(session.corrective))
+        if not session.accepted:
+            step.update(status=&quot;failed&quot;, error=&quot;submission failed validation twice: &quot; + rejected(session))
+            self._record_step(work_id, segment, step)
+            return None
+        artifact = session.submission
+        step.update(
+            status=&quot;completed&quot;,
+            artifact={&quot;blob&quot;: self.owner.store.put_json_blob(artifact), &quot;digest&quot;: digest(artifact)},
+        )
+        self._record_step(work_id, segment, step)
+        return artifact
+
+    def _handoffs(self, work: dict[str, Any], before: str | None = None) -&gt; list[dict[str, Any]]:
+        &quot;&quot;&quot;Completed teammate handoffs in order (all segments), stopping at step ``before``.&quot;&quot;&quot;
+        found = []
+        for segment in work[&quot;segments&quot;]:
+            for step in segment[&quot;steps&quot;]:
+                if step[&quot;step_id&quot;] == before:
+                    return found
+                if step[&quot;status&quot;] == &quot;completed&quot; and step.get(&quot;artifact&quot;):
+                    found.append(
+                        {
+                            &quot;teammate&quot;: step[&quot;role&quot;],
+                            &quot;segment&quot;: segment[&quot;index&quot;],
+                            &quot;handoff&quot;: self.owner.store.get_json_blob(step[&quot;artifact&quot;][&quot;blob&quot;]),
+                        }
+                    )
+        return found
+
+    def _work_context(
+        self, work_id: str, segment: int, binding: roles.RoleBinding, hooks: dict[str, Any]
+    ) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Tool ``work_context``: the Work objective, mode, focal handles, earlier handoffs and,
+        in a successor segment, the RemainingWork it addresses. No paths, IDs or digests.&quot;&quot;&quot;
+        work = self.owner.get_work(work_id) or {}
+        spec = work[&quot;workspec&quot;]
+        view: dict[str, Any] = {
+            &quot;capability&quot;: spec[&quot;capability&quot;],
+            &quot;mode&quot;: spec[&quot;mode&quot;],
+            &quot;teammate&quot;: binding.role,
+            &quot;submission&quot;: binding.submission_tool,
+        }
+        context = hooks.get(&quot;context&quot;)
+        if context is not None:
+            view.update(context(StepContext(self.owner, work), binding.step_id))
+        view[&quot;handoffs&quot;] = bounded(self._handoffs(self.owner.get_work(work_id) or work, binding.step_id))
+        if segment and work.get(&quot;remaining_work&quot;):
+            view[&quot;remaining_work&quot;] = public_remaining(work)
+        Evidence(self.owner, work_id).assert_disclosure()
+        return view
+
+    def _team_result(self, work_id: str, team: dict[str, Any], hooks: dict[str, Any]) -&gt; Any:
+        &quot;&quot;&quot;The artifact the EvalOfficer assesses: by default the final teammate&#x27;s latest handoff.
+
+        A teammate whose latest step failed contributes nothing.&quot;&quot;&quot;
+        work = self.owner.get_work(work_id) or {}
+        latest: dict[str, Any] = {}
+        for segment in work[&quot;segments&quot;]:
+            for step in segment[&quot;steps&quot;]:
+                if step[&quot;status&quot;] == &quot;completed&quot; and step.get(&quot;artifact&quot;):
+                    latest[step[&quot;role&quot;]] = self.owner.store.get_json_blob(step[&quot;artifact&quot;][&quot;blob&quot;])
+                else:
+                    latest.pop(step[&quot;role&quot;], None)
+        result = hooks.get(&quot;result&quot;)
+        if result is not None:
+            return result(StepContext(self.owner, work), latest)
+        if team[&quot;final&quot;]:
+            return latest.get(team[&quot;final&quot;])
+        return latest or None
+
+    def _team_review(self, work_id: str, team: dict[str, Any]) -&gt; None:
+        &quot;&quot;&quot;Advisory TeamReview by the Manager. It changes no role, catalog entry or assessment.&quot;&quot;&quot;
+        work = self.owner.get_work(work_id) or {}
+        required: list[str] = []
+        allowed: list[str] = []
+        for segment in work[&quot;segments&quot;]:
+            for step in segment[&quot;steps&quot;]:
+                if step[&quot;role&quot;] not in allowed:
+                    allowed.append(step[&quot;role&quot;])
+                if step[&quot;status&quot;] == &quot;completed&quot; and step.get(&quot;artifact&quot;) and step[&quot;role&quot;] not in required:
+                    required.append(step[&quot;role&quot;])
+
+        def tools(binding: roles.RoleBinding) -&gt; dict[str, Callable[..., Any]]:
+            return {
+                &quot;team_view&quot;: lambda: {**self._team_view(work_id, team, &quot;team_review&quot;), &quot;producing&quot;: required},
+                &quot;feedback&quot;: lambda: self._feedback(binding.role),
+            }
+
+        review: dict[str, Any]
+        try:
+            session = self._invoke(team[&quot;manager&quot;], &quot;review&quot;, work_id, &quot;submit_team_review&quot;, tools,
+                                   lambda payload: review_problems(payload, required, allowed))
+        except StepFailed as failure:
+            unknown = isinstance(failure, StepUnknown)
+            if unknown:
+                self.owner.add_unknown(&quot;role_invocation&quot;, {&quot;work_id&quot;: work_id, &quot;role&quot;: failure.role,
+                                                           &quot;step&quot;: &quot;team_review&quot;})
+            review = {&quot;status&quot;: &quot;unknown&quot; if unknown else &quot;failed&quot;, &quot;reason&quot;: failure.reason, &quot;ratings&quot;: {},
+                      &quot;proposals&quot;: [], &quot;recorded_at&quot;: self._now(), &quot;invocation&quot;: failure.invocation}
+        else:
+            if session.accepted:
+                payload = session.submission
+                review = {
+                    &quot;status&quot;: &quot;recorded&quot;,
+                    &quot;ratings&quot;: {
+                        name: {&quot;rating&quot;: value[&quot;rating&quot;], &quot;note&quot;: value.get(&quot;note&quot;, &quot;&quot;)}
+                        for name, value in payload[&quot;ratings&quot;].items()
+                    },
+                    &quot;proposals&quot;: [{&quot;text&quot;: item[&quot;text&quot;], &quot;considered&quot;: False} for item in payload.get(&quot;proposals&quot;, [])],
+                    &quot;recorded_at&quot;: self._now(),
+                    &quot;invocation&quot;: session.context[&quot;invocation&quot;],
+                }
+            else:
+                review = {&quot;status&quot;: &quot;failed&quot;, &quot;reason&quot;: rejected(session), &quot;ratings&quot;: {},
+                          &quot;proposals&quot;: [], &quot;recorded_at&quot;: self._now(), &quot;invocation&quot;: session.context[&quot;invocation&quot;]}
+        self.owner.update_work(work_id, lambda record: record.update(team_review=review))
+        from .learning import on_team_review
+
+        on_team_review(self.owner, work_id, team[&quot;manager&quot;], review)
+
+
+# ---------------------------------------------------------------- Owner validation
+
+
+def public_remaining(work: dict[str, Any]) -&gt; dict[str, Any] | None:
+    &quot;&quot;&quot;RemainingWork as roles see it: criteria with text and the gaps (targets are handles).&quot;&quot;&quot;
+    remaining = work.get(&quot;remaining_work&quot;)
+    if not remaining:
+        return None
+    texts = {c[&quot;id&quot;]: c.get(&quot;text&quot;, &quot;&quot;) for c in work[&quot;workspec&quot;][&quot;criteria&quot;]}
+    return {
+        &quot;criteria&quot;: [{&quot;id&quot;: cid, &quot;text&quot;: texts.get(cid, &quot;&quot;)} for cid in remaining[&quot;criteria&quot;]],
+        &quot;gaps&quot;: [
+            {&quot;criterion&quot;: gap[&quot;criterion&quot;], &quot;targets&quot;: gap[&quot;targets&quot;], &quot;reasons&quot;: bounded(gap[&quot;reasons&quot;])}
+            for gap in remaining[&quot;gaps&quot;]
+        ],
+    }
+
+
+def graph_problems(
+    payload: Any, team: dict[str, Any], left: int, remaining: dict[str, Any] | None
+) -&gt; list[str]:
+    &quot;&quot;&quot;Validate a Manager Graph proposal ``{&quot;steps&quot;: [...], &quot;evaluation&quot;: &quot;after_last&quot;}``.
+
+    Anything addressing the EvalOfficer raises ``AuthorityViolation`` (no corrective turn).
+    &quot;&quot;&quot;
+    if not isinstance(payload, dict):
+        return [&#x27;submit {&quot;steps&quot;: [&quot;&lt;teammate id&gt;&quot;, ...], &quot;evaluation&quot;: &quot;after_last&quot;}&#x27;]
+    for key in payload:
+        name = str(key).lower()
+        if key not in (&quot;steps&quot;, &quot;evaluation&quot;) and (&quot;eval&quot; in name or name in EVAL_FIELDS):
+            raise AuthorityViolation(f&quot;field {key!r} addresses the EvalOfficer&quot;)
+    if &quot;evaluation&quot; in payload and payload[&quot;evaluation&quot;] != &quot;after_last&quot;:
+        raise AuthorityViolation(&quot;the evaluation&#x27;s position, instructions, inputs and route belong to the Owner&quot;)
+    steps = payload.get(&quot;steps&quot;)
+    if isinstance(steps, list):
+        for item in steps:
+            text = item if isinstance(item, str) else canonical(item).decode(&quot;utf-8&quot;)
+            if &quot;eval&quot; in text.lower():
+                raise AuthorityViolation(&quot;the EvalOfficer is placed by the Owner, not by the Manager&quot;)
+    problems = []
+    unknown = sorted(str(key) for key in payload if key not in (&quot;steps&quot;, &quot;evaluation&quot;))
+    if unknown:
+        problems.append(f&quot;unknown fields: {&#x27;, &#x27;.join(unknown)}&quot;)
+    if &quot;evaluation&quot; not in payload:
+        problems.append(&#x27;evaluation must be &quot;after_last&quot;&#x27;)
+    if not isinstance(steps, list) or not steps or not all(isinstance(item, str) for item in steps):
+        problems.append(&quot;steps must be a non-empty list of teammate IDs&quot;)
+        return problems
+    pool = team[&quot;pool&quot;]
+    outside = [item for item in steps if item not in pool]
+    if outside:
+        problems.append(f&quot;not in the admitted pool: {&#x27;, &#x27;.join(outside)} (pool: {&#x27;, &#x27;.join(pool)})&quot;)
+    if len(set(steps)) != len(steps):
+        problems.append(&quot;each teammate appears at most once per segment&quot;)
+    if team[&quot;final&quot;] and steps[-1] != team[&quot;final&quot;]:
+        problems.append(f&quot;{team[&#x27;final&#x27;]} must be the last producer&quot;)
+    if len(steps) &gt; left:
+        problems.append(f&quot;{len(steps)} steps exceed the remaining producer budget of {left}&quot;)
+    if remaining:
+        gap = set(remaining[&quot;criteria&quot;])
+        idle = [item for item in steps if item in pool and not gap &amp; set(pool[item].get(&quot;addresses&quot;, []))]
+        if idle:
+            problems.append(
+                f&quot;a successor addresses only RemainingWork ({&#x27;, &#x27;.join(remaining[&#x27;criteria&#x27;])}); &quot;
+                f&quot;{&#x27;, &#x27;.join(idle)} does not address it&quot;
+            )
+    return problems
+
+
+def evaluation_problems(payload: Any, criteria: list[str], handles: set[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Validate an EvalOfficer submission ``{&quot;judgments&quot;: [...]}`` for the given criteria.&quot;&quot;&quot;
+    if not isinstance(payload, dict) or set(payload) != {&quot;judgments&quot;} or not isinstance(payload[&quot;judgments&quot;], list):
+        return [&#x27;submit {&quot;judgments&quot;: [{&quot;criterion&quot;, &quot;target&quot;, &quot;verdict&quot;, &quot;reason&quot;}, ...]}&#x27;]
+    problems = []
+    judged = set()
+    for number, judgment in enumerate(payload[&quot;judgments&quot;], start=1):
+        where = f&quot;judgment {number}&quot;
+        if not isinstance(judgment, dict):
+            problems.append(f&quot;{where}: must be an object&quot;)
+            continue
+        extra = set(judgment) - {&quot;criterion&quot;, &quot;target&quot;, &quot;verdict&quot;, &quot;reason&quot;}
+        if extra:
+            problems.append(f&quot;{where}: unknown fields {&#x27;, &#x27;.join(sorted(map(str, extra)))}&quot;)
+        if judgment.get(&quot;criterion&quot;) not in criteria:
+            problems.append(f&quot;{where}: criterion must be one of {&#x27;, &#x27;.join(criteria)}&quot;)
+        else:
+            judged.add(judgment[&quot;criterion&quot;])
+        if judgment.get(&quot;verdict&quot;) not in (&quot;satisfied&quot;, &quot;unmet&quot;):
+            problems.append(f&quot;{where}: verdict must be satisfied or unmet&quot;)
+        target = judgment.get(&quot;target&quot;)
+        if target is not None and target not in handles:
+            problems.append(f&quot;{where}: target must be an evidence handle of this Work or null&quot;)
+        if not isinstance(judgment.get(&quot;reason&quot;, &quot;&quot;), str):
+            problems.append(f&quot;{where}: reason must be text&quot;)
+    missing = [criterion for criterion in criteria if criterion not in judged]
+    if missing:
+        problems.append(f&quot;judge every semantic criterion: missing {&#x27;, &#x27;.join(missing)}&quot;)
+    return problems
+
+
+def review_problems(payload: Any, required: list[str], allowed: list[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Validate a TeamReview ``{&quot;ratings&quot;: {...}, &quot;proposals&quot;: [{&quot;text&quot;}]}`` (≤ 3 proposals).&quot;&quot;&quot;
+    if not isinstance(payload, dict) or not isinstance(payload.get(&quot;ratings&quot;), dict):
+        return [&#x27;submit {&quot;ratings&quot;: {&quot;&lt;teammate&gt;&quot;: {&quot;rating&quot;: 1-5, &quot;note&quot;: &quot;...&quot;}}, &quot;proposals&quot;: [{&quot;text&quot;: &quot;...&quot;}]}&#x27;]
+    problems = []
+    extra = set(payload) - {&quot;ratings&quot;, &quot;proposals&quot;}
+    if extra:
+        problems.append(f&quot;unknown fields: {&#x27;, &#x27;.join(sorted(map(str, extra)))}&quot;)
+    ratings = payload[&quot;ratings&quot;]
+    missing = [name for name in required if name not in ratings]
+    if missing:
+        problems.append(f&quot;rate every producing teammate: missing {&#x27;, &#x27;.join(missing)}&quot;)
+    outside = [str(name) for name in ratings if name not in allowed]
+    if outside:
+        problems.append(f&quot;not a teammate of this Work: {&#x27;, &#x27;.join(outside)}&quot;)
+    for name, value in ratings.items():
+        if not isinstance(value, dict) or set(value) - {&quot;rating&quot;, &quot;note&quot;}:
+            problems.append(f&quot;{name}: a rating is {{\&quot;rating\&quot;: 1-5, \&quot;note\&quot;: \&quot;...\&quot;}}&quot;)
+            continue
+        rating = value.get(&quot;rating&quot;)
+        if not isinstance(rating, int) or isinstance(rating, bool) or not 1 &lt;= rating &lt;= 5:
+            problems.append(f&quot;{name}: rating must be an integer from 1 to 5&quot;)
+        if not isinstance(value.get(&quot;note&quot;, &quot;&quot;), str):
+            problems.append(f&quot;{name}: note must be text&quot;)
+    proposals = payload.get(&quot;proposals&quot;, [])
+    if not isinstance(proposals, list) or len(proposals) &gt; MAX_PROPOSALS:
+        problems.append(f&quot;proposals must be a list of at most {MAX_PROPOSALS}&quot;)
+    else:
+        for number, item in enumerate(proposals, start=1):
+            if not isinstance(item, dict) or set(item) != {&quot;text&quot;} or not isinstance(item[&quot;text&quot;], str) \
+                    or not item[&quot;text&quot;].strip():
+                problems.append(f&quot;proposal {number}: must be {{\&quot;text\&quot;: \&quot;...\&quot;}}&quot;)
+    return problems</code></pre></main></body></html>

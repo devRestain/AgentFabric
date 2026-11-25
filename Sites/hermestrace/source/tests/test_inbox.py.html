@@ -1,0 +1,231 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>tests/test_inbox.py · HermesTrace 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">HermesTrace</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>tests/test_inbox.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e08f57d0f4eba267fdef370cfe39b97dd03c945479f2bbabd85c6ba06dbaffab</code></p><pre><code>&quot;&quot;&quot;Offline HermesTrace Inbox acceptance against separate synthetic owner journals.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+WORKSPACE = Path(__file__).resolve().parents[3]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(WORKSPACE / &quot;Tmp/CoreDevelopment/reference&quot;))
+sys.path.insert(0, str(WORKSPACE / &quot;Tmp/CoreDevelopment&quot;))
+sys.path.insert(0, str(WORKSPACE / &quot;Tmp/ReferenceCapsule&quot;))
+sys.path.insert(0, str(WORKSPACE / &quot;Operations/HermesTrace/src&quot;))
+
+from agentfabric_core.contracts import (  # noqa: E402
+    ContractViolation,
+    canonical_json,
+    effective_request_digest,
+)
+from agentfabric_core.experience import ExperiencePipeline  # noqa: E402
+from agentfabric_core.gateway import (  # noqa: E402
+    ExperienceExportGateway,
+    payload_digest,
+)
+from agentfabric_core.human_actions import HumanActionOwner  # noqa: E402
+from fixture_support import build_registry, initialize  # noqa: E402
+from fixtures import FakeActorMap  # noqa: E402
+from hermestrace import (  # noqa: E402
+    HermesTraceInboxStore,
+    HermesTraceIngress,
+    InboxProjection,
+)
+
+NOW = datetime(2026, 10, 6, 0, 0, tzinfo=timezone.utc)
+
+
+def roots_at(base):
+    roots = initialize(base / &quot;owners&quot;)
+    roots[&quot;hermestrace&quot;] = base / &quot;owners&quot; / &quot;hermestrace&quot;
+    roots[&quot;hermestrace&quot;].mkdir(mode=0o700)
+    return roots
+
+
+class Clock:
+    def __init__(self):
+        self.value = NOW
+
+    def __call__(self):
+        return self.value
+
+
+class InboxTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix=&quot;hermestrace-inbox-&quot;)
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name)
+        self.roots = roots_at(self.base)
+        self.registry = build_registry(self.roots)
+        self.addCleanup(self.registry.close)
+        self.clock = Clock()
+        self.sender = self.registry.authenticate(&quot;ordinary.research&quot;)
+        self.source_owner = HumanActionOwner(self.registry, &quot;research&quot;, FakeActorMap({}), clock=self.clock)
+        self.receiver_owner = HumanActionOwner(self.registry, &quot;hermestrace&quot;, FakeActorMap({}), clock=self.clock)
+        self.pipeline = ExperiencePipeline(self.source_owner, clock=self.clock)
+        self.store = HermesTraceInboxStore(self.receiver_owner, clock=self.clock)
+        self.projection = InboxProjection(self.base / &quot;hub&quot; / &quot;Inbox&quot;)
+        self.ingress = HermesTraceIngress(self.registry, self.store, self.projection, clock=self.clock)
+        self.gateway = ExperienceExportGateway(self.registry, &quot;research&quot;, self.ingress, clock=self.clock)
+
+    def sample(self, event_id=&quot;event.sample.1&quot;, *, category=&quot;failure&quot;, evaluation=&quot;fail&quot;, extra=None):
+        signal = {&quot;owner_operation_id&quot;: &quot;research&quot;, &quot;event_id&quot;: event_id,
+                  &quot;source_revision&quot;: &quot;revision.1&quot;, &quot;category&quot;: category,
+                  &quot;classification&quot;: &quot;internal&quot;, &quot;outcome_state&quot;: &quot;failed&quot;,
+                  &quot;evaluation_state&quot;: evaluation, &quot;occurred_at&quot;: NOW.isoformat(),
+                  &quot;evidence_references&quot;: [], &quot;semantic_term_ids&quot;: []}
+        if extra:
+            signal.update(extra)
+        return signal
+
+    def prepared(self):
+        self.pipeline.record_lifecycle_signal(self.sample())
+        self.pipeline.scan()
+        candidate = self.pipeline.candidates()[0]
+        entry = self.pipeline.delivery_entries()[0]
+        return candidate, self.pipeline._envelope(candidate, entry)
+
+    def assert_code(self, code, call):
+        with self.assertRaises(ContractViolation) as caught:
+            call()
+        self.assertEqual(caught.exception.code, code)
+
+    def test_gateway_durable_admission_replay_and_projection(self):
+        candidate, envelope = self.prepared()
+        receipt = self.gateway.admit(self.sender, envelope, candidate)
+        self.assertEqual(receipt[&quot;admission_level&quot;], &quot;owner_durable&quot;)
+        self.assertEqual(self.gateway.admit(self.sender, envelope, candidate), receipt)
+        self.assertEqual(len(self.store.entries()), 1)
+        note = self.projection.inbox_directory / self.projection.filename(candidate[&quot;candidate_id&quot;])
+        view = note.read_text(encoding=&quot;utf-8&quot;)
+        self.assertIn(candidate[&quot;source_record&quot;][&quot;content_digest&quot;], view)
+        self.assertIn(&quot;Review: `pending`&quot;, view)
+        self.assertNotIn(&quot;Bearer&quot;, view)
+        changed = copy.deepcopy(candidate)
+        changed[&quot;observation_summary&quot;] = &quot;Changed same-key text&quot;
+        changed_envelope = copy.deepcopy(envelope)
+        changed_envelope[&quot;payload_digest&quot;] = payload_digest(changed)
+        changed_envelope[&quot;payload_size_bytes&quot;] = len(canonical_json(changed))
+        self.assert_code(&quot;IDEMPOTENCY_CONFLICT&quot;, lambda: self.gateway.admit(self.sender, changed_envelope, changed))
+        self.assert_code(&quot;FORBIDDEN&quot;, lambda: self.gateway.admit(
+            self.registry.authenticate(&quot;foundation.hermestrace&quot;), envelope, candidate))
+        expired = copy.deepcopy(envelope)
+        self.clock.value += timedelta(hours=12)
+        self.assert_code(&quot;EXPIRED&quot;, lambda: self.gateway.admit(self.sender, expired, candidate))
+
+    def test_lost_receipt_and_process_reload(self):
+        candidate, envelope = self.prepared()
+
+        class LostReply:
+            def __init__(self, gateway):
+                self.gateway = gateway
+
+            def admit(self, caller, outbound, payload):
+                self.gateway.admit(caller, outbound, payload)
+                raise RuntimeError(&quot;reply lost after committed admission&quot;)
+
+            def query_admission(self, caller, **args):
+                return self.gateway.query_admission(caller, **args)
+
+        with self.assertRaises(RuntimeError):
+            self.pipeline.dispatch_one(LostReply(self.gateway), self.sender)
+        self.assertEqual(len(self.store.entries()), 1)
+        self.clock.value += timedelta(seconds=61)
+        sender_after_restart = HumanActionOwner(self.registry, &quot;research&quot;, FakeActorMap({}), clock=self.clock)
+        pipeline = ExperiencePipeline(sender_after_restart, clock=self.clock)
+        recovered = pipeline.dispatch_one(self.gateway, self.sender)
+        self.assertEqual(recovered[&quot;candidate_id&quot;], candidate[&quot;candidate_id&quot;])
+        self.assertEqual(len(self.store.entries()), 1)
+        digest = effective_request_digest(envelope, catalog=self.registry.catalog)
+        completed = subprocess.run([sys.executable, str(Path(__file__)), &quot;query&quot;, str(self.base),
+                                    envelope[&quot;idempotency_key&quot;], digest],
+                                   capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(completed.stdout), recovered)
+
+    def test_redaction_and_unverified_success(self):
+        self.pipeline.record_lifecycle_signal(self.sample(&quot;event.unverified&quot;, category=&quot;verified_unusual_success&quot;,
+                                                         evaluation=&quot;fail&quot;, extra={&quot;untrusted_summary&quot;: &quot;Bearer secret&quot;}))
+        self.pipeline.record_lifecycle_signal(self.sample(&quot;event.restricted&quot;, extra={&quot;classification&quot;: &quot;restricted&quot;}))
+        result = self.pipeline.scan()
+        self.assertEqual(result[&quot;quarantined&quot;], 2)
+        self.assertEqual(self.pipeline.candidates(), [])
+        self.assertNotIn(b&quot;Bearer secret&quot;, canonical_json(self.source_owner.journal_snapshot()))
+        private_reference = {&quot;owner_operation_id&quot;: &quot;research&quot;, &quot;artifact_id&quot;: &quot;evidence.private.1&quot;,
+            &quot;source_revision&quot;: &quot;revision.1&quot;, &quot;content_digest&quot;: &quot;sha256:&quot; + &quot;a&quot; * 64,
+            &quot;media_type&quot;: &quot;text/plain&quot;, &quot;size_bytes&quot;: 12,
+            &quot;classification&quot;: &quot;confidential&quot;, &quot;availability&quot;: &quot;available_by_owner_export&quot;}
+        self.pipeline.record_lifecycle_signal(self.sample(&quot;event.filtered&quot;, extra={
+            &quot;evidence_references&quot;: [private_reference], &quot;untrusted_summary&quot;: &quot;Bearer secret&quot;}))
+        self.pipeline.scan()
+        self.assertEqual(self.pipeline.candidates()[0][&quot;evidence_references&quot;], [])
+        invalid = self.sample(&quot;event.badpath&quot;, extra={&quot;evidence_references&quot;: [&quot;../host/path&quot;]})
+        self.assert_code(&quot;INVALID_PAYLOAD&quot;, lambda: self.pipeline.record_lifecycle_signal(invalid))
+        spoofed_graph = self.sample(&quot;event.spoofed&quot;, extra={&quot;source_record&quot;: {
+            &quot;owner_operation_id&quot;: &quot;research&quot;, &quot;record_kind&quot;: &quot;graph_checkpoint&quot;,
+            &quot;record_id&quot;: &quot;run.absent&quot;, &quot;source_revision&quot;: &quot;revision.1&quot;,
+            &quot;content_digest&quot;: &quot;sha256:&quot; + &quot;a&quot; * 64}})
+        self.assert_code(&quot;STALE_REVISION&quot;, lambda: self.pipeline.record_lifecycle_signal(spoofed_graph))
+
+    def test_projection_failure_preserves_receipt_and_reconciles(self):
+        candidate, envelope = self.prepared()
+        blocked = self.base / &quot;blocked&quot;
+        blocked.write_text(&quot;occupied&quot;, encoding=&quot;utf-8&quot;)
+        ingress = HermesTraceIngress(self.registry, self.store, InboxProjection(blocked), clock=self.clock)
+        receipt = ExperienceExportGateway(self.registry, &quot;research&quot;, ingress, clock=self.clock).admit(
+            self.sender, envelope, candidate)
+        self.assertIsNotNone(ingress.last_projection_error)
+        self.assertEqual(len(self.store.entries()), 1)
+        self.assertEqual(receipt[&quot;disposition&quot;], &quot;admitted&quot;)
+        self.assertEqual(self.ingress.reconcile_projection(), 1)
+        self.assertEqual(self.ingress.reconcile_projection(), 0)
+
+    def test_full_inbox_rejects_without_eviction(self):
+        candidate, envelope = self.prepared()
+        self.assertEqual(self.store.capacity, 100)
+        bounded = HermesTraceInboxStore(self.receiver_owner, clock=self.clock, capacity=3)
+        ingress = HermesTraceIngress(self.registry, bounded, self.projection, clock=self.clock)
+        gateway = ExperienceExportGateway(self.registry, &quot;research&quot;, ingress, clock=self.clock)
+        for index in range(4):
+            item = copy.deepcopy(candidate)
+            outbound = copy.deepcopy(envelope)
+            item[&quot;candidate_id&quot;] = f&quot;exp.research.bulk.{index}&quot;
+            item[&quot;source_event_id&quot;] = f&quot;event.bulk.{index}&quot;
+            item[&quot;source_record&quot;][&quot;record_id&quot;] = item[&quot;source_event_id&quot;]
+            item[&quot;idempotency_key&quot;] = f&quot;exp:research:bulk:{index}&quot;
+            outbound[&quot;message_id&quot;] = f&quot;message.bulk.{index}&quot;
+            outbound[&quot;request_id&quot;] = f&quot;request.bulk.{index}&quot;
+            outbound[&quot;payload_reference_id&quot;] = item[&quot;candidate_id&quot;]
+            outbound[&quot;idempotency_key&quot;] = item[&quot;idempotency_key&quot;]
+            outbound[&quot;payload_digest&quot;] = payload_digest(item)
+            outbound[&quot;payload_size_bytes&quot;] = len(canonical_json(item))
+            if index == 3:
+                self.assert_code(&quot;RATE_LIMITED&quot;, lambda: gateway.admit(self.sender, outbound, item))
+            else:
+                gateway.admit(self.sender, outbound, item)
+        self.assertEqual(len(bounded.entries()), 3)
+
+
+if __name__ == &quot;__main__&quot;:
+    if len(sys.argv) == 5 and sys.argv[1] == &quot;query&quot;:
+        base = Path(sys.argv[2])
+        roots = {name: base / &quot;owners&quot; / name for name in (&quot;research&quot;, &quot;legal&quot;, &quot;hermestrace&quot;)}
+        with build_registry(roots) as registry:
+            owner = HumanActionOwner(registry, &quot;hermestrace&quot;, FakeActorMap({}), clock=lambda: NOW)
+            store = HermesTraceInboxStore(owner, clock=lambda: NOW)
+            receiver = HermesTraceIngress(registry, store, InboxProjection(base / &quot;hub&quot; / &quot;Inbox&quot;), clock=lambda: NOW)
+            receipt = receiver.query_admission(registry.authenticate(&quot;ordinary.research&quot;),
+                sender_operation_id=&quot;research&quot;, idempotency_key=sys.argv[3], request_digest=sys.argv[4])
+            print(json.dumps(receipt))
+    else:
+        unittest.main()</code></pre></main></body></html>

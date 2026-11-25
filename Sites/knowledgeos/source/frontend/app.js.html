@@ -1,0 +1,791 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>frontend/app.js · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">KnowledgeOS</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>frontend/app.js</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>befc639f975ce0cc2bfd6701b7386678915967bec754e32ec03dfe44d155c6aa</code></p><pre><code>&quot;use strict&quot;;
+// KnowledgeOS browser console. Same-origin only; all server data is untrusted and rendered via textContent.
+(() =&gt; {
+  const $ = id =&gt; document.getElementById(id);
+  const STALE_MS = 60000;
+  const HEALTH_INTERVAL_MS = 15000;
+  const POLL_DEADLINE_MS = 60000;
+  const TERMINAL = new Set([&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;refused&quot;, &quot;cancelled&quot;, &quot;unknown&quot;]);
+  const VIEWS = [&quot;works&quot;, &quot;work&quot;, &quot;jobs&quot;, &quot;unknowns&quot;, &quot;attention&quot;, &quot;notices&quot;, &quot;experience&quot;, &quot;roles&quot;, &quot;requests&quot;];
+
+  // ---------- small helpers ----------
+  const isObj = v =&gt; v !== null &amp;&amp; typeof v === &quot;object&quot; &amp;&amp; !Array.isArray(v);
+  function el(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (text !== undefined &amp;&amp; text !== null) node.textContent = String(text);
+    if (cls) node.className = cls;
+    return node;
+  }
+  function pick(obj, ...keys) {
+    if (!isObj(obj)) return undefined;
+    for (const key of keys) {
+      let value = obj;
+      for (const part of key.split(&quot;.&quot;)) value = isObj(value) ? value[part] : undefined;
+      if (value !== undefined &amp;&amp; value !== null &amp;&amp; value !== &quot;&quot;) return value;
+    }
+    return undefined;
+  }
+  const k = (...keys) =&gt; row =&gt; pick(row, ...keys);
+  function fmt(value) {
+    if (value === undefined || value === null || value === &quot;&quot;) return &quot;—&quot;;
+    if (typeof value === &quot;boolean&quot;) return value ? &quot;예&quot; : &quot;아니오&quot;;
+    if (Array.isArray(value)) {
+      if (!value.length) return &quot;—&quot;;
+      return value.every(item =&gt; !isObj(item) &amp;&amp; !Array.isArray(item)) ? value.join(&quot;, &quot;) : JSON.stringify(value);
+    }
+    if (isObj(value)) return JSON.stringify(value);
+    return String(value);
+  }
+  function time(value) {
+    if (!value) return &quot;—&quot;;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString(&quot;ko-KR&quot;, {hour12: false});
+  }
+  function short(value) {
+    if (typeof value !== &quot;string&quot; || !value) return fmt(value);
+    const span = el(&quot;span&quot;, value.length &gt; 16 ? value.slice(0, 12) + &quot;…&quot; : value, &quot;mono&quot;);
+    span.title = value;
+    return span;
+  }
+  function listOf(data, ...keys) {
+    if (Array.isArray(data)) return data;
+    if (!isObj(data)) return null;
+    for (const key of [...keys, &quot;items&quot;]) {
+      const value = data[key];
+      if (Array.isArray(value)) return value;
+      if (isObj(value)) return Object.entries(value).map(([id, item]) =&gt; isObj(item) ? {id, ...item} : {id, value: item});
+    }
+    const arrays = Object.values(data).filter(Array.isArray);
+    return arrays.length === 1 ? arrays[0] : null;
+  }
+  function newRequestId() {
+    if (crypto.randomUUID) return &quot;console.&quot; + crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return &quot;console.&quot; + Array.from(bytes, b =&gt; b.toString(16).padStart(2, &quot;0&quot;)).join(&quot;&quot;);
+  }
+
+  const STATUS = {
+    ok: [&quot;completed&quot;, &quot;applied&quot;, &quot;satisfied&quot;, &quot;ready&quot;, &quot;ok&quot;, &quot;available&quot;, &quot;delivered&quot;, &quot;sent&quot;, &quot;active&quot;, &quot;healthy&quot;, &quot;resolved&quot;, &quot;succeeded&quot;, &quot;success&quot;, &quot;considered&quot;, &quot;acknowledged&quot;],
+    warn: [&quot;received&quot;, &quot;admitted&quot;, &quot;running&quot;, &quot;pending&quot;, &quot;paused&quot;, &quot;queued&quot;, &quot;unmet&quot;, &quot;not_run&quot;, &quot;stale&quot;, &quot;sending&quot;, &quot;waiting&quot;, &quot;skipped&quot;, &quot;blocked&quot;, &quot;degraded&quot;],
+    bad: [&quot;failed&quot;, &quot;refused&quot;, &quot;unknown&quot;, &quot;unavailable&quot;, &quot;cancelled&quot;, &quot;error&quot;, &quot;expired&quot;, &quot;conflict&quot;, &quot;not_applied&quot;, &quot;notice&quot;],
+  };
+  const LABEL = {
+    received: &quot;접수됨&quot;, admitted: &quot;승인됨&quot;, running: &quot;실행 중&quot;, completed: &quot;완료&quot;, unmet: &quot;미충족&quot;, failed: &quot;실패&quot;,
+    refused: &quot;거부&quot;, cancelled: &quot;취소됨&quot;, unknown: &quot;결과 불명&quot;, applied: &quot;적용됨&quot;, sending: &quot;전송 중&quot;, satisfied: &quot;충족&quot;,
+    not_run: &quot;미실행&quot;, paused: &quot;일시정지&quot;, active: &quot;활성&quot;, ready: &quot;준비됨&quot;, unavailable: &quot;사용 불가&quot;, stale: &quot;오래됨&quot;,
+    pending: &quot;대기&quot;, delivered: &quot;전달됨&quot;, sent: &quot;전송됨&quot;, expired: &quot;만료&quot;, resolved: &quot;확인됨&quot;, conflict: &quot;충돌&quot;,
+    considered: &quot;검토함&quot;, notice: &quot;알림 확인&quot;, blocked: &quot;차단&quot;,
+    local_only: &quot;로컬 관측&quot;, not_evaluated: &quot;미평가&quot;,
+  };
+  function badge(status) {
+    if (status === undefined || status === null || status === &quot;&quot;) return el(&quot;span&quot;, &quot;—&quot;, &quot;badge s-neutral&quot;);
+    const value = String(status);
+    const group = Object.keys(STATUS).find(name =&gt; STATUS[name].includes(value)) || &quot;neutral&quot;;
+    const span = el(&quot;span&quot;, LABEL[value] || value, &quot;badge s-&quot; + group);
+    span.title = value;
+    return span;
+  }
+  function facts(pairs) {
+    const dl = el(&quot;dl&quot;, undefined, &quot;facts&quot;);
+    for (const [label, value] of pairs) {
+      const dd = el(&quot;dd&quot;);
+      if (value instanceof Node) dd.append(value); else dd.textContent = fmt(value);
+      dl.append(el(&quot;dt&quot;, label), dd);
+    }
+    return dl;
+  }
+  function raw(value, label = &quot;원본 JSON&quot;) {
+    const details = el(&quot;details&quot;, undefined, &quot;raw&quot;);
+    details.append(el(&quot;summary&quot;, label), el(&quot;pre&quot;, JSON.stringify(value, null, 2)));
+    return details;
+  }
+  function table(rows, cols) {
+    const wrap = el(&quot;div&quot;, undefined, &quot;table-wrap&quot;), tbl = el(&quot;table&quot;), head = el(&quot;tr&quot;), body = el(&quot;tbody&quot;);
+    cols.forEach(([label]) =&gt; head.append(el(&quot;th&quot;, label)));
+    const thead = el(&quot;thead&quot;); thead.append(head);
+    rows.forEach((row, index) =&gt; {
+      const tr = el(&quot;tr&quot;);
+      cols.forEach(([, get]) =&gt; {
+        const td = el(&quot;td&quot;);
+        let value;
+        try { value = get(row, index); } catch { value = undefined; }
+        if (value instanceof Node) td.append(value); else td.textContent = fmt(value);
+        tr.append(td);
+      });
+      body.append(tr);
+    });
+    tbl.append(thead, body); wrap.append(tbl);
+    return wrap;
+  }
+  function unavailable(res, what = &quot;&quot;) {
+    const detail = res &amp;&amp; res.status ? ` · HTTP ${res.status}` : res &amp;&amp; res.error ? ` · ${res.error}` : &quot;&quot;;
+    return el(&quot;p&quot;, `${what ? what + &quot; &quot; : &quot;&quot;}사용 불가 (unavailable)${detail}`, &quot;unavailable&quot;);
+  }
+  const empty = text =&gt; el(&quot;p&quot;, text || &quot;없음&quot;, &quot;muted&quot;);
+  function section(title, ...children) {
+    const sec = el(&quot;section&quot;, undefined, &quot;block&quot;);
+    sec.append(el(&quot;h2&quot;, title), ...children.filter(Boolean));
+    return sec;
+  }
+  function iconButton(icon, label, onClick, cls = &quot;&quot;) {
+    const button = el(&quot;button&quot;, icon, &quot;icon &quot; + cls);
+    button.type = &quot;button&quot;; button.title = label; button.setAttribute(&quot;aria-label&quot;, label);
+    button.addEventListener(&quot;click&quot;, onClick);
+    return button;
+  }
+  function workLink(id) {
+    if (!id) return &quot;—&quot;;
+    const a = el(&quot;a&quot;, String(id), &quot;mono&quot;);
+    a.href = &quot;#work/&quot; + encodeURIComponent(String(id));
+    return a;
+  }
+  function notice(text, kind = &quot;&quot;) { $(&quot;notice&quot;).textContent = text; $(&quot;notice&quot;).className = &quot;notice &quot; + kind; }
+
+  // ---------- fetch ----------
+  async function getJSON(path) {
+    try {
+      const res = await fetch(path, {cache: &quot;no-store&quot;, credentials: &quot;same-origin&quot;, redirect: &quot;error&quot;, headers: {Accept: &quot;application/json&quot;}});
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+      return {ok: res.ok &amp;&amp; data !== null, status: res.status, data};
+    } catch (error) {
+      return {ok: false, status: 0, data: null, error: String(error &amp;&amp; error.message || error)};
+    }
+  }
+  const sequence = {};
+  async function load(view, path) {
+    const n = (sequence[view] = (sequence[view] || 0) + 1);
+    const res = await getJSON(path);
+    return n === sequence[view] ? res : null;
+  }
+  function stamp(view) {
+    document.querySelectorAll(`[data-observed-for=&quot;${view}&quot;]`).forEach(node =&gt; {
+      node.dataset.at = String(Date.now());
+      node.dataset.label = &quot;조회 &quot; + new Date().toLocaleTimeString(&quot;ko-KR&quot;, {hour12: false});
+      node.textContent = node.dataset.label;
+      node.classList.remove(&quot;stale&quot;);
+    });
+  }
+  function replace(id, ...children) { $(id).replaceChildren(...children.filter(Boolean)); }
+
+  // ---------- health ----------
+  let healthAt = 0;
+  async function loadHealth() {
+    const res = await load(&quot;health&quot;, &quot;/api/health&quot;);
+    if (!res) return;
+    const badgeNode = $(&quot;health-badge&quot;);
+    if (!res.ok || !isObj(res.data)) {
+      badgeNode.textContent = &quot;Owner 사용 불가&quot;; badgeNode.className = &quot;badge s-bad&quot;;
+      replace(&quot;health-facts&quot;, ...facts([[&quot;상태&quot;, res.status ? `HTTP ${res.status}` : &quot;연결 불가&quot;]]).childNodes);
+      replace(&quot;health-deps&quot;); replace(&quot;health-blockers&quot;);
+      return;
+    }
+    const h = res.data;
+    healthAt = Date.now();
+    const state = h.healthy === true ? [&quot;정상&quot;, &quot;s-ok&quot;] : h.ready === true ? [&quot;준비됨 · 주의&quot;, &quot;s-warn&quot;] : h.alive === true ? [&quot;실행 중 · 준비 안 됨&quot;, &quot;s-warn&quot;] : [&quot;중단 또는 불명&quot;, &quot;s-bad&quot;];
+    badgeNode.textContent = state[0]; badgeNode.className = &quot;badge &quot; + state[1];
+    const observedAt = Date.parse(h.observed_at);
+    const age = Number.isNaN(observedAt) ? null : Math.max(0, Date.now() - observedAt);
+    const observed = el(&quot;span&quot;, time(h.observed_at));
+    if (age === null) observed.append(el(&quot;span&quot;, &quot; · 관측 시각 불명&quot;, &quot;warn-text&quot;));
+    else if (age &gt; STALE_MS) observed.append(el(&quot;span&quot;, ` · ${Math.round(age / 1000)}초 전 (오래됨)`, &quot;warn-text&quot;));
+    $(&quot;health-observed&quot;).textContent = &quot;관측 &quot; + time(h.observed_at);
+    replace(&quot;health-facts&quot;, ...facts([
+      [&quot;관측 시각&quot;, observed], [&quot;alive / ready / healthy&quot;, `${fmt(h.alive)} / ${fmt(h.ready)} / ${fmt(h.healthy)}`],
+      [&quot;Operation&quot;, h.operation_id], [&quot;Instance&quot;, h.instance_id], [&quot;Source revision&quot;, short(h.source_revision)],
+    ]).childNodes);
+    const deps = isObj(h.dependencies) ? Object.entries(h.dependencies) : [];
+    replace(&quot;health-deps&quot;, ...(deps.length ? deps.map(([name, dep]) =&gt; {
+      const status = isObj(dep) ? pick(dep, &quot;status&quot;, &quot;state&quot;) : dep;
+      const chip = el(&quot;span&quot;, undefined, &quot;chip&quot;);
+      chip.append(el(&quot;span&quot;, name + &quot; &quot;), badge(status));
+      const at = isObj(dep) ? pick(dep, &quot;observed_at&quot;) : undefined;
+      if (at) chip.append(el(&quot;small&quot;, &quot; &quot; + time(at)));
+      return chip;
+    }) : [el(&quot;span&quot;, &quot;의존성 정보 없음&quot;, &quot;muted&quot;)]));
+    const blockers = Array.isArray(h.blockers) ? h.blockers : [];
+    replace(&quot;health-blockers&quot;, ...blockers.map(b =&gt; el(&quot;li&quot;, &quot;⛔ &quot; + fmt(b))));
+  }
+
+  // ---------- admin requests ----------
+  const requests = [];
+  function phaseOf(status) {
+    if (status === &quot;received&quot; || status === &quot;admitted&quot; || status === &quot;running&quot;) return &quot;received&quot;;
+    if (status === &quot;completed&quot;) return &quot;applied&quot;;
+    if (status === &quot;unknown&quot;) return &quot;unknown&quot;;
+    return &quot;notice&quot;; // refused, failed, unmet, cancelled or anything unexpected: show the Owner&#x27;s notice
+  }
+  function applyReceipt(entry, receipt) {
+    if (!isObj(receipt)) return;
+    entry.status = pick(receipt, &quot;status&quot;) || entry.status;
+    entry.notice = pick(receipt, &quot;notice&quot;) || null;
+    entry.work_id = pick(receipt, &quot;work_id&quot;) || entry.work_id;
+    entry.outcome = receipt.outcome ?? entry.outcome;
+    entry.phase = phaseOf(entry.status);
+  }
+  function describe(entry) {
+    const phase = LABEL[entry.phase] || entry.phase;
+    const status = entry.status &amp;&amp; entry.status !== entry.phase ? ` (${LABEL[entry.status] || entry.status})` : &quot;&quot;;
+    return `${entry.label}: ${phase}${status}${entry.notice ? &quot; · &quot; + fmt(entry.notice) : &quot;&quot;}`;
+  }
+  function showEntry(entry) {
+    const kind = entry.phase === &quot;applied&quot; ? &quot;success&quot; : entry.phase === &quot;received&quot; || entry.phase === &quot;sending&quot; ? &quot;&quot; : &quot;error&quot;;
+    notice(describe(entry), kind);
+    if (entry.inline &amp;&amp; entry.inline.isConnected) {
+      entry.inline.replaceChildren(badge(entry.phase));
+      if (entry.notice) entry.inline.append(el(&quot;small&quot;, &quot; &quot; + fmt(entry.notice)));
+    }
+    if (current === &quot;requests&quot;) renderRequests();
+  }
+  async function poll(entry) {
+    const started = Date.now(), deadline = started + POLL_DEADLINE_MS;
+    let delay = 400;
+    while (Date.now() &lt; deadline) {
+      await new Promise(resolve =&gt; setTimeout(resolve, delay));
+      delay = Math.min(delay * 1.5, 3000);
+      const res = await getJSON(&quot;/api/requests/&quot; + encodeURIComponent(entry.request_id));
+      if (res.status === 404 &amp;&amp; !entry.receivedByOwner &amp;&amp; Date.now() - started &gt; 3000) {
+        entry.phase = &quot;notice&quot;; entry.status = &quot;not_received&quot;; entry.notice = &quot;Owner에 접수 기록이 없습니다. 필요하면 새로 요청하세요.&quot;;
+        showEntry(entry); return;
+      }
+      if (!res.ok) continue;
+      entry.receivedByOwner = true;
+      applyReceipt(entry, res.data); showEntry(entry);
+      if (TERMINAL.has(entry.status)) return;
+    }
+    if (entry.phase === &quot;received&quot; || entry.phase === &quot;sending&quot; || entry.phase === &quot;unknown&quot;) {
+      entry.notice = (entry.notice ? fmt(entry.notice) + &quot; · &quot; : &quot;&quot;) + &quot;아직 확정되지 않았습니다. 요청 기록에서 ⟳로 다시 조회하세요.&quot;;
+      showEntry(entry);
+    }
+  }
+  async function submit(command, params, label, inline, button) {
+    const entry = {request_id: newRequestId(), command, params, label, phase: &quot;sending&quot;, status: null, notice: null, at: new Date().toISOString(), inline};
+    requests.unshift(entry);
+    if (requests.length &gt; 100) requests.pop();
+    if (button) button.disabled = true;
+    showEntry(entry);
+    try {
+      let res;
+      try {
+        res = await fetch(&quot;/api/requests&quot;, {
+          method: &quot;POST&quot;, cache: &quot;no-store&quot;, credentials: &quot;same-origin&quot;, redirect: &quot;error&quot;,
+          headers: {&quot;Content-Type&quot;: &quot;application/json&quot;, Accept: &quot;application/json&quot;},
+          body: JSON.stringify({request_id: entry.request_id, command, params}),
+        });
+      } catch {
+        entry.phase = &quot;unknown&quot;;
+        entry.notice = &quot;응답 없음: 접수되었을 수 있습니다. 재전송하지 않고 같은 요청 ID로 상태만 조회합니다.&quot;;
+        showEntry(entry);
+        await poll(entry);
+        return;
+      }
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+      if (res.status === 409) {
+        entry.phase = &quot;notice&quot;; entry.status = &quot;conflict&quot;; entry.notice = &quot;같은 요청 ID에 다른 내용이 이미 있습니다.&quot;;
+        showEntry(entry); return;
+      }
+      if (!res.ok) {
+        entry.status = &quot;HTTP &quot; + res.status;
+        entry.notice = pick(data, &quot;notice&quot;, &quot;error&quot;, &quot;message&quot;) || null;
+        entry.phase = res.status &gt;= 500 ? &quot;unknown&quot; : &quot;notice&quot;;
+        showEntry(entry);
+        if (res.status &gt;= 500) await poll(entry);
+        return;
+      }
+      entry.receivedByOwner = true;
+      applyReceipt(entry, data);
+      if (!entry.status) entry.phase = &quot;received&quot;;
+      showEntry(entry);
+      if (!TERMINAL.has(entry.status)) await poll(entry);
+    } finally {
+      if (button &amp;&amp; button.isConnected) button.disabled = false;
+      loadHealth();
+      if (current &amp;&amp; current !== &quot;requests&quot; &amp;&amp; TERMINAL.has(entry.status)) refresh(current);
+    }
+  }
+  async function requery(entry) {
+    const res = await getJSON(&quot;/api/requests/&quot; + encodeURIComponent(entry.request_id));
+    if (res.ok) { entry.receivedByOwner = true; applyReceipt(entry, res.data); }
+    else if (res.status === 404) { entry.phase = &quot;notice&quot;; entry.status = &quot;not_received&quot;; entry.notice = &quot;Owner에 접수 기록이 없습니다.&quot;; }
+    else entry.notice = &quot;조회 사용 불가&quot; + (res.status ? ` (HTTP ${res.status})` : &quot;&quot;);
+    showEntry(entry);
+  }
+  function renderRequests() {
+    if (!requests.length) { replace(&quot;requests-body&quot;, empty(&quot;아직 보낸 관리 요청이 없습니다.&quot;)); return; }
+    replace(&quot;requests-body&quot;, table(requests, [
+      [&quot;시각&quot;, r =&gt; time(r.at)], [&quot;명령&quot;, r =&gt; r.command], [&quot;대상&quot;, r =&gt; JSON.stringify(r.params)],
+      [&quot;결과&quot;, r =&gt; badge(r.phase)], [&quot;Owner 상태&quot;, r =&gt; r.status], [&quot;알림&quot;, r =&gt; r.notice],
+      [&quot;Work&quot;, r =&gt; r.work_id ? workLink(r.work_id) : &quot;—&quot;], [&quot;요청 ID&quot;, r =&gt; short(r.request_id)],
+      [&quot;&quot;, r =&gt; iconButton(&quot;⟳&quot;, &quot;상태 다시 조회&quot;, () =&gt; requery(r))],
+    ]));
+  }
+
+  // ---------- works ----------
+  const workStatus = w =&gt; pick(w, &quot;status&quot;, &quot;state&quot;, &quot;run.state&quot;, &quot;work_run.state&quot;);
+  async function loadWorks() {
+    const res = await load(&quot;works&quot;, &quot;/api/works&quot;);
+    if (!res) return;
+    stamp(&quot;works&quot;);
+    const list = res.ok ? listOf(res.data, &quot;works&quot;) : null;
+    if (!list) { replace(&quot;works-body&quot;, unavailable(res, &quot;작업 목록&quot;)); return; }
+    if (!list.length) { replace(&quot;works-body&quot;, empty(&quot;기록된 작업이 없습니다.&quot;)); return; }
+    replace(&quot;works-body&quot;, table(list, [
+      [&quot;상태&quot;, w =&gt; badge(workStatus(w))],
+      [&quot;Work&quot;, w =&gt; workLink(pick(w, &quot;work_id&quot;, &quot;id&quot;))],
+      [&quot;종류&quot;, w =&gt; pick(w, &quot;target_kind&quot;, &quot;workspec.target_kind&quot;, &quot;spec.target_kind&quot;, &quot;kind&quot;)],
+      [&quot;명령&quot;, w =&gt; pick(w, &quot;command&quot;, &quot;workspec.command&quot;, &quot;spec.command&quot;, &quot;capability&quot;)],
+      [&quot;목표&quot;, w =&gt; pick(w, &quot;objective&quot;, &quot;workspec.objective&quot;, &quot;spec.objective&quot;, &quot;title&quot;)],
+      [&quot;요청자&quot;, w =&gt; pick(w, &quot;actor&quot;, &quot;origin&quot;)],
+      [&quot;접수&quot;, w =&gt; time(pick(w, &quot;created_at&quot;, &quot;received_at&quot;, &quot;admitted_at&quot;))],
+      [&quot;갱신&quot;, w =&gt; time(pick(w, &quot;updated_at&quot;, &quot;ended_at&quot;, &quot;completed_at&quot;))],
+    ]));
+  }
+
+  let currentWorkId = null;
+  async function loadWork() {
+    const id = currentWorkId;
+    if (!id) { replace(&quot;work-body&quot;, empty(&quot;작업을 선택하세요.&quot;)); return; }
+    const res = await load(&quot;work&quot;, &quot;/api/works/&quot; + encodeURIComponent(id));
+    if (!res || id !== currentWorkId) return;
+    stamp(&quot;work&quot;);
+    if (!res.ok || !isObj(res.data)) { replace(&quot;work-body&quot;, unavailable(res, &quot;작업 &quot; + id)); return; }
+    const w = isObj(res.data.work) ? {...res.data, ...res.data.work} : res.data;
+    const workId = pick(w, &quot;work_id&quot;, &quot;id&quot;) || id;
+    const status = workStatus(w);
+    const parts = [];
+
+    const summary = section(&quot;요약&quot;, facts([
+      [&quot;Work&quot;, el(&quot;span&quot;, workId, &quot;mono&quot;)], [&quot;상태&quot;, badge(status)],
+      [&quot;종류&quot;, pick(w, &quot;target_kind&quot;, &quot;workspec.target_kind&quot;, &quot;spec.target_kind&quot;)],
+      [&quot;명령&quot;, pick(w, &quot;command&quot;, &quot;workspec.command&quot;, &quot;spec.command&quot;)],
+      [&quot;요청자&quot;, pick(w, &quot;actor&quot;, &quot;origin&quot;)], [&quot;요청 ID&quot;, pick(w, &quot;request_id&quot;)],
+      [&quot;접수&quot;, time(pick(w, &quot;created_at&quot;, &quot;received_at&quot;, &quot;admitted_at&quot;))],
+      [&quot;갱신&quot;, time(pick(w, &quot;updated_at&quot;, &quot;ended_at&quot;, &quot;completed_at&quot;))],
+      [&quot;알림&quot;, pick(w, &quot;notice&quot;)], [&quot;결과&quot;, pick(w, &quot;result&quot;, &quot;result_reference&quot;, &quot;outputs&quot;)],
+    ]));
+    if (!TERMINAL.has(status)) {
+      const inline = el(&quot;span&quot;, undefined, &quot;inline-status&quot;);
+      const cancel = iconButton(&quot;✕ 취소&quot;, &quot;작업 취소 요청&quot;, () =&gt; {
+        if (!confirm(`작업 ${workId} 취소를 요청할까요? 접수는 적용 완료가 아닙니다.`)) return;
+        submit(&quot;work.cancel&quot;, {work_id: workId}, &quot;작업 취소 &quot; + workId, inline, cancel);
+      }, &quot;danger&quot;);
+      const row = el(&quot;div&quot;, undefined, &quot;row&quot;); row.append(cancel, inline);
+      summary.append(row);
+    }
+    parts.push(summary);
+
+    const spec = pick(w, &quot;workspec&quot;, &quot;work_spec&quot;, &quot;spec&quot;);
+    if (isObj(spec)) {
+      const criteria = listOf(pick(spec, &quot;acceptance_criteria&quot;) || []) || [];
+      const sec = section(&quot;WorkSpec&quot;, facts([
+        [&quot;목표&quot;, pick(spec, &quot;objective&quot;)], [&quot;대상&quot;, pick(spec, &quot;target_kind&quot;)], [&quot;위임&quot;, pick(spec, &quot;delegation_mode&quot;)],
+        [&quot;Manager / Officer&quot;, pick(spec, &quot;manager_executor_id&quot;, &quot;officer_executor_id&quot;)],
+        [&quot;EvalOfficer&quot;, pick(spec, &quot;eval_officer_executor_id&quot;)], [&quot;허용 profile&quot;, pick(spec, &quot;allowed_profiles&quot;)],
+        [&quot;계속 실행 한도&quot;, pick(spec, &quot;continuation_policy&quot;)], [&quot;Spec digest&quot;, short(pick(spec, &quot;spec_digest&quot;))],
+      ]));
+      if (criteria.length) sec.append(el(&quot;h3&quot;, &quot;완료 기준&quot;), table(criteria, [
+        [&quot;기준&quot;, c =&gt; isObj(c) ? pick(c, &quot;criterion_id&quot;, &quot;id&quot;) : c], [&quot;설명&quot;, c =&gt; isObj(c) ? pick(c, &quot;description&quot;, &quot;text&quot;) : &quot;—&quot;],
+      ]));
+      sec.append(raw(spec));
+      parts.push(sec);
+    } else parts.push(section(&quot;WorkSpec&quot;, empty(&quot;사용 불가 (unavailable)&quot;)));
+
+    const segments = listOf(pick(w, &quot;segments&quot;, &quot;graph_segments&quot;));
+    const segSec = section(&quot;Graph 세그먼트&quot;);
+    if (!segments) segSec.append(empty(&quot;사용 불가 (unavailable)&quot;));
+    else if (!segments.length) segSec.append(empty(&quot;세그먼트 없음 (Officer 작업이거나 아직 시작 전)&quot;));
+    segments?.forEach((seg, index) =&gt; {
+      const details = el(&quot;details&quot;, undefined, &quot;segment&quot;);
+      details.open = index === segments.length - 1;
+      const head = el(&quot;summary&quot;);
+      head.append(el(&quot;span&quot;, `세그먼트 ${fmt(pick(seg, &quot;segment_index&quot;, &quot;index&quot;) ?? index)} `), badge(pick(seg, &quot;status&quot;, &quot;state&quot;)),
+        el(&quot;span&quot;, ` · ${fmt(pick(seg, &quot;trigger_kind&quot;, &quot;trigger&quot;))} · ${fmt(pick(seg, &quot;manager&quot;, &quot;manager_role&quot;, &quot;role&quot;))}`, &quot;muted&quot;));
+      details.append(head);
+      const steps = pick(seg, &quot;graph.steps&quot;, &quot;steps&quot;, &quot;plan.steps&quot;, &quot;graph_spec.steps&quot;);
+      details.append(facts([
+        [&quot;GraphRun&quot;, pick(seg, &quot;graph_run_id&quot;)], [&quot;대상 기준&quot;, pick(seg, &quot;target_criterion_ids&quot;, &quot;criteria&quot;)],
+        [&quot;시작 / 종료&quot;, `${time(pick(seg, &quot;started_at&quot;))} / ${time(pick(seg, &quot;ended_at&quot;, &quot;completed_at&quot;))}`],
+        [&quot;평가 위치&quot;, pick(seg, &quot;graph.evaluation&quot;, &quot;evaluation_position&quot;)], [&quot;거부 사유&quot;, pick(seg, &quot;refusal&quot;, &quot;rejection&quot;, &quot;error&quot;)],
+      ]));
+      if (Array.isArray(steps) &amp;&amp; steps.length) {
+        const ol = el(&quot;ol&quot;, undefined, &quot;steps&quot;);
+        steps.forEach(step =&gt; ol.append(el(&quot;li&quot;, isObj(step) ? `${fmt(pick(step, &quot;teammate&quot;, &quot;role&quot;, &quot;role_id&quot;, &quot;node_id&quot;, &quot;id&quot;))}${pick(step, &quot;status&quot;) ? &quot; · &quot; + step.status : &quot;&quot;}` : fmt(step))));
+        details.append(el(&quot;h4&quot;, &quot;구성 (Manager가 정한 순서)&quot;), ol);
+      }
+      const segEval = pick(seg, &quot;evaluation&quot;, &quot;evaluations&quot;);
+      if (segEval) details.append(el(&quot;h4&quot;, &quot;평가&quot;), renderEvaluations(Array.isArray(segEval) ? segEval : [segEval]));
+      const segAssess = pick(seg, &quot;assessment&quot;);
+      if (segAssess) details.append(el(&quot;h4&quot;, &quot;판정&quot;), renderAssessment(segAssess));
+      const segRemain = pick(seg, &quot;remaining_work&quot;);
+      if (segRemain) details.append(el(&quot;h4&quot;, &quot;남은 작업&quot;), renderRemaining(segRemain));
+      details.append(raw(seg));
+      segSec.append(details);
+    });
+    parts.push(segSec);
+
+    const invocations = listOf(pick(w, &quot;invocations&quot;, &quot;role_invocations&quot;));
+    const invSec = section(&quot;역할 호출&quot;);
+    if (!invocations) invSec.append(empty(&quot;사용 불가 (unavailable)&quot;));
+    else if (!invocations.length) invSec.append(empty(&quot;기록된 역할 호출 없음 (정적 역할만 실행되었을 수 있음)&quot;));
+    else {
+      invSec.append(table(invocations, [
+        [&quot;역할&quot;, i =&gt; pick(i, &quot;role&quot;, &quot;role_id&quot;, &quot;teammate&quot;)], [&quot;세그먼트&quot;, i =&gt; pick(i, &quot;segment_index&quot;, &quot;segment&quot;)],
+        [&quot;Profile&quot;, i =&gt; pick(i, &quot;profile&quot;, &quot;hermes_profile&quot;)], [&quot;모델 route&quot;, i =&gt; pick(i, &quot;model_route&quot;, &quot;route&quot;, &quot;model&quot;)],
+        [&quot;Skill digest&quot;, i =&gt; short(pick(i, &quot;skill_digest&quot;, &quot;skills_digest&quot;))], [&quot;상태&quot;, i =&gt; badge(pick(i, &quot;status&quot;, &quot;outcome&quot;, &quot;state&quot;))],
+        [&quot;턴&quot;, i =&gt; pick(i, &quot;turns&quot;, &quot;turn_count&quot;)], [&quot;시작&quot;, i =&gt; time(pick(i, &quot;started_at&quot;))], [&quot;종료&quot;, i =&gt; time(pick(i, &quot;ended_at&quot;, &quot;completed_at&quot;))],
+        [&quot;진단&quot;, i =&gt; pick(i, &quot;diagnostics&quot;, &quot;error&quot;, &quot;notice&quot;)],
+      ]), raw(invocations));
+    }
+    parts.push(invSec);
+
+    const evaluations = listOf(pick(w, &quot;evaluations&quot;));
+    const evalSec = section(&quot;독립 평가 (EvalOfficer)&quot;);
+    if (!evaluations) evalSec.append(empty(&quot;사용 불가 (unavailable)&quot;));
+    else if (!evaluations.length) evalSec.append(empty(&quot;평가 없음&quot;));
+    else evalSec.append(renderEvaluations(evaluations));
+    parts.push(evalSec);
+
+    const absent = (...keys) =&gt; keys.every(key =&gt; !(key in w));
+    const assessment = pick(w, &quot;assessment&quot;, &quot;completion_assessment&quot;, &quot;assessments&quot;);
+    parts.push(section(&quot;판정 (CompletionAssessment)&quot;, assessment ? renderAssessment(assessment)
+      : absent(&quot;assessment&quot;, &quot;completion_assessment&quot;, &quot;assessments&quot;) ? empty(&quot;사용 불가 (unavailable)&quot;) : empty(&quot;판정 없음&quot;)));
+
+    const remaining = pick(w, &quot;remaining_work&quot;);
+    parts.push(section(&quot;남은 작업 (RemainingWork)&quot;, remaining ? renderRemaining(remaining)
+      : absent(&quot;remaining_work&quot;) ? empty(&quot;사용 불가 (unavailable)&quot;) : empty(&quot;없음&quot;)));
+
+    const review = pick(w, &quot;team_review&quot;, &quot;teamreview&quot;, &quot;review&quot;);
+    parts.push(section(&quot;TeamReview&quot;, review ? renderTeamReview(review, workId)
+      : absent(&quot;team_review&quot;, &quot;teamreview&quot;, &quot;review&quot;) ? empty(&quot;사용 불가 (unavailable)&quot;) : empty(&quot;없음 (Team 작업 완료 후 Manager가 남깁니다)&quot;)));
+
+    parts.push(raw(res.data, &quot;작업 전체 원본 JSON&quot;));
+    replace(&quot;work-body&quot;, ...parts);
+  }
+
+  function renderEvaluations(list) {
+    const box = el(&quot;div&quot;);
+    list.forEach((ev, index) =&gt; {
+      if (!isObj(ev)) { box.append(el(&quot;p&quot;, fmt(ev))); return; }
+      const card = el(&quot;div&quot;, undefined, &quot;card&quot;);
+      card.append(el(&quot;h4&quot;, `평가 ${fmt(pick(ev, &quot;evaluation_id&quot;, &quot;id&quot;) ?? index + 1)} · ${fmt(pick(ev, &quot;evaluator_id&quot;, &quot;evaluator&quot;, &quot;role&quot;))} · 세그먼트 ${fmt(pick(ev, &quot;segment_index&quot;, &quot;segment&quot;))}`));
+      const judgments = pick(ev, &quot;judgments&quot;);
+      if (Array.isArray(judgments)) {
+        card.append(table(judgments, [
+          [&quot;기준&quot;, j =&gt; pick(j, &quot;criterion&quot;, &quot;criterion_id&quot;)], [&quot;대상&quot;, j =&gt; pick(j, &quot;target&quot;, &quot;target_path&quot;)],
+          [&quot;판정&quot;, j =&gt; badge(pick(j, &quot;verdict&quot;, &quot;outcome&quot;))], [&quot;이유&quot;, j =&gt; pick(j, &quot;reason&quot;)],
+        ]));
+      } else {
+        card.append(facts([
+          [&quot;충족&quot;, pick(ev, &quot;passed_criterion_ids&quot;)], [&quot;미충족&quot;, pick(ev, &quot;failed_criterion_ids&quot;)],
+          [&quot;미실행&quot;, pick(ev, &quot;not_run_criterion_ids&quot;)], [&quot;상태&quot;, pick(ev, &quot;status&quot;)],
+        ]));
+      }
+      card.append(raw(ev));
+      box.append(card);
+    });
+    return box;
+  }
+  function renderAssessment(value) {
+    const list = Array.isArray(value) ? value : [value];
+    const box = el(&quot;div&quot;);
+    list.forEach(a =&gt; {
+      if (!isObj(a)) { box.append(el(&quot;p&quot;, fmt(a))); return; }
+      const card = el(&quot;div&quot;, undefined, &quot;card&quot;);
+      card.append(facts([[&quot;결과&quot;, badge(pick(a, &quot;completion_state&quot;, &quot;state&quot;, &quot;status&quot;))], [&quot;판정 시각&quot;, time(pick(a, &quot;assessed_at&quot;))], [&quot;판정자&quot;, pick(a, &quot;assessor_id&quot;)]]));
+      const outcomes = pick(a, &quot;criterion_outcomes&quot;);
+      if (Array.isArray(outcomes) &amp;&amp; outcomes.length) card.append(table(outcomes, [
+        [&quot;기준&quot;, o =&gt; pick(o, &quot;criterion_id&quot;)], [&quot;결과&quot;, o =&gt; badge(pick(o, &quot;outcome&quot;))],
+        [&quot;평가&quot;, o =&gt; pick(o, &quot;evaluation_ids&quot;)], [&quot;근거 수&quot;, o =&gt; Array.isArray(o?.evidence_references) ? o.evidence_references.length : &quot;—&quot;],
+      ]));
+      card.append(raw(a));
+      box.append(card);
+    });
+    return box;
+  }
+  function renderRemaining(value) {
+    const list = Array.isArray(value) ? value : [value];
+    const box = el(&quot;div&quot;);
+    list.forEach(r =&gt; {
+      if (!isObj(r)) { box.append(el(&quot;p&quot;, fmt(r))); return; }
+      const card = el(&quot;div&quot;, undefined, &quot;card&quot;);
+      card.append(facts([[&quot;미충족 기준&quot;, pick(r, &quot;unmet_criterion_ids&quot;)], [&quot;미실행 기준&quot;, pick(r, &quot;not_run_criterion_ids&quot;)], [&quot;Gap signature&quot;, short(pick(r, &quot;gap_signature&quot;))]]));
+      const gaps = pick(r, &quot;gaps&quot;);
+      if (Array.isArray(gaps) &amp;&amp; gaps.length) {
+        const ul = el(&quot;ul&quot;);
+        gaps.forEach(g =&gt; ul.append(el(&quot;li&quot;, isObj(g) ? `${fmt(pick(g, &quot;criterion_id&quot;))}: ${fmt(pick(g, &quot;summary&quot;, &quot;text&quot;))}` : fmt(g))));
+        card.append(ul);
+      }
+      card.append(raw(r));
+      box.append(card);
+    });
+    return box;
+  }
+  function renderTeamReview(review, workId) {
+    const box = el(&quot;div&quot;);
+    if (!isObj(review)) { box.append(el(&quot;p&quot;, fmt(review))); return box; }
+    box.append(facts([[&quot;Manager&quot;, pick(review, &quot;manager&quot;, &quot;manager_role&quot;, &quot;role&quot;)], [&quot;기록&quot;, time(pick(review, &quot;recorded_at&quot;, &quot;created_at&quot;))]]));
+    const ratings = pick(review, &quot;ratings&quot;);
+    const rows = Array.isArray(ratings) ? ratings : isObj(ratings) ? Object.entries(ratings).map(([teammate, r]) =&gt; isObj(r) ? {teammate, ...r} : {teammate, rating: r}) : [];
+    box.append(el(&quot;h3&quot;, &quot;teammate 평가&quot;));
+    box.append(rows.length ? table(rows, [
+      [&quot;teammate&quot;, r =&gt; pick(r, &quot;teammate&quot;, &quot;role&quot;, &quot;id&quot;)],
+      [&quot;점수&quot;, r =&gt; { const n = Number(pick(r, &quot;rating&quot;)); return Number.isFinite(n) ? `${&quot;★&quot;.repeat(Math.max(0, Math.min(5, Math.round(n))))} ${n}/5` : fmt(pick(r, &quot;rating&quot;)); }],
+      [&quot;메모&quot;, r =&gt; pick(r, &quot;note&quot;)],
+    ]) : empty());
+    box.append(el(&quot;h3&quot;, &quot;개선 제안&quot;));
+    const proposals = Array.isArray(review.proposals) ? review.proposals : [];
+    if (!proposals.length) box.append(empty());
+    else {
+      const ul = el(&quot;ul&quot;, undefined, &quot;proposals&quot;);
+      proposals.forEach((p, index) =&gt; {
+        const li = el(&quot;li&quot;);
+        const text = isObj(p) ? pick(p, &quot;text&quot;) : p;
+        const considered = isObj(p) &amp;&amp; (p.considered === true || !!pick(p, &quot;considered_at&quot;) || pick(p, &quot;status&quot;, &quot;state&quot;) === &quot;considered&quot;);
+        const proposalIndex = isObj(p) &amp;&amp; Number.isInteger(p.index) ? p.index : index;
+        li.append(el(&quot;span&quot;, fmt(text)), el(&quot;span&quot;, &quot; &quot;), considered ? badge(&quot;considered&quot;) : badge(&quot;pending&quot;));
+        if (isObj(p) &amp;&amp; p.considered_at) li.append(el(&quot;small&quot;, &quot; &quot; + time(p.considered_at), &quot;muted&quot;));
+        if (!considered) {
+          const inline = el(&quot;span&quot;, undefined, &quot;inline-status&quot;);
+          const button = iconButton(&quot;✓&quot;, &quot;검토함으로 표시&quot;, () =&gt;
+            submit(&quot;teamreview.considered&quot;, {work_id: workId, proposal_index: proposalIndex}, `제안 ${proposalIndex + 1} 검토함`, inline, button));
+          li.append(button, inline);
+        }
+        ul.append(li);
+      });
+      box.append(ul);
+    }
+    box.append(raw(review));
+    return box;
+  }
+
+  // ---------- jobs ----------
+  async function loadJobs() {
+    const res = await load(&quot;jobs&quot;, &quot;/api/jobs&quot;);
+    if (!res) return;
+    stamp(&quot;jobs&quot;);
+    if (!res.ok) { replace(&quot;jobs-body&quot;, unavailable(res, &quot;예약 작업&quot;)); return; }
+    const data = res.data;
+    const jobs = (Array.isArray(data) ? data : isObj(data) ? listOf({j: data.jobs ?? data.items}, &quot;j&quot;) : null) || [];
+    let runs = isObj(data) ? listOf({r: data.runs ?? data.job_runs}, &quot;r&quot;) : null;
+    if (!runs) runs = jobs.filter(isObj).flatMap(job =&gt; (Array.isArray(job.runs) ? job.runs : Array.isArray(job.recent_runs) ? job.recent_runs : [])
+      .map(run =&gt; isObj(run) ? {job: pick(job, &quot;job&quot;, &quot;name&quot;, &quot;id&quot;), ...run} : {job: pick(job, &quot;job&quot;, &quot;name&quot;, &quot;id&quot;), status: run}));
+    const parts = [];
+    if (!Array.isArray(data) &amp;&amp; !isObj(data)) parts.push(unavailable(res, &quot;예약 작업&quot;));
+    parts.push(section(&quot;예약 작업&quot;, jobs.length ? table(jobs, [
+      [&quot;작업&quot;, j =&gt; pick(j, &quot;job&quot;, &quot;name&quot;, &quot;id&quot;)], [&quot;일정&quot;, j =&gt; pick(j, &quot;schedule&quot;, &quot;cron&quot;, &quot;when&quot;)],
+      [&quot;상태&quot;, j =&gt; badge(jobPaused(j) === true ? &quot;paused&quot; : jobPaused(j) === false ? &quot;active&quot; : pick(j, &quot;state&quot;, &quot;status&quot;))],
+      [&quot;마지막 실행&quot;, j =&gt; { const last = pick(j, &quot;last_run&quot;); return isObj(last) ? `${fmt(pick(last, &quot;status&quot;, &quot;outcome&quot;))} · ${time(pick(last, &quot;started_at&quot;, &quot;at&quot;))}` : time(last); }],
+      [&quot;다음 실행&quot;, j =&gt; time(pick(j, &quot;next_run&quot;, &quot;next_run_at&quot;))],
+      [&quot;제어&quot;, j =&gt; jobControls(j)],
+    ]) : empty(&quot;등록된 예약 작업 없음&quot;)));
+    parts.push(section(&quot;실행 기록&quot;, runs.length ? table(runs, [
+      [&quot;작업&quot;, r =&gt; pick(r, &quot;job&quot;, &quot;name&quot;)], [&quot;실행&quot;, r =&gt; short(pick(r, &quot;run_id&quot;, &quot;id&quot;, &quot;request_id&quot;))],
+      [&quot;시작&quot;, r =&gt; time(pick(r, &quot;started_at&quot;, &quot;at&quot;, &quot;created_at&quot;))], [&quot;종료&quot;, r =&gt; time(pick(r, &quot;ended_at&quot;, &quot;completed_at&quot;))],
+      [&quot;결과&quot;, r =&gt; badge(pick(r, &quot;status&quot;, &quot;outcome&quot;, &quot;state&quot;))], [&quot;Work&quot;, r =&gt; workLink(pick(r, &quot;work_id&quot;))],
+      [&quot;대상 수&quot;, r =&gt; pick(r, &quot;count&quot;, &quot;targets&quot;, &quot;changed&quot;)], [&quot;알림&quot;, r =&gt; pick(r, &quot;notice&quot;, &quot;error&quot;, &quot;summary&quot;, &quot;reason&quot;)],
+    ]) : empty(&quot;실행 기록 없음&quot;)));
+    if (data !== null) parts.push(raw(data));
+    replace(&quot;jobs-body&quot;, ...parts);
+  }
+  function jobPaused(job) {
+    if (typeof job.paused === &quot;boolean&quot;) return job.paused;
+    const state = pick(job, &quot;state&quot;, &quot;status&quot;);
+    if (state === &quot;paused&quot;) return true;
+    if (state === &quot;active&quot; || state === &quot;enabled&quot;) return false;
+    return undefined;
+  }
+  function jobControls(job) {
+    const name = pick(job, &quot;job&quot;, &quot;name&quot;, &quot;id&quot;);
+    const box = el(&quot;span&quot;, undefined, &quot;row&quot;);
+    if (!name) return &quot;—&quot;;
+    const inline = el(&quot;span&quot;, undefined, &quot;inline-status&quot;);
+    const paused = jobPaused(job);
+    if (paused !== true) {
+      const pause = iconButton(&quot;⏸&quot;, `${name} 일시정지`, () =&gt; submit(&quot;job.pause&quot;, {job: name}, `예약 ${name} 일시정지`, inline, pause));
+      box.append(pause);
+    }
+    if (paused !== false) {
+      const resume = iconButton(&quot;▶&quot;, `${name} 재개`, () =&gt; submit(&quot;job.resume&quot;, {job: name}, `예약 ${name} 재개`, inline, resume));
+      box.append(resume);
+    }
+    box.append(inline);
+    return box;
+  }
+
+  // ---------- unknown outcomes ----------
+  const RESOLUTIONS = [[&quot;applied&quot;, &quot;적용됨으로 확인&quot;], [&quot;not_applied&quot;, &quot;적용 안 됨으로 확인&quot;]];
+  async function loadUnknowns() {
+    const res = await load(&quot;unknowns&quot;, &quot;/api/unknowns&quot;);
+    if (!res) return;
+    stamp(&quot;unknowns&quot;);
+    const list = res.ok ? listOf(res.data, &quot;unknowns&quot;) : null;
+    if (!list) { replace(&quot;unknowns-body&quot;, unavailable(res, &quot;결과 불명 목록&quot;)); return; }
+    if (!list.length) { replace(&quot;unknowns-body&quot;, empty(&quot;결과 불명 항목 없음&quot;)); return; }
+    replace(&quot;unknowns-body&quot;, ...list.map(item =&gt; {
+      const card = el(&quot;div&quot;, undefined, &quot;card&quot;);
+      const id = pick(item, &quot;unknown_id&quot;, &quot;id&quot;, &quot;intent_id&quot;);
+      const resolved = pick(item, &quot;resolution&quot;, &quot;resolved_at&quot;) !== undefined || pick(item, &quot;status&quot;, &quot;state&quot;) === &quot;resolved&quot;;
+      const head = el(&quot;h3&quot;);
+      head.append(badge(resolved ? &quot;resolved&quot; : &quot;unknown&quot;), el(&quot;span&quot;, &quot; &quot; + fmt(pick(item, &quot;kind&quot;, &quot;effect&quot;, &quot;category&quot;, &quot;command&quot;)) + &quot; · &quot;), el(&quot;span&quot;, fmt(id), &quot;mono&quot;));
+      card.append(head, facts([
+        [&quot;내용&quot;, pick(item, &quot;summary&quot;, &quot;description&quot;, &quot;title&quot;, &quot;intent.kind&quot;)], [&quot;대상&quot;, pick(item, &quot;path&quot;, &quot;target&quot;, &quot;intent.path&quot;, &quot;intent.rel&quot;)],
+        [&quot;Work&quot;, workLink(pick(item, &quot;work_id&quot;))], [&quot;요청&quot;, pick(item, &quot;request_id&quot;)],
+        [&quot;발생&quot;, time(pick(item, &quot;created_at&quot;, &quot;at&quot;, &quot;recorded_at&quot;))], [&quot;확인 기록&quot;, pick(item, &quot;resolution&quot;)],
+      ]));
+      if (id &amp;&amp; !resolved) {
+        const row = el(&quot;div&quot;, undefined, &quot;row&quot;);
+        const select = el(&quot;select&quot;);
+        select.setAttribute(&quot;aria-label&quot;, &quot;확인 결과&quot;);
+        RESOLUTIONS.forEach(([value, label]) =&gt; { const option = el(&quot;option&quot;, label); option.value = value; select.append(option); });
+        const inline = el(&quot;span&quot;, undefined, &quot;inline-status&quot;);
+        const button = iconButton(&quot;⚖ 기록&quot;, &quot;확인 결과 기록&quot;, () =&gt; {
+          const label = select.options[select.selectedIndex].textContent;
+          if (!confirm(`결과 불명 ${id} 을(를) &quot;${label}&quot;(으)로 기록할까요?\n실제 상태를 직접 확인한 경우에만 기록하세요. 효과는 다시 실행되지 않습니다.`)) return;
+          submit(&quot;outcome.reconcile&quot;, {unknown_id: id, resolution: select.value}, `결과 불명 ${id} 확인 기록`, inline, button);
+        });
+        row.append(select, button, inline);
+        card.append(row);
+      }
+      card.append(raw(item));
+      return card;
+    }));
+  }
+
+  // ---------- attention / notices / experience ----------
+  async function loadAttention() {
+    const res = await load(&quot;attention&quot;, &quot;/api/attention&quot;);
+    if (!res) return;
+    stamp(&quot;attention&quot;);
+    const list = res.ok ? listOf(res.data, &quot;attention&quot;, &quot;items&quot;) : null;
+    if (!list) { replace(&quot;attention-body&quot;, unavailable(res, &quot;주의 항목&quot;)); return; }
+    if (!list.length) { replace(&quot;attention-body&quot;, empty(&quot;주의 항목 없음&quot;)); return; }
+    replace(&quot;attention-body&quot;, table(list, [
+      [&quot;종류&quot;, a =&gt; pick(a, &quot;kind&quot;, &quot;category&quot;, &quot;type&quot;)], [&quot;제목&quot;, a =&gt; pick(a, &quot;title&quot;, &quot;name&quot;)],
+      [&quot;경로&quot;, a =&gt; pick(a, &quot;paths&quot;, &quot;path&quot;, &quot;target&quot;)], [&quot;세부&quot;, a =&gt; pick(a, &quot;detail&quot;, &quot;reason&quot;, &quot;summary&quot;, &quot;message&quot;)],
+      [&quot;Work&quot;, a =&gt; pick(a, &quot;work_id&quot;) ? workLink(a.work_id) : &quot;—&quot;], [&quot;시각&quot;, a =&gt; time(pick(a, &quot;since&quot;, &quot;created_at&quot;, &quot;at&quot;, &quot;observed_at&quot;))],
+    ]), raw(res.data));
+  }
+  async function loadNotices() {
+    const res = await load(&quot;notices&quot;, &quot;/api/notices&quot;);
+    if (!res) return;
+    stamp(&quot;notices&quot;);
+    const list = res.ok ? listOf(res.data, &quot;notices&quot;) : null;
+    if (!list) { replace(&quot;notices-body&quot;, unavailable(res, &quot;알림 기록&quot;)); return; }
+    if (!list.length) { replace(&quot;notices-body&quot;, empty(&quot;알림 없음&quot;)); return; }
+    replace(&quot;notices-body&quot;, table(list, [
+      [&quot;시각&quot;, n =&gt; time(pick(n, &quot;created_at&quot;, &quot;at&quot;, &quot;recorded_at&quot;))], [&quot;종류&quot;, n =&gt; pick(n, &quot;kind&quot;, &quot;type&quot;, &quot;category&quot;)],
+      [&quot;제목&quot;, n =&gt; pick(n, &quot;title&quot;, &quot;subject&quot;, &quot;summary&quot;)], [&quot;전달&quot;, n =&gt; badge(pick(n, &quot;delivery_state&quot;, &quot;status&quot;, &quot;outcome&quot;, &quot;state&quot;))],
+      [&quot;항목&quot;, n =&gt; pick(n, &quot;item_id&quot;, &quot;dedupe_key&quot;, &quot;item_ids&quot;)], [&quot;내용&quot;, n =&gt; pick(n, &quot;text&quot;, &quot;lines&quot;, &quot;counts&quot;)],
+      [&quot;ID&quot;, n =&gt; short(pick(n, &quot;notice_id&quot;, &quot;id&quot;))],
+    ]), raw(res.data));
+  }
+  async function loadExperience() {
+    const res = await load(&quot;experience&quot;, &quot;/api/experience&quot;);
+    if (!res) return;
+    stamp(&quot;experience&quot;);
+    const list = res.ok ? listOf(res.data, &quot;experience&quot;, &quot;outbox&quot;, &quot;candidates&quot;) : null;
+    if (!list) { replace(&quot;experience-body&quot;, unavailable(res, &quot;Experience outbox&quot;)); return; }
+    if (!list.length) { replace(&quot;experience-body&quot;, empty(&quot;Experience 기록 없음&quot;)); return; }
+    const localOnly = e =&gt; pick(e, &quot;delivery&quot;) === &quot;local_only&quot;;
+    replace(&quot;experience-body&quot;, table(list, [
+      [&quot;기록&quot;, e =&gt; el(&quot;span&quot;, fmt(pick(e, &quot;experience_id&quot;, &quot;candidate_id&quot;, &quot;event_id&quot;, &quot;outbox_id&quot;, &quot;id&quot;)), &quot;mono&quot;)],
+      [&quot;유형&quot;, e =&gt; localOnly(e) ? &quot;SourceEvent · Candidate 없음&quot; : &quot;Candidate&quot;],
+      [&quot;Signal&quot;, e =&gt; pick(e, &quot;signal&quot;, &quot;kind&quot;)],
+      [&quot;분류&quot;, e =&gt; pick(e, &quot;source_event.category&quot;, &quot;category&quot;, &quot;candidate.category&quot;)],
+      [&quot;평가&quot;, e =&gt; badge(pick(e, &quot;source_event.evaluation_state&quot;, &quot;candidate.evaluation_state&quot;, &quot;evaluation_state&quot;))],
+      [&quot;전달&quot;, e =&gt; badge(pick(e, &quot;delivery&quot;, &quot;delivery_state&quot;, &quot;outbox.delivery_state&quot;, &quot;status&quot;, &quot;state&quot;))],
+      [&quot;시도&quot;, e =&gt; localOnly(e) ? &quot;해당 없음&quot; : pick(e, &quot;outbox.attempt_count&quot;, &quot;attempt_count&quot;)],
+      [&quot;생성&quot;, e =&gt; time(pick(e, &quot;created_at&quot;, &quot;source_event.occurred_at&quot;, &quot;occurred_at&quot;))],
+      [&quot;만료&quot;, e =&gt; localOnly(e) ? &quot;해당 없음&quot; : time(pick(e, &quot;outbox.expires_at&quot;, &quot;expires_at&quot;, &quot;outbox.retention_until&quot;, &quot;retention_until&quot;))],
+      [&quot;오류&quot;, e =&gt; localOnly(e) ? &quot;해당 없음&quot; : pick(e, &quot;outbox.last_error_code&quot;, &quot;last_error_code&quot;, &quot;error&quot;)],
+      [&quot;출처&quot;, e =&gt; pick(e, &quot;source&quot;, &quot;source_event_id&quot;, &quot;event_id&quot;, &quot;work_id&quot;)],
+    ]), raw(res.data));
+  }
+
+  // ---------- roles ----------
+  async function loadRoles() {
+    const res = await load(&quot;roles&quot;, &quot;/api/roles&quot;);
+    if (!res) return;
+    stamp(&quot;roles&quot;);
+    let list = res.ok ? listOf(res.data, &quot;roles&quot;) : null;
+    if (!list &amp;&amp; isObj(res.data) &amp;&amp; Object.values(res.data).length &amp;&amp; Object.values(res.data).every(isObj)) {
+      list = Object.entries(res.data).map(([role, item]) =&gt; ({role, ...item}));
+    }
+    if (!list) { replace(&quot;roles-body&quot;, unavailable(res, &quot;역할 정보&quot;)); return; }
+    if (!list.length) { replace(&quot;roles-body&quot;, empty(&quot;역할 없음&quot;)); return; }
+    const ledgers = isObj(res.data) &amp;&amp; isObj(res.data.ledgers) ? res.data.ledgers : {};
+    replace(&quot;roles-body&quot;, ...list.map(role =&gt; {
+      const name = pick(role, &quot;role&quot;, &quot;role_id&quot;, &quot;id&quot;, &quot;name&quot;);
+      const profile = pick(role, &quot;profile&quot;, &quot;hermes_profile&quot;);
+      const route = pick(role, &quot;model_route&quot;, &quot;route&quot;, &quot;model&quot;);
+      const details = el(&quot;details&quot;, undefined, &quot;role&quot;);
+      const head = el(&quot;summary&quot;);
+      head.append(el(&quot;strong&quot;, fmt(name)), el(&quot;span&quot;, ` · ${fmt(profile)} · ${fmt(route)}`, &quot;muted&quot;));
+      if (role.local === true) head.append(el(&quot;span&quot;, &quot; 🔒 로컬&quot;, &quot;muted&quot;));
+      details.append(head, facts([
+        [&quot;Profile&quot;, profile], [&quot;모델 route&quot;, route], [&quot;로컬 route&quot;, role.local], [&quot;도구&quot;, pick(role, &quot;tools&quot;, &quot;tool_grants&quot;)],
+        [&quot;Skill digest&quot;, short(pick(role, &quot;skill_digest&quot;, &quot;skills_digest&quot;))], [&quot;SOUL digest&quot;, short(pick(role, &quot;soul_digest&quot;))],
+      ]));
+      const ledgerSource = pick(role, &quot;ledger&quot;, &quot;learning_ledger&quot;, &quot;skill_ledger&quot;, &quot;learning&quot;) ?? ledgers[name] ?? ledgers[profile];
+      const ledger = ledgerSource === undefined ? null : listOf(Array.isArray(ledgerSource) ? ledgerSource : isObj(ledgerSource) ? ledgerSource : [], &quot;entries&quot;, &quot;changes&quot;);
+      details.append(el(&quot;h3&quot;, &quot;학습 기록&quot;));
+      if (ledger === null) details.append(empty(&quot;사용 불가 (unavailable)&quot;));
+      else if (!ledger.length) details.append(empty(&quot;기록 없음&quot;));
+      else details.append(table(ledger, [
+        [&quot;시각&quot;, l =&gt; time(pick(l, &quot;at&quot;, &quot;recorded_at&quot;, &quot;time&quot;, &quot;created_at&quot;))], [&quot;Skill&quot;, l =&gt; pick(l, &quot;skill&quot;, &quot;name&quot;, &quot;path&quot;)],
+        [&quot;변경&quot;, l =&gt; pick(l, &quot;action&quot;, &quot;change&quot;, &quot;kind&quot;, &quot;event&quot;)], [&quot;Digest&quot;, l =&gt; short(pick(l, &quot;digest&quot;, &quot;skill_digest&quot;, &quot;sha256&quot;))],
+        [&quot;요약&quot;, l =&gt; pick(l, &quot;summary&quot;, &quot;note&quot;, &quot;reason&quot;)],
+      ]));
+      details.append(raw(role));
+      return details;
+    }));
+  }
+
+  // ---------- routing ----------
+  const loaders = {works: loadWorks, work: loadWork, jobs: loadJobs, unknowns: loadUnknowns, attention: loadAttention,
+    notices: loadNotices, experience: loadExperience, roles: loadRoles, requests: async () =&gt; renderRequests()};
+  let current = null;
+  function refresh(view) {
+    const loader = loaders[view];
+    if (!loader) return;
+    loader().catch(error =&gt; notice(&quot;화면 표시 실패: &quot; + (error &amp;&amp; error.message || error), &quot;error&quot;));
+  }
+  function route() {
+    let hash = &quot;&quot;;
+    try { hash = decodeURIComponent(location.hash.slice(1)); } catch { hash = &quot;&quot;; }
+    let view = VIEWS.includes(hash) &amp;&amp; hash !== &quot;work&quot; ? hash : &quot;works&quot;;
+    if (hash.startsWith(&quot;work/&quot;) &amp;&amp; hash.length &gt; 5) { view = &quot;work&quot;; currentWorkId = hash.slice(5); }
+    current = view;
+    document.querySelectorAll(&quot;[data-view]&quot;).forEach(node =&gt; { node.hidden = node.dataset.view !== view; });
+    const tab = view === &quot;work&quot; ? &quot;works&quot; : view;
+    document.querySelectorAll(&quot;[data-tab]&quot;).forEach(a =&gt; {
+      if (a.dataset.tab === tab) a.setAttribute(&quot;aria-current&quot;, &quot;page&quot;); else a.removeAttribute(&quot;aria-current&quot;);
+    });
+    if (view === &quot;work&quot;) $(&quot;work-body&quot;).replaceChildren(el(&quot;p&quot;, &quot;불러오는 중…&quot;, &quot;muted&quot;));
+    refresh(view);
+  }
+  document.querySelectorAll(&quot;[data-refresh]&quot;).forEach(button =&gt; button.addEventListener(&quot;click&quot;, () =&gt; refresh(button.dataset.refresh)));
+  $(&quot;health-refresh&quot;).addEventListener(&quot;click&quot;, () =&gt; loadHealth());
+  window.addEventListener(&quot;hashchange&quot;, route);
+  setInterval(() =&gt; {
+    const now = Date.now();
+    document.querySelectorAll(&quot;[data-observed-for]&quot;).forEach(node =&gt; {
+      if (node.dataset.at &amp;&amp; now - Number(node.dataset.at) &gt; STALE_MS &amp;&amp; !node.classList.contains(&quot;stale&quot;)) {
+        node.classList.add(&quot;stale&quot;);
+        node.textContent = node.dataset.label + &quot; · 오래됨&quot;;
+      }
+    });
+    const healthNode = $(&quot;health-observed&quot;);
+    healthNode.classList.toggle(&quot;stale&quot;, !healthAt || now - healthAt &gt; STALE_MS);
+  }, 1000);
+  setInterval(loadHealth, HEALTH_INTERVAL_MS);
+  loadHealth();
+  route();
+})();</code></pre></main></body></html>

@@ -1,0 +1,233 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c8_notify.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c8_notify.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>12859087e371a0fdbfc154f6fc6ffb39f164212ff7781923e48486db7c3c9646</code></p><pre><code>&quot;&quot;&quot;Privacy-filtered digest content, single-attempt delivery and change-driven alerts.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import threading
+from datetime import datetime, timedelta
+from urllib.parse import urlencode
+
+from ..capabilities import Registry, WorkDraft
+from ..policy import approved, effective
+from operationkit.canonical import canonical, digest
+
+from ..util import iso
+from .c5_stewardship import attention, check, lifecycle_targets
+
+CAPABILITY = &quot;C8&quot;
+log = logging.getLogger(&quot;knowledgeos.notify&quot;)
+
+
+def register(reg: Registry) -&gt; None:
+    reg.command(&quot;digest.run&quot;, lambda adm: WorkDraft(mode=&quot;digest&quot;, targets=lifecycle_targets(adm.owner)))
+    reg.check(&quot;ntf.stewardship&quot;, check)
+    reg.on_start(start)
+
+
+def obsidian_link(owner, path: str) -&gt; str:
+    return &quot;obsidian://open?&quot; + urlencode({&quot;vault&quot;: owner.config.vault.name, &quot;file&quot;: path})
+
+
+def console_link(owner, section: str) -&gt; str:
+    return owner.config.endpoint + &quot;/#&quot; + section
+
+
+def _shareable(owner, paths):
+    &quot;&quot;&quot;Recheck current policy at the last disclosure boundary, not the cached title.&quot;&quot;&quot;
+    result = []
+    for path in paths:
+        note = owner.vault.read(path)
+        if note is None or not approved(effective(note)):
+            continue
+        if note.type in (&quot;proposal&quot;, &quot;report&quot;):
+            sources = list(note.list_value(&quot;inputs&quot;))
+            target = note.data.get(&quot;target_path&quot;)
+            if target:
+                sources.append(f&quot;[[{target.removesuffix(&#x27;.md&#x27;)}]]&quot;)
+            safe = True
+            for link in sources:
+                destination = owner.vault.resolve_link(link.removeprefix(&quot;[[&quot;).removesuffix(&quot;]]&quot;))
+                source = owner.vault.read(destination) if destination else None
+                if source is None or not approved(effective(source)):
+                    safe = False
+                    break
+            if not safe:
+                continue
+        result.append((note.title, obsidian_link(owner, path)))
+    return result
+
+
+def alert_scan(owner) -&gt; None:
+    &quot;&quot;&quot;Idempotent even when the observer and a digest encounter the same item.&quot;&quot;&quot;
+    with owner.store.lock(&quot;C8.alerts&quot;):
+        for item in attention(owner):
+            if item[&quot;kind&quot;] not in (&quot;conflict&quot;, &quot;unknown&quot;):
+                continue
+            if item[&quot;kind&quot;] == &quot;unknown&quot; and item.get(&quot;unknown_kind&quot;) not in (&quot;effect&quot;, &quot;action&quot;, &quot;cancellation&quot;):
+                ref = item.get(&quot;unknown_ref&quot;, {})
+                phases = [ref.get(&quot;phase&quot;), *ref.get(&quot;phases&quot;, [])]
+                if item.get(&quot;unknown_kind&quot;) != &quot;runtime_phase&quot; or not any(
+                    isinstance(phase, str) and phase.startswith(&quot;commit&quot;) for phase in phases
+                ):
+                    continue
+            key = digest(item[&quot;item_id&quot;])
+            if owner.store.get(&quot;alerts&quot;, key):
+                continue
+            notes = _shareable(owner, item[&quot;paths&quot;])
+            if item[&quot;paths&quot;] and not notes:
+                continue
+            titles = &quot;, &quot;.join(title for title, _ in notes)
+            title = f&quot;{item[&#x27;kind&#x27;].replace(&#x27;_&#x27;, &#x27; &#x27;).capitalize()}: {titles or item[&#x27;title&#x27;]}&quot;
+            links = [link for _, link in notes] or [console_link(owner, &quot;unknowns&quot;)]
+            # Claim before delivery, including unknown delivery. It is never retransmitted.
+            owner.store.put(&quot;alerts&quot;, key, {&quot;item_id&quot;: item[&quot;item_id&quot;], &quot;at&quot;: iso(owner.clock.now())})
+            owner.post_notice(&quot;alert&quot;, title, links, item_id=item[&quot;item_id&quot;])
+
+
+def send_digest(owner, request_id: str) -&gt; dict:
+    with owner.store.lock(&quot;C8.digest&quot;):
+        existing = next((n for n in owner.notices() if n.get(&quot;item_id&quot;) == f&quot;digest/{request_id}&quot;), None)
+        if existing:
+            return {&quot;notice_id&quot;: existing[&quot;notice_id&quot;], &quot;counts&quot;: existing.get(&quot;counts&quot;, {})}
+        alert_scan(owner)
+        previous = owner.store.get(&quot;digest&quot;, &quot;cursor&quot;) or {&quot;at&quot;: None}
+        paths = {&quot;proposals&quot;: [], &quot;stale_proposals&quot;: [], &quot;reports&quot;: [],
+                 &quot;inbox_older_3_days&quot;: [], &quot;revisit&quot;: []}
+        now = owner.clock.now()
+        for path, doc in owner.index.refresh().items():
+            if doc.policy == &quot;deny&quot; or owner.vault.system(path):
+                continue
+            if doc.type == &quot;proposal&quot; and doc.status in (&quot;open&quot;, &quot;stale&quot;):
+                paths[&quot;proposals&quot;].append(path)
+                if doc.status == &quot;stale&quot;:
+                    paths[&quot;stale_proposals&quot;].append(path)
+            if doc.type == &quot;report&quot;:
+                note = owner.vault.read(path)
+                if note is None:
+                    continue
+                try:
+                    new = not previous[&quot;at&quot;] or (
+                        datetime.fromisoformat(note.data.get(&quot;created&quot;, &quot;&quot;)) &gt;
+                        datetime.fromisoformat(previous[&quot;at&quot;]))
+                except (ValueError, TypeError):
+                    new = False
+                if new:
+                    paths[&quot;reports&quot;].append(path)
+            if doc.type == &quot;capture&quot; and doc.status == &quot;unprocessed&quot;:
+                note = owner.vault.read(path)
+                try:
+                    created = datetime.fromisoformat(note.data.get(&quot;created&quot;, &quot;&quot;))
+                    old = created &lt; now - timedelta(days=3)
+                except (ValueError, TypeError):
+                    old = False
+                if old:
+                    paths[&quot;inbox_older_3_days&quot;].append(path)
+        items = attention(owner)
+        paths[&quot;revisit&quot;] = [p for item in items if item[&quot;kind&quot;] == &quot;revisit&quot; for p in item[&quot;paths&quot;]]
+        labels = {&quot;proposals&quot;: &quot;검토할 제안&quot;, &quot;stale_proposals&quot;: &quot;오래된 제안&quot;, &quot;reports&quot;: &quot;새 보고서&quot;,
+                  &quot;inbox_older_3_days&quot;: &quot;3일 넘은 포착&quot;, &quot;revisit&quot;: &quot;다시 볼 노트&quot;}
+        counts, lines, links = {}, [], []
+        for section, candidates in paths.items():
+            shared = _shareable(owner, candidates)
+            counts[section] = len(shared)
+            if shared:
+                lines.append(f&quot;{labels[section]}: {len(shared)} — &quot; + &quot;, &quot;.join(title for title, _ in shared))
+                links.extend(link for _, link in shared)
+        counts[&quot;pending&quot;] = sum(work.get(&quot;status&quot;) == &quot;awaiting_confirmation&quot;
+                                for work in owner.store.list(&quot;works&quot;))
+        if counts[&quot;pending&quot;]:
+            lines.append(f&quot;확인 대기 작업: {counts[&#x27;pending&#x27;]}&quot;)
+            links.append(console_link(owner, &quot;works&quot;))
+        decisions = []
+        for item in items:
+            if item[&quot;kind&quot;] not in (&quot;conflict&quot;, &quot;duplicate_id&quot;, &quot;invalid_yaml&quot;, &quot;unknown&quot;):
+                continue
+            shared = _shareable(owner, item[&quot;paths&quot;])
+            if item[&quot;paths&quot;] and not shared:
+                continue
+            label = &quot;, &quot;.join(title for title, _ in shared) if shared else item[&quot;title&quot;]
+            decisions.append(f&quot;{item[&#x27;kind&#x27;].replace(&#x27;_&#x27;, &#x27; &#x27;)}: {label}&quot;)
+            links.extend(link for _, link in shared)
+        counts[&quot;attention&quot;] = len(decisions)
+        if decisions:
+            lines.append(f&quot;확인 필요: {len(decisions)} — &quot; + &quot;; &quot;.join(decisions))
+        failed_jobs = sorted({item[&quot;job&quot;] for item in items
+                              if item[&quot;kind&quot;] == &quot;failed_job&quot; and item[&quot;detail&quot;] == &quot;failed&quot;})
+        counts[&quot;failed_jobs&quot;] = len(failed_jobs)
+        notice_id = None
+        if any(counts[key] for key in (&quot;proposals&quot;, &quot;reports&quot;, &quot;inbox_older_3_days&quot;, &quot;pending&quot;, &quot;attention&quot;)):
+            # Failed jobs are supplemental context, never a reason to send a notice.
+            if failed_jobs:
+                lines.append(&quot;자동 작업 점검 필요: &quot; + &quot;, &quot;.join(failed_jobs))
+            links.append(console_link(owner, &quot;attention&quot;))
+            notice = owner.post_notice(&quot;digest&quot;, &quot;KnowledgeOS 검토 요약&quot;, list(dict.fromkeys(links)),
+                                       item_id=f&quot;digest/{request_id}&quot;, lines=lines, counts=counts)
+            notice_id = notice[&quot;notice_id&quot;]
+        owner.store.put(&quot;digest&quot;, &quot;cursor&quot;, {&quot;at&quot;: iso(now)})
+        return {&quot;notice_id&quot;: notice_id, &quot;counts&quot;: counts}
+
+
+def start(owner) -&gt; None:
+    command = owner.setting(&quot;C8&quot;, &quot;notifier_command&quot;, [])
+    if owner.notifier is None and command:
+        if not isinstance(command, list) or any(not isinstance(arg, str) or not arg for arg in command):
+            raise ValueError(&quot;C8.notifier_command must be an argv list&quot;)
+
+        def deliver(notice):
+            try:
+                result = subprocess.run(command, input=canonical(notice), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        timeout=owner.setting(&quot;C8&quot;, &quot;notifier_timeout_seconds&quot;, 10), check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                return &quot;unknown&quot;
+            return &quot;delivered&quot; if result.returncode == 0 else &quot;not_delivered&quot; if result.returncode == 3 else &quot;unknown&quot;
+
+        owner.notifier = deliver
+    for notice in owner.notices():
+        if notice[&quot;delivery&quot;] in (&quot;pending&quot;, &quot;delivering&quot;):
+            owner.store.update(&quot;notices&quot;, notice[&quot;notice_id&quot;], lambda n: n.update(delivery=&quot;unknown&quot;))
+            owner.add_unknown(&quot;notice&quot;, {&quot;notice_id&quot;: notice[&quot;notice_id&quot;]})
+    stop = threading.Event()
+    wake = threading.Event()
+
+    def fingerprint():
+        paths = [owner.vault.abs(path) for path in owner.vault.iter_paths()]
+        for kind in (&quot;unknowns&quot;, &quot;jobs&quot;):
+            paths.extend(sorted((owner.store.root / kind).glob(&quot;*.json&quot;)))
+        stamps = []
+        for path in paths:
+            try:
+                stat = path.stat()
+                stamps.append((str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns))
+            except FileNotFoundError:
+                continue
+        return tuple(stamps)
+
+    def observe():
+        previous = None
+        while not stop.is_set():
+            current = fingerprint()
+            if current != previous:
+                try:
+                    alert_scan(owner)
+                except Exception:
+                    log.exception(&quot;alert scan failed&quot;)
+                previous = current
+            wake.wait(0.1)
+            wake.clear()
+
+    thread = threading.Thread(target=observe, name=&quot;kos-notices&quot;, daemon=True)
+    thread.start()
+
+    def close():
+        stop.set()
+        wake.set()
+        thread.join()
+
+    owner.on_close(close)</code></pre></main></body></html>

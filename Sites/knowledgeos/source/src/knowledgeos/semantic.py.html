@@ -1,0 +1,578 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/semantic.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/semantic.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>5674aa467434c1bccac9a92bca0967627ff32337b96e20ec1ce5082618935ca6</code></p><pre><code>&quot;&quot;&quot;C3 semantic index: local Ollama embeddings, line-range chunks and cosine search.
+
+The Owner calls Ollama directly over loopback HTTP (``POST /api/embed``); no gateway, no
+remote model. Vectors are derived, rebuildable data under ``&lt;State&gt;/semantic/``:
+
+- ``manifest.json``: the embedding model, and per note path its content SHA-256, chunk line
+  ranges and vector file. It is the commit point: a note counts as embedded only when the
+  manifest names its current content digest.
+- ``vectors/&lt;path hash&gt;-&lt;content hash&gt;.npy``: one float32 matrix per note, L2-normalized,
+  one row per chunk. Files the manifest does not name are removed after each manifest write.
+
+A note is served only while its current content digest equals the manifest&#x27;s, so an edited
+note drops out of results until the embedding job re-embeds it. A different configured model
+invalidates every vector. A failed or unreachable embedding service never touches existing
+vectors and is never retried within a run.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import http.client
+import io
+import json
+import logging
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import numpy as np
+
+from .catalog import Catalog
+from .config import ConfigError, OwnerConfig
+from .notes import Note
+from .search import Doc, SemanticHit, SemanticUnavailable
+from operationkit.canonical import canonical, sha256
+
+from .util import atomic_write
+from .vault import PROPOSALS_DIR, SYSTEM_ROOT
+
+log = logging.getLogger(&quot;knowledgeos.semantic&quot;)
+
+QUERY_INSTRUCTION = &quot;Instruct: Given a search query, retrieve the notes that answer or relate to it\nQuery: &quot;
+CHUNK_CHARS = 1500
+INPUT_CHARS = 8000
+CHECKPOINT_NOTES = 20
+LOOPBACK_HOSTS = (&quot;127.0.0.1&quot;, &quot;localhost&quot;, &quot;::1&quot;)
+HEADING_RE = re.compile(r&quot;^#{1,6}\s&quot;)
+MANIFEST = &quot;manifest.json&quot;
+VECTORS = &quot;vectors&quot;
+
+
+class EmbeddingError(SemanticUnavailable):
+    &quot;&quot;&quot;The embedding service failed this request. The message is safe to show: it never carries note text.&quot;&quot;&quot;
+
+
+# ---------------------------------------------------------------- eligibility
+
+
+def ineligible_reason(path: str, policy: str, note_type: str | None, conflict: bool) -&gt; str | None:
+    &quot;&quot;&quot;Why a note is never embedded, or None. Embedding is deterministic local processing
+    (Blueprint §5.4): only ``deny`` forbids it. Notes whose application is undecided
+    (proposals), system assets and conflict-marked notes are outside the corpus.&quot;&quot;&quot;
+    if policy == &quot;deny&quot;:
+        return &quot;deny&quot;
+    if path.startswith(SYSTEM_ROOT):
+        return &quot;system&quot;
+    if note_type == &quot;proposal&quot; or path.startswith(PROPOSALS_DIR + &quot;/&quot;):
+        return &quot;proposal&quot;
+    if conflict:
+        return &quot;conflict&quot;
+    return None
+
+
+def is_eligible(doc: Doc) -&gt; bool:
+    return doc.sha is not None and ineligible_reason(doc.path, doc.policy, doc.type, doc.conflict) is None
+
+
+# ---------------------------------------------------------------- chunks
+
+
+def _has_text(lines: list[str], numbers: list[int]) -&gt; bool:
+    return any(lines[n - 1].strip() and not HEADING_RE.match(lines[n - 1]) for n in numbers)
+
+
+def chunk(note: Note) -&gt; list[tuple[int, int]]:
+    &quot;&quot;&quot;Body line ranges (1-based, inclusive) of about ``CHUNK_CHARS`` characters.
+
+    A heading starts a new chunk once the current one has text, so consecutive headings stay
+    with the paragraph that follows. A long section splits at its last paragraph break that
+    leaves text before it, else at a line boundary. Frontmatter is never chunked.
+    &quot;&quot;&quot;
+    lines = note.text.splitlines()
+    spans: list[tuple[int, int]] = []
+    window: list[int] = []
+    size = 0
+
+    def emit(numbers: list[int]) -&gt; None:
+        while numbers and not lines[numbers[0] - 1].strip():
+            numbers = numbers[1:]
+        while numbers and not lines[numbers[-1] - 1].strip():
+            numbers = numbers[:-1]
+        if numbers:
+            spans.append((numbers[0], numbers[-1]))
+
+    for number in range(note.body_start_line, len(lines) + 1):
+        line = lines[number - 1]
+        heading = bool(HEADING_RE.match(line))
+        if _has_text(lines, window) and (heading or size + len(line) + 1 &gt; CHUNK_CHARS):
+            cut = len(window)
+            if not heading:
+                breaks = [i for i, n in enumerate(window) if not lines[n - 1].strip() and _has_text(lines, window[:i])]
+                if breaks:
+                    cut = breaks[-1]
+            emit(window[:cut])
+            window = window[cut:]
+            size = sum(len(lines[n - 1]) + 1 for n in window)
+        window.append(number)
+        size += len(line) + 1
+    emit(window)
+    return spans
+
+
+def texts_for(note: Note, spans: list[tuple[int, int]]) -&gt; list[str]:
+    &quot;&quot;&quot;The embedding input of each chunk: the note title, then the chunk&#x27;s exact lines.&quot;&quot;&quot;
+    lines = note.text.splitlines()
+    return [f&quot;{note.title}\n\n&quot; + &quot;\n&quot;.join(lines[start - 1 : end])[:INPUT_CHARS] for start, end in spans]
+
+
+# ---------------------------------------------------------------- Ollama
+
+
+class OllamaClient:
+    def __init__(self, url: str, model: str, timeout: float):
+        self.endpoint = url.rstrip(&quot;/&quot;) + &quot;/api/embed&quot;
+        self.model = model
+        self.timeout = timeout
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def embed(self, texts: list[str]) -&gt; np.ndarray:
+        &quot;&quot;&quot;One request: unit-length float32 vectors, one row per text. Never retried.&quot;&quot;&quot;
+        body = json.dumps({&quot;model&quot;: self.model, &quot;input&quot;: texts}).encode(&quot;utf-8&quot;)
+        request = urllib.request.Request(
+            self.endpoint, data=body, method=&quot;POST&quot;, headers={&quot;Content-Type&quot;: &quot;application/json&quot;}
+        )
+        try:
+            with self._opener.open(request, timeout=self.timeout) as response:
+                payload = json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            raise EmbeddingError(f&quot;embedding service answered HTTP {error.code}{_detail(error)}&quot;) from error
+        except (OSError, http.client.HTTPException) as error:
+            reason = getattr(error, &quot;reason&quot;, None) or error
+            raise EmbeddingError(f&quot;embedding service unreachable: {type(reason).__name__}: {reason}&quot;) from error
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise EmbeddingError(&quot;embedding service sent an invalid response&quot;) from error
+        rows = payload.get(&quot;embeddings&quot;) if isinstance(payload, dict) else None
+        try:
+            vectors = np.asarray(rows, dtype=np.float32)
+        except (TypeError, ValueError) as error:
+            raise EmbeddingError(&quot;embedding service sent malformed vectors&quot;) from error
+        if vectors.ndim != 2 or vectors.shape[0] != len(texts) or vectors.shape[1] == 0 or not np.isfinite(vectors).all():
+            raise EmbeddingError(&quot;embedding service sent malformed vectors&quot;)
+        norms = np.linalg.norm(vectors, axis=1)
+        if not norms.all():
+            raise EmbeddingError(&quot;embedding service sent an empty vector&quot;)
+        return vectors / norms[:, None]
+
+
+def _detail(error: urllib.error.HTTPError) -&gt; str:
+    try:
+        message = json.loads(error.read(2000)).get(&quot;error&quot;)
+    except (OSError, ValueError, AttributeError):
+        return &quot;&quot;
+    return f&quot;: {message[:200]}&quot; if isinstance(message, str) and message else &quot;&quot;
+
+
+# ---------------------------------------------------------------- store
+
+
+@dataclass(frozen=True)
+class Entry:
+    sha: str
+    spans: tuple[tuple[int, int], ...]
+    file: str | None
+
+
+@dataclass(frozen=True)
+class Pending:
+    &quot;&quot;&quot;One note to embed: its admitted content digest, chunk ranges and chunk texts.&quot;&quot;&quot;
+
+    path: str
+    sha: str
+    spans: list[tuple[int, int]]
+    texts: list[str]
+
+
+@dataclass(frozen=True)
+class Plan:
+    embed: list[str]  # eligible notes without current vectors, most recently modified first
+    remove: list[str]  # embedded notes that are no longer eligible or no longer exist
+    current: int  # eligible notes whose vectors are current
+
+
+@dataclass(frozen=True)
+class _View:
+    matrix: np.ndarray
+    rows: tuple[tuple[str, int, int], ...]
+    offsets: dict[str, tuple[int, int]]
+    sha: dict[str, str]
+
+
+@dataclass
+class Settings:
+    ollama_url: str
+    model: str
+    batch_size: int = 16
+    timeout_seconds: float = 60.0
+    max_notes: int = 100
+    related_neighbors: int = 5
+    related_min_score: float = 0.5
+    related_min_probability: float = 0.5
+
+
+def build(config: OwnerConfig, catalog: Catalog) -&gt; SemanticStore | None:
+    &quot;&quot;&quot;The semantic backend from ``settings.C3.semantic`` over the catalog defaults, or None when
+    no endpoint or model is configured. The endpoint must be loopback.&quot;&quot;&quot;
+    values = {**catalog.settings(&quot;C3&quot;).get(&quot;semantic&quot;, {}), **config.settings.get(&quot;C3&quot;, {}).get(&quot;semantic&quot;, {})}
+    url, model = values.get(&quot;ollama_url&quot;), values.get(&quot;model&quot;)
+    if not url or not model:
+        return None
+    if not isinstance(url, str) or not isinstance(model, str):
+        raise ConfigError(&quot;C3.semantic ollama_url and model must be strings&quot;)
+    parts = urlsplit(url)
+    if parts.scheme != &quot;http&quot; or parts.hostname not in LOOPBACK_HOSTS:
+        raise ConfigError(f&quot;C3.semantic ollama_url must be an http loopback URL, not {url!r}&quot;)
+    settings = Settings(
+        url, model,
+        batch_size=values.get(&quot;batch_size&quot;, 16), timeout_seconds=values.get(&quot;timeout_seconds&quot;, 60),
+        max_notes=values.get(&quot;max_notes&quot;, 100), related_neighbors=values.get(&quot;related_neighbors&quot;, 5),
+        related_min_score=values.get(&quot;related_min_score&quot;, 0.5),
+        related_min_probability=values.get(&quot;related_min_probability&quot;, 0.5),
+    )
+    for name in (&quot;batch_size&quot;, &quot;max_notes&quot;):
+        value = getattr(settings, name)
+        if not isinstance(value, int) or isinstance(value, bool) or value &lt; 1:
+            raise ConfigError(f&quot;C3.semantic {name} must be a positive integer&quot;)
+    if not isinstance(settings.related_neighbors, int) or isinstance(settings.related_neighbors, bool) \
+            or settings.related_neighbors &lt; 0:
+        raise ConfigError(&quot;C3.semantic related_neighbors must be a non-negative integer&quot;)
+    if not isinstance(settings.related_min_score, (int, float)) or isinstance(settings.related_min_score, bool) \
+            or not -1 &lt;= settings.related_min_score &lt;= 1:
+        raise ConfigError(&quot;C3.semantic related_min_score must be a cosine similarity between -1 and 1&quot;)
+    if not isinstance(settings.related_min_probability, (int, float)) \
+            or isinstance(settings.related_min_probability, bool) or not 0 &lt;= settings.related_min_probability &lt;= 1:
+        raise ConfigError(&quot;C3.semantic related_min_probability must be a probability between 0 and 1&quot;)
+    if not isinstance(settings.timeout_seconds, (int, float)) or isinstance(settings.timeout_seconds, bool) \
+            or settings.timeout_seconds &lt;= 0:
+        raise ConfigError(&quot;C3.semantic timeout_seconds must be positive&quot;)
+    return SemanticStore(config.state / &quot;semantic&quot;, settings)
+
+
+class SemanticStore:
+    &quot;&quot;&quot;The vector index and its embedding client. One embedding run at a time; searches read an
+    immutable view and never wait for a run.&quot;&quot;&quot;
+
+    def __init__(self, root: Path, settings: Settings):
+        self.root = root
+        self.model = settings.model
+        self.batch_size = settings.batch_size
+        self.timeout = float(settings.timeout_seconds)
+        self.max_notes = settings.max_notes
+        self.related_neighbors = settings.related_neighbors
+        self.related_min_score = float(settings.related_min_score)
+        self.related_min_probability = float(settings.related_min_probability)
+        self.client = OllamaClient(settings.ollama_url, settings.model, self.timeout)
+        self._write = threading.Lock()
+        self._lock = threading.RLock()
+        self._loaded = False
+        self._state_model: str | None = None
+        self._dim: int | None = None
+        self._entries: dict[str, Entry] = {}
+        self._vectors: dict[str, np.ndarray] = {}
+        self._cached: _View | None = None
+
+    # ------------------------------------------------------------ state
+
+    def _ensure_loaded(self) -&gt; None:
+        with self._lock:
+            if self._loaded:
+                return
+            self._loaded = True
+            try:
+                manifest = json.loads((self.root / MANIFEST).read_bytes())
+                notes = manifest[&quot;notes&quot;]
+                self._state_model = manifest[&quot;model&quot;]
+            except FileNotFoundError:
+                return
+            except (OSError, ValueError, KeyError, TypeError):
+                log.warning(&quot;semantic manifest is unreadable; the index is treated as empty until re-embedded&quot;)
+                self._state_model = None
+                return
+            for path, item in notes.items():
+                try:
+                    spans = tuple((int(start), int(end)) for start, end in item[&quot;chunks&quot;])
+                    file = item[&quot;file&quot;]
+                    entry = Entry(str(item[&quot;sha&quot;]), spans, file)
+                    if file is not None:
+                        array = np.load(self.root / VECTORS / file, allow_pickle=False)
+                        if array.dtype != np.float32 or array.ndim != 2 or array.shape[0] != len(spans) or (
+                            self._dim is not None and array.shape[1] != self._dim
+                        ):
+                            raise ValueError(&quot;unexpected vector file&quot;)
+                        self._dim = int(array.shape[1])
+                        self._vectors[path] = array
+                    self._entries[path] = entry
+                except (OSError, EOFError, ValueError, KeyError, TypeError):
+                    log.warning(&quot;semantic vectors for one note are unreadable; it will be re-embedded&quot;)
+
+    def _view(self) -&gt; _View | None:
+        with self._lock:
+            self._ensure_loaded()
+            if self._state_model != self.model or not self._vectors:
+                return None
+            if self._cached is None:
+                paths = sorted(self._vectors)
+                rows: list[tuple[str, int, int]] = []
+                offsets: dict[str, tuple[int, int]] = {}
+                for path in paths:
+                    offsets[path] = (len(rows), len(self._entries[path].spans))
+                    rows.extend((path, start, end) for start, end in self._entries[path].spans)
+                self._cached = _View(
+                    matrix=np.concatenate([self._vectors[path] for path in paths]),
+                    rows=tuple(rows),
+                    offsets=offsets,
+                    sha={path: self._entries[path].sha for path in paths},
+                )
+            return self._cached
+
+    def _current_entries(self) -&gt; dict[str, Entry]:
+        with self._lock:
+            self._ensure_loaded()
+            return dict(self._entries) if self._state_model == self.model else {}
+
+    # ------------------------------------------------------------ queries
+
+    def ready(self) -&gt; bool:
+        &quot;&quot;&quot;The configured model has vectors for at least one note.&quot;&quot;&quot;
+        with self._lock:
+            self._ensure_loaded()
+            return self._state_model == self.model and bool(self._vectors)
+
+    def status(self, docs: dict[str, Doc]) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Coverage counts against the given index snapshot (never paths: removable notes may be ``deny``).&quot;&quot;&quot;
+        entries = self._current_entries()
+        eligible = {path: doc for path, doc in docs.items() if is_eligible(doc)}
+        embedded = sum(1 for path, doc in eligible.items() if path in entries and entries[path].sha == doc.sha)
+        with self._lock:
+            chunks = sum(len(entry.spans) for entry in entries.values())
+            indexed_model = self._state_model
+        return {
+            &quot;model&quot;: self.model,
+            &quot;indexed_model&quot;: indexed_model,
+            &quot;ready&quot;: self.ready(),
+            &quot;eligible&quot;: len(eligible),
+            &quot;embedded&quot;: embedded,
+            &quot;stale&quot;: sum(1 for path, doc in eligible.items() if path in entries and entries[path].sha != doc.sha),
+            &quot;missing&quot;: sum(1 for path in eligible if path not in entries),
+            &quot;extra&quot;: sum(1 for path in entries if path not in eligible),
+            &quot;chunks&quot;: chunks,
+        }
+
+    def search(
+        self, query: str, docs: dict[str, Doc], limit: int, accept: Callable[[Doc], bool]
+    ) -&gt; list[SemanticHit]:
+        view = self._view()
+        if view is None:
+            return []
+        vector = self.client.embed([(QUERY_INSTRUCTION + query.strip())[:INPUT_CHARS]])[0]
+        if vector.shape[0] != view.matrix.shape[1]:
+            raise EmbeddingError(&quot;the embedding dimension differs from the index; run `knowledgeos index embed`&quot;)
+        return self._rank(view, view.matrix @ vector, docs, limit, accept, None, None)
+
+    def neighbors(
+        self, path: str, docs: dict[str, Doc], limit: int, accept: Callable[[Doc], bool]
+    ) -&gt; list[SemanticHit]:
+        &quot;&quot;&quot;Notes closest to the focal note&#x27;s mean chunk vector; needs no embedding request.&quot;&quot;&quot;
+        view = self._view()
+        focal = docs.get(path)
+        if view is None or focal is None or view.sha.get(path) != focal.sha or self.related_neighbors &lt; 1:
+            return []
+        offset, count = view.offsets[path]
+        centroid = view.matrix[offset : offset + count].mean(axis=0)
+        norm = float(np.linalg.norm(centroid))
+        if norm == 0.0:
+            return []
+        return self._rank(
+            view, view.matrix @ (centroid / norm), docs, min(limit, self.related_neighbors), accept, path,
+            self.related_min_score,
+        )
+
+    @staticmethod
+    def _rank(
+        view: _View, scores: np.ndarray, docs: dict[str, Doc], limit: int, accept: Callable[[Doc], bool],
+        exclude: str | None, minimum: float | None,
+    ) -&gt; list[SemanticHit]:
+        &quot;&quot;&quot;Best chunk per note, best first; stale, missing and rejected notes never count.&quot;&quot;&quot;
+        hits: list[SemanticHit] = []
+        seen = {exclude}
+        for index in np.argsort(-scores, kind=&quot;stable&quot;):
+            if minimum is not None and scores[index] &lt; minimum:
+                break
+            path, start, end = view.rows[index]
+            if path in seen:
+                continue
+            seen.add(path)
+            doc = docs.get(path)
+            if doc is None or doc.sha != view.sha[path] or not accept(doc):
+                continue
+            hits.append(SemanticHit(path, start, end, float(scores[index])))
+            if len(hits) &gt;= limit:
+                break
+        return hits
+
+    # ------------------------------------------------------------ embedding runs
+
+    def plan(self, docs: dict[str, Doc]) -&gt; Plan:
+        &quot;&quot;&quot;What a run must do: embed eligible notes without current vectors, drop the rest.&quot;&quot;&quot;
+        entries = self._current_entries()
+        eligible = {path: doc for path, doc in docs.items() if is_eligible(doc)}
+        stale = [path for path, doc in eligible.items() if path not in entries or entries[path].sha != doc.sha]
+        stale.sort(key=lambda path: (-eligible[path].mtime, path))
+        return Plan(
+            embed=stale,
+            remove=sorted(path for path in entries if path not in eligible),
+            current=len(eligible) - len(stale),
+        )
+
+    def apply(
+        self,
+        notes: list[Pending],
+        remove: list[str],
+        *,
+        deadline: float,
+        allowed: Callable[[str], bool],
+        guard: Callable[[], None],
+    ) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Drop ``remove``, then embed ``notes`` in order until ``deadline`` (``time.monotonic``).
+
+        ``allowed`` re-checks a note&#x27;s current eligibility immediately before anything is sent;
+        a note that is no longer eligible is dropped and never sent. The first embedding failure
+        stops the run: nothing is retried, the failing note and later notes stay pending, and
+        every vector already stored is kept. ``guard`` raises when the Work may no longer commit.
+        &quot;&quot;&quot;
+        counts: dict[str, Any] = {&quot;embedded&quot;: 0, &quot;unchanged&quot;: 0, &quot;removed&quot;: 0, &quot;failed&quot;: 0, &quot;pending&quot;: 0, &quot;error&quot;: None}
+        with self._write:
+            with self._lock:
+                self._ensure_loaded()
+            dirty = False
+            since = 0
+            try:
+                for path in remove:
+                    if self._drop(path):
+                        counts[&quot;removed&quot;] += 1
+                        dirty = True
+                for index, note in enumerate(notes):
+                    guard()
+                    if not allowed(note.path):
+                        if self._drop(note.path):
+                            counts[&quot;removed&quot;] += 1
+                            dirty = True
+                        continue
+                    if self._is_current(note.path, note.sha):
+                        counts[&quot;unchanged&quot;] += 1
+                        continue
+                    if time.monotonic() &gt;= deadline:
+                        counts[&quot;pending&quot;] = len(notes) - index
+                        break
+                    try:
+                        vectors = self._embed(note, deadline)
+                    except EmbeddingError as error:
+                        counts.update(failed=1, error=str(error), pending=len(notes) - index - 1)
+                        break
+                    if vectors is None:
+                        counts[&quot;pending&quot;] = len(notes) - index
+                        break
+                    self._commit(note, vectors)
+                    counts[&quot;embedded&quot;] += 1
+                    dirty = True
+                    since += 1
+                    if since &gt;= CHECKPOINT_NOTES:
+                        self._persist()
+                        since = 0
+                        dirty = False
+            finally:
+                if dirty:
+                    self._persist()
+        return counts
+
+    def _is_current(self, path: str, sha: str) -&gt; bool:
+        with self._lock:
+            entry = self._entries.get(path)
+            return self._state_model == self.model and entry is not None and entry.sha == sha
+
+    def _embed(self, note: Pending, deadline: float) -&gt; np.ndarray | None:
+        &quot;&quot;&quot;The note&#x27;s chunk vectors, or None when the deadline passes between requests.&quot;&quot;&quot;
+        parts = []
+        for start in range(0, len(note.texts), self.batch_size):
+            if parts and time.monotonic() &gt;= deadline:
+                return None
+            parts.append(self.client.embed(note.texts[start : start + self.batch_size]))
+        if len({part.shape[1] for part in parts}) &gt; 1:
+            raise EmbeddingError(&quot;the embedding service changed dimension within one note&quot;)
+        vectors = np.concatenate(parts) if parts else np.empty((0, 0), dtype=np.float32)
+        with self._lock:
+            expected = self._dim if self._state_model == self.model else None
+        if len(vectors) and expected is not None and vectors.shape[1] != expected:
+            raise EmbeddingError(&quot;the embedding dimension differs from the stored vectors&quot;)
+        return vectors
+
+    def _commit(self, note: Pending, vectors: np.ndarray) -&gt; None:
+        file = None
+        if len(vectors):
+            file = f&quot;{sha256(note.path.encode(&#x27;utf-8&#x27;))[:20]}-{note.sha[:20]}.npy&quot;
+            buffer = io.BytesIO()
+            np.save(buffer, vectors, allow_pickle=False)
+            atomic_write(self.root / VECTORS / file, buffer.getvalue())
+        with self._lock:
+            if self._state_model != self.model:  # a different model invalidates every stored vector
+                self._entries.clear()
+                self._vectors.clear()
+                self._dim = None
+                self._state_model = self.model
+            if file is None:
+                self._vectors.pop(note.path, None)
+            else:
+                self._vectors[note.path] = vectors
+                self._dim = int(vectors.shape[1])
+            self._entries[note.path] = Entry(note.sha, tuple(note.spans), file)
+            self._cached = None
+
+    def _drop(self, path: str) -&gt; bool:
+        with self._lock:
+            if self._state_model != self.model or path not in self._entries:
+                return False
+            del self._entries[path]
+            self._vectors.pop(path, None)
+            self._cached = None
+            return True
+
+    def _persist(self) -&gt; None:
+        &quot;&quot;&quot;Write the manifest atomically, then remove vector files it no longer names.&quot;&quot;&quot;
+        with self._lock:
+            manifest = {
+                &quot;version&quot;: 1,
+                &quot;model&quot;: self._state_model,
+                &quot;notes&quot;: {
+                    path: {&quot;sha&quot;: entry.sha, &quot;chunks&quot;: [list(span) for span in entry.spans], &quot;file&quot;: entry.file}
+                    for path, entry in sorted(self._entries.items())
+                },
+            }
+            keep = {entry.file for entry in self._entries.values() if entry.file}
+        atomic_write(self.root / MANIFEST, canonical(manifest) + b&quot;\n&quot;)
+        directory = self.root / VECTORS
+        if directory.is_dir():
+            for file in directory.glob(&quot;*.npy&quot;):
+                if file.name not in keep:
+                    file.unlink(missing_ok=True)</code></pre></main></body></html>

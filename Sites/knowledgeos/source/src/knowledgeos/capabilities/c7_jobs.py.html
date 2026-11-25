@@ -1,0 +1,257 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c7_jobs.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c7_jobs.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>0c8bab01a43d91eda3acc806d0d9b821402d5c2124c863f700467a749840d40b</code></p><pre><code>&quot;&quot;&quot;Declared job triggers and the Owner-internal scheduler; child requests keep their own admission and receipts.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime, timedelta
+from typing import Any
+
+from ..capabilities import Done, Registry
+from ..scheduler import Schedule
+from operationkit.canonical import digest
+
+from ..util import iso
+
+log = logging.getLogger(&quot;knowledgeos.jobs&quot;)
+
+CAPABILITY = &quot;C7&quot;
+TERMINAL = {&quot;completed&quot;, &quot;unmet&quot;, &quot;failed&quot;, &quot;refused&quot;, &quot;cancelled&quot;, &quot;unknown&quot;}
+
+
+def register(reg: Registry) -&gt; None:
+    reg.command(&quot;job.run&quot;, run)
+    reg.command(&quot;job.pause&quot;, pause)
+    reg.command(&quot;job.resume&quot;, resume)
+    reg.view(&quot;jobs&quot;, jobs_view)
+    reg.on_start(start)
+
+
+def _job(adm):
+    job = adm.params[&quot;job&quot;]
+    declared = adm.owner.catalog.jobs().get(job)
+    if declared is None:
+        adm.refuse(f&quot;unknown job {job}&quot;)
+    return job, declared
+
+
+def _pending(owner):
+    return owner.cache(&quot;C7.pending&quot;, lambda: {
+        &quot;lock&quot;: threading.Lock(),
+        &quot;ids&quot;: {r[&quot;run_id&quot;] for r in owner.store.list(&quot;job_runs&quot;) if r[&quot;status&quot;] not in TERMINAL},
+    })
+
+
+def run(adm) -&gt; Done:
+    job, declaration = _job(adm)
+    if adm.actor != f&quot;schedule/{job}&quot;:
+        adm.refuse(&quot;job actor must match schedule/&lt;job&gt;&quot;)
+    owner = adm.owner
+    run_id = &quot;jobrun-&quot; + digest({&quot;job&quot;: job, &quot;request&quot;: adm.request_id})[:32]
+    child_id = &quot;jobchild-&quot; + digest({&quot;job&quot;: job, &quot;request&quot;: adm.request_id})[:32]
+    with owner.store.lock(f&quot;jobs/{job}&quot;):
+        state = owner.store.get(&quot;jobs&quot;, job) or {&quot;job&quot;: job, &quot;paused&quot;: False, &quot;observed_at&quot;: iso(owner.clock.now())}
+        if state[&quot;paused&quot;]:
+            from ..learning import on_job_blocked
+
+            on_job_blocked(owner, job)
+            adm.refuse(f&quot;job {job} is paused&quot;)
+        active = [r for r in owner.store.list(&quot;job_runs&quot;) if r[&quot;job&quot;] == job and r[&quot;status&quot;] not in TERMINAL and r[&quot;run_id&quot;] != run_id]
+        if active:
+            adm.refuse(f&quot;job {job} already has an active run&quot;)
+        entry = {&quot;run_id&quot;: run_id, &quot;job&quot;: job, &quot;trigger_request_id&quot;: adm.request_id, &quot;request_id&quot;: child_id,
+                 &quot;started_at&quot;: iso(owner.clock.now()), &quot;status&quot;: &quot;received&quot;, &quot;outcome&quot;: None, &quot;work_id&quot;: None}
+        if owner.store.create(&quot;job_runs&quot;, run_id, entry):
+            owner.store.append(&quot;job_runs&quot;, {**entry, &quot;event&quot;: &quot;started&quot;})
+        pending = _pending(owner)
+        with pending[&quot;lock&quot;]:
+            pending[&quot;ids&quot;].add(run_id)
+        state.update(last_run=entry[&quot;started_at&quot;], last_run_id=run_id, last_outcome=&quot;running&quot;)
+        owner.store.put(&quot;jobs&quot;, job, state)
+        receipt, _ = owner.submit({&quot;request_id&quot;: child_id, &quot;command&quot;: declaration[&quot;command&quot;], &quot;params&quot;: declaration.get(&quot;params&quot;, {})}, actor=f&quot;schedule/{job}&quot;)
+    owner.cache(&quot;C7.wake&quot;, threading.Event).set()
+    return Done(outcome={&quot;job&quot;: job, &quot;run_id&quot;: run_id, &quot;request_id&quot;: child_id, &quot;execution_status&quot;: receipt[&quot;status&quot;]},
+                notice=f&quot;Job {job} triggered; observe child request {child_id}&quot;)
+
+
+def _paused(adm, value):
+    job, _ = _job(adm)
+    with adm.owner.store.lock(f&quot;jobs/{job}&quot;):
+        state = adm.owner.store.get(&quot;jobs&quot;, job) or {&quot;job&quot;: job, &quot;observed_at&quot;: iso(adm.owner.clock.now())}
+        if state.get(&quot;paused&quot;, False) != value:
+            action = adm.owner.record_action(None, adm.request_id, adm.command, &quot;received&quot;)
+            state.update(paused=value, changed_at=iso(adm.owner.clock.now()))
+            adm.owner.store.put(&quot;jobs&quot;, job, state)
+            adm.owner.record_action(None, adm.request_id, adm.command, &quot;applied&quot;, action)
+    return Done(outcome={&quot;job&quot;: job, &quot;paused&quot;: value})
+
+
+def pause(adm):
+    return _paused(adm, True)
+
+
+def resume(adm):
+    return _paused(adm, False)
+
+
+def settle_runs(owner) -&gt; None:
+    pending = _pending(owner)
+    with pending[&quot;lock&quot;]:
+        ids = list(pending[&quot;ids&quot;])
+    for run_id in ids:
+        entry = owner.store.get(&quot;job_runs&quot;, run_id)
+        if entry is None or entry[&quot;status&quot;] in TERMINAL:
+            with pending[&quot;lock&quot;]:
+                pending[&quot;ids&quot;].discard(run_id)
+            continue
+        receipt = owner.get_request(entry[&quot;request_id&quot;])
+        if not receipt or receipt[&quot;status&quot;] not in TERMINAL:
+            continue
+        with owner.store.lock(f&quot;jobs/{entry[&#x27;job&#x27;]}&quot;):
+            entry.update(status=receipt[&quot;status&quot;], outcome=receipt[&quot;outcome&quot;], work_id=receipt[&quot;work_id&quot;], ended_at=iso(owner.clock.now()))
+            owner.store.put(&quot;job_runs&quot;, entry[&quot;run_id&quot;], entry)
+            owner.store.append(&quot;job_runs&quot;, {**entry, &quot;event&quot;: &quot;settled&quot;})
+            state = owner.store.get(&quot;jobs&quot;, entry[&quot;job&quot;]) or {&quot;job&quot;: entry[&quot;job&quot;], &quot;paused&quot;: False}
+            if state.get(&quot;last_run_id&quot;) == entry[&quot;run_id&quot;]:
+                state.update(last_outcome=entry[&quot;status&quot;], last_result=receipt[&quot;outcome&quot;], last_finished=entry[&quot;ended_at&quot;])
+                owner.store.put(&quot;jobs&quot;, entry[&quot;job&quot;], state)
+        with pending[&quot;lock&quot;]:
+            pending[&quot;ids&quot;].discard(run_id)
+
+
+def _observe(owner, job: str) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;First sight of a declared job: slots before now count as passed, not missed.&quot;&quot;&quot;
+    state = {&quot;job&quot;: job, &quot;paused&quot;: False, &quot;observed_at&quot;: iso(owner.clock.now()), &quot;last_run&quot;: None, &quot;last_outcome&quot;: None}
+    owner.store.create(&quot;jobs&quot;, job, state)
+    return owner.store.get(&quot;jobs&quot;, job) or state
+
+
+def start(owner) -&gt; None:
+    for declared in owner.catalog.jobs().values():
+        Schedule(declared[&quot;schedule&quot;])  # an unsupported schedule stops the Owner at start
+    for job in owner.catalog.jobs():
+        _observe(owner, job)
+    stop = threading.Event()
+    wake = owner.cache(&quot;C7.wake&quot;, threading.Event)
+
+    def watch():
+        while not stop.is_set():
+            try:
+                settle_runs(owner)
+            except Exception:
+                log.exception(&quot;settling job runs failed&quot;)
+            wake.wait(0.1)
+            wake.clear()
+        settle_runs(owner)
+
+    thread = threading.Thread(target=watch, name=&quot;kos-jobs&quot;, daemon=True)
+    thread.start()
+
+    def close():
+        stop.set()
+        wake.set()
+        thread.join()
+
+    owner.on_close(close)
+    if owner.setting(&quot;C7&quot;, &quot;scheduler_enabled&quot;, True):
+        owner.on_quiesce(Scheduler(owner).start())
+
+
+def _seen(state: dict[str, Any]) -&gt; datetime | None:
+    &quot;&quot;&quot;When the job last ran or had a slot consumed, else when it was first observed.&quot;&quot;&quot;
+    stamps = [datetime.fromisoformat(state[key]) for key in (&quot;last_run&quot;, &quot;last_slot&quot;, &quot;observed_at&quot;) if state.get(key)]
+    return max(stamps) if stamps else None
+
+
+class Scheduler:
+    &quot;&quot;&quot;Fires declared jobs while the Owner runs: one thread sleeping until the next slot, capped
+    at ``tick_seconds`` so the Owner clock is re-read. Nothing runs before ``startup_delay_minutes``
+    after start; then every job whose latest slot is later than its last run or consumed slot
+    runs once, which covers slots that passed while the Owner was off. Each slot has one trigger
+    request ID, so a slot is never triggered twice, not even across a restart.&quot;&quot;&quot;
+
+    def __init__(self, owner):
+        delay = float(owner.setting(&quot;C7&quot;, &quot;startup_delay_minutes&quot;, 3))
+        self.tick = float(owner.setting(&quot;C7&quot;, &quot;tick_seconds&quot;, 30))
+        if delay &lt; 0 or self.tick &lt;= 0:
+            raise ValueError(&quot;C7 startup_delay_minutes must not be negative and tick_seconds must be positive&quot;)
+        self.owner = owner
+        self.ready_at = owner.clock.now() + timedelta(minutes=delay)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name=&quot;kos-scheduler&quot;, daemon=True)
+
+    def start(self):
+        &quot;&quot;&quot;Start the thread; returns the callback that stops and joins it.&quot;&quot;&quot;
+        self._thread.start()
+        return self.stop
+
+    def stop(self) -&gt; None:
+        self._stop.set()
+        self._thread.join()
+
+    def _loop(self) -&gt; None:
+        while not self._stop.is_set():
+            try:
+                wait = self._pass()
+            except Exception:
+                log.exception(&quot;job scheduling pass failed&quot;)
+                wait = self.tick
+            self._stop.wait(wait)
+
+    def _pass(self) -&gt; float:
+        &quot;&quot;&quot;Trigger what is due; return the real seconds until the next look at the clock.&quot;&quot;&quot;
+        owner = self.owner
+        now = owner.clock.now()
+        if now &lt; self.ready_at:
+            return min(self.tick, max((self.ready_at - now).total_seconds(), 0.01))
+        upcoming = []
+        for job, declaration in sorted(owner.catalog.jobs().items()):
+            schedule = Schedule(declaration[&quot;schedule&quot;])
+            seen = _seen(owner.store.get(&quot;jobs&quot;, job) or _observe(owner, job))
+            slot = schedule.latest(now)
+            if seen is None or slot &gt; seen:
+                self._trigger(job, slot)
+            upcoming.append(schedule.next(now))
+        soonest = min(upcoming, default=None)
+        return self.tick if soonest is None else min(self.tick, max((soonest - now).total_seconds(), 0.01))
+
+    def _trigger(self, job: str, slot: datetime) -&gt; None:
+        &quot;&quot;&quot;Submit the slot&#x27;s ``job.run`` and consume the slot. A paused job&#x27;s slot is consumed
+        without a request, so resuming waits for the next slot.&quot;&quot;&quot;
+        from ..owner import BadRequest, Conflict
+
+        owner = self.owner
+        with owner.store.lock(f&quot;jobs/{job}&quot;):
+            paused = (owner.store.get(&quot;jobs&quot;, job) or {}).get(&quot;paused&quot;, False)
+        if not paused:
+            request = {&quot;request_id&quot;: f&quot;schedule-{job}-{slot:%Y%m%dT%H%M}&quot;, &quot;command&quot;: &quot;job.run&quot;, &quot;params&quot;: {&quot;job&quot;: job}}
+            try:
+                owner.submit(request, actor=f&quot;schedule/{job}&quot;)
+            except Conflict:
+                pass  # the slot&#x27;s request exists with other content: it was already triggered
+            except BadRequest as error:
+                log.error(&quot;job %s slot %s was not triggered: %s&quot;, job, slot.isoformat(), error)
+        with owner.store.lock(f&quot;jobs/{job}&quot;):
+            owner.store.update(&quot;jobs&quot;, job, lambda state: state.update(last_slot=iso(slot)))
+
+
+def jobs_view(owner, query=None) -&gt; list[dict[str, Any]]:
+    runs = owner.store.list(&quot;job_runs&quot;)
+    now = owner.clock.now()
+    result = []
+    for job, declaration in sorted(owner.catalog.jobs().items()):
+        state = owner.store.get(&quot;jobs&quot;, job) or {}
+        schedule = Schedule(declaration[&quot;schedule&quot;])
+        latest = schedule.latest(now)
+        seen = _seen(state)
+        # Two slots passed without a run: the Owner was off or the scheduler is not running.
+        missed = bool(not state.get(&quot;paused&quot;) and seen and schedule.latest(latest - timedelta(minutes=1)) &gt; seen)
+        result.append({&quot;job&quot;: job, **declaration, **state, &quot;missed&quot;: missed,
+                       &quot;runs&quot;: sorted((r for r in runs if r[&quot;job&quot;] == job), key=lambda r: (r[&quot;started_at&quot;], r[&quot;run_id&quot;]), reverse=True)})
+    return result</code></pre></main></body></html>

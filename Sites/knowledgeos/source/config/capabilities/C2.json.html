@@ -1,0 +1,70 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/capabilities/C2.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>config/capabilities/C2.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>bbc3413cc8f9ad43e1b601535c2a39a2cb4f10db406c5130bcff924be2b793f1</code></p><pre><code>{
+  &quot;id&quot;: &quot;C2&quot;,
+  &quot;name&quot;: &quot;Standardize&quot;,
+  &quot;version&quot;: &quot;1&quot;,
+  &quot;target&quot;: {&quot;kind&quot;: &quot;officer&quot;, &quot;name&quot;: &quot;StandardizationOfficer&quot;, &quot;runtime&quot;: &quot;static&quot;},
+  &quot;evaluation&quot;: {&quot;officer&quot;: &quot;EvalOfficer&quot;, &quot;runtime&quot;: &quot;static&quot;},
+  &quot;budget&quot;: {&quot;segments&quot;: 1, &quot;producer_invocations&quot;: 1},
+  &quot;commands&quot;: {
+    &quot;standardize.preview&quot;: {
+      &quot;origins&quot;: [&quot;user&quot;],
+      &quot;params&quot;: {
+        &quot;paths&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 500},
+        &quot;digests&quot;: {&quot;type&quot;: &quot;object&quot;, &quot;values&quot;: &quot;string&quot;, &quot;default&quot;: {}}
+      }
+    },
+    &quot;standardize.confirm&quot;: {
+      &quot;origins&quot;: [&quot;user&quot;],
+      &quot;params&quot;: {&quot;preview_id&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 160}}
+    },
+    &quot;standardize.cancel&quot;: {
+      &quot;origins&quot;: [&quot;user&quot;],
+      &quot;params&quot;: {&quot;preview_id&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 160}}
+    },
+    &quot;standardize.batch&quot;: {
+      &quot;origins&quot;: [&quot;user&quot;],
+      &quot;params&quot;: {
+        &quot;path&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 1024},
+        &quot;apply&quot;: {&quot;type&quot;: &quot;boolean&quot;, &quot;default&quot;: false}
+      }
+    },
+    &quot;standardize.auto&quot;: {
+      &quot;origins&quot;: [&quot;schedule&quot;],
+      &quot;params&quot;: {}
+    }
+  },
+  &quot;modes&quot;: {
+    &quot;manual&quot;: {&quot;criteria&quot;: [&quot;std.skips_respected&quot;, &quot;std.result_valid&quot;, &quot;std.properties_preserved&quot;, &quot;std.minimal_diff&quot;, &quot;std.decisions_grounded&quot;]},
+    &quot;batch&quot;: {&quot;criteria&quot;: [&quot;std.skips_respected&quot;, &quot;std.result_valid&quot;, &quot;std.properties_preserved&quot;, &quot;std.minimal_diff&quot;, &quot;std.decisions_grounded&quot;]},
+    &quot;automatic&quot;: {&quot;criteria&quot;: [&quot;std.skips_respected&quot;, &quot;std.result_valid&quot;, &quot;std.properties_preserved&quot;, &quot;std.minimal_diff&quot;, &quot;std.decisions_grounded&quot;]}
+  },
+  &quot;criteria&quot;: {
+    &quot;std.skips_respected&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;No planned write is for a never-list path or for a deny, conflict-marked, unparseable, duplicate-ID or navigation note, and each is for an admitted snapshot&quot;
+    },
+    &quot;std.result_valid&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Every planned result parses, has id, created and ai_policy, carries the folder-derived type, and every value it writes has the contract shape (UUIDv4 id, ISO-8601 created with offset, canonical enums, string lists)&quot;
+    },
+    &quot;std.properties_preserved&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;No property is deleted, renamed or reordered, and only properties standardization manages change&quot;
+    },
+    &quot;std.minimal_diff&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Untouched frontmatter lines stay byte-identical and the body only loses rule-8 trailing list lines&quot;
+    },
+    &quot;std.decisions_grounded&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Every System One value is an offered value of a rule-9 field, equals an accepted answer at or above the recorded confidence threshold, and belongs to a note whose admitted policy is approve&quot;
+    }
+  },
+  &quot;settings&quot;: {&quot;quiet_period_minutes&quot;: 10}
+}</code></pre></main></body></html>

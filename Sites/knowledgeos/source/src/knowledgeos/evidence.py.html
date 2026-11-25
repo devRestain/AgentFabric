@@ -1,0 +1,379 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/evidence.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/evidence.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>d984bb1d57006b31c8c8d5e2219dce59321c64f45af63425d7d1644a2a4e8789</code></p><pre><code>&quot;&quot;&quot;Per-Work evidence handles (Blueprint §4.4, §5.4, §5.5).
+
+Read tools give model roles short handles (``e1``, ``e2``, ...) instead of paths, IDs or
+digests. A handle names one chunk of one note: the exact bytes disclosed in this Work
+(the admitted snapshot for Work inputs, otherwise the current file at read time, stored
+as a State blob), the chunk&#x27;s 1-based line range and the SHA-256 of the chunk&#x27;s bytes.
+Handles live in the Work record (``work[&quot;evidence&quot;]``) and never change once issued.
+
+&quot;Read in this Work&quot; means the handle was returned by ``read`` (or by a static teammate&#x27;s
+collection): ``read`` is ``True``. Search and related results issue handles that are not
+read yet. Before any disclosure the note&#x27;s current content is checked against the Work
+policy; a moved, deleted or newly restricted source fails closed (``Unavailable``).
+Every disclosure requires ``ai_policy: approve`` on both the disclosed version and the current file.
+``assert_disclosure`` applies the same policy before replaying retained model context.
+Citations expand to Core ``{resource_reference, chunk_locator, chunk_hash}`` and to
+wikilinks with a line locator and a short hash.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from .notes import Note, parse
+from .policy import approved, effective, strictest
+from operationkit.canonical import sha256
+from .vault import resource_reference
+
+if TYPE_CHECKING:
+    from .owner import Owner
+
+HANDLE_RE = re.compile(r&quot;^e[1-9][0-9]*$&quot;)
+HEADING_RE = re.compile(r&quot;^#{1,6}\s&quot;)
+CHUNK_MAX_LINES = 40
+READ_MAX_CHARS = 20_000
+EVAL_EXCERPT_CHARS = 600
+
+
+class Unavailable(LookupError):
+    &quot;&quot;&quot;The source moved, was deleted or is not readable under the Work policy.&quot;&quot;&quot;
+
+
+@dataclass(frozen=True)
+class Chunk:
+    start: int  # 1-based file line
+    end: int
+    text: str
+    hash: str
+
+
+def chunks(note: Note) -&gt; list[Chunk]:
+    &quot;&quot;&quot;Body paragraphs (headings start a new chunk), at most ``CHUNK_MAX_LINES`` lines each.
+
+    Frontmatter is never chunked, so roles never see note IDs. ``hash`` is the SHA-256 of
+    the chunk&#x27;s exact UTF-8 bytes (lines with their endings, BOM excluded).
+    &quot;&quot;&quot;
+    lines = note.text.splitlines(keepends=True)
+    found: list[Chunk] = []
+    current: list[tuple[int, str]] = []
+
+    def flush() -&gt; None:
+        if current:
+            text = &quot;&quot;.join(line for _, line in current)
+            found.append(Chunk(current[0][0], current[-1][0], text, sha256(text.encode(&quot;utf-8&quot;))))
+            current.clear()
+
+    for index in range(note.body_start_line - 1, len(lines)):
+        line = lines[index]
+        if not line.strip():
+            flush()
+            continue
+        if HEADING_RE.match(line) or len(current) &gt;= CHUNK_MAX_LINES:
+            flush()
+        current.append((index + 1, line))
+    flush()
+    return found
+
+
+def _locator(entry: dict[str, Any]) -&gt; str:
+    start, end = entry[&quot;lines&quot;]
+    return f&quot;L{start}&quot; if start == end else f&quot;L{start}-{end}&quot;
+
+
+class Evidence:
+    &quot;&quot;&quot;Evidence handles of one Work. Every method reads the current Work record.&quot;&quot;&quot;
+
+    def __init__(self, owner: Owner, work_id: str):
+        self.owner = owner
+        self.work_id = work_id
+
+    # ------------------------------------------------------------ records
+
+    def _work(self) -&gt; dict[str, Any]:
+        work = self.owner.get_work(self.work_id)
+        if work is None:
+            raise LookupError(f&quot;no Work {self.work_id}&quot;)
+        return work
+
+    def table(self) -&gt; dict[str, dict[str, Any]]:
+        &quot;&quot;&quot;Every handle issued in this Work: ``{handle: entry}``.&quot;&quot;&quot;
+        return dict(self._work().get(&quot;evidence&quot;) or {})
+
+    def get(self, handle: Any) -&gt; dict[str, Any] | None:
+        if not isinstance(handle, str) or not HANDLE_RE.match(handle):
+            return None
+        return self.table().get(handle)
+
+    def read_handles(self) -&gt; set[str]:
+        return {handle for handle, entry in self.table().items() if entry[&quot;read&quot;]}
+
+    def handles_in(self, value: Any) -&gt; list[str]:
+        &quot;&quot;&quot;Issued handles mentioned anywhere in ``value`` (submission or artifact), in order.&quot;&quot;&quot;
+        table = self.table()
+        found: list[str] = []
+
+        def walk(item: Any) -&gt; None:
+            if isinstance(item, str):
+                if item in table and item not in found:
+                    found.append(item)
+            elif isinstance(item, dict):
+                for nested in item.values():
+                    walk(nested)
+            elif isinstance(item, list):
+                for nested in item:
+                    walk(nested)
+
+        walk(value)
+        return found
+
+    def _register(self, path: str, note: Note, policy: str, source: str, picked: list[Chunk], read: bool,
+                  by: str) -&gt; list[str]:
+        &quot;&quot;&quot;Issue (or reuse) handles for chunks of one disclosed note version.&quot;&quot;&quot;
+        issued: list[str] = []
+        base = {
+            &quot;path&quot;: path,
+            &quot;title&quot;: note.title,
+            &quot;note_id&quot;: note.note_id,
+            &quot;type&quot;: note.type,
+            &quot;sha&quot;: note.sha,
+            &quot;blob&quot;: note.sha,
+            &quot;policy&quot;: policy,
+            &quot;source&quot;: source,
+        }
+
+        def change(work: dict[str, Any]) -&gt; None:
+            table = work.setdefault(&quot;evidence&quot;, {})
+            known = {(e[&quot;path&quot;], e[&quot;sha&quot;], e[&quot;lines&quot;][0], e[&quot;lines&quot;][1]): h for h, e in table.items()}
+            for chunk in picked:
+                key = (path, note.sha, chunk.start, chunk.end)
+                handle = known.get(key)
+                if handle is None:
+                    handle = f&quot;e{len(table) + 1}&quot;
+                    table[handle] = {
+                        **base,
+                        &quot;lines&quot;: [chunk.start, chunk.end],
+                        &quot;chunk_hash&quot;: chunk.hash,
+                        &quot;read&quot;: read,
+                        &quot;registered_by&quot;: by,
+                        &quot;read_by&quot;: by if read else None,
+                    }
+                    known[key] = handle
+                elif read and not table[handle][&quot;read&quot;]:
+                    table[handle].update(read=True, read_by=by)
+                issued.append(handle)
+
+        self.owner.update_work(self.work_id, change)
+        return issued
+
+    # ------------------------------------------------------------ disclosure
+
+    def _input(self, path: str) -&gt; dict[str, Any] | None:
+        for item in self._work()[&quot;workspec&quot;][&quot;inputs&quot;]:
+            if item[&quot;path&quot;] == path:
+                return item
+        return None
+
+    def _version(self, path: str) -&gt; tuple[Note, str, str]:
+        &quot;&quot;&quot;The note version a Work discloses for ``path``: the admitted snapshot for inputs,
+        otherwise the current bytes (stored as a blob). No policy check here.&quot;&quot;&quot;
+        item = self._input(path)
+        if item is not None:
+            data = self.owner.store.get_blob(item[&quot;blob&quot;])
+            if data is None:
+                raise Unavailable(&quot;the admitted snapshot is missing from State&quot;)
+            return parse(path, data), item[&quot;policy&quot;], &quot;snapshot&quot;
+        current = self.owner.vault.read(path)
+        if current is None:
+            raise Unavailable(&quot;the source was moved or deleted&quot;)
+        self.owner.store.put_blob(current.raw)
+        return current, effective(current), &quot;current&quot;
+
+    def _check(self, path: str, also: str | None = None) -&gt; str:
+        &quot;&quot;&quot;Policy of the note&#x27;s current content, checked immediately before disclosure.&quot;&quot;&quot;
+        current = self.owner.vault.read(path)
+        if current is None:
+            raise Unavailable(&quot;the source was moved or deleted&quot;)
+        policy = effective(current)
+        if also is not None:
+            policy = strictest([policy, also])
+        if not approved(policy):
+            raise Unavailable(&quot;privacy: the source&#x27;s ai_policy is deny&quot;)
+        return policy
+
+    def assert_disclosure(self, *, handles: Iterable[str] | None = None) -&gt; None:
+        &quot;&quot;&quot;Fail closed before replaying retained evidence to another receiving role.&quot;&quot;&quot;
+        table = self.table()
+        selected = handles if handles is not None else (h for h, entry in table.items() if entry[&quot;read&quot;])
+        for handle in selected:
+            entry = table.get(handle)
+            if entry is None:
+                raise Unavailable(&quot;privacy: the retained evidence handle is unavailable&quot;)
+            self._check(entry[&quot;path&quot;], entry[&quot;policy&quot;])
+
+    def read_note(self, path: str, *, by: str) -&gt; list[str]:
+        &quot;&quot;&quot;Disclose every chunk of one note and mark the handles read. Raises ``Unavailable``.&quot;&quot;&quot;
+        self._check(path)
+        note, version_policy, source = self._version(path)
+        policy = self._check(path, version_policy)
+        picked, used = [], 0
+        for chunk in chunks(note):
+            used += len(chunk.text)
+            if picked and used &gt; READ_MAX_CHARS:
+                break
+            picked.append(chunk)
+        return self._register(path, note, policy, source, picked, True, by)
+
+    def note_handles(self, path: str, *, by: str) -&gt; list[str]:
+        &quot;&quot;&quot;Issue context handles only for readable versions.&quot;&quot;&quot;
+        self._check(path)
+        note, policy, source = self._version(path)
+        policy = self._check(path, policy)
+        return self._register(path, note, policy, source, chunks(note), False, by)
+
+    def _hit(self, path: str, line: int, by: str) -&gt; str | None:
+        &quot;&quot;&quot;The handle of the chunk holding ``line`` (or the first chunk), not marked read.&quot;&quot;&quot;
+        try:
+            self._check(path)
+            note, policy, source = self._version(path)
+            policy = self._check(path, policy)
+        except Unavailable:
+            return None
+        found = chunks(note)
+        if not found:
+            return None
+        chunk = next((c for c in found if c.start &lt;= line &lt;= c.end), found[0])
+        return self._register(path, note, policy, source, [chunk], False, by)[0]
+
+    # ------------------------------------------------------------ role tools
+
+    def read(self, handle: Any, *, by: str) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Tool ``read(handle)``: the note&#x27;s chunks with their handles and line ranges.&quot;&quot;&quot;
+        entry = self.get(handle)
+        if entry is None:
+            return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;unknown_handle&quot;}
+        try:
+            issued = self.read_note(entry[&quot;path&quot;], by=by)
+        except Unavailable as error:
+            return {&quot;handle&quot;: handle, &quot;status&quot;: &quot;unavailable&quot;, &quot;reason&quot;: str(error)}
+        table = self.table()
+        first = table[issued[0]] if issued else entry
+        return {
+            &quot;handle&quot;: handle,
+            &quot;status&quot;: &quot;ok&quot;,
+            &quot;title&quot;: first[&quot;title&quot;],
+            &quot;type&quot;: first[&quot;type&quot;],
+            &quot;chunks&quot;: [
+                {&quot;handle&quot;: h, &quot;lines&quot;: _locator(table[h])[1:], &quot;text&quot;: self.chunk_text(h)} for h in issued
+            ],
+        }
+
+    def search(self, query: Any, *, by: str, limit: int = 10) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Tool ``search(query)``: role-audience keyword search over approved notes.&quot;&quot;&quot;
+        if not isinstance(query, str) or not query.strip():
+            return {&quot;status&quot;: &quot;invalid&quot;, &quot;results&quot;: []}
+        found = self.owner.index.keyword(query, audience=&quot;role&quot;, limit=max(1, min(int(limit), 20)))
+        return {&quot;status&quot;: found[&quot;status&quot;], &quot;results&quot;: self._results(found[&quot;results&quot;], by)}
+
+    def related(self, handle: Any, *, by: str, limit: int = 10) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Tool ``related(handle)``: links, backlinks and shared tags of the handle&#x27;s note.&quot;&quot;&quot;
+        entry = self.get(handle)
+        if entry is None:
+            return {&quot;status&quot;: &quot;unknown_handle&quot;, &quot;results&quot;: []}
+        try:
+            self._check(entry[&quot;path&quot;], entry[&quot;policy&quot;])
+        except Unavailable as error:
+            return {&quot;status&quot;: &quot;unavailable&quot;, &quot;results&quot;: [], &quot;reason&quot;: str(error)}
+        found = self.owner.index.related(
+            entry[&quot;path&quot;], audience=&quot;role&quot;, limit=max(1, min(int(limit), 20)), system_one=self.owner.system_one,
+        )
+        return {&quot;status&quot;: found[&quot;status&quot;], &quot;results&quot;: self._results(found[&quot;results&quot;], by)}
+
+    def _results(self, results: list[dict[str, Any]], by: str) -&gt; list[dict[str, Any]]:
+        shown = []
+        for result in results:
+            handle = self._hit(result[&quot;path&quot;], result[&quot;line&quot;], by)
+            if handle is None:
+                continue
+            entry = self.get(handle)
+            try:
+                excerpt = self.chunk_text(handle).strip()[:160]
+            except Unavailable:
+                continue
+            item = {
+                &quot;handle&quot;: handle,
+                &quot;title&quot;: entry[&quot;title&quot;],
+                &quot;type&quot;: entry[&quot;type&quot;],
+                &quot;excerpt&quot;: excerpt,
+            }
+            if &quot;reasons&quot; in result:
+                item[&quot;reasons&quot;] = result[&quot;reasons&quot;]
+            if result.get(&quot;vetted&quot;):
+                item[&quot;vetted&quot;] = True
+            shown.append(item)
+        return shown
+
+    # ------------------------------------------------------------ expansion
+
+    def chunk_text(self, handle: str) -&gt; str:
+        entry = self.table()[handle]
+        self._check(entry[&quot;path&quot;], entry[&quot;policy&quot;])
+        data = self.owner.store.get_blob(entry[&quot;blob&quot;])
+        if data is None:
+            raise LookupError(f&quot;evidence bytes for {handle} are missing from State&quot;)
+        lines = parse(entry[&quot;path&quot;], data).text.splitlines(keepends=True)
+        start, end = entry[&quot;lines&quot;]
+        return &quot;&quot;.join(lines[start - 1 : end])
+
+    def excerpts(self, handles: list[str]) -&gt; list[dict[str, Any]]:
+        &quot;&quot;&quot;Bounded, policy-checked chunk excerpts (the EvalOfficer&#x27;s view of cited evidence).&quot;&quot;&quot;
+        table = self.table()
+        shown = []
+        for handle in handles[:30]:
+            entry = table.get(handle)
+            if entry is None:
+                continue
+            try:
+                self._check(entry[&quot;path&quot;], entry[&quot;policy&quot;])
+            except Unavailable as error:
+                shown.append({&quot;handle&quot;: handle, &quot;status&quot;: &quot;unavailable&quot;, &quot;reason&quot;: str(error)})
+                continue
+            shown.append(
+                {
+                    &quot;handle&quot;: handle,
+                    &quot;title&quot;: entry[&quot;title&quot;],
+                    &quot;lines&quot;: _locator(entry)[1:],
+                    &quot;text&quot;: self.chunk_text(handle)[:EVAL_EXCERPT_CHARS],
+                }
+            )
+        return shown
+
+    def citation(self, handle: str) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Core citation ``{resource_reference, chunk_locator, chunk_hash}`` for a handle.
+
+        Digests use the Core ``sha256:&lt;hex&gt;`` form; the handle table keeps bare hex internally.
+        &quot;&quot;&quot;
+        entry = self.table()[handle]
+        data = self.owner.store.get_blob(entry[&quot;blob&quot;])
+        if data is None:
+            raise LookupError(f&quot;evidence bytes for {handle} are missing from State&quot;)
+        start, end = entry[&quot;lines&quot;]
+        return {
+            &quot;resource_reference&quot;: resource_reference(entry[&quot;path&quot;], parse(entry[&quot;path&quot;], data), entry[&quot;policy&quot;]),
+            &quot;chunk_locator&quot;: {&quot;start_line&quot;: start, &quot;end_line&quot;: end},
+            &quot;chunk_hash&quot;: f&quot;sha256:{entry[&#x27;chunk_hash&#x27;]}&quot;,
+        }
+
+    def wikilink(self, handle: str) -&gt; str:
+        &quot;&quot;&quot;``[[path|title]] (L3-5, 1a2b3c4d)``: a wikilink with line locator and short hash.&quot;&quot;&quot;
+        entry = self.table()[handle]
+        title = re.sub(r&quot;[\[\]|]&quot;, &quot; &quot;, entry[&quot;title&quot;]).strip()
+        return f&quot;[[{entry[&#x27;path&#x27;].removesuffix(&#x27;.md&#x27;)}|{title}]] ({_locator(entry)}, {entry[&#x27;chunk_hash&#x27;][:8]})&quot;</code></pre></main></body></html>

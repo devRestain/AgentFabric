@@ -1,0 +1,135 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/exops.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/exops.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>d54b625798beb8ef7ae9df61227754c68b8770cf7f5674c342f07832f8c81502</code></p><pre><code>&quot;&quot;&quot;KnowledgeOS routes, Owner admission and composition of the shared HTTP boundary.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from operationkit.exops import ExOpsServer, ExposurePolicy, Handler, Req, build_router
+from operationkit.sites import PublishedSite
+
+from .owner import BadRequest, Conflict, Owner
+from .roles import HermesRunner, ToolDenied, tool_manifest
+from .store import StoreError
+
+
+def _found(value: Any) -&gt; Any:
+    return value if value is not None else (404, {&quot;error&quot;: &quot;not found&quot;})
+
+
+def _submit(owner: Owner, req: Req) -&gt; Any:
+    assert req.body is not None
+    command = req.body.get(&quot;command&quot;) if isinstance(req.body, dict) else None
+    declared = owner.catalog.command(command) if isinstance(command, str) else None
+    if declared is not None and set(declared[1].get(&quot;origins&quot;, [&quot;user&quot;])) == {&quot;gateway&quot;}:
+        return 403, {&quot;error&quot;: f&quot;{command} requires an authenticated InterOps route&quot;}
+    receipt, created = owner.submit(req.body)
+    return (202 if created else 200), receipt
+
+
+def _bad(error: Exception) -&gt; tuple[int, dict[str, str]]:
+    return 400, {&quot;error&quot;: str(error)}
+
+
+def _role_tools(owner: Owner, req: Req) -&gt; Any:
+    body = req.body or {}
+    token = body.get(&quot;token&quot;)
+    runner = owner.runner
+    session = runner.session_for(token) if isinstance(runner, HermesRunner) and isinstance(token, str) else None
+    if session is None:
+        return 403, {&quot;error&quot;: &quot;invalid or expired role binding&quot;}
+    if req.path.endswith(&quot;/list&quot;):
+        if set(body) != {&quot;token&quot;}:
+            return 400, {&quot;error&quot;: &quot;expected token only&quot;}
+        return {&quot;tools&quot;: tool_manifest(session)}
+    if set(body) != {&quot;token&quot;, &quot;tool&quot;, &quot;args&quot;} or not isinstance(body.get(&quot;tool&quot;), str) or not isinstance(body.get(&quot;args&quot;), dict):
+        return 400, {&quot;error&quot;: &quot;expected token, tool and args object&quot;}
+    tool, args = body[&quot;tool&quot;], body[&quot;args&quot;]
+    schema = next((item[&quot;inputSchema&quot;] for item in tool_manifest(session) if item[&quot;name&quot;] == tool), None)
+    if schema is not None:
+        props = schema[&quot;properties&quot;]
+        if set(args) - set(props) or any(key not in args for key in schema[&quot;required&quot;]):
+            return 400, {&quot;error&quot;: &quot;invalid tool arguments&quot;}
+        for name, value in args.items():
+            kind = props[name][&quot;type&quot;]
+            valid = (isinstance(value, str) if kind == &quot;string&quot; else isinstance(value, dict) if kind == &quot;object&quot;
+                     else isinstance(value, int) and not isinstance(value, bool))
+            if not valid or (kind == &quot;integer&quot; and not 1 &lt;= value &lt;= 20):
+                return 400, {&quot;error&quot;: f&quot;invalid argument {name}&quot;}
+    try:
+        return session.call(tool, **args)
+    except ToolDenied as error:
+        return 403, {&quot;error&quot;: str(error)}
+
+
+def _roles(owner: Owner, req: Req) -&gt; Any:
+    entries = owner.roles_view()
+    if isinstance(owner.runner, HermesRunner):
+        return [{**entry, **owner.runner.profile_state(entry[&quot;profile&quot;])} for entry in entries]
+    return entries
+
+
+CORE_ROUTES: list[tuple[str, str, Handler]] = [
+    (&quot;GET&quot;, &quot;/api/health&quot;, lambda owner, req: owner.health()),
+    (&quot;POST&quot;, &quot;/api/requests&quot;, _submit),
+    (&quot;GET&quot;, &quot;/api/requests/{request_id}&quot;, lambda owner, req: _found(owner.get_request(req.params[&quot;request_id&quot;]))),
+    (&quot;POST&quot;, &quot;/api/search&quot;, lambda owner, req: owner.search(req.body or {})),
+    (&quot;GET&quot;, &quot;/api/works&quot;, lambda owner, req: owner.works()),
+    (&quot;GET&quot;, &quot;/api/works/{work_id}&quot;, lambda owner, req: _found(owner.get_work(req.params[&quot;work_id&quot;]))),
+    (&quot;GET&quot;, &quot;/api/notices&quot;, lambda owner, req: owner.notices()),
+    (&quot;GET&quot;, &quot;/api/unknowns&quot;, lambda owner, req: owner.unknowns()),
+    (&quot;GET&quot;, &quot;/api/roles&quot;, _roles),
+    (&quot;POST&quot;, &quot;/api/index/rebuild&quot;, lambda owner, req: owner.index_rebuild()),
+    (&quot;GET&quot;, &quot;/api/index/verify&quot;, lambda owner, req: owner.index_verify()),
+    (&quot;GET&quot;, &quot;/api/vault-check&quot;, lambda owner, req: owner.vault_check()),
+    (&quot;POST&quot;, &quot;/api/role-tools&quot;, _role_tools),
+    (&quot;POST&quot;, &quot;/api/role-tools/list&quot;, _role_tools),
+]
+
+
+def owner_router(owner: Owner):
+    router = build_router(CORE_ROUTES)
+    for route in owner.registry.routes:
+        router.add(route.method, route.pattern, route.handler)
+    for name, (list_fn, get_fn) in owner.registry.views.items():
+        router.add(&quot;GET&quot;, f&quot;/api/{name}&quot;, lambda owner, req, fn=list_fn: fn(owner, req.query))
+        if get_fn is not None:
+            router.add(
+                &quot;GET&quot;,
+                f&quot;/api/{name}/{{item_id}}&quot;,
+                lambda owner, req, fn=get_fn: _found(fn(owner, req.params[&quot;item_id&quot;])),
+            )
+    return router
+
+
+def _owner_error(error: Exception) -&gt; tuple[int, dict[str, str]] | None:
+    if isinstance(error, BadRequest):
+        return _bad(error)
+    if isinstance(error, StoreError):
+        return 404, {&quot;error&quot;: &quot;not found&quot;}
+    if isinstance(error, Conflict):
+        return 409, {&quot;error&quot;: &quot;conflict&quot;}
+    return None
+
+
+def create_server(owner: Owner, port: int | None = None) -&gt; ExOpsServer:
+    &quot;&quot;&quot;Keep all routes/effects with this Owner; optionally mount only its published site.&quot;&quot;&quot;
+    settings = owner.config.settings.get(&quot;exops&quot;, {})
+    policy = ExposurePolicy(
+        bind_host=owner.config.host,
+        bind_port=owner.config.port if port is None else port,
+        allowed_hosts=tuple(settings.get(&quot;allowed_hosts&quot;, ())),
+        allowed_origins=tuple(settings.get(&quot;allowed_origins&quot;, ())),
+    )
+    sites_root = Path(settings.get(&quot;sites_root&quot;) or owner.config.root.parents[1] / &quot;Sites&quot;)
+    site = PublishedSite(sites_root) if (sites_root / &quot;export-manifest.json&quot;).is_file() else None
+    return ExOpsServer(
+        owner, policy=policy, router=owner_router(owner), static_root=owner.config.root / &quot;frontend&quot;,
+        site=site, owner_operation_id=owner.config.operation_id, on_error=_owner_error,
+    )</code></pre></main></body></html>

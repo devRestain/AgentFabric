@@ -1,0 +1,15 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/capabilities/C6.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>config/capabilities/C6.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>3a68c9c6613d92d0928dba079ffab8af5798b25dad43a8b7c1c92a80bdeb76bb</code></p><pre><code>{
+  &quot;id&quot;: &quot;C6&quot;, &quot;name&quot;: &quot;Review&quot;, &quot;version&quot;: &quot;1&quot;,
+  &quot;target&quot;: {&quot;kind&quot;: &quot;owner_service&quot;, &quot;name&quot;: &quot;Owner&quot;, &quot;runtime&quot;: &quot;static&quot;},
+  &quot;commands&quot;: {
+    &quot;review.apply&quot;: {&quot;origins&quot;: [&quot;user&quot;], &quot;params&quot;: {&quot;path&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 1024}, &quot;digest&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 64, &quot;max&quot;: 64}}},
+    &quot;review.reject&quot;: {&quot;origins&quot;: [&quot;user&quot;], &quot;params&quot;: {&quot;path&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 1024}, &quot;digest&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 64, &quot;max&quot;: 64}}},
+    &quot;review.undo&quot;: {&quot;origins&quot;: [&quot;user&quot;], &quot;params&quot;: {&quot;path&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 1, &quot;max&quot;: 1024}, &quot;digest&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;min&quot;: 64, &quot;max&quot;: 64}}}
+  }
+}</code></pre></main></body></html>

@@ -1,0 +1,440 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/hermestrace/operating.py · HermesTrace 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">HermesTrace</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/hermestrace/operating.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e6881aa8a1ec7d4113793c29b256a0d4b723918f8ca5285686a578e30567cd7e</code></p><pre><code>&quot;&quot;&quot;HermesTrace-owned local InterOps receiver and rebuildable Inbox projection.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import copy
+import errno
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import socket
+import socketserver
+import stat
+import struct
+import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+_MAX_FRAME = 32768
+_MAX_ITEMS = 100
+_MARKER = &quot;&lt;!-- HermesTrace Inbox generated view; edit the owning State through its Operation --&gt;&quot;
+_ADOPTED_CORE_DIGEST = &quot;sha256:d79104d89c643e29701e3e4c47aabe59b0915bce152f6b4459b199501f941616&quot;
+
+
+class InterOpsError(ValueError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def canonical(value: Any) -&gt; bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(&quot;,&quot;, &quot;:&quot;),
+                      allow_nan=False).encode(&quot;utf-8&quot;)
+
+
+def digest(value: bytes) -&gt; str:
+    return &quot;sha256:&quot; + hashlib.sha256(value).hexdigest()
+
+
+def _read_exact(connection: socket.socket, count: int) -&gt; bytes:
+    output = bytearray()
+    while len(output) &lt; count:
+        chunk = connection.recv(count - len(output))
+        if not chunk:
+            raise InterOpsError(&quot;UNAVAILABLE&quot;, &quot;incomplete InterOps frame&quot;)
+        output.extend(chunk)
+    return bytes(output)
+
+
+def _private_regular(path: Path, *, size: int | None = None) -&gt; bytes:
+    if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) != 0o600:
+        raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;private binding is not a 0600 regular file&quot;)
+    data = path.read_bytes()
+    if size is not None and len(data) != size:
+        raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;private binding has an unexpected size&quot;)
+    return data
+
+
+class CoreBoundary:
+    &quot;&quot;&quot;Read the frozen static Core release without importing development code.&quot;&quot;&quot;
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        manifest = json.loads((self.root / &quot;release/manifest.json&quot;).read_bytes())
+        body = {&quot;core_release_version&quot;: manifest[&quot;core_release_version&quot;],
+                &quot;files&quot;: manifest[&quot;files&quot;]}
+        if (manifest[&quot;release_digest&quot;] != digest(canonical(body)) or
+            manifest[&quot;release_digest&quot;] != _ADOPTED_CORE_DIGEST):
+            raise InterOpsError(&quot;DIGEST_MISMATCH&quot;, &quot;Core release identity differs&quot;)
+        for item in manifest[&quot;files&quot;]:
+            path = self.root / item[&quot;path&quot;]
+            if path.is_symlink() or not path.is_file() or (
+                hashlib.sha256(path.read_bytes()).hexdigest() != item[&quot;sha256&quot;]
+            ):
+                raise InterOpsError(&quot;DIGEST_MISMATCH&quot;, &quot;Core release bytes differ&quot;)
+        self.manifest = manifest
+        self.catalog = json.loads((self.root / &quot;contracts/catalog.json&quot;).read_bytes())
+        semantic = dict(self.catalog[&quot;semantic_bundle&quot;])
+        semantic.pop(&quot;digest&quot;, None)
+        self.pins = {
+            &quot;core_version&quot;: manifest[&quot;core_release_version&quot;],
+            &quot;core_digest&quot;: manifest[&quot;release_digest&quot;],
+            &quot;schema_version&quot;: self.catalog[&quot;schema_bundle_version&quot;],
+            &quot;semantic_version&quot;: semantic[&quot;version&quot;],
+            &quot;semantic_digest&quot;: digest(canonical(semantic)),
+            &quot;contract_version&quot;: self.catalog[&quot;capsule_contract_version&quot;],
+        }
+        envelope_schema = json.loads(
+            (self.root / &quot;schemas/InterOpsEnvelope.schema.json&quot;).read_bytes())
+        if (self.catalog[&quot;core_release_version&quot;] != self.pins[&quot;core_version&quot;] or any(
+            envelope_schema[&quot;properties&quot;][key].get(&quot;const&quot;) != value
+            for key, value in self.pins.items() if key != &quot;core_digest&quot;
+        )):
+            raise InterOpsError(&quot;DIGEST_MISMATCH&quot;, &quot;Core catalog and schema pins differ&quot;)
+
+    def validate(self, name: str, record: dict[str, Any]) -&gt; None:
+        schema = json.loads((self.root / &quot;schemas&quot; / f&quot;{name}.schema.json&quot;).read_bytes())
+        issues = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(record))
+        if issues:
+            raise InterOpsError(&quot;INVALID_PAYLOAD&quot;, f&quot;{name} violates the frozen schema&quot;)
+
+    def validate_submission(self, envelope: dict, candidate: dict, now: datetime) -&gt; str:
+        self.validate(&quot;InterOpsEnvelope&quot;, envelope)
+        self.validate(&quot;ExperienceCandidate&quot;, candidate)
+        if any(envelope[key] != value for key, value in self.pins.items()) or any(
+            candidate[key] != self.pins[key] for key in (
+                &quot;core_version&quot;, &quot;core_digest&quot;, &quot;semantic_version&quot;, &quot;semantic_digest&quot;)
+        ):
+            raise InterOpsError(&quot;DIGEST_MISMATCH&quot;, &quot;InterOps release pins differ&quot;)
+        if (envelope[&quot;sender_operation_id&quot;] != &quot;knowledgeos&quot; or
+            envelope[&quot;sender_principal_id&quot;] != &quot;knowledgeos.local&quot; or
+            envelope[&quot;recipient_operation_id&quot;] != &quot;hermestrace&quot; or
+            envelope[&quot;resource_owner_operation_id&quot;] != &quot;hermestrace&quot; or
+            envelope[&quot;resource_kind&quot;] != &quot;exchange&quot; or
+            envelope[&quot;scope&quot;] != &quot;experience&quot; or
+            envelope[&quot;resource_id&quot;] != &quot;exchange.hermestrace.experience&quot; or
+            envelope[&quot;message_kind&quot;] != &quot;standard_submission&quot; or
+            envelope[&quot;purpose&quot;] != &quot;experience_submission&quot; or
+            envelope[&quot;payload_type&quot;] != &quot;experience.candidate&quot; or
+            envelope[&quot;action&quot;] != &quot;submit&quot; or envelope[&quot;hop_count&quot;] != 0 or
+            envelope[&quot;classification&quot;] != candidate[&quot;classification&quot;] or
+            candidate[&quot;owner_operation_id&quot;] != &quot;knowledgeos&quot; or
+            candidate[&quot;classification&quot;] not in {&quot;public&quot;, &quot;internal&quot;} or
+            candidate[&quot;idempotency_key&quot;] != envelope[&quot;idempotency_key&quot;] or
+            candidate[&quot;candidate_id&quot;] != envelope[&quot;payload_reference_id&quot;] or
+            candidate[&quot;semantic_term_ids&quot;] != envelope[&quot;semantic_term_ids&quot;] or
+            envelope[&quot;payload_digest&quot;] != digest(canonical(candidate)) or
+            envelope[&quot;payload_size_bytes&quot;] != len(canonical(candidate))):
+            raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;submission identity or payload differs&quot;)
+        if len(canonical(candidate)) &gt; self.catalog[&quot;limits&quot;][&quot;max_experience_candidate_bytes&quot;]:
+            raise InterOpsError(&quot;INVALID_PAYLOAD&quot;, &quot;Experience candidate exceeds the Core byte limit&quot;)
+        source = candidate[&quot;source_record&quot;]
+        if (source[&quot;owner_operation_id&quot;] != &quot;knowledgeos&quot; or
+            source[&quot;source_revision&quot;] != candidate[&quot;source_revision&quot;] or
+            source[&quot;record_kind&quot;] != &quot;owner_lifecycle_event&quot; or
+            source[&quot;record_id&quot;] != candidate[&quot;source_event_id&quot;] or
+            any(ref[&quot;owner_operation_id&quot;] != &quot;knowledgeos&quot; or
+                ref[&quot;classification&quot;] not in {&quot;public&quot;, &quot;internal&quot;} or
+                ref[&quot;availability&quot;] != &quot;available_by_owner_export&quot;
+                for ref in candidate[&quot;evidence_references&quot;])):
+            raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;source or evidence owner differs&quot;)
+        issued = datetime.fromisoformat(envelope[&quot;issued_at&quot;].replace(&quot;Z&quot;, &quot;+00:00&quot;))
+        if issued &gt; now or now &gt;= issued + timedelta(seconds=envelope[&quot;ttl_seconds&quot;]):
+            raise InterOpsError(&quot;EXPIRED&quot;, &quot;submission lifetime ended&quot;)
+        policy = self.catalog[&quot;interop_policy&quot;]
+        profile = policy[&quot;payload_profiles&quot;][&quot;standard_submission&quot;]
+        if (envelope[&quot;purpose&quot;] not in profile[&quot;purposes&quot;] or
+            envelope[&quot;payload_type&quot;] not in profile[&quot;payload_types&quot;] or
+            envelope[&quot;action&quot;] not in profile[&quot;actions&quot;] or
+            envelope[&quot;payload_type&quot;] not in
+            policy[&quot;purpose_payload_types&quot;][&quot;standard_submission&quot;][envelope[&quot;purpose&quot;]]):
+            raise InterOpsError(&quot;FORBIDDEN&quot;, &quot;Core submission profile denies payload&quot;)
+        known_terms = {row[&quot;id&quot;] for row in self.catalog[&quot;semantic_bundle&quot;][&quot;terms&quot;]}
+        if not set(envelope[&quot;semantic_term_ids&quot;]).issubset(known_terms) or (
+            &quot;agentfabric.core.experience_candidate&quot; not in envelope[&quot;semantic_term_ids&quot;]
+        ):
+            raise InterOpsError(&quot;SEMANTIC_PROFILE_UNKNOWN&quot;, &quot;operative Experience term is absent&quot;)
+        fields = self.catalog[&quot;digest_policy&quot;][&quot;effective_request_fields&quot;]
+        return digest(canonical({key: envelope[key] for key in fields}))
+
+
+class HermesTraceOwnerInbox:
+    &quot;&quot;&quot;Commit one candidate and its owner-durable receipt in one State revision.&quot;&quot;&quot;
+
+    def __init__(self, state_root: Path, inbox_root: Path, core: CoreBoundary,
+                 *, clock=lambda: datetime.now(UTC)):
+        self.state_root, self.inbox_root, self.core = Path(state_root), Path(inbox_root), core
+        self.clock = clock
+        if self.state_root.is_symlink() or not self.state_root.is_dir() or (
+            stat.S_IMODE(self.state_root.stat().st_mode) != 0o700
+        ):
+            raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;HermesTrace State must be private&quot;)
+        if self.inbox_root.is_symlink() or not self.inbox_root.is_dir():
+            raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;HermesTraceHub Inbox must be a real directory&quot;)
+        self.path = self.state_root / &quot;inbox.json&quot;
+        self.lock_path = self.state_root / &quot;.inbox.lock&quot;
+        self._read()
+
+    def _empty(self):
+        return {&quot;version&quot;: 1, &quot;owner_operation_id&quot;: &quot;hermestrace&quot;,
+                &quot;core_digest&quot;: self.core.manifest[&quot;release_digest&quot;],
+                &quot;next_sequence&quot;: 1, &quot;entries&quot;: {}}
+
+    def _read(self):
+        if not self.path.exists():
+            return self._empty(), None
+        raw = _private_regular(self.path)
+        try:
+            state = json.loads(raw)
+        except (UnicodeError, ValueError) as error:
+            raise InterOpsError(&quot;OUTCOME_UNKNOWN&quot;, &quot;HermesTrace owner State is malformed&quot;) from error
+        template = self._empty()
+        if isinstance(state, dict) and state.get(&quot;core_digest&quot;) != template[&quot;core_digest&quot;]:
+            raise InterOpsError(
+                &quot;MIGRATION_REQUIRED&quot;,
+                &quot;retained HermesTrace State uses another Core release; scoped migration is required&quot;)
+        if (not isinstance(state, dict) or set(state) != set(template) or
+            any(state[key] != template[key] for key in
+                (&quot;version&quot;, &quot;owner_operation_id&quot;, &quot;core_digest&quot;)) or
+            type(state[&quot;next_sequence&quot;]) is not int or state[&quot;next_sequence&quot;] &lt; 1 or
+            not isinstance(state[&quot;entries&quot;], dict) or len(state[&quot;entries&quot;]) &gt; _MAX_ITEMS):
+            raise InterOpsError(&quot;OUTCOME_UNKNOWN&quot;, &quot;HermesTrace owner State is incompatible&quot;)
+        for row in state[&quot;entries&quot;].values():
+            self.core.validate(&quot;ExperienceCandidate&quot;, row[&quot;candidate&quot;])
+            self.core.validate(&quot;ExperienceDeliveryReceipt&quot;, row[&quot;receipt&quot;])
+            if (row[&quot;receipt&quot;][&quot;candidate_id&quot;] != row[&quot;candidate&quot;][&quot;candidate_id&quot;] or
+                row[&quot;receipt&quot;][&quot;payload_digest&quot;] != digest(canonical(row[&quot;candidate&quot;]))):
+                raise InterOpsError(&quot;OUTCOME_UNKNOWN&quot;, &quot;Inbox receipt correlation differs&quot;)
+        return state, raw
+
+    def _commit(self, previous: bytes | None, state: dict) -&gt; None:
+        current = _private_regular(self.path) if self.path.exists() else None
+        if current != previous:
+            raise InterOpsError(&quot;STALE_REVISION&quot;, &quot;HermesTrace State changed before commit&quot;)
+        data = canonical(state) + b&quot;\n&quot;
+        descriptor, temporary_name = tempfile.mkstemp(prefix=&quot;.inbox-&quot;, dir=self.state_root)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, &quot;wb&quot;) as output:
+                os.fchmod(output.fileno(), 0o600)
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, self.path)
+            directory = os.open(self.state_root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _locked(self, change):
+        descriptor = os.open(self.lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o600:
+                raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;HermesTrace writer lock differs&quot;)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            state, raw = self._read()
+            return change(state, raw)
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
+    def admit(self, envelope: dict, candidate: dict):
+        request_digest = self.core.validate_submission(envelope, candidate, self.clock())
+        key = &quot;knowledgeos:&quot; + envelope[&quot;idempotency_key&quot;]
+
+        def change(state, raw):
+            prior = state[&quot;entries&quot;].get(key)
+            if prior is not None:
+                if prior[&quot;request_digest&quot;] != request_digest or prior[&quot;candidate&quot;] != candidate:
+                    raise InterOpsError(&quot;IDEMPOTENCY_CONFLICT&quot;, &quot;same key changed effective content&quot;)
+                return copy.deepcopy(prior[&quot;receipt&quot;])
+            if len(state[&quot;entries&quot;]) &gt;= _MAX_ITEMS:
+                raise InterOpsError(&quot;RATE_LIMITED&quot;, &quot;unreviewed Inbox is full&quot;)
+            if any(row[&quot;candidate&quot;][&quot;candidate_id&quot;] == candidate[&quot;candidate_id&quot;]
+                   for row in state[&quot;entries&quot;].values()):
+                raise InterOpsError(&quot;IDEMPOTENCY_CONFLICT&quot;, &quot;candidate ID already admitted&quot;)
+            receipt = {
+                &quot;receipt_id&quot;: &quot;receipt.&quot; + hashlib.sha256(key.encode()).hexdigest()[:24],
+                &quot;candidate_id&quot;: candidate[&quot;candidate_id&quot;],
+                &quot;owner_operation_id&quot;: &quot;knowledgeos&quot;,
+                &quot;recipient_operation_id&quot;: &quot;hermestrace&quot;,
+                &quot;idempotency_key&quot;: envelope[&quot;idempotency_key&quot;],
+                &quot;payload_digest&quot;: digest(canonical(candidate)),
+                &quot;disposition&quot;: &quot;admitted&quot;, &quot;admission_level&quot;: &quot;owner_durable&quot;,
+                &quot;source_revision&quot;: f&quot;revision.{state[&#x27;next_sequence&#x27;]}&quot;,
+                &quot;received_at&quot;: self.clock().isoformat(),
+            }
+            self.core.validate(&quot;ExperienceDeliveryReceipt&quot;, receipt)
+            state[&quot;entries&quot;][key] = {&quot;key&quot;: key, &quot;request_digest&quot;: request_digest,
+                                     &quot;candidate&quot;: copy.deepcopy(candidate),
+                                     &quot;receipt&quot;: copy.deepcopy(receipt)}
+            state[&quot;next_sequence&quot;] += 1
+            self._commit(raw, state)
+            return receipt
+
+        receipt = self._locked(change)
+        try:
+            self.reconcile()
+        except (OSError, InterOpsError):
+            pass  # The State receipt remains authoritative; a later reconcile rebuilds the view.
+        return receipt
+
+    def query_admission(self, *, sender_operation_id: str, idempotency_key: str,
+                        request_digest: str):
+        if sender_operation_id != &quot;knowledgeos&quot;:
+            raise InterOpsError(&quot;FORBIDDEN&quot;, &quot;query sender differs from authenticated binding&quot;)
+        state, _ = self._read()
+        row = state[&quot;entries&quot;].get(&quot;knowledgeos:&quot; + idempotency_key)
+        if row is None:
+            return None
+        if row[&quot;request_digest&quot;] != request_digest:
+            raise InterOpsError(&quot;IDEMPOTENCY_CONFLICT&quot;, &quot;admission query content differs&quot;)
+        return copy.deepcopy(row[&quot;receipt&quot;])
+
+    @staticmethod
+    def filename(candidate_id: str) -&gt; str:
+        return hashlib.sha256(candidate_id.encode()).hexdigest()[:24] + &quot;.md&quot;
+
+    @staticmethod
+    def render(candidate: dict, receipt: dict) -&gt; bytes:
+        source = candidate[&quot;source_record&quot;]
+        lines = [_MARKER, &quot;&quot;, &quot;# Experience candidate&quot;, &quot;&quot;,
+                 f&quot;- Candidate: `{candidate[&#x27;candidate_id&#x27;]}`&quot;,
+                 f&quot;- Source Operation: `{candidate[&#x27;owner_operation_id&#x27;]}`&quot;,
+                 f&quot;- Source event: `{candidate[&#x27;source_event_id&#x27;]}`&quot;,
+                 f&quot;- Source: `{source[&#x27;record_kind&#x27;]}` / `{source[&#x27;record_id&#x27;]}` / `{source[&#x27;source_revision&#x27;]}`&quot;,
+                 f&quot;- Source digest: `{source[&#x27;content_digest&#x27;]}`&quot;,
+                 f&quot;- Category: `{candidate[&#x27;category&#x27;]}`&quot;,
+                 f&quot;- Outcome: `{candidate[&#x27;outcome_state&#x27;]}`&quot;,
+                 f&quot;- Evaluation: `{candidate[&#x27;evaluation_state&#x27;]}`&quot;,
+                 f&quot;- Observed: `{candidate[&#x27;occurred_at&#x27;]}`&quot;,
+                 f&quot;- Candidate fingerprint: `{candidate[&#x27;candidate_fingerprint&#x27;]}`&quot;,
+                 f&quot;- Core: `{candidate[&#x27;core_version&#x27;]}` / `{candidate[&#x27;core_digest&#x27;]}`&quot;,
+                 f&quot;- Admission receipt: `{receipt[&#x27;receipt_id&#x27;]}`&quot;,
+                 &quot;- Review: `pending`&quot;, &quot;&quot;, &quot;## Evidence pointers&quot;, &quot;&quot;]
+        for reference in candidate[&quot;evidence_references&quot;]:
+            lines.append(f&quot;- `{reference[&#x27;artifact_id&#x27;]}` / `{reference[&#x27;source_revision&#x27;]}` / &quot;
+                         f&quot;`{reference[&#x27;content_digest&#x27;]}` / `{reference[&#x27;availability&#x27;]}`&quot;)
+        if not candidate[&quot;evidence_references&quot;]:
+            lines.append(&quot;- No exportable evidence pointer was included.&quot;)
+        lines.extend([&quot;&quot;, &quot;Admission is an observation for later review, not promotion.&quot;, &quot;&quot;])
+        return &quot;\n&quot;.join(lines).encode(&quot;utf-8&quot;)
+
+    def reconcile(self) -&gt; int:
+        state, _ = self._read()
+        created = 0
+        for row in state[&quot;entries&quot;].values():
+            candidate, receipt = row[&quot;candidate&quot;], row[&quot;receipt&quot;]
+            target = self.inbox_root / self.filename(candidate[&quot;candidate_id&quot;])
+            data = self.render(candidate, receipt)
+            if target.is_symlink():
+                raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;Inbox view is a symlink&quot;)
+            if target.exists():
+                if target.read_bytes() != data:
+                    raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;existing Inbox view differs&quot;)
+                continue
+            descriptor, temporary_name = tempfile.mkstemp(prefix=&quot;.inbox-&quot;, dir=self.inbox_root)
+            temporary = Path(temporary_name)
+            try:
+                with os.fdopen(descriptor, &quot;wb&quot;) as output:
+                    output.write(data)
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.link(temporary, target)
+                directory = os.open(self.inbox_root, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+                created += 1
+            finally:
+                temporary.unlink(missing_ok=True)
+        return created
+
+
+class InterOpsServer(socketserver.UnixStreamServer):
+    allow_reuse_address = False
+
+    def __init__(self, socket_path: Path, credential_file: Path,
+                 inbox: HermesTraceOwnerInbox):
+        path = Path(socket_path)
+        if path.exists() or path.is_symlink():
+            raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;socket path is occupied; inspect before restart&quot;)
+        if path.parent.is_symlink() or stat.S_IMODE(path.parent.stat().st_mode) != 0o700:
+            raise InterOpsError(&quot;SCOPE_DENIED&quot;, &quot;socket directory must be private&quot;)
+        self.secret = _private_regular(Path(credential_file), size=32)
+        self.inbox = inbox
+        super().__init__(str(path), _InterOpsHandler)
+        try:
+            os.chmod(path, 0o600)
+        except OSError as error:
+            # Docker Desktop bind-backed Unix sockets can reject chmod with
+            # EINVAL. The 0700 parent and 0600 HMAC secret remain mandatory.
+            if (error.errno not in {errno.EINVAL, errno.ENOTSUP} or
+                not path.is_socket() or path.stat().st_uid != os.getuid()):
+                raise
+
+    def server_close(self):
+        path = Path(self.server_address)
+        super().server_close()
+        if path.is_socket():
+            path.unlink()
+
+
+class _InterOpsHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        connection = self.request
+        connection.settimeout(5)
+        try:
+            length = struct.unpack(&quot;!I&quot;, _read_exact(connection, 4))[0]
+            if not 2 &lt;= length &lt;= _MAX_FRAME:
+                return
+            signature = _read_exact(connection, 32)
+            body = _read_exact(connection, length)
+            expected = hmac.new(self.server.secret, body, hashlib.sha256).digest()
+            if not hmac.compare_digest(signature, expected):
+                return
+            request = json.loads(body)
+            if not isinstance(request, dict):
+                raise InterOpsError(&quot;INVALID_PAYLOAD&quot;, &quot;InterOps request must be an object&quot;)
+            if request.get(&quot;method&quot;) == &quot;admit&quot; and set(request) == {
+                &quot;method&quot;, &quot;envelope&quot;, &quot;candidate&quot;}:
+                result = self.server.inbox.admit(request[&quot;envelope&quot;], request[&quot;candidate&quot;])
+            elif request.get(&quot;method&quot;) == &quot;query_admission&quot; and set(request) == {
+                &quot;method&quot;, &quot;sender_operation_id&quot;, &quot;idempotency_key&quot;, &quot;request_digest&quot;}:
+                result = self.server.inbox.query_admission(
+                    sender_operation_id=request[&quot;sender_operation_id&quot;],
+                    idempotency_key=request[&quot;idempotency_key&quot;],
+                    request_digest=request[&quot;request_digest&quot;])
+            else:
+                raise InterOpsError(&quot;INVALID_PAYLOAD&quot;, &quot;InterOps method or fields differ&quot;)
+            response = {&quot;ok&quot;: True, &quot;result&quot;: result}
+        except (InterOpsError, ValueError, TypeError, KeyError) as error:
+            response = {&quot;ok&quot;: False, &quot;result&quot;: {
+                &quot;code&quot;: getattr(error, &quot;code&quot;, &quot;INVALID_PAYLOAD&quot;),
+                &quot;message&quot;: &quot;InterOps receiver rejected the request&quot;,
+            }}
+        except (OSError, TimeoutError):
+            return
+        data = canonical(response)
+        if len(data) &gt; _MAX_FRAME:
+            return
+        signature = hmac.new(self.server.secret, data, hashlib.sha256).digest()
+        try:
+            connection.sendall(struct.pack(&quot;!I&quot;, len(data)) + signature + data)
+        except OSError:
+            pass  # A lost acknowledgment never rolls back the already committed receipt.</code></pre></main></body></html>

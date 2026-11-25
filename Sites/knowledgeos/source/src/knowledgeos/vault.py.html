@@ -1,0 +1,352 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/vault.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/vault.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>5cc37779e0c9a7384609c97c628ccf2387877f965068ba2aa30e62576466835c</code></p><pre><code>&quot;&quot;&quot;Vault access and the single Vault writer (Blueprint §5, §6).
+
+Every modification is an exact-preimage atomic replace; outputs are create-only.
+Intent is recorded before each effect and resolved by reading the file.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+import threading
+from collections.abc import Callable
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
+
+from pathspec import GitIgnoreSpec
+
+from . import OPERATION_ID
+from .notes import Note, parse
+from .policy import effective
+from operationkit.canonical import sha256
+
+from .util import atomic_write, create_exclusive
+
+ATTACHMENT_ROOTS = (&quot;80_Assets/&quot;,)
+SYSTEM_ROOT = &quot;99_System/&quot;
+REVIEW_ROOT = &quot;01_AI_Review/&quot;
+REPORTS_DIR = &quot;01_AI_Review/Reports&quot;
+PROPOSALS_DIR = &quot;01_AI_Review/Proposals&quot;
+RESERVED_REQUESTS = &quot;00_Inbox/Requests/&quot;
+
+
+class PreimageMismatch(Exception):
+    &quot;&quot;&quot;The file no longer has the expected bytes; nothing was written.&quot;&quot;&quot;
+
+
+class VaultPathError(ValueError):
+    pass
+
+
+# ai_policy -&gt; Core classification. Personal notes are never &quot;public&quot;; deny is never referenced.
+# Values outside the map (legacy records) classify as restricted.
+CLASSIFICATION = {&quot;approve&quot;: &quot;internal&quot;, &quot;deny&quot;: &quot;restricted&quot;}
+NOTE_ID_SEGMENT = re.compile(r&quot;[a-z0-9][a-z0-9_-]{0,90}&quot;)
+
+
+def resource_reference(path: str, note: Note, policy: str | None = None) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Core ResourceReference for the exact bytes read (Blueprint §5.5).
+
+    ``logical_id`` is ``note.&lt;id&gt;`` for a Core-safe note ID, else ``note.sha256-&lt;hex of the ID&gt;``,
+    or ``path.sha256-&lt;hex of the Vault path&gt;`` for a note without ID. The Owner offers no export of
+    note bytes, so availability is ``unavailable``; ``source_revision`` is the content SHA-256.
+    &quot;&quot;&quot;
+    if note.note_id and NOTE_ID_SEGMENT.fullmatch(note.note_id):
+        logical_id = f&quot;note.{note.note_id}&quot;
+    elif note.note_id:
+        logical_id = f&quot;note.sha256-{sha256(note.note_id.encode(&#x27;utf-8&#x27;))}&quot;
+    else:
+        logical_id = f&quot;path.sha256-{sha256(path.encode(&#x27;utf-8&#x27;))}&quot;
+    return {
+        &quot;owner_operation_id&quot;: OPERATION_ID,
+        &quot;resource_kind&quot;: &quot;vault&quot;,
+        &quot;logical_id&quot;: logical_id,
+        &quot;content_digest&quot;: f&quot;sha256:{note.sha}&quot;,
+        &quot;source_revision&quot;: note.sha,
+        &quot;availability&quot;: &quot;unavailable&quot;,
+        &quot;classification&quot;: CLASSIFICATION.get(policy or effective(note), &quot;restricted&quot;),
+    }
+
+
+class Vault:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self._write_lock = threading.Lock()
+        self._ignore_lock = threading.RLock()
+        self._ignore_cache: dict[Path, tuple[tuple[int, ...] | None, GitIgnoreSpec]] = {}
+
+    # ------------------------------------------------------------- paths
+
+    def normalize(self, rel: str) -&gt; str:
+        original = rel
+        rel = rel.replace(&quot;\\&quot;, &quot;/&quot;)
+        pure = PurePosixPath(rel)
+        if (
+            not rel
+            or &quot;\x00&quot; in rel
+            or &quot;..&quot; in pure.parts
+            or pure.is_absolute()
+            or PureWindowsPath(rel).drive
+        ):
+            raise VaultPathError(f&quot;invalid vault path: {original!r}&quot;)
+        return str(pure)
+
+    def abs(self, rel: str) -&gt; Path:
+        &quot;&quot;&quot;Resolve only permitted paths, without following any symlink component.&quot;&quot;&quot;
+        rel = self.normalize(rel)
+        path = self.root / rel
+        if self._device_local(rel):
+            raise VaultPathError(f&quot;excluded vault path: {rel}&quot;)
+        current = self.root
+        for part in PurePosixPath(rel).parts:
+            current /= part
+            try:
+                mode = current.lstat().st_mode
+            except FileNotFoundError:
+                break
+            except NotADirectoryError as error:
+                raise VaultPathError(f&quot;invalid vault path: {rel}&quot;) from error
+            if stat.S_ISLNK(mode) or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                raise VaultPathError(f&quot;unsafe vault path: {rel}&quot;)
+        if self._git_ignored(rel, path.is_dir()):
+            raise VaultPathError(f&quot;Git-ignored vault path: {rel}&quot;)
+        return path
+
+    @staticmethod
+    def _device_local(rel: str) -&gt; bool:
+        parts = PurePosixPath(rel).parts
+        return any(part.startswith(&quot;.&quot;) for part in parts) or (
+            bool(parts) and f&quot;{parts[0]}/&quot; in ATTACHMENT_ROOTS
+        )
+
+    @staticmethod
+    def ignored(rel: str) -&gt; bool:
+        &quot;&quot;&quot;Lexical exclusion for pure rules; instance I/O also enforces Git ignores.&quot;&quot;&quot;
+        return Vault._device_local(rel) or not rel.endswith(&quot;.md&quot;)
+
+    def _ignore_spec(self, directory: Path) -&gt; GitIgnoreSpec:
+        path = directory / &quot;.gitignore&quot;
+        with self._ignore_lock:
+            try:
+                info = path.lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                identity = None
+            else:
+                if not stat.S_ISREG(info.st_mode):
+                    raise VaultPathError(&quot;unsafe .gitignore&quot;)
+                identity = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+            cached = self._ignore_cache.get(path)
+            if cached is not None and cached[0] == identity:
+                return cached[1]
+            lines = path.read_text(encoding=&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;).splitlines() if identity else []
+            spec = GitIgnoreSpec.from_lines(lines)
+            self._ignore_cache[path] = (identity, spec)
+            return spec
+
+    def _git_ignored(self, rel: str, is_dir: bool = False) -&gt; bool:
+        parts = PurePosixPath(rel).parts
+        specs = [(0, self._ignore_spec(self.root))]
+        for index in range(len(parts)):
+            directory = index &lt; len(parts) - 1 or is_dir
+            ignored = False
+            for depth, spec in specs:
+                candidate = &quot;/&quot;.join(parts[depth : index + 1]) + (&quot;/&quot; if directory else &quot;&quot;)
+                match = spec.check_file(candidate).include
+                if match is not None:
+                    ignored = match
+            if ignored:
+                return True  # Git cannot re-include a file below an excluded directory.
+            if directory and index &lt; len(parts) - 1:
+                specs.append((index + 1, self._ignore_spec(self.root.joinpath(*parts[: index + 1]))))
+        return False
+
+    def _note_path(self, rel: str) -&gt; Path:
+        rel = self.normalize(rel)
+        if self.ignored(rel):
+            raise VaultPathError(f&quot;excluded vault note: {rel}&quot;)
+        return self.abs(rel)
+
+    @staticmethod
+    def system(rel: str) -&gt; bool:
+        return rel.startswith(SYSTEM_ROOT)
+
+    @staticmethod
+    def review(rel: str) -&gt; bool:
+        return rel.startswith(REVIEW_ROOT)
+
+    def iter_paths(self, under: str = &quot;&quot;) -&gt; list[str]:
+        base = self.abs(under) if under else self.root
+        found: list[str] = []
+        if base.is_file():
+            rel = base.relative_to(self.root).as_posix()
+            return [] if self.ignored(rel) else [rel]
+        for directory, dirnames, filenames in os.walk(base, followlinks=False):
+            permitted = []
+            for name in sorted(dirnames):
+                rel = (Path(directory) / name).relative_to(self.root).as_posix()
+                try:
+                    self.abs(rel)
+                except VaultPathError:
+                    continue
+                permitted.append(name)
+            dirnames[:] = permitted
+            for name in sorted(filenames):
+                rel = (Path(directory) / name).relative_to(self.root).as_posix()
+                if self.ignored(rel):
+                    continue
+                try:
+                    self._note_path(rel)
+                except VaultPathError:
+                    continue
+                found.append(rel)
+        return found
+
+    def exists(self, rel: str) -&gt; bool:
+        return self._note_path(rel).is_file()
+
+    def read(self, rel: str) -&gt; Note | None:
+        try:
+            raw = self._note_path(rel).read_bytes()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            return None
+        return parse(self.normalize(rel), raw)
+
+    def stat(self, rel: str) -&gt; os.stat_result | None:
+        try:
+            return self._note_path(rel).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+
+    def find_by_id(self, note_id: str) -&gt; list[str]:
+        matches = []
+        for rel in self.iter_paths():
+            note = self.read(rel)
+            if note is not None and note.note_id == note_id:
+                matches.append(rel)
+        return matches
+
+    def resolve_link(self, target: str, paths: list[str] | None = None) -&gt; str | None:
+        &quot;&quot;&quot;Resolve a wikilink target (path or basename, no extension) to a vault path.&quot;&quot;&quot;
+        target = target.strip().removesuffix(&quot;.md&quot;)
+        candidates = paths if paths is not None else self.iter_paths()
+        exact = f&quot;{target}.md&quot;
+        if exact in candidates:
+            return exact
+        named = [rel for rel in candidates if rel.rsplit(&quot;/&quot;, 1)[-1] == f&quot;{target.rsplit(&#x27;/&#x27;, 1)[-1]}.md&quot;]
+        return named[0] if len(named) == 1 else None
+
+    # ------------------------------------------------------------- effects
+
+    def replace(self, rel: str, expected_sha: str, data: bytes, record: Callable[[str, dict], None]) -&gt; None:
+        &quot;&quot;&quot;Exact-preimage atomic replace. Raises PreimageMismatch without writing.&quot;&quot;&quot;
+        rel = self.normalize(rel)
+        with self._write_lock:
+            self._note_path(rel)
+            intent = {&quot;op&quot;: &quot;replace&quot;, &quot;path&quot;: rel, &quot;preimage&quot;: expected_sha, &quot;result&quot;: sha256(data)}
+            record(&quot;intent&quot;, intent)
+            path = self._note_path(rel)
+            try:
+                current = sha256(path.read_bytes())
+            except FileNotFoundError:
+                current = None
+            if current != expected_sha:
+                record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;not_applied&quot;, &quot;observed&quot;: current})
+                raise PreimageMismatch(rel)
+            mode = path.stat().st_mode &amp; 0o777
+            atomic_write(path, data, mode)
+            record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;applied&quot;})
+
+    def create(self, rel: str, data: bytes, record: Callable[[str, dict], None], exact: bool = False) -&gt; str:
+        &quot;&quot;&quot;Create a file; exact names refuse collisions, otherwise use a numeric suffix.&quot;&quot;&quot;
+        rel = self.normalize(rel)
+        self._note_path(rel)
+        stem, suffix = rel.rsplit(&quot;.&quot;, 1)
+        with self._write_lock:
+            for attempt in range(1, 2 if exact else 1000):
+                candidate = rel if attempt == 1 else f&quot;{stem} {attempt}.{suffix}&quot;
+                path = self._note_path(candidate)
+                if not exact and path.exists():
+                    continue
+                intent = {&quot;op&quot;: &quot;create&quot;, &quot;path&quot;: candidate, &quot;preimage&quot;: None, &quot;result&quot;: sha256(data)}
+                record(&quot;intent&quot;, intent)
+                path = self._note_path(candidate)
+                try:
+                    create_exclusive(path, data)
+                except FileExistsError:
+                    record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;not_applied&quot;, &quot;observed&quot;: &quot;target exists&quot;})
+                    if exact:
+                        raise PreimageMismatch(candidate) from None
+                    continue
+                record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;applied&quot;})
+                return candidate
+        raise VaultPathError(f&quot;no free name for {rel}&quot;)
+
+    def move(self, rel: str, expected_sha: str, new_rel: str, data: bytes,
+             record: Callable[[str, dict], None]) -&gt; str:
+        &quot;&quot;&quot;Move a note after an exact-preimage check, writing data at the new path.&quot;&quot;&quot;
+        rel, new_rel = self.normalize(rel), self.normalize(new_rel)
+        with self._write_lock:
+            self._note_path(rel)
+            self._note_path(new_rel)
+            intent = {&quot;op&quot;: &quot;move&quot;, &quot;path&quot;: rel, &quot;to&quot;: new_rel, &quot;preimage&quot;: expected_sha, &quot;result&quot;: sha256(data)}
+            record(&quot;intent&quot;, intent)
+            source = self._note_path(rel)
+            target = self._note_path(new_rel)
+            try:
+                current = sha256(source.read_bytes())
+            except FileNotFoundError:
+                current = None
+            if current != expected_sha:
+                record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;not_applied&quot;, &quot;observed&quot;: current})
+                raise PreimageMismatch(rel)
+            if target.exists():
+                record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;not_applied&quot;, &quot;observed&quot;: &quot;target exists&quot;})
+                raise PreimageMismatch(new_rel)
+            mode = source.stat().st_mode &amp; 0o777
+            atomic_write(target, data, mode)
+            source.unlink()
+            record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;applied&quot;})
+            return new_rel
+
+    def delete_own(self, rel: str, expected_sha: str | None, record: Callable[[str, dict], None]) -&gt; None:
+        &quot;&quot;&quot;Delete a KnowledgeOS-written file (proposals only). Never used for user notes.&quot;&quot;&quot;
+        rel = self.normalize(rel)
+        if not rel.startswith(PROPOSALS_DIR + &quot;/&quot;):
+            raise VaultPathError(&quot;KnowledgeOS deletes only its own proposal files&quot;)
+        with self._write_lock:
+            self._note_path(rel)
+            intent = {&quot;op&quot;: &quot;delete&quot;, &quot;path&quot;: rel, &quot;preimage&quot;: expected_sha, &quot;result&quot;: None}
+            record(&quot;intent&quot;, intent)
+            path = self._note_path(rel)
+            if not path.exists():
+                record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;applied&quot;, &quot;observed&quot;: &quot;absent&quot;})
+                return
+            if expected_sha is not None and sha256(path.read_bytes()) != expected_sha:
+                record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;not_applied&quot;})
+                raise PreimageMismatch(rel)
+            path.unlink()
+            record(&quot;outcome&quot;, {**intent, &quot;state&quot;: &quot;applied&quot;})
+
+    def observe_effect(self, intent: dict) -&gt; str:
+        &quot;&quot;&quot;Resolve an effect intent by reading the file: applied, not_applied or conflict.&quot;&quot;&quot;
+        target = intent.get(&quot;to&quot;) or intent[&quot;path&quot;]
+        path = self._note_path(target)
+        current = sha256(path.read_bytes()) if path.is_file() else None
+        if intent[&quot;op&quot;] == &quot;delete&quot;:
+            return &quot;applied&quot; if current is None else &quot;not_applied&quot;
+        if current == intent[&quot;result&quot;]:
+            return &quot;applied&quot;
+        if intent[&quot;op&quot;] == &quot;move&quot;:
+            source = self._note_path(intent[&quot;path&quot;])
+            source_sha = sha256(source.read_bytes()) if source.is_file() else None
+            return &quot;not_applied&quot; if source_sha == intent[&quot;preimage&quot;] and current is None else &quot;conflict&quot;
+        if current == intent[&quot;preimage&quot;]:
+            return &quot;not_applied&quot;
+        return &quot;conflict&quot;</code></pre></main></body></html>

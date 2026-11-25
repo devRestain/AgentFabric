@@ -1,0 +1,94 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/capabilities/C4.json · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>config/capabilities/C4.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>fe528c097799f0795d6b86262766a5a310deb3cd56908478ae5320fd9643371d</code></p><pre><code>{
+  &quot;id&quot;: &quot;C4&quot;,
+  &quot;name&quot;: &quot;Enhance&quot;,
+  &quot;version&quot;: &quot;1&quot;,
+  &quot;target&quot;: {
+    &quot;kind&quot;: &quot;team&quot;,
+    &quot;name&quot;: &quot;ThinkingTeam&quot;,
+    &quot;manager&quot;: &quot;thinking_manager&quot;,
+    &quot;pool&quot;: {
+      &quot;retriever&quot;: {&quot;runtime&quot;: &quot;static&quot;, &quot;addresses&quot;: [&quot;enh.citations_read&quot;]},
+      &quot;connector&quot;: {&quot;runtime&quot;: &quot;model&quot;, &quot;submission&quot;: &quot;submit_handoff&quot;, &quot;addresses&quot;: [&quot;enh.tensions_supported&quot;]},
+      &quot;challenger&quot;: {&quot;runtime&quot;: &quot;model&quot;, &quot;submission&quot;: &quot;submit_handoff&quot;, &quot;addresses&quot;: [&quot;enh.addresses_focus&quot;]},
+      &quot;synthesizer&quot;: {
+        &quot;runtime&quot;: &quot;model&quot;,
+        &quot;submission&quot;: &quot;submit_report&quot;,
+        &quot;final&quot;: true,
+        &quot;addresses&quot;: [&quot;enh.citations_read&quot;, &quot;enh.claims_labeled&quot;, &quot;enh.sections_present&quot;, &quot;enh.addresses_focus&quot;, &quot;enh.tensions_supported&quot;]
+      }
+    }
+  },
+  &quot;evaluation&quot;: {&quot;officer&quot;: &quot;EvalOfficer&quot;, &quot;role&quot;: &quot;eval_officer&quot;, &quot;runtime&quot;: &quot;model&quot;, &quot;profile&quot;: &quot;kos-eval&quot;},
+  &quot;budget&quot;: {&quot;segments&quot;: 2, &quot;producer_invocations&quot;: 6, &quot;same_gap_repeats&quot;: 1},
+  &quot;commands&quot;: {
+    &quot;enhance&quot;: {
+      &quot;origins&quot;: [&quot;user&quot;],
+      &quot;params&quot;: {
+        &quot;mode&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;required&quot;: true, &quot;enum&quot;: [&quot;develop&quot;, &quot;ask&quot;, &quot;review&quot;]},
+        &quot;path&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;min&quot;: 1, &quot;max&quot;: 1024},
+        &quot;digest&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;min&quot;: 64, &quot;max&quot;: 64},
+        &quot;question&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;min&quot;: 1, &quot;max&quot;: 2000},
+        &quot;window&quot;: {&quot;type&quot;: &quot;object&quot;, &quot;values&quot;: &quot;string&quot;}
+      }
+    }
+  },
+  &quot;modes&quot;: {
+    &quot;develop&quot;: {
+      &quot;criteria&quot;: [&quot;enh.citations_read&quot;, &quot;enh.claims_labeled&quot;, &quot;enh.sections_present&quot;, &quot;enh.addresses_focus&quot;, &quot;enh.tensions_supported&quot;],
+      &quot;sections&quot;: [
+        {&quot;id&quot;: &quot;core&quot;, &quot;en&quot;: &quot;Core in your own words&quot;, &quot;ko&quot;: &quot;내가 쓴 말로 본 핵심&quot;},
+        {&quot;id&quot;: &quot;related&quot;, &quot;en&quot;: &quot;Related things you already wrote&quot;, &quot;ko&quot;: &quot;이미 쓴 관련 생각&quot;},
+        {&quot;id&quot;: &quot;connections_tensions&quot;, &quot;en&quot;: &quot;Connections and tensions&quot;, &quot;ko&quot;: &quot;연결과 긴장&quot;},
+        {&quot;id&quot;: &quot;gaps_questions&quot;, &quot;en&quot;: &quot;Gaps and open questions&quot;, &quot;ko&quot;: &quot;빈틈과 열린 질문&quot;},
+        {&quot;id&quot;: &quot;next_steps&quot;, &quot;en&quot;: &quot;Possible next steps&quot;, &quot;ko&quot;: &quot;다음 걸음&quot;}
+      ]
+    },
+    &quot;ask&quot;: {
+      &quot;criteria&quot;: [&quot;enh.citations_read&quot;, &quot;enh.claims_labeled&quot;, &quot;enh.sections_present&quot;, &quot;enh.addresses_focus&quot;, &quot;enh.tensions_supported&quot;],
+      &quot;sections&quot;: [
+        {&quot;id&quot;: &quot;answer&quot;, &quot;en&quot;: &quot;Answer&quot;, &quot;ko&quot;: &quot;답&quot;},
+        {&quot;id&quot;: &quot;supporting&quot;, &quot;en&quot;: &quot;Supporting notes&quot;, &quot;ko&quot;: &quot;뒷받침하는 노트&quot;},
+        {&quot;id&quot;: &quot;conflicting&quot;, &quot;en&quot;: &quot;Conflicting notes&quot;, &quot;ko&quot;: &quot;상충하는 노트&quot;},
+        {&quot;id&quot;: &quot;not_covered&quot;, &quot;en&quot;: &quot;What the Vault does not cover&quot;, &quot;ko&quot;: &quot;Vault가 다루지 않는 것&quot;}
+      ]
+    },
+    &quot;review&quot;: {
+      &quot;criteria&quot;: [&quot;enh.citations_read&quot;, &quot;enh.claims_labeled&quot;, &quot;enh.sections_present&quot;, &quot;enh.addresses_focus&quot;],
+      &quot;sections&quot;: [
+        {&quot;id&quot;: &quot;moved&quot;, &quot;en&quot;: &quot;What moved&quot;, &quot;ko&quot;: &quot;움직인 것&quot;},
+        {&quot;id&quot;: &quot;stalled&quot;, &quot;en&quot;: &quot;What stalled&quot;, &quot;ko&quot;: &quot;멈춘 것&quot;},
+        {&quot;id&quot;: &quot;open_decisions&quot;, &quot;en&quot;: &quot;Open decisions&quot;, &quot;ko&quot;: &quot;열린 결정&quot;},
+        {&quot;id&quot;: &quot;next_actions&quot;, &quot;en&quot;: &quot;Next actions&quot;, &quot;ko&quot;: &quot;다음 행동&quot;}
+      ]
+    }
+  },
+  &quot;criteria&quot;: {
+    &quot;enh.citations_read&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Every citation in the report is an evidence handle read in this Work&quot;
+    },
+    &quot;enh.claims_labeled&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;Every report claim is labeled cited, inference or not_found, and every cited claim has at least one citation&quot;
+    },
+    &quot;enh.sections_present&quot;: {
+      &quot;runtime&quot;: &quot;static&quot;,
+      &quot;text&quot;: &quot;The report has exactly the mode&#x27;s sections, each with at least one claim&quot;
+    },
+    &quot;enh.addresses_focus&quot;: {
+      &quot;runtime&quot;: &quot;model&quot;,
+      &quot;text&quot;: &quot;The report addresses the focal note or question (in review mode, the project within the window)&quot;
+    },
+    &quot;enh.tensions_supported&quot;: {
+      &quot;runtime&quot;: &quot;model&quot;,
+      &quot;text&quot;: &quot;Every tension or conflict the report states is supported by the cited notes&quot;
+    }
+  },
+  &quot;settings&quot;: {&quot;max_candidates&quot;: 8}
+}</code></pre></main></body></html>

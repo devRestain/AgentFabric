@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#f5f6f3">
+<title>HermesTrace · AgentFabric</title><link rel="stylesheet" href="../assets/wiki.css"><link rel="stylesheet" href="../assets/site.css"></head>
+<body class="wiki site"><a class="skip" href="#content">본문으로</a>
+<header class="site-header"><a href="../index.html" translate="no">AgentFabric</a><span>Operation이 소유하는 설명과 근거</span></header>
+<main id="content" class="site-main"><nav class="breadcrumb" aria-label="위치"><a href="../index.html">AgentFabric</a> › <span aria-current="page">HermesTrace</span></nav>
+<h1 translate="no">HermesTrace</h1><p class="lead">다른 Operation이 보낸 경험 후보를 검증하고, 접수 근거를 보존합니다.</p>
+<p class="availability">현재 구현은 로컬 수신·중복 방지·접수 영수증·Inbox 재구성입니다. 검토·승격·배포 백엔드는 구현된 것으로 안내하지 않습니다.</p>
+<p class="entry-link"><a href="wiki/index.html">HermesTrace 기술 위키 읽기</a></p>
+<h2>하고 싶은 일에서 코드까지</h2><p>질문을 펼치면 쉬운 설명, 실제 처리 흐름, 그 근거인 코드를 차례로 볼 수 있습니다.</p>
+<section class="purpose-map" aria-label="목적과 코드 연결"><details class="purpose-step"><summary>받았다는 말은 어디까지인가요?</summary><p>admitted는 소유 State에 후보와 영수증이 함께 기록됐다는 뜻입니다. 내용의 타당성 평가나 다른 Operation의 채택을 뜻하지 않습니다.</p><p><a href="wiki/receiver.html">위키에서 흐름 읽기</a> · <a href="source/src/hermestrace/operating.py.html">선별된 근거 코드 읽기</a></p></details><details class="purpose-step"><summary>같은 후보가 다시 오면 어떻게 되나요?</summary><p>같은 발신자·멱등 키와 같은 실효 내용이면 기존 영수증을 돌려줍니다. 같은 키의 다른 내용은 충돌로 거절합니다.</p><p><a href="wiki/receiver.html">위키에서 흐름 읽기</a> · <a href="source/tests/test_operating.py.html">선별된 근거 코드 읽기</a></p></details></section>
+<h2>이곳과 실행 화면의 차이</h2><p>위키는 소스에 구현된 동작을 설명합니다. 실행·변경 요청은 소유 Operation의 ExOps가 처리합니다. 이 페이지는 Owner·State·Vault에 접근하지 않으며, 실행되지 않은 콘솔을 연결하지 않습니다.</p>
+<p><a href="wiki/status.html">현재 구현과 확인 범위</a>를 먼저 읽으면 구현, 계획, 실제 관찰을 구별할 수 있습니다.</p></main>
+<footer class="site-footer">정적 설명 사이트입니다. 실행 중인 서비스의 성공이나 배포 상태를 표시하지 않습니다.</footer></body></html>

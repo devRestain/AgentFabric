@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f6f3">
+<title>읽는 순서 · HermesTrace 위키</title>
+<link rel="stylesheet" href="assets/wiki.css">
+</head>
+<body class="wiki" data-slug="usage">
+<a class="skip" href="#content">본문으로</a>
+<header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">HermesTrace 위키</a>
+<div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">무엇을 하나요</a></li><li><a href="usage.html" aria-current="page">읽는 순서</a></li></ul></div><div class="nav-group"><h2>구현 읽기</h2><ul><li><a href="receiver.html">후보를 받는 과정</a></li><li><a href="boundaries.html">권한과 데이터 경계</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 구현과 계획</a></li></ul></div></nav>
+<main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">HermesTrace</a> › <a href="index.html">위키</a> › <span>시작하기</span> › <span aria-current="page">읽는 순서</span></nav>
+<article class="page">
+<h1 id="top">코드를 몰라도 수신 과정을 읽는 방법</h1>
+<p>“경험 후보”는 한 Operation이 자신의 실행에서 추려 보낸 기록입니다. 후보에는 어느 사건에서 나왔는지, 어떤 결과였는지, 근거를 어느 소유자에게 요청할 수 있는지 같은 포인터가 들어갑니다. 근거 포인터가 있다고 원본 문서가 함께 공개되지는 않습니다.</p>
+<h2 id="먼저-세-가지를-구별하세요">먼저 세 가지를 구별하세요<a class="anchor" href="#먼저-세-가지를-구별하세요" aria-label="이 제목 링크">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>말</th>
+<th>쉬운 뜻</th>
+<th>뜻하지 않는 것</th>
+</tr></thead><tbody>
+<tr><td>후보</td><td>나중에 살펴볼 재료</td><td>검증된 교훈</td></tr>
+<tr><td>접수 영수증</td><td>소유 State에 기록했다는 응답</td><td>내용의 승인·승격</td></tr>
+<tr><td>Inbox 노트</td><td>후보와 영수증을 읽기 좋게 만든 화면</td><td>새로운 정본·수정 명령</td></tr>
+</tbody></table></div>
+<h2 id="한-후보를-따라가기">한 후보를 따라가기<a class="anchor" href="#한-후보를-따라가기" aria-label="이 제목 링크">#</a></h2>
+<ol>
+<li>송신 Operation이 승인된 요청과 후보를 만듭니다. 현재 수신기에는 KnowledgeOS의 정해진 경험 제출 경로가 구현되어 있습니다.</li>
+<li>로컬 연결의 인증과 요청의 내용·범위를 확인합니다.</li>
+<li>같은 멱등 키로 이미 받은 내용인지 확인합니다. “멱등”은 같은 작업을 다시 요청해도 같은 접수 결과를 돌려준다는 뜻입니다.</li>
+<li>후보와 영수증을 한 State 변경으로 기록합니다.</li>
+<li>그 기록으로 Markdown Inbox를 만듭니다. 이 사본 생성에 문제가 생겨도 접수된 정본을 취소하지 않습니다.</li>
+</ol>
+<p>왜 이 순서인지 궁금하면 <a class="wikilink" href="receiver.html">후보를 받는 과정</a>를 읽으세요. 운영자가 수신기를 구성하는 방법은 <a class="repo" href="../source/README.md.html">Operation 안내</a>의 원문 사본에 있으며, 이 사이트는 수신기를 기동하거나 설정하지 않습니다.</p>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">무엇을 하나요</a></li></ul></section>
+</article>
+<footer class="meta">정적 원본 digest <code>8cb00b2c326ee747</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
+</body>
+</html>

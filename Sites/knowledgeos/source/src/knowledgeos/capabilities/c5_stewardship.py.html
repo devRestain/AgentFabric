@@ -1,0 +1,324 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/capabilities/c5_stewardship.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/capabilities/c5_stewardship.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>9d29416b26871da7ae1b575dafac137967be50c89a5007a055cd70be12f4361e</code></p><pre><code>&quot;&quot;&quot;Stewardship: attention, lifecycle proposals (static rules plus System One status judgments), proposal expiry.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from .. import proposals, system_one
+from ..capabilities import Done, Registry
+from ..notes import FrontmatterEditor
+from ..policy import approved, effective, strictest
+from ..standardize import path_skip_reason
+from ..system_one import SystemOneUnavailable
+from operationkit.canonical import digest
+
+from ..util import iso
+from ..vault import PROPOSALS_DIR
+from .c7_jobs import jobs_view
+
+CAPABILITY = &quot;C5&quot;
+OFFICER = &quot;StewardshipOfficer&quot;
+STATIC_RULES = ((&quot;project&quot;, &quot;done&quot;), (&quot;idea&quot;, &quot;dropped&quot;))
+SEEN = &quot;lifecycle_seen&quot;  # State record kind: {path, sha, work, at} of the note content last asked of System One
+log = logging.getLogger(&quot;knowledgeos.stewardship&quot;)
+
+
+@dataclass(frozen=True)
+class Judgment:
+    &quot;&quot;&quot;A status transition that needs reading the note: a System One predicate decides it.&quot;&quot;&quot;
+
+    question: str
+    target: str
+    claim: str
+    instructions: str
+
+
+JUDGMENTS: dict[tuple[str, str], Judgment] = {}
+for _type, _statuses, _judgment in (
+    (&quot;question&quot;, (&quot;open&quot;,), Judgment(
+        &quot;answered&quot;, &quot;answered&quot;, &quot;the note already answers its question&quot;,
+        &quot;The note is a question the author wants answered. Does the note itself already contain an &quot;
+        &quot;answer to that question, stated in its body?&quot;)),
+    (&quot;project&quot;, (&quot;planned&quot;, &quot;active&quot;, &quot;paused&quot;), Judgment(
+        &quot;finished&quot;, &quot;done&quot;, &quot;the project is finished&quot;,
+        &quot;The note describes a project. Does the note state that the project is finished, completed &quot;
+        &quot;or delivered?&quot;)),
+    (&quot;idea&quot;, (&quot;seed&quot;, &quot;developing&quot;, &quot;mature&quot;), Judgment(
+        &quot;abandoned&quot;, &quot;dropped&quot;, &quot;the author abandoned the idea&quot;,
+        &quot;The note describes an idea. Does the note state that its author abandoned the idea or decided &quot;
+        &quot;not to pursue it?&quot;)),
+):
+    for _status in _statuses:
+        JUDGMENTS[(_type, _status)] = _judgment
+
+
+def register(reg: Registry) -&gt; None:
+    reg.officer(OFFICER, officer_step, finish)
+    reg.view(&quot;attention&quot;, lambda owner, query: attention(owner))
+
+
+def _eligible(doc) -&gt; bool:
+    return doc.policy != &quot;deny&quot; and doc.valid and not doc.conflict and not path_skip_reason(doc.path)
+
+
+def _reserved(owner) -&gt; tuple[set[str], set[str]]:
+    &quot;&quot;&quot;Target paths and IDs that an open or stale proposal already reserves.&quot;&quot;&quot;
+    paths: set[str] = set()
+    ids: set[str] = set()
+    for path in owner.vault.iter_paths(PROPOSALS_DIR):
+        note = owner.vault.read(path)
+        if note is not None and note.type == &quot;proposal&quot; and note.status in (&quot;open&quot;, &quot;stale&quot;):
+            paths.add(note.data.get(&quot;target_path&quot;))
+            ids.add(note.data.get(&quot;target_id&quot;))
+    return paths, ids
+
+
+def _is_reserved(reserved: tuple[set[str], set[str]], path: str, note_id: str | None) -&gt; bool:
+    return path in reserved[0] or bool(note_id and note_id in reserved[1])
+
+
+def _seen(owner, identity: str, sha: str) -&gt; bool:
+    return (owner.store.get(SEEN, digest(identity)) or {}).get(&quot;sha&quot;) == sha
+
+
+def lifecycle_targets(owner) -&gt; list[str]:
+    &quot;&quot;&quot;Notes the digest Work admits: static lifecycle targets and, with System One configured,
+    notes whose status transition needs reading them (unreserved, sendable by a job, changed
+    since last asked).&quot;&quot;&quot;
+    docs = owner.index.refresh()
+    duplicates = owner.index.duplicate_ids(docs)
+    targets = {path for path, doc in docs.items() if _eligible(doc) and doc.note_id not in duplicates and
+               (doc.type, doc.status) in STATIC_RULES}
+    if owner.system_one is not None:
+        reserved = _reserved(owner)
+        targets.update(
+            path for path, doc in docs.items()
+            if (doc.type, doc.status) in JUDGMENTS and _eligible(doc) and doc.note_id not in duplicates
+            and approved(doc.policy) and not _is_reserved(reserved, path, doc.note_id)
+            and not _seen(owner, doc.note_id or path, doc.sha))
+    return sorted(targets)
+
+
+def target_path(owner, proposal, docs=None) -&gt; str | None:
+    docs = owner.index.refresh() if docs is None else docs
+    if proposal.target_id:
+        matches = [p for p, d in docs.items() if d.policy != &quot;deny&quot; and d.note_id == proposal.target_id]
+        return matches[0] if len(matches) == 1 else None
+    return proposal.target_path if proposal.target_path in docs and docs[proposal.target_path].policy != &quot;deny&quot; else None
+
+
+def _item(kind: str, identity: str, title: str, *, paths=(), detail=&quot;&quot;, severity=&quot;attention&quot;, **extra):
+    return {&quot;item_id&quot;: f&quot;{kind}-&quot; + digest(identity)[:24], &quot;kind&quot;: kind, &quot;title&quot;: title,
+            &quot;paths&quot;: list(paths), &quot;detail&quot;: detail, &quot;severity&quot;: severity, **extra}
+
+
+def attention(owner) -&gt; list[dict[str, Any]]:
+    docs = owner.index.refresh()
+    visible = {p: d for p, d in docs.items() if d.policy != &quot;deny&quot;}
+    result = []
+    for note_id, paths in owner.index.duplicate_ids(docs).items():
+        result.append(_item(&quot;duplicate_id&quot;, note_id, &quot;Duplicate ID: &quot; + &quot;, &quot;.join(visible[p].title for p in paths), paths=paths, detail=&quot;, &quot;.join(paths)))
+    for path, doc in sorted(visible.items()):
+        if owner.vault.system(path):
+            continue
+        if doc.conflict:
+            result.append(_item(&quot;conflict&quot;, path + (doc.sha or &quot;&quot;), doc.title, paths=[path], detail=&quot;Merge-conflict markers&quot;, severity=&quot;alert&quot;))
+        if not doc.valid:
+            result.append(_item(&quot;invalid_yaml&quot;, path, doc.title, paths=[path], detail=&quot;Invalid YAML or text encoding&quot;))
+        note = owner.vault.read(path)
+        if note is None or effective(note) == &quot;deny&quot;:
+            continue
+        if path.startswith(PROPOSALS_DIR + &quot;/&quot;) and note.type == &quot;proposal&quot;:
+            proposal = proposals.parse(note)
+            if proposal:
+                target = target_path(owner, proposal, docs)
+                # A newly denied target suppresses its proposal, too.
+                if proposal.target_path in docs and docs[proposal.target_path].policy == &quot;deny&quot;:
+                    continue
+                stale = proposal.status == &quot;stale&quot; or target is None or docs[target].sha != proposal.target_sha
+                if stale:
+                    result.append(_item(&quot;stale_proposal&quot;, proposal.proposal_id, doc.title, paths=[path], detail=&quot;Target changed or disappeared&quot;))
+    cutoff = owner.clock.now() - timedelta(days=owner.setting(&quot;C5&quot;, &quot;recent_autofix_days&quot;, 7))
+    for change in owner.store.list(&quot;changes&quot;):
+        path = change[&quot;path&quot;]
+        if change.get(&quot;kind&quot;) == &quot;autofix&quot; and path in visible and datetime.fromisoformat(change[&quot;at&quot;]) &gt;= cutoff:
+            result.append(_item(&quot;autofix&quot;, change[&quot;change_id&quot;], visible[path].title, paths=[path], detail=&quot;Recent automatic standardization&quot;, change_id=change[&quot;change_id&quot;]))
+    for unknown in owner.unknowns():
+        if unknown.get(&quot;resolution&quot;) is not None:
+            continue
+        ref = unknown.get(&quot;ref&quot;, {})
+        path = ref.get(&quot;path&quot;)
+        if path and (path not in visible):
+            continue
+        result.append(_item(&quot;unknown&quot;, unknown[&quot;unknown_id&quot;], &quot;Unknown effect outcome&quot;, paths=[path] if path else [],
+                            detail=unknown.get(&quot;kind&quot;, &quot;effect&quot;), severity=&quot;alert&quot;, unknown_id=unknown[&quot;unknown_id&quot;],
+                            unknown_kind=unknown.get(&quot;kind&quot;), unknown_ref=ref))
+    for job in jobs_view(owner):
+        status = job.get(&quot;last_outcome&quot;)
+        if status in (&quot;failed&quot;, &quot;unknown&quot;, &quot;unmet&quot;, &quot;refused&quot;, &quot;cancelled&quot;):
+            kind = &quot;failed_job&quot; if status in (&quot;failed&quot;, &quot;unknown&quot;) else &quot;blocked_job&quot;
+            result.append(_item(kind, job.get(&quot;last_run_id&quot;, job[&quot;job&quot;]), job[&quot;job&quot;], detail=str(status), severity=&quot;alert&quot; if kind == &quot;failed_job&quot; else &quot;attention&quot;, job=job[&quot;job&quot;]))
+        if job[&quot;missed&quot;]:
+            result.append(_item(&quot;missed_job&quot;, job[&quot;job&quot;], job[&quot;job&quot;], detail=&quot;No run within two schedule intervals&quot;, job=job[&quot;job&quot;]))
+    candidates = sorted((d for d in visible.values() if _eligible(d) and
+                         ((d.type == &quot;idea&quot; and d.status not in (&quot;dropped&quot;, &quot;archived&quot;)) or (d.type == &quot;question&quot; and d.status == &quot;open&quot;)) and
+                         owner.clock.now().timestamp() - d.mtime &gt;= 30 * 86400), key=lambda d: d.path)
+    if candidates:
+        count = min(len(candidates), owner.setting(&quot;C5&quot;, &quot;revisit_count&quot;, 3))
+        offset = owner.clock.now().date().toordinal() % len(candidates)
+        for index in range(count):
+            doc = candidates[(offset + index) % len(candidates)]
+            result.append(_item(&quot;revisit&quot;, doc.path, doc.title, paths=[doc.path], detail=&quot;Revisit&quot;, severity=&quot;info&quot;))
+    return result
+
+
+def _judge(ctx, service, note, item, duplicates, reserved):
+    &quot;&quot;&quot;Ask System One whether ``note`` warrants its status transition.
+
+    Returns ``(asked, entry)``: ``asked`` records the content that was sent (None when nothing
+    was sent); ``entry`` is the lifecycle proposal, present only for a confident yes. Raises
+    ``SystemOneUnavailable``.&quot;&quot;&quot;
+    owner = ctx.owner
+    rule = JUDGMENTS[(note.type, note.status)]
+    identity = note.note_id or note.path
+    current = owner.vault.read(note.path)
+    if (current is None or current.sha != note.sha or not current.valid or current.conflict
+            or path_skip_reason(note.path) or note.note_id in duplicates
+            or _is_reserved(reserved, note.path, note.note_id) or _seen(owner, identity, note.sha)):
+        return None, None
+    # The disclosure boundary: the note&#x27;s current policy, at the strictest of admission and now.
+    policy = strictest([item[&quot;policy&quot;], effective(current)])
+    if not approved(policy):
+        return None, None
+    answers = service.decide(system_one.note_input(note, service.max_input_chars),
+                             [system_one.predicate(rule.question, rule.instructions)],
+                             purpose=&quot;stewardship lifecycle&quot;, ref=ctx.work_id)
+    answer = answers.get(rule.question)
+    verdict = service.holds(answer)
+    asked = {&quot;path&quot;: note.path, &quot;id&quot;: identity, &quot;sha&quot;: note.sha, &quot;holds&quot;: verdict}
+    if not verdict:
+        return asked, None
+    probability = answer[&quot;probability&quot;]
+    return asked, {&quot;path&quot;: note.path, &quot;preimage&quot;: note.sha, &quot;kind&quot;: &quot;status&quot;, &quot;source&quot;: &quot;system_one&quot;,
+                   &quot;probability&quot;: probability, &quot;changes&quot;: [
+                       {&quot;change_id&quot;: &quot;status&quot;, &quot;op&quot;: &quot;set&quot;, &quot;key&quot;: &quot;status&quot;, &quot;value&quot;: rule.target,
+                        &quot;description&quot;: f&quot;Set status to {rule.target}: System One judged that {rule.claim} &quot;
+                                       f&quot;(probability {probability:.2f})&quot;}]}
+
+
+def officer_step(ctx) -&gt; dict[str, Any]:
+    owner = ctx.owner
+    service = owner.system_one
+    duplicates = owner.index.duplicate_ids(owner.index.refresh()) if service else {}
+    reserved = _reserved(owner) if service else (set(), set())
+    lifecycle, asked = [], []
+    for item in ctx.inputs():
+        note = ctx.snapshot(item[&quot;path&quot;])
+        if (note.type, note.status) in STATIC_RULES:
+            lifecycle.append({&quot;path&quot;: note.path, &quot;preimage&quot;: note.sha, &quot;changes&quot;: [
+                {&quot;change_id&quot;: &quot;archive-status&quot;, &quot;op&quot;: &quot;set&quot;, &quot;key&quot;: &quot;status&quot;, &quot;value&quot;: &quot;archived&quot;, &quot;description&quot;: &quot;Set status to archived&quot;},
+                {&quot;change_id&quot;: &quot;archive-move&quot;, &quot;op&quot;: &quot;move&quot;, &quot;to&quot;: &quot;90_Archive&quot;, &quot;description&quot;: &quot;Move to 90_Archive/&quot;}]})
+        elif service is not None and (note.type, note.status) in JUDGMENTS:
+            try:
+                record, entry = _judge(ctx, service, note, item, duplicates, reserved)
+            except SystemOneUnavailable as error:
+                # Static proposals continue; unasked notes are asked again in the next run.
+                log.warning(&quot;stewardship status judgments stopped: %s&quot;, error)
+                service = None
+                continue
+            if record:
+                asked.append(record)
+            if entry:
+                lifecycle.append(entry)
+    return {&quot;lifecycle&quot;: lifecycle, &quot;asked&quot;: asked}
+
+
+def check(ctx, artifact):
+    seen = set()
+    result = []
+    for entry in artifact[&quot;lifecycle&quot;]:
+        note = ctx.snapshot(entry[&quot;path&quot;])
+        ok = entry[&quot;path&quot;] not in seen and note.sha == entry[&quot;preimage&quot;]
+        if entry.get(&quot;kind&quot;) == &quot;status&quot;:
+            rule = JUDGMENTS.get((note.type, note.status))
+            ok = (ok and rule is not None and entry.get(&quot;source&quot;) == &quot;system_one&quot; and
+                  [(c[&quot;op&quot;], c.get(&quot;key&quot;), c.get(&quot;value&quot;)) for c in entry[&quot;changes&quot;]] == [(&quot;set&quot;, &quot;status&quot;, rule.target)] and
+                  approved(effective(note)))
+            reason = &quot;System One status judgment on an admitted candidate; Owner proposes, the user decides&quot;
+        else:
+            ok = ok and (note.type, note.status) in STATIC_RULES
+            reason = &quot;Deterministic lifecycle rule for an admitted target&quot;
+        seen.add(entry[&quot;path&quot;])
+        result.append({&quot;target&quot;: entry[&quot;path&quot;], &quot;verdict&quot;: &quot;satisfied&quot; if ok else &quot;unmet&quot;, &quot;reason&quot;: reason})
+    return result
+
+
+def maintain_proposals(ctx) -&gt; dict[str, list[str]]:
+    owner = ctx.owner
+    result = {&quot;stale&quot;: [], &quot;expired&quot;: []}
+    docs = owner.index.refresh()
+    for path in owner.vault.iter_paths(PROPOSALS_DIR):
+        note = owner.vault.read(path)
+        if note is None or effective(note) == &quot;deny&quot;:
+            continue
+        proposal = proposals.parse(note)
+        if not proposal:
+            continue
+        target = target_path(owner, proposal, docs)
+        if proposal.target_path in docs and docs[proposal.target_path].policy == &quot;deny&quot;:
+            continue
+        record = owner.store.get(&quot;proposals&quot;, proposal.proposal_id) or {}
+        if proposal.status == &quot;stale&quot;:
+            stat = owner.vault.stat(path)
+            stale_at = record.get(&quot;stale_at&quot;) or note.data.get(&quot;kos_stale_at&quot;)
+            since = datetime.fromisoformat(stale_at) if stale_at else datetime.fromtimestamp(stat.st_mtime, owner.clock.now().tzinfo)
+            if owner.clock.now() - since &gt; timedelta(days=7) and ctx.delete_own(path, note.sha):
+                result[&quot;expired&quot;].append(path)
+                if record:
+                    owner.store.update(&quot;proposals&quot;, proposal.proposal_id, lambda r: r.update(status=&quot;expired&quot;))
+            continue
+        if target is None or docs[target].sha != proposal.target_sha:
+            editor = FrontmatterEditor(note)
+            editor.set(&quot;status&quot;, &quot;stale&quot;)
+            editor.set(&quot;kos_stale_at&quot;, iso(owner.clock.now()))
+            raw = editor.render()
+            if ctx.replace(path, note.sha, raw):
+                result[&quot;stale&quot;].append(path)
+                # Do not bless a hand-edited proposal as safe to regenerate.
+                if record:
+                    owner.store.update(&quot;proposals&quot;, proposal.proposal_id, lambda r: r.update(status=&quot;stale&quot;, stale_at=iso(owner.clock.now())))
+    return result
+
+
+def finish(ctx, artifact) -&gt; Done:
+    owner = ctx.owner
+    written = []
+    reserved = None
+    for item in artifact[&quot;lifecycle&quot;]:
+        note = ctx.snapshot(item[&quot;path&quot;])
+        if item.get(&quot;kind&quot;) != &quot;status&quot;:
+            written.append(proposals.write_or_regenerate(ctx, note, item[&quot;changes&quot;], kind=&quot;archive&quot;, capability=CAPABILITY))
+            continue
+        # A System One status proposal never replaces or joins another proposal for its target.
+        reserved = _reserved(owner) if reserved is None else reserved
+        if _is_reserved(reserved, note.path, note.note_id):
+            written.append({&quot;status&quot;: &quot;reserved&quot;, &quot;path&quot;: None})
+            continue
+        written.append(proposals.write_or_regenerate(ctx, note, item[&quot;changes&quot;], kind=&quot;status&quot;, capability=CAPABILITY))
+    # Remember what was asked only after the effects, so a failed Work asks again.
+    for asked in artifact.get(&quot;asked&quot;, []):
+        owner.store.put(SEEN, digest(asked[&quot;id&quot;]), {&quot;path&quot;: asked[&quot;path&quot;], &quot;sha&quot;: asked[&quot;sha&quot;],
+                                                      &quot;work&quot;: ctx.work_id, &quot;at&quot;: iso(ctx.clock.now())})
+    maintained = maintain_proposals(ctx)
+    from .c8_notify import send_digest
+    digest_result = send_digest(ctx.owner, ctx.request_id)
+    return Done(outcome={&quot;proposals&quot;: written, **maintained, **digest_result}, notice=&quot;Stewardship digest recorded&quot;)</code></pre></main></body></html>

@@ -1,0 +1,645 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/standardize.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/standardize.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>445ac42134270d767c65f76394e5c6e6f8867748151568757fdc5fb86a1f52d4</code></p><pre><code>&quot;&quot;&quot;Capability C2 standardization rules (pure: no I/O, no clock).
+
+Each rule applies only where a value is missing or malformed. Rules 1-8 are deterministic.
+Rule 9 names the closed-set values that need judgment (a missing type no folder determines, an
+invalid status, confidence or capture kind) as ``Plan.questions``; the caller asks System One and
+re-plans with the accepted ``decisions``. Privacy fields (``ai_policy``, ``sensitivity``), an
+unknown existing type and a non-UUID id are never judged here. Edits go through
+``FrontmatterEditor`` so untouched lines keep their exact bytes, missing keys are appended at the
+end of the frontmatter and the body changes only by removing rule-8 trailing list lines.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import difflib
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+import yaml
+
+from . import system_one
+from .notes import KEY_RE, UUID4_RE, Change, FrontmatterEditor, Note, load_yaml, parse
+from .policy import DEFAULT_POLICY, ORDER
+from .vault import RESERVED_REQUESTS, Vault
+
+LIST_KEYS = (&quot;tags&quot;, &quot;aliases&quot;, &quot;related&quot;, &quot;projects&quot;, &quot;sources&quot;, &quot;supports&quot;, &quot;contradicts&quot;, &quot;derived_from&quot;)
+LINK_KEYS = LIST_KEYS[2:]
+STATUSES: dict[str, tuple[str, ...]] = {
+    &quot;capture&quot;: (&quot;unprocessed&quot;, &quot;processed&quot;),
+    &quot;idea&quot;: (&quot;seed&quot;, &quot;developing&quot;, &quot;mature&quot;, &quot;dropped&quot;),
+    &quot;knowledge&quot;: (&quot;seed&quot;, &quot;developing&quot;, &quot;evergreen&quot;),
+    &quot;question&quot;: (&quot;open&quot;, &quot;answered&quot;, &quot;dropped&quot;),
+    &quot;project&quot;: (&quot;planned&quot;, &quot;active&quot;, &quot;paused&quot;, &quot;done&quot;),
+    &quot;source&quot;: (&quot;unread&quot;, &quot;reading&quot;, &quot;read&quot;),
+}
+INITIAL_STATUS = {note_type: values[0] for note_type, values in STATUSES.items()}
+OUTPUT_TYPES = (&quot;report&quot;, &quot;proposal&quot;)
+NAVIGATION_TYPES = (&quot;home&quot;, &quot;system&quot;)
+KNOWN_TYPES = (*STATUSES, *OUTPUT_TYPES)
+ENUMS: dict[str, tuple[str, ...]] = {
+    &quot;ai_policy&quot;: ORDER,
+    &quot;sensitivity&quot;: (&quot;public&quot;, &quot;personal&quot;, &quot;confidential&quot;),
+    &quot;confidence&quot;: (&quot;low&quot;, &quot;medium&quot;, &quot;high&quot;),
+    &quot;capture_kind&quot;: (&quot;text&quot;, &quot;link&quot;, &quot;voice&quot;, &quot;image&quot;),
+}
+MANAGED_KEYS = (&quot;id&quot;, &quot;type&quot;, &quot;created&quot;, &quot;status&quot;, *ENUMS, *LIST_KEYS)
+FOLDER_TYPES = (
+    (&quot;00_Inbox/&quot;, &quot;capture&quot;),
+    (&quot;40_Knowledge/Ideas/&quot;, &quot;idea&quot;),
+    (&quot;40_Knowledge/Notes/&quot;, &quot;knowledge&quot;),
+    (&quot;40_Knowledge/Questions/&quot;, &quot;question&quot;),
+    (&quot;40_Knowledge/Sources/&quot;, &quot;source&quot;),
+)
+# Rule 9: closed-set fields System One may decide, with the meanings it is shown (Blueprint §5.2, §5.3).
+JUDGED_KEYS = (&quot;type&quot;, &quot;status&quot;, &quot;confidence&quot;, &quot;capture_kind&quot;)
+TYPE_MEANINGS = {
+    &quot;capture&quot;: &quot;Raw, quickly written input still to be processed.&quot;,
+    &quot;idea&quot;: &quot;An idea or hypothesis the author is developing.&quot;,
+    &quot;knowledge&quot;: &quot;A claim or understanding the author holds.&quot;,
+    &quot;question&quot;: &quot;An open question worth returning to.&quot;,
+    &quot;project&quot;: &quot;The hub note of one project.&quot;,
+    &quot;source&quot;: &quot;Material the author read or referenced.&quot;,
+}
+STATUS_MEANINGS = {
+    &quot;unprocessed&quot;: &quot;Not yet processed into the knowledge structure.&quot;,
+    &quot;processed&quot;: &quot;Already processed: converted, filed or attached.&quot;,
+    &quot;seed&quot;: &quot;Just started; a first rough form.&quot;,
+    &quot;developing&quot;: &quot;Being actively worked out or expanded.&quot;,
+    &quot;mature&quot;: &quot;Well developed and stable.&quot;,
+    &quot;evergreen&quot;: &quot;Settled, refined understanding the author maintains.&quot;,
+    &quot;dropped&quot;: &quot;Abandoned; no longer pursued.&quot;,
+    &quot;open&quot;: &quot;Not yet answered.&quot;,
+    &quot;answered&quot;: &quot;Answered.&quot;,
+    &quot;planned&quot;: &quot;Planned but not started.&quot;,
+    &quot;active&quot;: &quot;In progress.&quot;,
+    &quot;paused&quot;: &quot;On hold.&quot;,
+    &quot;done&quot;: &quot;Finished.&quot;,
+    &quot;unread&quot;: &quot;Not read yet.&quot;,
+    &quot;reading&quot;: &quot;Being read.&quot;,
+    &quot;read&quot;: &quot;Read.&quot;,
+    &quot;archived&quot;: &quot;No longer active; kept for reference.&quot;,
+}
+ENUM_MEANINGS = {
+    &quot;confidence&quot;: {&quot;low&quot;: &quot;Tentative.&quot;, &quot;medium&quot;: &quot;Fairly sure.&quot;, &quot;high&quot;: &quot;Firmly held.&quot;},
+    &quot;capture_kind&quot;: {&quot;text&quot;: &quot;Written text.&quot;, &quot;link&quot;: &quot;A link or URL to something else.&quot;,
+                     &quot;voice&quot;: &quot;A voice memo or its transcript.&quot;, &quot;image&quot;: &quot;An image, photo or screenshot.&quot;},
+}
+
+
+@dataclass(frozen=True)
+class Question:
+    &quot;&quot;&quot;One rule-9 field to judge: ``current`` is the value as written (None when missing).&quot;&quot;&quot;
+
+    key: str
+    current: Any
+    note_type: str | None
+
+    def choices(self) -&gt; dict[str, str]:
+        if self.key == &quot;type&quot;:
+            return dict(TYPE_MEANINGS)
+        if self.key == &quot;status&quot;:
+            return {value: STATUS_MEANINGS[value] for value in (*STATUSES[self.note_type or &quot;&quot;], &quot;archived&quot;)}
+        return dict(ENUM_MEANINGS[self.key])
+
+    def ask(self) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;The System One ``choice`` question (with the ``none_of_these`` fallback).&quot;&quot;&quot;
+        written = &quot;missing&quot; if self.current is None else f&quot;{self.current!r}, which is not an allowed value&quot;
+        instructions = {
+            &quot;type&quot;: &quot;This note has no type property and its folder does not determine one. &quot;
+                    &quot;Which note type fits it?&quot;,
+            &quot;status&quot;: f&quot;This {self.note_type} note&#x27;s status is {written}. &quot;
+                      &quot;Which allowed status did the author mean, judging from that value and the note?&quot;,
+            &quot;confidence&quot;: f&quot;This knowledge note&#x27;s confidence is {written}. Which level did the author mean?&quot;,
+            &quot;capture_kind&quot;: f&quot;This capture&#x27;s capture_kind is {written}. What kind of capture is it?&quot;,
+        }[self.key]
+        return system_one.choice(self.key, instructions, self.choices())
+
+
+ISO_OFFSET_RE = re.compile(r&quot;^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$&quot;)
+LOOSE_DATETIME_RE = re.compile(
+    r&quot;^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})&quot;
+    r&quot;(?:[T ]+(\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?)?[ \t]*(Z|[+-]\d{2}:?\d{2})?$&quot;
+)
+TRAILING_KEY_RE = re.compile(rf&quot;^({&#x27;|&#x27;.join(LIST_KEYS)})[ \t]*:(?:[ \t]+(.*?))?[ \t]*$&quot;)
+TRAILING_ITEM_RE = re.compile(r&quot;^[ \t]*-[ \t]+(.+?)[ \t]*$&quot;)
+LINK_TEXT_RE = re.compile(r&quot;\[\[[^\[\]]+\]\]&quot;)
+
+
+@dataclass
+class Plan:
+    &quot;&quot;&quot;The deterministic outcome for one note: a skip reason, no change, or result bytes.&quot;&quot;&quot;
+
+    path: str
+    preimage: str
+    result: bytes | None = None
+    changes: list[Change] = field(default_factory=list)
+    skip: str | None = None
+    questions: list[Question] = field(default_factory=list)
+
+    @property
+    def changed(self) -&gt; bool:
+        return self.result is not None
+
+
+# ---------------------------------------------------------------- eligibility
+
+
+def derive_type(path: str) -&gt; str | None:
+    for prefix, note_type in FOLDER_TYPES:
+        if path.startswith(prefix):
+            return note_type
+    parts = path.split(&quot;/&quot;)
+    if len(parts) == 3 and parts[0] == &quot;20_Projects&quot; and parts[2] == f&quot;{parts[1]}.md&quot;:
+        return &quot;project&quot;
+    return None
+
+
+def path_skip_reason(path: str) -&gt; str | None:
+    &quot;&quot;&quot;Paths the Never list excludes, decided without reading the file.&quot;&quot;&quot;
+    if Vault.ignored(path):
+        return &quot;ignored&quot;
+    if Vault.system(path):
+        return &quot;system&quot;
+    if Vault.review(path):
+        return &quot;review&quot;
+    if path.startswith(RESERVED_REQUESTS):
+        return &quot;reserved&quot;
+    return None
+
+
+def note_skip_reason(note: Note, policy: str, duplicate_ids: Iterable[str] = ()) -&gt; str | None:
+    &quot;&quot;&quot;Content-based skips shared by every path (Never list and Skips).&quot;&quot;&quot;
+    if policy == &quot;deny&quot;:
+        return &quot;deny&quot;
+    if note.conflict:
+        return &quot;conflict&quot;
+    if note.decode_error:
+        return &quot;not_utf8&quot;
+    if note.yaml_error is not None:
+        return &quot;invalid_yaml&quot;
+    if note.note_id is not None and note.note_id in set(duplicate_ids):
+        return &quot;duplicate_id&quot;
+    if note.type in NAVIGATION_TYPES:
+        return &quot;navigation&quot;
+    return None
+
+
+# ---------------------------------------------------------------- value shapes
+
+
+def _missing(value: Any) -&gt; bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def normalize_datetime(text: str) -&gt; str | None:
+    &quot;&quot;&quot;ISO-8601 with an offset (Asia/Seoul when none is stated); None when not a date.&quot;&quot;&quot;
+    text = text.strip()
+    if ISO_OFFSET_RE.match(text):
+        return text
+    match = LOOSE_DATETIME_RE.match(text)
+    if not match:
+        return None
+    year, month, day, hour, minute, second, fraction, offset = match.groups()
+    try:
+        datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
+    except ValueError:
+        return None
+    if offset is None:
+        offset = &quot;+09:00&quot;
+    elif offset != &quot;Z&quot; and &quot;:&quot; not in offset:
+        offset = f&quot;{offset[:3]}:{offset[3:]}&quot;
+    return (
+        f&quot;{year}-{int(month):02d}-{int(day):02d}T{int(hour or 0):02d}:{minute or &#x27;00&#x27;}:&quot;
+        f&quot;{second or &#x27;00&#x27;}{fraction or &#x27;&#x27;}{offset}&quot;
+    )
+
+
+def _canonical_enum(value: Any, allowed: Iterable[str]) -&gt; str | None:
+    &quot;&quot;&quot;The canonical spelling when value differs from an allowed value only by case or spaces.&quot;&quot;&quot;
+    if not isinstance(value, str):
+        return None
+    lowered = value.strip().lower()
+    return lowered if lowered in tuple(allowed) and lowered != value else None
+
+
+def _allowed(value: Any, allowed: Iterable[str]) -&gt; bool:
+    &quot;&quot;&quot;Whether value is an allowed enum value up to case and surrounding spaces.&quot;&quot;&quot;
+    return isinstance(value, str) and value.strip().lower() in tuple(allowed)
+
+
+def _scalar_items(items: list[Any]) -&gt; list[str] | None:
+    out: list[str] = []
+    for item in items:
+        if isinstance(item, (list, dict)):
+            return None
+        if item is None:
+            continue
+        text = item if isinstance(item, str) else str(item)
+        text = text.strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def normalize_tags(value: Any) -&gt; list[str] | None:
+    &quot;&quot;&quot;Tags as a list of strings without ``#``; None when it cannot be normalized.&quot;&quot;&quot;
+    if isinstance(value, str):
+        items: list[Any] = re.split(r&quot;[,\s]+&quot;, value)
+    elif isinstance(value, list):
+        items = value
+    elif value is None or isinstance(value, dict):
+        return None
+    else:
+        items = [value]
+    if any(isinstance(item, (list, dict)) for item in items):
+        return None
+    return _scalar_items([str(item).strip().lstrip(&quot;#&quot;) for item in items if item is not None])
+
+
+def normalize_aliases(value: Any) -&gt; list[str] | None:
+    if isinstance(value, str):
+        value = [value]
+    elif not isinstance(value, list):
+        if value is None or isinstance(value, dict):
+            return None
+        value = [value]
+    return _scalar_items(value)
+
+
+def normalize_links(value: Any) -&gt; list[str] | None:
+    &quot;&quot;&quot;Link property values as ``[[target]]`` strings; repairs ``[[x]]`` parsed as a nested list.&quot;&quot;&quot;
+    if value is None:
+        return []
+    if isinstance(value, str):
+        found = LINK_TEXT_RE.findall(value)
+        return found or ([value.strip()] if value.strip() else [])
+    if not isinstance(value, list):
+        return None
+    out: list[str] = []
+    for item in value:
+        if isinstance(item, list) and len(item) == 1 and isinstance(item[0], str):
+            item = f&quot;[[{item[0]}]]&quot;
+        if not isinstance(item, str):
+            return None
+        if item.strip() and item.strip() not in out:
+            out.append(item.strip())
+    return out
+
+
+def _normalize_list(key: str, value: Any) -&gt; list[str] | None:
+    if key == &quot;tags&quot;:
+        return normalize_tags(value)
+    if key == &quot;aliases&quot;:
+        return normalize_aliases(value)
+    return normalize_links(value)
+
+
+# ---------------------------------------------------------------- rule 8
+
+
+def _unquote(text: str) -&gt; str | None:
+    &quot;&quot;&quot;A YAML scalar as written in a body line; quoted forms are YAML-decoded.&quot;&quot;&quot;
+    text = text.strip()
+    if text[:1] not in (&quot;&#x27;&quot;, &#x27;&quot;&#x27;):
+        return text
+    try:
+        loaded = load_yaml(f&quot;v: {text}&quot;)
+    except yaml.YAMLError:
+        return None
+    value = loaded.get(&quot;v&quot;) if isinstance(loaded, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def _line_values(key: str, raw: str) -&gt; list[str] | None:
+    raw = raw.strip()
+    if not raw:
+        return None
+    if key in LINK_KEYS:
+        return LINK_TEXT_RE.findall(raw) or None
+    if raw.startswith(&quot;[&quot;) and raw.endswith(&quot;]&quot;):
+        parts = raw[1:-1].split(&quot;,&quot;)
+        if key == &quot;tags&quot;:
+            parts = [piece for part in parts for piece in part.split()]
+    elif key == &quot;tags&quot;:
+        parts = re.split(r&quot;[,\s]+&quot;, raw)
+    else:
+        parts = raw.split(&quot;,&quot;)
+    items = [_unquote(part) for part in parts if part.strip()]
+    if any(item is None for item in items):
+        return None
+    return _normalize_list(key, items) or None
+
+
+def _item_value(key: str, raw: str) -&gt; list[str] | None:
+    if key in LINK_KEYS:
+        return LINK_TEXT_RE.findall(raw) or None
+    item = _unquote(raw)
+    if item is None:
+        return None
+    return _normalize_list(key, [item]) or None
+
+
+def _parse_region(lines: list[str]) -&gt; tuple[dict[str, list[tuple[int, list[str]]]], int | None]:
+    &quot;&quot;&quot;Parse trailing key/item lines. Returns groups per key or the index of an unparseable line.&quot;&quot;&quot;
+    groups: dict[str, list[tuple[int, list[str]]]] = {}
+    pending: tuple[str, list[int], list[str]] | None = None
+
+    def flush() -&gt; int | None:
+        nonlocal pending
+        if pending is None:
+            return None
+        key, indexes, values = pending
+        pending = None
+        if not values:
+            return indexes[0]
+        for offset, index in enumerate(indexes):
+            groups.setdefault(key, []).append((index, values if offset == 0 else []))
+        return None
+
+    for index, line in enumerate(lines):
+        text = line.rstrip(&quot;\r\n&quot;)
+        key_match = TRAILING_KEY_RE.match(text)
+        if key_match:
+            bad = flush()
+            if bad is not None:
+                return groups, bad
+            key, raw = key_match.group(1), key_match.group(2) or &quot;&quot;
+            if raw:
+                values = _line_values(key, raw)
+                if values is None:
+                    return groups, index
+                groups.setdefault(key, []).append((index, values))
+            else:
+                pending = (key, [index], [])
+            continue
+        item_match = TRAILING_ITEM_RE.match(text)
+        if item_match:
+            if pending is None:
+                return groups, index
+            values = _item_value(pending[0], item_match.group(1))
+            if values is None:
+                return groups, index
+            pending[1].append(index)
+            pending[2].extend(value for value in values if value not in pending[2])
+            continue
+        bad = flush()  # a blank line ends a block list
+        if bad is not None:
+            return groups, bad
+    bad = flush()
+    return groups, bad
+
+
+def extract_trailing_lists(body: str) -&gt; tuple[list[str], dict[str, list[str]], dict[str, list[int]]]:
+    &quot;&quot;&quot;Rule 8: find trailing body lines that are known list-property keys.
+
+    Returns the body lines, the values per key and the body line indexes per key.
+    &quot;&quot;&quot;
+    lines = body.splitlines(keepends=True)
+    start = len(lines)
+    while start &gt; 0:
+        text = lines[start - 1].rstrip(&quot;\r\n&quot;)
+        if not text.strip() or TRAILING_KEY_RE.match(text) or TRAILING_ITEM_RE.match(text):
+            start -= 1
+            continue
+        break
+    while start &lt; len(lines):
+        groups, bad = _parse_region(lines[start:])
+        if bad is None:
+            values: dict[str, list[str]] = {}
+            indexes: dict[str, list[int]] = {}
+            for key, entries in groups.items():
+                for index, found in entries:
+                    indexes.setdefault(key, []).append(start + index)
+                    values.setdefault(key, []).extend(v for v in found if v not in values.get(key, []))
+            return lines, values, indexes
+        start += bad + 1
+    return lines, {}, {}
+
+
+# ---------------------------------------------------------------- planning
+
+
+def plan(
+    path: str,
+    note: Note,
+    *,
+    policy: str,
+    created: str,
+    new_id: Callable[[], str],
+    duplicate_ids: Iterable[str] = (),
+    decisions: dict[str, str] | None = None,
+) -&gt; Plan:
+    &quot;&quot;&quot;Apply rules 1-9 to one note snapshot. ``created`` is the first-observed time.
+
+    ``decisions`` holds System One&#x27;s accepted rule-9 values by key; a judged field without one
+    is returned in ``questions`` and left unchanged.&quot;&quot;&quot;
+    decisions = decisions or {}
+    result = Plan(path=path, preimage=note.sha)
+    result.skip = path_skip_reason(path) or note_skip_reason(note, policy, duplicate_ids)
+    if result.skip:
+        return result
+    data = note.data
+    editor = FrontmatterEditor(note)
+    changes: list[Change] = []
+    questions = result.questions
+
+    def change(key: str, rule: str, after: Any, keep_block: bool = False) -&gt; None:
+        changes.append(Change(key, rule, data.get(key), after))
+        editor.set(key, after, keep_block=keep_block)
+
+    def judge(question: Question) -&gt; str | None:
+        &quot;&quot;&quot;Rule 9: apply an accepted decision for ``question`` or ask it.&quot;&quot;&quot;
+        value = decisions.get(question.key)
+        if value in question.choices():
+            change(question.key, &quot;system_one&quot;, value)
+            return value
+        questions.append(question)
+        return None
+
+    if not note.has_frontmatter:
+        changes.append(Change(&quot;frontmatter&quot;, &quot;frontmatter&quot;, None, &quot;created&quot;))
+    # rule 2
+    identifier = data.get(&quot;id&quot;)
+    if not isinstance(identifier, str) or not UUID4_RE.fullmatch(identifier.lower()):
+        if isinstance(identifier, str) and UUID4_RE.fullmatch(identifier.strip().lower()):
+            change(&quot;id&quot;, &quot;shape&quot;, identifier.strip().lower())
+        else:
+            change(&quot;id&quot;, &quot;id&quot;, new_id())
+    # rule 3
+    note_type = note.type
+    if _missing(data.get(&quot;type&quot;)):
+        note_type = derive_type(path)
+        if note_type:
+            change(&quot;type&quot;, &quot;type&quot;, note_type)
+        else:
+            note_type = judge(Question(&quot;type&quot;, None, None))
+    elif (canonical := _canonical_enum(data[&quot;type&quot;], KNOWN_TYPES)) is not None:
+        change(&quot;type&quot;, &quot;shape&quot;, canonical)
+    # rule 4
+    if _missing(data.get(&quot;created&quot;)):
+        change(&quot;created&quot;, &quot;created&quot;, created)
+    elif isinstance(data[&quot;created&quot;], str):
+        normalized = normalize_datetime(data[&quot;created&quot;])
+        if normalized is not None and normalized != data[&quot;created&quot;]:
+            change(&quot;created&quot;, &quot;shape&quot;, normalized)
+    # rule 5
+    if note_type in STATUSES:
+        if _missing(data.get(&quot;status&quot;)):
+            change(&quot;status&quot;, &quot;status&quot;, INITIAL_STATUS[note_type])
+        elif (canonical := _canonical_enum(data[&quot;status&quot;], (*STATUSES[note_type], &quot;archived&quot;))) is not None:
+            change(&quot;status&quot;, &quot;shape&quot;, canonical)
+        elif not _allowed(data[&quot;status&quot;], (*STATUSES[note_type], &quot;archived&quot;)):
+            judge(Question(&quot;status&quot;, data[&quot;status&quot;], note_type))
+    # rule 6
+    if _missing(data.get(&quot;ai_policy&quot;)):
+        change(&quot;ai_policy&quot;, &quot;ai_policy&quot;, DEFAULT_POLICY)
+    # rule 7: enum case
+    for key, allowed in ENUMS.items():
+        if key in data and (canonical := _canonical_enum(data[key], allowed)) is not None:
+            change(key, &quot;shape&quot;, canonical)
+    # rule 9: invalid confidence of a knowledge note, missing or invalid capture kind of a capture
+    for key, owner_type in ((&quot;confidence&quot;, &quot;knowledge&quot;), (&quot;capture_kind&quot;, &quot;capture&quot;)):
+        value = data.get(key)
+        if note_type != owner_type or (key == &quot;confidence&quot; and _missing(value)):
+            continue
+        if _missing(value) or (_canonical_enum(value, ENUMS[key]) is None and not _allowed(value, ENUMS[key])):
+            judge(Question(key, None if _missing(value) else value, note_type))
+    # rule 7 list shapes, merged with rule 8 trailing lines
+    body_lines, moved, moved_indexes = extract_trailing_lists(note.body)
+    removed: set[int] = set()
+    for key in LIST_KEYS:
+        original = data.get(key)
+        additions = moved.get(key, [])
+        if key in (&quot;tags&quot;, &quot;aliases&quot;) and original is not None:
+            base = _normalize_list(key, original)
+        elif additions:
+            base = normalize_links(original) if key in LINK_KEYS else ([] if original is None else None)
+        else:
+            continue
+        if base is None:
+            continue  # existing value needs judgment; leave it and its trailing lines alone
+        merged = base + [value for value in additions if value not in base]
+        if additions:
+            removed.update(moved_indexes[key])
+            if merged == original:  # values already present: only the body lines go
+                changes.append(Change(key, &quot;trailing_list&quot;, original, merged))
+                continue
+        if merged != original:
+            change(key, &quot;trailing_list&quot; if additions else &quot;shape&quot;, merged, keep_block=True)
+    if removed:
+        editor.body = &quot;&quot;.join(line for index, line in enumerate(body_lines) if index not in removed)
+    if not changes:
+        return result
+    rendered = editor.render()
+    if rendered != note.raw:
+        result.result = rendered
+        result.changes = changes
+    return result
+
+
+def diff(path: str, before: bytes, after: bytes) -&gt; str:
+    return &quot;&quot;.join(
+        difflib.unified_diff(
+            before.decode(&quot;utf-8&quot;, &quot;replace&quot;).splitlines(keepends=True),
+            after.decode(&quot;utf-8&quot;, &quot;replace&quot;).splitlines(keepends=True),
+            f&quot;a/{path}&quot;,
+            f&quot;b/{path}&quot;,
+        )
+    )
+
+
+# ---------------------------------------------------------------- verification
+
+
+def _key_blocks(note: Note) -&gt; list[tuple[str | None, str]]:
+    &quot;&quot;&quot;Frontmatter split into (key, exact text) blocks in order.&quot;&quot;&quot;
+    blocks: list[tuple[str | None, str]] = []
+    for line in note.fm_lines:
+        match = KEY_RE.match(line)
+        if match or not blocks or (line[:1] not in (&quot; &quot;, &quot;\t&quot;, &quot;-&quot;) and line.strip()):
+            blocks.append((match.group(1) if match else None, line))
+        else:
+            key, text = blocks[-1]
+            blocks[-1] = (key, text + line)
+    return blocks
+
+
+def _valid(key: str, value: Any, note_type: str | None) -&gt; bool:
+    &quot;&quot;&quot;Whether a value standardization wrote has the contract shape (Blueprint §5.3).&quot;&quot;&quot;
+    if key == &quot;id&quot;:
+        return isinstance(value, str) and bool(UUID4_RE.fullmatch(value.lower()))
+    if key == &quot;created&quot;:
+        return isinstance(value, str) and bool(ISO_OFFSET_RE.match(value))
+    if key == &quot;type&quot;:
+        return value in KNOWN_TYPES
+    if key == &quot;status&quot;:
+        return value in (*STATUSES.get(note_type or &quot;&quot;, ()), &quot;archived&quot;)
+    if key in ENUMS:
+        return value in ENUMS[key]
+    if key in LIST_KEYS:
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return True
+
+
+def verify(path: str, before: Note, after_raw: bytes, changed_keys: Iterable[str]) -&gt; dict[str, str | None]:
+    &quot;&quot;&quot;Independent static checks of one planned result.
+
+    Returns a problem (or None) for ``result_valid``, ``properties_preserved`` and
+    ``minimal_diff``.
+    &quot;&quot;&quot;
+    after = parse(path, after_raw)
+    changed = set(changed_keys)
+    problems: dict[str, str | None] = {&quot;result_valid&quot;: None, &quot;properties_preserved&quot;: None, &quot;minimal_diff&quot;: None}
+    if not after.valid or not after.has_frontmatter or after.conflict:
+        problems[&quot;result_valid&quot;] = &quot;result does not parse as a note with YAML frontmatter&quot;
+        return problems
+    note_type = after.type
+    missing = [key for key in (&quot;id&quot;, &quot;created&quot;, &quot;ai_policy&quot;) if _missing(after.data.get(key))]
+    invalid = [key for key in sorted(changed &amp; set(MANAGED_KEYS)) if not _valid(key, after.data.get(key), note_type)]
+    if missing:
+        problems[&quot;result_valid&quot;] = f&quot;result lacks {&#x27;, &#x27;.join(missing)}&quot;
+    elif invalid:
+        problems[&quot;result_valid&quot;] = f&quot;result has invalid {&#x27;, &#x27;.join(invalid)}&quot;
+    elif derive_type(path) and _missing(after.data.get(&quot;type&quot;)):
+        problems[&quot;result_valid&quot;] = &quot;result lacks the folder-derived type&quot;
+    before_keys = list(before.data)
+    after_keys = list(after.data)
+    if after_keys[: len(before_keys)] != before_keys:
+        problems[&quot;properties_preserved&quot;] = &quot;a property was deleted, renamed or reordered&quot;
+    elif not changed &lt;= set(MANAGED_KEYS) | {&quot;frontmatter&quot;}:
+        problems[&quot;properties_preserved&quot;] = f&quot;unmanaged keys changed: {sorted(changed - set(MANAGED_KEYS))}&quot;
+    elif any(before.data[key] != after.data.get(key) for key in before_keys if key not in changed):
+        problems[&quot;properties_preserved&quot;] = &quot;an unchanged property has a different value&quot;
+    untouched = [text for key, text in _key_blocks(before) if key not in changed]
+    after_text = &quot;&quot;.join(after.fm_lines)
+    position = 0
+    for text in untouched:
+        found = after_text.find(text, position)
+        if found &lt; 0:
+            problems[&quot;minimal_diff&quot;] = &quot;an untouched frontmatter line changed&quot;
+            break
+        position = found + len(text)
+    if problems[&quot;minimal_diff&quot;] is None:
+        after_body = after.body.splitlines(keepends=True)
+        pointer = 0
+        for line in before.body.splitlines(keepends=True):
+            if pointer &lt; len(after_body) and after_body[pointer] == line:
+                pointer += 1
+                continue
+            text = line.rstrip(&quot;\r\n&quot;)
+            if not (TRAILING_KEY_RE.match(text) or TRAILING_ITEM_RE.match(text)):
+                problems[&quot;minimal_diff&quot;] = &quot;body text other than trailing list lines changed&quot;
+                break
+        else:
+            if pointer != len(after_body):
+                problems[&quot;minimal_diff&quot;] = &quot;body text was added&quot;
+    return problems</code></pre></main></body></html>
