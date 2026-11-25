@@ -41,7 +41,7 @@ AgentFabric 전역 홈페이지에서 Operation을 선택하고, 해당 Operatio
 
 원고는 평문 Markdown과 `[[page]]`, `{{sources}}`, `{{map}}`을 사용합니다. KnowledgeOS는 선택한 adapter를 통해 `{{acceptance:C1}}`, `{{state:evidence}}`를 추가로 사용하며, 그림은 `{{svg:system-map}}`처럼 Operation metadata에서 허용한 항목만 넣고 본문으로 같은 흐름을 풀어 줍니다. 외부 폰트나 CDN 없이 로컬 Pretendard·시스템 글꼴을 사용합니다.
 
-- **생성·검사**: `Sites/`는 Docker 없이 호스트 Python 3.12+ 표준 라이브러리와 `../OperationKit/src`로 동작·검증합니다. `build_sites.py`는 기본적으로 모노레포 루트를 Fabric 루트로 사용하므로 별도 경로 환경 변수 없이 `make -C Sites test`, `make -C Sites check`, `make -C Sites build`를 실행합니다. 일반 Operation 수정은 `OPERATION=<id>` 범위로 실행하고, 최초 생성이나 공통 등록·허브·생성기·자산 변경 시에만 전체 생성을 실행합니다.
+- **생성·검사**: `Sites/`는 Docker 없이 호스트 Python 3.12+ 표준 라이브러리와 `../OperationKit/src`로 동작·검증합니다. `build_sites.py`는 모노레포 루트를 직접 기준으로 삼으므로 별도 경로 환경 변수나 루트 재정의 옵션 없이 `make -C Sites test`, `make -C Sites check`, `make -C Sites build`를 실행합니다. 일반 Operation 수정은 `OPERATION=<id>` 범위로 실행하고, 최초 생성이나 공통 등록·허브·생성기·자산 변경 시에만 전체 생성을 실행합니다. 전체 생성은 허브와 모노레포 안에 소스가 있는 Operation을 재생성하고, 모노레포 밖에 소스가 있는 Operation(예: HermesTrace)의 기존 게시 파일은 그대로 유지합니다.
 - **브랜치·worktree와 PR**: 루트 `AGENTS.md`의 Git 작업 흐름을 따릅니다(짧은 토픽 브랜치, `Tmp/worktrees/` 아래 worktree, 독립적으로 승인 가능한 변경당 PR 하나 — Operation 소스 변경과 해당 `Sites/` 갱신을 같은 PR에 함께 담을 수 있습니다).
 - **외부 작업 경계**: 원격 설정·push·PR 생성·병합·원격 브랜치 삭제·운영 배포는 서로 별개이며 소유자의 명시적 요청으로만 수행합니다.
 

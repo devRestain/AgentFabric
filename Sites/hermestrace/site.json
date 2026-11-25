@@ -5,7 +5,6 @@
   "owner": "hermestrace",
   "source_root": "Operations/HermesTrace",
   "wiki_source": {
-    "root": "sites",
     "path": "hermestrace/_source"
   },
   "surfaces": {

@@ -19,9 +19,10 @@ grants no additional authority.
   landing/wiki/search output, `Sites/<operation_id>/source/` copies, and
   `Sites/<operation_id>/export-manifest.json` are build outputs, never hand
   edits.
-- Shared change: `Sites/sites.json`, `Sites/export-manifest.json`,
-  `Sites/index.html`, `Sites/content/`, `Sites/assets/`, `Sites/build_sites.py`,
-  `Sites/site_checks.py`, `Sites/test_sites.py`, or `Sites/Makefile`. Needs the
+- Shared change: `Sites/sites.json`, `Sites/content/`, `Sites/build_sites.py`,
+  `Sites/site_checks.py`, `Sites/test_sites.py`, or `Sites/Makefile` are
+  authored inputs; hub `Sites/index.html`, `Sites/export-manifest.json`, and
+  `Sites/assets/` are generated build outputs, never hand edits. Needs the
   full build/check.
 - Documentation-only change to `Sites/AGENTS.md`, `Sites/README.md`, or this
   skill (`.omp/skills/sites-workflow/SKILL.md`): no build or freshness check.
@@ -32,8 +33,8 @@ grants no additional authority.
 ## 2. Generate and verify
 
 `Sites/` builds and verifies directly with host Python 3.12+ standard library
-and `OperationKit/src` without Docker. `build_sites.py` resolves the monorepo
-root as the fabric root by default.
+and `OperationKit/src` without Docker. `build_sites.py` resolves sibling
+components from the monorepo root directly.
 
 Regenerate for input, metadata, or shared publication changes (authored Operation
 wiki `_source/*.md` is a publication input, not exempt). Choose Operation-scoped
@@ -48,20 +49,24 @@ make -C Sites build OPERATION="$OPERATION_ID"
 make -C Sites check OPERATION="$OPERATION_ID"
 make -C Sites test
 
-# Actual shared generation, registration, navigation, or asset change (and first generation)
+# Actual shared generation, registration, navigation, or asset change (and first generation):
+# rebuilds the hub and in-repo Operations; external-source Operations keep their published files untouched
 make -C Sites build
 make -C Sites check
 make -C Sites test
 ```
 
-`make -C Sites check` validates published manifests, SHA-256 digests, internal
-links and headings, and rejects remote asset loading; for Operations whose
-`source_root` is present in the monorepo, it also re-generates and compares
-against the published files and runs any Operation-owned `_adapter.py` checks.
-Operations whose source lives outside the monorepo (such as HermesTrace) are
-checked from their published files only. `make -C Sites test` runs the Sites
-build, lint, manifest, and ExOps serving tests. Fix causes rather than deleting
-or relaxing checks.
+`make -C Sites build` (without `OPERATION`) rebuilds the hub and every
+registered Operation whose `source_root` is present in the monorepo, leaving
+published files untouched for Operations maintained outside the monorepo (such
+as HermesTrace). `make -C Sites check` validates published manifests, SHA-256
+digests, internal links and headings, and rejects remote asset loading; for the
+hub and Operations whose `source_root` is present in the monorepo, it also
+re-generates and compares against the published files and runs any
+Operation-owned `_adapter.py` checks. Operations whose source lives outside the
+monorepo are checked from their published files only. `make -C Sites test` runs
+the Sites build, lint, manifest, and ExOps serving tests. Fix causes rather than
+deleting or relaxing checks.
 
 Optional local preview, bounded by the exact export manifest:
 

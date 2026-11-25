@@ -1,4 +1,5 @@
 """Operation-scoped publication must not rewrite a neighbor or the shared hub."""
+import hashlib
 import http.client
 import json
 import re
@@ -30,7 +31,7 @@ class ScopedBuildTests(unittest.TestCase):
         (self.root / "sites.json").write_text(json.dumps({"schema_version": 1, "operations": ["sample", "neighbor"]}))
         metadata = {
             "id": "sample", "title": "Sample", "owner": "sample", "summary": "작은 예시",
-            "source_root": "Operations/Sample", "wiki_source": {"root": "sites", "path": "sample/_source"},
+            "source_root": "Operations/Sample", "wiki_source": {"path": "sample/_source"},
             "surfaces": {"landing": "/sample/", "wiki": "/sample/wiki/"}, "availability": "소스 설명",
             "public_sources": ["README.md"],
             "wiki": {"source_base": ".", "groups": [["시작", ["index", "status"]]], "documents": {}},
@@ -187,6 +188,44 @@ class ScopedBuildTests(unittest.TestCase):
 
         (self.root / "sample/wiki/index.html").write_text("tampered")
         self.assertEqual(build_sites.main(["--check"]), 1)
+
+    def test_full_build_preserves_absent_source_operation_and_rebuilds_hub_and_present_operations(self):
+        (self.root / "content").mkdir()
+        (self.root / "content/site.css").write_text("body { color: inherit; }\n")
+        neighbor_meta = {
+            "id": "neighbor", "title": "Neighbor", "owner": "neighbor", "summary": "외부 Operation",
+            "source_root": "Operations/Neighbor", "wiki_source": {"path": "neighbor/_source"},
+            "surfaces": {"landing": "/neighbor/", "wiki": "/neighbor/wiki/"}, "availability": "게시본 유지",
+            "public_sources": ["README.md"],
+            "wiki": {"source_base": ".", "groups": [["시작", ["index"]]], "documents": {}},
+        }
+        (self.root / "neighbor/wiki").mkdir(parents=True)
+        (self.root / "neighbor/site.json").write_text(json.dumps(neighbor_meta))
+        neighbor_landing = b"<!doctype html><html lang='ko'><head><title>Neighbor</title></head><body><h1>Neighbor</h1><a href='wiki/index.html'>wiki</a></body></html>"
+        neighbor_wiki = b"<!doctype html><html lang='ko'><head><title>Neighbor Wiki</title></head><body><h1>Neighbor Wiki</h1><a href='../index.html'>home</a></body></html>"
+        (self.root / "neighbor/index.html").write_bytes(neighbor_landing)
+        (self.root / "neighbor/wiki/index.html").write_bytes(neighbor_wiki)
+        neighbor_manifest = json.dumps({
+            "version": 1,
+            "files": {
+                "neighbor/index.html": {"owner": "neighbor", "sha256": hashlib.sha256(neighbor_landing).hexdigest()},
+                "neighbor/wiki/index.html": {"owner": "neighbor", "sha256": hashlib.sha256(neighbor_wiki).hexdigest()},
+            },
+        }, indent=2) + "\n"
+        (self.root / "neighbor/export-manifest.json").write_text(neighbor_manifest)
+
+        self.assertEqual(build_sites.main([]), 0)
+        self.assertEqual((self.root / "neighbor/index.html").read_bytes(), neighbor_landing)
+        self.assertEqual((self.root / "neighbor/wiki/index.html").read_bytes(), neighbor_wiki)
+        self.assertEqual((self.root / "neighbor/export-manifest.json").read_text(), neighbor_manifest)
+        hub_html = (self.root / "index.html").read_text()
+        self.assertIn('href="sample/index.html"', hub_html)
+        self.assertIn('href="neighbor/index.html"', hub_html)
+        self.assertTrue((self.root / "sample/wiki/index.html").is_file())
+        self.assertEqual(build_sites.main(["--check"]), 0)
+
+        with self.assertRaisesRegex(build_sites.BuildError, "owner source directory not found"):
+            build_sites.build(self.fabric, "neighbor")
 
 
 class PublishedSiteVerificationTests(unittest.TestCase):

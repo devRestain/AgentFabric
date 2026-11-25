@@ -111,7 +111,7 @@ def validate_entry(entry: dict, operation_id: str) -> dict:
     source_parts = PurePosixPath(entry["source_root"]).parts
     if len(source_parts) != 2 or source_parts[0] != "Operations":
         raise BuildError(f"{operation_id}: source_root must name its owning Operation")
-    if entry.get("wiki_source") != {"root": "sites", "path": f"{operation_id}/_source"}:
+    if entry.get("wiki_source") != {"path": f"{operation_id}/_source"}:
         raise BuildError("canonical wiki originals must live in their Sites namespace")
     bounded(ROOT, entry["wiki_source"]["path"])
     public_sources = tuple(entry["public_sources"])
@@ -212,6 +212,10 @@ def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, by
     rows = []
     for operation_id in selected:
         entry = load_entry(operation_id)
+        rows.append(f'<tr><th scope="row"><a href="{operation_id}/index.html" translate="no">{esc(entry["title"])}</a></th>'
+                    f'<td>{esc(entry["summary"])}</td><td><a href="{operation_id}/wiki/index.html">기술 위키</a></td></tr>')
+        if operation is None and not bounded(fabric_root, entry["source_root"]).is_dir():
+            continue
         config = configuration(entry, fabric_root)
         configs.append(config)
         base = config.operation_id
@@ -220,8 +224,6 @@ def build(fabric_root: Path, operation: str | None = None) -> tuple[dict[str, by
             add(f"{base}/wiki/{relative}", content, base)
         for relative, content in export_sources(config).items():
             add(f"{base}/source/{relative}", content, base)
-        rows.append(f'<tr><th scope="row"><a href="{base}/index.html" translate="no">{esc(config.title)}</a></th>'
-                    f'<td>{esc(entry["summary"])}</td><td><a href="{base}/wiki/index.html">기술 위키</a></td></tr>')
         published = {relative: {"owner": owner, "sha256": hashlib.sha256(outputs[relative]).hexdigest()}
                      for relative, owner in sorted(owners.items()) if owner == base}
         outputs[f"{base}/{EXPORT_MANIFEST}"] = (json.dumps({"version": 1, "files": published}, ensure_ascii=False, indent=2) + "\n").encode()
@@ -329,6 +331,16 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
             path = bounded(ROOT, relative)
             if path.is_file():
                 available.setdefault(relative, path.read_bytes())
+    elif EXPORT_MANIFEST in outputs:
+        for op in json.loads(outputs[EXPORT_MANIFEST])["operations"]:
+            if f"{op}/{EXPORT_MANIFEST}" in outputs:
+                continue
+            op_manifest = bounded(ROOT, f"{op}/{EXPORT_MANIFEST}")
+            if op_manifest.is_file():
+                for relative in json.loads(op_manifest.read_text())["files"]:
+                    path = bounded(ROOT, relative)
+                    if path.is_file():
+                        available.setdefault(relative, path.read_bytes())
     for relative, content in outputs.items():
         path = bounded(ROOT, relative)
         if not path.is_file() or path.read_bytes() != content:
@@ -364,12 +376,10 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fabric-root", type=Path, default=None,
-                        help="override AgentFabric root (defaults to monorepo root)")
     parser.add_argument("--operation", help="build/check only this Operation namespace")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
-    fabric_root = (args.fabric_root or FABRIC_ROOT).resolve()
+    fabric_root = FABRIC_ROOT.resolve()
     try:
         if args.check:
             failures, published_count, selected = check_published(args.operation)
@@ -382,8 +392,8 @@ def main(argv: list[str] | None = None) -> int:
                     checked_sources.append(op)
                 else:
                     published_only.append(op)
-            if not failures and checked_sources:
-                if args.operation is None and not published_only:
+            if not failures and (args.operation is None or checked_sources):
+                if args.operation is None:
                     outputs, _, configs = build(fabric_root, None)
                     failures.extend(check(outputs, configs))
                 else:
@@ -423,7 +433,11 @@ def main(argv: list[str] | None = None) -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists() or path.read_bytes() != content:
                 path.write_bytes(content)
-        print(f"sites: {len(configs)} Operations, {len(owners)} published files in {ROOT}")
+        rebuilt = {config.operation_id for config in configs}
+        selected = [args.operation] if args.operation else load_manifest()["operations"]
+        kept = [op for op in selected if op not in rebuilt]
+        kept_note = f" (kept published-only: {', '.join(kept)})" if kept else ""
+        print(f"sites: {len(configs)} Operations, {len(owners)} published files in {ROOT}{kept_note}")
         return 0
     except (BuildError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"sites failed: {error}", file=sys.stderr)

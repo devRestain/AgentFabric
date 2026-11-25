@@ -10,7 +10,7 @@
 
 현재 인계 기록은 두 갈래 후속 경계를 가리킵니다.
 
-- **고정 위키 브랜치와 별도 서버 운영 배포:** 일회용 로컬 미리보기 브라우저 확인은 통과했습니다([[E_CORE_0211_WIKI_BROWSER]]). 위 원장의 과거 인계에 적힌 작업 브랜치들을 이제 `knowledgeos/wiki`에 모아 관리합니다. 기본 `Sites/worktrees/knowledgeos-wiki/` 작업실에서 위키를 계속 갱신하고 이 고정 브랜치의 GitHub PR로 통합합니다. 향후 다른 사용 화면은 `knowledgeos/<화면이름>` 브랜치로 분리하되, 전역 홈페이지에서 KnowledgeOS 홈페이지를 거쳐 각 구현된 화면으로 들어가는 탐색 구조를 유지합니다. 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 PR 병합과 별개의 명시적 소유자 승인으로 진행합니다([[E_CORE_0211_LIVE_REMOTE_WIKI]]).
+- **위키 갱신 흐름과 별도 서버 운영 배포:** 일회용 로컬 미리보기 브라우저 확인은 통과했습니다([[E_CORE_0211_WIKI_BROWSER]]). 위키와 Operation 변경은 루트 `AGENTS.md`의 Git 작업 흐름을 따라 짧은 토픽 브랜치(`<scope>/<topic>`, 링크된 worktree는 `Tmp/worktrees/<branch-slug>/`)에서 `make -C Sites build OPERATION=knowledgeos`·`make -C Sites check OPERATION=knowledgeos`로 갱신·검증한 뒤 `main`으로 향하는 PR로 통합합니다. 향후 다른 사용 화면을 추가할 때도 전역 홈페이지에서 KnowledgeOS 홈페이지를 거쳐 각 구현된 화면으로 들어가는 탐색 구조를 유지합니다. 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 PR 병합과 별개의 명시적 소유자 승인으로 진행합니다([[E_CORE_0211_LIVE_REMOTE_WIKI]]).
 - **이번 채택 범위 밖의 미실행(`not_run`) 운영·외부 항목:** `Runtimes/knowledgeos/.venv`의 Core `0.21.1` 고정 설치와 `States/Operations/knowledgeos/` 수동 호환성 채택(과거 98개 Work·10개 과거 admitted 바인딩·미해결 3개 unknown·Core `0.20.1` Experience 후보 4개 보존)은 완료되었고 Owner는 여전히 중지 상태입니다([[E_CORE_0211_LIVE_BACKUP]], [[E_CORE_0211_LIVE_RUNTIME]], [[E_CORE_0211_LIVE_STATE]], [[E_CORE_0211_LIVE_VERIFY]]). 기존 온디맨드 중지 정책과 C7 예약 정책은 그대로 유지되며, 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 놓친 예약 슬롯·복구·알림이 실행될 수 있습니다. 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Discord·`HermesTrace` 연동([[E_CORE_0211_LIVE_EXTERNAL]])과 Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]])은 새로운 차단 조건이 아니라 이번 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다.
 
 라이브 KnowledgeOS를 다시 가동한 뒤에 이어서 확인할 중지 이전 실사용 항목은 세 가지입니다.
@@ -23,7 +23,7 @@
 
 - **소스·위키 정렬 완료:** [core-adoption.json](../../config/core-adoption.json)의 Core `0.21.1` 고정값 갱신, `InterOps`(`/interops/*`)의 발신자별 HMAC 인증·카탈로그 기반 `gateway` 전용 접수 우회 차단·신선도·`ResourceReference` 경계 보완, [PROJECT_STATE.md](../../PROJECT_STATE.md) 원장 정산, 고정 컨테이너 추적·린트·집중 테스트, 독립 `Sites` 워크트리 `knowledgeos` 네임스페이스 빌드·`wiki-check`, 일회용 로컬 미리보기 브라우저 확인이 완료되었습니다([[E_CORE_0211_STATIC]], [[E_CORE_0211_RUNTIME]], [[E_CORE_0211_WIKI_ARTIFACT]], [[E_CORE_0211_WIKI_BROWSER]]).
 - **호스트 Runtime 고정 설치 및 수동 State 호환성 채택 완료:** `0o700`/`0o600` 복구 백업(778개 파일 복원 검증)을 만든 뒤 `Runtimes/knowledgeos/.venv`에 `uv sync --frozen --no-dev`로 로컬 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치했고(기존 서드파티 45개 불변), 실제 `States/Operations/knowledgeos/` 778개 파일을 고쳐 쓰지 않고도 복원 사본에서 98개 Work 컴파일 호환성과 0건의 JSON 오류/미결 인텐트를 확인했습니다([[E_CORE_0211_LIVE_BACKUP]], [[E_CORE_0211_LIVE_RUNTIME]], [[E_CORE_0211_LIVE_STATE]], [[E_CORE_0211_LIVE_VERIFY]]).
-- **분리된 미실행 후속 범위:** 메인 `Sites` PR 통합, 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포, C7 놓친 예약 슬롯 정책을 포함한 Owner 기동, 외부 모델·Discord·`HermesTrace` 활성화, Obsidian GUI·물리 기기 확인은 이 채택과 분리된 미실행 후속 범위입니다.
+- **분리된 미실행 후속 범위:** 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포, C7 놓친 예약 슬롯 정책을 포함한 Owner 기동, 외부 모델·Discord·`HermesTrace` 활성화, Obsidian GUI·물리 기기 확인은 이 채택과 분리된 미실행 후속 범위입니다.
 
 ## 별도 실행 근거가 필요한 경로
 
