@@ -23,7 +23,7 @@
 /evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
 /decision id=D_ROLE state=accepted action="Own Experience admission review and promotion while producers keep source records and consumers keep adoption" source=../../Core/docs/OPERATION_AUTHORING.md
 /decision id=D_PLANNED state=accepted action="Keep HermesTrace planned with documents and Core pins until a working receiver slice is implemented" source=user_request
-/decision id=D_PROMOTION_AUTHORITY state=accepted action="Use the hermestrace promotion authority on CapabilityPromotionReceipt defined by Core 0.24.0 when publishing capabilities" source=../../Core/contracts/catalog.json
+/decision id=D_PROMOTION_AUTHORITY state=accepted action="Use the hermestrace promotion authority defined by the pinned Core CapabilityPromotionReceipt when publishing capabilities" source=../../Core/contracts/catalog.json
 /scope id=S_CODE state=out action="Add no source tests container or Runtime before the receiver slice starts"
 /scope id=S_LIVE state=out action="Leave live State Vault service credential and external activation unchanged"
 /handoff state=incomplete action="Specify the receiver slice from Core ReceiverStore promises then implement and test it with OperationKit InterOps framing and confirm compatibility with the KnowledgeOS C9 admit and query_admission requests"

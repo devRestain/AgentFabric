@@ -47,7 +47,7 @@ Out of scope:
 | `Vaults/KnowledgeHub/` | User (canonical) | Notes, attachments, templates, Bases, KnowledgeOS reports and proposals | Backed up through the user's GitHub private repository |
 | `Operations/KnowledgeOS/` | KnowledgeOS | Source, spec, capability catalog, role definitions, scheduled-job declarations, Thin Client, console, tests | Git |
 | `States/Operations/knowledgeos/` | KnowledgeOS | Request receipts, Work records, input snapshots, autofix change log, notice and Experience outboxes, the derived semantic vector index (`semantic/`) | Losable; never the only copy of user knowledge |
-| `Runtimes/knowledgeos/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
+| `Runtimes/knowledgeos-runtime/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
 | Hermes KnowledgeOS profile homes under `States/System/Hermes/` | Host | Per-role model credential reference, skills, memory and sessions; the operations profile's Discord bot token | Host-owned; credentials are never copied |
 
 Principle: **anything the user would miss lives in the Vault.** State holds only operational records. Losing State loses in-flight Work, undo shortcuts and pending notices, never accepted knowledge. Nothing from State, Runtime or Hermes homes is written into the Vault, so none of it is pushed to GitHub.

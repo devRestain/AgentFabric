@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>OBSIDIAN_VAULT_BLUEPRINT.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>82784e238d4b391b68247390328e6de255e540f28b5ae0299bbc6813fb268714</code></p><pre><code><span id="knowledgeos-blueprint"></span># KnowledgeOS Blueprint
+<p>SHA-256 <code>cdf25df4f788ff268316e0014aeb73d4d9fc70e89f72937ec8cc8577ddbaff30</code></p><pre><code><span id="knowledgeos-blueprint"></span># KnowledgeOS Blueprint
 
 KnowledgeOS turns the ideas and notes the user writes freely in the KnowledgeHub Vault into reusable, findable knowledge and uses that accumulated knowledge to strengthen the user&#x27;s thinking. This document is the system contract: surfaces, the execution organization, the Vault data model, effect rules, AgentFabric Core conformance and engineering constraints. The user-facing intent is [USER_FEATURE_SPEC.md](USER_FEATURE_SPEC.md); per-capability behavior and acceptance examples are in [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
@@ -53,7 +53,7 @@ Out of scope:
 | `Vaults/KnowledgeHub/` | User (canonical) | Notes, attachments, templates, Bases, KnowledgeOS reports and proposals | Backed up through the user&#x27;s GitHub private repository |
 | `Operations/KnowledgeOS/` | KnowledgeOS | Source, spec, capability catalog, role definitions, scheduled-job declarations, Thin Client, console, tests | Git |
 | `States/Operations/knowledgeos/` | KnowledgeOS | Request receipts, Work records, input snapshots, autofix change log, notice and Experience outboxes, the derived semantic vector index (`semantic/`) | Losable; never the only copy of user knowledge |
-| `Runtimes/knowledgeos/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
+| `Runtimes/knowledgeos-runtime/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
 | Hermes KnowledgeOS profile homes under `States/System/Hermes/` | Host | Per-role model credential reference, skills, memory and sessions; the operations profile&#x27;s Discord bot token | Host-owned; credentials are never copied |
 
 Principle: **anything the user would miss lives in the Vault.** State holds only operational records. Losing State loses in-flight Work, undo shortcuts and pending notices, never accepted knowledge. Nothing from State, Runtime or Hermes homes is written into the Vault, so none of it is pushed to GitHub.

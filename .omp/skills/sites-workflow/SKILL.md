@@ -37,8 +37,8 @@ grants no additional authority.
 ## 2. Generate and verify
 
 `Sites/` builds and verifies directly with host Python 3.12+ standard library
-and `OperationKit/src` without Docker. `build_sites.py` resolves sibling
-components from the monorepo root directly.
+and `OperationKit/src` without Docker. `build_sites.py` resolves
+components from the repository root directly.
 
 Regenerate for input, metadata, or shared publication changes (authored Operation
 wiki `_source/*.md` is a publication input, not exempt). Choose Operation-scoped

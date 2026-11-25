@@ -34,7 +34,7 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 
 - 이 디렉터리(`Operations/KnowledgeOS/`)는 AgentFabric 모노레포 안의 KnowledgeOS 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
 - State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 KnowledgeOS 소유자가 선택한 로컬 정책에 따라 별도 로그인·토큰 없이 loopback(`127.0.0.1`)에만 바인딩하며, 문서 작업은 Obsidian 네이티브 경계에 두고 `frontend/` 브라우저 관리 콘솔은 선택 표면으로 유지합니다.
-- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`에 고정된 Core 릴리스를 따릅니다. 호스트 Runtime(`Runtimes/knowledgeos/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
+- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`에 고정된 Core 릴리스를 따릅니다. 호스트 Runtime(`Runtimes/knowledgeos-runtime/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
 - 다른 Operation과의 InterOps 요청·수신은 기반 역할 이름만으로 자동 허용되지 않으며, 발신 측의 명시적 `INTEROP_REQUEST` 권한, 발신자별 `0600` 자격 증명 서명 인증, 수신 측의 Gateway 허용이 모두 있을 때만 처리합니다.
 - 실행 기록과 결과는 Temporal 서버에 보존되지만, Work의 소유와 판단은 KnowledgeOS가 가집니다.
 - 작업 조정 상태의 유일한 원본 원장은 `Core/docs/OPERATION_STATE.md` 기준의 [PROJECT_STATE.md](PROJECT_STATE.md)이며, 별도 상태 문서를 추가하지 않습니다.
@@ -97,7 +97,7 @@ M1의 세 단축어는 `KOS 캡처`, `KOS Pull`, `KOS Push`입니다. 별도 음
 
 위키는 휴대폰 브라우저에서도 읽을 수 있습니다. 좁은 화면에서는 검색창이 별도 줄을 쓰고 본문은 화면 폭에 맞춥니다. 넓은 표·코드는 영역 안에서 가로 스크롤하며, 그림은 **그림 크게 보기 / 그림 전체 보기**로 전환합니다.
 
-접속은 Sites의 ExOps 정적 서버와 서버 측 **Tailscale Serve의 비공개 tailnet HTTPS**를 사용합니다. 정확한 컨테이너 실행·Host 설정·`tailscale serve --bg http://127.0.0.1:8766` 안내는 [Sites README](../../Sites/README.md)에 있습니다. 이 작업은 Serve나 네트워크를 활성화하지 않으며 Funnel·공개 인터넷·Owner API 노출을 포함하지 않습니다. 원문 근거는 Sites 안의 명시적 선별 사본으로 연결하므로 저장소 전체를 제공할 필요가 없습니다.
+접속은 Sites의 ExOps 정적 서버와 서버 측 **Tailscale Serve의 비공개 tailnet HTTPS**를 사용합니다. 정확한 컨테이너 실행·`tailscale serve --bg http://127.0.0.1:8766` 안내는 [OperationKit README](../../OperationKit/README.md)에, 호스트 인프라 프로비저닝은 [Host README](../../Host/README.md)에, 정적 사이트 제공(`make -C Sites serve`)은 [Sites README](../../Sites/README.md)에 있습니다. 이 작업은 Serve나 네트워크를 활성화하지 않으며 Funnel·공개 인터넷·Owner API 노출을 포함하지 않습니다. 원문 근거는 Sites 안의 명시적 선별 사본으로 연결하므로 저장소 전체를 제공할 필요가 없습니다.
 
 ### 기능 검증과 Owner 실행
 
@@ -107,10 +107,10 @@ M1의 세 단축어는 `KOS 캡처`, `KOS Pull`, `KOS Push`입니다. 별도 음
 make test TESTS="$(make -s trace-check | tail -n 1)"
 ```
 
-호스트 Runtime(`Runtimes/knowledgeos/.venv`)을 Core 고정값과 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
+호스트 Runtime(`Runtimes/knowledgeos-runtime/.venv`)을 Core 고정값과 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
 
 ```sh
-UV_PROJECT_ENVIRONMENT=/path/to/Runtimes/knowledgeos/.venv \
+UV_PROJECT_ENVIRONMENT=/path/to/Runtimes/knowledgeos-runtime/.venv \
   uv sync --project /path/to/Operations/KnowledgeOS --frozen --no-dev
 ```
 
@@ -134,7 +134,7 @@ knowledgeos install service --config owner.json [--dry-run]   # Owner LaunchAgen
 {
   "vault": "/path/to/KnowledgeHub",
   "state": "/path/to/States/Operations/knowledgeos",
-  "runtime": "/path/to/Runtimes/knowledgeos",
+  "runtime": "/path/to/Runtimes/knowledgeos-runtime",
   "settings": {"runtime": {"address": "127.0.0.1:7233", "namespace": "default"}}
 }
 ```

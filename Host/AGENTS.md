@@ -1,6 +1,6 @@
 # Host Provisioning
 
-`Host/` is a top-level sibling of `Core/` in the repository map. It is not part of the Core seed or Core's release manifest.
+`Host/` is the top-level host-provisioning directory in the repository map, separate from the `Core/` seed and Core's release manifest.
 
 ## Contents
 
