@@ -7,7 +7,6 @@ import hashlib
 import html
 import importlib.util
 import json
-import os
 import posixpath
 import re
 import sys
@@ -22,6 +21,7 @@ from operationkit.wiki import (
 from site_checks import Parsed, REMOTE_JS, SCHEME, css_loads_remote, normalize
 
 ROOT = Path(__file__).resolve().parent
+FABRIC_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "sites.json"
 EXPORT_MANIFEST = "export-manifest.json"
 _OP_ID = re.compile(r"[a-z][a-z0-9-]*")
@@ -133,7 +133,7 @@ def configuration(entry: dict, fabric_root: Path) -> WikiConfig:
     validate_entry(entry, operation_id)
     operation_root = bounded(fabric_root, entry["source_root"])
     if not operation_root.is_dir():
-        raise BuildError(f"{operation_id}: owner source checkout not found: {operation_root}")
+        raise BuildError(f"{operation_id}: owner source directory not found: {operation_root}")
     source_path = bounded(ROOT, entry["wiki_source"]["path"])
     public_sources = tuple(entry["public_sources"])
     for relative in public_sources:
@@ -278,7 +278,7 @@ def _validate_html_documents(parsed: dict[str, Parsed], available: set[str] | di
 
 
 def check_published(operation: str | None = None) -> tuple[list[str], int, list[str]]:
-    """Verify committed publication artifacts and manifests without requiring owner source checkouts."""
+    """Verify published artifacts and manifests without requiring local Operation source."""
     manifest = load_manifest()
     registered = manifest["operations"]
     if operation is not None and operation not in registered:
@@ -364,61 +364,50 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fabric-root", type=Path, default=os.environ.get("AGENTFABRIC_ROOT"),
-                        help="explicit AgentFabric checkout for approved owner code/spec exports")
+    parser.add_argument("--fabric-root", type=Path, default=None,
+                        help="override AgentFabric root (defaults to monorepo root)")
     parser.add_argument("--operation", help="build/check only this Operation namespace")
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--require-sources", action="store_true",
-                        help="fail --check if any selected Operation's owner source_root is absent")
     args = parser.parse_args(argv)
-    if not args.check and args.fabric_root is None:
-        parser.error("--fabric-root or AGENTFABRIC_ROOT is required for make build")
+    fabric_root = (args.fabric_root or FABRIC_ROOT).resolve()
     try:
         if args.check:
             failures, published_count, selected = check_published(args.operation)
             checked_sources: list[str] = []
-            skipped_sources: list[str] = []
-            if args.fabric_root is not None:
-                fabric_root = args.fabric_root.resolve()
-                for op in selected:
-                    entry = load_entry(op)
-                    op_root = bounded(fabric_root, entry["source_root"])
-                    if op_root.is_dir():
-                        checked_sources.append(op)
-                    else:
-                        skipped_sources.append(op)
-                        if args.require_sources:
-                            failures.append(f"{op}: owner source checkout not found: {op_root}")
-                if not failures and checked_sources:
-                    if args.operation is None and not skipped_sources:
-                        outputs, _, configs = build(fabric_root, None)
+            published_only: list[str] = []
+            for op in selected:
+                entry = load_entry(op)
+                op_root = bounded(fabric_root, entry["source_root"])
+                if op_root.is_dir():
+                    checked_sources.append(op)
+                else:
+                    published_only.append(op)
+            if not failures and checked_sources:
+                if args.operation is None and not published_only:
+                    outputs, _, configs = build(fabric_root, None)
+                    failures.extend(check(outputs, configs))
+                else:
+                    for op in checked_sources:
+                        outputs, _, configs = build(fabric_root, op)
                         failures.extend(check(outputs, configs))
-                    else:
-                        for op in checked_sources:
-                            outputs, _, configs = build(fabric_root, op)
-                            failures.extend(check(outputs, configs))
-            elif args.require_sources:
-                failures.append("--require-sources requires --fabric-root or AGENTFABRIC_ROOT")
             if failures:
                 print("\n".join(failures), file=sys.stderr)
                 return 1
-            if checked_sources and not skipped_sources:
+            if checked_sources and not published_only:
                 source_note = f"source freshness verified for {', '.join(checked_sources)}"
             elif checked_sources:
                 source_note = (
                     f"source freshness verified for {', '.join(checked_sources)}; "
-                    f"skipped absent checkouts: {', '.join(skipped_sources)}"
+                    f"published-only (no local source): {', '.join(published_only)}"
                 )
-            elif skipped_sources:
-                source_note = f"source freshness skipped (absent checkouts: {', '.join(skipped_sources)})"
             else:
-                source_note = "source freshness skipped (no --fabric-root)"
+                source_note = f"published-only (no local source): {', '.join(published_only)}"
             print(
                 f"sites-check: {len(selected)} Operations, {published_count} published files; "
                 f"manifests, SHA-256, links and local assets checked ({source_note})"
             )
             return 0
-        outputs, owners, configs = build(args.fabric_root.resolve(), args.operation)
+        outputs, owners, configs = build(fabric_root, args.operation)
         manifests = [relative for relative in outputs if relative.endswith(EXPORT_MANIFEST)]
         for relative_manifest in manifests:
             old = bounded(ROOT, relative_manifest)

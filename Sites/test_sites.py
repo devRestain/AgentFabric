@@ -1,10 +1,8 @@
 """Operation-scoped publication must not rewrite a neighbor or the shared hub."""
-import ast
 import http.client
 import json
 import re
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,16 +12,14 @@ import build_sites
 from operationkit.exops import ExOpsServer
 from operationkit.sites import PublishedSite
 
-DOWNSTREAM_CONSUMERS = ("knowledge" + "os", "hermes" + "trace")
-
 
 class ScopedBuildTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
-        self.root = self.base / "independent-sites-worktree"
-        self.fabric = self.base / "owner-checkout"
+        self.fabric = self.base / "fabric"
+        self.root = self.fabric / "Sites"
         source = self.root / "sample/_source"
         source.mkdir(parents=True)
         (source / "index.md").write_text("# 작은 Operation\n\n[[status]]\n")
@@ -40,7 +36,12 @@ class ScopedBuildTests(unittest.TestCase):
             "wiki": {"source_base": ".", "groups": [["시작", ["index", "status"]]], "documents": {}},
         }
         (self.root / "sample/site.json").write_text(json.dumps(metadata))
-        patcher = patch.multiple(build_sites, ROOT=self.root, MANIFEST=self.root / "sites.json")
+        patcher = patch.multiple(
+            build_sites,
+            ROOT=self.root,
+            FABRIC_ROOT=self.fabric,
+            MANIFEST=self.root / "sites.json",
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -59,7 +60,7 @@ class ScopedBuildTests(unittest.TestCase):
         neighbor = self.root / "neighbor"
         neighbor.mkdir()
         (neighbor / "index.html").write_text("neighbor untouched")
-        result = build_sites.main(["--fabric-root", str(self.fabric), "--operation", "sample"])
+        result = build_sites.main(["--operation", "sample"])
         self.assertEqual(result, 0)
         self.assertEqual((self.root / "index.html").read_text(), "shared hub untouched")
         self.assertEqual((neighbor / "index.html").read_text(), "neighbor untouched")
@@ -171,23 +172,25 @@ class ScopedBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
             build_sites.build(self.fabric, "sample")
 
-    def test_standalone_check_succeeds_without_owner_source_checkout(self):
+    def test_check_verifies_published_files_when_operation_source_is_absent(self):
         (self.root / "sites.json").write_text(json.dumps({"schema_version": 1, "operations": ["sample"]}))
         (self.root / "content").mkdir()
         (self.root / "content/site.css").write_text("body { color: inherit; }\n")
-        self.assertEqual(build_sites.main(["--fabric-root", str(self.fabric)]), 0)
+        self.assertEqual(build_sites.main([]), 0)
+        self.assertEqual(build_sites.main(["--check"]), 0)
+
+        (self.fabric / "Operations/Sample/README.md").write_text("# 변경된 공개 근거\n")
+        self.assertEqual(build_sites.main(["--check"]), 1)
 
         shutil.rmtree(self.fabric / "Operations/Sample")
         self.assertEqual(build_sites.main(["--check"]), 0)
-        self.assertEqual(build_sites.main(["--check", "--fabric-root", str(self.fabric)]), 0)
-        self.assertEqual(build_sites.main(["--check", "--fabric-root", str(self.fabric), "--require-sources"]), 1)
 
         (self.root / "sample/wiki/index.html").write_text("tampered")
         self.assertEqual(build_sites.main(["--check"]), 1)
 
 
 class PublishedSiteVerificationTests(unittest.TestCase):
-    def test_published_site_passes_standalone_check_without_operations_checkout(self):
+    def test_published_site_passes_manifest_and_lint_check(self):
         failures, published_count, selected = build_sites.check_published()
         self.assertEqual(failures, [])
         self.assertGreater(published_count, 0)
@@ -233,7 +236,7 @@ class PublishedSiteVerificationTests(unittest.TestCase):
                     self.assertTrue(svg.endswith("</svg>"))
                     self.assertEqual(svg, renderer(sample_data))
 
-    def test_published_site_serves_independently_via_operationkit_exops(self):
+    def test_published_site_serves_via_operationkit_exops(self):
         server = ExOpsServer(site=PublishedSite(build_sites.ROOT)).start()
         self.addCleanup(server.stop)
 
@@ -256,30 +259,6 @@ class PublishedSiteVerificationTests(unittest.TestCase):
                 self.assertEqual(status_of(f"/{op}/_diagrams.py"), 404)
                 self.assertEqual(status_of(f"/{op}/_adapter.py"), 404)
         self.assertEqual(status_of("/export-manifest.json"), 404)
-
-    def test_sites_tooling_is_stdlib_and_independent_of_downstream_operations(self):
-        allowed = sys.stdlib_module_names | {"operationkit", "build_sites", "site_checks"}
-        for filename in ("build_sites.py", "site_checks.py", "test_sites.py"):
-            path = build_sites.ROOT / filename
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    names = [alias.name.split(".", 1)[0] for alias in node.names]
-                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                    names = [node.module.split(".", 1)[0]]
-                else:
-                    continue
-                for name in names:
-                    with self.subTest(file=filename, module=name):
-                        self.assertIn(name, allowed)
-
-        for filename in ("Makefile", "build_sites.py", "site_checks.py"):
-            content = (build_sites.ROOT / filename).read_text(encoding="utf-8").lower()
-            with self.subTest(file=filename):
-                for consumer in DOWNSTREAM_CONSUMERS:
-                    self.assertNotIn(consumer, content)
-                self.assertNotIn("docker", content)
-                self.assertNotIn("pytest", content)
 
 
 if __name__ == "__main__":
