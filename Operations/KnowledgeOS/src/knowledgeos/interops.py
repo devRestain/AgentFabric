@@ -1,4 +1,4 @@
-"""References-only Experience transport to the actual HermesTrace Unix adapter.
+"""References-only Experience transport to an authenticated Unix InterOps receiver.
 
 Learning owns eligibility and durable outbox transitions. A dispatched request is never
 replayed automatically: recovery queries its original effective request digest.
@@ -7,7 +7,6 @@ replayed automatically: recovery queries its original effective request digest.
 from __future__ import annotations
 
 import json
-import os
 import re
 import socket
 from pathlib import Path
@@ -59,11 +58,15 @@ def status(owner) -> str:
         return "unreachable"
 
 
+def _core_root(owner) -> Path:
+    return owner.config.root.parents[1] / "Core"
+
+
 def _profile(owner) -> tuple[dict, dict, dict]:
     """Bind catalog/schema metadata to the Operation's exact selected Core release."""
     selected = pins(owner.config.root)
     adoption = json.loads((owner.config.root / "config" / "core-adoption.json").read_text(encoding="utf-8"))
-    root = Path(os.environ.get("KNOWLEDGEOS_CORE_ROOT") or owner.config.root.parents[1] / "Core")
+    root = _core_root(owner)
     manifest_path = root / "release/manifest.json"
     if manifest_path.is_symlink():
         raise ValueError("InterOps Core manifest differs from KnowledgeOS adoption")

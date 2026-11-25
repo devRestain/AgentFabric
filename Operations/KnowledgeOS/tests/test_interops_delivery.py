@@ -501,5 +501,7 @@ def test_LRN_interops_refuses_mismatched_core_manifest(make_kos, vault, tmp_path
     }
     (fake_core / "release/manifest.json").write_bytes(canonical(fake_manifest))
     monkeypatch.setenv("KNOWLEDGEOS_CORE_ROOT", str(fake_core))
+    assert interops._core_root(kos.owner) == kos.owner.config.root.parents[1] / "Core"
+    monkeypatch.setattr(interops, "_core_root", lambda _owner: fake_core)
     with pytest.raises(ValueError, match="differs from KnowledgeOS adoption"):
         interops.prepare(kos.owner, entry)
