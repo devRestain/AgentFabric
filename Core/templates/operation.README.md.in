@@ -12,7 +12,7 @@ Durable Work를 채택하면 WorkSpec 수락, 제한된 Manager의 순차 Graph 
 
 AgentFabric monorepo의 `Sites/` HTML 디렉토리에서 `/`는 전체 AgentFabric hub, `/@OPERATION_ID@/`는 landing, `/@OPERATION_ID@/wiki/`는 필수 초보자 친화 기술 wiki다. 이 Operation은 목적, source map, 입력·처리·출력, source/spec 참조, 실제 구현과 계획, 접근 가능한 시각 설명을 소유한다. usage/status/console은 선택 사항이며 실제 구현된 것만 안내한다. Sites는 owner ExOps가 승인한 export를 표시하며 canonical State나 효과를 소유하지 않는다. 제어가 있으면 기존 ExOps admission/journal을 재사용한다. 상태 화면은 stale/unavailable 관찰과 접수·적용·unknown 결과를 구분한다.
 
-Wiki·화면의 canonical 작성 원본은 `Sites/@OPERATION_ID@/_source` 안에 둔다. 이 Operation은 논리적 내용 소유권과 domain 코드·spec을 유지하며 별도 wiki 원본을 중복 관리하지 않는다. 변경은 루트 `AGENTS.md`의 Git workflow를 따른다. 제한된 source/spec 참조 또는 승인 export로 해당 Operation의 화면만 build하며 매 편집마다 다른 site/global hub를 재작성하지 않는다. Hub build는 별도 명시 작업이며 push·merge 자동화는 제공하지 않는다. monorepo 밖에서 유지하는 Operation도 같은 계약으로 참여한다.
+Wiki·화면의 canonical 작성 원본은 `Sites/@OPERATION_ID@/_source` 안에 둔다. 이 Operation은 논리적 내용 소유권과 domain 코드·spec을 유지하며 별도 wiki 원본을 중복 관리하지 않는다. 변경은 루트 `AGENTS.md`의 Git workflow를 따른다. 제한된 source/spec 참조 또는 승인 export로 해당 Operation의 화면만 build하며 매 편집마다 다른 site/global hub를 재작성하지 않는다. Hub build는 별도 명시 작업이며 push·merge 자동화는 제공하지 않는다.
 
 각 Operation은 host private binding으로 자격 증명과 연결을 제공받는 전용 outbound Discord bot 하나를 갖는다. 재개 필요와 승인 필요 알림은 이 bot이 보내고, 실제 결정은 승인된 Web 또는 native 제어 경로에서 한다. Discord에는 결정 권한이 없다. Routing, content 정책, 전달 의도와 결과는 이 Operation이 소유하며 전송 접수는 사람의 결정이 아니다.
 

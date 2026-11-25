@@ -6,7 +6,7 @@ Core는 AgentFabric의 **seed**다. 모든 Operation은 Core의 구조에서 공
 
 ## Operation 만들기와 검사
 
-저장소 루트에서 실행한다. 만드는 구조의 정의는 catalog의 `seed_profile.operation_structure`가 소유한다.
+저장소 루트에서 실행한다. 만드는 구조의 정의는 catalog의 `seed_profile.operation_structure`가 소유한다. 세 명령 모두 먼저 Core release를 검증하고, payload와 manifest가 다르면 중단한다.
 
 ```sh
 python3 Core/tools/seed.py new <OperationName> [--id <operation_id>]
@@ -16,8 +16,8 @@ python3 Core/tools/seed.py pin <OperationName>
 
 | 명령 | 하는 일 |
 |---|---|
-| `new` | Core release를 확인한 뒤 `Operations/<OperationName>/`의 README·AGENTS·PROJECT_STATE·`config/core-adoption.json`과 `Sites/<operation_id>/`의 최소 landing/wiki 원고를 만들고 `Sites/sites.json`에 등록한다. 이미 있는 것은 덮어쓰지 않는다 |
-| `check` | 읽기 전용. 필수 파일, 상태 원장, Core pin, Sites 연결, 금지 파일을 검사한다. 이름을 생략하면 모든 Operation과 Sites 등록을 검사한다 |
+| `new` | `Operations/<OperationName>/`의 README·AGENTS·PROJECT_STATE·`config/core-adoption.json`과 `Sites/<operation_id>/`의 최소 landing/wiki 원고를 만들고 `Sites/sites.json`에 등록한다. 이미 있는 것은 덮어쓰지 않는다 |
+| `check` | 읽기 전용. 필수 파일, 상태 원장, 현재 release와 같은 Core pin, Sites 연결(등록 id마다 소유 Operation 하나), 금지 파일을 검사한다. 이름을 생략하면 모든 Operation과 Sites 등록을 검사한다 |
 | `pin` | 한 Operation의 Core pin을 현재 release로 다시 채택한다. 소유자 검토 뒤에 실행하며 live State나 Runtime을 바꾸지 않는다 |
 
 `new`는 코드·빌드 도구·State·Runtime·Vault를 만들지 않고 Sites 출력도 생성하지 않는다. 이어서 `make -C Sites build`를 실행한다.
@@ -53,7 +53,7 @@ Capsule의 9개 논리 기능은 identity/manifest, domain, control/evaluation, 
 
 [Operation 작성 지침](docs/OPERATION_AUTHORING.md)에서 직접적인 사용자 요청과 작은 domain 결과부터 시작한다. 가장 작은 사용 가능한 owner workflow를 만들고, 실제 trust/effect 경계에서 필요한 검사를 적용한다. 관계없는 전역 준비 상태나 과거 완료 계획으로 일상 사용을 막지 않는다. [실행 모델](docs/EXECUTION_MODEL.md), [ExOps Gateway 계약](docs/EXOPS_GATEWAY.md), [공통 포트](docs/COMMON_PORTS.md), [48개 스키마](schemas/AGENTS.md), [seed 템플릿](templates/README.md)을 선택하고 [manifest](release/manifest.json)의 정확한 버전과 digest를 사용한다.
 
-현재 Core·catalog·schema·reference binding pin은 `0.23.0`이다. 알 수 없는 major와 exact digest 불일치는 거부하며, 새 release는 기존 Operation의 채택·State pin을 자동으로 바꾸지 않는다.
+현재 Core·catalog·schema pin은 `0.24.0`이다(catalog의 Python binding 항목도 같은 번호를 쓰지만 유지 중인 참조 binding은 없다). 알 수 없는 major와 exact digest 불일치는 거부한다. monorepo의 모든 Operation pin은 현재 release와 같아야 하므로, Core를 바꾸는 변경은 같은 변경 안에서 `seed.py pin`으로 다시 채택한다. release와 pin은 소유자의 State pin을 자동으로 바꾸지 않는다.
 
 [공통 온톨로지](ontology/README.md)는 semantic package `0.7.1`의 43개 용어·12개 관계·10개 의미 차원을 드러낸다. 원본은 catalog 하나이며 `ontology/common.generated.json`은 생성 표현이다. Operation은 자기 `Ontology/`에서 기존 registry를 참조하며 도메인 정의를 작성하고, 실제 package·정렬 채택과 진행은 해당 소유자가 기록한다.
 
@@ -67,7 +67,7 @@ ExOps의 ingress·bind·노출·인증은 owner가 선택한다. 안전한 local
 
 현재 선택한 Sites 배포 방식은 server의 local upstream → Tailscale Serve → private tailnet이다. Tailscale 접근 경계를 쓰며 추가 로그인/token framework는 의무가 아니다. Funnel이나 자동 외부 공개는 포함하지 않는다. 이 계약 설명만으로 실제 Serve 실행을 주장하지 않는다.
 
-monorepo의 `OperationKit/` 디렉토리는 선택적 공용 ExOps/wiki 구현을 소유한다. Core를 읽는 데 설치할 패키지는 없고, policy·domain adapter·내용·채택은 각 Operation이 소유한다. monorepo 밖에서 유지하는 Operation도 같은 계약으로 참여한다.
+monorepo의 `OperationKit/` 디렉토리는 선택적 공용 ExOps/wiki 구현을 소유한다. Core를 읽는 데 설치할 패키지는 없고, policy·domain adapter·내용·채택은 각 Operation이 소유한다.
 
 공용 Discord transport는 Operation마다 서로 다른 outbound bot identity를 private host 설정으로 연결한다. Host는 token·connection·rate limit을, Operation은 routing·공개 정책·durable notice intent·결과를 소유한다. 알림은 admitted Web/native 제어로 연결하며 message·reaction·button·방문은 결정을 적용하지 않는다. 모든 인증된 Operation은 sender의 명시적 `INTEROP_REQUEST` 범위와 recipient 승인을 받아 요청할 수 있다. KnowledgeOS·HermesTrace·ExecutiveOffice는 설명적인 routing 역할일 뿐 권한을 주지 않는다. Experience 수신·검토를 맡을 HermesTrace는 계획 단계의 Operation이며, ExecutiveOffice는 아직 Operation이 없는 예약 identity다. 목적·범위·expiry·correlation·payload/digest·exact pin과 one-hop 제한, Experience 경계는 유지한다. 표준 제출 대상도 양쪽 owner policy로 정한다.
 
@@ -88,7 +88,7 @@ Host는 Temporal Service·PostgreSQL과 제한된 transport를, Operation은 Wor
 
 유지되는 상세 이력은 최신 100개, 미처리 요청과 dedupe는 12시간을 기본으로 한다. 필요한 active state와 미해결 효과의 최소 identity/digest/fence는 owner가 해결할 때까지 보존한다. 이 정책은 자유로운 `Tmp/` 초안에 일괄 적용하는 보존 규칙이 아니다.
 
-Core release는 저장소 루트에서 `python3 Core/tools/release.py`로 검증한다. 도구와 템플릿을 포함해 payload byte가 바뀌면 버전을 올린 뒤 `--write`로 manifest를 고정하고, 각 Operation이 `seed.py pin`으로 다시 채택한다. 도구의 test는 `python3 -B -m unittest discover -s Core/tools -v`로 임시 복사본에서 실행한다. schema·ontology generator와 참조 구현은 현재 유지하지 않는다. Operation 작성과 무관한 실험·초안·중간 검증은 `Tmp/`에 두며 추적 파일에서 참조하지 않는다. 실제 설치·실행·migration·외부 서비스·다른 host 운영은 해당 작업의 증거가 필요하다.
+Core release는 저장소 루트에서 `python3 Core/tools/release.py`로 검증한다. 도구와 템플릿을 포함해 payload byte가 바뀌면 `python3 Core/tools/release.py bump <version>`으로 버전 pin을 올리고 `--write`로 manifest를 고정한 뒤, 같은 변경 안에서 각 Operation을 `seed.py pin`으로 다시 채택한다. 숨김 파일과 `__pycache__`는 release에 들어가지 않는다. 도구의 test는 `python3 -B -m unittest discover -s Core/tools -v`로 임시 복사본에서 실행한다. schema·ontology generator와 참조 구현은 현재 유지하지 않는다. Operation 작성과 무관한 실험·초안·중간 검증은 `Tmp/`에 두며 추적 파일에서 참조하지 않는다. 실제 설치·실행·migration·외부 서비스·다른 host 운영은 해당 작업의 증거가 필요하다.
 
 현재 adoption은 owner 증거로 판단한다. active/unresolved pin에 필요한 artifact와 역사적 증거는 보존하되 과거 계획을 새 실행 권한으로 사용하지 않는다.
 

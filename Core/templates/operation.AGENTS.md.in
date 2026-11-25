@@ -14,7 +14,7 @@
 - Publish `/@OPERATION_ID@/` and `/@OPERATION_ID@/wiki/` through owner ExOps exports; the global `/` hub links registered Operations.
 - Explain purpose, source map, inputs/processing/outputs, source/specification references, actual versus planned behavior, and accessible visuals in the wiki.
 - Author canonical presentation/wiki content in `Sites/@OPERATION_ID@/_source`, not an Operation-local duplicate wiki; retain domain source/specifications and logical content ownership here.
-- Change source and Sites content under the root AGENTS.md Git workflow; an Operation maintained outside the monorepo participates through the same contracts.
+- Change source and Sites content under the root AGENTS.md Git workflow.
 - Build only this Operation from bounded source/specification references or owner exports; do not rewrite other sites or the global hub.
 - Select ExOps ingress, exposure, audience and authentication explicitly, using safe local defaults and no silent public bind; automatically apply mode-appropriate Host/Origin/JSON/CSRF protections with no implicit CORS.
 - Never substitute authentication for current target authorization; Sites owns neither canonical State nor effects, and every control reuses owner ExOps admission/journal.
@@ -29,7 +29,7 @@
 ## Use the contracts
 
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work.
-- Keep the exact Core pins in `config/core-adoption.json`; adopt a new Core release only by owner decision with `python3 Core/tools/seed.py pin @OPERATION_NAME@`.
+- Keep the exact Core pins in `config/core-adoption.json` equal to the current release: adopt a new Core release with `python3 Core/tools/seed.py pin @OPERATION_NAME@` in the change that introduces it. Pinning changes no live State or Runtime.
 - Keep one root `PROJECT_STATE.md` as this Operation's sole authored coordination truth under Core `docs/OPERATION_STATE.md`; use existing goals/handoff, decisions/scope, acceptance/evidence and blockers instead of mandatory parallel ledgers.
 - Keep evidence artifacts optional and referenced; any status projection is generated/read-only with source, source_revision, observed_at and availability, never another authored status authority.
 - Keep specifications as behavior, AGENTS as instructions, README/wiki as explanation and durable runtime State as separate domain/execution authority.

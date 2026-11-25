@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,10 +57,17 @@ def core_release() -> tuple[dict, dict[str, str]]:
     return structure, {name: values[name] for name in structure["adoption"]["pins"]}
 
 
+def substitute(value, values: dict[str, str]):
+    """Replace @NAME@ placeholders in a string or in a nested object's strings."""
+    if isinstance(value, dict):
+        return {key: substitute(item, values) for key, item in value.items()}
+    for name, replacement in values.items():
+        value = value.replace(f"@{name.upper()}@", replacement)
+    return value
+
+
 def render(template: str, values: dict[str, str]) -> bytes:
-    text = (CORE / "templates" / template).read_text(encoding="utf-8")
-    for name, value in values.items():
-        text = text.replace(f"@{name.upper()}@", value)
+    text = substitute((CORE / "templates" / template).read_text(encoding="utf-8"), values)
     left = sorted(set(PLACEHOLDER_RE.findall(text)))
     if left:
         sys.exit(f"seed: template {template} has unknown placeholders {', '.join(left)}")
@@ -67,6 +75,8 @@ def render(template: str, values: dict[str, str]) -> bytes:
 
 
 def operation_names() -> list[str]:
+    if not OPERATIONS.is_dir():
+        sys.exit("seed: Operations/ is missing from the repository")
     return sorted(p.name for p in OPERATIONS.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
@@ -84,14 +94,26 @@ def project_id(operation: Path) -> str | None:
 def registered_ids(structure: dict) -> tuple[Path, dict, list[str]]:
     registration = structure["registration"]
     path = REPO_ROOT / registration["path"]
-    data = read_json(path)
-    return path, data, data[registration["list"]]
+    try:
+        data = read_json(path)
+    except (OSError, ValueError) as error:
+        sys.exit(f"seed: {registration['path']}: {error}")
+    registered = data.get(registration["list"]) if isinstance(data, dict) else None
+    if not isinstance(registered, list) or not all(isinstance(each, str) for each in registered):
+        sys.exit(f"seed: {registration['path']} must be an object "
+                 f"whose {registration['list']!r} is a list of ids")
+    return path, data, registered
 
 
 def replace_file(path: Path, content: bytes) -> None:
-    temporary = path.with_name(f".{path.name}.seed-tmp")
+    """Replace a file atomically through a unique sibling, keeping its mode."""
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
     try:
-        temporary.write_bytes(content)
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(content)
+        temporary.chmod(mode)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -99,7 +121,8 @@ def replace_file(path: Path, content: bytes) -> None:
 
 def new(name: str, operation_id: str | None) -> int:
     structure, pins = core_release()
-    operation_id = operation_id or name.lower()
+    if operation_id is None:
+        operation_id = name.lower()
     if not re.fullmatch(structure["name_pattern"], name):
         sys.exit(f"seed: OperationName {name!r} must match {structure['name_pattern']}")
     if not re.fullmatch(structure["id_pattern"], operation_id):
@@ -182,37 +205,42 @@ def check_adoption(operation: Path, structure: dict, pins: dict[str, str]) -> li
 
 def check_site(name: str, operation_id: str, structure: dict, registered: list[str]) -> list[str]:
     failures = []
-    if operation_id not in registered:
-        failures.append(f"id {operation_id} is not registered in {structure['registration']['path']}")
+    registry = structure["registration"]["path"]
+    count = registered.count(operation_id)
+    if count == 0:
+        failures.append(f"id {operation_id} is not registered in {registry}")
+    elif count > 1:
+        failures.append(f"id {operation_id} is registered {count} times in {registry}")
     site = SITES / operation_id
     for item in structure["site_files"]:
         if not (site / item["path"]).is_file():
             failures.append(f"missing Sites/{operation_id}/{item['path']}")
+    linkage = structure["site_linkage"]
+    descriptor = linkage["descriptor"]
+    expected = substitute(linkage["required_values"],
+                          {"operation_id": operation_id, "operation_name": name})
     try:
-        entry = read_json(site / "site.json")
-        expected = {
-            "id": operation_id,
-            "owner": operation_id,
-            "source_root": f"Operations/{name}",
-            "wiki_source": {"path": f"{operation_id}/_source"},
-        }
-        failures.extend(f"Sites/{operation_id}/site.json: {key} must be {value!r}"
+        entry = read_json(site / descriptor)
+        failures.extend(f"Sites/{operation_id}/{descriptor}: {key} must be {value!r}"
                         for key, value in expected.items() if entry.get(key) != value)
     except FileNotFoundError:
         pass  # already reported as missing
     except (OSError, ValueError, AttributeError) as error:
-        failures.append(f"Sites/{operation_id}/site.json: {error}")
+        failures.append(f"Sites/{operation_id}/{descriptor}: {error}")
     return failures
 
 
 def check_operation(name: str, structure: dict, pins: dict[str, str],
                     registered: list[str], ids: dict[str, str | None]) -> list[str]:
     operation = OPERATIONS / name
+    seeded = [item["path"] for item in structure["operation_files"]]
+    missing = [path for path in seeded if not (operation / path).is_file()]
+    if len(missing) == len(seeded):
+        return [f"not a seeded Operation: has none of {', '.join(seeded)}"]
     failures = []
     if not re.fullmatch(structure["name_pattern"], name):
         failures.append(f"directory name must match {structure['name_pattern']}")
-    failures.extend(f"missing {item['path']}" for item in structure["operation_files"]
-                    if not (operation / item["path"]).is_file())
+    failures.extend(f"missing {path}" for path in missing)
     if (operation / "PROJECT_STATE.md").is_file():
         try:
             project_state.load(operation / "PROJECT_STATE.md")
@@ -248,14 +276,11 @@ def check(name: str | None) -> int:
     failures = [f"{each}: {failure}" for each in selected
                 for failure in check_operation(each, structure, pins, registered, ids)]
     if name is None:
-        for operation_id in registered:
-            try:
-                source = read_json(SITES / operation_id / "site.json")["source_root"]
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                failures.append(f"Sites {operation_id}: unreadable site.json ({error})")
-                continue
-            if source not in {f"Operations/{each}" for each in names}:
-                failures.append(f"Sites {operation_id}: registered without its source {source}")
+        # Operation checks cover owned ids; every other registration has no source.
+        failures.extend(f"Sites {operation_id}: registered without its source; "
+                        "no Operation declares this id"
+                        for operation_id in dict.fromkeys(registered)
+                        if operation_id not in ids.values())
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1
@@ -265,9 +290,17 @@ def check(name: str | None) -> int:
 
 def pin(name: str) -> int:
     structure, pins = core_release()
+    if not re.fullmatch(structure["name_pattern"], name):
+        sys.exit(f"seed: OperationName {name!r} must match {structure['name_pattern']}")
     if name not in operation_names():
         sys.exit(f"seed: Operations/{name} does not exist")
     adoption = structure["adoption"]
+    # The adoption file itself may be absent: pin restores it.
+    missing = [item["path"] for item in structure["operation_files"]
+               if item["path"] != adoption["path"]
+               and not (OPERATIONS / name / item["path"]).is_file()]
+    if missing:
+        sys.exit(f"seed: Operations/{name} is not a seeded Operation: missing {', '.join(missing)}")
     template = next(item["template"] for item in structure["operation_files"]
                     if item["path"] == adoption["path"])
     path = OPERATIONS / name / adoption["path"]

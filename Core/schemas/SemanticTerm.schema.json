@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:SemanticTerm:0.23.0",
+  "$id": "urn:agentfabric:core:schema:SemanticTerm:0.24.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -1494,9 +1494,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.23.0",
+    "catalog_version": "0.24.0",
     "owner": "CoreOrOperationPublisher",
-    "release_version": "0.23.0",
+    "release_version": "0.24.0",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

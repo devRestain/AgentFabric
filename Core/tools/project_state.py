@@ -42,7 +42,7 @@ HANDOFF_STATES = {"ready", "incomplete", "blocked"}
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MACHINE_OWNED = {"States", "Vaults", "Runtimes"}
-FORBIDDEN_SOURCE_PREFIXES = (("Tmp",), ("Sites", "worktrees"), ("Services",))
+SCRATCH_DIRECTORY = "Tmp"
 # A bare name (no "/") is read as a file only with one of these suffixes.
 FILE_SUFFIXES = (
     ".md", ".py", ".js", ".json", ".yaml", ".yml", ".toml", ".sh",
@@ -360,11 +360,19 @@ def source_paths(value: str) -> list[str]:
     return paths
 
 
+def in_scratch(path: Path, repo_root: Path) -> bool:
+    """Compare without case, for case-insensitive filesystems."""
+    if not path.is_relative_to(repo_root):
+        return False
+    parts = path.relative_to(repo_root).parts
+    return bool(parts) and parts[0].casefold() == SCRATCH_DIRECTORY.casefold()
+
+
 def check_sources(records: list[Record], ledger: Path, repo_root: Path = REPO_ROOT) -> None:
-    """Reject sources in scratch or removed areas and missing tracked files.
+    """Reject sources in scratch space and files that do not exist.
 
     Paths are relative to the ledger's directory. A ledger outside the repository
-    and a path that leaves the repository are not checked.
+    is not checked, nor is a path that leaves the repository.
     """
     ledger_dir = ledger.resolve().parent
     if not ledger_dir.is_relative_to(repo_root):
@@ -372,13 +380,16 @@ def check_sources(records: list[Record], ledger: Path, repo_root: Path = REPO_RO
     errors = []
     for record in records:
         for path in source_paths(record.fields.get("source", "")):
-            target = Path(os.path.normpath(ledger_dir / path))
+            cited = ledger_dir / path
+            target = Path(os.path.normpath(cited))
+            # realpath follows symlinks, so a link cannot alias scratch space.
+            if any(in_scratch(each, repo_root) for each in (target, Path(os.path.realpath(cited)))):
+                errors.append(f"line {record.line}: source {path} is scratch space")
+                continue
             if not target.is_relative_to(repo_root):
                 continue
             parts = target.relative_to(repo_root).parts
-            if any(parts[: len(prefix)] == prefix for prefix in FORBIDDEN_SOURCE_PREFIXES):
-                errors.append(f"line {record.line}: source {path} is scratch or removed space")
-            elif parts and parts[0] not in MACHINE_OWNED and not target.exists():
+            if parts and parts[0] not in MACHINE_OWNED and not target.exists():
                 errors.append(f"line {record.line}: source {path} does not exist")
     if errors:
         raise StateError("\n".join(errors))

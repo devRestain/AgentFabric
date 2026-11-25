@@ -1,6 +1,6 @@
 # Environment ownership and Operation portability
 
-The catalog's `architecture_contract` defines Core as the portable AgentFabric environment and Operation Capsule contract layer and the Operation seed. Core is a directory of the AgentFabric monorepo and carries definitions, derived schemas, guidance, seed templates, and the standard-library tools that seed and verify Operations. Each instantiated component retains its own execution, state, and authority. Operations maintained outside the monorepo participate through the same contracts.
+The catalog's `architecture_contract` defines Core as the portable AgentFabric environment and Operation Capsule contract layer and the Operation seed. Core is a directory of the AgentFabric monorepo and carries definitions, derived schemas, guidance, seed templates, and the standard-library tools that seed and verify Operations. Each instantiated component retains its own execution, state, and authority.
 
 | Component | Logical owner | Default placement and responsibility |
 |---|---|---|

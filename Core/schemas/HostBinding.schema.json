@@ -1,92 +1,7 @@
 {
-  "$id": "urn:agentfabric:core:schema:HostBinding:0.23.0",
+  "$id": "urn:agentfabric:core:schema:HostBinding:0.24.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "backend_id": {
-            "const": "container_filesystem"
-          }
-        },
-        "required": [
-          "backend_id"
-        ]
-      },
-      "then": {
-        "properties": {
-          "atomicity_guarantee": {
-            "const": "per_file_replace"
-          },
-          "availability_guarantee": {
-            "const": "available_while_bound"
-          },
-          "durability_limit": {
-            "const": "temporary_fixture_only"
-          },
-          "storage_scope": {
-            "const": "container_local_fixture"
-          },
-          "supported_capabilities": {
-            "items": {
-              "enum": [
-                "read",
-                "write",
-                "create",
-                "atomic_replace",
-                "fsync",
-                "compare_and_swap"
-              ]
-            },
-            "maxItems": 6,
-            "minItems": 6
-          }
-        }
-      },
-      "x-agentfabric-error": "INVALID_PAYLOAD"
-    },
-    {
-      "if": {
-        "properties": {
-          "backend_id": {
-            "const": "simulated_memory"
-          }
-        },
-        "required": [
-          "backend_id"
-        ]
-      },
-      "then": {
-        "properties": {
-          "atomicity_guarantee": {
-            "const": "not_guaranteed"
-          },
-          "availability_guarantee": {
-            "const": "may_be_unavailable"
-          },
-          "durability_limit": {
-            "const": "in_memory_only"
-          },
-          "storage_scope": {
-            "const": "simulated_fixture"
-          },
-          "supported_capabilities": {
-            "items": {
-              "enum": [
-                "read",
-                "write",
-                "create"
-              ]
-            },
-            "maxItems": 3,
-            "minItems": 3
-          }
-        }
-      },
-      "x-agentfabric-error": "INVALID_PAYLOAD"
-    }
-  ],
   "description": "Local backend capability and limitation record without a physical root or privileged process facility",
   "properties": {
     "atomicity_guarantee": {
@@ -165,7 +80,7 @@
       }
     },
     "core_version": {
-      "const": "0.23.0",
+      "const": "0.24.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -179,11 +94,10 @@
     },
     "durability_limit": {
       "enum": [
-        "temporary_fixture_only",
         "in_memory_only",
         "local_filesystem_only"
       ],
-      "maxLength": 22,
+      "maxLength": 21,
       "type": "string",
       "x-agentfabric-field": {
         "owner": "HostBinding",
@@ -219,7 +133,7 @@
       }
     },
     "python_binding_version": {
-      "const": "0.23.0",
+      "const": "0.24.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -245,7 +159,7 @@
       }
     },
     "schema_version": {
-      "const": "0.23.0",
+      "const": "0.24.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -285,11 +199,9 @@
     },
     "storage_scope": {
       "enum": [
-        "container_local_fixture",
-        "simulated_fixture",
         "owner_local"
       ],
-      "maxLength": 23,
+      "maxLength": 11,
       "type": "string",
       "x-agentfabric-field": {
         "owner": "HostBinding",
@@ -345,9 +257,9 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.23.0",
+    "catalog_version": "0.24.0",
     "owner": "HostBinding",
-    "release_version": "0.23.0",
+    "release_version": "0.24.0",
     "source_of_truth": "contracts/catalog.json",
     "unknown_field_policy": "reject"
   }

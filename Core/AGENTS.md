@@ -9,13 +9,12 @@
 
 ## Use the seed
 
-- Create an Operation with `python3 Core/tools/seed.py new <OperationName> [--id <id>]`; verify with `seed.py check` and re-adopt Core pins with `seed.py pin`.
+- Create an Operation with `python3 Core/tools/seed.py new <OperationName> [--id <id>]`; verify with `seed.py check` and re-adopt Core pins with `seed.py pin`. All three first verify the Core release.
 - Read the applicable catalog sections and directory guides for authoring; reserve README files for Korean human orientation.
 - Apply the catalog and generated schemas when writing an Operation; keep its implementation outside this directory.
 - Apply `execution_policy` for Work admission, bounded Manager delegation, independent evaluation, immutable segments, safe control, and selected Temporal ownership.
 - Keep native Workflows, Workers, LangGraph bindings, host clients, Web backends, and Discord transports outside Core.
 - Take the directory layout from the monorepo checkout (see the host layout guide); host provisioning belongs to the top-level `Host/`, outside Core.
-- Let Operations maintained outside this monorepo participate through the same contracts.
 - Preserve owner data and resolve existing setup conflicts before mutation.
 - Prefer the smallest usable owner workflow and put checks at actual trust and effect boundaries, not unrelated global readiness gates.
 - Use `docs/OPERATION_STATE.md` and the catalog's `project_state_v1` for one Operation-root authored coordination ledger; evidence is supporting observation, generated status is read-only, and neither replaces durable runtime State.
@@ -35,7 +34,7 @@
 ## Maintain the seed
 
 - Keep seed tooling and Core contract verifiers in `tools/`; keep reference implementations, fixtures, and archive history out of Core.
-- Treat every payload byte change, tooling and templates included, as a release: bump the version pins, freeze with `python3 Core/tools/release.py --write` from the repository root, verify with `python3 Core/tools/release.py`, then re-adopt each pinning Operation with `seed.py pin`.
+- Treat every payload byte change, tooling and templates included, as a release. From the repository root, run `python3 Core/tools/release.py bump <version>`, freeze with `release.py --write`, verify with `release.py`, then re-adopt every Operation with `seed.py pin` in the same change.
 - No schema, ontology, or ownership-index generator is currently maintained; add one under `tools/` before changing catalog types or the semantic bundle.
 - Keep inherited instructions here and put directory-specific instructions in the responsible child file.
 - Add a child instruction file when adding a new Core directory; state its purpose, child meanings, and usage without copying parent rules.

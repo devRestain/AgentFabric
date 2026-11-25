@@ -1,6 +1,6 @@
 # Common ports and retained State
 
-`contracts/catalog.json:common_ports` defines the shared promises. A host chooses explicit owner/principal/resource/backend bindings; identity and authorization providers remain Operation-selected. A small explicit programmatic factory may compose the ports. Composition does not confer permissions or start execution.
+`contracts/catalog.json:common_ports` defines the shared promises. A host chooses explicit owner/principal/resource/backend bindings; identity and authorization providers remain Operation-selected. Each Operation composes the ports in its own code; Core ships no binding. Composition does not confer permissions or start execution.
 
 An OwnerJournal records State with an explicit version, owner, Core digest, and revision. A cooperating filesystem implementation can commit with exact previous-byte compare-and-swap, atomic replacement, and fsync. An unknown State version or Core pin is rejected before mutation. An Operation may provide an explicit reviewed codec or migration; Core never silently translates old State. Local filesystem evidence does not establish power-loss safety on another host or coordination with unrelated writers.
 

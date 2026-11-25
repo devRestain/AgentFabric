@@ -42,11 +42,11 @@ A next goal is `planned`. Historical goals are only `complete` or `cancelled`; k
 
 ## Source provenance
 
-A ledger tracked in this repository must not cite scratch or removed space, and must not cite tracked files that do not exist. `Core/tools/project_state.py` applies this to every `source` field:
+A ledger in this repository must not cite scratch space, and must not cite files that do not exist in the checkout. `Core/tools/project_state.py` applies this to every `source` field:
 
 - A value is a `;`-separated list. An entry names a file when it has no whitespace and either contains `/` or ends in a common source or document suffix (`.md`, `.py`, `.json`, `.log` and similar). A `::selector` or `#anchor` suffix is ignored.
 - Commands such as `"make test"`, URLs, absolute paths and labels such as `user_request` or `none` are not checked.
-- File entries are relative to the ledger's directory. Entries under the repository's `Tmp/`, `Sites/worktrees/` or `Services/` are rejected.
+- File entries are relative to the ledger's directory. Entries under the repository's `Tmp/` are rejected in any letter case, including paths that reach it through a symlink.
 - An entry under machine-owned `States/`, `Vaults/` or `Runtimes/` is allowed without an existence check. Every other entry inside the repository must exist.
 - A ledger outside the repository, and an entry leaving it, are not checked.
 
@@ -68,6 +68,6 @@ Passing this rule shows only that the cited files exist; it does not verify what
 /handoff state=incomplete action="Write the wiki source and check references"
 ```
 
-Use the Operation state template, materialized by `Core/tools/seed.py new`, for initial unconfigured claims. Check semantics at adoption/admission, goal completion and handoff. This contract does not mandate parsing, full-tree freshness or a new gate on every edit; existing applicable root validator instructions still apply. `Core/tools/project_state.py` checks this syntax and the source provenance rule below; it is not a Core-reading dependency.
+Use the Operation state template, materialized by `Core/tools/seed.py new`, for initial unconfigured claims. Check semantics at adoption/admission, goal completion and handoff. This contract does not mandate parsing, full-tree freshness or a new gate on every edit; existing applicable root validator instructions still apply. `Core/tools/project_state.py` checks this syntax and the source provenance rule above; it is not a Core-reading dependency.
 
 Preserve referenced historical evidence, active pins, unresolved decisions and unresolved effects. Do not automatically delete owner history or apply execution-record latest-100/12-hour retention to coordination documents. Updating this documentation does not migrate runtime State or normalize an Operation's existing history.

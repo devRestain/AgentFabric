@@ -2,11 +2,11 @@
 
 ## Seed the common structure
 
-Every Operation obtains the same starting structure from Core. From the repository root, run `python3 Core/tools/seed.py new <OperationName> [--id <operation_id>]`. The catalog's `seed_profile.operation_structure` defines what it creates: the Operation's README, AGENTS, PROJECT_STATE and exact Core pins in `config/core-adoption.json`, plus its minimum `Sites/<operation_id>/` namespace and registration. It creates no code, runtime, State or Vault. Build the Sites output with `make -C Sites build`, keep `python3 Core/tools/seed.py check` passing, and re-adopt a new Core release only by owner decision with `seed.py pin <OperationName>`.
+Every Operation obtains the same starting structure from Core. From the repository root, run `python3 Core/tools/seed.py new <OperationName> [--id <operation_id>]`. The catalog's `seed_profile.operation_structure` defines what it creates: the Operation's README, AGENTS, PROJECT_STATE and exact Core pins in `config/core-adoption.json`, plus its minimum `Sites/<operation_id>/` namespace and registration. It creates no code, runtime, State or Vault. Build the Sites output with `make -C Sites build` and keep `python3 Core/tools/seed.py check` passing. `new`, `check` and `pin` first verify the Core release. `check` requires every Operation's pins to equal that release, so a change that releases Core also adopts it with `seed.py pin <OperationName>`.
 
 ## Own the domain
 
-An Operation owns a coherent domain, its decisions, state, evaluation, recovery, and effects. Projects, tickets, and runs are work contexts inside that owner; a project ID gains meaning with its Operation ID. An Operation exists as an owner even while its implementation is immature. One maintained outside the AgentFabric monorepo participates through the same contracts. Maturity follows evidence of maintainability, reproducibility, observability, and recovery.
+An Operation owns a coherent domain, its decisions, state, evaluation, recovery, and effects. Projects, tickets, and runs are work contexts inside that owner; a project ID gains meaning with its Operation ID. An Operation exists as an owner even while its implementation is immature. Maturity follows evidence of maintainability, reproducibility, observability, and recovery.
 
 Read the catalog's `capsule_functions` and implement its nine responsibilities: identity/manifest, domain, control/evaluation, Gateway, policy/authority, state/evidence, runtime lifecycle, experience extraction, and human observability. One deterministic program can supply several responsibilities. A Graph, model, separate evaluator, or persistent service is optional.
 
