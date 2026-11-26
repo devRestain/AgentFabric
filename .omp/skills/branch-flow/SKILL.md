@@ -45,13 +45,14 @@ main                                      ← owner merges the PR (merge commit)
   → `Operations/*` → `Sites/_shared` → `Sites/<id>`; `_root` anywhere. A unit
   opens only after the units it depends on are in `dev`; independent units may
   run in parallel. A Core release change is followed by `seed.py pin` in each
-  Operation's own work branch.
+  Operation's own work branch (`core-release` skill).
 - Every Operation change that alters its exported sources or wiki inputs is
   followed by its `Sites/<id>` unit, even with no wiki task, so the published
   output regenerates; run Sites units with the `operation-wiki` skill.
-- Seeding a new Operation (`seed.py new`) is the one cross-unit change: it runs
-  on `Operations/<OperationName>` and also writes `Sites/<id>/` and
-  `Sites/sites.json`.
+- Seeding a new Operation (`seed.py new`, `operation-seed` skill) is the one
+  cross-unit change: it runs on `Operations/<OperationName>` and also writes
+  `Sites/<id>/`, `Sites/sites.json` and the output of the first full
+  `make -C Sites build` (hub included), committed together.
 
 Run git commands from the checkout that has `dev` checked out (the "dev
 checkout"; see `git worktree list`) unless a `-C` path is given. Work branch
