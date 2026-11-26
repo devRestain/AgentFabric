@@ -29,7 +29,7 @@ In scope:
 - Self-improvement of each Hermes role profile.
 - AgentFabric Core conformance.
 
-Follow-up (§9): M1 targets three iOS Shortcuts (`KOS 캡처`, `KOS Pull`, `KOS Push`) through the existing routes, but the native front-end remains blocked on a current iOS Working Copy action reference; M2 mobile requests and M3 GitHub Actions remain reserved. All processing still happens in the Mac KnowledgeOS.
+Follow-up (§9): M1 has three locally signed iOS Shortcut assets (`KOS 캡처`, `KOS Pull`, `KOS Push`) ready through the existing routes with static/reference proof; iPhone import and execution remain unrun. M2 mobile requests and M3 GitHub Actions remain reserved. All processing still happens in the Mac KnowledgeOS.
 
 Out of scope:
 
