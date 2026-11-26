@@ -304,9 +304,10 @@ def trace(tmp_path, clock, boundary):
 
 
 def settings(trace, path=None, **overrides):
+    # The fault proxy, not a client timeout, decides each outcome: it always answers or
+    # closes after the receiver finished, so the Owner keeps its default exchange timeout.
     return {"C9": {"hermestrace_socket": str(path or trace.path),
                    "hermestrace_credential_file": str(trace.key),
-                   "hermestrace_timeout_seconds": 0.2,
                    "delivery_interval_seconds": 0.02, **overrides}}
 
 
