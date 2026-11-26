@@ -17,6 +17,8 @@
 ## Maintain the view
 
 - Change common definitions in the catalog rather than editing the generated view.
-- Regenerate this projection and its ownership entry with tooling in `../tools/`; no ontology generator is currently maintained.
-- Verify projection bytes against the catalog before freezing the release.
 - Record implementation and verification progress in the owning project state rather than in this directory.
+
+## Skills
+
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing the common ontology view: regeneration from the catalog's `semantic_bundle`, byte verification and release.
