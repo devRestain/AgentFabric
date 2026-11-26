@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=blocked
-/checkpoint revision=e1edade dirty=true updated=2026-11-26T11:52:07Z
+/checkpoint revision=1049d57 dirty=true updated=2026-11-26T12:16:13Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -87,6 +87,7 @@
 /evidence id=E_WIKI_GOVERNANCE class=static result=pass source=".omp/skills/knowledgeos-dev/SKILL.md;../../.omp/skills/operation-wiki/SKILL.md;OBSIDIAN_VAULT_BLUEPRINT.md;README.md" observed="Require every development session to update source documents and wiki explanations run Sites build and check and review changed pages in a browser through the knowledgeos-dev and operation-wiki skills Blueprint section zero and README"
 /evidence id=E_INTEROPS_RESTART_RACE class=runtime result=pass source="make test TESTS=tests/test_interops_delivery.py;tests/test_interops_delivery.py::settings" observed="Pass all six InterOps delivery tests in three consecutive parallel runs after the fixture stopped overriding the Owner exchange timeout to 0.2 seconds which let the lost and mismatched restart cases record unknown before the receiver committed"
 /evidence id=E_FULL_SUITE_LOAD_FLAKES_20261126 class=runtime result=fail source="make test;tests/test_c8_notify.py;tests/test_c9_learning.py" observed="Run the full parallel suite three times after the InterOps fix with 4 skipped and one or two of 335 tests failing per run where NTF-4 job outcome LRN-3 delivery state and the LRN manager assessment wait each failed once under load while both files pass in isolation"
+/evidence id=E_LOAD_RACE_FIXES_20261126 class=runtime result=pass source="make test;src/knowledgeos/capabilities/c7_jobs.py::jobs_view;src/knowledgeos/learning.py::observe_reports;tests/test_c9_learning.py" observed="Pass 332 tests with 4 skipped in three consecutive full parallel runs after the jobs view read each job state with its runs under the job lock report promotion or deletion needed two passes on the same file stamp and the unreachable receiver test waited for in-flight attempts to settle pending"
 /evidence id=E_SYSTEM_ONE_TESTS class=runtime result=pass source="make test" observed="Pass all 277 tests including STD-9 to STD-11 SRC-9 DOC-5 SUR-10 and ORG-7 against a loopback fake Decisions API after ruff check passed"
 /evidence id=E_SYSTEM_ONE_TRACE class=static result=pass source="make trace-check" observed="Match 68 acceptance examples to 68 trace rows and 195 pytest nodes"
 /evidence id=E_SYSTEM_ONE_LIVE class=external_service result=pass source=unretained observed="Restart the launchd Owner with system_one configured and observe health ready a real preview mapping status draft to seed at 0.93 then cancelled a free text refusal by none_of_these at 0.95 without Work and three vetted related candidates"
