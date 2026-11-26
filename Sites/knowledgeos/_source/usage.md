@@ -8,7 +8,7 @@
 
 | 하고 싶은 일 | Obsidian에서 누를 것 | 누른 뒤 일어나는 일 (실행 경로 · 결과) | 자세히 |
 |---|---|---|---|
-| Owner 켜기·끄기 | 사이드바 하단 **전원 버튼** (명령: `Owner 시작` / `Owner 중지`) | `launchctl` 신호 뒤 `/api/health`가 준비될 때까지 확인. Work·문서 변경 없음 | [[c11]] |
+| Owner 켜기·끄기 | 사이드바 하단 **전원 버튼** (명령: `Owner 시작` / `Owner 중지`) | 시작 시 LaunchAgent가 필요하면 로컬 Colima·Host Temporal을 먼저 켜고 health를 최대 약 180초 확인. 중지는 Owner만 종료. Work·문서 변경 없음 | [[c11]] |
 | 빠진 속성 채우기·정돈 | **규격화 → 미리보기** | `StandardizationOfficer` Work가 diff 계산 후 대기(`awaiting_confirmation`). 필요 시 규칙 9만 System One(`gpt-6-luna`) 질의 | [[c2]] |
 | 미리보기 반영·취소 | 인라인 미리보기 아래 **적용** / **취소** | `ActionWorkflow`가 대기 Work를 재개해 preimage 확인 후 노트 수정 또는 취소. 다른 탭/노트로 옮기면 자동 취소 | [[c2]], [[c11]] |
 | 분류·제목·태그·연결 제안받기 | **정리 → 정리 요청** (폴더·다중 선택은 파일 메뉴) | Curation Team(`kos-curation-manager`, `scout`, `kos-classifier`, `kos-linker`)이 `WorkWorkflow` + 동적 Graph로 `01_AI_Review/Proposals/`에 제안 작성. 원본 불변 | [[c1]] |
@@ -105,9 +105,9 @@ Obsidian에서 오늘 데일리 노트(`10_Journal/Daily/YYYY-MM-DD.md`)를 **�
 
 | 명령 | 언제 쓰는가 |
 |---|---|
-| `knowledgeos install service --config owner.json [--dry-run]` | macOS LaunchAgent 등록(`RunAtLoad`·`KeepAlive` 꺼짐, 로그는 Runtime `logs/`). `--dry-run`은 plist와 `launchctl` 인자만 출력([[SUR-7]]) |
+| `knowledgeos install service --config owner.json [--dry-run]` | `serve --start-host-temporal`을 실행하는 macOS LaunchAgent 등록(`RunAtLoad`·`KeepAlive` 꺼짐, 로그는 Runtime `logs/`). `--dry-run`은 plist와 `launchctl` 인자만 출력([[SUR-7]]) |
 | `knowledgeos install profiles --config owner.json [--dry-run]` | `config/roles.json`·`roles/` 기준으로 9개 역할 Profile과 `kos-ops` 설치([[c9]]) |
-| `knowledgeos serve --config owner.json` | Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행 |
+| `knowledgeos serve --config owner.json [--start-host-temporal]` | Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행. 플래그를 주면 Owner 생성 전에 꺼진 loopback Host Temporal을 기동하며, 없으면 의존성을 켜지 않음 |
 | `knowledgeos health` / `vault-check` | Owner·의존성(`search_semantic`, `system_one` 등) 상태 확인 / 깨진 YAML·충돌·중복 ID 점검 |
 | `knowledgeos index rebuild \| verify \| embed` | 키워드 색인 재구축, 의미 색인 준비 상태 점검, 남은 노트가 없을 때까지 `index.embed` 실행([[c3]]) |
 | `knowledgeos standardize PATH --dry-run \| --apply` | 폴더 또는 노트 대량 규격화 계획 출력 및 적용([[SUR-5]]) |

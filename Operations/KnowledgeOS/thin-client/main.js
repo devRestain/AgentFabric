@@ -20,7 +20,7 @@ const OWNER_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const LAUNCHCTL_TIMEOUT_MS = 20000;
 // Owner start/stop wait for /api/health in at most this many observations, one second apart.
 const OWNER_POLL_MS = 1000;
-const OWNER_START_POLLS = 60;
+const OWNER_START_POLLS = 180;
 const OWNER_STOP_POLLS = 30;
 const OWNER_START_SECONDS = (OWNER_START_POLLS * OWNER_POLL_MS) / 1000;
 const OWNER_STOP_SECONDS = (OWNER_STOP_POLLS * OWNER_POLL_MS) / 1000;

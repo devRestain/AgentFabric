@@ -108,6 +108,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     config = load(args.config)
+    if args.start_host_temporal:
+        from .host_temporal import start_host_temporal
+
+        start_host_temporal(config)
     host = host_from_config(config)
     runner = HermesRunner(host, config.runtime, config.endpoint) if host else None
     owner = Owner(config, runner=runner, notifier=notifier_from_config(config, host))
@@ -263,6 +267,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="run the Owner and its ExOps backend")
     serve.add_argument("--config", required=True)
+    serve.add_argument(
+        "--start-host-temporal", action="store_true",
+        help="start an installed loopback Host Temporal before the Owner when its port is closed",
+    )
     serve.set_defaults(handler=cmd_serve, endpoint=None)
     sub.add_parser("health", parents=[common], help="Owner health").set_defaults(handler=cmd_health)
     index = sub.add_parser("index", parents=[common], help="search index maintenance")

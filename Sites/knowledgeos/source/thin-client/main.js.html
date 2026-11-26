@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">KnowledgeOS</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>thin-client/main.js</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>a63b5b7cbecf4cc11486f6193eaea210e1880f4583af7c365d987ac5aceefd1c</code></p><pre><code>&quot;use strict&quot;;
+<p>SHA-256 <code>e413d72038648bb93c518ce7d74d0ad2ab46b3874a94466bc1d9a723a772b361</code></p><pre><code>&quot;use strict&quot;;
 // KnowledgeOS Thin Client (Blueprint §3.1, capability C11): one command surface.
 // Requests carry note paths and the SHA-256 of the bytes last seen, never note text.
 // Owner 시작/중지 only signal the Owner&#x27;s launchd service and report what /api/health shows.
@@ -26,7 +26,7 @@ const OWNER_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const LAUNCHCTL_TIMEOUT_MS = 20000;
 // Owner start/stop wait for /api/health in at most this many observations, one second apart.
 const OWNER_POLL_MS = 1000;
-const OWNER_START_POLLS = 60;
+const OWNER_START_POLLS = 180;
 const OWNER_STOP_POLLS = 30;
 const OWNER_START_SECONDS = (OWNER_START_POLLS * OWNER_POLL_MS) / 1000;
 const OWNER_STOP_SECONDS = (OWNER_STOP_POLLS * OWNER_POLL_MS) / 1000;

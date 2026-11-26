@@ -70,6 +70,7 @@ def build_plist(config: OwnerConfig, config_path: Path, label: str) -> dict[str,
         "Label": label,
         "ProgramArguments": [
             os.path.abspath(sys.executable), "-m", "knowledgeos.cli", "serve", "--config", str(config_path),
+            "--start-host-temporal",
         ],
         "RunAtLoad": False,
         "KeepAlive": False,

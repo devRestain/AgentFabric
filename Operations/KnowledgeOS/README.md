@@ -205,7 +205,8 @@ knowledgeos install service --config owner.json             # ~/Library/LaunchAg
 ```
 
 - plist는 `RunAtLoad`·`KeepAlive`를 끄고, 로그를 Runtime의 `logs/`에 남기며, `HERMES_HOME`과 Hermes 바이너리 경로가 든 `PATH`를 넣습니다. 이미 적재된 같은 label은 새 정의로 교체됩니다. 라벨과 plist 경로는 `--label`, `--plist`로 바꿀 수 있습니다.
-- Thin Client 명령 **Owner 시작**은 `launchctl kickstart`로 켜고 `/api/health`가 준비될 때까지 기다려 결과를 알립니다. **Owner 중지**는 `launchctl kill SIGTERM`을 보낸 뒤 health 응답이 끊겼는지 확인해, 중지됨·아직 실행 중·확인 불가를 구분해 알립니다. 둘 다 데스크톱 전용이며 노트 본문은 보내지 않습니다. Thin Client 설정의 launchd 라벨 기본값은 `com.agentfabric.knowledgeos.owner`입니다.
+- LaunchAgent는 `serve --start-host-temporal`로 실행됩니다. Owner를 만들기 전에 `settings.runtime.address`(기본 `127.0.0.1:7233`)가 loopback(`127.0.0.1`·`localhost`·`::1`)이고 TCP 포트가 닫혀 있으면 저장소의 `Runtimes/Temporal-runtime/service.py start --port PORT`로 Host Temporal을 켭니다. 이미 열려 있으면 건너뜁니다. Docker가 꺼져 있고 `colima`가 `PATH`에 있을 때만 먼저 `colima start`를 실행합니다. 다른 Docker 엔진은 직접 켜야 합니다. Host 서비스가 없거나 명령이 실패·시간 초과되면 stderr 로그를 남기고 원래대로 Owner 실행을 시도합니다. 중지 명령은 Temporal이나 Docker를 끄지 않습니다. 직접 실행하는 `serve`는 이 플래그 없이는 기존처럼 의존성을 시작하지 않습니다.
+- Thin Client 명령 **Owner 시작**은 `launchctl kickstart`로 켜고, Docker·Temporal의 콜드 스타트를 포함해 최대 약 180초 동안 `/api/health`가 준비될 때까지 기다려 결과를 알립니다. **Owner 중지**는 `launchctl kill SIGTERM`을 보낸 뒤 health 응답이 끊겼는지 확인해, 중지됨·아직 실행 중·확인 불가를 구분해 알립니다. 둘 다 데스크톱 전용이며 노트 본문은 보내지 않습니다. Thin Client 설정의 launchd 라벨 기본값은 `com.agentfabric.knowledgeos.owner`입니다.
 
 ### Obsidian 사이드바
 
