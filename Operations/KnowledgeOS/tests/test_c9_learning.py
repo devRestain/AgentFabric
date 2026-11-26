@@ -109,9 +109,12 @@ def test_LRN_3_unreachable_hermestrace_does_not_block_user_capabilities(make_kos
                                   "delivery_interval_seconds": 0.02}})
     privacy_refusal(kos, vault)
     signaled(kos, "privacy_refusal")
-    entries = eventually(lambda: experience(kos),
-                         lambda rows: any((e["outbox"] or {}).get("last_error_code") == "UNAVAILABLE" for e in rows))
-    assert all(e["delivery"] == "pending" for e in entries)
+    # Each attempt is briefly "delivering" (Core in_flight); an unreachable receiver settles it pending.
+    def settled(rows):
+        return rows and all(e["delivery"] == "pending" for e in rows) and any(
+            (e["outbox"] or {}).get("last_error_code") == "UNAVAILABLE" for e in rows)
+
+    eventually(lambda: experience(kos), settled)
     note = "40_Knowledge/Ideas/Public.md"
     sha = vault.write(note, conforming_note("idea", "seed", body="Accessible search canary.\n"))
     preview = kos.run("standardize.preview", {"paths": [note], "digests": {note: sha}})
@@ -121,7 +124,7 @@ def test_LRN_3_unreachable_hermestrace_does_not_block_user_capabilities(make_kos
     status, health = kos.get("/api/health")
     assert status == 200 and health["ready"]
     assert health["dependencies"]["hermestrace"] == "unreachable"
-    assert experience(kos)[0]["delivery"] == "pending"
+    eventually(lambda: experience(kos), settled)
 
 
 def test_LRN_core_records_outbox_bound_and_retention(make_kos, vault, clock):
