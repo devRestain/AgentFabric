@@ -236,16 +236,19 @@ class Scheduler:
 
 
 def jobs_view(owner, query=None) -> list[dict[str, Any]]:
-    runs = owner.store.list("job_runs")
     now = owner.clock.now()
     result = []
     for job, declaration in sorted(owner.catalog.jobs().items()):
-        state = owner.store.get("jobs", job) or {}
+        # Runs and job state change together under this lock (``run``, ``settle_runs``); reading
+        # them under it keeps a settled run and the job's ``last_outcome`` from disagreeing.
+        with owner.store.lock(f"jobs/{job}"):
+            state = owner.store.get("jobs", job) or {}
+            runs = [r for r in owner.store.list("job_runs") if r["job"] == job]
         schedule = Schedule(declaration["schedule"])
         latest = schedule.latest(now)
         seen = _seen(state)
         # Two slots passed without a run: the Owner was off or the scheduler is not running.
         missed = bool(not state.get("paused") and seen and schedule.latest(latest - timedelta(minutes=1)) > seen)
         result.append({"job": job, **declaration, **state, "missed": missed,
-                       "runs": sorted((r for r in runs if r["job"] == job), key=lambda r: (r["started_at"], r["run_id"]), reverse=True)})
+                       "runs": sorted(runs, key=lambda r: (r["started_at"], r["run_id"]), reverse=True)})
     return result
