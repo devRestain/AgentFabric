@@ -21,7 +21,7 @@ def safe(path, directory):
         raise ValueError(f"Required {'directory' if directory else 'file'} missing: {path}")
 
 
-def configuration():
+def configuration(port=7233):
     safe(DIRECTORY, True)
     for name in ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", MARKER):
         safe(DIRECTORY / name, False)
@@ -44,21 +44,37 @@ def configuration():
         raise ValueError("Invalid private Temporal credentials")
     project = "af-temporal-" + hashlib.sha256(str(root).encode()).hexdigest()[:20]
     env = os.environ.copy()
-    # Do not allow an ambient Compose profile/file/project or .env to select other services.
+    # Keep service selection, schema controls, credentials and loopback binding root-scoped.
     for key in tuple(env):
-        if key.startswith("COMPOSE_") or key.startswith("AF_SCHEMA_"):
+        if key.startswith(("COMPOSE_", "AF_SCHEMA_", "AF_TEMPORAL_")):
             env.pop(key)
-    env.update(AF_TEMPORAL_DB_PASSWORD=password, AF_TEMPORAL_STATE=str(state))
+    env.update(AF_TEMPORAL_DB_PASSWORD=password, AF_TEMPORAL_STATE=str(state),
+               AF_TEMPORAL_PORT=str(port))
     command = ["docker", "compose", "--env-file", os.devnull, "--project-name", project,
                "--file", str(DIRECTORY / "compose.yaml")]
     return command, env, project
 
 
+def frontend_port(value):
+    try:
+        port = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("port must be an integer between 1 and 65535") from None
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("port must be between 1 and 65535")
+    return port
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("start", "stop", "status", "pull"))
+    actions = parser.add_subparsers(dest="action", required=True)
+    start = actions.add_parser("start", help="Start Temporal with a loopback-only frontend")
+    start.add_argument("--port", type=frontend_port, default=7233,
+                       help="Host loopback frontend port (default: 7233)")
+    for action in ("stop", "status", "pull"):
+        actions.add_parser(action)
     args = parser.parse_args()
-    command, env, project = configuration()
+    command, env, project = configuration(getattr(args, "port", 7233))
 
     def compose(*arguments, capture=False):
         result = subprocess.run([*command, *arguments], env=env, cwd=DIRECTORY,
@@ -75,7 +91,14 @@ def main():
         # Removes only this root's containers/network, not its bind-mounted database.
         compose("--profile", "schema", "down", "--remove-orphans")
     elif args.action == "status":
-        print(f"Project: {project}; private network: {project}_private; endpoint: server:7233 (network only)")
+        print(f"Project: {project}; private network: {project}_private")
+        running = compose("ps", "--status", "running", "--quiet", "server", capture=True)
+        if running:
+            endpoint = compose("port", "server", "7233", capture=True)
+            print(f"Loopback endpoint (published): {endpoint}")
+        else:
+            print("Loopback endpoint: not running (start defaults to 127.0.0.1:7233)")
+        print("No Operation namespaces are created; namespace provisioning is Operation-owned.")
         compose("--profile", "schema", "ps", "--all")
     else:
         compose("up", "--detach", "--wait", "--wait-timeout", "180", "postgres")
@@ -89,7 +112,8 @@ def main():
             env.update(AF_SCHEMA_DATABASE=database, AF_SCHEMA_INITIALIZE="no" if initialized else "yes")
             compose("--profile", "schema", "run", "--rm", "--no-deps", "schema")
         compose("up", "--detach", "--wait", "--wait-timeout", "180", "server")
-        print(f"Temporal ready on isolated Docker network {project}_private at server:7233; no host ports or Operation namespaces")
+        print(f"Temporal ready at 127.0.0.1:{args.port}; private network: {project}_private "
+              "at server:7233; no Operation namespaces are created")
 
 
 if __name__ == "__main__":
