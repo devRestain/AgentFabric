@@ -24,11 +24,15 @@
 - Treat the unauthenticated loopback frontend as accessible to local host processes; do not widen its binding or publish other ports or a Web UI. Strip ambient `AF_TEMPORAL_*` selectors and report the actual running binding in `status`.
 - Leave namespaces, clients, Workers, host credential integration, and domain software to their owning Operations.
 
-## Maintenance and verification
+## Invariants
 
-- Run `--plan` for read-only preflight or `--prepare` for offline recipe materialization before an authorized installation.
+- Install only after the read-only `--plan` preflight and only when the owner authorized the installation; `--prepare` materializes recipes offline.
 - Invoke upstream Hermes PM and source completion rather than duplicating environment management or using a plain editable pip install.
 - Refuse conflicting ownership, root, or recipe bytes without adopting, resetting, or deleting an existing installation.
 - Query PostgreSQL schema state on every explicit `start` so interrupted setup resumes without database deletion; `stop` removes only this root's containers/network and preserves bind-mounted data.
 - Document architecture restrictions whenever changing registry identities or container platforms.
-- Run `make -C Host test` (and `sh -n Host/provision.sh`) after changes; leave live Docker/Hermes installation unclaimed unless actually exercised.
+- Leave live Docker/Hermes installation unclaimed unless actually exercised.
+
+## Skills
+
+- `Host/.omp/skills/host-provision/SKILL.md` (`host-provision`): read before running `--plan`/`--prepare`/install, controlling Temporal, checking Hermes, verifying or cleaning a disposable install, handling a refusal, or after editing `Host/`.
