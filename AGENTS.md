@@ -21,10 +21,11 @@
 
 ## Git workflow
 
-- Keep `main` releasable. Work on short-lived topic branches named `<scope>/<topic>`, where scope is `core`, `operationkit`, `sites`, `host`, `repo`, or an Operation id such as `knowledgeos`.
-- Size each PR as one independently approvable change; a change may span Core, OperationKit, an Operation and its Sites pages together.
-- Place linked worktrees under the ignored `Tmp/worktrees/<branch-slug>/`; give each worktree its own ports, temporary output and State paths, never a live Operation's State.
-- Never push, open or merge PRs, change remote settings or delete remote branches without an explicit owner request.
+- Keep `main` releasable; it changes only through owner-merged PRs from `dev`, merged with a merge commit. `dev` is the local integration branch on every machine; its upstream is a per-machine remote branch that only the owner configures.
+- Work on persistent local work branches named after the owning unit directory (`Operations/<OperationName>`, `Sites/<operation_id>`, `Sites/_shared`, `Core`, `OperationKit`, `Host`, `_root`) and ephemeral task branches `wt/<work-branch>/<task>`; follow `.omp/skills/branch-flow/SKILL.md`.
+- Size each `dev`→`main` PR as one independently approvable change; a change may span Core, OperationKit, an Operation and its Sites pages together.
+- Place linked worktrees at `Tmp/worktrees/<branch>/`; give each worktree its own ports, temporary output and State paths, never a live Operation's State.
+- Never push, open or merge PRs, change remote settings or delete remote branches without an explicit owner request. An owner request to run `branch-flow` authorizes only pushing `dev` to its configured upstream and opening or updating that branch's PR to `main`.
 
 ## Verification
 
@@ -32,5 +33,5 @@
 - Changing OperationKit also requires the tests of every Operation and Sites path that uses the changed interface.
 - Changing Core release bytes requires a new Core version frozen with `python3 Core/tools/release.py --write` and explicit re-adoption of each Operation with `python3 Core/tools/seed.py pin <OperationName>`.
 - Run Operation-specific suites (for example `make -C Operations/KnowledgeOS test`) when touching that Operation; report unrun checks explicitly.
-- Regenerate Sites output with `make -C Sites build OPERATION=<id>` after changing an Operation's exported sources or wiki source, and commit source and generated output together.
+- Regenerate Sites output with `make -C Sites build OPERATION=<id>` after changing an Operation's exported sources or wiki source, and commit source and generated output together; follow `.omp/skills/operation-wiki/SKILL.md`.
 - Keep README files as Korean human orientation and AGENTS files as concise English instructions.
