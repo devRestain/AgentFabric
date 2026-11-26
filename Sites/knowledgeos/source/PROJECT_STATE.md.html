@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>ca0dd8738fc61358e4f8030f10bc05a51b1eef955bdd8d7d325bbb3f8d88146d</code></p><pre><code>/state version=1
+<p>SHA-256 <code>e65ee38e035c91ba34fc575213e3637bedc3454297f61611294abdd97a249fc6</code></p><pre><code>/state version=1
 /project id=knowledgeos
 /status value=blocked
-/checkpoint revision=ae8a9fb dirty=true updated=2026-11-26T04:43:40Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-26T08:53:49Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action=&quot;Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups&quot;
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action=&quot;Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets&quot;
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action=&quot;Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core&quot;
@@ -356,4 +356,10 @@
 /evidence id=E_MOBILE_PROFILE_32DE202_RENDER class=runtime result=not_run source=&quot;config/obsidian-mobile/profile/snippets/knowledgeos-home.css;config/obsidian-mobile/profile/plugins/note-toolbar/data.json&quot; observed=&quot;Leave actual rendered spacing and measurements for final 35 pixel task rows unrun without reusing the earlier 28 pixel emulation result&quot;
 /evidence id=E_MOBILE_PROFILE_32DE202_PHONE class=device result=not_run source=config/obsidian-mobile/profile/plugins/note-toolbar/data.json observed=&quot;Leave actual iPhone folder mapping selection and toolbar rendering unverified&quot;
 /evidence id=E_MOBILE_PROFILE_32DE202_VAULT_CSS class=artifact result=not_run source=config/obsidian-mobile/profile/snippets/knowledgeos-home.css observed=&quot;Leave parity with live Vault CSS copies unverified because Vault inspection and changes are outside this source port&quot;
+/decision id=D_OWNER_START_HOST_TEMPORAL state=accepted action=&quot;Start missing loopback Host Temporal in the LaunchAgent serve path with optional Colima startup and retain Thin Client health only observation with a 180 second cold start window&quot; source=user_request
+/scope id=S_OWNER_START_HOST_TEMPORAL state=in action=&quot;Change isolated source tests specification README and generated KnowledgeOS wiki without installing services changing live bindings or starting host runtimes&quot;
+/evidence id=E_OWNER_START_HOST_TEMPORAL_LIVE class=deployment result=not_run source=src/knowledgeos/host_temporal.py observed=&quot;Leave live LaunchAgent reinstall actual Docker Colima and Host Temporal startup and Obsidian device observation unrun&quot;
+/evidence id=E_OWNER_START_HOST_TEMPORAL_IMAGE class=artifact result=pass source=&quot;make image-build&quot; observed=&quot;Build development image 8bd7bc38da54 with pinned Python 3.12.8 and uv 0.8.14 for isolated acceptance tests&quot;
+/evidence id=E_OWNER_START_HOST_TEMPORAL_TESTS class=runtime result=pass source=&quot;make test TESTS=tests/test_c11_owner_service.py tests/test_host_temporal_start.py tests/test_c11_thin_client.py::test_thin_client_node_suite&quot; observed=&quot;Pass 21 focused container tests in 5.33 seconds covering fake Docker Colima and Host Temporal commands actual disposable TCP listeners LaunchAgent arguments manual serve failures timeouts and the full Thin Client Node suite without skips&quot;
+/evidence id=E_OWNER_START_HOST_TEMPORAL_NODE class=runtime result=pass source=&quot;node --test thin-client/tests/thin-client.test.mjs&quot; observed=&quot;Pass all 18 Thin Client Node tests with cold start beyond 120 observations and accurate 180 second Korean timeout messages&quot;
 /handoff state=blocked action=&quot;Transfer the three local signed clients capture receiver and phone configuration through the owner selected route then validate the iPhone cases without assuming remote delivery or starting Owner&quot;</code></pre></main></body></html>

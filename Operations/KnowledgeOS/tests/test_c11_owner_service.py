@@ -82,6 +82,7 @@ def test_SUR_7_install_service_dry_run_prints_plist_and_argv_and_writes_nothing(
     assert plist["Label"] == LABEL
     assert plist["ProgramArguments"] == [
         os.path.abspath(sys.executable), "-m", "knowledgeos.cli", "serve", "--config", str(config_file.resolve()),
+        "--start-host-temporal",
     ]
     assert plist["RunAtLoad"] is False and plist["KeepAlive"] is False and plist["ProcessType"] == "Interactive"
     runtime = (tmp_path / "runtime").resolve()
@@ -115,6 +116,7 @@ def test_SUR_7_install_service_writes_plist_and_loads_it_without_starting(tmp_pa
     written = plistlib.loads(plist_path.read_bytes())
     assert written == report["plist"] and written["Label"] == "test.owner"
     assert written["RunAtLoad"] is False and written["KeepAlive"] is False
+    assert "--start-host-temporal" in written["ProgramArguments"]
     assert plist_path.stat().st_mode & 0o777 == 0o644
     assert (tmp_path / "runtime/logs").is_dir()
     domain = f"gui/{uid}"

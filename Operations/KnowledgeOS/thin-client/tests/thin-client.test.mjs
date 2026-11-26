@@ -646,6 +646,13 @@ test("test_SUR_6_thin_client_owner_start_stop_follow_launchd_and_report_observed
   assert.deepEqual(launchctl.calls, [{ file: "launchctl", args: ["kickstart", OWNER_TARGET] }]);
   assert.match(started.message, /시작되었습니다 \(health 정상\)/);
   assert.equal(started.timeout, undefined);
+
+  // A cold Colima + Temporal start can outlast the previous one-minute window.
+  launchctl.calls.length = 0;
+  server.health = sequence(...Array(121).fill("down"), READY);
+  const coldStarted = await settled(() => runCommand(plugin, "owner-start"), "cold owner start");
+  assert.match(coldStarted.message, /시작되었습니다 \(health 정상\)/);
+  assert.deepEqual(launchctl.calls, [{ file: "launchctl", args: ["kickstart", OWNER_TARGET] }]);
   assert.equal(plugin.connection, "up");
   assert.equal(plugin.statusBarItem.text, "KOS 연결됨 · 진행 0");
 
@@ -711,12 +718,14 @@ test("owner start reports launchd and health problems instead of success", async
 
   notice = await attempt(sequence("down"));
   assert.match(notice.message, /health 응답이 없습니다/);
+  assert.match(notice.message, /약 180초 안에/);
   assert.doesNotMatch(notice.message, /시작되었습니다/);
   assert.equal(notice.timeout, 0);
-  assert.ok(healthCalls() > 1 && healthCalls() < 200, "waiting is bounded");
+  assert.equal(healthCalls(), 181, "one initial observation plus 180 bounded start polls");
 
   notice = await attempt(sequence("down", UNREADY));
   assert.match(notice.message, /준비되지 않았습니다 \(blockers: vault_not_found\)/);
+  assert.match(notice.message, /약 180초 후에도/);
   assert.doesNotMatch(notice.message, /시작되었습니다/);
   assert.equal(notice.timeout, 0);
   assert.equal(plugin.inflight, 0);

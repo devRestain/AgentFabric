@@ -27,7 +27,7 @@
 <th>누른 뒤 일어나는 일 (실행 경로 · 결과)</th>
 <th>자세히</th>
 </tr></thead><tbody>
-<tr><td>Owner 켜기·끄기</td><td>사이드바 하단 <strong>전원 버튼</strong> (명령: <code>Owner 시작</code> / <code>Owner 중지</code>)</td><td><code>launchctl</code> 신호 뒤 <code>/api/health</code>가 준비될 때까지 확인. Work·문서 변경 없음</td><td><a class="wikilink" href="c11.html">C11</a></td></tr>
+<tr><td>Owner 켜기·끄기</td><td>사이드바 하단 <strong>전원 버튼</strong> (명령: <code>Owner 시작</code> / <code>Owner 중지</code>)</td><td>시작 시 LaunchAgent가 필요하면 로컬 Colima·Host Temporal을 먼저 켜고 health를 최대 약 180초 확인. 중지는 Owner만 종료. Work·문서 변경 없음</td><td><a class="wikilink" href="c11.html">C11</a></td></tr>
 <tr><td>빠진 속성 채우기·정돈</td><td><strong>규격화 → 미리보기</strong></td><td><code>StandardizationOfficer</code> Work가 diff 계산 후 대기(<code>awaiting_confirmation</code>). 필요 시 규칙 9만 System One(<code>gpt-6-luna</code>) 질의</td><td><a class="wikilink" href="c2.html">C2</a></td></tr>
 <tr><td>미리보기 반영·취소</td><td>인라인 미리보기 아래 <strong>적용</strong> / <strong>취소</strong></td><td><code>ActionWorkflow</code>가 대기 Work를 재개해 preimage 확인 후 노트 수정 또는 취소. 다른 탭/노트로 옮기면 자동 취소</td><td><a class="wikilink" href="c2.html">C2</a>, <a class="wikilink" href="c11.html">C11</a></td></tr>
 <tr><td>분류·제목·태그·연결 제안받기</td><td><strong>정리 → 정리 요청</strong> (폴더·다중 선택은 파일 메뉴)</td><td>Curation Team(<code>kos-curation-manager</code>, <code>scout</code>, <code>kos-classifier</code>, <code>kos-linker</code>)이 <code>WorkWorkflow</code> + 동적 Graph로 <code>01_AI_Review/Proposals/</code>에 제안 작성. 원본 불변</td><td><a class="wikilink" href="c1.html">C1</a></td></tr>
@@ -117,9 +117,9 @@
 <th>명령</th>
 <th>언제 쓰는가</th>
 </tr></thead><tbody>
-<tr><td><code>knowledgeos install service --config owner.json [--dry-run]</code></td><td>macOS LaunchAgent 등록(<code>RunAtLoad</code>·<code>KeepAlive</code> 꺼짐, 로그는 Runtime <code>logs/</code>). <code>--dry-run</code>은 plist와 <code>launchctl</code> 인자만 출력(<a class="wikilink" href="c11.html#SUR-7">SUR-7</a>)</td></tr>
+<tr><td><code>knowledgeos install service --config owner.json [--dry-run]</code></td><td><code>serve --start-host-temporal</code>을 실행하는 macOS LaunchAgent 등록(<code>RunAtLoad</code>·<code>KeepAlive</code> 꺼짐, 로그는 Runtime <code>logs/</code>). <code>--dry-run</code>은 plist와 <code>launchctl</code> 인자만 출력(<a class="wikilink" href="c11.html#SUR-7">SUR-7</a>)</td></tr>
 <tr><td><code>knowledgeos install profiles --config owner.json [--dry-run]</code></td><td><code>config/roles.json</code>·<code>roles/</code> 기준으로 9개 역할 Profile과 <code>kos-ops</code> 설치(<a class="wikilink" href="c9.html">C9</a>)</td></tr>
-<tr><td><code>knowledgeos serve --config owner.json</code></td><td>Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행</td></tr>
+<tr><td><code>knowledgeos serve --config owner.json [--start-host-temporal]</code></td><td>Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행. 플래그를 주면 Owner 생성 전에 꺼진 loopback Host Temporal을 기동하며, 없으면 의존성을 켜지 않음</td></tr>
 <tr><td><code>knowledgeos health</code> / <code>vault-check</code></td><td>Owner·의존성(<code>search_semantic</code>, <code>system_one</code> 등) 상태 확인 / 깨진 YAML·충돌·중복 ID 점검</td></tr>
 <tr><td><code>knowledgeos index rebuild | verify | embed</code></td><td>키워드 색인 재구축, 의미 색인 준비 상태 점검, 남은 노트가 없을 때까지 <code>index.embed</code> 실행(<a class="wikilink" href="c3.html">C3</a>)</td></tr>
 <tr><td><code>knowledgeos standardize PATH --dry-run | --apply</code></td><td>폴더 또는 노트 대량 규격화 계획 출력 및 적용(<a class="wikilink" href="c11.html#SUR-5">SUR-5</a>)</td></tr>
@@ -205,7 +205,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="glossary.html">용어</a></li><li><a href="c11.html">C11 호출·관리 화면</a></li><li><a href="c12.html">C12 데일리 노트</a></li><li><a href="roadmap.html">로드맵</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>c83339853df03a53</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>35a17882cf09f2b9</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

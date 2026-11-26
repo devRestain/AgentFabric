@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=blocked
-/checkpoint revision=ae8a9fb dirty=true updated=2026-11-26T04:43:40Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-26T08:53:49Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -350,4 +350,10 @@
 /evidence id=E_MOBILE_PROFILE_32DE202_RENDER class=runtime result=not_run source="config/obsidian-mobile/profile/snippets/knowledgeos-home.css;config/obsidian-mobile/profile/plugins/note-toolbar/data.json" observed="Leave actual rendered spacing and measurements for final 35 pixel task rows unrun without reusing the earlier 28 pixel emulation result"
 /evidence id=E_MOBILE_PROFILE_32DE202_PHONE class=device result=not_run source=config/obsidian-mobile/profile/plugins/note-toolbar/data.json observed="Leave actual iPhone folder mapping selection and toolbar rendering unverified"
 /evidence id=E_MOBILE_PROFILE_32DE202_VAULT_CSS class=artifact result=not_run source=config/obsidian-mobile/profile/snippets/knowledgeos-home.css observed="Leave parity with live Vault CSS copies unverified because Vault inspection and changes are outside this source port"
+/decision id=D_OWNER_START_HOST_TEMPORAL state=accepted action="Start missing loopback Host Temporal in the LaunchAgent serve path with optional Colima startup and retain Thin Client health only observation with a 180 second cold start window" source=user_request
+/scope id=S_OWNER_START_HOST_TEMPORAL state=in action="Change isolated source tests specification README and generated KnowledgeOS wiki without installing services changing live bindings or starting host runtimes"
+/evidence id=E_OWNER_START_HOST_TEMPORAL_LIVE class=deployment result=not_run source=src/knowledgeos/host_temporal.py observed="Leave live LaunchAgent reinstall actual Docker Colima and Host Temporal startup and Obsidian device observation unrun"
+/evidence id=E_OWNER_START_HOST_TEMPORAL_IMAGE class=artifact result=pass source="make image-build" observed="Build development image 8bd7bc38da54 with pinned Python 3.12.8 and uv 0.8.14 for isolated acceptance tests"
+/evidence id=E_OWNER_START_HOST_TEMPORAL_TESTS class=runtime result=pass source="make test TESTS=tests/test_c11_owner_service.py tests/test_host_temporal_start.py tests/test_c11_thin_client.py::test_thin_client_node_suite" observed="Pass 21 focused container tests in 5.33 seconds covering fake Docker Colima and Host Temporal commands actual disposable TCP listeners LaunchAgent arguments manual serve failures timeouts and the full Thin Client Node suite without skips"
+/evidence id=E_OWNER_START_HOST_TEMPORAL_NODE class=runtime result=pass source="node --test thin-client/tests/thin-client.test.mjs" observed="Pass all 18 Thin Client Node tests with cold start beyond 120 observations and accurate 180 second Korean timeout messages"
 /handoff state=blocked action="Transfer the three local signed clients capture receiver and phone configuration through the owner selected route then validate the iPhone cases without assuming remote delivery or starting Owner"

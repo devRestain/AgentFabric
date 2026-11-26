@@ -177,6 +177,7 @@
     "src/knowledgeos/evidence.py",
     "src/knowledgeos/exops.py",
     "src/knowledgeos/hermes.py",
+    "src/knowledgeos/host_temporal.py",
     "src/knowledgeos/interops.py",
     "src/knowledgeos/learning.py",
     "src/knowledgeos/owner.py",

@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/service.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>9941636f62224974ca9fe32c99461dd23ab3550cd7cb4dea7e9319c539a66aef</code></p><pre><code>&quot;&quot;&quot;Owner LaunchAgent (``knowledgeos install service``; Blueprint §3.3, capability C11).
+<p>SHA-256 <code>f93ff9f869c3b2deaa76a945dc755532ece7320453738691f24bd54670a7e4a2</code></p><pre><code>&quot;&quot;&quot;Owner LaunchAgent (``knowledgeos install service``; Blueprint §3.3, capability C11).
 
 The Owner runs on the host because it spawns ``hermes`` itself. This module installs it as an
 on-demand macOS user service: the plist is loaded into ``gui/&lt;uid&gt;`` but neither runs at load
@@ -76,6 +76,7 @@ def build_plist(config: OwnerConfig, config_path: Path, label: str) -&gt; dict[s
         &quot;Label&quot;: label,
         &quot;ProgramArguments&quot;: [
             os.path.abspath(sys.executable), &quot;-m&quot;, &quot;knowledgeos.cli&quot;, &quot;serve&quot;, &quot;--config&quot;, str(config_path),
+            &quot;--start-host-temporal&quot;,
         ],
         &quot;RunAtLoad&quot;: False,
         &quot;KeepAlive&quot;: False,

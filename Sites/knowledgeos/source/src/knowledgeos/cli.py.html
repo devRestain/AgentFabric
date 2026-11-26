@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/cli.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>ab4f674b1eee8e87093cda7ce68bbce66739987850276e1de57031a6b6229521</code></p><pre><code>&quot;&quot;&quot;``knowledgeos`` CLI (Blueprint §3.3). Except ``serve`` and source-distribution
+<p>SHA-256 <code>57be58b16a9e5e5f395a54a0eef126579671ba9383a65b40e476c2a659196013</code></p><pre><code>&quot;&quot;&quot;``knowledgeos`` CLI (Blueprint §3.3). Except ``serve`` and source-distribution
 installation, commands call the running Owner over its loopback ExOps API.
 
 Endpoint: ``--endpoint``, else the ``--config`` file&#x27;s host and port, else
@@ -114,6 +114,10 @@ def cmd_serve(args: argparse.Namespace) -&gt; int:
 
     logging.basicConfig(level=logging.INFO, format=&quot;%(asctime)s %(name)s %(levelname)s %(message)s&quot;)
     config = load(args.config)
+    if args.start_host_temporal:
+        from .host_temporal import start_host_temporal
+
+        start_host_temporal(config)
     host = host_from_config(config)
     runner = HermesRunner(host, config.runtime, config.endpoint) if host else None
     owner = Owner(config, runner=runner, notifier=notifier_from_config(config, host))
@@ -269,6 +273,10 @@ def build_parser() -&gt; argparse.ArgumentParser:
     sub = parser.add_subparsers(dest=&quot;command&quot;, required=True)
     serve = sub.add_parser(&quot;serve&quot;, help=&quot;run the Owner and its ExOps backend&quot;)
     serve.add_argument(&quot;--config&quot;, required=True)
+    serve.add_argument(
+        &quot;--start-host-temporal&quot;, action=&quot;store_true&quot;,
+        help=&quot;start an installed loopback Host Temporal before the Owner when its port is closed&quot;,
+    )
     serve.set_defaults(handler=cmd_serve, endpoint=None)
     sub.add_parser(&quot;health&quot;, parents=[common], help=&quot;Owner health&quot;).set_defaults(handler=cmd_health)
     index = sub.add_parser(&quot;index&quot;, parents=[common], help=&quot;search index maintenance&quot;)
