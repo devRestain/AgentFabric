@@ -54,12 +54,14 @@ main                                      ← owner merges the PR (merge commit)
   `Sites/sites.json`.
 
 Run git commands from the checkout that has `dev` checked out (the "dev
-checkout"; see `git worktree list`) unless a `-C` path is given.
+checkout"; see `git worktree list`) unless a `-C` path is given. Work branch
+names are also paths (`Sites/knowledgeos`), so end revisions with `--` in
+`log`, `diff` and `show` (`git log "$W" --`).
 
 ## 0. Preflight (dev checkout)
 
 ```sh
-test -z "$(git status --porcelain)"           # else stop: the tree is the owner's
+test -z "$(git status --porcelain)"           # else see below
 test "$(git symbolic-ref --short HEAD)" = dev
 REMOTE=$(git config branch.dev.remote)        # per machine, set by the owner
 UPSTREAM=$(git config branch.dev.merge); UPSTREAM=${UPSTREAM#refs/heads/}
@@ -73,6 +75,14 @@ git merge --ff-only "$REMOTE/main" || git merge --no-edit "$REMOTE/main"
 Resolve any conflict from the `main` merge here (step 4 rules). Repeated
 conflicts on already-merged work mean a PR was squash- or rebase-merged; report
 it to the owner.
+
+A dirty dev checkout belongs to the owner: stop. Only if the changes are this
+session's own uncommitted edits, hand them off: open their units (step 2),
+copy the files into each integration worktree and commit there, then
+`git stash push --include-untracked -m "branch-flow handoff" -- <paths>` in
+the dev checkout. After step 5, `git diff --quiet 'stash@{0}' dev -- <tracked
+paths>` and `git diff --quiet 'stash@{0}^3' dev -- <new paths>` must pass
+before `git stash drop`.
 
 ## 1. Plan
 
