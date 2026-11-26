@@ -1,0 +1,868 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/obsidian-mobile/automation/shortcuts_author.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
+<h1>config/obsidian-mobile/automation/shortcuts_author.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e3bbc8451df589911f21413c91ddacf8925b581966e87a0adb0f976f43058e6f</code></p><pre><code>&quot;&quot;&quot;Evidence-backed native Apple Shortcuts authoring for KnowledgeOS mobile flows.
+
+Provenance boundaries:
+- Built-in action identifiers, concrete native ActionClass resolution,
+  parameter keys, and WFConditions (WFContentPredicateTableTemplate) structure:
+  verified read-only against macOS 26.6.2 WorkflowKit/ActionKit
+  (WFActionRegistry).
+- Workflow envelope (WFWorkflowClientVersion 5114.0.8.3, minimum version 900),
+  Working Copy EntityAppIntent / FileDetailsIntent templates, `repo` parameter
+  keys across all four EntityAppIntents, `pathInRepo` property aggrandizement,
+  and literal `KnowledgeHub` AppEntity value: loaded from private non-executed
+  owner iPhone reference `.wflow` plists supplied via CLI arguments (never
+  hardcoding opaque image URIs or private reference blobs in source).
+- Native iPhone import, actual iPhone execution, and device-level Working Copy
+  coverage of untracked/deleted files or no-change push semantics remain unrun
+  until parent signing and owner device observation.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+import copy
+import plistlib
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+OBJECT_REPLACEMENT = &quot;\ufffc&quot;
+UUID_NAMESPACE = uuid.UUID(&quot;7f3b8f7a-2a1d-4d4a-9b92-0a4a4c1d9e01&quot;)
+
+# Observed in owner&#x27;s iPhone export (native-actions-sanitized.json).
+CLIENT_VERSION = &quot;5114.0.8.3&quot;
+MIN_CLIENT_VERSION = 900
+MIN_CLIENT_VERSION_STRING = &quot;900&quot;
+
+WC_BUNDLE_ID = &quot;com.appliedphasor.working-copy&quot;
+WC_TEAM_ID = &quot;4U9NSKBV63&quot;
+WC_GET_FILES_ID = f&quot;{WC_BUNDLE_ID}.GetFilesEntityAppIntent&quot;
+WC_FILE_DETAILS_ID = f&quot;{WC_BUNDLE_ID}.FileDetailsIntent&quot;
+WC_PULL_ID = f&quot;{WC_BUNDLE_ID}.PullRepositoryEntityAppIntent&quot;
+WC_COMMIT_ID = f&quot;{WC_BUNDLE_ID}.CommitRepositoryEntityAppIntent&quot;
+WC_PUSH_ID = f&quot;{WC_BUNDLE_ID}.PushRepositoryEntityAppIntent&quot;
+WC_ENTITY_INTENT_IDS = frozenset(
+    {WC_GET_FILES_ID, WC_PULL_ID, WC_COMMIT_ID, WC_PUSH_ID}
+)
+REPO_IDENTIFIER = &quot;KnowledgeHub&quot;
+
+QUICKADD_CAPTURE_BASE = (
+    &quot;obsidian://quickadd?vault=KnowledgeHub&amp;choice=KOS%20Capture&quot;
+)
+OBSIDIAN_RETURN_URI = &quot;obsidian://open?vault=KnowledgeHub&quot;
+# Applied only to newline-joined URLs already extracted by native detect.link,
+# so entire detected URL lines are filtered for HTTP(S) without matching
+# embedded substrings inside non-HTTP app URLs.
+HTTP_URL_LINE_PATTERN = r&quot;(?m)^https?://\S+$&quot;
+
+
+def step_uuid(name: str) -&gt; str:
+    return str(uuid.uuid5(UUID_NAMESPACE, name)).upper()
+
+
+def action_output(output_uuid: str, output_name: str) -&gt; dict[str, Any]:
+    return {
+        &quot;OutputName&quot;: output_name,
+        &quot;OutputUUID&quot;: output_uuid,
+        &quot;Type&quot;: &quot;ActionOutput&quot;,
+    }
+
+
+def token_attachment(output_uuid: str, output_name: str) -&gt; dict[str, Any]:
+    return {
+        &quot;Value&quot;: action_output(output_uuid, output_name),
+        &quot;WFSerializationType&quot;: &quot;WFTextTokenAttachment&quot;,
+    }
+
+
+def token_string(parts: list[str | dict[str, Any]]) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Build a WFTextTokenString with exact UTF-16 code unit attachment offsets.&quot;&quot;&quot;
+    chunks: list[str] = []
+    attachments: dict[str, dict[str, Any]] = {}
+    utf16_offset = 0
+    for part in parts:
+        if isinstance(part, str):
+            chunks.append(part)
+            utf16_offset += len(part.encode(&quot;utf-16-le&quot;)) // 2
+        else:
+            attachments[f&quot;{{{utf16_offset}, 1}}&quot;] = part
+            chunks.append(OBJECT_REPLACEMENT)
+            utf16_offset += 1
+    return {
+        &quot;Value&quot;: {
+            &quot;attachmentsByRange&quot;: attachments,
+            &quot;string&quot;: &quot;&quot;.join(chunks),
+        },
+        &quot;WFSerializationType&quot;: &quot;WFTextTokenString&quot;,
+    }
+
+
+def condition_row(output_uuid: str, output_name: str, condition_code: int) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Build one WFConditions row (100 = has any value, 101 = does not have any value).&quot;&quot;&quot;
+    return {
+        &quot;WFCondition&quot;: condition_code,
+        &quot;WFInput&quot;: {
+            &quot;Type&quot;: &quot;Variable&quot;,
+            &quot;Variable&quot;: token_attachment(output_uuid, output_name),
+        },
+    }
+
+
+def conditional_start(
+    group_id: str,
+    rows: list[dict[str, Any]],
+    *,
+    match_all: bool = True,
+) -&gt; dict[str, Any]:
+    return {
+        &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.conditional&quot;,
+        &quot;WFWorkflowActionParameters&quot;: {
+            &quot;GroupingIdentifier&quot;: group_id,
+            &quot;WFControlFlowMode&quot;: 0,
+            &quot;WFConditions&quot;: {
+                &quot;Value&quot;: {
+                    &quot;WFActionParameterFilterPrefix&quot;: 1 if match_all else 0,
+                    &quot;WFActionParameterFilterTemplates&quot;: rows,
+                    &quot;WFContentPredicateBoundedDate&quot;: False,
+                },
+                &quot;WFSerializationType&quot;: &quot;WFContentPredicateTableTemplate&quot;,
+            },
+        },
+    }
+
+
+def conditional_otherwise(group_id: str) -&gt; dict[str, Any]:
+    return {
+        &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.conditional&quot;,
+        &quot;WFWorkflowActionParameters&quot;: {
+            &quot;GroupingIdentifier&quot;: group_id,
+            &quot;WFControlFlowMode&quot;: 1,
+        },
+    }
+
+
+def conditional_end(group_id: str, end_uuid: str) -&gt; dict[str, Any]:
+    return {
+        &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.conditional&quot;,
+        &quot;WFWorkflowActionParameters&quot;: {
+            &quot;GroupingIdentifier&quot;: group_id,
+            &quot;UUID&quot;: end_uuid,
+            &quot;WFControlFlowMode&quot;: 2,
+        },
+    }
+
+
+def workflow_envelope(
+    actions: list[dict[str, Any]],
+    *,
+    icon_color: int = -2873601,
+    icon_glyph: int = 61440,
+) -&gt; dict[str, Any]:
+    return {
+        &quot;WFQuickActionSurfaces&quot;: [],
+        &quot;WFWorkflowActions&quot;: actions,
+        &quot;WFWorkflowClientVersion&quot;: CLIENT_VERSION,
+        &quot;WFWorkflowHasOutputFallback&quot;: False,
+        &quot;WFWorkflowHasShortcutInputVariables&quot;: False,
+        &quot;WFWorkflowImportQuestions&quot;: [],
+        &quot;WFWorkflowInputContentItemClasses&quot;: [],
+        &quot;WFWorkflowIcon&quot;: {
+            &quot;WFWorkflowIconGlyphNumber&quot;: icon_glyph,
+            &quot;WFWorkflowIconStartColor&quot;: icon_color,
+        },
+        &quot;WFWorkflowMinimumClientVersion&quot;: MIN_CLIENT_VERSION,
+        &quot;WFWorkflowMinimumClientVersionString&quot;: MIN_CLIENT_VERSION_STRING,
+        &quot;WFWorkflowOutputContentItemClasses&quot;: [],
+        &quot;WFWorkflowTypes&quot;: [&quot;WFWorkflowTypeShowInSearch&quot;],
+    }
+
+
+def build_kos_capture() -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Build unsigned `KOS 캡처` shortcut definition.
+
+    Flow:
+    1. Ask for multiline memo text first (supports iOS keyboard dictation;
+       Cancel aborts without creating a note).
+    2. Read clipboard, extract valid URLs locally via native `detect.link`,
+       combine detected URLs by newline, and filter entire lines for HTTP(S).
+    3. Only when an HTTP(S) URL is found, show the actual URL in a menu asking
+       whether to include it (`포함` / `포함 안 함`).
+    4. Abort locally with an alert if both trimmed memo and approved URL are
+       empty.
+    5. URL-encode raw memo and approved URL once each and open the existing
+       `KOS Capture` QuickAdd receiver URI.
+    &quot;&quot;&quot;
+    u_memo = step_uuid(&quot;capture.ask_memo&quot;)
+    u_clip = step_uuid(&quot;capture.get_clipboard&quot;)
+    u_detect_urls = step_uuid(&quot;capture.detect_urls&quot;)
+    u_combine_urls = step_uuid(&quot;capture.combine_urls&quot;)
+    u_match = step_uuid(&quot;capture.match_url&quot;)
+    g_has_url = step_uuid(&quot;capture.group_has_url&quot;)
+    u_first_url = step_uuid(&quot;capture.first_url&quot;)
+    g_url_menu = step_uuid(&quot;capture.group_url_menu&quot;)
+    u_url_yes = step_uuid(&quot;capture.url_yes&quot;)
+    u_url_no = step_uuid(&quot;capture.url_no&quot;)
+    u_menu_end = step_uuid(&quot;capture.menu_end&quot;)
+    u_url_none = step_uuid(&quot;capture.url_none&quot;)
+    u_url_decision = step_uuid(&quot;capture.url_decision&quot;)
+    u_trimmed_memo = step_uuid(&quot;capture.trimmed_memo&quot;)
+    g_empty = step_uuid(&quot;capture.group_empty&quot;)
+    u_empty_alert = step_uuid(&quot;capture.empty_alert&quot;)
+    u_empty_exit = step_uuid(&quot;capture.empty_exit&quot;)
+    u_empty_end = step_uuid(&quot;capture.empty_end&quot;)
+    u_enc_body = step_uuid(&quot;capture.encode_body&quot;)
+    u_enc_url = step_uuid(&quot;capture.encode_url&quot;)
+    u_uri = step_uuid(&quot;capture.build_uri&quot;)
+    u_open = step_uuid(&quot;capture.open_uri&quot;)
+
+    actions: list[dict[str, Any]] = [
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.ask&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_memo,
+                &quot;WFAllowsMultilineText&quot;: True,
+                &quot;WFAskActionPrompt&quot;: &quot;메모 입력&quot;,
+                &quot;WFInputType&quot;: &quot;Text&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.getclipboard&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_clip,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.detect.link&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_detect_urls,
+                &quot;WFInput&quot;: token_string([action_output(u_clip, &quot;Clipboard&quot;)]),
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.text.combine&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_combine_urls,
+                &quot;WFTextSeparator&quot;: &quot;New Lines&quot;,
+                &quot;text&quot;: token_attachment(u_detect_urls, &quot;URLs&quot;),
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.text.match&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_match,
+                &quot;WFMatchTextCaseSensitive&quot;: False,
+                &quot;WFMatchTextPattern&quot;: HTTP_URL_LINE_PATTERN,
+                &quot;text&quot;: token_string([action_output(u_combine_urls, &quot;Combined Text&quot;)]),
+            },
+        },
+        conditional_start(
+            g_has_url,
+            [condition_row(u_match, &quot;Matches&quot;, 100)],
+            match_all=True,
+        ),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.getitemfromlist&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_first_url,
+                &quot;WFInput&quot;: token_attachment(u_match, &quot;Matches&quot;),
+                &quot;WFItemSpecifier&quot;: &quot;First Item&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.choosefrommenu&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;GroupingIdentifier&quot;: g_url_menu,
+                &quot;WFControlFlowMode&quot;: 0,
+                &quot;WFMenuItems&quot;: [&quot;포함&quot;, &quot;포함 안 함&quot;],
+                &quot;WFMenuPrompt&quot;: token_string(
+                    [
+                        &quot;출처 URL을 포함할까요?\n&quot;,
+                        action_output(u_first_url, &quot;Item from List&quot;),
+                    ]
+                ),
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.choosefrommenu&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;GroupingIdentifier&quot;: g_url_menu,
+                &quot;WFControlFlowMode&quot;: 1,
+                &quot;WFMenuItemTitle&quot;: &quot;포함&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.gettext&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_url_yes,
+                &quot;WFTextActionText&quot;: token_string(
+                    [action_output(u_first_url, &quot;Item from List&quot;)]
+                ),
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.choosefrommenu&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;GroupingIdentifier&quot;: g_url_menu,
+                &quot;WFControlFlowMode&quot;: 1,
+                &quot;WFMenuItemTitle&quot;: &quot;포함 안 함&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.gettext&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_url_no,
+                &quot;WFTextActionText&quot;: &quot;&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.choosefrommenu&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;GroupingIdentifier&quot;: g_url_menu,
+                &quot;UUID&quot;: u_menu_end,
+                &quot;WFControlFlowMode&quot;: 2,
+            },
+        },
+        conditional_otherwise(g_has_url),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.gettext&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_url_none,
+                &quot;WFTextActionText&quot;: &quot;&quot;,
+            },
+        },
+        conditional_end(g_has_url, u_url_decision),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.text.replace&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_trimmed_memo,
+                &quot;WFInput&quot;: token_string([action_output(u_memo, &quot;Provided Input&quot;)]),
+                &quot;WFReplaceTextCaseSensitive&quot;: False,
+                &quot;WFReplaceTextFind&quot;: r&quot;^\s+|\s+$&quot;,
+                &quot;WFReplaceTextRegularExpression&quot;: True,
+                &quot;WFReplaceTextReplace&quot;: &quot;&quot;,
+            },
+        },
+        conditional_start(
+            g_empty,
+            [
+                condition_row(u_trimmed_memo, &quot;Updated Text&quot;, 101),
+                condition_row(u_url_decision, &quot;If Result&quot;, 101),
+            ],
+            match_all=True,
+        ),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.alert&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_empty_alert,
+                &quot;WFAlertActionCancelButtonShown&quot;: False,
+                &quot;WFAlertActionMessage&quot;: &quot;저장할 메모나 출처 URL이 없습니다.&quot;,
+                &quot;WFAlertActionTitle&quot;: &quot;KOS 캡처&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.exit&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_empty_exit,
+            },
+        },
+        conditional_end(g_empty, u_empty_end),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.urlencode&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_enc_body,
+                &quot;WFEncodeMode&quot;: &quot;Encode&quot;,
+                &quot;WFInput&quot;: token_string([action_output(u_memo, &quot;Provided Input&quot;)]),
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.urlencode&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_enc_url,
+                &quot;WFEncodeMode&quot;: &quot;Encode&quot;,
+                &quot;WFInput&quot;: token_string([action_output(u_url_decision, &quot;If Result&quot;)]),
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.url&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_uri,
+                &quot;WFURLActionURL&quot;: token_string(
+                    [
+                        f&quot;{QUICKADD_CAPTURE_BASE}&amp;value-body=&quot;,
+                        action_output(u_enc_body, &quot;URL Encoded Text&quot;),
+                        &quot;&amp;value-source_url=&quot;,
+                        action_output(u_enc_url, &quot;URL Encoded Text&quot;),
+                    ]
+                ),
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.openurl&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_open,
+                &quot;WFInput&quot;: token_attachment(u_uri, &quot;URL&quot;),
+            },
+        },
+    ]
+    return workflow_envelope(actions)
+
+
+@dataclass(frozen=True)
+class WorkingCopyTemplates:
+    &quot;&quot;&quot;Cloned native Working Copy action templates from private reference plists.&quot;&quot;&quot;
+
+    repo_entity: dict[str, Any]
+    get_files: dict[str, Any]
+    file_details: dict[str, Any]
+    path_in_repo_text: dict[str, Any]
+    pull_repo: dict[str, Any]
+    commit_repo: dict[str, Any]
+    push_repo: dict[str, Any]
+
+
+def _load_wflow_actions(path: Path) -&gt; list[dict[str, Any]]:
+    data = plistlib.loads(path.read_bytes())
+    actions = data.get(&quot;WFWorkflowActions&quot;)
+    if not isinstance(actions, list) or not actions:
+        raise ValueError(f&quot;Reference plist has no WFWorkflowActions: {path}&quot;)
+    return actions
+
+
+def _find_action(
+    actions: list[dict[str, Any]],
+    identifier: str,
+    source: Path,
+) -&gt; dict[str, Any]:
+    for act in actions:
+        if act.get(&quot;WFWorkflowActionIdentifier&quot;) == identifier:
+            return copy.deepcopy(act)
+    raise ValueError(f&quot;Missing action {identifier!r} in reference plist: {source}&quot;)
+
+
+def _validate_wc_descriptor(action: dict[str, Any], expected_intent: str) -&gt; None:
+    params = action.get(&quot;WFWorkflowActionParameters&quot;, {})
+    desc = params.get(&quot;AppIntentDescriptor&quot;)
+    if not isinstance(desc, dict):
+        raise ValueError(f&quot;Missing AppIntentDescriptor on {expected_intent}&quot;)
+    if (
+        desc.get(&quot;BundleIdentifier&quot;) != WC_BUNDLE_ID
+        or desc.get(&quot;TeamIdentifier&quot;) != WC_TEAM_ID
+        or desc.get(&quot;AppIntentIdentifier&quot;) != expected_intent
+    ):
+        raise ValueError(f&quot;Unexpected AppIntentDescriptor on {expected_intent}: {desc}&quot;)
+
+
+def _find_path_in_repo_text(
+    actions: list[dict[str, Any]],
+    source: Path,
+) -&gt; dict[str, Any]:
+    for act in actions:
+        if act.get(&quot;WFWorkflowActionIdentifier&quot;) != &quot;is.workflow.actions.gettext&quot;:
+            continue
+        text_param = act.get(&quot;WFWorkflowActionParameters&quot;, {}).get(&quot;WFTextActionText&quot;)
+        if not isinstance(text_param, dict):
+            continue
+        attachments = text_param.get(&quot;Value&quot;, {}).get(&quot;attachmentsByRange&quot;, {})
+        for att in attachments.values():
+            aggs = att.get(&quot;Aggrandizements&quot;, [])
+            if any(
+                a.get(&quot;Type&quot;) == &quot;WFPropertyVariableAggrandizement&quot;
+                and a.get(&quot;PropertyName&quot;) == &quot;pathInRepo&quot;
+                for a in aggs
+            ):
+                return copy.deepcopy(act)
+    raise ValueError(f&quot;Missing pathInRepo gettext template in reference plist: {source}&quot;)
+
+
+def load_wc_templates(
+    repo_entity_ref: Path,
+    wc_actions_ref: Path,
+) -&gt; WorkingCopyTemplates:
+    &quot;&quot;&quot;Load and validate native Working Copy templates from private reference plists.&quot;&quot;&quot;
+    repo_actions = _load_wflow_actions(repo_entity_ref)
+    commit_with_repo = _find_action(repo_actions, WC_COMMIT_ID, repo_entity_ref)
+    _validate_wc_descriptor(commit_with_repo, &quot;CommitRepositoryEntityAppIntent&quot;)
+    repo_entity = copy.deepcopy(
+        commit_with_repo.get(&quot;WFWorkflowActionParameters&quot;, {}).get(&quot;repo&quot;)
+    )
+    if (
+        not isinstance(repo_entity, dict)
+        or repo_entity.get(&quot;identifier&quot;) != REPO_IDENTIFIER
+        or repo_entity.get(&quot;title&quot;, {}).get(&quot;key&quot;) != REPO_IDENTIFIER
+    ):
+        raise ValueError(
+            f&quot;Expected literal {REPO_IDENTIFIER!r} AppEntity dict in {repo_entity_ref}&quot;
+        )
+    # Strip optional display-only presentation image (opaque URI/cache) while
+    # preserving exact repository identity (identifier, title, subtitle).
+    repo_entity.pop(&quot;image&quot;, None)
+
+    ref_actions = _load_wflow_actions(wc_actions_ref)
+    get_files = _find_action(ref_actions, WC_GET_FILES_ID, wc_actions_ref)
+    file_details = _find_action(ref_actions, WC_FILE_DETAILS_ID, wc_actions_ref)
+    path_text = _find_path_in_repo_text(ref_actions, wc_actions_ref)
+    pull_repo = _find_action(ref_actions, WC_PULL_ID, wc_actions_ref)
+    commit_repo = _find_action(ref_actions, WC_COMMIT_ID, wc_actions_ref)
+    push_repo = _find_action(ref_actions, WC_PUSH_ID, wc_actions_ref)
+
+    for action, intent_name in (
+        (get_files, &quot;GetFilesEntityAppIntent&quot;),
+        (pull_repo, &quot;PullRepositoryEntityAppIntent&quot;),
+        (commit_repo, &quot;CommitRepositoryEntityAppIntent&quot;),
+        (push_repo, &quot;PushRepositoryEntityAppIntent&quot;),
+    ):
+        _validate_wc_descriptor(action, intent_name)
+        if &quot;repo&quot; not in action.get(&quot;WFWorkflowActionParameters&quot;, {}):
+            raise ValueError(
+                f&quot;Expected proven &#x27;repo&#x27; key on {intent_name} in {wc_actions_ref}&quot;
+            )
+
+    gf_params = get_files[&quot;WFWorkflowActionParameters&quot;]
+    if gf_params.get(&quot;status&quot;) != &quot;modified&quot; or gf_params.get(&quot;path&quot;) != &quot;/*&quot;:
+        raise ValueError(
+            f&quot;Expected GetFiles status=&#x27;modified&#x27; and path=&#x27;/*&#x27; in {wc_actions_ref}&quot;
+        )
+    if &quot;AppIntentDescriptor&quot; in file_details.get(&quot;WFWorkflowActionParameters&quot;, {}):
+        raise ValueError(
+            f&quot;Unexpected AppIntentDescriptor on FileDetailsIntent in {wc_actions_ref}&quot;
+        )
+    if &quot;files&quot; not in file_details.get(&quot;WFWorkflowActionParameters&quot;, {}):
+        raise ValueError(f&quot;Missing &#x27;files&#x27; key on FileDetailsIntent in {wc_actions_ref}&quot;)
+    if commit_repo[&quot;WFWorkflowActionParameters&quot;].get(&quot;target&quot;) != &quot;modified&quot;:
+        raise ValueError(f&quot;Expected Commit target=&#x27;modified&#x27; in {wc_actions_ref}&quot;)
+
+    return WorkingCopyTemplates(
+        repo_entity=repo_entity,
+        get_files=get_files,
+        file_details=file_details,
+        path_in_repo_text=path_text,
+        pull_repo=pull_repo,
+        commit_repo=commit_repo,
+        push_repo=push_repo,
+    )
+
+
+def _obsidian_return_actions(prefix: str) -&gt; list[dict[str, Any]]:
+    u_url = step_uuid(f&quot;{prefix}.obsidian_url&quot;)
+    u_open = step_uuid(f&quot;{prefix}.obsidian_open&quot;)
+    return [
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.url&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_url,
+                &quot;WFURLActionURL&quot;: OBSIDIAN_RETURN_URI,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.openurl&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_open,
+                &quot;WFInput&quot;: token_attachment(u_url, &quot;URL&quot;),
+            },
+        },
+    ]
+
+
+def build_kos_pull(templates: WorkingCopyTemplates) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Build unsigned `KOS Pull` shortcut definition.
+
+    Flow:
+    1. Native Working Copy Pull for fixed `KnowledgeHub` AppEntity only.
+    2. On success, return to existing `KnowledgeHub` Vault in Obsidian.
+       Provider errors abort the shortcut without opening Working Copy UI.
+    &quot;&quot;&quot;
+    pull_action = copy.deepcopy(templates.pull_repo)
+    pull_action[&quot;WFWorkflowActionParameters&quot;][&quot;UUID&quot;] = step_uuid(&quot;pull.wc_pull&quot;)
+    pull_action[&quot;WFWorkflowActionParameters&quot;][&quot;repo&quot;] = copy.deepcopy(
+        templates.repo_entity
+    )
+    actions: list[dict[str, Any]] = [
+        pull_action,
+        *_obsidian_return_actions(&quot;pull&quot;),
+    ]
+    return workflow_envelope(actions)
+
+
+def build_kos_push(templates: WorkingCopyTemplates) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Build unsigned `KOS Push` shortcut definition.
+
+    Flow:
+    1. Native Working Copy Get Repository Files (`status=&#x27;modified&#x27;`, `path=&#x27;/*&#x27;`,
+       pinned `KnowledgeHub` AppEntity).
+    2. If modified files exist:
+       a. Project body-free repo-relative paths via `FileDetailsIntent` +
+          cloned `pathInRepo` property aggrandizement (never coercing raw files).
+       b. Reject empty/missing projected paths with an alert + exit rather than
+          blindly committing.
+       c. Show ONE review and confirmation alert listing the repo-relative paths
+          (Cancel aborts with zero commit/push effect).
+       d. Format current date (`yyyy-MM-dd HH:mm`) into a dated default message
+          and run native `CommitRepositoryEntityAppIntent` (`target=&#x27;modified&#x27;`).
+    3. Else (no modified files returned):
+       a. Show ONE no-new-changes confirmation to push existing local commits
+          without creating an empty commit (Cancel aborts).
+    4. Run native `PushRepositoryEntityAppIntent` for `KnowledgeHub` (no auto
+       pull, preserving real provider errors and never faking async success).
+    5. On success, return to existing `KnowledgeHub` Vault in Obsidian.
+    &quot;&quot;&quot;
+    u_get_files = step_uuid(&quot;push.wc_get_files&quot;)
+    g_has_changes = step_uuid(&quot;push.group_has_changes&quot;)
+    u_details = step_uuid(&quot;push.wc_file_details&quot;)
+    u_paths_raw = step_uuid(&quot;push.paths_raw&quot;)
+    u_paths_trimmed = step_uuid(&quot;push.paths_trimmed&quot;)
+    g_missing_paths = step_uuid(&quot;push.group_missing_paths&quot;)
+    u_missing_alert = step_uuid(&quot;push.missing_paths_alert&quot;)
+    u_missing_exit = step_uuid(&quot;push.missing_paths_exit&quot;)
+    u_missing_end = step_uuid(&quot;push.missing_paths_end&quot;)
+    u_confirm_commit = step_uuid(&quot;push.confirm_commit&quot;)
+    u_now = step_uuid(&quot;push.current_date&quot;)
+    u_fmt_date = step_uuid(&quot;push.format_date&quot;)
+    u_commit = step_uuid(&quot;push.wc_commit&quot;)
+    u_confirm_push_only = step_uuid(&quot;push.confirm_push_only&quot;)
+    u_changes_end = step_uuid(&quot;push.changes_end&quot;)
+    u_push = step_uuid(&quot;push.wc_push&quot;)
+
+    get_files_action = copy.deepcopy(templates.get_files)
+    get_files_action[&quot;WFWorkflowActionParameters&quot;][&quot;UUID&quot;] = u_get_files
+    get_files_action[&quot;WFWorkflowActionParameters&quot;][&quot;repo&quot;] = copy.deepcopy(
+        templates.repo_entity
+    )
+
+    details_action = copy.deepcopy(templates.file_details)
+    details_action[&quot;WFWorkflowActionParameters&quot;][&quot;UUID&quot;] = u_details
+    details_action[&quot;WFWorkflowActionParameters&quot;][&quot;files&quot;] = token_attachment(
+        u_get_files, &quot;Get Repository Files&quot;
+    )
+
+    paths_action = copy.deepcopy(templates.path_in_repo_text)
+    paths_action[&quot;WFWorkflowActionParameters&quot;][&quot;UUID&quot;] = u_paths_raw
+    path_attachments = paths_action[&quot;WFWorkflowActionParameters&quot;][&quot;WFTextActionText&quot;][
+        &quot;Value&quot;
+    ][&quot;attachmentsByRange&quot;]
+    for att in path_attachments.values():
+        att[&quot;OutputUUID&quot;] = u_details
+        att[&quot;OutputName&quot;] = &quot;Details&quot;
+        att[&quot;Type&quot;] = &quot;ActionOutput&quot;
+
+    commit_action = copy.deepcopy(templates.commit_repo)
+    commit_action[&quot;WFWorkflowActionParameters&quot;][&quot;UUID&quot;] = u_commit
+    commit_action[&quot;WFWorkflowActionParameters&quot;][&quot;repo&quot;] = copy.deepcopy(
+        templates.repo_entity
+    )
+    commit_action[&quot;WFWorkflowActionParameters&quot;][&quot;target&quot;] = &quot;modified&quot;
+    commit_action[&quot;WFWorkflowActionParameters&quot;][&quot;message&quot;] = token_string(
+        [&quot;Mobile sync &quot;, action_output(u_fmt_date, &quot;Formatted Date&quot;)]
+    )
+
+    push_action = copy.deepcopy(templates.push_repo)
+    push_action[&quot;WFWorkflowActionParameters&quot;][&quot;UUID&quot;] = u_push
+    push_action[&quot;WFWorkflowActionParameters&quot;][&quot;repo&quot;] = copy.deepcopy(
+        templates.repo_entity
+    )
+
+    actions: list[dict[str, Any]] = [
+        get_files_action,
+        conditional_start(
+            g_has_changes,
+            [condition_row(u_get_files, &quot;Get Repository Files&quot;, 100)],
+            match_all=True,
+        ),
+        details_action,
+        paths_action,
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.text.replace&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_paths_trimmed,
+                &quot;WFInput&quot;: token_string([action_output(u_paths_raw, &quot;Text&quot;)]),
+                &quot;WFReplaceTextCaseSensitive&quot;: False,
+                &quot;WFReplaceTextFind&quot;: r&quot;^\s+|\s+$&quot;,
+                &quot;WFReplaceTextRegularExpression&quot;: True,
+                &quot;WFReplaceTextReplace&quot;: &quot;&quot;,
+            },
+        },
+        conditional_start(
+            g_missing_paths,
+            [condition_row(u_paths_trimmed, &quot;Updated Text&quot;, 101)],
+            match_all=True,
+        ),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.alert&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_missing_alert,
+                &quot;WFAlertActionCancelButtonShown&quot;: False,
+                &quot;WFAlertActionMessage&quot;: &quot;변경 파일 경로를 확인하지 못해 커밋을 중단했습니다.&quot;,
+                &quot;WFAlertActionTitle&quot;: &quot;KOS Push&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.exit&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_missing_exit,
+            },
+        },
+        conditional_end(g_missing_paths, u_missing_end),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.alert&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_confirm_commit,
+                &quot;WFAlertActionCancelButtonShown&quot;: True,
+                &quot;WFAlertActionMessage&quot;: token_string(
+                    [
+                        &quot;아래 변경 파일을 커밋하고 푸시할까요?\n\n&quot;,
+                        action_output(u_paths_raw, &quot;Text&quot;),
+                    ]
+                ),
+                &quot;WFAlertActionTitle&quot;: &quot;KOS Push&quot;,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.date&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_now,
+            },
+        },
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.format.date&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_fmt_date,
+                # WFDateFieldParameter -&gt; WFDateFieldParameterState -&gt;
+                # WFVariableStringParameterState requires WFTextTokenString
+                # (single U+FFFC attachment resolves directly to .variable).
+                &quot;WFDate&quot;: token_string([action_output(u_now, &quot;Date&quot;)]),
+                &quot;WFDateFormat&quot;: &quot;yyyy-MM-dd HH:mm&quot;,
+                &quot;WFDateFormatStyle&quot;: &quot;Custom&quot;,
+            },
+        },
+        commit_action,
+        conditional_otherwise(g_has_changes),
+        {
+            &quot;WFWorkflowActionIdentifier&quot;: &quot;is.workflow.actions.alert&quot;,
+            &quot;WFWorkflowActionParameters&quot;: {
+                &quot;UUID&quot;: u_confirm_push_only,
+                &quot;WFAlertActionCancelButtonShown&quot;: True,
+                &quot;WFAlertActionMessage&quot;: (
+                    &quot;새로 수정된 파일이 없습니다. 기존 로컬 커밋을 푸시할까요?&quot;
+                ),
+                &quot;WFAlertActionTitle&quot;: &quot;KOS Push&quot;,
+            },
+        },
+        conditional_end(g_has_changes, u_changes_end),
+        push_action,
+        *_obsidian_return_actions(&quot;push&quot;),
+    ]
+    return workflow_envelope(actions)
+
+
+def validate_workflow_references(workflow: dict[str, Any], name: str) -&gt; None:
+    &quot;&quot;&quot;Validate internal UUID ordering, control-flow balance, and repo pinning.&quot;&quot;&quot;
+    seen_uuids: set[str] = set()
+    group_stack: list[tuple[str, str]] = []
+
+    def _walk_refs(obj: Any, idx: int) -&gt; None:
+        if isinstance(obj, dict):
+            out_uuid = obj.get(&quot;OutputUUID&quot;)
+            if isinstance(out_uuid, str) and out_uuid not in seen_uuids:
+                raise ValueError(
+                    f&quot;{name}[{idx}]: OutputUUID {out_uuid} not produced by preceding action&quot;
+                )
+            for value in obj.values():
+                _walk_refs(value, idx)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk_refs(item, idx)
+
+    for idx, act in enumerate(workflow.get(&quot;WFWorkflowActions&quot;, [])):
+        aid = act.get(&quot;WFWorkflowActionIdentifier&quot;, &quot;&quot;)
+        params = act.get(&quot;WFWorkflowActionParameters&quot;, {})
+        if &quot;SyncRepository&quot; in aid or &quot;OpenRepository&quot; in aid:
+            raise ValueError(f&quot;{name}[{idx}]: disallowed Working Copy action {aid!r}&quot;)
+        _walk_refs(params, idx)
+
+        if aid in WC_ENTITY_INTENT_IDS:
+            repo = params.get(&quot;repo&quot;)
+            if (
+                not isinstance(repo, dict)
+                or repo.get(&quot;identifier&quot;) != REPO_IDENTIFIER
+                or &quot;image&quot; in repo
+            ):
+                raise ValueError(
+                    f&quot;{name}[{idx}] {aid}: repo must be pinned {REPO_IDENTIFIER!r} AppEntity without opaque image&quot;
+                )
+
+        if &quot;WFControlFlowMode&quot; in params:
+            mode = params[&quot;WFControlFlowMode&quot;]
+            gid = params.get(&quot;GroupingIdentifier&quot;, &quot;&quot;)
+            if mode == 0:
+                group_stack.append((aid, gid))
+            elif mode == 1:
+                if not group_stack or group_stack[-1] != (aid, gid):
+                    raise ValueError(f&quot;{name}[{idx}]: mismatched control-flow branch {gid}&quot;)
+            elif mode == 2:
+                if not group_stack or group_stack[-1] != (aid, gid):
+                    raise ValueError(f&quot;{name}[{idx}]: mismatched control-flow end {gid}&quot;)
+                group_stack.pop()
+
+        action_uuid = params.get(&quot;UUID&quot;)
+        if isinstance(action_uuid, str):
+            seen_uuids.add(action_uuid)
+
+    if group_stack:
+        raise ValueError(f&quot;{name}: unclosed control-flow groups {group_stack}&quot;)
+
+
+def write_shortcut(workflow: dict[str, Any], path: Path) -&gt; Path:
+    validate_workflow_references(workflow, path.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY))
+    return path
+
+
+def main() -&gt; int:
+    parser = argparse.ArgumentParser(
+        description=(
+            &quot;Write unsigned KnowledgeOS iOS Shortcut plist definitions &quot;
+            &quot;(KOS 캡처, KOS Pull, KOS Push) from private Working Copy reference plists.&quot;
+        )
+    )
+    parser.add_argument(
+        &quot;--repo-entity-ref&quot;,
+        type=Path,
+        required=True,
+        help=&quot;Private extracted Shortcut.wflow containing literal KnowledgeHub repo AppEntity.&quot;,
+    )
+    parser.add_argument(
+        &quot;--wc-actions-ref&quot;,
+        type=Path,
+        required=True,
+        help=(
+            &quot;Private extracted Shortcut.wflow containing current Working Copy &quot;
+            &quot;GetFiles/FileDetails/pathInRepo/Pull/Commit/Push templates.&quot;
+        ),
+    )
+    parser.add_argument(
+        &quot;--out-dir&quot;,
+        type=Path,
+        required=True,
+        help=&quot;Explicit output directory for unsigned .shortcut files.&quot;,
+    )
+    args = parser.parse_args()
+    templates = load_wc_templates(args.repo_entity_ref, args.wc_actions_ref)
+    outputs = (
+        (&quot;KOS 캡처.shortcut&quot;, build_kos_capture()),
+        (&quot;KOS Pull.shortcut&quot;, build_kos_pull(templates)),
+        (&quot;KOS Push.shortcut&quot;, build_kos_push(templates)),
+    )
+    for filename, workflow in outputs:
+        out_file = write_shortcut(workflow, args.out_dir / filename)
+        print(f&quot;Wrote {out_file} ({out_file.stat().st_size} bytes)&quot;)
+    return 0
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

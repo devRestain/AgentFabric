@@ -80,7 +80,7 @@
 </ol>
 <h2 id="hometasks-화면과의-연결과-참고-정보">Home·Tasks 화면과의 연결과 참고 정보<a class="anchor" href="#hometasks-화면과의-연결과-참고-정보" aria-label="이 제목 링크">#</a></h2>
 <ul>
-<li>이전 데일리에서 <code>[&gt;]</code>로 바뀐 줄은 완료가 아니라 &quot;다른 날로 넘김&quot;을 뜻합니다. Home과 Tasks 대시보드의 질의에서 <code>[&gt;]</code> 항목은 열린 할 일에서 제외되고, 오늘까지 마감인 항목과 데일리 폴더의 열린 항목이 함께 보이도록 구성되어 있습니다.</li>
+<li>이전 데일리에서 <code>[&gt;]</code>로 바뀐 줄은 완료가 아니라 &quot;다른 날로 넘김&quot;을 뜻합니다. Home과 Tasks 대시보드의 질의에서 <code>[&gt;]</code> 항목은 열린 할 일에서 제외되고, 오늘까지 마감인 항목과 데일리 폴더의 열린 항목이 함께 보이도록 구성되어 있습니다. <code>99_System/Dashboards/Tasks.md</code>는 이 열린 할 일을 <code>기한 지남</code>·<code>오늘</code>(날짜 없는 데일리 할 일 포함)·<code>대기</code>·<code>예정 · 기타</code>로 나눕니다. <code>[&gt;]</code>를 빼는 질의는 Tasks의 <code>filter by function</code>을 쓰므로, 기기마다 Tasks 설정의 &quot;JavaScript in queries&quot;를 켜지 않으면 해당 블록에 오류가 표시됩니다(<a class="wikilink" href="usage.html">사용 가이드</a>).</li>
 <li>공통 정책·쓰기 안전 원칙은 <a class="wikilink" href="architecture.html">구조</a>를 참고하세요.</li>
 <li>구현·설정: <a class="repo" href="../source/src/knowledgeos/capabilities/c12_daily.py.html"><code>c12_daily.py</code></a>, <a class="repo" href="../source/config/capabilities/C12.json.html"><code>C12.json</code></a>, <a class="repo" href="../source/config/jobs.json.html"><code>jobs.json</code></a>, <a class="repo" href="../source/docs/CAPABILITIES.md.html#c12-daily-notes">C12 원본 명세</a></li>
 <li>실환경·테스트 현황: 실제 Vault에서 4구역 오늘 노트 생성·이월·<code>[&gt;]</code> 표시와 링크 없는 알림 전달은 수동 <code>daily</code> 실행으로 확인되었습니다(<a class="wikilink" href="status.html#E_DAILY_LIVE">E_DAILY_LIVE</a>, <a class="wikilink" href="status.html#E_DAILY_V2_LIVE">E_DAILY_V2_LIVE</a>). 이후 Mac의 Home·Mobile 대시보드 전체·좁은 폭 렌더도 별도로 확인했습니다(<a class="wikilink" href="status.html#E_NATIVE_DASHBOARD_MAC">E_NATIVE_DASHBOARD_MAC</a>). 다만 실제 07:00 정시 자연 실행, 최신 데일리 표시 질의(<a class="wikilink" href="status.html#E_HOME_TASKS_DEVICE">E_HOME_TASKS_DEVICE</a>), 실제 iPhone·Working Copy 적용(<a class="wikilink" href="status.html#E_NATIVE_DASHBOARD_DEVICE">E_NATIVE_DASHBOARD_DEVICE</a>)은 각각 별도 미확인 범위입니다. 전체 근거는 <a class="wikilink" href="status.html">현재 상태</a>와 <a class="wikilink" href="roadmap.html">로드맵</a>을 참고하세요.</li>
@@ -97,7 +97,7 @@
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="usage.html">사용 가이드</a></li><li><a href="glossary.html">용어</a></li><li><a href="c1.html">C1 정리</a></li><li><a href="c7.html">C7 예약 작업</a></li><li><a href="c8.html">C8 알림</a></li><li><a href="roadmap.html">로드맵</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>674cb48603b9871a</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>7b0a410322e3932f</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
