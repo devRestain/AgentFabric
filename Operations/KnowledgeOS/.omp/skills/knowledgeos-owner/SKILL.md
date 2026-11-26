@@ -1,0 +1,207 @@
+---
+name: knowledgeos-owner
+description: Owner-authorized live host operation of KnowledgeOS — install or refresh the Runtime venv, write owner.json, create the Temporal namespace, install Hermes role profiles and the Owner LaunchAgent (dry-run first), start and stop the Owner, and run the maintenance CLI (health, vault-check, index, standardize, job run, reconcile, work export) with what each changes. Use only when the owner asks for live KnowledgeOS Runtime, Owner, profile or maintenance work; source work and tests belong to knowledgeos-dev.
+---
+
+# KnowledgeOS Owner Operations
+
+`Operations/KnowledgeOS/AGENTS.md` owns the boundaries: Vault, State
+(`States/Operations/knowledgeos/`) and Runtime stay separate and unnested;
+State, Runtime and credentials stay outside Git and the Vault; source Core
+adoption is separate from live State migration and Runtime activation; ExOps is
+loopback-only. The root `AGENTS.md` owns Git and worktree isolation. This skill
+is the procedure and grants no authority: each step below that installs,
+starts or stops, writes Runtime, State or the Hermes home, creates a Temporal
+namespace, runs a job (models, Discord, Vault writes) or records a
+reconciliation needs an owner request that names it. "Install the Runtime" does
+not authorize a start. Source changes and tests use `knowledgeos-dev`;
+Obsidian plugin, profile and device work uses `knowledgeos-obsidian`.
+
+## Paths and ports
+
+| What | Where |
+|---|---|
+| Source (editable install target) | `Operations/KnowledgeOS/`, `OperationKit/` in the live checkout |
+| Runtime | `Runtimes/knowledgeos-runtime/`: `.venv`, `logs/`, `hermes/distributions/`; `owner.json` (the Owner binding config) is kept here and is whatever path you pass as `--config` |
+| State | `States/Operations/knowledgeos/` |
+| Vault | `Vaults/KnowledgeHub/` (a separate repository) |
+| Hermes home | `settings.hermes.home`, else `$HERMES_HOME`, else `~/.hermes` |
+| Host Temporal | `Runtimes/Temporal-runtime/service.py` (Host unit; `Host/.omp/skills/host-provision/SKILL.md`), frontend `127.0.0.1:7233` |
+| Owner / ExOps | `127.0.0.1:8765` unless `owner.json` `port` says otherwise |
+
+Run from the live checkout root, with `R` its absolute path and
+`KOS="$R/Runtimes/knowledgeos-runtime/.venv/bin/knowledgeos"` (the console
+script of `pyproject.toml`; `python -m knowledgeos.cli` is the same). `CFG` is
+the `owner.json` path. The LaunchAgent plist records the interpreter that ran
+`install service`, so run step 5 with this `$KOS`.
+
+## 0. Preflight
+
+1. Confirm which of steps 1–7 the owner authorized; leave the Owner and Host
+   Temporal in the run state you found them unless told otherwise.
+2. Install only from the live checkout at the revision the owner approved,
+   with a clean `git status`. The install is editable, so the running code is
+   that working tree; never install from a task worktree, which `branch-flow`
+   removes.
+3. `python3 Core/tools/seed.py check KnowledgeOS` (read-only) passes, so source
+   adoption (`config/core-adoption.json`) is current before any live adoption.
+4. Before a live Runtime or State change, make a recoverable backup of
+   `States/Operations/knowledgeos/` and the Runtime (the Core 0.21.1 live
+   adoption did, `KNOWLEDGEOS_CORE_021_LIVE_ADOPTION`).
+5. Credentials (System One key file, the `kos-ops` Discord token, model
+   credentials) are the owner's: never read, print, copy or write them into
+   config, plist, Git or the Vault.
+
+## 1. Runtime venv — writes only `Runtimes/knowledgeos-runtime/.venv`
+
+```sh
+UV_PROJECT_ENVIRONMENT="$R/Runtimes/knowledgeos-runtime/.venv" \
+  uv sync --project "$R/Operations/KnowledgeOS" --frozen --no-dev
+"$KOS" --help        # imports the package
+```
+
+`--frozen` follows `uv.lock` without re-locking and `--no-dev` omits
+pytest/ruff; `knowledgeos` and `operationkit` install editable
+(`[tool.uv.sources]`). Use uv 0.8.14 (`mise.toml`). Add `--dry-run` first to
+see the plan. It does not start the Owner or rewrite State. A moved Runtime
+(`Runtimes/knowledgeos/` → `Runtimes/knowledgeos-runtime/`,
+`D_RUNTIME_PATH_CONVENTION_20261125`) is an owner-approved activation: new venv,
+updated `owner.json` paths, then steps 4 and 5 again, because generated
+distributions live under the Runtime and the plist embeds absolute paths.
+
+## 2. `owner.json`
+
+Required: `vault`, `state`, `runtime` (absolute, or relative to the config file;
+they must not equal or nest in each other). Optional: `root` (control root,
+default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
+(default 8765), `instance_id` (default `knowledgeos-local`), `workers` (4),
+`settings`. Unknown top-level keys are rejected.
+
+```json
+{
+  "vault": "/abs/Vaults/KnowledgeHub",
+  "state": "/abs/States/Operations/knowledgeos",
+  "runtime": "/abs/Runtimes/knowledgeos-runtime",
+  "settings": {
+    "runtime": {"address": "127.0.0.1:7233", "namespace": "knowledgeos"},
+    "hermes": {"binary": "<hermes binary>", "home": "/abs/hermes-home"}
+  }
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `runtime.address`, `namespace` | Host Temporal frontend (default `127.0.0.1:7233`, `knowledgeos`); also `task_queue`, `connect_timeout_seconds` (10), `activity_timeout_seconds` (120; one model step must finish inside one Activity) |
+| `hermes.binary` | Enables Hermes; `install profiles` refuses without it. Also `home` (absolute), `python`, `pythonpath`, `setup_timeout_seconds` (120), `turn_timeout_seconds` (1800), `command_timeout_seconds` (120) |
+| `C3.semantic` | `ollama_url` (loopback only) and `model`; blank disables semantic search |
+| `C7` | `scheduler_enabled` (true), `startup_delay_minutes` (3), `tick_seconds` (30) |
+| `C8` | `discord_channel` (numeric channel ID, optionally `:<thread ID>`); no default, so Discord notices are off until set |
+| `system_one.api_key_file` | Absolute path of a private `0600` file outside Git and the Vault; absent means unconfigured |
+
+Edit only what the owner asked; keep other keys as found.
+
+## 3. Temporal namespace — one container run against Host Temporal
+
+Host and Owner never create the namespace. After the owner has started Host
+Temporal (`python3 Runtimes/Temporal-runtime/service.py start [--port PORT]`;
+a non-default port must match `settings.runtime.address`), the Operation owner
+runs once from the repository root (skip if `knowledgeos` already exists):
+
+```sh
+python3 Runtimes/Temporal-runtime/service.py status     # prints "private network: <name>"
+HOST_TEMPORAL_NETWORK='<that private network name>'     # differs per checkout
+docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
+  temporalio/admin-tools:1.31.3@sha256:76a70ead160808b54acdbc98944dfc07990d9637dda999118a2d9ee1f58b9bc9 \
+  temporal operator namespace create --namespace knowledgeos --address server:7233
+```
+
+The image is the digest pin of `Host/temporal/compose.yaml`; a non-ARM64 Docker
+host needs working ARM64 emulation (Host README). `README.md` says its own
+change did not run this command: report the real outcome.
+
+## 4. Hermes profiles — `"$KOS" install profiles --config "$CFG" [--dry-run]`
+
+Run `--dry-run` first and show the report. Both modes regenerate
+`<runtime>/hermes/distributions/<profile>/` from `config/roles.json` and
+`roles/` (one profile per model role, plus the model-free, parked `kos-ops`
+that only sends Discord notices). Without `--dry-run` it then runs
+`hermes profile install <dir> --name <profile> -y` for a new profile or
+`hermes profile update <profile> --force-config -y` for an existing one in the
+Hermes home: declared configuration wins, profile-owned memories, skills and
+credentials stay. With `--dry-run` Hermes is not invoked (`status: planned`).
+Credentials are never installed: each entry reports `present`, `borrowed` or
+`needs credential`; the owner supplies missing ones. Exit 1 if any profile
+failed.
+
+## 5. LaunchAgent — `"$KOS" install service --config "$CFG" [--label L] [--plist P] [--dry-run]`
+
+macOS only (`launchctl`). `--dry-run` prints the plist and `launchctl` argv and
+writes nothing; run it first. Without it: writes the plist (default
+`~/Library/LaunchAgents/com.agentfabric.knowledgeos.owner.plist`) and
+`<runtime>/logs/` (`owner.out.log`, `owner.err.log`), runs `launchctl bootout`
+then `launchctl bootstrap gui/<uid> <plist>` (replacing a loaded service of the
+same label), and ends loaded but not running (`RunAtLoad` and `KeepAlive` off).
+The plist runs `<interpreter> -m knowledgeos.cli serve --config <CFG>
+--start-host-temporal` with `PATH` (Hermes binary directory first),
+`PYTHONPATH` and `HERMES_HOME`; no credentials. The label must match
+`[A-Za-z0-9][A-Za-z0-9._-]*`; a non-default label needs the same label in the
+Thin Client settings, which the user owns.
+
+## 6. Start and stop — each only on request
+
+- **Foreground:** `"$KOS" serve --config "$CFG" [--start-host-temporal]`; prints
+  `KnowledgeOS ExOps listening on <url>`; stops on SIGINT/SIGTERM. With
+  `--start-host-temporal`, if `settings.runtime.address` is loopback and its port
+  is closed, it runs `Runtimes/Temporal-runtime/service.py start --port PORT`
+  (after `colima start` only when Docker is down and `colima` is on `PATH`);
+  failures are logged and the Owner still starts.
+- **Service:** start with `launchctl kickstart gui/$(id -u)/<label>`; stop with
+  `launchctl kill SIGTERM gui/$(id -u)/<label>` (exactly what the Thin Client's
+  **Owner 시작** / **Owner 중지** send). Confirm with `"$KOS" health`; allow
+  about 180 s after a start for Docker and Temporal cold starts. Stop does not
+  stop Temporal or Docker. Look for running Works (console Work list) before
+  stopping.
+- A start runs missed C7 schedule slots (after `startup_delay_minutes`),
+  recovery and notifications, which can write the Vault and send Discord
+  messages. Never start the Owner only to run a read-only check.
+
+## 7. Maintenance CLI — needs a running Owner
+
+All commands except `serve` and `install` call the running Owner over
+loopback; endpoint is `--endpoint URL`, else `--config` host and port, else
+`$KNOWLEDGEOS_ENDPOINT`, else `http://127.0.0.1:8765`. Exit 0 success, 1
+failed or unhealthy result, 2 usage, config or unreachable Owner. Invoke as
+`"$KOS" <command> [args] --config "$CFG"` (for example `"$KOS" health --config
+"$CFG"`, `"$KOS" standardize . --dry-run --config "$CFG"`).
+
+| Command | What it does and changes |
+|---|---|
+| `health` | `GET /api/health`; changes nothing; 0 only when `healthy`. Read `blockers` and `dependencies` (semantic search, System One, notifier, role runner) |
+| `vault-check` | Lists invalid YAML, conflict markers, duplicate IDs; changes nothing; 1 if any |
+| `index verify` | Compares the index with the files; changes nothing; reports semantic readiness |
+| `index rebuild` | Rebuilds the Owner's search index from the Vault; writes no note |
+| `index embed` | Repeats `index.embed` Works until none pending or no progress; calls the local Ollama and writes vectors under `<State>/semantic/`; Work records in State |
+| `standardize PATH --dry-run` | Prints planned changes and diffs for a Vault-relative note or folder (`.` = all); writes no note, though the request is recorded in State |
+| `standardize PATH --apply` | Writes the C2 autofixes into Vault notes. Dry-run first and review the diff |
+| `job run NAME` | Triggers a job from `config/jobs.json` and follows its separately admitted execution request; the trigger receipt only confirms triggering, exit 0 needs the execution to complete; a paused job is refused. `standardize` writes notes (C2 auto), `embed` calls Ollama, `curate` runs models and creates Proposals (at most 10 targets), `daily` writes the daily note and sends the task reminder, `digest` sends the Discord digest |
+| `work export WORK_ID` | Prints one Work record; changes nothing |
+| `reconcile UNKNOWN_ID --resolution applied\|not_applied --yes` | Records the owner's own observation of an unknown effect outcome; never reruns the effect; refused without `--yes`. Use only with the resolution the owner states |
+
+`health`, `vault-check`, `index verify` and `work export` only need an Owner
+that is already running. Every other row needs the owner's request naming it.
+
+## Never
+
+Start or stop the Owner, Host Temporal or Docker unasked; run against live State
+from a worktree or test; hand-edit State records, `owner.json` keys the owner did
+not name, the plist, or `.obsidian*`; bind beyond loopback or start Tailscale
+Serve/Funnel; read or print credentials; rerun an effect whose outcome is
+unknown.
+
+## Report
+
+State separately, with exact commands and outcomes: `deployment` (venv,
+profiles, LaunchAgent), `runtime` (`health` output summary),
+`external_service` (Hermes, Ollama, Discord, System One calls actually made),
+what stayed `not_run`, the files changed by path, and whether the Owner and Host
+Temporal are running or stopped at the end.

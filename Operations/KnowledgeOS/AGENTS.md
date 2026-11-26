@@ -21,7 +21,6 @@
 - Use `Ontology/` for domain term, relation and alignment authoring while treating the Blueprint Vault contract as the authoritative type, property and relation definition.
 - Keep the mandatory owner-readable technical wiki in `Sites/knowledgeos/`, with its only explanation originals under `Sites/knowledgeos/_source/`.
 - Explain each feature's actual inputs, processing sequence, outputs, Hermes Profiles, Graph composition and Temporal boundaries from current implementation evidence, following Sites `knowledgeos/_source/philosophy.md` instead of repeating common principles or copying specifications into feature bodies.
-- Treat each wiki update as a spec review: fix conflicts between `docs/CAPABILITIES.md`, the Blueprint, `USER_FEATURE_SPEC.md` and `PROJECT_STATE.md` in the lower-precedence document in the same session, and drop answered Blueprint §9 questions.
 
 ## Development workflow
 
@@ -31,8 +30,15 @@
 
 ## Verification and state
 
-- Keep `Operations/KnowledgeOS/PROJECT_STATE.md` as the sole authored coordination ledger under `Core/docs/OPERATION_STATE.md` without adding parallel ledgers; preserve history and unresolved records and validate with `make state-check` after every write.
+- Keep `Operations/KnowledgeOS/PROJECT_STATE.md` as the sole authored coordination ledger under `Core/docs/OPERATION_STATE.md` without adding parallel ledgers; preserve history and unresolved records.
 - Record static, runtime, deployment and device evidence separately; mark unrun checks accurately.
-- Follow the root `AGENTS.md` Git workflow and run `git diff --check` before handoff.
-- Update affected wiki explanations in `Sites/knowledgeos/_source/`, regenerate and check the KnowledgeOS namespace with `make -C ../../Sites build OPERATION=knowledgeos` and `make -C ../../Sites check OPERATION=knowledgeos`, and review changed pages in a browser before handoff.
 - Keep README documents in Korean and directory guidance and machine state in English.
+
+## Skills
+
+- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): changing KnowledgeOS behavior, specs, tests, the capability trace, dependencies, Ontology or the ledger; container make targets, evidence kinds, the spec-review duty of every wiki update and the pre-handoff checks.
+- `Operations/KnowledgeOS/.omp/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized live Runtime install, `owner.json`, Temporal namespace, Hermes profiles, Owner LaunchAgent, Owner start and stop, and the maintenance CLI.
+- `Operations/KnowledgeOS/.omp/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac and iPhone profile maintenance, Apple Shortcuts and device handoff checks.
+- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): the `Sites/knowledgeos/` wiki, including the wiki update that follows every KnowledgeOS change.
+- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): branches, worktrees, merges, push and PR for KnowledgeOS work.
+- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): writing or validating `PROJECT_STATE.md`.
