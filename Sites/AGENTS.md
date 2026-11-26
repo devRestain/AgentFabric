@@ -3,7 +3,7 @@
 ## Scope and Authority
 
 - `Sites/` is the HTML publication directory for the AgentFabric hub and every Operation; logical content ownership stays with the Operation named in each `<operation_id>/site.json`, while `Sites/` owns presentation and static publication checks.
-- Read the `sites-workflow` skill (`../.omp/skills/sites-workflow/SKILL.md`) before performing Sites maintenance; it is the operational playbook and never an independent policy authority.
+- Read the `operation-wiki` skill (`../.omp/skills/operation-wiki/SKILL.md`) before authoring any Operation wiki or performing Sites maintenance; it is the operational playbook and never an independent policy authority.
 - Keep State, Vault contents, credentials, and runtime installations out of this publication.
 - Keep reusable Markdown rendering, SVG canvas primitives, and shared wiki assets in `OperationKit/`; keep Operation-specific diagrams in `<operation_id>/_diagrams.py` and optional Operation-specific adapters in `<operation_id>/_adapter.py`, never hardcoded in shared `Sites/` tooling (`Makefile`, `build_sites.py`, `site_checks.py`).
 
@@ -18,15 +18,15 @@
 
 ## Workflow, Build, and Verification
 
-- Follow the root `AGENTS.md` Git workflow (short-lived topic branches, linked worktrees under `Tmp/worktrees/`, one PR per independently approvable change—which may include an Operation's source change together with its `Sites/` update).
+- Follow the root `AGENTS.md` Git workflow (work branches `Sites/<operation_id>` and `Sites/_shared`, opened after the Operation changes they publish are merged into `dev`; linked worktrees under `Tmp/worktrees/`; one PR per independently approvable change—which may include an Operation's source change together with its `Sites/` update).
 - Run `make -C Sites test`, `make -C Sites check`, `make -C Sites build`, and `make -C Sites serve` using host Python 3.12+ standard library and `OperationKit/src` without Docker.
 - `build_sites.py` resolves components from the repository root directly. Every registered Operation must have its source directory under `Operations/`. During a full `make -C Sites build`, the hub and every registered Operation are rebuilt. During `make -C Sites check`, the hub and every registered Operation are verified for published manifests, digests, links, source freshness, and any `_adapter.py` publication checks.
-- Run operation-scoped `make -C Sites build OPERATION=<id>` and `make -C Sites check OPERATION=<id>` for affected Operation changes (including authored wiki Markdown), committing authored source, metadata, generated output, and export manifest together; run a full build only for initial generation or actual shared registration, generator, navigation, or asset changes, and exempt only documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`, and `.omp/skills/sites-workflow/SKILL.md`.
+- Run operation-scoped `make -C Sites build OPERATION=<id>` and `make -C Sites check OPERATION=<id>` for affected Operation changes (including authored wiki Markdown), committing authored source, metadata, generated output, and export manifest together; run a full build only for initial generation or actual shared registration, generator, navigation, or asset changes, and exempt only documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`, and `.omp/skills/operation-wiki/SKILL.md`.
 - Allow a new surface only for an explicitly scoped, real implementation; never publish or advertise speculative placeholders.
 
 ## Serving, External Actions, and Reporting
 
 - Serve only exact manifest-listed files on host loopback (`127.0.0.1`) using Python 3.12+ and OperationKit ExOps without requiring a Docker image.
 - Treat tailnet exposure as separately authorized with an explicit host; never activate Tailscale Serve, Funnel, or an Operation Owner/runtime as part of documentation or generation work, and restart only the static Sites server after publishing changed manifests.
-- Follow the root `AGENTS.md` authorization rules for external Git and deployment actions (push, PR creation, merge, branch deletion, deployment); invoking `sites-workflow` never grants blanket external authorization.
+- Follow the root `AGENTS.md` authorization rules for external Git and deployment actions (push, PR creation, merge, branch deletion, deployment); invoking `operation-wiki` never grants blanket external authorization.
 - Verify browser behavior (search, keyboard navigation, narrow layouts, diagram controls, prose readability) when applicable, report build/check/test, static, browser, and runtime/publication evidence separately, and mark unrun checks and limits accurately.
