@@ -8,6 +8,7 @@ import time
 import pytest
 from conftest import conforming_note, core_validate, enhance_scripts, evaluator_script, organize_scripts
 
+from knowledgeos import learning
 from knowledgeos.roles import RoleOutcomeUnknown
 from operationkit.canonical import digest
 
@@ -278,3 +279,21 @@ def test_LRN_synthesizer_sees_report_promotion_or_deletion(make_kos, vault, outc
     eventually(lambda: kos.get("/api/feedback?role=synthesizer")[1],
                lambda rows: any(row["kind"] == "report" and row["outcome"] == outcome
                                 and row["work_id"] == result["work_id"] for row in rows))
+
+
+def test_LRN_report_read_mid_save_is_not_promotion(make_kos, vault):
+    # A slow interval keeps the background observer idle; the test drives each pass.
+    kos = make_kos(settings={"C9": {"delivery_interval_seconds": 3600}})
+    vault.write(IDEA, conforming_note("idea", "seed", body="Tools change our thinking.\n"))
+    enhance_scripts(kos.runner, proposals=())
+    result = kos.run("enhance", {"mode": "develop", "path": IDEA})
+    assert result["status"] == "completed", result
+    report = result["outcome"]["report"]
+    saved = vault.read(report) + b"\nA user edit.\n"
+    vault.write(report, b"")  # an editor's save observed between truncate and write
+    learning.observe_reports(kos.owner)
+    vault.write(report, saved)
+    learning.observe_reports(kos.owner)
+    status, rows = kos.get("/api/feedback?role=synthesizer")
+    assert status == 200
+    assert [row["outcome"] for row in rows if row["kind"] == "report"] == ["edited"]

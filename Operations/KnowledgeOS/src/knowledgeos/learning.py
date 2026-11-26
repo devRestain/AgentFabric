@@ -451,39 +451,61 @@ def _watch_report(owner, work: dict[str, Any]) -> None:
     })
 
 
+def _report_state(watch: dict[str, Any], docs: dict[str, Any]) -> tuple[str | None, list[int] | None]:
+    """The watched report's observed state and file stamp, or ``(None, None)`` when unchanged
+    or not judgeable (denied, unreadable, or an ambiguous note ID)."""
+    doc = docs.get(watch["path"])
+    if doc is not None and doc.policy == "deny":
+        return None, None
+    if doc is None and watch["note_id"]:
+        matches = [d for d in docs.values() if d.note_id == watch["note_id"]]
+        if len(matches) > 1:
+            return None, None
+        doc = matches[0] if matches else None
+    if doc is None:
+        return "deleted", None
+    if doc.policy == "deny" or doc.sha is None:
+        return None, None
+    if doc.type != "report":
+        return "promoted", list(doc.stamp)
+    if doc.sha != watch["sha"]:
+        return "edited", list(doc.stamp)
+    return None, None
+
+
+def _settle_watch(record: dict[str, Any], **fields: Any) -> None:
+    """``store.update`` change: apply ``fields`` and drop an unconfirmed transition."""
+    record.update(fields)
+    record.pop("pending", None)
+
+
 def observe_reports(owner) -> None:
     """Report edits (content changed), promotion (``type`` no longer ``report``) and deletion
-    become ``synthesizer`` feedback once each. Idle passes write nothing."""
+    become ``synthesizer`` feedback once each. Promotion and deletion end the watch, so they
+    count only when two passes observe them on the same file stamp: one read of a file caught
+    mid-save (truncated, not yet rewritten) looks untyped and must not end it. Idle passes
+    write nothing."""
     watches = owner.store.list(WATCH)
     if not watches:
         return
     docs = owner.index.refresh()
     for watch in watches:
-        doc = docs.get(watch["path"])
-        if doc is not None and doc.policy == "deny":
+        work_id = watch["work_id"]
+        state, stamp = _report_state(watch, docs)
+        if state is None or state == watch["state"]:
+            if watch.get("pending") is not None:
+                owner.store.update(WATCH, work_id, _settle_watch)
             continue
-        if doc is None and watch["note_id"]:
-            matches = [d for d in docs.values() if d.note_id == watch["note_id"]]
-            if len(matches) > 1:
+        if state != "edited":
+            pending = {"state": state, "stamp": stamp}
+            if watch.get("pending") != pending:
+                owner.store.update(WATCH, work_id, lambda r, pending=pending: r.update(pending=pending))
                 continue
-            doc = matches[0] if matches else None
-        if doc is None:
-            state = "deleted"
-        elif doc.policy == "deny" or doc.sha is None:
-            continue
-        elif doc.type != "report":
-            state = "promoted"
-        elif doc.sha != watch["sha"]:
-            state = "edited"
-        else:
-            continue
-        if state == watch["state"]:
-            continue
-        record_feedback(owner, role="synthesizer", work_id=watch["work_id"], kind="report", outcome=state)
+        record_feedback(owner, role="synthesizer", work_id=work_id, kind="report", outcome=state)
         if state == "edited":
-            owner.store.update(WATCH, watch["work_id"], lambda r, state=state: r.update(state=state, observed_at=iso(owner.clock.now())))
+            owner.store.update(WATCH, work_id, lambda r: _settle_watch(r, state="edited", observed_at=iso(owner.clock.now())))
         else:
-            _remove(owner, WATCH, watch["work_id"])
+            _remove(owner, WATCH, work_id)
 
 
 # ---------------------------------------------------------------- hooks (never raise)
