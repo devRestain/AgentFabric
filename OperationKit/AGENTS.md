@@ -9,5 +9,9 @@
 - Use a local HTTP listener behind privately configured Tailscale Serve. Do not activate Serve/Funnel or add login accounts or token infrastructure.
 - Keep exact Host/Origin and JSON mutation checks for private Owner APIs; static educational assets do not require Origin checks.
 - Preserve canonical JSON bytes and uncertain InterOps outcomes. Never retry requests or reinterpret transport success as owner admission.
-- Run `make test` (or `make -C OperationKit test`) with Python 3.12+ `unittest` (`PYTHONDONTWRITEBYTECODE=1`); do not require Docker, `pytest`, or external packages.
-- Keep `README.md` Korean and this `AGENTS.md` concise English; follow the root `AGENTS.md` Git workflow. Add focused behavioral tests when changing an export, framing, or validation boundary.
+- OperationKit tests run with `unittest` and never require Docker, `pytest`, or external packages.
+- Keep `README.md` Korean and this `AGENTS.md` concise English; follow the root `AGENTS.md` Git workflow.
+
+## Skills
+
+- `OperationKit/.omp/skills/operationkit-change/SKILL.md` (`operationkit-change`): read before changing anything under `OperationKit/` — module boundaries, finding consumers, running tests (`make -C OperationKit test`), consumer checks, boundary tests, and merge order.

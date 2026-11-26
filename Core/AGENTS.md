@@ -9,7 +9,6 @@
 
 ## Use the seed
 
-- Create an Operation with `python3 Core/tools/seed.py new <OperationName> [--id <id>]`; verify with `seed.py check` and re-adopt Core pins with `seed.py pin`. All three first verify the Core release.
 - Read the applicable catalog sections and directory guides for authoring; reserve README files for Korean human orientation.
 - Apply the catalog and generated schemas when writing an Operation; keep its implementation outside this directory.
 - Apply `execution_policy` for Work admission, bounded Manager delegation, independent evaluation, immutable segments, safe control, and selected Temporal ownership.
@@ -34,7 +33,7 @@
 ## Maintain the seed
 
 - Keep seed tooling and Core contract verifiers in `tools/`; keep reference implementations, fixtures, and archive history out of Core.
-- Treat every payload byte change, tooling and templates included, as a release. From the repository root, run `python3 Core/tools/release.py bump <version>`, freeze with `release.py --write`, verify with `release.py`, then re-adopt every Operation with `seed.py pin` in the same change.
+- Treat every payload byte change, tooling, templates and instruction files included, as a release: a new Core version, a refrozen manifest and every Operation re-adopted in the same change.
 - No schema, ontology, or ownership-index generator is currently maintained; add one under `tools/` before changing catalog types or the semantic bundle.
 - Keep inherited instructions here and put directory-specific instructions in the responsible child file.
 - Add a child instruction file when adding a new Core directory; state its purpose, child meanings, and usage without copying parent rules.
@@ -45,3 +44,11 @@
 - Keep host provisioning separate from contract adoption; installing host dependencies does not adopt an Operation or start a service.
 - Use `Tmp/` scratch space freely for unrelated drafts, experiments, and intermediate checks without per-folder documentation gates; its contents are never tracked or cited from tracked files.
 - Keep current guidance concise and owner-scoped; retire superseded executable instructions and duplicate implementation inventory while preserving required active/unresolved pins and historical evidence.
+
+## Skills
+
+- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read before creating an Operation with `seed.py new`, verifying seeded structure with `seed.py check`, adapting seeded documents or adding an Ontology authoring space.
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing any release payload file (contracts, schemas, ontology, docs, templates, tools or instruction files here) or adopting a new Core release with `seed.py pin`.
+- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating an Operation's `PROJECT_STATE.md`.
+- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before authoring or building an Operation's Sites wiki.
+- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR of Core changes.

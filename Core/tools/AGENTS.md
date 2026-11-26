@@ -4,12 +4,13 @@
 
 - Treat this directory as the executable part of the Core seed; it ships inside the release payload, so changing it is a Core release change.
 - `seed.py new|check|pin`: create an Operation and its Sites namespace from `contracts/catalog.json:seed_profile.operation_structure`, verify Operations against it, and re-adopt the current Core pins.
-- `release.py`: verify `Core/release/manifest.json` against the release payload; `--write` freezes the manifest for the catalog's Core version; `bump <version>` rewrites the release version pins in the catalog, schemas and guides (run `--write` next).
+- `release.py`: verify `Core/release/manifest.json` against the release payload; `--write` freezes the manifest for the catalog's Core version; `bump <version>` rewrites the release version pins in the catalog, schemas and guides.
 - `project_state.py`: validate a `PROJECT_STATE.md` against `project_state_v1` and the source provenance rule; the KnowledgeOS Sites adapter also imports its parser.
+- `test_tools.py`: consumer-visible tests of these tools on temporary copies, without network or git.
 
-## Use the tools
+## Bound the tools
 
-- Run them from any directory with Python 3.12+, for example `python3 Core/tools/seed.py check` from the repository root.
+- Run them from any directory with Python 3.12+.
 - `new` writes only the declared seed files and the `Sites/sites.json` registration; it refuses existing names, ids and namespaces and never touches `States/`, `Vaults/`, `Runtimes/`, `Tmp/`, generated Sites output or git.
 - `new`, `check` and `pin` first verify the release and stop on any manifest mismatch.
 - `check` is read-only. It requires every directory in `Operations/` to be a seeded Operation with current Core pins, and each registered Sites id to belong to exactly one of them.
@@ -21,5 +22,9 @@
 - Read the Operation structure from the catalog instead of repeating it in code.
 - Put component-internal tests in the component; add a tool here only when it creates or checks a Core contract.
 - Register each new tool in this file and in the root `make check` when it is a host-only check.
-- Run `python3 -B -m unittest discover -s Core/tools -v` from the repository root after changing a tool, a template or `operation_structure`; `test_tools.py` works on temporary copies without network or git.
-- Those tests do not build Sites; verify a `site.*.in` change by seeding a disposable Operation in a scratch copy and building its Sites namespace.
+
+## Skills
+
+- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read before running `seed.py new` or `check`.
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing a tool or its tests, running `release.py bump` or `--write`, or running `seed.py pin`.
+- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): read before running `project_state.py` or changing its rules.

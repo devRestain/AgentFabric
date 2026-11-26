@@ -11,18 +11,13 @@
 - Keep the Operation-root `PROJECT_STATE.md` as the sole authored coordination ledger under `project_state_v1`.
 - Keep these templates flat.
 
-## Use the templates
-
-- Create an Operation with `python3 Core/tools/seed.py new <OperationName> [--id <id>]` from the repository root; do not hand-copy the Operation and Sites templates.
-- Copy the ontology templates by hand when needed and replace their placeholders, including `@ONTOLOGY_SOURCE@`.
-- Preserve initial unconfigured and unrun claims until owner-specific observations justify an update.
-- Add no framework, build tool, fake interface, or runtime scaffold while adapting a seeded document.
-- Keep ontology progress in the Operation root state rather than creating another machine-state source in its authoring space.
-- Tailor document responsibilities to the domain without copying live state or private host bindings into Core.
-
 ## Maintain the templates
 
 - Substitute only `@PLACEHOLDER@` tokens declared by `seed_profile.operation_structure`; change the structure and its templates together.
 - Include template bytes in the Core release payload.
-- Verify a template change by seeding a disposable Operation in a scratch copy of the repository and building its Sites namespace.
 - Treat a seeded document as authoring input rather than installed software or granted authority.
+
+## Skills
+
+- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read before seeding an Operation from these templates, adapting a seeded document or copying the ontology templates.
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing a template, including the scratch-seed check of the `site.*.in` templates.
