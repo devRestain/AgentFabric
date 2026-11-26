@@ -25,7 +25,7 @@
 - Work on persistent local work branches named after the owning unit directory (`Operations/<OperationName>`, `Sites/<operation_id>`, `Sites/_shared`, `Core`, `OperationKit`, `Host`, `_root`) and ephemeral task branches `wt/<work-branch>/<task>`.
 - Size each `dev`→`main` PR as one independently approvable change; a change may span Core, OperationKit, an Operation and its Sites pages together.
 - Place linked worktrees at `Tmp/worktrees/<branch>/`; give each worktree its own ports, temporary output and State paths, never a live Operation's State.
-- Never push, open or merge PRs, change remote settings or delete remote branches without an explicit owner request. An owner request to run `branch-flow` authorizes only pushing `dev` to its configured upstream and opening or updating that branch's PR to `main`.
+- Never push, open or merge PRs, change remote settings or delete remote branches without an explicit owner request, with one standing exception: every `branch-flow` cycle that changes `dev` ends, before the final answer, by pushing `dev` to its configured upstream and opening or updating that branch's PR to `main`. Merging PRs and updating local `main` stay with the owner.
 
 ## Verification
 
@@ -40,7 +40,7 @@
 
 Skills are procedures; policy and authority stay in the AGENTS files. Each lives at `<component>/.omp/skills/<name>/SKILL.md`. omp lists a component's skills only when the session cwd is inside that component, so read them by path from here otherwise.
 
-- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): any change — work branches, task worktrees and subagents, merges into `dev`, push and the `dev`→`main` PR, cleanup.
+- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): any change — work branches, task worktrees and subagents, merges into `dev`, the automatic push and `dev`→`main` PR, cleanup, and the sync after the owner merges a PR.
 - `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): any Operation wiki or `Sites/<id>/` publication change, including the update that follows every Operation change.
 - `Sites/.omp/skills/sites-publish/SKILL.md` (`sites-publish`): serving or tailnet-publishing Sites, and `Sites/_shared` changes.
 - `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): creating or checking an Operation, adapting seeded documents, opting into Ontology templates.
