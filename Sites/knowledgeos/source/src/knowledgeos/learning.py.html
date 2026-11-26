@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/learning.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>833905dd5ac74c2bef3b795e7f49670dfdc31e72d31991b3f8a93aaadd2270f9</code></p><pre><code>&quot;&quot;&quot;C9 Learning and Experience (Blueprint §4.5; CAPABILITIES C9).
+<p>SHA-256 <code>e300e87fa65fa443fe2607add24dabaed8a2d8b427a002474786a83f059977d4</code></p><pre><code>&quot;&quot;&quot;C9 Learning and Experience (Blueprint §4.5; CAPABILITIES C9).
 
 Role level: ``record_feedback`` appends rows to the State stream ``feedback``; each role&#x27;s
 ``feedback`` tool shows the rows for that role (``Engine._feedback``). Rows never hold
@@ -457,39 +457,61 @@ def _watch_report(owner, work: dict[str, Any]) -&gt; None:
     })
 
 
+def _report_state(watch: dict[str, Any], docs: dict[str, Any]) -&gt; tuple[str | None, list[int] | None]:
+    &quot;&quot;&quot;The watched report&#x27;s observed state and file stamp, or ``(None, None)`` when unchanged
+    or not judgeable (denied, unreadable, or an ambiguous note ID).&quot;&quot;&quot;
+    doc = docs.get(watch[&quot;path&quot;])
+    if doc is not None and doc.policy == &quot;deny&quot;:
+        return None, None
+    if doc is None and watch[&quot;note_id&quot;]:
+        matches = [d for d in docs.values() if d.note_id == watch[&quot;note_id&quot;]]
+        if len(matches) &gt; 1:
+            return None, None
+        doc = matches[0] if matches else None
+    if doc is None:
+        return &quot;deleted&quot;, None
+    if doc.policy == &quot;deny&quot; or doc.sha is None:
+        return None, None
+    if doc.type != &quot;report&quot;:
+        return &quot;promoted&quot;, list(doc.stamp)
+    if doc.sha != watch[&quot;sha&quot;]:
+        return &quot;edited&quot;, list(doc.stamp)
+    return None, None
+
+
+def _settle_watch(record: dict[str, Any], **fields: Any) -&gt; None:
+    &quot;&quot;&quot;``store.update`` change: apply ``fields`` and drop an unconfirmed transition.&quot;&quot;&quot;
+    record.update(fields)
+    record.pop(&quot;pending&quot;, None)
+
+
 def observe_reports(owner) -&gt; None:
     &quot;&quot;&quot;Report edits (content changed), promotion (``type`` no longer ``report``) and deletion
-    become ``synthesizer`` feedback once each. Idle passes write nothing.&quot;&quot;&quot;
+    become ``synthesizer`` feedback once each. Promotion and deletion end the watch, so they
+    count only when two passes observe them on the same file stamp: one read of a file caught
+    mid-save (truncated, not yet rewritten) looks untyped and must not end it. Idle passes
+    write nothing.&quot;&quot;&quot;
     watches = owner.store.list(WATCH)
     if not watches:
         return
     docs = owner.index.refresh()
     for watch in watches:
-        doc = docs.get(watch[&quot;path&quot;])
-        if doc is not None and doc.policy == &quot;deny&quot;:
+        work_id = watch[&quot;work_id&quot;]
+        state, stamp = _report_state(watch, docs)
+        if state is None or state == watch[&quot;state&quot;]:
+            if watch.get(&quot;pending&quot;) is not None:
+                owner.store.update(WATCH, work_id, _settle_watch)
             continue
-        if doc is None and watch[&quot;note_id&quot;]:
-            matches = [d for d in docs.values() if d.note_id == watch[&quot;note_id&quot;]]
-            if len(matches) &gt; 1:
+        if state != &quot;edited&quot;:
+            pending = {&quot;state&quot;: state, &quot;stamp&quot;: stamp}
+            if watch.get(&quot;pending&quot;) != pending:
+                owner.store.update(WATCH, work_id, lambda r, pending=pending: r.update(pending=pending))
                 continue
-            doc = matches[0] if matches else None
-        if doc is None:
-            state = &quot;deleted&quot;
-        elif doc.policy == &quot;deny&quot; or doc.sha is None:
-            continue
-        elif doc.type != &quot;report&quot;:
-            state = &quot;promoted&quot;
-        elif doc.sha != watch[&quot;sha&quot;]:
-            state = &quot;edited&quot;
-        else:
-            continue
-        if state == watch[&quot;state&quot;]:
-            continue
-        record_feedback(owner, role=&quot;synthesizer&quot;, work_id=watch[&quot;work_id&quot;], kind=&quot;report&quot;, outcome=state)
+        record_feedback(owner, role=&quot;synthesizer&quot;, work_id=work_id, kind=&quot;report&quot;, outcome=state)
         if state == &quot;edited&quot;:
-            owner.store.update(WATCH, watch[&quot;work_id&quot;], lambda r, state=state: r.update(state=state, observed_at=iso(owner.clock.now())))
+            owner.store.update(WATCH, work_id, lambda r: _settle_watch(r, state=&quot;edited&quot;, observed_at=iso(owner.clock.now())))
         else:
-            _remove(owner, WATCH, watch[&quot;work_id&quot;])
+            _remove(owner, WATCH, work_id)
 
 
 # ---------------------------------------------------------------- hooks (never raise)
