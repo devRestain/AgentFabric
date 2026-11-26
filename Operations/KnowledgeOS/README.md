@@ -148,9 +148,23 @@ knowledgeos install service --config owner.json [--dry-run]   # Owner LaunchAgen
   "vault": "/path/to/KnowledgeHub",
   "state": "/path/to/States/Operations/knowledgeos",
   "runtime": "/path/to/Runtimes/knowledgeos-runtime",
-  "settings": {"runtime": {"address": "127.0.0.1:7233", "namespace": "default"}}
+  "settings": {"runtime": {"address": "127.0.0.1:7233", "namespace": "knowledgeos"}}
 }
 ```
+
+Host Temporal을 쓰는 Owner는 Hermes를 실행하는 **호스트 프로세스**이므로, Host가 루프백에 공개한 frontend에 접속합니다. 기본 주소는 `127.0.0.1:7233`이며 `python3 Runtimes/Temporal-runtime/service.py start --port 17233`처럼 포트를 바꾸면 `settings.runtime.address`도 `127.0.0.1:17233`으로 맞춥니다. 이 frontend는 인증 없는 로컬 서비스이므로 같은 호스트의 프로세스가 접근할 수 있습니다.
+
+Host와 Owner는 `knowledgeos` 네임스페이스를 자동 생성하지 않습니다. Host Temporal을 시작한 뒤 **Operation 소유자가 최초 한 번** 다음 명령을 저장소 루트에서 실행합니다(이미 있는 네임스페이스는 그대로 사용). 호스트에 Temporal CLI를 설치할 필요는 없습니다. 먼저 `status`가 출력하는 private 네트워크 이름을 아래 `HOST_TEMPORAL_NETWORK`에 그대로 넣습니다. 네트워크 이름은 체크아웃마다 다릅니다.
+
+```sh
+python3 Runtimes/Temporal-runtime/service.py status
+HOST_TEMPORAL_NETWORK='<status에 표시된 af-temporal-..._private 이름>'
+docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
+  temporalio/admin-tools:1.31.3@sha256:76a70ead160808b54acdbc98944dfc07990d9637dda999118a2d9ee1f58b9bc9 \
+  temporal operator namespace create --namespace knowledgeos --address server:7233
+```
+
+이미지는 `Host/temporal/compose.yaml`과 같은 digest 핀을 사용합니다. 레지스트리의 해당 ARM64 이미지 설정은 Temporal CLI **1.9.1**을 명시하며, 명령·`--namespace`·`--address` 문법은 [CLI v1.9.1 소스](https://github.com/temporalio/cli/blob/v1.9.1/internal/temporalcli/commands.operator_namespace.go)와 [동일 버전 테스트](https://github.com/temporalio/cli/blob/v1.9.1/internal/temporalcli/commands.operator_namespace_test.go), 명령 override는 [Server v1.31.3 admin-tools Dockerfile](https://github.com/temporalio/temporal/blob/v1.31.3/docker/targets/admin-tools.Dockerfile)로 확인했습니다. 실제 이미지 실행과 네임스페이스 생성은 이번 변경에서 검증하지 않았습니다. ARM64 Docker 또는 동작하는 ARM64 에뮬레이션이 필요합니다.
 
 `ai_policy`는 `approve`(기본)와 `deny` 두 값입니다. 빠졌거나 비면 `approve`, 퇴역값을 포함한 알 수 없는 값은 `deny`입니다. `approve`만 모든 자동화·모델·예약 작업에 쓰며, 보고서가 아닌 허용 노트만 승인된 수신자에게 Gateway로 내보냅니다. `sensitivity: confidential`은 이 허용 여부를 바꾸지 않습니다. 정책 결정은 사용자만 하며, KnowledgeOS는 C2 규칙 6의 빠진 값 기본 `approve`와 새로 생성하는 노트의 기본·상속 정책만 씁니다.
 
