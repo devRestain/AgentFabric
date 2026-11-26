@@ -43,7 +43,7 @@ AgentFabric 전역 홈페이지에서 Operation을 선택하고, 해당 Operatio
 
 - **생성·검사**: `Sites/`는 Docker 없이 호스트 Python 3.12+ 표준 라이브러리와 `../OperationKit/src`로 동작·검증합니다. `build_sites.py`는 저장소 루트를 직접 기준으로 삼으므로 별도 경로 환경 변수나 루트 재정의 옵션 없이 `make -C Sites test`, `make -C Sites check`, `make -C Sites build`를 실행합니다. 일반 Operation 수정은 `OPERATION=<id>` 범위로 실행하고, 최초 생성이나 공통 등록·허브·생성기·자산 변경 시에만 전체 생성을 실행합니다. 전체 생성은 허브와 등록된 모든 Operation을 재생성합니다.
 - **브랜치·worktree와 PR**: 루트 `AGENTS.md`의 Git 작업 흐름을 따릅니다(`Sites/<operation_id>`·`Sites/_shared` 작업 브랜치는 게시할 Operation 변경이 `dev`에 병합된 뒤 열고, `Tmp/worktrees/` 아래 worktree에서 작업하며, 독립적으로 승인 가능한 변경당 PR 하나 — Operation 소스 변경과 해당 `Sites/` 갱신을 같은 PR에 함께 담을 수 있습니다).
-- **외부 작업 경계**: 원격 설정·push·PR 생성·병합·원격 브랜치 삭제·운영 배포는 서로 별개이며 소유자의 명시적 요청으로만 수행합니다.
+- **외부 작업 경계**: 원격 설정·push·PR 생성·병합·원격 브랜치 삭제·운영 배포는 서로 별개입니다. `branch-flow` 주기 끝의 `dev` push와 `main` 대상 PR 생성·갱신만 소유자의 상시 승인으로 자동 수행하고, 나머지는 소유자의 명시적 요청으로만 수행합니다.
 
 단계별 위키 작성·생성·검증·커밋·보고 절차는 저장소 루트 스킬 [`../.omp/skills/operation-wiki/SKILL.md`](../.omp/skills/operation-wiki/SKILL.md) (`operation-wiki`)에 정리되어 있으며 모든 Operation 위키에 적용됩니다. Sites 규범 정책은 [AGENTS.md](AGENTS.md)가, 모노레포 Git 정책은 루트 `AGENTS.md`와 `branch-flow` 스킬이 소유하며, 스킬은 실행 절차서일 뿐 추가 권한을 부여하지 않습니다.
 
