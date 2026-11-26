@@ -4,11 +4,10 @@
 
 - Treat this directory as KnowledgeOS-owned vocabulary and alignment authoring material.
 - Use TERMS for stable domain vocabulary, RELATIONS for directed relation proposals, and ALIGNMENTS for purpose-bounded mapping proposals.
-- Read the Operation root PROJECT_STATE before substantive changes and record evidence there.
 
 ## Preserve authoritative inputs
 
-- Treat `../docs/CAPABILITIES.md` as the top-level behavior and acceptance specification, supplemented by intent in `../USER_FEATURE_SPEC.md` and system constraints in `../OBSIDIAN_VAULT_BLUEPRINT.md` (§0), without changing Core contracts or schemas.
+- Follow the specification precedence in `../AGENTS.md` (Specification) and keep Core contracts and schemas unchanged.
 - Reference Blueprint §5.2 note types and §5.3 properties and relations for existing definitions.
 - Use `knowledgeos.domain` for new domain vocabulary while retaining existing Blueprint identifiers.
 - Keep the Blueprint authoritative until a spec change updates it.
@@ -21,3 +20,7 @@
 - Keep canonical note evidence in the existing Vault and persistent review or adoption records in owner-controlled State.
 - Preserve the current Core namespace, recipient admission, and Experience assertion scope when consulting shared definitions.
 - Keep this directory free of a second machine-state source and store unrelated probes in `Tmp/`.
+
+## Skills
+
+- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): before a substantive Ontology change (read `PROJECT_STATE.md` first, record the evidence there and validate the ledger).
