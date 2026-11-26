@@ -1,15 +1,17 @@
 ---
 name: branch-flow
-description: Orchestrate AgentFabric Git work end to end — persistent per-unit work branches (Operations/<OperationName>, Sites/<operation_id>, …), parallel subagent task worktrees under Tmp/worktrees/, merges into the local dev branch, push of dev to its per-machine upstream, the dev→main PR, and cleanup. Use when planning, delegating, merging, pushing, or cleaning branches and worktrees in this monorepo.
+description: Orchestrate AgentFabric Git work end to end — persistent per-unit work branches (Operations/<OperationName>, Sites/<operation_id>, …), parallel subagent task worktrees under Tmp/worktrees/, merges into the local dev branch with the work branch fast-forwarded, the automatic push of dev to its per-machine upstream and dev→main PR before the final answer, cleanup, and the dev/work-branch sync after the owner merges a PR. Use when planning, delegating, merging, pushing, cleaning or syncing branches and worktrees in this monorepo.
 ---
 
 # Branch Flow
 
 The root `AGENTS.md` owns Git policy; this is its procedure for an omp
-orchestrator. An owner request to run this flow authorizes exactly two remote
-effects: pushing `dev` to its configured upstream and opening or updating the
-PR from that upstream to `main`. Configuring `dev`'s upstream, merging the PR,
-updating local `main`, and remote settings stay with the owner.
+orchestrator. Every cycle that changes `dev` ends with step 6 before the final
+answer: under the owner's standing authorization in the root `AGENTS.md`, push
+`dev` to its configured upstream and open or update the PR from that upstream
+to `main`, then answer with the PR URL. Those are the only remote effects;
+configuring `dev`'s upstream, merging the PR, updating local `main` and remote
+settings stay with the owner.
 
 ## Model
 
@@ -59,7 +61,9 @@ checkout"; see `git worktree list`) unless a `-C` path is given. Work branch
 names are also paths (`Sites/knowledgeos`), so end revisions with `--` in
 `log`, `diff` and `show` (`git log "$W" --`).
 
-## 0. Preflight (dev checkout)
+## 0. Preflight and sync (dev checkout)
+
+Run at the start of every cycle, and alone when the owner reports a merged PR.
 
 ```sh
 test -z "$(git status --porcelain)"           # else see below
@@ -71,11 +75,24 @@ UPSTREAM=$(git config branch.dev.merge); UPSTREAM=${UPSTREAM#refs/heads/}
 git fetch --prune "$REMOTE"
 git merge --ff-only "$REMOTE/$UPSTREAM"       # fails only if diverged: stop
 git merge --ff-only "$REMOTE/main" || git merge --no-edit "$REMOTE/main"
+# Fast-forward every work branch already merged into dev; report the rest.
+for b in $(git for-each-ref --format='%(refname:short)' refs/heads/ \
+           | grep -vx -e dev -e main -e 'wt/.*'); do
+  if git merge-base --is-ancestor "refs/heads/$b" dev; then
+    git fetch -q . "dev:refs/heads/$b" || echo "held by a worktree: $b"
+  else
+    echo "unmerged: $b"
+  fi
+done
+git branch --list 'wt/*'                      # leftover task branches: report
 ```
 
 Resolve any conflict from the `main` merge here (step 4 rules). Repeated
 conflicts on already-merged work mean a PR was squash- or rebase-merged; report
-it to the owner.
+it to the owner. A work branch with unmerged commits, one checked out in
+another worktree, and a leftover `wt/` branch are reported, never moved or
+deleted. A standalone sync ends with step 6: it pushes the merge commit when
+the upstream is behind, and opens no PR because `dev` equals `main`.
 
 A dirty dev checkout belongs to the owner: stop. Only if the changes are this
 session's own uncommitted edits, hand them off: open their units (step 2),
@@ -152,13 +169,19 @@ After all tasks: apply orchestrator-owned edits, run the unit checks once in
 
 ```sh
 git merge --no-ff --no-edit "$W"
+git -C "Tmp/worktrees/$W" merge --ff-only dev  # the work branch now equals dev
 ```
 
+Work branches never carry commits that `dev` lacks; units merged earlier in
+the cycle lag behind later merges until the next step 0 fast-forwards them.
 Then open the next unit from the updated `dev` (step 2). `dev` may fail
 `make check` between units (for example Operation sources ahead of their
 Sites output); it stays local until step 6.
 
-## 6. Verify, push, PR (dev checkout)
+## 6. Verify, push, PR — always, before the final answer (dev checkout)
+
+Run this step unasked at the end of every cycle. A failing check is fixed and
+rerun; if it cannot be fixed, do not push and say so in the final answer.
 
 ```sh
 make -s check      # rerun an Operation suite here only if a Core/OperationKit
@@ -167,9 +190,10 @@ git push "$REMOTE" "dev:$UPSTREAM"            # never -u, never --force
 gh pr list --base main --head "$UPSTREAM" --state open --json number,url
 ```
 
-A rejected push means the upstream moved: stop and report. An open PR from
-`$UPSTREAM` already carries the push; refresh its body with `gh pr edit` if
-needed. Otherwise:
+A rejected push means the upstream moved: stop and report. When `dev` has no
+commits beyond `$REMOTE/main` (a standalone sync), stop after the push. An
+open PR from `$UPSTREAM` already carries the push; refresh its body with
+`gh pr edit` if needed. Otherwise:
 
 ```sh
 gh pr create --base main --head "$UPSTREAM" --title "<cycle summary>" --body-file - <<'EOF'
@@ -178,9 +202,10 @@ EOF
 ```
 
 The body lists the merged work branches
-(`git log --first-parent --format='- %s' "$REMOTE/main..dev"`), the checks run
-with results, and: "Merge with *Create a merge commit*; squash or rebase merges
-detach `dev` from `main`."
+(`git log --first-parent --format='- %s' "$REMOTE/main..dev" --`), the checks
+run with results, and: "Merge with *Create a merge commit*; squash or rebase
+merges detach `dev` from `main`." Clean up (step 7), then give the final
+answer, leading with the PR URL or the reason none was made.
 
 ## 7. Clean up (dev checkout)
 
@@ -203,5 +228,6 @@ history, also on `main`.
 `--force`, `reset --hard`, rebasing published history, `push -u` or any other
 upstream change, `branch -D`, `worktree remove --force`, merging the PR,
 updating local `main`, or touching worktrees and branches this run did not
-create. Stop and report on a dirty dev checkout, missing or diverged upstream,
-rejected push, or a unit held by another worktree.
+create (fast-forwarding merged work branches in step 0 excepted). Stop and
+report on a dirty dev checkout, missing or diverged upstream, rejected push,
+or a unit held by another worktree.
