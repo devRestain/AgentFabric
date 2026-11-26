@@ -8,6 +8,7 @@ import time
 import pytest
 from conftest import conforming_note, core_validate, enhance_scripts, evaluator_script, organize_scripts
 
+from knowledgeos import learning
 from knowledgeos.roles import RoleOutcomeUnknown
 from operationkit.canonical import digest
 
@@ -108,9 +109,12 @@ def test_LRN_3_unreachable_hermestrace_does_not_block_user_capabilities(make_kos
                                   "delivery_interval_seconds": 0.02}})
     privacy_refusal(kos, vault)
     signaled(kos, "privacy_refusal")
-    entries = eventually(lambda: experience(kos),
-                         lambda rows: any((e["outbox"] or {}).get("last_error_code") == "UNAVAILABLE" for e in rows))
-    assert all(e["delivery"] == "pending" for e in entries)
+    # Each attempt is briefly "delivering" (Core in_flight); an unreachable receiver settles it pending.
+    def settled(rows):
+        return rows and all(e["delivery"] == "pending" for e in rows) and any(
+            (e["outbox"] or {}).get("last_error_code") == "UNAVAILABLE" for e in rows)
+
+    eventually(lambda: experience(kos), settled)
     note = "40_Knowledge/Ideas/Public.md"
     sha = vault.write(note, conforming_note("idea", "seed", body="Accessible search canary.\n"))
     preview = kos.run("standardize.preview", {"paths": [note], "digests": {note: sha}})
@@ -120,7 +124,7 @@ def test_LRN_3_unreachable_hermestrace_does_not_block_user_capabilities(make_kos
     status, health = kos.get("/api/health")
     assert status == 200 and health["ready"]
     assert health["dependencies"]["hermestrace"] == "unreachable"
-    assert experience(kos)[0]["delivery"] == "pending"
+    eventually(lambda: experience(kos), settled)
 
 
 def test_LRN_core_records_outbox_bound_and_retention(make_kos, vault, clock):
@@ -278,3 +282,21 @@ def test_LRN_synthesizer_sees_report_promotion_or_deletion(make_kos, vault, outc
     eventually(lambda: kos.get("/api/feedback?role=synthesizer")[1],
                lambda rows: any(row["kind"] == "report" and row["outcome"] == outcome
                                 and row["work_id"] == result["work_id"] for row in rows))
+
+
+def test_LRN_report_read_mid_save_is_not_promotion(make_kos, vault):
+    # A slow interval keeps the background observer idle; the test drives each pass.
+    kos = make_kos(settings={"C9": {"delivery_interval_seconds": 3600}})
+    vault.write(IDEA, conforming_note("idea", "seed", body="Tools change our thinking.\n"))
+    enhance_scripts(kos.runner, proposals=())
+    result = kos.run("enhance", {"mode": "develop", "path": IDEA})
+    assert result["status"] == "completed", result
+    report = result["outcome"]["report"]
+    saved = vault.read(report) + b"\nA user edit.\n"
+    vault.write(report, b"")  # an editor's save observed between truncate and write
+    learning.observe_reports(kos.owner)
+    vault.write(report, saved)
+    learning.observe_reports(kos.owner)
+    status, rows = kos.get("/api/feedback?role=synthesizer")
+    assert status == 200
+    assert [row["outcome"] for row in rows if row["kind"] == "report"] == ["edited"]

@@ -40,7 +40,7 @@
 <p>사용자의 결정이나 Work 결과는 State의 <code>feedback</code> 스트림에 역할 이름과 함께 쌓입니다. 다음번에 같은 역할이 호출되면 <code>feedback</code> 도구를 통해 <strong>자기 역할의 최근 기록 최대 20건</strong>만 읽을 수 있습니다(관리 콘솔 <code>/api/feedback</code>은 최근 200건 조회). 이 기록에는 노트 본문, 제목, 파일 경로, 노트 ID, 다이제스트가 일절 들어가지 않고 변경 종류·결과 상태 같은 비식별 요약만 남습니다(문자열은 200자 이내로 자릅니다).</p>
 <ul>
 <li><strong><code>classifier</code> · <code>linker</code></strong> (수명주기 제안은 <code>stewardship</code>): 사용자가 <a class="wikilink" href="c6.html">C6</a>에서 제안을 적용하거나 일부 체크를 풀고 적용하거나 거절하면, 제안 안의 각 변경 항목마다 적용(<code>applied</code>)·체크 해제(<code>unchecked</code>)·거절(<code>rejected</code>) 결과가 담당 역할로 기록됩니다. 예를 들어 폴더 이동 제안을 거절하면 이동 항목의 담당인 <code>classifier</code>의 다음 피드백에 그 거절이 나타납니다.</li>
-<li><strong><code>synthesizer</code></strong>: <a class="wikilink" href="c4.html">C4</a> 보고서가 생성되면 Owner가 그 보고서를 감시 목록(<code>report_watch</code>)에 올리고, <code>kos-experience</code> 스레드가 주기적으로 확인해 사용자가 본문을 고치면 편집(<code>edited</code>), <code>type</code>을 바꿔 일반 노트로 승격하면 승격(<code>promoted</code>), 지우면 삭제(<code>deleted</code>)를 한 번씩 기록합니다. 보고서가 <code>deny</code> 정책으로 바뀌면 감시를 건너뜁니다.</li>
+<li><strong><code>synthesizer</code></strong>: <a class="wikilink" href="c4.html">C4</a> 보고서가 생성되면 Owner가 그 보고서를 감시 목록(<code>report_watch</code>)에 올리고, <code>kos-experience</code> 스레드가 주기적으로 확인해 사용자가 본문을 고치면 편집(<code>edited</code>), <code>type</code>을 바꿔 일반 노트로 승격하면 승격(<code>promoted</code>), 지우면 삭제(<code>deleted</code>)를 한 번씩 기록합니다. 승격과 삭제는 감시를 끝내므로, 저장 도중인 파일을 한 번 잘못 읽어 오판하지 않도록 같은 파일 상태를 연속 두 번 확인했을 때만 기록합니다. 편집은 첫 확인에서 바로 기록합니다. 보고서가 <code>deny</code> 정책으로 바뀌면 감시를 건너뜁니다.</li>
 <li><strong><code>curation_manager</code> · <code>thinking_manager</code></strong>: 각 세그먼트의 평가 결과(어떤 단계 조합이 통과하거나 미충족이었는지)와 완료 후 <code>TeamReview</code> 결과 요약이 기록됩니다.</li>
 <li><strong><code>eval_officer</code></strong>: 모델 평가자가 &quot;만족&quot;으로 통과시킨 Work의 제안을 사용자가 나중에 거절하면 평가 번복(<code>eval_overruled</code>) 피드백이 기록됩니다.</li>
 <li><strong><code>director</code></strong>: 자유 요청(<a class="wikilink" href="c11.html">C11</a>)의 접수 성공·거절·형식 오류·호출 불가 결과를 매핑된 명령 이름과 함께 기록합니다(사용자 입력 원문은 넣지 않음).</li>
@@ -107,7 +107,7 @@
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="usage.html">사용 가이드</a></li><li><a href="glossary.html">용어</a></li><li><a href="c1.html">C1 정리</a></li><li><a href="c4.html">C4 강화</a></li><li><a href="c6.html">C6 검토: 적용·거절·되돌리기</a></li><li><a href="c7.html">C7 예약 작업</a></li><li><a href="c10.html">C10 Gateway</a></li><li><a href="c11.html">C11 호출·관리 화면</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>d747980d877b89e3</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>835bd43445268468</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
