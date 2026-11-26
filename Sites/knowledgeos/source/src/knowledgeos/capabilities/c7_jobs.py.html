@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/capabilities/c7_jobs.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>0c8bab01a43d91eda3acc806d0d9b821402d5c2124c863f700467a749840d40b</code></p><pre><code>&quot;&quot;&quot;Declared job triggers and the Owner-internal scheduler; child requests keep their own admission and receipts.&quot;&quot;&quot;
+<p>SHA-256 <code>10131162e9f804e55d7554b036683f9a474a8e44afa50c01bc74ffae8eabf790</code></p><pre><code>&quot;&quot;&quot;Declared job triggers and the Owner-internal scheduler; child requests keep their own admission and receipts.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -242,16 +242,19 @@ class Scheduler:
 
 
 def jobs_view(owner, query=None) -&gt; list[dict[str, Any]]:
-    runs = owner.store.list(&quot;job_runs&quot;)
     now = owner.clock.now()
     result = []
     for job, declaration in sorted(owner.catalog.jobs().items()):
-        state = owner.store.get(&quot;jobs&quot;, job) or {}
+        # Runs and job state change together under this lock (``run``, ``settle_runs``); reading
+        # them under it keeps a settled run and the job&#x27;s ``last_outcome`` from disagreeing.
+        with owner.store.lock(f&quot;jobs/{job}&quot;):
+            state = owner.store.get(&quot;jobs&quot;, job) or {}
+            runs = [r for r in owner.store.list(&quot;job_runs&quot;) if r[&quot;job&quot;] == job]
         schedule = Schedule(declaration[&quot;schedule&quot;])
         latest = schedule.latest(now)
         seen = _seen(state)
         # Two slots passed without a run: the Owner was off or the scheduler is not running.
         missed = bool(not state.get(&quot;paused&quot;) and seen and schedule.latest(latest - timedelta(minutes=1)) &gt; seen)
         result.append({&quot;job&quot;: job, **declaration, **state, &quot;missed&quot;: missed,
-                       &quot;runs&quot;: sorted((r for r in runs if r[&quot;job&quot;] == job), key=lambda r: (r[&quot;started_at&quot;], r[&quot;run_id&quot;]), reverse=True)})
+                       &quot;runs&quot;: sorted(runs, key=lambda r: (r[&quot;started_at&quot;], r[&quot;run_id&quot;]), reverse=True)})
     return result</code></pre></main></body></html>
