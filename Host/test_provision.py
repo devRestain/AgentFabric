@@ -1,7 +1,9 @@
-"""Offline unit tests for Host/provision.py (--plan and --prepare only)."""
+"""Offline tests for Host provisioning and Temporal controls; no live Docker."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -11,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HOST_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOST_DIR))
@@ -94,6 +97,85 @@ class HostProvisionTest(unittest.TestCase):
         self.assertTrue(project.startswith("af-temporal-"))
         self.assertEqual(env["AF_TEMPORAL_STATE"], str(temporal_state))
         self.assertIn(str(temporal_runtime / "compose.yaml"), command)
+
+    def test_temporal_environment_ignores_ambient_compose_schema_and_binding(self):
+        result = self._run_provision("--prepare", "--component", "temporal")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        service = _load_module("temporal_environment", self.root / "Runtimes/Temporal-runtime/service.py")
+        ambient = {"AF_TEMPORAL_PORT": "9999", "AF_TEMPORAL_STATE": "/unowned",
+                   "AF_TEMPORAL_DB_PASSWORD": "ambient", "AF_TEMPORAL_OTHER": "ambient",
+                   "AF_SCHEMA_INITIALIZE": "yes", "COMPOSE_FILE": "/unowned.yaml"}
+        with mock.patch.dict(os.environ, ambient):
+            _, env, _ = service.configuration()
+            self.assertEqual(env["AF_TEMPORAL_PORT"], "7233")
+            self.assertEqual(env["AF_TEMPORAL_STATE"], str(self.root / "States/System/Temporal"))
+            self.assertNotEqual(env["AF_TEMPORAL_DB_PASSWORD"], "ambient")
+            for key in ("AF_TEMPORAL_OTHER", "AF_SCHEMA_INITIALIZE", "COMPOSE_FILE"):
+                self.assertNotIn(key, env)
+            _, env, _ = service.configuration(17233)
+            self.assertEqual(env["AF_TEMPORAL_PORT"], "17233")
+
+    def test_temporal_start_passes_custom_port_to_every_compose_call(self):
+        service = _load_module("temporal_start", HOST_DIR / "temporal/service.py")
+        configured = mock.Mock(return_value=(["docker", "compose"], {"AF_TEMPORAL_PORT": "17233"}, "test"))
+        output = io.StringIO()
+        # Existing databases with initialized schemas need only their migration checked.
+        results = ["", "1", "t", "1.0", "", "1", "t", "1.0", "", ""]
+        with mock.patch.object(sys, "argv", ["service.py", "start", "--port", "17233"]), \
+                mock.patch.object(service, "configuration", configured), \
+                mock.patch.object(service.subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, stdout=value) for value in results
+                ]) as run, contextlib.redirect_stdout(output):
+            service.main()
+        configured.assert_called_once_with(17233)
+        self.assertEqual(run.call_count, 10)
+        self.assertTrue(all(call.kwargs["env"]["AF_TEMPORAL_PORT"] == "17233" for call in run.call_args_list))
+        self.assertIn("127.0.0.1:17233", output.getvalue())
+        self.assertIn("no Operation namespaces are created", output.getvalue())
+
+    def test_temporal_port_rejects_invalid_values_and_non_start_option(self):
+        service = _load_module("temporal_arguments", HOST_DIR / "temporal/service.py")
+        for args in (["start", "--port", "0"], ["start", "--port", "65536"],
+                     ["start", "--port", "invalid"], ["status", "--port", "17233"]):
+            with self.subTest(args=args), mock.patch.object(sys, "argv", ["service.py", *args]), \
+                    mock.patch.object(service, "configuration") as configure, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                service.main()
+            self.assertEqual(error.exception.code, 2)
+            configure.assert_not_called()
+        self.assertEqual(service.frontend_port("1"), 1)
+        self.assertEqual(service.frontend_port("65535"), 65535)
+
+    def test_temporal_status_reports_actual_binding_or_stopped(self):
+        service = _load_module("temporal_status", HOST_DIR / "temporal/service.py")
+        for running in (True, False):
+            with self.subTest(running=running):
+                output = io.StringIO()
+                results = ["server-id", "127.0.0.1:17233", ""] if running else ["", ""]
+                with mock.patch.object(sys, "argv", ["service.py", "status"]), \
+                        mock.patch.object(service, "configuration", return_value=(
+                            ["docker", "compose"], {"AF_TEMPORAL_PORT": "7233"}, "test")) as configure, \
+                        mock.patch.object(service.subprocess, "run", side_effect=[
+                            subprocess.CompletedProcess([], 0, stdout=value) for value in results
+                        ]) as run, contextlib.redirect_stdout(output):
+                    service.main()
+                configure.assert_called_once_with(7233)
+                port_calls = [c for c in run.call_args_list if "port" in c.args[0]]
+                self.assertEqual(len(port_calls), int(running))
+                if running:
+                    self.assertEqual(port_calls[0].args[0][-3:], ["port", "server", "7233"])
+                self.assertIn("127.0.0.1:17233" if running else "not running", output.getvalue())
+                self.assertIn("private network: test_private", output.getvalue())
+                self.assertIn("No Operation namespaces are created", output.getvalue())
+
+    def test_changed_temporal_recipe_refuses_existing_install(self):
+        result = self._run_provision("--prepare", "--component", "temporal")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        recipe = self.root / "Host/temporal/compose.yaml"
+        recipe.write_text(recipe.read_text() + "\n# changed recipe\n")
+        result = self._run_provision("--prepare", "--component", "temporal")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Different host provisioning ownership/root/recipe", result.stderr)
 
     def test_validate_repo_root_guards(self):
         self.assertEqual(provision.validate_repo_root(self.root), self.root)

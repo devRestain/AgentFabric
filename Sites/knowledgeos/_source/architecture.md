@@ -61,6 +61,8 @@ Officer도 LangGraph를 사용합니다. 다만 Manager는 없고 **Officer 처�
 
 Owner는 Temporal 서버의 작업을 받는 Worker도 함께 실행합니다. 기본 접속은 `127.0.0.1:7233`, 네임스페이스는 `knowledgeos`이고, 작업 큐는 State 경로에서 구한 식별값으로 구분합니다. 서버가 모델을 실행하는 것이 아니라, **Owner 쪽 Worker가 모델과 처리기를 실행하고 서버가 이력을 보존**합니다.
 
+Host 레시피는 Hermes를 호출하는 호스트 Owner가 접속하도록 frontend 하나만 호스트 루프백에 공개합니다. PostgreSQL과 스키마 도구는 internal private 네트워크에 남고 Server만 별도의 포트 공개용 네트워크에도 참여합니다. frontend에는 인증이 없어 같은 호스트의 프로세스가 접근할 수 있습니다. `start --port`로 기본 7233을 바꾸면 Owner의 `settings.runtime.address`도 맞춰야 하며, `service.py status`가 실제 공개 주소와 Compose 프로젝트·private 네트워크를 알려 줍니다. Host와 Owner 모두 네임스페이스를 자동 생성하지 않으므로 Operation 소유자가 최초 한 번 생성합니다. digest 고정 admin-tools 컨테이너로 실행하는 명령은 [README의 Owner 실행 안내](README.md)에 있습니다.
+
 Work Workflow는 `begin`, `compose`, `open` 단계를 거쳐 승인된 LangGraph를 호출합니다. Graph의 각 생산자 노드는 `produce` Activity를 실행합니다. 평가 노드 안에는 `evaluate_static → evaluate_model → evaluate_commit`이라는 세 Activity가 있습니다. Graph가 끝나면 Workflow가 `commit`, 필요한 `review`, `settle`을 이어 갑니다.
 
 Activity는 외부 작업을 할 수 있는 실행 단위입니다. 한 모델 팀원의 도구 호출과 형식 오류 교정 턴까지 하나의 생산자 Activity 안에서 진행됩니다. **도구 호출 하나마다 별도 Workflow를 만드는 구조는 아닙니다.** 의미 평가가 필요 없을 때 `evaluate_model` 단계는 지나가되 Hermes는 호출하지 않습니다.

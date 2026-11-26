@@ -28,14 +28,14 @@
 </tr></thead><tbody>
 <tr id="handoff-1"><td>1</td><td><span class="badge badge-blocked">blocked</span></td><td>Transfer the three local signed clients capture receiver and phone configuration through the owner selected route then validate the iPhone cases without assuming remote delivery or starting Owner</td></tr>
 </tbody></table></div>
-<p>현재 인계 기록은 두 갈래 후속 경계를 가리킵니다.</p>
+<p>위 인계 기록은 모바일 후속을 가리킵니다. 로컬에 서명해 둔 세 단축어, 캡처 receiver, 폰 설정을 소유자가 고른 경로로 전달하고(이미 전달된 것은 확인하고 빠진 파일을 옮김) iPhone에서 확인하는 일입니다. 폰 툴바 설정은 push된 Vault commit에서 관측되었지만(<a class="wikilink" href="status.html#E_PHONE_TOOLBAR_RELOAD_CAUSE">E_PHONE_TOOLBAR_RELOAD_CAUSE</a>) 세 서명 파일의 원격 전달 기록은 없으므로, 전달이 끝났다고 가정하거나 Owner를 시작하지 않습니다(<a class="wikilink" href="status.html#E_THREE_SHORTCUT_DELIVERY">E_THREE_SHORTCUT_DELIVERY</a>, <a class="wikilink" href="status.html#E_THREE_SHORTCUT_PHONE_RUNTIME">E_THREE_SHORTCUT_PHONE_RUNTIME</a>, <a class="wikilink" href="usage.html">사용 가이드</a>). 이와 별개로 두 갈래 후속 경계가 남아 있습니다.</p>
 <ul>
 <li><strong>위키 갱신 흐름과 별도 서버 운영 배포:</strong> 일회용 로컬 미리보기 브라우저 확인은 통과했습니다(<a class="wikilink" href="status.html#E_CORE_0211_WIKI_BROWSER">E_CORE_0211_WIKI_BROWSER</a>). 위키와 Operation 변경은 루트 <code>AGENTS.md</code>의 Git 작업 흐름을 따라 짧은 토픽 브랜치(<code>&lt;scope&gt;/&lt;topic&gt;</code>, 링크된 worktree는 <code>Tmp/worktrees/&lt;branch-slug&gt;/</code>)에서 <code>make -C Sites build OPERATION=knowledgeos</code>·<code>make -C Sites check OPERATION=knowledgeos</code>로 갱신·검증한 뒤 <code>main</code>으로 향하는 PR로 통합합니다. 향후 다른 사용 화면을 추가할 때도 전역 홈페이지에서 KnowledgeOS 홈페이지를 거쳐 각 구현된 화면으로 들어가는 탐색 구조를 유지합니다. 이 개발 Mac이 아닌 비공개 tailnet 연결 별도 서버 컴퓨터의 운영 정적 위키 배포(Tailscale Serve 포함)는 PR 병합과 별개의 명시적 소유자 승인으로 진행합니다(<a class="wikilink" href="status.html#E_CORE_0211_LIVE_REMOTE_WIKI">E_CORE_0211_LIVE_REMOTE_WIKI</a>).</li>
 <li><strong>이번 채택 범위 밖의 미실행(<code>not_run</code>) 운영·외부 항목:</strong> 현재 소스는 <code>config/core-adoption.json</code>에 고정된 Core 릴리스를 따르며(라이브 Runtime·State 미활성화, 현재 Runtime 표준 경로는 <code>Runtimes/knowledgeos-runtime/</code>이며 다음 소유자 승인 활성화 시 재구성), 과거 Core <code>0.21.1</code> 채택 당시 <code>Runtimes/knowledgeos/.venv</code> 고정 설치와 <code>States/Operations/knowledgeos/</code> 수동 호환성 채택(과거 98개 Work·10개 과거 admitted 바인딩·미해결 3개 unknown·Core <code>0.20.1</code> Experience 후보 4개 보존)을 확인했고 Owner는 여전히 중지 상태입니다(<a class="wikilink" href="status.html#E_CORE_0211_LIVE_BACKUP">E_CORE_0211_LIVE_BACKUP</a>, <a class="wikilink" href="status.html#E_CORE_0211_LIVE_RUNTIME">E_CORE_0211_LIVE_RUNTIME</a>, <a class="wikilink" href="status.html#E_CORE_0211_LIVE_STATE">E_CORE_0211_LIVE_STATE</a>, <a class="wikilink" href="status.html#E_CORE_0211_LIVE_VERIFY">E_CORE_0211_LIVE_VERIFY</a>). 기존 온디맨드 중지 정책과 C7 예약 정책은 그대로 유지되며, 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 놓친 예약 슬롯·복구·알림이 실행될 수 있습니다. 실제 Owner 기동(<a class="wikilink" href="status.html#E_CORE_0211_LIVE_ACTIVATION">E_CORE_0211_LIVE_ACTIVATION</a>), 외부 모델·Discord·<code>HermesTrace</code> 연동(<a class="wikilink" href="status.html#E_CORE_0211_LIVE_EXTERNAL">E_CORE_0211_LIVE_EXTERNAL</a>)과 Obsidian GUI·물리 기기 확인(<a class="wikilink" href="status.html#E_CORE_0211_LIVE_DEVICE">E_CORE_0211_LIVE_DEVICE</a>)은 새로운 차단 조건이 아니라 비활성 채택 범위 밖의 미실행(<code>not_run</code>) 항목입니다.</li>
 </ul>
 <p>라이브 KnowledgeOS를 다시 가동한 뒤에 이어서 확인할 중지 이전 실사용 항목은 세 가지입니다.</p>
 <ol>
-<li><strong>Home·Tasks 화면 확인.</strong> 데일리의 기한 없는 할 일이 실제 Obsidian 보기에서 나타나고, 과거 노트의 <code>[&gt;]</code> 이월 항목은 숨겨지는지 확인합니다. 파일 처리와 Discord 전달은 실행 기록이 있지만 최신 보기의 장치 관찰은 남아 있습니다(<a class="wikilink" href="status.html#E_HOME_TASKS_DEVICE">E_HOME_TASKS_DEVICE</a>, <a class="wikilink" href="c12.html">C12</a>).</li>
+<li><strong>Home·Tasks 화면 확인.</strong> 데일리의 기한 없는 할 일이 실제 Obsidian 보기에서 나타나고, 과거 노트의 <code>[&gt;]</code> 이월 항목은 숨겨지는지 확인합니다. 파일 처리와 Discord 전달은 실행 기록이 있고 새로 정리한 Tasks·Weekly Review는 Mac에서 질의 오류 없이 렌더한 기록이 있지만(<a class="wikilink" href="status.html#E_DASHBOARDS_MAC_RENDER">E_DASHBOARDS_MAC_RENDER</a>), 위 두 조건을 짚은 장치 관찰은 남아 있습니다(<a class="wikilink" href="status.html#E_HOME_TASKS_DEVICE">E_HOME_TASKS_DEVICE</a>, <a class="wikilink" href="c12.html">C12</a>).</li>
 <li><strong>열린 정리 제안의 사용자 검토.</strong> 제안을 적용할지 거절할지는 사용자가 결정합니다. 에이전트가 문서를 정비한다는 이유로 대신 결정하지 않습니다(<a class="wikilink" href="c6.html">C6</a>).</li>
 <li><strong>관련 노트·선택 질문 문턱 조정.</strong> <code>related_min_score</code>, <code>related_min_probability</code>, <code>min_confidence</code>를 실제 노트 결과와 비교합니다. 각각 벡터 후보 문턱, 관련성 판단 확률 문턱, 선택형 답의 채택 문턱입니다(<a class="wikilink" href="c3.html">C3</a>, <a class="wikilink" href="c2.html">C2</a>).</li>
 </ol>
@@ -73,14 +73,15 @@
 </ul>
 <p>이는 기능이 없다는 뜻이 아니라 기본값과 도구 선택의 적합성을 평가하는 일입니다. <a class="repo" href="../source/OBSIDIAN_VAULT_BLUEPRINT.md.html#9-open-questions-and-follow-ups">Blueprint의 열린 질문</a>이 원본입니다.</p>
 <h2 id="모바일-구현된-흐름과-예약된-후속">모바일: 구현된 흐름과 예약된 후속<a class="anchor" href="#모바일-구현된-흐름과-예약된-후속" aria-label="이 제목 링크">#</a></h2>
-<p>현재 모바일에서는 Obsidian으로 노트를 쓰고 Working Copy로 동기화합니다. M1의 템플릿·다섯 단축어는 구현과 서명 파일 준비가 되어 있으며, 실제 iPhone·iPad 가져오기와 동작 확인은 별도입니다(<a class="wikilink" href="usage.html">사용 가이드</a>). Mac이 동기화된 파일을 받은 뒤 기존 예약 작업이 처리하는 흐름과 달리, <strong>모바일 요청 표시로 KnowledgeOS를 호출하는 M2와 GitHub Actions M3는 아직 예약 상태</strong>입니다.</p>
+<p>현재 모바일에서는 Obsidian으로 노트를 쓰고 Working Copy로 동기화합니다. M1의 템플릿과 <code>KOS 캡처</code>·<code>KOS Pull</code>·<code>KOS Push</code> 세 단축어는 구현과 로컬 서명 파일 준비가 되어 있으며, 실제 iPhone·iPad 가져오기와 동작 확인은 별도입니다(<a class="wikilink" href="usage.html">사용 가이드</a>). Mac이 동기화된 파일을 받은 뒤 기존 예약 작업이 처리하는 흐름과 달리, <strong>모바일 요청 표시로 KnowledgeOS를 호출하는 M2와 GitHub Actions M3는 아직 예약 상태</strong>입니다.</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>항목</th>
 <th>현재 범위</th>
 <th>남은 확인·결정</th>
 </tr></thead><tbody>
-<tr><td>M1 템플릿·동기화 단축어</td><td>표준 노트 생성과 Working Copy 동기화를 위한 다섯 단축어 구현·서명 파일 준비</td><td>실제 기기에서 가져오기·생성·받기·보내기 확인; 기존 구현·검증 범위는 <a class="wikilink" href="usage.html">사용 가이드</a>와 <a class="wikilink" href="status.html">현재 상태</a> 참조</td></tr>
+<tr><td>M1 템플릿·캡처·동기화 단축어</td><td>표준 노트 생성, 메모·선택 URL 캡처, Working Copy Pull·Push를 위한 세 단축어 구현·로컬 서명 파일 준비</td><td>파일 전달 뒤 실제 기기에서 가져오기·캡처·Pull·Push 확인; 구현·검증 범위는 <a class="wikilink" href="usage.html">사용 가이드</a>와 <a class="wikilink" href="status.html">현재 상태</a> 참조</td></tr>
+<tr><td>폰 화면 구성</td><td>속성 아래 Note Toolbar, Notebook Navigator·Style Settings, 대시보드 밀도 설정</td><td>Obsidian 강제 종료 후 툴바 갱신, 플러그인 로드·서랍 탭, 대시보드 렌더, Tasks의 JavaScript 질의 설정 확인(<a class="wikilink" href="status.html#E_PHONE_NAVIGATOR_DEVICE">E_PHONE_NAVIGATOR_DEVICE</a>, <a class="wikilink" href="status.html#E_DASHBOARDS_PHONE_DEVICE">E_DASHBOARDS_PHONE_DEVICE</a>)</td></tr>
 <tr><td>M2 Vault를 통한 요청</td><td><code>kos_request</code> 또는 <code>00_Inbox/Requests/</code>를 Mac이 읽어 접수</td><td>기기 간 요청 신원, 중복 방지, 결과 알림</td></tr>
 <tr><td>M3 GitHub Actions</td><td>push된 노트의 YAML·충돌·중복 ID를 결정적으로 검사</td><td>결과 전달 방식; Git 작성자를 늘릴 경우 계약 개정</td></tr>
 </tbody></table></div>
@@ -103,7 +104,7 @@
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="philosophy.html">운용 원칙</a></li><li><a href="usage.html">사용 가이드</a></li><li><a href="glossary.html">용어</a></li><li><a href="c1.html">C1 정리</a></li><li><a href="c2.html">C2 규격화</a></li><li><a href="c3.html">C3 검색</a></li><li><a href="c4.html">C4 강화</a></li><li><a href="c5.html">C5 문서 관리</a></li><li><a href="c9.html">C9 학습·Experience</a></li><li><a href="c11.html">C11 호출·관리 화면</a></li><li><a href="c12.html">C12 데일리 노트</a></li><li><a href="status.html">현재 상태</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>674cb48603b9871a</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>c83339853df03a53</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

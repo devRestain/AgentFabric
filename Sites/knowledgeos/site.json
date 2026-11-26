@@ -152,6 +152,7 @@
     "config/capabilities/C9.json",
     "config/core-adoption.json",
     "config/jobs.json",
+    "config/obsidian-mobile/automation/shortcuts_author.py",
     "config/roles.json",
     "docs/CAPABILITIES.md",
     "docs/CAPABILITY_TRACE.md",

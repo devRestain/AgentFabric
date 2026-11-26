@@ -33,12 +33,15 @@ sh Host/provision.sh --component hermes
 
 ```sh
 python3 Runtimes/Temporal-runtime/service.py start
+# 다른 로컬 스택과 포트가 겹치면 start --port 17233 (허용 범위 1–65535)
 python3 Runtimes/Temporal-runtime/service.py status
 python3 Runtimes/Temporal-runtime/service.py stop
 Runtimes/Hermes-runtime/bin/hermes --version
 ```
 
-Temporal은 호스트 포트를 노출하지 않습니다. `status`는 현재 저장소 루트의 Compose 프로젝트 및 내부 네트워크 이름을 출력하며, 인가된 Operation 클라이언트는 해당 private 네트워크에 참여해 `server:7233`을 사용합니다. 네임스페이스, 워커 큐, SDK 클라이언트, Web UI, 도메인 마운트는 포함되지 않습니다.
+Temporal은 호스트에서 실행되는 Operation 클라이언트(예: Hermes를 호출하는 KnowledgeOS Owner)가 접속할 수 있도록 **frontend 하나만 `127.0.0.1:7233`에 공개**합니다. `start --port <포트>`로 루프백 포트를 지정할 수 있으며 기본값은 7233, 허용 범위는 1–65535입니다. 바인딩은 컨트롤러가 직접 설정하며 주변 `AF_TEMPORAL_*` 환경 변수로 바꿀 수 없습니다. PostgreSQL과 스키마 도구는 internal `private` 네트워크만 사용하고, Server만 포트 공개용 non-internal `published` 네트워크에 추가로 참여합니다. 다른 포트나 Web UI는 공개하지 않습니다.
+
+frontend에는 인증이 없으므로 **같은 호스트의 프로세스가 접근할 수 있는 루프백 서비스**로 취급해야 합니다. 외부 인터페이스로의 바인딩이나 프록시 노출은 이 레시피의 범위가 아닙니다. `status`는 현재 저장소 루트의 Compose 프로젝트·private 네트워크 이름과 실행 중인 Server의 **실제 공개 바인딩**을 출력합니다(중지 상태이면 기본 시작 주소만 안내). 컨테이너 클라이언트는 해당 private 네트워크에서 `server:7233`을 사용합니다. 네임스페이스는 자동 생성하지 않으며 각 Operation 소유자가 생성·관리합니다. 워커 큐, SDK 클라이언트, Web UI, 도메인 마운트는 포함되지 않습니다.
 
 - `start`는 PostgreSQL 준비를 기다린 뒤 없는 공유 데이터베이스만 생성하고, 실제 `schema_version` 테이블을 검사해 미적용 스키마를 적용한 다음 Server 헬스를 기다립니다. `start`를 반복 실행해도 기존 데이터베이스는 보존됩니다.
 - `stop`은 현재 저장소 루트의 컨테이너와 네트워크만 제거하며 private 데이터베이스 파일은 그대로 유지합니다.

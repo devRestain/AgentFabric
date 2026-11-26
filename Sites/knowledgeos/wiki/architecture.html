@@ -62,6 +62,7 @@
 <p>Officer도 LangGraph를 사용합니다. 다만 Manager는 없고 <strong>Officer 처리기 하나 → 평가</strong>로 고정됩니다. “코드로 실행한다”와 “Temporal·Graph를 쓰지 않는다”는 같은 말이 아닙니다.</p>
 <h2 id="temporal과-langgraph가-만나는-정확한-지점">Temporal과 LangGraph가 만나는 정확한 지점<a class="anchor" href="#temporal과-langgraph가-만나는-정확한-지점" aria-label="이 제목 링크">#</a></h2>
 <p>Owner는 Temporal 서버의 작업을 받는 Worker도 함께 실행합니다. 기본 접속은 <code>127.0.0.1:7233</code>, 네임스페이스는 <code>knowledgeos</code>이고, 작업 큐는 State 경로에서 구한 식별값으로 구분합니다. 서버가 모델을 실행하는 것이 아니라, <strong>Owner 쪽 Worker가 모델과 처리기를 실행하고 서버가 이력을 보존</strong>합니다.</p>
+<p>Host 레시피는 Hermes를 호출하는 호스트 Owner가 접속하도록 frontend 하나만 호스트 루프백에 공개합니다. PostgreSQL과 스키마 도구는 internal private 네트워크에 남고 Server만 별도의 포트 공개용 네트워크에도 참여합니다. frontend에는 인증이 없어 같은 호스트의 프로세스가 접근할 수 있습니다. <code>start --port</code>로 기본 7233을 바꾸면 Owner의 <code>settings.runtime.address</code>도 맞춰야 하며, <code>service.py status</code>가 실제 공개 주소와 Compose 프로젝트·private 네트워크를 알려 줍니다. Host와 Owner 모두 네임스페이스를 자동 생성하지 않으므로 Operation 소유자가 최초 한 번 생성합니다. digest 고정 admin-tools 컨테이너로 실행하는 명령은 <a class="repo" href="../source/README.md.html">README의 Owner 실행 안내</a>에 있습니다.</p>
 <p>Work Workflow는 <code>begin</code>, <code>compose</code>, <code>open</code> 단계를 거쳐 승인된 LangGraph를 호출합니다. Graph의 각 생산자 노드는 <code>produce</code> Activity를 실행합니다. 평가 노드 안에는 <code>evaluate_static → evaluate_model → evaluate_commit</code>이라는 세 Activity가 있습니다. Graph가 끝나면 Workflow가 <code>commit</code>, 필요한 <code>review</code>, <code>settle</code>을 이어 갑니다.</p>
 <p>Activity는 외부 작업을 할 수 있는 실행 단위입니다. 한 모델 팀원의 도구 호출과 형식 오류 교정 턴까지 하나의 생산자 Activity 안에서 진행됩니다. <strong>도구 호출 하나마다 별도 Workflow를 만드는 구조는 아닙니다.</strong> 의미 평가가 필요 없을 때 <code>evaluate_model</code> 단계는 지나가되 Hermes는 호출하지 않습니다.</p>
 <p>실행 가능한 역할 순서들은 Worker 시작 때 LangGraph로 등록됩니다. Manager가 제출한 목록을 검증한 뒤 정확히 일치하는 등록 Graph를 사용합니다. 구간에는 선택된 노드·간선·Graph 식별값도 남습니다.</p>
@@ -110,7 +111,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="philosophy.html">운용 원칙</a></li><li><a href="usage.html">사용 가이드</a></li><li><a href="glossary.html">용어</a></li><li><a href="c1.html">C1 정리</a></li><li><a href="c2.html">C2 규격화</a></li><li><a href="c3.html">C3 검색</a></li><li><a href="c4.html">C4 강화</a></li><li><a href="c5.html">C5 문서 관리</a></li><li><a href="c6.html">C6 검토: 적용·거절·되돌리기</a></li><li><a href="c7.html">C7 예약 작업</a></li><li><a href="c9.html">C9 학습·Experience</a></li><li><a href="c11.html">C11 호출·관리 화면</a></li><li><a href="c12.html">C12 데일리 노트</a></li><li><a href="status.html">현재 상태</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>674cb48603b9871a</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>c83339853df03a53</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

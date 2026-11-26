@@ -20,6 +20,8 @@
 - Materialize reconstructable runtime assets under `Runtimes/Temporal-runtime` and `Runtimes/Hermes-runtime`, marked with `.host-provision.json`.
 - Preserve durable host subsystem state under `States/System/Temporal` (database bytes and private `credentials.json`) and `States/System/Hermes` (Hermes home, profiles, sessions, and `private-home/`).
 - Derive the Temporal Compose project and private network identity from the canonical repository root.
+- Publish only Temporal's frontend on `127.0.0.1:7233` for host-run Operation clients; `start --port` may select a loopback port in 1–65535. Keep PostgreSQL/schema solely on the internal private network and attach only Server to the additional non-internal publication network.
+- Treat the unauthenticated loopback frontend as accessible to local host processes; do not widen its binding or publish other ports or a Web UI. Strip ambient `AF_TEMPORAL_*` selectors and report the actual running binding in `status`.
 - Leave namespaces, clients, Workers, host credential integration, and domain software to their owning Operations.
 
 ## Maintenance and verification
