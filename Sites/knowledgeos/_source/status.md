@@ -20,10 +20,12 @@
 
 | 대상 | 확인한 것 | 아직 확인하지 않은 것 |
 |---|---|---|
-| 세 단축어(`KOS 캡처`·`KOS Pull`·`KOS Push`) | 내장 동작 admission과 donor 대조, Apple Anyone 서명, 로컬 배치([[E_THREE_SHORTCUT_NATIVE_ADMISSION]], [[E_THREE_SHORTCUT_SIGNING]], [[E_THREE_SHORTCUT_LOCAL_ASSETS]]) | 원격 전달과 실제 iPhone 가져오기·실행([[E_THREE_SHORTCUT_DELIVERY]], [[E_THREE_SHORTCUT_PHONE_RUNTIME]]) |
+| 세 단축어(`KOS 캡처`·`KOS Pull`·`KOS Push`) | 내장 동작 admission과 donor 대조, Apple Anyone 서명, 로컬 배치([[E_THREE_SHORTCUT_NATIVE_ADMISSION]], [[E_THREE_SHORTCUT_SIGNING]], [[E_THREE_SHORTCUT_LOCAL_ASSETS]]) | 세 서명 파일의 원격 전달 근거와 실제 iPhone 가져오기·실행([[E_THREE_SHORTCUT_DELIVERY]], [[E_THREE_SHORTCUT_PHONE_RUNTIME]]) |
 | 템플릿·캡처 파일명·Note Toolbar·Base 카드 | 컨테이너 테스트, view 평가, Mac Obsidian 렌더([[E_USABILITY_TESTS]], [[E_USABILITY_BASES]], [[E_USABILITY_MAC_RENDER]]) | iPhone의 툴바·캡처·인라인 제목·카드([[E_USABILITY_PHONE_DEVICE]]) |
 | 폰 Notebook Navigator·Style Settings·대시보드 밀도 | 일회용 Vault의 모바일 에뮬레이션([[E_PHONE_NAVIGATOR_LOAD]], [[E_PHONE_MOBILE_DENSITY]]) | iPhone의 플러그인 로드·렌더·Tasks JavaScript 설정([[E_PHONE_NAVIGATOR_DEVICE]]) |
 | Tasks·Weekly Review 대시보드와 툴바 갱신 | Mac 렌더, Note Toolbar가 외부 설정 변경을 다시 읽지 않는 원인([[E_DASHBOARDS_MAC_RENDER]], [[E_PHONE_TOOLBAR_RELOAD_CAUSE]]) | iPhone 강제 종료 후 갱신과 모바일 렌더([[E_DASHBOARDS_PHONE_DEVICE]]) |
+
+원격 전달은 대상별로 구별합니다. 폰 툴바 설정은 push된 Vault commit `1d89494319`에서 관측되었습니다([[E_PHONE_TOOLBAR_RELOAD_CAUSE]]). 세 서명 단축어 파일의 원격 전달을 입증하는 기록은 없습니다([[E_THREE_SHORTCUT_DELIVERY]]).
 
 밀도 측정은 Task 행 28px 시점의 기록입니다. 이후 참조 프리셋은 행 최소 높이 기본값 35px와 폰 폴더 매핑을 갖게 되었고 설정값만 정적으로 확인했습니다([[E_MOBILE_PROFILE_32DE202_CONFIG]]). 35px 렌더([[E_MOBILE_PROFILE_32DE202_RENDER]]), 실제 iPhone의 툴바([[E_MOBILE_PROFILE_32DE202_PHONE]]), Vault CSS 사본과의 일치([[E_MOBILE_PROFILE_32DE202_VAULT_CSS]])는 확인하지 않았습니다.
 
