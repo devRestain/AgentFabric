@@ -18,9 +18,12 @@
 
 ## Author definitions
 
-- Change the catalog before regenerating derived schemas or the ownership index; maintained generators belong in `../tools/`.
 - Change `seed_profile.operation_structure` together with `../templates/` and `../tools/seed.py`.
 - Define each meaning and policy once and reference it from consuming contracts.
 - Preserve explicit owner boundaries when adding a field or port.
 - Reject changed bytes under an already frozen version and coordinate a new artifact identity through `../release/`.
 - Preserve original semantic pins when an existing term's meaning has not changed.
+
+## Skills
+
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing `catalog.json` or `source_ownership.json`: catalog-first editing, the missing generators, versioning and re-adoption.

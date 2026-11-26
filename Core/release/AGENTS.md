@@ -15,8 +15,11 @@
 
 ## Freeze an identity
 
-- Before freezing changed payload bytes, run `python3 Core/tools/release.py bump <version>`; do not edit version pins by hand.
-- From the repository root, freeze with `python3 Core/tools/release.py --write` and verify with `python3 Core/tools/release.py`; preserve prior frozen artifacts unchanged.
+- Change release version pins only with `tools/release.py bump`, never by hand; preserve prior frozen artifacts unchanged.
 - Exclude `manifest.json` itself, hidden files and `__pycache__` from the payload according to the catalog digest policy.
 - `release_digest` hashes compact canonical JSON; `manifest.json` is stored indented with sorted keys and a trailing newline, and an Operation's `core_manifest_sha256` hashes those stored bytes.
 - Freeze all child instruction files with the payload so adoption guidance has the same immutable identity.
+
+## Skills
+
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before freezing, verifying or changing a release identity, and before re-adopting a release in an Operation.

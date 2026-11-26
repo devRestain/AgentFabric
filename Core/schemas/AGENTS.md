@@ -15,6 +15,9 @@
 
 ## Maintain derived output
 
-- Regenerate schemas from the catalog with tooling in `../tools/`; no schema generator is currently maintained, and `../tools/release.py bump <version>` rewrites the release version pins.
 - Preserve the exact generated inventory and remove stale schema types only through a versioned catalog revision.
 - Do not edit generated schema fields, constraints, IDs, or metadata by hand.
+
+## Skills
+
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing a schema or the version pins in it: regeneration from the catalog, `release.py bump` and re-adoption.

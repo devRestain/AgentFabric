@@ -29,7 +29,7 @@
 ## Use the contracts
 
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work.
-- Keep the exact Core pins in `config/core-adoption.json` equal to the current release: adopt a new Core release with `python3 Core/tools/seed.py pin @OPERATION_NAME@` in the change that introduces it. Pinning changes no live State or Runtime.
+- Keep the exact Core pins in `config/core-adoption.json` equal to the current release and re-adopt them in the change that introduces a new Core release; pinning changes no live State or Runtime.
 - Keep one root `PROJECT_STATE.md` as this Operation's sole authored coordination truth under Core `docs/OPERATION_STATE.md`; use existing goals/handoff, decisions/scope, acceptance/evidence and blockers instead of mandatory parallel ledgers.
 - Keep evidence artifacts optional and referenced; any status projection is generated/read-only with source, source_revision, observed_at and availability, never another authored status authority.
 - Keep specifications as behavior, AGENTS as instructions, README/wiki as explanation and durable runtime State as separate domain/execution authority.
@@ -54,6 +54,12 @@
 
 ## Verify
 
-- From the repository root, run `make check` and `python3 Core/tools/seed.py check @OPERATION_NAME@` (seeded files, `PROJECT_STATE.md`, Core pins, Sites linkage).
-- After changing an exported source or wiki source, run `make -C Sites build OPERATION=@OPERATION_ID@` and `make -C Sites check OPERATION=@OPERATION_ID@`, and keep source and generated output together.
-- Run `git diff --check`, and report every unrun check.
+- Before handoff run `make check` from the repository root and the checks the skills below name, run `git diff --check`, and report every unrun check.
+
+## Skills
+
+- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating `PROJECT_STATE.md`.
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read when adopting a new Core release, which re-pins `config/core-adoption.json`.
+- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read to verify this Operation's seeded structure, Core pins and Sites registration.
+- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before changing this Operation's wiki or any exported source, and to build and check its Sites output.
+- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR.
