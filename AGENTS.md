@@ -12,7 +12,7 @@
 
 ## Boundaries
 
-- Create a new Operation only with `python3 Core/tools/seed.py new <OperationName> [--id <id>]`; keep its seeded structure intact.
+- Create a new Operation only with `Core/tools/seed.py new`; keep its seeded structure intact.
 - Share implementation through OperationKit's explicit interfaces; never import another Operation's internals or reach into another owner's State or Vault.
 - Exchange Experience only through Core's Experience contracts and InterOps; HermesTrace owns admission, review and promotion.
 - Keep effects, credentials and State with the owning Operation even though sources share one repository.
@@ -22,7 +22,7 @@
 ## Git workflow
 
 - Keep `main` releasable; it changes only through owner-merged PRs from `dev`, merged with a merge commit. `dev` is the local integration branch on every machine; its upstream is a per-machine remote branch that only the owner configures.
-- Work on persistent local work branches named after the owning unit directory (`Operations/<OperationName>`, `Sites/<operation_id>`, `Sites/_shared`, `Core`, `OperationKit`, `Host`, `_root`) and ephemeral task branches `wt/<work-branch>/<task>`; follow `.omp/skills/branch-flow/SKILL.md`.
+- Work on persistent local work branches named after the owning unit directory (`Operations/<OperationName>`, `Sites/<operation_id>`, `Sites/_shared`, `Core`, `OperationKit`, `Host`, `_root`) and ephemeral task branches `wt/<work-branch>/<task>`.
 - Size each `dev`→`main` PR as one independently approvable change; a change may span Core, OperationKit, an Operation and its Sites pages together.
 - Place linked worktrees at `Tmp/worktrees/<branch>/`; give each worktree its own ports, temporary output and State paths, never a live Operation's State.
 - Never push, open or merge PRs, change remote settings or delete remote branches without an explicit owner request. An owner request to run `branch-flow` authorizes only pushing `dev` to its configured upstream and opening or updating that branch's PR to `main`.
@@ -31,7 +31,23 @@
 
 - Run `make check` at the root for the host-only checks (Core release, Operation conformance and ledgers, OperationKit, Host and Sites tests, Sites publication check).
 - Changing OperationKit also requires the tests of every Operation and Sites path that uses the changed interface.
-- Changing Core release bytes requires a new Core version frozen with `python3 Core/tools/release.py --write` and explicit re-adoption of each Operation with `python3 Core/tools/seed.py pin <OperationName>`.
+- Changing Core release payload bytes requires a new Core release and re-adoption of every Operation's Core pins in the same cycle.
 - Run Operation-specific suites (for example `make -C Operations/KnowledgeOS test`) when touching that Operation; report unrun checks explicitly.
-- Regenerate Sites output with `make -C Sites build OPERATION=<id>` after changing an Operation's exported sources or wiki source, and commit source and generated output together; follow `.omp/skills/operation-wiki/SKILL.md`.
-- Keep README files as Korean human orientation and AGENTS files as concise English instructions.
+- Regenerate the affected Sites namespace after changing an Operation's exported sources or wiki source, and commit source and generated output together.
+- Keep README files as Korean human orientation and AGENTS files as concise English instructions: AGENTS hold definitions, ownership and invariants; step-by-step procedures live in skills.
+
+## Skills
+
+Skills are procedures; policy and authority stay in the AGENTS files. Each lives at `<component>/.omp/skills/<name>/SKILL.md`. omp lists a component's skills only when the session cwd is inside that component, so read them by path from here otherwise.
+
+- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): any change — work branches, task worktrees and subagents, merges into `dev`, push and the `dev`→`main` PR, cleanup.
+- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): any Operation wiki or `Sites/<id>/` publication change, including the update that follows every Operation change.
+- `Sites/.omp/skills/sites-publish/SKILL.md` (`sites-publish`): serving or tailnet-publishing Sites, and `Sites/_shared` changes.
+- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): creating or checking an Operation, adapting seeded documents, opting into Ontology templates.
+- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): any change to Core release payload bytes, and re-pinning Operations.
+- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): writing or validating any Operation's `PROJECT_STATE.md`.
+- `OperationKit/.omp/skills/operationkit-change/SKILL.md` (`operationkit-change`): any change under `OperationKit/` and its consumer checks.
+- `Host/.omp/skills/host-provision/SKILL.md` (`host-provision`): planning, installing, starting, verifying or cleaning host Temporal/Hermes, or editing `Host/`.
+- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): developing or testing a KnowledgeOS capability slice.
+- `Operations/KnowledgeOS/.omp/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized KnowledgeOS runtime install, configuration, start/stop and maintenance.
+- `Operations/KnowledgeOS/.omp/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac/iPhone Obsidian profile maintenance, Apple Shortcuts and device handoff.

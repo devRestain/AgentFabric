@@ -114,8 +114,10 @@ Follow `branch-flow` steps 0–2 with `W=Sites/<id>`, then:
    Never `take("**")`. A full build also carries the hub files.
 6. Continue with `branch-flow` step 5.
 
-Edits limited to `Sites/AGENTS.md`, `Sites/README.md` or this skill need no
-build; verify each claim against the files instead.
+Edits limited to `Sites/AGENTS.md`, `Sites/README.md`, this skill or
+`Sites/.omp/skills/sites-publish/SKILL.md` need no build; verify each claim
+against the files instead. Serving, tailnet publication and `Sites/_shared`
+changes follow `sites-publish`.
 
 ## Report
 
