@@ -58,7 +58,7 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
    and `config/jobs.json`. Resolve an implementation gap in code or test
    infrastructure, never by weakening or deleting an acceptance example.
    `config/core-adoption.json` changes only through Core's own pin flow
-   (`Core/.omp/skills/core-release/SKILL.md`), never inside a behavior change;
+   (`Core/.agents/skills/core-release/SKILL.md`), never inside a behavior change;
    KnowledgeOS records each re-pin as a `/decision` (pattern
    `D_CORE_0240_SOURCE_REPIN`, source pins only, no live activation) and runs
    the whole suite, where `tests/test_core_conformance.py` asserts the pins.
@@ -78,14 +78,14 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
    `make test TESTS=tests/test_c11_thin_client.py`, which wraps
    `node --test thin-client/tests/thin-client.test.mjs`.
 6. **Ledger.** Write `PROJECT_STATE.md` per
-   `Core/.omp/skills/project-state/SKILL.md`, then `make state-check` after
+   `Core/.agents/skills/project-state/SKILL.md`, then `make state-check` after
    every write. When tasks fan out, the orchestrator owns the ledger
    (`branch-flow` step 1).
 7. **Wiki and published copies.** Any change to behavior, `PROJECT_STATE.md`, or
    a file in `Sites/knowledgeos/site.json` `public_sources` (selected specs,
    docs, README, `config` JSON and source files) is followed by the `Sites/knowledgeos` unit,
    opened after this unit is merged into `dev`; run it with
-   `.omp/skills/operation-wiki/SKILL.md` (`make -C Sites build|check
+   `.agents/skills/operation-wiki/SKILL.md` (`make -C Sites build|check
    OPERATION=knowledgeos`; from `Operations/KnowledgeOS/` the same targets are
    `make -C ../../Sites …`). KnowledgeOS-specific facts for that unit:
    - Pages follow `Sites/knowledgeos/_source/philosophy.md`: actual inputs,

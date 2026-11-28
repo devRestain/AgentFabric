@@ -26,7 +26,7 @@ Obsidian plugin, profile and device work uses `knowledgeos-obsidian`.
 | State | `States/Operations/knowledgeos/` |
 | Vault | `Vaults/KnowledgeHub/` (a separate repository) |
 | Hermes home | `settings.hermes.home`, else `$HERMES_HOME`, else `~/.hermes` |
-| Host Temporal | `Runtimes/Temporal-runtime/service.py` (Host unit; `Host/.omp/skills/host-provision/SKILL.md`), frontend `127.0.0.1:7233` |
+| Host Temporal | `Runtimes/Temporal-runtime/service.py` (Host unit; `Host/.agents/skills/host-provision/SKILL.md`), frontend `127.0.0.1:7233` |
 | Owner / ExOps | `127.0.0.1:8765` unless `owner.json` `port` says otherwise |
 
 Run from the live checkout root, with `R` its absolute path and

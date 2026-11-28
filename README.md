@@ -49,4 +49,4 @@ Core가 정한 공통 구조(안내·지침·`PROJECT_STATE.md`·Core 채택 고
 
 작업 지침과 브랜치·worktree·PR 규칙은 [AGENTS.md](AGENTS.md)에 있습니다. 각 구성 요소의 세부 지침은 해당 디렉터리의 `AGENTS.md`를 따릅니다.
 
-반복되는 작업 절차(브랜치 흐름, 위키 작성, Operation 생성, Core 릴리스, 상태 원장, 호스트 준비, 게시 등)는 에이전트용 스킬로 정리되어 있습니다. 스킬은 해당 구성 요소의 `.omp/skills/<이름>/SKILL.md`에 있고, 전체 목록과 사용 시점은 루트 [AGENTS.md](AGENTS.md)의 Skills 절에 있습니다. 스킬은 절차서이며 정책이나 권한은 각 `AGENTS.md`가 소유합니다.
+반복되는 작업 절차(브랜치 흐름, 위키 작성, Operation 생성, Core 릴리스, 상태 원장, 호스트 준비, 게시 등)는 하네스 중립 Agent Skills(`pi`, `omp` 등에서 사용)로 정리되어 있습니다. 스킬은 해당 구성 요소의 `.agents/skills/<이름>/SKILL.md`에 있고, 전체 목록과 사용 시점은 루트 [AGENTS.md](AGENTS.md)의 Skills 절에 있습니다. 스킬은 절차서이며 정책이나 권한은 각 `AGENTS.md`가 소유합니다.
