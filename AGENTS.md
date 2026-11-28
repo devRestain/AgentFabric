@@ -12,6 +12,7 @@
 
 ## Boundaries
 
+- Bring an Operation's sources into this repository only when it changes together with Core or OperationKit, benefits from same-PR verification, shares readers and agents, and has no near-term independent collaboration or publication boundary; otherwise keep it in its own repository.
 - Create a new Operation only with `Core/tools/seed.py new`; keep its seeded structure intact.
 - Share implementation through OperationKit's explicit interfaces; never import another Operation's internals or reach into another owner's State or Vault.
 - Exchange Experience only through Core's Experience contracts and InterOps; HermesTrace owns admission, review and promotion.
@@ -38,16 +39,16 @@
 
 ## Skills
 
-Skills are procedures; policy and authority stay in the AGENTS files. Each lives at `<component>/.omp/skills/<name>/SKILL.md`. omp lists a component's skills only when the session cwd is inside that component, so read them by path from here otherwise.
+Skills are procedures; policy and authority stay in the AGENTS files. Each lives at `<component>/.agents/skills/<name>/SKILL.md` (the harness-neutral Agent Skills layout). Harnesses (`pi`, `omp`) discover `.agents/skills` from the session cwd up to the repository root, so a component's skills are listed when the cwd is inside that component; root `.pi/settings.json` also registers every component's skills for `pi` sessions started at the repository root. Otherwise read them by path.
 
-- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): any change — work branches, task worktrees and subagents, merges into `dev`, the automatic push and `dev`→`main` PR, cleanup, and the sync after the owner merges a PR.
-- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): any Operation wiki or `Sites/<id>/` publication change, including the update that follows every Operation change.
-- `Sites/.omp/skills/sites-publish/SKILL.md` (`sites-publish`): serving or tailnet-publishing Sites, and `Sites/_shared` changes.
-- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): creating or checking an Operation, adapting seeded documents, opting into Ontology templates.
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): any change to Core release payload bytes, and re-pinning Operations.
-- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): writing or validating any Operation's `PROJECT_STATE.md`.
-- `OperationKit/.omp/skills/operationkit-change/SKILL.md` (`operationkit-change`): any change under `OperationKit/` and its consumer checks.
-- `Host/.omp/skills/host-provision/SKILL.md` (`host-provision`): planning, installing, starting, verifying or cleaning host Temporal/Hermes, or editing `Host/`.
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): developing or testing a KnowledgeOS capability slice.
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized KnowledgeOS runtime install, configuration, start/stop and maintenance.
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac/iPhone Obsidian profile maintenance, Apple Shortcuts and device handoff.
+- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): any change — work branches, task worktrees and subagents, merges into `dev`, the automatic push and `dev`→`main` PR, cleanup, and the sync after the owner merges a PR.
+- `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): any Operation wiki or `Sites/<id>/` publication change, including the update that follows every Operation change.
+- `Sites/.agents/skills/sites-publish/SKILL.md` (`sites-publish`): serving or tailnet-publishing Sites, and `Sites/_shared` changes.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): creating or checking an Operation, adapting seeded documents, opting into Ontology templates.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): any change to Core release payload bytes, and re-pinning Operations.
+- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): writing or validating any Operation's `PROJECT_STATE.md`.
+- `OperationKit/.agents/skills/operationkit-change/SKILL.md` (`operationkit-change`): any change under `OperationKit/` and its consumer checks.
+- `Host/.agents/skills/host-provision/SKILL.md` (`host-provision`): planning, installing, starting, verifying or cleaning host Temporal/Hermes, or editing `Host/`.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): developing or testing a KnowledgeOS capability slice.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized KnowledgeOS runtime install, configuration, start/stop and maintenance.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac/iPhone Obsidian profile maintenance, Apple Shortcuts and device handoff.

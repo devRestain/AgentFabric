@@ -25,6 +25,6 @@
 
 ## Skills
 
-- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read before running `seed.py new` or `check`.
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing a tool or its tests, running `release.py bump` or `--write`, or running `seed.py pin`.
-- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): read before running `project_state.py` or changing its rules.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read before running `seed.py new` or `check`.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing a tool or its tests, running `release.py bump` or `--write`, or running `seed.py pin`.
+- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read before running `project_state.py` or changing its rules.

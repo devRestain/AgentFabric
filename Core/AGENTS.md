@@ -47,8 +47,8 @@
 
 ## Skills
 
-- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read before creating an Operation with `seed.py new`, verifying seeded structure with `seed.py check`, adapting seeded documents or adding an Ontology authoring space.
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing any release payload file (contracts, schemas, ontology, docs, templates, tools or instruction files here) or adopting a new Core release with `seed.py pin`.
-- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating an Operation's `PROJECT_STATE.md`.
-- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before authoring or building an Operation's Sites wiki.
-- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR of Core changes.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read before creating an Operation with `seed.py new`, verifying seeded structure with `seed.py check`, adapting seeded documents or adding an Ontology authoring space.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing any release payload file (contracts, schemas, ontology, docs, templates, tools or instruction files here) or adopting a new Core release with `seed.py pin`.
+- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating an Operation's `PROJECT_STATE.md`.
+- `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before authoring or building an Operation's Sites wiki.
+- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR of Core changes.

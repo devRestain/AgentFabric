@@ -14,4 +14,4 @@
 
 ## Skills
 
-- `OperationKit/.omp/skills/operationkit-change/SKILL.md` (`operationkit-change`): read before changing anything under `OperationKit/` — module boundaries, finding consumers, running tests (`make -C OperationKit test`), consumer checks, boundary tests, and merge order.
+- `OperationKit/.agents/skills/operationkit-change/SKILL.md` (`operationkit-change`): read before changing anything under `OperationKit/` — module boundaries, finding consumers, running tests (`make -C OperationKit test`), consumer checks, boundary tests, and merge order.

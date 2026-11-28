@@ -5,13 +5,13 @@ description: Orchestrate AgentFabric Git work end to end — persistent per-unit
 
 # Branch Flow
 
-The root `AGENTS.md` owns Git policy; this is its procedure for an omp
-orchestrator. Every cycle that changes `dev` ends with step 6 before the final
-answer: under the owner's standing authorization in the root `AGENTS.md`, push
-`dev` to its configured upstream and open or update the PR from that upstream
-to `main`, then answer with the PR URL. Those are the only remote effects;
-configuring `dev`'s upstream, merging the PR, updating local `main` and remote
-settings stay with the owner.
+The root `AGENTS.md` owns Git policy; this is its procedure for the
+orchestrating agent (any harness). Every cycle that changes `dev` ends with
+step 6 before the final answer: under the owner's standing authorization in the
+root `AGENTS.md`, push `dev` to its configured upstream and open or update the
+PR from that upstream to `main`, then answer with the PR URL. Those are the
+only remote effects; configuring `dev`'s upstream, merging the PR, updating
+local `main` and remote settings stay with the owner.
 
 ## Model
 
@@ -32,7 +32,7 @@ main                                      ← owner merges the PR (merge commit)
 | Operation site | `Sites/<operation_id>` (lowercase id, as on disk) | `Sites/<operation_id>/` |
 | Shared Sites | `Sites/_shared` | `Sites/` outside Operation dirs, plus full-build output |
 | Core, OperationKit, Host | `Core`, `OperationKit`, `Host` | that directory |
-| Root files | `_root` | root files, `.github/`, `.omp/` |
+| Root files | `_root` | root files, `.github/`, `.agents/`, `.pi/` |
 
 - Task branch: `wt/<work branch>/<task>` (kebab-case task). Git stores refs as
   paths, so `Operations/KnowledgeOS` and `Operations/KnowledgeOS/feature-1`
@@ -129,17 +129,27 @@ T="wt/$W/feature-1"
 git worktree add -b "$T" "Tmp/worktrees/$T" "$W"
 ```
 
-Spawn one `task` per task worktree in a single batch. Do not set `isolated`:
-it applies patches to the parent checkout instead of committing on `$T`. Each
-task prompt states:
+Start one worker per task worktree in a single batch, each with its cwd pinned
+to its absolute task worktree. Under herdr-core:
+
+```sh
+hc run --bg --name <task> --cwd "<abs task worktree>" <template-or-agent-cli> "<task prompt>"
+# … repeat for each task worktree, then:
+hc wait --children all                        # never sleep/poll
+```
+
+A harness's own subagent tool is acceptable only when the child works and
+commits inside that worktree on `$T` (never a mode that applies patches back
+to the parent checkout). Each task prompt states:
 
 - the absolute worktree path; every read, edit, and bash `cwd` stays inside it;
 - the allowed paths (unit scope minus orchestrator-owned files);
 - no branch, merge, rebase, push, or worktree commands; no build or test
-  suites; ports, temporary output, and State private to the worktree;
-- finish by committing its own edits with
-  `d = await commit.draft(repo="<absolute worktree path>")` and `d.commit(…)`,
-  leaving a clean tree.
+  suites; no further agents unless assigned; ports, temporary output, and State
+  private to the worktree;
+- finish by committing its own edits with the commit convention of step 4
+  (explicit paths; never `git add -A`, `git add .`, `git add -u`, or
+  `git commit -a`), leaving a clean tree.
 
 ## 4. Integrate tasks into the work branch
 
@@ -155,15 +165,27 @@ git -C "$WT" merge --no-ff --no-edit "$T"
 On conflict, resolve in `$WT`: list `git -C "$WT" diff --name-only
 --diff-filter=U`; merge authored files so both intents survive; never
 hand-merge generated files (Sites output, manifests): take either side and
-regenerate. Then `git -C "$WT" add <resolved paths>` and
-`git -C "$WT" commit --no-edit` (the `commit` namespace refuses during a merge).
-A wrong task result goes back to its task or gets a follow-up commit in `$WT`;
-never merge it broken.
+regenerate. Then `git -C "$WT" add -- <resolved paths>` and
+`git -C "$WT" commit --no-edit`. A wrong task result goes back to its task or
+gets a follow-up commit in `$WT`; never merge it broken.
 
 After all tasks: apply orchestrator-owned edits, run the unit checks once in
 `$WT` (`make -C Operations/<Name> test`; for `Sites/<id>` the
-`operation-wiki` skill), and commit with
-`commit.draft(repo="<absolute $WT>")`, taking generated files explicitly.
+`operation-wiki` skill), and commit using the commit convention (also used by
+workers in step 3, with `$WT` set to the absolute path of the worktree holding
+the change):
+
+```sh
+git -C "$WT" status --short                    # review every changed path
+git -C "$WT" add -- <path> [<path> …]          # each authored/generated path explicitly
+git -C "$WT" diff --cached --stat              # staged set = intended set
+git -C "$WT" commit -m "<type>(<scope>): <subject>" -m "- what changed and why"
+```
+
+- Scripts (generators, `release.py`, `seed.py`, `build_sites.py`) write files,
+  so stage their output explicitly by path, the same as authored files.
+- Never `git add -A`, `git add .`, `git add -u`, `git commit -a`, or any
+  pathspec that covers the whole tree or the whole unit indiscriminately.
 
 ## 5. Merge the work branch into dev (dev checkout)
 
