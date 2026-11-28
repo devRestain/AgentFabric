@@ -1,0 +1,9 @@
+{
+  "skills": [
+    "../Core/.agents/skills",
+    "../OperationKit/.agents/skills",
+    "../Host/.agents/skills",
+    "../Sites/.agents/skills",
+    "../Operations/KnowledgeOS/.agents/skills"
+  ]
+}
