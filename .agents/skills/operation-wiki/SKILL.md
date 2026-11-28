@@ -1,6 +1,6 @@
 ---
 name: operation-wiki
-description: Author and publish the mandatory technical wiki of any AgentFabric Operation (Sites/<operation_id>/) — when to update it, how to write beginner-readable pages that separate implemented, planned and observed behavior, how to fan page work out to subagent worktrees on the Sites/<operation_id> work branch, then generate, verify, commit and report once. Use for any wiki or Sites publication change, including the wiki update that follows every Operation change.
+description: Author and publish the mandatory technical wiki of any AgentFabric Operation (Sites/<operation_id>/) — when to update it, how to write beginner-readable pages that separate implemented, planned and observed behavior, how to fan page work out to worker worktrees on the Sites/<operation_id> work branch, then generate, verify, commit and report once. Use for any wiki or Sites publication change, including the wiki update that follows every Operation change.
 ---
 
 # Operation Wiki
@@ -94,28 +94,33 @@ Follow `branch-flow` steps 0–2 with `W=Sites/<id>`, then:
    A build error names the page and target; fix the source, never the output
    or the checks.
 4. **Browser check** when a browser is reachable: run
-   `make -C Sites serve OPERATION=<id> PORT=<port unique to this worktree>` as
-   a service (binds `127.0.0.1`, serves manifest files only) and inspect
-   changed pages, search, keyboard navigation, a narrow viewport and diagram
-   controls. Stop the service afterwards. Never start Tailscale Serve/Funnel,
-   an Owner or a runtime.
-5. **Commit** authored and generated files together. Generated files are
-   written by `build_sites.py`, so take them explicitly:
+   `make -C Sites serve OPERATION=<id> PORT=<port unique to this worktree>` in
+   the background (for example `hc run --bg --name <id>-preview ...`; binds
+   `127.0.0.1`, serves manifest files only) and inspect changed pages, search,
+   keyboard navigation, a narrow viewport and diagram controls. Stop it
+   afterwards. Never start Tailscale Serve/Funnel, an Owner or a runtime.
+5. **Commit** authored and generated files together. `build_sites.py` writes
+   generated files, so stage every authored and generated path explicitly:
 
-   ```python
-   d = await commit.draft(repo="/abs/path/Tmp/worktrees/Sites/<id>")
-   await d.show()
-   for path in ("Sites/<id>/wiki/**", "Sites/<id>/source/**",
-                "Sites/<id>/export-manifest.json", "Sites/<id>/index.html"):
-       await d.take(path)    # only those the summary lists as changed
-   await d.commit("docs(<id>): …", ["- what changed and why"])
+   ```sh
+   WT="<abs>/Tmp/worktrees/Sites/<id>"
+   git -C "$WT" status --short                    # review every changed path
+   git -C "$WT" add -- \
+     Sites/<id>/_source/ \
+     Sites/<id>/wiki/ Sites/<id>/source/ \
+     Sites/<id>/export-manifest.json Sites/<id>/index.html
+   # stage Sites/<id>/site.json (and _diagrams.py, _adapter.py) when changed
+   git -C "$WT" diff --cached --stat              # staged set = intended set
+   git -C "$WT" commit -m "docs(<id>): <subject>" -m "- what changed and why"
    ```
 
-   Never `take("**")`. A full build also carries the hub files.
+   Never `git add -A`, `git add .`, `git add -u`, `git commit -a`, or a broad
+   unit pathspec (`Sites/<id>`). A full build also carries the hub files
+   (`Sites/index.html`, `Sites/export-manifest.json`, `Sites/assets/`).
 6. Continue with `branch-flow` step 5.
 
 Edits limited to `Sites/AGENTS.md`, `Sites/README.md`, this skill or
-`Sites/.omp/skills/sites-publish/SKILL.md` need no build; verify each claim
+`Sites/.agents/skills/sites-publish/SKILL.md` need no build; verify each claim
 against the files instead. Serving, tailnet publication and `Sites/_shared`
 changes follow `sites-publish`.
 
