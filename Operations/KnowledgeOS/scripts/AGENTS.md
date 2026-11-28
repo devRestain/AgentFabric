@@ -6,4 +6,4 @@
 
 ## Skills
 
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): how to run the trace, ledger and wiki checks (`make trace-check`, `make state-check`, the Sites targets) and the evidence class each yields.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): how to run the trace, ledger and wiki checks (`make trace-check`, `make state-check`, the Sites targets) and the evidence class each yields.

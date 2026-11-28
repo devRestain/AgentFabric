@@ -6,7 +6,7 @@
 
 로컬 AgentFabric 저장소를 agent의 작업 디렉터리로 열고 다음처럼 요청한다.
 
-> `Operations/KnowledgeOS/.omp/prompts/owner-update.md`를 읽고, 그 안의 실행 프롬프트에 따라 이 머신의 KnowledgeOS Owner를 업데이트해줘. 배포 대상은 `origin/main`이야.
+> `Operations/KnowledgeOS/.agents/prompts/owner-update.md`를 읽고, 그 안의 실행 프롬프트에 따라 이 머신의 KnowledgeOS Owner를 업데이트해줘. 배포 대상은 `origin/main`이야.
 
 `origin/main`이 아닌 리비전을 배포하려면 요청에서 승인된 remote ref 또는 commit SHA를 명시한다. 아래 프롬프트의 기본값보다 사용자가 이번 요청에 명시한 값이 우선한다. 이 파일은 사전 승인서가 아니다. **단순 열람·검토·저장 요청은 배포 권한을 부여하지 않으며, 사용자가 업데이트 실행을 명시적으로 요청한 경우에만 아래 권한을 적용한다.**
 
@@ -54,7 +54,7 @@ Temporal/Docker 기동, 스케줄 복구, Vault 쓰기와 알림은 허용한다
 
 [사전 확인]
 1. 저장소 및 KnowledgeOS의 AGENTS.md와 다음 운영 절차를 읽어라.
-   Operations/KnowledgeOS/.omp/skills/knowledgeos-owner/SKILL.md
+   Operations/KnowledgeOS/.agents/skills/knowledgeos-owner/SKILL.md
    이 작업은 로컬 배포이며 소스 개발·dev 통합·push·PR 작업이 아니다.
 2. 실제 배포 체크아웃인지 확인하라.
    task worktree, dirty checkout, 배포 브랜치와 승인된 대상의 불일치,

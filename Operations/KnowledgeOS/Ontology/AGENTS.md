@@ -23,4 +23,4 @@
 
 ## Skills
 
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): before a substantive Ontology change (read `PROJECT_STATE.md` first, record the evidence there and validate the ledger).
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): before a substantive Ontology change (read `PROJECT_STATE.md` first, record the evidence there and validate the ledger).
