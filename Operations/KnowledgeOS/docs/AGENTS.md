@@ -9,4 +9,4 @@
 
 ## Skills
 
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): editing `CAPABILITIES.md` or `CAPABILITY_TRACE.md`; keeping spec, tests and trace together and running `make trace-check`.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): editing `CAPABILITIES.md` or `CAPABILITY_TRACE.md`; keeping spec, tests and trace together and running `make trace-check`.

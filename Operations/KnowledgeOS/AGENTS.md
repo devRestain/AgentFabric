@@ -36,9 +36,9 @@
 
 ## Skills
 
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): changing KnowledgeOS behavior, specs, tests, the capability trace, dependencies, Ontology or the ledger; container make targets, evidence kinds, the spec-review duty of every wiki update and the pre-handoff checks.
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized live Runtime install, `owner.json`, Temporal namespace, Hermes profiles, Owner LaunchAgent, Owner start and stop, and the maintenance CLI.
-- `Operations/KnowledgeOS/.omp/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac and iPhone profile maintenance, Apple Shortcuts and device handoff checks.
-- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): the `Sites/knowledgeos/` wiki, including the wiki update that follows every KnowledgeOS change.
-- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): branches, worktrees, merges, push and PR for KnowledgeOS work.
-- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): writing or validating `PROJECT_STATE.md`.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): changing KnowledgeOS behavior, specs, tests, the capability trace, dependencies, Ontology or the ledger; container make targets, evidence kinds, the spec-review duty of every wiki update and the pre-handoff checks.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized live Runtime install, `owner.json`, Temporal namespace, Hermes profiles, Owner LaunchAgent, Owner start and stop, and the maintenance CLI.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac and iPhone profile maintenance, Apple Shortcuts and device handoff checks.
+- `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): the `Sites/knowledgeos/` wiki, including the wiki update that follows every KnowledgeOS change.
+- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): branches, worktrees, merges, push and PR for KnowledgeOS work.
+- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): writing or validating `PROJECT_STATE.md`.
