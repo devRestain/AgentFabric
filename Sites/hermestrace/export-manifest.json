@@ -7,7 +7,7 @@
     },
     "hermestrace/source/AGENTS.md.html": {
       "owner": "hermestrace",
-      "sha256": "cbd9b5c1251d9b2b2579916f382b54e249551341d68d217fa4050fc4cdcb43ce"
+      "sha256": "ae84506d01490249e7bb6236804f564325c7846d1cfd2ef242950294f4ef509e"
     },
     "hermestrace/source/PROJECT_STATE.md.html": {
       "owner": "hermestrace",
@@ -19,7 +19,7 @@
     },
     "hermestrace/wiki/assets/search-index.js": {
       "owner": "hermestrace",
-      "sha256": "ff5ba56d18d295ce1d3668d6cd8aea28b81a3963f734ef20db0d7375d801bc86"
+      "sha256": "1db5faa260fb27c10f0e4ea91ca6a5658efda5081c81592c90246432a0bf7c14"
     },
     "hermestrace/wiki/assets/wiki.css": {
       "owner": "hermestrace",
@@ -31,19 +31,19 @@
     },
     "hermestrace/wiki/boundaries.html": {
       "owner": "hermestrace",
-      "sha256": "59b3b1eb67789d6acb82148c24eff40a9bcb80fab8852b6229e901ad6fdc7c84"
+      "sha256": "6353d5fc32281051a38fd0b7bba7f96cca98bee6d888d05f4c4425e313c8e351"
     },
     "hermestrace/wiki/index.html": {
       "owner": "hermestrace",
-      "sha256": "6649292bc888ac55822785667553ba08340e0ac2b868f77d9a42243378db99b4"
+      "sha256": "2b76181386cb461a29cee05efd02829e056b5e3193c8733c9d5425e26dfeb28e"
     },
     "hermestrace/wiki/lifecycle.html": {
       "owner": "hermestrace",
-      "sha256": "4859ec22bef4daa360e543a7a66f5f0ef59ad2223f26bc743226757ecee6f8e6"
+      "sha256": "b049f4c3b5f37193eb77c0699c9875890553717ddc62f52ca1f783276e1da631"
     },
     "hermestrace/wiki/status.html": {
       "owner": "hermestrace",
-      "sha256": "906def362fccbf0cf89b91cecb454704f30237c15a71d7f28cbc900d0a3a75d0"
+      "sha256": "a3a301c0515dfb47f5bf3acbc8625551c8ce85c30ccceefebc041b52288534ec"
     }
   }
 }
