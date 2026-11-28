@@ -19,5 +19,5 @@
 
 ## Skills
 
-- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read before seeding an Operation from these templates, adapting a seeded document or copying the ontology templates.
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing a template, including the scratch-seed check of the `site.*.in` templates.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read before seeding an Operation from these templates, adapting a seeded document or copying the ontology templates.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing a template, including the scratch-seed check of the `site.*.in` templates.

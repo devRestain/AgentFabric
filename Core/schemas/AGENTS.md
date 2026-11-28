@@ -20,4 +20,4 @@
 
 ## Skills
 
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing a schema or the version pins in it: regeneration from the catalog, `release.py bump` and re-adoption.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing a schema or the version pins in it: regeneration from the catalog, `release.py bump` and re-adoption.

@@ -35,6 +35,6 @@
 
 ## Skills
 
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing any guide here; every byte in this directory is release payload.
-- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): read for the concrete `project_state_v1` grammar, evidence and validation behind `OPERATION_STATE.md`.
-- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read for creating and adapting an Operation from the seed that `OPERATION_AUTHORING.md` describes.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing any guide here; every byte in this directory is release payload.
+- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read for the concrete `project_state_v1` grammar, evidence and validation behind `OPERATION_STATE.md`.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read for creating and adapting an Operation from the seed that `OPERATION_AUTHORING.md` describes.

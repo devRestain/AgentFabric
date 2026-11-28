@@ -104,21 +104,24 @@ owning Operation. It does not prove generated output is current (`make check`
 runs the Sites check) or that anything runs. A stale-pin line goes to
 `core-release`, a ledger line to `project-state`; fix anything else in source.
 
-The scripts write the files, so `commit` does not preselect them; take them
-explicitly:
+The scripts write files on disk, so stage their output explicitly by path, the
+same as authored files (`WT=<abs>/Tmp/worktrees/Operations/<OperationName>`):
 
-```python
-d = await commit.draft(repo="/abs/path/Tmp/worktrees/Operations/<OperationName>")
-await d.show()
-for path in ("Operations/<OperationName>/**", "Sites/<id>/**", "Sites/sites.json",
-             "Sites/index.html", "Sites/export-manifest.json", "Sites/assets/**"):
-    await d.take(path)    # only those the summary lists as changed
-await d.commit("feat(<id>): seed <OperationName>", ["- what was authored and checked"])
+```sh
+git -C "$WT" status --short                    # review every changed path
+git -C "$WT" add -- Operations/<OperationName>/ Sites/<id>/ \
+  Sites/sites.json Sites/index.html Sites/export-manifest.json Sites/assets/
+git -C "$WT" diff --cached --stat              # staged set = intended set
+git -C "$WT" commit -m "feat(<id>): seed <OperationName>" \
+  -m "- what was authored and checked"
 ```
 
-Never `take("**")`. Continue with `branch-flow` step 5. Wiki pages beyond the
-seeded two, and every later change to exported sources, follow as a
-`Sites/<id>` unit with `operation-wiki`.
+Include only the paths `git status` lists as changed (directory pathspecs are
+fine for a freshly seeded Operation's own directories; never `git add -A`,
+`git add .`, `git add -u`, `git commit -a`, or a pathspec covering the whole
+tree). Continue with `branch-flow` step 5. Wiki pages beyond the seeded two,
+and every later change to exported sources, follow as a `Sites/<id>` unit with
+`operation-wiki`.
 
 ## Ontology (optional, by hand)
 

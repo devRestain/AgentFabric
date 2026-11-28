@@ -21,4 +21,4 @@
 
 ## Skills
 
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing the common ontology view: regeneration from the catalog's `semantic_bundle`, byte verification and release.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing the common ontology view: regeneration from the catalog's `semantic_bundle`, byte verification and release.

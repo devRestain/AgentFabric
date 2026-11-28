@@ -26,4 +26,4 @@
 
 ## Skills
 
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before changing `catalog.json` or `source_ownership.json`: catalog-first editing, the missing generators, versioning and re-adoption.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing `catalog.json` or `source_ownership.json`: catalog-first editing, the missing generators, versioning and re-adoption.
