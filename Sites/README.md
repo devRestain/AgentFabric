@@ -45,7 +45,7 @@ AgentFabric 전역 홈페이지에서 Operation을 선택하고, 해당 Operatio
 - **브랜치·worktree와 PR**: 루트 `AGENTS.md`의 Git 작업 흐름을 따릅니다(`Sites/<operation_id>`·`Sites/_shared` 작업 브랜치는 게시할 Operation 변경이 `dev`에 병합된 뒤 열고, `Tmp/worktrees/` 아래 worktree에서 작업하며, 독립적으로 승인 가능한 변경당 PR 하나 — Operation 소스 변경과 해당 `Sites/` 갱신을 같은 PR에 함께 담을 수 있습니다).
 - **외부 작업 경계**: 원격 설정·push·PR 생성·병합·원격 브랜치 삭제·운영 배포는 서로 별개입니다. `branch-flow` 주기 끝의 `dev` push와 `main` 대상 PR 생성·갱신만 소유자의 상시 승인으로 자동 수행하고, 나머지는 소유자의 명시적 요청으로만 수행합니다.
 
-단계별 위키 작성·생성·검증·커밋·보고 절차는 저장소 루트 스킬 [`../.omp/skills/operation-wiki/SKILL.md`](../.omp/skills/operation-wiki/SKILL.md) (`operation-wiki`)에 정리되어 있으며 모든 Operation 위키에 적용됩니다. Sites 규범 정책은 [AGENTS.md](AGENTS.md)가, 모노레포 Git 정책은 루트 `AGENTS.md`와 `branch-flow` 스킬이 소유하며, 스킬은 실행 절차서일 뿐 추가 권한을 부여하지 않습니다.
+단계별 위키 작성·생성·검증·커밋·보고 절차는 저장소 루트 스킬 [`../.agents/skills/operation-wiki/SKILL.md`](../.agents/skills/operation-wiki/SKILL.md) (`operation-wiki`)에 정리되어 있으며 모든 Operation 위키에 적용됩니다. Sites 규범 정책은 [AGENTS.md](AGENTS.md)가, 모노레포 Git 정책은 루트 `AGENTS.md`와 `branch-flow` 스킬이 소유하며, 스킬은 실행 절차서일 뿐 추가 권한을 부여하지 않습니다.
 
 ## 정적 제공과 확인 범위
 
