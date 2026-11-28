@@ -80,8 +80,8 @@
 
 ## Skills
 
-- `Core/.omp/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating `PROJECT_STATE.md`.
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read when adopting a new Core release, which re-pins `config/core-adoption.json`.
-- `Core/.omp/skills/operation-seed/SKILL.md` (`operation-seed`): read to verify this Operation's seeded structure, Core pins and Sites registration.
-- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before changing this Operation's wiki or any exported source, and to build and check its Sites output.
-- `.omp/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR.
+- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating `PROJECT_STATE.md`.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read when adopting a new Core release, which re-pins `config/core-adoption.json`.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read to verify this Operation's seeded structure, Core pins and Sites registration.
+- `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before changing this Operation's wiki or any exported source, and to build and check its Sites output.
+- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR.
