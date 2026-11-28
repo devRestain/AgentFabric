@@ -53,7 +53,7 @@ Capsule의 9개 논리 기능은 identity/manifest, domain, control/evaluation, 
 
 [Operation 작성 지침](docs/OPERATION_AUTHORING.md)에서 직접적인 사용자 요청과 작은 domain 결과부터 시작한다. 가장 작은 사용 가능한 owner workflow를 만들고, 실제 trust/effect 경계에서 필요한 검사를 적용한다. 관계없는 전역 준비 상태나 과거 완료 계획으로 일상 사용을 막지 않는다. [실행 모델](docs/EXECUTION_MODEL.md), [ExOps Gateway 계약](docs/EXOPS_GATEWAY.md), [공통 포트](docs/COMMON_PORTS.md), [48개 스키마](schemas/AGENTS.md), [seed 템플릿](templates/README.md)을 선택하고 [manifest](release/manifest.json)의 정확한 버전과 digest를 사용한다.
 
-현재 Core·catalog·schema pin은 `0.24.1`이다(catalog의 Python binding 항목도 같은 번호를 쓰지만 유지 중인 참조 binding은 없다). 알 수 없는 major와 exact digest 불일치는 거부한다. monorepo의 모든 Operation pin은 현재 release와 같아야 하므로, Core를 바꾸는 변경은 같은 변경 안에서 `seed.py pin`으로 다시 채택한다. release와 pin은 소유자의 State pin을 자동으로 바꾸지 않는다.
+현재 Core·catalog·schema pin은 `0.25.0`이다(catalog의 Python binding 항목도 같은 번호를 쓰지만 유지 중인 참조 binding은 없다). 알 수 없는 major와 exact digest 불일치는 거부한다. monorepo의 모든 Operation pin은 현재 release와 같아야 하므로, Core를 바꾸는 변경은 같은 변경 안에서 `seed.py pin`으로 다시 채택한다. release와 pin은 소유자의 State pin을 자동으로 바꾸지 않는다.
 
 [공통 온톨로지](ontology/README.md)는 semantic package `0.7.1`의 43개 용어·12개 관계·10개 의미 차원을 드러낸다. 원본은 catalog 하나이며 `ontology/common.generated.json`은 생성 표현이다. Operation은 자기 `Ontology/`에서 기존 registry를 참조하며 도메인 정의를 작성하고, 실제 package·정렬 채택과 진행은 해당 소유자가 기록한다.
 

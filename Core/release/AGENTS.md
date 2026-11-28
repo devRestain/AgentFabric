@@ -22,4 +22,4 @@
 
 ## Skills
 
-- `Core/.omp/skills/core-release/SKILL.md` (`core-release`): read before freezing, verifying or changing a release identity, and before re-adopting a release in an Operation.
+- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before freezing, verifying or changing a release identity, and before re-adopting a release in an Operation.

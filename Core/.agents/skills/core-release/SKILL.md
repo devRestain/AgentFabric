@@ -22,8 +22,8 @@ list looks stale.
   `.*` or `__pycache__` (`excluded_path_parts`).
 - So every file in those paths counts, each `AGENTS.md` and README, `templates/`
   and `tools/test_tools.py` included, byte for byte. Hidden paths do not: these
-  skills in `Core/.omp/` are not payload and change without a release, a `bump`
-  or a `pin`.
+  skills in `Core/.agents/` are not payload and change without a release, a
+  `bump` or a `pin`.
 - After editing, `python3 Core/tools/release.py` fails with
   `manifest mismatch for <version>: <paths>` naming exactly the changed payload
   files; no mismatch means no release.
@@ -124,20 +124,24 @@ re-adopted (step 6); `make core` is the Core unit's check.
 
 ## 5. Commit and merge the Core unit
 
-`bump`, `--write` and any generator are scripts, so `commit` does not preselect
-their output:
+`bump`, `--write` and any generator write files, so stage their output
+explicitly by path, the same as authored files
+(`WT=<abs>/Tmp/worktrees/Core`):
 
-```python
-d = await commit.draft(repo="/abs/path/Tmp/worktrees/Core")
-await d.show()
-await d.take("Core/release/manifest.json")
-# plus each other path the summary lists as Unrecorded: the catalog,
-# Core/schemas/**, and the guides whose quoted version moved
-await d.commit("feat(core): release Core <version>", ["- what changed and why"])
+```sh
+git -C "$WT" status --short                    # review every changed path
+git -C "$WT" add -- Core/release/manifest.json Core/contracts/catalog.json \
+  <changed Core/schemas/*.schema.json and payload files>
+git -C "$WT" diff --cached --stat              # staged set = intended set
+git -C "$WT" commit -m "feat(core): release Core <version>" \
+  -m "- what changed and why"
 ```
 
-Never `take("**")`. Merge it into `dev` (`branch-flow` step 5) before any
-Operation unit opens.
+Also stage each `Core/schemas/*.schema.json` that changed and every payload
+file whose bytes changed (guides whose quoted version moved, edited `AGENTS.md`,
+templates or tools). Never `git add -A`, `git add .`, `git add -u`,
+`git commit -a`, or a pathspec covering the whole tree. Merge it into `dev`
+(`branch-flow` step 5) before any Operation unit opens.
 
 ## 6. Re-adopt every Operation
 
@@ -158,7 +162,8 @@ adds a `/decision` per re-pin; `project-state`), and run the Operation's own sui
 when it has one (`make -C Operations/<OperationName> test`): KnowledgeOS
 asserts its pins against the manifest, catalog and `WorkSpec` schema. Report a
 suite as unrun when its prerequisites, such as a container, are missing. Commit,
-take `config/core-adoption.json` explicitly, and merge each Operation into `dev`.
+staging `Operations/<OperationName>/config/core-adoption.json` (and the ledger
+when edited) explicitly by path, and merge each Operation into `dev`.
 
 ## 7. Regenerate Sites
 

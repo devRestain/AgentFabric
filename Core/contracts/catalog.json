@@ -1,21 +1,21 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "catalog_version": "0.24.1",
-  "core_release_version": "0.24.1",
+  "catalog_version": "0.25.0",
+  "core_release_version": "0.25.0",
   "capsule_contract_version": "2.0.0",
-  "schema_bundle_version": "0.24.1",
-  "python_binding_version": "0.24.1",
+  "schema_bundle_version": "0.25.0",
+  "python_binding_version": "0.25.0",
   "resource_binding_api_version": "0.3.0",
   "host_binding_api_version": "0.3.0",
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
   "supported_combinations": [
     {
-      "core_release": "0.24.1",
+      "core_release": "0.25.0",
       "capsule_contract": "2.0.0",
-      "schema_bundle": "0.24.1",
+      "schema_bundle": "0.25.0",
       "semantic_bundle": "0.7.1",
-      "python_binding": "0.24.1",
+      "python_binding": "0.25.0",
       "resource_binding_api": "0.3.0",
       "host_binding_api": "0.3.0"
     }
