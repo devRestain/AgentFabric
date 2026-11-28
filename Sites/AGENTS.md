@@ -21,7 +21,7 @@
 - Follow the root `AGENTS.md` Git workflow (work branches `Sites/<operation_id>` and `Sites/_shared`, opened after the Operation changes they publish are merged into `dev`; linked worktrees under `Tmp/worktrees/`; one PR per independently approvable change—which may include an Operation's source change together with its `Sites/` update).
 - Build, check, test, and serve with host Python 3.12+ standard library and `OperationKit/src` without Docker.
 - `build_sites.py` resolves components from the repository root directly. Every registered Operation must have its source directory under `Operations/`. A full build rebuilds the hub and every registered Operation; a full check verifies published manifests, digests, links, source freshness, and any `_adapter.py` publication checks for the hub and every registered Operation.
-- Scope builds and checks to the affected Operation for Operation changes (including authored wiki Markdown), committing authored source, metadata, generated output, and export manifest together; run a full build only for initial generation or actual shared registration, generator, navigation, or asset changes, and exempt only documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`, `.omp/skills/operation-wiki/SKILL.md`, and `Sites/.omp/skills/sites-publish/SKILL.md`.
+- Scope builds and checks to the affected Operation for Operation changes (including authored wiki Markdown), committing authored source, metadata, generated output, and export manifest together; run a full build only for initial generation or actual shared registration, generator, navigation, or asset changes, and exempt only documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`, `.agents/skills/operation-wiki/SKILL.md`, and `Sites/.agents/skills/sites-publish/SKILL.md`.
 - Allow a new surface only for an explicitly scoped, real implementation; never publish or advertise speculative placeholders.
 
 ## Serving, External Actions, and Reporting
@@ -33,5 +33,5 @@
 
 ## Skills
 
-- `.omp/skills/operation-wiki/SKILL.md` (`operation-wiki`): authoring, building (`make -C Sites build|check|test`, scoped by `OPERATION=<id>`), browser-checking, committing and reporting any Operation wiki.
-- `Sites/.omp/skills/sites-publish/SKILL.md` (`sites-publish`): local preview (`make -C Sites serve`), standalone server and container binding, restart, private-tailnet publication, and the `Sites/_shared` unit change procedure.
+- `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): authoring, building (`make -C Sites build|check|test`, scoped by `OPERATION=<id>`), browser-checking, committing and reporting any Operation wiki.
+- `Sites/.agents/skills/sites-publish/SKILL.md` (`sites-publish`): local preview (`make -C Sites serve`), standalone server and container binding, restart, private-tailnet publication, and the `Sites/_shared` unit change procedure.

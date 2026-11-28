@@ -7,7 +7,7 @@ description: Serve and publish the static AgentFabric Sites — local loopback p
 
 `Sites/AGENTS.md` owns the serving, exposure and authorization policy, the root
 `AGENTS.md` owns Git and deployment authorization, and the `operation-wiki`
-skill (`.omp/skills/operation-wiki/SKILL.md`) owns per-Operation wiki build,
+skill (`.agents/skills/operation-wiki/SKILL.md`) owns per-Operation wiki build,
 check, commit and report. This skill is the serving and `Sites/_shared`
 procedure and grants no authority.
 
@@ -25,8 +25,9 @@ Makefile variables: `PYTHON` (default `python3`), `OPERATION` (becomes
 `--owner`), `PORT` (default `8766`), `TAILNET_HOST` (becomes `--allowed-host`).
 The target always binds `--host 127.0.0.1`. Serve only what is built: run the
 build first (`operation-wiki` flow), since the server reads manifests, not
-sources. Run it as a service, use a port unique to the worktree, and stop it
-afterwards. Local `Host` headers stay allowed.
+sources. Run it in the background (for example
+`hc run --bg --name sites-preview ...`), use a port unique to the worktree,
+and stop it afterwards. Local `Host` headers stay allowed.
 
 ## Standalone server
 
@@ -107,15 +108,24 @@ and shared AGENTS/README/skills. Reusable rendering belongs in
    is unaffected; say so in the report.
 4. Browser check as in `operation-wiki` step 4 (hub plus at least one
    Operation), when a surface or asset changed.
-5. Commit authored and generated files together with `commit.draft(repo=…)`
-   as in `operation-wiki` step 5, taking explicitly the files `d.show()` lists
-   as changed (hub files and each affected `Sites/<id>/` generated path); never
-   `take("**")`.
+5. Commit authored and generated files together (with
+   `WT=<abs>/Tmp/worktrees/Sites/_shared`), staging each authored file, the
+   hub files (`Sites/index.html`, `Sites/export-manifest.json`,
+   `Sites/assets/`), and each affected `Sites/<id>/` generated path explicitly
+   as listed by `git status`; never `git add -A`, `git add .`, `git add -u`,
+   or `git commit -a`:
+
+   ```sh
+   git -C "$WT" status --short                    # review every changed path
+   git -C "$WT" add -- <path> [<path> …]          # each authored/generated path explicitly
+   git -C "$WT" diff --cached --stat              # staged set = intended set
+   git -C "$WT" commit -m "<type>(<scope>): <subject>" -m "- what changed and why"
+   ```
 6. Continue with `branch-flow` step 5. Dependent `Sites/<id>` units then
    merge `dev` and regenerate.
 
 Documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`,
-`.omp/skills/operation-wiki/SKILL.md` or this skill need no build; verify
+`.agents/skills/operation-wiki/SKILL.md` or this skill need no build; verify
 each claim against the Makefile and sources instead.
 
 ## Never
