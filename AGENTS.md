@@ -12,6 +12,7 @@
 
 ## Boundaries
 
+- Bring an Operation's sources into this repository only when it changes together with Core or OperationKit, benefits from same-PR verification, shares readers and agents, and has no near-term independent collaboration or publication boundary; otherwise keep it in its own repository.
 - Create a new Operation only with `Core/tools/seed.py new`; keep its seeded structure intact.
 - Share implementation through OperationKit's explicit interfaces; never import another Operation's internals or reach into another owner's State or Vault.
 - Exchange Experience only through Core's Experience contracts and InterOps; HermesTrace owns admission, review and promotion.
