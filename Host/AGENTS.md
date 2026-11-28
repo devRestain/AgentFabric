@@ -35,4 +35,4 @@
 
 ## Skills
 
-- `Host/.omp/skills/host-provision/SKILL.md` (`host-provision`): read before running `--plan`/`--prepare`/install, controlling Temporal, checking Hermes, verifying or cleaning a disposable install, handling a refusal, or after editing `Host/`.
+- `Host/.agents/skills/host-provision/SKILL.md` (`host-provision`): read before running `--plan`/`--prepare`/install, controlling Temporal, checking Hermes, verifying or cleaning a disposable install, handling a refusal, or after editing `Host/`.
