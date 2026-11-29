@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import threading
 import time
 from datetime import timedelta
 
+import pytest
 from conftest import classifier_script, conforming_note, organize_scripts
 from test_c7_jobs import run_job
 
+from knowledgeos import temporal_runtime
+from knowledgeos.capabilities import c5_stewardship
 from knowledgeos.roles import RoleUnavailable
 from knowledgeos.util import iso
 
@@ -253,6 +257,98 @@ def test_unknown_digest_groups_command_labels_with_one_unknowns_link(make_kos, c
         "request_id": second["request_id"], "command": "digest.run", "params": {}, "actor": "schedule/digest",
     })
     assert status == 200 and repeated == second and len(sent) == 2
+
+
+@pytest.mark.parametrize("policies", [
+    ("deny",), ("missing",), ("deny", "deny"),
+    ("approve", "deny"), ("approve", "missing"), ("approve", "approve"),
+])
+def test_unknown_ref_paths_privacy_applies_before_attention_digest_and_alert(make_kos, vault, policies):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    paths = []
+    for index, policy in enumerate(policies):
+        path = f"40_Knowledge/Ideas/{policy}-{index}.md"
+        paths.append(path)
+        if policy != "missing":
+            vault.write(path, conforming_note("idea", "seed", policy=policy, body="Private body must not leave.\n"))
+    unknown_id = kos.owner.add_unknown("runtime_phase", {"paths": paths, "phases": ["commit.0"]})
+    attention = [item for item in kos.get("/api/attention")[1] if item.get("unknown_id") == unknown_id]
+    receipt = digest(kos)
+    visible = all(policy == "approve" for policy in policies)
+    assert receipt["outcome"]["counts"]["attention"] == int(visible)
+    assert len(attention) == int(visible)
+    if visible:
+        assert attention[0]["paths"] == paths
+        alerts = [notice for notice in sent if notice["kind"] == "alert"]
+        assert len(alerts) == 1
+        assert len(alerts[0]["links"]) == len(paths)
+        assert all(link.startswith("obsidian://") for link in alerts[0]["links"])
+        assert len([notice for notice in sent if notice["kind"] == "digest"]) == 1
+    else:
+        assert receipt["outcome"]["notice_id"] is None and sent == []
+    assert "Private body must not leave" not in json.dumps(sent)
+
+
+def test_unknown_ref_path_cannot_override_hidden_ref_paths(make_kos, vault):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    allowed, denied = "40_Knowledge/Ideas/Allowed.md", "40_Knowledge/Ideas/Denied.md"
+    vault.write(allowed, conforming_note("idea", "seed"))
+    vault.write(denied, conforming_note("idea", "seed", policy="deny"))
+    unknown_id = kos.owner.add_unknown("runtime_phase", {
+        "path": allowed, "paths": [denied], "phases": ["commit.0"],
+    })
+    attention = kos.get("/api/attention")[1]
+    receipt = digest(kos)
+    assert not any(item.get("unknown_id") == unknown_id for item in attention)
+    assert receipt["outcome"]["counts"]["attention"] == 0
+    assert receipt["outcome"]["notice_id"] is None and sent == []
+
+
+def test_digest_commit_resumed_after_timeout_cannot_send_notice_or_advance_cursor(make_kos, vault, monkeypatch):
+    sent = []
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original_maintain = c5_stewardship.maintain_proposals
+    original_finish = c5_stewardship.finish
+
+    def delayed_maintain(ctx):
+        result = original_maintain(ctx)
+        entered.set()
+        assert release.wait(20), "test did not resume the timed-out digest commit"
+        return result
+
+    def observed_finish(ctx, artifact):
+        try:
+            return original_finish(ctx, artifact)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(c5_stewardship, "maintain_proposals", delayed_maintain)
+    monkeypatch.setattr(c5_stewardship, "finish", observed_finish)
+    monkeypatch.setattr(temporal_runtime, "WINDOW_MARGIN_SECONDS", 0)
+    vault.write("00_Inbox/Review.md", conforming_note("capture", "unprocessed"))
+    kos = make_kos(notifier=sent.append, settings={"runtime": {"activity_timeout_seconds": 2}})
+    assert kos.owner.store.get("digest", "cursor") is None
+    try:
+        status, receipt = kos.submit("digest.run", {}, actor="schedule/digest")
+        assert status == 202 and entered.wait(10)
+        running = kos.get(f"/api/requests/{receipt['request_id']}")[1]
+        runtime = kos.owner.engine.runtime
+
+        async def wait_for_server_timeout():
+            handle = runtime.client.get_workflow_handle(runtime.workflow_id(running["work_id"]))
+            async for event in handle.fetch_history_events(wait_new_event=True):
+                if event.HasField("activity_task_timed_out_event_attributes"):
+                    return
+            raise AssertionError("Workflow ended without timing out the delayed commit")
+
+        runtime._call(asyncio.wait_for(wait_for_server_timeout(), timeout=10))
+    finally:
+        release.set()
+    assert finished.wait(10), "timed-out commit did not finish after resuming"
+    assert sent == [] and kos.get("/api/notices")[1] == []
+    assert kos.owner.store.get("digest", "cursor") is None
 
 
 def test_unknown_digest_keeps_distinct_kinds_for_the_same_command(make_kos):
