@@ -13,14 +13,18 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from .arch_graph import ArchGraph, js_assignment
+
 ASSETS = Path(__file__).with_name("wiki_assets")
+GRAPH_ASSETS = Path(__file__).with_name("graph_assets")
 
 DiagramRenderer = Callable[[dict[str, Any]], str]
+GraphBuilder = Callable[["WikiConfig", "Data"], ArchGraph]
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,7 @@ class WikiConfig:
     extension: SpecificationExtension | None = None
     diagrams: Mapping[str, DiagramRenderer] = field(default_factory=dict)
     purpose_map: tuple[dict[str, str], ...] = ()
+    graphs: Mapping[str, GraphBuilder] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.diagrams, Mapping) or any(
@@ -73,6 +78,11 @@ class WikiConfig:
             for name, renderer in self.diagrams.items()
         ):
             raise TypeError("diagrams must map nonempty diagram names to callable renderers")
+        if not isinstance(self.graphs, Mapping) or any(
+            not isinstance(name, str) or not name.strip() or not callable(builder)
+            for name, builder in self.graphs.items()
+        ):
+            raise TypeError("graphs must map nonempty graph names to callable builders")
 
     def nav_order(self) -> list[str]:
         return [slug for _, slugs in self.groups for slug in slugs]
@@ -100,7 +110,7 @@ CALLOUT_TITLES = {"note": "참고", "tip": "도움말", "warning": "주의", "st
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LIST_RE = re.compile(r"^( *)([-*+]|\d+[.)])\s+(.*)$")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,})\s*([\w-]*)\s*$")
-DIRECTIVE_RE = re.compile(r"^\{\{(include|acceptance|state|svg|sources|map)(?::(.*))?\}\}$")
+DIRECTIVE_RE = re.compile(r"^\{\{(include|acceptance|state|svg|graph|sources|map)(?::(.*))?\}\}$")
 TABLE_SEP_RE = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 CHROME_IDS = {"content", "sidebar", "wiki-search", "search-results", "backlinks"}
@@ -323,6 +333,7 @@ class Page:
     headings: list[tuple[str, str]] = field(default_factory=list)
     links_to: set[str] = field(default_factory=set)
     refs: list[tuple[str, str, str]] = field(default_factory=list)
+    graph_keys: set[str] = field(default_factory=set)
 
 
 class Site:
@@ -331,6 +342,7 @@ class Site:
         self.data = data
         self.pages = pages
         self.svg_data = svg_data(data, config.extension)
+        self.graphs: dict[str, ArchGraph] = {}
         self.state_page: dict[str, str] = {}
         self.acc_page: dict[str, str] = {}
         for slug in config.nav_order():
@@ -621,6 +633,8 @@ class Renderer:
             return self.state(arg)
         if name == "map":
             return self.purpose_map()
+        if name == "graph":
+            return self.graph(arg)
         if name == "svg":
             renderer = self.site.config.diagrams.get(arg)
             if renderer is None:
@@ -637,6 +651,40 @@ class Renderer:
         if name == "sources":
             return self.sources()
         raise BuildError(f"{self.page.slug}: unknown directive {name}")
+
+    def graph(self, key: str) -> str:
+        builder = self.site.config.graphs.get(key)
+        if builder is None:
+            raise BuildError(f"graph is not enabled for this Operation: {key}")
+        if key not in self.site.graphs:
+            try:
+                graph = builder(self.site.config, self.site.data)
+                if not isinstance(graph, ArchGraph):
+                    raise ValueError("graph builder must return ArchGraph")
+                graph.validate()
+                validate_graph_links(graph, self.site.config, self.site.pages)
+            except ValueError as error:
+                raise BuildError(f"graph {key}: {error}") from error
+            self.site.graphs[key] = graph
+        graph = self.site.graphs[key]
+        # Register anchors now and validate after *all* pages have rendered, just
+        # like authored wikilinks. This also makes backlinks and search honest.
+        for node in graph.nodes:
+            href = node.links.get("wiki")
+            if href:
+                target = urlsplit(href)
+                self.page_href(unquote(target.path)[:-5], unquote(target.fragment))
+        self.page.graph_keys.add(key)
+        wanted = "graph-" + re.sub(r"[^a-zA-Z0-9_-]", "-", key)
+        prefix, number = wanted, 2
+        while prefix in self.page.ids or any(f"{prefix}-node-{i}" in self.page.ids for i in range(len(graph.nodes))):
+            prefix, number = f"{wanted}-{number}", number + 1
+        self.page.ids.add(prefix)
+        self.page.ids.update(f"{prefix}-node-{i}" for i in range(len(graph.nodes)))
+        return (
+            f'<section class="arch-graph-host" id="{esc(prefix)}" data-graph-key="{esc(key)}" '
+            f'aria-label="{esc(graph.title)}">\n{graph_fallback(graph, id_prefix=prefix)}\n</section>'
+        )
 
     def include(self, arg: str) -> str:
         doc, _, key = arg.partition("#")
@@ -759,6 +807,86 @@ class Renderer:
         return "\n".join(out)
 
 
+# ---------------------------------------------------------------- graph publication
+
+
+def validate_graph_links(graph: ArchGraph, config: WikiConfig, pages: Mapping[str, Page]) -> None:
+    """Fail closed on wiki/source links; wiki fragments resolve after rendering.
+
+    Source URLs use the same wiki-relative viewer convention as source_href().
+    The Sites publisher additionally checks every link against its full manifest.
+    """
+    for node in graph.nodes:
+        if href := node.links.get("wiki"):
+            target = urlsplit(href)
+            path = unquote(target.path)
+            if not path.endswith(".html") or path[:-5] not in pages:
+                raise BuildError(f"graph {node.id}: link to unknown wiki page {href}")
+        if href := node.links.get("source"):
+            target = urlsplit(href)
+            path = unquote(target.path)
+            prefix = "../source/"
+            if not path.startswith(prefix) or not path.endswith(".html"):
+                raise BuildError(f"graph {node.id}: source link is not an approved viewer URL: {href}")
+            relative = path[len(prefix):-5]
+            public = public_file(config, relative)
+            if target.fragment and (
+                not relative.endswith(".md")
+                or unquote(target.fragment) not in markdown_ids(public.read_text(encoding="utf-8"))
+            ):
+                raise BuildError(f"graph {node.id}: source link {href} has no anchor")
+
+
+def graph_fallback(graph: ArchGraph, *, id_prefix: str = "arch-graph") -> str:
+    """Accessible, deterministic node/edge tables with real publication links.
+
+    Shared by wiki and hub shells. Give each mount a unique URL-safe id_prefix;
+    the viewer uses this existing details element for its table-mode toggle.
+    """
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", id_prefix):
+        raise BuildError("graph fallback requires a URL-safe id prefix")
+    payload = graph.to_dict()
+    node_ids = {node["id"]: f"{id_prefix}-node-{i}" for i, node in enumerate(payload["nodes"])}
+    labels = {node["id"]: node["label"] for node in payload["nodes"]}
+    lanes = {lane.id: lane.label for lane in graph.lanes}
+    kinds = {kind.id: kind.label for kind in graph.node_kinds}
+    edge_kinds = {kind.id: kind.label for kind in graph.edge_kinds}
+    out = [
+        '<details class="arch-graph-fallback" open><summary>구조 지도: 표로 읽기</summary>',
+        f'<p>{esc(graph.title)} · 노드 {len(graph.nodes)}개 · 관계 {len(graph.edges)}개</p>',
+        '<div class="table-wrap"><table><caption>노드와 공개 근거</caption>',
+        '<thead><tr><th scope="col">노드</th><th scope="col">분류</th><th scope="col">상태</th>'
+        '<th scope="col">설명·근거</th></tr></thead><tbody>',
+    ]
+    for node in payload["nodes"]:
+        links = " · ".join(
+            f'<a href="{esc(href)}">{esc({"wiki": "위키", "source": "근거", "page": "페이지"}[key])}</a>'
+            for key, href in sorted(node["links"].items())
+        )
+        out.append(
+            f'<tr id="{node_ids[node["id"]]}"><th scope="row">{esc(node["label"])}</th>'
+            f'<td>{esc(lanes[node["lane"]])} · {esc(kinds[node["kind"]])}</td>'
+            f'<td>{esc(node["status"])}</td><td>{esc(node["subtitle"])} {links}</td></tr>'
+        )
+    out += [
+        '</tbody></table></div>',
+        '<div class="table-wrap"><table><caption>연결 관계와 추출 근거</caption>',
+        '<thead><tr><th scope="col">출발</th><th scope="col">도착</th><th scope="col">관계</th>'
+        '<th scope="col">근거</th></tr></thead><tbody>',
+    ]
+    for edge in payload["edges"]:
+        out.append(
+            f'<tr><td><a href="#{node_ids[edge["source"]]}">{esc(labels[edge["source"]])}</a></td>'
+            f'<td><a href="#{node_ids[edge["target"]]}">{esc(labels[edge["target"]])}</a></td>'
+            f'<td>{esc(edge_kinds[edge["kind"]])} {esc(edge["label"])}</td><td>{esc(edge["evidence"])}</td></tr>'
+        )
+    out.append('</tbody></table></div>')
+    if graph.notices:
+        out.append('<ul class="arch-graph-notices">' + ''.join(f'<li>{esc(n)}</li>' for n in payload["notices"]) + '</ul>')
+    out.append('</details>')
+    return '\n'.join(out)
+
+
 # ---------------------------------------------------------------- site assembly
 
 
@@ -816,6 +944,11 @@ def chrome(config: WikiConfig, page: Page, pages: dict[str, Page], digest: str) 
     if backlinks:
         chips = "".join(f'<li><a href="{slug}.html">{esc(pages[slug].label)}</a></li>' for slug in backlinks)
         related = f'\n<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips">{chips}</ul></section>'
+    graph_css = '\n<link rel="stylesheet" href="assets/arch-graph.css">' if page.graph_keys else ""
+    graph_scripts = (
+        '\n<script src="assets/arch-graph-data.js"></script><script src="assets/arch-graph.js"></script>'
+        if page.graph_keys else ""
+    )
     return f"""<!doctype html>
 <html lang="ko">
 <head>
@@ -824,7 +957,7 @@ def chrome(config: WikiConfig, page: Page, pages: dict[str, Page], digest: str) 
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f5f6f3">
 <title>{esc(page.label)} · {esc(config.title)} 위키</title>
-<link rel="stylesheet" href="assets/wiki.css">
+<link rel="stylesheet" href="assets/wiki.css">{graph_css}
 </head>
 <body class="wiki" data-slug="{page.slug}">
 <a class="skip" href="#content">본문으로</a>
@@ -837,7 +970,7 @@ def chrome(config: WikiConfig, page: Page, pages: dict[str, Page], digest: str) 
 {page.body}{related}
 </article>
 <footer class="meta">정적 원본 digest <code>{digest}</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
-<script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
+<script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>{graph_scripts}
 </body>
 </html>
 """
@@ -886,6 +1019,11 @@ def build(config: WikiConfig) -> dict[str, bytes]:
     for path in sorted(ASSETS.iterdir()):
         if path.is_file():
             outputs[f"assets/{path.name}"] = path.read_bytes()
+    if site.graphs:
+        payload = {key: graph.to_dict() for key, graph in sorted(site.graphs.items())}
+        outputs["assets/arch-graph-data.js"] = js_assignment(payload, "OPERATION_ARCH_GRAPHS").encode("utf-8")
+        for name in ("arch-graph.css", "arch-graph.js"):
+            outputs[f"assets/{name}"] = (GRAPH_ASSETS / name).read_bytes()
     return outputs
 
 

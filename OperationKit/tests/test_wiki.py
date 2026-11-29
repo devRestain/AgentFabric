@@ -2,12 +2,16 @@ import re
 import tempfile
 import unittest
 from dataclasses import replace
+from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 
+from operationkit.arch_graph import (
+    ArchGraph, ArchGraphBuilder, build_operation_graph, parse_js_assignment,
+)
 from operationkit.wiki import (
-    BuildError, SpecificationExtension, StateColumn, StateTable, WikiConfig,
-    build, export_sources, markdown_ids,
+    GRAPH_ASSETS, BuildError, SpecificationExtension, StateColumn, StateTable, WikiConfig,
+    build, export_sources, graph_fallback, markdown_ids,
 )
 from operationkit.wiki_svg import SvgCanvas, clip_edge, fit_text, format_number, text_width
 
@@ -204,6 +208,134 @@ class WikiTest(unittest.TestCase):
         wiki = self.make_wiki()
         with self.assertRaises(TypeError):
             replace(wiki, diagrams=("overview",))
+
+    def graph_fixture(self, links=None):
+        builder = ArchGraphBuilder("test", "공개 구조 <예시>", "정적 추출")
+        builder.add_lane(id="code", label="구현", order=0)
+        builder.add_node_kind(id="module", label="모듈", tone="accent")
+        builder.add_edge_kind(id="imports", label="가져옴", style="dashed")
+        builder.add_node(id="a", label="접수 <A>", lane="code", kind="module", status="implemented",
+                         links=links if links is not None else {"wiki": "usage.html#결과", "source": "../source/README.md.html#근거"},
+                         metrics={"lines": 3}, detail={"symbols": ["receive"]})
+        builder.add_node(id="b", label="의존 B", lane="code", kind="module", status="contract")
+        builder.add_edge(id="ab", source="a", target="b", kind="imports", evidence="README.md:1")
+        return builder.build()
+
+    def test_graph_auto_opt_in_fallback_data_and_page_specific_assets(self):
+        wiki = self.make_wiki()
+        original = build(wiki)
+        (wiki.source / "index.md").write_text("# 구조\n\n{{graph:auto}}\n")
+        config = replace(wiki, graphs={"auto": build_operation_graph})
+        outputs = build(config)
+        self.assertEqual(set(outputs) - set(original),
+                         {"assets/arch-graph.css", "assets/arch-graph.js", "assets/arch-graph-data.js"})
+        index, usage = outputs["index.html"].decode(), outputs["usage.html"].decode()
+        self.assertIn('class="arch-graph-host"', index)
+        self.assertIn('data-graph-key="auto"', index)
+        self.assertIn('class="arch-graph-fallback" open', index)
+        self.assertIn('<caption>노드와 공개 근거</caption>', index)
+        self.assertIn('<caption>연결 관계와 추출 근거</caption>', index)
+        self.assertIn('href="../source/README.md.html"', index)
+        for asset in ("arch-graph.css", "arch-graph.js", "arch-graph-data.js"):
+            self.assertIn('"assets/' + asset + '"', index)
+            self.assertNotIn(asset, usage)
+        payload = parse_js_assignment(outputs["assets/arch-graph-data.js"].decode(), "OPERATION_ARCH_GRAPHS")
+        self.assertEqual(set(payload), {"auto"})
+        self.assertEqual(ArchGraph.from_dict(payload["auto"]).scope, "operation:sample")
+        self.assertEqual(outputs, build(config))
+
+    def test_unused_graph_allowlist_is_byte_identical_and_never_called(self):
+        wiki = self.make_wiki()
+        original = build(wiki)
+
+        def unused(_config, _data):
+            self.fail("unused graph builder was called")
+
+        self.assertEqual(original, build(replace(wiki, graphs={"unused": unused})))
+        self.assertFalse(any("arch-graph" in name for name in original))
+
+    def test_graph_builder_called_once_and_fallback_ids_are_unique(self):
+        wiki = self.make_wiki()
+        (wiki.source / "index.md").write_text("# 구조\n\n## graph-auto-node-0\n\n{{graph:auto}}\n\n{{graph:auto}}\n")
+        calls = []
+
+        def graph(config, data):
+            calls.append((config, data))
+            return self.graph_fixture()
+
+        config = replace(wiki, graphs={"auto": graph})
+        outputs = build(config)
+        self.assertEqual(len(calls), 1)
+        index = outputs["index.html"].decode()
+        self.assertEqual(index.count('data-graph-key="auto"'), 2)
+        self.assertIn('href="usage.html#결과"', index)
+        self.assertIn('href="../source/README.md.html#근거"', index)
+        self.assertIn('접수 &lt;A&gt;', index)
+
+        class Links(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.ids, self.hrefs = [], []
+
+            def handle_starttag(self, tag, attrs):
+                values = dict(attrs)
+                if "id" in values:
+                    self.ids.append(values["id"])
+                if tag == "a" and "href" in values:
+                    self.hrefs.append(values["href"])
+
+        parsed = Links()
+        parsed.feed(index)
+        self.assertEqual(len(parsed.ids), len(set(parsed.ids)))
+        self.assertTrue(any(href.startswith("#graph-auto") for href in parsed.hrefs))
+        self.assertTrue(all(href[1:] in parsed.ids for href in parsed.hrefs if href.startswith("#") and href != "#"))
+
+    def test_graphs_reject_unknown_builder_invalid_return_and_unpublished_links(self):
+        wiki = self.make_wiki()
+        (wiki.source / "index.md").write_text("# 구조\n\n{{graph:auto}}\n")
+        with self.assertRaisesRegex(BuildError, "not enabled"):
+            build(wiki)
+        with self.assertRaisesRegex(BuildError, "return ArchGraph"):
+            build(replace(wiki, graphs={"auto": lambda _config, _data: {}}))
+        for links, error in (
+            ({"wiki": "missing.html"}, "unknown wiki page"),
+            ({"wiki": "usage.html#missing"}, "has no anchor"),
+            ({"source": "../source/private.py.html"}, "not approved"),
+            ({"source": "README.md"}, "viewer URL"),
+            ({"source": "../source/README.md.html#missing"}, "has no anchor"),
+        ):
+            with self.subTest(links=links), self.assertRaisesRegex(BuildError, error):
+                build(replace(wiki, graphs={"auto": lambda _config, _data, links=links: self.graph_fixture(links)}))
+        (wiki.source / "index.md").write_text("# 구조\n\n{{graph:disabled}}\n")
+        with self.assertRaisesRegex(BuildError, "not enabled"):
+            build(replace(wiki, graphs={"auto": build_operation_graph}))
+
+    def test_graph_config_validation_and_empty_graph(self):
+        wiki = self.make_wiki()
+        for invalid in (("auto",), {"auto": None}, {"": lambda c, d: None}, {"  ": lambda c, d: None}, {7: lambda c, d: None}):
+            with self.subTest(invalid=invalid), self.assertRaises(TypeError):
+                replace(wiki, graphs=invalid)
+        empty = ArchGraph("empty", "빈 지도")
+        fragment = graph_fallback(empty)
+        self.assertIn("노드 0개", fragment)
+        self.assertIn("<table>", fragment)
+        with self.assertRaises(BuildError):
+            graph_fallback(empty, id_prefix='bad"prefix')
+
+    def test_graph_assets_are_offline_domain_agnostic_and_external_only(self):
+        javascript = (GRAPH_ASSETS / "arch-graph.js").read_text()
+        stylesheet = (GRAPH_ASSETS / "arch-graph.css").read_text()
+        remote_js = re.compile(r"\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\bimport\s*\(|importScripts", re.I)
+        remote_css = re.compile(r"url\(\s*['\"]?\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)|@import", re.I)
+        self.assertIsNone(remote_js.search(javascript))
+        self.assertIsNone(remote_css.search(stylesheet))
+        self.assertIsNone(re.search(r"KnowledgeOS|HermesTrace|Temporal|CoreRelease|\bCore\b|\bCapability\b", javascript + stylesheet))
+        self.assertNotIn("innerHTML", javascript)
+        self.assertIn("normalize('NFC')", javascript)
+        self.assertIn("aria-live", javascript)
+        self.assertIn("pointerdown", javascript)
+        self.assertIn("prefers-color-scheme: dark", stylesheet)
+        self.assertIn("899.98px", stylesheet)
 
 
 class WikiSvgTest(unittest.TestCase):
