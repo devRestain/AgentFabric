@@ -7,7 +7,7 @@ import json
 import sys
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -391,7 +391,7 @@ def test_recovery_history_is_bounded_at_production_activity_window(monkeypatch):
     async def sleep(seconds):
         elapsed[0] += seconds.total_seconds() if isinstance(seconds, timedelta) else seconds
 
-    epoch = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    epoch = datetime(2026, 11, 29, tzinfo=UTC)
     monkeypatch.setattr(temporal_workflow, "phase", phase)
     monkeypatch.setattr(temporal_workflow.workflow, "sleep", sleep)
     monkeypatch.setattr(temporal_workflow.workflow, "now", lambda: epoch + timedelta(seconds=elapsed[0]))
