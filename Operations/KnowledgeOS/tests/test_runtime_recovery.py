@@ -557,6 +557,45 @@ def test_server_fence_requires_exact_started_activity_identity(make_kos, vault, 
     assert kos.get("/api/unknowns")[1] == []
 
 
+@pytest.mark.parametrize("delivery", ["delivered", "unknown"])
+def test_fenced_digest_keeps_recorded_inflight_delivery_truthfully(make_kos, delivery):
+    calls = []
+
+    def notifier(notice):
+        if notice["kind"] == "digest":
+            calls.append(notice["notice_id"])
+            time.sleep(2.6)
+            return delivery
+        return "delivered"
+
+    kos = make_kos(settings={"runtime": RUNTIME}, notifier=notifier)
+    # Actionable State-only attention: no lifecycle or proposal Vault writes in this commit.
+    kos.owner.add_unknown("notice", {"notice_id": "scripted-attention-only"})
+    receipt = kos.run("digest.run", {})
+    matching = [notice for notice in kos.get("/api/notices")[1]
+                if notice.get("item_id") == "digest/" + receipt["request_id"]]
+    assert len(matching) == 1
+    notice = matching[0]
+    assert notice["delivery"] == delivery
+    assert calls == [notice["notice_id"]]
+    assert _work(kos, receipt)["effects"] == []
+    assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
+    assert receipt["status"] == "failed", receipt
+    assert receipt["outcome"]["notice_id"] == notice["notice_id"]
+    assert receipt["outcome"]["delivery"] == delivery
+    assert "recorded notice retained" in receipt["notice"].lower()
+    assert delivery in receipt["notice"].lower()
+    assert "nothing written" not in receipt["notice"].lower()
+    unknowns = kos.get("/api/unknowns")[1]
+    assert [row for row in unknowns if row["kind"] == "runtime_phase"] == []
+    notice_unknowns = [row for row in unknowns if row["kind"] == "notice"
+                       and row["ref"].get("notice_id") == notice["notice_id"]]
+    assert len(notice_unknowns) == (1 if delivery == "unknown" else 0)
+    status, duplicate = kos.submit("digest.run", {}, request_id=receipt["request_id"])
+    assert status == 200 and duplicate == receipt
+    assert calls == [notice["notice_id"]]
+
+
 @pytest.mark.parametrize(("platform", "clock_name"), [("linux", "CLOCK_BOOTTIME"), ("darwin", "CLOCK_MONOTONIC")])
 def test_awake_clock_uses_suspend_inclusive_platform_clock(monkeypatch, platform, clock_name):
     """T6: clock selection must request the suspend-inclusive OS clock, not monotonic()."""
