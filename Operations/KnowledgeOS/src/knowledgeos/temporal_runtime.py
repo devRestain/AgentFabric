@@ -16,6 +16,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from operationkit.canonical import digest
 from temporalio import activity
 from temporalio.api.common.v1 import WorkflowExecution
 from temporalio.api.enums.v1 import PendingActivityState
@@ -28,10 +29,9 @@ from temporalio.worker import Worker
 
 from . import runtime_clock
 from .capabilities import Done
-from .runtime_clock import DispatchFenced
 from .core_records import core_name
+from .runtime_clock import DispatchFenced
 from .temporal_workflow import ActionWorkflow, WorkWorkflow, topology
-from operationkit.canonical import digest
 
 # The Activity dispatch window, measured on this worker's suspend-inclusive clock. The Temporal
 # server's clock (a container VM after host sleep) can lag the host by minutes, so its
@@ -243,7 +243,7 @@ class TemporalRuntime:
             DescribeWorkflowExecutionRequest(
                 namespace=self.namespace,
                 execution=WorkflowExecution(workflow_id=info.workflow_id, run_id=info.workflow_run_id)),
-            rpc_timeout=timedelta(seconds=SERVER_FENCE_SECONDS))
+            timeout=timedelta(seconds=SERVER_FENCE_SECONDS))
         return any(p.activity_id == info.activity_id and p.attempt == info.attempt
                    and p.state == PendingActivityState.PENDING_ACTIVITY_STATE_STARTED
                    for p in response.pending_activities)

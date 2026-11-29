@@ -24,6 +24,8 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+from operationkit.canonical import sha256
+
 from .. import runtime_clock
 from ..capabilities import Done, Registry, WorkDraft
 from ..engine import EffectContext, StepContext
@@ -41,8 +43,6 @@ from ..standardize import (
     verify,
 )
 from ..system_one import SystemOneUnavailable, note_input
-from operationkit.canonical import sha256
-
 from ..util import iso, new_id, new_uuid
 from ..vault import VaultPathError
 

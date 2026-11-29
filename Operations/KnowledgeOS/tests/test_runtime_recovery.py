@@ -10,9 +10,9 @@ import time
 
 import numpy as np
 import pytest
+from conftest import conforming_note
 from temporalio.client import Client
 
-from conftest import conforming_note
 from knowledgeos import semantic, temporal_runtime
 from knowledgeos.engine import EffectContext, Engine
 

@@ -32,14 +32,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import numpy as np
+from operationkit.canonical import canonical, sha256
 
 from . import runtime_clock
 from .catalog import Catalog
 from .config import ConfigError, OwnerConfig
 from .notes import Note
 from .search import Doc, SemanticHit, SemanticUnavailable
-from operationkit.canonical import canonical, sha256
-
 from .util import atomic_write
 from .vault import PROPOSALS_DIR, SYSTEM_ROOT
 

@@ -7,10 +7,12 @@ import logging
 import re
 import threading
 from collections.abc import Callable
-from copy import deepcopy
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
+
+from operationkit.canonical import canonical, digest
 
 from . import roles
 from .capabilities import Done, Refused
@@ -18,8 +20,6 @@ from .evidence import Evidence
 from .notes import Note, parse
 from .roles import AuthorityViolation, RoleOutcomeUnknown, RoleSession, RoleUnavailable
 from .runtime_clock import DispatchFenced, PhaseStillRunning
-from operationkit.canonical import canonical, digest
-
 from .util import iso
 from .vault import PreimageMismatch
 
