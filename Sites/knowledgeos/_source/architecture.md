@@ -81,11 +81,26 @@ Activity는 외부 작업을 할 수 있는 실행 단위입니다. 한 모델 �
 
 ### 재시작과 시간 초과는 어떻게 보이는가
 
-각 Activity는 시작 의도를 먼저 State에 기록하고 끝나면 결과를 저장합니다. 완료 기록이 있으면 그것을 재사용합니다. 시작 기록만 남아 실제 실행 결과를 알 수 없다면 자동으로 다시 호출하지 않고 `unknown`으로 남깁니다. 최대 시도는 1회로, Activity를 자동 재시도하지 않습니다.
+각 Activity는 시작 의도(`intent`)를 먼저 State에 기록하고, 끝나면 결과를 담은 완료 영수증(`completed`)을 저장합니다. 원래 Activity의 최대 시도는 1회이며, 시간 초과가 나도 모델 호출·알림·파일 쓰기를 자동 재실행하지 않습니다. **Workflow 이력을 이어 가는 것과 결과를 모르는 외부 작업을 다시 보내는 것은 다릅니다.** 실행 코드나 역할 선언의 고정값이 달라지면 진행 중 Work를 새 구현으로 조용히 바꿔 이어 가지도 않습니다.
 
-따라서 Temporal이 있다고 모델 호출·알림·파일 쓰기를 무조건 재실행하는 것은 아닙니다. Workflow 이력을 이어 가는 것과 결과를 모르는 외부 작업을 다시 보내는 것은 구별됩니다.
+시간 초과 뒤에도 원래 처리기가 Work 잠금을 쥐고 있을 수 있습니다. 복구는 잠금을 0.05초만 시도하고, 아직 사용 중이면 복구 의도를 쓰기 전에 `PhaseStillRunning`으로 돌아옵니다. 이 경우에만 Workflow의 결정적 타이머로 간격을 늘려 다시 확인합니다. Temporal 쪽 확인 Activity ID는 매번 다르지만 Owner에 남기는 복구 단계 ID는 하나입니다. **Activity 제한 시간의 4배 또는 최대 64회 시도**에 이르면 잠금 없이 남은 기록을 확인하는 경로로 넘어갑니다. 잠금 대기만 하다가 복구도 원래 시간 제한을 소진하는 방식이 아니며, 원래 단계의 재시도도 아닙니다([[RUN-4]]).
 
-Activity 기본 시간은 120초이며 실제 호스트 설정은 600초로 기록되어 있습니다. Worker는 자신의 단조 시계로 남은 시간을 확인합니다. Mac이 잠든 뒤 Temporal 서버의 시계가 늦어져도 서버 시각과 호스트 시각을 비교해 정상 작업을 차단하지 않습니다. 실행 코드나 역할 선언의 고정값이 달라지면 진행 중 Work를 새 구현으로 조용히 바꿔 이어 가지 않습니다.
+복구 정산은 다음 순서로 이루어집니다.
+
+1. **해당 구간의 commit 완료 영수증이 있으면 그 `done` 그대로 정산합니다.** 성공뿐 아니라 이미 기록된 실패·결과 불명도 그대로 사용하므로 새 unknown을 덧붙이지 않습니다. TeamReview 시작 의도만 남았으면 회고만 `unknown`으로 표시하고 commit 결과는 바꾸지 않습니다([[RUN-1]]).
+2. **실제 처리 중인 단계 의도가 남아 있으면 결과 불명입니다.** 복구·정산 단계는 제외하고, 실제 단계 ID가 하나 이상 든 `phases`로 `runtime_phase` unknown을 남깁니다. 빈 목록을 근거로 unknown을 만들거나 해당 단계를 다시 실행하지 않습니다([[RUN-3]]).
+3. **완료 commit도 미해결 의도도 없고 commit을 시작하지 않았다면 실패입니다.** 시간 초과로 아무것도 쓰지 않았다는 안내와 함께 `failed`로 끝나며 unknown을 만들지 않습니다. 차단된(`fenced`) commit은 Work의 효과 요약뿐 아니라 commit 시작 이후의 영속 효과 저널도 확인합니다. 반영된 쓰기, 결과 없이 남은 쓰기 의도, 읽을 수 없는 저널이 있으면 “쓰지 않았다”고 단정하지 않습니다. commit 단계와 확인 가능한 영향 경로를 담은 unknown으로 남깁니다([[RUN-2]], [[RUN-3]]).
+4. **이미 남긴 파생 결과나 발송 결과를 지우지 않습니다.** Vault 효과가 없는 임베딩 차단은 저장 완료된 색인 체크포인트를 유지하고 미저장 변경만 버린 뒤, 다음 실행이 남은 노트를 처리한다고 안내하며 `failed`로 끝납니다([[RUN-8]]). Vault 효과가 없는 차단된 요약 commit에서 이미 발송을 시작했다면, 정확히 같은 요청의 `digest/<request_id>` 알림 기록을 찾아 `notice_id`와 실제 `delivery`를 보존하며 `failed`로 끝납니다. 전달 완료든 전달 결과 불명이든 “아무것도 쓰지 않았다”고 하지 않고, 새 runtime unknown이나 재발송도 만들지 않습니다. 알림 자체의 기존 unknown은 그대로 남습니다([[RUN-9]]).
+
+사용자 확인을 처리하는 Action의 보수적 복구는 [[c11]]에 설명합니다.
+
+### 늦게 돌아온 실행이 쓰지 못하도록 막는 방법
+
+Activity 기본 제한은 120초이며 `settings.runtime.activity_timeout_seconds`로 정합니다. Worker의 제한 시간, C2의 System One 질문 예산, C3의 임베딩 예산은 공통 `runtime_clock.awake_clock()`을 사용합니다. Linux에서는 절전 중에도 흐르는 `CLOCK_BOOTTIME`, Darwin에서는 `CLOCK_MONOTONIC`, 그 밖에서는 `time.monotonic()`을 선택합니다. 테스트는 이 시계를 주입해 실제 절전 없이 만료를 재현합니다. Temporal 서버의 `started_time`과 호스트 벽시계를 비교하지 않으므로 **서버 시각이 뒤처진다는 이유만으로 현재 Activity를 차단하지는 않습니다**([[RUN-6]]).
+
+이처럼 늦은 실행의 쓰기를 막는 유효성 검사를 **fence**라고 부릅니다. 로컬 시계만으로 서버의 시간 초과를 모두 알 수는 없습니다. 따라서 반영·효과 경계에서는 **정확한 namespace·Workflow ID·run ID의 Activity ID와 attempt가 서버에서 아직 `STARTED`인지**도 짧은 제한 시간 안에 조회합니다. 서버 확인이 실패하거나 늦거나 신원이 다르면 쓰기를 허용하지 않는 방식으로 닫힙니다. 임베딩 응답처럼 오래 걸릴 수 있는 처리 뒤와 색인 저장·알림 발송 직전에도 다시 검사합니다. 현재 세대의 실행이 차단되면 결과 없는 `fenced` 영수증에 시각과 이유를 남기고, 이미 교체된 세대의 실행은 그 영수증조차 쓸 수 없습니다([[RUN-5]]).
+
+이는 heartbeat도, 서버 검사와 Vault·색인 쓰기를 한 거래로 묶는 원자적 임대도 아닙니다. **검사가 끝난 직후부터 실제 쓰기 사이의 경합은 남으며, 이미 외부로 발송한 알림은 회수할 수 없습니다.** heartbeat와 macOS 절전 방지는 별도 이슈 #12 범위이고, 이 구현이 운영 Mac의 절전·복귀에서 검증되었다는 뜻은 아닙니다([[status]]).
 
 ## 실제 Hermes Profile 목록
 
@@ -130,6 +145,6 @@ Profile 설치물은 공통 지침과 역할별 SOUL을 합친 `SOUL.md`, 모델
 ## 구현 근거
 
 - [요청 접수와 자유 요청 번역](src/knowledgeos/owner.py), [공통 실행 단계·Graph 검증·평가](src/knowledgeos/engine.py), [Core 고정값·레코드 컴파일](src/knowledgeos/core_records.py), [Core 채택 설정](config/core-adoption.json)
-- [ExOps 경계](src/knowledgeos/exops.py), [InterOps 전송](src/knowledgeos/interops.py), [Work·Action Workflow와 실제 직렬 Graph](src/knowledgeos/temporal_workflow.py), [Worker·Graph 등록·실행 바인딩](src/knowledgeos/temporal_runtime.py)
+- [ExOps 경계](src/knowledgeos/exops.py), [InterOps 전송](src/knowledgeos/interops.py), [Work·Action Workflow와 실제 직렬 Graph](src/knowledgeos/temporal_workflow.py), [Worker·Graph 등록·실행 바인딩·서버 fence](src/knowledgeos/temporal_runtime.py), [공통 제한 시간 시계](src/knowledgeos/runtime_clock.py), [의미 색인 체크포인트](src/knowledgeos/semantic.py)
 - [역할별 Profile·모델·도구](config/roles.json), [세션별 Hermes 호출](src/knowledgeos/roles.py), [Profile 생성·발송 어댑터](src/knowledgeos/hermes.py)
 - [README 소유·경계 안내](README.md), [시스템 계약](OBSIDIAN_VAULT_BLUEPRINT.md), [[status]], [[glossary]]

@@ -4,17 +4,25 @@
 
 이 페이지는 별도의 상태 원장이 아닙니다. `Core/docs/OPERATION_STATE.md` 규칙에 따라 Operation 루트의 [PROJECT_STATE.md](PROJECT_STATE.md)가 유일한 작성 대상 작업 조정 원장이며, 아래 기계 기록은 그 판에서 생성한 읽기용 뷰이고 수동 본문은 그 범위를 설명합니다. 하단 digest는 생성 근거의 판을 식별할 뿐 현재 실행 상태가 아닙니다. 실시간 관찰 시각·서비스 상태는 이 정적 페이지에서 수집하지 않습니다.
 
-## 현재 중지 상태와 `config/core-adoption.json`에 고정된 Core 릴리스 경계
+## 과거 Core 채택 시점의 중지 관찰과 현재 소스 고정값
 
-- **라이브 Owner 서비스는 중지 상태를 유지합니다**: [[architecture]]와 루트 [PROJECT_STATE.md](PROJECT_STATE.md) 기준으로 KnowledgeOS Owner(`127.0.0.1:8765`, LaunchAgent `com.agentfabric.knowledgeos.owner`)는 기존 소유자 선택 온디맨드 중지 정책과 C7 예약 설정을 그대로 유지하며 중지 상태(`not_run`)로 두었습니다([README](README.md)).
+- **Owner 중지는 과거 Core 채택 당시의 관찰입니다**: 당시 KnowledgeOS Owner(`127.0.0.1:8765`, LaunchAgent `com.agentfabric.knowledgeos.owner`)를 기동하지 않은 비활성 검증 범위가 [PROJECT_STATE.md](PROJECT_STATE.md)에 남아 있습니다([[E_CORE_0211_LIVE_VERIFY]]). 이는 지금 운영 Mac의 Owner가 중지 중이거나 실행 중이라는 근거가 아닙니다. 이번 위키 작업에서는 라이브 상태를 조회하거나 변경하지 않았습니다. 온디맨드 시작·중지 정책과 C7 예약의 구현은 [[architecture]]와 [README](README.md)에서 설명합니다.
 - **`config/core-adoption.json`에 고정된 Core 릴리스와 과거 Core `0.21.1` 호스트 Runtime·수동 State 호환성 채택 이력**:
   - **현재 소스·위키 정렬**: [core-adoption.json](config/core-adoption.json), [core_records.py](src/knowledgeos/core_records.py), [interops.py](src/knowledgeos/interops.py), [c10_gateway.py](src/knowledgeos/capabilities/c10_gateway.py), [exops.py](src/knowledgeos/exops.py)는 `config/core-adoption.json`에 고정된 Core 릴리스에 정렬됩니다(라이브 Runtime·State 재활성화 없음, 현재 Runtime 표준 경로는 `Runtimes/knowledgeos-runtime/`이며 다음 소유자 승인 활성화 시 재구성). 과거 Core `0.21.1` 정렬 당시 고정 개발 컨테이너의 추적·린트·집중 테스트·의미 검증·`Sites` 게시 검사(`make -C Sites check OPERATION=knowledgeos`)([[E_CORE_0211_STATIC]], [[E_CORE_0211_SEMANTIC]], [[E_CORE_0211_RUNTIME]], [[E_CORE_0211_WIKI_ARTIFACT]]) 및 일회용 Mac loopback 미리보기(`127.0.0.1:8766`) 브라우저 확인([[E_CORE_0211_WIKI_BROWSER]])을 통과했습니다.
   - **과거 Core `0.21.1` 호스트 Runtime 고정 설치와 복구용 백업**: 당시 `0o700` 비공개 백업(`owner-state.tar.gz` 778개 파일 복원 해시·권한 100% 일치 포함)을 확보한 뒤([[E_CORE_0211_LIVE_BACKUP]]), 당시 `Runtimes/knowledgeos/.venv`에 격리된 `uv sync --frozen --no-dev`로 로컬 편집 가능 패키지 `knowledgeos==0.1.0`과 `operationkit==0.1.0`만 추가했습니다(기존 서드파티 45개 패키지 불변, `hatchling` 빌드 의존성은 격리 빌드 캐시로 보완, `.pth` 우회 미사용). 빈 `PYTHONPATH`와 LaunchAgent `PYTHONPATH` 모두에서 CLI `--help`·Core `0.21.1`·의미 번들 `0.7.1` 고정값·카탈로그(12 기능·9 역할·5 예약 작업)·Hermes profile 10개 드리프트 0건·`owner.json`/plist 무변경을 확인했습니다([[E_CORE_0211_LIVE_RUNTIME]]).
   - **State 형식 재작성 없는 수동 호환성 채택**: 별도 State 형식·전역 버전 마이그레이션 없이 복원 사본에서 JSON 전체 파싱 오류 0건, 미결 효과 인텐트 0건, 과거 98개 Work의 `compile_work` 호환성(과거 10개 admitted 바인딩·미해결 3개 unknown·Core `0.20.1`/`0.7.1` 대기 Experience 후보 4개 보존)을 확인했고 실제 `States/Operations/knowledgeos/` 778개 파일 해시는 수정 전후 100% 동일합니다([[E_CORE_0211_LIVE_STATE]]).
-  - **비활성 정적·수동 범위 한정**: 이 검증은 비활성 설치 및 수동 호환성 확인(`installed_runtime_passive_compatibility_only_not_live_owner_activation`)이며 Owner가 꺼져 있고 포트 `8765`가 닫혀 있으며 Temporal `knowledgeos` 네임스페이스 활성 워크플로가 0건임을 확인했습니다([[E_CORE_0211_LIVE_VERIFY]]). 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 기존 C7 설정에 따라 놓친 예약 슬롯·복구·알림이 실행될 수 있으며, 해당 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Ollama·Discord·HermesTrace 연동([[E_CORE_0211_LIVE_EXTERNAL]]), Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]]), 비공개 tailnet에 연결된 별도 서버 컴퓨터의 운영 정적 위키 배포([[E_CORE_0211_LIVE_REMOTE_WIKI]])는 이 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다(새로운 런타임 차단이 아님).
+  - **비활성 정적·수동 범위 한정**: 이 검증은 비활성 설치 및 수동 호환성 확인(`installed_runtime_passive_compatibility_only_not_live_owner_activation`)이며 당시 Owner가 꺼져 있고 포트 `8765`가 닫혀 있으며 Temporal `knowledgeos` 네임스페이스 활성 워크플로가 0건임을 확인했습니다([[E_CORE_0211_LIVE_VERIFY]]). 추후 사용자가 Thin Client 등으로 Owner를 정상 기동하면 기존 C7 설정에 따라 놓친 예약 슬롯·복구·알림이 실행될 수 있으며, 해당 실제 Owner 기동([[E_CORE_0211_LIVE_ACTIVATION]]), 외부 모델·Ollama·Discord·HermesTrace 연동([[E_CORE_0211_LIVE_EXTERNAL]]), Obsidian GUI·물리 기기 확인([[E_CORE_0211_LIVE_DEVICE]]), 비공개 tailnet에 연결된 별도 서버 컴퓨터의 운영 정적 위키 배포([[E_CORE_0211_LIVE_REMOTE_WIKI]])는 이 비활성 채택 범위 밖의 미실행(`not_run`) 항목입니다(새로운 런타임 차단이 아님).
   - 아래 부록의 `E_REAL_*` 기록은 중지 이전 판의 보존된 과거 실행 관찰이며, 최신 상태는 [PROJECT_STATE.md](PROJECT_STATE.md) 원장에서 확인합니다.
 
 위 `not_run` 구분은 Core 채택 당시의 검증 범위입니다. 이후 네이티브 대시보드 작업에서는 Mac의 Home·Mobile 전체·좁은 폭 렌더를 별도로 확인했습니다([[E_NATIVE_DASHBOARD_MAC]]). 이 관찰을 실제 iPhone 실행이나 Working Copy 적용 완료로 확대하지 않습니다([[E_NATIVE_DASHBOARD_DEVICE]]).
+
+## 이슈 #11: 복구·알림의 소스 검증 범위
+
+현재 소스에는 완료 commit 영수증 우선 정산, 실제 미해결 의도·효과 증거에 따른 결과 불명 정산, 상한 있는 잠금 대기, 절전 포함 시계와 서버 신원 검사, 부분 Vault·색인·발송 결과 보존이 구현되어 있습니다([[architecture]], [[c11]]). 종류·명령별 결과 불명 제목, 묶음 요약, 모든 참조 경로의 공개 정책, 마지막 발송 검사와 미시도 알림 몫 복원은 [[c5]], [[c8]], [[c12]]에서 설명합니다.
+
+**이는 운영 반영이 아니라 소스 납품의 완료입니다.** 원장의 이슈 #11 목표·인수 기록은 아래 생성 뷰에서 읽을 수 있고, 격리 Temporal·스크립트 응답을 쓴 복구 테스트([[E_ISSUE11_RECOVERY_TESTS]]), C5/C8 테스트([[E_ISSUE11_NOTICE_TESTS]]), 최종 전체 테스트와 건너뛴 범위([[E_ISSUE11_FULL_TESTS]]), 인수 추적 검사([[E_ISSUE11_SPEC_TRACE]]), 린트·독립 소스 검토([[E_ISSUE11_LINT]], [[E_ISSUE11_SOURCE_REVIEW]])가 그 근거입니다. 최종 전체 테스트는 통과했지만 실제 Vault를 마운트하지 않았으므로 규격화 템플릿·Bases·모바일 `CaptureNote.js`의 해당 검사는 미확인으로 남습니다. 이 기록은 `static` 소스 검증 근거로 분류되어 있으며 운영 Mac 실행 관찰을 뜻하지 않습니다.
+
+운영 Mac의 절전·복귀, 기존 결과 불명 21건의 사람 확인 정리, 새벽 예약 실행 관찰은 미실행입니다([[E_ISSUE11_LIVE_RUNTIME]]). heartbeat·절전 방지는 별도 이슈 #12이며, Runtime 설치·Owner 재시작·Host·실제 Vault 변경([[E_ISSUE11_DEPLOYMENT]]), 실제 Hermes·모델 공급자·Ollama·Discord·HermesTrace 호출([[E_ISSUE11_EXTERNAL_SERVICES]]), Mac Obsidian·실물 iPhone 확인([[E_ISSUE11_DEVICES]])도 이번 범위에서 하지 않았습니다. 모바일 전달·기기 검증의 기존 차단과 인계는 그대로이며, 소스 테스트 통과로 해소된 것으로 표시하지 않습니다([[roadmap]]).
 
 ## 모바일 사용성·단축어에서 확인한 범위
 

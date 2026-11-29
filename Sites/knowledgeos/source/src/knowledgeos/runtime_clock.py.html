@@ -1,0 +1,30 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/knowledgeos/runtime_clock.py · KnowledgeOS 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/knowledgeos/runtime_clock.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>9b005f9aa2100ef823cbc7c3d116e15be63cb1c397800ea679558f0748e41e1d</code></p><pre><code>&quot;&quot;&quot;Shared suspend-inclusive deadlines and distinguishable runtime boundary failures (stdlib only).&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import sys
+import time
+
+
+def awake_clock() -&gt; float:
+    &quot;&quot;&quot;Elapsed seconds including suspend where the OS exposes that clock.&quot;&quot;&quot;
+    if sys.platform.startswith(&quot;linux&quot;):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    if sys.platform == &quot;darwin&quot;:
+        # Python&#x27;s monotonic() uses mach_absolute_time on Darwin; CLOCK_MONOTONIC includes sleep.
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    return time.monotonic()
+
+
+class DispatchFenced(RuntimeError):
+    &quot;&quot;&quot;The current generation&#x27;s Activity may no longer dispatch or commit.&quot;&quot;&quot;
+
+
+class PhaseStillRunning(RuntimeError):
+    &quot;&quot;&quot;Recovery has not acquired the original dispatch&#x27;s lock; no recovery intent was written.&quot;&quot;&quot;</code></pre></main></body></html>
