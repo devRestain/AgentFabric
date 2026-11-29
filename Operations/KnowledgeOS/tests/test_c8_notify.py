@@ -14,7 +14,7 @@ from conftest import classifier_script, conforming_note, organize_scripts
 from test_c7_jobs import run_job
 
 from knowledgeos import temporal_runtime
-from knowledgeos.capabilities import c5_stewardship
+from knowledgeos.capabilities import c5_stewardship, c8_notify
 from knowledgeos.roles import RoleUnavailable
 from knowledgeos.util import iso
 
@@ -306,16 +306,26 @@ def test_unknown_ref_path_cannot_override_hidden_ref_paths(make_kos, vault):
     assert receipt["outcome"]["notice_id"] is None and sent == []
 
 
-def test_digest_commit_resumed_after_timeout_cannot_send_notice_or_advance_cursor(make_kos, vault, monkeypatch):
+@pytest.mark.parametrize("delay_boundary", ["maintain", "shareable"])
+def test_digest_commit_resumed_after_timeout_cannot_send_notice_or_advance_cursor(
+    make_kos, vault, monkeypatch, delay_boundary,
+):
     sent = []
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     original_maintain = c5_stewardship.maintain_proposals
     original_finish = c5_stewardship.finish
+    original_shareable = c8_notify._shareable
 
     def delayed_maintain(ctx):
         result = original_maintain(ctx)
         entered.set()
         assert release.wait(20), "test did not resume the timed-out digest commit"
+        return result
+
+    def delayed_shareable(owner, paths):
+        result = original_shareable(owner, paths)
+        entered.set()
+        assert release.wait(20), "test did not resume the timed-out digest scan"
         return result
 
     def observed_finish(ctx, artifact):
@@ -324,7 +334,10 @@ def test_digest_commit_resumed_after_timeout_cannot_send_notice_or_advance_curso
         finally:
             finished.set()
 
-    monkeypatch.setattr(c5_stewardship, "maintain_proposals", delayed_maintain)
+    if delay_boundary == "maintain":
+        monkeypatch.setattr(c5_stewardship, "maintain_proposals", delayed_maintain)
+    else:
+        monkeypatch.setattr(c8_notify, "_shareable", delayed_shareable)
     monkeypatch.setattr(c5_stewardship, "finish", observed_finish)
     monkeypatch.setattr(temporal_runtime, "WINDOW_MARGIN_SECONDS", 0)
     vault.write("00_Inbox/Review.md", conforming_note("capture", "unprocessed"))

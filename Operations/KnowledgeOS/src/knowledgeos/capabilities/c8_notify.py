@@ -59,7 +59,7 @@ def _shareable(owner, paths):
     return result
 
 
-def alert_scan(owner) -> None:
+def alert_scan(owner, *, guard=None) -> None:
     """Idempotent even when the observer and a digest encounter the same item."""
     with owner.store.lock("C8.alerts"):
         for item in attention(owner):
@@ -76,7 +76,9 @@ def alert_scan(owner) -> None:
             if owner.store.get("alerts", key):
                 continue
             notes = _shareable(owner, item["paths"])
-            if item["paths"] and not notes:
+            if item["paths"] and (
+                not notes or (item["kind"] == "unknown" and len(notes) != len(item["paths"]))
+            ):
                 continue
             titles = ", ".join(title for title, _ in notes)
             subject = titles or item["title"]
@@ -85,16 +87,20 @@ def alert_scan(owner) -> None:
             title = f"{item['kind'].replace('_', ' ').capitalize()}: {subject}"
             links = [link for _, link in notes] or [console_link(owner, "unknowns")]
             # Claim before delivery, including unknown delivery. It is never retransmitted.
+            if guard is not None:
+                guard()
             owner.store.put("alerts", key, {"item_id": item["item_id"], "at": iso(owner.clock.now())})
+            if guard is not None:
+                guard()
             owner.post_notice("alert", title, links, item_id=item["item_id"])
 
 
-def send_digest(owner, request_id: str) -> dict:
+def send_digest(owner, request_id: str, *, guard=None) -> dict:
     with owner.store.lock("C8.digest"):
         existing = next((n for n in owner.notices() if n.get("item_id") == f"digest/{request_id}"), None)
         if existing:
             return {"notice_id": existing["notice_id"], "counts": existing.get("counts", {})}
-        alert_scan(owner)
+        alert_scan(owner, guard=guard)
         previous = owner.store.get("digest", "cursor") or {"at": None}
         paths = {"proposals": [], "stale_proposals": [], "reports": [],
                  "inbox_older_3_days": [], "revisit": []}
@@ -149,7 +155,9 @@ def send_digest(owner, request_id: str) -> dict:
             if item["kind"] not in ("conflict", "duplicate_id", "invalid_yaml", "unknown"):
                 continue
             shared = _shareable(owner, item["paths"])
-            if item["paths"] and not shared:
+            if item["paths"] and (
+                not shared or (item["kind"] == "unknown" and len(shared) != len(item["paths"]))
+            ):
                 continue
             if item["kind"] == "unknown":
                 unknown_groups[(item["unknown_kind"], item["unknown_label"])] += 1
@@ -172,9 +180,13 @@ def send_digest(owner, request_id: str) -> dict:
             if failed_jobs:
                 lines.append("자동 작업 점검 필요: " + ", ".join(failed_jobs))
             links.append(console_link(owner, "attention"))
+            if guard is not None:
+                guard()
             notice = owner.post_notice("digest", "KnowledgeOS 검토 요약", list(dict.fromkeys(links)),
                                        item_id=f"digest/{request_id}", lines=lines, counts=counts)
             notice_id = notice["notice_id"]
+        if guard is not None:
+            guard()
         owner.store.put("digest", "cursor", {"at": iso(now)})
         return {"notice_id": notice_id, "counts": counts}
 
