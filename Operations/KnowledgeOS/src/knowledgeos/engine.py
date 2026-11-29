@@ -516,9 +516,9 @@ class Engine:
                 intent["journal_offset"] = len(self.owner.store.read_stream("effects"))
             self.owner.update_work(work_id, lambda row: row["runtime"]["phases"].update({phase_id: intent}))
             try:
-                if operation not in ("begin", "settle", "recover", "action", "recover_action"):
-                    self._check_cancel(work_id)
                 try:
+                    if operation not in ("begin", "settle", "recover", "action", "recover_action"):
+                        self._check_cancel(work_id)
                     result = self._dispatch(payload)
                 except DispatchFenced:
                     raise
