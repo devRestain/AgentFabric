@@ -484,7 +484,10 @@ def test_abandoned_action_handler_cannot_overwrite_unknown_settlement(make_kos, 
     assert len([row for row in kos.get("/api/unknowns")[1] if row["kind"] == "action"]) == 1
 
 
-def test_daily_reminder_rechecks_fence_after_locked_vault_scan(make_kos, monkeypatch):
+def test_daily_reminder_rechecks_fence_after_locked_vault_scan(make_kos, vault, clock, monkeypatch):
+    due = clock.now().date().isoformat()
+    vault.write("40_Knowledge/Ideas/Actionable reminder.md", conforming_note(
+        "idea", "seed", body=f"- [ ] #task Review the timeout fix 📅 {due}\n"))
     deliveries = []
     kos = make_kos(settings={"runtime": RUNTIME}, notifier=lambda notice: deliveries.append(notice) or True)
     original_reminder = c12_daily._reminder
