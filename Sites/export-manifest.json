@@ -5,6 +5,22 @@
     "hermestrace"
   ],
   "files": {
+    "architecture.html": {
+      "owner": "agentfabric",
+      "sha256": "c48db25216647eaf85e741286f27339ac902eb7195c962df2fd475d25981ba99"
+    },
+    "assets/arch-graph-data.js": {
+      "owner": "agentfabric",
+      "sha256": "22788faac05d0468c6619ff86c6794ae82e441dac61b9e9b7ca08b2ba7455096"
+    },
+    "assets/arch-graph.css": {
+      "owner": "agentfabric",
+      "sha256": "1e72ba4898ac880fb746256d383989d0a3488849faf68bccfd1cf78f9639202f"
+    },
+    "assets/arch-graph.js": {
+      "owner": "agentfabric",
+      "sha256": "8f14b3f3b8511d58a362cdbc94a0bdd937ea94b944a061cbe87e3889e4d2a085"
+    },
     "assets/site.css": {
       "owner": "agentfabric",
       "sha256": "62a72aa053fc66d098c4a0893b9b6e33b982922339caed095a089c86a12297ef"
@@ -15,7 +31,7 @@
     },
     "index.html": {
       "owner": "agentfabric",
-      "sha256": "c46733bb9a3649091c41ddf7083ac1fbb5074563f7f4ab759b326d98f2bcca46"
+      "sha256": "43ed05e9920fc79199f7b7b145a51f32e5cd4a1d3f908e48c3be3240e33f9ac1"
     }
   }
 }
