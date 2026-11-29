@@ -4,6 +4,7 @@ import http.client
 import json
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 import build_sites
 from operationkit.exops import ExOpsServer
 from operationkit.sites import PublishedSite
+from operationkit.arch_graph import ArchGraph, ArchNode, LaneSpec, NodeKindSpec, js_assignment, parse_js_assignment
 
 
 class ScopedBuildTests(unittest.TestCase):
@@ -182,10 +184,274 @@ class ScopedBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
             build_sites.build(self.repo, "sample")
 
-    def test_full_build_and_check_require_in_repo_operation_source(self):
+    def metadata(self, **wiki):
+        path = self.root / "sample/site.json"
+        entry = json.loads(path.read_text())
+        entry["wiki"].update(wiki)
+        path.write_text(json.dumps(entry))
+        return entry
+
+    def enable_graph(self, name="auto"):
+        self.metadata(graphs=[name])
+        (self.root / "sample/_source/index.md").write_text(f"# 작은 Operation\n\n{{{{graph:{name}}}}}\n")
+
+    def full_fixture(self):
         (self.root / "sites.json").write_text(json.dumps({"schema_version": 1, "operations": ["sample"]}))
-        (self.root / "content").mkdir()
-        (self.root / "content/site.css").write_text("body { color: inherit; }\n")
+        files = {
+            "Sites/content/site.css": "body { color: inherit; }\n",
+            "Core/contracts/catalog.json": json.dumps({
+                "catalog_version": "1", "types": {"Message": {}},
+                "semantic_bundle": {"terms": [{"id": "sample.term", "dimension": "D1"}], "relations": []},
+                "generated_sources": [
+                    {"path": "schemas/<type>.schema.json"}, {"path": "ontology/common.generated.json"},
+                    {"path": "contracts/source_ownership.json"},
+                ],
+            }),
+            "Core/release/manifest.json": json.dumps({"core_release_version": "1", "release_digest": "sha256:sample", "files": []}),
+            "Core/tools/verify.py": "def verify(): pass\n",
+            "OperationKit/src/operationkit/__init__.py": "",
+            "OperationKit/src/operationkit/alpha.py": "from . import beta\n",
+            "OperationKit/src/operationkit/beta.py": "def beta(): pass\n",
+        }
+        for relative, text in files.items():
+            path = self.repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def graph_payload(self, url="sample/wiki/status.html"):
+        return ArchGraph("test", "Test", lanes=(LaneSpec("one", "One", 0),),
+            node_kinds=(NodeKindSpec("item", "Item"),),
+            nodes=(ArchNode("item", "Item", "one", "item", "implemented", links={"page": url}),)).to_dict()
+
+    def test_graph_allowlist_rejects_malformed_falseish_duplicate_and_empty_names(self):
+        for names in (None, False, 0, "", {}, "auto", [""], [" "], [None], [["auto"]], ["auto", "auto"]):
+            with self.subTest(names=names):
+                self.metadata(graphs=names)
+                with self.assertRaisesRegex(build_sites.BuildError, "invalid graph list"):
+                    build_sites.build(self.repo, "sample")
+        self.enable_graph("custom")
+        with self.assertRaisesRegex(build_sites.BuildError, "unknown graph"):
+            build_sites.build(self.repo, "sample")
+        self.metadata(graphs=[])
+        with self.assertRaisesRegex(build_sites.BuildError, "not enabled"):
+            build_sites.build(self.repo, "sample")
+
+    def test_unused_graph_allowlist_leaves_non_graph_bytes_identical(self):
+        before, owners, _ = build_sites.build(self.repo, "sample")
+        self.metadata(graphs=["auto"])
+        after, after_owners, _ = build_sites.build(self.repo, "sample")
+        self.assertEqual(before, after)
+        self.assertEqual(owners, after_owners)
+        self.assertFalse(any("arch-graph" in path for path in after))
+
+    def test_auto_graph_is_scoped_without_importing_collector_or_reading_neighbors(self):
+        self.enable_graph()
+        sentinels = {"architecture.html": b"hub untouched", "export-manifest.json": b"manifest untouched"}
+        for relative, content in sentinels.items():
+            (self.root / relative).write_bytes(content)
+        original = Path.read_text
+
+        def guarded(path, *args, **kwargs):
+            self.assertNotIn("neighbor", path.parts)
+            self.assertNotEqual(path, self.root / "export-manifest.json")
+            return original(path, *args, **kwargs)
+
+        with patch.dict(sys.modules, {"_hub_graph": None}), patch.object(Path, "read_text", guarded):
+            outputs, owners, _ = build_sites.build(self.repo, "sample")
+            self.assertEqual(build_sites.main(["--operation", "sample"]), 0)
+        for relative, content in sentinels.items():
+            self.assertEqual((self.root / relative).read_bytes(), content)
+        self.assertTrue(all(path.startswith("sample/") for path in outputs))
+        self.assertEqual(set(owners.values()), {"sample"})
+        self.assertIn("sample/wiki/assets/arch-graph-data.js", outputs)
+        self.assertIn(b'arch-graph-fallback', outputs["sample/wiki/index.html"])
+        self.assertIn(b'href="status.html"', outputs["sample/wiki/index.html"])
+        self.assertNotIn(b"arch-graph.js", outputs["sample/wiki/status.html"])
+        self.assertEqual(outputs, build_sites.build(self.repo, "sample")[0])
+
+    def test_additive_hook_and_registered_builder_integration(self):
+        adapter = self.root / "sample/_adapter.py"
+        adapter.write_text(
+            "from operationkit.arch_graph import ArchGraphBuilder\n"
+            "def enrich_graph(graph, config, data):\n"
+            "    b = ArchGraphBuilder(graph)\n"
+            "    b.add_node(id='extra', label='Extra', lane='wiki', kind='wiki', status='planned', links={'wiki': 'status.html'})\n"
+            "    return b.build()\n"
+        )
+        for name in ("auto", "custom"):
+            with self.subTest(name=name):
+                self.enable_graph(name)
+                outputs = build_sites.build(self.repo, "sample")[0]
+                payload = parse_js_assignment(outputs["sample/wiki/assets/arch-graph-data.js"].decode(), "OPERATION_ARCH_GRAPHS")
+                self.assertIn("extra", {node["id"] for node in payload[name]["nodes"]})
+        adapter.write_text(
+            "from operationkit.arch_graph import build_operation_graph\n"
+            "def custom(config, data): return build_operation_graph(config, data, graph_id='registered')\n"
+            "GRAPHS = {'custom': custom}\n"
+        )
+        self.enable_graph("custom")
+        self.assertIn(b"registered", build_sites.build(self.repo, "sample")[0]["sample/wiki/assets/arch-graph-data.js"])
+
+    def test_graph_adapter_security_and_integrity_fail_closed(self):
+        self.enable_graph()
+        adapter = self.root / "sample/_adapter.py"
+        for link in ({"source": "../source/private.py.html"}, {"wiki": "missing.html"},
+                     {"wiki": "status.html#absent"}, {"page": "missing.html"},
+                     {"page": "status.html#absent"}):
+            with self.subTest(link=link):
+                adapter.write_text(
+                    "from operationkit.arch_graph import ArchGraphBuilder\n"
+                    "def enrich_graph(graph, config, data):\n"
+                    "    b = ArchGraphBuilder(graph)\n"
+                    f"    b.add_node(id='bad', label='Bad', lane='wiki', kind='wiki', status='planned', links={link!r})\n"
+                    "    return b.build()\n"
+                )
+                with self.assertRaises(build_sites.BuildError):
+                    build_sites.build(self.repo, "sample")
+        adapter.unlink()
+        adapter.symlink_to(self.base / "outside.py")
+        with self.assertRaisesRegex(build_sites.BuildError, "symlinks"):
+            build_sites.build(self.repo, "sample")
+
+    def test_non_additive_hook_rejected(self):
+        self.enable_graph()
+        (self.root / "sample/_adapter.py").write_text(
+            "from dataclasses import replace\n"
+            "def enrich_graph(graph, config, data): return replace(graph, nodes=())\n"
+        )
+        with self.assertRaisesRegex(build_sites.BuildError, "additive"):
+            build_sites.build(self.repo, "sample")
+
+    def test_graph_data_strict_envelope_and_schema_checks(self):
+        valid = js_assignment(self.graph_payload(), "AGENTFABRIC_ARCH_GRAPH").encode()
+        self.assertEqual(build_sites._inspect_asset("assets/arch-graph-data.js", valid, {}), [])
+        malformed = [b"alert(1);", valid + b"fetch('https://example.invalid');", valid.replace(b" = ", b"="), b"\xff"]
+        duplicate = self.graph_payload()
+        duplicate["nodes"].append(duplicate["nodes"][0])
+        dangling = self.graph_payload()
+        dangling["edge_kinds"] = [{"id": "uses", "label": "Uses", "style": "solid"}]
+        dangling["edges"] = [{"id": "bad", "source": "item", "target": "missing", "kind": "uses"}]
+        malformed += [js_assignment(payload, "AGENTFABRIC_ARCH_GRAPH").encode() for payload in (duplicate, dangling)]
+        for content in malformed:
+            with self.subTest(content=content[:90]):
+                self.assertTrue(build_sites._inspect_asset("assets/arch-graph-data.js", content, {}))
+        for names in ({}, {"": self.graph_payload()}, {" ": self.graph_payload()}):
+            content = js_assignment(names, "OPERATION_ARCH_GRAPHS").encode()
+            self.assertTrue(build_sites._inspect_asset("sample/wiki/assets/arch-graph-data.js", content, {}))
+
+    def test_graph_links_use_page_base_exact_entries_and_validate_fragments(self):
+        for relative, variable, url, target in (
+            ("assets/arch-graph-data.js", "AGENTFABRIC_ARCH_GRAPH", "sample/wiki/status.html#present", "sample/wiki/status.html"),
+            ("sample/wiki/assets/arch-graph-data.js", "OPERATION_ARCH_GRAPHS", "status.html#present", "sample/wiki/status.html"),
+            ("sample/wiki/assets/arch-graph-data.js", "OPERATION_ARCH_GRAPHS", "../source/README.md.html#present", "sample/source/README.md.html"),
+        ):
+            with self.subTest(relative=relative, url=url):
+                graph = self.graph_payload(url)
+                payload = graph if variable == "AGENTFABRIC_ARCH_GRAPH" else {"auto": graph}
+                content = js_assignment(payload, variable).encode()
+                graphs = {}
+                self.assertEqual(build_sites._inspect_asset(relative, content, {}, graphs), [])
+                available = {target: b'<h1 id="present">Present</h1>'}
+                self.assertEqual(build_sites._validate_html_documents({}, available, graphs), [])
+                self.assertTrue(any("missing anchor" in f for f in build_sites._validate_html_documents({}, {target: b"<h1>No anchor</h1>"}, graphs)))
+                self.assertTrue(any("unpublished target" in f for f in build_sites._validate_html_documents({}, {"assets/" + target: b""}, graphs)))
+        graph = self.graph_payload("export-manifest.json")
+        self.assertTrue(build_sites._validate_graph_links({"assets/arch-graph-data.js": [ArchGraph.from_dict(graph)]}, {}, {"export-manifest.json": b"{}"}))
+
+    def test_hub_is_compact_dynamic_resilient_and_manifest_served(self):
+        self.full_fixture()
+        self.assertEqual(build_sites.main([]), 0)
+        outputs, owners, configs = build_sites.build(self.repo)
+        self.assertEqual(build_sites.check(outputs, configs), [])
+        self.assertEqual(build_sites.check_published()[0], [])
+        required = {"architecture.html", "assets/arch-graph.css", "assets/arch-graph.js", "assets/arch-graph-data.js"}
+        manifest = json.loads(outputs["export-manifest.json"])["files"]
+        site = PublishedSite(self.root)
+        for relative in required:
+            self.assertIn(relative, site.files)
+            self.assertEqual(owners[relative], "agentfabric")
+            self.assertEqual(manifest[relative]["sha256"], hashlib.sha256(outputs[relative]).hexdigest())
+        raw = outputs["assets/arch-graph-data.js"]
+        self.assertLess(len(raw), 100000)
+        self.assertNotIn(str(self.repo).encode(), raw)
+        payload = parse_js_assignment(raw.decode(), "AGENTFABRIC_ARCH_GRAPH")
+        self.assertFalse(any(key in node for node in payload["nodes"] for key in ("x", "y")))
+        nodes = {node["id"]: node for node in payload["nodes"]}
+        self.assertFalse(any("__init__.py" in node_id for node_id in nodes))
+        self.assertTrue(all(edge["source"] in nodes and edge["target"] in nodes for edge in payload["edges"]))
+        self.assertTrue(any(edge["kind"] == "imports"
+                            and edge["source"].endswith("/alpha.py") and edge["target"].endswith("/beta.py")
+                            and edge["evidence"] == "OperationKit/src/operationkit/alpha.py:1"
+                            for edge in payload["edges"]))
+        self.assertEqual(nodes["op:sample"]["status"], "planned")
+        self.assertEqual(nodes["core:ontology"]["metrics"]["dimensions"], 1)
+        self.assertTrue(any("Host" in notice for notice in payload["notices"]))
+        self.assertIn(b'href="sample/wiki/index.html"', outputs["architecture.html"])
+        self.assertIn(b'href="architecture.html"', outputs["index.html"])
+        # Adding modules needs no metadata/config inventory edits.
+        source = self.repo / "Operations/Sample/src/example.py"
+        source.parent.mkdir()
+        source.write_text("from operationkit.alpha import run\n")
+        changed = parse_js_assignment(build_sites.build(self.repo)[0]["assets/arch-graph-data.js"].decode(), "AGENTFABRIC_ARCH_GRAPH")
+        new_nodes = {node["id"]: node for node in changed["nodes"]}
+        self.assertEqual(new_nodes["op:sample"]["metrics"]["modules"], 1)
+        self.assertEqual(new_nodes["op:sample"]["status"], "implemented")
+        self.assertEqual({key: value for key, value in nodes.items() if key != "op:sample"},
+                         {key: value for key, value in new_nodes.items() if key != "op:sample"})
+        self.assertEqual([edge["evidence"] for edge in changed["edges"]
+                          if edge["kind"] == "uses_kit" and edge["target"].endswith("/alpha.py")],
+                         ["Operations/Sample/src/example.py:1"])
+        self.assertTrue(all(edge["source"] in new_nodes and edge["target"] in new_nodes for edge in changed["edges"]))
+        source.unlink()
+        self.assertEqual(raw, build_sites.build(self.repo)[0]["assets/arch-graph-data.js"])
+
+    def test_hub_missing_optional_catalog_sections_adoption_and_host(self):
+        self.full_fixture()
+        (self.repo / "Core/contracts/catalog.json").write_text("{}")
+        outputs = build_sites.build(self.repo)[0]
+        payload = parse_js_assignment(outputs["assets/arch-graph-data.js"].decode(), "AGENTFABRIC_ARCH_GRAPH")
+        for name in ("types", "semantic_bundle", "generated_sources", "core-adoption.json", "Host"):
+            self.assertTrue(any(name in notice for notice in payload["notices"]), name)
+        self.assertNotIn("host", {lane["id"] for lane in payload["lanes"]})
+
+    def test_hub_rejects_symlink_and_private_discovery_inputs(self):
+        self.full_fixture()
+        for relative in ("Core/contracts/catalog.json", "Core/release/manifest.json", "Core/tools",
+                         "OperationKit/src/operationkit", "Operations/Sample"):
+            with self.subTest(relative=relative):
+                original = self.repo / relative
+                saved = original.with_name(original.name + "-saved")
+                original.rename(saved)
+                original.symlink_to(saved, target_is_directory=saved.is_dir())
+                try:
+                    with self.assertRaises(build_sites.BuildError):
+                        build_sites.build(self.repo)
+                finally:
+                    original.unlink()
+                    saved.rename(original)
+        path = self.repo / "Core/contracts/catalog.json"
+        catalog = json.loads(path.read_text())
+        for relative in ("../States/private", "States/private", "/etc/passwd", ".git/config"):
+            catalog["generated_sources"] = [{"path": relative}]
+            path.write_text(json.dumps(catalog))
+            with self.assertRaises(build_sites.BuildError):
+                build_sites.build(self.repo)
+
+    def test_published_graph_tamper_rejected_even_with_updated_digest(self):
+        self.full_fixture()
+        self.assertEqual(build_sites.main([]), 0)
+        data_path = self.root / "assets/arch-graph-data.js"
+        payload = parse_js_assignment(data_path.read_text(), "AGENTFABRIC_ARCH_GRAPH")
+        next(node for node in payload["nodes"] if node["id"] == "op:sample")["links"]["page"] = "sample/missing.html"
+        data_path.write_text(js_assignment(payload, "AGENTFABRIC_ARCH_GRAPH"))
+        manifest_path = self.root / "export-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files"]["assets/arch-graph-data.js"]["sha256"] = hashlib.sha256(data_path.read_bytes()).hexdigest()
+        manifest_path.write_text(json.dumps(manifest))
+        self.assertTrue(any("graph op:sample: unpublished target" in failure for failure in build_sites.check_published()[0]))
+
+    def test_full_build_and_check_require_in_repo_operation_source(self):
+        self.full_fixture()
         self.assertEqual(build_sites.main([]), 0)
         self.assertEqual(build_sites.main(["--check"]), 0)
 
@@ -259,6 +525,8 @@ class PublishedSiteVerificationTests(unittest.TestCase):
                 connection.close()
 
         self.assertEqual(status_of("/"), 200)
+        for path in ("architecture.html", "assets/arch-graph-data.js", "assets/arch-graph.js", "assets/arch-graph.css"):
+            self.assertEqual(status_of("/" + path), 200)
         for op in build_sites.load_manifest()["operations"]:
             with self.subTest(operation=op):
                 self.assertEqual(status_of(f"/{op}/"), 200)
