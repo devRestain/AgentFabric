@@ -632,11 +632,18 @@ class Engine:
             else:
                 paths, uncertain = (self._commit_effect_evidence(work, commit)
                                     if commit.get("state") == "fenced" else ([], False))
+                recorded_notice = (next((notice for notice in self.owner.store.list("notices")
+                    if notice.get("kind") == "digest" and notice.get("item_id") == "digest/" + work["request_id"]), None)
+                    if commit.get("state") == "fenced" and spec["command"] == "digest.run" else None)
                 if paths or uncertain:
                     self.owner.add_unknown("runtime_phase", {"work_id": work_id,
                         "phases": [commit["phase_id"]], "paths": paths})
                     done = Done(status="unknown", outcome={"paths": paths},
                                 notice="Commit fenced with applied or unresolved Vault effects; inspect paths; not re-run")
+                elif recorded_notice:
+                    delivery = recorded_notice["delivery"]
+                    done = Done(status="failed", outcome={"notice_id": recorded_notice["notice_id"], "delivery": delivery},
+                                notice=f"Activity timed out; recorded notice retained (delivery: {delivery}); not re-sent")
                 elif commit.get("state") == "fenced" and spec["command"] == "index.embed":
                     done = Done(status="failed", notice="Embedding timed out; existing vectors kept; next run continues")
                 else:
