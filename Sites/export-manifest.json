@@ -7,11 +7,11 @@
   "files": {
     "architecture.html": {
       "owner": "agentfabric",
-      "sha256": "c48db25216647eaf85e741286f27339ac902eb7195c962df2fd475d25981ba99"
+      "sha256": "abe4ec4376f5c01db7b3a75cca075d14c20b62064d930c5fde1da6d6a30d6c98"
     },
     "assets/arch-graph-data.js": {
       "owner": "agentfabric",
-      "sha256": "22788faac05d0468c6619ff86c6794ae82e441dac61b9e9b7ca08b2ba7455096"
+      "sha256": "3cad7bfc2b5b44c21696b82a4258062e2e98f3177f66d7fb54a7365d419cfd21"
     },
     "assets/arch-graph.css": {
       "owner": "agentfabric",
