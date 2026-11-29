@@ -1,5 +1,6 @@
 """ArchGraph v1 contracts, static discovery boundaries, queries and CLI behavior."""
 
+import ast
 import contextlib
 import io
 import json
@@ -16,7 +17,7 @@ from unittest.mock import patch
 
 from operationkit.arch_graph import (
     ArchEdge, ArchGraph, ArchGraphBuilder, ArchNode, EdgeKindSpec, LaneSpec,
-    NodeKindSpec, _discover, build_operation_graph, impact_radius, js_assignment,
+    NodeKindSpec, _discover, _statement_imports, build_operation_graph, impact_radius, js_assignment,
     main, neighbors, parse_js_assignment, scan_python_sources, shortest_path, summary,
 )
 from operationkit.wiki import BuildError, WikiConfig, source_href
@@ -201,6 +202,70 @@ class PythonScanTest(GraphFixture):
         self.assertIn(("operationkit.exops", "src/pkg/a.py:5"), {(e.module, e.evidence) for e in scan.external_imports})
         self.assertEqual(scan.notices, ())
         self.assertFalse(scan_python_sources(root, sources, external_prefixes=("operation",)).external_imports)
+
+    def test_statement_traversal_matches_full_ast_for_every_suite(self):
+        source = '''
+import outer
+class C:
+    import in_class
+    def method(self):
+        import in_method
+async def run():
+    async with context():
+        import in_async_with
+    async for item in source():
+        import in_async_for
+    else:
+        import async_else
+if condition:
+    import in_if
+else:
+    import if_else
+for item in source:
+    import in_for
+else:
+    import for_else
+while condition:
+    import in_while
+else:
+    import while_else
+with context():
+    import in_with
+try:
+    import in_try
+except Exception:
+    import in_except
+else:
+    import try_else
+finally:
+    import in_finally
+try:
+    import in_try_star
+except* Exception:
+    import in_except_star
+match value:
+    case [item] if condition:
+        import in_match
+'''
+        tree = ast.parse(source)
+        expected = {ast.dump(node, include_attributes=True) for node in ast.walk(tree)
+                    if isinstance(node, (ast.Import, ast.ImportFrom))}
+        actual = {ast.dump(node, include_attributes=True) for node in _statement_imports(tree.body)}
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(actual), 20)
+
+    def test_absolute_dotted_imports_include_all_admitted_package_initializers(self):
+        root = self.temp_root()
+        paths = ["src/pkg/__init__.py", "src/pkg/sub/__init__.py", "src/pkg/sub/leaf.py", "src/pkg/user.py"]
+        for relative in paths:
+            self.put(root, relative, "")
+        self.put(root, paths[-1], "import pkg.sub.leaf\nfrom pkg.sub.leaf import work\nfrom pkg.sub import leaf\n")
+        scan = scan_python_sources(root, paths)
+        self.assertEqual({(edge.target, edge.evidence) for edge in scan.edges},
+                         {(target, f"src/pkg/user.py:{line}") for target in paths[:-1] for line in (1, 2, 3)})
+        # Only explicitly admitted files may become dependency endpoints.
+        filtered = scan_python_sources(root, paths[2:])
+        self.assertEqual({edge.target for edge in filtered.edges}, {"src/pkg/sub/leaf.py"})
 
     def test_scan_input_order_does_not_change_bytes(self):
         root = self.temp_root()

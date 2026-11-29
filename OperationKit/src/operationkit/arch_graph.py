@@ -428,6 +428,41 @@ def _module_name(relative: str) -> str:
     return ".".join(parts)
 
 
+_STATEMENT_SUITES = {
+    ast.FunctionDef: ("body",), ast.AsyncFunctionDef: ("body",), ast.ClassDef: ("body",),
+    ast.For: ("body", "orelse"), ast.AsyncFor: ("body", "orelse"),
+    ast.While: ("body", "orelse"), ast.If: ("body", "orelse"),
+    ast.With: ("body",), ast.AsyncWith: ("body",),
+    ast.Try: ("body", "orelse", "finalbody"), ast.TryStar: ("body", "orelse", "finalbody"),
+}
+
+
+def _statement_imports(body: list[ast.stmt]) -> list[ast.Import | ast.ImportFrom]:
+    """Visit every statement suite, without walking irrelevant expression ASTs.
+
+    Imports are statements: expressions, annotations, decorators and patterns
+    cannot contain one. Exception handlers and match cases hold suites outside
+    the usual body/orelse/finalbody fields and are included explicitly.
+    """
+    found = []
+    pending = list(body)
+    while pending:
+        statement = pending.pop()
+        kind = type(statement)
+        if kind is ast.Import or kind is ast.ImportFrom:
+            found.append(statement)
+            continue
+        for name in _STATEMENT_SUITES.get(kind, ()):
+            pending.extend(getattr(statement, name))
+        if kind is ast.Try or kind is ast.TryStar:
+            for handler in statement.handlers:
+                pending.extend(handler.body)
+        elif kind is ast.Match:
+            for case in statement.cases:
+                pending.extend(case.body)
+    return found
+
+
 def scan_python_sources(root: Path, relative_paths: Iterable[str], *,
                         external_prefixes: Iterable[str] = ()) -> PythonScan:
     """Parse exactly the admitted files; never recurse or import source code.
@@ -461,7 +496,10 @@ def scan_python_sources(root: Path, relative_paths: Iterable[str], *,
         modules.append(PythonModule(relative, _module_name(relative),
                                     {"lines": len(text.splitlines()), "classes": len(classes),
                                      "functions": len(functions)}, tuple(sorted(classes + functions))))
-        imports[relative] = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+        imports[relative] = _statement_imports(tree.body)
+        # Retain only small import records, not a previous module's full AST
+        # while allocating the next one (important for large test expressions).
+        del tree
     if not modules:
         notices.add("no Python modules discovered")
     # A name can occur in multiple source roots. Resolve locally first and never
@@ -474,18 +512,20 @@ def scan_python_sources(root: Path, relative_paths: Iterable[str], *,
     for module in modules:
         is_package = PurePosixPath(module.path).name == "__init__.py"
         package = module.module if is_package else module.module.rpartition(".")[0]
+        own_prefix = module.path.split("/src/", 1)[0] if "/src/" in module.path else None
+        directory = module.path.rpartition("/")[0]
+        sibling_prefix = directory + "/" if directory else ""
 
         def resolve(name: str) -> str | None:
             candidates = index.get(name, [])
             if len(candidates) == 1:
                 return candidates[0]
             if len(candidates) > 1:
-                own_prefix = module.path.split("/src/", 1)[0] if "/src/" in module.path else None
                 local = [p for p in candidates if own_prefix and p.startswith(own_prefix + "/src/")]
                 if len(local) == 1:
                     return local[0]
             # Non-package scripts commonly import a sibling by its bare name.
-            sibling = str(PurePosixPath(module.path).parent / (name.replace(".", "/") + ".py"))
+            sibling = sibling_prefix + name.replace(".", "/") + ".py"
             return sibling if sibling in imports else None
 
         for node in imports[module.path]:
@@ -514,6 +554,16 @@ def scan_python_sources(root: Path, relative_paths: Iterable[str], *,
             # from pkg import symbol depends on pkg; from pkg import child also
             # depends on the package initializer, if it is in the admitted set.
             targets_found.update(target for name in bases if (target := resolve(name)))
+            # Absolute dotted imports execute each admitted package initializer,
+            # not just the leaf module. Do not mistake an ordinary prefix .py
+            # module for a package or invent links to unscanned initializers.
+            if isinstance(node, ast.Import) or node.level == 0:
+                for name in names + bases:
+                    parts = name.split(".")
+                    for length in range(1, len(parts)):
+                        target = resolve(".".join(parts[:length]))
+                        if target and (target == "__init__.py" or target.endswith("/__init__.py")):
+                            targets_found.add(target)
             for target in sorted(targets_found):
                 if target == module.path:
                     continue
