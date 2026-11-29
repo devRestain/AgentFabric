@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pytest
 from conftest import conforming_note
+from temporalio.api.enums.v1 import PendingActivityState
 from temporalio.client import Client
 from temporalio.exceptions import ActivityError, ApplicationError
 
@@ -468,6 +469,7 @@ def test_abandoned_action_handler_cannot_overwrite_unknown_settlement(make_kos, 
         return [], []
 
     monkeypatch.setattr(c2_standardize, "_apply", blocked_apply)
+    receipt = None
     try:
         status, admitted = kos.submit("standardize.confirm", {"preview_id": preview["outcome"]["preview_id"]})
         assert status == 202 and entered.wait(10)
@@ -475,7 +477,10 @@ def test_abandoned_action_handler_cannot_overwrite_unknown_settlement(make_kos, 
         assert receipt["status"] == "unknown", receipt
     finally:
         release.set()
-        kos.owner.engine.close()  # Drain the old handler before checking its late settlement attempts.
+        if receipt is not None:
+            # Only stop a runtime whose Workflow settled; on timeout leave it available to
+            # finish recovery during fixture teardown after releasing the old handler.
+            kos.owner.engine.close()
     actions = [row for row in kos.owner.store.list("actions") if row.get("request_id") == receipt["request_id"]]
     assert len(actions) == 1 and actions[0]["state"] == "unknown"
     assert _work(kos, receipt)["status"] == "unknown"
@@ -509,10 +514,47 @@ def test_daily_reminder_rechecks_fence_after_locked_vault_scan(make_kos, vault, 
     monkeypatch.setattr(c12_daily, "_reminder", reminder)
     monkeypatch.setattr(kos.owner.vault, "iter_paths", paths)
     receipt = kos.run("daily.run", {})
-    assert deliveries == []
-    assert kos.get("/api/notices")[1] == []
+    # Recovery may legitimately alert about the already-created daily note's partial commit.
+    assert [notice for notice in deliveries if notice["kind"] == "daily"] == []
+    assert [notice for notice in kos.get("/api/notices")[1] if notice["kind"] == "daily"] == []
     assert receipt["status"] == "unknown", receipt  # Daily note was created before timeout.
     assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
+
+
+@pytest.mark.parametrize("mismatch", ["activity_id", "attempt", "state"])
+def test_server_fence_requires_exact_started_activity_identity(make_kos, vault, monkeypatch, mismatch):
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    before = vault.snapshot()
+    kos = make_kos(settings={"runtime": RUNTIME})
+    runtime = kos.owner.engine.runtime
+    service = runtime.client.workflow_service
+    original = service.describe_workflow_execution
+    requests = []
+
+    async def describe(request, **kwargs):
+        response = await original(request, **kwargs)
+        for pending in response.pending_activities:
+            if pending.activity_id != "commit.0":
+                continue
+            requests.append((request.namespace, request.execution.workflow_id, request.execution.run_id))
+            if mismatch == "activity_id":
+                pending.activity_id = "another-activity"
+            elif mismatch == "attempt":
+                pending.attempt += 1
+            else:
+                pending.state = PendingActivityState.PENDING_ACTIVITY_STATE_SCHEDULED
+        return response
+
+    monkeypatch.setattr(service, "describe_workflow_execution", describe)
+    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
+    work = _work(kos, receipt)
+    observation = runtime.describe(work["work_id"])
+    assert requests and all(identity == (runtime.namespace, work["runtime"]["workflow_id"], observation["run_id"])
+                            for identity in requests)
+    assert receipt["status"] == "failed", receipt
+    assert vault.snapshot() == before
+    assert not (kos.owner.config.state / "semantic").exists()
+    assert kos.get("/api/unknowns")[1] == []
 
 
 @pytest.mark.parametrize(("platform", "clock_name"), [("linux", "CLOCK_BOOTTIME"), ("darwin", "CLOCK_MONOTONIC")])

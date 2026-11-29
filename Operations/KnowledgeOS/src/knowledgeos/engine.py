@@ -439,6 +439,33 @@ class Engine:
         self._cancel.discard(work_id)
         return asdict(done)
 
+    def _assert_action_pending(self, payload: dict[str, Any]) -> None:
+        action = self.owner.store.get("actions", payload["action_id"])
+        if not action or action["state"] != "received" or action.get("request_id") != payload.get("request_id"):
+            raise DispatchFenced("Action has already settled; no late result admitted")
+
+    def _commit_effect_evidence(self, work: dict[str, Any], commit: dict[str, Any]) -> tuple[list[str], bool]:
+        paths = {effect[key] for effect in work["effects"][commit.get("effect_offset", 0):]
+                 if effect["state"] == "applied" for key in ("path", "to") if effect.get(key)}
+        try:
+            journal = self.owner.store.read_stream("effects")[commit.get("journal_offset", 0):]
+        except OSError:
+            # An unreadable journal is not evidence that nothing was written.
+            return sorted(paths), True
+        latest = {}
+        for entry in journal:
+            if entry.get("work_id") == work["work_id"]:
+                latest[entry["effect_id"]] = entry
+        uncertain = False
+        for entry in latest.values():
+            if entry.get("kind") == "outcome" and entry.get("state") == "not_applied":
+                continue
+            # Applied outcomes and intents lacking an outcome both survive a gap before
+            # EffectContext._note_effect. Neither may be declared "nothing written".
+            uncertain = True
+            paths.update(entry[key] for key in ("path", "to") if entry.get(key))
+        return sorted(paths), uncertain
+
     def _phase_failure(self, payload: dict[str, Any], error: Exception) -> dict[str, Any]:
         work_id, operation = payload["work_id"], payload["operation"]
         if isinstance(error, Cancelled):
@@ -485,6 +512,8 @@ class Engine:
             intent = {"phase_id": phase_id, "operation": operation, "state": "intent",
                       "generation": pin["generation"], "started_at": self._now(),
                       "effect_offset": len(work["effects"])}
+            if operation == "commit":
+                intent["journal_offset"] = len(self.owner.store.read_stream("effects"))
             self.owner.update_work(work_id, lambda row: row["runtime"]["phases"].update({phase_id: intent}))
             try:
                 if operation not in ("begin", "settle", "recover", "action", "recover_action"):
@@ -495,7 +524,13 @@ class Engine:
                     raise
                 except Exception as error:  # noqa: BLE001 - Registry boundary; retain failure receipts.
                     self.assert_current(work_id)
-                    result = self._phase_failure(payload, error)
+                    if operation == "action":
+                        with self.owner.store.lock("actions/" + payload["action_id"]):
+                            self.assert_current(work_id)
+                            self._assert_action_pending(payload)
+                            result = self._phase_failure(payload, error)
+                    else:
+                        result = self._phase_failure(payload, error)
                 self.assert_current(work_id)
             except DispatchFenced as error:
                 # A replaced generation has no authority to alter even its own old intent.
@@ -570,6 +605,7 @@ class Engine:
         if operation == "commit":
             artifact = self.owner.store.get_json_blob(work["segments"][segment]["evaluation_input"]["artifact_blob"])
             finish = hooks["finish"] if team else officer.finish
+            self.assert_current(work_id)
             done = finish(EffectContext(self.owner, work, payload.get("request_id"), payload.get("actor")), artifact)
             return {"done": asdict(done)}
         if operation == "review":
@@ -594,34 +630,41 @@ class Engine:
                                                        "phases": [p["phase_id"] for p in unfinished]})
                 done = Done(status="unknown", notice="Activity outcome unknown; retained intent is not re-run")
             else:
-                applied = [effect for effect in work["effects"][commit.get("effect_offset", 0):]
-                           if effect["state"] == "applied"] if commit.get("state") == "fenced" else []
-                if applied:
-                    paths = sorted({effect["path"] for effect in applied})
+                paths, uncertain = (self._commit_effect_evidence(work, commit)
+                                    if commit.get("state") == "fenced" else ([], False))
+                if paths or uncertain:
                     self.owner.add_unknown("runtime_phase", {"work_id": work_id,
                         "phases": [commit["phase_id"]], "paths": paths})
                     done = Done(status="unknown", outcome={"paths": paths},
-                                notice="Commit fenced after partial Vault effects; inspect applied paths; not re-run")
+                                notice="Commit fenced with applied or unresolved Vault effects; inspect paths; not re-run")
                 elif commit.get("state") == "fenced" and spec["command"] == "index.embed":
                     done = Done(status="failed", notice="Embedding timed out; existing vectors kept; next run continues")
                 else:
                     done = Done(status="failed", notice="Activity timed out; nothing written")
             return self._done(work_id, done)
         if operation == "action":
-            action = self.owner.store.get("actions", payload["action_id"])
-            if not action or action["state"] != "received" or work["status"] != "awaiting_confirmation":
+            self._assert_action_pending(payload)
+            if work["status"] != "awaiting_confirmation":
                 raise ValueError("human action is not pending on this Work")
             module, name = payload["handler"].split(":", 1)
             fn = getattr(importlib.import_module(module), name)
-            done = fn(EffectContext(self.owner, work, payload.get("request_id"), payload.get("actor")),
-                      self.last_artifact(work))
-            state = "applied" if done.status == "completed" else "not_applied"
-            self.owner.record_action(work_id, payload.get("request_id"), payload["action"], state, payload["action_id"])
-            return self._done(work_id, done)
+            artifact = self.last_artifact(work)
+            self.assert_current(work_id)
+            done = fn(EffectContext(self.owner, work, payload.get("request_id"), payload.get("actor")), artifact)
+            with self.owner.store.lock("actions/" + payload["action_id"]):
+                # Recovery may have abandoned the Work lock while the handler was blocked.
+                # Check its server window and pending identity before either settlement write.
+                self.assert_current(work_id)
+                self._assert_action_pending(payload)
+                state = "applied" if done.status == "completed" else "not_applied"
+                self.owner.record_action(work_id, payload.get("request_id"), payload["action"], state, payload["action_id"])
+                return self._done(work_id, done)
         if operation == "recover_action":
-            self.owner.record_action(work_id, payload.get("request_id"), payload["action"], "unknown", payload["action_id"])
-            self.owner.add_unknown("action", {"work_id": work_id, "action_id": payload["action_id"]})
-            return self._done(work_id, Done(status="unknown", notice="Action outcome unknown; not re-run"))
+            with self.owner.store.lock("actions/" + payload["action_id"]):
+                self.assert_current(work_id)
+                self.owner.record_action(work_id, payload.get("request_id"), payload["action"], "unknown", payload["action_id"])
+                self.owner.add_unknown("action", {"work_id": work_id, "action_id": payload["action_id"]})
+                return self._done(work_id, Done(status="unknown", notice="Action outcome unknown; not re-run"))
         raise ValueError(f"unknown runtime phase {operation}")
 
     def run_static_step(

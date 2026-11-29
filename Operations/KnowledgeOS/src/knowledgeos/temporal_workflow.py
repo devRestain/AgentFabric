@@ -41,18 +41,23 @@ async def recover(state: dict[str, Any], operation: str, error: ActivityError,
                   phase_id: str) -> dict[str, Any]:
     # No original dispatch is retried. Busy recovery writes no intent and gets a unique
     # Temporal ID on each try, while the Owner's eventual receipt keeps one stable phase ID.
-    attempts = max(4, int(state["timeout"] * 4 / 0.25))
-    for attempt in range(attempts + 1):
+    deadline = workflow.now() + timedelta(seconds=state["timeout"] * 4)
+    delay = 0.25
+    for attempt in range(64):
+        abandon = workflow.now() >= deadline or attempt == 63
         try:
             return await phase(state, operation, error=str(error), failed_phase=error.activity_id,
-                               phase_id=phase_id, abandon=attempt == attempts,
+                               phase_id=phase_id, abandon=abandon,
                                temporal_activity_id=f"{phase_id}.wait.{attempt}")
         except ActivityError as busy:
             if not (isinstance(busy.cause, ApplicationError) and busy.cause.type == "PhaseStillRunning"):
                 raise
-            if attempt == attempts:
+            if abandon:
                 raise
-            await workflow.sleep(0.25)
+            remaining = (deadline - workflow.now()).total_seconds()
+            if remaining > 0:
+                await workflow.sleep(min(delay, remaining))
+            delay = min(delay * 2, max(0.25, state["timeout"] / 4))
     raise RuntimeError("unreachable recovery bound")
 
 

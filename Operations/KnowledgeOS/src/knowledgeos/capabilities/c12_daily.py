@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import date
 from pathlib import PurePosixPath
 from typing import Any
@@ -240,7 +241,7 @@ def _task_name(text: str) -> str:
     return " ".join(TASK_FIELDS.sub("", TASK_TAG.sub("", text)).split())
 
 
-def _reminder(owner: Owner, path: str, day: str) -> str | None:
+def _reminder(owner: Owner, path: str, day: str, guard: Callable[[], None]) -> str | None:
     # One reminder per daily note: a note deleted and recreated for the same day is a new handoff.
     current = owner.vault.read(path)
     item_id = f"daily/{day}/{(current.note_id if current is not None else None) or 'none'}"
@@ -286,6 +287,7 @@ def _reminder(owner: Owner, path: str, day: str) -> str | None:
         today = date.fromisoformat(day)
         title = template["greeting"].format(
             month=today.month, day=today.day, weekday="월화수목금토일"[today.weekday()], count=len(tasks))
+        guard()  # The day lock and current-Vault scan can outlive the dispatch window.
         notice = owner.post_notice("daily", title, [], item_id=item_id, lines=lines)
         return notice["notice_id"]
 
@@ -318,5 +320,5 @@ def finish(ctx: EffectContext, artifact: dict[str, Any]) -> Done:
     else:
         outcome["not_applied"].append(path)
     ctx._guard()
-    outcome["notice_id"] = _reminder(owner, path, artifact["date"])
+    outcome["notice_id"] = _reminder(owner, path, artifact["date"], ctx._guard)
     return Done(outcome=outcome)
