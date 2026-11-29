@@ -7,14 +7,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from operationkit.canonical import digest
+
 from .. import proposals, system_one
 from ..capabilities import Done, Registry
 from ..notes import FrontmatterEditor
 from ..policy import approved, effective, strictest
 from ..standardize import path_skip_reason
 from ..system_one import SystemOneUnavailable
-from operationkit.canonical import digest
-
 from ..util import iso
 from ..vault import PROPOSALS_DIR
 from .c7_jobs import jobs_view

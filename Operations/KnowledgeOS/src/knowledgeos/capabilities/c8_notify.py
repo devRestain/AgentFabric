@@ -9,10 +9,10 @@ from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
-from ..capabilities import Registry, WorkDraft
-from ..policy import approved, effective
 from operationkit.canonical import canonical, digest
 
+from ..capabilities import Registry, WorkDraft
+from ..policy import approved, effective
 from ..util import iso
 from .c5_stewardship import attention, check, lifecycle_targets
 
