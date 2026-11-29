@@ -1,0 +1,134 @@
+/* Generic topology surface; inherits the surrounding wiki theme when present. */
+.arch-graph-host {
+  color-scheme: light dark;
+  --ag-bg: var(--bg, #f5f6f3);
+  --ag-fg: var(--fg, #1b2124);
+  --ag-muted: var(--muted, #566267);
+  --ag-line: var(--border, #d8ddd7);
+  --ag-surface: var(--surface, #fff);
+  --ag-secondary: var(--surface-2, #eceee9);
+  --ag-accent: var(--accent, #5645ad);
+  --ag-accent-bg: var(--accent-bg, #ece9fa);
+  --ag-ok: var(--ok, #1b7448);
+  --ag-warn: var(--warn, #85560a);
+  --ag-mark: var(--mark, #fde68a);
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 1.5rem;
+  border: 1px solid var(--ag-line);
+  border-radius: 10px;
+  background: var(--ag-bg);
+  color: var(--ag-fg);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+@media (prefers-color-scheme: dark) {
+  .arch-graph-host {
+    --ag-bg: var(--bg, #13161a);
+    --ag-fg: var(--fg, #e4e8e7);
+    --ag-muted: var(--muted, #97a3a8);
+    --ag-line: var(--border, #2b3238);
+    --ag-surface: var(--surface, #1a1e23);
+    --ag-secondary: var(--surface-2, #22272d);
+    --ag-accent: var(--accent, #aea1ff);
+    --ag-accent-bg: var(--accent-bg, #272250);
+    --ag-ok: var(--ok, #62d195);
+    --ag-warn: var(--warn, #eab75e);
+    --ag-mark: var(--mark, #6b5a12);
+  }
+}
+.arch-graph-host *, .arch-graph-host *::before, .arch-graph-host *::after { box-sizing: border-box; }
+.arch-graph-host [hidden] { display: none !important; }
+.arch-graph-host :focus-visible { outline: 3px solid var(--ag-accent); outline-offset: 3px; }
+.arch-graph-host button, .arch-graph-host input, .arch-graph-host select {
+  min-height: 2.75rem;
+  max-width: 100%;
+  border: 1px solid var(--ag-line);
+  border-radius: 6px;
+  background: var(--ag-surface);
+  color: var(--ag-fg);
+  padding: .4rem .65rem;
+  font: inherit;
+}
+.arch-graph-host button { cursor: pointer; touch-action: manipulation; }
+.arch-graph-host button:hover { border-color: var(--ag-accent); }
+.arch-graph-host a { color: var(--ag-accent); }
+.arch-graph-heading { display: flex; align-items: center; justify-content: space-between; gap: .7rem; padding: .8rem; }
+.arch-graph-heading strong { font-size: 1.1rem; min-width: 0; }
+.arch-graph-heading button { flex-shrink: 0; }
+.arch-graph-subtitle { margin: 0 .8rem .8rem; color: var(--ag-muted); font-size: .875rem; }
+.arch-graph-controls { padding: 0 .8rem; }
+.arch-graph-toolbar, .arch-graph-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.arch-graph-toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; min-width: 0; }
+.arch-graph-search { flex: 1 1 15rem; }
+.arch-graph-search input { width: 100%; min-width: 0; flex: 1 1 10rem; }
+.arch-graph-filters { margin-top: .7rem; align-items: flex-start; }
+.arch-graph-filters fieldset { min-width: 0; max-width: 100%; margin: 0; padding: .2rem .45rem .45rem; border: 1px solid var(--ag-line); border-radius: 6px; }
+.arch-graph-filters legend { padding: 0 .2rem; color: var(--ag-muted); font-size: .8rem; }
+.arch-graph-filters .arch-graph-chip { min-height: 2.3rem; margin: .15rem; font-size: .8rem; }
+.arch-graph-chip[aria-pressed="true"] { background: var(--ag-accent-bg); border-color: var(--ag-accent); }
+.arch-graph-chip[aria-pressed="false"] { opacity: .65; text-decoration: line-through; }
+.arch-graph-chip.arch-style-dashed { border-style: dashed; }
+.arch-graph-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; padding: 0; margin: .75rem 0; list-style: none; font-size: .8rem; }
+.arch-graph-legend li::before { content: ""; display: inline-block; width: .65rem; height: .65rem; margin-right: .35rem; border-radius: 50%; background: var(--ag-tone, var(--ag-fg)); }
+.arch-graph-help { margin: .6rem 0; color: var(--ag-muted); font-size: .75rem; }
+.arch-graph-status { margin: .5rem .8rem; font-size: .8rem; color: var(--ag-muted); min-height: 1.5em; }
+.arch-graph-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(13rem, 28%); border-top: 1px solid var(--ag-line); }
+.arch-graph-canvas { min-width: 0; height: 34rem; background: var(--ag-surface); overflow: hidden; border-radius: 0 0 0 10px; }
+.arch-graph-canvas > svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; }
+.arch-graph-canvas.is-dragging > svg { cursor: grabbing; }
+.arch-lane rect { fill: var(--ag-secondary); stroke: var(--ag-line); }
+.arch-lane text { fill: var(--ag-muted); font-size: 13px; font-weight: 650; }
+.arch-edge { fill: none; stroke: var(--ag-muted); stroke-width: 1.3; opacity: .6; }
+.arch-edge.arch-style-dashed { stroke-dasharray: 6 4; }
+.arch-arrow { fill: var(--ag-muted); }
+.arch-edge.is-active { stroke: var(--ag-accent); stroke-width: 2.2; opacity: 1; }
+.arch-tone-accent { --ag-tone: var(--ag-accent); }
+.arch-tone-default { --ag-tone: var(--ag-fg); }
+.arch-tone-muted { --ag-tone: var(--ag-muted); }
+.arch-tone-ok { --ag-tone: var(--ag-ok); }
+.arch-tone-warn { --ag-tone: var(--ag-warn); }
+.arch-node { cursor: pointer; }
+.arch-node rect { fill: var(--ag-surface); stroke: var(--ag-tone, var(--ag-fg)); stroke-width: 1.5; }
+.arch-node text { fill: var(--ag-fg); font-family: var(--font-sans, system-ui, sans-serif); pointer-events: none; }
+.arch-node-label { font-size: 13px; font-weight: 650; }
+.arch-node .arch-node-subtitle, .arch-node .arch-node-status { font-size: 10px; fill: var(--ag-muted); }
+.arch-node:hover rect, .arch-node:focus-visible rect { stroke: var(--ag-accent); stroke-width: 3; }
+.arch-node.is-selected rect { stroke: var(--ag-accent); stroke-width: 4; fill: var(--ag-accent-bg); }
+.arch-node.is-match rect { fill: var(--ag-mark); stroke-width: 3; }
+.arch-node.is-dimmed { opacity: .25; }
+.arch-edge.is-dimmed { opacity: .08; }
+.arch-node:focus-visible, .arch-node:hover { opacity: 1; }
+.arch-graph-inspector { min-width: 0; padding: .8rem; max-height: 34rem; overflow: auto; border-left: 1px solid var(--ag-line); }
+.arch-graph-inspector h3, .arch-graph-inspector h4 { margin: .3rem 0 .7rem; font-size: 1rem; }
+.arch-graph-inspector h4 { margin-top: 1.2rem; font-size: .85rem; }
+.arch-graph-inspector p { margin: .6rem 0; font-size: .85rem; }
+.arch-status-badge { display: inline-block; padding: .1rem .4rem; border: 1px solid var(--ag-line); border-radius: 4px; font-size: .75rem; }
+.arch-graph-links { display: flex; flex-wrap: wrap; gap: .5rem; }
+.arch-graph-metrics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .3rem .6rem; font-size: .8rem; }
+.arch-graph-metrics dt { color: var(--ag-muted); }
+.arch-graph-metrics dd { margin: 0; }
+.arch-graph-inspector details { margin-top: .7rem; font-size: .8rem; }
+.arch-graph-inspector summary, .arch-graph-fallback > summary, .arch-graph-notices > summary { cursor: pointer; }
+.arch-graph-inspector pre { max-width: 100%; max-height: 20rem; overflow: auto; white-space: pre-wrap; word-break: break-word; padding: .4rem; background: var(--ag-secondary); font-size: .75rem; }
+.arch-graph-relations { list-style: none; margin: 0; padding: 0; font-size: .75rem; }
+.arch-graph-relations li { margin-bottom: .75rem; }
+.arch-graph-relations button { min-height: 2.2rem; padding: .25rem .4rem; text-align: left; }
+.arch-graph-relations code { display: block; margin-top: .3rem; overflow-wrap: anywhere; font-size: .7rem; }
+.arch-graph-fallback { min-width: 0; padding: .8rem; }
+.arch-graph-fallback .table-wrap { max-width: 100%; overflow: auto; }
+.arch-graph-fallback table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.arch-graph-fallback th, .arch-graph-fallback td { padding: .5rem; border: 1px solid var(--ag-line); text-align: left; overflow-wrap: anywhere; }
+.arch-graph-fallback caption { padding-block: .5rem; text-align: left; font-weight: 650; }
+.arch-graph-notices { margin: .7rem 0; font-size: .8rem; }
+@media (max-width: 899.98px) {
+  .arch-graph-workspace { grid-template-columns: minmax(0, 1fr); }
+  .arch-graph-canvas { height: 26rem; border-radius: 0; }
+  .arch-graph-inspector { max-height: 26rem; border-left: 0; border-top: 1px solid var(--ag-line); }
+  .arch-graph-heading { align-items: flex-start; }
+  .arch-graph-toolbar { align-items: stretch; }
+  .arch-graph-toolbar label, .arch-graph-toolbar select { width: 100%; }
+  .arch-graph-filters { display: block; }
+  .arch-graph-filters fieldset { margin-top: .4rem; }
+}

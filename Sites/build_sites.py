@@ -13,10 +13,13 @@ import sys
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
+from collections.abc import Mapping
+
+from operationkit.arch_graph import ArchGraph, build_operation_graph, parse_js_assignment
 from operationkit.sites import PublishedSite
 from operationkit.wiki import (
-    ASSETS, BuildError, DiagramRenderer, SpecificationExtension, WikiConfig,
-    build as build_wiki, export_sources, load_data,
+    ASSETS, GRAPH_ASSETS, BuildError, DiagramRenderer, SpecificationExtension, WikiConfig,
+    build as build_wiki, export_sources, graph_fallback, load_data,
 )
 from site_checks import Parsed, REMOTE_JS, SCHEME, css_loads_remote
 
@@ -84,6 +87,48 @@ def load_adapter(operation_id: str, *, required: bool = False):
     return _load_module(operation_id, "_adapter.py", "extension")
 
 
+def load_graphs(operation_id: str, requested: object) -> dict:
+    """Only allow named owner builders or the zero-code generic graph."""
+    if (not isinstance(requested, list)
+            or any(not isinstance(name, str) or not name.strip() for name in requested)
+            or len(requested) != len(set(requested))):
+        raise BuildError(f"{operation_id}: invalid graph list")
+    if not requested:
+        return {}
+    adapter = load_adapter(operation_id)
+    available = getattr(adapter, "GRAPHS", {})
+    enrich = getattr(adapter, "enrich_graph", None)
+    if not isinstance(available, Mapping) or (enrich is not None and not callable(enrich)):
+        raise BuildError(f"{operation_id}: invalid graph adapter")
+
+    def additive(config, data):
+        graph = build_operation_graph(config, data)
+        result = enrich(graph, config, data)
+        if not isinstance(result, ArchGraph):
+            raise BuildError(f"{operation_id}: enrich_graph must return ArchGraph")
+        result.validate()
+        for field in ("lanes", "node_kinds", "edge_kinds", "nodes", "edges"):
+            records = {record.id: record for record in getattr(result, field)}
+            if any(records.get(record.id) != record for record in getattr(graph, field)):
+                raise BuildError(f"{operation_id}: enrich_graph must be additive ({field})")
+        return result
+
+    builders = {}
+    for name in requested:
+        if name in available:
+            builder = available[name]
+        elif callable(enrich):
+            builder = additive
+        elif name == "auto":
+            builder = build_operation_graph
+        else:
+            raise BuildError(f"{operation_id}: unknown graph {name}")
+        if not callable(builder):
+            raise BuildError(f"{operation_id}: invalid graph builder {name}")
+        builders[name] = builder
+    return builders
+
+
 def load_manifest() -> dict:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     if manifest.get("schema_version") != 1:
@@ -123,6 +168,7 @@ def validate_entry(entry: dict, operation_id: str) -> dict:
             raise BuildError(f"runtime/private files are not public source: {relative}")
     wiki = entry["wiki"]
     load_diagrams(operation_id, wiki.get("diagrams", []))
+    load_graphs(operation_id, wiki.get("graphs", []))
     if wiki.get("extension"):
         load_adapter(operation_id, required=True)
     return entry
@@ -155,6 +201,7 @@ def configuration(entry: dict, repo_root: Path) -> WikiConfig:
         source_base=wiki.get("source_base", "."), extension=extension,
         diagrams=load_diagrams(operation_id, wiki.get("diagrams", [])),
         purpose_map=tuple(wiki.get("purpose_map", [])),
+        graphs=load_graphs(operation_id, wiki.get("graphs", [])),
     )
 
 
@@ -162,15 +209,15 @@ def esc(value: str) -> str:
     return html.escape(value, quote=True)
 
 
-def page(title: str, body: str, prefix: str = "") -> bytes:
+def page(title: str, body: str, prefix: str = "", *, head: str = "", scripts: str = "") -> bytes:
     return f'''<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark"><meta name="theme-color" content="#f5f6f3">
-<title>{esc(title)}</title><link rel="stylesheet" href="{prefix}assets/wiki.css"><link rel="stylesheet" href="{prefix}assets/site.css"></head>
+<title>{esc(title)}</title><link rel="stylesheet" href="{prefix}assets/wiki.css"><link rel="stylesheet" href="{prefix}assets/site.css">{head}</head>
 <body class="wiki site"><a class="skip" href="#content">본문으로</a>
 <header class="site-header"><a href="{prefix}index.html" translate="no">AgentFabric</a><span>Operation이 소유하는 설명과 근거</span></header>
 <main id="content" class="site-main">{body}</main>
-<footer class="site-footer">정적 설명 사이트입니다. 실행 중인 서비스의 성공이나 배포 상태를 표시하지 않습니다.</footer></body></html>
+<footer class="site-footer">정적 설명 사이트입니다. 실행 중인 서비스의 성공이나 배포 상태를 표시하지 않습니다.</footer>{scripts}</body></html>
 '''.encode("utf-8")
 
 
@@ -210,8 +257,10 @@ def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, byte
         raise BuildError(f"Operation is not registered: {operation}")
     selected = [operation] if operation else registered
     rows = []
+    entries = []
     for operation_id in selected:
         entry = load_entry(operation_id)
+        entries.append(entry)
         rows.append(f'<tr><th scope="row"><a href="{operation_id}/index.html" translate="no">{esc(entry["title"])}</a></th>'
                     f'<td>{esc(entry["summary"])}</td><td><a href="{operation_id}/wiki/index.html">기술 위키</a></td></tr>')
         config = configuration(entry, repo_root)
@@ -226,9 +275,26 @@ def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, byte
                      for relative, owner in sorted(owners.items()) if owner == base}
         outputs[f"{base}/{EXPORT_MANIFEST}"] = (json.dumps({"version": 1, "files": published}, ensure_ascii=False, indent=2) + "\n").encode()
     if operation is not None:
+        _admit_graph_outputs(outputs)
         return outputs, owners, configs
+    # Lazy import is deliberate: scoped publication never even imports the hub collector.
+    from _hub_graph import build_hub_graph
+    graph = build_hub_graph(repo_root, manifest, entries)
+    architecture = '''<nav class="breadcrumb" aria-label="위치"><a href="index.html">AgentFabric</a> › <span aria-current="page">구조 지도</span></nav>
+<h1>구조 지도</h1><p>공개 소스의 정적 구조와 의존 관계입니다. 실행 상태나 배포 성공을 뜻하지 않습니다. 노드를 선택해 근거를 읽거나 표로 보세요.</p>'''
+    architecture += '<section class="arch-graph-host" aria-label="구조 지도">' + graph_fallback(graph, id_prefix="hub-graph") + '</section>'
+    add("architecture.html", page("구조 지도 · AgentFabric", architecture,
+        head='<link rel="stylesheet" href="assets/arch-graph.css">',
+        scripts='<script src="assets/arch-graph-data.js"></script><script src="assets/arch-graph.js"></script>'), "agentfabric")
+    for name in ("arch-graph.css", "arch-graph.js"):
+        add(f"assets/{name}", (GRAPH_ASSETS / name).read_bytes(), "agentfabric")
+    payload = graph.to_js_assignment("AGENTFABRIC_ARCH_GRAPH").encode("utf-8")
+    if len(payload) >= 100000:
+        raise BuildError("hub architecture graph must be smaller than 100 KB")
+    add("assets/arch-graph-data.js", payload, "agentfabric")
     body = '''<h1>무엇을 만드는지,<br>코드가 어떻게 이어지는지.</h1>
 <p class="lead">AgentFabric은 각자의 목적과 권한을 가진 Operation이 함께 일하는 환경입니다. 여기서는 실행 버튼 대신, 목적에서 실제 구현까지 이어지는 길을 읽습니다.</p>
+<p class="entry-link"><a href="architecture.html">전체 구조 지도와 코드 의존 관계 읽기</a></p>
 <h2>Operation을 고르세요</h2><div class="table-wrap"><table class="operation-index"><thead><tr><th>Operation</th><th>무엇을 하나요</th><th>처음 읽을 곳</th></tr></thead><tbody>''' + "".join(rows) + '''</tbody></table></div>
 <h2>같은 사이트, 다른 소유자</h2><p>각 Operation은 자신의 설명과 공개 근거를 책임집니다. 기술 위키는 모두 제공하고, 사용 화면·상태 화면·콘솔은 실제 구현과 연결이 있을 때만 추가합니다.</p>
 <p>페이지의 “구현됨”은 코드의 범위를 뜻합니다. 실행 중·전달 성공·검토 완료는 각 Operation의 별도 근거가 있어야 합니다. 이 사이트는 비공개 tailnet 열람을 위한 정적 문서이며, 인터넷 공개나 서비스 기동을 자동으로 설정하지 않습니다.</p>'''
@@ -238,12 +304,27 @@ def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, byte
     published = {relative: {"owner": owner, "sha256": hashlib.sha256(outputs[relative]).hexdigest()}
                  for relative, owner in sorted(owners.items()) if owner == "agentfabric"}
     outputs[EXPORT_MANIFEST] = (json.dumps({"version": 1, "operations": registered, "files": published}, ensure_ascii=False, indent=2) + "\n").encode()
+    _admit_graph_outputs(outputs)
     return outputs, owners, configs
 
 
-def _inspect_asset(relative: str, content: bytes, parsed: dict[str, Parsed]) -> list[str]:
+def _inspect_asset(relative: str, content: bytes, parsed: dict[str, Parsed], graphs: dict | None = None) -> list[str]:
     failures = []
-    if relative.endswith(".html"):
+    if relative.endswith("/arch-graph-data.js"):
+        try:
+            hub = relative == "assets/arch-graph-data.js"
+            if not hub and not re.fullmatch(r"[a-z][a-z0-9-]*/wiki/assets/arch-graph-data\.js", relative):
+                raise ValueError("invalid graph publication location")
+            payload = parse_js_assignment(content.decode("utf-8"),
+                "AGENTFABRIC_ARCH_GRAPH" if hub else "OPERATION_ARCH_GRAPHS")
+            if not hub and (not payload or any(not key.strip() for key in payload)):
+                raise ValueError("graph names must be nonempty")
+            decoded = [ArchGraph.from_dict(value) for value in ([payload] if hub else payload.values())]
+            if graphs is not None:
+                graphs[relative] = decoded
+        except (ValueError, TypeError) as error:
+            failures.append(f"{relative}: invalid graph data: {error}")
+    elif relative.endswith(".html"):
         parser = Parsed()
         parser.feed(content.decode("utf-8"))
         parsed[relative] = parser
@@ -254,8 +335,44 @@ def _inspect_asset(relative: str, content: bytes, parsed: dict[str, Parsed]) -> 
     return failures
 
 
-def _validate_html_documents(parsed: dict[str, Parsed], available: set[str] | dict[str, bytes]) -> list[str]:
+def _validate_graph_links(graphs: dict, parsed: dict[str, Parsed], available: set[str] | dict[str, bytes]) -> list[str]:
     failures = []
+    for relative, records in graphs.items():
+        # Payload URLs are page-relative, NEVER relative to the assets directory.
+        base = "" if relative == "assets/arch-graph-data.js" else relative.removesuffix("assets/arch-graph-data.js")
+        for graph in records:
+            for node in graph.nodes:
+                for url in node.links.values():
+                    path, _, anchor = url.partition("#")
+                    target = posixpath.normpath(posixpath.join(base, unquote(path)))
+                    if target not in available or target == EXPORT_MANIFEST or target.endswith("/" + EXPORT_MANIFEST):
+                        failures.append(f"{relative}: graph {node.id}: unpublished target {url}")
+                        continue
+                    if anchor:
+                        if target not in parsed:
+                            content = available[target] if isinstance(available, dict) else bounded(ROOT, target).read_bytes()
+                            if target.endswith(".html"):
+                                parser = Parsed()
+                                parser.feed(content.decode("utf-8"))
+                                parsed[target] = parser
+                        if target not in parsed or unquote(anchor) not in parsed[target].ids:
+                            failures.append(f"{relative}: graph {node.id}: missing anchor {url}")
+    return failures
+
+
+def _admit_graph_outputs(outputs: dict[str, bytes]) -> None:
+    graphs = {}
+    failures = []
+    for relative, content in outputs.items():
+        if relative.endswith("/arch-graph-data.js"):
+            failures.extend(_inspect_asset(relative, content, {}, graphs))
+    failures.extend(_validate_graph_links(graphs, {}, outputs))
+    if failures:
+        raise BuildError("\n".join(failures))
+
+
+def _validate_html_documents(parsed: dict[str, Parsed], available: set[str] | dict[str, bytes], graphs: dict | None = None) -> list[str]:
+    failures = _validate_graph_links(graphs or {}, parsed, available)
     for relative, parser in parsed.items():
         failures.extend(f"{relative}: {v}" for v in parser.violations)
         failures.extend(f"{relative}: duplicate id {v}" for v in parser.duplicate_ids)
@@ -304,6 +421,7 @@ def check_published(operation: str | None = None) -> tuple[list[str], int, list[
         expected.update(files)
 
     parsed: dict[str, Parsed] = {}
+    graphs = {}
     for relative, record in sorted(expected.items()):
         path = bounded(ROOT, relative)
         if not path.is_file():
@@ -313,15 +431,16 @@ def check_published(operation: str | None = None) -> tuple[list[str], int, list[
         digest = record.get("sha256")
         if not isinstance(digest, str) or hashlib.sha256(content).hexdigest() != digest:
             failures.append(f"{relative}: sha256 mismatch against export manifest")
-        failures.extend(_inspect_asset(relative, content, parsed))
+        failures.extend(_inspect_asset(relative, content, parsed, graphs))
 
-    failures.extend(_validate_html_documents(parsed, set(site.files)))
+    failures.extend(_validate_html_documents(parsed, set(site.files), graphs))
     return failures, len(expected), selected
 
 
 def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
     failures = []
     parsed: dict[str, Parsed] = {}
+    graphs = {}
     available = dict(outputs)
     root_manifest = ROOT / EXPORT_MANIFEST
     if EXPORT_MANIFEST not in outputs and root_manifest.is_file():
@@ -333,8 +452,8 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
         path = bounded(ROOT, relative)
         if not path.is_file() or path.read_bytes() != content:
             failures.append(f"{relative}: missing or stale (run make build)")
-        failures.extend(_inspect_asset(relative, content, parsed))
-    failures.extend(_validate_html_documents(parsed, available))
+        failures.extend(_inspect_asset(relative, content, parsed, graphs))
+    failures.extend(_validate_html_documents(parsed, available, graphs))
     for config in configs:
         if config.extension is None:
             continue
