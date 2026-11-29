@@ -195,6 +195,10 @@ def test_NTF_5_unknown_model_step_never_alerts_but_unknown_vault_effect_does(mak
 def test_unknown_actions_cancellations_and_commit_phases_alert_once(make_kos):
     sent = []
     kos = make_kos(notifier=sent.append)
+    for work_id in ("action-work", "cancelled-work", "commit-work", "recovered-work"):
+        kos.owner.store.put("works", work_id, {
+            "work_id": work_id, "status": "unknown", "workspec": {"command": "index.embed"},
+        })
     unknown_ids = {
         kos.owner.add_unknown(kind, ref)
         for kind, ref in (
@@ -211,6 +215,111 @@ def test_unknown_actions_cancellations_and_commit_phases_alert_once(make_kos):
     alerts = [n for n in sent if n["kind"] == "alert"]
     assert len(alerts) == len(unknown_ids)
     assert {notice["item_id"] for notice in alerts} == expected
+    assert all("자동 임베딩" in notice["title"] for notice in alerts)
+    assert all(notice["links"].count(kos.owner.config.endpoint + "/#unknowns") == 1 for notice in alerts)
+    digest(kos)
+    assert [notice for notice in sent if notice["kind"] == "alert"] == alerts
+
+
+def test_unknown_digest_groups_command_labels_with_one_unknowns_link(make_kos, clock):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    for command, count in (("index.embed", 10), ("organize.auto", 6), ("digest.run", 3)):
+        work_id = "work-" + command.replace(".", "-")
+        kos.owner.store.put("works", work_id, {
+            "work_id": work_id, "status": "unknown", "workspec": {"command": command},
+        })
+        for _ in range(count):
+            kos.owner.add_unknown("runtime_phase", {"work_id": work_id, "phases": ["s0.compose"]})
+    for index in range(2):
+        kos.owner.add_unknown("notice", {"notice_id": f"notice-unconfirmed-{index}"})
+
+    first = digest(kos)
+    clock.advance(days=1)
+    second = digest(kos)
+    assert first["outcome"]["counts"]["attention"] == second["outcome"]["counts"]["attention"] == 21
+    assert len(sent) == 2 and all(notice["kind"] == "digest" for notice in sent)
+    for notice in sent:
+        attention_lines = [line for line in notice["lines"] if line.startswith("확인 필요:")]
+        assert len(attention_lines) == 1
+        line = attention_lines[0]
+        for label, count in (("자동 임베딩", 10), ("자동 정리", 6), ("검토 요약", 3), ("알림 전송", 2)):
+            assert f"{label} {count}" in line
+            assert line.count(label) == 1
+        assert "Unknown effect outcome" not in line
+        assert notice["links"].count(kos.owner.config.endpoint + "/#unknowns") == 1
+
+    status, repeated = kos.post("/api/requests", {
+        "request_id": second["request_id"], "command": "digest.run", "params": {}, "actor": "schedule/digest",
+    })
+    assert status == 200 and repeated == second and len(sent) == 2
+
+
+def test_unknown_digest_keeps_distinct_kinds_for_the_same_command(make_kos):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    kos.owner.store.put("requests", "request-shared-command", {
+        "request_id": "request-shared-command", "command": "index.embed", "status": "unknown",
+    })
+    for kind in ("runtime_phase", "runtime_phase", "request"):
+        kos.owner.add_unknown(kind, {"request_id": "request-shared-command", "phases": ["s0.compose"]})
+    items = [item for item in kos.get("/api/attention")[1] if item["kind"] == "unknown"]
+    assert len({item["title"] for item in items}) == 2
+    assert all("자동 임베딩" in item["title"] for item in items)
+
+    receipt = digest(kos)
+    assert receipt["outcome"]["counts"]["attention"] == 3
+    [notice] = sent
+    line = next(line for line in notice["lines"] if line.startswith("확인 필요:"))
+    assert "자동 임베딩 2" in line and "요청 자동 임베딩 1" in line
+    assert "자동 임베딩 3" not in line
+    assert notice["links"].count(kos.owner.config.endpoint + "/#unknowns") == 1
+
+
+def test_grouped_unknown_digest_keeps_privacy_and_literal_unknown_command(make_kos, vault):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    kos.owner.store.put("requests", "request-custom", {
+        "request_id": "request-custom", "command": "future.custom-command", "status": "unknown",
+    })
+    for title, policy in (("Allowed", "approve"), ("Forbidden", "deny"), ("Local", "local_only")):
+        path = f"40_Knowledge/Ideas/{title}.md"
+        vault.write(path, conforming_note("idea", "seed", policy=policy, body=f"{title} body must not leave.\n"))
+        kos.owner.add_unknown("request", {"request_id": "request-custom", "path": path})
+    resolved_id = kos.owner.add_unknown("request", {"request_id": "request-custom"})
+    kos.owner.store.update("unknowns", resolved_id, lambda record: record.update(resolution="confirmed"))
+
+    receipt = digest(kos)
+    assert receipt["outcome"]["counts"]["attention"] == 1
+    [notice] = sent
+    line = next(line for line in notice["lines"] if line.startswith("확인 필요:"))
+    assert "future.custom-command 1" in line and line.count("future.custom-command") == 1
+    assert notice["links"].count(kos.owner.config.endpoint + "/#unknowns") == 1
+    payload = json.dumps(sent, ensure_ascii=False)
+    assert "Forbidden" not in payload and "Local" not in payload and "body must not leave" not in payload
+
+
+def test_grouped_unknown_digest_preserves_conflict_duplicate_and_invalid_yaml(make_kos, vault):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    vault.write("40_Knowledge/Ideas/Conflict.md", conforming_note(
+        "idea", "seed", body="<<<<<<< ours\nA\n=======\nB\n>>>>>>> theirs\n"))
+    vault.write("40_Knowledge/Ideas/Broken.md", "---\ntitle: [broken\n---\n")
+    twin = conforming_note("idea", "seed")
+    for name in ("Twin A", "Twin B"):
+        vault.write(f"40_Knowledge/Ideas/{name}.md", twin)
+    kos.owner.add_unknown("notice", {"notice_id": "notice-unconfirmed"})
+
+    receipt = digest(kos)
+    assert receipt["outcome"]["counts"]["attention"] == 4
+    [notice] = [notice for notice in sent if notice["kind"] == "digest"]
+    line = next(line for line in notice["lines"] if line.startswith("확인 필요:"))
+    assert "conflict: Conflict" in line
+    assert "duplicate id: Twin A, Twin B" in line
+    assert "invalid yaml: Broken" in line
+    assert "알림 전송 1" in line
+    assert notice["links"].count(kos.owner.config.endpoint + "/#unknowns") == 1
+    assert any(link.startswith("obsidian://") for link in notice["links"])
 
 
 def test_retired_policy_is_hidden_but_confidential_approve_title_may_leave(make_kos, vault):

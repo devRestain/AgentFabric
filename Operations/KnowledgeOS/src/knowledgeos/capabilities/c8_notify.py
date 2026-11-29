@@ -5,13 +5,14 @@ from __future__ import annotations
 import logging
 import subprocess
 import threading
+from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
-from ..capabilities import Registry, WorkDraft
-from ..policy import approved, effective
 from operationkit.canonical import canonical, digest
 
+from ..capabilities import Registry, WorkDraft
+from ..policy import approved, effective
 from ..util import iso
 from .c5_stewardship import attention, check, lifecycle_targets
 
@@ -78,7 +79,10 @@ def alert_scan(owner) -> None:
             if item["paths"] and not notes:
                 continue
             titles = ", ".join(title for title, _ in notes)
-            title = f"{item['kind'].replace('_', ' ').capitalize()}: {titles or item['title']}"
+            subject = titles or item["title"]
+            if item["kind"] == "unknown":
+                subject = item["title"] + (f": {titles}" if titles else "")
+            title = f"{item['kind'].replace('_', ' ').capitalize()}: {subject}"
             links = [link for _, link in notes] or [console_link(owner, "unknowns")]
             # Claim before delivery, including unknown delivery. It is never retransmitted.
             owner.store.put("alerts", key, {"item_id": item["item_id"], "at": iso(owner.clock.now())})
@@ -140,18 +144,25 @@ def send_digest(owner, request_id: str) -> dict:
             lines.append(f"확인 대기 작업: {counts['pending']}")
             links.append(console_link(owner, "works"))
         decisions = []
+        unknown_groups = Counter()
         for item in items:
             if item["kind"] not in ("conflict", "duplicate_id", "invalid_yaml", "unknown"):
                 continue
             shared = _shareable(owner, item["paths"])
             if item["paths"] and not shared:
                 continue
+            if item["kind"] == "unknown":
+                unknown_groups[(item["unknown_kind"], item["unknown_label"])] += 1
+                continue
             label = ", ".join(title for title, _ in shared) if shared else item["title"]
             decisions.append(f"{item['kind'].replace('_', ' ')}: {label}")
             links.extend(link for _, link in shared)
-        counts["attention"] = len(decisions)
+        counts["attention"] = len(decisions) + sum(unknown_groups.values())
+        decisions.extend(f"{label} {count}" for (_, label), count in sorted(unknown_groups.items()))
+        if unknown_groups:
+            links.append(console_link(owner, "unknowns"))
         if decisions:
-            lines.append(f"확인 필요: {len(decisions)} — " + "; ".join(decisions))
+            lines.append(f"확인 필요: {counts['attention']} — " + "; ".join(decisions))
         failed_jobs = sorted({item["job"] for item in items
                               if item["kind"] == "failed_job" and item["detail"] == "failed"})
         counts["failed_jobs"] = len(failed_jobs)
