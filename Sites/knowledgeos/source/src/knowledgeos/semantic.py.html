@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/semantic.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>5674aa467434c1bccac9a92bca0967627ff32337b96e20ec1ce5082618935ca6</code></p><pre><code>&quot;&quot;&quot;C3 semantic index: local Ollama embeddings, line-range chunks and cosine search.
+<p>SHA-256 <code>84d79cf581ce8bf4292e3a7de7e0824dbf3892e73e8778595241e7d8e1dfbe38</code></p><pre><code>&quot;&quot;&quot;C3 semantic index: local Ollama embeddings, line-range chunks and cosine search.
 
 The Owner calls Ollama directly over loopback HTTP (``POST /api/embed``); no gateway, no
 remote model. Vectors are derived, rebuildable data under ``&lt;State&gt;/semantic/``:
@@ -29,7 +29,6 @@ import json
 import logging
 import re
 import threading
-import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -39,13 +38,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import numpy as np
+from operationkit.canonical import canonical, sha256
 
+from . import runtime_clock
 from .catalog import Catalog
 from .config import ConfigError, OwnerConfig
 from .notes import Note
 from .search import Doc, SemanticHit, SemanticUnavailable
-from operationkit.canonical import canonical, sha256
-
 from .util import atomic_write
 from .vault import PROPOSALS_DIR, SYSTEM_ROOT
 
@@ -455,7 +454,7 @@ class SemanticStore:
         allowed: Callable[[str], bool],
         guard: Callable[[], None],
     ) -&gt; dict[str, Any]:
-        &quot;&quot;&quot;Drop ``remove``, then embed ``notes`` in order until ``deadline`` (``time.monotonic``).
+        &quot;&quot;&quot;Drop ``remove``, then embed ``notes`` until the suspend-inclusive ``deadline``.
 
         ``allowed`` re-checks a note&#x27;s current eligibility immediately before anything is sent;
         a note that is no longer eligible is dropped and never sent. The first embedding failure
@@ -470,6 +469,7 @@ class SemanticStore:
             since = 0
             try:
                 for path in remove:
+                    guard()
                     if self._drop(path):
                         counts[&quot;removed&quot;] += 1
                         dirty = True
@@ -483,7 +483,7 @@ class SemanticStore:
                     if self._is_current(note.path, note.sha):
                         counts[&quot;unchanged&quot;] += 1
                         continue
-                    if time.monotonic() &gt;= deadline:
+                    if runtime_clock.awake_clock() &gt;= deadline:
                         counts[&quot;pending&quot;] = len(notes) - index
                         break
                     try:
@@ -494,17 +494,29 @@ class SemanticStore:
                     if vectors is None:
                         counts[&quot;pending&quot;] = len(notes) - index
                         break
+                    # A synchronous provider call can return after Temporal has timed out.
+                    guard()
                     self._commit(note, vectors)
                     counts[&quot;embedded&quot;] += 1
                     dirty = True
                     since += 1
                     if since &gt;= CHECKPOINT_NOTES:
-                        self._persist()
+                        self._persist(guard)
                         since = 0
                         dirty = False
+            except BaseException:
+                # Never let finally publish mutations after a fence. Reload only the last
+                # durable checkpoint; earlier persisted notes remain usable on the next run.
+                dirty = False
+                self._reload_checkpoint()
+                raise
             finally:
                 if dirty:
-                    self._persist()
+                    try:
+                        self._persist(guard)
+                    except BaseException:
+                        self._reload_checkpoint()
+                        raise
         return counts
 
     def _is_current(self, path: str, sha: str) -&gt; bool:
@@ -516,7 +528,7 @@ class SemanticStore:
         &quot;&quot;&quot;The note&#x27;s chunk vectors, or None when the deadline passes between requests.&quot;&quot;&quot;
         parts = []
         for start in range(0, len(note.texts), self.batch_size):
-            if parts and time.monotonic() &gt;= deadline:
+            if parts and runtime_clock.awake_clock() &gt;= deadline:
                 return None
             parts.append(self.client.embed(note.texts[start : start + self.batch_size]))
         if len({part.shape[1] for part in parts}) &gt; 1:
@@ -558,7 +570,16 @@ class SemanticStore:
             self._cached = None
             return True
 
-    def _persist(self) -&gt; None:
+    def _reload_checkpoint(self) -&gt; None:
+        with self._lock:
+            self._loaded = False
+            self._state_model = None
+            self._dim = None
+            self._entries.clear()
+            self._vectors.clear()
+            self._cached = None
+
+    def _persist(self, guard: Callable[[], None]) -&gt; None:
         &quot;&quot;&quot;Write the manifest atomically, then remove vector files it no longer names.&quot;&quot;&quot;
         with self._lock:
             manifest = {
@@ -570,9 +591,11 @@ class SemanticStore:
                 },
             }
             keep = {entry.file for entry in self._entries.values() if entry.file}
+        guard()
         atomic_write(self.root / MANIFEST, canonical(manifest) + b&quot;\n&quot;)
         directory = self.root / VECTORS
         if directory.is_dir():
             for file in directory.glob(&quot;*.npy&quot;):
                 if file.name not in keep:
+                    guard()
                     file.unlink(missing_ok=True)</code></pre></main></body></html>

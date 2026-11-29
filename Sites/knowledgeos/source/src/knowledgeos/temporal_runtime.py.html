@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/temporal_runtime.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e1c72d38edb541d7022a78dbe9db233e21f7691602fb28d63b3bf215c3fb9f77</code></p><pre><code>&quot;&quot;&quot;Operation-owned Temporal Worker and the pinned LangGraph registration inventory.
+<p>SHA-256 <code>60b5385875a5012dba961465a2f71e7a36cc25aeea03da4852392fdac477005e</code></p><pre><code>&quot;&quot;&quot;Operation-owned Temporal Worker and the pinned LangGraph registration inventory.
 
 Imported only by Engine.start(); read-only Owner/Core tools need no Temporal SDK import.
 &quot;&quot;&quot;
@@ -15,7 +15,6 @@ import asyncio
 import hashlib
 import itertools
 import threading
-import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -23,23 +22,33 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from operationkit.canonical import digest
 from temporalio import activity
+from temporalio.api.common.v1 import WorkflowExecution
+from temporalio.api.enums.v1 import PendingActivityState
+from temporalio.api.workflowservice.v1 import DescribeWorkflowExecutionRequest
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
+from . import runtime_clock
 from .capabilities import Done
 from .core_records import core_name
+from .runtime_clock import DispatchFenced
 from .temporal_workflow import ActionWorkflow, WorkWorkflow, topology
-from operationkit.canonical import digest
 
-# The Activity dispatch window, measured on this worker&#x27;s monotonic clock. The Temporal
+# The Activity dispatch window, measured on this worker&#x27;s suspend-inclusive clock. The Temporal
 # server&#x27;s clock (a container VM after host sleep) can lag the host by minutes, so its
 # ``started_time`` is never compared with the host wall clock.
 _WINDOW = threading.local()
 WINDOW_MARGIN_SECONDS = 1.0
+SERVER_FENCE_SECONDS = 1.0
+
+
+def awake_clock() -&gt; float:
+    return runtime_clock.awake_clock()
 
 
 def source_digest(distribution: str) -&gt; str:
@@ -157,7 +166,7 @@ class TemporalRuntime:
     def execute_phase(self, payload: dict[str, Any]) -&gt; dict[str, Any]:
         timeout = activity.info().start_to_close_timeout
         _WINDOW.deadline = (None if timeout is None
-                            else time.monotonic() + timeout.total_seconds() - WINDOW_MARGIN_SECONDS)
+                            else awake_clock() + timeout.total_seconds() - WINDOW_MARGIN_SECONDS)
         try:
             return self.engine.activity(payload)
         finally:
@@ -235,11 +244,33 @@ class TemporalRuntime:
             self._shutdown_task = asyncio.create_task(self.worker.shutdown())
         await self._shutdown_task
 
+    async def _activity_started(self, info) -&gt; bool:
+        response = await self.client.workflow_service.describe_workflow_execution(
+            DescribeWorkflowExecutionRequest(
+                namespace=self.namespace,
+                execution=WorkflowExecution(workflow_id=info.workflow_id, run_id=info.workflow_run_id)),
+            timeout=timedelta(seconds=SERVER_FENCE_SECONDS))
+        return any(p.activity_id == info.activity_id and p.attempt == info.attempt
+                   and p.state == PendingActivityState.PENDING_ACTIVITY_STATE_STARTED
+                   for p in response.pending_activities)
+
     def assert_activity_current(self) -&gt; None:
-        if activity.in_activity():
-            deadline = getattr(_WINDOW, &quot;deadline&quot;, None)
-            if activity.is_cancelled() or (deadline is not None and time.monotonic() &gt;= deadline):
-                raise RuntimeError(&quot;Activity dispatch window closed; stale effects/commits are fenced&quot;)
+        if not activity.in_activity():
+            return
+        deadline = getattr(_WINDOW, &quot;deadline&quot;, None)
+        if activity.is_cancelled() or (deadline is not None and awake_clock() &gt;= deadline):
+            raise DispatchFenced(&quot;Activity dispatch window closed; stale effects/commits are fenced&quot;)
+        # Heartbeat-free Activities cannot learn server timeouts from is_cancelled(). A bounded
+        # server read fences server-ahead clock jumps too. There remains a check/write race;
+        # this is not an atomic lease on the Vault or index.
+        future = asyncio.run_coroutine_threadsafe(self._activity_started(activity.info()), self._loop)
+        try:
+            current = future.result(timeout=SERVER_FENCE_SECONDS + 0.25)
+        except Exception as error:
+            future.cancel()
+            raise DispatchFenced(&quot;Activity server fence unavailable; no effect or commit admitted&quot;) from error
+        if not current or (deadline is not None and awake_clock() &gt;= deadline):
+            raise DispatchFenced(&quot;Activity is no longer STARTED on the server; stale effects/commits are fenced&quot;)
 
     def prepare_shutdown(self) -&gt; None:
         for work_id in tuple(self.generations):

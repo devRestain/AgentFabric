@@ -187,6 +187,7 @@
     "src/knowledgeos/proposals.py",
     "src/knowledgeos/role_questions.py",
     "src/knowledgeos/roles.py",
+    "src/knowledgeos/runtime_clock.py",
     "src/knowledgeos/scheduler.py",
     "src/knowledgeos/search.py",
     "src/knowledgeos/semantic.py",

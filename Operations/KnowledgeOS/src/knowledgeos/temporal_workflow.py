@@ -8,7 +8,7 @@ from typing import Any, TypedDict
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from langgraph.graph import END, START, StateGraph
@@ -27,13 +27,38 @@ class GraphState(TypedDict, total=False):
     remaining: dict[str, Any] | None
 
 
-async def phase(state: dict[str, Any], operation: str, **fields: Any) -> dict[str, Any]:
+async def phase(state: dict[str, Any], operation: str, *, temporal_activity_id: str | None = None,
+                **fields: Any) -> dict[str, Any]:
     return await workflow.execute_activity(
         "knowledgeos.phase", {**state, "operation": operation, **fields},
         start_to_close_timeout=timedelta(seconds=state["timeout"]),
         retry_policy=RetryPolicy(maximum_attempts=1),
-        activity_id=fields.get("phase_id", operation + "." + str(state.get("segment", 0))),
+        activity_id=temporal_activity_id or fields.get("phase_id", operation + "." + str(state.get("segment", 0))),
     )
+
+
+async def recover(state: dict[str, Any], operation: str, error: ActivityError,
+                  phase_id: str) -> dict[str, Any]:
+    # No original dispatch is retried. Busy recovery writes no intent and gets a unique
+    # Temporal ID on each try, while the Owner's eventual receipt keeps one stable phase ID.
+    deadline = workflow.now() + timedelta(seconds=state["timeout"] * 4)
+    delay = 0.25
+    for attempt in range(64):
+        abandon = workflow.now() >= deadline or attempt == 63
+        try:
+            return await phase(state, operation, error=str(error), failed_phase=error.activity_id,
+                               phase_id=phase_id, abandon=abandon,
+                               temporal_activity_id=f"{phase_id}.wait.{attempt}")
+        except ActivityError as busy:
+            if not (isinstance(busy.cause, ApplicationError) and busy.cause.type == "PhaseStillRunning"):
+                raise
+            if abandon:
+                raise
+            remaining = (deadline - workflow.now()).total_seconds()
+            if remaining > 0:
+                await workflow.sleep(min(delay, remaining))
+            delay = min(delay * 2, max(0.25, state["timeout"] / 4))
+    raise RuntimeError("unreachable recovery bound")
 
 
 def topology(steps: list[tuple[str, str]]) -> StateGraph:
@@ -144,7 +169,7 @@ class WorkWorkflow:
         except ActivityError as error:
             # A timed-out/crashed Activity may have dispatched an external effect. The Owner
             # resolves its durable intent; the Workflow never retries the invocation.
-            return await phase(state, "recover", error=str(error))
+            return await recover(state, "recover", error, "recover." + str(state.get("segment", 0)))
         self.stage = "settled"
         return await phase(state, "settle", done=done)
 
@@ -156,5 +181,4 @@ class ActionWorkflow:
         try:
             return await phase(state, "action", phase_id="action." + state["action_id"])
         except ActivityError as error:
-            return await phase(state, "recover_action", error=str(error),
-                               phase_id="recover_action." + state["action_id"])
+            return await recover(state, "recover_action", error, "recover_action." + state["action_id"])

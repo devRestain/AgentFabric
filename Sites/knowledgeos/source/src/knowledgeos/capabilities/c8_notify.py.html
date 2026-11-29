@@ -4,20 +4,21 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/capabilities/c8_notify.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>12859087e371a0fdbfc154f6fc6ffb39f164212ff7781923e48486db7c3c9646</code></p><pre><code>&quot;&quot;&quot;Privacy-filtered digest content, single-attempt delivery and change-driven alerts.&quot;&quot;&quot;
+<p>SHA-256 <code>03cef3cc6b1af5457a8c3e005f860ce85375c75cbf2c9d6f1543b5f1b4b4a287</code></p><pre><code>&quot;&quot;&quot;Privacy-filtered digest content, single-attempt delivery and change-driven alerts.&quot;&quot;&quot;
 
 from __future__ import annotations
 
 import logging
 import subprocess
 import threading
+from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
-from ..capabilities import Registry, WorkDraft
-from ..policy import approved, effective
 from operationkit.canonical import canonical, digest
 
+from ..capabilities import Registry, WorkDraft
+from ..policy import approved, effective
 from ..util import iso
 from .c5_stewardship import attention, check, lifecycle_targets
 
@@ -64,7 +65,7 @@ def _shareable(owner, paths):
     return result
 
 
-def alert_scan(owner) -&gt; None:
+def alert_scan(owner, *, guard=None) -&gt; None:
     &quot;&quot;&quot;Idempotent even when the observer and a digest encounter the same item.&quot;&quot;&quot;
     with owner.store.lock(&quot;C8.alerts&quot;):
         for item in attention(owner):
@@ -81,22 +82,36 @@ def alert_scan(owner) -&gt; None:
             if owner.store.get(&quot;alerts&quot;, key):
                 continue
             notes = _shareable(owner, item[&quot;paths&quot;])
-            if item[&quot;paths&quot;] and not notes:
+            if item[&quot;paths&quot;] and (
+                not notes or (item[&quot;kind&quot;] == &quot;unknown&quot; and len(notes) != len(item[&quot;paths&quot;]))
+            ):
                 continue
             titles = &quot;, &quot;.join(title for title, _ in notes)
-            title = f&quot;{item[&#x27;kind&#x27;].replace(&#x27;_&#x27;, &#x27; &#x27;).capitalize()}: {titles or item[&#x27;title&#x27;]}&quot;
+            subject = titles or item[&quot;title&quot;]
+            if item[&quot;kind&quot;] == &quot;unknown&quot;:
+                subject = item[&quot;title&quot;] + (f&quot;: {titles}&quot; if titles else &quot;&quot;)
+            title = f&quot;{item[&#x27;kind&#x27;].replace(&#x27;_&#x27;, &#x27; &#x27;).capitalize()}: {subject}&quot;
             links = [link for _, link in notes] or [console_link(owner, &quot;unknowns&quot;)]
             # Claim before delivery, including unknown delivery. It is never retransmitted.
+            if guard is not None:
+                guard()
             owner.store.put(&quot;alerts&quot;, key, {&quot;item_id&quot;: item[&quot;item_id&quot;], &quot;at&quot;: iso(owner.clock.now())})
+            try:
+                if guard is not None:
+                    guard()
+            except BaseException:
+                # No delivery was attempted; a later scan may still send this alert.
+                (owner.store.root / &quot;alerts&quot; / f&quot;{key}.json&quot;).unlink(missing_ok=True)
+                raise
             owner.post_notice(&quot;alert&quot;, title, links, item_id=item[&quot;item_id&quot;])
 
 
-def send_digest(owner, request_id: str) -&gt; dict:
+def send_digest(owner, request_id: str, *, guard=None) -&gt; dict:
     with owner.store.lock(&quot;C8.digest&quot;):
         existing = next((n for n in owner.notices() if n.get(&quot;item_id&quot;) == f&quot;digest/{request_id}&quot;), None)
         if existing:
             return {&quot;notice_id&quot;: existing[&quot;notice_id&quot;], &quot;counts&quot;: existing.get(&quot;counts&quot;, {})}
-        alert_scan(owner)
+        alert_scan(owner, guard=guard)
         previous = owner.store.get(&quot;digest&quot;, &quot;cursor&quot;) or {&quot;at&quot;: None}
         paths = {&quot;proposals&quot;: [], &quot;stale_proposals&quot;: [], &quot;reports&quot;: [],
                  &quot;inbox_older_3_days&quot;: [], &quot;revisit&quot;: []}
@@ -146,18 +161,27 @@ def send_digest(owner, request_id: str) -&gt; dict:
             lines.append(f&quot;확인 대기 작업: {counts[&#x27;pending&#x27;]}&quot;)
             links.append(console_link(owner, &quot;works&quot;))
         decisions = []
+        unknown_groups = Counter()
         for item in items:
             if item[&quot;kind&quot;] not in (&quot;conflict&quot;, &quot;duplicate_id&quot;, &quot;invalid_yaml&quot;, &quot;unknown&quot;):
                 continue
             shared = _shareable(owner, item[&quot;paths&quot;])
-            if item[&quot;paths&quot;] and not shared:
+            if item[&quot;paths&quot;] and (
+                not shared or (item[&quot;kind&quot;] == &quot;unknown&quot; and len(shared) != len(item[&quot;paths&quot;]))
+            ):
+                continue
+            if item[&quot;kind&quot;] == &quot;unknown&quot;:
+                unknown_groups[(item[&quot;unknown_kind&quot;], item[&quot;unknown_label&quot;])] += 1
                 continue
             label = &quot;, &quot;.join(title for title, _ in shared) if shared else item[&quot;title&quot;]
             decisions.append(f&quot;{item[&#x27;kind&#x27;].replace(&#x27;_&#x27;, &#x27; &#x27;)}: {label}&quot;)
             links.extend(link for _, link in shared)
-        counts[&quot;attention&quot;] = len(decisions)
+        counts[&quot;attention&quot;] = len(decisions) + sum(unknown_groups.values())
+        decisions.extend(f&quot;{label} {count}&quot; for (_, label), count in sorted(unknown_groups.items()))
+        if unknown_groups:
+            links.append(console_link(owner, &quot;unknowns&quot;))
         if decisions:
-            lines.append(f&quot;확인 필요: {len(decisions)} — &quot; + &quot;; &quot;.join(decisions))
+            lines.append(f&quot;확인 필요: {counts[&#x27;attention&#x27;]} — &quot; + &quot;; &quot;.join(decisions))
         failed_jobs = sorted({item[&quot;job&quot;] for item in items
                               if item[&quot;kind&quot;] == &quot;failed_job&quot; and item[&quot;detail&quot;] == &quot;failed&quot;})
         counts[&quot;failed_jobs&quot;] = len(failed_jobs)
@@ -167,9 +191,13 @@ def send_digest(owner, request_id: str) -&gt; dict:
             if failed_jobs:
                 lines.append(&quot;자동 작업 점검 필요: &quot; + &quot;, &quot;.join(failed_jobs))
             links.append(console_link(owner, &quot;attention&quot;))
+            if guard is not None:
+                guard()
             notice = owner.post_notice(&quot;digest&quot;, &quot;KnowledgeOS 검토 요약&quot;, list(dict.fromkeys(links)),
                                        item_id=f&quot;digest/{request_id}&quot;, lines=lines, counts=counts)
             notice_id = notice[&quot;notice_id&quot;]
+        if guard is not None:
+            guard()
         owner.store.put(&quot;digest&quot;, &quot;cursor&quot;, {&quot;at&quot;: iso(now)})
         return {&quot;notice_id&quot;: notice_id, &quot;counts&quot;: counts}
 
