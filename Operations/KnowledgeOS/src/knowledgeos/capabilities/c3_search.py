@@ -11,9 +11,9 @@ reports what is still pending; the next run continues.
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
+from .. import runtime_clock
 from ..capabilities import Done, Registry, WorkDraft
 from ..engine import EffectContext, StepContext
 from ..owner import Admission, Owner
@@ -128,7 +128,7 @@ def finish(ctx: EffectContext, artifact: dict[str, Any]) -> Done:
     counts = store.apply(
         pending,
         artifact["remove"],
-        deadline=time.monotonic() + _budget_seconds(owner, store),
+        deadline=runtime_clock.awake_clock() + _budget_seconds(owner, store),
         allowed=lambda path: _eligible_now(owner, path),
         guard=ctx._guard,
     )
