@@ -240,6 +240,25 @@ def test_unknown_attention_titles_resolve_command_from_work_or_request(kos, comm
     assert item["unknown_kind"] == "runtime_phase" and item["unknown_ref"] == ref
 
 
+def test_unknown_attention_prefers_korean_catalog_command_name(kos, monkeypatch):
+    original = kos.owner.catalog.command
+
+    def command(name):
+        declared = original(name)
+        if name == "index.embed":
+            capability, entry = declared
+            return capability, {**entry, "name": "카탈로그 임베딩"}
+        return declared
+
+    monkeypatch.setattr(kos.owner.catalog, "command", command)
+    kos.owner.store.put("requests", "request-catalog", {
+        "request_id": "request-catalog", "command": "index.embed", "status": "unknown",
+    })
+    unknown_id = kos.owner.add_unknown("runtime_phase", {"request_id": "request-catalog", "phases": ["s0.compose"]})
+    item = next(item for item in kos.get("/api/attention")[1] if item.get("unknown_id") == unknown_id)
+    assert item["title"] == "카탈로그 임베딩 결과 확인 필요"
+
+
 def test_unknown_attention_titles_distinguish_notice_and_other_kinds(kos):
     notice_id = kos.owner.add_unknown("notice", {"notice_id": "notice-unconfirmed"})
     orphan_id = kos.owner.add_unknown("future_kind", {"work_id": "work-missing"})

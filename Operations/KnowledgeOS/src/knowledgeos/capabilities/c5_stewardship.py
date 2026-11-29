@@ -23,6 +23,10 @@ CAPABILITY = "C5"
 OFFICER = "StewardshipOfficer"
 STATIC_RULES = (("project", "done"), ("idea", "dropped"))
 SEEN = "lifecycle_seen"  # State record kind: {path, sha, work, at} of the note content last asked of System One
+UNKNOWN_COMMAND_LABELS = {"index.embed": "자동 임베딩", "organize.auto": "자동 정리", "digest.run": "검토 요약"}
+UNKNOWN_KIND_LABELS = {"runtime_phase": "작업 단계", "effect": "쓰기", "action": "작업 적용",
+                       "cancellation": "작업 취소", "role_invocation": "모델 호출", "request": "요청",
+                       "experience_delivery": "경험 전송", "notice": "알림 전송"}
 log = logging.getLogger("knowledgeos.stewardship")
 
 
@@ -115,6 +119,25 @@ def _item(kind: str, identity: str, title: str, *, paths=(), detail="", severity
             "paths": list(paths), "detail": detail, "severity": severity, **extra}
 
 
+def _unknown_label(owner, unknown) -> str:
+    ref = unknown.get("ref", {})
+    work = owner.get_work(ref.get("work_id")) or {}
+    command = work.get("workspec", {}).get("command")
+    if not command:
+        request_id = ref.get("request_id") or work.get("request_id")
+        request = owner.store.get("requests", request_id) if request_id else None
+        command = (request or {}).get("command")
+    kind = unknown.get("kind", "effect")
+    kind_label = UNKNOWN_KIND_LABELS.get(kind, kind)
+    if not command:
+        return kind_label
+    declared = owner.catalog.command(command)
+    name = declared[1].get("name") if declared else None
+    command_label = (name if isinstance(name, str) and any("가" <= char <= "힣" for char in name)
+                     else UNKNOWN_COMMAND_LABELS.get(command, command))
+    return command_label if kind == "runtime_phase" else f"{kind_label} {command_label}"
+
+
 def attention(owner) -> list[dict[str, Any]]:
     docs = owner.index.refresh()
     visible = {p: d for p, d in docs.items() if d.policy != "deny"}
@@ -153,9 +176,10 @@ def attention(owner) -> list[dict[str, Any]]:
         path = ref.get("path")
         if path and (path not in visible):
             continue
-        result.append(_item("unknown", unknown["unknown_id"], "Unknown effect outcome", paths=[path] if path else [],
+        label = _unknown_label(owner, unknown)
+        result.append(_item("unknown", unknown["unknown_id"], f"{label} 결과 확인 필요", paths=[path] if path else [],
                             detail=unknown.get("kind", "effect"), severity="alert", unknown_id=unknown["unknown_id"],
-                            unknown_kind=unknown.get("kind"), unknown_ref=ref))
+                            unknown_kind=unknown.get("kind"), unknown_ref=ref, unknown_label=label))
     for job in jobs_view(owner):
         status = job.get("last_outcome")
         if status in ("failed", "unknown", "unmet", "refused", "cancelled"):

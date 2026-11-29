@@ -255,6 +255,27 @@ def test_unknown_digest_groups_command_labels_with_one_unknowns_link(make_kos, c
     assert status == 200 and repeated == second and len(sent) == 2
 
 
+def test_unknown_digest_keeps_distinct_kinds_for_the_same_command(make_kos):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    kos.owner.store.put("requests", "request-shared-command", {
+        "request_id": "request-shared-command", "command": "index.embed", "status": "unknown",
+    })
+    for kind in ("runtime_phase", "runtime_phase", "request"):
+        kos.owner.add_unknown(kind, {"request_id": "request-shared-command", "phases": ["s0.compose"]})
+    items = [item for item in kos.get("/api/attention")[1] if item["kind"] == "unknown"]
+    assert len({item["title"] for item in items}) == 2
+    assert all("자동 임베딩" in item["title"] for item in items)
+
+    receipt = digest(kos)
+    assert receipt["outcome"]["counts"]["attention"] == 3
+    [notice] = sent
+    line = next(line for line in notice["lines"] if line.startswith("확인 필요:"))
+    assert "자동 임베딩 2" in line and "요청 자동 임베딩 1" in line
+    assert "자동 임베딩 3" not in line
+    assert notice["links"].count(kos.owner.config.endpoint + "/#unknowns") == 1
+
+
 def test_grouped_unknown_digest_keeps_privacy_and_literal_unknown_command(make_kos, vault):
     sent = []
     kos = make_kos(notifier=sent.append)
