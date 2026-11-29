@@ -107,6 +107,9 @@
         "C12"
       ]
     },
+    "graphs": [
+      "code-map"
+    ],
     "diagrams": [
       "system-map",
       "semantic-pipeline",

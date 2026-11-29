@@ -7,6 +7,7 @@ import re
 import sys
 from pathlib import Path
 
+from operationkit.arch_graph import ArchGraphBuilder
 from operationkit.wiki import BuildError, SpecificationExtension, StateColumn, StateTable
 
 _STATE_TABLES: dict[str, StateTable] = {
@@ -110,6 +111,44 @@ def build_extension(extension_spec: dict, operation_root: Path) -> Specification
         summary_columns=("id", "name", "target", "roles", "writes"),
         wikilink_label=lambda slug, label: slug.upper() if re.fullmatch(r"c\d+", slug) else label,
     )
+
+
+def enrich_graph(graph, config, data):
+    """Add capability-to-public-module associations to the generic topology."""
+    capabilities = config.extension.capabilities
+    if not capabilities:
+        return graph
+    builder = ArchGraphBuilder(graph)
+    builder.add_lane(id="capabilities", label="기능", order=min((lane.order for lane in graph.lanes), default=0) - 1)
+    builder.add_node_kind(id="capability", label="기능 명세", tone="accent")
+    builder.add_edge_kind(id="implements", label="구현 연결")
+    modules = {node.id for node in graph.nodes if node.kind == "module"}
+    public = set(config.public_sources)
+    trace_path = config.documents[config.extension.trace_document][0]
+    for cap in sorted(capabilities):
+        acceptance_ids = sorted({item[0] for item in data.acceptance.get(cap, ()) if data.acc_cap.get(item[0]) == cap})
+        source = f"cap:{cap}"
+        builder.add_node(
+            id=source, label=cap, lane="capabilities", kind="capability", status="contract",
+            owner=config.operation_id, links={"wiki": f"{cap.lower()}.html"},
+            detail={"acceptance": acceptance_ids},
+        )
+        grouped: dict[str, set[str]] = {}
+        for acceptance_id in acceptance_ids:
+            code, _ = data.trace.get(acceptance_id, ([], []))
+            for reference in code:
+                relative = reference.split(":", 1)[0]
+                target = f"mod:{relative}"
+                if relative in public and target in modules:
+                    grouped.setdefault(target, set()).add(acceptance_id)
+        # Exact symbols and non-public references already live on generic wiki
+        # nodes/trace edges. Do not duplicate them or invent source viewers.
+        for target, ids in sorted(grouped.items()):
+            builder.add_edge(
+                id=f"implements:{source}->{target}", source=source, target=target, kind="implements",
+                evidence=f"{trace_path}: {', '.join(sorted(ids))}",
+            )
+    return builder.build()
 
 
 def _normalize(text: str) -> str:
