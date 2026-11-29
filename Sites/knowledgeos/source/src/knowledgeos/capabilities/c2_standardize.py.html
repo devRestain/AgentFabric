@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/capabilities/c2_standardize.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>47b63c9e19fd3e88a03fe9ab8f6e359a7895305b4f9f0e0df0e3fac46f845862</code></p><pre><code>&quot;&quot;&quot;Capability C2 Standardize: the StandardizationOfficer (static) and its static checks.
+<p>SHA-256 <code>044723382a6280b6e6697a10a7a3231ffc3d3a725584b2ecd98670c0b55707e2</code></p><pre><code>&quot;&quot;&quot;Capability C2 Standardize: the StandardizationOfficer (static) and its static checks.
 
 Paths (docs/CAPABILITIES.md C2):
 - manual: ``standardize.preview`` -&gt; Work waits as ``awaiting_confirmation`` with the exact
@@ -28,9 +28,11 @@ settled by the automatic cursor, so the next run asks again.
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any
 
+from operationkit.canonical import sha256
+
+from .. import runtime_clock
 from ..capabilities import Done, Registry, WorkDraft
 from ..engine import EffectContext, StepContext
 from ..notes import Note, parse
@@ -47,8 +49,6 @@ from ..standardize import (
     verify,
 )
 from ..system_one import SystemOneUnavailable, note_input
-from operationkit.canonical import sha256
-
 from ..util import iso, new_id, new_uuid
 from ..vault import VaultPathError
 
@@ -196,7 +196,7 @@ class _Judge:
         self.state = &quot;ready&quot; if self.system_one else &quot;unconfigured&quot;
         window = int(ctx.owner.config.settings.get(&quot;runtime&quot;, {}).get(&quot;activity_timeout_seconds&quot;, ACTIVITY_SECONDS))
         timeout = float(self.system_one.settings.timeout_seconds) if self.system_one else 0.0
-        self.deadline = time.monotonic() + max(1.0, window - timeout - SLACK_SECONDS)
+        self.deadline = runtime_clock.awake_clock() + max(1.0, window - timeout - SLACK_SECONDS)
 
     def ask(self, path: str, note: Note, questions: list[Question]) -&gt; list[dict[str, Any]]:
         &quot;&quot;&quot;One record per question: ``{key, before, value, confidence, reason}``; ``value`` is the
@@ -215,7 +215,7 @@ class _Judge:
             return records(&quot;unconfigured&quot;)
         if self.state != &quot;ready&quot;:
             return records(&quot;unavailable&quot;)
-        if time.monotonic() &gt; self.deadline:
+        if runtime_clock.awake_clock() &gt; self.deadline:
             return records(&quot;deferred&quot;)
         if not _sendable(self.ctx, path):
             return records(&quot;policy&quot;)

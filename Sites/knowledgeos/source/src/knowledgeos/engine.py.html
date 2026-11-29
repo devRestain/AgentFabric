@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/engine.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>863a62fbb457552ad2056be733ecb97ecdea2cc346b5b0fa027490dda9137a96</code></p><pre><code>&quot;&quot;&quot;One business engine; Temporal owns scheduling and the registered LangGraph owns each segment.&quot;&quot;&quot;
+<p>SHA-256 <code>eafeb7f55d0bdc90a372f1805755e126e96dbbc5bbf13011a5eb683b313bdca9</code></p><pre><code>&quot;&quot;&quot;One business engine; Temporal owns scheduling and the registered LangGraph owns each segment.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -13,17 +13,19 @@ import logging
 import re
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
+
+from operationkit.canonical import canonical, digest
 
 from . import roles
 from .capabilities import Done, Refused
 from .evidence import Evidence
 from .notes import Note, parse
 from .roles import AuthorityViolation, RoleOutcomeUnknown, RoleSession, RoleUnavailable
-from operationkit.canonical import canonical, digest
-
+from .runtime_clock import DispatchFenced, PhaseStillRunning
 from .util import iso
 from .vault import PreimageMismatch
 
@@ -236,16 +238,33 @@ class Engine:
             self.runtime.prepare_shutdown()
 
 
-    def assert_current(self, work_id: str) -&gt; None:
+    def _assert_generation(self, work_id: str) -&gt; None:
         work = self.owner.get_work(work_id)
         pin = (work or {}).get(&quot;runtime&quot;) or {}
         if pin.get(&quot;generation&quot;) != self.runtime.generations.get(work_id):
             raise RuntimeError(&quot;stale Owner worker generation; no effect or commit admitted&quot;)
+
+    def assert_current(self, work_id: str) -&gt; None:
+        self._assert_generation(work_id)
         self.runtime.assert_activity_current()
 
     def _work_lock(self, work_id: str) -&gt; threading.Lock:
         with self._guard:
             return self._locks.setdefault(work_id, threading.Lock())
+
+    @contextmanager
+    def _phase_lock(self, work_id: str, operation: str, abandon: bool):
+        lock = self._work_lock(work_id)
+        recovering = operation in (&quot;recover&quot;, &quot;recover_action&quot;)
+        acquired = lock.acquire(timeout=0.05) if recovering else lock.acquire()
+        if not acquired and not abandon:
+            raise PhaseStillRunning(&quot;Original phase still running; recovery has not dispatched&quot;)
+        try:
+            # Only bounded abandonment can inspect retained intent without owning the lock.
+            yield
+        finally:
+            if acquired:
+                lock.release()
 
     # ------------------------------------------------------------ records
 
@@ -426,6 +445,33 @@ class Engine:
         self._cancel.discard(work_id)
         return asdict(done)
 
+    def _assert_action_pending(self, payload: dict[str, Any]) -&gt; None:
+        action = self.owner.store.get(&quot;actions&quot;, payload[&quot;action_id&quot;])
+        if not action or action[&quot;state&quot;] != &quot;received&quot; or action.get(&quot;request_id&quot;) != payload.get(&quot;request_id&quot;):
+            raise DispatchFenced(&quot;Action has already settled; no late result admitted&quot;)
+
+    def _commit_effect_evidence(self, work: dict[str, Any], commit: dict[str, Any]) -&gt; tuple[list[str], bool]:
+        paths = {effect[key] for effect in work[&quot;effects&quot;][commit.get(&quot;effect_offset&quot;, 0):]
+                 if effect[&quot;state&quot;] == &quot;applied&quot; for key in (&quot;path&quot;, &quot;to&quot;) if effect.get(key)}
+        try:
+            journal = self.owner.store.read_stream(&quot;effects&quot;)[commit.get(&quot;journal_offset&quot;, 0):]
+        except OSError:
+            # An unreadable journal is not evidence that nothing was written.
+            return sorted(paths), True
+        latest = {}
+        for entry in journal:
+            if entry.get(&quot;work_id&quot;) == work[&quot;work_id&quot;]:
+                latest[entry[&quot;effect_id&quot;]] = entry
+        uncertain = False
+        for entry in latest.values():
+            if entry.get(&quot;kind&quot;) == &quot;outcome&quot; and entry.get(&quot;state&quot;) == &quot;not_applied&quot;:
+                continue
+            # Applied outcomes and intents lacking an outcome both survive a gap before
+            # EffectContext._note_effect. Neither may be declared &quot;nothing written&quot;.
+            uncertain = True
+            paths.update(entry[key] for key in (&quot;path&quot;, &quot;to&quot;) if entry.get(key))
+        return sorted(paths), uncertain
+
     def _phase_failure(self, payload: dict[str, Any], error: Exception) -&gt; dict[str, Any]:
         work_id, operation = payload[&quot;work_id&quot;], payload[&quot;operation&quot;]
         if isinstance(error, Cancelled):
@@ -454,7 +500,7 @@ class Engine:
         work_id, operation = payload[&quot;work_id&quot;], payload[&quot;operation&quot;]
         phase_id = payload.get(&quot;phase_id&quot;, operation + &quot;.&quot; + str(payload.get(&quot;segment&quot;, 0)))
         payload = {**payload, &quot;phase_id&quot;: phase_id}
-        with self._work_lock(work_id):
+        with self._phase_lock(work_id, operation, payload.get(&quot;abandon&quot;, False)):
             work = self.owner.get_work(work_id)
             pin = (work or {}).get(&quot;runtime&quot;) or {}
             if pin.get(&quot;binding_digest&quot;) != payload[&quot;binding_digest&quot;] or payload[&quot;binding_digest&quot;] != self.runtime.binding_digest:
@@ -470,16 +516,34 @@ class Engine:
                     return self._done(work_id, done)
                 return {&quot;done&quot;: asdict(done)}
             intent = {&quot;phase_id&quot;: phase_id, &quot;operation&quot;: operation, &quot;state&quot;: &quot;intent&quot;,
-                      &quot;generation&quot;: pin[&quot;generation&quot;], &quot;started_at&quot;: self._now()}
+                      &quot;generation&quot;: pin[&quot;generation&quot;], &quot;started_at&quot;: self._now(),
+                      &quot;effect_offset&quot;: len(work[&quot;effects&quot;])}
+            if operation == &quot;commit&quot;:
+                intent[&quot;journal_offset&quot;] = len(self.owner.store.read_stream(&quot;effects&quot;))
             self.owner.update_work(work_id, lambda row: row[&quot;runtime&quot;][&quot;phases&quot;].update({phase_id: intent}))
             try:
-                if operation not in (&quot;begin&quot;, &quot;settle&quot;, &quot;recover&quot;, &quot;action&quot;, &quot;recover_action&quot;):
-                    self._check_cancel(work_id)
-                result = self._dispatch(payload)
-            except Exception as error:  # noqa: BLE001 - Registry boundary; retain failed/unknown receipts.
+                try:
+                    if operation not in (&quot;begin&quot;, &quot;settle&quot;, &quot;recover&quot;, &quot;action&quot;, &quot;recover_action&quot;):
+                        self._check_cancel(work_id)
+                    result = self._dispatch(payload)
+                except DispatchFenced:
+                    raise
+                except Exception as error:  # noqa: BLE001 - Registry boundary; retain failure receipts.
+                    self.assert_current(work_id)
+                    if operation == &quot;action&quot;:
+                        with self.owner.store.lock(&quot;actions/&quot; + payload[&quot;action_id&quot;]):
+                            self.assert_current(work_id)
+                            self._assert_action_pending(payload)
+                            result = self._phase_failure(payload, error)
+                    else:
+                        result = self._phase_failure(payload, error)
                 self.assert_current(work_id)
-                result = self._phase_failure(payload, error)
-            self.assert_current(work_id)
+            except DispatchFenced as error:
+                # A replaced generation has no authority to alter even its own old intent.
+                self._assert_generation(work_id)
+                fenced = {**intent, &quot;state&quot;: &quot;fenced&quot;, &quot;fenced_at&quot;: self._now(), &quot;reason&quot;: str(error)}
+                self.owner.update_work(work_id, lambda row: row[&quot;runtime&quot;][&quot;phases&quot;].update({phase_id: fenced}))
+                raise
             receipt = {**intent, &quot;state&quot;: &quot;completed&quot;, &quot;ended_at&quot;: self._now(), &quot;result&quot;: result,
                        &quot;result_digest&quot;: digest(result)}
             self.owner.update_work(work_id, lambda row: row[&quot;runtime&quot;][&quot;phases&quot;].update({phase_id: receipt}))
@@ -547,6 +611,7 @@ class Engine:
         if operation == &quot;commit&quot;:
             artifact = self.owner.store.get_json_blob(work[&quot;segments&quot;][segment][&quot;evaluation_input&quot;][&quot;artifact_blob&quot;])
             finish = hooks[&quot;finish&quot;] if team else officer.finish
+            self.assert_current(work_id)
             done = finish(EffectContext(self.owner, work, payload.get(&quot;request_id&quot;), payload.get(&quot;actor&quot;)), artifact)
             return {&quot;done&quot;: asdict(done)}
         if operation == &quot;review&quot;:
@@ -555,34 +620,64 @@ class Engine:
         if operation == &quot;settle&quot;:
             return self._done(work_id, Done(**payload[&quot;done&quot;]))
         if operation == &quot;recover&quot;:
-            unfinished = [p for p in work[&quot;runtime&quot;][&quot;phases&quot;].values()
-                          if p[&quot;state&quot;] == &quot;intent&quot; and p[&quot;operation&quot;] not in (&quot;recover&quot;, &quot;settle&quot;)]
-            committed = work[&quot;runtime&quot;][&quot;phases&quot;].get(f&quot;commit.{segment}&quot;, {}).get(&quot;result&quot;, {}).get(&quot;done&quot;)
-            if unfinished and all(p[&quot;operation&quot;] == &quot;review&quot; for p in unfinished) and committed:
-                review = {&quot;status&quot;: &quot;unknown&quot;, &quot;reason&quot;: &quot;Worker stopped during TeamReview; not re-run&quot;,
-                          &quot;ratings&quot;: {}, &quot;proposals&quot;: [], &quot;recorded_at&quot;: self._now(), &quot;invocation&quot;: None}
-                self.owner.update_work(work_id, lambda row: row.update(team_review=review))
+            phases = work[&quot;runtime&quot;][&quot;phases&quot;]
+            unfinished = [p for p in phases.values()
+                          if p[&quot;state&quot;] == &quot;intent&quot; and p[&quot;operation&quot;] not in (&quot;recover&quot;, &quot;settle&quot;, &quot;recover_action&quot;)]
+            commit = phases.get(f&quot;commit.{segment}&quot;, {})
+            committed = commit.get(&quot;result&quot;, {}).get(&quot;done&quot;) if commit.get(&quot;state&quot;) == &quot;completed&quot; else None
+            if committed:
+                if unfinished and all(p[&quot;operation&quot;] == &quot;review&quot; for p in unfinished):
+                    review = {&quot;status&quot;: &quot;unknown&quot;, &quot;reason&quot;: &quot;Worker stopped during TeamReview; not re-run&quot;,
+                              &quot;ratings&quot;: {}, &quot;proposals&quot;: [], &quot;recorded_at&quot;: self._now(), &quot;invocation&quot;: None}
+                    self.owner.update_work(work_id, lambda row: row.update(team_review=review))
                 done = Done(**committed)
-            else:
+            elif unfinished:
                 self.owner.add_unknown(&quot;runtime_phase&quot;, {&quot;work_id&quot;: work_id,
                                                        &quot;phases&quot;: [p[&quot;phase_id&quot;] for p in unfinished]})
                 done = Done(status=&quot;unknown&quot;, notice=&quot;Activity outcome unknown; retained intent is not re-run&quot;)
+            else:
+                paths, uncertain = (self._commit_effect_evidence(work, commit)
+                                    if commit.get(&quot;state&quot;) == &quot;fenced&quot; else ([], False))
+                recorded_notice = (next((notice for notice in self.owner.store.list(&quot;notices&quot;)
+                    if notice.get(&quot;kind&quot;) == &quot;digest&quot; and notice.get(&quot;item_id&quot;) == &quot;digest/&quot; + work[&quot;request_id&quot;]), None)
+                    if commit.get(&quot;state&quot;) == &quot;fenced&quot; and spec[&quot;command&quot;] == &quot;digest.run&quot; else None)
+                if paths or uncertain:
+                    self.owner.add_unknown(&quot;runtime_phase&quot;, {&quot;work_id&quot;: work_id,
+                        &quot;phases&quot;: [commit[&quot;phase_id&quot;]], &quot;paths&quot;: paths})
+                    done = Done(status=&quot;unknown&quot;, outcome={&quot;paths&quot;: paths},
+                                notice=&quot;Commit fenced with applied or unresolved Vault effects; inspect paths; not re-run&quot;)
+                elif recorded_notice:
+                    delivery = recorded_notice[&quot;delivery&quot;]
+                    done = Done(status=&quot;failed&quot;, outcome={&quot;notice_id&quot;: recorded_notice[&quot;notice_id&quot;], &quot;delivery&quot;: delivery},
+                                notice=f&quot;Activity timed out; recorded notice retained (delivery: {delivery}); not re-sent&quot;)
+                elif commit.get(&quot;state&quot;) == &quot;fenced&quot; and spec[&quot;command&quot;] == &quot;index.embed&quot;:
+                    done = Done(status=&quot;failed&quot;, notice=&quot;Embedding timed out; existing vectors kept; next run continues&quot;)
+                else:
+                    done = Done(status=&quot;failed&quot;, notice=&quot;Activity timed out; nothing written&quot;)
             return self._done(work_id, done)
         if operation == &quot;action&quot;:
-            action = self.owner.store.get(&quot;actions&quot;, payload[&quot;action_id&quot;])
-            if not action or action[&quot;state&quot;] != &quot;received&quot; or work[&quot;status&quot;] != &quot;awaiting_confirmation&quot;:
+            self._assert_action_pending(payload)
+            if work[&quot;status&quot;] != &quot;awaiting_confirmation&quot;:
                 raise ValueError(&quot;human action is not pending on this Work&quot;)
             module, name = payload[&quot;handler&quot;].split(&quot;:&quot;, 1)
             fn = getattr(importlib.import_module(module), name)
-            done = fn(EffectContext(self.owner, work, payload.get(&quot;request_id&quot;), payload.get(&quot;actor&quot;)),
-                      self.last_artifact(work))
-            state = &quot;applied&quot; if done.status == &quot;completed&quot; else &quot;not_applied&quot;
-            self.owner.record_action(work_id, payload.get(&quot;request_id&quot;), payload[&quot;action&quot;], state, payload[&quot;action_id&quot;])
-            return self._done(work_id, done)
+            artifact = self.last_artifact(work)
+            self.assert_current(work_id)
+            done = fn(EffectContext(self.owner, work, payload.get(&quot;request_id&quot;), payload.get(&quot;actor&quot;)), artifact)
+            with self.owner.store.lock(&quot;actions/&quot; + payload[&quot;action_id&quot;]):
+                # Recovery may have abandoned the Work lock while the handler was blocked.
+                # Check its server window and pending identity before either settlement write.
+                self.assert_current(work_id)
+                self._assert_action_pending(payload)
+                state = &quot;applied&quot; if done.status == &quot;completed&quot; else &quot;not_applied&quot;
+                self.owner.record_action(work_id, payload.get(&quot;request_id&quot;), payload[&quot;action&quot;], state, payload[&quot;action_id&quot;])
+                return self._done(work_id, done)
         if operation == &quot;recover_action&quot;:
-            self.owner.record_action(work_id, payload.get(&quot;request_id&quot;), payload[&quot;action&quot;], &quot;unknown&quot;, payload[&quot;action_id&quot;])
-            self.owner.add_unknown(&quot;action&quot;, {&quot;work_id&quot;: work_id, &quot;action_id&quot;: payload[&quot;action_id&quot;]})
-            return self._done(work_id, Done(status=&quot;unknown&quot;, notice=&quot;Action outcome unknown; not re-run&quot;))
+            with self.owner.store.lock(&quot;actions/&quot; + payload[&quot;action_id&quot;]):
+                self.assert_current(work_id)
+                self.owner.record_action(work_id, payload.get(&quot;request_id&quot;), payload[&quot;action&quot;], &quot;unknown&quot;, payload[&quot;action_id&quot;])
+                self.owner.add_unknown(&quot;action&quot;, {&quot;work_id&quot;: work_id, &quot;action_id&quot;: payload[&quot;action_id&quot;]})
+                return self._done(work_id, Done(status=&quot;unknown&quot;, notice=&quot;Action outcome unknown; not re-run&quot;))
         raise ValueError(f&quot;unknown runtime phase {operation}&quot;)
 
     def run_static_step(

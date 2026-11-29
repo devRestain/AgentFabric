@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/capabilities/c5_stewardship.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>9d29416b26871da7ae1b575dafac137967be50c89a5007a055cd70be12f4361e</code></p><pre><code>&quot;&quot;&quot;Stewardship: attention, lifecycle proposals (static rules plus System One status judgments), proposal expiry.&quot;&quot;&quot;
+<p>SHA-256 <code>9df65d4a8fd9246ca0ddbc90ec9202ee647aa988a9a2c8f7be6aeb26c59c5aa5</code></p><pre><code>&quot;&quot;&quot;Stewardship: attention, lifecycle proposals (static rules plus System One status judgments), proposal expiry.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -13,22 +13,26 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from operationkit.canonical import digest
+
 from .. import proposals, system_one
 from ..capabilities import Done, Registry
 from ..notes import FrontmatterEditor
 from ..policy import approved, effective, strictest
 from ..standardize import path_skip_reason
 from ..system_one import SystemOneUnavailable
-from operationkit.canonical import digest
-
 from ..util import iso
-from ..vault import PROPOSALS_DIR
+from ..vault import PROPOSALS_DIR, VaultPathError
 from .c7_jobs import jobs_view
 
 CAPABILITY = &quot;C5&quot;
 OFFICER = &quot;StewardshipOfficer&quot;
 STATIC_RULES = ((&quot;project&quot;, &quot;done&quot;), (&quot;idea&quot;, &quot;dropped&quot;))
 SEEN = &quot;lifecycle_seen&quot;  # State record kind: {path, sha, work, at} of the note content last asked of System One
+UNKNOWN_COMMAND_LABELS = {&quot;index.embed&quot;: &quot;자동 임베딩&quot;, &quot;organize.auto&quot;: &quot;자동 정리&quot;, &quot;digest.run&quot;: &quot;검토 요약&quot;}
+UNKNOWN_KIND_LABELS = {&quot;runtime_phase&quot;: &quot;작업 단계&quot;, &quot;effect&quot;: &quot;쓰기&quot;, &quot;action&quot;: &quot;작업 적용&quot;,
+                       &quot;cancellation&quot;: &quot;작업 취소&quot;, &quot;role_invocation&quot;: &quot;모델 호출&quot;, &quot;request&quot;: &quot;요청&quot;,
+                       &quot;experience_delivery&quot;: &quot;경험 전송&quot;, &quot;notice&quot;: &quot;알림 전송&quot;}
 log = logging.getLogger(&quot;knowledgeos.stewardship&quot;)
 
 
@@ -121,6 +125,25 @@ def _item(kind: str, identity: str, title: str, *, paths=(), detail=&quot;&quot;
             &quot;paths&quot;: list(paths), &quot;detail&quot;: detail, &quot;severity&quot;: severity, **extra}
 
 
+def _unknown_label(owner, unknown) -&gt; str:
+    ref = unknown.get(&quot;ref&quot;, {})
+    work = owner.get_work(ref.get(&quot;work_id&quot;)) or {}
+    command = work.get(&quot;workspec&quot;, {}).get(&quot;command&quot;)
+    if not command:
+        request_id = ref.get(&quot;request_id&quot;) or work.get(&quot;request_id&quot;)
+        request = owner.store.get(&quot;requests&quot;, request_id) if request_id else None
+        command = (request or {}).get(&quot;command&quot;)
+    kind = unknown.get(&quot;kind&quot;, &quot;effect&quot;)
+    kind_label = UNKNOWN_KIND_LABELS.get(kind, kind)
+    if not command:
+        return kind_label
+    declared = owner.catalog.command(command)
+    name = declared[1].get(&quot;name&quot;) if declared else None
+    command_label = (name if isinstance(name, str) and any(&quot;가&quot; &lt;= char &lt;= &quot;힣&quot; for char in name)
+                     else UNKNOWN_COMMAND_LABELS.get(command, command))
+    return command_label if kind == &quot;runtime_phase&quot; else f&quot;{kind_label} {command_label}&quot;
+
+
 def attention(owner) -&gt; list[dict[str, Any]]:
     docs = owner.index.refresh()
     visible = {p: d for p, d in docs.items() if d.policy != &quot;deny&quot;}
@@ -157,11 +180,19 @@ def attention(owner) -&gt; list[dict[str, Any]]:
             continue
         ref = unknown.get(&quot;ref&quot;, {})
         path = ref.get(&quot;path&quot;)
-        if path and (path not in visible):
+        paths = list(dict.fromkeys(([path] if path else []) + ref.get(&quot;paths&quot;, [])))
+        if any(path not in visible for path in paths):
             continue
-        result.append(_item(&quot;unknown&quot;, unknown[&quot;unknown_id&quot;], &quot;Unknown effect outcome&quot;, paths=[path] if path else [],
+        try:
+            notes = [owner.vault.read(path) for path in paths]
+        except (OSError, VaultPathError):
+            continue
+        if any(note is None or not approved(effective(note)) for note in notes):
+            continue
+        label = _unknown_label(owner, unknown)
+        result.append(_item(&quot;unknown&quot;, unknown[&quot;unknown_id&quot;], f&quot;{label} 결과 확인 필요&quot;, paths=paths,
                             detail=unknown.get(&quot;kind&quot;, &quot;effect&quot;), severity=&quot;alert&quot;, unknown_id=unknown[&quot;unknown_id&quot;],
-                            unknown_kind=unknown.get(&quot;kind&quot;), unknown_ref=ref))
+                            unknown_kind=unknown.get(&quot;kind&quot;), unknown_ref=ref, unknown_label=label))
     for job in jobs_view(owner):
         status = job.get(&quot;last_outcome&quot;)
         if status in (&quot;failed&quot;, &quot;unknown&quot;, &quot;unmet&quot;, &quot;refused&quot;, &quot;cancelled&quot;):
@@ -320,5 +351,6 @@ def finish(ctx, artifact) -&gt; Done:
                                                       &quot;work&quot;: ctx.work_id, &quot;at&quot;: iso(ctx.clock.now())})
     maintained = maintain_proposals(ctx)
     from .c8_notify import send_digest
-    digest_result = send_digest(ctx.owner, ctx.request_id)
+    ctx._guard()
+    digest_result = send_digest(ctx.owner, ctx.request_id, guard=ctx._guard)
     return Done(outcome={&quot;proposals&quot;: written, **maintained, **digest_result}, notice=&quot;Stewardship digest recorded&quot;)</code></pre></main></body></html>
