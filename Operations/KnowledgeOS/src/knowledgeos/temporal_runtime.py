@@ -9,7 +9,6 @@ import asyncio
 import hashlib
 import itertools
 import threading
-import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -18,22 +17,32 @@ from pathlib import Path
 from typing import Any
 
 from temporalio import activity
+from temporalio.api.common.v1 import WorkflowExecution
+from temporalio.api.enums.v1 import PendingActivityState
+from temporalio.api.workflowservice.v1 import DescribeWorkflowExecutionRequest
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
+from . import runtime_clock
 from .capabilities import Done
+from .runtime_clock import DispatchFenced
 from .core_records import core_name
 from .temporal_workflow import ActionWorkflow, WorkWorkflow, topology
 from operationkit.canonical import digest
 
-# The Activity dispatch window, measured on this worker's monotonic clock. The Temporal
+# The Activity dispatch window, measured on this worker's suspend-inclusive clock. The Temporal
 # server's clock (a container VM after host sleep) can lag the host by minutes, so its
 # ``started_time`` is never compared with the host wall clock.
 _WINDOW = threading.local()
 WINDOW_MARGIN_SECONDS = 1.0
+SERVER_FENCE_SECONDS = 1.0
+
+
+def awake_clock() -> float:
+    return runtime_clock.awake_clock()
 
 
 def source_digest(distribution: str) -> str:
@@ -151,7 +160,7 @@ class TemporalRuntime:
     def execute_phase(self, payload: dict[str, Any]) -> dict[str, Any]:
         timeout = activity.info().start_to_close_timeout
         _WINDOW.deadline = (None if timeout is None
-                            else time.monotonic() + timeout.total_seconds() - WINDOW_MARGIN_SECONDS)
+                            else awake_clock() + timeout.total_seconds() - WINDOW_MARGIN_SECONDS)
         try:
             return self.engine.activity(payload)
         finally:
@@ -229,11 +238,33 @@ class TemporalRuntime:
             self._shutdown_task = asyncio.create_task(self.worker.shutdown())
         await self._shutdown_task
 
+    async def _activity_started(self, info) -> bool:
+        response = await self.client.workflow_service.describe_workflow_execution(
+            DescribeWorkflowExecutionRequest(
+                namespace=self.namespace,
+                execution=WorkflowExecution(workflow_id=info.workflow_id, run_id=info.workflow_run_id)),
+            rpc_timeout=timedelta(seconds=SERVER_FENCE_SECONDS))
+        return any(p.activity_id == info.activity_id and p.attempt == info.attempt
+                   and p.state == PendingActivityState.PENDING_ACTIVITY_STATE_STARTED
+                   for p in response.pending_activities)
+
     def assert_activity_current(self) -> None:
-        if activity.in_activity():
-            deadline = getattr(_WINDOW, "deadline", None)
-            if activity.is_cancelled() or (deadline is not None and time.monotonic() >= deadline):
-                raise RuntimeError("Activity dispatch window closed; stale effects/commits are fenced")
+        if not activity.in_activity():
+            return
+        deadline = getattr(_WINDOW, "deadline", None)
+        if activity.is_cancelled() or (deadline is not None and awake_clock() >= deadline):
+            raise DispatchFenced("Activity dispatch window closed; stale effects/commits are fenced")
+        # Heartbeat-free Activities cannot learn server timeouts from is_cancelled(). A bounded
+        # server read fences server-ahead clock jumps too. There remains a check/write race;
+        # this is not an atomic lease on the Vault or index.
+        future = asyncio.run_coroutine_threadsafe(self._activity_started(activity.info()), self._loop)
+        try:
+            current = future.result(timeout=SERVER_FENCE_SECONDS + 0.25)
+        except Exception as error:
+            future.cancel()
+            raise DispatchFenced("Activity server fence unavailable; no effect or commit admitted") from error
+        if not current or (deadline is not None and awake_clock() >= deadline):
+            raise DispatchFenced("Activity is no longer STARTED on the server; stale effects/commits are fenced")
 
     def prepare_shutdown(self) -> None:
         for work_id in tuple(self.generations):

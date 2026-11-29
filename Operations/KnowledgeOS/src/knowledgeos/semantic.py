@@ -23,7 +23,6 @@ import json
 import logging
 import re
 import threading
-import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -34,6 +33,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
+from . import runtime_clock
 from .catalog import Catalog
 from .config import ConfigError, OwnerConfig
 from .notes import Note
@@ -449,7 +449,7 @@ class SemanticStore:
         allowed: Callable[[str], bool],
         guard: Callable[[], None],
     ) -> dict[str, Any]:
-        """Drop ``remove``, then embed ``notes`` in order until ``deadline`` (``time.monotonic``).
+        """Drop ``remove``, then embed ``notes`` until the suspend-inclusive ``deadline``.
 
         ``allowed`` re-checks a note's current eligibility immediately before anything is sent;
         a note that is no longer eligible is dropped and never sent. The first embedding failure
@@ -464,6 +464,7 @@ class SemanticStore:
             since = 0
             try:
                 for path in remove:
+                    guard()
                     if self._drop(path):
                         counts["removed"] += 1
                         dirty = True
@@ -477,7 +478,7 @@ class SemanticStore:
                     if self._is_current(note.path, note.sha):
                         counts["unchanged"] += 1
                         continue
-                    if time.monotonic() >= deadline:
+                    if runtime_clock.awake_clock() >= deadline:
                         counts["pending"] = len(notes) - index
                         break
                     try:
@@ -488,17 +489,29 @@ class SemanticStore:
                     if vectors is None:
                         counts["pending"] = len(notes) - index
                         break
+                    # A synchronous provider call can return after Temporal has timed out.
+                    guard()
                     self._commit(note, vectors)
                     counts["embedded"] += 1
                     dirty = True
                     since += 1
                     if since >= CHECKPOINT_NOTES:
-                        self._persist()
+                        self._persist(guard)
                         since = 0
                         dirty = False
+            except BaseException:
+                # Never let finally publish mutations after a fence. Reload only the last
+                # durable checkpoint; earlier persisted notes remain usable on the next run.
+                dirty = False
+                self._reload_checkpoint()
+                raise
             finally:
                 if dirty:
-                    self._persist()
+                    try:
+                        self._persist(guard)
+                    except BaseException:
+                        self._reload_checkpoint()
+                        raise
         return counts
 
     def _is_current(self, path: str, sha: str) -> bool:
@@ -510,7 +523,7 @@ class SemanticStore:
         """The note's chunk vectors, or None when the deadline passes between requests."""
         parts = []
         for start in range(0, len(note.texts), self.batch_size):
-            if parts and time.monotonic() >= deadline:
+            if parts and runtime_clock.awake_clock() >= deadline:
                 return None
             parts.append(self.client.embed(note.texts[start : start + self.batch_size]))
         if len({part.shape[1] for part in parts}) > 1:
@@ -552,7 +565,16 @@ class SemanticStore:
             self._cached = None
             return True
 
-    def _persist(self) -> None:
+    def _reload_checkpoint(self) -> None:
+        with self._lock:
+            self._loaded = False
+            self._state_model = None
+            self._dim = None
+            self._entries.clear()
+            self._vectors.clear()
+            self._cached = None
+
+    def _persist(self, guard: Callable[[], None]) -> None:
         """Write the manifest atomically, then remove vector files it no longer names."""
         with self._lock:
             manifest = {
@@ -564,9 +586,11 @@ class SemanticStore:
                 },
             }
             keep = {entry.file for entry in self._entries.values() if entry.file}
+        guard()
         atomic_write(self.root / MANIFEST, canonical(manifest) + b"\n")
         directory = self.root / VECTORS
         if directory.is_dir():
             for file in directory.glob("*.npy"):
                 if file.name not in keep:
+                    guard()
                     file.unlink(missing_ok=True)

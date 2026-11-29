@@ -22,9 +22,9 @@ settled by the automatic cursor, so the next run asks again.
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any
 
+from .. import runtime_clock
 from ..capabilities import Done, Registry, WorkDraft
 from ..engine import EffectContext, StepContext
 from ..notes import Note, parse
@@ -190,7 +190,7 @@ class _Judge:
         self.state = "ready" if self.system_one else "unconfigured"
         window = int(ctx.owner.config.settings.get("runtime", {}).get("activity_timeout_seconds", ACTIVITY_SECONDS))
         timeout = float(self.system_one.settings.timeout_seconds) if self.system_one else 0.0
-        self.deadline = time.monotonic() + max(1.0, window - timeout - SLACK_SECONDS)
+        self.deadline = runtime_clock.awake_clock() + max(1.0, window - timeout - SLACK_SECONDS)
 
     def ask(self, path: str, note: Note, questions: list[Question]) -> list[dict[str, Any]]:
         """One record per question: ``{key, before, value, confidence, reason}``; ``value`` is the
@@ -209,7 +209,7 @@ class _Judge:
             return records("unconfigured")
         if self.state != "ready":
             return records("unavailable")
-        if time.monotonic() > self.deadline:
+        if runtime_clock.awake_clock() > self.deadline:
             return records("deferred")
         if not _sendable(self.ctx, path):
             return records("policy")

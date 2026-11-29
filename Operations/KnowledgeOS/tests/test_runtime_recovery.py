@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import threading
 import time
@@ -12,8 +13,8 @@ import pytest
 from temporalio.client import Client
 
 from conftest import conforming_note
-from knowledgeos import temporal_runtime
-from knowledgeos.engine import Engine
+from knowledgeos import semantic, temporal_runtime
+from knowledgeos.engine import EffectContext, Engine
 
 CAPTURE = "00_Inbox/Timeout capture.md"
 RUNTIME = {"activity_timeout_seconds": 2}
@@ -215,6 +216,156 @@ def test_action_recovery_waits_without_workflow_failure_or_replay(make_kos, vaul
         return await client.get_workflow_handle(workflow_id).describe()
 
     assert asyncio.run(describe()).status.name == "COMPLETED"
+
+
+def test_fenced_partial_vault_commit_retains_applied_paths(make_kos, vault, monkeypatch):
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    now = [time.monotonic()]
+    monkeypatch.setattr(temporal_runtime, "awake_clock", lambda: now[0])
+    original = Engine._dispatch
+    first, second = "00_Inbox/Applied before fence.md", "00_Inbox/Forbidden after fence.md"
+
+    def dispatch(engine, payload):
+        if payload["operation"] == "commit":
+            ctx = EffectContext(engine.owner, engine.owner.get_work(payload["work_id"]),
+                                payload.get("request_id"), payload.get("actor"))
+            assert ctx.create(first, b"Applied before timeout.\n") == first
+            now[0] += 1000
+            ctx.create(second, b"Must never be written.\n")
+            pytest.fail("expired commit was allowed to continue")
+        return original(engine, payload)
+
+    monkeypatch.setattr(Engine, "_dispatch", dispatch)
+    kos = make_kos(settings={"runtime": RUNTIME})
+    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
+    assert receipt["status"] == "unknown", receipt
+    assert vault.path(first).is_file() and not vault.path(second).exists()
+    unknowns = kos.get("/api/unknowns")[1]
+    assert len(unknowns) == 1
+    assert unknowns[0]["ref"]["phases"] == ["commit.0"]
+    assert unknowns[0]["ref"]["paths"] == [first]
+    assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
+
+
+def test_fenced_partial_index_keeps_checkpoint_and_next_run_continues(make_kos, vault, monkeypatch):
+    vault.write(CAPTURE, conforming_note("capture", "unprocessed"))
+    vault.write("00_Inbox/Second embedding.md", conforming_note("capture", "unprocessed"))
+    now = [time.monotonic()]
+    monkeypatch.setattr(temporal_runtime, "awake_clock", lambda: now[0])
+    monkeypatch.setattr(semantic, "CHECKPOINT_NOTES", 1)
+    kos = make_kos(settings={"runtime": RUNTIME, "C3": {"semantic": {
+        "ollama_url": "http://127.0.0.1:1", "model": "scripted", "timeout_seconds": 0.1}}})
+    store = kos.owner.index.semantic_backend
+    calls = []
+
+    def embed(texts):
+        calls.append(texts)
+        if len(calls) == 2:
+            now[0] += 1000
+        return np.ones((len(texts), 2), dtype=np.float32)
+
+    monkeypatch.setattr(store.client, "embed", embed)
+    receipt = kos.run("index.embed", {})
+    assert receipt["status"] == "failed", receipt
+    assert "existing vectors kept" in receipt["notice"].lower()
+    assert "next run" in receipt["notice"].lower()
+    assert "nothing written" not in receipt["notice"].lower()
+    manifest = json.loads((store.root / "manifest.json").read_bytes())
+    assert len(manifest["notes"]) == 1
+    assert len(store.plan(kos.owner.index.refresh()).embed) == 1
+    assert kos.get("/api/unknowns")[1] == []
+    resumed = kos.run("index.embed", {})
+    assert resumed["status"] == "completed", resumed
+    assert resumed["outcome"]["embedded"] == 1
+    assert len(calls) == 3
+
+
+def test_recover_failed_commit_done_does_not_duplicate_unknown(make_kos, vault, monkeypatch):
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    original = Engine._dispatch
+
+    def dispatch(engine, payload):
+        if payload["operation"] == "commit":
+            time.sleep(2.6)
+            raise OSError("scripted commit response lost")
+        return original(engine, payload)
+
+    monkeypatch.setattr(Engine, "_dispatch", dispatch)
+    kos = make_kos(settings={"runtime": RUNTIME})
+    monkeypatch.setattr(kos.owner.engine.runtime, "assert_activity_current", lambda: None)
+    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
+    assert receipt["status"] == "unknown", receipt
+    assert "scripted commit response lost" in receipt["notice"]
+    assert len(kos.get("/api/unknowns")[1]) == 1
+    assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "completed"
+
+
+def test_recover_completed_commit_preserves_review_only_unknown(make_kos, vault):
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    kos = make_kos()
+    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
+    work_id = receipt["work_id"]
+    # Durable crash fixture: the commit is complete but the advisory review lost its receipt.
+    kos.owner.update_work(work_id, lambda row: row["runtime"]["phases"].update({
+        "review.0": {"phase_id": "review.0", "operation": "review", "state": "intent"}}))
+    runtime = kos.owner.engine.runtime
+    result = kos.owner.engine.activity({**runtime.payload(work_id, None, None), "operation": "recover"})
+    assert result["status"] == "completed"
+    assert result["outcome"] == receipt["outcome"]
+    assert kos.owner.get_work(work_id)["team_review"]["status"] == "unknown"
+    assert kos.get("/api/unknowns")[1] == []
+
+
+def test_generation_stale_worker_cannot_write_even_a_fenced_receipt(make_kos, vault, monkeypatch):
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    before = vault.snapshot()
+    original = Engine._dispatch
+
+    def dispatch(engine, payload):
+        if payload["operation"] == "commit":
+            engine.owner.update_work(payload["work_id"], lambda row: row["runtime"].update(generation=2))
+        return original(engine, payload)
+
+    monkeypatch.setattr(Engine, "_dispatch", dispatch)
+    kos = make_kos(settings={"runtime": RUNTIME})
+    status, admitted = kos.submit("standardize.batch", {"path": CAPTURE, "apply": True})
+    assert status == 202
+    receipt = kos.wait(admitted["request_id"])
+    work = kos.get("/api/works")[1][0]
+    retained = kos.owner.get_work(work["work_id"])["runtime"]["phases"]["commit.0"]
+    assert retained["state"] == "intent" and "result" not in retained and "fenced_at" not in retained
+    assert vault.snapshot() == before
+    assert receipt["status"] == "failed"
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "blocked"])
+def test_server_fence_failure_is_closed_and_bounded(make_kos, vault, monkeypatch, failure):
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    before = vault.snapshot()
+    kos = make_kos(settings={"runtime": RUNTIME})
+    runtime = kos.owner.engine.runtime
+    original_dispatch, original_probe = Engine._dispatch, runtime._activity_started
+    failing = [False]
+
+    def dispatch(engine, payload):
+        if payload["operation"] == "commit":
+            failing[0] = True
+        return original_dispatch(engine, payload)
+
+    async def probe(info):
+        if failing[0] and info.activity_id == "commit.0":
+            if failure == "unavailable":
+                raise OSError("scripted server unavailable")
+            await asyncio.Event().wait()
+        return await original_probe(info)
+
+    monkeypatch.setattr(Engine, "_dispatch", dispatch)
+    monkeypatch.setattr(runtime, "_activity_started", probe)
+    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
+    assert receipt["status"] == "failed", receipt
+    assert vault.snapshot() == before
+    assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
+    assert kos.get("/api/unknowns")[1] == []
 
 
 @pytest.mark.parametrize(("platform", "clock_name"), [("linux", "CLOCK_BOOTTIME"), ("darwin", "CLOCK_MONOTONIC")])
