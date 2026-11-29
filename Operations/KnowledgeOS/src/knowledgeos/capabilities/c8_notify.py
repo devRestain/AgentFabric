@@ -90,8 +90,13 @@ def alert_scan(owner, *, guard=None) -> None:
             if guard is not None:
                 guard()
             owner.store.put("alerts", key, {"item_id": item["item_id"], "at": iso(owner.clock.now())})
-            if guard is not None:
-                guard()
+            try:
+                if guard is not None:
+                    guard()
+            except BaseException:
+                # No delivery was attempted; a later scan may still send this alert.
+                (owner.store.root / "alerts" / f"{key}.json").unlink(missing_ok=True)
+                raise
             owner.post_notice("alert", title, links, item_id=item["item_id"])
 
 
