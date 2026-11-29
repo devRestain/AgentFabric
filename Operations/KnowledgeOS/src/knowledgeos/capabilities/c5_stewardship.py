@@ -16,7 +16,7 @@ from ..policy import approved, effective, strictest
 from ..standardize import path_skip_reason
 from ..system_one import SystemOneUnavailable
 from ..util import iso
-from ..vault import PROPOSALS_DIR
+from ..vault import PROPOSALS_DIR, VaultPathError
 from .c7_jobs import jobs_view
 
 CAPABILITY = "C5"
@@ -174,10 +174,17 @@ def attention(owner) -> list[dict[str, Any]]:
             continue
         ref = unknown.get("ref", {})
         path = ref.get("path")
-        if path and (path not in visible):
+        paths = list(dict.fromkeys(([path] if path else []) + ref.get("paths", [])))
+        if any(path not in visible for path in paths):
+            continue
+        try:
+            notes = [owner.vault.read(path) for path in paths]
+        except (OSError, VaultPathError):
+            continue
+        if any(note is None or not approved(effective(note)) for note in notes):
             continue
         label = _unknown_label(owner, unknown)
-        result.append(_item("unknown", unknown["unknown_id"], f"{label} 결과 확인 필요", paths=[path] if path else [],
+        result.append(_item("unknown", unknown["unknown_id"], f"{label} 결과 확인 필요", paths=paths,
                             detail=unknown.get("kind", "effect"), severity="alert", unknown_id=unknown["unknown_id"],
                             unknown_kind=unknown.get("kind"), unknown_ref=ref, unknown_label=label))
     for job in jobs_view(owner):
@@ -338,5 +345,6 @@ def finish(ctx, artifact) -> Done:
                                                       "work": ctx.work_id, "at": iso(ctx.clock.now())})
     maintained = maintain_proposals(ctx)
     from .c8_notify import send_digest
-    digest_result = send_digest(ctx.owner, ctx.request_id)
+    ctx._guard()
+    digest_result = send_digest(ctx.owner, ctx.request_id, guard=ctx._guard)
     return Done(outcome={"proposals": written, **maintained, **digest_result}, notice="Stewardship digest recorded")
