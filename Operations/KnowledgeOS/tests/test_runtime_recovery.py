@@ -447,7 +447,8 @@ def test_late_digest_commit_does_not_dispatch_notification(make_kos, monkeypatch
     # Actionable without lifecycle/proposal Vault writes: these used to bypass EffectContext._guard.
     kos.owner.add_unknown("notice", {"notice_id": "scripted-uncertain-delivery"})
     _delay(monkeypatch, "commit", 2.6)
-    receipt = kos.run("digest.run", {})
+    receipt = kos.run("digest.run", {}, actor="schedule/digest")
+    assert receipt["command"] == "digest.run" and receipt["actor"] == "schedule/digest"
     assert deliveries == []
     assert [notice for notice in kos.get("/api/notices")[1] if notice["kind"] == "digest"] == []
     assert kos.owner.store.get("digest", "cursor") is None
@@ -571,7 +572,8 @@ def test_fenced_digest_keeps_recorded_inflight_delivery_truthfully(make_kos, del
     kos = make_kos(settings={"runtime": RUNTIME}, notifier=notifier)
     # Actionable State-only attention: no lifecycle or proposal Vault writes in this commit.
     kos.owner.add_unknown("notice", {"notice_id": "scripted-attention-only"})
-    receipt = kos.run("digest.run", {})
+    receipt = kos.run("digest.run", {}, actor="schedule/digest")
+    assert receipt["command"] == "digest.run" and receipt["actor"] == "schedule/digest"
     matching = [notice for notice in kos.get("/api/notices")[1]
                 if notice.get("item_id") == "digest/" + receipt["request_id"]]
     assert len(matching) == 1
@@ -591,7 +593,7 @@ def test_fenced_digest_keeps_recorded_inflight_delivery_truthfully(make_kos, del
     notice_unknowns = [row for row in unknowns if row["kind"] == "notice"
                        and row["ref"].get("notice_id") == notice["notice_id"]]
     assert len(notice_unknowns) == (1 if delivery == "unknown" else 0)
-    status, duplicate = kos.submit("digest.run", {}, request_id=receipt["request_id"])
+    status, duplicate = kos.submit("digest.run", {}, actor="schedule/digest", request_id=receipt["request_id"])
     assert status == 200 and duplicate == receipt
     assert calls == [notice["notice_id"]]
 
