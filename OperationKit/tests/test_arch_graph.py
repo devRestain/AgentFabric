@@ -407,9 +407,52 @@ class OperationGraphTest(GraphFixture):
         self.assertIn("source:frontend.js", nodes)
         self.assertIn("internal/private.py::hidden", str(nodes["wiki:feature"].detail))
         self.assertIn("ORPHAN", nodes["wiki:index"].detail["unmapped_trace"])
-        self.assertEqual(len([edge for edge in graph.edges if edge.kind == "traces"]), 2)
+        traces = [edge for edge in graph.edges if edge.kind == "traces"]
+        self.assertEqual(len(traces), 1)
+        self.assertEqual(traces[0].evidence,
+                         "code: src/example/a.py::first [REQ-1]; code: src/example/a.py::second [REQ-1]")
+        self.assertEqual(nodes["wiki:feature"].detail["acceptance"], ["REQ-1"])
+        self.assertEqual(nodes["wiki:feature"].detail["non_public_trace"], {
+            "code": {"internal/private.py::hidden": ["REQ-1"]},
+            "tests": {"tests/private.py::test_hidden": ["REQ-1"]},
+        })
         self.assertFalse(any("private" in node.links.get("source", "") for node in graph.nodes))
         self.assertFalse(any("private" in node.id for node in graph.nodes))
+
+    def test_trace_compaction_preserves_associations_imports_and_stable_endpoint_ids(self):
+        config = self.config()
+        entries = [("REQ-2", "long optional prose " * 100), ("REQ-1", "other canonical prose")]
+        data = SimpleNamespace(acceptance={"FEATURE": entries}, trace={
+            "REQ-2": (["src/example/a.py::shared", "src/example/a.py::second"],
+                      ["tests/private.py::test_shared"]),
+            "REQ-1": (["src/example/a.py::shared", "internal/private.py::hidden"],
+                      ["tests/private.py::test_shared"]),
+        })
+        graph = build_operation_graph(config, data)
+        traces = [edge for edge in graph.edges if edge.kind == "traces"]
+        self.assertEqual(len(traces), 1)
+        self.assertEqual(traces[0].id, "traces:wiki:feature->mod:src/example/a.py")
+        self.assertEqual(traces[0].label, "REQ-1, REQ-2")
+        self.assertEqual(traces[0].evidence,
+                         "code: src/example/a.py::second [REQ-2]; code: src/example/a.py::shared [REQ-1, REQ-2]")
+        page = next(node for node in graph.nodes if node.id == "wiki:feature")
+        self.assertEqual(page.detail, {
+            "acceptance": ["REQ-1", "REQ-2"],
+            "non_public_trace": {"code": {"internal/private.py::hidden": ["REQ-1"]},
+                                 "tests": {"tests/private.py::test_shared": ["REQ-1", "REQ-2"]}},
+        })
+        self.assertNotIn("canonical prose", graph.to_js_assignment("G"))
+        self.assertEqual([edge for edge in graph.edges if edge.kind == "imports"],
+                         [edge for edge in build_operation_graph(config).edges if edge.kind == "imports"])
+        reordered = SimpleNamespace(acceptance={"FEATURE": list(reversed(entries))}, trace={
+            key: (list(reversed(code)), list(reversed(tests))) for key, (code, tests) in reversed(list(data.trace.items()))
+        })
+        self.assertEqual(graph.to_js_assignment("G"), build_operation_graph(config, reordered).to_js_assignment("G"))
+        extended = SimpleNamespace(acceptance=data.acceptance, trace={
+            **data.trace, "REQ-1": ([*data.trace["REQ-1"][0], "src/example/a.py::third"], data.trace["REQ-1"][1])
+        })
+        self.assertEqual([edge.id for edge in traces],
+                         [edge.id for edge in build_operation_graph(config, extended).edges if edge.kind == "traces"])
 
     def test_links_outside_allowlists_missing_sources_and_symlinks_fail_closed(self):
         config = self.config()

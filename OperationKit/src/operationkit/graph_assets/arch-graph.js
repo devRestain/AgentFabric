@@ -42,7 +42,7 @@
     return result;
   }
 
-  /* Pure O(V log V + E) layered layout. No DOM reads, stored coordinates or
+  /* Pure O(V log V + E log E) layered layout. No DOM reads, stored coordinates or
      iterative force simulation. Two stable barycentre sweeps order each lane. */
   function layout(graph) {
     var lanes = graph.lanes.slice().sort(function (a, b) { return a.order - b.order || byId(a, b); });
@@ -52,7 +52,9 @@
       groups.get(node.lane).push(node);
       adjacent.set(node.id, []);
     });
-    graph.edges.forEach(function (edge) {
+    /* Stable accumulation order prevents floating barycentre ties from varying
+       when callers reorder otherwise identical edge arrays. */
+    graph.edges.slice().sort(byId).forEach(function (edge) {
       adjacent.get(edge.source).push(edge.target);
       adjacent.get(edge.target).push(edge.source);
     });
@@ -101,7 +103,7 @@
     var activeLanes = new Set(graph.lanes.map(function (lane) { return lane.id; }));
     var activeEdges = new Set(graph.edge_kinds.map(function (kind) { return kind.id; }));
     var selected = null, hits = [], hitIndex = -1, tableMode = false, drag = null;
-    var view = { x: 0, y: 0, w: geometry.width, h: geometry.height };
+    var view = { x: 0, y: 0, w: geometry.width, h: geometry.height }, fittedWidth = geometry.width;
     var incoming = new Map(), outgoing = new Map();
     graph.nodes.forEach(function (node) { incoming.set(node.id, []); outgoing.set(node.id, []); });
     graph.edges.forEach(function (edge) { outgoing.get(edge.source).push(edge); incoming.get(edge.target).push(edge); });
@@ -264,7 +266,8 @@
     svg.addEventListener('lostpointercapture', endDrag);
     if (window.ResizeObserver) new window.ResizeObserver(function () { if (!tableMode) fit(); }).observe(canvas);
     else window.addEventListener('resize', function () { if (!tableMode) fit(); });
-    clearSelection(); fit();
+    window.addEventListener('hashchange', revealFallbackHash);
+    clearSelection(); fit(); revealFallbackHash();
 
     function button(text, action, label) {
       var result = el('button', '', text); result.type = 'button';
@@ -300,11 +303,14 @@
       }
       var aspect = Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight);
       view.w = Math.max(right - left + 24, (bottom + 24) * aspect);
+      fittedWidth = view.w;
       view.h = view.w / aspect; view.x = left - (view.w - (right - left)) / 2; view.y = -12;
       applyView();
     }
     function zoom(factor, x, y) {
-      var nextWidth = Math.max(120, Math.min(Math.max(geometry.width, 500) * 8, view.w * factor));
+      var limit = Math.max(fittedWidth, geometry.width, 500) * 8;
+      var nextWidth = factor >= 1 ? Math.max(view.w, Math.min(limit, view.w * factor)) :
+        Math.min(view.w, Math.max(120, view.w * factor));
       factor = nextWidth / view.w;
       x = x == null ? view.x + view.w / 2 : x; y = y == null ? view.y + view.h / 2 : y;
       view.x = x - (x - view.x) * factor; view.y = y - (y - view.y) * factor;
@@ -320,6 +326,19 @@
       tableButton.textContent = show ? '지도로 보기' : '표로 보기';
       tableButton.setAttribute('aria-expanded', String(show));
       status.textContent = show ? '전체 관계 표를 표시합니다.' : '구조 지도를 표시합니다.';
+    }
+    function revealFallbackHash() {
+      var id;
+      try { id = decodeURIComponent(window.location.hash.slice(1)); } catch (ignored) { return; }
+      var target = id ? doc.getElementById(id) : null;
+      if (!target || (target !== fallback && !fallback.contains(target))) return;
+      toggleTable(true);
+      for (var parent = target.parentElement; parent && parent !== host; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      if (target.focus) target.focus({ preventScroll: true });
+      if (target.scrollIntoView) target.scrollIntoView({ block: 'center' });
     }
     function reachable() {
       if (!selected) return null;

@@ -582,6 +582,10 @@ def build_operation_graph(config: WikiConfig, data: Data | None = None, *, graph
     IDs: ``wiki:<slug>``, ``doc:<document-key>``, ``mod:<public-path>``,
     ``source:<other-public-path>``. Source links use wiki-relative viewer URLs.
     Trace details preserve non-public references as text, never source links.
+    Acceptance IDs live on their wiki page; canonical prose stays in documents.
+    Public traces share one edge per wiki/source endpoint with combined exact
+    symbol/acceptance evidence. Non-public trace detail maps role -> reference ->
+    acceptance IDs, preserving associations without repeated reference inventories.
     """
     from .wiki import BuildError, source_href
 
@@ -666,19 +670,39 @@ def build_operation_graph(config: WikiConfig, data: Data | None = None, *, graph
                 if slug not in page_nodes:
                     builder.add_notice(f"acceptance page not in navigation: {capability}")
                     continue
-                details = []
-                for acceptance_id, description in entries:
+                # The canonical acceptance prose is already linked through the
+                # documents inventory. Keep IDs here, not a second copy of that
+                # prose or of public symbols also present in edge evidence.
+                grouped: dict[str, dict[tuple[str, str], set[str]]] = {}
+                non_public: dict[str, dict[str, set[str]]] = {}
+                acceptance_ids = sorted({acceptance_id for acceptance_id, _ in entries})
+                for acceptance_id in acceptance_ids:
                     code, tests = trace.get(acceptance_id, ([], []))
-                    details.append({"id": acceptance_id, "description": description,
-                                    "code": sorted(code), "tests": sorted(tests)})
-                    for reference in sorted(set(code + tests)):
-                        # Trace syntax is file.py:symbol; no non-public file is read.
-                        relative = reference.split(":", 1)[0]
-                        if relative in public:
-                            target = source_node(relative)
-                            builder.add_edge(id=f"traces:{acceptance_id}->{target}:{reference}", source=f"wiki:{slug}", target=target,
-                                             kind="traces", label=acceptance_id, evidence=reference)
-                page_nodes[slug] = replace(page_nodes[slug], detail={"acceptance": details})
+                    for role, references in (("code", code), ("tests", tests)):
+                        for reference in sorted(set(references)):
+                            # Preserve exact file::symbol strings and role/ID
+                            # associations. No non-public reference is read.
+                            relative = reference.split(":", 1)[0]
+                            if relative in public:
+                                target = source_node(relative)
+                                grouped.setdefault(target, {}).setdefault((role, reference), set()).add(acceptance_id)
+                            else:
+                                non_public.setdefault(role, {}).setdefault(reference, set()).add(acceptance_id)
+                for target, references in sorted(grouped.items()):
+                    linked_ids = sorted({item for ids in references.values() for item in ids})
+                    evidence = "; ".join(
+                        f"{role}: {reference} [{', '.join(sorted(ids))}]"
+                        for (role, reference), ids in sorted(references.items())
+                    )
+                    builder.add_edge(id=f"traces:wiki:{slug}->{target}", source=f"wiki:{slug}", target=target,
+                                     kind="traces", label=", ".join(linked_ids), evidence=evidence)
+                detail: dict[str, Any] = {"acceptance": acceptance_ids}
+                if non_public:
+                    detail["non_public_trace"] = {
+                        role: {reference: sorted(ids) for reference, ids in sorted(references.items())}
+                        for role, references in sorted(non_public.items())
+                    }
+                page_nodes[slug] = replace(page_nodes[slug], detail=detail)
             # Preserve orphan trace entries as unlinked metadata rather than lose provenance.
             known = {entry[0] for entries in acceptance.values() for entry in entries}
             orphan = {key: {"code": sorted(code), "tests": sorted(tests)}
