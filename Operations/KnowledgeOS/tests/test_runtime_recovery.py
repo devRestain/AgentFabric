@@ -7,13 +7,16 @@ import json
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
 from conftest import conforming_note
 from temporalio.client import Client
+from temporalio.exceptions import ActivityError, ApplicationError
 
-from knowledgeos import semantic, temporal_runtime
+from knowledgeos import semantic, temporal_runtime, temporal_workflow
+from knowledgeos.capabilities import c2_standardize, c12_daily
 from knowledgeos.engine import EffectContext, Engine
 
 CAPTURE = "00_Inbox/Timeout capture.md"
@@ -366,6 +369,147 @@ def test_server_fence_failure_is_closed_and_bounded(make_kos, vault, monkeypatch
     assert vault.snapshot() == before
     assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
     assert kos.get("/api/unknowns")[1] == []
+
+
+def test_recovery_history_is_bounded_at_production_activity_window(monkeypatch):
+    """A 600s window must not spend thousands of Activities polling a retained lock."""
+    elapsed = [0.0]
+    calls = []
+
+    def error():
+        return ActivityError("original phase timed out", scheduled_event_id=1, started_event_id=2,
+                             identity="scripted", activity_type="knowledgeos.phase",
+                             activity_id="commit.0", retry_state=None)
+
+    async def phase(state, operation, **fields):
+        calls.append(fields)
+        if fields.get("abandon"):
+            return {"status": "unknown"}
+        raise error() from ApplicationError("lock held", type="PhaseStillRunning")
+
+    async def sleep(seconds):
+        elapsed[0] += seconds.total_seconds() if isinstance(seconds, timedelta) else seconds
+
+    epoch = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    monkeypatch.setattr(temporal_workflow, "phase", phase)
+    monkeypatch.setattr(temporal_workflow.workflow, "sleep", sleep)
+    monkeypatch.setattr(temporal_workflow.workflow, "now", lambda: epoch + timedelta(seconds=elapsed[0]))
+    result = asyncio.run(temporal_workflow.recover({"timeout": 600}, "recover", error(), "recover.0"))
+    assert result["status"] == "unknown"
+    assert elapsed[0] >= 2400
+    assert len(calls) <= 64, f"recovery would schedule {len(calls)} Activities"
+    assert calls[-1]["abandon"]
+    assert len({call["temporal_activity_id"] for call in calls}) == len(calls)
+
+
+@pytest.mark.parametrize("journal_state", ["applied", "pending"])
+def test_fenced_commit_uses_durable_journal_when_work_effect_summary_is_missing(
+        make_kos, vault, monkeypatch, journal_state):
+    """The Vault write may succeed before either its journal outcome or Work summary is saved."""
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    before = vault.read(CAPTURE)
+    now = [time.monotonic()]
+    monkeypatch.setattr(temporal_runtime, "awake_clock", lambda: now[0])
+    kos = make_kos(settings={"runtime": RUNTIME})
+    original_journal = kos.owner.journal
+
+    def journal(work_id, request_id=None):
+        record = original_journal(work_id, request_id)
+
+        def interrupted(kind, entry):
+            if kind == "outcome" and entry.get("state") == "applied":
+                if journal_state == "applied":
+                    record(kind, entry)
+                now[0] += 1000
+                raise OSError("interrupted after Vault write, before Work effect summary")
+            record(kind, entry)
+
+        return interrupted
+
+    monkeypatch.setattr(kos.owner, "journal", journal)
+    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
+    assert vault.read(CAPTURE) != before
+    work = _work(kos, receipt)
+    assert work["effects"] == []
+    assert work["runtime"]["phases"]["commit.0"]["state"] == "fenced"
+    assert receipt["status"] == "unknown", receipt
+    unknowns = kos.get("/api/unknowns")[1]
+    assert len(unknowns) == 1
+    assert unknowns[0]["ref"]["phases"] == ["commit.0"]
+    assert unknowns[0]["ref"]["paths"] == [CAPTURE]
+    assert "nothing written" not in receipt["notice"].lower()
+
+
+def test_late_digest_commit_does_not_dispatch_notification(make_kos, monkeypatch):
+    deliveries = []
+    kos = make_kos(settings={"runtime": RUNTIME}, notifier=lambda notice: deliveries.append(notice) or True)
+    # Actionable without lifecycle/proposal Vault writes: these used to bypass EffectContext._guard.
+    kos.owner.add_unknown("notice", {"notice_id": "scripted-uncertain-delivery"})
+    _delay(monkeypatch, "commit", 2.6)
+    receipt = kos.run("digest.run", {})
+    assert deliveries == []
+    assert [notice for notice in kos.get("/api/notices")[1] if notice["kind"] == "digest"] == []
+    assert kos.owner.store.get("digest", "cursor") is None
+    assert receipt["status"] == "failed", receipt
+    assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
+
+
+def test_abandoned_action_handler_cannot_overwrite_unknown_settlement(make_kos, vault, monkeypatch):
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    kos = make_kos(settings={"runtime": RUNTIME})
+    preview = kos.run("standardize.preview", {"paths": [CAPTURE]})
+    before = vault.snapshot()
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_apply(ctx, artifact, mode):
+        # The real _confirm handler returns a completed no-op after this delayed local step.
+        entered.set()
+        assert release.wait(30), "test did not release abandoned action handler"
+        return [], []
+
+    monkeypatch.setattr(c2_standardize, "_apply", blocked_apply)
+    try:
+        status, admitted = kos.submit("standardize.confirm", {"preview_id": preview["outcome"]["preview_id"]})
+        assert status == 202 and entered.wait(10)
+        receipt = kos.wait(admitted["request_id"], timeout=20)
+        assert receipt["status"] == "unknown", receipt
+    finally:
+        release.set()
+        kos.owner.engine.close()  # Drain the old handler before checking its late settlement attempts.
+    actions = [row for row in kos.owner.store.list("actions") if row.get("request_id") == receipt["request_id"]]
+    assert len(actions) == 1 and actions[0]["state"] == "unknown"
+    assert _work(kos, receipt)["status"] == "unknown"
+    assert kos.get(f"/api/requests/{receipt['request_id']}")[1] == receipt
+    assert vault.snapshot() == before
+    assert len([row for row in kos.get("/api/unknowns")[1] if row["kind"] == "action"]) == 1
+
+
+def test_daily_reminder_rechecks_fence_after_locked_vault_scan(make_kos, monkeypatch):
+    deliveries = []
+    kos = make_kos(settings={"runtime": RUNTIME}, notifier=lambda notice: deliveries.append(notice) or True)
+    original_reminder = c12_daily._reminder
+    original_paths = kos.owner.vault.iter_paths
+    scanning = [False]
+
+    def reminder(*args, **kwargs):
+        scanning[0] = True
+        try:
+            return original_reminder(*args, **kwargs)
+        finally:
+            scanning[0] = False
+
+    def paths(*args, **kwargs):
+        if scanning[0]:
+            time.sleep(2.6)
+        yield from original_paths(*args, **kwargs)
+
+    monkeypatch.setattr(c12_daily, "_reminder", reminder)
+    monkeypatch.setattr(kos.owner.vault, "iter_paths", paths)
+    receipt = kos.run("daily.run", {})
+    assert deliveries == []
+    assert kos.get("/api/notices")[1] == []
+    assert receipt["status"] == "unknown", receipt  # Daily note was created before timeout.
+    assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
 
 
 @pytest.mark.parametrize(("platform", "clock_name"), [("linux", "CLOCK_BOOTTIME"), ("darwin", "CLOCK_MONOTONIC")])
