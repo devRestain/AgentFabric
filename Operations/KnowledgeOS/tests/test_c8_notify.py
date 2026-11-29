@@ -158,6 +158,31 @@ def test_notice_intent_precedes_callable_and_exception_is_unknown(make_kos, vaul
     assert len(kos.get("/api/unknowns")[1]) == 1
 
 
+def test_alert_fenced_after_claim_before_dispatch_can_be_delivered_once_later(make_kos):
+    sent = []
+    kos = make_kos(notifier=sent.append)
+    calls = 0
+
+    def expires_before_dispatch():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("Activity fenced before notification dispatch")
+
+    # Keep the independent observer from racing the explicitly guarded scan.
+    with kos.owner.store.lock("C8.alerts"):
+        unknown_id = kos.owner.add_unknown("effect", {"effect_id": "effect-fenced-alert"})
+        with pytest.raises(RuntimeError, match="fenced before notification dispatch"):
+            c8_notify.alert_scan(kos.owner, guard=expires_before_dispatch)
+        assert calls == 2 and sent == [] and kos.get("/api/notices")[1] == []
+        c8_notify.alert_scan(kos.owner)
+        c8_notify.alert_scan(kos.owner)
+        [notice] = sent
+        item = next(item for item in kos.get("/api/attention")[1] if item.get("unknown_id") == unknown_id)
+        assert notice["kind"] == "alert" and notice["item_id"] == item["item_id"]
+        assert len(kos.get("/api/notices")[1]) == 1
+
+
 def test_unknown_effect_alert_is_observed_without_digest(make_kos):
     sent = []
     kos = make_kos(notifier=sent.append)
