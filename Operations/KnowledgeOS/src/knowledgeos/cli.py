@@ -108,13 +108,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     config = load(args.config)
+    before_work = None
     if args.start_host_temporal:
-        from .host_temporal import start_host_temporal
+        from .host_temporal import host_clock_sync, start_host_temporal
 
         start_host_temporal(config)
+        before_work = host_clock_sync(config)
     host = host_from_config(config)
     runner = HermesRunner(host, config.runtime, config.endpoint) if host else None
-    owner = Owner(config, runner=runner, notifier=notifier_from_config(config, host))
+    owner = Owner(config, runner=runner, notifier=notifier_from_config(config, host), before_work=before_work)
     try:
         exops = create_server(owner).start()
     except BaseException:
