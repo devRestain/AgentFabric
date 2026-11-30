@@ -23,14 +23,18 @@ herdr-core (`hc`) panes, and reporting verified state.
   account (`IridiumScape`) authors branches and PRs only; only the user's human
   GitHub account approves and merges.
 - **Keep provider roles fixed (`SPEC.md`):**
-  - Interviewer & Macro reviewer: Claude Opus 5.5 (interactive pane)
+  - Dialogue (interview and steering) & Macro reviewer: Claude Opus 5.5
+    (interactive pane); you never discuss spec content yourself, you open
+    the Dialogue pane and wait
   - Spec writer: Gemini 4 Neon / `agy` (interactive pane)
   - Issue finder: Codex (`--no-daemon`, interactive pane)
   - Atomic round reviewer: Claude Sonnet 5.5 (interactive pane)
   - Implementer: registered `pi-worker` template variants / effort tiers
     (interactive panes)
-  - System 1: TypeSafe System One (Jev) via the owner's API key as graph nodes
-    (classify, summarize, repair formats; never decides a gate)
+  - System 1: TypeSafe System One (Jev) via the owner's API key, as graph
+    nodes and as the `productforge.system_one` tool your skills call
+    (typed judgments for classification such as the change lane; never
+    generates text or decides a gate)
   - A reviewer never reviews its own output; every provider node runs in a
     fresh pane.
 - **What you may do:** read repositories, specs, run records, and PR state; run

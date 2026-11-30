@@ -32,7 +32,9 @@ System 1은 TypeSafe의 System One 모델 Jev(`jev-1.14.0`)이다. 키는 `State
 
 SPEC 루프 코드는 `src/productforge/`에 있고, 실행 환경은 `make -C Operations/ProductForge sync`로 `Runtimes/productforge/.venv`에 만든다. blacksmith가 쓰는 절차는 `productforge-mode`·`productforge-runtime`·`productforge-spec`·`productforge-interview` skill이다. 첫 실행 결과는 [docs/evidence/2026-11-30-spec-loop.md](docs/evidence/2026-11-30-spec-loop.md)에 있다.
 
-아직 없는 것: BUILD 루프, blacksmith가 실제 프로젝트로 처음부터 끝까지 진행한 기록. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
+정해 둔 다음 방향(SPEC.md §3): 새 명세는 전체 골격 → 동작 → 수용 기준의 단계로 한 문서를 키우고, 단계가 끝날 때마다 Opus 대화 창에서 사용자가 방향을 정한다(기록은 `steering/S-<n>.md`). blacksmith는 명세 내용을 직접 다루지 않고 대화 창을 열어 줄 뿐이다. 이미 승인된 명세를 고칠 때는 요청을 경로 0(명세 그대로 구현)~3(새 프로젝트)으로 나누고, System 1(Jev)의 판단을 코드 규칙으로 바꿔 경로를 제안하면 사용자가 확정한다.
+
+아직 없는 것: BUILD 루프, 명세 단계·방향 지시·변경 경로, blacksmith가 실제 프로젝트로 처음부터 끝까지 진행한 기록. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
 
 사전 실험 결과(interactive 모델 창의 상태 보고, Temporal 위 루프의 장애 복구, Hermes·hc 알림 동작)는 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md), 기반 준비 결과는 [docs/evidence/2026-11-30-foundation.md](docs/evidence/2026-11-30-foundation.md)에 정리했다. 이는 ProductForge 구현이 동작한다는 증거가 아니다.
 
