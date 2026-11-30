@@ -128,18 +128,23 @@ an unreviewed spec revision or change STATUS/spec text. Then route:
 | 0 | `productforge-build`: requested BUILD at the approved pin, usually one task citing existing ACs, checks/review/evaluation; no spec work. |
 | 1 | `productforge-spec`: one `SpecChangeWorkflow` for this CR. |
 | 2 | `productforge-spec`: levels 1–2 restricted to affected requirements, then focused macro review. |
-| 3 | `productforge-spec`: explicitly admit a new level-0 whole-project cycle with steering; preserve prior approval/records. |
+| 3 | `productforge-interview` (intake path), then `productforge-spec`: mature the re-scope brief in the Dialogue pane first, then explicitly admit a new level-0 whole-project cycle with steering; preserve prior approval/records. |
 
-A new project starts at level 0; the explicit one-pass option is in
-`productforge-spec`. Lane confirmation is neither spec approval nor permission
-to merge. Changed specs need fresh human approval before BUILD at a new pin.
+For a new idea (no Specs project yet), pick/validate the project ID with the
+user and route to `productforge-interview`'s intake path to write
+`States/Operations/productforge/briefs/<project>.md` before
+`productforge-spec` starts level 0 (or, only on explicit user request for a
+tiny project, the one-pass level 2 round). Lane confirmation is neither spec
+approval nor permission to merge. Changed specs need fresh human approval
+before BUILD at a new pin.
 
 ## 3. Route at a safe boundary
 
 Use `productforge-runtime` to reconcile running workflows/retained inputs.
 Let active atomic graphs reach their boundary before INTERVIEW or STEER;
-admit no conflicting next work. INTERVIEW and STEER load
-`productforge-interview`; SPEC loads `productforge-spec`, both with `spec-git`.
+admit no conflicting next work. New-idea/lane-3 intake, INTERVIEW and STEER
+load `productforge-interview`; SPEC loads `productforge-spec` (with `spec-git`
+once a Specs project exists).
 STEER runs only the Dialogue conversation. APPROVED waits unless the user
 requests implementation or a classified change. BUILD additionally requires
 the user's implementation request, verified human approval and an exact
