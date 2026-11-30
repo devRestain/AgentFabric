@@ -19,6 +19,7 @@
         "시작하기",
         [
           "index",
+          "scenario",
           "flow"
         ]
       ],
@@ -43,7 +44,8 @@
       "spec-loop": "명세 루프",
       "build-loop": "구현 루프",
       "runtime": "실행 구조",
-      "status": "현재 상태"
+      "status": "현재 상태",
+      "scenario": "사용 시나리오"
     },
     "documents": {
       "README": {

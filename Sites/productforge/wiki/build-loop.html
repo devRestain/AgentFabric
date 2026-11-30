@@ -13,7 +13,7 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html" aria-current="page">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html" aria-current="page">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>동작</span> › <span aria-current="page">구현 루프</span></nav>
 <article class="page">
 <h1 id="top">구현 루프</h1>
@@ -57,8 +57,8 @@
 <li><strong><code>eval</code> (인수 기준 평가)</strong>: 인용된 모든 <code>AC</code>를 증거에 연결합니다.
 <ul>
 <li>먼저 <code>evaluate_acceptance</code> Activity가 코드로 각 명령형 <code>AC</code>의 검증 명령을 통합 worktree에서 실행합니다(120초 제한, 시간 초과 시 프로세스 그룹 종료). 실행 결과와 출력 끝부분은 <code>States/Operations/productforge/runs/&lt;workflow_id&gt;/evidence/&lt;AC&gt;.json</code>에 저장합니다(<a class="repo" href="../source/src/productforge/evaluation.py.html">evaluation.py</a>).</li>
-<li>이어서 System 1(<code>jev-1.14.0</code>)에 각 <code>AC</code>의 기대 결과와 명령 증거가 일치하는지 <code>Noul</code> 확률을 묻습니다. 확률이 <code>0.7</code> 초과면 <code>met</code>, <code>0.3</code> 미만이면 <code>unmet</code>, <code>0.3~0.7</code> 사이면 <code>unsettled</code>로 분류합니다. 명령이 없는 관찰형 기준은 <code>observable</code>로 남깁니다.</li>
-<li><code>unsettled</code> 또는 <code>observable</code> 항목이 하나라도 있으면 <code>run_eval_review</code> Activity가 Sonnet 5.5 창을 열어 증거 파일과 통합 worktree를 읽고 최종적으로 <code>met</code>/<code>unmet</code>(또는 <code>needs_spec</code>)을 판정합니다.</li>
+<li>그다음 <code>run_eval_review</code> Activity가 Sonnet 5.5 창을 열어, 인용된 <strong>모든</strong> <code>AC</code>를 요구사항 본문·기대 결과·증거 파일을 보고 <code>met</code>/<code>unmet</code>(또는 <code>needs_spec</code>)으로 판정합니다. 기록된 증거만으로 기대 결과의 일부(예: 한 줄에 이어 붙인 명령들의 중간 종료 코드)를 확인할 수 없으면 검증 명령을 통합 worktree에서 다시 실행할 수 있고, 실행한 내용을 남깁니다.</li>
+<li>System 1(TypeSafe Jev)은 이 단계에 쓰지 않습니다. 대상 프로그램의 출력은 외부 판정 서비스로 보내지 않습니다.</li>
 </ul></li>
 <li><strong><code>route</code> (종료 판정)</strong>: 워크플로가 결정적으로 최종 상태를 정합니다.
 <ul>
@@ -82,12 +82,12 @@
 <h2 id="구현-근거">구현 근거<a class="anchor" href="#구현-근거" aria-label="이 제목 링크">#</a></h2>
 <ul>
 <li><a class="repo" href="../source/src/productforge/build_graph.py.html">구현 구간 그래프·분기</a>, <a class="repo" href="../source/src/productforge/build_activities.py.html">구현·통합·점검·검토 Activity</a>, <a class="repo" href="../source/src/productforge/workflows.py.html">BuildSegmentWorkflow</a></li>
-<li><a class="repo" href="../source/src/productforge/plan.py.html">DispatchPlan 검증·스케줄러</a>, <a class="repo" href="../source/src/productforge/acceptance.py.html">불변 명세 AC 파서</a>, <a class="repo" href="../source/src/productforge/evaluation.py.html">명령 증거·System 1 평가</a>, <a class="repo" href="../source/src/productforge/lanes.py.html">변경 경로 분류</a></li>
+<li><a class="repo" href="../source/src/productforge/plan.py.html">DispatchPlan 검증·스케줄러</a>, <a class="repo" href="../source/src/productforge/acceptance.py.html">불변 명세 AC 파서</a>, <a class="repo" href="../source/src/productforge/evaluation.py.html">명령 증거 수집</a>, <a class="repo" href="../source/src/productforge/lanes.py.html">변경 경로 분류</a></li>
 <li>구현 절차 skill(<code>productforge-build</code> skill), <a class="repo" href="../source/SPEC.md.html">동작 명세</a>, <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>, <a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>, <a class="wikilink" href="runtime.html">실행 구조</a>, <a class="wikilink" href="status.html">현재 상태</a></li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="runtime.html">실행 구조</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="runtime.html">실행 구조</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>cca56ccd7177cba5</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>1c293b808421b535</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

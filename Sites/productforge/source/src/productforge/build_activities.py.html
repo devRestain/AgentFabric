@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/build_activities.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>f7d66253baeb0f5bf0b18a9adfade964f7195a1c87ad4eb443b7fa3624e28247</code></p><pre><code>&quot;&quot;&quot;Temporal Activity implementations for ProductForge BUILD_LOOP (`build_segment`).&quot;&quot;&quot;
+<p>SHA-256 <code>5065906ab334e6092fb111aeba38235bf6f2a9e8d872aff2003991d98b9ed23a</code></p><pre><code>&quot;&quot;&quot;Temporal Activity implementations for ProductForge BUILD_LOOP (`build_segment`).&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -974,7 +974,7 @@ async def run_eval_review(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Run one Sonnet pane (`eval_review`) to judge unsettled/observable acceptance criteria.&quot;&quot;&quot;
+    &quot;&quot;&quot;Run one Sonnet pane (`eval_review`) to judge every cited acceptance criterion.&quot;&quot;&quot;
     project = validate_project_id(params.project)
     worktree = Path(params.worktree)
     r_dir = state_run_dir(params.workflow_id, root=root)
@@ -997,7 +997,7 @@ async def run_eval_review(
 
     prompt = f&quot;&quot;&quot;# Task: Acceptance Criteria Evaluation Review ({project}, Segment {params.segment})
 
-You are acting as `round_reviewer` (Sonnet) judging unsettled or observable acceptance criteria using the evidence files and the integrated worktree.
+You are acting as `round_reviewer` (Sonnet) judging every cited acceptance criterion using the evidence files and the integrated worktree.
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
@@ -1008,7 +1008,9 @@ You are acting as `round_reviewer` (Sonnet) judging unsettled or observable acce
 {requirement_context}
 
 ## Pending Criteria and Evidence
-Read any `evidence_file` paths listed below and inspect `{worktree}` as needed before deciding each AC.
+Read every `evidence_file` listed below and judge each criterion against its requirement text and expected result from the recorded evidence. Inspect `{worktree}` as needed.
+If the recorded evidence does not show every observation named in the expected result, you may re-run a Verify command in the integration worktree (for example, to capture a compound command&#x27;s intermediate exit codes). Use `bash -c`, with these worktree-relative directories prepended to PATH in order: {json.dumps(params.path)}.
+Record the exact commands you ran and their observed exit codes and output in the corresponding judgment&#x27;s `reason`. If evidence remains insufficient, mark the criterion `unmet` with a concrete reason.
 ```json
 {json.dumps(bundle, indent=2, ensure_ascii=False)}
 ```
@@ -1020,7 +1022,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 {schema_json(&quot;eval_review&quot;)}
 ```
 
-- Include one judgment object per pending AC id with `&quot;status&quot;: &quot;met&quot;` or `&quot;unmet&quot;` and a concrete `&quot;reason&quot;`.
+- Include exactly one judgment object per listed AC id with `&quot;status&quot;: &quot;met&quot;` or `&quot;unmet&quot;` and a concrete `&quot;reason&quot;`.
 - {_KOREAN_SUMMARY_RULE}
 - Optionally set `&quot;needs_spec&quot;: true` with blocking `&quot;questions&quot;` ONLY if an acceptance criterion itself is contradictory or unjudgeable due to a spec defect.
 After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
@@ -1051,5 +1053,5 @@ After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
 
 @activity.defn(name=&quot;run_eval_review&quot;)
 async def run_eval_review_activity(params: EvalReviewInput) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Temporal Activity entrypoint for judging unsettled/observable ACs with Sonnet.&quot;&quot;&quot;
+    &quot;&quot;&quot;Temporal Activity entrypoint for judging all cited ACs with Sonnet.&quot;&quot;&quot;
     return await run_eval_review(params)</code></pre></main></body></html>

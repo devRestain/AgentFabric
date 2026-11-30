@@ -23,7 +23,7 @@ ProductForge는 한 모델에 모든 일을 맡기지 않고 역할을 고정해
 | 라운드 검토자(Atomic reviewer) | Claude Sonnet 5.5 (`claude` interactive 창) | 매 라운드의 명세 수정 결과, 경로 1 변경 결과, 구현 루프의 작업별 결과를 독립 검토합니다. |
 | 거시 검토자(Macro reviewer) | Claude Opus 5.5 (`claude` interactive 창) | 통합된 명세 전체(경로 2에서는 변경 구간과 인접 구간)와 통합된 구현 결과를 검토합니다. |
 | 구현자(Implementer) | `pi-worker` 변형(`low`·`medium`·`high`, `pi` interactive 창) | 배치 계획에 따라 각자의 작업 worktree에서 구현을 수행합니다. |
-| System 1 | TypeSafe System One 모델 Jev(`jev-1.14.0`, API 호출) | 공급된 상태에 대한 정형 질문(Noul 등)에 확률로 답해 변경 경로 분류 등에 쓰입니다. 문장을 생성하거나 통과(gate)를 직접 결정하지 않으며, 최종 판단은 코드 규칙이 매핑합니다. |
+| System 1 | TypeSafe System One 모델 Jev(`jev-1.14.0`, API 호출) | blacksmith가 변경 요청의 경로를 제안할 때만 쓰는 **도구**입니다. 정형 질문에 확률로 답하고, 코드가 그 답을 제안으로 바꾸며, 사용자가 확정합니다. 그래프 안에서 돌지 않고 통과(gate)를 결정하지 않습니다. |
 | 승인자(Approver) | 사용자의 사람 GitHub 계정 | 명세 PR과 구현 PR을 최종 승인하고 병합합니다. 기계 계정 `IridiumScape`는 브랜치와 PR 작성만 맡고 절대 승인하지 않습니다. |
 
 ## 아이디어에서 승인된 명세, 검증된 구현까지
@@ -48,6 +48,7 @@ ProductForge는 별도의 사용자용 CLI나 웹 콘솔, Discord 조작 버튼�
 
 ## 이 위키의 구성
 
+- [[scenario]]: 사용자가 어디서 무엇을 하면 되는지 예시로 보는 사용 시나리오
 - [[flow]]: 6개 모드의 파생 우선순위, 명세 레벨 0~2와 방향 지시 기록, 변경 경로 0~3과 System 1 분류 절차
 - [[spec-loop]]: `spec_round` 그래프의 노드와 분기, 단계별·방향 지시 검증, 거시 검토와 제출 조건 검사, 경로 1(`SpecChangeWorkflow`)·경로 2 처리, 한국어 알림 구조
 - [[build-loop]]: 배치 계획(`DispatchPlan`) 기반 `build_segment` 구현 루프, `pi-worker` 실행·통합·점검·검토·인수 기준 평가

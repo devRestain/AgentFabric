@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/models.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>1ca51f6b164cde3f9b05aa2ca92d445ad39abcbeba20ff91a40542535927a0b3</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge SPEC_LOOP and BUILD_LOOP workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>791a2e1ef45c6972a10dd216e24b381fadc72ddfff86644f7a5e86b254a0e6e2</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge SPEC_LOOP and BUILD_LOOP workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -206,7 +206,7 @@ class RunTaskReviewInput:
 
 @dataclass
 class EvalReviewInput:
-    &quot;&quot;&quot;Activity input for running Sonnet (eval_review) on unsettled/observable criteria.&quot;&quot;&quot;
+    &quot;&quot;&quot;Activity input for running Sonnet (eval_review) on every cited acceptance criterion.&quot;&quot;&quot;
 
     workflow_id: str
     project: str
@@ -216,6 +216,7 @@ class EvalReviewInput:
     criteria: dict[str, dict[str, Any]]
     spec_sha: str = &quot;&quot;
     requirement_sections: dict[str, str] = field(default_factory=dict)
+    path: list[str] = field(default_factory=list)
 
 
 class BuildSegmentState(TypedDict):
