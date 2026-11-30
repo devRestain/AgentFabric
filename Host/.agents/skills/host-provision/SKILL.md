@@ -125,6 +125,17 @@ rm -rf -- Runtimes/Temporal-runtime Runtimes/Hermes-runtime \
   States/System/Temporal States/System/Hermes
 ```
 
+On Linux Docker the PostgreSQL directory belongs to the container user (UID
+999), so `rm` reports `Permission denied` for `States/System/Temporal/postgres`.
+Delete it through the pinned image, mounting only this checkout's directory,
+then rerun the `rm -rf` above:
+
+```sh
+IMAGE=$(sed -n 's/^ *image: \(postgres:[^ ]*\)$/\1/p' Host/temporal/compose.yaml)
+docker run --rm --pull never --network none \
+  -v "$PWD/States/System/Temporal:/d" --entrypoint sh "$IMAGE" -c 'rm -rf /d/postgres'
+```
+
 Run this only in a disposable checkout. Then remove the checkout via
 `branch-flow` cleanup if it is a task worktree. Never run it where live host
 state exists.
