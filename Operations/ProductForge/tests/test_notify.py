@@ -21,20 +21,20 @@ def _read_outbox(root: Path) -> list[dict]:
 @pytest.mark.asyncio
 async def test_notify_missing_route_records_unconfigured_without_failing(tmp_path: Path) -> None:
     notice = NotifyInput(
-        notice_id="wf-1:draft:1:start",
+        notice_id="wf-1:draft:1:end",
         workflow_id="wf-1",
         project="demo",
         node="draft",
         round=1,
-        phase="start",
+        phase="end",
     )
     res = await deliver_notice(notice, root=tmp_path)
     assert res["outcome"] == "unconfigured"
-    assert res["notice_id"] == "wf-1:draft:1:start"
+    assert res["notice_id"] == "wf-1:draft:1:end"
 
     entries = _read_outbox(tmp_path)
     assert [e["kind"] for e in entries] == ["intent", "outcome"]
-    assert entries[0]["notice_id"] == "wf-1:draft:1:start"
+    assert entries[0]["notice_id"] == "wf-1:draft:1:end"
     assert entries[0]["text"] == format_notice_text(notice)
     assert entries[0]["summary"] == ""
     assert entries[1]["outcome"] == "unconfigured"
@@ -173,11 +173,11 @@ raise SystemExit(1)
     )
 
     n1 = NotifyInput(
-        notice_id="wf-4:draft:1:start",
+        notice_id="wf-4:revise:1:end",
         workflow_id="wf-4",
-        node="draft",
+        node="revise",
         round=1,
-        phase="start",
+        phase="end",
     )
     r1 = await deliver_notice(n1, root=tmp_path, python=sys.executable)
     assert r1["outcome"] == "unknown"
@@ -200,3 +200,17 @@ raise SystemExit(1)
     )
     r4 = await deliver_notice(n2, root=tmp_path, python=sys.executable)
     assert r4["outcome"] == "not_delivered"
+
+
+@pytest.mark.asyncio
+async def test_muted_event_is_recorded_but_never_sent(tmp_path: Path) -> None:
+    route = notify_route_path(tmp_path)
+    route.parent.mkdir(parents=True)
+    route.write_text(json.dumps({"channel": "1234567890"}), encoding="utf-8")
+    notice = NotifyInput(notice_id="wf-m:draft:1:start", workflow_id="wf-m", project="demo",
+                         task="core", node="draft", round=1, phase="start")
+    res = await deliver_notice(notice, root=tmp_path, python="/nonexistent/python")
+    assert res["outcome"] == "muted"
+    entries = _read_outbox(tmp_path)
+    assert [e["kind"] for e in entries] == ["intent", "outcome"]
+    assert entries[0]["text"] is None and entries[1]["outcome"] == "muted"

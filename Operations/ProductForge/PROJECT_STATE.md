@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T15:50:02Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T15:59:20Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=current id=SPEC_LOOP state=active action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
 /goal phase=next id=BUILD_LOOP state=planned action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation"
@@ -55,6 +55,7 @@
 /decision id=D_NOTICES state=accepted action="Send status-only Discord notices through the Host outbound transport and leave every control to Herdr App and GitHub" source=user_request
 /decision id=D_NOTICE_TEMPLATES state=accepted action="Write Discord notices as short Korean lines from editable static templates and keep model prose out of Discord" source=user_request
 /decision id=D_KOREAN_SUMMARY state=accepted action="Have the existing provider nodes write their summaries in Korean instead of adding a translation model to the notice bot" source=user_request
+/decision id=D_MUTE_STARTS state=accepted action="Mute every node start notice and keep the muted list in the notice template file" source=user_request
 /decision id=D_ONE_PROJECT state=accepted action="Run one project at a time with one named blacksmith session per project" source=user_request
 /decision id=D_STEER state=accepted action="Run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
 /decision id=D_NO_CLI state=accepted action="Add no user-facing CLI and operate through skills and existing CLIs" source=user_request
