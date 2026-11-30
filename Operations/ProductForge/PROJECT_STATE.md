@@ -1,0 +1,45 @@
+/state version=1
+/project id=productforge
+/status value=planned
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T12:30:16Z
+/goal phase=current id=FOUNDATION state=planned action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
+/goal phase=next id=SPEC_LOOP state=planned action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
+/accept id=FOUNDATION.A1 state=pass action="Specify modes graphs gates roles runtime binding notices and effects" evidence=E_SPEC
+/accept id=FOUNDATION.A2 state=not_run action="Create Vaults/Specs with its AGENTS layout ID rules and a main ruleset requiring the human approval" evidence=E_FOUNDATION
+/accept id=FOUNDATION.A3 state=not_run action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_FOUNDATION
+/accept id=FOUNDATION.A4 state=not_run action="Create the blacksmith Hermes profile with steer input mode no-notify pull collection and repository-tracked skills" evidence=E_FOUNDATION
+/accept id=FOUNDATION.A5 state=not_run action="Create the productforge namespace on Host Temporal and pin the SDK temporalio-langgraph LangGraph and Server versions in the owner binding" evidence=E_FOUNDATION
+/accept id=FOUNDATION.A6 state=not_run action="Deliver one status notice through the Host outbound Discord transport with the ProductForge bot" evidence=E_NOTICE
+/accept id=FOUNDATION.A7 state=unconfigured action="Author canonical presentation/wiki in Sites/productforge/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals" evidence=none
+/accept id=FOUNDATION.A8 state=unconfigured action="Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented" evidence=none
+/accept id=SPEC_LOOP.A1 state=not_run action="Run spec round loops with interactive provider panes to ready budget exhausted and needs human endings" evidence=E_SPEC_LOOP
+/accept id=SPEC_LOOP.A2 state=not_run action="Resume after Worker loss and Temporal restart without re-running completed nodes or duplicating panes and notices" evidence=E_SPEC_LOOP
+/accept id=SPEC_LOOP.A3 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_LOOP
+/evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
+/evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes"
+/evidence id=E_HERMES_HC class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe interrupt input mode turn hc notes into turn redirects while no-notify pull collection stays clean"
+/evidence id=E_HOST_TEMPORAL class=deployment result=pass source="python3 Runtimes/Temporal-runtime/service.py status" observed="Install Host Temporal on linux/amd64 observe cluster health SERVING on loopback 7233 and stop it with its data kept"
+/evidence id=E_FOUNDATION class=static result=not_run source=none observed="Leave the specifications repository skills profile and Temporal binding unclaimed until created"
+/evidence id=E_NOTICE class=external_service result=not_run source=none observed="Defer Discord delivery until the Host transport and bot exist"
+/evidence id=E_SPEC_LOOP class=runtime result=not_run source=none observed="Leave the spec loop unclaimed until it is implemented and run"
+/evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
+/evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
+/decision id=D_SCOPE state=accepted action="Build a planning-to-implementation agent workflow whose targets are AgentFabric Operations or external programs" source=user_request
+/decision id=D_MANAGER state=accepted action="Use one Hermes profile blacksmith as Manager with modes derived from Vaults/Specs and PR state" source=user_request
+/decision id=D_DURABILITY state=accepted action="Keep loops retries budgets and waits in Temporal over temporalio-langgraph graphs with only the in-memory checkpointer" source="user_request;SPEC.md"
+/decision id=D_INTERACTIVE state=accepted action="Run every provider as an interactive hc pane instead of headless print modes" source="user_request;docs/evidence/2026-11-30-feasibility.md"
+/decision id=D_ROLES state=accepted action="Assign Opus 5.5 to interview and macro review Neon to spec writing Codex to issues Sonnet 5.5 to round review and pi-worker to implementation" source=user_request
+/decision id=D_SYSTEM1 state=accepted action="Place System 1 models as graph nodes through the owner jev API key without gate authority" source=user_request
+/decision id=D_SPECS_REPO state=accepted action="Keep specifications in the separate Vaults/Specs repository with direct PRs to main under the spec-git skill and register it in the root repository map" source=user_request
+/decision id=D_APPROVAL state=accepted action="Let the machine account IridiumScape author branches and PRs and approve only with the human GitHub account" source=user_request
+/decision id=D_WORKTREES state=accepted action="Place every worktree under Tmp/worktrees with Vaults/Specs or External/repo prefixes for repositories other than AgentFabric" source=user_request
+/decision id=D_NOTICES state=accepted action="Send status-only Discord notices through the Host outbound transport and leave every control to Herdr App and GitHub" source=user_request
+/decision id=D_ONE_PROJECT state=accepted action="Run one project at a time with one named blacksmith session per project" source=user_request
+/decision id=D_STEER state=accepted action="Run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
+/decision id=D_NO_CLI state=accepted action="Add no user-facing CLI and operate through skills and existing CLIs" source=user_request
+/decision id=D_HOST_PLATFORM state=accepted action="Select the Host Temporal image platform from the Docker daemon architecture" source=../../Host/temporal/service.py
+/decision id=D_RETIRE_PROTOTYPES state=accepted action="Retire the yth and tech-lead Hermes prototypes once blacksmith works" source=user_request
+/scope id=S_CONCURRENT state=out action="Run several projects concurrently"
+/scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
+/scope id=S_LIVE state=out action="Change the yth and tech-lead profiles KnowledgeOS or live Vaults before FOUNDATION needs them"
+/handoff state=incomplete action="Create Vaults/Specs with its AGENTS and ruleset and the spec-git skill then the blacksmith profile the productforge Temporal namespace and the Host notice transport"
