@@ -8,7 +8,7 @@
 - `provision.py`: repository-root-derived host provisioner for shared Temporal and scoped Hermes.
 - `hermes_env.py`: scoped environment helper copied into the materialized Hermes runtime.
 - `temporal/`: independently startable shared PostgreSQL, schema, and Temporal Server recipe:
-  - `compose.yaml`: digest-pinned ARM64 PostgreSQL, schema tools, and Temporal Server containers.
+  - `compose.yaml`: index-digest-pinned PostgreSQL, schema tools, and Temporal Server containers whose platform (`linux/arm64` or `linux/amd64`) `service.py` derives from the Docker daemon architecture.
   - `setup-postgres.sh`: one database's schema setup and versioned migration.
   - `service.py`: root-scoped `pull`, `start`, `stop`, `status`, and `sync-clock` controller.
   - `dynamicconfig.yaml`: static dynamic-configuration input for Temporal Server.
