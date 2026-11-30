@@ -1,0 +1,52 @@
+# ProductForge `blacksmith` Hermes profile configuration overlay.
+#
+# Contains ONLY the keys ProductForge sets for the `blacksmith` profile.
+# Do NOT copy this file over `~/.hermes/profiles/blacksmith/config.yaml`
+# (that would wipe model selection, `_config_version`, and profile state).
+# Instead, merge each key with `hermes -p blacksmith config set`, substituting
+# `<AgentFabric root>` with the canonical absolute path of the live AgentFabric
+# checkout (see `Operations/ProductForge/.agents/skills/blacksmith-profile/SKILL.md`).
+#
+# All six keys below are verified against Hermes Agent v0.23.5
+# (`hermes_cli/config_defaults.py`).
+
+terminal:
+  # Execute Manager commands locally (`hc`, `git`, `gh`, `temporal`).
+  backend: local
+
+  # Keep the real OS-user HOME for tool subprocesses so `git`, `gh`, `ssh`,
+  # `hc`, and provider CLIs resolve host configuration and credentials while
+  # Hermes state stays isolated under HERMES_HOME.
+  home_mode: real
+
+  # Forward the launching `hc` host terminal's identity and socket variables
+  # into tool subprocesses so child panes attach to the kept `blacksmith`
+  # host terminal (`hermes-hc-launch`).
+  client_env_passthrough:
+    - HC_SCOPE
+    - HC_TERMINAL_ID
+    - HC_TERMINAL_SOCKET
+    - HC_SESSION
+    - HC_SOCKET
+
+display:
+  # Inject mid-turn user input via `/steer` after the next tool call instead
+  # of interrupting tool calls or redirecting the turn (`SPEC.md` §9).
+  # Supported values: interrupt | queue | steer.
+  busy_input_mode: steer
+
+skills:
+  # Mount repository-tracked ProductForge skills and user shared skills
+  # read-only without copying them into `~/.hermes/profiles/blacksmith/skills/`.
+  # Replace `<AgentFabric root>` with the canonical live checkout path (never
+  # a temporary `Tmp/worktrees/` path). Hermes skips nonexistent directories
+  # until they appear on disk; profile-local skills outrank external_dirs, so
+  # never shadow tracked skills locally.
+  external_dirs:
+    - "<AgentFabric root>/Operations/ProductForge/.agents/skills"
+    - "~/.agents/skills"
+
+  # Pin `herdr-core` into every new session's system prompt so `hc` rules are
+  # always loaded from session start.
+  auto_load:
+    - herdr-core
