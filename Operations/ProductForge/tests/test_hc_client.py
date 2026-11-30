@@ -75,6 +75,16 @@ def test_classify_trust_dialog_variants() -> None:
         PaneStatus(app="antigravity", state="blocked", kind="permission", msg="Trust folder"),
         "Do you trust this workspace?",
     ) == ["enter"]
+    # Observed live: Claude's folder check selects "No, exit" by default.
+    assert classify_trust_dialog(
+        st_perm,
+        " Accessing workspace:\n /tmp/x\n Quick safety check: Is this a project you created or one you trust?\n"
+        " ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel",
+    ) == ["down", "enter"]
+    assert classify_trust_dialog(
+        PaneStatus(app="antigravity", state="blocked", kind="permission", msg=""),
+        "Do you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit",
+    ) == ["enter"]
     assert (
         classify_trust_dialog(
             PaneStatus(app="claude-code", state="blocked", kind="question", msg="Clarify"),
