@@ -1,6 +1,6 @@
 ---
 name: productforge-spec
-description: Run ProductForge SPEC mode through isolated SpecRoundWorkflow tasks, safe result integration, human-question handoff, exact-digest SpecMacroReviewWorkflow and a readiness-gated Specs PR, reattaching instead of restarting existing work.
+description: Dispatch level-aware spec rounds, lane-1 SpecChangeWorkflow or lane-2 focused rounds and macro review, hand steering to Dialogue, and publish only exact-digest readiness-gated Specs PRs.
 ---
 
 # ProductForge Spec
@@ -11,7 +11,50 @@ Read ProductForge `SPEC.md` sections 3–11, `AGENTS.md`,
 `productforge-mode`, `productforge-runtime`, `spec-git` and `hc --skill`.
 Start only in derived SPEC mode. Stop if the package, registered workflows,
 required skill or executor is missing; do not write replacement code or
-hand-run the graph. The Manager never edits `<project>/spec/**`.
+hand-run the graph. The Manager never edits `<project>/spec/**` or discusses
+spec content; route every content conversation to the Dialogue pane through
+`productforge-interview`. Only `SpecRoundWorkflow` writes/commits level
+records; STATUS remains a derived summary under Specs rules. Verify installed
+inputs support `SpecRoundInput.level` and `SpecMacroReviewInput.focus` before
+dispatch; an older registered workflow without those fields is insufficient.
+
+## Select the level or confirmed change path
+
+Use `productforge-mode`'s `level` and `next_action`, plus its retained
+user-confirmed lane/CR when changing an approved spec. Never infer human
+scope or direction. For a new project or confirmed lane 3, explicitly admit
+level 0, preserving prior records for a redesign. Only an explicit user
+request for a small one-pass spec starts directly at level 2 (the input's
+compatibility default); do not accidentally omit level on a staged project.
+
+| Level | Writer/reviewer scope |
+|---|---|
+| 0 | Whole-project skeleton: goal, scope, glossary, flows, requirement titles/intent, open points. Coherence; missing ACs are not issues. |
+| 1 | Expected behavior per requirement; missing flows and contradictions. |
+| 2 | ACs, Verify methods and edge cases; readiness applies before submission. |
+
+Levels 0–1 use one writer over the whole-project document. Level-2 parallelism
+is permitted only on section boundaries the user accepted in the skeleton,
+with disjoint files. Supply every `<project>/steering/S-<n>.md` to all writer
+and reviewer nodes in their input brief. Require review evidence
+`steering_applied: [{"directive":"S-<n>/D<k>","applied":true,"note":"..."}]`
+covering every directive; any false or missing application blocks readiness.
+The registered workflow owns enforcement, not a Manager self-review.
+
+After each level, integrate its scoped result and workflow-committed level
+record, then derive mode again. A ready level 0 or 1 with no newer steering
+record for that level enters STEER: open only `productforge-interview`'s
+steering path and wait. Advance/repeat resumes at the derived level; `finish` or level 2 ready selects
+`macro_review_and_pr` (step 5). A finished early level is not a readiness pass;
+finish still needs all submission checks. Never auto-advance past steering.
+
+For **lane 2**, use the confirmed CR's related requirement IDs to restrict
+`SpecRoundInput.requirements` at levels 1–2. Keep that scope in each brief,
+including allowed spec files and the CR: the writer fills its Delta and marks
+it applied when the change is applied. Coordinate one writer for that shared
+CR. At the level-1 boundary use Dialogue steering as above. Pass changed REQ
+IDs as `SpecMacroReviewInput.focus` in step 5; review the changed sections and
+neighbors. Lane 1 uses the separate path below instead of rounds/macro.
 
 ## 1. Prepare a finite dispatch batch
 
@@ -23,19 +66,22 @@ in Specs. Respect held/dirty worktrees and configured remote/upstream guards.
 Reattach only to worktrees proven to belong to this retained dispatch;
 unrelated leftovers remain a conflict under `spec-git`.
 
-Partition by requirement group with disjoint spec files, one writer per file,
-stable REQ/AC IDs and explicit dependencies. Tasks sharing a file run in
-separate batches after integration, never concurrently. The full scope and
-file ownership belong in the task's brief because workflow input has no
+At levels permitting partitioning, use requirement groups with disjoint spec
+files, one writer per file, stable REQ/AC IDs and explicit dependencies. Tasks
+sharing a file run in separate batches after integration, never concurrently.
+The full scope and file ownership belong in the task's brief; input has no
 extra scope field. Store the user's intent/brief at a retained absolute path
 readable by the task and all provider nodes; never synthesize missing human
 decisions. Record each task's base commit, allowed files, brief path/revision,
-requirement labels/IDs, worktree and round budget (default 2).
+requirement labels/IDs, level, all steering revisions, worktree and round
+budget (default 2). Include workflow-owned `<project>/levels/L<level>.md`
+in the expected changed paths; serialize its integration across parallel tasks.
 Tell writers to use Markdown files under `<project>/spec/`, requirement
 headings exactly `## REQ-<n>: <title>`, acceptance bullets
 `- AC-<n>-<m>: <criterion>`, and an indented `  - Verify: ...` bullet for each
 AC containing a backticked command with expected result or an observable
-behavior. These are the gate's parseable input formats.
+behavior. These are the gate's level-2/submission input formats; do not
+require AC/Verify coverage at skeleton/behavior levels.
 
 Use ProductForge-owned files under
 `States/Operations/productforge/runs/<workflow_id>/{prompts,results}/` for
@@ -73,7 +119,7 @@ paths. Serialize actual JSON, preserving strings and escaping; do not paste
 untrusted text into shell code. Do not add fields to the workflow contract.
 
 ```json
-{"project":"atlas","task":"requirements","worktree":"<absolute task worktree>","brief":"<absolute brief file>","requirements":["REQ-1"],"budget":2}
+{"project":"atlas","task":"requirements","worktree":"<absolute task worktree>","brief":"<absolute brief file>","requirements":["REQ-1"],"budget":2,"level":2}
 ```
 
 ```sh
@@ -91,7 +137,14 @@ Neon writes, Codex finds issues, Sonnet reviews; fresh interactive provider
 panes and their result-schema validation are Activity responsibilities.
 Activities commit writer edits under `<project>/spec` after each writer node
 as `spec(<project>): <node> r<round>`, skipping unchanged trees. Do not start
-the same provider nodes manually or duplicate these commits.
+the same provider nodes manually or duplicate these commits. At completion
+`SpecRoundWorkflow` alone commits `<project>/levels/L<level>.md` with
+flat front matter `level`, `result` (`ready|budget_exhausted|needs_human`),
+`digest` (`sha256:<hex>`), `workflow_id` and ISO-8601 UTC datetime `date`;
+an optional Korean summary follows. A repeated level overwrites its record
+while Git preserves history. Validate it against the result, input and spec
+digest; never repair it by hand. Steering dates must be newer than this
+record for mode derivation to consume them.
 
 ## 3. Wait without polling
 
@@ -146,8 +199,9 @@ invent a passing result or repair provider prose into gate evidence.
 - **ready:** require a clean task checkout with only assigned paths changed;
   integrate its exact commit through `spec-git` step 3. Send authored merge
   conflicts back to a spec writer; the Manager never resolves spec prose.
-  Preserve issue/review evidence. Ready means eligible for macro review, not
-  permission to publish.
+  Preserve issue/review/steering evidence and derive mode as above: early
+  levels hand off to STEER; level 2 or finish is eligible for macro review,
+  never automatic publication.
 - **budget_exhausted:** retain the worktree, commit, issue list, consumed
   rounds and results directory. Report them and ask the user whether to revise
   scope/inputs, authorize another explicit budget, or stop. No extra round,
@@ -192,6 +246,7 @@ an open blocking question overrides a claimed ready result.
 After all required tasks are ready/integrated, no unresolved effect or blocking
 question remains, and the project checkout is clean, reconcile IDs, ADR
 citations and derived STATUS through the designated writer in `spec-git`.
+Preserve workflow-owned level records unchanged.
 Complete all such commits before macro review. Run only agreed spec checks.
 Derive `open_high_issues` from the retained final issue evidence across tasks;
 unknown evidence is never zero. Record the integrated HEAD, Git tree SHA and
@@ -201,8 +256,11 @@ Start or reattach to one `SpecMacroReviewWorkflow` by the same reconciliation
 and wait procedure, with task queue/namespace `productforge` and input:
 
 ```json
-{"project":"atlas","worktree":"<absolute project integration worktree>","open_high_issues":0}
+{"project":"atlas","worktree":"<absolute project integration worktree>","open_high_issues":0,"focus":[]}
 ```
+
+For lane 2 replace empty `focus` with the changed REQ IDs, for example
+`["REQ-3"]`; an empty list is the ordinary whole-project review.
 
 ```sh
 temporal workflow start --address 127.0.0.1:7233 --namespace productforge \
@@ -226,6 +284,49 @@ STATUS commit, invalidates the reviewed commit pin and needs review again.
 A failed macro/gate is reported with its findings; a blocking question goes
 to INTERVIEW, and spec corrections go to a newly scoped registered SPEC run.
 Do not manually iterate reviews, override the gate or publish a partial pass.
+
+## Lane 1: one delta write and review
+
+Require the confirmed `<project>/changes/CR-<n>.md` from
+`productforge-mode`. Prepare an isolated Specs task checkout through
+`spec-git`, containing that committed CR and all steering records. Scope the
+writer to the CR's related spec sections and its Delta/status. Reconcile,
+start and collect using steps 2–3's same ID/input guards and wait procedure,
+replacing type/input with:
+
+```json
+{"project":"atlas","change":"CR-1","worktree":"<absolute task worktree>","budget":1}
+```
+
+```sh
+temporal workflow start --address 127.0.0.1:7233 --namespace productforge \
+  --task-queue productforge --type SpecChangeWorkflow --workflow-id "$WF_ID" \
+  --id-reuse-policy RejectDuplicate --id-conflict-policy Fail --input '<json>'
+```
+
+Verify installed registration explicitly; an older runtime listing other
+workflows is not evidence this one exists. The workflow owns `apply_change`
+(spec writer applies the delta, fills `## Delta`, sets `status: applied`) →
+`change_review` (round reviewer at the exact digest) → readiness gate with
+that review as the macro record. No issue loop, extra round or separate
+Opus macro workflow runs on this path. Its result is:
+
+```json
+{"status":"ready_for_pr|not_ready|needs_human","digest":"sha256:...","gate":{},"summary":"..."}
+```
+
+Require `ready_for_pr`, a passing gate and independent review evidence at the
+same unchanged spec digest, applied CR, clean scoped checkout and resolvable
+commits. Integrate only through `spec-git`; check that integration preserved
+the reviewed spec digest and retain the integrated commit/tree pins. A changed
+digest invalidates the review; do not claim a pass or silently rerun a spent
+budget. `not_ready` retains findings for a newly authorized scope/budget;
+`needs_human` routes to Dialogue with its retained evidence (serialize any
+returned blocking questions through step 4). Missing usable question evidence
+is an inconsistency, never permission to invent one. Only this lane's
+registered review-as-macro gate result replaces step 5's Opus evidence when
+publishing the small spec PR in step 6. BUILD still waits for fresh human
+approval/merge and the explicit implementation request.
 
 ## 6. Publish and enter PENDING
 

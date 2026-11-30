@@ -1,6 +1,6 @@
 ---
 name: productforge-interview
-description: Open a direct user-facing Opus interviewer pane for ProductForge blocking questions, preserve the user's actual answers in Specs question files and accepted ADRs, and return to SPEC after resolution without fabricating decisions or editing spec text.
+description: Open ProductForge's Opus Dialogue pane for blocking-question interviews or level-boundary steering, record accepted user answers or verbatim direction through spec-git, and never edit specification text.
 ---
 
 # ProductForge Interview
@@ -8,12 +8,74 @@ description: Open a direct user-facing Opus interviewer pane for ProductForge bl
 Read ProductForge `AGENTS.md`, `SPEC.md` sections 2–6 and 9–11,
 `hermes/blacksmith/SOUL.md`, `config/executors.json`, and
 `Vaults/Specs/AGENTS.md`. Load `productforge-mode`, `spec-git` and
-`hc --skill`. This is INTERVIEW's human conversation, not a graph node that
-may decide answers for the user. Never open it before running atomic graphs
-reach the safe boundary. Pause an affected BUILD and preserve its approved
-spec pin and partial evidence.
+`hc --skill`. This is the direct human Dialogue for INTERVIEW or STEER, not
+a graph node that decides for the user. The Manager never discusses spec
+content; it assembles context, opens this pane and waits. Never open it before
+running atomic graphs reach the safe boundary. Pause an affected BUILD and
+preserve its approved spec pin and partial evidence.
 
-## 1. Assemble the unresolved questions
+## Steering path (STEER)
+
+At a ready level-0 or level-1 boundary without a newer steering record for
+that level (compare UTC `date` against `levels/L<level>.md`),
+`productforge-mode` derives STEER. Use this path instead of the Q/ADR steps
+below. Level 2 ready normally routes to macro review/PR through
+`productforge-spec`. Reconcile existing steering files and retained Dialogue
+results before opening another pane; never fabricate a direction or proceed
+while the user has not answered.
+
+Prepare the same retained Dialogue brief/result locations and launch/collect
+with step 2 below, using a deterministic identity for this steering event.
+Give Opus the exact Specs checkout/commit, completed level, bounded read-only
+draft/brief/previous-steering paths and the verified Specs project-branch link
+(`https://github.com/devRestain/SpecHub/tree/<project>`). State whether the
+local draft commit is actually published at that link; do not push to make a
+link appear current. If local-only, explain that and provide its exact commit
+and checkout alongside the branch link.
+
+The steering brief tells the Dialogue pane to explain this level's draft in
+Korean with that link, walk the user through choices and take direction.
+Use step 1's direct-user/provenance rules; the Manager supplies no content
+answers. Confirm whether the user wants `advance`, `repeat` or `finish`;
+`finish` requests macro review/PR and never bypasses readiness. Do not use
+`stop` as a record value. Silence and a pane becoming idle are not direction.
+
+Allocate a fresh positive project-local S number from current/history IDs
+and retain the mapping for retries; the filename number is independent of
+`level` (0–2), so repeat boundaries retain earlier records. The only Specs
+write allowlist for this path is `<project>/steering/S-<n>.md`:
+
+```markdown
+---
+level: 0
+next: advance
+recorded_by: dialogue
+date: 2026-12-01T10:00:00Z
+---
+## User words
+<verbatim Korean words as spoken by the user>
+
+## Directives
+- D1: <one faithful restatement of the user's instruction>
+```
+
+Use the actual completed level, confirmed next action and current ISO-8601
+UTC datetime, strictly newer than the level result. Keep front matter flat,
+one-line scalars. Number directives D1, D2, … within the record; preserve the user's wording separately from Opus's faithful
+restatements. Clarify ambiguous direction directly with the user. Opus commits
+only this steering file via `spec-git`'s explicit-file convention in `PW`,
+never pushes or edits any other Specs file on this path.
+Retain the commit, file, directive IDs and observed user provenance in the
+Dialogue result. No interview Q/ADR record is required for steering alone.
+
+The Manager verifies those records and the clean scoped diff, then re-runs
+`productforge-mode`: advance/repeat hands the exact steering commit to
+`productforge-spec`; finish hands off `macro_review_and_pr`. Preserve all
+records for writer/reviewer input. Report remaining uncertainty and retain a
+pane awaiting the user; use step 4's ownership/cleanup rules. No other work
+runs while STEER is awaiting direction.
+
+## 1. Assemble the unresolved questions (INTERVIEW)
 
 Use the project integration checkout prepared through `spec-git`. Read all
 open questions and their requirement references, associated spec context,
@@ -71,8 +133,8 @@ where provided and the pane's actual readiness; on a failed/uncertain launch
 or send, read and reconcile before resending. Give the user the pane name and
 how to select it in Herdr App; `hc attach <pane>` is the optional terminal
 route, with `Ctrl+\` to detach. The user talks directly to Opus in that pane;
-the Manager does not answer on the user's behalf or attach its own tool call
-to the live session.
+the Manager routes content discussion there, never answers for the user or
+attaches its own tool call to the live session.
 
 Inspect OSC 7501 `hc get` status as an object (`app`, `state`, `kind`, `msg`).
 Use `hc wait "$INTERVIEW_PANE" --timeout 20` for collection. An interactive

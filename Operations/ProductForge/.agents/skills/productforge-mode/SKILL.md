@@ -1,27 +1,26 @@
 ---
 name: productforge-mode
-description: Derive the blacksmith Manager's INTERVIEW, SPEC, PENDING or BUILD mode from Specs question and decision files, exact-revision human approval and GitHub PR state on every new or resumed project task.
+description: Derive ProductForge INTERVIEW, STEER, SPEC, PENDING and APPROVED state from Specs and PR observations, confirm change lanes with System 1, and route explicitly requested implementation to BUILD.
 ---
 
 # ProductForge Mode
 
-Read `Operations/ProductForge/AGENTS.md`, `SPEC.md` sections 3, 6 and 9–11,
-and `hermes/blacksmith/SOUL.md` relative to that Operation. Read the separate
-`Vaults/Specs/AGENTS.md` before inspecting a project. These own policy; this
-skill derives and reports it, without introducing a stored mode switch.
+Read ProductForge `AGENTS.md`, `SPEC.md` sections 2–3, 6 and 9–11,
+`hermes/blacksmith/SOUL.md` and the separate `Vaults/Specs/AGENTS.md`.
+Load `spec-git` to locate the project integration checkout (`PW`) and active
+worktrees. Run one project at a time. The Manager reports state and routes;
+all spec-content conversation goes to the `productforge-interview` Dialogue
+pane, including requests needing clarification. Never keep mode only in chat.
 
-## Observe before acting
+## 1. Observe, then derive
 
-Use the canonical AgentFabric root and `Vaults/Specs` repository, resolving
-paths from that root rather than an override environment variable. Load
-`spec-git` to identify the project's integration checkout and any active task
-worktrees. Read the current `<project>/questions/Q-<n>.md`, `spec/`,
-`decisions/ADR-<n>.md` and derived `STATUS.md` there. Include integrated local
-questions not yet on `main`; don't hide them by inspecting only the root
-checkout. STATUS and previous chat statements are hints, never authority.
-
-From the Specs repository, verify that its configured remote identifies
-`devRestain/SpecHub`, then observe:
+Resolve the canonical AgentFabric root (`R`) without a root override. Inspect
+integrated local `<project>/questions/`, `spec/`, `decisions/`, `STATUS.md`,
+`levels/`, `steering/` and `changes/`; include local work not on Specs main.
+Level records are workflow-owned lifecycle input; STATUS remains a derived
+summary, never proof of approval/readiness.
+Through `spec-git`, verify the configured remote is `devRestain/SpecHub` and
+observe the current submission:
 
 ```sh
 gh pr list --repo devRestain/SpecHub --base main --head "$PROJECT" \
@@ -31,72 +30,127 @@ gh pr view --repo devRestain/SpecHub <number> \
 gh api "repos/devRestain/SpecHub/pulls/<number>/reviews"
 ```
 
-Use the review records, including the API's `commit_id`, to verify the owner's
-human identity and the exact reviewed commit; honor dismissal and later
-changes-requested reviews. `IridiumScape`, bot reviews, a merged/closed flag alone and stale
-approval of another revision do not establish approval. Also inspect any
-known implementation PR in its actual target repository under that repo's
-rules; it can require PENDING even after the spec PR merged. An unavailable
-GitHub response, malformed question, inconsistent answer/ADR, multiple active
-project PRs or unverified review is an unknown observation: report it and
-stop dependent effects, rather than treating it as absent or approved.
+Verify the owner's human identity and exact reviewed `commit_id`, honoring
+dismissals and later changes-requested reviews. `IridiumScape`, bots, closure,
+merge state alone and stale approval do not establish human approval. Inspect
+any applicable implementation PR in its actual repository too. Unavailable
+GitHub data, malformed records, inconsistent answer/ADR provenance or multiple
+active project PRs are unknown; stop dependent effects instead of guessing.
 
-## Select deterministically
+Write the observed current spec submission as JSON to a retained `PR_JSON`
+file under `States/Operations/productforge/runs/<workflow_id>/prompts/`:
+`{"state":"none|open|merged","approved":false}`. Choose one actual state;
+`approved` is the verified exact-revision human approval boolean. A closed
+unmerged PR is not approval; reconcile its closure before another submission.
+After explicitly admitting a new spec-change cycle, retain the previous
+approved pin as history and supply that cycle's current submission (`none`
+until submitted), rather than letting an older merged PR mask new spec work.
 
-Apply the following precedence to the observed project state:
-
-1. **INTERVIEW:** an open blocking question exists. Question metadata has
-   `blocking: true`, `status: open`, `answer: null`. A purported answer without
-   accepted user provenance and its accepted ADR does not resolve the block.
-2. **PENDING:** a spec PR or applicable implementation PR remains open awaiting
-   human approval/merge. Even if approval is present, an unmerged PR stays in
-   PENDING; never infer permission to merge it. An open PR takes precedence
-   over an implementation request.
-3. **BUILD:** the user requested implementation at an exact approved
-   `Specs@<sha>`, and that SHA's human approval is verified and remains valid
-   for the requested spec. Resolve the SHA as a commit, inspect the associated
-   PR/reviews and sync after an owner merge through `spec-git`. No new spec
-   changes may be silently substituted for this pin. A request with missing
-   or unverifiable approval stops for that evidence; it never starts BUILD.
-4. **SPEC:** no open blocking question and no open spec PR, with specification
-   work still to submit. A closed unmerged PR is not approval; reconcile its
-   closure with the user's intended work before resubmission. After an
-   approved merge with no implementation request, report the approved spec
-   and wait for the user's next task; do not invent more spec work or BUILD.
-
-Before taking action, say one short Korean line containing the derived mode,
-the concrete observed basis (question ID, PR URL/state or approved SHA), and
-any deferred transition, for example:
-
-```text
-INTERVIEW — atlas/questions/Q-3.md가 blocking/open이며 현재 그래프 종료 후 전환합니다.
-PENDING — SpecHub PR #12가 열려 있어 사람의 승인·병합을 기다립니다.
-BUILD — 요청된 Specs@<sha>의 사람 승인을 확인했습니다.
+```sh
+PY="$R/Runtimes/productforge/.venv/bin/python"
+"$PY" -m productforge.modes "$PROJECT" --specs-root "$PW" --pr-json "$PR_JSON"
 ```
 
-## Apply at a safe boundary
+`PW` is the Specs checkout root containing `<project>/`, not the project
+subdirectory. The helper returns `mode`, `level`, `next_action`, `reasons`:
 
-- Inspect running Temporal workflows and their retained inputs/results before
-  resuming; use `productforge-runtime`. Mode derivation itself launches no
-  provider. Let active loops finish their current atomic graph before opening
-  INTERVIEW, admitting no conflicting next work while the transition is pending.
-- A BUILD spec defect becomes a blocking question, pauses the affected build
-  at that boundary and returns to INTERVIEW, then SPEC. Any changed spec needs
-  new human approval before BUILD resumes at a new exact pin.
-- Load `productforge-interview` plus `spec-git` for INTERVIEW, and
-  `productforge-spec` plus `spec-git` for SPEC. For BUILD load
-  `productforge-build` and the target's Git procedure. If a required skill or
-  registered workflow is missing, name it and stop; do not emulate its loop.
-- PENDING runs nothing and waits indefinitely without model calls, background
-  PR watchers or periodic workflow launches. Re-observe on a user/resume event;
-  after an owner merge sync using the owning Git skill before the next action.
-- Run one project at a time in the machine's one blacksmith process and its
-  named project session. Reconcile existing panes/workflows before changing
-  projects; do not discard an active or unknown effect.
+1. Unanswered blocking question → INTERVIEW.
+2. Open unapproved spec PR → PENDING; merged → APPROVED.
+3. The highest `levels/L<n>.md` is ready at level 0 or 1 and no steering
+   record for that level has a newer UTC `date` → STEER.
+4. Otherwise SPEC: no level record starts level 0 / `spec_round`; last steering
+   `advance` selects the next level, `repeat` the same level, and `finish`
+   selects `macro_review_and_pr`. Level 2 ready also selects that final action.
 
-Mode changes require the Operation-owned status notice/outbox path in
-`SPEC.md` section 10; a notification receipt is delivery, never a decision.
-Use the registered notice Activity when available; if no Manager-callable
-notice path is implemented, report that omission rather than inventing a
-workflow/CLI or claiming delivery. Keep modes, gates, approval authority and
-the Manager's no-code/no-spec-text boundary unchanged.
+Do not reimplement these rules in prose heuristics or rewrite records to select
+a mode. Stop on a missing module or CLI/parse error. Before action report one
+short Korean line with the helper's mode, level/next action and observed basis
+(Q ID, level/steering path or PR URL/SHA). APPROVED reports approval state;
+it never launches BUILD by itself. An open approved-but-unmerged spec PR or
+pending implementation PR still waits for its owner merge: report this
+operational hold without overriding the helper or dispatching duplicate work.
+
+## 2. Confirm a lane for requests on approved specs
+
+Before running any work on an approved project, retain the user's exact
+request in an absolute UTF-8 `REQUEST_FILE` under this intake run's `prompts/`.
+Verify the full approved `SPECS_SHA`, cited REQ/AC IDs and approval provenance.
+Use the runtime Python above:
+
+```sh
+"$PY" -m productforge.lanes classify --project "$PROJECT" \
+  --spec-sha "$SPECS_SHA" --request-file "$REQUEST_FILE" \
+  --specs-root "$PW" --req REQ-3 --ac AC-3-1
+```
+
+Repeat `--req` / `--ac` for supplied references; omit `--req` to use all
+requirements and cite only relevant ACs. System 1 answers typed questions;
+code chooses the proposal. Preserve its `lane`, `ask_user`, `answers` and
+`reasons_ko`; the CLI logs the exact payload under
+`States/Operations/productforge/lanes/`. API failure exits 1: no guessed lane,
+manual classification or dispatch. Observe runtime/key availability through
+`productforge-runtime`; keep credentials out of prompts and logs.
+
+Show the proposed lane and returned Korean reasons, then take one explicit
+user line confirming or correcting the lane (for example `lane 1로 진행`).
+Always wait for confirmation, including when `ask_user` is false; unsettled
+answers already propose the larger candidate and require user resolution.
+The Manager discusses routing only; the Dialogue pane handles content choices.
+Preserve the actual confirmation and proposal in the intake run record.
+
+For confirmed lanes 1–2 allocate a fresh positive project-local CR number
+against current/history IDs, retain its mapping for retry deduplication, and
+write only `<project>/changes/CR-<n>.md` in the project checkout:
+
+```markdown
+---
+lane: 1
+status: open
+requirements: REQ-3, REQ-7
+confirmed_by: user
+---
+## Request
+<user's exact request>
+
+## Lane
+<System 1 answers, proposed lane/reasons and the user's actual confirmation>
+
+## Delta
+```
+
+Use the confirmed lane and actual related REQ IDs. Keep front matter flat,
+with one-line scalar values; the spec writer fills Delta and marks applied.
+Commit only this CR through `spec-git`'s explicit-file convention; do not push
+an unreviewed spec revision or change STATUS/spec text. Then route:
+
+| Confirmed lane | Skill/action |
+|---|---|
+| 0 | `productforge-build`: requested BUILD at the approved pin, usually one task citing existing ACs, checks/review/evaluation; no spec work. |
+| 1 | `productforge-spec`: one `SpecChangeWorkflow` for this CR. |
+| 2 | `productforge-spec`: levels 1–2 restricted to affected requirements, then focused macro review. |
+| 3 | `productforge-spec`: explicitly admit a new level-0 whole-project cycle with steering; preserve prior approval/records. |
+
+A new project starts at level 0; the explicit one-pass option is in
+`productforge-spec`. Lane confirmation is neither spec approval nor permission
+to merge. Changed specs need fresh human approval before BUILD at a new pin.
+
+## 3. Route at a safe boundary
+
+Use `productforge-runtime` to reconcile running workflows/retained inputs.
+Let active atomic graphs reach their boundary before INTERVIEW or STEER;
+admit no conflicting next work. INTERVIEW and STEER load
+`productforge-interview`; SPEC loads `productforge-spec`, both with `spec-git`.
+STEER runs only the Dialogue conversation. APPROVED waits unless the user
+requests implementation or a classified change. BUILD additionally requires
+the user's implementation request, verified human approval and an exact
+40-hex `Specs@<sha>` on Specs main, synced through `spec-git`; then load
+`productforge-build` and the target's Git procedure. A BUILD spec defect pauses
+affected work, records blocking questions and routes through Dialogue/SPEC.
+Missing skills, modules or registered workflows stop dispatch; never emulate
+loops or provider nodes.
+
+PENDING and merge holds wait indefinitely without model calls, PR watchers
+or periodic workflow launches. Re-observe on user/resume events. Reconcile
+panes and unknown effects before changing projects. Mode notices use the
+Operation-owned outbox/templates in SPEC section 10; if no Manager-callable
+notice path exists, report that omission. A delivery receipt is no decision.
