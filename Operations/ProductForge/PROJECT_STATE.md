@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T18:00:09Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T18:07:29Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -38,7 +38,7 @@
 /evidence id=E_NOTICE_TEMPLATES class=external_service result=pass source="config/notice-templates.ko.json;tests/test_notice_templates.py" observed="Deliver four template-rendered Korean notices to the owner channel with HTTP 200 while tests render every emitted event without fallback"
 /evidence id=E_SYSTEM1_KEY class=external_service result=pass source="docs/evidence/2026-11-30-spec-loop.md;src/productforge/system_one.py" observed="List TypeSafe models with the owner key read from the 0600 State file while an invalid key returns 401 and no question request is sent"
 /evidence id=E_NOTICE_PROGRESS class=runtime result=pass source="docs/evidence/2026-11-30-spec-loop.md;config/notice-templates.ko.json" observed="Deliver live spec round and macro notices with step bars rounds elapsed time and Korean summaries written by the existing provider nodes"
-/evidence id=E_BUILD_LOOP class=runtime result=pass source="docs/evidence/2026-12-01-flow-and-build.md" observed="Run a two-task segment on an external target through workers integration checks reviews macro review and System 1 evaluation to remaining_work with real defects found and a reset resuming after the failed step"
+/evidence id=E_BUILD_LOOP class=runtime result=pass source="docs/evidence/2026-12-01-flow-and-build.md" observed="Run a two-task segment on an external target through workers integration checks reviews and macro review to remaining_work with real defects found and a reset resuming after the failed step and judge acceptance by the reviewer alone in a later segment"
 /evidence id=E_BUILD_LANE0 class=runtime result=pass source="docs/evidence/2026-12-01-flow-and-build.md" observed="Complete a single-task lane 0 segment without macro review to pass with all fourteen cited criteria met"
 /evidence id=E_SPEC_LEVELS class=runtime result=not_run source="docs/evidence/2026-12-01-flow-and-build.md" observed="Complete a level 0 round with its level record and derive STEER while no Dialogue steering conversation has run"
 /evidence id=E_CHANGE_LANES class=external_service result=pass source="docs/evidence/2026-12-01-flow-and-build.md" observed="Classify four requests with System 1 and run lane 1 changes to needs_human with an INTERVIEW question and to ready_for_pr on the exact digest in a scratch clone"
