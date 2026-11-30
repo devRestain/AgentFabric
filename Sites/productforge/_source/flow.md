@@ -45,7 +45,6 @@ ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 �
   - front matter에는 `level` (0~2), `next` (`advance` | `repeat` | `finish`), `recorded_by: dialogue`, 그리고 해당 레벨 기록보다 반드시 더 최신인 UTC `date`가 들어갑니다.
   - 본문은 두 섹션(`## User words`, `## Directives`)으로 고정됩니다. `## User words`에는 사용자가 말한 한국어 원문을 그대로 남기고, `## Directives`에는 `- D1: ...`, `- D2: ...` 형식으로 충실한 지시 목록을 적습니다.
   - 이후 모든 `spec_round`와 검토 노드는 프로젝트의 모든 방향 지시 기록을 입력으로 받으며, 라운드 검토자가 각 지시(`S-<n>/D<k>`)의 반영 여부를 검증합니다([[spec-loop]]).
-  - 참고로 `SPEC.md` §3 본문에는 `stop` 선택지가 언급되어 있으나, 실제 파서([modes.py](src/productforge/modes.py))와 절차([productforge-interview](.agents/skills/productforge-interview/SKILL.md))는 `advance`, `repeat`, `finish` 세 값만 허용합니다. `finish`를 선택해도 제출 조건 검사를 건너뛰지는 않습니다.
 
 ## 변경 경로(Lane 0~3)와 System 1 분류
 
