@@ -1,0 +1,151 @@
+---
+name: productforge-interview
+description: Open a direct user-facing Opus interviewer pane for ProductForge blocking questions, preserve the user's actual answers in Specs question files and accepted ADRs, and return to SPEC after resolution without fabricating decisions or editing spec text.
+---
+
+# ProductForge Interview
+
+Read ProductForge `AGENTS.md`, `SPEC.md` sections 2–6 and 9–11,
+`hermes/blacksmith/SOUL.md`, `config/executors.json`, and
+`Vaults/Specs/AGENTS.md`. Load `productforge-mode`, `spec-git` and
+`hc --skill`. This is INTERVIEW's human conversation, not a graph node that
+may decide answers for the user. Never open it before running atomic graphs
+reach the safe boundary. Pause an affected BUILD and preserve its approved
+spec pin and partial evidence.
+
+## 1. Assemble the unresolved questions
+
+Use the project integration checkout prepared through `spec-git`. Read all
+open questions and their requirement references, associated spec context,
+prior ADRs and the original user brief. Inspect any completed workflow results
+not yet serialized; the Manager allocates/writes returned questions in that
+checkout through `productforge-spec` before opening the interview. Do not
+start another project or concurrently write the same question/ADR files.
+
+Create a retained interview brief under ProductForge-owned
+`States/Operations/productforge/runs/<interview-id>/prompts/`, with:
+
+- The exact project checkout and input commit, the Q IDs and their current
+  metadata/text, related REQ/AC IDs, and bounded read-only spec/ADR/brief paths.
+- An explicit write allowlist of the question files and allocated
+  `decisions/ADR-<n>.md` files; allocate positive project-local ADR numbers
+  against current/history IDs without reusing retired IDs. No `spec/**` edits,
+  implementation work, Git branches/worktrees/remotes/push/PR or further agents.
+- The record formats below, and a result path under the interview's `results/`
+  for answered/unanswered Q IDs, ADR paths, decision provenance and summary.
+  Keep uncertain decisions open; a summary is not evidence of user acceptance.
+
+Give the interviewer this grill-with-docs style instruction in the brief:
+
+> Read the supplied documents before asking. Find facts in those documents
+> yourself. Walk the user through unresolved choices and their dependencies;
+> ask one focused question at a time, explain concrete options, consequences
+> and a reasoned recommendation when useful, and challenge contradictions or
+> unverifiable assumptions. Let the user answer directly in this pane. When
+> the answer is ambiguous, restate the proposed decision and get the user's
+> acceptance. Do not infer consent from silence, your recommendation, a
+> Manager message, an earlier model summary or a Discord receipt. Never
+> invent an answer. Preserve unresolved questions and report the remaining
+> blocker instead of choosing for the user.
+
+## 2. Open or reattach the interactive Opus pane
+
+Read the `interviewer` registry entry; it must select the interactive Opus
+executor `claude --dangerously-skip-permissions --model opus` (Opus 5.5).
+Do not replace it with Sonnet, a headless print invocation or a Hermes child.
+Use a deterministic retained interview-pane name with at most 32
+`[a-z0-9_-]` characters. Inspect `hc ls`, `hc get` and existing results before
+launching: reattach to this interview if live, adopt its proven completed
+records if finished, and stop on an unrelated occupant. A fresh interview
+gets a fresh provider session; never reuse the macro reviewer's session.
+
+```sh
+hc run --bg --no-notify --outlive-parent --name "$INTERVIEW_PANE" \
+  --cwd "$PW" -- claude --dangerously-skip-permissions --model opus \
+  'Read <absolute interview brief> and begin the direct user interview.'
+```
+
+Use a brief path safely quoted as data, not shell-expanded user text. The
+first prompt is only the one-line file trigger. Check `first_message.sent`
+where provided and the pane's actual readiness; on a failed/uncertain launch
+or send, read and reconcile before resending. Give the user the pane name and
+how to select it in Herdr App; `hc attach <pane>` is the optional terminal
+route, with `Ctrl+\` to detach. The user talks directly to Opus in that pane;
+the Manager does not answer on the user's behalf or attach its own tool call
+to the live session.
+
+Inspect OSC 7501 `hc get` status as an object (`app`, `state`, `kind`, `msg`).
+Use `hc wait "$INTERVIEW_PANE" --timeout 20` for collection. An interactive
+agent becoming idle/done may merely mean it asked a question; check the
+records and its message, never assume the interview is complete. `reason:
+message` is processed before waiting again; timeout is no reason to relaunch.
+When Opus is waiting for the user, report the pane and open Q IDs and yield
+without a background model/polling loop. Send ordinary clarification through
+`hc send` only after state/read inspection; slash commands use `hc keys`.
+
+## 3. Record only accepted user answers
+
+The interviewer writes the human's actual accepted answer to the existing
+question, preserving its original body and required metadata. While unresolved
+retain `status: open` and `answer: null`; do not use an empty string or a
+guessed default to make the gate pass. Once answered, use:
+
+```yaml
+---
+blocking: true
+requirement: REQ-1
+raised_by: spec_writer
+status: answered
+answer: <YAML-safe text of the actual accepted answer>
+---
+<original question text>
+```
+
+Keep the originating `blocking`, `requirement` and `raised_by` values intact.
+Retain the question as provenance. For each accepted decision write the
+allocated `decisions/ADR-<n>.md` recording all fields required by Specs AGENTS:
+
+```yaml
+---
+status: accepted
+context: <the documented choice and originating question>
+decision: <the user's accepted decision>
+consequences: <consequences discussed and accepted by the user>
+source_question: ../questions/Q-1.md
+---
+```
+
+Use block scalars/quoting for multiline or special-character values; the ADR
+may contain supporting prose but must preserve those fields. A proposed
+interpretation remains `status: proposed` until the user accepts it. Do not
+present inferred consequences as accepted facts; ask if material consequences
+remain undecided. Link the answer/ADR in the interview result to the observed
+user turn or retained user statement and the source question. A later spec
+writer will cite the ADR from the spec; neither Opus interviewer nor Manager
+edits normative spec text during this step.
+
+The interviewer explicitly stages/commits only its assigned Q/ADR files using
+`spec-git`'s conventional subject/body format in `$PW`; it never pushes.
+The Manager checks the diff, exact metadata, provenance, ADR links and clean
+checkout. If evidence of a claimed human answer is missing, report it as
+unverified and return it for clarification, rather than manufacturing it.
+
+## 4. Return to SPEC or preserve the block
+
+Re-read questions/ADRs and PR state with `productforge-mode`. If blocking
+questions remain, report their IDs and the interview pane and stay in
+INTERVIEW; user absence, silence or a pane crash never resolves them. Preserve
+partial accepted records and resume the same interview context after recovery.
+
+When all blocking questions have accepted answers/ADRs, derive the next mode.
+For SPEC, hand the exact decision commit and ADR references to
+`productforge-spec`; a fresh registered spec task applies the decisions and
+repeats readiness/macro review before submission. If an old PR is still open,
+report PENDING and coordinate the explicitly requested correction through
+SPEC without treating old approval as approval of the new spec. Any changed
+spec needs new human approval; never resume BUILD just because answers exist.
+
+Report Q/ADR IDs, exact commit, still-open questions, observed versus claimed
+answers, next mode, retained panes and actual notice outcomes. Kill/remove only
+an interview pane this run started, after records are retained and the user is
+finished with it; preserve a pane still awaiting a direct user conversation.
