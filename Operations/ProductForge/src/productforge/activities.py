@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from temporalio import activity
 
+from productforge.modes import parse_change, parse_steering
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
@@ -86,51 +86,25 @@ def _level_rules(state: SpecRoundState) -> str:
     return f"## Level {level}\n{rules[level]}\nAssigned requirements: {requirements}. Edit/review only these requirement sections; preserve all other sections.\n"
 
 
-def _flow_front_matter(path: Path) -> tuple[dict[str, str], str]:
-    """Local flat parser; deduplicate with productforge.modes when T16 lands."""
-    from productforge.gate import _text_scalar
-
+def _record_body(path: Path) -> str:
+    """Text after the flat front matter (already validated by productforge.modes)."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0] != "---" or "---" not in lines[1:]:
-        raise ValueError(f"{path.name}: missing flat front matter")
-    end = lines.index("---", 1)
-    fields: dict[str, str] = {}
-    for line in lines[1:end]:
-        if not line.strip():
-            continue
-        match = re.fullmatch(r"([a-z_]+):\s*(.*?)\s*", line)
-        if not match or match[1] in fields:
-            raise ValueError(f"{path.name}: invalid or duplicate front matter")
-        fields[match[1]] = _text_scalar(match[2])
-    return fields, "\n".join(lines[end + 1:])
+    return "\n".join(lines[lines.index("---", 1) + 1:])
 
 
 def _steering_context(worktree: Path, project: str) -> tuple[str, list[str]]:
-    """Read every steering record and retain verbatim words with qualified directives.
-
-    Local parser marked for deduplication with productforge.modes (T16).
-    """
+    """Read every steering record and retain verbatim words with qualified directives."""
     directory = worktree / project / "steering"
     records: list[str] = []
     directives: list[str] = []
     for path in sorted(directory.glob("S-*.md")):
         if not re.fullmatch(r"S-[1-9][0-9]*\.md", path.name):
             raise ValueError(f"invalid steering filename: {path.name}")
-        fields, body = _flow_front_matter(path)
-        if (set(fields) != {"level", "next", "recorded_by", "date"}
-                or fields["level"] not in {"0", "1", "2"}
-                or fields["next"] not in {"advance", "repeat", "finish"}
-                or fields["recorded_by"] != "dialogue"):
-            raise ValueError(f"{path.name}: invalid steering fields")
-        stamp = datetime.fromisoformat(fields["date"].replace("Z", "+00:00"))
-        if stamp.utcoffset() is None or stamp.utcoffset().total_seconds() != 0:
-            raise ValueError(f"{path.name}: date must be UTC")
-        if "## User words\n" not in body or "## Directives\n" not in body:
-            raise ValueError(f"{path.name}: missing steering sections")
-        matches = re.findall(r"^- (D[1-9][0-9]*): (\S.*)$", body.split("## Directives\n", 1)[1], re.M)
-        ids = [f"{path.stem}/{key}" for key, _ in matches]
-        if not ids or len(set(ids)) != len(ids):
-            raise ValueError(f"{path.name}: missing or duplicate directives")
+        try:
+            record = parse_steering(path)
+        except ValueError as error:
+            raise ValueError(f"{path.name}: {error}") from None
+        ids = [f"{path.stem}/{item['id']}" for item in record["directives"]]
         directives.extend(ids)
         records.append(f"### {path.stem}\n{path.read_text(encoding='utf-8')}\nQualified directives: {', '.join(ids)}")
     return ("## Steering (apply every directive)\n" + "\n".join(records)
@@ -699,19 +673,19 @@ async def run_readiness_gate_activity(params: ReadinessGateInput) -> dict[str, A
 
 
 def _change_record(worktree: Path, project: str, change: str) -> tuple[Path, dict[str, str], str]:
-    """Local CR parser; deduplicate with productforge.modes when T16 lands."""
+    """Validate a user-confirmed lane-1 change record with productforge.modes."""
     if not re.fullmatch(r"CR-[1-9][0-9]*", change):
         raise ValueError("change must be CR-<n>")
     path = worktree / project / "changes" / f"{change}.md"
-    fields, body = _flow_front_matter(path)
-    if (set(fields) != {"lane", "status", "requirements", "confirmed_by"}
-            or fields["lane"] != "1" or fields["confirmed_by"] != "user"
-            or fields["status"] not in {"open", "applied"}
-            or not re.fullmatch(r"REQ-[1-9][0-9]*(?:,\s*REQ-[1-9][0-9]*)*", fields["requirements"])):
+    try:
+        record = parse_change(path)
+    except ValueError as error:
+        raise ValueError(f"{change}: {error}") from None
+    if record["lane"] != 1:
         raise ValueError(f"{change}: expected a user-confirmed lane-1 change")
-    for section in ("Request", "Lane", "Delta"):
-        if f"## {section}" not in body.splitlines():
-            raise ValueError(f"{change}: missing {section} section")
+    fields = {"lane": "1", "status": record["status"],
+              "requirements": ", ".join(record["requirements"]), "confirmed_by": "user"}
+    body = _record_body(path)
     return path, fields, body
 
 
