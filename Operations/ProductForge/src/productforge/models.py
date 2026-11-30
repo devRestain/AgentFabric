@@ -19,6 +19,7 @@ class SpecRoundInput:
     brief: str
     requirements: list[str] = field(default_factory=list)
     budget: int = 2
+    level: int = 2
 
 
 @dataclass
@@ -28,6 +29,7 @@ class SpecMacroReviewInput:
     project: str
     worktree: str
     open_high_issues: int = 0
+    focus: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -38,6 +40,8 @@ class CommitSpecInput:
     project: str
     node: str
     round: int
+    level_record: dict[str, Any] | None = None
+    change: str = ""
 
 
 @dataclass
@@ -58,6 +62,27 @@ class MacroReviewActivityInput:
     digest: str
     commit: str
     open_high_issues: int = 0
+    focus: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SpecChangeInput:
+    """One confirmed lane-1 delta, with one write and one review."""
+
+    project: str
+    change: str
+    worktree: str
+    budget: int = 1
+
+
+@dataclass
+class ChangeActivityInput:
+    workflow_id: str
+    project: str
+    change: str
+    worktree: str
+    digest: str = ""
+    commit: str = ""
 
 
 @dataclass
@@ -98,6 +123,7 @@ class SpecRoundState(TypedDict):
     worktree: str
     brief: str
     requirements: list[str]
+    level: int
     budget: int
     round: int
     status: str

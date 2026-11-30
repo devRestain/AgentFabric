@@ -7,6 +7,7 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from langgraph.checkpoint.memory import InMemorySaver
@@ -15,9 +16,12 @@ with workflow.unsafe.imports_passed_through():
 from productforge.graph import NODE_ACTIVITY_METADATA, emit_notify
 from productforge.models import (
     SPEC_ROUND_GRAPH_NAME,
+    CommitSpecInput,
+    ChangeActivityInput,
     MacroReviewActivityInput,
     ReadinessGateInput,
     SpecMacroReviewInput,
+    SpecChangeInput,
     SpecRoundInput,
     SpecRoundState,
     SpecSnapshotInput,
@@ -40,6 +44,8 @@ class SpecRoundWorkflow:
     async def run(self, params: SpecRoundInput) -> dict[str, Any]:
         wf_id = workflow.info().workflow_id
         budget = params.budget if params.budget > 0 else 2
+        if type(params.level) is not int or params.level not in (0, 1, 2):
+            raise ApplicationError("level must be 0, 1 or 2", non_retryable=True)
 
         initial_state: SpecRoundState = {
             "workflow_id": wf_id,
@@ -48,6 +54,7 @@ class SpecRoundWorkflow:
             "worktree": params.worktree,
             "brief": params.brief,
             "requirements": list(params.requirements),
+            "level": params.level,
             "budget": budget,
             "round": 1,
             "status": "running",
@@ -70,6 +77,7 @@ class SpecRoundWorkflow:
             project=params.project,
             task=params.task,
             budget=budget,
+            level=params.level,
             node="draft",
             round_num=1,
             phase="start",
@@ -85,11 +93,28 @@ class SpecRoundWorkflow:
         status = str(final_state["status"])
         final_round = int(final_state["round"])
         summary = str(final_state.get("summary", ""))
+        # Completed pre-level histories have no extra commit command.
+        if workflow.patched("spec-flow-level-record-v1"):
+            level_commit = await workflow.execute_activity(
+                "commit_spec",
+                CommitSpecInput(
+                    worktree=params.worktree, project=params.project,
+                    node=f"level_{params.level}", round=final_round,
+                    level_record={
+                        "level": params.level, "result": status, "workflow_id": wf_id,
+                        "date": workflow.now().isoformat(),
+                    },
+                ),
+                start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+            final_state["commit"] = str(level_commit["commit"])
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
             task=params.task,
             budget=budget,
+            level=params.level,
             node="workflow",
             round_num=final_round,
             phase="end",
@@ -151,6 +176,7 @@ class SpecMacroReviewWorkflow:
                 digest=digest,
                 commit=commit,
                 open_high_issues=params.open_high_issues,
+                focus=list(params.focus),
             ),
             start_to_close_timeout=NODE_ACTIVITY_METADATA["start_to_close_timeout"],
             heartbeat_timeout=NODE_ACTIVITY_METADATA["heartbeat_timeout"],
@@ -242,3 +268,90 @@ class SpecMacroReviewWorkflow:
             },
             "ready_for_pr": ready_for_pr,
         }
+
+
+@workflow.defn
+class SpecChangeWorkflow:
+    """One lane-1 write, commit, exact-digest atomic review and submission gate."""
+
+    @workflow.run
+    async def run(self, params: SpecChangeInput) -> dict[str, Any]:
+        if params.budget != 1:
+            raise ApplicationError("lane 1 has exactly one write/review (budget=1)", non_retryable=True)
+        wf_id = workflow.info().workflow_id
+        pane_input = ChangeActivityInput(
+            workflow_id=wf_id, project=params.project,
+            change=params.change, worktree=params.worktree,
+        )
+        questions: list[dict[str, Any]] = []
+
+        async def notice(node: str, phase: str, **kwargs: Any) -> None:
+            await emit_notify(
+                workflow_id=wf_id, project=params.project, task=params.change,
+                node=node, round_num=1, phase=phase, **kwargs,
+            )
+
+        await notice("apply_change", "start")
+        applied = await workflow.execute_activity(
+            "apply_change", pane_input, **NODE_ACTIVITY_METADATA_ARGS,
+        )
+        questions.extend(applied.get("questions", []))
+        committed = await workflow.execute_activity(
+            "commit_spec",
+            CommitSpecInput(
+                worktree=params.worktree, project=params.project,
+                node="apply_change", round=1, change=params.change,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT, retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        snapshot = await workflow.execute_activity(
+            "compute_spec_snapshot",
+            SpecSnapshotInput(worktree=params.worktree, project=params.project),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT, retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        digest = str(snapshot["digest"])
+        summary = str(applied.get("summary", ""))
+        needs_human = bool(applied.get("needs_human")) or any(q.get("blocking") for q in questions)
+        await notice("apply_change", "end", status="needs_human" if needs_human else "running", summary=summary)
+        review: dict[str, Any] = {}
+        gate: dict[str, Any] = {"ready": False, "failures": ["human input is required"]}
+        if not needs_human:
+            pane_input.digest = digest
+            pane_input.commit = str(committed["commit"])
+            await notice("change_review", "start")
+            review = await workflow.execute_activity(
+                "change_review", pane_input, **NODE_ACTIVITY_METADATA_ARGS,
+            )
+            questions.extend(review.get("questions", []))
+            needs_human = bool(review.get("needs_human")) or any(q.get("blocking") for q in questions)
+            summary = str(review.get("summary", ""))
+            await notice("change_review", "end", verdict=str(review.get("verdict", "")),
+                         status="needs_human" if needs_human else "running", summary=summary)
+            if not needs_human:
+                await notice("readiness_gate", "start")
+                gate = await workflow.execute_activity(
+                    "run_readiness_gate",
+                    ReadinessGateInput(
+                        worktree=params.worktree, project=params.project,
+                        open_high_issues=sum(f.get("severity") == "high" for f in review.get("findings", [])),
+                        macro={"verdict": review.get("verdict"), "digest": review.get("digest")},
+                    ),
+                    start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT, retry_policy=SHORT_ACTIVITY_RETRY,
+                )
+                await notice("readiness_gate", "end", verdict="pass" if gate.get("ready") else "fail",
+                             facts={"gate_failures": len(gate.get("failures", []))})
+        ready = (not needs_human and bool(gate.get("ready"))
+                 and review.get("verdict") == "pass" and review.get("digest") == digest)
+        status = "needs_human" if needs_human else "ready_for_pr" if ready else "not_ready"
+        await notice("workflow", "end", status=status, verdict=str(review.get("verdict", "")), summary=summary,
+                     facts={"questions": len(questions), "digest": digest.removeprefix("sha256:")[:12],
+                            "gate_failures": len(gate.get("failures", []))})
+        return {"status": status, "digest": digest, "gate": gate, "summary": summary,
+                "questions": questions}
+
+
+# Only the Activity execution options, without LangGraph's execute_in metadata.
+NODE_ACTIVITY_METADATA_ARGS = {
+    key: NODE_ACTIVITY_METADATA[key]
+    for key in ("start_to_close_timeout", "heartbeat_timeout", "retry_policy")
+}
