@@ -1,0 +1,53 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>docs/evidence/2026-11-30-foundation.md · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>docs/evidence/2026-11-30-foundation.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>6a204a5f8298cce121cfbb2f2ff9da683f4a3b0d02460092a2e2b0edec147663</code></p><pre><code><span id="foundation-observations-2026-11-30"></span># FOUNDATION observations, 2026-11-30
+
+Observations from the first FOUNDATION cycle on host `Kyusnotebook` (x86_64
+WSL2). &quot;Orchestrator&quot; marks what the orchestrating agent checked itself;
+&quot;delegated&quot; marks what a delegated agent reported and the orchestrator did not
+repeat.
+
+<span id="specifications-repository"></span>## Specifications repository
+
+- Orchestrator: `Vaults/Specs` is a Git repository on `main` with one commit
+  (`docs(specs): establish ProductForge specifications contract`), no remote, a
+  clean tree, and `AGENTS.md` (layout, ID and record rules, Git and approval
+  policy, readiness gate) plus a Korean `README.md`.
+- Delegated: the local parts of the `spec-git` procedure (project branch, task
+  worktree, integration, cleanup) ran on a throwaway project in a scratch clone.
+- Not done: the remote, upstreams and the `main` ruleset; the owner configures them.
+
+<span id="blacksmith-profile"></span>## blacksmith profile
+
+- Orchestrator: `hermes -p blacksmith config get` returns `display.busy_input_mode`
+  `steer`, the five `HC_*` passthrough variables, `skills.external_dirs` with the
+  ProductForge skills directory of the live checkout and `~/.agents/skills`,
+  `skills.auto_load` `herdr-core`, `terminal.backend` `local`,
+  `terminal.home_mode` `real`; the installed `SOUL.md` is byte-identical to
+  `hermes/blacksmith/SOUL.md`; `~/.local/bin/blacksmith` execs
+  `hermes-hc-launch blacksmith blacksmith blacksmith`.
+- Delegated: a disposable `hermes -p blacksmith chat` probe under hc reported
+  OSC 7501 `idle`, `working` and `done`, and a message sent during a 20-second
+  tool call was shown as `Steered` (not `Redirected current turn`) and answered
+  after the tool call completed.
+
+<span id="temporal-binding"></span>## Temporal binding
+
+- Orchestrator: on the live Host Temporal (`linux/amd64`, loopback 7233)
+  namespace `productforge` is `NAMESPACE_STATE_REGISTERED` with a retention of
+  2592000 seconds (720 hours); the service was stopped again afterwards.
+- Delegated: the pins in `config/runtime-binding.json` installed together in a
+  Python 3.12 scratch environment and `temporalio.langgraph.LangGraphPlugin`
+  imported.
+
+<span id="notice-transport-stream-devstructure"></span>## Notice transport (stream dev/structure)
+
+- Orchestrator: `make -C Host test` (24 tests) and `make -C OperationKit test`
+  (86 tests) pass with the new Host `notify` component and
+  `operationkit.notify`; root `make check` passes on `dev/structure`.
+- Not done: no bot token exists, so no Discord delivery was attempted, and the
+  notify component is not provisioned in the live root.</code></pre></main></body></html>

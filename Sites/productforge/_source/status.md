@@ -1,5 +1,15 @@
 # 현재 상태
 
-ProductForge는 **미구성** 상태입니다. 구현, Runtime, 서비스, 외부 연동, 장치 동작 가운데 확인된 것은 없습니다.
+ProductForge는 **기반 준비 단계**입니다. 명세 작성 루프·Worker 같은 실행 구현은 아직 없습니다.
 
-진행과 다음 작업, 수락 기준, 증거의 유일한 원장은 [PROJECT_STATE.md](PROJECT_STATE.md)입니다. 이 페이지는 설명이며 별도의 상태 원장이 아닙니다.
+| 항목 | 상태 |
+|---|---|
+| 동작 명세(`SPEC.md`) | 작성됨 |
+| 명세 저장소 `Vaults/Specs` | 로컬 Git 저장소와 규칙 작성됨. 원격·승인 규칙(ruleset)은 소유자 설정 대기 |
+| `spec-git` skill | 작성됨 |
+| `blacksmith` Hermes profile과 실행기 | 설치됨. steer 입력 모드와 상태 보고를 시험 세션에서 확인 |
+| Host Temporal `productforge` namespace | 등록됨(보존 720시간). 서비스는 평소 꺼 둠 |
+| Discord 알림 | Host transport 작성·테스트됨. bot이 없어 실제 발송은 하지 않음 |
+| 명세 작성 루프·구현 루프 | 미구현 |
+
+근거는 [기반 준비 결과](docs/evidence/2026-11-30-foundation.md)에 있습니다. 진행과 다음 작업, 수락 기준, 증거의 유일한 원장은 [PROJECT_STATE.md](PROJECT_STATE.md)입니다. 이 페이지는 설명이며 별도의 상태 원장이 아닙니다.

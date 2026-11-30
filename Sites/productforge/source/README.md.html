@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>README.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>6a391780846213fddbdea9b943ef99d9eaac87e8d757344380e310fb39d1a16b</code></p><pre><code><span id="productforge"></span># ProductForge
+<p>SHA-256 <code>3446b78b8637046b9e883f78413d1faa56bde3ebd6d64e854a18c36461ef855d</code></p><pre><code><span id="productforge"></span># ProductForge
 
 ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 그 명세를 **검증된 구현**으로 옮기는 기획·구현 에이전트 workflow Operation이다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있다. 지금은 **계획 단계**다. 명세와 결정, 사전 실험 결과만 있고 실행할 수 있는 구현·Runtime·서비스는 없다.
 
@@ -30,9 +30,11 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 
 <span id="지금-할-수-있는-것"></span>## 지금 할 수 있는 것
 
-실행할 명령이나 화면은 없다. 다음이 준비되어야 첫 기능이 동작한다: `Vaults/Specs` 저장소와 승인 규칙, `spec-git` skill, `blacksmith` profile, ProductForge Temporal namespace와 Worker, Host Discord 알림 transport와 bot. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
+준비된 것: 로컬 `Vaults/Specs` 저장소(원격·승인 규칙은 아직 없음), `spec-git` skill, `blacksmith` Hermes profile과 실행기 `blacksmith`(프로젝트 루트에서 실행), Host Temporal의 `productforge` namespace와 고정된 실행 환경 버전([config/runtime-binding.json](config/runtime-binding.json)). profile 원본은 [hermes/blacksmith/](hermes/blacksmith/)에 있고 설치·갱신 절차는 `blacksmith-profile` skill이 맡는다.
 
-사전 실험 결과(interactive 모델 창의 상태 보고, Temporal 위 루프의 장애 복구, Hermes·hc 알림 동작)는 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md)에 정리했다. 이는 ProductForge 구현이 동작한다는 증거가 아니다.
+아직 없는 것: 명세 작성 루프와 Worker 코드, Mode별 skill, Discord 알림 bot과 실제 발송. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
+
+사전 실험 결과(interactive 모델 창의 상태 보고, Temporal 위 루프의 장애 복구, Hermes·hc 알림 동작)는 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md), 기반 준비 결과는 [docs/evidence/2026-11-30-foundation.md](docs/evidence/2026-11-30-foundation.md)에 정리했다. 이는 ProductForge 구현이 동작한다는 증거가 아니다.
 
 <span id="문서"></span>## 문서
 
