@@ -84,7 +84,7 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
 7. **Wiki and published copies.** Any change to behavior, `PROJECT_STATE.md`, or
    a file in `Sites/knowledgeos/site.json` `public_sources` (selected specs,
    docs, README, `config` JSON and source files) is followed by the `Sites/knowledgeos` unit,
-   opened after this unit is merged into `dev`; run it with
+   opened after this unit is merged into `dev/knowledgeos`; run it with
    `.agents/skills/operation-wiki/SKILL.md` (`make -C Sites build|check
    OPERATION=knowledgeos`; from `Operations/KnowledgeOS/` the same targets are
    `make -C ../../Sites …`). KnowledgeOS-specific facts for that unit:
@@ -107,7 +107,7 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
      with `docs/CAPABILITIES.md`, ask the owner. Remove Blueprint §9 open
      questions that the implementation has answered. The Sites worktree never
      edits the Operation: make the fix as an `Operations/KnowledgeOS` change,
-     merge it into `dev`, then finish the Sites unit against the merged
+     merge it into `dev/knowledgeos`, then finish the Sites unit against the merged
      sources.
    - Review changed pages in a browser before handoff (`operation-wiki` step 4).
 8. **Before handoff.** `git diff --check`, `make state-check` if the ledger
