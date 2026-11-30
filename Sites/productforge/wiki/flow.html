@@ -13,7 +13,7 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>시작하기</span> › <span aria-current="page">모드와 흐름</span></nav>
 <article class="page">
 <h1 id="top">모드와 흐름</h1>
@@ -47,6 +47,7 @@
 <li><strong>승인되었으나 미병합인 PR</strong>: 명세 PR이 승인되었더라도 아직 병합되지 않았거나 구현 PR이 병합 대기 중이면, <code>blacksmith</code>는 중복 작업을 시작하지 않고 소유자 병합 대기를 보고합니다.</li>
 </ul>
 <h2 id="명세-단계레벨-02와-방향-지시-기록">명세 단계(레벨 0~2)와 방향 지시 기록<a class="anchor" href="#명세-단계레벨-02와-방향-지시-기록" aria-label="이 제목 링크">#</a></h2>
+<p>새 아이디어는 먼저 <strong>접수 인터뷰(intake)</strong> 를 거칩니다. <code>blacksmith</code>는 사용자와 프로젝트 이름만 정하고, 아이디어 내용은 Opus 대화 창이 사용자와 직접 묻고 답하며 다듬습니다. 대화 창은 사용자의 핵심 발언(원문), 합의된 요약, 범위 밖, 열린 질문을 <code>States/Operations/productforge/briefs/&lt;project&gt;.md</code>에 남기고, 이 단계에서는 명세 저장소에 아무것도 쓰지 않습니다. 그다음 레벨 0이 시작됩니다(<code>productforge-interview</code> skill, <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>). 접수 인터뷰는 절차로 정의되어 있으며 아직 실제로 실행한 기록은 없습니다.</p>
 <p>새 프로젝트(또는 경로 3의 대규모 재설계) 명세는 한 번에 세부 기준까지 쓰지 않고, <strong>전체 프로젝트 문서 하나를 한 작성자가 3단계로 키웁니다</strong>(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <code>productforge-spec</code> skill).</p>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -119,9 +120,9 @@
 <li>Manager 절차 스킬: <code>productforge-mode</code> skill, <code>productforge-interview</code> skill, <code>productforge-spec</code> skill, <code>spec-git</code> skill</li>
 <li>설계 계약과 관찰 기록: <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a></li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>cca56ccd7177cba5</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>1c293b808421b535</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

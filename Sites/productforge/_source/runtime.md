@@ -41,7 +41,7 @@ ProductForge가 소유한 모든 실행 상태와 알림 기록은 `States/Opera
 | `runs/<workflow_id>/prompts/` | 노드별 전체 프롬프트 파일 (`<node>_r<round>.md`) |
 | `runs/<workflow_id>/results/` | 스키마 검증을 통과한 노드 결과 JSON (`<node>_r<round>.json`) |
 | `runs/<workflow_id>/launches.jsonl` | `hc` 창 기동 이력(창 이름·시도 횟수·역할·명령·작업 디렉터리) |
-| `runs/<workflow_id>/evidence/` | 구현 구간 `AC`별 명령 실행 증거(`<AC>.json`)와 System 1 요청 본문 |
+| `runs/<workflow_id>/evidence/` | 구현 구간 `AC`별 명령 실행 증거(`<AC>.json`) |
 | `plans/<project>/s<segment>.json` | Manager가 작성·검증한 구현 구간 `DispatchPlan` |
 | `lanes/<uuid>.json` | System 1 변경 경로 분류 요청 본문 기록 |
 | `outbox.jsonl` | 모든 알림의 발송 의도(`intent`)와 결과(`outcome`)를 기록하는 영속 대기열 |
@@ -60,7 +60,7 @@ ProductForge가 소유한 모든 실행 상태와 알림 기록은 `States/Opera
 
 ## System 1(TypeSafe Jev) 키 보관과 사용 범위
 
-System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목(`jev-1.14.0`)으로 고정되어 있으며, 변경 경로 분류([lanes.py](src/productforge/lanes.py))와 구현 인수 기준 명령 증거 판정([evaluation.py](src/productforge/evaluation.py))에서 `Noul` 확률 질문에만 쓰입니다. 텍스트를 생성하지 않고 제출 조건(게이트)도 결정하지 않습니다.
+System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목(`jev-1.14.0`)으로 고정되어 있으며, blacksmith가 변경 요청의 경로를 제안할 때 부르는 도구([lanes.py](src/productforge/lanes.py))에서만 쓰입니다. 보내는 내용은 요청 문장, 요구사항 제목, 인용된 인수 기준뿐이며 대상 프로그램의 출력은 보내지 않습니다. 텍스트를 생성하지 않고, 그래프 안에서 돌지 않으며, 제출 조건(게이트)도 결정하지 않습니다.
 
 - **키 위치와 권한**: API 키는 오직 `States/Operations/productforge/typesafe.json`(`{"api_key": "<key>"}`, 파일 모드 `0600`, 상위 디렉터리 `0700`)에만 보관합니다([system_one.py](src/productforge/system_one.py)). 환경 변수 파일, Git 추적 파일, 로그, 알림, 보고서에는 절대 남기지 않습니다.
 - **입력과 확인**: 소유자가 `hc` 창에서 `python -m productforge.system_one set-key`를 실행해 숨김 프롬프트(`getpass`)로 직접 입력하며, `python -m productforge.system_one check`는 질문 요청을 보내지 않고 모델 목록 조회로 키 인증만 확인합니다.

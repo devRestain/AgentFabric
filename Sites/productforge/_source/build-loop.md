@@ -38,8 +38,8 @@ Manager는 구현을 시작하기 전에 `States/Operations/productforge/plans/<
 6. **`macro_review` (거시 검토 — 단일 작업 시 생략)**: 작업이 2개 이상일 때만 Opus 5.5(`macro_reviewer`)가 `base_commit..integration_head` 전체 통합 diff와 작업별 요약·점검 결과를 보고 작업 간 일관성과 회귀를 검토합니다. **계획에 작업이 1개뿐이면 작업별 검토가 이미 전체 변경을 다루므로 이 단계를 건너뛰고 바로 `eval`로 이동합니다.**
 7. **`eval` (인수 기준 평가)**: 인용된 모든 `AC`를 증거에 연결합니다.
    - 먼저 `evaluate_acceptance` Activity가 코드로 각 명령형 `AC`의 검증 명령을 통합 worktree에서 실행합니다(120초 제한, 시간 초과 시 프로세스 그룹 종료). 실행 결과와 출력 끝부분은 `States/Operations/productforge/runs/<workflow_id>/evidence/<AC>.json`에 저장합니다([evaluation.py](src/productforge/evaluation.py)).
-   - 이어서 System 1(`jev-1.14.0`)에 각 `AC`의 기대 결과와 명령 증거가 일치하는지 `Noul` 확률을 묻습니다. 확률이 `0.7` 초과면 `met`, `0.3` 미만이면 `unmet`, `0.3~0.7` 사이면 `unsettled`로 분류합니다. 명령이 없는 관찰형 기준은 `observable`로 남깁니다.
-   - `unsettled` 또는 `observable` 항목이 하나라도 있으면 `run_eval_review` Activity가 Sonnet 5.5 창을 열어 증거 파일과 통합 worktree를 읽고 최종적으로 `met`/`unmet`(또는 `needs_spec`)을 판정합니다.
+   - 그다음 `run_eval_review` Activity가 Sonnet 5.5 창을 열어, 인용된 **모든** `AC`를 요구사항 본문·기대 결과·증거 파일을 보고 `met`/`unmet`(또는 `needs_spec`)으로 판정합니다. 기록된 증거만으로 기대 결과의 일부(예: 한 줄에 이어 붙인 명령들의 중간 종료 코드)를 확인할 수 없으면 검증 명령을 통합 worktree에서 다시 실행할 수 있고, 실행한 내용을 남깁니다.
+   - System 1(TypeSafe Jev)은 이 단계에 쓰지 않습니다. 대상 프로그램의 출력은 외부 판정 서비스로 보내지 않습니다.
 8. **`route` (종료 판정)**: 워크플로가 결정적으로 최종 상태를 정합니다.
    - **`pass`**: 통합 성공, 모든 작업에 커밋 위반 없음, 모든 점검 명령 종료 코드 0, 작업별 검토와(해당 시) 거시 검토 모두 `pass`, 인용된 모든 `AC`가 `met`, 미해결 명세 질문 없음.
    - **`remaining_work`**: 위 조건 중 하나라도 남았을 때. 통합된 변경과 지적 사항은 버리지 않고 보존합니다.
@@ -59,5 +59,5 @@ Manager는 구현을 시작하기 전에 `States/Operations/productforge/plans/<
 ## 구현 근거
 
 - [구현 구간 그래프·분기](src/productforge/build_graph.py), [구현·통합·점검·검토 Activity](src/productforge/build_activities.py), [BuildSegmentWorkflow](src/productforge/workflows.py)
-- [DispatchPlan 검증·스케줄러](src/productforge/plan.py), [불변 명세 AC 파서](src/productforge/acceptance.py), [명령 증거·System 1 평가](src/productforge/evaluation.py), [변경 경로 분류](src/productforge/lanes.py)
+- [DispatchPlan 검증·스케줄러](src/productforge/plan.py), [불변 명세 AC 파서](src/productforge/acceptance.py), [명령 증거 수집](src/productforge/evaluation.py), [변경 경로 분류](src/productforge/lanes.py)
 - 구현 절차 skill(`productforge-build` skill), [동작 명세](SPEC.md), [역할별 실행기](config/executors.json), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md), [[runtime]], [[status]]

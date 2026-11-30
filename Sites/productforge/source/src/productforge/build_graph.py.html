@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/build_graph.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>dabf8c3d5a595509774e6efa10f49da548cde2aa149db092b92de6dccb0f3e9d</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology and workflow-side routing for `build_segment`.&quot;&quot;&quot;
+<p>SHA-256 <code>bf43f6f4e461078620682131e08b394f554d8281b614299ea4b4c260e9773938</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology and workflow-side routing for `build_segment`.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -595,31 +595,24 @@ def build_build_segment_graph(
 
         raw_results = list(eval_out.get(&quot;results&quot;, []))
         by_ac: dict[str, dict[str, Any]] = {}
-        acceptance: dict[str, str] = {}
         for item in raw_results:
-            ac_id = str(item[&quot;ac&quot;])
-            by_ac[ac_id] = item
-            acceptance[ac_id] = str(item[&quot;status&quot;])
+            by_ac[str(item[&quot;ac&quot;])] = item
 
-        pending: list[dict[str, Any]] = []
-        for ac_id in criteria_order:
-            item = by_ac.get(ac_id)
-            if item is None:
-                acceptance[ac_id] = &quot;unsettled&quot;
-                pending.append(
-                    {
-                        &quot;ac&quot;: ac_id,
-                        &quot;status&quot;: &quot;unsettled&quot;,
-                        &quot;command&quot;: criteria[ac_id].get(&quot;command&quot;),
-                        &quot;exit_code&quot;: None,
-                        &quot;stdout_tail&quot;: &quot;&quot;,
-                        &quot;stderr_tail&quot;: &quot;Missing from evaluate_acceptance output&quot;,
-                        &quot;probability&quot;: None,
-                        &quot;evidence_file&quot;: None,
-                    }
-                )
-            elif item.get(&quot;status&quot;) in (&quot;unsettled&quot;, &quot;observable&quot;):
-                pending.append(item)
+        # Evidence collection never decides acceptance, including old activity
+        # results that may carry a met/unmet status. Review every cited AC.
+        acceptance: dict[str, str] = {}
+        pending = [
+            by_ac.get(ac_id, {
+                &quot;ac&quot;: ac_id,
+                &quot;status&quot;: &quot;pending_review&quot;,
+                &quot;command&quot;: criteria[ac_id].get(&quot;command&quot;),
+                &quot;exit_code&quot;: None,
+                &quot;stdout_tail&quot;: &quot;&quot;,
+                &quot;stderr_tail&quot;: &quot;Missing from evaluate_acceptance output&quot;,
+                &quot;evidence_file&quot;: None,
+            })
+            for ac_id in criteria_order
+        ]
 
         findings = list(state.get(&quot;findings&quot;, []))
         questions = list(state.get(&quot;questions&quot;, []))
@@ -636,6 +629,7 @@ def build_build_segment_graph(
                     segment=segment,
                     worktree=state[&quot;target&quot;][&quot;integration_worktree&quot;],
                     pending=pending,
+                    path=list(state[&quot;plan&quot;].get(&quot;path&quot;, [])),
                     spec_sha=state[&quot;spec_sha&quot;],
                     requirement_sections={
                         str(criteria[str(item[&quot;ac&quot;])][&quot;req&quot;]):
@@ -653,19 +647,31 @@ def build_build_segment_graph(
                 retry_policy=node_retry,
             )
             eval_summary = str(eval_review_res.get(&quot;summary&quot;, &quot;&quot;))
+            judgments: dict[str, list[dict[str, Any]]] = {}
             for judgment in eval_review_res.get(&quot;judgments&quot;, []):
-                ac_id = str(judgment[&quot;ac&quot;])
-                if ac_id in criteria:
+                judgments.setdefault(str(judgment[&quot;ac&quot;]), []).append(judgment)
+            for ac_id in criteria_order:
+                entries = judgments.get(ac_id, [])
+                if len(entries) != 1:
+                    j_status = &quot;unmet&quot;
+                    reason = (
+                        &quot;Missing eval_review judgment&quot;
+                        if not entries else &quot;Duplicate eval_review judgments&quot;
+                    )
+                else:
+                    judgment = entries[0]
                     j_status = str(judgment[&quot;status&quot;])
-                    acceptance[ac_id] = j_status
-                    if j_status == &quot;unmet&quot;:
-                        findings.append(
-                            {
-                                &quot;severity&quot;: &quot;high&quot;,
-                                &quot;requirement&quot;: str(criteria[ac_id][&quot;req&quot;]),
-                                &quot;text&quot;: f&quot;{ac_id}: {judgment[&#x27;reason&#x27;]}&quot;,
-                            }
-                        )
+                    reason = str(judgment[&quot;reason&quot;])
+                    if j_status not in (&quot;met&quot;, &quot;unmet&quot;):
+                        j_status = &quot;unmet&quot;
+                        reason = &quot;Invalid eval_review judgment status&quot;
+                acceptance[ac_id] = j_status
+                if j_status == &quot;unmet&quot;:
+                    findings.append({
+                        &quot;severity&quot;: &quot;high&quot;,
+                        &quot;requirement&quot;: str(criteria[ac_id][&quot;req&quot;]),
+                        &quot;text&quot;: f&quot;{ac_id}: {reason}&quot;,
+                    })
             new_questions = list(eval_review_res.get(&quot;questions&quot;, []))
             if new_questions:
                 questions.extend(new_questions)
@@ -703,7 +709,7 @@ def build_build_segment_graph(
             &quot;questions&quot;: questions,
             &quot;needs_spec&quot;: needs_spec,
         }
-        # Evaluation&#x27;s summary describes only its pending ACs. Preserve the
+        # Evaluation&#x27;s summary describes acceptance evidence. Preserve the
         # segment-wide review summary for the workflow result and end notice.
         return out
 

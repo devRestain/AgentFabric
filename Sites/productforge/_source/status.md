@@ -9,7 +9,7 @@ ProductForge는 **명세 루프와 구현 루프가 모두 구현**되어 있고
 | `blacksmith` Hermes profile과 실행기 | 설치됨. steer 입력 모드와 상태 보고를 시험 세션에서 확인 |
 | Host Temporal `productforge` namespace | 등록됨(보존 720시간). 서비스는 평소 꺼 둠. 실행 중 재시작 복구 확인 |
 | Discord 알림 | 한국어 고정 문구에 값만 채우고, 진행 막대·단계·경과 시간·단계 요약을 보여 줌. 시작 알림은 꺼 둠 |
-| System 1(TypeSafe Jev `jev-1.14.0`) | 키는 `States/Operations/productforge/typesafe.json`에만 보관. 변경 경로 판정과 인수 기준 판정에서 실제 질문 요청으로 사용 |
+| System 1(TypeSafe Jev `jev-1.14.0`) | 키는 `States/Operations/productforge/typesafe.json`에만 보관. 변경 경로를 제안하는 도구로만 사용(실제 요청 확인). 구현 단계의 인수 기준은 Sonnet 검토자가 판정 |
 | 명세 루프(`spec_round`)·거시 검토·제출 조건 검사 | 실제 모델 창으로 실행 확인 |
 | 명세 단계·방향 지시 | 레벨 0 라운드와 `STEER` 판정 확인. 실제 대화 창 방향 지시는 아직 실행하지 않음 |
 | 변경 경로 0~3 | System 1 판정, 경로 0 구현, 경로 1 변경(질문으로 멈춤과 승인 요청 준비 완료) 확인 |
