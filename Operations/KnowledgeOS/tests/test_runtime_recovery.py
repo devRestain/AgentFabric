@@ -607,3 +607,30 @@ def test_awake_clock_uses_suspend_inclusive_platform_clock(monkeypatch, platform
     monkeypatch.setattr(time, "clock_gettime", lambda chosen: observed.append(chosen) or 123.5)
     assert temporal_runtime.awake_clock() == 123.5
     assert observed == [clock_id]
+
+
+@pytest.mark.parametrize(("platform", "expected"), [("linux", 30.0), ("darwin", 30.0), ("win32", 0.0)])
+def test_SUR_11_suspended_seconds_is_the_gap_between_suspend_inclusive_and_awake_clocks(monkeypatch, platform, expected):
+    """Darwin's monotonic() excludes sleep and CLOCK_MONOTONIC includes it; Linux uses BOOTTIME."""
+    from knowledgeos import runtime_clock
+
+    including = {getattr(time, "CLOCK_BOOTTIME", -1): 130.0, time.CLOCK_MONOTONIC: 130.0 if platform == "darwin" else 100.0}
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(time, "clock_gettime", lambda chosen: including[chosen])
+    monkeypatch.setattr(time, "monotonic", lambda: 100.0)
+    assert runtime_clock.suspended_seconds() == expected
+
+
+def test_SUR_11_before_work_runs_before_any_activity_of_the_work(make_kos):
+    seen = []
+
+    def before_work():
+        seen.append([sorted(((row.get("runtime") or {}).get("phases") or {}))
+                     for row in kos.owner.store.list("works")])
+
+    kos = make_kos(before_work=before_work)
+    receipt = kos.run("digest.run", {}, actor="schedule/digest")
+    assert receipt["status"] == "completed", receipt
+    assert seen == [[[]]]
+    work = kos.owner.get_work(receipt["work_id"])
+    assert "begin.0" in work["runtime"]["phases"]
