@@ -15,8 +15,9 @@ authority.
 - Every Operation change that alters behavior, its `PROJECT_STATE.md`, a
   `public_sources` file or a `documents` file is followed by its
   `Sites/<operation_id>` unit, even when no prose changes, so published output
-  regenerates. Open that unit only after the Operation work branch is in `dev`;
-  the wiki then describes merged code, never a task branch.
+  regenerates. Open that unit only after the Operation work branch is in its
+  stream `dev/<operation_id>`; the wiki then describes merged code, never a
+  task branch.
 - A new Operation is seeded with `python3 Core/tools/seed.py new <OperationName>
   [--id <id>]` (minimum wiki: `index` and `status`); its first build is a full
   `make -C Sites build`.
@@ -76,7 +77,7 @@ Follow `branch-flow` steps 0–2 with `W=Sites/<id>`, then:
    `purpose_map`, diagrams), `_diagrams.py` and `_adapter.py`, unless exactly
    one task needs one of them.
 2. **Fan out** (`branch-flow` step 3). Each task prompt adds: the Operation
-   facts to cover with the range merged into `dev` by the Operation unit
+   facts to cover with the range merged into the stream by the Operation unit
    (`git log M^1..M^2` for its merge commit `M`); read
    `Operations/<Name>/` inside its own worktree as evidence, never edit it;
    edit only its assigned `_source/*.md`; never run `make -C Sites` (generated
