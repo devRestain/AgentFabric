@@ -1,0 +1,230 @@
+"""System 1 judgments for change lanes; the routing truth table stays in code."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from copy import deepcopy
+from itertools import product
+import json
+import math
+from pathlib import Path
+import re
+import sys
+from typing import Any
+from uuid import uuid4
+
+from productforge import system_one
+from productforge.config import load_executors, repo_root, state_root, validate_project_id
+
+
+YES_THRESHOLD = 0.7
+NO_THRESHOLD = 0.3
+QUESTIONS = {
+    "large_redesign": {
+        "type": "noul",
+        "instructions": "Does `request` change the program's overall purpose or most of `requirements`?",
+        "criteria": {
+            "true": "The request replaces the program's main purpose or rewrites most requirements.",
+            "false": "The request keeps the program's main purpose and most requirements intact.",
+        },
+    },
+    "new_requirement": {
+        "type": "noul",
+        "instructions": "Does `request` need a capability none of `requirements` cover?",
+        "criteria": {
+            "true": "The requested capability needs a new requirement beyond the listed requirements.",
+            "false": "The requested work fits capabilities covered by the listed requirements.",
+        },
+    },
+    "behavior_changes": {
+        "type": "noul",
+        "instructions": "Does `request` ask to change what users can observe the program do?",
+        "criteria": {
+            "true": "Users would observe different outputs or interactions, including a corrected bug.",
+            "false": "Internal code or dependencies change while users see the same behavior.",
+        },
+    },
+    "already_specified": {
+        "type": "noul",
+        "instructions": "Do `criteria` already describe the behavior wanted in `request`?",
+        "criteria": {
+            "true": "The listed acceptance criteria describe the requested behavior, including a bug's expected outcome.",
+            "false": "The wanted behavior needs acceptance criteria to be added or changed.",
+        },
+    },
+}
+
+
+class LaneError(RuntimeError):
+    """A classification failure; never substitute a guessed lane for an error."""
+
+
+def route_answers(probabilities: dict[str, float]) -> dict:
+    """Route all combinations, using the larger possible lane for deciding uncertainty."""
+    answers = {}
+    for question in QUESTIONS:
+        value = probabilities[question]
+        if type(value) not in {float, int} or not math.isfinite(value) or not 0 <= value <= 1:
+            raise LaneError("System 1 returned an invalid probability")
+        answers[question] = {
+            "p": value,
+            "reading": "yes" if value > YES_THRESHOLD else "no" if value < NO_THRESHOLD else "unsettled",
+        }
+    candidates = set()
+    possibilities = [
+        [True, False] if answer["reading"] == "unsettled" else [answer["reading"] == "yes"]
+        for answer in answers.values()
+    ]
+    for large, new, behavior, specified in product(*possibilities):
+        if large:
+            lane = 3
+        elif new:
+            lane = 2
+        elif not behavior:
+            lane = 0
+        elif specified:
+            lane = 0
+        else:
+            lane = 1
+        candidates.add(lane)
+    lane = max(candidates)
+    reasons = [{
+        0: "관찰 가능한 동작이 바뀌지 않거나 기존 수용 기준이 요청한 동작을 이미 정의합니다.",
+        1: "기존 요구사항 안에서 수용 기준을 추가하거나 바꿔야 합니다.",
+        2: "기존 요구사항이 다루지 않는 기능에 새 요구사항이 필요합니다.",
+        3: "프로그램의 전체 목적이나 요구사항 대부분을 바꾸는 요청입니다.",
+    }[lane]]
+    uncertain = len(candidates) > 1
+    if uncertain:
+        reasons = [f"판정에 필요한 답변이 확정되지 않아 가능한 경로 중 더 큰 lane {lane}을 제안합니다."]
+    return {"lane": lane, "ask_user": uncertain, "answers": answers, "reasons_ko": reasons}
+
+
+def _validated_state(state: dict) -> dict:
+    if not isinstance(state, dict) or set(state) != {"request", "requirements", "criteria"}:
+        raise ValueError("state must contain request, requirements and criteria")
+    if not isinstance(state["request"], str) or not state["request"].strip():
+        raise ValueError("request must be non-empty text")
+    for key, fields, pattern in (
+        ("requirements", {"id", "title"}, r"REQ-[1-9][0-9]*"),
+        ("criteria", {"id", "text", "verify"}, r"AC-[1-9][0-9]*-[1-9][0-9]*"),
+    ):
+        if not isinstance(state[key], list):
+            raise ValueError(f"{key} must be a list")
+        seen = set()
+        for item in state[key]:
+            if (not isinstance(item, dict) or set(item) != fields
+                    or any(not isinstance(value, str) or not value.strip() for value in item.values())
+                    or not re.fullmatch(pattern, item["id"]) or item["id"] in seen):
+                raise ValueError(f"invalid or duplicate {key} entry")
+            seen.add(item["id"])
+    return deepcopy(state)
+
+
+async def classify(state: dict, *, client: Any = None, log_dir: Path | None = None) -> dict:
+    """Bundle four Nouls in one call and log its exact JSON body before sending.
+
+    An injected client belongs to its caller. Production clients come only from
+    system_one.client(), which binds credentials and model from configuration.
+    Logs contain the request body, never client configuration or HTTP headers.
+    """
+    state = _validated_state(state)
+    model = load_executors()["system1"].model
+    if not model:
+        raise LaneError("System 1 has no configured model")
+    payload = {"model": model, "state": state, "questions": deepcopy(QUESTIONS)}
+    directory = state_root() / "lanes" if log_dir is None else Path(log_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    # Exclusive names retain every call, including failed calls and concurrent intakes.
+    with (directory / f"{uuid4().hex}.json").open("x", encoding="utf-8") as target:
+        json.dump(payload, target, ensure_ascii=False, allow_nan=False, indent=2)
+        target.write("\n")
+    try:
+        if client is None:
+            async with system_one.client() as api:
+                response = await api.system_one(**payload)
+        else:
+            response = await client.system_one(**payload)
+        return route_answers({name: response.nouls[name].noul for name in QUESTIONS})
+    except Exception as error:
+        # SDK exception messages/metadata may contain credentials; never relay them.
+        raise LaneError(f"System 1 classification failed ({type(error).__name__})") from None
+
+
+def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
+    """Read requirement titles using the gate's heading and code-fence grammar."""
+    requirements = {}
+    for name, content in files:
+        if not name.endswith(".md"):
+            continue
+        fence = None
+        for line in content.decode("utf-8").splitlines():
+            marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+            if fence is not None:
+                if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                    fence = None
+                continue
+            if marker:
+                fence = marker[1]
+                continue
+            match = re.fullmatch(r"## (REQ-[1-9][0-9]*): (\S.*)", line)
+            if match:
+                if match[1] in requirements:
+                    raise ValueError("duplicate requirement")
+                requirements[match[1]] = {"id": match[1], "title": match[2]}
+            elif re.match(r"\s*#{1,6}\s*REQ-", line):
+                raise ValueError("malformed requirement heading")
+        if fence:
+            raise ValueError("unclosed Markdown code fence")
+    return list(requirements.values())
+
+
+def _cli_state(args: argparse.Namespace) -> dict:
+    # T14 owns this module. Keep it optional for importing/testing the lane tool.
+    from productforge.acceptance import load_spec_files, parse_acceptance
+
+    validate_project_id(args.project)
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", args.spec_sha):
+        raise ValueError("spec-sha must be a 40-hex commit id")
+    files = load_spec_files(args.specs_root, args.spec_sha, args.project)
+    requirements = _requirements(files)
+    criteria = parse_acceptance(files)
+    req_ids = {value for group in args.req for value in group} if args.req else {item["id"] for item in requirements}
+    ac_ids = {value for group in args.ac for value in group} if args.ac else {
+        key for key, item in criteria.items() if item["req"] in req_ids
+    }
+    if req_ids - {item["id"] for item in requirements} or ac_ids - criteria.keys():
+        raise ValueError("unknown cited requirement or acceptance criterion")
+    if any(criteria[key]["req"] not in req_ids for key in ac_ids):
+        raise ValueError("cited acceptance criterion is outside the selected requirements")
+    return {
+        "request": args.request_file.read_text(encoding="utf-8"),
+        "requirements": [item for item in requirements if item["id"] in req_ids],
+        "criteria": [{key: item[key] for key in ("id", "text", "verify")}
+                     for identifier, item in criteria.items() if identifier in ac_ids],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    command = commands.add_parser("classify")
+    command.add_argument("--project", required=True)
+    command.add_argument("--spec-sha", required=True)
+    command.add_argument("--request-file", required=True, type=Path)
+    command.add_argument("--req", action="append", nargs="+")
+    command.add_argument("--ac", action="append", nargs="+")
+    command.add_argument("--specs-root", type=Path, default=repo_root() / "Vaults" / "Specs")
+    args = parser.parse_args(argv)
+    try:
+        result = asyncio.run(classify(_cli_state(args)))
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    except Exception as error:
+        print(f"Lane classification failed ({type(error).__name__})", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
