@@ -3,7 +3,7 @@
 ## Definition and ownership
 
 - Treat this directory as the source and authoring boundary for Operation `productforge`, the planning-to-implementation agent workflow for AgentFabric Operations and external programs.
-- Treat ProductForge as planned: it has `SPEC.md`, decisions, evidence, the `blacksmith` profile source (`hermes/blacksmith/`), the runtime binding data (`config/runtime-binding.json`) and its skills, with no workflow code, tests, Runtime, State, service or credentials.
+- Treat ProductForge as partly implemented: the SPEC_LOOP runtime (`src/productforge/`, `tests/`, `pyproject.toml`, `uv.lock`, `Makefile`, `config/executors.json`), the readiness gate, the Manager skills and the `blacksmith` profile source (`hermes/blacksmith/`) exist; BUILD_LOOP is planned. Build the venv only at `Runtimes/productforge/.venv` (`make sync`) and run `make test` before handoff; keep run records and the outbox in `States/Operations/productforge/`.
 - Treat `SPEC.md` as the behavior contract; define the domain input, output, evaluation, recovery, and effects there before claiming adoption.
 - Own the `Vaults/Specs` specifications repository, its layout and its `spec-git` procedure; own run records and the notice outbox under `States/Operations/productforge/`; never own a target's source, State or release decision.
 - Keep canonical state and durable control state owned by this Operation with `States/Operations/productforge/` as the default detachable storage.
@@ -77,5 +77,6 @@
 - `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before changing this Operation's wiki or any exported source, and to build and check its Sites output.
 - `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR in this repository; ProductForge develops on the `dev/productforge` stream.
 - Read `hc --skill` (the installed herdr-core manual) before driving panes.
+- `.agents/skills/productforge-mode`, `productforge-runtime`, `productforge-spec` and `productforge-interview` (`SKILL.md` each): the Manager procedures for mode derivation, Temporal and Worker operation, SPEC mode and INTERVIEW mode.
 - `Operations/ProductForge/.agents/skills/spec-git/SKILL.md` (`spec-git`): read for any Git work in `Vaults/Specs`; it replaces `branch-flow` there.
 - `Operations/ProductForge/.agents/skills/blacksmith-profile/SKILL.md` (`blacksmith-profile`): read before installing, updating or verifying the live `blacksmith` profile or launcher; keep `hermes/blacksmith/` as the tracked source.

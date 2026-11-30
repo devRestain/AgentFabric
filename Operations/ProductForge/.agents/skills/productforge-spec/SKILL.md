@@ -125,7 +125,8 @@ temporal workflow result --address 127.0.0.1:7233 --namespace productforge \
 `RESULT_FILE` is an absolute file under that workflow's `results/`. Require
 successful command exit and inspect the decoded workflow result, accounting
 for the CLI's JSON envelope; terminal prose alone is not validated node
-evidence. Remove only finished wait panes this dispatch created after evidence
+evidence. The temporal CLI prints empty result lists (`questions`,
+`gate.failures`) as `null`; treat `null` there as an empty list. Remove only finished wait panes this dispatch created after evidence
 is retained.
 
 The SpecRoundWorkflow output is:

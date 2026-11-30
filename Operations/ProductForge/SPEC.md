@@ -1,7 +1,8 @@
 # ProductForge specification
 
-Status: planned. This document is the behavior and architecture contract that
-ProductForge implements; nothing in it runs yet. `PROJECT_STATE.md` records what
+Status: SPEC mode runtime implemented (graphs `spec_round`, macro review and
+readiness gate on Host Temporal); BUILD mode planned. This document is the
+behavior and architecture contract that ProductForge implements. `PROJECT_STATE.md` records what
 has been observed. Feasibility observations behind the runtime choices are in
 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md).
 

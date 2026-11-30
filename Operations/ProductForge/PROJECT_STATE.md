@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T13:44:01Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T14:46:56Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=current id=SPEC_LOOP state=active action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
 /goal phase=next id=BUILD_LOOP state=planned action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation"
@@ -12,9 +12,10 @@
 /accept id=FOUNDATION.A5 state=pass action="Create the productforge namespace on Host Temporal and pin the SDK temporalio-langgraph LangGraph and Server versions in the owner binding" evidence=E_TEMPORAL_BINDING
 /accept id=FOUNDATION.A6 state=pass action="Deliver one status notice through the Host outbound Discord transport with the ProductForge bot" evidence=E_NOTICE
 /accept id=FOUNDATION.A8 state=pass action="Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented" evidence=E_EXOPS_SELECTION
-/accept id=SPEC_LOOP.A1 state=not_run action="Run spec round loops with interactive provider panes to ready budget exhausted and needs human endings" evidence=E_SPEC_LOOP
-/accept id=SPEC_LOOP.A2 state=not_run action="Resume after Worker loss and Temporal restart without re-running completed nodes or duplicating panes and notices" evidence=E_SPEC_LOOP
-/accept id=SPEC_LOOP.A3 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_LOOP
+/accept id=SPEC_LOOP.A1 state=pass action="Run spec round loops with interactive provider panes to ready budget exhausted and needs human endings" evidence=E_SPEC_LOOP
+/accept id=SPEC_LOOP.A2 state=pass action="Resume after Worker loss without re-running completed nodes or duplicating panes and notices" evidence=E_SPEC_LOOP_RESUME
+/accept id=SPEC_LOOP.A4 state=not_run action="Resume a ProductForge workflow after a Host Temporal service restart" evidence=E_SPEC_RESTART
+/accept id=SPEC_LOOP.A3 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_PR
 /accept id=BUILD_LOOP.A1 state=not_run action="Run a build segment from a dispatch plan with pi-worker panes integration checks round and macro review and AC evaluation" evidence=E_BUILD_LOOP
 /accept id=FOUNDATION.A9 state=pass action="Configure the Specs remote upstreams and a main ruleset requiring the human approval" evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
@@ -22,7 +23,10 @@
 /evidence id=E_HERMES_HC class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe interrupt input mode turn hc notes into turn redirects while no-notify pull collection stays clean"
 /evidence id=E_HOST_TEMPORAL class=deployment result=pass source="python3 Runtimes/Temporal-runtime/service.py status" observed="Install Host Temporal on linux/amd64 observe cluster health SERVING on loopback 7233 and stop it with its data kept"
 /evidence id=E_NOTICE class=external_service result=pass source="docs/evidence/2026-11-30-foundation.md;SPEC.md" observed="Deliver one notice to the owner channel with HTTP 200 and receive the same message id for a repeated idempotency key"
-/evidence id=E_SPEC_LOOP class=runtime result=not_run source=none observed="Leave the spec loop unclaimed until it is implemented and run"
+/evidence id=E_SPEC_LOOP class=runtime result=pass source="docs/evidence/2026-11-30-spec-loop.md;tests/test_workflows.py" observed="Complete a live spec round to ready with agy codex and claude panes and macro review with gate ready on the exact digest while workflow tests cover budget exhausted and needs human endings"
+/evidence id=E_SPEC_LOOP_RESUME class=runtime result=pass source=docs/evidence/2026-11-30-spec-loop.md observed="Reattach a retried activity to the still-working pane after a live Worker kill with no duplicate pane or notice"
+/evidence id=E_SPEC_RESTART class=runtime result=not_run source=docs/evidence/2026-11-30-feasibility.md observed="Leave Temporal service restart with ProductForge code unrun while the Host Temporal prototype recovered"
+/evidence id=E_SPEC_PR class=external_service result=not_run source=none observed="Leave the Manager-driven Specs PR unclaimed until blacksmith runs a real project"
 /evidence id=E_BUILD_LOOP class=runtime result=not_run source=none observed="Leave the build loop unclaimed until it is implemented and run"
 /evidence id=E_EXOPS_SELECTION class=deployment result=pass source="tailscale serve status" observed="Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
@@ -53,4 +57,4 @@
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change the yth and tech-lead profiles KnowledgeOS or live Vaults before FOUNDATION needs them"
-/handoff state=incomplete action="Implement SPEC_LOOP with delegated workers then BUILD_LOOP and finish the session by publishing the ProductForge wiki on the tailnet"
+/handoff state=incomplete action="Exercise the blacksmith Manager on a real project through INTERVIEW SPEC and a Specs PR for SPEC_LOOP.A3 then implement BUILD_LOOP and finish the session by publishing the ProductForge wiki on the tailnet"
