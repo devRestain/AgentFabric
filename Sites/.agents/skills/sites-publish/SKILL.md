@@ -91,8 +91,8 @@ and shared AGENTS/README/skills. Reusable rendering belongs in
 `Sites/<id>/_diagrams.py` and `_adapter.py`; never in shared tooling.
 
 1. Follow `branch-flow` steps 0–2 with `W=Sites/_shared`; it opens only after
-   the Operation (and OperationKit) changes it depends on are in `dev`, and it
-   merges before any dependent `Sites/<id>` unit.
+   the OperationKit changes it depends on are in `dev/structure` and the
+   Operation changes it depends on are in `main`.
 2. Change authored shared files only; generated files are never hand-edited.
 3. Once, in the integration worktree `Tmp/worktrees/Sites/_shared`, run a full
    build because shared output changed for every site:
@@ -121,8 +121,9 @@ and shared AGENTS/README/skills. Reusable rendering belongs in
    git -C "$WT" diff --cached --stat              # staged set = intended set
    git -C "$WT" commit -m "<type>(<scope>): <subject>" -m "- what changed and why"
    ```
-6. Continue with `branch-flow` step 5. Dependent `Sites/<id>` units then
-   merge `dev` and regenerate.
+6. Continue with `branch-flow` step 5. Its full build already carries every
+   `Sites/<id>` output; later `Sites/<id>` units regenerate in their own
+   streams after the structure PR is merged into `main` and synced.
 
 Documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`,
 `.agents/skills/operation-wiki/SKILL.md` or this skill need no build; verify
