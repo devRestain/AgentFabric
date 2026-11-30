@@ -1,0 +1,102 @@
+{
+  "version": "1.0.0",
+  "roles": {
+    "spec_writer": {
+      "provider": "agy",
+      "mode": "interactive",
+      "command": [
+        "agy",
+        "--model",
+        "gemini-4-neon-xhigh",
+        "--dangerously-skip-permissions"
+      ]
+    },
+    "issue_finder": {
+      "provider": "codex",
+      "mode": "interactive",
+      "command": [
+        "codex",
+        "--no-daemon",
+        "-m",
+        "gpt-6.1-sol",
+        "-c",
+        "model_reasoning_effort=high",
+        "--dangerously-bypass-approvals-and-sandbox"
+      ]
+    },
+    "round_reviewer": {
+      "provider": "claude",
+      "mode": "interactive",
+      "command": [
+        "claude",
+        "--dangerously-skip-permissions",
+        "--model",
+        "sonnet"
+      ]
+    },
+    "macro_reviewer": {
+      "provider": "claude",
+      "mode": "interactive",
+      "command": [
+        "claude",
+        "--dangerously-skip-permissions",
+        "--model",
+        "opus"
+      ]
+    },
+    "interviewer": {
+      "provider": "claude",
+      "mode": "interactive",
+      "command": [
+        "claude",
+        "--dangerously-skip-permissions",
+        "--model",
+        "opus"
+      ]
+    },
+    "pi-worker-low": {
+      "provider": "pi",
+      "mode": "interactive",
+      "command": [
+        "pi",
+        "--provider",
+        "openai-codex",
+        "--model",
+        "gpt-6.1-sol",
+        "--thinking",
+        "low"
+      ]
+    },
+    "pi-worker-medium": {
+      "provider": "pi",
+      "mode": "interactive",
+      "command": [
+        "pi",
+        "--provider",
+        "openai-codex",
+        "--model",
+        "gpt-6.1-sol",
+        "--thinking",
+        "medium"
+      ]
+    },
+    "pi-worker-high": {
+      "provider": "pi",
+      "mode": "interactive",
+      "command": [
+        "pi",
+        "--provider",
+        "openai-codex",
+        "--model",
+        "gpt-6.1-sol",
+        "--thinking",
+        "high"
+      ]
+    },
+    "system1": {
+      "provider": "jev",
+      "state": "unconfigured",
+      "command": null
+    }
+  }
+}

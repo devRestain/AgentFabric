@@ -1,0 +1,355 @@
+"""Tests for ProductForge interactive hc client, reconciliation, and trust handling."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from productforge import hc_client
+from productforge.graph import NODE_ACTIVITY_METADATA
+from productforge.hc_client import (
+    HC_WAIT_TIMEOUT_SECS,
+    HcClient,
+    PaneStatus,
+    classify_trust_dialog,
+    make_pane_name,
+    normalize_status,
+    run_interactive_node,
+)
+
+
+def test_pane_name_determinism_length_and_collision_safety() -> None:
+    samples = [
+        "pf-demo-1",
+        "very-long-workflow-id-exceeding-thirty-two-characters-20261130",
+        "Mixed.Case/Workflow:ID!",
+    ]
+    for wf_id in samples:
+        for node in ("draft", "find_issues", "revise", "review", "macro_review"):
+            n1 = make_pane_name(wf_id, node, 1)
+            n2 = make_pane_name(wf_id, node, 1)
+            assert n1 == n2
+            assert 1 <= len(n1) <= 32
+            assert re.fullmatch(r"[a-z0-9_-]+", n1)
+            assert n1 != make_pane_name(wf_id, node, 2)
+
+    # Punctuation-distinct IDs must not collide after sanitization.
+    assert make_pane_name("wf.a", "draft", 1) != make_pane_name("wf-a", "draft", 1)
+
+
+def test_status_object_normalization() -> None:
+    s = normalize_status(
+        {
+            "state": "live",
+            "status": {
+                "app": "antigravity",
+                "state": "blocked",
+                "kind": "permission",
+                "msg": "Trust this workspace?",
+            },
+        }
+    )
+    assert s == PaneStatus(
+        app="antigravity",
+        state="blocked",
+        kind="permission",
+        msg="Trust this workspace?",
+    )
+    assert normalize_status({"state": "live", "status": None}) == PaneStatus()
+    assert normalize_status(None) == PaneStatus()
+    assert normalize_status({"status": "working"}) == PaneStatus(state="working")
+
+
+def test_classify_trust_dialog_variants() -> None:
+    st_perm = PaneStatus(app="claude-code", state="blocked", kind="permission", msg="")
+    assert classify_trust_dialog(
+        st_perm,
+        "WARNING: Bypass Permissions mode\n1. No, exit\n2. Yes, I accept",
+    ) == ["down", "enter"]
+    assert classify_trust_dialog(
+        PaneStatus(app="antigravity", state="blocked", kind="permission", msg="Trust folder"),
+        "Do you trust this workspace?",
+    ) == ["enter"]
+    assert (
+        classify_trust_dialog(
+            PaneStatus(app="claude-code", state="blocked", kind="question", msg="Clarify"),
+            "Which database engine do you want: Postgres or SQLite?",
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_bg_places_double_dash_before_provider_command() -> None:
+    captured: list[tuple[str, ...]] = []
+
+    class RecordingHc(HcClient):
+        async def exec_hc(self, *args: str) -> tuple[int, str, str]:
+            captured.append(args)
+            return 0, json.dumps({"address": "t12", "name": "p1"}), ""
+
+    client = RecordingHc()
+    cmd = ["codex", "--no-daemon", "-m", "gpt-6.1-sol"]
+    res = await client.run_bg("p1", Path("/tmp/wt"), cmd)
+    assert res["address"] == "t12"
+    assert len(captured) == 1
+    argv = list(captured[0])
+    sep_idx = argv.index("--")
+    assert argv[:sep_idx] == [
+        "run",
+        "--json",
+        "--bg",
+        "--no-notify",
+        "--outlive-parent",
+        "--name",
+        "p1",
+        "--cwd",
+        "/tmp/wt",
+    ]
+    assert argv[sep_idx + 1 :] == cmd
+
+
+@pytest.mark.asyncio
+async def test_reconcile_adopt_existing_valid_result_without_launch(
+    tmp_path: Path, fake_hc_cls: type[Any]
+) -> None:
+    wf_id = "wf-adopt"
+    pane = make_pane_name(wf_id, "find_issues", 1)
+    run_dir = tmp_path / "runs" / wf_id
+    res_path = run_dir / "results" / "find_issues_r1.json"
+    res_path.parent.mkdir(parents=True)
+    res_path.write_text(
+        json.dumps({"summary": "Already finished before crash.", "issues": []}),
+        encoding="utf-8",
+    )
+
+    fake_hc = fake_hc_cls(
+        initial_pane={
+            "name": pane,
+            "address": "t400",
+            "state": "live",
+            "status": {"app": "codex", "state": "idle"},
+            "turn": 1,
+        }
+    )
+    out = await run_interactive_node(
+        "issue_finder",
+        "find_issues",
+        "prompt body",
+        res_path,
+        workflow_id=wf_id,
+        round_num=1,
+        cwd=tmp_path,
+        run_dir=run_dir,
+        hc=fake_hc,
+        trust_settle_delay=0.0,
+    )
+    assert out["summary"] == "Already finished before crash."
+    assert fake_hc.launched == []
+    assert fake_hc.sent == []
+    assert fake_hc.killed == [pane]
+    assert fake_hc.removed == [pane]
+    assert not (run_dir / "launches.jsonl").exists()
+
+
+@pytest.mark.asyncio
+async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_hc_cls: type[Any]
+) -> None:
+    heartbeats: list[dict[str, Any]] = []
+    monkeypatch.setattr(hc_client, "_heartbeat", lambda payload: heartbeats.append(payload))
+
+    wf_id = "wf-reattach"
+    pane = make_pane_name(wf_id, "review", 1)
+    run_dir = tmp_path / "runs" / wf_id
+    res_path = run_dir / "results" / "review_r1.json"
+    waits = {"n": 0}
+
+    def on_wait(hc_inst: Any, p: str) -> None:
+        waits["n"] += 1
+        if waits["n"] >= 3:
+            res_path.parent.mkdir(parents=True, exist_ok=True)
+            res_path.write_text(
+                json.dumps(
+                    {
+                        "summary": "Spec passed after long turn.",
+                        "verdict": "pass",
+                        "findings": [],
+                        "needs_human": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            hc_inst.panes[p]["status"] = {"app": "claude-code", "state": "done"}
+            hc_inst.panes[p]["turn"] = 1
+
+    fake_hc = fake_hc_cls(
+        initial_pane={
+            "name": pane,
+            "address": "t501",
+            "state": "live",
+            "status": {"app": "claude-code", "state": "working"},
+            "status_ms": 2000,
+            "turn": 0,
+        },
+        on_wait=on_wait,
+    )
+    out = await run_interactive_node(
+        "round_reviewer",
+        "review",
+        "review prompt",
+        res_path,
+        workflow_id=wf_id,
+        round_num=1,
+        cwd=tmp_path,
+        run_dir=run_dir,
+        hc=fake_hc,
+        trust_settle_delay=0.0,
+    )
+    assert out["verdict"] == "pass"
+    assert fake_hc.launched == []
+    assert fake_hc.sent == []
+    assert fake_hc.wait_timeouts == [20, 20, 20]
+    assert HC_WAIT_TIMEOUT_SECS == 20
+    assert NODE_ACTIVITY_METADATA["heartbeat_timeout"] == timedelta(seconds=35)
+    assert len(heartbeats) >= 7
+    assert fake_hc.killed == [pane]
+    assert fake_hc.removed == [pane]
+
+
+@pytest.mark.asyncio
+async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_corrective_prompt(
+    tmp_path: Path, fake_hc_cls: type[Any]
+) -> None:
+    wf_id = "wf-correct"
+    pane = make_pane_name(wf_id, "review", 1)
+    run_dir = tmp_path / "runs" / wf_id
+    res_path = run_dir / "results" / "review_r1.json"
+
+    def on_send(hc_inst: Any, p: str, text: str) -> None:
+        res_path.parent.mkdir(parents=True, exist_ok=True)
+        if len(hc_inst.sent) == 1:
+            res_path.write_text("{broken json", encoding="utf-8")
+        else:
+            res_path.write_text(
+                json.dumps(
+                    {
+                        "summary": "Fixed JSON format.",
+                        "verdict": "pass",
+                        "findings": [],
+                        "needs_human": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+    fake_hc = fake_hc_cls(
+        initial_pane={
+            "name": pane,
+            "address": "t11",
+            "state": "finished",
+            "status": None,
+            "turn": 1,
+        },
+        on_send=on_send,
+    )
+    out = await run_interactive_node(
+        "round_reviewer",
+        "review",
+        "full prompt contents",
+        res_path,
+        workflow_id=wf_id,
+        round_num=1,
+        cwd=tmp_path,
+        run_dir=run_dir,
+        hc=fake_hc,
+        trust_settle_delay=0.0,
+    )
+    assert out["verdict"] == "pass"
+    # Prompt file written and referenced in one-line trigger.
+    prompt_file = run_dir / "prompts" / "review_r1.md"
+    assert prompt_file.read_text(encoding="utf-8") == "full prompt contents"
+    assert str(prompt_file) in fake_hc.sent[0]
+    assert str(res_path) in fake_hc.sent[0]
+    assert "\n" not in fake_hc.sent[0]
+
+    # Stale finished pane removed first, then launched once, trust read + accepted, 1 corrective prompt, cleaned up.
+    assert fake_hc.removed[0] == pane
+    assert len(fake_hc.launched) == 1
+    assert fake_hc.reads == [pane]
+    assert fake_hc.keys_pressed == [(pane, ("enter",))]
+    assert len(fake_hc.sent) == 2
+    assert "failed validation" in fake_hc.sent[1]
+    assert fake_hc.killed == [pane]
+    assert fake_hc.removed[-1] == pane
+    assert (run_dir / "launches.jsonl").is_file()
+
+
+@pytest.mark.asyncio
+async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
+    tmp_path: Path, fake_hc_cls: type[Any]
+) -> None:
+    wf_id = "wf-still-bad"
+    pane = make_pane_name(wf_id, "find_issues", 1)
+    run_dir = tmp_path / "runs" / wf_id
+    res_path = run_dir / "results" / "find_issues_r1.json"
+
+    def always_bad(hc_inst: Any, p: str, text: str) -> None:
+        res_path.parent.mkdir(parents=True, exist_ok=True)
+        res_path.write_text("not-json", encoding="utf-8")
+
+    fake_hc = fake_hc_cls(
+        boot_status={"app": "codex", "state": "idle"},
+        on_send=always_bad,
+    )
+    with pytest.raises(RuntimeError, match="failed schema validation after corrective prompt"):
+        await run_interactive_node(
+            "issue_finder",
+            "find_issues",
+            "prompt",
+            res_path,
+            workflow_id=wf_id,
+            round_num=1,
+            cwd=tmp_path,
+            run_dir=run_dir,
+            hc=fake_hc,
+            trust_settle_delay=0.0,
+        )
+    # Exactly 1 primary + 1 corrective send, no endless loop; pane cleaned up for fresh retry.
+    assert len(fake_hc.sent) == 2
+    assert fake_hc.killed == [pane]
+    assert fake_hc.removed == [pane]
+
+
+@pytest.mark.asyncio
+async def test_non_trust_blocked_prompt_fails_without_pressing_keys(
+    tmp_path: Path, fake_hc_cls: type[Any]
+) -> None:
+    wf_id = "wf-blocked-q"
+    run_dir = tmp_path / "runs" / wf_id
+    res_path = run_dir / "results" / "draft_r1.json"
+
+    fake_hc = fake_hc_cls(
+        boot_status={"app": "antigravity", "state": "blocked", "kind": "question", "msg": "Question"},
+        screen="Please enter your API key to continue:",
+    )
+    with pytest.raises(RuntimeError, match="blocked on non-trust prompt"):
+        await run_interactive_node(
+            "spec_writer",
+            "draft",
+            "prompt",
+            res_path,
+            workflow_id=wf_id,
+            round_num=1,
+            cwd=tmp_path,
+            run_dir=run_dir,
+            hc=fake_hc,
+            trust_settle_delay=0.0,
+        )
+    assert fake_hc.keys_pressed == []
+    assert len(fake_hc.reads) == 1

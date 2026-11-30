@@ -1,0 +1,36 @@
+[project]
+name = "productforge"
+version = "0.1.0"
+description = "ProductForge SPEC_LOOP Temporal + LangGraph workflow runtime"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "operationkit",
+  "temporalio==1.37.0",
+  "temporalio-langgraph==1.0.0",
+  "langgraph==1.2.24",
+  "langchain-core==1.8.5",
+  "jsonschema==4.26.0",
+]
+
+[tool.uv.sources]
+operationkit = { path = "../../OperationKit", editable = true }
+
+[dependency-groups]
+dev = [
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/productforge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "module"
+asyncio_default_test_loop_scope = "function"
+addopts = "-ra -p no:cacheprovider"
