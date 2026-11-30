@@ -1,0 +1,306 @@
+"""Readiness gate contract tests; runnable with pytest or stdlib unittest."""
+
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+
+from productforge.gate import check, spec_digest
+
+
+VALID_SPEC = """# Example
+
+## REQ-1: Save work
+- AC-1-1: The document is saved.
+  - Verify: `save document` exits 0 and the document appears in the list.
+"""
+
+
+class GateTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.project = self.root / "example"
+        self.write("spec/behavior.md", VALID_SPEC)
+
+    def write(self, name, text):
+        path = self.project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
+        return path
+
+    def question(self, *, blocking="true", status="open", answer="null", name="Q-1.md"):
+        return self.write(f"questions/{name}", f"""---
+blocking: {blocking}
+requirement: REQ-1
+raised_by: issue_finder
+status: {status}
+answer: {answer}
+---
+Where should documents be saved?
+""")
+
+    def run_gate(self, *, high=0, macro="current"):
+        if macro == "current":
+            macro = {"verdict": "pass", "digest": spec_digest(self.project)}
+        return check(self.root, "example", open_high_issues=high, macro=macro)
+
+    def assert_failure(self, fragment, **kwargs):
+        result = self.run_gate(**kwargs)
+        self.assertIs(result["ready"], False, result)
+        self.assertTrue(any(fragment in message for message in result["failures"]), result)
+        return result
+
+    def test_ready_without_questions_directory(self):
+        self.assertEqual(self.run_gate(), {"ready": True, "failures": []})
+
+    def test_digest_format_and_repeatability(self):
+        digest = spec_digest(self.project)
+        self.assertRegex(digest, r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(digest, spec_digest(self.project))
+
+    def test_digest_order_and_absolute_location_independent(self):
+        self.write("spec/z.md", b"z")
+        self.write("spec/nested/a.bin", b"\x00\xff")
+        second = self.root / "second"
+        (second / "spec/nested").mkdir(parents=True)
+        (second / "spec/nested/a.bin").write_bytes(b"\x00\xff")
+        (second / "spec/z.md").write_bytes(b"z")
+        (second / "spec/behavior.md").write_text(VALID_SPEC)
+        self.assertEqual(spec_digest(self.project), spec_digest(second))
+
+    def test_digest_uses_explicit_length_framing(self):
+        name = b"behavior.md"
+        content = VALID_SPEC.encode()
+        framed = len(name).to_bytes(8, "big") + name + len(content).to_bytes(8, "big") + content
+        self.assertEqual(spec_digest(self.project), "sha256:" + hashlib.sha256(framed).hexdigest())
+
+    def test_digest_changes_for_content_path_addition_and_deletion(self):
+        initial = spec_digest(self.project)
+        path = self.write("spec/behavior.md", VALID_SPEC + "\n")
+        changed = spec_digest(self.project)
+        self.assertNotEqual(initial, changed)
+        renamed = path.with_name("renamed.md")
+        path.rename(renamed)
+        self.assertNotEqual(changed, spec_digest(self.project))
+        before_add = spec_digest(self.project)
+        extra = self.write("spec/nested/extra.dat", b"\x00\x01")
+        self.assertNotEqual(before_add, spec_digest(self.project))
+        extra.unlink()
+        self.assertEqual(before_add, spec_digest(self.project))
+
+    def test_digest_ignores_questions_decisions_and_status(self):
+        before = spec_digest(self.project)
+        self.question()
+        self.write("decisions/ADR-1.md", "a decision")
+        self.write("STATUS.md", "derived")
+        self.assertEqual(before, spec_digest(self.project))
+
+    def test_digest_preserves_line_endings_while_parser_accepts_crlf(self):
+        before = spec_digest(self.project)
+        self.write("spec/behavior.md", VALID_SPEC.replace("\n", "\r\n"))
+        self.assertNotEqual(before, spec_digest(self.project))
+        path = self.question(blocking="false")
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertTrue(self.run_gate()["ready"])
+
+    def test_open_blocking_question(self):
+        self.question()
+        self.assert_failure("open blocking question")
+
+    def test_open_nonblocking_question(self):
+        self.question(blocking="false")
+        self.assertTrue(self.run_gate()["ready"])
+
+    def test_answered_blocking_and_nonblocking_questions(self):
+        self.question(status="answered", answer='"Use the project directory."')
+        self.question(status="answered", blocking="false", answer="Use local files.", name="Q-2.md")
+        self.assertTrue(self.run_gate()["ready"])
+
+    def test_single_quoted_answer_with_escaped_quote(self):
+        self.question(status="answered", answer="'Use the user''s directory.'")
+        self.assertTrue(self.run_gate()["ready"])
+
+    def test_duplicate_question_fields_are_ambiguous(self):
+        path = self.question(blocking="false")
+        path.write_text(path.read_text().replace("blocking: false", "blocking: true\nblocking: false"))
+        self.assert_failure("duplicate front matter field blocking")
+
+    def test_malformed_question_metadata_fails_closed(self):
+        for old, new, expected in [
+            ("blocking: true", "blocking: yes", "blocking must"),
+            ("status: open", "status: closed", "status must"),
+            ("answer: null", "answer: already answered", "answer must be null"),
+            ("requirement: REQ-1", "requirement: REQ-0", "requirement must"),
+            ("raised_by: issue_finder", "raised_by: ''", "raised_by must"),
+            ("raised_by: issue_finder\n", "", "missing front matter fields"),
+            ("raised_by: issue_finder", "raised_by: issue_finder\nextra: x", "unknown front matter field"),
+            ("answer: null", "answer: |\n  hidden", "flat 'key: value'"),
+            ("---\nblocking", "blocking", "missing front matter opening"),
+            ("\n---\nWhere", "\nWhere", "missing front matter closing"),
+            ("Where should documents be saved?", "", "missing question text"),
+        ]:
+            with self.subTest(expected=expected):
+                path = self.question()
+                path.write_text(path.read_text().replace(old, new))
+                self.assert_failure(expected)
+
+    def test_answered_question_requires_answer(self):
+        for answer in ("null", '""', "' '", "|", '"unterminated', "'bad'quote'"):
+            with self.subTest(answer=answer):
+                self.question(status="answered", answer=answer)
+                self.assert_failure("questions/Q-1.md")
+
+    def test_unexpected_question_filename_is_rejected(self):
+        self.question(name="hidden.md")
+        self.assert_failure("expected filename Q-<n>.md")
+
+    def test_invalid_utf8_question_is_rejected(self):
+        self.write("questions/Q-1.md", b"\xff")
+        self.assert_failure("questions/Q-1.md")
+
+    def test_requirement_without_ac(self):
+        self.write("spec/behavior.md", "## REQ-1: Save work\n")
+        self.assert_failure("REQ-1: no acceptance criteria")
+
+    def test_ac_without_verify(self):
+        self.write("spec/behavior.md", VALID_SPEC.split("  - Verify:")[0])
+        self.assert_failure("AC-1-1: missing non-empty Verify")
+
+    def test_each_ac_requires_its_own_verify(self):
+        self.write("spec/behavior.md", VALID_SPEC + "- AC-1-2: Saved files are listed.\n")
+        self.assert_failure("AC-1-2: missing non-empty Verify")
+
+    def test_empty_verify_and_empty_code_are_rejected(self):
+        for value in ("", "   ", "``", "` `"):
+            with self.subTest(value=value):
+                self.write("spec/behavior.md", VALID_SPEC.split("  - Verify:")[0] + "  - Verify: " + value + "\n")
+                self.assert_failure("Verify")
+
+    def test_observable_verification_is_sufficient(self):
+        self.write("spec/behavior.md", VALID_SPEC.split("  - Verify:")[0] + "  - Verify: The saved title appears in the document list.\n")
+        self.assertTrue(self.run_gate()["ready"])
+
+    def test_criteria_across_multiple_requirements_and_files(self):
+        self.write("spec/nested/second.md", VALID_SPEC.replace("REQ-1", "REQ-2").replace("AC-1-1", "AC-2-1"))
+        self.assertTrue(self.run_gate()["ready"])
+
+    def test_duplicate_requirement_and_ac_are_rejected(self):
+        self.write("spec/duplicate.md", VALID_SPEC)
+        result = self.assert_failure("duplicate REQ-1")
+        self.assertTrue(any("duplicate AC-1-1" in failure for failure in result["failures"]))
+
+    def test_wrong_parent_and_orphan_criteria_are_rejected(self):
+        self.write("spec/behavior.md", VALID_SPEC.replace("AC-1-1", "AC-2-1"))
+        self.assert_failure("no matching parent REQ")
+        self.write("spec/behavior.md", "- AC-1-1: Save it.\n  - Verify: File exists.\n")
+        self.assert_failure("no matching parent REQ")
+
+    def test_malformed_markdown_records_are_rejected(self):
+        for old, new, expected in [
+            ("## REQ-1", "### REQ-1", "malformed REQ"),
+            ("## REQ-1", "## REQ-0", "malformed REQ"),
+            ("- AC-1-1", "  - AC-1-1", "malformed AC"),
+            ("  - Verify:", "- Verify:", "malformed Verify"),
+        ]:
+            with self.subTest(new=new):
+                self.write("spec/behavior.md", VALID_SPEC.replace(old, new))
+                self.assert_failure(expected)
+
+    def test_duplicate_verify_is_rejected(self):
+        self.write("spec/behavior.md", VALID_SPEC + "  - Verify: Also shown on screen.\n")
+        self.assert_failure("duplicate Verify")
+
+    def test_code_examples_cannot_satisfy_gate(self):
+        for fence in ("```", "~~~~"):
+            with self.subTest(fence=fence):
+                self.write("spec/behavior.md", f"{fence}markdown\n{VALID_SPEC}{fence}\n")
+                self.assert_failure("no requirements found")
+
+    def test_unclosed_code_fence_is_ambiguous(self):
+        self.write("spec/behavior.md", VALID_SPEC + "```\n")
+        self.assert_failure("unclosed code fence")
+
+    def test_verify_in_code_example_does_not_verify_ac(self):
+        self.write("spec/behavior.md", VALID_SPEC.split("  - Verify:")[0] + "```\n  - Verify: example only\n```\n")
+        self.assert_failure("missing non-empty Verify")
+
+    def test_empty_spec_directory_and_missing_directory(self):
+        (self.project / "spec/behavior.md").unlink()
+        self.assertEqual(spec_digest(self.project), "sha256:" + hashlib.sha256(b"").hexdigest())
+        self.assert_failure("no requirements found")
+        (self.project / "spec").rmdir()
+        with self.assertRaises(ValueError):
+            spec_digest(self.project)
+        self.assert_failure("missing directory", macro=None)
+
+    def test_invalid_utf8_spec_is_rejected(self):
+        self.write("spec/behavior.md", b"\xff")
+        self.assert_failure("Markdown must be UTF-8")
+
+    def test_symlink_file_and_directory_are_rejected(self):
+        for name, target in (("link.md", "behavior.md"), ("linked-dir", ".")):
+            with self.subTest(name=name):
+                link = self.project / "spec" / name
+                link.symlink_to(target)
+                with self.assertRaises(ValueError):
+                    spec_digest(self.project)
+                self.assert_failure("link or special file", macro=None)
+                link.unlink()
+
+    def test_broken_questions_symlink_is_rejected(self):
+        (self.project / "questions").symlink_to("missing")
+        self.assert_failure("questions/")
+
+    def test_project_id_cannot_escape_specs_root(self):
+        for project in ("../example", "/example", "main", "wt", "Bad", "a_b", ""):
+            with self.subTest(project=project):
+                result = check(self.root, project, open_high_issues=0, macro=None)
+                self.assertEqual(result, {"ready": False, "failures": ["invalid project ID"]})
+
+    def test_high_issues(self):
+        self.assert_failure("3 open high-severity", high=3)
+
+    def test_invalid_high_issue_counts(self):
+        for value in (-1, True, 0.0, "0", None):
+            with self.subTest(value=value):
+                self.assert_failure("non-negative integer", high=value)
+
+    def test_missing_and_malformed_macro_review(self):
+        for macro in (None, [], "pass", 1):
+            with self.subTest(macro=macro):
+                self.assert_failure("macro review is missing or invalid", macro=macro)
+
+    def test_failed_macro_review_even_when_digest_matches(self):
+        self.assert_failure("verdict must be pass", macro={"verdict": "fail", "digest": spec_digest(self.project)})
+
+    def test_stale_or_absent_macro_digest(self):
+        for digest in (None, "sha256:" + "0" * 64, "a prose summary"):
+            with self.subTest(digest=digest):
+                self.assert_failure("digest does not match", macro={"verdict": "pass", "digest": digest})
+
+    def test_spec_change_invalidates_macro_review(self):
+        macro = {"verdict": "pass", "digest": spec_digest(self.project)}
+        self.write("spec/behavior.md", VALID_SPEC + "\nDetails added after review.\n")
+        self.assert_failure("digest does not match", macro=macro)
+
+    def test_multiple_failures_are_reported_together(self):
+        self.question()
+        self.write("spec/behavior.md", "## REQ-1: Save work\n- AC-1-1: Save it.\n\n## REQ-2: List work\n")
+        result = self.run_gate(high=2, macro={"verdict": "fail", "digest": "stale"})
+        for expected in ("open blocking question", "REQ-2: no acceptance", "AC-1-1: missing", "2 open high-severity", "verdict must be pass", "digest does not match"):
+            self.assertTrue(any(expected in failure for failure in result["failures"]), result)
+        self.assertEqual(len(result["failures"]), 6)
+
+    def test_check_is_read_only_and_failures_are_deterministic(self):
+        self.question()
+        before = {path.relative_to(self.project): path.read_bytes() for path in self.project.rglob("*") if path.is_file()}
+        first = self.run_gate(macro=None)
+        self.assertEqual(first, self.run_gate(macro=None))
+        after = {path.relative_to(self.project): path.read_bytes() for path in self.project.rglob("*") if path.is_file()}
+        self.assertEqual(before, after)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,7 +6,7 @@
 <header class="site-header"><a href="index.html" translate="no">AgentFabric</a><span>Operation이 소유하는 설명과 근거</span></header>
 <main id="content" class="site-main"><nav class="breadcrumb" aria-label="위치"><a href="index.html">AgentFabric</a> › <span aria-current="page">구조 지도</span></nav>
 <h1>구조 지도</h1><p>공개 소스의 정적 구조와 의존 관계입니다. 실행 상태나 배포 성공을 뜻하지 않습니다. 노드를 선택해 근거를 읽거나 표로 보세요.</p><section class="arch-graph-host" aria-label="구조 지도"><details class="arch-graph-fallback" open><summary>구조 지도: 표로 읽기</summary>
-<p>AgentFabric 구조 지도 · 노드 21개 · 관계 18개</p>
+<p>AgentFabric 구조 지도 · 노드 21개 · 관계 19개</p>
 <div class="table-wrap"><table><caption>노드와 공개 근거</caption>
 <thead><tr><th scope="col">노드</th><th scope="col">분류</th><th scope="col">상태</th><th scope="col">설명·근거</th></tr></thead><tbody>
 <tr id="hub-graph-node-0"><th scope="row">Core catalog</th><td>Core 계약 · 계약 묶음</td><td>contract</td><td> </td></tr>
@@ -29,7 +29,7 @@
 <tr id="hub-graph-node-17"><th scope="row">operationkit.wiki_svg</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
 <tr id="hub-graph-node-18"><th scope="row">HermesTrace</th><td>Operation · Operation</td><td>contract</td><td>다른 Operation이 보낸 경험을 접수·검토·승격하는 역할을 맡을 계획 단계의 Operation입니다. <a href="hermestrace/index.html">페이지</a> · <a href="hermestrace/wiki/index.html">위키</a></td></tr>
 <tr id="hub-graph-node-19"><th scope="row">KnowledgeOS</th><td>Operation · Operation</td><td>implemented</td><td>자유롭게 쓴 노트를 정리하고, 쌓인 생각으로 다음 생각을 돕습니다. <a href="knowledgeos/index.html">페이지</a> · <a href="knowledgeos/wiki/index.html">위키</a></td></tr>
-<tr id="hub-graph-node-20"><th scope="row">ProductForge</th><td>Operation · Operation</td><td>contract</td><td>아이디어를 승인된 명세로, 명세를 검증된 구현으로 옮기는 기획·구현 에이전트 workflow입니다. <a href="productforge/index.html">페이지</a> · <a href="productforge/wiki/index.html">위키</a></td></tr>
+<tr id="hub-graph-node-20"><th scope="row">ProductForge</th><td>Operation · Operation</td><td>implemented</td><td>아이디어를 승인된 명세로, 명세를 검증된 구현으로 옮기는 기획·구현 에이전트 workflow입니다. <a href="productforge/index.html">페이지</a> · <a href="productforge/wiki/index.html">위키</a></td></tr>
 </tbody></table></div>
 <div class="table-wrap"><table><caption>연결 관계와 추출 근거</caption>
 <thead><tr><th scope="col">출발</th><th scope="col">도착</th><th scope="col">관계</th><th scope="col">근거</th></tr></thead><tbody>
@@ -51,7 +51,8 @@
 <tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-13">operationkit.interops</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/capabilities/c10_gateway.py:19, Operations/KnowledgeOS/src/knowledgeos/interops.py:16</td></tr>
 <tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-15">operationkit.sites</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/exops.py:9</td></tr>
 <tr><td><a href="#hub-graph-node-20">ProductForge</a></td><td><a href="#hub-graph-node-0">Core catalog</a></td><td>Core 채택 0.25.0</td><td>Operations/ProductForge/config/core-adoption.json</td></tr>
+<tr><td><a href="#hub-graph-node-20">ProductForge</a></td><td><a href="#hub-graph-node-14">operationkit.notify</a></td><td>공유 구현 사용 </td><td>Operations/ProductForge/src/productforge/notify.py:13</td></tr>
 </tbody></table></div>
-<ul class="arch-graph-notices"><li>hermestrace: no Python implementation modules</li><li>no Python modules discovered</li><li>productforge: no Python implementation modules</li></ul>
+<ul class="arch-graph-notices"><li>hermestrace: no Python implementation modules</li><li>no Python modules discovered</li><li>productforge: unresolved shared import operationkit (Operations/ProductForge/src/productforge/notify.py:13)</li></ul>
 </details></section></main>
 <footer class="site-footer">정적 설명 사이트입니다. 실행 중인 서비스의 성공이나 배포 상태를 표시하지 않습니다.</footer><script src="assets/arch-graph-data.js"></script><script src="assets/arch-graph.js"></script></body></html>
