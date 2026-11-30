@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import subprocess
-import sys
-import types
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +16,7 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
+import productforge.gate as gate
 from productforge.activities import (
     commit_spec_activity,
     compute_spec_snapshot_activity,
@@ -84,45 +82,6 @@ def _make_mock_commit(commits: list[tuple[str, int]], sha_prefix: str = "abc"):
         }
 
     return mock_commit
-
-
-def _make_local_gate_double(*, ready: bool = True, failures: list[str] | None = None):
-    """Minimal local test double for productforge.gate (owned by T8 in parallel)."""
-    mod = types.ModuleType("productforge.gate")
-
-    def spec_digest(project_dir: Path) -> str:
-        spec_dir = Path(project_dir) / "spec"
-        hasher = hashlib.sha256()
-        if spec_dir.is_dir():
-            for file_path in sorted(p for p in spec_dir.rglob("*") if p.is_file()):
-                rel = file_path.relative_to(spec_dir).as_posix()
-                hasher.update(rel.encode("utf-8"))
-                hasher.update(b"\x00")
-                hasher.update(file_path.read_bytes())
-                hasher.update(b"\x00")
-        return "sha256:" + hasher.hexdigest()
-
-    def check(
-        specs_root: Path,
-        project: str,
-        *,
-        open_high_issues: int,
-        macro: dict[str, Any] | None,
-    ) -> dict[str, Any]:
-        reasons = list(failures or [])
-        current = spec_digest(Path(specs_root) / project)
-        if open_high_issues > 0:
-            reasons.append(f"open_high_issues={open_high_issues}")
-        if not macro or macro.get("verdict") != "pass":
-            reasons.append("macro review did not pass")
-        elif macro.get("digest") != current:
-            reasons.append("macro review digest mismatch")
-        effective_ready = bool(ready) and not reasons
-        return {"ready": effective_ready, "failures": reasons}
-
-    mod.spec_digest = spec_digest  # type: ignore[attr-defined]
-    mod.check = check  # type: ignore[attr-defined]
-    return mod
 
 
 def _init_git_worktree(path: Path, project: str) -> Path:
@@ -722,9 +681,7 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     wt = _init_git_worktree(tmp_path / "integration-wt", "demo")
-    gate_double = _make_local_gate_double(ready=True)
-    monkeypatch.setitem(sys.modules, "productforge.gate", gate_double)
-    expected_digest = gate_double.spec_digest(wt / "demo")
+    expected_digest = gate.spec_digest(wt / "demo")
 
     notices: list[dict[str, Any]] = []
 
@@ -798,7 +755,7 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
 
     assert fail_res["verdict"] == "pass"
     assert fail_res["gate"]["ready"] is False
-    assert "open_high_issues=2" in fail_res["gate"]["failures"]
+    assert "2 open high-severity issue(s)" in fail_res["gate"]["failures"]
     assert fail_res["ready_for_pr"] is False
 
     # Verify macro verdict=="fail" sets ready_for_pr=False.
