@@ -306,6 +306,19 @@ def _make_mock_notify(records: list[dict[str, Any]]):
     return mock_notify
 
 
+@activity.defn(name="run_eval_review")
+async def _passing_eval_review(params: EvalReviewInput) -> dict[str, Any]:
+    return {
+        "summary": "모든 인수 기준을 증빙으로 확인했습니다.",
+        "judgments": [
+            {"ac": item["ac"], "status": "met", "reason": "Recorded evidence confirms the expected result."}
+            for item in params.pending
+        ],
+        "needs_spec": False,
+        "questions": [],
+    }
+
+
 @pytest_asyncio.fixture(scope="module")
 async def temporal_env():
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -427,23 +440,26 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
             "results": [
                 {
                     "ac": c["id"],
-                    "status": "met",
+                    "status": "pending_review",
                     "command": c["command"],
                     "exit_code": 0,
                     "stdout_tail": "passed",
                     "stderr_tail": "",
-                    "probability": 0.96,
                     "evidence_file": f"/tmp/ev/{c['id']}.json",
                 }
                 for c in params.criteria
             ],
-            "summary_counts": {"met": len(params.criteria)},
+            "summary_counts": {"pending_review": len(params.criteria)},
         }
 
     @activity.defn(name="run_eval_review")
     async def mock_eval_review(params: EvalReviewInput) -> dict[str, Any]:
         eval_review_calls.append(params)
-        return {"summary": "불필요한 호출입니다.", "judgments": [], "needs_spec": False, "questions": []}
+        events.append("eval_review")
+        assert params.requirement_sections == REQ_SECTIONS
+        assert list(params.criteria) == ["AC-1-1", "AC-2-1"]
+        assert all(item["evidence_file"] for item in params.pending)
+        return await _passing_eval_review(params)
 
     g = build_build_segment_graph(
         prepare_fn=_make_mock_prepare(),
@@ -487,7 +503,8 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
     assert result["acceptance"] == {"AC-1-1": "met", "AC-2-1": "met"}
     assert result["findings"] == []
     assert result["questions"] == []
-    assert eval_review_calls == []  # all met -> no eval_review needed
+    assert len(eval_review_calls) == 1
+    assert [item["ac"] for item in eval_review_calls[0].pending] == ["AC-1-1", "AC-2-1"]
 
     # Dependency order strictly honored: T1 ended before T2 started.
     assert events == [
@@ -501,6 +518,7 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
         "review:T2",
         "macro_review",
         "eval",
+        "eval_review",
     ]
 
     # Verify exact ordered notice IDs, muted starts, and progress steps.
@@ -638,7 +656,7 @@ async def test_max_parallel_concurrency_and_dependency_gating_with_replay(
 
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
-        return {"results": [{"ac": c["id"], "status": "met", "command": c["command"], "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "probability": 0.99, "evidence_file": None} for c in params.criteria], "summary_counts": {"met": len(params.criteria)}}
+        return {"results": [{"ac": c["id"], "status": "pending_review", "command": c["command"], "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None} for c in params.criteria], "summary_counts": {"pending_review": len(params.criteria)}}
 
     notices: list[dict[str, Any]] = []
     g = build_build_segment_graph(
@@ -654,7 +672,7 @@ async def test_max_parallel_concurrency_and_dependency_gating_with_replay(
         temporal_env.client,
         task_queue="tq-build-parallel",
         workflows=[BuildSegmentWorkflow],
-        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval],
+        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         handle = await temporal_env.client.start_workflow(
@@ -738,7 +756,7 @@ async def test_single_task_lane0_skips_macro_review(
 
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
-        return {"results": [{"ac": "AC-1-1", "status": "met", "command": "pytest", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "probability": 0.98, "evidence_file": None}], "summary_counts": {"met": 1}}
+        return {"results": [{"ac": "AC-1-1", "status": "pending_review", "command": "pytest", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None}], "summary_counts": {"pending_review": 1}}
 
     g = build_build_segment_graph(
         prepare_fn=_make_mock_prepare(),
@@ -753,7 +771,7 @@ async def test_single_task_lane0_skips_macro_review(
         temporal_env.client,
         task_queue="tq-build-lane0",
         workflows=[BuildSegmentWorkflow],
-        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval],
+        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         result = await temporal_env.client.execute_workflow(
@@ -847,7 +865,7 @@ async def test_integrate_conflict_resolved_and_unresolved_routing(
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
         downstream_ran.append("eval")
-        return {"results": [{"ac": c["id"], "status": "met", "command": c["command"], "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "probability": 0.99, "evidence_file": None} for c in params.criteria], "summary_counts": {"met": len(params.criteria)}}
+        return {"results": [{"ac": c["id"], "status": "pending_review", "command": c["command"], "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None} for c in params.criteria], "summary_counts": {"pending_review": len(params.criteria)}}
 
     tq = f"tq-build-conflict-{resolved}"
     g = build_build_segment_graph(
@@ -863,7 +881,7 @@ async def test_integrate_conflict_resolved_and_unresolved_routing(
         temporal_env.client,
         task_queue=tq,
         workflows=[BuildSegmentWorkflow],
-        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval],
+        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         result = await temporal_env.client.execute_workflow(
@@ -929,7 +947,7 @@ async def test_check_failure_routes_remaining_work(
 
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
-        return {"results": [{"ac": "AC-1-1", "status": "met", "command": "pytest", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "probability": 0.95, "evidence_file": None}], "summary_counts": {"met": 1}}
+        return {"results": [{"ac": "AC-1-1", "status": "pending_review", "command": "pytest", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None}], "summary_counts": {"pending_review": 1}}
 
     g = build_build_segment_graph(
         prepare_fn=_make_mock_prepare(),
@@ -944,7 +962,7 @@ async def test_check_failure_routes_remaining_work(
         temporal_env.client,
         task_queue="tq-build-chk-fail",
         workflows=[BuildSegmentWorkflow],
-        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval],
+        activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         result = await temporal_env.client.execute_workflow(
@@ -1033,8 +1051,8 @@ async def test_worker_needs_spec_routes_needs_spec_and_skips_downstream(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("eval_verdict", ["met", "unmet"])
-async def test_unsettled_and_observable_eval_triggers_eval_review(
+@pytest.mark.parametrize("eval_verdict", ["met", "unmet", "missing", "all_missing", "missing_evidence", "duplicate", "needs_spec", "questions_only"])
+async def test_every_criterion_requires_exactly_one_reviewer_judgment(
     temporal_env: WorkflowEnvironment,
     monkeypatch: pytest.MonkeyPatch,
     eval_verdict: str,
@@ -1082,12 +1100,14 @@ async def test_unsettled_and_observable_eval_triggers_eval_review(
 
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
+        if eval_verdict == "missing_evidence":
+            return {"results": []}
         return {
             "results": [
-                {"ac": "AC-1-1", "status": "unsettled", "command": "pytest", "exit_code": 0, "stdout_tail": "maybe", "stderr_tail": "", "probability": 0.52, "evidence_file": "/tmp/ev/AC-1-1.json"},
-                {"ac": "AC-2-1", "status": "observable", "command": None, "exit_code": None, "stdout_tail": "", "stderr_tail": "", "probability": None, "evidence_file": None},
+                {"ac": "AC-1-1", "status": "pending_review", "command": "pytest", "exit_code": 0, "stdout_tail": "maybe", "stderr_tail": "", "evidence_file": "/tmp/ev/AC-1-1.json"},
+                {"ac": "AC-2-1", "status": "met" if eval_verdict == "missing" else "observable", "command": None, "exit_code": None, "stdout_tail": "", "stderr_tail": "", "evidence_file": None},
             ],
-            "summary_counts": {"unsettled": 1, "observable": 1},
+            "summary_counts": {"pending_review": 1, "observable": 1},
         }
 
     @activity.defn(name="run_eval_review")
@@ -1095,14 +1115,24 @@ async def test_unsettled_and_observable_eval_triggers_eval_review(
         assert params.spec_sha == SPEC_SHA
         assert params.requirement_sections == REQ_SECTIONS
         eval_review_seen.append(params)
+        assert params.path == ["bin"]
+        assert list(params.criteria) == ["AC-1-1", "AC-2-1"]
+        if eval_verdict == "missing_evidence":
+            assert all(item["evidence_file"] is None for item in params.pending)
+            assert all("Missing" in item["stderr_tail"] for item in params.pending)
+        judgments = [{"ac": "AC-1-1", "status": "met", "reason": "Evidence file confirms pass."}]
+        if eval_verdict != "missing":
+            judgments.append({"ac": "AC-2-1", "status": "unmet" if eval_verdict == "unmet" else "met", "reason": "Observed output check."})
+        if eval_verdict == "duplicate":
+            judgments.append(dict(judgments[-1]))
+        if eval_verdict == "all_missing":
+            judgments = []
         return {
-            "summary": "보류 기준을 증빙과 함께 검토해 판정했습니다.",
-            "judgments": [
-                {"ac": "AC-1-1", "status": "met", "reason": "Evidence file confirms pass."},
-                {"ac": "AC-2-1", "status": eval_verdict, "reason": "Observed output check."},
-            ],
-            "needs_spec": False,
-            "questions": [],
+            "summary": "모든 기준을 증빙과 함께 검토해 판정했습니다.",
+            "judgments": judgments,
+            "needs_spec": eval_verdict == "needs_spec",
+            "questions": [{"id": "Q-1", "requirement": "REQ-2", "text": "Expected result is contradictory", "blocking": True}]
+            if eval_verdict == "questions_only" else [],
         }
 
     tq = f"tq-build-eval-{eval_verdict}"
@@ -1133,13 +1163,25 @@ async def test_unsettled_and_observable_eval_triggers_eval_review(
     assert notices[-1]["summary"] == result["summary"]
     assert len(eval_review_seen) == 1
     assert [p["ac"] for p in eval_review_seen[0].pending] == ["AC-1-1", "AC-2-1"]
-    assert result["acceptance"] == {"AC-1-1": "met", "AC-2-1": eval_verdict}
-    if eval_verdict == "met":
+    expected_ac = "unmet" if eval_verdict in ("unmet", "missing", "all_missing", "duplicate") else "met"
+    first_ac = "unmet" if eval_verdict == "all_missing" else "met"
+    assert result["acceptance"] == {"AC-1-1": first_ac, "AC-2-1": expected_ac}
+    eval_notice = next(n for n in notices if n["node"] == "eval" and n["phase"] == "end")
+    assert eval_notice["facts"]["ac_total"] == 2
+    assert eval_notice["facts"]["ac_met"] == (first_ac == "met") + (expected_ac == "met")
+    if eval_verdict in ("needs_spec", "questions_only"):
+        assert result["status"] == "needs_spec"
+        assert notices[-1]["status"] == "needs_spec"
+        assert bool(result["questions"]) == (eval_verdict == "questions_only")
+    elif eval_verdict in ("met", "missing_evidence"):
         assert result["status"] == "pass"
         assert result["findings"] == []
     else:
         assert result["status"] == "remaining_work"
         assert any("AC-2-1" in f["text"] for f in result["findings"])
+        if eval_verdict in ("missing", "all_missing", "duplicate"):
+            reason = "duplicate" if eval_verdict == "duplicate" else "missing"
+            assert any(reason in f["text"].lower() for f in result["findings"])
 
 
 @pytest.mark.asyncio
@@ -1183,7 +1225,7 @@ async def test_scope_violation_recorded_and_passed_to_task_review(
 
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
-        return {"results": [{"ac": "AC-1-1", "status": "met", "command": "pytest", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "probability": 0.99, "evidence_file": None}], "summary_counts": {"met": 1}}
+        return {"results": [{"ac": "AC-1-1", "status": "pending_review", "command": "pytest", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None}], "summary_counts": {"pending_review": 1}}
 
     g = build_build_segment_graph(
         prepare_fn=_make_mock_prepare(),
@@ -1198,7 +1240,7 @@ async def test_scope_violation_recorded_and_passed_to_task_review(
         temporal_env.client,
         task_queue="tq-build-scope",
         workflows=[BuildSegmentWorkflow],
-        activities=[_make_mock_notify([]), mock_worker, mock_task_review, mock_eval],
+        activities=[_make_mock_notify([]), mock_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         result = await temporal_env.client.execute_workflow(
@@ -1298,7 +1340,7 @@ async def test_worker_loss_reconcile_adopts_valid_result_without_relaunch_in_wor
 
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
-        return {"results": [{"ac": "AC-1-1", "status": "met", "command": "true", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "probability": 0.99, "evidence_file": None}], "summary_counts": {"met": 1}}
+        return {"results": [{"ac": "AC-1-1", "status": "pending_review", "command": "true", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None}], "summary_counts": {"pending_review": 1}}
 
     plan = _one_task_lane0_plan()
     plan["tasks"][0]["scope"] = ["src/bug.py"]
@@ -1324,7 +1366,7 @@ async def test_worker_loss_reconcile_adopts_valid_result_without_relaunch_in_wor
         temporal_env.client,
         task_queue="tq-build-reconcile",
         workflows=[BuildSegmentWorkflow],
-        activities=[_make_mock_notify([]), flaky_real_worker, mock_task_review, mock_eval],
+        activities=[_make_mock_notify([]), flaky_real_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         result = await temporal_env.client.execute_workflow(
@@ -1436,7 +1478,7 @@ async def test_create_worker_registers_build_segment_and_discovers_t15_eval(
 
     @activity.defn(name="evaluate_acceptance")
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
-        return {"results": [{"ac": "AC-1-1", "status": "met", "command": "true", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "probability": 0.99, "evidence_file": None}], "summary_counts": {"met": 1}}
+        return {"results": [{"ac": "AC-1-1", "status": "pending_review", "command": "true", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None}], "summary_counts": {"pending_review": 1}}
 
     g = build_build_segment_graph(
         prepare_fn=_make_mock_prepare(),
@@ -1451,7 +1493,7 @@ async def test_create_worker_registers_build_segment_and_discovers_t15_eval(
         temporal_env.client,
         task_queue="tq-build-raw-dict",
         workflows=[BuildSegmentWorkflow],
-        activities=[_make_mock_notify([]), mock_worker, mock_task_review, mock_eval],
+        activities=[_make_mock_notify([]), mock_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         raw_res = await temporal_env.client.execute_workflow(

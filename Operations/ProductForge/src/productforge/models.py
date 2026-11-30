@@ -200,7 +200,7 @@ class RunTaskReviewInput:
 
 @dataclass
 class EvalReviewInput:
-    """Activity input for running Sonnet (eval_review) on unsettled/observable criteria."""
+    """Activity input for running Sonnet (eval_review) on every cited acceptance criterion."""
 
     workflow_id: str
     project: str
@@ -210,6 +210,7 @@ class EvalReviewInput:
     criteria: dict[str, dict[str, Any]]
     spec_sha: str = ""
     requirement_sections: dict[str, str] = field(default_factory=dict)
+    path: list[str] = field(default_factory=list)
 
 
 class BuildSegmentState(TypedDict):

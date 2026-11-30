@@ -968,7 +968,7 @@ async def run_eval_review(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Run one Sonnet pane (`eval_review`) to judge unsettled/observable acceptance criteria."""
+    """Run one Sonnet pane (`eval_review`) to judge every cited acceptance criterion."""
     project = validate_project_id(params.project)
     worktree = Path(params.worktree)
     r_dir = state_run_dir(params.workflow_id, root=root)
@@ -991,7 +991,7 @@ async def run_eval_review(
 
     prompt = f"""# Task: Acceptance Criteria Evaluation Review ({project}, Segment {params.segment})
 
-You are acting as `round_reviewer` (Sonnet) judging unsettled or observable acceptance criteria using the evidence files and the integrated worktree.
+You are acting as `round_reviewer` (Sonnet) judging every cited acceptance criterion using the evidence files and the integrated worktree.
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
@@ -1002,7 +1002,9 @@ You are acting as `round_reviewer` (Sonnet) judging unsettled or observable acce
 {requirement_context}
 
 ## Pending Criteria and Evidence
-Read any `evidence_file` paths listed below and inspect `{worktree}` as needed before deciding each AC.
+Read every `evidence_file` listed below and judge each criterion against its requirement text and expected result from the recorded evidence. Inspect `{worktree}` as needed.
+If the recorded evidence does not show every observation named in the expected result, you may re-run a Verify command in the integration worktree (for example, to capture a compound command's intermediate exit codes). Use `bash -c`, with these worktree-relative directories prepended to PATH in order: {json.dumps(params.path)}.
+Record the exact commands you ran and their observed exit codes and output in the corresponding judgment's `reason`. If evidence remains insufficient, mark the criterion `unmet` with a concrete reason.
 ```json
 {json.dumps(bundle, indent=2, ensure_ascii=False)}
 ```
@@ -1014,7 +1016,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 {schema_json("eval_review")}
 ```
 
-- Include one judgment object per pending AC id with `"status": "met"` or `"unmet"` and a concrete `"reason"`.
+- Include exactly one judgment object per listed AC id with `"status": "met"` or `"unmet"` and a concrete `"reason"`.
 - {_KOREAN_SUMMARY_RULE}
 - Optionally set `"needs_spec": true` with blocking `"questions"` ONLY if an acceptance criterion itself is contradictory or unjudgeable due to a spec defect.
 After writing `{result_path}`, stop immediately and reply "Done.".
@@ -1045,5 +1047,5 @@ After writing `{result_path}`, stop immediately and reply "Done.".
 
 @activity.defn(name="run_eval_review")
 async def run_eval_review_activity(params: EvalReviewInput) -> dict[str, Any]:
-    """Temporal Activity entrypoint for judging unsettled/observable ACs with Sonnet."""
+    """Temporal Activity entrypoint for judging all cited ACs with Sonnet."""
     return await run_eval_review(params)
