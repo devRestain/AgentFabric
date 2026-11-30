@@ -1,8 +1,12 @@
-# Registry identities observed on linux/arm64; no multiarchitecture claim.
+# Each image is pinned by its multi-platform index digest; service.py selects the
+# linux/arm64 or linux/amd64 manifest from the Docker daemon architecture.
+# Observed manifests: postgres arm64 sha256:adb26efd..., amd64 sha256:67039165...;
+# admin-tools arm64 sha256:79f92c80..., amd64 sha256:26c377ea...;
+# server arm64 sha256:87a5796e..., amd64 sha256:93e42f60...
 services:
   postgres:
     image: postgres:16.14@sha256:95206741a5b214807675e14165369d05b93a9cf692223b616d07cca227e74b0b
-    platform: linux/arm64
+    platform: ${AF_TEMPORAL_PLATFORM:?Docker platform required}
     environment:
       POSTGRES_USER: temporal
       POSTGRES_DB: postgres
@@ -23,7 +27,7 @@ services:
   schema:
     profiles: [schema]
     image: temporalio/admin-tools:1.31.3@sha256:76a70ead160808b54acdbc98944dfc07990d9637dda999118a2d9ee1f58b9bc9
-    platform: linux/arm64
+    platform: ${AF_TEMPORAL_PLATFORM:?Docker platform required}
     environment:
       SQL_PASSWORD: ${AF_TEMPORAL_DB_PASSWORD:?Private database password required}
       AF_SCHEMA_DATABASE: ${AF_SCHEMA_DATABASE:-temporal}
@@ -35,7 +39,7 @@ services:
     restart: "no"
   server:
     image: temporalio/server:1.31.3@sha256:b4a78d2186e558aa3502be08d576086c3a82fccdf6184cb4c819eb27bea7bd63
-    platform: linux/arm64
+    platform: ${AF_TEMPORAL_PLATFORM:?Docker platform required}
     depends_on:
       postgres:
         condition: service_healthy

@@ -65,6 +65,22 @@ def configuration(port=7233):
     return command, env, project
 
 
+# Docker daemon architecture -> the platform selected from each pinned image index.
+PLATFORMS = {"x86_64": "linux/amd64", "amd64": "linux/amd64",
+             "aarch64": "linux/arm64", "arm64": "linux/arm64"}
+
+
+def docker_platform(env):
+    """Map the Docker daemon (not the client) architecture to a pinned image platform."""
+    result = subprocess.run(["docker", "info", "--format", "{{.OSType}}/{{.Architecture}}"],
+                            env=env, check=True, text=True, stdout=subprocess.PIPE)
+    os_type, _, architecture = result.stdout.strip().partition("/")
+    if os_type != "linux" or architecture not in PLATFORMS:
+        raise ValueError(f"Unsupported Docker daemon platform {result.stdout.strip()!r}; "
+                         "the recipe pins linux/arm64 and linux/amd64 only")
+    return PLATFORMS[architecture]
+
+
 def frontend_port(value):
     try:
         port = int(value)
@@ -119,6 +135,7 @@ def main():
     actions.add_parser("sync-clock", help="Align the Docker VM clock with this host (macOS only)")
     args = parser.parse_args()
     command, env, project = configuration(getattr(args, "port", 7233))
+    env["AF_TEMPORAL_PLATFORM"] = docker_platform(env)
 
     def compose(*arguments, capture=False):
         result = subprocess.run([*command, *arguments], env=env, cwd=DIRECTORY,
@@ -135,7 +152,8 @@ def main():
         # Removes only this root's containers/network, not its bind-mounted database.
         compose("--profile", "schema", "down", "--remove-orphans")
     elif args.action == "status":
-        print(f"Project: {project}; private network: {project}_private")
+        print(f"Project: {project}; private network: {project}_private; "
+              f"platform: {env['AF_TEMPORAL_PLATFORM']}")
         running = compose("ps", "--status", "running", "--quiet", "server", capture=True)
         if running:
             endpoint = compose("port", "server", "7233", capture=True)

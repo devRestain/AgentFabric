@@ -22,11 +22,12 @@
 
 ## Git workflow
 
-- Keep `main` releasable; it changes only through owner-merged PRs from `dev`, merged with a merge commit. `dev` is the local integration branch on every machine; its upstream is a per-machine remote branch that only the owner configures.
-- Work on persistent local work branches named after the owning unit directory (`Operations/<OperationName>`, `Sites/<operation_id>`, `Sites/_shared`, `Core`, `OperationKit`, `Host`, `_root`) and ephemeral task branches `wt/<work-branch>/<task>`.
-- Size each `dev`→`main` PR as one independently approvable change; a change may span Core, OperationKit, an Operation and its Sites pages together.
+- Keep `main` releasable; it changes only through owner-merged PRs from integration streams, merged with a merge commit. Streams are local branches on every machine: `dev/structure` integrates `Core`, `OperationKit`, `Host`, `Sites/_shared` and root files; `dev/<operation_id>` integrates one Operation and its `Sites/<operation_id>`. Each stream's upstream is a per-machine remote branch that only the owner creates and configures.
+- Start streams from `main` and sync them only with `main`; never merge one stream into another. A change that needs another stream's change waits until that stream's PR is merged into `main`. A `dev/structure` change whose Operation consumers must change in the same merge (a Core release with pin re-adoption, a breaking OperationKit interface) carries those Operation and Sites units in `dev/structure`, started only while the affected Operation streams equal `main`.
+- Work on persistent local work branches named after the owning unit directory (`Operations/<OperationName>`, `Sites/<operation_id>`, `Sites/_shared`, `Core`, `OperationKit`, `Host`, `_root`), each merged only into its own stream, and ephemeral task branches `wt/<work-branch>/<task>`.
+- Size each stream→`main` PR as one independently approvable change; a change may span every unit of its stream.
 - Place linked worktrees at `Tmp/worktrees/<branch>/`; give each worktree its own ports, temporary output and State paths, never a live Operation's State.
-- Never push, open or merge PRs, change remote settings or delete remote branches without an explicit owner request, with one standing exception: every `branch-flow` cycle that changes `dev` ends, before the final answer, by pushing `dev` to its configured upstream and opening or updating that branch's PR to `main`. Merging PRs and updating local `main` stay with the owner.
+- Never push, open or merge PRs, change remote settings or delete remote branches without an explicit owner request, with one standing exception: every `branch-flow` cycle that changes a stream ends, before the final answer, by pushing that stream to its configured upstream and opening or updating that branch's PR to `main`. Merging PRs and updating local `main` stay with the owner.
 
 ## Verification
 
@@ -41,7 +42,7 @@
 
 Skills are procedures; policy and authority stay in the AGENTS files. Each lives at `<component>/.agents/skills/<name>/SKILL.md` (the harness-neutral Agent Skills layout). Harnesses (`pi`, `omp`) discover `.agents/skills` from the session cwd up to the repository root, so a component's skills are listed when the cwd is inside that component; root `.pi/settings.json` also registers every component's skills for `pi` sessions started at the repository root. Otherwise read them by path.
 
-- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): any change — work branches, task worktrees and subagents, merges into `dev`, the automatic push and `dev`→`main` PR, cleanup, and the sync after the owner merges a PR.
+- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): any change — streams, work branches, task worktrees and subagents, merges into a stream, the automatic push and stream→`main` PR, cleanup, and the sync after the owner merges a PR.
 - `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): any Operation wiki or `Sites/<id>/` publication change, including the update that follows every Operation change.
 - `Sites/.agents/skills/sites-publish/SKILL.md` (`sites-publish`): serving or tailnet-publishing Sites, and `Sites/_shared` changes.
 - `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): creating or checking an Operation, adapting seeded documents, opting into Ontology templates.

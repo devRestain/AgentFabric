@@ -15,7 +15,7 @@
 
 - **Hermes 플랫폼 지원**: 네이티브 macOS 및 **glibc Linux** (ARM64/x86_64). Linux 호스트에는 `libatomic.so.1`, `libstdc++.so.6`, `libgcc_s.so.1`이 미리 설치되어 있어야 하며, 누락 시 upstream PM이 시스템 패키지 설치를 시도하기 전에 사전 점검에서 거부합니다. musl Linux와 네이티브 Windows는 지원하지 않습니다.
 - **시스템 패키지 설치 차단**: Hermes 하위 프로세스에는 호스트 패키지 관리자(`sudo`, `apt-get`, `dnf`, `yum`, `zypper`, `pacman`, `apk`, `brew`)보다 우선하는 런타임 로컬 거부 래퍼가 배치되어 예기치 않은 시스템 패키지 설치를 막습니다. 이는 범위가 제한된 하위 프로세스 환경에만 적용되며 계정 `PATH`는 건드리지 않습니다.
-- **Temporal 아키텍처**: Temporal 레시피는 `linux/arm64` 플랫폼과 관측된 레지스트리 다이제스트로 고정되어 있습니다. ARM64 Docker에서 실행하거나, x86_64 Docker 호스트에서는 작동하는 ARM64 에뮬레이션을 명시적으로 제공해야 합니다. 이 다이제스트는 멀티아키텍처 동등성을 주장하지 않습니다.
+- **Temporal 아키텍처**: 각 이미지는 멀티 플랫폼 index 다이제스트로 고정되어 있고, `service.py`가 Docker 데몬 아키텍처(`docker info`)를 읽어 `linux/arm64` 또는 `linux/amd64` manifest를 선택합니다. 그 밖의 플랫폼은 거부합니다. 두 플랫폼의 이미지는 같은 버전이지만 서로 다른 빌드이며, PostgreSQL 데이터 디렉터리(`States/System/Temporal/postgres`)는 처음 만든 아키텍처에서만 사용합니다(아키텍처가 다른 호스트로 복사하지 않습니다).
 
 ## 계획, 준비, 설치
 
@@ -55,7 +55,7 @@ frontend에는 인증이 없으므로 **같은 호스트의 프로세스가 접�
 
 - **Temporal 상태와 권한**: PostgreSQL 데이터와 새로 생성된 private 자격증명(`credentials.json`, mode `0600`, 출력 금지)이 `States/System/Temporal/`에 함께 저장됩니다. 런타임 자산 디렉터리를 삭제해도 이 영구 상태는 삭제되거나 이동되지 않습니다.
 - **컨테이너 바인드 마운트 권한**: 비비밀 입력 파일인 `setup-postgres.sh`와 `dynamicconfig.yaml`은 컨테이너 비루트 사용자(UID 1000)가 읽을 수 있도록 mode `0644`로 생성됩니다. 자격증명과 소유권 마커(`.host-provision.json`)는 private 디렉터리 내부에서 mode `0600`으로 유지됩니다.
-- **Temporal 핀**: `Host/temporal/compose.yaml`이 핀 기준이며, PostgreSQL 16.14와 Temporal Server/admin-tools 1.31.3을 레지스트리 다이제스트와 `linux/arm64` 플랫폼으로 고정합니다.
+- **Temporal 핀**: `Host/temporal/compose.yaml`이 핀 기준이며, PostgreSQL 16.14와 Temporal Server/admin-tools 1.31.3을 멀티 플랫폼 index 다이제스트로 고정하고, 플랫폼은 Docker 데몬 아키텍처에 따라 `linux/arm64`·`linux/amd64` 중 하나로 정합니다.
 - **Hermes 핀**: 공식 `NousResearch/hermes-agent` 저장소의 커밋 `bf0203a794a07aac3ff764972ab9087baa4e4f4e`(v0.22.5)을 설치합니다. 도구와 의존성 버전은 upstream 저장소의 `pm/lock.json`, `pm/uv.lock`, 루트 `uv.lock`, npm 락파일이 제어합니다. upstream PM은 기본 `all` extras로 런타임/애플리케이션 세대를 생성하며 `agent-browser`와 `cua-driver`는 제외합니다. 소스 완료 단계는 CLI/TUI/Web 산출물을 빌드하고 Desktop은 제외합니다.
 - **Hermes 격리**: Hermes는 `cli.expose_on_path: false` 설정으로 `States/System/Hermes/`에 새 영구 홈을 갖습니다(프로필, 세션, 설정, 하위 프로세스 `private-home/`, upstream PM의 `installs/`). 재구성 가능한 도구, 캐시, 소스/산출물은 `Runtimes/Hermes-runtime/` 아래에 유지되며, 래퍼는 `HERMES_RUNTIME_DIR`을 해당 런타임의 `tools/`에 명시적으로 바인딩하고 공급자 자격증명이나 사용자 Python/uv/npm/Git 설정을 상속하지 않습니다.
 - **사전 점검 및 멱등성**: 쓰기 전에 모든 대상 경로를 검사합니다. 비어 있지 않은 미소유 디렉터리, 심볼릭 링크 조상/리프, 변경된 관리 자산, 다른 루트의 소유권 마커, 변경된 레시피는 덮어쓰지 않고 거부합니다. 이미 완료된 동일 설치를 다시 실행하면 재설치, 자격증명 회전, 이미지 pull, 서비스 재시작을 수행하지 않습니다. 중단된 동일 소유 설치는 데이터 삭제 없이 Git/upstream PM 및 PostgreSQL 스키마 상태를 통해 재개됩니다. 원래 자격증명 파일이 없는 데이터베이스는 거부됩니다. 같은 루트에 대해 프로비저닝이나 `start`를 동시에 실행하지 말고, 충돌하거나 변경된 설치는 소유권 마커를 지우지 말고 명시적으로 중지·조정해야 합니다.

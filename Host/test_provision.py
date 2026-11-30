@@ -120,7 +120,7 @@ class HostProvisionTest(unittest.TestCase):
         configured = mock.Mock(return_value=(["docker", "compose"], {"AF_TEMPORAL_PORT": "17233"}, "test"))
         output = io.StringIO()
         # Existing databases with initialized schemas need only their migration checked.
-        results = ["", "1", "t", "1.0", "", "1", "t", "1.0", "", ""]
+        results = ["linux/x86_64", "", "1", "t", "1.0", "", "1", "t", "1.0", "", ""]
         with mock.patch.object(sys, "argv", ["service.py", "start", "--port", "17233"]), \
                 mock.patch.object(service, "configuration", configured), \
                 mock.patch.object(service.subprocess, "run", side_effect=[
@@ -128,10 +128,36 @@ class HostProvisionTest(unittest.TestCase):
                 ]) as run, contextlib.redirect_stdout(output):
             service.main()
         configured.assert_called_once_with(17233)
-        self.assertEqual(run.call_count, 10)
+        self.assertEqual(run.call_count, 11)
+        self.assertEqual(run.call_args_list[0].args[0][:2], ["docker", "info"])
+        self.assertTrue(all(call.kwargs["env"]["AF_TEMPORAL_PLATFORM"] == "linux/amd64"
+                            for call in run.call_args_list[1:]))
         self.assertTrue(all(call.kwargs["env"]["AF_TEMPORAL_PORT"] == "17233" for call in run.call_args_list))
         self.assertIn("127.0.0.1:17233", output.getvalue())
         self.assertIn("no Operation namespaces are created", output.getvalue())
+
+    def test_docker_platform_maps_daemon_architecture_or_refuses(self):
+        service = _load_module("temporal_platform", HOST_DIR / "temporal/service.py")
+        cases = {"linux/x86_64": "linux/amd64", "linux/amd64": "linux/amd64",
+                 "linux/aarch64": "linux/arm64", "linux/arm64": "linux/arm64"}
+        for reported, expected in cases.items():
+            with self.subTest(reported=reported), mock.patch.object(
+                    service.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout=reported + "\n")) as run:
+                self.assertEqual(service.docker_platform({"PATH": "/bin"}), expected)
+                self.assertEqual(run.call_args.args[0],
+                                 ["docker", "info", "--format", "{{.OSType}}/{{.Architecture}}"])
+        for reported in ("linux/s390x", "windows/x86_64", ""):
+            with self.subTest(reported=reported), mock.patch.object(
+                    service.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout=reported)), \
+                    self.assertRaises(ValueError):
+                service.docker_platform({})
+
+    def test_compose_recipe_takes_its_platform_from_the_controller(self):
+        recipe = (HOST_DIR / "temporal/compose.yaml").read_text()
+        self.assertNotIn("platform: linux/", recipe)
+        self.assertEqual(recipe.count("platform: ${AF_TEMPORAL_PLATFORM:?Docker platform required}"), 3)
 
     def test_temporal_port_rejects_invalid_values_and_non_start_option(self):
         service = _load_module("temporal_arguments", HOST_DIR / "temporal/service.py")
@@ -151,7 +177,7 @@ class HostProvisionTest(unittest.TestCase):
         for running in (True, False):
             with self.subTest(running=running):
                 output = io.StringIO()
-                results = ["server-id", "127.0.0.1:17233", ""] if running else ["", ""]
+                results = ["linux/aarch64", *(["server-id", "127.0.0.1:17233", ""] if running else ["", ""])]
                 with mock.patch.object(sys, "argv", ["service.py", "status"]), \
                         mock.patch.object(service, "configuration", return_value=(
                             ["docker", "compose"], {"AF_TEMPORAL_PORT": "7233"}, "test")) as configure, \
@@ -165,7 +191,7 @@ class HostProvisionTest(unittest.TestCase):
                 if running:
                     self.assertEqual(port_calls[0].args[0][-3:], ["port", "server", "7233"])
                 self.assertIn("127.0.0.1:17233" if running else "not running", output.getvalue())
-                self.assertIn("private network: test_private", output.getvalue())
+                self.assertIn("private network: test_private; platform: linux/arm64", output.getvalue())
                 self.assertIn("No Operation namespaces are created", output.getvalue())
 
     def _sync_clock(self, guest_offsets, platform="darwin"):

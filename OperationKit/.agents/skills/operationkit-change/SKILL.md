@@ -104,10 +104,12 @@ root:
 
 ## 5. Merge order
 
-- `OperationKit` merges into `dev` before any `Operations/*`, `Sites/_shared`
-  or `Sites/<id>` unit that adapts to the change (branch-flow order: `Core` →
-  `OperationKit` → `Host` → `Operations/*` → `Sites/_shared` → `Sites/<id>`).
-  Open consumer units only after it is in `dev`.
+- `OperationKit` merges into `dev/structure` before any `Sites/_shared` unit
+  that adapts to it (stream order: `Core` → `OperationKit` → `Host` →
+  `Sites/_shared`). Operation streams adapt only after the structure PR is
+  merged into `main` and their stream is synced; a breaking interface instead
+  carries the consumer `Operations/*` and `Sites/<id>` units in
+  `dev/structure` (`branch-flow` lockstep exception).
 - Consumer edits to Operations or Sites are not made on the `OperationKit`
   branch; leave them for their own units.
 - An Operation or Sites output change that results is followed by the
