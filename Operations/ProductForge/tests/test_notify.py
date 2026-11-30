@@ -10,7 +10,7 @@ import pytest
 
 from productforge.config import notify_route_path, notify_runtime_dir, outbox_path
 from productforge.models import NotifyInput
-from productforge.notify import deliver_notice
+from productforge.notify import format_notice_text, deliver_notice
 
 
 def _read_outbox(root: Path) -> list[dict]:
@@ -35,6 +35,8 @@ async def test_notify_missing_route_records_unconfigured_without_failing(tmp_pat
     entries = _read_outbox(tmp_path)
     assert [e["kind"] for e in entries] == ["intent", "outcome"]
     assert entries[0]["notice_id"] == "wf-1:draft:1:start"
+    assert entries[0]["text"] == format_notice_text(notice)
+    assert entries[0]["summary"] == ""
     assert entries[1]["outcome"] == "unconfigured"
 
 
