@@ -1,0 +1,25 @@
+{
+  "engine_id": "agentfabric.operation.temporal_langgraph",
+  "engine_version": "1.0.0",
+  "python": "3.12",
+  "packages": {
+    "temporalio": "1.37.0",
+    "temporalio-langgraph": "1.0.0",
+    "langgraph": "1.2.24",
+    "langchain-core": "1.8.5"
+  },
+  "temporal": {
+    "server": "1.31.3",
+    "postgres": "16.14",
+    "images": {
+      "postgres": "postgres:16.14@sha256:95206741a5b214807675e14165369d05b93a9cf692223b616d07cca227e74b0b",
+      "schema": "temporalio/admin-tools:1.31.3@sha256:76a70ead160808b54acdbc98944dfc07990d9637dda999118a2d9ee1f58b9bc9",
+      "server": "temporalio/server:1.31.3@sha256:b4a78d2186e558aa3502be08d576086c3a82fccdf6184cb4c819eb27bea7bd63"
+    },
+    "address": "127.0.0.1:7233",
+    "namespace": "productforge",
+    "retention": "720h"
+  },
+  "task_queue": "productforge",
+  "checkpointer": "in_memory"
+}

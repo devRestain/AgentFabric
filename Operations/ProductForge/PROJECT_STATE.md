@@ -1,29 +1,35 @@
 /state version=1
 /project id=productforge
-/status value=planned
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T12:30:16Z
-/goal phase=current id=FOUNDATION state=planned action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
+/status value=active
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T12:55:22Z
+/goal phase=current id=FOUNDATION state=active action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=next id=SPEC_LOOP state=planned action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
 /accept id=FOUNDATION.A1 state=pass action="Specify modes graphs gates roles runtime binding notices and effects" evidence=E_SPEC
-/accept id=FOUNDATION.A2 state=not_run action="Create Vaults/Specs with its AGENTS layout ID rules and a main ruleset requiring the human approval" evidence=E_FOUNDATION
-/accept id=FOUNDATION.A3 state=not_run action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_FOUNDATION
-/accept id=FOUNDATION.A4 state=not_run action="Create the blacksmith Hermes profile with steer input mode no-notify pull collection and repository-tracked skills" evidence=E_FOUNDATION
-/accept id=FOUNDATION.A5 state=not_run action="Create the productforge namespace on Host Temporal and pin the SDK temporalio-langgraph LangGraph and Server versions in the owner binding" evidence=E_FOUNDATION
-/accept id=FOUNDATION.A6 state=not_run action="Deliver one status notice through the Host outbound Discord transport with the ProductForge bot" evidence=E_NOTICE
+/accept id=FOUNDATION.A2 state=pass action="Create Vaults/Specs as a local Git repository with its AGENTS layout ID record and approval rules" evidence=E_SPECS_REPO
+/accept id=FOUNDATION.A3 state=pass action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_SPECS_REPO
+/accept id=FOUNDATION.A4 state=pass action="Create the blacksmith Hermes profile with steer input mode no-notify pull collection and repository-tracked skills" evidence=E_BLACKSMITH
+/accept id=FOUNDATION.A5 state=pass action="Create the productforge namespace on Host Temporal and pin the SDK temporalio-langgraph LangGraph and Server versions in the owner binding" evidence=E_TEMPORAL_BINDING
+/accept id=FOUNDATION.A6 state=blocked action="Deliver one status notice through the Host outbound Discord transport with the ProductForge bot" evidence=E_NOTICE
 /accept id=FOUNDATION.A7 state=unconfigured action="Author canonical presentation/wiki in Sites/productforge/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals" evidence=none
 /accept id=FOUNDATION.A8 state=unconfigured action="Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented" evidence=none
 /accept id=SPEC_LOOP.A1 state=not_run action="Run spec round loops with interactive provider panes to ready budget exhausted and needs human endings" evidence=E_SPEC_LOOP
 /accept id=SPEC_LOOP.A2 state=not_run action="Resume after Worker loss and Temporal restart without re-running completed nodes or duplicating panes and notices" evidence=E_SPEC_LOOP
 /accept id=SPEC_LOOP.A3 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_LOOP
+/accept id=FOUNDATION.A9 state=blocked action="Configure the Specs remote upstreams and a main ruleset requiring the human approval" evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
 /evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes"
 /evidence id=E_HERMES_HC class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe interrupt input mode turn hc notes into turn redirects while no-notify pull collection stays clean"
 /evidence id=E_HOST_TEMPORAL class=deployment result=pass source="python3 Runtimes/Temporal-runtime/service.py status" observed="Install Host Temporal on linux/amd64 observe cluster health SERVING on loopback 7233 and stop it with its data kept"
-/evidence id=E_FOUNDATION class=static result=not_run source=none observed="Leave the specifications repository skills profile and Temporal binding unclaimed until created"
-/evidence id=E_NOTICE class=external_service result=not_run source=none observed="Defer Discord delivery until the Host transport and bot exist"
+/evidence id=E_NOTICE class=external_service result=not_run source=docs/evidence/2026-11-30-foundation.md observed="Build and test the Host notify transport without a bot token and attempt no Discord delivery"
 /evidence id=E_SPEC_LOOP class=runtime result=not_run source=none observed="Leave the spec loop unclaimed until it is implemented and run"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
 /evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
+/evidence id=E_SPECS_REPO class=static result=pass source="../../Vaults/Specs/AGENTS.md;.agents/skills/spec-git/SKILL.md;docs/evidence/2026-11-30-foundation.md" observed="Create the local Specs repository with its contract and author the spec-git skill"
+/evidence id=E_BLACKSMITH class=runtime result=pass source="hermes/blacksmith/SOUL.md;hermes/blacksmith/config.yaml;docs/evidence/2026-11-30-foundation.md" observed="Install the blacksmith profile and launcher and observe steer input mode and OSC 7501 status in a probe session"
+/evidence id=E_TEMPORAL_BINDING class=deployment result=pass source="config/runtime-binding.json;docs/evidence/2026-11-30-foundation.md" observed="Observe the registered productforge namespace with 720h retention on Host Temporal and the pinned packages resolving together"
+/evidence id=E_SPECS_REMOTE class=external_service result=not_run source=none observed="Leave the Specs remote and GitHub protection to the owner"
+/blocker id=B_SPECS_REMOTE state=open action="Create the Specs GitHub repository remote upstreams and the main ruleset requiring the human approval" source=user_request
+/blocker id=B_DISCORD_BOT state=open action="Create the ProductForge Discord bot place its token under States/System/Notify/bots and choose the notice channel" source=user_request
 /decision id=D_SCOPE state=accepted action="Build a planning-to-implementation agent workflow whose targets are AgentFabric Operations or external programs" source=user_request
 /decision id=D_MANAGER state=accepted action="Use one Hermes profile blacksmith as Manager with modes derived from Vaults/Specs and PR state" source=user_request
 /decision id=D_DURABILITY state=accepted action="Keep loops retries budgets and waits in Temporal over temporalio-langgraph graphs with only the in-memory checkpointer" source="user_request;SPEC.md"
@@ -42,4 +48,4 @@
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change the yth and tech-lead profiles KnowledgeOS or live Vaults before FOUNDATION needs them"
-/handoff state=incomplete action="Create Vaults/Specs with its AGENTS and ruleset and the spec-git skill then the blacksmith profile the productforge Temporal namespace and the Host notice transport"
+/handoff state=blocked action="Wait for the owner to create the Specs remote and ruleset and the ProductForge Discord bot then provision the notify component deliver one notice and start SPEC_LOOP"
