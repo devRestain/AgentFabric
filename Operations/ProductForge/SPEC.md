@@ -30,7 +30,7 @@ user-facing CLI; procedures are skills that call existing CLIs (`hc`, `git`,
 | Atomic reviewer | Claude Sonnet 5.5, interactive pane | Review each loop round's result against its inputs. |
 | Macro reviewer | Claude Opus 5.5, interactive pane | Review the integrated result (merged spec set or integrated build). |
 | Implementer | `pi-worker` template variants (effort tiers), interactive panes | Implement assigned tasks in their own worktrees. |
-| System 1 | Small model through the owner's jev API key, as graph nodes | Classify, summarize and repair formats. Never decides a gate. |
+| System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, as graph nodes | Answer typed questions to classify, summarize and repair formats. Never decides a gate. |
 | Approver | The user's human GitHub account | Approve specification and implementation PRs. |
 
 The machine GitHub account `IridiumScape` authors branches and PRs and never
@@ -179,6 +179,12 @@ outbox by a standalone Activity and delivered to Discord through the Host
 outbound transport (one ProductForge bot). Notices report status and link PRs;
 they offer no controls. Unknown delivery outcomes are reconciled, never blindly
 resent.
+
+- Text is short Korean rendered from static templates in
+  `config/notice-templates.ko.json` (lookup `<node>.<phase>.<status>`, then
+  `<node>.<phase>`, then `default`; `${name}` placeholders filled from the
+  project, task, round, translated status and verdict and per-event counts).
+  Model prose stays in the outbox and is never posted.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the

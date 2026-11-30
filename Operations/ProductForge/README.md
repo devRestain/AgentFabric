@@ -26,7 +26,9 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 
 준비된 것: `Vaults/Specs` 저장소(원격 `SpecHub`와 승인 ruleset 포함), `spec-git` skill, `blacksmith` Hermes profile과 실행기 `blacksmith`(프로젝트 루트에서 실행), Host Temporal의 `productforge` namespace와 고정된 실행 환경 버전([config/runtime-binding.json](config/runtime-binding.json)). profile 원본은 [hermes/blacksmith/](hermes/blacksmith/)에 있고 설치·갱신 절차는 `blacksmith-profile` skill이 맡는다.
 
-Discord 알림은 Host 전송 기능과 ProductForge bot으로 시험 발송까지 확인했다(채널 설정은 `States/Operations/productforge/notify.json`). 명세 저장소는 GitHub `SpecHub`와 연결되어 있다.
+Discord 알림은 Host 전송 기능과 ProductForge bot으로 보낸다(채널 설정은 `States/Operations/productforge/notify.json`). 알림 문구는 [config/notice-templates.ko.json](config/notice-templates.ko.json)의 한국어 고정 문구에 프로젝트·라운드·건수만 채워 넣은 짧은 한 줄이고, 이 파일만 고치면 문구가 바뀐다.
+
+System 1은 TypeSafe의 System One 모델 Jev(`jev-1.14.0`)이다. 키는 `States/Operations/productforge/typesafe.json`에만 두며 `python -m productforge.system_one set-key`로 입력하고 `check`로 확인한다. TypeSafe 공식 skill은 `.agents/skills/typesafe-ai/`에 그대로 복사해 두었다. 명세 저장소는 GitHub `SpecHub`와 연결되어 있다.
 
 SPEC 루프 코드는 `src/productforge/`에 있고, 실행 환경은 `make -C Operations/ProductForge sync`로 `Runtimes/productforge/.venv`에 만든다. blacksmith가 쓰는 절차는 `productforge-mode`·`productforge-runtime`·`productforge-spec`·`productforge-interview` skill이다. 첫 실행 결과는 [docs/evidence/2026-11-30-spec-loop.md](docs/evidence/2026-11-30-spec-loop.md)에 있다.
 
