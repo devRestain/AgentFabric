@@ -51,6 +51,7 @@ class HostProvisionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertIn(f"temporal: {self.root / 'Runtimes/Temporal-runtime'}; install; no automatic startup", result.stdout)
         self.assertIn(f"hermes: {self.root / 'Runtimes/Hermes-runtime'}; install; no automatic startup", result.stdout)
+        self.assertIn(f"notify: {self.root / 'Runtimes/Notify-runtime'}; install; no automatic startup", result.stdout)
         self.assertFalse((self.root / "Runtimes").exists())
         self.assertFalse((self.root / "States").exists())
 
@@ -62,6 +63,8 @@ class HostProvisionTest(unittest.TestCase):
         temporal_state = self.root / "States/System/Temporal"
         hermes_runtime = self.root / "Runtimes/Hermes-runtime"
         hermes_state = self.root / "States/System/Hermes"
+        notify_runtime = self.root / "Runtimes/Notify-runtime"
+        notify_state = self.root / "States/System/Notify"
 
         for name in ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", "service.py", ".host-provision.json"):
             self.assertTrue((temporal_runtime / name).is_file(), msg=name)
@@ -86,6 +89,20 @@ class HostProvisionTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((hermes_runtime / "bin/hermes").stat().st_mode), 0o700)
         self.assertEqual((hermes_state / "config.yaml").read_text(), "cli:\n  expose_on_path: false\n")
 
+        for name in ("notify.py", ".host-provision.json"):
+            self.assertTrue((notify_runtime / name).is_file(), msg=name)
+            self.assertEqual(stat.S_IMODE((notify_runtime / name).stat().st_mode), 0o600, msg=name)
+        self.assertFalse((notify_runtime / ".installed").exists())
+        notify_marker = json.loads((notify_runtime / ".host-provision.json").read_text())
+        self.assertEqual(notify_marker["owner"], "AgentFabric Host provisioning")
+        self.assertEqual(notify_marker["component"], "notify")
+        self.assertEqual(notify_marker["root"], str(self.root))
+        self.assertEqual(json.loads((notify_state / ".host-provision.json").read_text()), notify_marker)
+        bots_dir = notify_state / "bots"
+        self.assertTrue(bots_dir.is_dir())
+        self.assertEqual(stat.S_IMODE(bots_dir.stat().st_mode), 0o700)
+        self.assertEqual(list(bots_dir.iterdir()), [])
+
         # Repeat --prepare: must be idempotent and keep credentials unchanged.
         second = self._run_provision("--prepare")
         self.assertEqual(second.returncode, 0, msg=second.stderr)
@@ -97,6 +114,48 @@ class HostProvisionTest(unittest.TestCase):
         self.assertTrue(project.startswith("af-temporal-"))
         self.assertEqual(env["AF_TEMPORAL_STATE"], str(temporal_state))
         self.assertIn(str(temporal_runtime / "compose.yaml"), command)
+
+    def test_notify_install_is_offline_idempotent_and_refuses_changes_or_loose_bots_dir(self):
+        planned = self._run_provision("--plan", "--component", "notify")
+        self.assertEqual(planned.returncode, 0, msg=planned.stderr)
+        self.assertIn("notify:", planned.stdout)
+        self.assertNotIn("temporal:", planned.stdout)
+        self.assertNotIn("hermes:", planned.stdout)
+        self.assertFalse((self.root / "Runtimes").exists())
+
+        installed = self._run_provision("--component", "notify")
+        self.assertEqual(installed.returncode, 0, msg=installed.stderr)
+        notify_runtime = self.root / "Runtimes/Notify-runtime"
+        notify_state = self.root / "States/System/Notify"
+        self.assertTrue((notify_runtime / ".installed").is_file())
+        self.assertEqual(stat.S_IMODE((notify_state / "bots").stat().st_mode), 0o700)
+        self.assertEqual(list((notify_state / "bots").iterdir()), [])
+
+        after_plan = self._run_provision("--plan", "--component", "notify")
+        self.assertEqual(after_plan.returncode, 0, msg=after_plan.stderr)
+        self.assertIn(f"notify: {notify_runtime}; already installed; no automatic startup", after_plan.stdout)
+
+        # Owner-placed bot token survives idempotent re-runs.
+        token_file = notify_state / "bots/knowledgeos.json"
+        token_file.write_text('{"token": "example-secret"}\n', encoding="utf-8")
+        os.chmod(token_file, 0o600)
+        repeat = self._run_provision("--component", "notify")
+        self.assertEqual(repeat.returncode, 0, msg=repeat.stderr)
+        self.assertEqual(token_file.read_text(encoding="utf-8"), '{"token": "example-secret"}\n')
+
+        # Non-private bots directory is refused before writing.
+        os.chmod(notify_state / "bots", 0o755)
+        loose = self._run_provision("--plan", "--component", "notify")
+        self.assertEqual(loose.returncode, 2)
+        self.assertIn("chmod 700", loose.stderr)
+        os.chmod(notify_state / "bots", 0o700)
+
+        # Modified notify recipe is refused without overwriting.
+        recipe = self.root / "Host/notify/notify.py"
+        recipe.write_text(recipe.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+        changed = self._run_provision("--prepare", "--component", "notify")
+        self.assertEqual(changed.returncode, 2)
+        self.assertIn("Different host provisioning ownership/root/recipe", changed.stderr)
 
     def test_temporal_environment_ignores_ambient_compose_schema_and_binding(self):
         result = self._run_provision("--prepare", "--component", "temporal")

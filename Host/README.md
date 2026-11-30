@@ -2,14 +2,15 @@
 
 `Host/`는 저장소 최상위에 놓이는 호스트 인프라 프로비저닝 디렉터리로, `Core/` 시드 및 Core 릴리스 매니페스트와 분리되어 있습니다. Core를 읽거나 채택하는 데 이 디렉터리의 도구를 실행할 필요는 없습니다.
 
-`Host/provision.sh`(또는 `python3 Host/provision.py`)는 공유 Temporal 인프라와 범위가 제한된 Hermes 런타임을 선택적으로 설치합니다. 기존 설치를 자동 채택하거나, 계정 설정을 복사하거나, Operation 네임스페이스/클라이언트/Worker를 생성하거나, UI를 설치하거나, 자동 시작을 등록하지 않습니다.
+`Host/provision.sh`(또는 `python3 Host/provision.py`)는 공유 Temporal 인프라, 범위가 제한된 Hermes 런타임, 그리고 Operation별 아웃바운드 Discord 알림 전송(`notify`)을 선택적으로 설치합니다. 기존 설치를 자동 채택하거나, 계정 설정이나 봇 토큰을 생성·복사하거나, Operation 네임스페이스/클라이언트/Worker를 생성하거나, UI를 설치하거나, 자동 시작을 등록하지 않습니다.
 
 ## 사전 요구사항
 
 - 공통: 사전 설치된 Python 3.11+, POSIX 셸
+- Notify: 추가 사전 요구사항 없음(표준 라이브러리만 사용, 설치 시 네트워크 호출 없음)
 - Hermes: `git`, `tar` 및 압축 해제 유틸리티
 - Temporal: Docker, Docker Compose, 접근 가능한 Linux 데몬
-- 네트워크 접근과 충분한 디스크 공간은 실제 설치 시에만 필요하며, `--plan` 및 `--prepare` 단계에서는 필요하지 않습니다.
+- 네트워크 접근과 충분한 디스크 공간은 Temporal/Hermes 실제 설치 시에만 필요하며, `--plan`, `--prepare`, `--component notify` 설치 단계에서는 필요하지 않습니다.
 
 이 도구는 호스트 사전 요구사항, 전역 Python/npm 패키지, 셸 시작 파일, 전역 런처, 전역 `PATH` 항목을 설치하지 않습니다.
 
@@ -19,7 +20,7 @@
 
 ## 계획, 준비, 설치
 
-저장소 루트는 `Host/provision.py`의 위치에서 자동으로 파생됩니다(`--root` 옵션 없음). 저장소 루트는 심볼릭 링크 조상과 제어 문자가 없는 정규 절대 경로여야 하며, 공백과 유니코드 경로를 지원합니다. `--component`로 `temporal`, `hermes`, 또는 기본값 `all`을 선택할 수 있습니다.
+저장소 루트는 `Host/provision.py`의 위치에서 자동으로 파생됩니다(`--root` 옵션 없음). 저장소 루트는 심볼릭 링크 조상과 제어 문자가 없는 정규 절대 경로여야 하며, 공백과 유니코드 경로를 지원합니다. `--component`로 `temporal`, `hermes`, `notify`, 또는 기본값 `all`을 선택할 수 있습니다.
 
 ```sh
 sh Host/provision.sh --plan
@@ -27,9 +28,10 @@ sh Host/provision.sh --prepare
 # --prepare는 다운로드, 데몬 접근, 설치, 빌드, 서비스 시작을 수행하지 않습니다.
 sh Host/provision.sh --component temporal
 sh Host/provision.sh --component hermes
+sh Host/provision.sh --component notify
 ```
 
-설치 단계는 Temporal 이미지를 pull하고 Hermes를 설치/빌드하기만 하며 **어떤 서비스도 시작하지 않습니다.** 이후 아래 명령을 명시적으로 실행합니다.
+설치 단계는 Temporal 이미지를 pull하고 Hermes를 설치/빌드하며 Notify 레시피와 빈 `bots/` 디렉터리를 배치할 뿐 **어떤 서비스도 시작하지 않습니다.** 이후 아래 명령을 명시적으로 실행합니다.
 
 ```sh
 python3 Runtimes/Temporal-runtime/service.py start
@@ -38,6 +40,7 @@ python3 Runtimes/Temporal-runtime/service.py status
 python3 Runtimes/Temporal-runtime/service.py stop
 python3 Runtimes/Temporal-runtime/service.py sync-clock   # macOS: Docker VM 시계를 호스트에 맞춤
 Runtimes/Hermes-runtime/bin/hermes --version
+python3 -B Runtimes/Notify-runtime/notify.py status
 ```
 
 Temporal은 호스트에서 실행되는 Operation 클라이언트(예: Hermes를 호출하는 KnowledgeOS Owner)가 접속할 수 있도록 **frontend 하나만 `127.0.0.1:7233`에 공개**합니다. `start --port <포트>`로 루프백 포트를 지정할 수 있으며 기본값은 7233, 허용 범위는 1–65535입니다. 바인딩은 컨트롤러가 직접 설정하며 주변 `AF_TEMPORAL_*` 환경 변수로 바꿀 수 없습니다. PostgreSQL과 스키마 도구는 internal `private` 네트워크만 사용하고, Server만 포트 공개용 non-internal `published` 네트워크에 추가로 참여합니다. 다른 포트나 Web UI는 공개하지 않습니다.
@@ -51,9 +54,10 @@ frontend에는 인증이 없으므로 **같은 호스트의 프로세스가 접�
 
 ## 설치 소유권 및 핀
 
-프로비저너는 재구성 가능한 런타임 자산을 `Runtimes/Temporal-runtime/`과 `Runtimes/Hermes-runtime/`에, 영구 호스트 서브시스템 상태를 `States/System/Temporal/`과 `States/System/Hermes/`에 배치합니다. Operation 소스/State나 `Vaults/`는 변경하지 않습니다.
+프로비저너는 재구성 가능한 런타임 자산을 `Runtimes/Temporal-runtime/`, `Runtimes/Hermes-runtime/`, `Runtimes/Notify-runtime/`에, 영구 호스트 서브시스템 상태를 `States/System/Temporal/`, `States/System/Hermes/`, `States/System/Notify/`에 배치합니다. Operation 소스/State나 `Vaults/`는 변경하지 않습니다.
 
 - **Temporal 상태와 권한**: PostgreSQL 데이터와 새로 생성된 private 자격증명(`credentials.json`, mode `0600`, 출력 금지)이 `States/System/Temporal/`에 함께 저장됩니다. 런타임 자산 디렉터리를 삭제해도 이 영구 상태는 삭제되거나 이동되지 않습니다.
+- **Notify 자격증명과 전송 규약**: 프로비저닝은 mode `0700`인 `States/System/Notify/bots/` 디렉터리만 만들며 토큰 파일은 절대 생성하지 않습니다. 소유자가 Operation별 봇 토큰을 `States/System/Notify/bots/<operation_id>.json`(mode `0600`, `{"token": "<bot token>"}`)에 직접 배치합니다. `notify.py status`는 오프라인으로 권한과 형식이 올바른 토큰 파일을 가진 Operation 목록만 출력하며 토큰은 절대 출력하지 않습니다. `notify.py send --operation <id> --channel <channel_id> [--idempotency-key <key>]`는 stdin의 UTF-8 텍스트(1–2000자)를 Discord REST API v10(`POST https://discord.com/api/v10/channels/<channel_id>/messages`, 스레드 ID도 채널 ID로 사용, `allowed_mentions: {"parse": []}`, 키가 있으면 25자 이하 결정적 `nonce`와 `enforce_nonce: true`)으로 단일 시도 전송하고 자동 재시도하지 않습니다. stdout에 JSON 영수증 한 줄(`success`, `error`, `status`, `message_id`, `retry_after`)을 출력하며 종료 코드는 `0`(전달 완료), `1`(명백한 미전달: HTTP 4xx·429, 잘못된 입력, 토큰 누락/오류), `3`(결과 불명: 타임아웃·연결 끊김·5xx·파싱 불가 응답), `2`(인자/소유권/권한 거부, stderr 출력)입니다. 채널 라우팅, 영구 의도, 불명 결과 정리는 각 소유 Operation의 책임입니다.
 - **컨테이너 바인드 마운트 권한**: 비비밀 입력 파일인 `setup-postgres.sh`와 `dynamicconfig.yaml`은 컨테이너 비루트 사용자(UID 1000)가 읽을 수 있도록 mode `0644`로 생성됩니다. 자격증명과 소유권 마커(`.host-provision.json`)는 private 디렉터리 내부에서 mode `0600`으로 유지됩니다.
 - **Temporal 핀**: `Host/temporal/compose.yaml`이 핀 기준이며, PostgreSQL 16.14와 Temporal Server/admin-tools 1.31.3을 멀티 플랫폼 index 다이제스트로 고정하고, 플랫폼은 Docker 데몬 아키텍처에 따라 `linux/arm64`·`linux/amd64` 중 하나로 정합니다.
 - **Hermes 핀**: 공식 `NousResearch/hermes-agent` 저장소의 커밋 `bf0203a794a07aac3ff764972ab9087baa4e4f4e`(v0.22.5)을 설치합니다. 도구와 의존성 버전은 upstream 저장소의 `pm/lock.json`, `pm/uv.lock`, 루트 `uv.lock`, npm 락파일이 제어합니다. upstream PM은 기본 `all` extras로 런타임/애플리케이션 세대를 생성하며 `agent-browser`와 `cua-driver`는 제외합니다. 소스 완료 단계는 CLI/TUI/Web 산출물을 빌드하고 Desktop은 제외합니다.
@@ -62,21 +66,21 @@ frontend에는 인증이 없으므로 **같은 호스트의 프로세스가 접�
 
 ## 오프라인 검증 및 일회용 실습 정리
 
-네트워크나 Docker 없이 오프라인으로 `--plan`과 `--prepare` 동작을 확인하려면 아래 단위 테스트를 실행합니다.
+네트워크나 Docker 없이 오프라인으로 `--plan`, `--prepare`, `notify` 동작을 확인하려면 아래 단위 테스트를 실행합니다.
 
 ```sh
 make -C Host test
 ```
 
-실제 설치와 서비스 기동을 검증할 때는 라이브 체크아웃 대신 `Tmp/worktrees/<slug>/` 워크트리나 별도의 일회용 클론에서 실행하십시오. Temporal Compose 프로젝트 이름은 정규 저장소 루트의 해시에서 파생되므로 체크아웃마다 격리됩니다. Hermes 확인 시에는 공급자 인증, 게이트웨이 시작, 예약 작업, 모델 호출 없이 `--version`만 실행합니다.
+실제 설치와 서비스 기동을 검증할 때는 라이브 체크아웃 대신 `Tmp/worktrees/<slug>/` 워크트리나 별도의 일회용 클론에서 실행하십시오. Temporal Compose 프로젝트 이름은 정규 저장소 루트의 해시에서 파생되므로 체크아웃마다 격리됩니다. Hermes 확인 시에는 공급자 인증, 게이트웨이 시작, 예약 작업, 모델 호출 없이 `--version`만 실행하고, Notify 확인 시에는 오프라인 `status`만 실행합니다.
 
 일회용 체크아웃의 일반 정리는 `stop`으로 충분합니다. 일회용 설치 데이터를 모두 제거하려면 정확한 체크아웃 경로를 먼저 확인하고 필요한 증거를 보존한 뒤 실행합니다.
 
 ```sh
 python3 Runtimes/Temporal-runtime/service.py stop
 # 주의: 아래 명령은 일회용 체크아웃에서만 실행하십시오. 라이브 호스트 상태를 삭제하지 마십시오.
-rm -rf -- Runtimes/Temporal-runtime Runtimes/Hermes-runtime \
-  States/System/Temporal States/System/Hermes
+rm -rf -- Runtimes/Temporal-runtime Runtimes/Hermes-runtime Runtimes/Notify-runtime \
+  States/System/Temporal States/System/Hermes States/System/Notify
 ```
 
 전역 Docker prune, 볼륨 삭제, 자격증명 복사, 기존 서비스 재시작은 호스트 프로비저닝 범위에 포함되지 않습니다.
