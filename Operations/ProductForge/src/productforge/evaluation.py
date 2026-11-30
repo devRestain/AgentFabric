@@ -43,7 +43,29 @@ QUESTIONS = {
         "met_above": 0.7,
         "unmet_below": 0.3,
     },
+    "sufficiency": {
+        "instructions": "Does the command evidence below contain every observation the expected result names?",
+        "evidence_start": "<command_evidence>",
+        "evidence_end": "</command_evidence>",
+        "criteria": {
+            "true": (
+                "The recorded exit code, stdout, and stderr include every observation named in "
+                "the expected result for each invocation."
+            ),
+            "false": (
+                "At least one observation named in the expected result is missing, truncated, or "
+                "not recorded in the evidence, such as an earlier invocation's exit code or "
+                "uncaptured stdout or stderr."
+            ),
+        },
+        "sufficient_above": 0.7,
+        "insufficient_below": 0.3,
+    },
 }
+
+
+def _question_id(ac: str, kind: str) -> str:
+    return f"{ac}:{kind}"
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
@@ -122,14 +144,23 @@ def _estimated_tokens(value: dict[str, Any]) -> int:
     return math.ceil(len(json.dumps(value, ensure_ascii=True)) / 3)
 
 
-def _fit_question(
+def _build_question(rule: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    return Noul(
+        instructions=(
+            rule["instructions"] + "\n\n" + rule["evidence_start"] + "\n"
+            + json.dumps(data, ensure_ascii=False, indent=2)
+            + "\n" + rule["evidence_end"]
+        ),
+        criteria=rule["criteria"],
+    ).model_dump(mode="json")
+
+
+def _fit_questions(
     ac: str, details: dict[str, Any], base: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """Fit one question by shrinking only tails, preserving normative text."""
-    rule = QUESTIONS["acceptance"]
+    """Fit both questions for one criterion by shrinking only tails, preserving normative text."""
     stdout, stderr = details["stdout_tail"], details["stderr_tail"]
     longest = max(len(stdout), len(stderr))
-    limit = min(MAX_QUESTION_TOKENS, MAX_REQUEST_TOKENS)
 
     def candidate(cap: int) -> tuple[dict[str, Any], dict[str, Any]]:
         data = {
@@ -139,26 +170,29 @@ def _fit_question(
             "tails_truncated": cap < longest,
             "original_tail_characters": {"stdout": len(stdout), "stderr": len(stderr)},
         }
-        question = Noul(
-            instructions=(
-                rule["instructions"] + "\n\n" + rule["evidence_start"] + "\n"
-                + json.dumps(data, ensure_ascii=False, indent=2)
-                + "\n" + rule["evidence_end"]
-            ),
-            criteria=rule["criteria"],
-        ).model_dump(mode="json")
-        return question, data
+        pair = {
+            _question_id(ac, kind): _build_question(rule, data)
+            for kind, rule in QUESTIONS.items()
+        }
+        return pair, data
 
-    def fits(question: dict[str, Any]) -> bool:
-        # Including the whole envelope also budgets shared state in every
-        # per-question estimate and leaves headroom below Jev's actual limits.
-        return _estimated_tokens({**base, "questions": {ac: question}}) <= limit
+    def fits(pair: dict[str, Any]) -> bool:
+        # Including the whole envelope budgets shared state in every estimate;
+        # each question must fit MAX_QUESTION_TOKENS and the pair must fit
+        # MAX_REQUEST_TOKENS so both Nouls always share one request.
+        return (
+            _estimated_tokens({**base, "questions": pair}) <= MAX_REQUEST_TOKENS
+            and all(
+                _estimated_tokens({**base, "questions": {qid: question}}) <= MAX_QUESTION_TOKENS
+                for qid, question in pair.items()
+            )
+        )
 
-    question, data = candidate(longest)
-    if fits(question):
-        return question, data
-    question, data = candidate(0)
-    if not fits(question):
+    pair, data = candidate(longest)
+    if fits(pair):
+        return pair, data
+    pair, data = candidate(0)
+    if not fits(pair):
         return None, data
     low, high = 0, longest
     while low < high:
@@ -170,17 +204,22 @@ def _fit_question(
     return candidate(low)
 
 
-def _request_chunks(base: dict[str, Any], questions: dict[str, Any]) -> list[dict[str, Any]]:
+def _request_chunks(
+    base: dict[str, Any], criterion_questions: dict[str, dict[str, Any]],
+) -> list[tuple[list[str], dict[str, Any]]]:
     chunks = []
+    batch_acs: list[str] = []
     batch: dict[str, Any] = {}
-    for ac, question in questions.items():
-        expanded = {**batch, ac: question}
+    for ac, pair in criterion_questions.items():
+        expanded = {**batch, **pair}
         if batch and _estimated_tokens({**base, "questions": expanded}) > MAX_REQUEST_TOKENS:
-            chunks.append({**base, "questions": batch})
+            chunks.append((batch_acs, {**base, "questions": batch}))
+            batch_acs = []
             batch = {}
-        batch[ac] = question
+        batch_acs.append(ac)
+        batch.update(pair)
     if batch:
-        chunks.append({**base, "questions": batch})
+        chunks.append((batch_acs, {**base, "questions": batch}))
     return chunks
 
 
@@ -195,8 +234,8 @@ async def _judge_chunks(
             response = await _ask(api, payload)
             # Apply a chunk only after every answer in it is valid. An error
             # leaves this chunk unsettled while other chunks can still succeed.
-            for ac in payload["questions"]:
-                probability = response.nouls[ac].noul
+            for qid in payload["questions"]:
+                probability = response.nouls[qid].noul
                 if (
                     isinstance(probability, bool)
                     or not isinstance(probability, (int, float))
@@ -204,9 +243,9 @@ async def _judge_chunks(
                     or not 0 <= probability <= 1
                 ):
                     raise ValueError("Invalid Noul probability")
-                bundle[ac] = probability
+                bundle[qid] = probability
         except Exception as error:
-            errors.update({ac: type(error).__name__ for ac in payload["questions"]})
+            errors.update({qid: type(error).__name__ for qid in payload["questions"]})
         else:
             probabilities.update(bundle)
     return probabilities, errors
@@ -251,8 +290,9 @@ async def run_evaluation(
         "model": load_executors()["system1"].model,
         "state": {"project": params.project},
     } if any(item["command"] is not None for item in params.criteria) else {}
-    questions = {}
-    rule = QUESTIONS["acceptance"]
+    criterion_questions: dict[str, dict[str, Any]] = {}
+    acceptance_rule = QUESTIONS["acceptance"]
+    sufficiency_rule = QUESTIONS["sufficiency"]
     for criterion in params.criteria:
         ac = criterion["id"]
         command = criterion["command"]
@@ -264,7 +304,8 @@ async def run_evaluation(
         outcome = {
             "ac": ac, "status": "observable" if command is None else "unsettled",
             "command": command, "exit_code": None, "stdout_tail": "", "stderr_tail": "",
-            "probability": None, "evidence_file": str(evidence_dir / f"{ac}.json"),
+            "probability": None, "sufficiency_probability": None,
+            "evidence_file": str(evidence_dir / f"{ac}.json"),
         }
         if command is not None:
             execution = await _run_command(command, worktree, env)
@@ -280,29 +321,30 @@ async def run_evaluation(
                 "stdout_tail": outcome["stdout_tail"], "stderr_tail": outcome["stderr_tail"],
                 "timed_out": execution["timed_out"], "runner_error": execution["runner_error"],
             }
-            question, sent_evidence = _fit_question(ac, details, base)
+            pair, sent_evidence = _fit_questions(ac, details, base)
             record["system_one_truncated"] = sent_evidence["tails_truncated"]
             record["system_one_tail_characters"] = {
                 "stdout": len(sent_evidence["stdout_tail"]),
                 "stderr": len(sent_evidence["stderr_tail"]),
             }
-            if question is None:
+            if pair is None:
                 record["system_one_error"] = "QuestionSizeLimitExceeded"
             else:
-                questions[ac] = question
+                criterion_questions[ac] = pair
         record.update(outcome)
         evidence[ac] = record
         results.append(outcome)
         _write_json(Path(outcome["evidence_file"]), record)
 
-    if questions:
-        payloads = _request_chunks(base, questions)
+    if criterion_questions:
+        chunks = _request_chunks(base, criterion_questions)
+        payloads = [payload for _, payload in chunks]
         # Only the body is recorded: never serialize the client, credentials,
         # headers or SDK exception messages (which can echo request metadata).
-        for index, payload in enumerate(payloads, 1):
+        for index, (chunk_acs, payload) in enumerate(chunks, 1):
             request_file = evidence_dir / f"system_one_request_{index:03d}.json"
             _write_json(request_file, payload)
-            for ac in payload["questions"]:
+            for ac in chunk_acs:
                 evidence[ac]["system_one_request_file"] = str(request_file)
         probabilities = {}
         errors = {}
@@ -314,22 +356,35 @@ async def run_evaluation(
                 probabilities, errors = await _judge_chunks(api, payloads)
         except Exception as error:
             probabilities.clear()
-            errors = {ac: type(error).__name__ for ac in questions}
+            errors = {
+                qid: type(error).__name__
+                for pair in criterion_questions.values()
+                for qid in pair
+            }
         for outcome in results:
             ac = outcome["ac"]
-            if ac not in questions:
+            if ac not in criterion_questions:
                 continue
-            probability = probabilities.get(ac)
+            accept_id = _question_id(ac, "acceptance")
+            suff_id = _question_id(ac, "sufficiency")
+            probability = probabilities.get(accept_id)
+            sufficiency = probabilities.get(suff_id)
             outcome["probability"] = probability
-            if probability is not None:
-                if probability > rule["met_above"]:
+            outcome["sufficiency_probability"] = sufficiency
+            if (
+                probability is not None
+                and sufficiency is not None
+                and sufficiency > sufficiency_rule["sufficient_above"]
+            ):
+                if probability > acceptance_rule["met_above"]:
                     outcome["status"] = "met"
-                elif probability < rule["unmet_below"]:
+                elif probability < acceptance_rule["unmet_below"]:
                     outcome["status"] = "unmet"
             record = evidence[ac]
             record.update(outcome)
-            if ac in errors:
-                record["system_one_error"] = errors[ac]
+            error_name = errors.get(accept_id) or errors.get(suff_id)
+            if error_name:
+                record["system_one_error"] = error_name
             _write_json(Path(outcome["evidence_file"]), record)
 
     return {
