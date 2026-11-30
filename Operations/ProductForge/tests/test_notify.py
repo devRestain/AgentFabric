@@ -100,7 +100,8 @@ raise SystemExit(0)
         verdict="pass",
         detail="Spec passed round review.",
         task="core",
-        facts={"open_high_issues": 0},
+        facts={"open_high_issues": 0, "round": 1, "budget": 2, "step": 4, "steps": 4, "elapsed_min": 5},
+        summary="명세가 검토를 통과했습니다.",
     )
 
     first = await deliver_notice(notice, root=tmp_path, python=sys.executable)
@@ -126,7 +127,7 @@ raise SystemExit(0)
         "--idempotency-key",
         "wf-3:review:1:end",
     ]
-    assert invocations[0]["stdin"] == "🧐 demo/core 라운드 1 검토 결과: 통과"
+    assert invocations[0]["stdin"] == "🧐 demo/core 라운드 1 검토 결과: 통과\n▰▰▰▰ 라운드 1/2 · 4/4단계 · 5분 경과\n└ 명세가 검토를 통과했습니다."
     assert notice.detail not in invocations[0]["stdin"]
 
     # Outbox recorded exactly one intent and one delivered outcome.

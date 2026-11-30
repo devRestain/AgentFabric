@@ -184,7 +184,15 @@ resent.
   `config/notice-templates.ko.json` (lookup `<node>.<phase>.<status>`, then
   `<node>.<phase>`, then `default`; `${name}` placeholders filled from the
   project, task, round, translated status and verdict and per-event counts).
-  Model prose stays in the outbox and is never posted.
+  Existing provider nodes write only their `summary` in Korean: 1–2 short sentences,
+  at most 200 characters, plain words without hashes, paths or IDs (validation
+  allows up to 300 characters and requires a Hangul syllable). End notices show
+  this summary on an optional line, normalized and capped at 200 characters;
+  raw `detail` stays in the outbox. Workflow facts provide round/budget, node
+  step/steps and whole elapsed minutes from Temporal time; static templates own
+  the progress bar markers and Korean wording. Round 1 has four steps, later
+  rounds three, and macro review plus the readiness gate two; workflow endings
+  report rounds used and total elapsed minutes.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the

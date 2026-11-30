@@ -159,7 +159,7 @@ def test_schema_validation_all_nodes() -> None:
     assert validate_node_result(
         "draft",
         {
-            "summary": "Drafted initial core requirements.",
+            "summary": "핵심 요구사항 초안을 작성했습니다.",
             "files": ["demo/spec/core.md"],
             "needs_human": False,
             "questions": [],
@@ -169,7 +169,7 @@ def test_schema_validation_all_nodes() -> None:
     assert validate_node_result(
         "find_issues",
         {
-            "summary": "Found one high-severity ambiguity.",
+            "summary": "중요한 모호함을 하나 찾았습니다.",
             "issues": [
                 {
                     "id": "ISS-1",
@@ -185,7 +185,7 @@ def test_schema_validation_all_nodes() -> None:
     assert validate_node_result(
         "revise",
         {
-            "summary": "Clarified exit codes in REQ-1.",
+            "summary": "오류 종료 동작을 명확히 했습니다.",
             "files": ["demo/spec/core.md"],
             "addressed": ["ISS-1"],
             "needs_human": False,
@@ -196,7 +196,7 @@ def test_schema_validation_all_nodes() -> None:
     assert validate_node_result(
         "review",
         {
-            "summary": "All criteria are verifiable and complete.",
+            "summary": "모든 기준이 완전하며 검증 가능합니다.",
             "verdict": "pass",
             "findings": [],
             "needs_human": False,
@@ -206,7 +206,7 @@ def test_schema_validation_all_nodes() -> None:
     assert validate_node_result(
         "macro_review",
         {
-            "summary": "Integrated specification is consistent.",
+            "summary": "통합 명세에 모순이 없습니다.",
             "verdict": "pass",
             "digest": digest,
             "findings": [],
@@ -233,7 +233,7 @@ def test_schema_validation_rejects_bad_payloads() -> None:
     with pytest.raises(ValueError, match="at least one question"):
         validate_node_result(
             "draft",
-            {"summary": "Blocked.", "files": [], "needs_human": True, "questions": []},
+            {"summary": "사용자 답변이 필요합니다.", "files": [], "needs_human": True, "questions": []},
         )
 
     # Invalid severity enum.
@@ -241,7 +241,7 @@ def test_schema_validation_rejects_bad_payloads() -> None:
         validate_node_result(
             "find_issues",
             {
-                "summary": "Bad severity.",
+                "summary": "문제 심각도를 확인했습니다.",
                 "issues": [
                     {
                         "id": "ISS-1",
@@ -259,7 +259,7 @@ def test_schema_validation_rejects_bad_payloads() -> None:
         validate_node_result(
             "review",
             {
-                "summary": "Extra field.",
+                "summary": "검토 결과를 작성했습니다.",
                 "verdict": "pass",
                 "findings": [],
                 "needs_human": False,
@@ -273,7 +273,7 @@ def test_schema_validation_rejects_bad_payloads() -> None:
     with pytest.raises(ValueError, match="digest mismatch"):
         validate_node_result(
             "macro_review",
-            {"summary": "Mismatch.", "verdict": "pass", "digest": d1, "findings": []},
+            {"summary": "명세가 변경되었습니다.", "verdict": "pass", "digest": d1, "findings": []},
             expected_digest=d2,
         )
 
@@ -288,7 +288,7 @@ def test_load_and_validate_writer_scope_enforcement(tmp_path: Path) -> None:
     res_file.write_text(
         json.dumps(
             {
-                "summary": "Drafted core.",
+                "summary": "핵심 초안을 작성했습니다.",
                 "files": [str(spec_file)],
                 "needs_human": False,
                 "questions": [],
@@ -308,7 +308,7 @@ def test_load_and_validate_writer_scope_enforcement(tmp_path: Path) -> None:
     res_file.write_text(
         json.dumps(
             {
-                "summary": "Wrote question file.",
+                "summary": "질문 파일을 작성했습니다.",
                 "files": ["demo/questions/Q-1.md"],
                 "needs_human": False,
                 "questions": [],
@@ -340,3 +340,24 @@ def test_invalid_api_executor(tmp_path: Path, change: dict) -> None:
     registry.write_text(json.dumps({"roles": {"system1": entry | change}}))
     with pytest.raises(ValueError):
         load_executors(registry)
+
+
+@pytest.mark.parametrize("node,extra", [
+    ("draft", {"files": [], "needs_human": False, "questions": []}),
+    ("find_issues", {"issues": []}),
+    ("revise", {"files": [], "addressed": [], "needs_human": False, "questions": []}),
+    ("review", {"verdict": "pass", "findings": [], "needs_human": False}),
+    ("macro_review", {"verdict": "pass", "findings": [], "digest": "sha256:" + "a" * 64}),
+])
+@pytest.mark.parametrize("summary,valid", [
+    ("검토를 마쳤습니다.", True), ("가" * 300, True), ("가" * 301, False),
+    ("English only.", False), ("ㄱㅏ", False), ("\uabff", False),
+    ("\ud7a4", False), ("\uac00", True), ("\ud7a3", True), ("  \n ", False),
+])
+def test_shared_summary_requires_hangul_and_at_most_300_characters(node, extra, summary, valid):
+    payload = {"summary": summary, **extra}
+    if valid:
+        assert validate_node_result(node, payload)["summary"] == summary
+    else:
+        with pytest.raises(ValueError, match="summary"):
+            validate_node_result(node, payload)

@@ -16,10 +16,10 @@ from productforge.models import NotifyInput
 
 # All (node, phase, status) combinations emitted by graph.py and workflows.py.
 EVENTS = (
-    [(node, "start", "running") for node in ("draft", "find_issues", "revise", "review", "macro_review")]
+    [(node, "start", "running") for node in ("draft", "find_issues", "revise", "review", "macro_review", "readiness_gate")]
     + [(node, "end", status) for node in ("draft", "find_issues", "revise") for status in ("running", "needs_human")]
     + [("review", "end", status) for status in ("running", "ready", "budget_exhausted", "needs_human")]
-    + [("macro_review", "end", "running")]
+    + [(node, "end", "running") for node in ("macro_review", "readiness_gate")]
     + [("workflow", "end", status) for status in ("ready", "budget_exhausted", "needs_human", "ready_for_pr", "not_ready")]
 )
 
@@ -38,7 +38,9 @@ def sample_notice(**changes) -> NotifyInput:
             verdict="pass",
             detail="Long English model summary must never be sent.",
             facts={"open_high_issues": 3, "questions": 2, "commit": "abcdef0",
-                   "findings": 4, "digest": "123456abcdef", "gate_failures": 1},
+                   "findings": 4, "digest": "123456abcdef", "gate_failures": 1,
+                   "round": 2, "budget": 2, "step": 3, "steps": 3, "elapsed_min": 12},
+            summary="검증 기준이 명확하며 모든 문제를 해결했습니다.",
         ),
         **changes,
     )
@@ -49,16 +51,19 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     templates = nt.load_templates()["templates"]
     event = f"{node}.{phase}"
     assert f"{event}.{status}" in templates or event in templates
-    is_macro = node == "macro_review" or status in {"ready_for_pr", "not_ready"}
+    is_macro = node in ("macro_review", "readiness_gate") or status in {"ready_for_pr", "not_ready"}
     notice = sample_notice(node=node, phase=phase, status=status, task="" if is_macro else "핵심")
     text = nt.render(notice)
     assert ("시범" if is_macro else "시범/핵심") in text and re.search("[가-힣]", text)
     if is_macro:
-        assert "/" not in text
+        assert "/" not in text.splitlines()[0]
         assert "명세 명세" not in text
     if status == "ready_for_pr":
         assert "미충족" not in text and "0건" not in text
-    assert 1 <= len(text.splitlines()) <= 2
+    assert len(text.splitlines()) == (3 if phase == "end" else 2)
+    assert "12분 경과" in text
+    if node != "workflow":
+        assert ("▰▰▱" if phase == "start" else "▰▰▰") in text
     assert len(text) <= 2000
     assert "workflow:" not in text and "status:" not in text
     assert notice.workflow_id not in text and notice.detail not in text
@@ -112,7 +117,15 @@ def test_lookup_priority_label_translation_and_owner_edits(tmp_path, monkeypatch
     lambda d: {**d, "templates": {"default": " "}},
     lambda d: {**d, "templates": {"default": 1}},
     lambda d: {**d, "templates": {"default": "기본", "review.end": "${detail}"}},
-    lambda d: {**d, "templates": {"default": "기본", "review.end": "${summary}"}},
+    lambda d: {k: v for k, v in d.items() if k != "progress"},
+    lambda d: {**d, "progress": []},
+    lambda d: {**d, "progress": {"done": "▰"}},
+    lambda d: {**d, "progress": {"done": "▰", "todo": "▱", "other": "x"}},
+    lambda d: {**d, "progress": {"done": "", "todo": "▱"}},
+    lambda d: {**d, "progress": {"done": 1, "todo": "▱"}},
+    lambda d: {**d, "progress": {"done": "xx", "todo": "▱"}},
+    lambda d: {**d, "progress": {"done": " ", "todo": "▱"}},
+    lambda d: {**d, "progress": {"done": "▰", "todo": "▰"}},
     lambda d: {**d, "templates": {"default": "기본", "review.end": "${invalid}"}},
     lambda d: {**d, "templates": {"default": "기본", "review.end": "${project"}},
     lambda d: {**d, "templates": {"default": "${questions}"}},
@@ -144,8 +157,10 @@ def test_missing_fact_uses_default_with_translated_basic_fields(caplog) -> None:
 
 
 def test_only_explicit_fact_placeholders_are_used_and_basic_fields_cannot_be_overridden() -> None:
-    notice = sample_notice(facts={"project": "영향 없음", "status": "영향 없음", "detail": "몰래 삽입"})
-    assert nt.render(notice) == "🧐 시범/핵심 라운드 2 검토 결과: 통과"
+    notice = sample_notice()
+    notice.facts.update(project="영향 없음", status="영향 없음", detail="몰래 삽입", summary="몰래 삽입", bar="몰래 삽입")
+    assert nt.render(notice).startswith("🧐 시범/핵심 라운드 2 검토 결과: 통과\n▰▰▰")
+    assert "몰래 삽입" not in nt.render(notice)
 
 
 def test_render_bounds_long_fields_and_preserves_links() -> None:
@@ -162,7 +177,8 @@ def test_old_notify_inputs_remain_compatible_with_independent_fact_defaults() ->
     assert a.task == "" and a.facts == {}
     a.facts["questions"] = 1
     assert b.facts == {}
-    assert "초안" in nt.render(replace(a, phase="end"))
+    assert a.summary == ""
+    assert nt.render(replace(a, phase="end"))  # old payloads still render through fallback
 
 
 @pytest.mark.parametrize("node,phase,status,expected", [
@@ -173,4 +189,42 @@ def test_old_notify_inputs_remain_compatible_with_independent_fact_defaults() ->
 ])
 def test_project_wide_notices_use_only_project_name(node, phase, status, expected) -> None:
     notice = sample_notice(node=node, phase=phase, status=status, task="")
-    assert nt.render(notice) == expected
+    assert nt.render(notice).splitlines()[0] == expected
+
+
+@pytest.mark.parametrize("phase,step,steps,bar", [
+    ("start", 1, 4, "▱▱▱▱"), ("end", 1, 4, "▰▱▱▱"),
+    ("start", 4, 4, "▰▰▰▱"), ("end", 4, 4, "▰▰▰▰"),
+    ("start", 1, 3, "▱▱▱"), ("end", 3, 3, "▰▰▰"),
+    ("start", 1, 2, "▱▱"), ("end", 2, 2, "▰▰"),
+])
+def test_progress_bar_counts_completed_steps(phase, step, steps, bar, caplog):
+    notice = sample_notice(phase=phase)
+    notice.facts.update(step=step, steps=steps)
+    assert nt.render(notice).splitlines()[1].startswith(bar + " ")
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("summary", ["", "  \n \t "])
+def test_empty_summary_has_no_line_or_dangling_marker(summary):
+    text = nt.render(sample_notice(summary=summary))
+    assert len(text.splitlines()) == 2
+    assert "└" not in text and "\n\n" not in text
+
+
+def test_summary_whitespace_length_and_start_suppression():
+    text = nt.render(sample_notice(summary="  첫 문장.\n\t둘째 문장.  "))
+    assert text.splitlines()[2] == "└ 첫 문장. 둘째 문장."
+    text = nt.render(sample_notice(summary="가" * 201))
+    assert text.splitlines()[2] == "└ " + "가" * 199 + "…"
+    assert nt.render(sample_notice(summary="가" * 200)).splitlines()[2] == "└ " + "가" * 200
+    assert len(nt.render(sample_notice(phase="start")).splitlines()) == 2
+
+
+def test_progress_markers_are_owner_editable(tmp_path, monkeypatch):
+    data = nt.load_templates()
+    data["progress"] = {"done": "●", "todo": "○"}
+    path = tmp_path / "markers.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(nt, "TEMPLATE_PATH", path)
+    assert nt.render(sample_notice(phase="start")).splitlines()[1].startswith("●●○ ")
