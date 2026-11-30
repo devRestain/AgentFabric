@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>SPEC.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>134b7a89b6f814ca7a29ec052074cc34ea45c370dae86299b1c4b00a9470527c</code></p><pre><code><span id="productforge-specification"></span># ProductForge specification
+<p>SHA-256 <code>f34669d959b4a4e2c826c929ed34d7cedfbcb2e76e194c1fd2fa8c2528006db5</code></p><pre><code><span id="productforge-specification"></span># ProductForge specification
 
 Status: planned. This document is the behavior and architecture contract that
 ProductForge implements; nothing in it runs yet. `PROJECT_STATE.md` records what
@@ -184,6 +184,15 @@ outbox by a standalone Activity and delivered to Discord through the Host
 outbound transport (one ProductForge bot). Notices report status and link PRs;
 they offer no controls. Unknown delivery outcomes are reconciled, never blindly
 resent.
+
+- The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
+  provisioned by `Host/provision.sh --component notify`); ProductForge owns the
+  route in `States/Operations/productforge/notify.json` (`{&quot;channel&quot;: &quot;&lt;id&gt;&quot;}`,
+  mode 0600; a thread id is a channel id).
+- Delivery runs `Runtimes/Notify-runtime/notify.py send` through
+  `operationkit.notify` (`render_notice`, `notice_argv`, `classify`) with the
+  `notice_id` as idempotency key; Discord returns the original message for a
+  repeated key, so a retried notice does not post twice.
 
 <span id="11-state-effects-and-recovery"></span>## 11. State, effects and recovery
 

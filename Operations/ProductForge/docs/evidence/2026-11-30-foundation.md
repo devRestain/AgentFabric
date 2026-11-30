@@ -43,5 +43,21 @@ repeat.
 - Orchestrator: `make -C Host test` (24 tests) and `make -C OperationKit test`
   (86 tests) pass with the new Host `notify` component and
   `operationkit.notify`; root `make check` passes on `dev/structure`.
-- Not done: no bot token exists, so no Discord delivery was attempted, and the
-  notify component is not provisioned in the live root.
+- Orchestrator: after the owner placed the ProductForge bot token, the token
+  file was converted to `{"token": ...}` (mode 0600) without displaying it; the
+  `notify` component was provisioned in the live root (the token was moved aside
+  while the unowned state directory was replaced and restored unchanged);
+  `notify.py status` lists `productforge`.
+- Orchestrator: one notice rendered with `operationkit.notify` and sent with key
+  `productforge:foundation:a6:test-1` to the owner-configured channel returned
+  exit 0, HTTP 200 and message `1576953275196907625` (`classify`: delivered); a
+  second send with the same key returned the same message id.
+
+## Specs remote
+
+- Orchestrator: `Vaults/Specs` has remote `origin` for the private GitHub
+  repository `devRestain/SpecHub`, local `main` tracks `origin/main`, and the
+  active ruleset `protect-main-for-agent` on the default branch requires one
+  approving review, dismisses stale approvals on push and blocks deletion and
+  non-fast-forward updates. Its allowed merge methods also include squash and
+  rebase, which the Specs policy does not use.

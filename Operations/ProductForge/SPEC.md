@@ -179,6 +179,15 @@ outbound transport (one ProductForge bot). Notices report status and link PRs;
 they offer no controls. Unknown delivery outcomes are reconciled, never blindly
 resent.
 
+- The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
+  provisioned by `Host/provision.sh --component notify`); ProductForge owns the
+  route in `States/Operations/productforge/notify.json` (`{"channel": "<id>"}`,
+  mode 0600; a thread id is a channel id).
+- Delivery runs `Runtimes/Notify-runtime/notify.py send` through
+  `operationkit.notify` (`render_notice`, `notice_argv`, `classify`) with the
+  `notice_id` as idempotency key; Discord returns the original message for a
+  repeated key, so a retried notice does not post twice.
+
 ## 11. State, effects and recovery
 
 - Canonical run records and the outbox live in `States/Operations/productforge/`;
