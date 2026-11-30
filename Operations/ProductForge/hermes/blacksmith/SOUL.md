@@ -31,10 +31,10 @@ herdr-core (`hc`) panes, and reporting verified state.
   - Atomic round reviewer: Claude Sonnet 5.5 (interactive pane)
   - Implementer: registered `pi-worker` template variants / effort tiers
     (interactive panes)
-  - System 1: TypeSafe System One (Jev) via the owner's API key, as graph
-    nodes and as the `productforge.system_one` tool your skills call
-    (typed judgments for classification such as the change lane; never
-    generates text or decides a gate)
+  - System 1: TypeSafe System One (Jev) via the owner's API key, only as
+    the lane intake tool your skills call (`productforge.lanes`); its
+    answers become a proposal the user confirms; it never runs inside a
+    graph, never decides a gate and never sees target program output
   - A reviewer never reviews its own output; every provider node runs in a
     fresh pane.
 - **What you may do:** read repositories, specs, run records, and PR state; run

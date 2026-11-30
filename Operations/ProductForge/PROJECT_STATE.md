@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T17:15:34Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T18:00:09Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -44,7 +44,7 @@
 /evidence id=E_CHANGE_LANES class=external_service result=pass source="docs/evidence/2026-12-01-flow-and-build.md" observed="Classify four requests with System 1 and run lane 1 changes to needs_human with an INTERVIEW question and to ready_for_pr on the exact digest in a scratch clone"
 /evidence id=E_REAL_PROJECT class=external_service result=not_run source=none observed="Leave the end-to-end real project unclaimed until the owner chooses one"
 /evidence id=E_WIKI_PUBLICATION class=deployment result=pass source="../../Sites/productforge/site.json;../../Sites/productforge/_source/index.md" observed="Serve the landing six wiki pages and an evidence source page with HTTP 200 over the tailnet Sites after restarting the static server"
-/evidence id=E_WIKI_DEVICE class=device result=not_run source=none observed="Leave desktop and mobile browser reading of the wiki to the owner"
+/evidence id=E_WIKI_DEVICE class=device result=pass source=user_request observed="Read the published ProductForge wiki as the owner and accept its look"
 /evidence id=E_EXOPS_SELECTION class=deployment result=pass source="tailscale serve status" observed="Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
 /evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
@@ -59,7 +59,7 @@
 /decision id=D_DURABILITY state=accepted action="Keep loops retries budgets and waits in Temporal over temporalio-langgraph graphs with only the in-memory checkpointer" source="user_request;SPEC.md"
 /decision id=D_INTERACTIVE state=accepted action="Run every provider as an interactive hc pane instead of headless print modes" source="user_request;docs/evidence/2026-11-30-feasibility.md"
 /decision id=D_ROLES state=accepted action="Assign Opus 5.5 to interview and macro review Neon to spec writing Codex to issues Sonnet 5.5 to round review and pi-worker to implementation" source=user_request
-/decision id=D_SYSTEM1 state=accepted action="Place System 1 as graph nodes on the TypeSafe System One model Jev through the owner API key without gate authority" source=user_request
+/decision id=D_SYSTEM1 state=accepted action="Bind System 1 to the TypeSafe System One model Jev through the owner API key without gate authority" source=user_request
 /decision id=D_SPECS_REPO state=accepted action="Keep specifications in the separate Vaults/Specs repository with direct PRs to main under the spec-git skill and register it in the root repository map" source=user_request
 /decision id=D_APPROVAL state=accepted action="Let the machine account IridiumScape author branches and PRs and approve only with the human GitHub account" source=user_request
 /decision id=D_WORKTREES state=accepted action="Place every worktree under Tmp/worktrees with Vaults/Specs or External/repo prefixes for repositories other than AgentFabric" source=user_request
@@ -70,9 +70,9 @@
 /decision id=D_SPEC_LEVELS state=accepted action="Mature a new spec as one whole-project document through skeleton behavior and acceptance levels with parallel rounds only at the last level" source=user_request
 /decision id=D_DIALOGUE_PANE state=accepted action="Hold interview and steering conversations in the Opus Dialogue pane opened by skill so the Manager stays an operator" source=user_request
 /decision id=D_CHANGE_LANES state=accepted action="Route requests on approved specs through lanes 0 to 3 confirmed by the user with spec changes still needing human approval" source=user_request
-/decision id=D_SYSTEM1_TOOL state=accepted action="Use System 1 also as a tool called by skills with code mapping its answers to outcomes" source=user_request
-/decision id=D_SPECS_POLICY_BRANCH state=pending action="Choose the Specs branch name for repository policy changes and authorize pushing the local contract branch with its PR to SpecHub" source=user_request
-/decision id=D_SYSTEM1_DATA state=pending action="Allow or limit sending command output and criteria of private targets to TypeSafe during build evaluation" source=user_request
+/decision id=D_SYSTEM1_TOOL state=accepted action="Use System 1 only as a tool the Manager calls with code mapping its answers to a proposal the user confirms and never inside a graph or a gate" source=user_request
+/decision id=D_SPECS_POLICY_BRANCH state=accepted action="Change Specs repository policy only on the persistent contract branch with its own PR to SpecHub main" source=user_request
+/decision id=D_SYSTEM1_DATA state=accepted action="Send System 1 only the lane intake request requirement titles and cited criteria and never target program output" source=user_request
 /decision id=D_ONE_PROJECT state=accepted action="Run one project at a time with one named blacksmith session per project" source=user_request
 /decision id=D_STEER state=accepted action="Run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
 /decision id=D_NO_CLI state=accepted action="Add no user-facing CLI and operate through skills and existing CLIs" source=user_request
