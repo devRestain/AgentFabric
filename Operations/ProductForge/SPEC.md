@@ -1,10 +1,6 @@
 # ProductForge specification
 
-Status: SPEC mode runtime implemented (graphs `spec_round`, macro review and
-readiness gate on Host Temporal); BUILD mode planned. This document is the
-behavior and architecture contract that ProductForge implements. `PROJECT_STATE.md` records what
-has been observed. Feasibility observations behind the runtime choices are in
-[docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md).
+Status: SPEC and BUILD runtimes implemented (`spec_round` with levels and steering, `SpecChangeWorkflow`, macro review, readiness gate, `build_segment`); a first real project end to end is pending. This document is the behavior and architecture contract that ProductForge implements.
 
 ## 1. Purpose and scope
 
@@ -73,7 +69,7 @@ commits `<project>/levels/L<n>.md` with the result and digest. When a level
 `productforge-interview` skill's steering path and waits. The Dialogue pane
 explains the draft in Korean, takes the user's direction and writes
 `<project>/steering/S-<n>.md` with `level`, the user's words verbatim and
-`next: advance|repeat|stop`. The next round must apply every steering record
+`next: advance|repeat|finish` (`finish` goes to the macro review and the spec PR). The next round must apply every steering record
 of the project and the round reviewer checks that it did. Parallel rounds are
 allowed only at level 2 and only along section boundaries the user accepted in
 the skeleton; the macro review then reviews the whole. A small new project may

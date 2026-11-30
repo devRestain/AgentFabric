@@ -40,6 +40,7 @@ from productforge.schemas import schema_json
 CHECK_TIMEOUT_SECS = 120.0
 TAIL_MAX_CHARS = 4000
 DIFF_PROMPT_EXCERPT_CHARS = 16_000
+REQUIREMENT_PROMPT_MAX_CHARS = 60_000
 VALID_TARGET_KINDS = frozenset({"agentfabric", "external"})
 
 _KOREAN_SUMMARY_RULE = (
@@ -53,6 +54,26 @@ _KOREAN_SUMMARY_RULE = (
 def _heartbeat(payload: dict[str, Any]) -> None:
     if activity.in_activity():
         activity.heartbeat(payload)
+
+
+def _requirement_context(
+    sections: dict[str, str], req_ids: list[str], sha: str,
+    run_dir: Path, node: str, segment: int,
+) -> str:
+    """Bound pane prompts without truncating the immutable normative text."""
+    selected = "\n".join(sections[req] for req in dict.fromkeys(req_ids))
+    authority = (
+        f"## Normative Requirement Text\n"
+        f"This text is the normative spec at `Specs@{sha}` for the cited requirements. "
+        "Use this supplied text; do not look for other spec copies or try to locate "
+        "the Specs commit in the target repository or another local repository.\n\n"
+    )
+    if len(selected) > REQUIREMENT_PROMPT_MAX_CHARS:
+        path = run_dir / "requirements" / f"{node}_s{segment}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(selected.encode("utf-8"))
+        return authority + f"Read the complete cited sections from this file before proceeding: `{path}`.\n"
+    return authority + selected
 
 
 def _normalize_questions(
@@ -229,6 +250,9 @@ async def run_prepare(state: BuildSegmentState) -> dict[str, Any]:
         all_criteria = pf_acceptance.parse_acceptance(spec_files)
         cited_raw = pf_acceptance.cited(normalized_plan, all_criteria)
         cited_dict = {str(ac_id): _criterion_to_dict(c) for ac_id, c in cited_raw.items()}
+        sections = pf_acceptance.requirement_sections(
+            spec_files, [req for task in normalized_plan["tasks"] for req in task["req"]]
+        )
 
         # Preserve deterministic plan citation order for evaluation and reporting.
         criteria_order: list[str] = []
@@ -250,6 +274,7 @@ async def run_prepare(state: BuildSegmentState) -> dict[str, Any]:
             "target": target,
             "segment": int(normalized_plan["segment"]),
             "spec_sha": sha,
+            "requirement_sections": sections,
             "criteria": cited_dict,
             "criteria_order": criteria_order,
             "base_commit": base_commit,
@@ -327,6 +352,10 @@ async def run_worker_task(
         if params.path
         else "- Extra PATH prefixes: none"
     )
+    requirement_context = _requirement_context(
+        params.requirement_sections, task["req"], params.spec_sha,
+        r_dir, node_name, params.segment,
+    )
 
     prompt = f"""# Task: Implement {task_id} ({project}, Segment {params.segment})
 
@@ -353,6 +382,8 @@ You are acting as `{executor}` implementing task `{task_id}` in ProductForge's a
 ```json
 {criteria_json}
 ```
+
+{requirement_context}
 
 ## Required Check
 - Command: `{task["check"]}`
@@ -721,6 +752,10 @@ async def run_task_review(
     )
 
     task_checks = [c for c in params.checks if c.get("scope") in (task_id, "plan")]
+    requirement_context = _requirement_context(
+        params.requirement_sections, task["req"], params.spec_sha,
+        r_dir, node_name, params.segment,
+    )
     prompt = f"""# Task: Build Task Review ({project}, Segment {params.segment}, Task {task_id})
 
 You are acting as `round_reviewer` (Sonnet) reviewing task `{task_id}` against its acceptance criteria and allowed scope.
@@ -744,6 +779,8 @@ You are acting as `round_reviewer` (Sonnet) reviewing task `{task_id}` against i
 - Changed paths: `{json.dumps(params.task_result.get("changed_paths", []))}`
 - Recorded scope violations: `{json.dumps(params.task_result.get("scope_violations", []))}`
 - Recorded commit violations: `{json.dumps(params.task_result.get("commit_violations", []))}`
+
+{requirement_context}
 
 ## Check Results
 ```json
@@ -833,6 +870,11 @@ async def run_build_macro_review(
         }
         for tid, rec in state["tasks"].items()
     }
+    requirement_context = _requirement_context(
+        state["requirement_sections"],
+        [req for task in state["plan"]["tasks"] for req in task["req"]],
+        state["spec_sha"], r_dir, "build_macro_review", segment,
+    )
 
     prompt = f"""# Task: Integrated Build Macro Review ({project}, Segment {segment})
 
@@ -851,6 +893,8 @@ You are acting as `macro_reviewer` (Opus) reviewing the integrated diff across a
 ```json
 {json.dumps([state["criteria"][ac] for ac in state["criteria_order"]], indent=2, ensure_ascii=False)}
 ```
+
+{requirement_context}
 
 ## Task Summaries & Per-Task Reviews
 ```json
@@ -939,6 +983,11 @@ async def run_eval_review(
         }
         for item in params.pending
     ]
+    requirement_context = _requirement_context(
+        params.requirement_sections,
+        [str(params.criteria[str(item["ac"])]["req"]) for item in params.pending],
+        params.spec_sha, r_dir, "eval_review", params.segment,
+    )
 
     prompt = f"""# Task: Acceptance Criteria Evaluation Review ({project}, Segment {params.segment})
 
@@ -949,6 +998,8 @@ You are acting as `round_reviewer` (Sonnet) judging unsettled or observable acce
 - Do NOT edit any files in `{worktree}`.
 - The ONLY file you may write is the JSON result file at `{result_path}`.
 - Do NOT run git write commands or launch subagents/extra terminals.
+
+{requirement_context}
 
 ## Pending Criteria and Evidence
 Read any `evidence_file` paths listed below and inspect `{worktree}` as needed before deciding each AC.

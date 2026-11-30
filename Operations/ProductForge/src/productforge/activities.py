@@ -78,7 +78,12 @@ def _level_rules(state: SpecRoundState) -> str:
     rules = {
         0: "Skeleton: goal, scope, glossary, main flows, requirement titles and one-line intent, open points. Check coherence only. Missing acceptance criteria or Verify methods are NOT issues and must not fail review.",
         1: "Behavior: expected behavior per requirement. Check missing flows and contradictions. AC/Verify coverage is NOT required and must not fail review.",
-        2: "Acceptance: acceptance criteria, verification methods and edge cases. Check exact REQ/AC/Verify formatting and verifiable criteria. Readiness is a level-2/submission concern.",
+        2: (
+            "Acceptance: acceptance criteria, verification methods and edge cases. "
+            "Check exact REQ/AC/Verify formatting and verifiable criteria. "
+            "A Verify command that runs multiple invocations must make each invocation's exit status observable (e.g. print it), so a single recorded exit code is never ambiguous. "
+            "Readiness is a level-2/submission concern."
+        ),
     }
     if type(level) is not int or level not in rules:
         raise ValueError("level must be 0, 1 or 2")

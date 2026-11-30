@@ -44,6 +44,8 @@ def _front_matter(path: Path, required: set[str], optional: frozenset[str] = fro
 
 
 def _enum(fields: dict, key: str, choices: set[str]) -> str:
+    # Same scalar grammar as gate.py: a JSON-quoted value equals its unquoted text.
+    fields[key] = _text_scalar(fields[key])
     if fields[key] not in choices:
         raise ValueError(f"{key} must be one of {', '.join(sorted(choices))}")
     return fields[key]
