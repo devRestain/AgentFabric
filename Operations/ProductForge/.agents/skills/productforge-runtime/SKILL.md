@@ -1,0 +1,143 @@
+---
+name: productforge-runtime
+description: Check and operate the Host Temporal connection and the single ProductForge pf-worker hc terminal, sync its Runtimes virtual environment, and inspect registered spec workflows without duplicating workers or claiming unobserved service health.
+---
+
+# ProductForge Runtime
+
+Read ProductForge `AGENTS.md`, `SPEC.md` sections 8–11,
+`config/runtime-binding.json`, `Host/AGENTS.md` and
+`Host/.agents/skills/host-provision/SKILL.md`. Read `hc --skill` before pane
+operations. Use `blacksmith-profile` only for separately authorized profile
+or launcher maintenance; ordinary runtime operation does not change them.
+
+Run from the canonical live AgentFabric root (`R=$PWD` below), never a
+development worktree pointing at live State. The installed package derives
+that root from its location; provide no root override. Preserve current
+authorization for requested runtime actions. Read-only checks need no new
+permission; Host install, shared service start/stop and worker changes must
+be within the owner's requested actions. A missing installation is not
+permission to provision it or install prerequisites.
+
+## 1. Observe the Host service and binding
+
+```sh
+R=$PWD
+sh Host/provision.sh --plan --component temporal
+python3 Runtimes/Temporal-runtime/service.py status
+temporal operator cluster health --address 127.0.0.1:7233
+temporal operator namespace describe --address 127.0.0.1:7233 \
+  --namespace productforge
+hc ls --json
+```
+
+Require the binding's `address`, `namespace`, `task_queue` and Python version
+to agree with this procedure: `127.0.0.1:7233`, `productforge`, `productforge`,
+Python 3.12. Stop and report a mismatch instead of quietly editing the
+binding. A status command's exit code or an advertised default address alone
+is not proof that Temporal is healthy. Report actual published address,
+cluster health and namespace observation separately.
+
+If installed but stopped, and startup is authorized, use the Host controller:
+
+```sh
+python3 Runtimes/Temporal-runtime/service.py start
+python3 Runtimes/Temporal-runtime/service.py status
+temporal operator cluster health --address 127.0.0.1:7233
+```
+
+Then repeat namespace observation. Host startup creates no namespaces; a
+missing `productforge` namespace is a configuration blocker, not a reason to
+guess its retention or run a substitute server. Do not start a dev server,
+change the port/bind, auto-start policy, credentials or another root's stack.
+An absent or refused install goes through `host-provision` with its exact
+refusal intact. Never repair ownership markers or delete Host State here.
+
+## 2. Sync the Operation environment
+
+Before changing an environment used by a live worker, inspect and coordinate
+its stop at a safe boundary. For an authorized sync in this root:
+
+```sh
+UV_PROJECT_ENVIRONMENT="$R/Runtimes/productforge/.venv" \
+  make -C Operations/ProductForge sync
+```
+
+This uses the committed frozen lockfile and the Runtimes venv. Do not create
+`.venv` in sources, loosen pins, run `lock` as a repair, or install packages
+ad hoc. Missing Makefile/lock/package means not installed/implemented; report
+it instead of filling in code. Stop on failed sync and retain its error.
+
+## 3. Reconcile and start exactly one worker
+
+Inspect `hc ls --json`, then `hc get pf-worker --json` and `hc read pf-worker
+--lines 60` if the name exists. Inspect other apparent ProductForge workers
+as well, including the observed command, cwd and foreground process. The
+shared name is machine-wide, not per project; provider panes are not workers.
+
+- A live matching worker is reused. Observe Temporal task-queue pollers below;
+  do not launch another because a provider is idle or a result wait times out.
+- A live shell or unrelated process named `pf-worker` is a conflict, not a
+  working worker. Do not send a command into it or kill it to acquire the name.
+- A finished worker is read for its exit/error first. Remove its retained hc
+  record only when ownership is established and restart is authorized.
+- Ambiguous ownership, another worker under a different name, a detached
+  worker or a start timeout requires reconciliation before launch. Never
+  conclude absence solely from one failed `hc get` or stale poller record.
+
+Only after confirming no live ProductForge worker remains:
+
+```sh
+hc run --bg --no-notify --outlive-parent --name pf-worker --cwd "$R" -- \
+  "$R/Runtimes/productforge/.venv/bin/python" -m productforge.worker
+hc get pf-worker --json
+temporal task-queue describe --address 127.0.0.1:7233 \
+  --namespace productforge --task-queue productforge
+```
+
+Use `hc read` for diagnostics, not screen-scraping to infer health. The worker
+is a plain long-running program; lack of provider OSC status is expected.
+Report hc process state and observed pollers separately. Reconcile missing
+pollers/registration failures; never resolve them with a second worker.
+
+## 4. Inspect or resume a workflow
+
+```sh
+temporal workflow list --address 127.0.0.1:7233 --namespace productforge
+temporal workflow describe --address 127.0.0.1:7233 \
+  --namespace productforge --workflow-id "$WF_ID"
+```
+
+Check type, run ID, input identity, status and pending/error details against
+the retained dispatch and ProductForge run records under
+`States/Operations/productforge/runs/`. Expected registered types are
+`SpecRoundWorkflow` (`spec_round`) and `SpecMacroReviewWorkflow`. Reattach
+to existing workflow/result wait panes through `productforge-spec`; restarting
+the worker resumes history and is not a reason to start the workflow again.
+CLI/API failure is unknown, never proof of a nonexistent workflow.
+
+## 5. Stop only the requested process
+
+For an authorized worker stop, inspect the matching terminal and active
+workflows, stop new dispatch, and report any in-flight activities/panes. Then:
+
+```sh
+hc kill pf-worker
+hc get pf-worker --json
+hc read pf-worker --lines 60
+hc rm pf-worker
+```
+
+Confirm the worker is finished before removing its record; don't remove it
+on a kill timeout. Provider panes use `--outlive-parent` and may remain live;
+preserve them and their results for Activity reconciliation on restart.
+Worker stop does not cancel a workflow, reset history or stop shared Temporal.
+
+Only if the owner separately requested shared Temporal stop, coordinate other
+Operations' use and call `python3 Runtimes/Temporal-runtime/service.py stop`,
+then `status`. Keep its PostgreSQL data. Never stop the user's hc core.
+
+Report commands and root, observed service/namespace/worker/poller/workflow
+states, unknowns, refusals, remaining provider panes and actual effects. No
+live service, provider call, notice delivery or recovery is proven by merely
+reading this skill or syncing packages.
