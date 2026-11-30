@@ -66,8 +66,10 @@ async def test_level_prompts_include_all_steering_and_requirement_scope(tmp_path
     if level < 2:
         assert "NOT required" in prompt or "NOT issues" in prompt
         assert "Required Spec Markdown Format (parsed by the readiness gate)" not in prompt
+        assert "exit status observable" not in prompt
     else:
         assert "verification methods and edge cases" in prompt
+        assert "multiple invocations" in prompt and "exit status observable" in prompt
     if node == "review":
         assert result["verdict"] == "pass"
 
