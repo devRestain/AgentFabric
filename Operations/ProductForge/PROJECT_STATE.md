@@ -1,10 +1,11 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T15:59:20Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T16:08:50Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
-/goal phase=current id=SPEC_LOOP state=active action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
-/goal phase=next id=BUILD_LOOP state=planned action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation"
+/goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
+/goal phase=current id=BUILD_LOOP state=active action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
+/goal phase=next id=SPEC_FLOW state=planned action="Mature specs by levels with Dialogue-pane steering classify change lanes with the System 1 tool and open Manager-driven Specs PRs"
 /accept id=FOUNDATION.A1 state=pass action="Specify modes graphs gates roles runtime binding notices and effects" evidence=E_SPEC
 /accept id=FOUNDATION.A2 state=pass action="Create Vaults/Specs as a local Git repository with its AGENTS layout ID record and approval rules" evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A3 state=pass action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_SPECS_REPO
@@ -14,12 +15,15 @@
 /accept id=FOUNDATION.A8 state=pass action="Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented" evidence=E_EXOPS_SELECTION
 /accept id=SPEC_LOOP.A1 state=pass action="Run spec round loops with interactive provider panes to ready budget exhausted and needs human endings" evidence=E_SPEC_LOOP
 /accept id=SPEC_LOOP.A2 state=pass action="Resume after Worker loss without re-running completed nodes or duplicating panes and notices" evidence=E_SPEC_LOOP_RESUME
-/accept id=SPEC_LOOP.A4 state=not_run action="Resume a ProductForge workflow after a Host Temporal service restart" evidence=E_SPEC_RESTART
-/accept id=SPEC_LOOP.A3 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_PR
 /accept id=SPEC_LOOP.A5 state=pass action="Render Discord notices as short Korean text from static templates" evidence=E_NOTICE_TEMPLATES
 /accept id=SPEC_LOOP.A6 state=pass action="Reach the TypeSafe API with the owner key stored only in the ProductForge State" evidence=E_SYSTEM1_KEY
 /accept id=SPEC_LOOP.A7 state=pass action="Show Korean node summaries and run progress in every notice without a separate translation model" evidence=E_NOTICE_PROGRESS
 /accept id=BUILD_LOOP.A1 state=not_run action="Run a build segment from a dispatch plan with pi-worker panes integration checks round and macro review and AC evaluation" evidence=E_BUILD_LOOP
+/accept id=BUILD_LOOP.A2 state=not_run action="Run a single-task lane 0 segment from an approved Specs commit citing acceptance criteria without spec work or macro review" evidence=E_BUILD_LANE0
+/accept id=SPEC_FLOW.A1 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_PR
+/accept id=SPEC_FLOW.A2 state=not_run action="Resume a ProductForge workflow after a Host Temporal service restart" evidence=E_SPEC_RESTART
+/accept id=SPEC_FLOW.A3 state=not_run action="Mature one whole-project spec through skeleton behavior and acceptance levels with steering records written by the Dialogue pane" evidence=E_SPEC_LEVELS
+/accept id=SPEC_FLOW.A4 state=not_run action="Propose change lanes from System 1 tool judgments and run lane 1 spec deltas with one write and one review" evidence=E_CHANGE_LANES
 /accept id=FOUNDATION.A9 state=pass action="Configure the Specs remote upstreams and a main ruleset requiring the human approval" evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
 /evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes"
@@ -34,6 +38,9 @@
 /evidence id=E_SYSTEM1_KEY class=external_service result=pass source="docs/evidence/2026-11-30-spec-loop.md;src/productforge/system_one.py" observed="List TypeSafe models with the owner key read from the 0600 State file while an invalid key returns 401 and no question request is sent"
 /evidence id=E_NOTICE_PROGRESS class=runtime result=pass source="docs/evidence/2026-11-30-spec-loop.md;config/notice-templates.ko.json" observed="Deliver live spec round and macro notices with step bars rounds elapsed time and Korean summaries written by the existing provider nodes"
 /evidence id=E_BUILD_LOOP class=runtime result=not_run source=none observed="Leave the build loop unclaimed until it is implemented and run"
+/evidence id=E_BUILD_LANE0 class=runtime result=not_run source=none observed="Leave the lane 0 build path unclaimed until it is implemented and run"
+/evidence id=E_SPEC_LEVELS class=runtime result=not_run source=none observed="Leave spec levels and steering unclaimed until they are implemented and run"
+/evidence id=E_CHANGE_LANES class=external_service result=not_run source=none observed="Leave lane classification unclaimed until System 1 questions are sent with owner consent"
 /evidence id=E_EXOPS_SELECTION class=deployment result=pass source="tailscale serve status" observed="Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
 /evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
@@ -56,6 +63,10 @@
 /decision id=D_NOTICE_TEMPLATES state=accepted action="Write Discord notices as short Korean lines from editable static templates and keep model prose out of Discord" source=user_request
 /decision id=D_KOREAN_SUMMARY state=accepted action="Have the existing provider nodes write their summaries in Korean instead of adding a translation model to the notice bot" source=user_request
 /decision id=D_MUTE_STARTS state=accepted action="Mute every node start notice and keep the muted list in the notice template file" source=user_request
+/decision id=D_SPEC_LEVELS state=accepted action="Mature a new spec as one whole-project document through skeleton behavior and acceptance levels with parallel rounds only at the last level" source=user_request
+/decision id=D_DIALOGUE_PANE state=accepted action="Hold interview and steering conversations in the Opus Dialogue pane opened by skill so the Manager stays an operator" source=user_request
+/decision id=D_CHANGE_LANES state=accepted action="Route requests on approved specs through lanes 0 to 3 confirmed by the user with spec changes still needing human approval" source=user_request
+/decision id=D_SYSTEM1_TOOL state=accepted action="Use System 1 also as a tool called by skills with code mapping its answers to outcomes" source=user_request
 /decision id=D_ONE_PROJECT state=accepted action="Run one project at a time with one named blacksmith session per project" source=user_request
 /decision id=D_STEER state=accepted action="Run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
 /decision id=D_NO_CLI state=accepted action="Add no user-facing CLI and operate through skills and existing CLIs" source=user_request
@@ -66,4 +77,4 @@
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change the yth and tech-lead profiles KnowledgeOS or live Vaults before FOUNDATION needs them"
-/handoff state=incomplete action="Exercise the blacksmith Manager on a real project through INTERVIEW SPEC and a Specs PR for SPEC_LOOP.A3 then implement BUILD_LOOP and finish the session by publishing the ProductForge wiki on the tailnet"
+/handoff state=incomplete action="Implement BUILD_LOOP with lane 0 support then SPEC_FLOW levels steering and lanes and finish the session by publishing the ProductForge wiki on the tailnet"
