@@ -67,8 +67,9 @@ writer so the big picture stays coherent:
 | 1 Behavior | Expected behavior per requirement | Missing flows, contradictions |
 | 2 Acceptance | Acceptance criteria, verification methods, edge cases | The readiness gate (§6) |
 
-Each level is one `spec_round` with the level as input. When it finishes, the
-mode becomes STEER: the Manager only opens the Dialogue pane through the
+Each level is one `spec_round` with the level as input; at its end the workflow
+commits `<project>/levels/L<n>.md` with the result and digest. When a level
+0 or 1 round is ready, the mode becomes STEER: the Manager only opens the Dialogue pane through the
 `productforge-interview` skill's steering path and waits. The Dialogue pane
 explains the draft in Korean, takes the user's direction and writes
 `<project>/steering/S-<n>.md` with `level`, the user's words verbatim and
@@ -111,7 +112,8 @@ Vaults/Specs/
   <project>/questions/Q-<n>.md   one question per file
   <project>/decisions/ADR-<n>.md decision records cited by the spec
   <project>/steering/S-<n>.md    the user's direction at a level boundary, verbatim
-  <project>/changes/CR-<n>.md    a lane 1 spec delta and its lane decision
+  <project>/changes/CR-<n>.md    a lane 1–2 change request, its lane decision and delta
+  <project>/levels/L<n>.md       result and digest of the latest round at level n
   <project>/STATUS.md       derived summary of the project's spec lifecycle
 ```
 
@@ -177,7 +179,8 @@ A spec may be submitted for approval only when all hold:
 2. every requirement has acceptance criteria with a command-checkable or
    observable verification method;
 3. no open high-severity issue from the issue finder;
-4. the macro reviewer passed the exact integrated digest.
+4. the macro reviewer passed the exact integrated digest (for a lane 1 change,
+   the round reviewer's pass on the exact digest takes its place).
 
 ## 7. Targets and Git
 
