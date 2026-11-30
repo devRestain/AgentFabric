@@ -60,9 +60,26 @@ def _default_ready_tasks(plan: dict[str, Any], done: set[str], running: set[str]
     return list(ready_tasks(plan, done, running))
 
 
+def dependency_task_ids(plan: dict[str, Any], task_id: str) -> list[str]:
+    """Return the transitive dependency closure in deterministic plan order."""
+    tasks = {str(task["id"]): task for task in plan["tasks"]}
+    dependencies: set[str] = set()
+    pending = list(tasks[task_id].get("depends_on", []))
+    while pending:
+        tid = pending.pop()
+        if tid not in dependencies:
+            dependencies.add(tid)
+            pending.extend(tasks[tid].get("depends_on", []))
+    return [str(task["id"]) for task in plan["tasks"] if task["id"] in dependencies]
+
+
 async def after_run_workers(state: BuildSegmentState) -> str:
     """Deterministic routing after `run_workers`."""
-    if state.get("needs_spec") or state.get("questions"):
+    if (
+        state.get("needs_spec")
+        or state.get("questions")
+        or any(task.get("failed") for task in state.get("tasks", {}).values())
+    ):
         return "route"
     segment = int(state["segment"])
     await emit_notify(
@@ -239,7 +256,7 @@ async def route_build_segment(state: BuildSegmentState) -> dict[str, Any]:
     task_ids = [str(t["id"]) for t in plan_tasks]
     tasks = state.get("tasks", {})
     all_tasks_ok = all(
-        tid in tasks and not tasks[tid].get("commit_violations")
+        tid in tasks and not tasks[tid].get("commit_violations") and not tasks[tid].get("failed")
         for tid in task_ids
     )
     checks = list(state.get("checks", []))
@@ -340,10 +357,11 @@ def build_build_segment_graph(
         task_results: dict[str, dict[str, Any]] = dict(state.get("tasks", {}))
         questions: list[dict[str, Any]] = list(state.get("questions", []))
         needs_spec = bool(state.get("needs_spec", False))
+        worker_failed = any(task.get("failed") for task in task_results.values())
         last_summary = str(state.get("summary", ""))
 
         while len(done) < tasks_total or running:
-            if not needs_spec:
+            if not needs_spec and not worker_failed:
                 ready = scheduler_fn(plan, set(done), set(running))
                 for tid in ready:
                     task = tasks_by_id[tid]
@@ -378,6 +396,10 @@ def build_build_segment_graph(
                         target=state["target"],
                         base_commit=state["base_commit"],
                         path=list(plan.get("path", [])),
+                        dependency_branches=[
+                            str(task_results[dep]["branch"])
+                            for dep in dependency_task_ids(plan, tid)
+                        ],
                     )
                     running[tid] = asyncio.create_task(
                         workflow.execute_activity(
@@ -404,6 +426,7 @@ def build_build_segment_graph(
                 res = fut.result()
                 done.add(tid)
                 task_results[tid] = res
+                worker_failed = worker_failed or bool(res.get("failed"))
                 task_summary = str(res.get("summary", ""))
                 if task_summary:
                     last_summary = task_summary
@@ -421,7 +444,10 @@ def build_build_segment_graph(
                     notice_node_key=f"worker-{tid}",
                     round_num=segment,
                     phase="end",
-                    status="needs_spec" if task_needs_spec else "running",
+                    status=(
+                        "needs_spec" if task_needs_spec
+                        else "remaining_work" if res.get("failed") else "running"
+                    ),
                     summary=task_summary,
                     detail=task_summary,
                     step=1,
@@ -484,7 +510,7 @@ def build_build_segment_graph(
                     checks=list(state.get("checks", [])),
                     spec_sha=state["spec_sha"],
                     integration_worktree=state["target"]["integration_worktree"],
-                    base_commit=state["base_commit"],
+                    base_commit=str(state["tasks"][tid].get("start_commit") or state["base_commit"]),
                 ),
                 start_to_close_timeout=node_timeout,
                 heartbeat_timeout=node_heartbeat,

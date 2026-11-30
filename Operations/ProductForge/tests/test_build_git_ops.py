@@ -21,7 +21,7 @@ from productforge.build_activities import (
     topological_task_order,
     validate_target,
 )
-from productforge.config import get_executor_command, results_dir
+from productforge.config import get_executor_command, results_dir, run_dir
 from productforge.git_ops import (
     abort_merge,
     current_branch,
@@ -33,6 +33,7 @@ from productforge.git_ops import (
     is_ancestor,
     is_worktree_clean,
     merge_task_branch,
+    prepare_task_dependencies,
     unmerged_files,
     verify_task_branch,
 )
@@ -480,6 +481,7 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
 
     hc1 = fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=on_send)
     first = await run_worker_task(params, hc=hc1, root=root)
+    assert first["start_commit"] == base_sha
     assert len(hc1.launched) == 1
     assert hc1.launched[0][2] == get_executor_command("pi-worker-high")
     assert first["commit_violations"] == []
@@ -840,3 +842,146 @@ async def test_run_checks_review_macro_and_eval_review_activities(
     )
     assert hc_er.launched[0][2] == get_executor_command("round_reviewer")
     assert er["judgments"] == [{"ac": "AC-1-1", "status": "met", "reason": "Verified from output"}]
+
+
+@pytest.mark.asyncio
+async def test_dependent_worker_scope_review_retry_and_integration(
+    tmp_path: Path, fake_hc_cls: type[Any]
+) -> None:
+    repo, int_wt, base = _init_target_repo(tmp_path)
+    wt_root = tmp_path / "worktrees"
+    dependency_branch = "wt/pf/demo/t1"
+    dependency_wt = wt_root / dependency_branch
+    await ensure_task_worktree(repo, dependency_branch, dependency_wt, base)
+    (dependency_wt / "README.md").write_text("# Dependency documentation\n")
+    (dependency_wt / "src/app.py").write_text("VALUE = 10\n")
+    _git(dependency_wt, "add", "--", "README.md", "src/app.py")
+    _git(dependency_wt, "commit", "-m", "T1 dependency")
+    dependency_head = await head_commit(dependency_wt)
+
+    root = tmp_path / "state"
+    wf_id = "pf-demo-dependent"
+    task_wt = wt_root / "wt/pf/demo/t2"
+    target = {
+        "kind": "external", "repo": str(repo), "integration_worktree": str(int_wt),
+        "integration_branch": "pf/demo", "task_branch_prefix": "wt/pf/demo/",
+        "worktree_root": str(wt_root),
+    }
+    task = {
+        "id": "T2", "goal": "Extend dependency", "req": ["REQ-1"], "ac": ["AC-1-1"],
+        "scope": ["src/app.py", "src/cli.py"], "executor": "pi-worker-high",
+        "depends_on": ["T1"], "check": "true",
+    }
+    params = RunWorkerTaskInput(
+        workflow_id=wf_id, project="demo", segment=1, task=task, criteria=[],
+        spec_sha="a" * 40, target=target, base_commit=base,
+        dependency_branches=[dependency_branch],
+    )
+    starts: list[str] = []
+
+    def on_worker_send(hc: Any, pane: str, text: str) -> None:
+        assert (task_wt / "README.md").read_text() == "# Dependency documentation\n"
+        assert (task_wt / "src/app.py").read_text() == "VALUE = 10\n"
+        start = _git(task_wt, "rev-parse", "HEAD")
+        starts.append(start)
+        assert start != base
+        # --no-ff creates the dependency boundary even with a single dependency.
+        assert _git(task_wt, "rev-list", "--parents", "-n", "1", start).split()[1:] == [base, dependency_head]
+        prompt = (run_dir(wf_id, root=root) / "prompts/worker-T2_r1.md").read_text()
+        assert f"start commit after dependency merges: `{start}`" in prompt
+        (task_wt / "src/app.py").write_text("VALUE = 20\n")
+        (task_wt / "src/cli.py").write_text("from app import VALUE\n")
+        _git(task_wt, "add", "--", "src/app.py", "src/cli.py")
+        _git(task_wt, "commit", "-m", "T2 implementation")
+        result_path = results_dir(wf_id, root=root) / "worker-T2_r1.json"
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        result_path.write_text(json.dumps({
+            "summary": "선행 구현을 확장하고 검사를 마쳤습니다.",
+            "commits": [_git(task_wt, "rev-parse", "HEAD")],
+            "checks": [{"command": "true", "exit_code": 0}],
+            "needs_spec": False, "questions": [],
+        }))
+
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=on_worker_send)
+    first = await run_worker_task(params, hc=hc, root=root)
+    assert first["start_commit"] == starts[0]
+    assert first["scope_violations"] == []
+    assert first["changed_paths"] == ["src/app.py", "src/cli.py"]
+    assert first["commit_violations"] == []
+    inherited_claims = await verify_task_branch(
+        task_wt, base_commit=first["start_commit"],
+        claimed_commits=[dependency_head, first["start_commit"], *first["commits"]],
+        scope=task["scope"],
+    )
+    assert inherited_claims["missing_commits"] == [dependency_head, first["start_commit"]]
+
+    # Retry after worker completion: preserve both the boundary and every commit.
+    history = _git(task_wt, "rev-list", "HEAD")
+    retry_hc = fake_hc_cls()
+    retry = await run_worker_task(params, hc=retry_hc, root=root)
+    assert retry_hc.launched == []
+    assert retry_hc.sent == []
+    assert retry["start_commit"] == first["start_commit"]
+    assert retry["commits"] == first["commits"]
+    assert retry["changed_paths"] == first["changed_paths"]
+    assert _git(task_wt, "rev-list", "HEAD") == history
+
+    def on_review_send(hc: Any, pane: str, text: str) -> None:
+        patch = (run_dir(wf_id, root=root) / "diff_T2_r1.patch").read_text()
+        assert "README.md" not in patch
+        assert "-VALUE = 10" in patch
+        assert "+VALUE = 20" in patch
+        result_path = results_dir(wf_id, root=root) / "task_review-T2_r1.json"
+        result_path.write_text(json.dumps({
+            "summary": "선행 작업을 제외한 변경이 기준을 충족합니다.",
+            "verdict": "pass", "findings": [], "needs_spec": False, "questions": [],
+        }))
+
+    review_hc = fake_hc_cls(boot_status={"app": "claude-code", "state": "idle"}, on_send=on_review_send)
+    await run_task_review(RunTaskReviewInput(
+        workflow_id=wf_id, project="demo", segment=1, task=task, task_result=first,
+        criteria=[], checks=[], spec_sha="a" * 40,
+        integration_worktree=str(int_wt), base_commit=base,
+    ), hc=review_hc, root=root)
+
+    # T1 followed by T2 must merge cleanly, including T2's edit to T1's file.
+    integration_hc = fake_hc_cls()
+    integrated = await run_integrate({
+        "workflow_id": wf_id, "project": "demo", "segment": 1,
+        "target": target, "base_commit": base,
+        "plan": {"tasks": [task, {"id": "T1", "depends_on": []}]},
+        "tasks": {"T1": {"branch": dependency_branch}, "T2": first},
+    }, hc=integration_hc, root=root)
+    assert integrated["integrate_ok"] is True
+    assert integrated["integrate_conflicts"] == 0
+    assert [t["task_id"] for t in integrated["merged_tasks"]] == ["T1", "T2"]
+    assert integration_hc.launched == []
+    assert (int_wt / "src/app.py").read_text() == "VALUE = 20\n"
+    assert await is_worktree_clean(int_wt)
+
+
+@pytest.mark.asyncio
+async def test_dependency_preparation_reconciles_partial_and_completed_merges(
+    tmp_path: Path,
+) -> None:
+    repo, _, base = _init_target_repo(tmp_path)
+    branches = ["wt/pf/demo/t1", "wt/pf/demo/t2"]
+    for idx, branch in enumerate(branches):
+        wt = tmp_path / "worktrees" / branch
+        await ensure_task_worktree(repo, branch, wt, base)
+        (wt / f"part{idx}.py").write_text(f"PART = {idx}\n")
+        _git(wt, "add", "--", f"part{idx}.py")
+        _git(wt, "commit", "-m", f"dependency {idx}")
+    wt = tmp_path / "worktrees/wt/pf/demo/t3"
+    await ensure_task_worktree(repo, "wt/pf/demo/t3", wt, base)
+    # Crash after only the first merge: the next attempt must finish preparation.
+    _git(wt, "merge", "--no-ff", "--no-edit", branches[0])
+    partial = await head_commit(wt)
+    prepared = await prepare_task_dependencies(wt, base, branches)
+    start = prepared["start_commit"]
+    assert prepared["ok"] is True
+    assert start != partial
+    assert _git(wt, "rev-list", "--first-parent", "--count", f"{base}..HEAD") == "2"
+    assert await prepare_task_dependencies(wt, base, branches) == prepared
+    assert await head_commit(wt) == start
+    assert (wt / "part0.py").exists() and (wt / "part1.py").exists()
