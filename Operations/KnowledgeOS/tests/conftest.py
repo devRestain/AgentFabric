@@ -395,6 +395,7 @@ def make_kos(tmp_path: Path, vault: VaultBuilder, clock: FakeClock, runner: Scri
     def factory(**overrides: Any) -> Kos:
         role_runner = overrides.pop("runner", runner)
         notifier = overrides.pop("notifier", None)
+        before_work = overrides.pop("before_work", None)
         capability_settings = dict(overrides.pop("settings", {}))
         capability_settings["runtime"] = {**temporal_settings, **capability_settings.get("runtime", {})}
         capability_settings["C7"] = {"scheduler_enabled": False, **capability_settings.get("C7", {})}
@@ -406,7 +407,8 @@ def make_kos(tmp_path: Path, vault: VaultBuilder, clock: FakeClock, runner: Scri
             "settings": capability_settings,
             **overrides,
         }
-        owner = Owner(OwnerConfig(**settings), runner=role_runner, clock=clock, notifier=notifier)
+        owner = Owner(OwnerConfig(**settings), runner=role_runner, clock=clock, notifier=notifier,
+                      before_work=before_work)
         kos = Kos(owner, create_server(owner, port=0).start(), vault, clock, role_runner)
         started.append(kos)
         return kos

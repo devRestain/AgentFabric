@@ -78,7 +78,10 @@ def host_start(tmp_path, monkeypatch):
     class OwnerReached(Exception):
         pass
 
+    owners = []
+
     def reached(*args, **kwargs):
+        owners.append(kwargs)
         with calls_file.open("a") as stream:
             stream.write(json.dumps(["Owner"]) + "\n")
         raise OwnerReached
@@ -99,8 +102,11 @@ def host_start(tmp_path, monkeypatch):
             cli.main(args)
         return [json.loads(line) for line in calls_file.read_text().splitlines()]
 
+    def calls():
+        return [json.loads(line) for line in calls_file.read_text().splitlines()] if calls_file.exists() else []
+
     yield SimpleNamespace(run=run, target=target, service=service, binary_dir=binary_dir,
-                          port=port, activate=activate_on_start)
+                          port=port, activate=activate_on_start, owners=owners, calls=calls)
     for thread in threads:
         thread.join(timeout=3)
     controller.close()
@@ -110,6 +116,39 @@ def host_start(tmp_path, monkeypatch):
 def test_SUR_6_open_temporal_port_skips_all_host_commands(host_start):
     host_start.target.listen()
     assert host_start.run() == [["Owner"]]
+
+
+def test_SUR_11_vm_clock_aligns_before_the_first_work_after_each_suspend(host_start, monkeypatch, capsys):
+    monkeypatch.setenv("HOST_TEST_SKIP_LISTEN", "1")
+    readings = iter([100.0, 100.4, 160.0, 220.0, 220.0, 220.0])
+    align = host_temporal.HostClockSync(host_start.service, suspended=lambda: next(readings))
+    syncs = lambda: [call for call in host_start.calls() if call == ["service.py", "sync-clock"]]  # noqa: E731
+    align()  # first Work after Owner start
+    align()  # no suspend since: nothing to do
+    assert len(syncs()) == 1
+    align()  # suspended for a minute
+    assert len(syncs()) == 2
+    monkeypatch.setenv("HOST_TEST_SERVICE_PY", "2")
+    align()  # alignment fails: logged, the Work still starts
+    assert "sync-clock" in capsys.readouterr().err
+    monkeypatch.setenv("HOST_TEST_SERVICE_PY", "0")
+    align()  # not aligned yet: retried before the next Work
+    align()
+    assert len(syncs()) == 4
+
+
+def test_SUR_11_serve_aligns_the_clock_only_for_an_installed_loopback_host_temporal(host_start):
+    host_start.target.listen()
+    host_start.run()
+    assert isinstance(host_start.owners[-1]["before_work"], host_temporal.HostClockSync)
+    host_start.run(flag=False)
+    assert host_start.owners[-1]["before_work"] is None
+    host_start.run(address="temporal.example:7233")
+    assert host_start.owners[-1]["before_work"] is None
+    host_start.service.unlink()
+    host_start.run()
+    assert host_start.owners[-1]["before_work"] is None
+    assert not [call for call in host_start.calls() if call[:2] == ["service.py", "sync-clock"]]
 
 
 def test_SUR_6_closed_port_starts_colima_then_temporal_before_owner(host_start, monkeypatch):

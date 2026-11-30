@@ -500,11 +500,14 @@ class Owner:
         runner: RoleRunner | None = None,
         clock: Clock | None = None,
         notifier: Callable[[dict[str, Any]], Any] | None = None,
+        before_work: Callable[[], Any] | None = None,
     ):
         self.config = config
         self.runner = runner
         self.clock = clock or Clock()
         self.notifier = notifier
+        # Runs before any Workflow starts or resumes, e.g. Host Temporal clock alignment.
+        self.before_work = before_work
         self.identity = implementation_identity()
         self.store = Store(config.state)
         config.runtime.mkdir(parents=True, exist_ok=True)

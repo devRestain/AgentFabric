@@ -16,6 +16,15 @@ def awake_clock() -> float:
     return time.monotonic()
 
 
+def suspended_seconds() -> float:
+    """Total seconds this host has spent suspended since boot; 0.0 where the OS cannot tell."""
+    if sys.platform.startswith("linux"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
+    if sys.platform == "darwin":
+        return time.clock_gettime(time.CLOCK_MONOTONIC) - time.monotonic()
+    return 0.0
+
+
 class DispatchFenced(RuntimeError):
     """The current generation's Activity may no longer dispatch or commit."""
 

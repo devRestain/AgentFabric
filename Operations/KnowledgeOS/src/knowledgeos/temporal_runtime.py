@@ -211,10 +211,17 @@ class TemporalRuntime:
             handle = self.client.get_workflow_handle(workflow_id)
         return await handle.result()
 
+    def _before_start(self) -> None:
+        # Blocking host work (VM clock alignment) runs on the caller's thread, never the SDK loop.
+        if self.owner.before_work is not None:
+            self.owner.before_work()
+
     def run(self, work_id: str, request_id: str | None, actor: str | None) -> Done:
+        self._before_start()
         return Done(**self._call(self._run(self.payload(work_id, request_id, actor))))
 
     def action(self, payload: dict[str, Any]) -> Done:
+        self._before_start()
         return Done(**self._call(self._run(payload, action=True)))
 
     async def _cancel(self, work_id: str) -> None:

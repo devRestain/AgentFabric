@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/host_temporal.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>8e378b45bda9c16947438338c496fcdf3b449c73444eb4c80e158227f60275bf</code></p><pre><code>&quot;&quot;&quot;Opt-in Host Temporal startup for the Owner&#x27;s LaunchAgent path.&quot;&quot;&quot;
+<p>SHA-256 <code>b4f7be45cef88deb6fd53c347c13431a0c4787fb569daa6dd770bfc35b43289c</code></p><pre><code>&quot;&quot;&quot;Opt-in Host Temporal startup and clock alignment for the Owner&#x27;s LaunchAgent path.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -13,26 +13,33 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import runtime_clock
 from .config import OwnerConfig
+
+# A host suspend longer than this since the last alignment triggers a new one before the next Work.
+SUSPEND_RESYNC_SECONDS = 1.0
+CLOCK_SYNC_TIMEOUT_SECONDS = 60.0
 
 
 def _report(message: str) -&gt; None:
     print(f&quot;knowledgeos host temporal: {message}&quot;, file=sys.stderr, flush=True)
 
 
-def _run(argv: list[str], timeout: float) -&gt; bool:
+def _run(argv: list[str], timeout: float) -&gt; subprocess.CompletedProcess[str] | None:
     try:
-        subprocess.run(argv, check=True, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as error:
         detail = str(error)
         if isinstance(error, subprocess.CalledProcessError):
             detail += &quot;: &quot; + (error.stderr or error.stdout or &quot;&quot;).strip()
         _report(f&quot;{shlex.join(argv)}: {detail}&quot;)
-        return False
-    return True
+        return None
 
 
 def _listening(host: str, port: int) -&gt; bool:
@@ -43,20 +50,31 @@ def _listening(host: str, port: int) -&gt; bool:
         return False
 
 
-def start_host_temporal(config: OwnerConfig) -&gt; None:
-    &quot;&quot;&quot;Best effort only: failures remain visible and never replace Owner diagnostics.&quot;&quot;&quot;
+def _loopback(config: OwnerConfig) -&gt; tuple[str, int] | None:
     address = config.settings.get(&quot;runtime&quot;, {}).get(&quot;address&quot;, &quot;127.0.0.1:7233&quot;)
     try:
         target = urlsplit(&quot;//&quot; + address)
         host, port = target.hostname, target.port or 7233
-        if host not in (&quot;127.0.0.1&quot;, &quot;localhost&quot;, &quot;::1&quot;):
-            return
     except (TypeError, ValueError) as error:
         _report(f&quot;cannot parse runtime address {address!r}: {error}&quot;)
+        return None
+    return (host, port) if host in (&quot;127.0.0.1&quot;, &quot;localhost&quot;, &quot;::1&quot;) else None
+
+
+def _service(config: OwnerConfig) -&gt; Path:
+    return config.root.parents[1] / &quot;Runtimes&quot; / &quot;Temporal-runtime&quot; / &quot;service.py&quot;
+
+
+def start_host_temporal(config: OwnerConfig) -&gt; None:
+    &quot;&quot;&quot;Best effort only: failures remain visible and never replace Owner diagnostics.&quot;&quot;&quot;
+    loopback = _loopback(config)
+    if loopback is None:
         return
+    host, port = loopback
+    address = f&quot;{host}:{port}&quot;
     if _listening(host, port):
         return
-    service = config.root.parents[1] / &quot;Runtimes&quot; / &quot;Temporal-runtime&quot; / &quot;service.py&quot;
+    service = _service(config)
     if not service.is_file():
         _report(f&quot;{service} is not installed; continuing without Host Temporal startup&quot;)
         return
@@ -75,4 +93,39 @@ def start_host_temporal(config: OwnerConfig) -&gt; None:
         if remaining &lt;= 0:
             _report(f&quot;{address} is still not listening after Host Temporal start; continuing to Owner&quot;)
             return
-        time.sleep(min(0.1, remaining))</code></pre></main></body></html>
+        time.sleep(min(0.1, remaining))
+
+
+class HostClockSync:
+    &quot;&quot;&quot;Align the Host Temporal VM clock before the first Work after each host suspend.
+
+    A Docker VM pauses with host sleep and resumes behind; Temporal would stamp a new Work&#x27;s
+    Activities with that stale clock and time them out when the VM&#x27;s own NTP later catches up.
+    Failures are logged and the Work still starts; runtime recovery settles any resulting timeout.
+    &quot;&quot;&quot;
+
+    def __init__(self, service: Path, suspended: Callable[[], float] = runtime_clock.suspended_seconds):
+        self.service = service
+        self.suspended = suspended
+        self._lock = threading.Lock()
+        self._aligned_at: float | None = None
+
+    def __call__(self) -&gt; None:
+        with self._lock:
+            suspended = self.suspended()
+            if self._aligned_at is not None and suspended - self._aligned_at &lt; SUSPEND_RESYNC_SECONDS:
+                return
+            result = _run([sys.executable, str(self.service), &quot;sync-clock&quot;], timeout=CLOCK_SYNC_TIMEOUT_SECONDS)
+            if result is None:
+                return  # not aligned: the next Work tries again
+            if result.stdout.strip():
+                _report(result.stdout.strip())
+            self._aligned_at = suspended
+
+
+def host_clock_sync(config: OwnerConfig) -&gt; HostClockSync | None:
+    &quot;&quot;&quot;The pre-Work clock alignment for a loopback Host Temporal, if its service is installed.&quot;&quot;&quot;
+    service = _service(config)
+    if _loopback(config) is None or not service.is_file():
+        return None
+    return HostClockSync(service)</code></pre></main></body></html>

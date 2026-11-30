@@ -7,10 +7,20 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 DIRECTORY = Path(__file__).absolute().parent
 MARKER = ".host-provision.json"
+# Docker on macOS runs in a VM that pauses with host sleep and resumes minutes behind until its
+# own NTP poll; Temporal timers then expire on the late correction. Align it to the host first.
+CLOCK_TOLERANCE_SECONDS = 0.5
+CLOCK_SAMPLES = 3
+# Runs in a throwaway container with only CAP_SYS_TIME; the VM kernel clock is shared by all
+# containers. The delta is applied to the guest's own reading, so container start-up latency
+# does not enter the result.
+CLOCK_STEP = ('now=$(date +%s.%N); date -u -s "@$(awk -v n="$now" -v d="$AF_CLOCK_DELTA" '
+              "'BEGIN{printf \"%.6f\", n + d}')\" >/dev/null")
 
 
 def safe(path, directory):
@@ -65,6 +75,39 @@ def frontend_port(value):
     return port
 
 
+def sync_clock(compose, env, platform=sys.platform):
+    """Step the Docker VM clock to this host's clock when they differ beyond the tolerance."""
+    if platform != "darwin":
+        print("Clock: Docker shares this host's kernel clock; nothing to align")
+        return
+
+    def offset():
+        samples = []
+        for _ in range(CLOCK_SAMPLES):
+            before = time.time()
+            guest = float(compose("exec", "-T", "postgres", "date", "+%s.%N", capture=True))
+            after = time.time()
+            samples.append((after - before, guest - (before + after) / 2))
+        return min(samples)[1]  # the shortest round trip bounds the reading error best
+
+    measured = offset()
+    if abs(measured) <= CLOCK_TOLERANCE_SECONDS:
+        print(f"Clock: Docker VM within {measured:+.3f}s of host; unchanged")
+        return
+    image = next((line for line in compose("config", "--images", capture=True).splitlines()
+                  if line.startswith("postgres:")), None)
+    if image is None:
+        raise ValueError("Temporal recipe declares no postgres image to step the clock with")
+    subprocess.run(["docker", "run", "--rm", "--pull", "never", "--network", "none",
+                    "--cap-add", "SYS_TIME", "--entrypoint", "sh",
+                    "--env", f"AF_CLOCK_DELTA={-measured:.6f}", image, "-c", CLOCK_STEP],
+                   env=env, cwd=DIRECTORY, check=True, text=True, stdout=subprocess.DEVNULL)
+    residual = offset()
+    print(f"Clock: Docker VM was {measured:+.3f}s from host; stepped; residual {residual:+.3f}s")
+    if abs(residual) > CLOCK_TOLERANCE_SECONDS:
+        raise ValueError(f"Docker VM clock still differs from host by {residual:+.3f}s")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -73,6 +116,7 @@ def main():
                        help="Host loopback frontend port (default: 7233)")
     for action in ("stop", "status", "pull"):
         actions.add_parser(action)
+    actions.add_parser("sync-clock", help="Align the Docker VM clock with this host (macOS only)")
     args = parser.parse_args()
     command, env, project = configuration(getattr(args, "port", 7233))
 
@@ -100,6 +144,8 @@ def main():
             print("Loopback endpoint: not running (start defaults to 127.0.0.1:7233)")
         print("No Operation namespaces are created; namespace provisioning is Operation-owned.")
         compose("--profile", "schema", "ps", "--all")
+    elif args.action == "sync-clock":
+        sync_clock(compose, env)
     else:
         compose("up", "--detach", "--wait", "--wait-timeout", "180", "postgres")
         for database in ("temporal", "temporal_visibility"):

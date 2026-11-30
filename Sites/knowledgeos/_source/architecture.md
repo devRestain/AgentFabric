@@ -100,7 +100,20 @@ Activity 기본 제한은 120초이며 `settings.runtime.activity_timeout_second
 
 이처럼 늦은 실행의 쓰기를 막는 유효성 검사를 **fence**라고 부릅니다. 로컬 시계만으로 서버의 시간 초과를 모두 알 수는 없습니다. 따라서 반영·효과 경계에서는 **정확한 namespace·Workflow ID·run ID의 Activity ID와 attempt가 서버에서 아직 `STARTED`인지**도 짧은 제한 시간 안에 조회합니다. 서버 확인이 실패하거나 늦거나 신원이 다르면 쓰기를 허용하지 않는 방식으로 닫힙니다. 임베딩 응답처럼 오래 걸릴 수 있는 처리 뒤와 색인 저장·알림 발송 직전에도 다시 검사합니다. 현재 세대의 실행이 차단되면 결과 없는 `fenced` 영수증에 시각과 이유를 남기고, 이미 교체된 세대의 실행은 그 영수증조차 쓸 수 없습니다([[RUN-5]]).
 
-이는 heartbeat도, 서버 검사와 Vault·색인 쓰기를 한 거래로 묶는 원자적 임대도 아닙니다. **검사가 끝난 직후부터 실제 쓰기 사이의 경합은 남으며, 이미 외부로 발송한 알림은 회수할 수 없습니다.** heartbeat와 macOS 절전 방지는 별도 이슈 #12 범위이고, 이 구현이 운영 Mac의 절전·복귀에서 검증되었다는 뜻은 아닙니다([[status]]).
+이는 heartbeat도, 서버 검사와 Vault·색인 쓰기를 한 거래로 묶는 원자적 임대도 아닙니다. **검사가 끝난 직후부터 실제 쓰기 사이의 경합은 남으며, 이미 외부로 발송한 알림은 회수할 수 없습니다.** heartbeat와 배터리 절전 중 예약 작업 미루기는 보류된 상태입니다([[status]]).
+
+### Work를 시작하기 전에 Temporal 서버 시계를 맞추는 방법
+
+Activity 제한 시간은 워커 쪽에서는 위의 절전 포함 시계로 재지만, **실제로 시간 초과를 선언하는 쪽은 Temporal 서버**입니다. Mac에서 Host Temporal은 Colima의 Docker VM 안에서 돌고, 이 VM은 Mac이 잠들면 함께 멈췄다가 깨어난 뒤 잠든 시간만큼 늦은 시계로 다시 움직입니다. 그 상태에서 시작한 Activity는 늦은 시각으로 기록되고, 나중에 VM의 NTP가 시계를 한 번에 앞으로 당기는 순간 실제 실행 시간과 무관하게 제한 시간이 지난 것으로 판정됩니다.
+
+그래서 `serve --start-host-temporal`로 켠 Owner는 Workflow를 시작하거나 이어 가기 직전에, 호출한 스레드에서(Temporal SDK의 이벤트 루프가 아닌 곳에서) Host 명령 `Runtimes/Temporal-runtime/service.py sync-clock`을 실행합니다([`host_temporal.py`](src/knowledgeos/host_temporal.py), [`temporal_runtime.py`](src/knowledgeos/temporal_runtime.py)).
+
+- **언제**: Owner를 켠 뒤 첫 Work에서 한 번, 그 뒤에는 Mac이 1초 이상 더 잠들었던 경우에만 다시 실행합니다. 잠든 시간은 `runtime_clock.suspended_seconds()`로 잽니다. Darwin에서는 절전 시간이 포함되는 `CLOCK_MONOTONIC`과 절전 시간이 빠지는 `time.monotonic()`의 차이, Linux에서는 `CLOCK_BOOTTIME`과 `CLOCK_MONOTONIC`의 차이입니다.
+- **무엇을 하나**: Host 명령이 실행 중인 PostgreSQL 컨테이너로 VM 시계를 세 번 읽어 Mac 시계와 비교합니다. 차이가 0.5초 이하면 아무것도 바꾸지 않습니다. 그보다 크면 고정된 PostgreSQL 이미지로 만든 일회용 컨테이너(`CAP_SYS_TIME`만 부여, 네트워크 없음, 이미지 내려받기 없음)에서 VM 시계를 Mac 시각으로 옮기고, 다시 읽어 차이가 0.5초 안인지 확인합니다. macOS가 아니면 Docker가 호스트 시계를 그대로 쓰므로 아무것도 하지 않습니다.
+- **실패하면**: 오류를 Owner 로그(stderr)에 남기고 Work는 그대로 시작합니다. 맞추지 못한 상태로 기록되므로 다음 Work 직전에 다시 시도합니다. 여러 Work가 동시에 시작돼도 맞추기는 한 번에 하나씩만 실행됩니다.
+- **적용되지 않는 경우**: 플래그 없이 켠 `serve`, loopback이 아닌 Temporal 주소, Host Temporal 서비스가 설치되지 않은 경우에는 맞추기를 하지 않습니다([[SUR-11]]).
+
+Work 실행 도중에 Mac이 실제로 잠들면 그 시간만큼 실제로 흐른 것이므로 시간 초과가 날 수 있습니다. 이 경우는 위의 복구와 fence가 정산합니다.
 
 ## 실제 Hermes Profile 목록
 

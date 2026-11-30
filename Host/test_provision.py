@@ -168,6 +168,58 @@ class HostProvisionTest(unittest.TestCase):
                 self.assertIn("private network: test_private", output.getvalue())
                 self.assertIn("No Operation namespaces are created", output.getvalue())
 
+    def _sync_clock(self, guest_offsets, platform="darwin"):
+        """Run sync_clock against a fake compose whose guest clock reads host time + offset."""
+        service = _load_module("temporal_clock", HOST_DIR / "temporal/service.py")
+        offsets = iter(guest_offsets)
+        calls = []
+
+        def compose(*arguments, capture=False):
+            calls.append(arguments)
+            if arguments[0] == "exec":
+                return f"{service.time.time() + next(offsets):.6f}"
+            if arguments[:2] == ("config", "--images"):
+                return "postgres:16@sha256:abc\ntemporalio/server:1@sha256:def"
+            raise AssertionError(arguments)
+
+        output = io.StringIO()
+        with mock.patch.object(service.subprocess, "run") as run, contextlib.redirect_stdout(output):
+            try:
+                service.sync_clock(compose, {"AF_TEMPORAL_PORT": "7233"}, platform=platform)
+                error = None
+            except ValueError as raised:
+                error = raised
+        return run, calls, output.getvalue(), error
+
+    def test_sync_clock_steps_a_lagging_docker_vm_to_the_host(self):
+        run, calls, output, error = self._sync_clock([-932.0] * 3 + [0.01] * 3)
+        self.assertIsNone(error)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:2], ["docker", "run"])
+        for flag in (["--pull", "never"], ["--network", "none"], ["--cap-add", "SYS_TIME"]):
+            self.assertIn(flag, [argv[i:i + 2] for i in range(len(argv) - 1)])
+        self.assertIn("postgres:16@sha256:abc", argv)
+        delta = float(next(a for a in argv if a.startswith("AF_CLOCK_DELTA=")).split("=")[1])
+        self.assertAlmostEqual(delta, 932.0, delta=0.1)
+        self.assertNotIn("--privileged", argv)
+        self.assertEqual(sum(c[0] == "exec" for c in calls), 6)
+        self.assertIn("residual", output)
+
+    def test_sync_clock_leaves_an_aligned_clock_and_other_platforms_alone(self):
+        run, calls, output, error = self._sync_clock([0.2] * 3)
+        self.assertIsNone(error)
+        run.assert_not_called()
+        self.assertIn("unchanged", output)
+        run, calls, output, error = self._sync_clock([], platform="linux")
+        self.assertIsNone(error)
+        run.assert_not_called()
+        self.assertEqual(calls, [])
+
+    def test_sync_clock_fails_when_the_step_does_not_take(self):
+        run, _, _, error = self._sync_clock([-60.0] * 3 + [-59.0] * 3)
+        run.assert_called_once()
+        self.assertIsInstance(error, ValueError)
+
     def test_changed_temporal_recipe_refuses_existing_install(self):
         result = self._run_provision("--prepare", "--component", "temporal")
         self.assertEqual(result.returncode, 0, msg=result.stderr)
