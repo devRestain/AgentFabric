@@ -73,7 +73,7 @@ commits `<project>/levels/L<n>.md` with the result and digest. When a level
 `productforge-interview` skill's steering path and waits. The Dialogue pane
 explains the draft in Korean, takes the user's direction and writes
 `<project>/steering/S-<n>.md` with `level`, the user's words verbatim and
-`next: advance|repeat|stop`. The next round must apply every steering record
+`next: advance|repeat|finish` (`finish` goes to the macro review and the spec PR). The next round must apply every steering record
 of the project and the round reviewer checks that it did. Parallel rounds are
 allowed only at level 2 and only along section boundaries the user accepted in
 the skeleton; the macro review then reviews the whole. A small new project may
