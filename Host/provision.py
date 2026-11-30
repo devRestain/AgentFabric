@@ -1,4 +1,4 @@
-"""Host provisioning for shared Temporal and scoped Hermes. No service is started by installation."""
+"""Host provisioning for shared Temporal, scoped Hermes, and Discord notify transport. No service is started by installation."""
 from __future__ import annotations
 
 import argparse
@@ -10,12 +10,13 @@ import platform
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from hermes_env import hermes_environment, state_directory
+from hermes_env import hermes_environment
 
 HERMES_COMMIT = "bf0203a794a07aac3ff764972ab9087baa4e4f4e"
 HERMES_REPOSITORY = "https://github.com/NousResearch/hermes-agent.git"
@@ -23,7 +24,23 @@ ASSETS = Path(__file__).absolute().parent
 REPO_ROOT = ASSETS.parent
 MARKER = ".host-provision.json"
 OWNER = "AgentFabric Host provisioning"
+COMPONENTS = ("temporal", "hermes", "notify")
+RUNTIME_DIRECTORIES = {
+    "temporal": "Runtimes/Temporal-runtime",
+    "hermes": "Runtimes/Hermes-runtime",
+    "notify": "Runtimes/Notify-runtime",
+}
+STATE_DIRECTORIES = {
+    "temporal": "States/System/Temporal",
+    "hermes": "States/System/Hermes",
+    "notify": "States/System/Notify",
+}
 TEMPORAL_FILES = ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", "service.py")
+NOTIFY_FILES = ("notify.py",)
+
+
+def state_directory(component, target):
+    return target.parents[1] / STATE_DIRECTORIES[component]
 
 
 def fail(message):
@@ -84,6 +101,8 @@ def git_output(source, *args, env=None):
 def generated_files(component, target):
     if component == "temporal":
         return {name: (ASSETS / "temporal" / name).read_bytes() for name in TEMPORAL_FILES}
+    if component == "notify":
+        return {name: (ASSETS / "notify" / name).read_bytes() for name in NOTIFY_FILES}
     # Resolve the wrapper relative to itself, not the caller's cwd; paths may contain spaces.
     wrapper = """#!/bin/sh
 set -eu
@@ -148,6 +167,11 @@ def preflight(component, target, identity, files):
                 fail(f"Credentials must be private (chmod 600): {credentials}")
         elif (private / "postgres").exists() and any((private / "postgres").iterdir()):
             fail("Database exists without its original credentials; refuse automatic recovery")
+    elif component == "notify":
+        bots = state / "bots"
+        safe_path(bots)
+        if bots.exists() and stat.S_IMODE(bots.stat().st_mode) != 0o700:
+            fail(f"Notify bots directory must be private (chmod 700): {bots}")
     else:
         for name in ("hermes-agent", "tools", "cache", "bootstrap-python"):
             safe_path(target / name)
@@ -173,6 +197,8 @@ def preflight(component, target, identity, files):
 
 def prerequisites(components):
     for component in components:
+        if component == "notify":
+            continue
         required = ("docker",) if component == "temporal" else ("git", "tar")
         for executable in required:
             if not shutil.which(executable):
@@ -218,15 +244,15 @@ def install_hermes(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--component", choices=("all", "temporal", "hermes"), default="all")
+    parser.add_argument("--component", choices=("all", *COMPONENTS), default="all")
     parser.add_argument("--prepare", action="store_true", help="Materialize private recipes only; no Docker/network/install")
     parser.add_argument("--plan", action="store_true", help="Read-only preflight and readable plan; no dependencies needed")
     args = parser.parse_args()
     root = validate_repo_root(REPO_ROOT)
-    components = ("temporal", "hermes") if args.component == "all" else (args.component,)
+    components = COMPONENTS if args.component == "all" else (args.component,)
     selected = []
     for component in components:
-        target = root / ("Runtimes/Temporal-runtime" if component == "temporal" else "Runtimes/Hermes-runtime")
+        target = root / RUNTIME_DIRECTORIES[component]
         files = generated_files(component, target)
         identity = receipt(component, root, files)
         preflight(component, target, identity, files)
@@ -255,6 +281,9 @@ def main():
             create_file(state / "credentials.json", (json.dumps({"password": secrets.token_hex(32)}) + "\n").encode())
             (state / "postgres").mkdir(mode=0o700, exist_ok=True)
             print("Temporal control: python3 " + shlex.quote(str(target / "service.py")) + " {start|stop|status}")
+        elif component == "notify":
+            (state / "bots").mkdir(mode=0o700, exist_ok=True)
+            print("Notify CLI: python3 " + shlex.quote(str(target / "notify.py")) + " {send|status}")
         else:
             create_file(state / "config.yaml", b"cli:\n  expose_on_path: false\n")
             print("Hermes CLI: " + shlex.quote(str(target / "bin/hermes")))
@@ -262,8 +291,9 @@ def main():
             continue
         if component == "temporal":
             run([sys.executable, "-B", target / "service.py", "pull"])
-        else:
+        elif component == "hermes":
             install_hermes(target)
+        # notify performs no network call and starts nothing; materialization completes install.
         create_file(target / ".installed", b"complete\n")
 
 
