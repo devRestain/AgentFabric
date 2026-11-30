@@ -16,7 +16,9 @@
 - Keep one Manager, the Hermes profile `blacksmith`, per machine with one named session per project; run projects one at a time.
 - Derive the mode (INTERVIEW, SPEC, PENDING, BUILD) from `Vaults/Specs` and PR state; never keep it only in a conversation.
 - Keep loops, retries, budgets and waits in Temporal Workflows over registered `temporalio-langgraph` graphs with the in-memory checkpointer only; the Manager selects graphs and writes dispatch plans as data and never runs a loop itself.
-- Keep provider roles fixed: Opus 5.5 interviews and macro-reviews, Neon writes specs, Codex finds issues, Sonnet 5.5 reviews each round, `pi-worker` variants implement; System 1 nodes classify, summarize and repair formats and never decide a gate.
+- Keep provider roles fixed: Opus 5.5 interviews and macro-reviews, Neon writes specs, Codex finds issues, Sonnet 5.5 reviews each round, `pi-worker` variants implement; System 1 nodes (TypeSafe System One, registry entry `system1` in `config/executors.json`) classify, summarize and repair formats and never decide a gate.
+- Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600), written by `python -m productforge.system_one set-key`; never in env files, tracked files, logs or reports. `.agents/skills/typesafe-ai/` is the vendored official TypeSafe skill (typesafe-ai/skills v0.6.2); update it only by replacing the whole directory.
+- Keep Discord notice wording in `config/notice-templates.ko.json`; code passes values, never display text.
 - Run every provider as an interactive hc pane launched with `--no-notify --outlive-parent`, a deterministic name and a fresh session; collect results with `hc wait` and validated result files; reconcile before any relaunch.
 - Run `blacksmith` with `display.busy_input_mode: steer`; send slash commands with `hc keys`.
 - Submit a spec for approval only through the readiness gate in `SPEC.md`; never approve, merge, or write an approval as the machine account.

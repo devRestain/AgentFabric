@@ -29,7 +29,7 @@ herdr-core (`hc`) panes, and reporting verified state.
   - Atomic round reviewer: Claude Sonnet 5.5 (interactive pane)
   - Implementer: registered `pi-worker` template variants / effort tiers
     (interactive panes)
-  - System 1: small model via the owner's jev API key as graph nodes
+  - System 1: TypeSafe System One (Jev) via the owner's API key as graph nodes
     (classify, summarize, repair formats; never decides a gate)
   - A reviewer never reviews its own output; every provider node runs in a
     fresh pane.
