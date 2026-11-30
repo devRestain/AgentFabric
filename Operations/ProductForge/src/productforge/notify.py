@@ -155,6 +155,8 @@ async def deliver_notice(
         "status": notice.status,
         "verdict": notice.verdict,
         "detail": notice.detail,
+        "summary": notice.summary,
+        "text": rendered,
         "attempt": attempt,
         "ts": _utc_now(),
     }
