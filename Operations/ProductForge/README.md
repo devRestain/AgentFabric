@@ -1,0 +1,37 @@
+# ProductForge
+
+ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 그 명세를 **검증된 구현**으로 옮기는 기획·구현 에이전트 workflow Operation이다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있다. 지금은 **계획 단계**다. 명세와 결정, 사전 실험 결과만 있고 실행할 수 있는 구현·Runtime·서비스는 없다.
+
+## 어떻게 일하는가
+
+사용자는 Herdr App(모바일 포함)에서 에이전트와 대화하는 것으로 모든 조작을 하고, 승인만 GitHub에서 사람 계정으로 한다. Hermes profile `blacksmith`가 운영 관리자(Manager)로서 작업의 단계(Mode)를 판단하고, 고정된 작은 작업 그래프를 시작·배치한다. 그래프의 반복·재시도·대기는 Temporal이 책임진다.
+
+| Mode | 언제 | 하는 일 |
+|---|---|---|
+| INTERVIEW | 막혀 있는(blocking) 질문이 남아 있을 때 | Opus 5.5 창이 사용자와 직접 대화해 결정을 기록 |
+| SPEC | 질문이 없고 명세를 아직 제출하지 않았을 때 | Neon 작성 → Codex 이슈 발견 → Neon 수정 → Sonnet 검토 루프, 통합 후 Opus 거시 검토, 명세 PR |
+| PENDING | 명세 PR이 승인되지 않았을 때 | 아무것도 실행하지 않고 기다림(기간 제한 없음) |
+| BUILD | 승인된 명세의 정확한 commit을 지정해 구현을 요청했을 때 | `pi-worker`들에게 작업을 나눠 구현, 통합, 검토, 평가 |
+
+각 단계 진행 상황은 ProductForge 전용 Discord bot이 알리기만 하고, 조작은 하지 않는다. 자세한 동작과 규칙은 [SPEC.md](SPEC.md)에 있다.
+
+## 구성 요소와 소유
+
+- **명세 저장소**: `Vaults/Specs` — 별도 Git 저장소. 프로젝트마다 `spec/`, `questions/`, `decisions/`, `STATUS.md`를 두고, 명세 PR은 이 저장소의 `main`으로 올린다.
+- **실행**: Host가 설치한 공유 Temporal(loopback) 위에서 `temporalio-langgraph` 그래프가 돈다. 각 모델은 hc가 띄운 interactive 창에서 일한다.
+- **기록**: 실행 기록과 알림 대기열은 `States/Operations/productforge/`에 둔다. Temporal 실행 이력은 별도다.
+- **Git**: ProductForge 자체는 `dev/productforge` stream에서 개발한다. 대상이 AgentFabric Operation이면 그 Operation의 stream과 `branch-flow`를, 외부 프로그램이면 그 저장소의 규칙을 따른다.
+
+## 지금 할 수 있는 것
+
+실행할 명령이나 화면은 없다. 다음이 준비되어야 첫 기능이 동작한다: `Vaults/Specs` 저장소와 승인 규칙, `spec-git` skill, `blacksmith` profile, ProductForge Temporal namespace와 Worker, Host Discord 알림 transport와 bot. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
+
+사전 실험 결과(interactive 모델 창의 상태 보고, Temporal 위 루프의 장애 복구, Hermes·hc 알림 동작)는 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md)에 정리했다. 이는 ProductForge 구현이 동작한다는 증거가 아니다.
+
+## 문서
+
+- 동작 명세: [SPEC.md](SPEC.md)
+- 작업 지침: [AGENTS.md](AGENTS.md)
+- 진행·계획·증거의 유일한 원장: [PROJECT_STATE.md](PROJECT_STATE.md)
+- 정확한 Core pin: [config/core-adoption.json](config/core-adoption.json)
+- 설명 페이지: `/productforge/`, `/productforge/wiki/` (원고는 `Sites/productforge/_source/`)

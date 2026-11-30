@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "files": {
+    "productforge/index.html": {
+      "owner": "productforge",
+      "sha256": "73a0f3016d05061e7b9538398272c06af9ea78ae14f2002af3bccdac352a0320"
+    },
+    "productforge/source/AGENTS.md.html": {
+      "owner": "productforge",
+      "sha256": "6b0ea4a4ffb4c75db7d6a84d04a5f3aee4e1da6511ae8b72731031511bfa4ad0"
+    },
+    "productforge/source/PROJECT_STATE.md.html": {
+      "owner": "productforge",
+      "sha256": "b26a244439f1d9dfffc654a51308276101d03688de26fb57fef240cb90873a61"
+    },
+    "productforge/source/README.md.html": {
+      "owner": "productforge",
+      "sha256": "d3a925c93694d40c945e4790967631c4935cf0f9dc1c15922bd26310b8d9a67d"
+    },
+    "productforge/source/SPEC.md.html": {
+      "owner": "productforge",
+      "sha256": "dda6de071ad70123be64fb9d2acf8c6fa8a49305cbac0b9787705cf3e58ee77b"
+    },
+    "productforge/source/docs/evidence/2026-11-30-feasibility.md.html": {
+      "owner": "productforge",
+      "sha256": "46c9c57bf3b74f10295a802a8e8a8fbf871fe8b29a2fece752a33130c04391fb"
+    },
+    "productforge/wiki/assets/search-index.js": {
+      "owner": "productforge",
+      "sha256": "d4c4ac33d59a371cec236f5454ac555739710fe3640f21294168dffbd8d7ffa6"
+    },
+    "productforge/wiki/assets/wiki.css": {
+      "owner": "productforge",
+      "sha256": "cbb72c4d5e99ed127cfdb441acf0e6930b6d010951d4ab77d5406bc041e08aee"
+    },
+    "productforge/wiki/assets/wiki.js": {
+      "owner": "productforge",
+      "sha256": "3172997cebab4727dbc6f81e4c9949c773ce56c57d492ff07223be7a6b60deed"
+    },
+    "productforge/wiki/index.html": {
+      "owner": "productforge",
+      "sha256": "6ff87d12657aa69df18d22f8656372be15c9f9b7cffc1bf7ed7ecee18a5c0135"
+    },
+    "productforge/wiki/status.html": {
+      "owner": "productforge",
+      "sha256": "7ac2e7ded700d489febcca7868c510300761cb763c78b0983ffe200987e689ab"
+    }
+  }
+}
