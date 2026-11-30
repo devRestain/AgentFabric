@@ -129,7 +129,8 @@ Do not poll or infer completion from provider screens. The workflow owns
 worker scheduling, task worktrees/commits, conflict resolution by a pi pane,
 checks, Sonnet task reviews, Opus macro review and AC evaluation. A one-task
 plan skips only macro review; checks, task review and evaluation still run.
-System 1 judges command evidence; Sonnet resolves unsettled/observable ACs.
+Code runs every command criterion and records the evidence; the Sonnet eval
+reviewer judges every cited AC. System 1 is not used in BUILD.
 
 After successful completion collect once into an absolute `RESULT_FILE`
 under this run's `results/`, following the CLI-envelope handling in
