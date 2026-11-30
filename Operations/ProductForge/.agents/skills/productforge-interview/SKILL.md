@@ -1,6 +1,6 @@
 ---
 name: productforge-interview
-description: Open ProductForge's Opus Dialogue pane for blocking-question interviews or level-boundary steering, record accepted user answers or verbatim direction through spec-git, and never edit specification text.
+description: Open ProductForge's Opus Dialogue pane for new-idea/lane-3 intake, blocking-question interviews or level-boundary steering, write the intake brief or record accepted user answers/verbatim direction through spec-git, and never edit specification text.
 ---
 
 # ProductForge Interview
@@ -8,11 +8,62 @@ description: Open ProductForge's Opus Dialogue pane for blocking-question interv
 Read ProductForge `AGENTS.md`, `SPEC.md` sections 2–6 and 9–11,
 `hermes/blacksmith/SOUL.md`, `config/executors.json`, and
 `Vaults/Specs/AGENTS.md`. Load `productforge-mode`, `spec-git` and
-`hc --skill`. This is the direct human Dialogue for INTERVIEW or STEER, not
-a graph node that decides for the user. The Manager never discusses spec
-content; it assembles context, opens this pane and waits. Never open it before
-running atomic graphs reach the safe boundary. Pause an affected BUILD and
-preserve its approved spec pin and partial evidence.
+`hc --skill`. This is the direct human Dialogue for intake, INTERVIEW or
+STEER, not a graph node that decides for the user. The Manager never discusses
+idea or spec content; it assembles context, opens this pane and waits. Never
+open it before running atomic graphs reach the safe boundary. Pause an
+affected BUILD and preserve its approved spec pin and partial evidence.
+
+## Intake path (new idea or lane 3)
+
+Use this path when the user brings a new idea (no Specs project yet) or
+confirms a lane-3 re-scope in `productforge-mode`. The Manager picks and
+validates the project ID with the user against `spec-git`'s rules
+(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; `main` and `wt` reserved), never discusses
+the idea's content itself, and opens the Dialogue pane. Reconcile any existing
+brief and retained intake results before launching; never invent user answers
+or proceed before the user says the intake is enough.
+
+Prepare retained prompt/result files under
+`States/Operations/productforge/runs/<intake-id>/{prompts,results}/` and
+launch/collect with step 2 below (deterministic pane name `<= 32` chars from
+`[a-z0-9_-]`, fresh Opus session, `hc wait "$INTERVIEW_PANE" --timeout 20`).
+Run with `--cwd "$R"` for a new project without a Specs checkout yet (or
+supply bounded read-only paths to the existing spec, ADRs and prior brief for
+lane 3). Instruct Opus in the same grill-with-docs style as step 1—ask
+focused questions, explain options and trade-offs, challenge contradictions or
+unverifiable assumptions, restate ambiguous intent for user acceptance, never
+infer consent from silence or invent answers—to mature the idea across goal,
+users, core flows, must/should/won't, constraints and open points, stopping
+when the user says it is enough.
+
+The Dialogue pane's write allowlist is only the brief at
+`States/Operations/productforge/briefs/<project>.md` (mode `0600` not
+required) and its retained intake result JSON (brief path, observed user
+provenance and summary). Write the brief in Korean with these sections:
+
+```markdown
+## 사용자 원문
+<verbatim key statements as spoken by the user>
+
+## 합의된 요약
+<agreed goal, users, core flows, must/should/won't and constraints>
+
+## 범위 밖
+<explicitly excluded scope>
+
+## 열린 질문
+<unresolved points to carry into level 0>
+```
+
+No `Vaults/Specs` file is written, edited or committed at intake; open
+questions stay in the brief and become level-0 "open points". The Manager
+verifies the brief sections and observed user provenance, records the absolute
+brief path (`$R/States/Operations/productforge/briefs/<project>.md`) for
+every later round, and hands off to `productforge-spec` to start the level-0
+round (or, only if the user explicitly asks for a tiny project, the one-pass
+level-2 round). Retain a pane still awaiting the user and apply step 4's
+ownership/cleanup rules once the user is finished.
 
 ## Steering path (STEER)
 
