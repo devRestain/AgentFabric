@@ -14,13 +14,22 @@ from productforge import notice_templates as nt
 from productforge.models import NotifyInput
 
 
-# All (node, phase, status) combinations emitted by graph.py and workflows.py.
+# All (node, phase, status) combinations emitted by graph.py, build_graph.py, and workflows.py.
 EVENTS = (
-    [(node, "start", "running") for node in ("draft", "find_issues", "revise", "review", "macro_review", "readiness_gate")]
+    [(node, "start", "running") for node in (
+        "draft", "find_issues", "revise", "review", "macro_review", "readiness_gate",
+        "apply_change", "change_review",
+        "worker", "integrate", "checks", "task_review", "build_macro_review", "eval",
+    )]
     + [(node, "end", status) for node in ("draft", "find_issues", "revise") for status in ("running", "needs_human")]
     + [("review", "end", status) for status in ("running", "ready", "budget_exhausted", "needs_human")]
-    + [(node, "end", "running") for node in ("macro_review", "readiness_gate")]
-    + [("workflow", "end", status) for status in ("ready", "budget_exhausted", "needs_human", "ready_for_pr", "not_ready")]
+    + [(node, "end", "running") for node in ("macro_review", "readiness_gate", "apply_change", "change_review")]
+    + [(node, "end", status) for node in ("worker", "integrate", "task_review", "build_macro_review", "eval") for status in ("running", "needs_spec")]
+    + [("checks", "end", "running")]
+    + [("workflow", "end", status) for status in (
+        "ready", "budget_exhausted", "needs_human", "ready_for_pr", "not_ready",
+        "pass", "remaining_work", "needs_spec",
+    )]
 )
 
 
@@ -39,7 +48,10 @@ def sample_notice(**changes) -> NotifyInput:
             detail="Long English model summary must never be sent.",
             facts={"open_high_issues": 3, "questions": 2, "commit": "abcdef0",
                    "findings": 4, "digest": "123456abcdef", "gate_failures": 1,
-                   "round": 2, "budget": 2, "step": 3, "steps": 3, "elapsed_min": 12},
+                   "round": 2, "budget": 2, "step": 3, "steps": 3, "elapsed_min": 12,
+                   "segment": 1, "tasks_done": 1, "tasks_total": 2,
+                   "checks_passed": 2, "checks_total": 2,
+                   "ac_met": 2, "ac_total": 2, "conflicts": 1},
             summary="검증 기준이 명확하며 모든 문제를 해결했습니다.",
         ),
         **changes,
@@ -51,12 +63,16 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     templates = nt.load_templates()["templates"]
     event = f"{node}.{phase}"
     assert f"{event}.{status}" in templates or event in templates
-    is_macro = node in ("macro_review", "readiness_gate") or status in {"ready_for_pr", "not_ready"}
-    notice = sample_notice(node=node, phase=phase, status=status, task="" if is_macro else "핵심")
+    is_project_wide = (
+        node in ("macro_review", "readiness_gate", "apply_change", "change_review",
+                 "integrate", "checks", "build_macro_review", "eval")
+        or (node == "workflow" and status in {"ready_for_pr", "not_ready", "pass", "remaining_work", "needs_spec"})
+    )
+    notice = sample_notice(node=node, phase=phase, status=status, task="" if is_project_wide else "핵심")
     text = nt.render(notice)
-    assert ("시범" if is_macro else "시범/핵심") in text and re.search("[가-힣]", text)
-    if is_macro:
-        assert "/" not in text.splitlines()[0]
+    assert ("시범" if is_project_wide else "시범/핵심") in text and re.search("[가-힣]", text)
+    if is_project_wide:
+        assert "/" not in text.splitlines()[0].split("·")[0].split("(")[0]
         assert "명세 명세" not in text
     if status == "ready_for_pr":
         assert "미충족" not in text and "0건" not in text
@@ -197,6 +213,8 @@ def test_project_wide_notices_use_only_project_name(node, phase, status, expecte
     ("start", 4, 4, "▰▰▰▱"), ("end", 4, 4, "▰▰▰▰"),
     ("start", 1, 3, "▱▱▱"), ("end", 3, 3, "▰▰▰"),
     ("start", 1, 2, "▱▱"), ("end", 2, 2, "▰▰"),
+    ("start", 1, 5, "▱▱▱▱▱"), ("end", 5, 5, "▰▰▰▰▰"),
+    ("start", 1, 6, "▱▱▱▱▱▱"), ("end", 4, 6, "▰▰▰▰▱▱"), ("end", 6, 6, "▰▰▰▰▰▰"),
 ])
 def test_progress_bar_counts_completed_steps(phase, step, steps, bar, caplog):
     notice = sample_notice(phase=phase)

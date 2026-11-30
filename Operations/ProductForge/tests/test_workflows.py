@@ -67,6 +67,7 @@ def _make_mock_notify(records: list[dict[str, Any]], *, fail_once_notice_id: str
             "verdict": template_data["labels"]["verdict"].get(notice.verdict, notice.verdict),
             "workflow_id": notice.workflow_id,
             "summary": notice.summary,
+            "level_label": template_data["labels"].get("level", {}).get(str(facts.get("level")), ""),
         }
         minutes = facts["elapsed_min"]
         forms = template_data["elapsed"]
@@ -109,6 +110,7 @@ def _make_mock_notify(records: list[dict[str, Any]], *, fail_once_notice_id: str
             "attempt": attempt,
             "text": text,
             "summary": notice.summary,
+            "level_label": template_data["labels"].get("level", {}).get(str(facts.get("level")), ""),
             "detail": notice.detail,
         }
         records.append(entry)
@@ -254,14 +256,14 @@ async def test_spec_round_pass_first_round_ready(temporal_env: WorkflowEnvironme
     assert result == {
         "status": "ready",
         "round": 1,
-        "commit": "abc" + "2".zfill(37),
+        "commit": "abc" + "3".zfill(37),
         "open_high_issues": 0,
         "questions": [],
         "summary": "명세가 완전하며 검증 가능합니다.",
         "results_dir": "/tmp/results/wf-pf-ready",
     }
     assert calls == [("draft", 1), ("find_issues", 1), ("revise", 1), ("review", 1)]
-    assert commits == [("draft", 1), ("revise", 1)]
+    assert commits == [("draft", 1), ("revise", 1), ("level_2", 1)]
     assert [n["notice_id"] for n in notices] == [
         "wf-pf-ready:draft:1:start",
         "wf-pf-ready:draft:1:end",
@@ -377,7 +379,7 @@ async def test_spec_round_fail_loop_pass_and_replayer_determinism(
         ("revise", 2),
         ("review", 2),
     ]
-    assert commits == [("draft", 1), ("revise", 1), ("revise", 2)]
+    assert commits == [("draft", 1), ("revise", 1), ("revise", 2), ("level_2", 2)]
     assert [n["notice_id"] for n in notices] == [
         "wf-pf-loop:draft:1:start",
         "wf-pf-loop:draft:1:end",
@@ -504,7 +506,7 @@ async def test_spec_round_budget_exhausted(temporal_env: WorkflowEnvironment) ->
     assert notices[-1]["status"] == "budget_exhausted"
     assert notices[-1]["task"] == "core"
     assert notices[-1]["facts"] == {"open_high_issues": 1, "questions": 0, "commit": result["commit"][:7],
-                                     "round": 2, "budget": 2, "elapsed_min": notices[-1]["facts"]["elapsed_min"]}
+                                     "round": 2, "budget": 2, "level": 2, "elapsed_min": notices[-1]["facts"]["elapsed_min"]}
 
 
 @pytest.mark.asyncio
@@ -668,8 +670,8 @@ async def test_spec_round_real_commit_activity_and_skip_on_unchanged_revise(
         capture_output=True,
         text=True,
     ).stdout.strip().splitlines()
-    # Exactly 2 commits: initial + draft r1 (revise r1 skipped because nothing changed).
-    assert log_lines == ["spec(demo): draft r1", "init"]
+    # Initial + draft + level record (unchanged revise is skipped).
+    assert log_lines == ["spec(demo): level_2 r1", "spec(demo): draft r1", "init"]
     head_sha = subprocess.run(
         ["git", "-C", str(wt), "rev-parse", "HEAD"],
         check=True,

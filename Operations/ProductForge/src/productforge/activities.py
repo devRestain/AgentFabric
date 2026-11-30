@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from temporalio import activity
 
+from productforge.modes import parse_change, parse_steering
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
@@ -15,12 +17,13 @@ from productforge.git_ops import commit_spec_changes, head_commit
 from productforge.hc_client import HcClient, make_pane_name, run_interactive_node
 from productforge.models import (
     CommitSpecInput,
+    ChangeActivityInput,
     MacroReviewActivityInput,
     ReadinessGateInput,
     SpecRoundState,
     SpecSnapshotInput,
 )
-from productforge.schemas import schema_json
+from productforge.schemas import _validate_writer_files, schema_json
 
 
 def _attempt() -> int:
@@ -51,7 +54,13 @@ def _normalize_questions(
     return normalized
 
 
-def _spec_format_rules(project: str) -> str:
+def _spec_format_rules(project: str, level: int = 2) -> str:
+    if level < 2:
+        return f"""## Spec Markdown Format
+- Edit ONLY files under `{project}/spec/*.md` inside the worktree.
+- NEVER write question files; return questions in JSON.
+- Requirement headings use exactly `## REQ-<n>: <title>`.
+- AC/Verify coverage is NOT required at this level; preserve existing criteria."""
     return f"""## Required Spec Markdown Format (parsed by the readiness gate)
 - Edit ONLY files under `{project}/spec/*.md` inside the worktree.
 - NEVER write files under `{project}/questions/`, `{project}/decisions/`, or anywhere outside `{project}/spec/`.
@@ -62,6 +71,54 @@ def _spec_format_rules(project: str) -> str:
   `- AC-<n>-<m>: <criterion>`
 - Immediately follow every AC bullet with an indented verification bullet:
   `  - Verify: <command in backticks with expected result | observable behavior>`"""
+
+
+def _level_rules(state: SpecRoundState) -> str:
+    level = state.get("level", 2)
+    rules = {
+        0: "Skeleton: goal, scope, glossary, main flows, requirement titles and one-line intent, open points. Check coherence only. Missing acceptance criteria or Verify methods are NOT issues and must not fail review.",
+        1: "Behavior: expected behavior per requirement. Check missing flows and contradictions. AC/Verify coverage is NOT required and must not fail review.",
+        2: "Acceptance: acceptance criteria, verification methods and edge cases. Check exact REQ/AC/Verify formatting and verifiable criteria. Readiness is a level-2/submission concern.",
+    }
+    if type(level) is not int or level not in rules:
+        raise ValueError("level must be 0, 1 or 2")
+    requirements = ", ".join(state.get("requirements", [])) or "all requirements"
+    return f"## Level {level}\n{rules[level]}\nAssigned requirements: {requirements}. Edit/review only these requirement sections; preserve all other sections.\n"
+
+
+def _record_body(path: Path) -> str:
+    """Text after the flat front matter (already validated by productforge.modes)."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return "\n".join(lines[lines.index("---", 1) + 1:])
+
+
+def _steering_context(worktree: Path, project: str) -> tuple[str, list[str]]:
+    """Read every steering record and retain verbatim words with qualified directives."""
+    directory = worktree / project / "steering"
+    records: list[str] = []
+    directives: list[str] = []
+    for path in sorted(directory.glob("S-*.md")):
+        if not re.fullmatch(r"S-[1-9][0-9]*\.md", path.name):
+            raise ValueError(f"invalid steering filename: {path.name}")
+        try:
+            record = parse_steering(path)
+        except ValueError as error:
+            raise ValueError(f"{path.name}: {error}") from None
+        ids = [f"{path.stem}/{item['id']}" for item in record["directives"]]
+        directives.extend(ids)
+        records.append(f"### {path.stem}\n{path.read_text(encoding='utf-8')}\nQualified directives: {', '.join(ids)}")
+    return ("## Steering (apply every directive)\n" + "\n".join(records)
+            + "\nReviewer: return steering_applied evidence for EVERY qualified directive; missing or false evidence fails review.\n", directives)
+
+
+def _steering_findings(result: dict[str, Any], directives: list[str]) -> list[dict[str, str]]:
+    evidence = result.get("steering_applied", [])
+    return [
+        {"severity": "high", "requirement": "steering", "text": f"Steering directive {directive} is missing, duplicated or unapplied"}
+        for directive in directives
+        if len([item for item in evidence if item["directive"] == directive]) != 1
+        or not next(item for item in evidence if item["directive"] == directive)["applied"]
+    ]
 
 
 async def run_draft(
@@ -94,7 +151,10 @@ You are acting as the `spec_writer` in ProductForge's automated `spec_round` wor
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
 - In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/`. The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
 
-{_spec_format_rules(project)}
+{_spec_format_rules(project, state.get("level", 2))}
+
+{_level_rules(state)}
+{_steering_context(worktree, project)[0]}
 
 ## Brief Content
 {brief_text}
@@ -191,8 +251,10 @@ You are acting as the `issue_finder` in ProductForge's automated `spec_round` wo
 {brief_text}
 {prior_section}
 ## What to Check
-- Contradictions, ambiguities, missing edge cases, and gaps against the brief.
-- Missing `## REQ-<n>: <title>` headings, missing `- AC-<n>-<m>: <criterion>` bullets, or missing/unverifiable `  - Verify: ...` lines.
+{_level_rules(state)}
+{_steering_context(worktree, project)[0]}
+- Contradictions, ambiguities and gaps against the brief at this level.
+- Use the level rules above; do not demand later-level content.
 
 ## Deliverables
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
@@ -284,7 +346,10 @@ You are acting as the `spec_writer` revising `{worktree}/{project}/spec/` to add
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
 - In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/`. The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
 
-{_spec_format_rules(project)}
+{_spec_format_rules(project, state.get("level", 2))}
+
+{_level_rules(state)}
+{_steering_context(worktree, project)[0]}
 
 ## Issues to Address
 ```json
@@ -292,7 +357,7 @@ You are acting as the `spec_writer` revising `{worktree}/{project}/spec/` to add
 ```
 
 ## Deliverables
-1. Update the Markdown spec file(s) under `{worktree}/{project}/spec/` to resolve the issues cleanly while keeping every requirement verifiable.
+1. Update the Markdown spec file(s) under `{worktree}/{project}/spec/` to resolve the issues cleanly at the assigned level, preserving unrelated sections.
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
 ```json
@@ -395,15 +460,19 @@ You are acting as the `round_reviewer` reviewing `{worktree}/{project}/spec/` af
 {addressed_json}
 ```
 
+## Review Scope
+{_level_rules(state)}
+{_steering_context(worktree, project)[0]}
+
 ## Deliverables
-Evaluate whether the spec under `{worktree}/{project}/spec/` resolves all high-severity issues, satisfies the brief, and has exact `## REQ-<n>: <title>`, `- AC-<n>-<m>: <criterion>`, and `  - Verify: ...` formatting.
+Evaluate whether the spec under `{worktree}/{project}/spec/` resolves all high-severity issues and satisfies the brief at the assigned level.
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
 ```json
 {schema_json("review")}
 ```
 
-- Use `"verdict": "pass"` ONLY when no high-severity issues remain and criteria are verifiable; otherwise use `"verdict": "fail"` and list every remaining issue in `"findings"`.
+- Use `"verdict": "pass"` ONLY when no high-severity issues remain, the assigned level rules are satisfied, and every steering directive is applied; otherwise use `"verdict": "fail"` and list every remaining issue in `"findings"`.
 - Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
 - Set `"needs_human": false` unless a genuine ambiguity requires human input (in which case include `"questions"`).
 After writing `{result_path}`, stop immediately and reply "Done.".
@@ -420,7 +489,10 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         project=project,
         hc=hc,
     )
-    findings = list(res["findings"])
+    steering_findings = _steering_findings(res, _steering_context(worktree, project)[1])
+    findings = [*res["findings"], *steering_findings]
+    if steering_findings or any(not item["applied"] for item in res.get("steering_applied", [])):
+        res = {**res, "verdict": "fail"}
     open_high = sum(1 for f in findings if f.get("severity") == "high")
     needs_human = bool(res["needs_human"])
     new_questions = _normalize_questions(res.get("questions", []), "round_reviewer")
@@ -476,11 +548,35 @@ async def review_node(state: SpecRoundState) -> dict[str, Any]:
 @activity.defn(name="commit_spec")
 async def commit_spec_activity(params: CommitSpecInput) -> dict[str, Any]:
     """Commit <project>/spec changes in the task worktree, skipping if unchanged."""
+    level = None
+    if params.level_record is not None:
+        from productforge.gate import spec_digest
+
+        record = params.level_record
+        level = record["level"]
+        if type(level) is not int or level not in (0, 1, 2):
+            raise ValueError("level must be 0, 1 or 2")
+        if record["result"] not in {"ready", "budget_exhausted", "needs_human"}:
+            raise ValueError("invalid level result")
+        project = validate_project_id(params.project)
+        path = Path(params.worktree) / project / "levels" / f"L{level}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        (Path(params.worktree) / project / "spec").mkdir(parents=True, exist_ok=True)
+        fields = {
+            "level": level, "result": record["result"],
+            "digest": spec_digest(Path(params.worktree) / project),
+            "workflow_id": record["workflow_id"], "date": record["date"],
+        }
+        # JSON strings are valid flat quoted scalars; workflow time is retained on retry.
+        content = "---\n" + "\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in fields.items()) + "\n---\n"
+        path.write_text(content, encoding="utf-8")
     return await commit_spec_changes(
         worktree=params.worktree,
         project=params.project,
         node=params.node,
         round_num=params.round,
+        level=level,
+        change=params.change,
     )
 
 
@@ -519,6 +615,7 @@ You are acting as the `macro_reviewer` reviewing the integrated specification se
 - Commit SHA: `{params.commit}`
 - Exact spec digest: `{params.digest}`
 - Reported open high-severity issues: {params.open_high_issues}
+- Focus requirements: {", ".join(params.focus) if params.focus else "all requirements"}. When focused, review these changed sections and their neighbors for consistency; preserve the whole-project submission gate.
 - Do NOT edit any files in `{worktree}`.
 - The ONLY file you may write is the JSON result file at `{result_path}`.
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
@@ -573,3 +670,134 @@ async def run_readiness_gate_activity(params: ReadinessGateInput) -> dict[str, A
         "ready": bool(result["ready"]),
         "failures": list(result["failures"]),
     }
+
+
+def _change_record(worktree: Path, project: str, change: str) -> tuple[Path, dict[str, str], str]:
+    """Validate a user-confirmed lane-1 change record with productforge.modes."""
+    if not re.fullmatch(r"CR-[1-9][0-9]*", change):
+        raise ValueError("change must be CR-<n>")
+    path = worktree / project / "changes" / f"{change}.md"
+    try:
+        record = parse_change(path)
+    except ValueError as error:
+        raise ValueError(f"{change}: {error}") from None
+    if record["lane"] != 1:
+        raise ValueError(f"{change}: expected a user-confirmed lane-1 change")
+    fields = {"lane": "1", "status": record["status"],
+              "requirements": ", ".join(record["requirements"]), "confirmed_by": "user"}
+    body = _record_body(path)
+    return path, fields, body
+
+
+async def run_apply_change(
+    params: ChangeActivityInput, *, hc: HcClient | None = None, root: Path | None = None,
+) -> dict[str, Any]:
+    project = validate_project_id(params.project)
+    worktree = Path(params.worktree)
+    path, before, body = _change_record(worktree, project, params.change)
+    res_dir = state_results_dir(params.workflow_id, root=root)
+    result_path = res_dir / "apply_change_r1.json"
+    prompt = f"""# Task: Apply lane-1 change {params.change} ({project})
+You are the spec_writer. Apply only this confirmed delta once; no issue loop.
+Worktree: `{worktree}`. Related requirements: {before['requirements']}.
+Edit ONLY related requirement sections in `{project}/spec/*.md` and `{project}/changes/{params.change}.md`.
+In the CR preserve Request, Lane and all front matter except status; fill `## Delta` and set `status: applied`.
+Do not write questions, decisions, steering or level records. Return blocking questions in JSON.
+Do NOT run git commands, launch subagents or extra terminals.
+Use exact `## REQ-<n>: <title>`, `- AC-<n>-<m>: <criterion>` and indented `  - Verify: ...` formatting.
+
+## Confirmed CR
+{path.read_text(encoding='utf-8')}
+
+{_steering_context(worktree, project)[0]}
+
+Write ONE JSON object to `{result_path}` matching:
+```json
+{schema_json('apply_change')}
+```
+List every edited spec/CR path relative to the worktree in files. Set needs_human and return blocking questions if scope is ambiguous.
+Set summary to Korean (한국어), 1–2 short sentences, at most 200 characters, plain words without hashes, paths or IDs.
+The JSON result is the only permitted write outside the paths above. Stop after writing it.
+"""
+    result = await run_interactive_node(
+        role="spec_writer", node="apply_change", prompt=prompt, result_path=result_path,
+        workflow_id=params.workflow_id, round_num=1, cwd=worktree,
+        run_dir=state_run_dir(params.workflow_id, root=root), project=project, hc=hc,
+    )
+    _validate_writer_files("apply_change", result, worktree, project)
+    _, after, after_body = _change_record(worktree, project, params.change)
+    if ({key: value for key, value in before.items() if key != "status"}
+            != {key: value for key, value in after.items() if key != "status"}
+            or body.split("## Delta", 1)[0] != after_body.split("## Delta", 1)[0]):
+        raise ValueError("apply_change altered the confirmed request or lane")
+    if not result["needs_human"] and (
+        after["status"] != "applied" or not after_body.split("## Delta", 1)[1].strip()
+    ):
+        raise ValueError("apply_change must set status: applied and fill Delta")
+    allowed_cr = f"{project}/changes/{params.change}.md"
+    if any(not (name.startswith(f"{project}/spec/") or name == allowed_cr) for name in result["files"]):
+        raise ValueError("apply_change declared an unrelated file")
+    return {**result, "questions": _normalize_questions(result["questions"], "spec_writer")}
+
+
+@activity.defn(name="apply_change")
+async def apply_change_activity(params: ChangeActivityInput) -> dict[str, Any]:
+    return await run_apply_change(params)
+
+
+async def run_change_review(
+    params: ChangeActivityInput, *, hc: HcClient | None = None, root: Path | None = None,
+) -> dict[str, Any]:
+    from productforge.gate import spec_digest
+
+    project = validate_project_id(params.project)
+    worktree = Path(params.worktree)
+    path, fields, body = _change_record(worktree, project, params.change)
+    if fields["status"] != "applied" or not body.split("## Delta", 1)[1].strip():
+        raise ValueError("change_review requires an applied CR with Delta")
+    if spec_digest(worktree / project) != params.digest:
+        raise ValueError("change_review input digest does not match current spec")
+    steering, directives = _steering_context(worktree, project)
+    result_path = state_results_dir(params.workflow_id, root=root) / "change_review_r1.json"
+    prompt = f"""# Task: Review lane-1 change {params.change} ({project})
+You are the round_reviewer, independently reviewing this applied delta once.
+Worktree (READ-ONLY): `{worktree}`. Commit: `{params.commit}`.
+Exact spec digest: `{params.digest}`. Related requirements: {fields['requirements']}.
+Review the CR's Request/Delta against related spec sections and their neighbors, all affected AC/Verify methods, and preserved behavior.
+Fail if the change exceeds lane 1, leaves high issues, or misses any steering directive.
+Do NOT edit worktree files, run git commands, launch subagents or extra terminals.
+
+## CR
+{path.read_text(encoding='utf-8')}
+
+{steering}
+
+Write ONE JSON object to `{result_path}` matching:
+```json
+{schema_json('change_review')}
+```
+Echo digest exactly as `{params.digest}`. Return steering_applied for every directive.
+For needs_human return blocking questions with requirement, text and blocking fields.
+Set summary to Korean (한국어), 1–2 short sentences, at most 200 characters, plain words without hashes, paths or IDs.
+The result is your only write. Stop after writing it.
+"""
+    result = await run_interactive_node(
+        role="round_reviewer", node="change_review", prompt=prompt, result_path=result_path,
+        workflow_id=params.workflow_id, round_num=1, cwd=worktree,
+        run_dir=state_run_dir(params.workflow_id, root=root), project=project,
+        expected_digest=params.digest, hc=hc,
+    )
+    failures = _steering_findings(result, directives)
+    if failures or any(not item["applied"] for item in result.get("steering_applied", [])):
+        result = {**result, "verdict": "fail", "findings": [*result["findings"], *failures]}
+    if spec_digest(worktree / project) != params.digest:
+        result = {**result, "verdict": "fail", "findings": [*result["findings"], {
+            "severity": "high", "requirement": fields["requirements"],
+            "text": "Spec digest changed during review",
+        }]}
+    return {**result, "questions": _normalize_questions(result.get("questions", []), "round_reviewer")}
+
+
+@activity.defn(name="change_review")
+async def change_review_activity(params: ChangeActivityInput) -> dict[str, Any]:
+    return await run_change_review(params)
