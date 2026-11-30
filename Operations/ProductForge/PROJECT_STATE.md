@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T17:13:41Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T17:15:34Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -43,6 +43,8 @@
 /evidence id=E_SPEC_LEVELS class=runtime result=not_run source="docs/evidence/2026-12-01-flow-and-build.md" observed="Complete a level 0 round with its level record and derive STEER while no Dialogue steering conversation has run"
 /evidence id=E_CHANGE_LANES class=external_service result=pass source="docs/evidence/2026-12-01-flow-and-build.md" observed="Classify four requests with System 1 and run lane 1 changes to needs_human with an INTERVIEW question and to ready_for_pr on the exact digest in a scratch clone"
 /evidence id=E_REAL_PROJECT class=external_service result=not_run source=none observed="Leave the end-to-end real project unclaimed until the owner chooses one"
+/evidence id=E_WIKI_PUBLICATION class=deployment result=pass source="../../Sites/productforge/site.json;../../Sites/productforge/_source/index.md" observed="Serve the landing six wiki pages and an evidence source page with HTTP 200 over the tailnet Sites after restarting the static server"
+/evidence id=E_WIKI_DEVICE class=device result=not_run source=none observed="Leave desktop and mobile browser reading of the wiki to the owner"
 /evidence id=E_EXOPS_SELECTION class=deployment result=pass source="tailscale serve status" observed="Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
 /evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
@@ -77,7 +79,7 @@
 /decision id=D_HOST_PLATFORM state=accepted action="Select the Host Temporal image platform from the Docker daemon architecture" source=../../Host/temporal/service.py
 /decision id=D_RETIRE_PROTOTYPES state=accepted action="Retire the yth and tech-lead Hermes prototypes once blacksmith works" source=user_request
 /decision id=D_EXOPS_SURFACES state=accepted action="Expose only read-only static Sites on the private tailnet through the existing Tailscale Serve with no extra login no control ingress and a static ledger-explaining status page and restart the static server after manifest-changing merges" source=user_request
-/scope id=S_WIKI_PUBLICATION state=pending action="Author canonical presentation/wiki in Sites/productforge/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals as the last task of this session"
+/scope id=S_WIKI_PUBLICATION state=in action="Publish the ProductForge landing and wiki with source and spec references actual and planned flows and accessible diagrams through the owner tailnet Sites"
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change the yth and tech-lead profiles KnowledgeOS or live Vaults before FOUNDATION needs them"
