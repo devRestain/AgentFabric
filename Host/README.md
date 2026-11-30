@@ -36,6 +36,7 @@ python3 Runtimes/Temporal-runtime/service.py start
 # 다른 로컬 스택과 포트가 겹치면 start --port 17233 (허용 범위 1–65535)
 python3 Runtimes/Temporal-runtime/service.py status
 python3 Runtimes/Temporal-runtime/service.py stop
+python3 Runtimes/Temporal-runtime/service.py sync-clock   # macOS: Docker VM 시계를 호스트에 맞춤
 Runtimes/Hermes-runtime/bin/hermes --version
 ```
 
@@ -45,6 +46,7 @@ frontend에는 인증이 없으므로 **같은 호스트의 프로세스가 접�
 
 - `start`는 PostgreSQL 준비를 기다린 뒤 없는 공유 데이터베이스만 생성하고, 실제 `schema_version` 테이블을 검사해 미적용 스키마를 적용한 다음 Server 헬스를 기다립니다. `start`를 반복 실행해도 기존 데이터베이스는 보존됩니다.
 - `stop`은 현재 저장소 루트의 컨테이너와 네트워크만 제거하며 private 데이터베이스 파일은 그대로 유지합니다.
+- `sync-clock`은 macOS에서만 동작합니다. macOS의 Docker는 항상 VM 안에서 돌고, 이 VM은 호스트가 잠들면 함께 멈췄다가 깨어난 뒤 최대 30여 분 늦은 시계로 다시 움직입니다. 이 상태에서 Temporal이 시각을 기록하면 VM의 NTP가 나중에 시계를 한 번에 당길 때 Activity timeout이 실제 실행 시간과 무관하게 발동합니다. `sync-clock`은 실행 중인 PostgreSQL 컨테이너로 VM 시계를 세 번 읽고, 0.5초 넘게 차이 나면 고정된 PostgreSQL 이미지로 만든 일회용 컨테이너(`CAP_SYS_TIME`만 부여, 네트워크 없음, pull 없음)에서 VM 시계를 호스트 시각으로 맞춘 뒤 다시 확인합니다. 다른 플랫폼에서는 Docker가 호스트 커널 시계를 그대로 쓰므로 아무것도 바꾸지 않습니다. KnowledgeOS Owner는 호스트가 잠들었다 깨어난 뒤 첫 Work를 시작하기 전에 이 명령을 호출합니다.
 - 어떤 서비스에도 재시작/자동 시작 정책을 두지 않습니다.
 
 ## 설치 소유권 및 핀

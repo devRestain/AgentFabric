@@ -1,6 +1,6 @@
 ---
 name: host-provision
-description: Run and verify AgentFabric host provisioning (shared Temporal, scoped Hermes) — read-only `--plan` preflight, offline `--prepare`, owner-authorized install per `--component`, explicit Temporal `service.py start|status|stop`, Hermes `--version` check, disposable-checkout verification and cleanup, refusal handling, and Host maintenance checks. Use when planning, installing, starting, verifying, or cleaning Host-provisioned Temporal/Hermes, or after editing files under Host/.
+description: Run and verify AgentFabric host provisioning (shared Temporal, scoped Hermes) — read-only `--plan` preflight, offline `--prepare`, owner-authorized install per `--component`, explicit Temporal `service.py start|status|stop|sync-clock`, updating an installed Temporal recipe, Hermes `--version` check, disposable-checkout verification and cleanup, refusal handling, and Host maintenance checks. Use when planning, installing, starting, verifying, or cleaning Host-provisioned Temporal/Hermes, or after editing files under Host/.
 ---
 
 # Host Provision
@@ -74,6 +74,7 @@ ancestor and no control characters.
    python3 Runtimes/Temporal-runtime/service.py start --port 17233
    python3 Runtimes/Temporal-runtime/service.py status
    python3 Runtimes/Temporal-runtime/service.py stop
+   python3 Runtimes/Temporal-runtime/service.py sync-clock   # macOS: align Docker VM clock
    ```
 
    - `--port` takes an integer 1–65535 and is the loopback port only; use it
@@ -89,6 +90,11 @@ ancestor and no control characters.
      under `States/System/Temporal/`.
    - The frontend is unauthenticated: reachable by any local host process.
    - Never add restart policies or auto-start.
+   - `sync-clock` (needs a running stack) samples the VM clock three times
+     through `postgres`, does nothing within 0.5 s, otherwise steps the VM
+     clock to the host and fails unless the residual is within 0.5 s. It is a
+     no-op off macOS. The KnowledgeOS Owner calls it before a Work after each
+     host suspend; run it by hand only to diagnose.
 5. **Hermes check (limited):**
 
    ```sh
@@ -142,6 +148,29 @@ service, differing ownership markers, non-private credentials (must be mode
   that touches Docker resources outside this root's Compose project.
 - Re-running a finished identical install is a no-op (no reinstall, credential
   rotation, image pull, or restart).
+
+### Updating an installed Temporal recipe
+
+An edited `Host/temporal/` file makes provisioning refuse the existing
+install (`Different host provisioning ownership/root/recipe`). With the
+owner's authorization for that root, reconcile it explicitly:
+
+```sh
+for f in compose.yaml setup-postgres.sh dynamicconfig.yaml service.py; do
+  cmp -s "Host/temporal/$f" "Runtimes/Temporal-runtime/$f" || echo "differs: $f"
+done
+# Only service.py differs: no stop needed. Any other file: service.py stop first.
+install -m 600 Host/temporal/service.py Runtimes/Temporal-runtime/service.py
+# (compose.yaml 0600; setup-postgres.sh and dynamicconfig.yaml 0644)
+python3 -B -c 'import json, sys; sys.path.insert(0, "Host"); import provision as p
+t = p.REPO_ROOT / "Runtimes/Temporal-runtime"
+r = json.dumps(p.receipt("temporal", p.REPO_ROOT, p.generated_files("temporal", t)), sort_keys=True) + "\n"
+for d in (t, p.REPO_ROOT / "States/System/Temporal"): (d / ".host-provision.json").write_text(r)'
+sh Host/provision.sh --plan --component temporal   # must say: already installed
+```
+
+Never touch `credentials.json` or `States/System/Temporal/postgres/`; restart
+(`stop` then `start`) only when a non-`service.py` file changed.
 
 ## Maintenance after editing Host
 
