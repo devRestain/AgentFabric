@@ -68,7 +68,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
         (res_dir / "draft_r1.json").write_text(
             json.dumps(
                 {
-                    "summary": "Drafted REQ-1.",
+                    "summary": "요구사항 초안을 작성했습니다.",
                     "files": ["demo/spec/core.md"],
                     "needs_human": False,
                     "questions": [],
@@ -90,7 +90,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
         (res_dir / "find_issues_r1.json").write_text(
             json.dumps(
                 {
-                    "summary": "Found one high issue requiring human choice.",
+                    "summary": "사용자 선택이 필요한 중요한 문제를 찾았습니다.",
                     "issues": [
                         {
                             "id": "ISS-1",
@@ -125,7 +125,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
         (res_dir / "revise_r1.json").write_text(
             json.dumps(
                 {
-                    "summary": "Resolved ISS-1.",
+                    "summary": "지적된 문제를 해결했습니다.",
                     "files": ["demo/spec/core.md"],
                     "addressed": ["ISS-1"],
                     "needs_human": False,
@@ -147,7 +147,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
         (res_dir / "review_r1.json").write_text(
             json.dumps(
                 {
-                    "summary": "Spec passed review.",
+                    "summary": "명세가 검토를 통과했습니다.",
                     "verdict": "pass",
                     "findings": [],
                     "needs_human": False,
@@ -175,7 +175,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
         (macro_res_dir / "macro_review_r1.json").write_text(
             json.dumps(
                 {
-                    "summary": "Integrated spec looks complete.",
+                    "summary": "통합 명세가 완성되었습니다.",
                     "verdict": "pass",
                     "digest": digest_to_write,
                     "findings": [],
@@ -201,3 +201,11 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
     assert len(hc_macro.sent) == 2  # digest mismatch triggered one corrective prompt
     assert macro_out["digest"] == expected_digest
     assert macro_out["verdict"] == "pass"
+
+    prompts = list((root / "States" / "Operations" / "productforge" / "runs").glob("*/prompts/*.md"))
+    assert len(prompts) == 5
+    for prompt_file in prompts:
+        prompt = prompt_file.read_text(encoding="utf-8")
+        assert 'Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters' in prompt
+        assert "phone notice" in prompt and "no hashes, paths, or IDs" in prompt
+        assert "Only summary changes language" in prompt

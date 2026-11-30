@@ -68,6 +68,8 @@ class SpecRoundWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
+            task=params.task,
+            budget=budget,
             node="draft",
             round_num=1,
             phase="start",
@@ -86,12 +88,20 @@ class SpecRoundWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
+            task=params.task,
+            budget=budget,
             node="workflow",
             round_num=final_round,
             phase="end",
             status=status,
             verdict=str(final_state.get("verdict", "")),
             detail=summary,
+            summary=summary,
+            facts={
+                "open_high_issues": int(final_state.get("open_high_issues", 0)),
+                "questions": len(final_state.get("questions", [])),
+                "commit": str(final_state.get("commit", ""))[:7],
+            },
         )
 
         return {
@@ -125,6 +135,7 @@ class SpecMacroReviewWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
+            task="",
             node="macro_review",
             round_num=1,
             phase="start",
@@ -153,12 +164,23 @@ class SpecMacroReviewWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
+            task="",
             node="macro_review",
             round_num=1,
             phase="end",
             status="running",
             verdict=verdict,
             detail=summary,
+            summary=summary,
+            facts={"findings": len(findings)},
+        )
+
+        await emit_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node="readiness_gate",
+            round_num=1,
+            phase="start",
         )
 
         gate_result = await workflow.execute_activity(
@@ -185,12 +207,28 @@ class SpecMacroReviewWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
+            node="readiness_gate",
+            round_num=1,
+            phase="end",
+            verdict="pass" if ready_for_pr else "fail",
+            facts={"gate_failures": len(gate_result.get("failures", []))},
+        )
+
+        await emit_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            task="",
             node="workflow",
             round_num=1,
             phase="end",
             status="ready_for_pr" if ready_for_pr else "not_ready",
             verdict=verdict,
             detail=summary,
+            summary=summary,
+            facts={
+                "digest": digest.removeprefix("sha256:")[:12],
+                "gate_failures": len(gate_result.get("failures", [])),
+            },
         )
 
         return {

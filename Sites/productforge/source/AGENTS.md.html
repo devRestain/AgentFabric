@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>AGENTS.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>b81be24b5a1676bdb3de5075614f12bff55d942cb42e420c6ca9e87fc3717805</code></p><pre><code><span id="productforge-operation-contract"></span># ProductForge Operation Contract
+<p>SHA-256 <code>c6ef9f454c72ffcf8c5b4550f19a94489811e5050616427c9d83f7442b5a5f23</code></p><pre><code><span id="productforge-operation-contract"></span># ProductForge Operation Contract
 
 <span id="definition-and-ownership"></span>## Definition and ownership
 
@@ -22,7 +22,9 @@
 - Keep one Manager, the Hermes profile `blacksmith`, per machine with one named session per project; run projects one at a time.
 - Derive the mode (INTERVIEW, SPEC, PENDING, BUILD) from `Vaults/Specs` and PR state; never keep it only in a conversation.
 - Keep loops, retries, budgets and waits in Temporal Workflows over registered `temporalio-langgraph` graphs with the in-memory checkpointer only; the Manager selects graphs and writes dispatch plans as data and never runs a loop itself.
-- Keep provider roles fixed: Opus 5.5 interviews and macro-reviews, Neon writes specs, Codex finds issues, Sonnet 5.5 reviews each round, `pi-worker` variants implement; System 1 nodes classify, summarize and repair formats and never decide a gate.
+- Keep provider roles fixed: Opus 5.5 interviews and macro-reviews, Neon writes specs, Codex finds issues, Sonnet 5.5 reviews each round, `pi-worker` variants implement; System 1 nodes (TypeSafe System One, registry entry `system1` in `config/executors.json`) classify, summarize and repair formats and never decide a gate.
+- Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600), written by `python -m productforge.system_one set-key`; never in env files, tracked files, logs or reports. `.agents/skills/typesafe-ai/` is the vendored official TypeSafe skill (typesafe-ai/skills v0.6.2); update it only by replacing the whole directory.
+- Keep Discord notice wording in `config/notice-templates.ko.json`; code passes values, never display text.
 - Run every provider as an interactive hc pane launched with `--no-notify --outlive-parent`, a deterministic name and a fresh session; collect results with `hc wait` and validated result files; reconcile before any relaunch.
 - Run `blacksmith` with `display.busy_input_mode: steer`; send slash commands with `hc keys`.
 - Submit a spec for approval only through the readiness gate in `SPEC.md`; never approve, merge, or write an approval as the machine account.

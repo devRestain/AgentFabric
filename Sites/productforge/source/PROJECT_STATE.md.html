@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>a0bb38aeb097f153f9b21c531224e6d6c4179d1938270415624ef6b02ff5ccb3</code></p><pre><code>/state version=1
+<p>SHA-256 <code>a78c0a25962cae6e68f442dfb61f1e7599b22d5115be511040d028d03abc8b83</code></p><pre><code>/state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T14:46:56Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T15:50:02Z
 /goal phase=history id=FOUNDATION state=complete action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
 /goal phase=current id=SPEC_LOOP state=active action=&quot;Implement the spec round graph the readiness gate and the spec PR on Host Temporal&quot;
 /goal phase=next id=BUILD_LOOP state=planned action=&quot;Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation&quot;
@@ -22,6 +22,9 @@
 /accept id=SPEC_LOOP.A2 state=pass action=&quot;Resume after Worker loss without re-running completed nodes or duplicating panes and notices&quot; evidence=E_SPEC_LOOP_RESUME
 /accept id=SPEC_LOOP.A4 state=not_run action=&quot;Resume a ProductForge workflow after a Host Temporal service restart&quot; evidence=E_SPEC_RESTART
 /accept id=SPEC_LOOP.A3 state=not_run action=&quot;Open a spec PR only after the readiness gate and macro review pass on the exact digest&quot; evidence=E_SPEC_PR
+/accept id=SPEC_LOOP.A5 state=pass action=&quot;Render Discord notices as short Korean text from static templates&quot; evidence=E_NOTICE_TEMPLATES
+/accept id=SPEC_LOOP.A6 state=pass action=&quot;Reach the TypeSafe API with the owner key stored only in the ProductForge State&quot; evidence=E_SYSTEM1_KEY
+/accept id=SPEC_LOOP.A7 state=pass action=&quot;Show Korean node summaries and run progress in every notice without a separate translation model&quot; evidence=E_NOTICE_PROGRESS
 /accept id=BUILD_LOOP.A1 state=not_run action=&quot;Run a build segment from a dispatch plan with pi-worker panes integration checks round and macro review and AC evaluation&quot; evidence=E_BUILD_LOOP
 /accept id=FOUNDATION.A9 state=pass action=&quot;Configure the Specs remote upstreams and a main ruleset requiring the human approval&quot; evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed=&quot;Author the behavior specification for modes graphs gates roles runtime binding notices and effects&quot;
@@ -33,6 +36,9 @@
 /evidence id=E_SPEC_LOOP_RESUME class=runtime result=pass source=docs/evidence/2026-11-30-spec-loop.md observed=&quot;Reattach a retried activity to the still-working pane after a live Worker kill with no duplicate pane or notice&quot;
 /evidence id=E_SPEC_RESTART class=runtime result=not_run source=docs/evidence/2026-11-30-feasibility.md observed=&quot;Leave Temporal service restart with ProductForge code unrun while the Host Temporal prototype recovered&quot;
 /evidence id=E_SPEC_PR class=external_service result=not_run source=none observed=&quot;Leave the Manager-driven Specs PR unclaimed until blacksmith runs a real project&quot;
+/evidence id=E_NOTICE_TEMPLATES class=external_service result=pass source=&quot;config/notice-templates.ko.json;tests/test_notice_templates.py&quot; observed=&quot;Deliver four template-rendered Korean notices to the owner channel with HTTP 200 while tests render every emitted event without fallback&quot;
+/evidence id=E_SYSTEM1_KEY class=external_service result=pass source=&quot;docs/evidence/2026-11-30-spec-loop.md;src/productforge/system_one.py&quot; observed=&quot;List TypeSafe models with the owner key read from the 0600 State file while an invalid key returns 401 and no question request is sent&quot;
+/evidence id=E_NOTICE_PROGRESS class=runtime result=pass source=&quot;docs/evidence/2026-11-30-spec-loop.md;config/notice-templates.ko.json&quot; observed=&quot;Deliver live spec round and macro notices with step bars rounds elapsed time and Korean summaries written by the existing provider nodes&quot;
 /evidence id=E_BUILD_LOOP class=runtime result=not_run source=none observed=&quot;Leave the build loop unclaimed until it is implemented and run&quot;
 /evidence id=E_EXOPS_SELECTION class=deployment result=pass source=&quot;tailscale serve status&quot; observed=&quot;Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed&quot;
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed=&quot;Defer operational adoption until owner acceptance&quot;
@@ -48,11 +54,13 @@
 /decision id=D_DURABILITY state=accepted action=&quot;Keep loops retries budgets and waits in Temporal over temporalio-langgraph graphs with only the in-memory checkpointer&quot; source=&quot;user_request;SPEC.md&quot;
 /decision id=D_INTERACTIVE state=accepted action=&quot;Run every provider as an interactive hc pane instead of headless print modes&quot; source=&quot;user_request;docs/evidence/2026-11-30-feasibility.md&quot;
 /decision id=D_ROLES state=accepted action=&quot;Assign Opus 5.5 to interview and macro review Neon to spec writing Codex to issues Sonnet 5.5 to round review and pi-worker to implementation&quot; source=user_request
-/decision id=D_SYSTEM1 state=accepted action=&quot;Place System 1 models as graph nodes through the owner jev API key without gate authority&quot; source=user_request
+/decision id=D_SYSTEM1 state=accepted action=&quot;Place System 1 as graph nodes on the TypeSafe System One model Jev through the owner API key without gate authority&quot; source=user_request
 /decision id=D_SPECS_REPO state=accepted action=&quot;Keep specifications in the separate Vaults/Specs repository with direct PRs to main under the spec-git skill and register it in the root repository map&quot; source=user_request
 /decision id=D_APPROVAL state=accepted action=&quot;Let the machine account IridiumScape author branches and PRs and approve only with the human GitHub account&quot; source=user_request
 /decision id=D_WORKTREES state=accepted action=&quot;Place every worktree under Tmp/worktrees with Vaults/Specs or External/repo prefixes for repositories other than AgentFabric&quot; source=user_request
 /decision id=D_NOTICES state=accepted action=&quot;Send status-only Discord notices through the Host outbound transport and leave every control to Herdr App and GitHub&quot; source=user_request
+/decision id=D_NOTICE_TEMPLATES state=accepted action=&quot;Write Discord notices as short Korean lines from editable static templates and keep model prose out of Discord&quot; source=user_request
+/decision id=D_KOREAN_SUMMARY state=accepted action=&quot;Have the existing provider nodes write their summaries in Korean instead of adding a translation model to the notice bot&quot; source=user_request
 /decision id=D_ONE_PROJECT state=accepted action=&quot;Run one project at a time with one named blacksmith session per project&quot; source=user_request
 /decision id=D_STEER state=accepted action=&quot;Run blacksmith with steer input mode and collect children with no-notify panes and hc wait&quot; source=&quot;user_request;docs/evidence/2026-11-30-feasibility.md&quot;
 /decision id=D_NO_CLI state=accepted action=&quot;Add no user-facing CLI and operate through skills and existing CLIs&quot; source=user_request

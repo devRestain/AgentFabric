@@ -53,8 +53,25 @@ async def emit_notify(
     detail: str = "",
     project: str = "",
     links: list[str] | None = None,
+    task: str = "",
+    facts: dict[str, Any] | None = None,
+    summary: str = "",
+    budget: int = 1,
 ) -> None:
     """Invoke the standalone Temporal notify activity with deterministic notice_id."""
+    # All time and node positions are workflow-side facts, safe to recompute on replay.
+    progress: dict[str, Any] = {
+        "round": round_num,
+        "budget": budget,
+        "elapsed_min": max(0, int((workflow.now() - workflow.info().start_time).total_seconds() // 60)),
+    }
+    if node != "workflow":
+        nodes = (
+            ("macro_review", "readiness_gate")
+            if node in ("macro_review", "readiness_gate")
+            else (("draft", "find_issues", "revise", "review") if round_num == 1 else ("find_issues", "revise", "review"))
+        )
+        progress.update(step=nodes.index(node) + 1, steps=len(nodes))
     notice = NotifyInput(
         notice_id=f"{workflow_id}:{node}:{round_num}:{phase}",
         workflow_id=workflow_id,
@@ -66,6 +83,9 @@ async def emit_notify(
         detail=detail,
         project=project,
         links=list(links or []),
+        task=task,
+        facts={**dict(facts or {}), **progress},
+        summary=summary,
     )
     await workflow.execute_activity(
         "notify",
@@ -109,17 +129,22 @@ async def after_draft(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
+        budget=state["budget"],
         node="draft",
         round_num=round_num,
         phase="end",
         status="needs_human" if state.get("needs_human") else "running",
         detail=state.get("summary", ""),
+        summary=state.get("summary", ""),
     )
     if state.get("needs_human"):
         return "finalize"
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
+        budget=state["budget"],
         node="find_issues",
         round_num=round_num,
         phase="start",
@@ -135,10 +160,14 @@ async def after_find_issues(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
+        budget=state["budget"],
         node="find_issues",
         round_num=round_num,
         phase="end",
         status="needs_human" if state.get("needs_human") else "running",
+        facts={"open_high_issues": int(state.get("open_high_issues", 0))},
+        summary=state.get("summary", ""),
         detail=f"issues={len(state.get('issues', []))} high={state.get('open_high_issues', 0)}",
     )
     if state.get("needs_human"):
@@ -146,6 +175,8 @@ async def after_find_issues(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
+        budget=state["budget"],
         node="revise",
         round_num=round_num,
         phase="start",
@@ -161,17 +192,22 @@ async def after_revise(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
+        budget=state["budget"],
         node="revise",
         round_num=round_num,
         phase="end",
         status="needs_human" if state.get("needs_human") else "running",
         detail=state.get("summary", ""),
+        summary=state.get("summary", ""),
     )
     if state.get("needs_human"):
         return "finalize"
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
+        budget=state["budget"],
         node="review",
         round_num=round_num,
         phase="start",
@@ -204,17 +240,22 @@ async def after_review(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
+        budget=state["budget"],
         node="review",
         round_num=round_num,
         phase="end",
         status=next_status,
         verdict=verdict,
         detail=state.get("summary", ""),
+        summary=state.get("summary", ""),
     )
     if target == "next_round":
         await emit_notify(
             workflow_id=wf_id,
             project=project,
+            task=state["task"],
+            budget=state["budget"],
             node="find_issues",
             round_num=round_num + 1,
             phase="start",

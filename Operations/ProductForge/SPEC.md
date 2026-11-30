@@ -30,7 +30,7 @@ user-facing CLI; procedures are skills that call existing CLIs (`hc`, `git`,
 | Atomic reviewer | Claude Sonnet 5.5, interactive pane | Review each loop round's result against its inputs. |
 | Macro reviewer | Claude Opus 5.5, interactive pane | Review the integrated result (merged spec set or integrated build). |
 | Implementer | `pi-worker` template variants (effort tiers), interactive panes | Implement assigned tasks in their own worktrees. |
-| System 1 | Small model through the owner's jev API key, as graph nodes | Classify, summarize and repair formats. Never decides a gate. |
+| System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, as graph nodes | Answer typed questions to classify, summarize and repair formats. Never decides a gate. |
 | Approver | The user's human GitHub account | Approve specification and implementation PRs. |
 
 The machine GitHub account `IridiumScape` authors branches and PRs and never
@@ -179,6 +179,23 @@ outbox by a standalone Activity and delivered to Discord through the Host
 outbound transport (one ProductForge bot). Notices report status and link PRs;
 they offer no controls. Unknown delivery outcomes are reconciled, never blindly
 resent.
+
+- Text is short Korean rendered from static templates in
+  `config/notice-templates.ko.json` (lookup `<node>.<phase>.<status>`, then
+  `<node>.<phase>`, then `default`; `${name}` placeholders filled from the
+  project, task, round, translated status and verdict and per-event counts).
+  Existing provider nodes write only their `summary` in Korean: 1–2 short sentences,
+  at most 200 characters, plain words without hashes, paths or IDs (validation
+  allows up to 300 characters and requires a Hangul syllable). End notices show
+  this summary on an optional line, normalized and capped at 200 characters;
+  raw `detail` stays in the outbox. Workflow facts provide round/budget, node
+  step/steps and whole elapsed minutes from Temporal time; static templates own
+  the progress bar markers, the elapsed-time forms (under a minute, minutes,
+  hours and minutes) and the Korean wording. Round 1 has four steps, later
+  rounds three, and macro review plus the readiness gate two; spec round
+  endings report rounds used and macro endings the completed steps, both with
+  total elapsed time. The outbox intent records the summary and the exact text
+  sent.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the

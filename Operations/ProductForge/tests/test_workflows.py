@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from datetime import timedelta
 from pathlib import Path
+from string import Template
 from typing import Any
 
 import pytest
@@ -32,6 +33,7 @@ from productforge.models import (
     SpecRoundInput,
     SpecRoundState,
 )
+from productforge.notice_templates import load_templates, render
 from productforge.workflows import SpecMacroReviewWorkflow, SpecRoundWorkflow
 
 TEST_ACTIVITY_METADATA: dict[str, Any] = {
@@ -48,16 +50,66 @@ def _make_mock_notify(records: list[dict[str, Any]], *, fail_once_notice_id: str
     @activity.defn(name="notify")
     async def mock_notify(notice: NotifyInput) -> dict[str, Any]:
         attempt = activity.info().attempt
+        template_data = load_templates()
+        templates = template_data["templates"]
+        event = f"{notice.node}.{notice.phase}"
+        assert f"{event}.{notice.status}" in templates or event in templates
+        text = render(notice)
+        chosen = templates.get(f"{event}.{notice.status}", templates.get(event))
+        facts = notice.facts
+        assert facts["round"] == notice.round
+        assert type(facts["elapsed_min"]) is int and facts["elapsed_min"] >= 0
+        assert facts["budget"] == (1 if notice.node in ("macro_review", "readiness_gate") or notice.status in ("ready_for_pr", "not_ready") else 2)
+        values = {
+            **facts,
+            "project": notice.project, "task": notice.task, "round": notice.round,
+            "status": template_data["labels"]["status"].get(notice.status, notice.status),
+            "verdict": template_data["labels"]["verdict"].get(notice.verdict, notice.verdict),
+            "workflow_id": notice.workflow_id,
+            "summary": notice.summary,
+        }
+        minutes = facts["elapsed_min"]
+        forms = template_data["elapsed"]
+        values["elapsed"] = (
+            forms["under_minute"] if minutes == 0
+            else Template(forms["minutes"]).substitute(minutes=minutes) if minutes < 60
+            else Template(forms["hours"]).substitute(hours=minutes // 60, minutes=minutes % 60)
+        )
+        if notice.node != "workflow":
+            nodes = (
+                ["macro_review", "readiness_gate"]
+                if notice.node in ("macro_review", "readiness_gate")
+                else (["draft", "find_issues", "revise", "review"] if notice.round == 1 else ["find_issues", "revise", "review"])
+            )
+            assert (facts["step"], facts["steps"]) == (nodes.index(notice.node) + 1, len(nodes))
+            done = facts["step"] - (notice.phase == "start")
+            values["bar"] = template_data["progress"]["done"] * done + template_data["progress"]["todo"] * (facts["steps"] - done)
+        expected = "\n".join(
+            Template(line).substitute(values)
+            for line in chosen.splitlines()
+            if notice.summary or "summary" not in Template(line).get_identifiers()
+        )
+        assert text == expected  # also proves no fallback was selected
+        assert f'{values["elapsed"]} 경과' in text
+        assert notice.project in text and notice.task in text
+        assert "workflow:" not in text and "status:" not in text
+        if notice.summary:
+            assert notice.phase == "end" and notice.summary in text
         entry = {
             "notice_id": notice.notice_id,
             "workflow_id": notice.workflow_id,
             "project": notice.project,
+            "task": notice.task,
+            "facts": notice.facts,
             "node": notice.node,
             "round": notice.round,
             "phase": notice.phase,
             "status": notice.status,
             "verdict": notice.verdict,
             "attempt": attempt,
+            "text": text,
+            "summary": notice.summary,
+            "detail": notice.detail,
         }
         records.append(entry)
         if fail_once_notice_id == notice.notice_id and notice.notice_id not in failed:
@@ -128,7 +180,7 @@ async def test_spec_round_pass_first_round_ready(temporal_env: WorkflowEnvironme
         calls.append(("draft", state["round"]))
         return {
             "files": [f"{state['project']}/spec/core.md"],
-            "summary": "Drafted initial specification.",
+            "summary": "명세 초안을 작성했습니다.",
             "needs_human": False,
             "questions": [],
             "results_dir": f"/tmp/results/{state['workflow_id']}",
@@ -147,7 +199,7 @@ async def test_spec_round_pass_first_round_ready(temporal_env: WorkflowEnvironme
                 }
             ],
             "open_high_issues": 1,
-            "summary": "Found one high-severity gap.",
+            "summary": "중요한 누락을 하나 찾았습니다.",
             "needs_human": False,
         }
 
@@ -157,7 +209,7 @@ async def test_spec_round_pass_first_round_ready(temporal_env: WorkflowEnvironme
             "files": [f"{state['project']}/spec/core.md"],
             "addressed": ["ISS-1"],
             "open_high_issues": 0,
-            "summary": "Added explicit error exit code.",
+            "summary": "오류 종료 동작을 보완했습니다.",
             "needs_human": False,
         }
 
@@ -167,7 +219,7 @@ async def test_spec_round_pass_first_round_ready(temporal_env: WorkflowEnvironme
             "verdict": "pass",
             "findings": [],
             "open_high_issues": 0,
-            "summary": "Specification is complete and verifiable.",
+            "summary": "명세가 완전하며 검증 가능합니다.",
             "needs_human": False,
         }
 
@@ -205,7 +257,7 @@ async def test_spec_round_pass_first_round_ready(temporal_env: WorkflowEnvironme
         "commit": "abc" + "2".zfill(37),
         "open_high_issues": 0,
         "questions": [],
-        "summary": "Specification is complete and verifiable.",
+        "summary": "명세가 완전하며 검증 가능합니다.",
         "results_dir": "/tmp/results/wf-pf-ready",
     }
     assert calls == [("draft", 1), ("find_issues", 1), ("revise", 1), ("review", 1)]
@@ -225,7 +277,7 @@ async def test_spec_round_pass_first_round_ready(temporal_env: WorkflowEnvironme
 
 @pytest.mark.asyncio
 async def test_spec_round_fail_loop_pass_and_replayer_determinism(
-    temporal_env: WorkflowEnvironment,
+    temporal_env: WorkflowEnvironment, tmp_path: Path,
 ) -> None:
     calls: list[tuple[str, int]] = []
     commits: list[tuple[str, int]] = []
@@ -235,7 +287,7 @@ async def test_spec_round_fail_loop_pass_and_replayer_determinism(
         calls.append(("draft", state["round"]))
         return {
             "files": ["demo/spec/core.md"],
-            "summary": "Drafted.",
+            "summary": "초안을 작성했습니다.",
             "needs_human": False,
             "results_dir": "/tmp/results/wf-pf-loop",
         }
@@ -253,7 +305,7 @@ async def test_spec_round_fail_loop_pass_and_replayer_determinism(
                 }
             ],
             "open_high_issues": 1,
-            "summary": f"Issues r{state['round']}.",
+            "summary": "검증 방법이 빠진 문제를 찾았습니다.",
             "needs_human": False,
         }
 
@@ -263,7 +315,7 @@ async def test_spec_round_fail_loop_pass_and_replayer_determinism(
             "files": ["demo/spec/core.md"],
             "addressed": [f"ISS-{state['round']}"],
             "open_high_issues": 0,
-            "summary": f"Revised r{state['round']}.",
+            "summary": "지적된 문제를 보완했습니다.",
             "needs_human": False,
         }
 
@@ -279,7 +331,7 @@ async def test_spec_round_fail_loop_pass_and_replayer_determinism(
             "verdict": verdict,
             "findings": findings,
             "open_high_issues": len(findings),
-            "summary": f"Review {verdict} r{state['round']}.",
+            "summary": "검토를 통과했습니다." if verdict == "pass" else "아직 모호한 부분이 있어 보완이 필요합니다.",
             "needs_human": False,
         }
 
@@ -344,6 +396,17 @@ async def test_spec_round_fail_loop_pass_and_replayer_determinism(
         "wf-pf-loop:workflow:2:end",
     ]
 
+    expected_positions = [(1, step, 4) for step in range(1, 5) for _ in range(2)]
+    expected_positions += [(2, step, 3) for step in range(1, 4) for _ in range(2)]
+    assert [(n["facts"]["round"], n["facts"]["step"], n["facts"]["steps"]) for n in notices[:-1]] == expected_positions
+    assert all(n["facts"]["budget"] == 2 for n in notices)
+    assert notices[-1]["facts"]["round"] == 2
+    assert all(n["summary"] for n in notices if n["phase"] == "end")
+    assert notices[3]["detail"] == "issues=1 high=1"
+    (tmp_path / "two-round-notices.txt").write_text(
+        "\n\n".join(n["notice_id"] + "\n" + n["text"] for n in notices) + "\n", encoding="utf-8"
+    )
+
     # Round-trip recorded history JSON and replay with a fresh LangGraphPlugin.
     assert not any(
         ev.HasField("workflow_task_failed_event_attributes") for ev in history.events
@@ -372,20 +435,20 @@ async def test_spec_round_budget_exhausted(temporal_env: WorkflowEnvironment) ->
 
     async def draft_fn(state: SpecRoundState) -> dict[str, Any]:
         calls.append(("draft", state["round"]))
-        return {"files": ["demo/spec/core.md"], "summary": "Drafted.", "needs_human": False}
+        return {"files": ["demo/spec/core.md"], "summary": "초안을 작성했습니다.", "needs_human": False}
 
     async def find_issues_fn(state: SpecRoundState) -> dict[str, Any]:
         calls.append(("find_issues", state["round"]))
         return {
             "issues": [{"id": "ISS-1", "severity": "high", "requirement": "REQ-1", "text": "x", "needs_human": False}],
             "open_high_issues": 1,
-            "summary": "Found issue.",
+            "summary": "문제를 찾았습니다.",
             "needs_human": False,
         }
 
     async def revise_fn(state: SpecRoundState) -> dict[str, Any]:
         calls.append(("revise", state["round"]))
-        return {"files": ["demo/spec/core.md"], "addressed": [], "open_high_issues": 1, "summary": "Tried.", "needs_human": False}
+        return {"files": ["demo/spec/core.md"], "addressed": [], "open_high_issues": 1, "summary": "명세를 보완했습니다.", "needs_human": False}
 
     async def review_fn(state: SpecRoundState) -> dict[str, Any]:
         calls.append(("review", state["round"]))
@@ -393,7 +456,7 @@ async def test_spec_round_budget_exhausted(temporal_env: WorkflowEnvironment) ->
             "verdict": "fail",
             "findings": [{"severity": "high", "requirement": "REQ-1", "text": "Unresolved"}],
             "open_high_issues": 1,
-            "summary": "Still failing.",
+            "summary": "아직 보완이 필요합니다.",
             "needs_human": False,
         }
 
@@ -439,6 +502,9 @@ async def test_spec_round_budget_exhausted(temporal_env: WorkflowEnvironment) ->
     ]
     assert notices[-1]["notice_id"] == "wf-pf-budget:workflow:2:end"
     assert notices[-1]["status"] == "budget_exhausted"
+    assert notices[-1]["task"] == "core"
+    assert notices[-1]["facts"] == {"open_high_issues": 1, "questions": 0, "commit": result["commit"][:7],
+                                     "round": 2, "budget": 2, "elapsed_min": notices[-1]["facts"]["elapsed_min"]}
 
 
 @pytest.mark.asyncio
@@ -462,7 +528,7 @@ async def test_spec_round_needs_human_from_any_node(
         nh = trigger_node == "draft"
         return {
             "files": [],
-            "summary": "Draft.",
+            "summary": "초안을 작성했습니다.",
             "needs_human": nh,
             "questions": [q_obj] if nh else [],
         }
@@ -473,7 +539,7 @@ async def test_spec_round_needs_human_from_any_node(
         return {
             "issues": [],
             "open_high_issues": 0,
-            "summary": "Issues.",
+            "summary": "문제를 확인했습니다.",
             "needs_human": nh,
             "questions": [q_obj] if nh else [],
         }
@@ -484,7 +550,7 @@ async def test_spec_round_needs_human_from_any_node(
         return {
             "files": [],
             "addressed": [],
-            "summary": "Revise.",
+            "summary": "명세를 보완했습니다.",
             "needs_human": nh,
             "questions": [q_obj] if nh else [],
         }
@@ -496,7 +562,7 @@ async def test_spec_round_needs_human_from_any_node(
             "verdict": "fail",
             "findings": [],
             "open_high_issues": 0,
-            "summary": "Review.",
+            "summary": "검토를 마쳤습니다.",
             "needs_human": nh,
             "questions": [q_obj] if nh else [],
         }
@@ -538,6 +604,7 @@ async def test_spec_round_needs_human_from_any_node(
     assert notices[-2]["notice_id"] == f"{wf_id}:{trigger_node}:1:end"
     assert notices[-1]["notice_id"] == f"{wf_id}:workflow:1:end"
     assert notices[-1]["status"] == "needs_human"
+    assert notices[-1]["facts"]["questions"] == 1
 
 
 @pytest.mark.asyncio
@@ -552,19 +619,19 @@ async def test_spec_round_real_commit_activity_and_skip_on_unchanged_revise(
         spec_file.write_text("## REQ-2: Added\n- AC-2-1: Ok\n  - Verify: `true`\n", encoding="utf-8")
         return {
             "files": ["demo/spec/added.md"],
-            "summary": "Added REQ-2.",
+            "summary": "요구사항을 추가했습니다.",
             "needs_human": False,
         }
 
     async def find_issues_fn(state: SpecRoundState) -> dict[str, Any]:
-        return {"issues": [], "open_high_issues": 0, "summary": "No issues.", "needs_human": False}
+        return {"issues": [], "open_high_issues": 0, "summary": "문제가 없습니다.", "needs_human": False}
 
     async def revise_fn(state: SpecRoundState) -> dict[str, Any]:
         # Intentionally makes no edits -> commit_spec must skip creating an empty commit.
-        return {"files": [], "addressed": [], "open_high_issues": 0, "summary": "No changes needed.", "needs_human": False}
+        return {"files": [], "addressed": [], "open_high_issues": 0, "summary": "추가 수정이 필요하지 않습니다.", "needs_human": False}
 
     async def review_fn(state: SpecRoundState) -> dict[str, Any]:
-        return {"verdict": "pass", "findings": [], "open_high_issues": 0, "summary": "Clean.", "needs_human": False}
+        return {"verdict": "pass", "findings": [], "open_high_issues": 0, "summary": "검토를 통과했습니다.", "needs_human": False}
 
     g = build_spec_round_graph(
         draft_fn=draft_fn,
@@ -622,7 +689,7 @@ async def test_notify_retry_preserves_stable_notice_id(
     async def draft_fn(state: SpecRoundState) -> dict[str, Any]:
         return {
             "files": [],
-            "summary": "Needs decision.",
+            "summary": "사용자 결정이 필요합니다.",
             "needs_human": True,
             "questions": [
                 {"requirement": "REQ-1", "text": "Which mode?", "blocking": True, "raised_by": "spec_writer"}
@@ -688,7 +755,7 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
     @activity.defn(name="macro_review")
     async def mock_macro_pass(params: MacroReviewActivityInput) -> dict[str, Any]:
         return {
-            "summary": "Integrated spec is consistent and ready.",
+            "summary": "전체 명세에 모순이 없으며 승인 요청이 가능합니다.",
             "verdict": "pass",
             "digest": params.digest,
             "findings": [],
@@ -720,11 +787,22 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
     assert result["findings"] == []
     assert result["gate"] == {"ready": True, "failures": []}
     assert result["ready_for_pr"] is True
+    assert all(n["task"] == "" for n in notices)
+    assert notices[1]["facts"] == {"findings": 0, "round": 1, "budget": 1, "step": 1, "steps": 2,
+                                  "elapsed_min": notices[1]["facts"]["elapsed_min"]}
+    assert notices[-1]["facts"] == {"digest": expected_digest[7:19], "gate_failures": 0, "round": 1, "budget": 1,
+                                   "elapsed_min": notices[-1]["facts"]["elapsed_min"]}
     assert [n["notice_id"] for n in notices] == [
         "wf-pf-macro-pass:macro_review:1:start",
         "wf-pf-macro-pass:macro_review:1:end",
+        "wf-pf-macro-pass:readiness_gate:1:start",
+        "wf-pf-macro-pass:readiness_gate:1:end",
         "wf-pf-macro-pass:workflow:1:end",
     ]
+
+    (tmp_path / "macro-notices.txt").write_text(
+        "\n\n".join(n["notice_id"] + "\n" + n["text"] for n in notices) + "\n", encoding="utf-8"
+    )
 
     # Replay SpecMacroReviewWorkflow history via Replayer.
     replayer = Replayer(workflows=[SpecMacroReviewWorkflow])
@@ -757,12 +835,13 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
     assert fail_res["gate"]["ready"] is False
     assert "2 open high-severity issue(s)" in fail_res["gate"]["failures"]
     assert fail_res["ready_for_pr"] is False
+    assert notices_fail[-1]["facts"]["gate_failures"] == len(fail_res["gate"]["failures"])
 
     # Verify macro verdict=="fail" sets ready_for_pr=False.
     @activity.defn(name="macro_review")
     async def mock_macro_fail(params: MacroReviewActivityInput) -> dict[str, Any]:
         return {
-            "summary": "Contradiction found between REQ-1 and REQ-2.",
+            "summary": "요구사항 사이에 모순이 있습니다.",
             "verdict": "fail",
             "digest": params.digest,
             "findings": [
@@ -807,16 +886,16 @@ async def test_spec_round_accepts_raw_dict_input_and_create_worker_validates(
     commits: list[tuple[str, int]] = []
 
     async def draft_fn(state: SpecRoundState) -> dict[str, Any]:
-        return {"files": ["demo/spec/core.md"], "summary": "Drafted.", "needs_human": False}
+        return {"files": ["demo/spec/core.md"], "summary": "초안을 작성했습니다.", "needs_human": False}
 
     async def find_issues_fn(state: SpecRoundState) -> dict[str, Any]:
-        return {"issues": [], "open_high_issues": 0, "summary": "None.", "needs_human": False}
+        return {"issues": [], "open_high_issues": 0, "summary": "문제가 없습니다.", "needs_human": False}
 
     async def revise_fn(state: SpecRoundState) -> dict[str, Any]:
-        return {"files": [], "addressed": [], "open_high_issues": 0, "summary": "Same.", "needs_human": False}
+        return {"files": [], "addressed": [], "open_high_issues": 0, "summary": "추가 수정이 필요하지 않습니다.", "needs_human": False}
 
     async def review_fn(state: SpecRoundState) -> dict[str, Any]:
-        return {"verdict": "pass", "findings": [], "open_high_issues": 0, "summary": "Ok.", "needs_human": False}
+        return {"verdict": "pass", "findings": [], "open_high_issues": 0, "summary": "검토를 통과했습니다.", "needs_human": False}
 
     g = build_spec_round_graph(
         draft_fn=draft_fn,
@@ -848,3 +927,25 @@ async def test_spec_round_accepts_raw_dict_input_and_create_worker_validates(
 
     assert result["status"] == "ready"
     assert result["round"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("elapsed_seconds,expected", [(0, 0), (59, 0), (60, 1), (179, 2)])
+async def test_notice_elapsed_minutes_use_temporal_clock(monkeypatch, elapsed_seconds, expected):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from productforge import graph as graph_module
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(graph_module.workflow, "now", lambda: start + timedelta(seconds=elapsed_seconds))
+    monkeypatch.setattr(graph_module.workflow, "info", lambda: SimpleNamespace(start_time=start))
+    captured = []
+
+    async def execute(name, notice, **kwargs):
+        captured.append(notice)
+
+    monkeypatch.setattr(graph_module.workflow, "execute_activity", execute)
+    await graph_module.emit_notify(
+        workflow_id="test", node="review", round_num=2, budget=3, phase="end",
+    )
+    assert captured[0].facts == {"round": 2, "budget": 3, "step": 3, "steps": 3, "elapsed_min": expected}

@@ -84,6 +84,9 @@ class NotifyInput:
     detail: str = ""
     project: str = ""
     links: list[str] = field(default_factory=list)
+    task: str = ""
+    facts: dict[str, Any] = field(default_factory=dict)
+    summary: str = ""
 
 
 class SpecRoundState(TypedDict):

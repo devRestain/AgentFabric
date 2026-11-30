@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>SPEC.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>338f5f1533e762844965ab57ebc2e740f8ba5287399778b046221e2db3bca4e8</code></p><pre><code><span id="productforge-specification"></span># ProductForge specification
+<p>SHA-256 <code>fab7012e7e564a6aa9ae5722ff23cedbfd5124e276a6466a7d4c04b92797f497</code></p><pre><code><span id="productforge-specification"></span># ProductForge specification
 
 Status: SPEC mode runtime implemented (graphs `spec_round`, macro review and
 readiness gate on Host Temporal); BUILD mode planned. This document is the
@@ -36,7 +36,7 @@ user-facing CLI; procedures are skills that call existing CLIs (`hc`, `git`,
 | Atomic reviewer | Claude Sonnet 5.5, interactive pane | Review each loop round&#x27;s result against its inputs. |
 | Macro reviewer | Claude Opus 5.5, interactive pane | Review the integrated result (merged spec set or integrated build). |
 | Implementer | `pi-worker` template variants (effort tiers), interactive panes | Implement assigned tasks in their own worktrees. |
-| System 1 | Small model through the owner&#x27;s jev API key, as graph nodes | Classify, summarize and repair formats. Never decides a gate. |
+| System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner&#x27;s API key, as graph nodes | Answer typed questions to classify, summarize and repair formats. Never decides a gate. |
 | Approver | The user&#x27;s human GitHub account | Approve specification and implementation PRs. |
 
 The machine GitHub account `IridiumScape` authors branches and PRs and never
@@ -185,6 +185,23 @@ outbox by a standalone Activity and delivered to Discord through the Host
 outbound transport (one ProductForge bot). Notices report status and link PRs;
 they offer no controls. Unknown delivery outcomes are reconciled, never blindly
 resent.
+
+- Text is short Korean rendered from static templates in
+  `config/notice-templates.ko.json` (lookup `&lt;node&gt;.&lt;phase&gt;.&lt;status&gt;`, then
+  `&lt;node&gt;.&lt;phase&gt;`, then `default`; `${name}` placeholders filled from the
+  project, task, round, translated status and verdict and per-event counts).
+  Existing provider nodes write only their `summary` in Korean: 1–2 short sentences,
+  at most 200 characters, plain words without hashes, paths or IDs (validation
+  allows up to 300 characters and requires a Hangul syllable). End notices show
+  this summary on an optional line, normalized and capped at 200 characters;
+  raw `detail` stays in the outbox. Workflow facts provide round/budget, node
+  step/steps and whole elapsed minutes from Temporal time; static templates own
+  the progress bar markers, the elapsed-time forms (under a minute, minutes,
+  hours and minutes) and the Korean wording. Round 1 has four steps, later
+  rounds three, and macro review plus the readiness gate two; spec round
+  endings report rounds used and macro endings the completed steps, both with
+  total elapsed time. The outbox intent records the summary and the exact text
+  sent.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the

@@ -94,9 +94,11 @@
       ]
     },
     "system1": {
-      "provider": "jev",
-      "state": "unconfigured",
-      "command": null
+      "provider": "typesafe",
+      "mode": "api",
+      "model": "jev-1.14.0",
+      "command": null,
+      "credential": "States/Operations/productforge/typesafe.json"
     }
   }
 }

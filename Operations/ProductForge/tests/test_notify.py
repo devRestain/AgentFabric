@@ -10,7 +10,7 @@ import pytest
 
 from productforge.config import notify_route_path, notify_runtime_dir, outbox_path
 from productforge.models import NotifyInput
-from productforge.notify import deliver_notice
+from productforge.notify import format_notice_text, deliver_notice
 
 
 def _read_outbox(root: Path) -> list[dict]:
@@ -35,6 +35,8 @@ async def test_notify_missing_route_records_unconfigured_without_failing(tmp_pat
     entries = _read_outbox(tmp_path)
     assert [e["kind"] for e in entries] == ["intent", "outcome"]
     assert entries[0]["notice_id"] == "wf-1:draft:1:start"
+    assert entries[0]["text"] == format_notice_text(notice)
+    assert entries[0]["summary"] == ""
     assert entries[1]["outcome"] == "unconfigured"
 
 
@@ -99,6 +101,9 @@ raise SystemExit(0)
         status="ready",
         verdict="pass",
         detail="Spec passed round review.",
+        task="core",
+        facts={"open_high_issues": 0, "round": 1, "budget": 2, "step": 4, "steps": 4, "elapsed_min": 5},
+        summary="명세가 검토를 통과했습니다.",
     )
 
     first = await deliver_notice(notice, root=tmp_path, python=sys.executable)
@@ -124,12 +129,15 @@ raise SystemExit(0)
         "--idempotency-key",
         "wf-3:review:1:end",
     ]
-    assert "[ProductForge] demo review r1 end" in invocations[0]["stdin"]
-    assert "verdict: pass" in invocations[0]["stdin"]
+    assert invocations[0]["stdin"] == "🧐 demo/core 라운드 1 검토 결과: 통과\n▰▰▰▰ 라운드 1/2 · 4/4단계 · 5분 경과\n└ 명세가 검토를 통과했습니다."
+    assert notice.detail not in invocations[0]["stdin"]
 
     # Outbox recorded exactly one intent and one delivered outcome.
     entries = _read_outbox(tmp_path)
     assert [e["kind"] for e in entries] == ["intent", "outcome"]
+    assert entries[0]["task"] == "core"
+    assert entries[0]["facts"] == notice.facts
+    assert entries[0]["detail"] == notice.detail
 
 
 @pytest.mark.asyncio

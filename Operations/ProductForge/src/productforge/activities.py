@@ -108,7 +108,7 @@ You are acting as the `spec_writer` in ProductForge's automated `spec_round` wor
 ```
 
 - List every written file in `"files"` as a path relative to the worktree (for example `"{project}/spec/{state["task"]}.md"`).
-- Set `"summary"` to 1-3 sentences of plain prose summarizing what you drafted (never a hash).
+- Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
 - Set `"needs_human": false` and `"questions": []` unless a genuine product ambiguity blocks drafting; if `"needs_human": true`, include at least one question object with `"blocking": true` and `"raised_by": "spec_writer"`.
 After writing the spec file(s) and `{result_path}`, stop immediately and reply "Done.".
 """
@@ -203,7 +203,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 
 - Assign each issue an `"id"` (e.g. `"ISS-1"`), `"severity"` (`"high"`, `"medium"`, or `"low"`), `"requirement"` (e.g. `"REQ-1"`), `"text"`, and `"needs_human"`.
 - Set `"needs_human": true` on an issue ONLY if a product decision genuinely requires human input.
-- Set `"summary"` to 1-3 sentences of plain prose summarizing your findings (never a hash).
+- Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
     res = await run_interactive_node(
@@ -300,7 +300,7 @@ You are acting as the `spec_writer` revising `{worktree}/{project}/spec/` to add
 ```
 
 - List modified files in `"files"` relative to the worktree, and list addressed issue IDs in `"addressed"`.
-- Set `"summary"` to 1-3 sentences of plain prose summarizing your revisions (never a hash).
+- Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
 - Set `"needs_human": false` and `"questions": []` unless human input is strictly required; if `"needs_human": true`, include at least one question with `"blocking": true` and `"raised_by": "spec_writer"`.
 After writing the updated spec file(s) and `{result_path}`, stop immediately and reply "Done.".
 """
@@ -404,7 +404,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 ```
 
 - Use `"verdict": "pass"` ONLY when no high-severity issues remain and criteria are verifiable; otherwise use `"verdict": "fail"` and list every remaining issue in `"findings"`.
-- Set `"summary"` to 1-3 sentences of plain prose explaining your verdict (never a hash).
+- Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
 - Set `"needs_human": false` unless a genuine ambiguity requires human input (in which case include `"questions"`).
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
@@ -532,7 +532,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 ```
 
 - `"digest"` MUST echo this exact string: `"{params.digest}"`.
-- `"summary"` MUST be 1-3 sentences of plain prose explaining your verdict (never a hash).
+- Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
 - Use `"verdict": "pass"` ONLY if the integrated specification is consistent, complete, and ready for human PR approval; otherwise `"verdict": "fail"` with concrete `"findings"`.
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
