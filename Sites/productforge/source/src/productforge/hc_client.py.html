@@ -1,0 +1,728 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/hc_client.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/hc_client.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>025719d4088a30e2e98a3ac71dbc0045969a55f6f1a5d0faa5280d235ee4bb3f</code></p><pre><code>&quot;&quot;&quot;Interactive herdr-core (hc) client and reconcile-before-launch node runner.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from temporalio import activity
+
+from productforge.config import get_executor_command
+from productforge.schemas import load_and_validate_result
+
+logger = logging.getLogger(&quot;productforge.hc_client&quot;)
+
+HC_WAIT_TIMEOUT_SECS = 20
+MAX_WAIT_ITERATIONS = 30  # up to ~10 minutes per turn (30 * 20s)
+TRUST_SETTLE_DELAY_SECS = 0.5
+
+_NODE_SHORT: dict[str, str] = {
+    &quot;draft&quot;: &quot;dr&quot;,
+    &quot;find_issues&quot;: &quot;fi&quot;,
+    &quot;revise&quot;: &quot;rv&quot;,
+    &quot;review&quot;: &quot;rw&quot;,
+    &quot;macro_review&quot;: &quot;mr&quot;,
+}
+
+
+@dataclass(frozen=True)
+class PaneStatus:
+    &quot;&quot;&quot;Normalized representation of `hc get --json` status object.&quot;&quot;&quot;
+
+    app: str = &quot;&quot;
+    state: str | None = None
+    kind: str = &quot;&quot;
+    msg: str = &quot;&quot;
+
+
+def _utc_now() -&gt; str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _heartbeat(payload: dict[str, Any]) -&gt; None:
+    &quot;&quot;&quot;Emit a Temporal Activity heartbeat when running inside an Activity.&quot;&quot;&quot;
+    if activity.in_activity():
+        activity.heartbeat(payload)
+
+
+def _activity_attempt() -&gt; int:
+    if activity.in_activity():
+        return activity.info().attempt
+    return 1
+
+
+def normalize_status(info: dict[str, Any] | None) -&gt; PaneStatus:
+    &quot;&quot;&quot;Normalize `hc get --json` status into a structured PaneStatus.
+
+    In herdr-core, `status` is either `None` or an object
+    `{&quot;app&quot;: ..., &quot;state&quot;: ..., &quot;kind&quot;: ..., &quot;msg&quot;: ...}`.
+    &quot;&quot;&quot;
+    if not info:
+        return PaneStatus()
+    st = info.get(&quot;status&quot;)
+    if isinstance(st, dict):
+        raw_state = st.get(&quot;state&quot;)
+        return PaneStatus(
+            app=str(st.get(&quot;app&quot;) or &quot;&quot;),
+            state=str(raw_state) if raw_state is not None else None,
+            kind=str(st.get(&quot;kind&quot;) or &quot;&quot;),
+            msg=str(st.get(&quot;msg&quot;) or &quot;&quot;),
+        )
+    if isinstance(st, str):
+        return PaneStatus(
+            app=&quot;&quot;,
+            state=st,
+            kind=str(info.get(&quot;blocked_kind&quot;) or info.get(&quot;kind&quot;) or &quot;&quot;),
+            msg=str(info.get(&quot;msg&quot;) or &quot;&quot;),
+        )
+    return PaneStatus()
+
+
+def make_pane_name(workflow_id: str, node: str, round_num: int) -&gt; str:
+    &quot;&quot;&quot;Build a deterministic hc pane name (1-32 chars, [a-z0-9_-]) from (wf, node, round).&quot;&quot;&quot;
+    wf_lower = workflow_id.lower()
+    node_lower = node.lower()
+    clean_wf = re.sub(r&quot;[^a-z0-9_-]+&quot;, &quot;-&quot;, wf_lower).strip(&quot;-_&quot;) or &quot;wf&quot;
+    clean_node = re.sub(r&quot;[^a-z0-9_-]+&quot;, &quot;_&quot;, node_lower).strip(&quot;-_&quot;) or &quot;node&quot;
+
+    # Use readable name directly when exact (no lossy sanitization) and within 32 chars.
+    lossless = (clean_wf == wf_lower) and (clean_node == node_lower)
+    candidate = f&quot;{clean_wf}-{clean_node}-r{round_num}&quot;
+    if lossless and len(candidate) &lt;= 32:
+        return candidate
+
+    short_node = _NODE_SHORT.get(clean_node, clean_node[:4] or &quot;nd&quot;)
+    digest = hashlib.sha256(f&quot;{workflow_id}:{node}:{round_num}&quot;.encode(&quot;utf-8&quot;)).hexdigest()[:8]
+    suffix = f&quot;-{digest}-{short_node}-r{round_num}&quot;
+    if len(suffix) &gt;= 32:
+        # Extreme round_num fallback: preserve uniqueness within 32 chars.
+        return f&quot;p-{digest}-r{round_num}&quot;[:32]
+    prefix_budget = 32 - len(suffix)
+    prefix = clean_wf[:prefix_budget].rstrip(&quot;-_&quot;) or &quot;p&quot;
+    return f&quot;{prefix}{suffix}&quot;[:32]
+
+
+def append_launch_log(
+    log_path: Path,
+    *,
+    pane: str,
+    attempt: int,
+    workflow_id: str,
+    node: str,
+    round_num: int,
+    role: str,
+    command: list[str],
+    cwd: Path,
+    address: str | None = None,
+) -&gt; None:
+    &quot;&quot;&quot;Append one JSONL record whenever a provider pane is launched.&quot;&quot;&quot;
+    entry = {
+        &quot;ts&quot;: _utc_now(),
+        &quot;pane&quot;: pane,
+        &quot;attempt&quot;: attempt,
+        &quot;workflow_id&quot;: workflow_id,
+        &quot;node&quot;: node,
+        &quot;round&quot;: round_num,
+        &quot;role&quot;: role,
+        &quot;command&quot;: command,
+        &quot;cwd&quot;: str(cwd),
+        &quot;address&quot;: address,
+    }
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open(&quot;a&quot;, encoding=&quot;utf-8&quot;) as fh:
+        fh.write(json.dumps(entry, sort_keys=True) + &quot;\n&quot;)
+
+
+class HcClient:
+    &quot;&quot;&quot;Thin async wrapper around the `hc` CLI.&quot;&quot;&quot;
+
+    async def exec_hc(self, *args: str) -&gt; tuple[int, str, str]:
+        proc = await asyncio.create_subprocess_exec(
+            &quot;hc&quot;,
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_b, stderr_b = await proc.communicate()
+        return (
+            proc.returncode or 0,
+            stdout_b.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;),
+            stderr_b.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;),
+        )
+
+    @staticmethod
+    def _parse_json_maybe(text: str) -&gt; dict[str, Any]:
+        stripped = text.strip()
+        if not stripped:
+            return {}
+        try:
+            data = json.loads(stripped)
+            return data if isinstance(data, dict) else {&quot;value&quot;: data}
+        except json.JSONDecodeError:
+            return {&quot;raw&quot;: stripped}
+
+    async def get(self, pane: str) -&gt; dict[str, Any] | None:
+        code, out, err = await self.exec_hc(&quot;get&quot;, &quot;--json&quot;, pane)
+        if code == 3:  # not_found
+            return None
+        if code != 0:
+            parsed_err = self._parse_json_maybe(err)
+            if parsed_err.get(&quot;error&quot;, {}).get(&quot;kind&quot;) == &quot;not_found&quot;:
+                return None
+            raise RuntimeError(f&quot;hc get {pane} failed (exit={code}): {err or out}&quot;)
+        return self._parse_json_maybe(out)
+
+    async def run_bg(
+        self, name: str, cwd: Path, command: list[str]
+    ) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Launch an interactive pane with `--` strictly before the provider command.&quot;&quot;&quot;
+        if not command:
+            raise ValueError(&quot;Provider command must be non-empty&quot;)
+        code, out, err = await self.exec_hc(
+            &quot;run&quot;,
+            &quot;--json&quot;,
+            &quot;--bg&quot;,
+            &quot;--no-notify&quot;,
+            &quot;--outlive-parent&quot;,
+            &quot;--name&quot;,
+            name,
+            &quot;--cwd&quot;,
+            str(cwd),
+            &quot;--&quot;,
+            *command,
+        )
+        if code != 0:
+            raise RuntimeError(f&quot;hc run {name} failed (exit={code}): {err or out}&quot;)
+        return self._parse_json_maybe(out)
+
+    async def wait(
+        self, pane: str, timeout: int = HC_WAIT_TIMEOUT_SECS
+    ) -&gt; tuple[int, dict[str, Any]]:
+        code, out, err = await self.exec_hc(
+            &quot;wait&quot;, &quot;--json&quot;, pane, &quot;--timeout&quot;, str(timeout)
+        )
+        payload = self._parse_json_maybe(out if out.strip() else err)
+        return code, payload
+
+    async def send(
+        self,
+        pane: str,
+        text: str,
+        *,
+        wait: bool = False,
+        timeout: int = HC_WAIT_TIMEOUT_SECS,
+    ) -&gt; tuple[int, dict[str, Any]]:
+        args = [&quot;send&quot;, &quot;--json&quot;]
+        if wait:
+            args.extend([&quot;--wait&quot;, &quot;--timeout&quot;, str(timeout)])
+        args.extend([pane, text])
+        code, out, err = await self.exec_hc(*args)
+        payload = self._parse_json_maybe(out if out.strip() else err)
+        return code, payload
+
+    async def read(self, pane: str, lines: int = 0) -&gt; str:
+        code, out, err = await self.exec_hc(&quot;read&quot;, &quot;--lines&quot;, str(lines), pane)
+        if code != 0:
+            return f&quot;[hc read failed exit={code}: {err.strip()}]&quot;
+        return out
+
+    async def keys(self, pane: str, *key_names: str) -&gt; None:
+        code, out, err = await self.exec_hc(&quot;keys&quot;, pane, *key_names)
+        if code != 0:
+            raise RuntimeError(
+                f&quot;hc keys {pane} {key_names} failed (exit={code}): {err or out}&quot;
+            )
+
+    async def kill(self, pane: str) -&gt; None:
+        code, out, err = await self.exec_hc(&quot;kill&quot;, pane)
+        if code not in (0, 3, 11):  # ok, not_found, already finished
+            logger.warning(&quot;hc kill %s returned exit=%s: %s&quot;, pane, code, err or out)
+
+    async def rm(self, pane: str) -&gt; None:
+        code, out, err = await self.exec_hc(&quot;rm&quot;, pane)
+        if code not in (0, 3):  # ok, not_found
+            logger.warning(&quot;hc rm %s returned exit=%s: %s&quot;, pane, code, err or out)
+
+
+def classify_trust_dialog(status: PaneStatus, screen: str) -&gt; list[str] | None:
+    &quot;&quot;&quot;Inspect a blocked pane&#x27;s normalized status and visible screen for a trust dialog.
+
+    Returns the key sequence to accept it, or None when blocked on an unknown/non-trust prompt.
+    &quot;&quot;&quot;
+    low = screen.lower()
+    msg_low = status.msg.lower()
+    kind_low = status.kind.lower()
+
+    # Claude bypass-permissions confirmation puts &quot;No, exit&quot; first and &quot;Yes, I accept&quot; second.
+    if &quot;bypass permissions&quot; in low and &quot;yes, i accept&quot; in low and &quot;no, exit&quot; in low:
+        return [&quot;down&quot;, &quot;enter&quot;]
+
+    # Claude&#x27;s folder trust check also lists &quot;No, exit&quot; before &quot;Yes, I trust this folder&quot;;
+    # Enter alone would choose No and end the session.
+    if &quot;no, exit&quot; in low and &quot;yes, i trust this folder&quot; in low and (
+        low.index(&quot;no, exit&quot;) &lt; low.index(&quot;yes, i trust this folder&quot;)
+    ):
+        return [&quot;down&quot;, &quot;enter&quot;]
+
+    trust_markers = (
+        &quot;trust&quot;,
+        &quot;workspace&quot;,
+        &quot;folder&quot;,
+        &quot;directory&quot;,
+        &quot;yes, proceed&quot;,
+        &quot;yes, i trust&quot;,
+        &quot;allow&quot;,
+    )
+    if any(marker in low for marker in trust_markers) or any(
+        marker in msg_low for marker in (&quot;trust&quot;, &quot;folder&quot;, &quot;workspace&quot;)
+    ):
+        return [&quot;enter&quot;]
+
+    if kind_low == &quot;permission&quot; and (
+        &quot;enter&quot; in low or &quot;continue&quot; in low or &quot;yes&quot; in low
+    ):
+        return [&quot;enter&quot;]
+    return None
+
+
+def _extract_reason(res: dict[str, Any] | None) -&gt; str | None:
+    &quot;&quot;&quot;Extract wait/send reason from hc JSON output (flat or nested).&quot;&quot;&quot;
+    if not isinstance(res, dict):
+        return None
+    if res.get(&quot;reason&quot;):
+        return str(res[&quot;reason&quot;])
+    wait_obj = res.get(&quot;wait&quot;)
+    if isinstance(wait_obj, dict) and wait_obj.get(&quot;reason&quot;):
+        return str(wait_obj[&quot;reason&quot;])
+    err_obj = res.get(&quot;error&quot;)
+    if isinstance(err_obj, dict) and err_obj.get(&quot;kind&quot;):
+        return str(err_obj[&quot;kind&quot;])
+    return None
+
+
+async def cleanup_pane(hc: HcClient, pane: str) -&gt; None:
+    &quot;&quot;&quot;Kill (if live) and remove a pane so no orphans remain.&quot;&quot;&quot;
+    info = await hc.get(pane)
+    if info is None:
+        return
+    if info.get(&quot;state&quot;) == &quot;live&quot;:
+        await hc.kill(pane)
+    await hc.rm(pane)
+
+
+async def _wait_for_pane_ready(
+    hc: HcClient,
+    pane: str,
+    *,
+    stage: str,
+    allow_trust_accept: bool = True,
+    wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
+    max_iterations: int = MAX_WAIT_ITERATIONS,
+    trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Wait using `hc wait &lt;pane&gt; --timeout 20` with heartbeats until pane settles.
+
+    Relies strictly on hc status/state (never guesses status from screen text).
+    Reads the visible screen only when hc reports status.state == &#x27;blocked&#x27;.
+    &quot;&quot;&quot;
+    trust_accepts = 0
+    last_blocked_ms: int | None = None
+    blocked_wait_tries = 0
+
+    for iteration in range(1, max_iterations * 2 + 1):
+        _heartbeat({&quot;pane&quot;: pane, &quot;stage&quot;: stage, &quot;iteration&quot;: iteration})
+        code, wait_res = await hc.wait(pane, timeout=wait_timeout)
+        info = await hc.get(pane)
+        status = normalize_status(info)
+        _heartbeat(
+            {
+                &quot;pane&quot;: pane,
+                &quot;stage&quot;: stage,
+                &quot;iteration&quot;: iteration,
+                &quot;wait_code&quot;: code,
+                &quot;state&quot;: info.get(&quot;state&quot;) if info else &quot;missing&quot;,
+                &quot;status_state&quot;: status.state,
+                &quot;turn&quot;: info.get(&quot;turn&quot;) if info else None,
+            }
+        )
+        if info is None:
+            raise RuntimeError(f&quot;Pane {pane} disappeared while waiting ({stage})&quot;)
+
+        pane_state = info.get(&quot;state&quot;)
+        status_ms = info.get(&quot;status_ms&quot;)
+        reason = _extract_reason(wait_res)
+        logger.info(
+            &quot;wait pane=%s stage=%s iter=%d code=%d reason=%s state=%s status=%s turn=%s&quot;,
+            pane,
+            stage,
+            iteration,
+            code,
+            reason,
+            pane_state,
+            status,
+            info.get(&quot;turn&quot;),
+        )
+
+        if pane_state == &quot;finished&quot;:
+            return info
+
+        if status.state == &quot;blocked&quot;:
+            if (
+                last_blocked_ms is not None
+                and status_ms == last_blocked_ms
+                and blocked_wait_tries &lt; 10
+            ):
+                blocked_wait_tries += 1
+                if trust_settle_delay &gt; 0:
+                    await asyncio.sleep(trust_settle_delay)
+                continue
+            blocked_wait_tries = 0
+            screen = await hc.read(pane, lines=0)
+            logger.info(
+                &quot;pane=%s blocked (status=%s status_ms=%s); screen snippet=%r&quot;,
+                pane,
+                status,
+                status_ms,
+                screen[:400],
+            )
+            if allow_trust_accept and trust_accepts &lt; 3:
+                keys = classify_trust_dialog(status, screen)
+                if keys is not None:
+                    trust_accepts += 1
+                    last_blocked_ms = status_ms
+                    logger.info(&quot;Accepting trust dialog on %s with keys=%s&quot;, pane, keys)
+                    await hc.keys(pane, *keys)
+                    continue
+            raise RuntimeError(
+                f&quot;Pane {pane} is blocked on non-trust prompt ({stage}); screen:\n{screen[:600]}&quot;
+            )
+
+        last_blocked_ms = None
+        blocked_wait_tries = 0
+
+        if status.state == &quot;working&quot;:
+            continue
+
+        if status.state in (&quot;idle&quot;, &quot;done&quot;, &quot;error&quot;):
+            return info
+
+        if reason in (&quot;timeout&quot;, &quot;message&quot;):
+            continue
+
+        if status.state is None and pane_state == &quot;live&quot;:
+            continue
+
+    raise TimeoutError(
+        f&quot;Pane {pane} did not settle within {max_iterations * wait_timeout}s ({stage})&quot;
+    )
+
+
+async def _send_prompt_and_wait(
+    hc: HcClient,
+    pane: str,
+    prompt_line: str,
+    *,
+    stage: str,
+    wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
+    trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Send a one-line trigger via `hc send --wait --timeout 20` and loop `hc wait`.&quot;&quot;&quot;
+    _heartbeat({&quot;pane&quot;: pane, &quot;stage&quot;: f&quot;{stage}:send&quot;})
+    logger.info(&quot;sending pane=%s stage=%s timeout=%d&quot;, pane, stage, wait_timeout)
+    code, send_res = await hc.send(
+        pane, prompt_line, wait=True, timeout=wait_timeout
+    )
+    info = await hc.get(pane)
+    reason = _extract_reason(send_res)
+    if info is None:
+        raise RuntimeError(f&quot;Pane {pane} disappeared after hc send ({stage})&quot;)
+
+    status = normalize_status(info)
+    logger.info(
+        &quot;send pane=%s stage=%s code=%d reason=%s state=%s status=%s turn=%s&quot;,
+        pane,
+        stage,
+        code,
+        reason,
+        info.get(&quot;state&quot;),
+        status,
+        info.get(&quot;turn&quot;),
+    )
+
+    if code == 9 or status.state == &quot;blocked&quot;:
+        screen = await hc.read(pane, lines=0)
+        keys = classify_trust_dialog(status, screen)
+        if keys is not None:
+            logger.info(&quot;Pane %s blocked on send; accepting trust dialog with %s&quot;, pane, keys)
+            await hc.keys(pane, *keys)
+            await _wait_for_pane_ready(
+                hc,
+                pane,
+                stage=f&quot;{stage}:post_trust&quot;,
+                wait_timeout=wait_timeout,
+                trust_settle_delay=trust_settle_delay,
+            )
+            _heartbeat({&quot;pane&quot;: pane, &quot;stage&quot;: f&quot;{stage}:resend&quot;})
+            code, send_res = await hc.send(
+                pane, prompt_line, wait=True, timeout=wait_timeout
+            )
+            info = await hc.get(pane)
+            reason = _extract_reason(send_res)
+            if info is None:
+                raise RuntimeError(f&quot;Pane {pane} disappeared after trust retry ({stage})&quot;)
+            status = normalize_status(info)
+        else:
+            raise RuntimeError(
+                f&quot;Pane {pane} blocked on non-trust prompt during send ({stage}); screen:\n{screen[:600]}&quot;
+            )
+
+    if (
+        code != 0
+        and reason not in (&quot;timeout&quot;, &quot;not_started&quot;, &quot;message&quot;)
+        and not (code == 124 and status.state == &quot;working&quot;)
+    ):
+        raise RuntimeError(
+            f&quot;hc send failed on {pane} (exit={code}): {json.dumps(send_res)}&quot;
+        )
+
+    if info.get(&quot;state&quot;) == &quot;finished&quot;:
+        return info
+
+    if status.state in (&quot;working&quot;, &quot;blocked&quot;, None) or reason in (&quot;timeout&quot;, &quot;message&quot;):
+        return await _wait_for_pane_ready(
+            hc,
+            pane,
+            stage=f&quot;{stage}:wait&quot;,
+            wait_timeout=wait_timeout,
+            trust_settle_delay=trust_settle_delay,
+        )
+
+    if reason == &quot;not_started&quot;:
+        logger.warning(&quot;hc send --wait reported not_started on %s (info=%s)&quot;, pane, info)
+        if status.state == &quot;working&quot;:
+            return await _wait_for_pane_ready(
+                hc,
+                pane,
+                stage=f&quot;{stage}:not_started_wait&quot;,
+                wait_timeout=wait_timeout,
+                trust_settle_delay=trust_settle_delay,
+            )
+
+    return info
+
+
+async def run_interactive_node(
+    role: str,
+    node: str,
+    prompt: str,
+    result_path: str | Path,
+    *,
+    workflow_id: str,
+    round_num: int,
+    cwd: str | Path,
+    run_dir: str | Path,
+    project: str | None = None,
+    expected_digest: str | None = None,
+    hc: HcClient | None = None,
+    command: list[str] | None = None,
+    wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
+    trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Run one interactive provider node via hc with reconcile-before-launch semantics.
+
+    Protocol:
+    1. Deterministic 32-char pane name from (workflow_id, node, round_num).
+    2. Write full prompt to &lt;run_dir&gt;/prompts/&lt;node&gt;_r&lt;round&gt;.md.
+    3. Reconcile before launch:
+       - valid result file already present -&gt; cleanup pane if any, adopt without launching;
+       - pane already live -&gt; reattach and wait (send trigger only if turn==0 and no result);
+       - otherwise -&gt; remove stale finished pane if any, launch via `hc run --bg --no-notify --outlive-parent -- &lt;cmd&gt;`.
+    4. Drive with one-line trigger and `hc wait --timeout 20` heartbeat loop.
+    5. Validate result JSON against node schema; send at most ONE corrective prompt on invalid output.
+    6. `hc kill` + `hc rm` the pane after a valid result.
+    &quot;&quot;&quot;
+    resolved_cmd = list(command) if command is not None else get_executor_command(role)
+    hc_client = hc or HcClient()
+    attempt = _activity_attempt()
+
+    cwd_p = Path(cwd)
+    run_dir_p = Path(run_dir)
+    result_p = Path(result_path)
+    prompt_dir = run_dir_p / &quot;prompts&quot;
+    launch_log = run_dir_p / &quot;launches.jsonl&quot;
+
+    run_dir_p.mkdir(parents=True, exist_ok=True)
+    result_p.parent.mkdir(parents=True, exist_ok=True)
+    prompt_dir.mkdir(parents=True, exist_ok=True)
+
+    prompt_file = prompt_dir / f&quot;{node}_r{round_num}.md&quot;
+    prompt_file.write_text(prompt, encoding=&quot;utf-8&quot;)
+
+    pane = make_pane_name(workflow_id, node, round_num)
+    _heartbeat({&quot;pane&quot;: pane, &quot;stage&quot;: &quot;reconcile&quot;, &quot;attempt&quot;: attempt})
+
+    validate_kwargs: dict[str, Any] = {
+        &quot;expected_digest&quot;: expected_digest,
+        &quot;worktree&quot;: cwd_p if node in (&quot;draft&quot;, &quot;revise&quot;) else None,
+        &quot;project&quot;: project if node in (&quot;draft&quot;, &quot;revise&quot;) else None,
+    }
+
+    # Reconcile step 1: adopt existing valid result without launching.
+    existing_data, _ = load_and_validate_result(node, result_p, **validate_kwargs)
+    if existing_data is not None:
+        logger.info(
+            &quot;Reconcile adopt: valid result already exists at %s for pane=%s (attempt=%d)&quot;,
+            result_p,
+            pane,
+            attempt,
+        )
+        await cleanup_pane(hc_client, pane)
+        return existing_data
+
+    # Reconcile step 2: inspect deterministic pane.
+    info = await hc_client.get(pane)
+    launched_now = False
+    if info is not None and info.get(&quot;state&quot;) == &quot;finished&quot;:
+        logger.info(&quot;Removing stale finished pane=%s before relaunch&quot;, pane)
+        await hc_client.rm(pane)
+        info = None
+
+    if info is not None and info.get(&quot;state&quot;) == &quot;live&quot;:
+        logger.info(
+            &quot;Reconcile reattach: pane=%s is already live (status=%s turn=%s attempt=%d)&quot;,
+            pane,
+            info.get(&quot;status&quot;),
+            info.get(&quot;turn&quot;),
+            attempt,
+        )
+    else:
+        logger.info(
+            &quot;Launching pane=%s role=%s cwd=%s attempt=%d&quot;,
+            pane,
+            role,
+            cwd_p,
+            attempt,
+        )
+        # Clear any stale invalid result file from an earlier failed attempt before fresh launch.
+        result_p.unlink(missing_ok=True)
+        launch_res = await hc_client.run_bg(pane, cwd_p, resolved_cmd)
+        append_launch_log(
+            launch_log,
+            pane=pane,
+            attempt=attempt,
+            workflow_id=workflow_id,
+            node=node,
+            round_num=round_num,
+            role=role,
+            command=resolved_cmd,
+            cwd=cwd_p,
+            address=launch_res.get(&quot;address&quot;),
+        )
+        launched_now = True
+        info = await _wait_for_pane_ready(
+            hc_client,
+            pane,
+            stage=&quot;boot&quot;,
+            wait_timeout=wait_timeout,
+            trust_settle_delay=trust_settle_delay,
+        )
+
+    trigger_line = (
+        f&quot;Read and follow all instructions in {prompt_file}. &quot;
+        f&quot;Write ONE valid JSON object matching the exact schema in that file to {result_p} and then stop.&quot;
+    )
+
+    if launched_now:
+        if info.get(&quot;state&quot;) == &quot;finished&quot;:
+            raise RuntimeError(f&quot;Pane {pane} exited immediately during boot: {info}&quot;)
+        info = await _send_prompt_and_wait(
+            hc_client,
+            pane,
+            trigger_line,
+            stage=&quot;primary&quot;,
+            wait_timeout=wait_timeout,
+            trust_settle_delay=trust_settle_delay,
+        )
+    else:
+        status = normalize_status(info)
+        turn = info.get(&quot;turn&quot;) or 0
+        if status.state in (&quot;working&quot;, &quot;blocked&quot;, None):
+            info = await _wait_for_pane_ready(
+                hc_client,
+                pane,
+                stage=&quot;reconcile_wait&quot;,
+                wait_timeout=wait_timeout,
+                trust_settle_delay=trust_settle_delay,
+            )
+            if (
+                info.get(&quot;state&quot;) == &quot;live&quot;
+                and (info.get(&quot;turn&quot;) or 0) == 0
+                and not result_p.exists()
+            ):
+                info = await _send_prompt_and_wait(
+                    hc_client,
+                    pane,
+                    trigger_line,
+                    stage=&quot;reconcile_send&quot;,
+                    wait_timeout=wait_timeout,
+                    trust_settle_delay=trust_settle_delay,
+                )
+        elif status.state in (&quot;idle&quot;, &quot;done&quot;) and turn == 0 and not result_p.exists():
+            info = await _send_prompt_and_wait(
+                hc_client,
+                pane,
+                trigger_line,
+                stage=&quot;reconcile_send&quot;,
+                wait_timeout=wait_timeout,
+                trust_settle_delay=trust_settle_delay,
+            )
+
+    # Validate result JSON; send at most ONE corrective prompt on invalid output.
+    data, err = load_and_validate_result(node, result_p, **validate_kwargs)
+    if data is None:
+        logger.warning(&quot;Validation failed after primary turn on pane=%s: %s&quot;, pane, err)
+        live_info = await hc_client.get(pane)
+        live_status = normalize_status(live_info)
+        if (
+            live_info is not None
+            and live_info.get(&quot;state&quot;) == &quot;live&quot;
+            and not (live_status.state == &quot;error&quot; and (live_info.get(&quot;turn&quot;) or 0) == 0)
+        ):
+            corrective = (
+                f&quot;Your previous output at {result_p} failed validation: {err}. &quot;
+                f&quot;Fix it now by writing ONLY ONE valid JSON object matching the exact schema in {prompt_file} &quot;
+                f&quot;to {result_p}, then stop.&quot;
+            )
+            await _send_prompt_and_wait(
+                hc_client,
+                pane,
+                corrective,
+                stage=&quot;corrective&quot;,
+                wait_timeout=wait_timeout,
+                trust_settle_delay=trust_settle_delay,
+            )
+            data, err = load_and_validate_result(node, result_p, **validate_kwargs)
+
+    if data is None:
+        # Clean up this pane so a Temporal retry starts with a fresh pane.
+        await cleanup_pane(hc_client, pane)
+        raise RuntimeError(
+            f&quot;Node {node} (pane={pane}) failed schema validation after corrective prompt: {err}&quot;
+        )
+
+    await cleanup_pane(hc_client, pane)
+    logger.info(&quot;Node %s (pane=%s) completed with valid result at %s&quot;, node, pane, result_p)
+    return data</code></pre></main></body></html>

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f6f3">
+<title>실행 구조 · ProductForge 위키</title>
+<link rel="stylesheet" href="assets/wiki.css">
+</head>
+<body class="wiki" data-slug="runtime">
+<a class="skip" href="#content">본문으로</a>
+<header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
+<div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html" aria-current="page">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>동작</span> › <span aria-current="page">실행 구조</span></nav>
+<article class="page">
+<h1 id="top">실행 구조</h1>
+<p>ProductForge는 모델 호출과 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. <strong>반복·재시도·대기 이력은 Host Temporal과 <code>temporalio-langgraph</code>가 맡고, 실제 모델 실행은 <code>hc</code>가 띄운 대화형 터미널 창에서 처리하며, 모든 실행 기록과 알림 대기열은 <code>States/Operations/productforge/</code>에 남깁니다.</strong></p>
+<div class="callout callout-status">
+<p class="callout-title">구현·관찰 범위</p>
+<p>Host Temporal <code>productforge</code> 네임스페이스 등록, <code>pf-worker</code> 실행, 대화형 <code>hc</code> 창 기반 <code>SpecRoundWorkflow</code>·<code>SpecMacroReviewWorkflow</code> 완료, Worker 강제 종료 후 실행 중인 창에 다시 붙는 복구, 한국어 템플릿 기반 Discord 발송, TypeSafe 키 저장·인증 확인은 실제 환경에서 관찰되었습니다(<a class="repo" href="../source/docs/evidence/2026-11-30-foundation.md.html">기반 준비 결과</a>, <a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>). 2026-12-01에는 실행 중 Host Temporal 서비스를 껐다 켜도 두 workflow가 실패·재시도 없이 끝났고, <code>BuildSegmentWorkflow</code>·<code>SpecChangeWorkflow</code>도 실제로 실행했습니다(<a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>).</p>
+</div>
+<h2 id="host-temporal과-temporalio-langgraph">Host Temporal과 <code>temporalio-langgraph</code><a class="anchor" href="#host-temporal과-temporalio-langgraph" aria-label="이 제목 링크">#</a></h2>
+<p>ProductForge는 호스트가 제공하는 공유 Temporal 서비스(<code>127.0.0.1:7233</code>) 위의 전용 네임스페이스 <code>productforge</code>(이력 보존 720시간)와 작업 큐 <code>productforge</code>를 사용합니다. 정확한 버전은 <a class="repo" href="../source/config/runtime-binding.json.html">실행 환경 고정값</a>에 고정되어 있습니다(<code>temporalio 1.37.0</code>, <code>temporalio-langgraph 1.0.0</code>, <code>langgraph 1.2.24</code>, Temporal Server <code>1.31.3</code>, PostgreSQL <code>16.14</code>). Host Temporal 서비스는 평소 꺼 두고 작업할 때만 Host 제어 스크립트(<code>Runtimes/Temporal-runtime/service.py</code>)로 켭니다.</p>
+<ul>
+<li><strong>역할 분리</strong>: LangGraph <code>StateGraph</code>는 <strong>메모리 내 체크포인터(<code>InMemorySaver</code>)만</strong> 사용합니다(<a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>, <a class="repo" href="../source/src/productforge/config.py.html">config.py</a>). 영속 이력·루프·재시도·시간 제한은 Temporal이 전담합니다.</li>
+<li><strong>Workflow와 Activity 경계</strong>: 상태 전이·분기·알림 일정 계산은 Workflow 안에서 결정적으로 실행되고, 모델 창 실행·Git 커밋·검증 명령·알림 발송 같은 외부 효과는 모두 Temporal Activity(<code>execute_in: &quot;activity&quot;</code>)로 실행됩니다(<a class="repo" href="../source/src/productforge/graph.py.html">graph.py</a>, <a class="repo" href="../source/src/productforge/build_graph.py.html">build_graph.py</a>).</li>
+</ul>
+<h2 id="단일-pf-worker-프로세스">단일 <code>pf-worker</code> 프로세스<a class="anchor" href="#단일-pf-worker-프로세스" aria-label="이 제목 링크">#</a></h2>
+<p>모델과 Activity를 실제로 수행하는 주체는 호스트 가상환경(<code>Runtimes/productforge/.venv</code>)에서 실행되는 단일 Worker 프로세스 <code>python -m productforge.worker</code>입니다(<a class="repo" href="../source/src/productforge/worker.py.html">worker.py</a>).</p>
+<ul>
+<li><strong>실행 위치</strong>: Manager는 <code>hc run --bg --no-notify --outlive-parent --name pf-worker --cwd &lt;repo_root&gt;</code>로 기계당 하나의 <code>pf-worker</code> 터미널을 띄웁니다(<code>productforge-runtime</code> skill). 시작 전에는 <code>hc ls</code>, <code>hc get pf-worker</code>, <code>temporal task-queue describe</code>로 기존 Worker와 폴러 상태를 먼저 확인해 중복 실행을 막습니다.</li>
+<li><strong>등록 대상</strong>: <code>create_worker</code>는 네 가지 Workflow(<code>SpecRoundWorkflow</code>, <code>SpecMacroReviewWorkflow</code>, <code>SpecChangeWorkflow</code>, <code>BuildSegmentWorkflow</code>), 두 가지 LangGraph 토폴로지(<code>spec_round</code>, <code>build_segment</code>), 그리고 알림·명세 커밋·거시 검토·제출 조건 검사·구현 작업·검토·인수 기준 평가 Activity를 등록합니다. 로그는 <code>States/Operations/productforge/worker.log</code>에 남습니다.</li>
+</ul>
+<h2 id="hc-대화형-창과-재실행-전-대조reconcile-before-launch"><code>hc</code> 대화형 창과 재실행 전 대조(reconcile-before-launch)<a class="anchor" href="#hc-대화형-창과-재실행-전-대조reconcile-before-launch" aria-label="이 제목 링크">#</a></h2>
+<p>ProductForge는 headless 출력 모드 대신 모든 모델 역할(Neon <code>agy</code>, Codex <code>codex</code>, Sonnet·Opus <code>claude</code>, 구현자 <code>pi-worker-*</code>)을 <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>에 등록된 명령으로 대화형 <code>hc</code> 창에 띄워 실행합니다(<a class="repo" href="../source/src/productforge/hc_client.py.html">hc_client.py</a>).</p>
+<ol>
+<li><strong>결정적 창 이름</strong>: <code>(workflow_id, node, round)</code> 조합에서 최대 32자(<code>[a-z0-9_-]</code>)의 결정적 창 이름을 만듭니다(길거나 특수문자가 있으면 SHA-256 앞 8자리로 축약).</li>
+<li><strong>프롬프트 파일 기록</strong>: 전체 지시문은 <code>States/Operations/productforge/runs/&lt;workflow_id&gt;/prompts/&lt;node&gt;_r&lt;round&gt;.md</code>에 파일로 저장합니다.</li>
+<li><strong>실행 전 대조(reconcile-before-launch)</strong>: 창을 띄우기 전에 반드시 현재 상태를 확인합니다.
+<ul>
+<li>이미 스키마 검증을 통과한 결과 JSON 파일(<code>results/&lt;node&gt;_r&lt;round&gt;.json</code>)이 있으면 새 창을 띄우지 않고 기존 창만 정리한 뒤 그 결과를 그대로 채택합니다.</li>
+<li>같은 이름의 창이 이미 <code>live</code> 상태이면 새 창을 띄우지 않고 그 창에 다시 붙어(<code>Reconcile reattach</code>) 완료를 기다립니다(아직 턴이 시작되지 않았고 결과 파일도 없을 때만 트리거 문장을 보냄).</li>
+<li>둘 다 아니면 끝난 옛 창(<code>finished</code>)과 유효하지 않은 이전 결과 파일을 치운 뒤 <code>hc run --bg --no-notify --outlive-parent --name &lt;name&gt; --cwd &lt;cwd&gt; -- &lt;cmd&gt;</code>로 새 창을 띄우고 <code>launches.jsonl</code>에 기록합니다.</li>
+</ul></li>
+<li><strong>대기와 Heartbeat</strong>: 창이 준비되면 한 줄 트리거를 보내고, <code>hc wait --timeout 20</code> 루프로 대기하면서 Temporal Activity heartbeat를 보냅니다(<code>heartbeat_timeout</code> 35초). 화면 텍스트를 긁어 상태를 추측하지 않으며 <code>hc get --json</code>의 구조화 상태(<code>{app, state, kind, msg}</code>)만 신뢰합니다. <code>status.state == &quot;blocked&quot;</code>일 때만 화면을 읽어 작업 공간 신뢰 대화상자 여부를 판별합니다.</li>
+<li><strong>결과 파일 검증과 정리</strong>: 모델이 결과 파일에 JSON 하나를 쓰면 <a class="repo" href="../source/src/productforge/schemas.py.html">schemas.py</a>로 검증합니다. 형식이 틀리면 같은 창에 최대 1회 교정 프롬프트를 보내고, 그래도 실패하면 창을 정리한 뒤 Activity 오류를 냅니다. 유효한 결과를 받으면 <code>hc kill</code>과 <code>hc rm</code>으로 창을 정리합니다.</li>
+</ol>
+<h2 id="state-경로와-outbox">State 경로와 Outbox<a class="anchor" href="#state-경로와-outbox" aria-label="이 제목 링크">#</a></h2>
+<p>ProductForge가 소유한 모든 실행 상태와 알림 기록은 <code>States/Operations/productforge/</code> 아래에 모입니다(<a class="repo" href="../source/src/productforge/config.py.html">config.py</a>). 명세 저장소(<code>Vaults/Specs</code>)나 재구성 가능한 가상환경(<code>Runtimes/productforge/.venv</code>)과 분리되어 있습니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>경로 (<code>States/Operations/productforge/</code> 기준)</th>
+<th>역할</th>
+</tr></thead><tbody>
+<tr><td><code>runs/&lt;workflow_id&gt;/prompts/</code></td><td>노드별 전체 프롬프트 파일 (<code>&lt;node&gt;_r&lt;round&gt;.md</code>)</td></tr>
+<tr><td><code>runs/&lt;workflow_id&gt;/results/</code></td><td>스키마 검증을 통과한 노드 결과 JSON (<code>&lt;node&gt;_r&lt;round&gt;.json</code>)</td></tr>
+<tr><td><code>runs/&lt;workflow_id&gt;/launches.jsonl</code></td><td><code>hc</code> 창 기동 이력(창 이름·시도 횟수·역할·명령·작업 디렉터리)</td></tr>
+<tr><td><code>runs/&lt;workflow_id&gt;/evidence/</code></td><td>구현 구간 <code>AC</code>별 명령 실행 증거(<code>&lt;AC&gt;.json</code>)와 System 1 요청 본문</td></tr>
+<tr><td><code>plans/&lt;project&gt;/s&lt;segment&gt;.json</code></td><td>Manager가 작성·검증한 구현 구간 <code>DispatchPlan</code></td></tr>
+<tr><td><code>lanes/&lt;uuid&gt;.json</code></td><td>System 1 변경 경로 분류 요청 본문 기록</td></tr>
+<tr><td><code>outbox.jsonl</code></td><td>모든 알림의 발송 의도(<code>intent</code>)와 결과(<code>outcome</code>)를 기록하는 영속 대기열</td></tr>
+<tr><td><code>notify.json</code></td><td>ProductForge Discord 채널 ID 경로 설정(파일 권한 <code>0600</code>)</td></tr>
+<tr><td><code>typesafe.json</code></td><td>TypeSafe System One API 키 파일(파일 권한 <code>0600</code>)</td></tr>
+<tr><td><code>worker.log</code></td><td><code>pf-worker</code> 프로세스 로그</td></tr>
+</tbody></table></div>
+<h2 id="한국어-템플릿-discord-알림과-시작-알림-음소거">한국어 템플릿 Discord 알림과 시작 알림 음소거<a class="anchor" href="#한국어-템플릿-discord-알림과-시작-알림-음소거" aria-label="이 제목 링크">#</a></h2>
+<p>모든 노드 시작·종료와 워크플로 종료는 독립된 <code>notify</code> Activity를 거칩니다(<a class="repo" href="../source/src/productforge/notify.py.html">notify.py</a>, <a class="repo" href="../source/src/productforge/notice_templates.py.html">notice_templates.py</a>).</p>
+<ul>
+<li><strong>고정 한국어 템플릿</strong>: 표시 문구는 모두 <a class="repo" href="../source/config/notice-templates.ko.json.html">알림 문구</a>에 있으며 코드는 값만 채웁니다. <code>&lt;node&gt;.&lt;phase&gt;.&lt;status&gt;</code> → <code>&lt;node&gt;.&lt;phase&gt;</code> → <code>default</code> 순서로 템플릿을 찾고, Temporal 시각으로 계산한 경과 시간(<code>1분 미만</code>, <code>N분</code>, <code>N시간 M분</code>), 진행 막대(<code>▰</code>/<code>▱</code>), 라운드·단계 수치를 채웁니다.</li>
+<li><strong>노드 자체 한국어 요약</strong>: 별도 번역 모델을 두지 않고, 기존 모델 노드가 결과 JSON의 <code>summary</code> 필드에 한국어 1–2문장(200자 이하, 한글 포함 검증)을 직접 작성해 종료 알림에 함께 표시합니다.</li>
+<li><strong>시작 알림 음소거(<code>muted</code>)</strong>: <code>config/notice-templates.ko.json</code>의 <code>muted</code> 목록(기본값: 모든 <code>*.start</code> 이벤트)에 들어 있는 이벤트는 <code>outbox.jsonl</code>에 <code>outcome: &quot;muted&quot;</code>로 기록만 남기고 Discord로 보내지 않습니다.</li>
+<li><strong>중복 방지와 권한 경계</strong>: 봇 토큰은 Host(<code>States/System/Notify/bots/productforge.json</code>)가, 채널 경로는 ProductForge(<code>notify.json</code>)가 따로 소유합니다. 발송은 <code>Runtimes/Notify-runtime/notify.py send</code>에 결정적 <code>notice_id</code>(<code>&lt;workflow_id&gt;:&lt;node_key&gt;:&lt;round&gt;:&lt;phase&gt;</code>)를 멱등성 키로 넘겨 수행하며, 이미 <code>outbox.jsonl</code>에 <code>delivered</code>가 있으면 재전송하지 않습니다. Discord 알림은 상태 보고와 링크 전달 전용이며 어떤 제어 기능도 제공하지 않습니다.</li>
+</ul>
+<h2 id="system-1typesafe-jev-키-보관과-사용-범위">System 1(TypeSafe Jev) 키 보관과 사용 범위<a class="anchor" href="#system-1typesafe-jev-키-보관과-사용-범위" aria-label="이 제목 링크">#</a></h2>
+<p>System 1은 <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>의 <code>system1</code> 항목(<code>jev-1.14.0</code>)으로 고정되어 있으며, 변경 경로 분류(<a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>)와 구현 인수 기준 명령 증거 판정(<a class="repo" href="../source/src/productforge/evaluation.py.html">evaluation.py</a>)에서 <code>Noul</code> 확률 질문에만 쓰입니다. 텍스트를 생성하지 않고 제출 조건(게이트)도 결정하지 않습니다.</p>
+<ul>
+<li><strong>키 위치와 권한</strong>: API 키는 오직 <code>States/Operations/productforge/typesafe.json</code>(<code>{&quot;api_key&quot;: &quot;&lt;key&gt;&quot;}</code>, 파일 모드 <code>0600</code>, 상위 디렉터리 <code>0700</code>)에만 보관합니다(<a class="repo" href="../source/src/productforge/system_one.py.html">system_one.py</a>). 환경 변수 파일, Git 추적 파일, 로그, 알림, 보고서에는 절대 남기지 않습니다.</li>
+<li><strong>입력과 확인</strong>: 소유자가 <code>hc</code> 창에서 <code>python -m productforge.system_one set-key</code>를 실행해 숨김 프롬프트(<code>getpass</code>)로 직접 입력하며, <code>python -m productforge.system_one check</code>는 질문 요청을 보내지 않고 모델 목록 조회로 키 인증만 확인합니다.</li>
+</ul>
+<h2 id="worker가-중단되면-무엇이-살아남는가">Worker가 중단되면 무엇이 살아남는가<a class="anchor" href="#worker가-중단되면-무엇이-살아남는가" aria-label="이 제목 링크">#</a></h2>
+<ul>
+<li><strong>살아남는 것</strong>:
+<ul>
+<li>모든 모델 창은 <code>--outlive-parent</code>로 실행되므로 <code>pf-worker</code>가 강제 종료되어도 실행 중인 모델 창과 작업 중인 worktree 파일은 그대로 남습니다.</li>
+<li>Temporal 서버(PostgreSQL)의 워크플로 이력과 <code>States/Operations/productforge/</code>의 결과 파일·<code>outbox.jsonl</code>은 그대로 유지됩니다.</li>
+</ul></li>
+<li><strong>재시작 후 복구 방식</strong>:
+<ul>
+<li><code>pf-worker</code>를 다시 띄우면 Temporal이 이력을 재생해 이미 끝난 노드는 다시 실행하지 않습니다.</li>
+<li>중단 당시 실행 중이던 Activity는 재시도 시 <code>reconcile-before-launch</code>를 거쳐, 결과 파일이 이미 완성되었으면 그대로 채택하고 창이 아직 작업 중이면 그 창에 다시 붙어 완료를 기다립니다.</li>
+<li>알림은 <code>outbox.jsonl</code>의 <code>delivered</code> 기록과 Discord 멱등성 키로 중복 발송을 막습니다.</li>
+</ul></li>
+<li><strong>확인된 범위와 미실행 범위</strong>: Worker 강제 종료 후 실행 중인 <code>revise</code> 창에 다시 붙어 중복 창·중복 알림 없이 완료하는 동작은 2026-11-30 라이브 실행에서 관찰되었습니다(<a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>). Host Temporal 서비스 재시작 복구도 현재 ProductForge 코드로 확인했습니다(<a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>). 실패한 단계는 <code>temporal workflow reset</code>으로 그 직전부터 다시 실행해, 이미 끝난 작업 창을 되풀이하지 않았습니다.</li>
+</ul>
+<h2 id="구현-근거">구현 근거<a class="anchor" href="#구현-근거" aria-label="이 제목 링크">#</a></h2>
+<ul>
+<li><a class="repo" href="../source/src/productforge/worker.py.html">Worker 진입점</a>, <a class="repo" href="../source/src/productforge/workflows.py.html">Workflow 정의</a>, <a class="repo" href="../source/config/runtime-binding.json.html">실행 환경 고정값</a>, <a class="repo" href="../source/src/productforge/config.py.html">경로·설정 로더</a></li>
+<li><a class="repo" href="../source/src/productforge/hc_client.py.html">대화형 hc 클라이언트·대조 로직</a>, <a class="repo" href="../source/src/productforge/schemas.py.html">결과 스키마 검증</a>, <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a></li>
+<li><a class="repo" href="../source/src/productforge/notify.py.html">알림 Outbox·발송</a>, <a class="repo" href="../source/src/productforge/notice_templates.py.html">한국어 템플릿 렌더러</a>, <a class="repo" href="../source/config/notice-templates.ko.json.html">알림 문구</a>, <a class="repo" href="../source/src/productforge/system_one.py.html">System 1 키·클라이언트</a></li>
+<li>런타임 운영 skill(<code>productforge-runtime</code> skill), <a class="repo" href="../source/SPEC.md.html">동작 명세</a>, <a class="repo" href="../source/docs/evidence/2026-11-30-foundation.md.html">기반 준비 결과</a>, <a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>, <a class="wikilink" href="build-loop.html">구현 루프</a>, <a class="wikilink" href="status.html">현재 상태</a></li>
+</ul>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="build-loop.html">구현 루프</a></li></ul></section>
+</article>
+<footer class="meta">정적 원본 digest <code>8147c99090c24894</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
+</body>
+</html>

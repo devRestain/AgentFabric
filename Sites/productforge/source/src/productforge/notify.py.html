@@ -1,0 +1,279 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/notify.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/notify.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>74eb6c116505063a36e7d3ed700fd0c12238205f5845c82fb86da819d4950f55</code></p><pre><code>&quot;&quot;&quot;Standalone notice outbox and Host Discord notify delivery for ProductForge.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from operationkit import notify as ok_notify
+from temporalio import activity
+
+from productforge.config import (
+    notify_route_path,
+    notify_runtime_dir,
+    outbox_path,
+)
+from productforge.models import OPERATION_ID, NotifyInput
+from productforge.notice_templates import is_muted, render
+
+logger = logging.getLogger(&quot;productforge.notify&quot;)
+
+NOTIFY_SUBPROCESS_TIMEOUT_SECS = 20.0
+
+
+def _utc_now() -&gt; str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _activity_attempt() -&gt; int:
+    return activity.info().attempt if activity.in_activity() else 1
+
+
+def _append_outbox(path: Path, record: dict[str, Any]) -&gt; None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open(&quot;a&quot;, encoding=&quot;utf-8&quot;) as fh:
+        fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + &quot;\n&quot;)
+
+
+def _find_delivered_outcome(path: Path, notice_id: str) -&gt; dict[str, Any] | None:
+    &quot;&quot;&quot;Scan outbox.jsonl for a prior delivered outcome with the exact notice_id.&quot;&quot;&quot;
+    if not path.is_file():
+        return None
+    try:
+        lines = path.read_text(encoding=&quot;utf-8&quot;).splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(rec, dict)
+            and rec.get(&quot;kind&quot;) == &quot;outcome&quot;
+            and rec.get(&quot;notice_id&quot;) == notice_id
+            and rec.get(&quot;outcome&quot;) == &quot;delivered&quot;
+        ):
+            return rec
+    return None
+
+
+def _load_route_channel(route_file: Path) -&gt; tuple[str | None, str | None]:
+    &quot;&quot;&quot;Read States/Operations/productforge/notify.json -&gt; (channel, error_reason).&quot;&quot;&quot;
+    if route_file.is_symlink():
+        return None, &quot;notify route file is a symlink&quot;
+    if not route_file.is_file():
+        return None, f&quot;notify route missing: {route_file}&quot;
+    try:
+        data = json.loads(route_file.read_text(encoding=&quot;utf-8&quot;))
+    except (OSError, ValueError) as exc:
+        return None, f&quot;invalid notify route file: {exc}&quot;
+    if not isinstance(data, dict):
+        return None, &quot;notify route file must be a JSON object&quot;
+    channel = data.get(&quot;channel&quot;)
+    if not isinstance(channel, str) or not ok_notify.CHANNEL_ID_RE.fullmatch(channel):
+        return None, &quot;notify route missing valid numeric &#x27;channel&#x27;&quot;
+    return channel, None
+
+
+def format_notice_text(notice: NotifyInput) -&gt; str:
+    &quot;&quot;&quot;Render a bounded Korean template with the node’s Korean summary.&quot;&quot;&quot;
+    return render(notice)
+
+
+def _parse_receipt_fields(stdout: bytes) -&gt; dict[str, Any]:
+    try:
+        payload = json.loads(stdout.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;).strip())
+    except ValueError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        &quot;message_id&quot;: payload.get(&quot;message_id&quot;)
+        if isinstance(payload.get(&quot;message_id&quot;), str)
+        else None,
+        &quot;http_status&quot;: payload.get(&quot;status&quot;)
+        if isinstance(payload.get(&quot;status&quot;), int) and not isinstance(payload.get(&quot;status&quot;), bool)
+        else None,
+        &quot;error&quot;: payload.get(&quot;error&quot;) if isinstance(payload.get(&quot;error&quot;), str) else None,
+        &quot;retry_after&quot;: payload.get(&quot;retry_after&quot;)
+        if isinstance(payload.get(&quot;retry_after&quot;), (int, float))
+        and not isinstance(payload.get(&quot;retry_after&quot;), bool)
+        else None,
+    }
+
+
+async def deliver_notice(
+    notice: NotifyInput,
+    *,
+    root: Path | None = None,
+    python: str = sys.executable,
+    timeout: float = NOTIFY_SUBPROCESS_TIMEOUT_SECS,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Append intent and outcome to outbox.jsonl and deliver via Host notify.py.
+
+    A missing route file or Host notify runtime records `unconfigured` and never
+    raises. A previously delivered notice_id is deduplicated without resending.
+    &quot;&quot;&quot;
+    attempt = _activity_attempt()
+    outbox = outbox_path(root)
+    route_file = notify_route_path(root)
+    runtime_dir = notify_runtime_dir(root)
+
+    # Idempotent reconciliation: skip resend if this notice_id is already delivered.
+    existing = _find_delivered_outcome(outbox, notice.notice_id)
+    if existing is not None:
+        logger.info(&quot;notify already delivered notice_id=%s&quot;, notice.notice_id)
+        return {
+            &quot;notice_id&quot;: notice.notice_id,
+            &quot;workflow_id&quot;: notice.workflow_id,
+            &quot;outcome&quot;: &quot;delivered&quot;,
+            &quot;deduplicated&quot;: True,
+            &quot;message_id&quot;: existing.get(&quot;message_id&quot;),
+            &quot;attempt&quot;: attempt,
+        }
+
+    muted = is_muted(notice)
+    rendered = None if muted else format_notice_text(notice)
+    intent_record: dict[str, Any] = {
+        &quot;kind&quot;: &quot;intent&quot;,
+        &quot;notice_id&quot;: notice.notice_id,
+        &quot;workflow_id&quot;: notice.workflow_id,
+        &quot;project&quot;: notice.project,
+        &quot;task&quot;: notice.task,
+        &quot;facts&quot;: notice.facts,
+        &quot;node&quot;: notice.node,
+        &quot;round&quot;: notice.round,
+        &quot;phase&quot;: notice.phase,
+        &quot;status&quot;: notice.status,
+        &quot;verdict&quot;: notice.verdict,
+        &quot;detail&quot;: notice.detail,
+        &quot;summary&quot;: notice.summary,
+        &quot;text&quot;: rendered,
+        &quot;attempt&quot;: attempt,
+        &quot;ts&quot;: _utc_now(),
+    }
+    _append_outbox(outbox, intent_record)
+
+    if muted:
+        muted_record: dict[str, Any] = {
+            &quot;kind&quot;: &quot;outcome&quot;,
+            &quot;notice_id&quot;: notice.notice_id,
+            &quot;workflow_id&quot;: notice.workflow_id,
+            &quot;outcome&quot;: &quot;muted&quot;,
+            &quot;reason&quot;: &quot;event listed under muted in the notice templates&quot;,
+            &quot;message_id&quot;: None,
+            &quot;attempt&quot;: attempt,
+            &quot;ts&quot;: _utc_now(),
+        }
+        _append_outbox(outbox, muted_record)
+        return muted_record
+
+    channel, route_err = _load_route_channel(route_file)
+    notify_script = runtime_dir / &quot;notify.py&quot;
+    if route_err is not None or notify_script.is_symlink() or not notify_script.is_file():
+        reason = route_err or f&quot;notify runtime missing: {notify_script}&quot;
+        outcome_record: dict[str, Any] = {
+            &quot;kind&quot;: &quot;outcome&quot;,
+            &quot;notice_id&quot;: notice.notice_id,
+            &quot;workflow_id&quot;: notice.workflow_id,
+            &quot;outcome&quot;: &quot;unconfigured&quot;,
+            &quot;reason&quot;: reason,
+            &quot;message_id&quot;: None,
+            &quot;attempt&quot;: attempt,
+            &quot;ts&quot;: _utc_now(),
+        }
+        _append_outbox(outbox, outcome_record)
+        logger.info(&quot;notify unconfigured notice_id=%s reason=%s&quot;, notice.notice_id, reason)
+        return outcome_record
+
+    try:
+        argv = ok_notify.notice_argv(
+            runtime_dir=runtime_dir,
+            operation=OPERATION_ID,
+            channel=channel,
+            key=notice.notice_id,
+            python=python,
+        )
+    except ValueError as exc:
+        outcome_record = {
+            &quot;kind&quot;: &quot;outcome&quot;,
+            &quot;notice_id&quot;: notice.notice_id,
+            &quot;workflow_id&quot;: notice.workflow_id,
+            &quot;outcome&quot;: &quot;unconfigured&quot;,
+            &quot;reason&quot;: str(exc),
+            &quot;message_id&quot;: None,
+            &quot;attempt&quot;: attempt,
+            &quot;ts&quot;: _utc_now(),
+        }
+        _append_outbox(outbox, outcome_record)
+        return outcome_record
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_b, stderr_b = await asyncio.wait_for(
+            proc.communicate(input=rendered.encode(&quot;utf-8&quot;)),
+            timeout=timeout,
+        )
+        rc = proc.returncode if proc.returncode is not None else -1
+        classified = ok_notify.classify(rc, stdout_b)
+        receipt = _parse_receipt_fields(stdout_b)
+        stderr_note = stderr_b.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;).strip()[:240]
+        outcome_record = {
+            &quot;kind&quot;: &quot;outcome&quot;,
+            &quot;notice_id&quot;: notice.notice_id,
+            &quot;workflow_id&quot;: notice.workflow_id,
+            &quot;outcome&quot;: classified,
+            &quot;returncode&quot;: rc,
+            &quot;message_id&quot;: receipt.get(&quot;message_id&quot;),
+            &quot;http_status&quot;: receipt.get(&quot;http_status&quot;),
+            &quot;error&quot;: receipt.get(&quot;error&quot;) or (stderr_note if classified != &quot;delivered&quot; and stderr_note else None),
+            &quot;retry_after&quot;: receipt.get(&quot;retry_after&quot;),
+            &quot;attempt&quot;: attempt,
+            &quot;ts&quot;: _utc_now(),
+        }
+    except (OSError, TimeoutError) as exc:
+        outcome_record = {
+            &quot;kind&quot;: &quot;outcome&quot;,
+            &quot;notice_id&quot;: notice.notice_id,
+            &quot;workflow_id&quot;: notice.workflow_id,
+            &quot;outcome&quot;: &quot;unknown&quot;,
+            &quot;error&quot;: str(exc)[:240],
+            &quot;message_id&quot;: None,
+            &quot;attempt&quot;: attempt,
+            &quot;ts&quot;: _utc_now(),
+        }
+
+    _append_outbox(outbox, outcome_record)
+    logger.info(
+        &quot;notify completed notice_id=%s outcome=%s attempt=%d&quot;,
+        notice.notice_id,
+        outcome_record[&quot;outcome&quot;],
+        attempt,
+    )
+    return outcome_record
+
+
+@activity.defn(name=&quot;notify&quot;)
+async def notify_activity(notice: NotifyInput) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Temporal Activity entrypoint for recording and delivering notices.&quot;&quot;&quot;
+    return await deliver_notice(notice)</code></pre></main></body></html>

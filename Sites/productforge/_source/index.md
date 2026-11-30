@@ -1,22 +1,61 @@
 # ProductForge 개요
 
-ProductForge(`productforge`)는 사용자의 아이디어를 승인된 명세로 만들고, 그 명세를 검증된 구현으로 옮기는 기획·구현 에이전트 workflow Operation입니다. 대상은 AgentFabric Operation이나 외부 프로그램입니다. 지금은 **계획 단계**로, 명세·결정·사전 실험 결과만 있고 실행할 수 있는 구현은 없습니다. 확인된 범위는 [[status]]에서 읽습니다.
+ProductForge(`productforge`)는 사용자의 아이디어를 **승인된 명세**로 만들고, 그 명세를 **검증된 구현**으로 옮기는 기획·구현 에이전트 workflow Operation입니다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있습니다.
 
-## 계획한 흐름
+ProductForge는 워크플로 실행, 별도 명세 저장소(`Vaults/Specs`), 실행 기록과 알림 대기열(`States/Operations/productforge/`)을 소유합니다. 대상 프로그램의 소스 코드, State, 릴리스 결정은 대상 쪽에 남깁니다([SPEC.md](SPEC.md), [AGENTS.md](AGENTS.md)).
 
-Hermes profile `blacksmith`가 명세 저장소 `Vaults/Specs`와 PR 상태를 보고 단계(Mode)를 정합니다.
+> [!status] 현재 구현과 실제 관찰 범위
+> - **실제 실행 관찰됨**: 명세 작성 루프(`spec_round`)·거시 검토·제출 조건 검사·Worker 재접속 복구·한국어 진행 알림([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md))과 System 1(Jev) 기반 변경 경로 분류([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
+> - **시험 저장소에서 실제 실행 관찰됨**: 구현 루프 두 구간(작업 2개 `remaining_work`, 경로 0 작업 1개 `pass`), 레벨 0 라운드와 `STEER` 판정, 경로 1 변경 워크플로, 실행 중 Temporal 재시작 복구([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
+> - **아직 없음**: 실제 대화 창 방향 지시, SpecHub 명세 PR과 구현 PR, `blacksmith`가 실제 프로젝트를 처음부터 끝까지 진행한 기록.
+> - 항목별 자세한 현황과 수락 기준은 [[status]]와 [PROJECT_STATE.md](PROJECT_STATE.md)에서 확인합니다.
 
-| Mode | 조건 | 하는 일 |
+## 역할과 실행기
+
+ProductForge는 한 모델에 모든 일을 맡기지 않고 역할을 고정해 나눕니다. 각 모델은 headless 출력 모드가 아니라 `hc`가 띄운 interactive 창에서 새 세션으로 일하며, 검토자는 자신이 작성한 결과를 검토하지 않습니다([SPEC.md](SPEC.md), [역할별 실행기](config/executors.json)).
+
+| 역할 | 실행기 | 맡은 일 |
 |---|---|---|
-| INTERVIEW | 막혀 있는 질문이 남음 | Opus 5.5가 사용자와 대화해 결정을 기록 |
-| SPEC | 질문 없음, 명세 미제출 | Neon 작성 → Codex 이슈 발견 → Neon 수정 → Sonnet 검토 루프, Opus 거시 검토, 명세 PR |
-| PENDING | 명세 PR 미승인 | 실행 없이 대기 |
-| BUILD | 승인된 명세 commit으로 구현 요청 | `pi-worker` 구현, 통합, 검토, 평가 |
+| 관리자(Manager) | Hermes profile `blacksmith` | 명세 저장소와 PR 상태를 보고 현재 모드를 판정하고, 그래프 시작·배치 계획 작성·worktree와 창 운영·결과 보고를 맡습니다. 제품 코드, 명세 본문, 승인은 직접 쓰지 않으며 명세 내용도 논의하지 않습니다. |
+| 대화 창(Dialogue) | Claude Opus 5.5 (`claude` interactive 창) | 막힌 질문이 있을 때 사용자와 직접 인터뷰해 결정(`ADR`)을 기록하고, 명세 단계가 끝날 때마다 초안을 한국어로 설명해 사용자의 방향 지시(`steering`)를 원문 그대로 기록합니다. |
+| 명세 작성자(Spec writer) | Gemini 4 Neon (`agy` interactive 창) | 명세 초안 작성, 지적 사항 수정, 경로 1의 작은 명세 변경(delta) 반영을 맡습니다. |
+| 문제 탐색자(Issue finder) | Codex (`codex` interactive 창) | 초안에서 모순, 빠진 흐름, 검증할 수 없는 기준을 찾습니다. |
+| 라운드 검토자(Atomic reviewer) | Claude Sonnet 5.5 (`claude` interactive 창) | 매 라운드의 명세 수정 결과, 경로 1 변경 결과, 구현 루프의 작업별 결과를 독립 검토합니다. |
+| 거시 검토자(Macro reviewer) | Claude Opus 5.5 (`claude` interactive 창) | 통합된 명세 전체(경로 2에서는 변경 구간과 인접 구간)와 통합된 구현 결과를 검토합니다. |
+| 구현자(Implementer) | `pi-worker` 변형(`low`·`medium`·`high`, `pi` interactive 창) | 배치 계획에 따라 각자의 작업 worktree에서 구현을 수행합니다. |
+| System 1 | TypeSafe System One 모델 Jev(`jev-1.14.0`, API 호출) | 공급된 상태에 대한 정형 질문(Noul 등)에 확률로 답해 변경 경로 분류 등에 쓰입니다. 문장을 생성하거나 통과(gate)를 직접 결정하지 않으며, 최종 판단은 코드 규칙이 매핑합니다. |
+| 승인자(Approver) | 사용자의 사람 GitHub 계정 | 명세 PR과 구현 PR을 최종 승인하고 병합합니다. 기계 계정 `IridiumScape`는 브랜치와 PR 작성만 맡고 절대 승인하지 않습니다. |
 
-반복·재시도·대기는 Temporal이 맡고, 각 모델은 hc가 띄운 interactive 창에서 일합니다. 승인은 사람 GitHub 계정만 할 수 있고, Discord는 진행 상황을 알리기만 합니다. 자세한 규칙은 [SPEC.md](SPEC.md), 사전 실험 결과는 [사전 실험 결과](docs/evidence/2026-11-30-feasibility.md)에 있습니다.
+## 아이디어에서 승인된 명세, 검증된 구현까지
+
+ProductForge의 흐름은 **명세 작성과 사람 승인**을 거친 뒤에만 **구현**으로 넘어가도록 나뉘어 있습니다.
+
+1. **요청 접수와 모드 판정**: `blacksmith`가 대화 기억이 아니라 `Vaults/Specs`의 파일과 GitHub PR 상태를 읽어 현재 모드(`INTERVIEW`·`STEER`·`SPEC`·`PENDING`·`APPROVED`)를 파생합니다. 이미 승인된 명세가 있는 프로젝트에 새 요청이 오면 먼저 변경 경로(Lane 0~3)를 System 1과 코드 진리표로 제안하고 사용자의 한 줄 확정을 받습니다([[flow]]).
+2. **인터뷰와 명세 성숙**: 막힌 질문이 있으면 Opus Dialogue 창에서 사용자 답변을 받아 `decisions/ADR-<n>.md`로 남깁니다. 질문이 해소되면 새 명세는 골격(레벨 0) → 동작(레벨 1) → 수용 기준(레벨 2) 순서로 `spec_round`(작성 → 문제 찾기 → 수정 → 검토)를 거치고, 레벨 0·1이 끝날 때마다 Dialogue 창에서 사용자의 방향 지시를 받아 다음 라운드에 반영합니다([[spec-loop]]).
+3. **거시 검토, 제출 조건 검사, 사람 승인**: 명세가 준비되면 Opus 거시 검토와 4가지 제출 조건 검사(readiness gate)를 정확한 파일 해시(`spec_digest`) 기준으로 통과한 뒤에만 `SpecHub` 저장소 `main`으로 명세 PR을 엽니다. PR이 열려 있는 동안(`PENDING`)은 아무 모델도 호출하지 않고 사람의 GitHub 승인·병합을 기다립니다.
+4. **검증된 구현**: 명세 PR이 병합되어 `APPROVED`가 되어도 구현은 자동으로 시작되지 않습니다. 사용자가 정확한 승인 커밋(`Specs@<sha>`)을 지정해 구현을 요청해야 `BUILD` 모드로 들어가 `build_segment`(작업자 실행 → 통합 → 점검 → 작업별·거시 검토 → 인수 기준 평가)를 실행합니다([[build-loop]]). 구현 중 명세 결함이 드러나면 차단 질문을 남겨 다시 인터뷰와 명세 수정으로 돌아가며, 바뀐 명세는 새 사람 승인이 필요합니다.
+
+## 사용자가 어디서 무엇을 하는가
+
+ProductForge는 별도의 사용자용 CLI나 웹 콘솔, Discord 조작 버튼을 두지 않습니다([SPEC.md](SPEC.md)). 사용자는 세 곳에서만 상호작용합니다.
+
+| 공간 | 사용자가 하는 일 | 특징 |
+|---|---|---|
+| Herdr App(모바일 포함)의 `blacksmith` 대화 | 새 프로젝트 시작, 진행 상태 확인, 변경 경로 한 줄 확정, 승인된 명세 커밋 기반 구현 요청 | `blacksmith`는 `steer` 입력 모드로 동작해 진행 중에도 방향을 조정할 수 있으며, 명세 본문 논의는 직접 하지 않고 Dialogue 창으로 연결합니다. |
+| Herdr App의 Opus Dialogue 창 | 막힌 질문에 답하기(`INTERVIEW`), 레벨 0·1 초안 설명을 듣고 방향 지시하기(`STEER`) | `blacksmith`가 창 이름과 선택 방법을 안내하면 사용자가 Opus와 직접 대화합니다. 침묵이나 창 유휴 상태는 합의로 간주하지 않습니다. |
+| GitHub(`SpecHub` 및 대상 저장소) | 명세 PR과 구현 PR 검토·승인·병합 | 사람 GitHub 계정만 승인할 수 있으며, `SpecHub`의 `main`에는 사람 승인 1명 필수와 변경 시 이전 승인 무효화 규칙이 적용되어 있습니다. |
+| Discord (읽기 전용 알림) | 진행 막대, 라운드·단계, 경과 시간, 각 노드의 한국어 요약 수신 | 상태 전달과 PR 링크 안내만 하며 조작이나 승인 권한이 없습니다. |
+
+## 이 위키의 구성
+
+- [[flow]]: 6개 모드의 파생 우선순위, 명세 레벨 0~2와 방향 지시 기록, 변경 경로 0~3과 System 1 분류 절차
+- [[spec-loop]]: `spec_round` 그래프의 노드와 분기, 단계별·방향 지시 검증, 거시 검토와 제출 조건 검사, 경로 1(`SpecChangeWorkflow`)·경로 2 처리, 한국어 알림 구조
+- [[build-loop]]: 배치 계획(`DispatchPlan`) 기반 `build_segment` 구현 루프, `pi-worker` 실행·통합·점검·검토·인수 기준 평가
+- [[runtime]]: Host Temporal, `temporalio-langgraph`, `hc` interactive 창 운영과 재접속 복구, 저장소·State·알림 경계
+- [[status]]: 구현 완료 항목, 실제 관찰된 실행 기록, 미실행 항목과 상태 원장(`PROJECT_STATE.md`) 안내
 
 ## 근거 문서
 
-이 위키는 아래 파일만 공개 근거로 사용합니다. 사람이 읽는 안내는 [README.md](README.md), 동작 규칙은 [SPEC.md](SPEC.md), 소유권과 작업 지침은 [AGENTS.md](AGENTS.md), 진행과 증거는 [PROJECT_STATE.md](PROJECT_STATE.md)가 담당합니다.
+이 위키는 아래 공개 근거 파일만 참조합니다. 사람용 요약은 [README.md](README.md), 동작 계약은 [SPEC.md](SPEC.md), 소유권과 작업 규칙은 [AGENTS.md](AGENTS.md), 진행·수락 기준·증거의 유일한 원장은 [PROJECT_STATE.md](PROJECT_STATE.md)입니다.
 
 {{sources}}

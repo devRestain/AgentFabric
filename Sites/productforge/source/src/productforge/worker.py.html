@@ -1,0 +1,173 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/worker.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/worker.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>e20c5772cd8650e0f3152c0fef826ec4a6a6567cfdd8ca0c784fcc5f92d6ec99</code></p><pre><code>&quot;&quot;&quot;Temporal Worker entrypoint for ProductForge (`python -m productforge.worker`).&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from temporalio.client import Client
+from temporalio.langgraph import LangGraphPlugin
+from temporalio.worker import Worker
+
+from productforge.activities import (
+    apply_change_activity,
+    change_review_activity,
+    commit_spec_activity,
+    compute_spec_snapshot_activity,
+    macro_review_activity,
+    run_readiness_gate_activity,
+)
+from productforge.build_activities import (
+    run_eval_review_activity,
+    run_task_review_activity,
+    run_worker_task_activity,
+)
+from productforge.build_graph import build_build_segment_graph
+from productforge.config import RuntimeBinding, load_runtime_binding, state_root
+from productforge.evaluation import evaluate_acceptance
+from productforge.graph import build_spec_round_graph
+from productforge.models import BUILD_SEGMENT_GRAPH_NAME, SPEC_ROUND_GRAPH_NAME
+from productforge.notify import notify_activity
+from productforge.workflows import (
+    BuildSegmentWorkflow,
+    SpecChangeWorkflow,
+    SpecMacroReviewWorkflow,
+    SpecRoundWorkflow,
+)
+
+
+def parse_args(
+    argv: list[str] | None = None,
+    *,
+    binding: RuntimeBinding | None = None,
+) -&gt; argparse.Namespace:
+    &quot;&quot;&quot;Parse optional CLI overrides defaulting to config/runtime-binding.json.&quot;&quot;&quot;
+    resolved = binding or load_runtime_binding()
+    parser = argparse.ArgumentParser(
+        description=&quot;Run the ProductForge Temporal Worker (SPEC_LOOP and BUILD_LOOP).&quot;
+    )
+    parser.add_argument(
+        &quot;--address&quot;,
+        default=resolved.address,
+        help=&quot;Temporal frontend address (default from config/runtime-binding.json)&quot;,
+    )
+    parser.add_argument(
+        &quot;--namespace&quot;,
+        default=resolved.namespace,
+        help=&quot;Temporal namespace (default from config/runtime-binding.json)&quot;,
+    )
+    parser.add_argument(
+        &quot;--task-queue&quot;,
+        default=resolved.task_queue,
+        help=&quot;Temporal task queue (default from config/runtime-binding.json)&quot;,
+    )
+    parser.add_argument(
+        &quot;--log-file&quot;,
+        default=None,
+        help=&quot;Optional log file path (default: States/Operations/productforge/worker.log)&quot;,
+    )
+    return parser.parse_args(argv)
+
+
+def _configure_logging(log_file: Path) -&gt; logging.Logger:
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter(
+        f&quot;%(asctime)s [pid={os.getpid()}] %(levelname)s %(name)s: %(message)s&quot;
+    )
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    root_logger.handlers.clear()
+
+    sh = logging.StreamHandler(sys.stderr)
+    sh.setFormatter(fmt)
+    root_logger.addHandler(sh)
+
+    fh = logging.FileHandler(log_file, mode=&quot;a&quot;, encoding=&quot;utf-8&quot;)
+    fh.setFormatter(fmt)
+    root_logger.addHandler(fh)
+    return logging.getLogger(&quot;productforge.worker&quot;)
+
+
+def create_worker(
+    client: Client,
+    *,
+    task_queue: str,
+    spec_round_graph: Any | None = None,
+    build_segment_graph: Any | None = None,
+    evaluate_acceptance_fn: Any | None = None,
+) -&gt; Worker:
+    &quot;&quot;&quot;Construct the configured ProductForge Temporal Worker.&quot;&quot;&quot;
+    spec_builder = spec_round_graph or build_spec_round_graph()
+    build_builder = build_segment_graph or build_build_segment_graph()
+    plugin = LangGraphPlugin(
+        graphs={
+            SPEC_ROUND_GRAPH_NAME: spec_builder,
+            BUILD_SEGMENT_GRAPH_NAME: build_builder,
+        }
+    )
+    activities: list[Any] = [
+        notify_activity,
+        commit_spec_activity,
+        compute_spec_snapshot_activity,
+        macro_review_activity,
+        run_readiness_gate_activity,
+        apply_change_activity,
+        change_review_activity,
+        run_worker_task_activity,
+        run_task_review_activity,
+        run_eval_review_activity,
+        evaluate_acceptance_fn or evaluate_acceptance,
+    ]
+    return Worker(
+        client,
+        task_queue=task_queue,
+        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow, SpecChangeWorkflow, BuildSegmentWorkflow],
+        activities=activities,
+        plugins=[plugin],
+    )
+
+
+async def main(argv: list[str] | None = None) -&gt; None:
+    binding = load_runtime_binding()
+    args = parse_args(argv, binding=binding)
+    log_path = (
+        Path(args.log_file)
+        if args.log_file
+        else state_root() / &quot;worker.log&quot;
+    )
+    log = _configure_logging(log_path)
+    log.info(
+        &quot;Connecting to Temporal at %s namespace=%s task_queue=%s checkpointer=%s&quot;,
+        args.address,
+        args.namespace,
+        args.task_queue,
+        binding.checkpointer,
+    )
+    client = await Client.connect(args.address, namespace=args.namespace)
+    worker = create_worker(client, task_queue=args.task_queue)
+    log.info(
+        &quot;ProductForge Worker ready on address=%s namespace=%s task_queue=%s&quot;,
+        args.address,
+        args.namespace,
+        args.task_queue,
+    )
+    try:
+        await worker.run()
+    except Exception:
+        log.exception(&quot;ProductForge Worker exited with exception&quot;)
+        raise
+
+
+if __name__ == &quot;__main__&quot;:
+    asyncio.run(main())</code></pre></main></body></html>

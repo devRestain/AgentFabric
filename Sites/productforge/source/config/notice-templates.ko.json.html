@@ -1,0 +1,105 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/notice-templates.ko.json · ProductForge 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>config/notice-templates.ko.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>1152126e8cef7ac3d98db3cd50b095bbbbca1b9450c0fe6c6fab6fbfaab31f48</code></p><pre><code>{
+  &quot;version&quot;: 1,
+  &quot;labels&quot;: {
+    &quot;status&quot;: {
+      &quot;running&quot;: &quot;진행 중&quot;,
+      &quot;ready&quot;: &quot;명세 준비 완료&quot;,
+      &quot;budget_exhausted&quot;: &quot;라운드 한도 도달&quot;,
+      &quot;needs_human&quot;: &quot;사용자 답변 필요&quot;,
+      &quot;ready_for_pr&quot;: &quot;승인 요청 준비 완료&quot;,
+      &quot;not_ready&quot;: &quot;승인 요청 보류&quot;,
+      &quot;pass&quot;: &quot;구현 완료&quot;,
+      &quot;remaining_work&quot;: &quot;후속 작업 필요&quot;,
+      &quot;needs_spec&quot;: &quot;명세 보완 필요&quot;
+    },
+    &quot;verdict&quot;: {
+      &quot;pass&quot;: &quot;통과&quot;,
+      &quot;fail&quot;: &quot;보완 필요&quot;,
+      &quot;&quot;: &quot;미정&quot;
+    },
+    &quot;level&quot;: {
+      &quot;0&quot;: &quot; · 골격 단계&quot;,
+      &quot;1&quot;: &quot; · 동작 단계&quot;,
+      &quot;2&quot;: &quot; · 수용 기준 단계&quot;
+    }
+  },
+  &quot;templates&quot;: {
+    &quot;draft.start&quot;: &quot;🛠️ ${project}/${task} 명세 라운드 ${round} 시작\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}&quot;,
+    &quot;draft.end&quot;: &quot;✍️ ${project}/${task} 라운드 ${round} 초안 작성 완료\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;draft.end.needs_human&quot;: &quot;❓ ${project}/${task} 라운드 ${round} 초안 작성 후 사용자 답변 필요\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;find_issues.start&quot;: &quot;🔎 ${project}/${task} 라운드 ${round} 문제 찾기 시작\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}&quot;,
+    &quot;find_issues.end&quot;: &quot;🔎 ${project}/${task} 라운드 ${round} 문제 찾기 완료 · 높은 심각도 ${open_high_issues}건\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;find_issues.end.needs_human&quot;: &quot;❓ ${project}/${task} 라운드 ${round} 문제 찾기 후 사용자 답변 필요 · 높은 심각도 ${open_high_issues}건\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;revise.start&quot;: &quot;✍️ ${project}/${task} 라운드 ${round} 명세 보완 시작\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}&quot;,
+    &quot;revise.end&quot;: &quot;✍️ ${project}/${task} 라운드 ${round} 명세 보완 완료\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;revise.end.needs_human&quot;: &quot;❓ ${project}/${task} 라운드 ${round} 명세 보완 후 사용자 답변 필요\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;review.start&quot;: &quot;🧐 ${project}/${task} 라운드 ${round} 검토 시작\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}&quot;,
+    &quot;review.end&quot;: &quot;🧐 ${project}/${task} 라운드 ${round} 검토 결과: ${verdict}\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;review.end.needs_human&quot;: &quot;❓ ${project}/${task} 라운드 ${round} 검토 후 사용자 답변 필요 · ${verdict}\n${bar} 라운드 ${round}/${budget} · ${step}/${steps}단계 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;workflow.end.ready&quot;: &quot;✅ ${project}/${task} 명세 준비 완료 (라운드 ${round}) · 높은 심각도 ${open_high_issues}건 · 변경 ${commit}\n라운드 ${round}/${budget} 사용 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;workflow.end.budget_exhausted&quot;: &quot;⚠️ ${project}/${task} 라운드 한도 도달 · 사람 확인 필요 · 높은 심각도 ${open_high_issues}건\n라운드 ${round}/${budget} 사용 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;workflow.end.needs_human&quot;: &quot;❓ ${project}/${task} 사용자 답변이 필요한 질문 ${questions}건\n라운드 ${round}/${budget} 사용 · ${elapsed} 경과${level_label}\n└ ${summary}&quot;,
+    &quot;macro_review.start&quot;: &quot;🧐 ${project} 전체 명세 검토 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;macro_review.end&quot;: &quot;🧐 ${project} 전체 명세 검토 결과: ${verdict} · 지적 ${findings}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;workflow.end.ready_for_pr&quot;: &quot;✅ ${project} 명세 승인 요청 준비 완료 · 명세 ${digest}\n2/2단계 완료 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;workflow.end.not_ready&quot;: &quot;⚠️ ${project} 명세 승인 요청 보류 · 미충족 조건 ${gate_failures}건\n2/2단계 완료 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;default&quot;: &quot;📌 ${project}/${task} 라운드 ${round} · ${status}&quot;,
+    &quot;readiness_gate.start&quot;: &quot;🚦 ${project} 승인 요청 조건 확인 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;readiness_gate.end&quot;: &quot;🚦 ${project} 승인 요청 조건 확인 결과: ${verdict} · 미충족 조건 ${gate_failures}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;apply_change.start&quot;: &quot;✍️ ${project} 명세 변경 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;apply_change.end&quot;: &quot;✍️ ${project} 명세 변경 적용 완료 · ${verdict}\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;change_review.start&quot;: &quot;🧐 ${project} 명세 변경 검토 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;change_review.end&quot;: &quot;🧐 ${project} 명세 변경 검토 완료 · ${verdict}\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;worker.start&quot;: &quot;🔨 ${project}/${task} 구간 ${segment} 구현 시작\n${bar} 작업 ${tasks_done}/${tasks_total} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;worker.end&quot;: &quot;🔨 ${project}/${task} 구간 ${segment} 구현 완료 (${tasks_done}/${tasks_total})\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;worker.end.needs_spec&quot;: &quot;❓ ${project}/${task} 구간 ${segment} 구현 중 명세 확인 필요 (${tasks_done}/${tasks_total})\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;integrate.start&quot;: &quot;🔀 ${project} 구간 ${segment} 통합 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;integrate.end&quot;: &quot;🔀 ${project} 구간 ${segment} 통합 결과: ${verdict} · 충돌 ${conflicts}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;integrate.end.needs_spec&quot;: &quot;❓ ${project} 구간 ${segment} 통합 중 명세 확인 필요 · 충돌 ${conflicts}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;checks.start&quot;: &quot;🧪 ${project} 구간 ${segment} 점검 실행 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;checks.end&quot;: &quot;🧪 ${project} 구간 ${segment} 점검 결과: ${verdict} (${checks_passed}/${checks_total} 통과)\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;task_review.start&quot;: &quot;🧐 ${project}/${task} 구간 ${segment} 작업 검토 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;task_review.end&quot;: &quot;🧐 ${project}/${task} 구간 ${segment} 작업 검토 결과: ${verdict} · 지적 ${findings}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;task_review.end.needs_spec&quot;: &quot;❓ ${project}/${task} 구간 ${segment} 작업 검토 중 명세 확인 필요 · 지적 ${findings}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;build_macro_review.start&quot;: &quot;🧐 ${project} 구간 ${segment} 전체 구현 검토 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;build_macro_review.end&quot;: &quot;🧐 ${project} 구간 ${segment} 전체 구현 검토 결과: ${verdict} · 지적 ${findings}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;build_macro_review.end.needs_spec&quot;: &quot;❓ ${project} 구간 ${segment} 전체 구현 검토 중 명세 확인 필요 · 지적 ${findings}건\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;eval.start&quot;: &quot;📋 ${project} 구간 ${segment} 인수 기준 평가 시작\n${bar} ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;eval.end&quot;: &quot;📋 ${project} 구간 ${segment} 인수 기준 평가 결과: ${verdict} (${ac_met}/${ac_total} 충족)\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;eval.end.needs_spec&quot;: &quot;❓ ${project} 구간 ${segment} 인수 기준 평가 중 명세 확인 필요 (${ac_met}/${ac_total} 충족)\n${bar} ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;workflow.end.pass&quot;: &quot;✅ ${project} 구간 ${segment} 구현 통과 · 인수 기준 ${ac_met}/${ac_total} 충족 · 변경 ${commit}\n점검 ${checks_passed}/${checks_total} 통과 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;workflow.end.remaining_work&quot;: &quot;⚠️ ${project} 구간 ${segment} 후속 작업 필요 · 인수 기준 ${ac_met}/${ac_total} 충족 · 지적 ${findings}건\n점검 ${checks_passed}/${checks_total} 통과 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;workflow.end.needs_spec&quot;: &quot;❓ ${project} 구간 ${segment} 명세 확인이 필요한 질문 ${questions}건\n구간 ${segment} 보류 · ${elapsed} 경과\n└ ${summary}&quot;
+  },
+  &quot;progress&quot;: {
+    &quot;done&quot;: &quot;▰&quot;,
+    &quot;todo&quot;: &quot;▱&quot;
+  },
+  &quot;elapsed&quot;: {
+    &quot;under_minute&quot;: &quot;1분 미만&quot;,
+    &quot;minutes&quot;: &quot;${minutes}분&quot;,
+    &quot;hours&quot;: &quot;${hours}시간 ${minutes}분&quot;
+  },
+  &quot;muted&quot;: [
+    &quot;draft.start&quot;,
+    &quot;find_issues.start&quot;,
+    &quot;revise.start&quot;,
+    &quot;review.start&quot;,
+    &quot;macro_review.start&quot;,
+    &quot;readiness_gate.start&quot;,
+    &quot;apply_change.start&quot;,
+    &quot;change_review.start&quot;,
+    &quot;worker.start&quot;,
+    &quot;integrate.start&quot;,
+    &quot;checks.start&quot;,
+    &quot;task_review.start&quot;,
+    &quot;build_macro_review.start&quot;,
+    &quot;eval.start&quot;
+  ]
+}</code></pre></main></body></html>

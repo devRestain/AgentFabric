@@ -1,0 +1,110 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/executors.json · ProductForge 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>config/executors.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>0be51e862bcf1861cbf3c08c3669670e495536dc1723e6316ea599f8f94ac0c1</code></p><pre><code>{
+  &quot;version&quot;: &quot;1.0.0&quot;,
+  &quot;roles&quot;: {
+    &quot;spec_writer&quot;: {
+      &quot;provider&quot;: &quot;agy&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;agy&quot;,
+        &quot;--model&quot;,
+        &quot;gemini-4-neon-xhigh&quot;,
+        &quot;--dangerously-skip-permissions&quot;
+      ]
+    },
+    &quot;issue_finder&quot;: {
+      &quot;provider&quot;: &quot;codex&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;codex&quot;,
+        &quot;--no-daemon&quot;,
+        &quot;-m&quot;,
+        &quot;gpt-6.1-sol&quot;,
+        &quot;-c&quot;,
+        &quot;model_reasoning_effort=high&quot;,
+        &quot;--dangerously-bypass-approvals-and-sandbox&quot;
+      ]
+    },
+    &quot;round_reviewer&quot;: {
+      &quot;provider&quot;: &quot;claude&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;claude&quot;,
+        &quot;--dangerously-skip-permissions&quot;,
+        &quot;--model&quot;,
+        &quot;sonnet&quot;
+      ]
+    },
+    &quot;macro_reviewer&quot;: {
+      &quot;provider&quot;: &quot;claude&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;claude&quot;,
+        &quot;--dangerously-skip-permissions&quot;,
+        &quot;--model&quot;,
+        &quot;opus&quot;
+      ]
+    },
+    &quot;interviewer&quot;: {
+      &quot;provider&quot;: &quot;claude&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;claude&quot;,
+        &quot;--dangerously-skip-permissions&quot;,
+        &quot;--model&quot;,
+        &quot;opus&quot;
+      ]
+    },
+    &quot;pi-worker-low&quot;: {
+      &quot;provider&quot;: &quot;pi&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;pi&quot;,
+        &quot;--provider&quot;,
+        &quot;openai-codex&quot;,
+        &quot;--model&quot;,
+        &quot;gpt-6.1-sol&quot;,
+        &quot;--thinking&quot;,
+        &quot;low&quot;
+      ]
+    },
+    &quot;pi-worker-medium&quot;: {
+      &quot;provider&quot;: &quot;pi&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;pi&quot;,
+        &quot;--provider&quot;,
+        &quot;openai-codex&quot;,
+        &quot;--model&quot;,
+        &quot;gpt-6.1-sol&quot;,
+        &quot;--thinking&quot;,
+        &quot;medium&quot;
+      ]
+    },
+    &quot;pi-worker-high&quot;: {
+      &quot;provider&quot;: &quot;pi&quot;,
+      &quot;mode&quot;: &quot;interactive&quot;,
+      &quot;command&quot;: [
+        &quot;pi&quot;,
+        &quot;--provider&quot;,
+        &quot;openai-codex&quot;,
+        &quot;--model&quot;,
+        &quot;gpt-6.1-sol&quot;,
+        &quot;--thinking&quot;,
+        &quot;high&quot;
+      ]
+    },
+    &quot;system1&quot;: {
+      &quot;provider&quot;: &quot;typesafe&quot;,
+      &quot;mode&quot;: &quot;api&quot;,
+      &quot;model&quot;: &quot;jev-1.14.0&quot;,
+      &quot;command&quot;: null,
+      &quot;credential&quot;: &quot;States/Operations/productforge/typesafe.json&quot;
+    }
+  }
+}</code></pre></main></body></html>

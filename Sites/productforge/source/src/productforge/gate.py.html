@@ -1,0 +1,258 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/gate.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/gate.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>fd415815bd3e0a3890966d7a0b19436eca57b60b3df087840d80e377709f269b</code></p><pre><code>&quot;&quot;&quot;Read-only specification readiness checks (ProductForge SPEC section 6).
+
+Only the documented Markdown and flat question front matter are accepted. A
+format that could conceal a requirement or blocking question fails closed.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+
+_ID = r&quot;[1-9][0-9]*&quot;
+_REQ = re.compile(rf&quot;## (REQ-({_ID})): (\S.*)&quot;)
+_AC = re.compile(rf&quot;- (AC-({_ID})-({_ID})): (\S.*)&quot;)
+_VERIFY = re.compile(r&quot; {2,}- Verify: (.*)&quot;)
+_FIELDS = {&quot;blocking&quot;, &quot;requirement&quot;, &quot;raised_by&quot;, &quot;status&quot;, &quot;answer&quot;}
+
+
+def _files(directory: Path) -&gt; list[tuple[str, bytes]]:
+    &quot;&quot;&quot;Snapshot ordinary files without following links, in relative path order.&quot;&quot;&quot;
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f&quot;{directory.name}/: missing directory or symbolic link&quot;)
+    result = []
+
+    def walk_error(error: OSError) -&gt; None:
+        raise error
+
+    for parent, directories, files in os.walk(directory, onerror=walk_error):
+        for name in directories + files:
+            path = Path(parent) / name
+            mode = path.lstat().st_mode
+            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                raise ValueError(f&quot;{directory.name}/{path.relative_to(directory)}: &quot;
+                                 &quot;expected ordinary file/directory, found link or special file&quot;)
+        for name in files:
+            path = Path(parent) / name
+            result.append((path.relative_to(directory).as_posix(), path.read_bytes()))
+    return sorted(result)
+
+
+def _digest(files: list[tuple[str, bytes]]) -&gt; str:
+    digest = hashlib.sha256()
+    for name, content in files:
+        # Length framing prevents path/content boundaries from colliding. Hash
+        # raw bytes, including line endings, and paths relative to spec/.
+        path = name.encode(&quot;utf-8&quot;)
+        digest.update(len(path).to_bytes(8, &quot;big&quot;))
+        digest.update(path)
+        digest.update(len(content).to_bytes(8, &quot;big&quot;))
+        digest.update(content)
+    return &quot;sha256:&quot; + digest.hexdigest()
+
+
+def spec_digest(project_dir: Path) -&gt; str:
+    &quot;&quot;&quot;Hash all spec/ files by sorted relative path and exact file bytes.
+
+    Missing directories, links and special files raise ValueError; filesystem
+    read errors raise OSError. An empty spec/ has the SHA-256 of empty bytes.
+    &quot;&quot;&quot;
+    return _digest(_files(project_dir / &quot;spec&quot;))
+
+
+def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -&gt; None:
+    requirements: dict[str, list[str]] = {}
+    criteria: dict[str, bool] = {}
+    for name, content in files:
+        if not name.endswith(&quot;.md&quot;):
+            continue
+        try:
+            lines = content.decode(&quot;utf-8&quot;).splitlines()
+        except UnicodeDecodeError:
+            failures.append(f&quot;spec/{name}: Markdown must be UTF-8&quot;)
+            continue
+        requirement = criterion = None
+        fence = None
+        for number, line in enumerate(lines, 1):
+            location = f&quot;spec/{name}:{number}&quot;
+            marker = re.match(r&quot; {0,3}(`{3,}|~{3,})(.*)&quot;, line)
+            if fence is not None:
+                if (marker and marker[1][0] == fence[0]
+                        and len(marker[1]) &gt;= len(fence) and not marker[2].strip()):
+                    fence = None
+                continue
+            if marker:
+                fence = marker[1]
+                continue
+            match = _REQ.fullmatch(line)
+            if match:
+                requirement, criterion = match[1], None
+                if requirement in requirements:
+                    failures.append(f&quot;{location}: duplicate {requirement}&quot;)
+                else:
+                    requirements[requirement] = []
+                continue
+            match = _AC.fullmatch(line)
+            if match:
+                criterion = match[1]
+                if requirement != f&quot;REQ-{match[2]}&quot;:
+                    failures.append(f&quot;{location}: {criterion} has no matching parent REQ&quot;)
+                elif criterion in criteria:
+                    failures.append(f&quot;{location}: duplicate {criterion}&quot;)
+                else:
+                    requirements[requirement].append(criterion)
+                    criteria[criterion] = False
+                continue
+            match = _VERIFY.fullmatch(line)
+            if match:
+                if criterion not in criteria:
+                    failures.append(f&quot;{location}: Verify has no matching AC&quot;)
+                elif criteria[criterion]:
+                    failures.append(f&quot;{location}: duplicate Verify for {criterion}&quot;)
+                elif not match[1].strip().strip(&quot;` &quot;):
+                    failures.append(f&quot;{location}: empty Verify for {criterion}&quot;)
+                else:
+                    criteria[criterion] = True
+                continue
+            # Reject near-matches instead of silently skipping malformed records.
+            if re.match(r&quot;\s*#{1,6}\s*REQ-&quot;, line):
+                failures.append(f&quot;{location}: malformed REQ heading; use &#x27;## REQ-&lt;n&gt;: &lt;title&gt;&#x27;&quot;)
+                requirement = criterion = None
+            elif re.match(r&quot;\s*[-*+]\s*AC-&quot;, line):
+                failures.append(f&quot;{location}: malformed AC; use &#x27;- AC-&lt;n&gt;-&lt;m&gt;: &lt;criterion&gt;&#x27;&quot;)
+                criterion = None
+            elif re.match(r&quot;\s*[-*+]\s*Verify\s*:&quot;, line):
+                failures.append(f&quot;{location}: malformed Verify; indent &#x27;- Verify: &lt;method&gt;&#x27;&quot;)
+            elif re.match(r&quot;#{1,2}\s&quot;, line):
+                requirement = criterion = None
+            elif line and not line[0].isspace():
+                criterion = None
+        if fence is not None:
+            failures.append(f&quot;spec/{name}: unclosed code fence&quot;)
+    if not requirements:
+        failures.append(&quot;spec/: no requirements found&quot;)
+    for requirement, children in requirements.items():
+        if not children:
+            failures.append(f&quot;{requirement}: no acceptance criteria&quot;)
+    for criterion, verified in criteria.items():
+        if not verified:
+            failures.append(f&quot;{criterion}: missing non-empty Verify&quot;)
+
+
+def _text_scalar(value: str) -&gt; str:
+    &quot;&quot;&quot;Read a plain, JSON-quoted or YAML single-quoted one-line string.&quot;&quot;&quot;
+    if value.startswith(&#x27;&quot;&#x27;):
+        decoded = json.loads(value)
+        if not isinstance(decoded, str):
+            raise ValueError(&quot;expected a string&quot;)
+        return decoded
+    if value.startswith(&quot;&#x27;&quot;):
+        if not value.endswith(&quot;&#x27;&quot;) or &quot;&#x27;&quot; in value[1:-1].replace(&quot;&#x27;&#x27;&quot;, &quot;&quot;):
+            raise ValueError(&quot;invalid single-quoted string&quot;)
+        return value[1:-1].replace(&quot;&#x27;&#x27;&quot;, &quot;&#x27;&quot;)
+    if (not value or value in {&quot;null&quot;, &quot;~&quot;, &quot;true&quot;, &quot;false&quot;}
+            or value[0] in &quot;|&gt;&amp;*!{[&quot; or &quot; #&quot; in value or &quot;: &quot; in value):
+        raise ValueError(&quot;expected a non-empty plain or quoted string&quot;)
+    return value
+
+
+def _check_question(name: str, content: bytes, failures: list[str]) -&gt; None:
+    location = f&quot;questions/{name}&quot;
+    try:
+        if not re.fullmatch(rf&quot;Q-{_ID}\.md&quot;, name):
+            raise ValueError(&quot;expected filename Q-&lt;n&gt;.md directly under questions/&quot;)
+        lines = content.decode(&quot;utf-8&quot;).splitlines()
+        if not lines or lines[0] != &quot;---&quot;:
+            raise ValueError(&quot;missing front matter opening ---&quot;)
+        try:
+            end = lines.index(&quot;---&quot;, 1)
+        except ValueError:
+            raise ValueError(&quot;missing front matter closing ---&quot;) from None
+        fields = {}
+        for line in lines[1:end]:
+            if not line.strip():
+                continue
+            match = re.fullmatch(r&quot;([a-z_]+):\s*(.*?)\s*&quot;, line)
+            if not match:
+                raise ValueError(&quot;expected flat &#x27;key: value&#x27; front matter&quot;)
+            key, value = match.groups()
+            if key not in _FIELDS:
+                raise ValueError(f&quot;unknown front matter field {key}&quot;)
+            if key in fields:
+                raise ValueError(f&quot;duplicate front matter field {key}&quot;)
+            fields[key] = value
+        if fields.keys() != _FIELDS:
+            raise ValueError(&quot;missing front matter fields: &quot; + &quot;, &quot;.join(sorted(_FIELDS - fields.keys())))
+        if fields[&quot;blocking&quot;] not in {&quot;true&quot;, &quot;false&quot;}:
+            raise ValueError(&quot;blocking must be true or false&quot;)
+        if fields[&quot;status&quot;] not in {&quot;open&quot;, &quot;answered&quot;}:
+            raise ValueError(&quot;status must be open or answered&quot;)
+        if not re.fullmatch(rf&quot;REQ-{_ID}&quot;, _text_scalar(fields[&quot;requirement&quot;])):
+            raise ValueError(&quot;requirement must be REQ-&lt;n&gt;&quot;)
+        if not _text_scalar(fields[&quot;raised_by&quot;]).strip():
+            raise ValueError(&quot;raised_by must be non-empty&quot;)
+        if fields[&quot;status&quot;] == &quot;open&quot;:
+            if fields[&quot;answer&quot;] != &quot;null&quot;:
+                raise ValueError(&quot;open question answer must be null&quot;)
+        elif not _text_scalar(fields[&quot;answer&quot;]).strip():
+            raise ValueError(&quot;answered question needs a non-empty answer&quot;)
+        if not any(line.strip() for line in lines[end + 1:]):
+            raise ValueError(&quot;missing question text&quot;)
+    except (ValueError, UnicodeDecodeError) as error:
+        failures.append(f&quot;{location}: {error}&quot;)
+        return
+    if fields[&quot;blocking&quot;] == &quot;true&quot; and fields[&quot;status&quot;] == &quot;open&quot;:
+        failures.append(f&quot;{location}: open blocking question ({fields[&#x27;requirement&#x27;]})&quot;)
+
+
+def check(specs_root: Path, project: str, *, open_high_issues: int,
+          macro: dict | None) -&gt; dict:
+    &quot;&quot;&quot;Return {ready, failures} for all four spec readiness conditions.
+
+    Missing/malformed inputs fail closed. The same in-memory spec snapshot is
+    used for both structural checks and matching the macro review digest.
+    &quot;&quot;&quot;
+    failures: list[str] = []
+    if not isinstance(project, str) or not re.fullmatch(r&quot;[a-z][a-z0-9]*(-[a-z0-9]+)*&quot;, project) or project in {&quot;main&quot;, &quot;wt&quot;}:
+        return {&quot;ready&quot;: False, &quot;failures&quot;: [&quot;invalid project ID&quot;]}
+    project_dir = specs_root / project
+    digest = None
+    if project_dir.is_symlink():
+        failures.append(f&quot;{project}: project directory must not be a symbolic link&quot;)
+    else:
+        try:
+            files = _files(project_dir / &quot;spec&quot;)
+            digest = _digest(files)
+            _check_specs(files, failures)
+        except (OSError, ValueError) as error:
+            failures.append(f&quot;spec/: {error}&quot;)
+        questions = project_dir / &quot;questions&quot;
+        if questions.exists() or questions.is_symlink():
+            try:
+                for name, content in _files(questions):
+                    _check_question(name, content, failures)
+            except (OSError, ValueError) as error:
+                failures.append(f&quot;questions/: {error}&quot;)
+    if type(open_high_issues) is not int or open_high_issues &lt; 0:
+        failures.append(&quot;open_high_issues must be a non-negative integer&quot;)
+    elif open_high_issues:
+        failures.append(f&quot;{open_high_issues} open high-severity issue(s)&quot;)
+    if not isinstance(macro, dict):
+        failures.append(&quot;macro review is missing or invalid&quot;)
+    else:
+        if macro.get(&quot;verdict&quot;) != &quot;pass&quot;:
+            failures.append(&quot;macro review verdict must be pass&quot;)
+        if digest is None or macro.get(&quot;digest&quot;) != digest:
+            failures.append(&quot;macro review digest does not match current spec digest&quot;)
+    return {&quot;ready&quot;: not failures, &quot;failures&quot;: failures}</code></pre></main></body></html>

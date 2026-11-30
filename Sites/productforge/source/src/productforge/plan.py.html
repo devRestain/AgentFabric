@@ -1,0 +1,213 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/plan.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/plan.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>69f6f0d1c23f0745d88a1b620b4aa530bf2a98d7aba8f9ec2a7dabadcc3cf535</code></p><pre><code>&quot;&quot;&quot;DispatchPlan validation and deterministic build-task scheduling (stdlib only).&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+from copy import deepcopy
+import json
+from pathlib import Path, PurePosixPath
+import re
+import sys
+
+from productforge import config
+
+_SPEC = re.compile(r&quot;Specs@([0-9a-fA-F]{40})&quot;)
+_ID = r&quot;[1-9][0-9]*&quot;
+_TASK = re.compile(rf&quot;T{_ID}&quot;)
+_REQ = re.compile(rf&quot;REQ-({_ID})&quot;)
+_AC = re.compile(rf&quot;AC-({_ID})-({_ID})&quot;)
+
+
+class PlanError(ValueError):
+    &quot;&quot;&quot;All problems found in a dispatch plan, in input order.&quot;&quot;&quot;
+
+    def __init__(self, problems: list[str]):
+        self.problems = list(problems)
+        super().__init__(&quot;\n&quot;.join(self.problems))
+
+
+def spec_sha(plan: dict) -&gt; str:
+    &quot;&quot;&quot;Extract the full commit SHA from a Specs@ reference.&quot;&quot;&quot;
+    value = plan.get(&quot;spec&quot;)
+    match = _SPEC.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise PlanError([&quot;spec: expected Specs@&lt;40-hex sha&gt;&quot;])
+    return match[1].lower()
+
+
+def _relative(value: object) -&gt; bool:
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and &quot;\x00&quot; not in value
+        and &quot;\\&quot; not in value
+        and not PurePosixPath(value).is_absolute()
+        and &quot;..&quot; not in PurePosixPath(value).parts
+        and not re.match(r&quot;^[A-Za-z]:&quot;, value)
+    )
+
+
+def validate_plan(raw: dict) -&gt; dict:
+    &quot;&quot;&quot;Return an independent normalized copy, or raise every validation problem.
+
+    Optional PATH entries default to an empty list. Paths use POSIX spelling;
+    redundant separators and dot components are collapsed, preserving scope
+    directory suffixes. No input data or executor configuration is changed.
+    &quot;&quot;&quot;
+    if not isinstance(raw, dict):
+        raise PlanError([&quot;plan: expected an object&quot;])
+    plan = deepcopy(raw)
+    problems: list[str] = []
+    try:
+        plan[&quot;spec&quot;] = &quot;Specs@&quot; + spec_sha(plan)
+    except PlanError as error:
+        problems.extend(error.problems)
+    try:
+        config.validate_project_id(plan.get(&quot;project&quot;))
+    except ValueError as error:
+        problems.append(f&quot;project: {error}&quot;)
+    for field, minimum, maximum in ((&quot;lane&quot;, 0, 3), (&quot;segment&quot;, 1, None), (&quot;max_parallel&quot;, 1, 4)):
+        value = plan.get(field)
+        if type(value) is not int or value &lt; minimum or (maximum is not None and value &gt; maximum):
+            bounds = f&quot;{minimum}–{maximum}&quot; if maximum is not None else f&quot;&gt;= {minimum}&quot;
+            problems.append(f&quot;{field}: expected integer {bounds}&quot;)
+
+    def paths(owner: dict, field: str, location: str, *, required: bool) -&gt; None:
+        values = owner.get(field) if required else owner.setdefault(field, [])
+        if not isinstance(values, list) or (required and not values):
+            problems.append(f&quot;{location}: expected {&#x27;non-empty &#x27; if required else &#x27;&#x27;}list of relative paths&quot;)
+            return
+        for index, value in enumerate(values):
+            if not _relative(value):
+                problems.append(f&quot;{location}[{index}]: expected non-empty relative path without &#x27;..&#x27;&quot;)
+            else:
+                suffix = &quot;/&quot; if field == &quot;scope&quot; and value.endswith(&quot;/&quot;) else &quot;&quot;
+                values[index] = PurePosixPath(value).as_posix() + suffix
+
+    def command(owner: dict, location: str) -&gt; None:
+        value = owner.get(&quot;check&quot;)
+        if not isinstance(value, str) or not value.strip() or &quot;\x00&quot; in value:
+            problems.append(f&quot;{location}: expected non-empty check command&quot;)
+
+    paths(plan, &quot;path&quot;, &quot;path&quot;, required=False)
+    if &quot;check&quot; in plan:
+        command(plan, &quot;check&quot;)
+    try:
+        executors = config.load_executors()
+    except (OSError, ValueError) as error:
+        problems.append(f&quot;executors: {error}&quot;)
+        executors = {}
+    tasks = plan.get(&quot;tasks&quot;)
+    if not isinstance(tasks, list) or not tasks:
+        problems.append(&quot;tasks: expected a non-empty list&quot;)
+        tasks = []
+    ids: set[str] = set()
+    dependencies: dict[str, set[str]] = {}
+    dependency_entries: list[tuple[str, list[str]]] = []
+    for index, task in enumerate(tasks):
+        location = f&quot;tasks[{index}]&quot;
+        if not isinstance(task, dict):
+            problems.append(f&quot;{location}: expected an object&quot;)
+            continue
+        task_id = task.get(&quot;id&quot;)
+        valid_id = isinstance(task_id, str) and _TASK.fullmatch(task_id) is not None
+        if not valid_id:
+            problems.append(f&quot;{location}.id: expected T&lt;n&gt; (n &gt;= 1)&quot;)
+        elif task_id in ids:
+            problems.append(f&quot;{location}.id: duplicate task {task_id}&quot;)
+        else:
+            ids.add(task_id)
+        if not isinstance(task.get(&quot;goal&quot;), str) or not task[&quot;goal&quot;].strip():
+            problems.append(f&quot;{location}.goal: expected non-empty prose&quot;)
+        reqs = task.get(&quot;req&quot;)
+        if not isinstance(reqs, list) or not reqs:
+            problems.append(f&quot;{location}.req: expected non-empty list of REQ IDs&quot;)
+            reqs = []
+        valid_reqs: set[str] = set()
+        for req in reqs:
+            if not isinstance(req, str) or _REQ.fullmatch(req) is None:
+                problems.append(f&quot;{location}.req: invalid REQ ID {req!r}&quot;)
+            else:
+                valid_reqs.add(req)
+        acs = task.get(&quot;ac&quot;)
+        if not isinstance(acs, list) or not acs:
+            problems.append(f&quot;{location}.ac: expected non-empty list of AC IDs&quot;)
+            acs = []
+        for ac in acs:
+            match = _AC.fullmatch(ac) if isinstance(ac, str) else None
+            if match is None:
+                problems.append(f&quot;{location}.ac: invalid AC ID {ac!r}&quot;)
+            elif f&quot;REQ-{match[1]}&quot; not in valid_reqs:
+                problems.append(f&quot;{location}.ac: {ac} belongs to REQ-{match[1]}, which is not listed in req&quot;)
+        paths(task, &quot;scope&quot;, f&quot;{location}.scope&quot;, required=True)
+        role = task.get(&quot;executor&quot;)
+        executor = executors.get(role) if isinstance(role, str) else None
+        if (not isinstance(role, str) or not role.startswith(&quot;pi-worker-&quot;)
+                or executor is None or executor.mode != &quot;interactive&quot;
+                or executor.state == &quot;unconfigured&quot; or not executor.command):
+            problems.append(f&quot;{location}.executor: expected registered interactive pi-worker- role&quot;)
+        command(task, f&quot;{location}.check&quot;)
+        deps = task.get(&quot;depends_on&quot;)
+        if not isinstance(deps, list):
+            problems.append(f&quot;{location}.depends_on: expected list of task IDs&quot;)
+            deps = []
+        valid_deps = []
+        for dep in deps:
+            if not isinstance(dep, str) or _TASK.fullmatch(dep) is None:
+                problems.append(f&quot;{location}.depends_on: invalid task ID {dep!r}&quot;)
+            else:
+                valid_deps.append(dep)
+        dependency_entries.append((str(task_id), valid_deps))
+        if valid_id:
+            dependencies.setdefault(task_id, set()).update(valid_deps)
+    for task_id, deps in dependency_entries:
+        for dep in deps:
+            if dep not in ids:
+                problems.append(f&quot;{task_id}.depends_on: unknown task {dep}&quot;)
+    # Kahn&#x27;s algorithm avoids recursion limits for large valid plans.
+    remaining = {task_id: deps &amp; ids for task_id, deps in dependencies.items()}
+    while remaining:
+        ready = {task_id for task_id, deps in remaining.items() if not deps}
+        if not ready:
+            problems.append(&quot;depends_on: dependency cycle detected (remaining tasks: &quot; + &quot;, &quot;.join(remaining) + &quot;)&quot;)
+            break
+        remaining = {task_id: deps - ready for task_id, deps in remaining.items() if task_id not in ready}
+    if problems:
+        raise PlanError(problems)
+    return plan
+
+
+def ready_tasks(plan: dict, done: set[str], running: set[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Select eligible tasks from a validated plan in plan order, within capacity.&quot;&quot;&quot;
+    capacity = max(0, plan[&quot;max_parallel&quot;] - len(running))
+    return [
+        task[&quot;id&quot;] for task in plan[&quot;tasks&quot;]
+        if task[&quot;id&quot;] not in done and task[&quot;id&quot;] not in running
+        and set(task[&quot;depends_on&quot;]) &lt;= done
+    ][:capacity]
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subcommands = parser.add_subparsers(dest=&quot;command&quot;, required=True)
+    check = subcommands.add_parser(&quot;check&quot;, help=&quot;validate a DispatchPlan JSON file&quot;)
+    check.add_argument(&quot;file&quot;, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        plan = validate_plan(json.loads(args.file.read_text(encoding=&quot;utf-8&quot;)))
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f&quot;{plan[&#x27;project&#x27;]}: segment {plan[&#x27;segment&#x27;]}, lane {plan[&#x27;lane&#x27;]}, &quot;
+          f&quot;{len(plan[&#x27;tasks&#x27;])} task(s), max_parallel={plan[&#x27;max_parallel&#x27;]}&quot;)
+    return 0
+
+
+if __name__ == &quot;__main__&quot;:
+    sys.exit(main())</code></pre></main></body></html>

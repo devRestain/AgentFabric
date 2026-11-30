@@ -1,0 +1,208 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/system_one.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/system_one.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>1c6342cb25c2b727cd2691c7ada8b161dcc27497c6e7f9cd36099f78b27ac8a6</code></p><pre><code>&quot;&quot;&quot;TypeSafe System One binding and owner credential maintenance.
+
+System One may supply judgments to graph nodes; it has no gate authority.
+The maintenance check only lists models and never sends question requests.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import warnings
+from pathlib import Path
+from typing import Any
+
+from typesafe_sdk import AsyncTypeSafeClient, TypeSafeAPIError
+
+from productforge.config import ExecutorSpec, load_executors, repo_root
+
+
+class SystemOneError(RuntimeError):
+    &quot;&quot;&quot;A credential or API maintenance failure with a key-free message.&quot;&quot;&quot;
+
+
+def _error_summary(error: BaseException) -&gt; str:
+    &quot;&quot;&quot;Expose error identity and HTTP status, never SDK messages or metadata.&quot;&quot;&quot;
+    name = type(error).__name__
+    if isinstance(error, SystemOneError):
+        return f&quot;{name}: {error}&quot;
+    if isinstance(error, TypeSafeAPIError) and type(error.status) is int:
+        return f&quot;{name} (HTTP {error.status})&quot;
+    return name
+
+
+def _executor() -&gt; ExecutorSpec:
+    try:
+        spec = load_executors()[&quot;system1&quot;]
+        if (
+            spec.provider != &quot;typesafe&quot; or spec.mode != &quot;api&quot;
+            or not spec.model or not spec.credential
+        ):
+            raise ValueError
+        return spec
+    except Exception as error:
+        raise SystemOneError(
+            f&quot;System 1 requires a TypeSafe API executor binding ({_error_summary(error)})&quot;
+        ) from None
+
+
+def _credential_path() -&gt; Path:
+    return repo_root() / _executor().credential
+
+
+def _validate_key(value: Any) -&gt; str:
+    if not isinstance(value, str) or not value or any(
+        not 33 &lt;= ord(character) &lt;= 126 for character in value
+    ):
+        raise SystemOneError(&quot;API key must be non-empty printable ASCII without whitespace&quot;)
+    return value
+
+
+def load_api_key(path: Path | None = None) -&gt; str:
+    &quot;&quot;&quot;Load a private JSON credential, never including its contents in errors.&quot;&quot;&quot;
+    credential = _credential_path() if path is None else Path(path)
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        with os.fdopen(os.open(credential, flags), encoding=&quot;utf-8&quot;) as source:
+            metadata = os.fstat(source.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode &amp; 0o077:
+                raise SystemOneError(&quot;Credential must be a private regular file (mode 0600)&quot;)
+            raw = json.load(source)
+        if not isinstance(raw, dict) or set(raw) != {&quot;api_key&quot;}:
+            raise SystemOneError(&quot;Credential must be a JSON object containing only api_key&quot;)
+        return _validate_key(raw[&quot;api_key&quot;])
+    except SystemOneError:
+        raise
+    except Exception as error:
+        raise SystemOneError(
+            f&quot;Cannot read a valid private TypeSafe credential ({_error_summary(error)})&quot;
+        ) from None
+
+
+def client(**kw: Any) -&gt; AsyncTypeSafeClient:
+    &quot;&quot;&quot;Construct a client with the stored key and pinned registry model explicitly.
+
+    Transport, retry and timeout options may be supplied for API callers. The
+    default API root is explicit so TYPESAFE_BASE_URL cannot redirect the key.
+    &quot;&quot;&quot;
+    if &quot;api_key&quot; in kw or &quot;model&quot; in kw:
+        raise SystemOneError(&quot;API key and model are controlled by the executor binding&quot;)
+    spec = _executor()
+    api_key = load_api_key()
+    if kw.get(&quot;base_url&quot;) is None:
+        kw[&quot;base_url&quot;] = &quot;https://api.typesafe.ai&quot;
+    try:
+        return AsyncTypeSafeClient(api_key=api_key, model=spec.model, **kw)
+    except SystemOneError:
+        raise
+    except Exception as error:
+        raise SystemOneError(
+            f&quot;Cannot construct the TypeSafe API client ({_error_summary(error)})&quot;
+        ) from None
+
+
+def _write_key(key: str) -&gt; Path:
+    key = _validate_key(key)
+    credential = _credential_path()
+    temporary: Path | None = None
+    try:
+        # mkdir(parents=True, mode=...) would leave intermediate dirs at 0755.
+        missing = []
+        directory = credential.parent
+        while not directory.exists():
+            missing.append(directory)
+            directory = directory.parent
+        for directory in reversed(missing):
+            directory.mkdir(mode=0o700, exist_ok=True)
+            directory.chmod(0o700)
+        credential.parent.chmod(0o700)
+        descriptor, name = tempfile.mkstemp(prefix=&quot;.typesafe-&quot;, dir=credential.parent)
+        temporary = Path(name)
+        with os.fdopen(descriptor, &quot;w&quot;, encoding=&quot;utf-8&quot;) as target:
+            os.fchmod(target.fileno(), 0o600)
+            json.dump({&quot;api_key&quot;: key}, target)
+            target.write(&quot;\n&quot;)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, credential)
+        temporary = None
+        return credential
+    except Exception as error:
+        raise SystemOneError(
+            f&quot;Cannot store the private TypeSafe credential ({_error_summary(error)})&quot;
+        ) from None
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _set_key() -&gt; None:
+    if sys.stdin.isatty():
+        # Refuse getpass&#x27;s echoing fallback when no usable terminal is present.
+        with warnings.catch_warnings():
+            warnings.simplefilter(&quot;error&quot;, getpass.GetPassWarning)
+            key = getpass.getpass(&quot;TypeSafe API key: &quot;)
+    else:
+        key = sys.stdin.read().removesuffix(&quot;\n&quot;).removesuffix(&quot;\r&quot;)
+    credential = _write_key(key)
+    suffix = key[-4:] if len(key) &gt; 4 else &quot;&quot;
+    print(f&quot;{credential} ts_…{suffix}&quot;)
+
+
+async def _check() -&gt; None:
+    model = _executor().model
+    try:
+        async with client() as api:
+            names = [entry.name for entry in (await api.models.list()).models]
+    except SystemOneError:
+        raise
+    except Exception as error:
+        # SDK/HTTP exception text may contain request or response content.
+        raise SystemOneError(f&quot;TypeSafe models check failed ({_error_summary(error)})&quot;) from None
+    # Prevent even an unexpected server echo from printing the stored secret.
+    key = load_api_key()
+    for name in names:
+        print(name.replace(key, &quot;[redacted]&quot;))
+    if model in names:
+        print(f&quot;Registry model {model}: listed&quot;)
+    elif re.fullmatch(r&quot;jev-\d+\.\d+\.\d+&quot;, model):
+        print(f&quot;Registry model {model}: unlisted versioned ID; accepted per TypeSafe docs&quot;)
+        print(&quot;Question requests were not sent; model execution was not checked.&quot;)
+    else:
+        raise SystemOneError(&quot;Registry model is not listed or a documented versioned ID&quot;)
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(&quot;action&quot;, choices=(&quot;set-key&quot;, &quot;check&quot;))
+    args = parser.parse_args(argv)
+    try:
+        if args.action == &quot;set-key&quot;:
+            _set_key()
+        else:
+            asyncio.run(_check())
+        return 0
+    except (Exception, KeyboardInterrupt) as error:
+        # Do not emit raw exceptions, tracebacks, input, HTTP bodies or headers.
+        print(f&quot;System 1 {args.action} failed: {_error_summary(error)}&quot;, file=sys.stderr)
+        return 1
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

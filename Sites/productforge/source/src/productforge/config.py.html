@@ -1,0 +1,243 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/config.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/config.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>af10a3de0cdd5ea959150c0b41dbaefbf4fa9e248b4b358e97b1230e36d3d5ed</code></p><pre><code>&quot;&quot;&quot;Runtime binding, repository paths, and executor registry for ProductForge.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+PROJECT_ID_RE = re.compile(r&quot;\A[a-z][a-z0-9]*(-[a-z0-9]+)*\Z&quot;)
+RESERVED_PROJECT_IDS = frozenset({&quot;main&quot;, &quot;wt&quot;})
+
+
+def operation_root() -&gt; Path:
+    &quot;&quot;&quot;Return Operations/ProductForge resolved from this package&#x27;s location.&quot;&quot;&quot;
+    return Path(__file__).resolve().parents[2]
+
+
+def repo_root() -&gt; Path:
+    &quot;&quot;&quot;Return the AgentFabric repository root derived from the package location.
+
+    Per repository contract, no root-override environment variable is consulted.
+    &quot;&quot;&quot;
+    return Path(__file__).resolve().parents[4]
+
+
+def validate_project_id(project: str) -&gt; str:
+    &quot;&quot;&quot;Validate a Specs project identifier.&quot;&quot;&quot;
+    if not isinstance(project, str) or not PROJECT_ID_RE.fullmatch(project):
+        raise ValueError(
+            f&quot;Invalid project id {project!r}: must match {PROJECT_ID_RE.pattern}&quot;
+        )
+    if project in RESERVED_PROJECT_IDS:
+        raise ValueError(f&quot;Invalid project id {project!r}: reserved name&quot;)
+    return project
+
+
+def validate_workflow_id(workflow_id: str) -&gt; str:
+    &quot;&quot;&quot;Validate that a workflow_id is safe as a single directory name under runs/.&quot;&quot;&quot;
+    if (
+        not isinstance(workflow_id, str)
+        or not workflow_id.strip()
+        or workflow_id in (&quot;.&quot;, &quot;..&quot;)
+        or any(ch in workflow_id for ch in (&quot;/&quot;, &quot;\\&quot;, &quot;\x00&quot;))
+    ):
+        raise ValueError(f&quot;Invalid workflow_id for state directory: {workflow_id!r}&quot;)
+    return workflow_id
+
+
+def state_root(root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return States/Operations/productforge/.&quot;&quot;&quot;
+    base = repo_root() if root is None else Path(root)
+    return base / &quot;States&quot; / &quot;Operations&quot; / &quot;productforge&quot;
+
+
+def run_dir(workflow_id: str, root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return States/Operations/productforge/runs/&lt;workflow_id&gt;/.&quot;&quot;&quot;
+    wf = validate_workflow_id(workflow_id)
+    return state_root(root) / &quot;runs&quot; / wf
+
+
+def prompts_dir(workflow_id: str, root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return States/Operations/productforge/runs/&lt;workflow_id&gt;/prompts/.&quot;&quot;&quot;
+    return run_dir(workflow_id, root=root) / &quot;prompts&quot;
+
+
+def results_dir(workflow_id: str, root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return States/Operations/productforge/runs/&lt;workflow_id&gt;/results/.&quot;&quot;&quot;
+    return run_dir(workflow_id, root=root) / &quot;results&quot;
+
+
+def outbox_path(root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return States/Operations/productforge/outbox.jsonl.&quot;&quot;&quot;
+    return state_root(root) / &quot;outbox.jsonl&quot;
+
+
+def notify_route_path(root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return States/Operations/productforge/notify.json.&quot;&quot;&quot;
+    return state_root(root) / &quot;notify.json&quot;
+
+
+def notify_runtime_dir(root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return Runtimes/Notify-runtime/.&quot;&quot;&quot;
+    base = repo_root() if root is None else Path(root)
+    return base / &quot;Runtimes&quot; / &quot;Notify-runtime&quot;
+
+
+def runtime_binding_path(op_root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return Operations/ProductForge/config/runtime-binding.json.&quot;&quot;&quot;
+    base = operation_root() if op_root is None else Path(op_root)
+    return base / &quot;config&quot; / &quot;runtime-binding.json&quot;
+
+
+def executors_path(op_root: Path | None = None) -&gt; Path:
+    &quot;&quot;&quot;Return Operations/ProductForge/config/executors.json.&quot;&quot;&quot;
+    base = operation_root() if op_root is None else Path(op_root)
+    return base / &quot;config&quot; / &quot;executors.json&quot;
+
+
+@dataclass(frozen=True)
+class RuntimeBinding:
+    &quot;&quot;&quot;Typed view of Operations/ProductForge/config/runtime-binding.json.&quot;&quot;&quot;
+
+    engine_id: str
+    engine_version: str
+    python: str
+    address: str
+    namespace: str
+    task_queue: str
+    checkpointer: str
+    packages: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ExecutorSpec:
+    &quot;&quot;&quot;Typed view of one role entry in config/executors.json.&quot;&quot;&quot;
+
+    role: str
+    provider: str
+    command: tuple[str, ...] | None
+    mode: str = &quot;interactive&quot;
+    state: str = &quot;configured&quot;
+    model: str | None = None
+    credential: str | None = None
+
+
+def load_runtime_binding(path: Path | None = None) -&gt; RuntimeBinding:
+    &quot;&quot;&quot;Load and validate config/runtime-binding.json.&quot;&quot;&quot;
+    binding_file = runtime_binding_path() if path is None else Path(path)
+    raw = json.loads(binding_file.read_text(encoding=&quot;utf-8&quot;))
+    if not isinstance(raw, dict):
+        raise ValueError(f&quot;Runtime binding must be a JSON object: {binding_file}&quot;)
+
+    temporal = raw.get(&quot;temporal&quot;)
+    if not isinstance(temporal, dict):
+        raise ValueError(f&quot;Runtime binding missing &#x27;temporal&#x27; object: {binding_file}&quot;)
+
+    address = str(temporal.get(&quot;address&quot;) or &quot;&quot;).strip()
+    namespace = str(temporal.get(&quot;namespace&quot;) or &quot;&quot;).strip()
+    task_queue = str(raw.get(&quot;task_queue&quot;) or &quot;&quot;).strip()
+    checkpointer = str(raw.get(&quot;checkpointer&quot;) or &quot;&quot;).strip()
+    if not address or not namespace or not task_queue:
+        raise ValueError(
+            f&quot;Runtime binding missing address, namespace, or task_queue: {binding_file}&quot;
+        )
+    if checkpointer != &quot;in_memory&quot;:
+        raise ValueError(
+            f&quot;Unsupported checkpointer {checkpointer!r}; ProductForge requires &#x27;in_memory&#x27;&quot;
+        )
+
+    packages_raw = raw.get(&quot;packages&quot;)
+    if not isinstance(packages_raw, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in packages_raw.items()
+    ):
+        raise ValueError(f&quot;Runtime binding missing valid &#x27;packages&#x27; map: {binding_file}&quot;)
+
+    return RuntimeBinding(
+        engine_id=str(raw.get(&quot;engine_id&quot;) or &quot;&quot;),
+        engine_version=str(raw.get(&quot;engine_version&quot;) or &quot;&quot;),
+        python=str(raw.get(&quot;python&quot;) or &quot;&quot;),
+        address=address,
+        namespace=namespace,
+        task_queue=task_queue,
+        checkpointer=checkpointer,
+        packages=dict(packages_raw),
+    )
+
+
+def load_executors(path: Path | None = None) -&gt; dict[str, ExecutorSpec]:
+    &quot;&quot;&quot;Load and validate config/executors.json.&quot;&quot;&quot;
+    exec_file = executors_path() if path is None else Path(path)
+    raw = json.loads(exec_file.read_text(encoding=&quot;utf-8&quot;))
+    if not isinstance(raw, dict) or not isinstance(raw.get(&quot;roles&quot;), dict):
+        raise ValueError(f&quot;Executors registry must contain a &#x27;roles&#x27; object: {exec_file}&quot;)
+
+    specs: dict[str, ExecutorSpec] = {}
+    for role, entry in raw[&quot;roles&quot;].items():
+        if not isinstance(role, str) or not isinstance(entry, dict):
+            raise ValueError(f&quot;Invalid executor entry for role {role!r} in {exec_file}&quot;)
+        provider = str(entry.get(&quot;provider&quot;) or &quot;&quot;).strip()
+        state = str(entry.get(&quot;state&quot;) or &quot;configured&quot;).strip()
+        mode = str(entry.get(&quot;mode&quot;) or &quot;interactive&quot;).strip()
+        if mode not in {&quot;interactive&quot;, &quot;api&quot;}:
+            raise ValueError(f&quot;Executor mode for role {role!r} must be interactive or api&quot;)
+        model = entry.get(&quot;model&quot;)
+        credential = entry.get(&quot;credential&quot;)
+        for name, value in ((&quot;model&quot;, model), (&quot;credential&quot;, credential)):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(f&quot;Executor {name} for role {role!r} must be a non-empty string&quot;)
+        if mode == &quot;api&quot;:
+            if entry.get(&quot;command&quot;) is not None:
+                raise ValueError(f&quot;API executor role {role!r} must have no command&quot;)
+            if model is None or credential is None:
+                raise ValueError(f&quot;API executor role {role!r} requires model and credential&quot;)
+            credential_path = Path(credential)
+            if credential_path.is_absolute() or &quot;..&quot; in credential_path.parts:
+                raise ValueError(f&quot;API executor credential for role {role!r} must be repository-relative&quot;)
+        cmd_raw = entry.get(&quot;command&quot;)
+        command: tuple[str, ...] | None
+        if cmd_raw is None:
+            command = None
+        else:
+            if (
+                not isinstance(cmd_raw, list)
+                or not cmd_raw
+                or not all(isinstance(part, str) and part for part in cmd_raw)
+            ):
+                raise ValueError(
+                    f&quot;Executor command for role {role!r} must be a non-empty list of strings&quot;
+                )
+            command = tuple(cmd_raw)
+        specs[role] = ExecutorSpec(
+            role=role,
+            provider=provider,
+            command=command,
+            mode=mode,
+            state=state,
+            model=model,
+            credential=credential,
+        )
+    return specs
+
+
+def get_executor_command(role: str, path: Path | None = None) -&gt; list[str]:
+    &quot;&quot;&quot;Return the exact interactive command argv for a configured role.&quot;&quot;&quot;
+    specs = load_executors(path)
+    if role not in specs:
+        raise KeyError(f&quot;Unknown executor role: {role!r}&quot;)
+    spec = specs[role]
+    if spec.mode == &quot;api&quot;:
+        raise RuntimeError(f&quot;Executor role {role!r} uses an API and has no interactive command&quot;)
+    if spec.state == &quot;unconfigured&quot; or spec.command is None:
+        raise RuntimeError(
+            f&quot;Executor role {role!r} (provider={spec.provider!r}) is unconfigured&quot;
+        )
+    return list(spec.command)</code></pre></main></body></html>
