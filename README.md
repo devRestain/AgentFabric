@@ -10,9 +10,9 @@ AgentFabric의 공통 계약과 Operation seed, 공통 구현, Operation 소스�
 | `Operations/` | Core에서 생성한 Operation 소스. 경험(Experience)을 소유하는 `HermesTrace/`와 `KnowledgeOS/`가 기반 Operation | 추적 |
 | `OperationKit/` | Operation과 Sites가 함께 쓰는 표준 라이브러리 전용 Python 구현 | 추적 |
 | `Sites/` | AgentFabric 허브와 Operation별 랜딩·위키 HTML. 내용의 논리적 소유자는 각 Operation | 추적 |
-| `Host/` | 공유 Temporal과 격리된 Hermes 런타임을 설치하는 선택적 호스트 준비 도구 (Core 릴리스와 별개) | 추적 |
+| `Host/` | 공유 Temporal, 격리된 Hermes 런타임, Operation별 아웃바운드 Discord 알림 transport를 설치하는 선택적 호스트 준비 도구 (Core 릴리스와 별개) | 추적 |
 | `States/` | Operation과 시스템의 실행 상태 | 디렉터리만 추적, 내용은 머신 소유 |
-| `Vaults/` | 지식 Vault. 별도 private Vault 저장소를 이 아래에 clone | 디렉터리만 추적, 내용은 머신 소유 |
+| `Vaults/` | 지식 Vault (`Vaults/Specs`는 ProductForge의 명세 저장소). 별도 private 저장소를 이 아래에 clone | 디렉터리만 추적, 내용은 머신 소유 |
 | `Runtimes/` | 재구성 가능한 설치물 (`Host/`가 만드는 Temporal·Hermes 런타임 포함) | 디렉터리만 추적, 내용은 머신 소유 |
 | `Tmp/` | 실험·중간 산출물·linked worktree (`Tmp/worktrees/`) | 디렉터리만 추적, 내용은 머신 소유 |
 

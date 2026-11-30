@@ -6,8 +6,8 @@
 - `Operations/<OperationName>/`: Operation sources, each seeded from Core and owning its runtime environment, tests and `PROJECT_STATE.md`. HermesTrace (owner of the global Experience objects) and KnowledgeOS are foundation Operations.
 - `OperationKit/`: shared stdlib-only Python library used by Operations and Sites; it never imports an Operation.
 - `Sites/`: presentation for the AgentFabric hub and every Operation; the owning Operation keeps logical content ownership.
-- `Host/`: optional host provisioning of shared Temporal and a scoped Hermes runtime; outside the Core release.
-- `States/`, `Vaults/`, `Runtimes/`, `Tmp/`: machine-owned. The repository tracks only the empty directories; never commit their contents and never cite a `Tmp/` path as evidence or reference material (naming `Tmp/` as scratch space or the worktree location is fine). Vault knowledge lives in separately managed Vault repositories cloned under `Vaults/`.
+- `Host/`: optional host provisioning of shared Temporal, a scoped Hermes runtime and the per-Operation outbound Discord notice transport; outside the Core release.
+- `States/`, `Vaults/`, `Runtimes/`, `Tmp/`: machine-owned. The repository tracks only the empty directories; never commit their contents and never cite a `Tmp/` path as evidence or reference material (naming `Tmp/` as scratch space or the worktree location is fine). Vault knowledge lives in separately managed Vault repositories cloned under `Vaults/`. `Vaults/Specs` is ProductForge's specifications repository (a separate Git repository cloned there, owned by ProductForge; its Git work follows ProductForge's `spec-git` skill instead of `branch-flow`).
 - Read each component's `AGENTS.md` before changing it; component rules refine these root rules.
 
 ## Boundaries
@@ -49,7 +49,8 @@ Skills are procedures; policy and authority stay in the AGENTS files. Each lives
 - `Core/.agents/skills/core-release/SKILL.md` (`core-release`): any change to Core release payload bytes, and re-pinning Operations.
 - `Core/.agents/skills/project-state/SKILL.md` (`project-state`): writing or validating any Operation's `PROJECT_STATE.md`.
 - `OperationKit/.agents/skills/operationkit-change/SKILL.md` (`operationkit-change`): any change under `OperationKit/` and its consumer checks.
-- `Host/.agents/skills/host-provision/SKILL.md` (`host-provision`): planning, installing, starting, verifying or cleaning host Temporal/Hermes, or editing `Host/`.
+- `Host/.agents/skills/host-provision/SKILL.md` (`host-provision`): planning, installing, starting, verifying or cleaning host Temporal/Hermes or the outbound Discord notify transport, or editing `Host/`.
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): developing or testing a KnowledgeOS capability slice.
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized KnowledgeOS runtime install, configuration, start/stop and maintenance.
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac/iPhone Obsidian profile maintenance, Apple Shortcuts and device handoff.
+- `Operations/ProductForge/.agents/skills/spec-git/SKILL.md` (`spec-git`): any Git work in the `Vaults/Specs` specifications repository — project branches, task worktrees under `Tmp/worktrees/Vaults/Specs/`, direct PRs to its `main` with human approval, sync and cleanup.
