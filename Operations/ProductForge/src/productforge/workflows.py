@@ -132,7 +132,7 @@ class SpecMacroReviewWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
-            task="전체 명세",
+            task="",
             node="macro_review",
             round_num=1,
             phase="start",
@@ -161,7 +161,7 @@ class SpecMacroReviewWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
-            task="전체 명세",
+            task="",
             node="macro_review",
             round_num=1,
             phase="end",
@@ -195,7 +195,7 @@ class SpecMacroReviewWorkflow:
         await emit_notify(
             workflow_id=wf_id,
             project=params.project,
-            task="전체 명세",
+            task="",
             node="workflow",
             round_num=1,
             phase="end",

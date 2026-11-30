@@ -744,7 +744,7 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
     assert result["findings"] == []
     assert result["gate"] == {"ready": True, "failures": []}
     assert result["ready_for_pr"] is True
-    assert all(n["task"] == "전체 명세" for n in notices)
+    assert all(n["task"] == "" for n in notices)
     assert notices[1]["facts"] == {"findings": 0}
     assert notices[-1]["facts"] == {"digest": expected_digest[7:19], "gate_failures": 0}
     assert [n["notice_id"] for n in notices] == [

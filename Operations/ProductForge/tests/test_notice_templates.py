@@ -49,9 +49,15 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     templates = nt.load_templates()["templates"]
     event = f"{node}.{phase}"
     assert f"{event}.{status}" in templates or event in templates
-    notice = sample_notice(node=node, phase=phase, status=status)
+    is_macro = node == "macro_review" or status in {"ready_for_pr", "not_ready"}
+    notice = sample_notice(node=node, phase=phase, status=status, task="" if is_macro else "핵심")
     text = nt.render(notice)
-    assert "시범/핵심" in text and re.search("[가-힣]", text)
+    assert ("시범" if is_macro else "시범/핵심") in text and re.search("[가-힣]", text)
+    if is_macro:
+        assert "/" not in text
+        assert "명세 명세" not in text
+    if status == "ready_for_pr":
+        assert "미충족" not in text and "0건" not in text
     assert 1 <= len(text.splitlines()) <= 2
     assert len(text) <= 2000
     assert "workflow:" not in text and "status:" not in text
@@ -157,3 +163,14 @@ def test_old_notify_inputs_remain_compatible_with_independent_fact_defaults() ->
     a.facts["questions"] = 1
     assert b.facts == {}
     assert "초안" in nt.render(replace(a, phase="end"))
+
+
+@pytest.mark.parametrize("node,phase,status,expected", [
+    ("macro_review", "start", "running", "🧐 시범 전체 명세 검토 시작"),
+    ("macro_review", "end", "running", "🧐 시범 전체 명세 검토 결과: 통과 · 지적 4건"),
+    ("workflow", "end", "ready_for_pr", "✅ 시범 명세 승인 요청 준비 완료 · 명세 123456abcdef"),
+    ("workflow", "end", "not_ready", "⚠️ 시범 명세 승인 요청 보류 · 미충족 조건 1건"),
+])
+def test_project_wide_notices_use_only_project_name(node, phase, status, expected) -> None:
+    notice = sample_notice(node=node, phase=phase, status=status, task="")
+    assert nt.render(notice) == expected
