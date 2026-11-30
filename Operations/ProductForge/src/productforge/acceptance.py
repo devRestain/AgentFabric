@@ -122,6 +122,58 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     return criteria
 
 
+def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> dict[str, str]:
+    """Select exact REQ Markdown, including line endings, in citation order.
+
+    Like parse_acceptance, fenced examples do not define headings. A section
+    ends at the next level-one/two heading outside a fence, or the file's end.
+    """
+    sections: dict[str, str] = {}
+    requested = dict.fromkeys(req_ids)
+    problems: list[str] = []
+    for name, content in files:
+        if not name.endswith(".md"):
+            continue
+        try:
+            lines = content.decode("utf-8").splitlines(keepends=True)
+        except UnicodeDecodeError:
+            problems.append(f"spec/{name}: Markdown must be UTF-8")
+            continue
+        requirement = None
+        start = 0
+        fence = None
+        for index, raw_line in enumerate(lines):
+            line = raw_line.rstrip("\r\n")
+            marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+            if fence is not None:
+                if (marker and marker[1][0] == fence[0]
+                        and len(marker[1]) >= len(fence) and not marker[2].strip()):
+                    fence = None
+                continue
+            if marker:
+                fence = marker[1]
+                continue
+            if re.match(r"#{1,2}\s", line):
+                if requirement is not None:
+                    sections[requirement] = "".join(lines[start:index])
+                    requirement = None
+                match = _REQ.fullmatch(line)
+                if match and match[1] in requested:
+                    requirement, start = match[1], index
+                    if requirement in sections:
+                        problems.append(f"spec/{name}:{index + 1}: duplicate {requirement}")
+        if requirement is not None:
+            sections[requirement] = "".join(lines[start:])
+        if fence is not None:
+            problems.append(f"spec/{name}: unclosed code fence")
+    missing = [req for req in requested if req not in sections]
+    if missing:
+        problems.append("Missing cited requirements: " + ", ".join(missing))
+    if problems:
+        raise ValueError("\n".join(problems))
+    return {req: sections[req] for req in requested}
+
+
 def load_spec_files(specs_repo: Path, sha: str, project: str) -> list[tuple[str, bytes]]:
     """Read Markdown blobs at an exact commit without consulting the checkout."""
     validate_project_id(project)

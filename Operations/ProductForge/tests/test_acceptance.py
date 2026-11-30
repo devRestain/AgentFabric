@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from productforge.acceptance import cited, load_spec_files, parse_acceptance
+from productforge.acceptance import cited, load_spec_files, parse_acceptance, requirement_sections
 
 SPEC = """# Example
 ## REQ-3: Save work
@@ -179,3 +179,49 @@ def test_load_rejects_symlink_markdown(specs_repo):
     git("commit", "-m", "Linked file")
     with pytest.raises(ValueError, match="ordinary Markdown file"):
         load_spec_files(repo, git("rev-parse", "HEAD"), "example")
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("opening,closing", [("```markdown", "````"), ("  ~~~~md", "   ~~~~~")])
+def test_requirement_sections_preserve_exact_markdown_and_respect_fences(newline, opening, closing):
+    section = (
+        "## REQ-1: Whitespace\n"
+        "Tabs and spaces differ.  \n\n"
+        "### Details\n"
+        f"{opening}\n"
+        "## REQ-9: Example only\n# Still inside the fence\n"
+        "```not a close\n"
+        f"{closing}\n"
+        "- AC-1-1: Preserve it.\n  - Verify: Exactly.\n\n"
+    ).replace("\n", newline)
+    other = "## REQ-2: Other\nBody without final newline"
+    files = [
+        ("a.md", ("# Before" + newline + section + "## Notes" + newline + "Excluded").encode()),
+        ("nested/b.md", other.encode()),
+        ("ignored.bin", b"\xff"),
+    ]
+    assert requirement_sections(files, ["REQ-2", "REQ-1", "REQ-2"]) == {
+        "REQ-2": other, "REQ-1": section,
+    }
+    assert list(requirement_sections(files, ["REQ-2", "REQ-1"])) == ["REQ-2", "REQ-1"]
+
+
+@pytest.mark.parametrize("heading", ["# Boundary", "## Boundary", "## REQ-2: Next"])
+def test_requirement_section_ends_at_next_top_level_heading(heading):
+    section = "## REQ-1: Title\nBody\n### Nested\nMore\n"
+    assert requirement_sections([("a.md", (section + heading + "\nExcluded").encode())], ["REQ-1"]) == {"REQ-1": section}
+
+
+def test_requirement_sections_reject_missing_duplicate_or_invalid_sources():
+    with pytest.raises(ValueError, match="REQ-8, REQ-9"):
+        requirement_sections([("a.md", SPEC.encode())], ["REQ-8", "REQ-9"])
+    with pytest.raises(ValueError, match="Missing cited requirements: REQ-3"):
+        requirement_sections([("a.md", ("```\n" + SPEC + "```\n").encode())], ["REQ-3"])
+    with pytest.raises(ValueError, match="duplicate REQ-3"):
+        requirement_sections([("a.md", SPEC.encode()), ("b.md", SPEC.encode())], ["REQ-3"])
+    with pytest.raises(ValueError, match="UTF-8"):
+        requirement_sections([("a.md", b"\xff")], ["REQ-1"])
+    with pytest.raises(ValueError, match="unclosed code fence"):
+        requirement_sections([("a.md", (SPEC + "```\n").encode())], ["REQ-3"])
+    with pytest.raises(ValueError, match="Missing cited requirements"):
+        requirement_sections([("a.md", SPEC.replace("## REQ-3", "### REQ-3").encode())], ["REQ-3"])

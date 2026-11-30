@@ -11,6 +11,7 @@ import pytest
 
 from productforge.build_activities import (
     build_check_env,
+    _requirement_context,
     run_build_macro_review,
     run_checks,
     run_eval_review,
@@ -51,6 +52,23 @@ from productforge.schemas import (
     validate_node_result,
 )
 
+
+
+def _assert_requirement_prompt(root, workflow_id, node, sections, long):
+    prompt = (run_dir(workflow_id, root=root) / f"prompts/{node}_r1.md").read_text()
+    assert "normative spec at `Specs@" + "a" * 40 + "`" in prompt
+    assert "do not look for other spec copies" in prompt
+    assert "UNRELATED REQUIREMENT" not in prompt
+    selected = "\n".join(sections.values())
+    if long:
+        path = run_dir(workflow_id, root=root) / f"requirements/{node}_s1.md"
+        assert str(path) in prompt
+        assert path.read_text() == selected
+        assert selected not in prompt
+        assert len(prompt) < 20_000
+    else:
+        assert selected in prompt
+        assert not (run_dir(workflow_id, root=root) / "requirements").exists()
 
 def _git(cwd: Path, *args: str) -> str:
     res = subprocess.run(
@@ -406,6 +424,14 @@ async def test_prepare_validates_plan_target_and_loads_criteria(
     }
 
     upd = await run_prepare(state)
+    assert upd["requirement_sections"] == {
+        "REQ-1": (specs_repo / "demo/spec/core.md").read_text()
+    }
+    # Every task REQ must exist even when its other AC citations are valid.
+    state["plan"]["tasks"][0]["req"].append("REQ-9")
+    with pytest.raises(ValueError, match="Missing cited requirements: REQ-9"):
+        await run_prepare(state)
+    state["plan"]["tasks"][0]["req"].pop()
     assert upd["spec_sha"] == spec_commit
     assert upd["base_commit"] == base_sha
     assert upd["criteria_order"] == ["AC-1-1", "AC-1-2"]
@@ -422,8 +448,9 @@ async def test_prepare_validates_plan_target_and_loads_criteria(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("long", [False, True])
 async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
-    tmp_path: Path, fake_hc_cls: type[Any]
+    tmp_path: Path, fake_hc_cls: type[Any], long: bool
 ) -> None:
     repo, int_wt, base_sha = _init_target_repo(tmp_path)
     root = tmp_path / "state-root"
@@ -453,6 +480,7 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
         task=task,
         criteria=[{"id": "AC-1-1", "req": "REQ-1", "text": "Works", "verify": "`true`", "command": "true", "expected": ""}],
         spec_sha="a" * 40,
+        requirement_sections={"REQ-1": "## REQ-1: Core\n" + "Exact whitespace. " * (4000 if long else 1)},
         target=target,
         base_commit=base_sha,
     )
@@ -481,6 +509,7 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
 
     hc1 = fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=on_send)
     first = await run_worker_task(params, hc=hc1, root=root)
+    _assert_requirement_prompt(root, wf_id, "worker-T1", params.requirement_sections, long)
     assert first["start_commit"] == base_sha
     assert len(hc1.launched) == 1
     assert hc1.launched[0][2] == get_executor_command("pi-worker-high")
@@ -650,8 +679,9 @@ async def test_run_integrate_conflict_resolved_and_unresolved_on_real_repo(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("long", [False, True])
 async def test_run_checks_review_macro_and_eval_review_activities(
-    tmp_path: Path, fake_hc_cls: type[Any]
+    tmp_path: Path, fake_hc_cls: type[Any], long: bool
 ) -> None:
     repo, int_wt, base_sha = _init_target_repo(tmp_path)
     root = tmp_path / "state-root"
@@ -742,6 +772,8 @@ async def test_run_checks_review_macro_and_eval_review_activities(
         "summary": "",
     }
 
+    sections = {"REQ-1": "## REQ-1: Core\n" + "Exact whitespace. " * (4000 if long else 1)}
+    state["requirement_sections"] = sections
     chk_upd = await run_checks(state)
     assert chk_upd["checks_passed"] is False
     assert [c["scope"] for c in chk_upd["checks"]] == ["T1", "plan"]
@@ -779,6 +811,7 @@ async def test_run_checks_review_macro_and_eval_review_activities(
             criteria=[state["criteria"]["AC-1-1"]],
             checks=state["checks"],
             spec_sha=state["spec_sha"],
+            requirement_sections={**sections, "REQ-9": "UNRELATED REQUIREMENT"},
             integration_worktree=str(int_wt),
             base_commit=base_sha,
         ),
@@ -787,6 +820,7 @@ async def test_run_checks_review_macro_and_eval_review_activities(
     )
     assert hc_tr.launched[0][2] == get_executor_command("round_reviewer")
     assert tr["verdict"] == "pass"
+    _assert_requirement_prompt(root, wf_id, "task_review-T1", sections, long)
     state["task_reviews"]["T1"] = tr
 
     # Build macro review -> macro_reviewer (Opus).
@@ -811,6 +845,7 @@ async def test_run_checks_review_macro_and_eval_review_activities(
     mr_upd = await run_build_macro_review(state, hc=hc_mr, root=root)
     assert hc_mr.launched[0][2] == get_executor_command("macro_reviewer")
     assert mr_upd["macro_review"]["verdict"] == "pass"
+    _assert_requirement_prompt(root, wf_id, "build_macro_review", sections, long)
 
     # Eval review -> round_reviewer (Sonnet).
     er_res_path = results_dir(wf_id, root=root) / "eval_review_r1.json"
@@ -836,10 +871,13 @@ async def test_run_checks_review_macro_and_eval_review_activities(
             worktree=str(int_wt),
             pending=[{"ac": "AC-1-1", "status": "unsettled", "evidence_file": "/tmp/ev.json"}],
             criteria=state["criteria"],
+            spec_sha=state["spec_sha"],
+            requirement_sections={**sections, "REQ-9": "UNRELATED REQUIREMENT"},
         ),
         hc=hc_er,
         root=root,
     )
+    _assert_requirement_prompt(root, wf_id, "eval_review", sections, long)
     assert hc_er.launched[0][2] == get_executor_command("round_reviewer")
     assert er["judgments"] == [{"ac": "AC-1-1", "status": "met", "reason": "Verified from output"}]
 
@@ -876,6 +914,7 @@ async def test_dependent_worker_scope_review_retry_and_integration(
         workflow_id=wf_id, project="demo", segment=1, task=task, criteria=[],
         spec_sha="a" * 40, target=target, base_commit=base,
         dependency_branches=[dependency_branch],
+        requirement_sections={"REQ-1": "## REQ-1: Extend dependency\n"},
     )
     starts: list[str] = []
 
@@ -941,6 +980,7 @@ async def test_dependent_worker_scope_review_retry_and_integration(
     await run_task_review(RunTaskReviewInput(
         workflow_id=wf_id, project="demo", segment=1, task=task, task_result=first,
         criteria=[], checks=[], spec_sha="a" * 40,
+        requirement_sections=params.requirement_sections,
         integration_worktree=str(int_wt), base_commit=base,
     ), hc=review_hc, root=root)
 
@@ -985,3 +1025,23 @@ async def test_dependency_preparation_reconciles_partial_and_completed_merges(
     assert await prepare_task_dependencies(wt, base, branches) == prepared
     assert await head_commit(wt) == start
     assert (wt / "part0.py").exists() and (wt / "part1.py").exists()
+
+
+@pytest.mark.parametrize("size", [60_000, 60_001])
+def test_requirement_prompt_limit_counts_all_selected_sections(tmp_path, size):
+    # Neither section alone exceeds the limit; the combined selection can.
+    sections = {"REQ-1": "a" * 30_000, "REQ-2": "b" * (size - 30_001),
+                "REQ-9": "UNRELATED REQUIREMENT" * 10_000}
+    context = _requirement_context(sections, ["REQ-2", "REQ-1", "REQ-2"], "a" * 40,
+                                   tmp_path, "build_macro_review", 1)
+    expected = sections["REQ-2"] + "\n" + sections["REQ-1"]
+    assert len(expected) == size
+    assert "UNRELATED REQUIREMENT" not in context
+    if size == 60_000:
+        assert expected in context
+        assert not (tmp_path / "requirements").exists()
+    else:
+        path = tmp_path / "requirements/build_macro_review_s1.md"
+        assert str(path) in context
+        assert path.read_bytes() == expected.encode()
+        assert len(context) < 1000
