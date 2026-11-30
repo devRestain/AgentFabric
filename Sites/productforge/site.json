@@ -11,7 +11,7 @@
     "landing": "/productforge/",
     "wiki": "/productforge/wiki/"
   },
-  "availability": "SPEC 단계 구현까지 되어 있습니다. 명세 작성 루프·거시 검토·제출 조건 검사가 동작하고, 구현(BUILD) 루프는 아직 없습니다.",
+  "availability": "명세 루프와 구현 루프가 구현되어 있고 시험용 저장소에서 실제로 실행해 보았습니다. 실제 프로젝트를 처음부터 끝까지 진행한 기록은 아직 없습니다.",
   "wiki": {
     "source_base": ".",
     "groups": [

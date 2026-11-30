@@ -1,0 +1,225 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/modes.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/modes.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>321e2c98b6db8ad4c62ebaed29d22fe8803241a3c3fa686077d2eb5eeb731f48</code></p><pre><code>&quot;&quot;&quot;Derive the specification mode from read-only Specs files and supplied PR state.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+import re
+import sys
+
+from productforge.config import repo_root, validate_project_id, validate_workflow_id
+from productforge.gate import _check_question, _files, _text_scalar
+
+
+_ID = r&quot;[1-9][0-9]*&quot;
+
+
+def _front_matter(path: Path, required: set[str], optional: frozenset[str] = frozenset()) -&gt; tuple[dict, str]:
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f&quot;{path.name}: expected an ordinary file&quot;)
+    lines = path.read_text(encoding=&quot;utf-8&quot;).splitlines()
+    if not lines or lines[0] != &quot;---&quot;:
+        raise ValueError(f&quot;{path.name}: missing front matter opening ---&quot;)
+    try:
+        end = lines.index(&quot;---&quot;, 1)
+    except ValueError:
+        raise ValueError(f&quot;{path.name}: missing front matter closing ---&quot;) from None
+    fields = {}
+    for line in lines[1:end]:
+        if not line.strip():
+            continue
+        match = re.fullmatch(r&quot;([a-z_]+):\s*(.*?)\s*&quot;, line)
+        if not match:
+            raise ValueError(f&quot;{path.name}: expected flat &#x27;key: value&#x27; front matter&quot;)
+        key, value = match.groups()
+        if key not in required | optional or key in fields:
+            raise ValueError(f&quot;{path.name}: unknown or duplicate field {key}&quot;)
+        fields[key] = value
+    if required - fields.keys():
+        raise ValueError(f&quot;{path.name}: missing fields {&#x27;, &#x27;.join(sorted(required - fields.keys()))}&quot;)
+    return fields, &quot;\n&quot;.join(lines[end + 1:])
+
+
+def _enum(fields: dict, key: str, choices: set[str]) -&gt; str:
+    # Same scalar grammar as gate.py: a JSON-quoted value equals its unquoted text.
+    fields[key] = _text_scalar(fields[key])
+    if fields[key] not in choices:
+        raise ValueError(f&quot;{key} must be one of {&#x27;, &#x27;.join(sorted(choices))}&quot;)
+    return fields[key]
+
+
+def _sections(body: str, names: list[str]) -&gt; dict[str, str]:
+    headings = list(re.finditer(r&quot;^## (.+)$&quot;, body, re.MULTILINE))
+    if [match[1] for match in headings] != names or body[:headings[0].start()].strip():
+        raise ValueError(f&quot;expected body sections in order: {&#x27;, &#x27;.join(names)}&quot;)
+    return {
+        match[1]: body[match.end():headings[index + 1].start() if index + 1 &lt; len(headings) else len(body)].strip(&quot;\n&quot;)
+        for index, match in enumerate(headings)
+    }
+
+
+def _utc(value: str) -&gt; str:
+    value = _text_scalar(value)
+    if not re.fullmatch(r&quot;\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)&quot;, value):
+        raise ValueError(&quot;date must be an ISO-8601 UTC datetime&quot;)
+    if datetime.fromisoformat(value).utcoffset() != timedelta(0):
+        raise ValueError(&quot;date must be UTC&quot;)
+    return value
+
+
+def parse_level(path: Path) -&gt; dict:
+    &quot;&quot;&quot;Read a finished level round record; STATUS.md is never execution state.&quot;&quot;&quot;
+    fields, _ = _front_matter(path, {&quot;level&quot;, &quot;result&quot;, &quot;digest&quot;, &quot;workflow_id&quot;, &quot;date&quot;})
+    fields[&quot;level&quot;] = int(_enum(fields, &quot;level&quot;, {&quot;0&quot;, &quot;1&quot;, &quot;2&quot;}))
+    _enum(fields, &quot;result&quot;, {&quot;ready&quot;, &quot;budget_exhausted&quot;, &quot;needs_human&quot;})
+    fields[&quot;digest&quot;] = _text_scalar(fields[&quot;digest&quot;])
+    if not re.fullmatch(r&quot;sha256:[0-9a-f]{64}&quot;, fields[&quot;digest&quot;]):
+        raise ValueError(&quot;digest must be sha256:&lt;64 lowercase hex digits&gt;&quot;)
+    fields[&quot;workflow_id&quot;] = validate_workflow_id(_text_scalar(fields[&quot;workflow_id&quot;]))
+    fields[&quot;date&quot;] = _utc(fields[&quot;date&quot;])
+    return fields
+
+
+def parse_steering(path: Path) -&gt; dict:
+    &quot;&quot;&quot;Read a Dialogue steering record, preserving user words and directive text.&quot;&quot;&quot;
+    fields, body = _front_matter(path, {&quot;level&quot;, &quot;next&quot;, &quot;recorded_by&quot;, &quot;date&quot;})
+    fields[&quot;level&quot;] = int(_enum(fields, &quot;level&quot;, {&quot;0&quot;, &quot;1&quot;, &quot;2&quot;}))
+    _enum(fields, &quot;next&quot;, {&quot;advance&quot;, &quot;repeat&quot;, &quot;finish&quot;})
+    _enum(fields, &quot;recorded_by&quot;, {&quot;dialogue&quot;})
+    fields[&quot;date&quot;] = _utc(fields[&quot;date&quot;])
+    sections = _sections(body, [&quot;User words&quot;, &quot;Directives&quot;])
+    if not sections[&quot;User words&quot;].strip():
+        raise ValueError(&quot;User words must be non-empty&quot;)
+    directives = []
+    seen = set()
+    for line in sections[&quot;Directives&quot;].splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(rf&quot;- (D{_ID}): (\S.*)&quot;, line)
+        if not match or match[1] in seen:
+            raise ValueError(&quot;expected unique &#x27;- D&lt;k&gt;: &lt;instruction&gt;&#x27; directives&quot;)
+        seen.add(match[1])
+        directives.append({&quot;id&quot;: match[1], &quot;text&quot;: match[2]})
+    if not directives:
+        raise ValueError(&quot;Directives must be non-empty&quot;)
+    return {**fields, &quot;user_words&quot;: sections[&quot;User words&quot;], &quot;directives&quot;: directives}
+
+
+def parse_change(path: Path) -&gt; dict:
+    &quot;&quot;&quot;Read a lane 1/2 change record, requiring an applied record&#x27;s delta.&quot;&quot;&quot;
+    fields, body = _front_matter(path, {&quot;lane&quot;, &quot;status&quot;, &quot;requirements&quot;, &quot;confirmed_by&quot;})
+    fields[&quot;lane&quot;] = int(_enum(fields, &quot;lane&quot;, {&quot;1&quot;, &quot;2&quot;}))
+    _enum(fields, &quot;status&quot;, {&quot;open&quot;, &quot;applied&quot;})
+    _enum(fields, &quot;confirmed_by&quot;, {&quot;user&quot;})
+    requirements = [value.strip() for value in _text_scalar(fields[&quot;requirements&quot;]).split(&quot;,&quot;)]
+    if (any(not re.fullmatch(rf&quot;REQ-{_ID}&quot;, value) for value in requirements)
+            or len(set(requirements)) != len(requirements)):
+        raise ValueError(&quot;requirements must be unique comma-separated REQ-&lt;n&gt; ids&quot;)
+    sections = _sections(body, [&quot;Request&quot;, &quot;Lane&quot;, &quot;Delta&quot;])
+    for name in [&quot;Request&quot;, &quot;Lane&quot;] + ([&quot;Delta&quot;] if fields[&quot;status&quot;] == &quot;applied&quot; else []):
+        if not sections[name].strip():
+            raise ValueError(f&quot;{name} must be non-empty&quot;)
+    return {**fields, &quot;requirements&quot;: requirements, &quot;request&quot;: sections[&quot;Request&quot;],
+            &quot;lane_reason&quot;: sections[&quot;Lane&quot;], &quot;delta&quot;: sections[&quot;Delta&quot;]}
+
+
+def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) -&gt; dict:
+    &quot;&quot;&quot;Apply question, PR, steering and spec-round rules in that priority order.
+
+    APPROVED never starts BUILD: implementation still requires a user request.
+    Steering records are ordered by their numeric S-&lt;n&gt; filename, not dates.
+    &quot;&quot;&quot;
+    project_dir = Path(specs_root) / validate_project_id(project)
+    if project_dir.is_symlink():
+        raise ValueError(&quot;project must not be a symbolic link&quot;)
+
+    def result(mode: str, level: int | None, action: str, reason: str) -&gt; dict:
+        return {&quot;mode&quot;: mode, &quot;level&quot;: level, &quot;next_action&quot;: action, &quot;reasons&quot;: [reason]}
+
+    questions = project_dir / &quot;questions&quot;
+    blocking = []
+    if questions.exists() or questions.is_symlink():
+        for name, content in _files(questions):
+            failures: list[str] = []
+            _check_question(name, content, failures)
+            if failures and all(&quot;: open blocking question (&quot; in failure for failure in failures):
+                blocking.append(name)
+            elif failures:
+                raise ValueError(&quot;; &quot;.join(failures))
+    if blocking:
+        return result(&quot;INTERVIEW&quot;, None, &quot;dialogue&quot;, &quot;Unanswered blocking questions: &quot; + &quot;, &quot;.join(blocking))
+
+    pr = {&quot;state&quot;: &quot;none&quot;, &quot;approved&quot;: False} if spec_pr is None else spec_pr
+    if (not isinstance(pr, dict) or set(pr) != {&quot;state&quot;, &quot;approved&quot;}
+            or pr[&quot;state&quot;] not in {&quot;none&quot;, &quot;open&quot;, &quot;merged&quot;} or type(pr[&quot;approved&quot;]) is not bool):
+        raise ValueError(&quot;spec_pr must contain state (none/open/merged) and approved (boolean)&quot;)
+    if pr[&quot;state&quot;] == &quot;open&quot; and not pr[&quot;approved&quot;]:
+        return result(&quot;PENDING&quot;, None, &quot;wait_for_approval&quot;, &quot;Spec PR is open without approval&quot;)
+    if pr[&quot;state&quot;] == &quot;merged&quot;:
+        return result(&quot;APPROVED&quot;, None, &quot;wait_for_build_request&quot;, &quot;Spec PR is merged; BUILD requires a user request&quot;)
+
+    levels = []
+    directory = project_dir / &quot;levels&quot;
+    if directory.exists() or directory.is_symlink():
+        for name, _ in _files(directory):
+            match = re.fullmatch(r&quot;L([012])\.md&quot;, name)
+            if not match:
+                raise ValueError(&quot;expected L0.md, L1.md or L2.md directly under levels/&quot;)
+            record = parse_level(directory / name)
+            if record[&quot;level&quot;] != int(match[1]):
+                raise ValueError(&quot;level must match its L&lt;n&gt;.md filename&quot;)
+            levels.append(record)
+    current = max(levels, key=lambda record: record[&quot;level&quot;]) if levels else None
+    steering = []
+    directory = project_dir / &quot;steering&quot;
+    if directory.exists() or directory.is_symlink():
+        for name, _ in _files(directory):
+            match = re.fullmatch(rf&quot;S-({_ID})\.md&quot;, name)
+            if not match:
+                raise ValueError(&quot;expected S-&lt;n&gt;.md directly under steering/&quot;)
+            steering.append((int(match[1]), parse_steering(directory / name)))
+    steering.sort(key=lambda record: record[0])
+    if current is None:
+        return result(&quot;SPEC&quot;, 0, &quot;spec_round&quot;, &quot;No level record; start at level 0&quot;)
+    level = current[&quot;level&quot;]
+    if (current[&quot;result&quot;] == &quot;ready&quot; and level in {0, 1}
+            and not any(record[&quot;level&quot;] == level
+                        and datetime.fromisoformat(record[&quot;date&quot;]) &gt; datetime.fromisoformat(current[&quot;date&quot;])
+                        for _, record in steering)):
+        return result(&quot;STEER&quot;, level, &quot;dialogue&quot;, f&quot;Level {level} is ready without newer steering&quot;)
+    if current[&quot;result&quot;] == &quot;ready&quot; and level == 2:
+        return result(&quot;SPEC&quot;, level, &quot;macro_review_and_pr&quot;, &quot;Level 2 is ready&quot;)
+    if steering:
+        last = steering[-1][1]
+        if last[&quot;next&quot;] == &quot;finish&quot;:
+            return result(&quot;SPEC&quot;, level, &quot;macro_review_and_pr&quot;, &quot;Last steering record requests finish&quot;)
+        level = last[&quot;level&quot;] + (last[&quot;next&quot;] == &quot;advance&quot;)
+    return result(&quot;SPEC&quot;, level, &quot;spec_round&quot;, f&quot;Continue spec rounds at level {level}&quot;)
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(&quot;project&quot;)
+    parser.add_argument(&quot;--specs-root&quot;, type=Path, default=repo_root() / &quot;Vaults&quot; / &quot;Specs&quot;)
+    parser.add_argument(&quot;--pr-json&quot;, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        pr = json.loads(args.pr_json.read_text(encoding=&quot;utf-8&quot;)) if args.pr_json else None
+        print(json.dumps(derive_mode(args.specs_root, args.project, spec_pr=pr), ensure_ascii=False))
+        return 0
+    except (OSError, ValueError) as error:
+        print(f&quot;Mode derivation failed: {error}&quot;, file=sys.stderr)
+        return 1
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

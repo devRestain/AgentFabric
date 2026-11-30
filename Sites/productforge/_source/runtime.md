@@ -3,7 +3,7 @@
 ProductForge는 모델 호출과 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. **반복·재시도·대기 이력은 Host Temporal과 `temporalio-langgraph`가 맡고, 실제 모델 실행은 `hc`가 띄운 대화형 터미널 창에서 처리하며, 모든 실행 기록과 알림 대기열은 `States/Operations/productforge/`에 남깁니다.**
 
 > [!status] 구현·관찰 범위
-> Host Temporal `productforge` 네임스페이스 등록, `pf-worker` 실행, 대화형 `hc` 창 기반 `SpecRoundWorkflow`·`SpecMacroReviewWorkflow` 완료, Worker 강제 종료 후 실행 중인 창에 다시 붙는 복구, 한국어 템플릿 기반 Discord 발송, TypeSafe 키 저장·인증 확인은 실제 환경에서 관찰되었습니다([기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)). 반면 ProductForge 실제 코드에서의 Temporal 서비스 재시작 복구(`SPEC_FLOW.A2`)와 `BuildSegmentWorkflow`·`SpecChangeWorkflow`의 라이브 실행은 아직 수행하지 않았습니다([PROJECT_STATE.md](PROJECT_STATE.md)).
+> Host Temporal `productforge` 네임스페이스 등록, `pf-worker` 실행, 대화형 `hc` 창 기반 `SpecRoundWorkflow`·`SpecMacroReviewWorkflow` 완료, Worker 강제 종료 후 실행 중인 창에 다시 붙는 복구, 한국어 템플릿 기반 Discord 발송, TypeSafe 키 저장·인증 확인은 실제 환경에서 관찰되었습니다([기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)). 2026-12-01에는 실행 중 Host Temporal 서비스를 껐다 켜도 두 workflow가 실패·재시도 없이 끝났고, `BuildSegmentWorkflow`·`SpecChangeWorkflow`도 실제로 실행했습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
 
 ## Host Temporal과 `temporalio-langgraph`
 
@@ -74,7 +74,7 @@ System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목(`je
   - `pf-worker`를 다시 띄우면 Temporal이 이력을 재생해 이미 끝난 노드는 다시 실행하지 않습니다.
   - 중단 당시 실행 중이던 Activity는 재시도 시 `reconcile-before-launch`를 거쳐, 결과 파일이 이미 완성되었으면 그대로 채택하고 창이 아직 작업 중이면 그 창에 다시 붙어 완료를 기다립니다.
   - 알림은 `outbox.jsonl`의 `delivered` 기록과 Discord 멱등성 키로 중복 발송을 막습니다.
-- **확인된 범위와 미실행 범위**: Worker 강제 종료 후 실행 중인 `revise` 창에 다시 붙어 중복 창·중복 알림 없이 완료하는 동작은 2026-11-30 라이브 실행에서 관찰되었습니다([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)). Host Temporal 서비스 자체의 재시작 복구는 사전 실험 프로토타입에서 관찰되었으나([사전 실험 결과](docs/evidence/2026-11-30-feasibility.md)), 현재 ProductForge 런타임 코드로는 아직 실행하지 않았습니다.
+- **확인된 범위와 미실행 범위**: Worker 강제 종료 후 실행 중인 `revise` 창에 다시 붙어 중복 창·중복 알림 없이 완료하는 동작은 2026-11-30 라이브 실행에서 관찰되었습니다([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)). Host Temporal 서비스 재시작 복구도 현재 ProductForge 코드로 확인했습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)). 실패한 단계는 `temporal workflow reset`으로 그 직전부터 다시 실행해, 이미 끝난 작업 창을 되풀이하지 않았습니다.
 
 ## 구현 근거
 

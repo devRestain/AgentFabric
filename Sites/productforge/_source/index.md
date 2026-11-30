@@ -6,7 +6,8 @@ ProductForge는 워크플로 실행, 별도 명세 저장소(`Vaults/Specs`), �
 
 > [!status] 현재 구현과 실제 관찰 범위
 > - **실제 실행 관찰됨**: 명세 작성 루프(`spec_round`)·거시 검토·제출 조건 검사·Worker 재접속 복구·한국어 진행 알림([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md))과 System 1(Jev) 기반 변경 경로 분류([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
-> - **구현 완료(실제 운영 실행 기록 대기)**: 명세 단계(레벨 0~2)·방향 지시·경로 1 변경 워크플로(`SPEC_FLOW`)와 구현 루프(`BUILD_LOOP`)는 코드와 오프라인 테스트까지 구현되어 있으나, 실제 모델 창을 띄운 운영 실행 기록은 아직 남아 있지 않습니다. `blacksmith`가 실제 프로젝트를 처음부터 명세 PR까지 끝낸 기록도 아직 없습니다.
+> - **시험 저장소에서 실제 실행 관찰됨**: 구현 루프 두 구간(작업 2개 `remaining_work`, 경로 0 작업 1개 `pass`), 레벨 0 라운드와 `STEER` 판정, 경로 1 변경 워크플로, 실행 중 Temporal 재시작 복구([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
+> - **아직 없음**: 실제 대화 창 방향 지시, SpecHub 명세 PR과 구현 PR, `blacksmith`가 실제 프로젝트를 처음부터 끝까지 진행한 기록.
 > - 항목별 자세한 현황과 수락 기준은 [[status]]와 [PROJECT_STATE.md](PROJECT_STATE.md)에서 확인합니다.
 
 ## 역할과 실행기

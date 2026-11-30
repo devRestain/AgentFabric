@@ -1,0 +1,163 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/notice_templates.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/notice_templates.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>b05cfec2293cc83309d39a3eab138e41caf8e479baa4fa35b4dae3d9a0f7b9d0</code></p><pre><code>&quot;&quot;&quot;Validate and render owner-editable Korean notice templates without delivery effects.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from string import Template
+from typing import Any
+
+from operationkit.notify import render_notice
+
+from productforge.models import NotifyInput
+
+TEMPLATE_PATH = Path(__file__).resolve().parents[2] / &quot;config&quot; / &quot;notice-templates.ko.json&quot;
+BASIC_FIELDS = frozenset({&quot;project&quot;, &quot;task&quot;, &quot;round&quot;, &quot;status&quot;, &quot;verdict&quot;, &quot;workflow_id&quot;})
+FACT_FIELDS = frozenset({
+    &quot;open_high_issues&quot;, &quot;questions&quot;, &quot;commit&quot;, &quot;findings&quot;, &quot;digest&quot;, &quot;gate_failures&quot;,
+    &quot;budget&quot;, &quot;step&quot;, &quot;steps&quot;, &quot;elapsed_min&quot;, &quot;level&quot;,
+    &quot;segment&quot;, &quot;tasks_done&quot;, &quot;tasks_total&quot;, &quot;checks_passed&quot;, &quot;checks_total&quot;,
+    &quot;ac_met&quot;, &quot;ac_total&quot;, &quot;conflicts&quot;,
+})
+ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {&quot;bar&quot;, &quot;summary&quot;, &quot;elapsed&quot;, &quot;level_label&quot;}
+ELAPSED_FORMS = {&quot;under_minute&quot;: frozenset(), &quot;minutes&quot;: frozenset({&quot;minutes&quot;}),
+                 &quot;hours&quot;: frozenset({&quot;hours&quot;, &quot;minutes&quot;})}
+EMERGENCY_DEFAULT = &quot;📌 ${project}/${task} 라운드 ${round} · ${status}&quot;
+logger = logging.getLogger(__name__)
+
+
+def load_templates(path: Path | None = None) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Load and strictly validate template shape and string.Template placeholders.&quot;&quot;&quot;
+    data = json.loads((path if path is not None else TEMPLATE_PATH).read_text(encoding=&quot;utf-8&quot;))
+    if not isinstance(data, dict) or set(data) != {&quot;version&quot;, &quot;labels&quot;, &quot;templates&quot;, &quot;progress&quot;, &quot;elapsed&quot;, &quot;muted&quot;}:
+        raise ValueError(&quot;notice templates must contain version, labels, templates, progress, elapsed and muted&quot;)
+    if type(data[&quot;version&quot;]) is not int or data[&quot;version&quot;] != 1:
+        raise ValueError(&quot;unsupported notice template version&quot;)
+    progress = data[&quot;progress&quot;]
+    if not isinstance(progress, dict) or set(progress) != {&quot;done&quot;, &quot;todo&quot;} or any(
+        not isinstance(value, str) or len(value) != 1 or value.isspace()
+        for value in progress.values()
+    ) or progress[&quot;done&quot;] == progress[&quot;todo&quot;]:
+        raise ValueError(&quot;progress must contain distinct single-character done and todo markers&quot;)
+    elapsed = data[&quot;elapsed&quot;]
+    if not isinstance(elapsed, dict) or set(elapsed) != set(ELAPSED_FORMS):
+        raise ValueError(&quot;elapsed must contain under_minute, minutes and hours forms&quot;)
+    for name, fields in ELAPSED_FORMS.items():
+        form = elapsed[name]
+        if not isinstance(form, str) or not form.strip():
+            raise ValueError(&quot;elapsed forms must be non-empty strings&quot;)
+        template = Template(form)
+        if not template.is_valid() or set(template.get_identifiers()) != fields:
+            raise ValueError(f&quot;elapsed {name} must use exactly {sorted(fields)}&quot;)
+    labels = data[&quot;labels&quot;]
+    if not isinstance(labels, dict) or set(labels) not in ({&quot;status&quot;, &quot;verdict&quot;}, {&quot;status&quot;, &quot;verdict&quot;, &quot;level&quot;}):
+        raise ValueError(&quot;labels must contain status and verdict maps&quot;)
+    for mapping in labels.values():
+        if not isinstance(mapping, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str) or not value.strip()
+            for key, value in mapping.items()
+        ):
+            raise ValueError(&quot;labels must map strings to non-empty strings&quot;)
+    templates = data[&quot;templates&quot;]
+    if not isinstance(templates, dict) or &quot;default&quot; not in templates:
+        raise ValueError(&quot;templates must include default&quot;)
+    for key, value in templates.items():
+        if not isinstance(key, str) or not key.strip() or not isinstance(value, str) or not value.strip():
+            raise ValueError(&quot;template keys and text must be non-empty strings&quot;)
+        template = Template(value)
+        if not template.is_valid() or not set(template.get_identifiers()) &lt;= ALLOWED_FIELDS:
+            raise ValueError(f&quot;invalid or unsupported placeholder in {key}&quot;)
+        if key == &quot;default&quot; and not set(template.get_identifiers()) &lt;= BASIC_FIELDS:
+            raise ValueError(&quot;default template may use only basic fields&quot;)
+    muted = data[&quot;muted&quot;]
+    if not isinstance(muted, list) or any(
+        not isinstance(key, str) or not key.strip() or key == &quot;default&quot; for key in muted
+    ) or len(set(muted)) != len(muted):
+        raise ValueError(&quot;muted must list distinct event keys other than default&quot;)
+    return data
+
+
+def is_muted(notice: NotifyInput) -&gt; bool:
+    &quot;&quot;&quot;True when the owner listed this event (`&lt;node&gt;.&lt;phase&gt;[.&lt;status&gt;]`) under muted.
+
+    A configuration error never mutes: the notice is sent through render&#x27;s fallback.
+    &quot;&quot;&quot;
+    try:
+        muted = set(load_templates()[&quot;muted&quot;])
+    except Exception as exc:
+        logger.warning(&quot;Notice mute check skipped notice_id=%s: %s&quot;, notice.notice_id, exc)
+        return False
+    event = f&quot;{notice.node}.{notice.phase}&quot;
+    return event in muted or f&quot;{event}.{notice.status}&quot; in muted
+
+
+def render(notice: NotifyInput) -&gt; str:
+    &quot;&quot;&quot;Render known event facts; malformed configuration or missing facts use default.
+
+    Detail stays in the outbox; only the explicit summary is displayed at end.
+    Facts cannot override basic fields or add
+    arbitrary placeholders. Configuration is reloaded so owner edits take effect.
+    &quot;&quot;&quot;
+    basic = {
+        &quot;project&quot;: notice.project,
+        &quot;task&quot;: notice.task,
+        &quot;round&quot;: notice.round,
+        &quot;status&quot;: notice.status,
+        &quot;verdict&quot;: notice.verdict,
+        &quot;workflow_id&quot;: notice.workflow_id,
+    }
+    fallback = EMERGENCY_DEFAULT
+    try:
+        data = load_templates()
+        for name in (&quot;status&quot;, &quot;verdict&quot;):
+            basic[name] = data[&quot;labels&quot;][name].get(basic[name], basic[name])
+        templates = data[&quot;templates&quot;]
+        fallback = templates[&quot;default&quot;]
+        event = f&quot;{notice.node}.{notice.phase}&quot;
+        key = next((key for key in (f&quot;{event}.{notice.status}&quot;, event) if key in templates), None)
+        if key is None:
+            raise KeyError(f&quot;no template for {event}.{notice.status}&quot;)
+        facts = {name: notice.facts[name] for name in FACT_FIELDS if name in notice.facts}
+        template = templates[key]
+        summary = &quot; &quot;.join(notice.summary.split()) if notice.phase == &quot;end&quot; else &quot;&quot;
+        if len(summary) &gt; 200:
+            summary = summary[:199] + &quot;…&quot;
+        values = {**facts, **basic, &quot;summary&quot;: summary}
+        values[&quot;level_label&quot;] = data[&quot;labels&quot;].get(&quot;level&quot;, {}).get(str(facts.get(&quot;level&quot;)), &quot;&quot;)
+        if &quot;bar&quot; in Template(template).get_identifiers():
+            step, steps = facts[&quot;step&quot;], facts[&quot;steps&quot;]
+            if type(step) is not int or type(steps) is not int or not 1 &lt;= step &lt;= steps &lt;= 6:
+                raise ValueError(&quot;progress requires 1 &lt;= step &lt;= steps &lt;= 6&quot;)
+            done = step - 1 if notice.phase == &quot;start&quot; else step
+            values[&quot;bar&quot;] = data[&quot;progress&quot;][&quot;done&quot;] * done + data[&quot;progress&quot;][&quot;todo&quot;] * (steps - done)
+        if &quot;elapsed&quot; in Template(template).get_identifiers():
+            minutes = facts[&quot;elapsed_min&quot;]
+            if type(minutes) is not int or minutes &lt; 0:
+                raise ValueError(&quot;elapsed requires a non-negative integer elapsed_min&quot;)
+            forms = data[&quot;elapsed&quot;]
+            if minutes == 0:
+                values[&quot;elapsed&quot;] = forms[&quot;under_minute&quot;]
+            elif minutes &lt; 60:
+                values[&quot;elapsed&quot;] = Template(forms[&quot;minutes&quot;]).substitute(minutes=minutes)
+            else:
+                values[&quot;elapsed&quot;] = Template(forms[&quot;hours&quot;]).substitute(hours=minutes // 60, minutes=minutes % 60)
+        # A summary occupies an optional line, including any owner-configured prefix.
+        lines = []
+        for line in template.splitlines():
+            if not summary and &quot;summary&quot; in Template(line).get_identifiers():
+                continue
+            rendered = Template(line).substitute(values).strip()
+            if rendered:
+                lines.append(rendered)
+        text = &quot;\n&quot;.join(lines)
+    except Exception as exc:
+        logger.warning(&quot;Notice template fallback notice_id=%s: %s&quot;, notice.notice_id, exc)
+        text = Template(fallback).substitute(basic)
+    return render_notice({&quot;title&quot;: text, &quot;links&quot;: notice.links})</code></pre></main></body></html>

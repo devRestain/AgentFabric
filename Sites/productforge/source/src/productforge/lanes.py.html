@@ -1,0 +1,236 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/lanes.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/lanes.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>cd5ff447dfc4892e523dd057b8d406e7df9dcbf7bf0b01545ac6dd5d95c04228</code></p><pre><code>&quot;&quot;&quot;System 1 judgments for change lanes; the routing truth table stays in code.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from copy import deepcopy
+from itertools import product
+import json
+import math
+from pathlib import Path
+import re
+import sys
+from typing import Any
+from uuid import uuid4
+
+from productforge import system_one
+from productforge.config import load_executors, repo_root, state_root, validate_project_id
+
+
+YES_THRESHOLD = 0.7
+NO_THRESHOLD = 0.3
+QUESTIONS = {
+    &quot;large_redesign&quot;: {
+        &quot;type&quot;: &quot;noul&quot;,
+        &quot;instructions&quot;: &quot;Does `request` change the program&#x27;s overall purpose or most of `requirements`?&quot;,
+        &quot;criteria&quot;: {
+            &quot;true&quot;: &quot;The request replaces the program&#x27;s main purpose or rewrites most requirements.&quot;,
+            &quot;false&quot;: &quot;The request keeps the program&#x27;s main purpose and most requirements intact.&quot;,
+        },
+    },
+    &quot;new_requirement&quot;: {
+        &quot;type&quot;: &quot;noul&quot;,
+        &quot;instructions&quot;: &quot;Does `request` need a capability none of `requirements` cover?&quot;,
+        &quot;criteria&quot;: {
+            &quot;true&quot;: &quot;The requested capability needs a new requirement beyond the listed requirements.&quot;,
+            &quot;false&quot;: &quot;The requested work fits capabilities covered by the listed requirements.&quot;,
+        },
+    },
+    &quot;behavior_changes&quot;: {
+        &quot;type&quot;: &quot;noul&quot;,
+        &quot;instructions&quot;: &quot;Does `request` ask to change what users can observe the program do?&quot;,
+        &quot;criteria&quot;: {
+            &quot;true&quot;: &quot;Users would observe different outputs or interactions, including a corrected bug.&quot;,
+            &quot;false&quot;: &quot;Internal code or dependencies change while users see the same behavior.&quot;,
+        },
+    },
+    &quot;already_specified&quot;: {
+        &quot;type&quot;: &quot;noul&quot;,
+        &quot;instructions&quot;: &quot;Do `criteria` already describe the behavior wanted in `request`?&quot;,
+        &quot;criteria&quot;: {
+            &quot;true&quot;: &quot;The listed acceptance criteria describe the requested behavior, including a bug&#x27;s expected outcome.&quot;,
+            &quot;false&quot;: &quot;The wanted behavior needs acceptance criteria to be added or changed.&quot;,
+        },
+    },
+}
+
+
+class LaneError(RuntimeError):
+    &quot;&quot;&quot;A classification failure; never substitute a guessed lane for an error.&quot;&quot;&quot;
+
+
+def route_answers(probabilities: dict[str, float]) -&gt; dict:
+    &quot;&quot;&quot;Route all combinations, using the larger possible lane for deciding uncertainty.&quot;&quot;&quot;
+    answers = {}
+    for question in QUESTIONS:
+        value = probabilities[question]
+        if type(value) not in {float, int} or not math.isfinite(value) or not 0 &lt;= value &lt;= 1:
+            raise LaneError(&quot;System 1 returned an invalid probability&quot;)
+        answers[question] = {
+            &quot;p&quot;: value,
+            &quot;reading&quot;: &quot;yes&quot; if value &gt; YES_THRESHOLD else &quot;no&quot; if value &lt; NO_THRESHOLD else &quot;unsettled&quot;,
+        }
+    candidates = set()
+    possibilities = [
+        [True, False] if answer[&quot;reading&quot;] == &quot;unsettled&quot; else [answer[&quot;reading&quot;] == &quot;yes&quot;]
+        for answer in answers.values()
+    ]
+    for large, new, behavior, specified in product(*possibilities):
+        if large:
+            lane = 3
+        elif new:
+            lane = 2
+        elif not behavior:
+            lane = 0
+        elif specified:
+            lane = 0
+        else:
+            lane = 1
+        candidates.add(lane)
+    lane = max(candidates)
+    reasons = [{
+        0: &quot;관찰 가능한 동작이 바뀌지 않거나 기존 수용 기준이 요청한 동작을 이미 정의합니다.&quot;,
+        1: &quot;기존 요구사항 안에서 수용 기준을 추가하거나 바꿔야 합니다.&quot;,
+        2: &quot;기존 요구사항이 다루지 않는 기능에 새 요구사항이 필요합니다.&quot;,
+        3: &quot;프로그램의 전체 목적이나 요구사항 대부분을 바꾸는 요청입니다.&quot;,
+    }[lane]]
+    uncertain = len(candidates) &gt; 1
+    if uncertain:
+        reasons = [f&quot;판정에 필요한 답변이 확정되지 않아 가능한 경로 중 더 큰 lane {lane}을 제안합니다.&quot;]
+    return {&quot;lane&quot;: lane, &quot;ask_user&quot;: uncertain, &quot;answers&quot;: answers, &quot;reasons_ko&quot;: reasons}
+
+
+def _validated_state(state: dict) -&gt; dict:
+    if not isinstance(state, dict) or set(state) != {&quot;request&quot;, &quot;requirements&quot;, &quot;criteria&quot;}:
+        raise ValueError(&quot;state must contain request, requirements and criteria&quot;)
+    if not isinstance(state[&quot;request&quot;], str) or not state[&quot;request&quot;].strip():
+        raise ValueError(&quot;request must be non-empty text&quot;)
+    for key, fields, pattern in (
+        (&quot;requirements&quot;, {&quot;id&quot;, &quot;title&quot;}, r&quot;REQ-[1-9][0-9]*&quot;),
+        (&quot;criteria&quot;, {&quot;id&quot;, &quot;text&quot;, &quot;verify&quot;}, r&quot;AC-[1-9][0-9]*-[1-9][0-9]*&quot;),
+    ):
+        if not isinstance(state[key], list):
+            raise ValueError(f&quot;{key} must be a list&quot;)
+        seen = set()
+        for item in state[key]:
+            if (not isinstance(item, dict) or set(item) != fields
+                    or any(not isinstance(value, str) or not value.strip() for value in item.values())
+                    or not re.fullmatch(pattern, item[&quot;id&quot;]) or item[&quot;id&quot;] in seen):
+                raise ValueError(f&quot;invalid or duplicate {key} entry&quot;)
+            seen.add(item[&quot;id&quot;])
+    return deepcopy(state)
+
+
+async def classify(state: dict, *, client: Any = None, log_dir: Path | None = None) -&gt; dict:
+    &quot;&quot;&quot;Bundle four Nouls in one call and log its exact JSON body before sending.
+
+    An injected client belongs to its caller. Production clients come only from
+    system_one.client(), which binds credentials and model from configuration.
+    Logs contain the request body, never client configuration or HTTP headers.
+    &quot;&quot;&quot;
+    state = _validated_state(state)
+    model = load_executors()[&quot;system1&quot;].model
+    if not model:
+        raise LaneError(&quot;System 1 has no configured model&quot;)
+    payload = {&quot;model&quot;: model, &quot;state&quot;: state, &quot;questions&quot;: deepcopy(QUESTIONS)}
+    directory = state_root() / &quot;lanes&quot; if log_dir is None else Path(log_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    # Exclusive names retain every call, including failed calls and concurrent intakes.
+    with (directory / f&quot;{uuid4().hex}.json&quot;).open(&quot;x&quot;, encoding=&quot;utf-8&quot;) as target:
+        json.dump(payload, target, ensure_ascii=False, allow_nan=False, indent=2)
+        target.write(&quot;\n&quot;)
+    try:
+        if client is None:
+            async with system_one.client() as api:
+                response = await api.system_one(**payload)
+        else:
+            response = await client.system_one(**payload)
+        return route_answers({name: response.nouls[name].noul for name in QUESTIONS})
+    except Exception as error:
+        # SDK exception messages/metadata may contain credentials; never relay them.
+        raise LaneError(f&quot;System 1 classification failed ({type(error).__name__})&quot;) from None
+
+
+def _requirements(files: list[tuple[str, bytes]]) -&gt; list[dict]:
+    &quot;&quot;&quot;Read requirement titles using the gate&#x27;s heading and code-fence grammar.&quot;&quot;&quot;
+    requirements = {}
+    for name, content in files:
+        if not name.endswith(&quot;.md&quot;):
+            continue
+        fence = None
+        for line in content.decode(&quot;utf-8&quot;).splitlines():
+            marker = re.match(r&quot; {0,3}(`{3,}|~{3,})(.*)&quot;, line)
+            if fence is not None:
+                if marker and marker[1][0] == fence[0] and len(marker[1]) &gt;= len(fence) and not marker[2].strip():
+                    fence = None
+                continue
+            if marker:
+                fence = marker[1]
+                continue
+            match = re.fullmatch(r&quot;## (REQ-[1-9][0-9]*): (\S.*)&quot;, line)
+            if match:
+                if match[1] in requirements:
+                    raise ValueError(&quot;duplicate requirement&quot;)
+                requirements[match[1]] = {&quot;id&quot;: match[1], &quot;title&quot;: match[2]}
+            elif re.match(r&quot;\s*#{1,6}\s*REQ-&quot;, line):
+                raise ValueError(&quot;malformed requirement heading&quot;)
+        if fence:
+            raise ValueError(&quot;unclosed Markdown code fence&quot;)
+    return list(requirements.values())
+
+
+def _cli_state(args: argparse.Namespace) -&gt; dict:
+    # T14 owns this module. Keep it optional for importing/testing the lane tool.
+    from productforge.acceptance import load_spec_files, parse_acceptance
+
+    validate_project_id(args.project)
+    if not re.fullmatch(r&quot;[0-9a-fA-F]{40}&quot;, args.spec_sha):
+        raise ValueError(&quot;spec-sha must be a 40-hex commit id&quot;)
+    files = load_spec_files(args.specs_root, args.spec_sha, args.project)
+    requirements = _requirements(files)
+    criteria = parse_acceptance(files)
+    req_ids = {value for group in args.req for value in group} if args.req else {item[&quot;id&quot;] for item in requirements}
+    ac_ids = {value for group in args.ac for value in group} if args.ac else {
+        key for key, item in criteria.items() if item[&quot;req&quot;] in req_ids
+    }
+    if req_ids - {item[&quot;id&quot;] for item in requirements} or ac_ids - criteria.keys():
+        raise ValueError(&quot;unknown cited requirement or acceptance criterion&quot;)
+    if any(criteria[key][&quot;req&quot;] not in req_ids for key in ac_ids):
+        raise ValueError(&quot;cited acceptance criterion is outside the selected requirements&quot;)
+    return {
+        &quot;request&quot;: args.request_file.read_text(encoding=&quot;utf-8&quot;),
+        &quot;requirements&quot;: [item for item in requirements if item[&quot;id&quot;] in req_ids],
+        &quot;criteria&quot;: [{key: item[key] for key in (&quot;id&quot;, &quot;text&quot;, &quot;verify&quot;)}
+                     for identifier, item in criteria.items() if identifier in ac_ids],
+    }
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest=&quot;action&quot;, required=True)
+    command = commands.add_parser(&quot;classify&quot;)
+    command.add_argument(&quot;--project&quot;, required=True)
+    command.add_argument(&quot;--spec-sha&quot;, required=True)
+    command.add_argument(&quot;--request-file&quot;, required=True, type=Path)
+    command.add_argument(&quot;--req&quot;, action=&quot;append&quot;, nargs=&quot;+&quot;)
+    command.add_argument(&quot;--ac&quot;, action=&quot;append&quot;, nargs=&quot;+&quot;)
+    command.add_argument(&quot;--specs-root&quot;, type=Path, default=repo_root() / &quot;Vaults&quot; / &quot;Specs&quot;)
+    args = parser.parse_args(argv)
+    try:
+        result = asyncio.run(classify(_cli_state(args)))
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    except Exception as error:
+        print(f&quot;Lane classification failed ({type(error).__name__})&quot;, file=sys.stderr)
+        return 1
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

@@ -1,0 +1,561 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/git_ops.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/git_ops.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>f3ba2d1a82a20e6858d6debdc49c665824c89e5617a7e1728173136406364874</code></p><pre><code>&quot;&quot;&quot;Git worktree helpers for SPEC_LOOP (&lt;project&gt;/spec commits) and BUILD_LOOP targets.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+from typing import Any
+
+from productforge.config import validate_project_id
+
+
+async def _run_git(worktree: Path, *args: str) -&gt; tuple[int, bytes, bytes]:
+    proc = await asyncio.create_subprocess_exec(
+        &quot;git&quot;,
+        &quot;-C&quot;,
+        str(worktree),
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout_b, stderr_b = await proc.communicate()
+    return proc.returncode or 0, stdout_b, stderr_b
+
+
+def _decode(data: bytes) -&gt; str:
+    return data.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;).strip()
+
+
+def _parse_porcelain_z(raw: bytes) -&gt; list[str]:
+    &quot;&quot;&quot;Parse `git status --porcelain=v1 -z -uall` output into affected repo-relative paths.&quot;&quot;&quot;
+    if not raw:
+        return []
+    tokens = raw.split(b&quot;\x00&quot;)
+    paths: list[str] = []
+    idx = 0
+    while idx &lt; len(tokens):
+        entry = tokens[idx]
+        idx += 1
+        if not entry:
+            continue
+        if len(entry) &lt; 4:
+            continue
+        status_xy = entry[:2].decode(&quot;ascii&quot;, errors=&quot;replace&quot;)
+        path_one = entry[3:].decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
+        paths.append(path_one)
+        # Renames and copies carry the original path in the next NUL-delimited token.
+        if &quot;R&quot; in status_xy or &quot;C&quot; in status_xy:
+            if idx &lt; len(tokens) and tokens[idx]:
+                path_two = tokens[idx].decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
+                paths.append(path_two)
+            idx += 1
+    return paths
+
+
+async def head_commit(worktree: str | Path) -&gt; str:
+    &quot;&quot;&quot;Return the full HEAD commit SHA for a Git worktree.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, out, err = await _run_git(wt, &quot;rev-parse&quot;, &quot;HEAD&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;git rev-parse HEAD failed in {wt}: {_decode(err) or _decode(out)}&quot;)
+    return _decode(out)
+
+
+async def commit_spec_changes(
+    worktree: str | Path,
+    project: str,
+    node: str,
+    round_num: int,
+    *,
+    level: int | None = None,
+    change: str = &quot;&quot;,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Verify writer scope and commit changes under &lt;project&gt;/spec, skipping if unchanged.
+
+    Uses explicit file paths (never `git add -A`, `git add .`, `git add -u`, or `git commit -a`).
+    &quot;&quot;&quot;
+    validate_project_id(project)
+    wt = Path(worktree)
+    if not wt.is_dir():
+        raise RuntimeError(f&quot;Specs worktree does not exist: {wt}&quot;)
+
+    code, out, err = await _run_git(wt, &quot;rev-parse&quot;, &quot;--show-toplevel&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;Not a Git worktree: {wt}: {_decode(err) or _decode(out)}&quot;)
+
+    code, status_raw, err = await _run_git(wt, &quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;, &quot;-uall&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;git status failed in {wt}: {_decode(err)}&quot;)
+
+    allowed_prefix = f&quot;{project}/spec/&quot;
+    extra_paths: list[str] = []
+    if level is not None:
+        if type(level) is not int or level not in (0, 1, 2):
+            raise ValueError(&quot;level must be 0, 1 or 2&quot;)
+        extra_paths.append(f&quot;{project}/levels/L{level}.md&quot;)
+    if change:
+        if not re.fullmatch(r&quot;CR-[1-9][0-9]*&quot;, change):
+            raise ValueError(&quot;change must be CR-&lt;n&gt;&quot;)
+        extra_paths.append(f&quot;{project}/changes/{change}.md&quot;)
+    changed_paths = _parse_porcelain_z(status_raw)
+    out_of_scope = [p for p in changed_paths if not p.startswith(allowed_prefix) and p not in extra_paths]
+    if out_of_scope:
+        raise RuntimeError(
+            f&quot;Writer node {node} modified paths outside {allowed_prefix}: {sorted(set(out_of_scope))}&quot;
+        )
+
+    spec_paths = sorted(set(changed_paths))
+    if not spec_paths:
+        return {
+            &quot;committed&quot;: False,
+            &quot;commit&quot;: await head_commit(wt),
+            &quot;files&quot;: [],
+        }
+
+    # Stage only explicit changed/untracked/deleted paths under &lt;project&gt;/spec/.
+    code, out, err = await _run_git(wt, &quot;add&quot;, &quot;--&quot;, *spec_paths)
+    if code != 0:
+        raise RuntimeError(f&quot;git add failed in {wt}: {_decode(err) or _decode(out)}&quot;)
+
+    code, staged_raw, err = await _run_git(
+        wt, &quot;diff&quot;, &quot;--cached&quot;, &quot;--name-only&quot;, &quot;-z&quot;, &quot;--&quot;, f&quot;{project}/spec&quot;, *extra_paths
+    )
+    if code != 0:
+        raise RuntimeError(f&quot;git diff --cached failed in {wt}: {_decode(err)}&quot;)
+
+    staged_files = sorted(
+        tok.decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
+        for tok in staged_raw.split(b&quot;\x00&quot;)
+        if tok
+    )
+    if not staged_files:
+        return {
+            &quot;committed&quot;: False,
+            &quot;commit&quot;: await head_commit(wt),
+            &quot;files&quot;: [],
+        }
+
+    message = f&quot;spec({project}): {node} r{round_num}&quot;
+    code, out, err = await _run_git(wt, &quot;commit&quot;, &quot;-m&quot;, message)
+    if code != 0:
+        raise RuntimeError(f&quot;git commit failed in {wt}: {_decode(err) or _decode(out)}&quot;)
+
+    return {
+        &quot;committed&quot;: True,
+        &quot;commit&quot;: await head_commit(wt),
+        &quot;files&quot;: staged_files,
+    }
+
+
+async def current_branch(worktree: str | Path) -&gt; str:
+    &quot;&quot;&quot;Return the current branch name (or &#x27;HEAD&#x27; when detached) for a Git worktree.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, out, err = await _run_git(wt, &quot;rev-parse&quot;, &quot;--abbrev-ref&quot;, &quot;HEAD&quot;)
+    if code != 0:
+        raise RuntimeError(
+            f&quot;git rev-parse --abbrev-ref HEAD failed in {wt}: {_decode(err) or _decode(out)}&quot;
+        )
+    return _decode(out)
+
+
+async def resolve_commit(worktree: str | Path, rev: str) -&gt; str | None:
+    &quot;&quot;&quot;Resolve a revision to a full 40-char commit SHA, or None if it does not exist.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, out, _ = await _run_git(wt, &quot;rev-parse&quot;, &quot;--verify&quot;, &quot;--quiet&quot;, f&quot;{rev}^{{commit}}&quot;)
+    if code != 0:
+        return None
+    sha = _decode(out)
+    return sha if sha else None
+
+
+async def branch_exists(repo: str | Path, branch: str) -&gt; bool:
+    &quot;&quot;&quot;Return True when refs/heads/&lt;branch&gt; exists in repo.&quot;&quot;&quot;
+    code, _, _ = await _run_git(Path(repo), &quot;show-ref&quot;, &quot;--verify&quot;, &quot;--quiet&quot;, f&quot;refs/heads/{branch}&quot;)
+    return code == 0
+
+
+async def is_ancestor(worktree: str | Path, ancestor: str, descendant: str = &quot;HEAD&quot;) -&gt; bool:
+    &quot;&quot;&quot;Return True when ancestor is reachable from descendant.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, out, err = await _run_git(wt, &quot;merge-base&quot;, &quot;--is-ancestor&quot;, ancestor, descendant)
+    if code == 0:
+        return True
+    if code == 1:
+        return False
+    raise RuntimeError(
+        f&quot;git merge-base --is-ancestor {ancestor} {descendant} failed in {wt}: {_decode(err) or _decode(out)}&quot;
+    )
+
+
+async def merge_head(worktree: str | Path) -&gt; str | None:
+    &quot;&quot;&quot;Return the MERGE_HEAD commit SHA if a merge is in progress, else None.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, out, _ = await _run_git(wt, &quot;rev-parse&quot;, &quot;--verify&quot;, &quot;--quiet&quot;, &quot;MERGE_HEAD&quot;)
+    if code != 0:
+        return None
+    sha = _decode(out)
+    return sha if sha else None
+
+
+async def has_merge_in_progress(worktree: str | Path) -&gt; bool:
+    &quot;&quot;&quot;Return True when a Git merge is currently in progress in worktree.&quot;&quot;&quot;
+    return await merge_head(worktree) is not None
+
+
+async def unmerged_files(worktree: str | Path) -&gt; list[str]:
+    &quot;&quot;&quot;Return sorted repo-relative paths of currently conflicted (unmerged) files.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, raw, err = await _run_git(wt, &quot;diff&quot;, &quot;--name-only&quot;, &quot;--diff-filter=U&quot;, &quot;-z&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;git diff --diff-filter=U failed in {wt}: {_decode(err)}&quot;)
+    return sorted(
+        tok.decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
+        for tok in raw.split(b&quot;\x00&quot;)
+        if tok
+    )
+
+
+async def is_worktree_clean(worktree: str | Path) -&gt; bool:
+    &quot;&quot;&quot;Return True when worktree has no staged, unstaged, or untracked changes.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, raw, err = await _run_git(wt, &quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;, &quot;-uall&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;git status failed in {wt}: {_decode(err)}&quot;)
+    return not _parse_porcelain_z(raw)
+
+
+async def ensure_task_worktree(
+    repo: str | Path,
+    branch: str,
+    worktree: str | Path,
+    base_commit: str,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Create or reconcile a task branch and linked worktree from base_commit.
+
+    Never destroys existing work on the expected branch; fails if an unrelated
+    directory or branch occupies the target worktree path.
+    &quot;&quot;&quot;
+    repo_p = Path(repo)
+    wt = Path(worktree)
+    if not repo_p.is_dir():
+        raise RuntimeError(f&quot;Target repository does not exist: {repo_p}&quot;)
+    base_full = await resolve_commit(repo_p, base_commit)
+    if base_full is None:
+        raise RuntimeError(f&quot;Base commit {base_commit!r} does not exist in {repo_p}&quot;)
+
+    if wt.exists():
+        if not (wt / &quot;.git&quot;).exists():
+            raise RuntimeError(f&quot;Task worktree path exists but is not a Git worktree: {wt}&quot;)
+        code, top_out, err = await _run_git(wt, &quot;rev-parse&quot;, &quot;--show-toplevel&quot;)
+        if code != 0:
+            raise RuntimeError(f&quot;Not a valid Git worktree at {wt}: {_decode(err) or _decode(top_out)}&quot;)
+        if Path(_decode(top_out)).resolve() != wt.resolve():
+            raise RuntimeError(
+                f&quot;Existing directory {wt} is nested inside another worktree ({_decode(top_out)})&quot;
+            )
+        actual_branch = await current_branch(wt)
+        if actual_branch != branch:
+            raise RuntimeError(
+                f&quot;Task worktree {wt} is on branch {actual_branch!r}, expected {branch!r}&quot;
+            )
+        if not await is_ancestor(wt, base_full, &quot;HEAD&quot;):
+            raise RuntimeError(
+                f&quot;Task worktree {wt} (branch {branch!r}) does not descend from base commit {base_full}&quot;
+            )
+        return {
+            &quot;created&quot;: False,
+            &quot;reconciled&quot;: True,
+            &quot;branch&quot;: branch,
+            &quot;worktree&quot;: str(wt.resolve()),
+            &quot;head&quot;: await head_commit(wt),
+        }
+
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    if await branch_exists(repo_p, branch):
+        if not await is_ancestor(repo_p, base_full, f&quot;refs/heads/{branch}&quot;):
+            raise RuntimeError(
+                f&quot;Existing branch {branch!r} does not descend from base commit {base_full}&quot;
+            )
+        code, out, err = await _run_git(repo_p, &quot;worktree&quot;, &quot;add&quot;, str(wt), branch)
+        if code != 0:
+            raise RuntimeError(
+                f&quot;git worktree add {wt} {branch} failed: {_decode(err) or _decode(out)}&quot;
+            )
+        return {
+            &quot;created&quot;: False,
+            &quot;reconciled&quot;: True,
+            &quot;branch&quot;: branch,
+            &quot;worktree&quot;: str(wt.resolve()),
+            &quot;head&quot;: await head_commit(wt),
+        }
+
+    code, out, err = await _run_git(repo_p, &quot;worktree&quot;, &quot;add&quot;, &quot;-b&quot;, branch, str(wt), base_full)
+    if code != 0:
+        raise RuntimeError(
+            f&quot;git worktree add -b {branch} {wt} {base_full} failed: {_decode(err) or _decode(out)}&quot;
+        )
+    return {
+        &quot;created&quot;: True,
+        &quot;reconciled&quot;: False,
+        &quot;branch&quot;: branch,
+        &quot;worktree&quot;: str(wt.resolve()),
+        &quot;head&quot;: await head_commit(wt),
+    }
+
+
+async def prepare_task_dependencies(
+    worktree: str | Path,
+    base_commit: str,
+    dependency_branches: list[str],
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Merge dependencies once and derive the worker&#x27;s start from first-parent history.
+
+    Before the worker starts, first-parent commits can only be our dependency
+    merges. This also identifies partially completed preparation after a crash;
+    once every dependency is reachable, later commits belong to the worker.
+    &quot;&quot;&quot;
+    wt = Path(worktree)
+    base = await resolve_commit(wt, base_commit)
+    if base is None:
+        raise RuntimeError(f&quot;Base commit {base_commit!r} not found in {wt}&quot;)
+    dependencies: list[tuple[str, str]] = []
+    for branch in dependency_branches:
+        sha = await resolve_commit(wt, f&quot;refs/heads/{branch}&quot;)
+        if sha is None:
+            raise RuntimeError(f&quot;Dependency branch {branch!r} not found in {wt}&quot;)
+        dependencies.append((branch, sha))
+
+    if not dependencies:
+        return {&quot;ok&quot;: True, &quot;start_commit&quot;: base}
+
+    dependency_heads = {sha for _, sha in dependencies}
+    pending = await merge_head(wt)
+    if pending is not None:
+        if pending not in dependency_heads:
+            raise RuntimeError(f&quot;Unexpected merge in progress in task worktree {wt}&quot;)
+        await abort_merge(wt)
+
+    code, out, err = await _run_git(
+        wt, &quot;rev-list&quot;, &quot;--first-parent&quot;, &quot;--reverse&quot;, &quot;--parents&quot;, f&quot;{base}..HEAD&quot;
+    )
+    if code != 0:
+        raise RuntimeError(f&quot;Cannot read task preparation history in {wt}: {_decode(err)}&quot;)
+
+    cursor = base
+    for line in [*_decode(out).splitlines(), &quot;&quot;]:
+        contains_all = True
+        for sha in dependency_heads:
+            if not await is_ancestor(wt, sha, cursor):
+                contains_all = False
+                break
+        if contains_all:
+            return {&quot;ok&quot;: True, &quot;start_commit&quot;: cursor}
+        if not line:
+            break
+        commit, *parents = line.split()
+        if len(parents) != 2 or parents[0] != cursor or parents[1] not in dependency_heads:
+            raise RuntimeError(f&quot;Cannot reconcile dependency preparation with existing task work in {wt}&quot;)
+        cursor = commit
+
+    if not await is_worktree_clean(wt):
+        raise RuntimeError(f&quot;Cannot merge dependencies into dirty task worktree {wt}&quot;)
+    for branch, sha in dependencies:
+        if await is_ancestor(wt, sha):
+            continue
+        code, out, err = await _run_git(wt, &quot;merge&quot;, &quot;--no-ff&quot;, &quot;--no-edit&quot;, sha)
+        if code != 0:
+            if not await has_merge_in_progress(wt):
+                raise RuntimeError(f&quot;Dependency merge failed in {wt}: {_decode(err) or _decode(out)}&quot;)
+            conflicts = await unmerged_files(wt)
+            await abort_merge(wt)
+            return {
+                &quot;ok&quot;: False,
+                &quot;start_commit&quot;: None,
+                &quot;conflicted_files&quot;: conflicts,
+                &quot;error&quot;: f&quot;Dependency branch {branch!r} conflicts: {&#x27;, &#x27;.join(conflicts)}&quot;,
+            }
+    return {&quot;ok&quot;: True, &quot;start_commit&quot;: await head_commit(wt)}
+
+
+def _strip_dot_slash(raw: str) -&gt; str:
+    while raw.startswith(&quot;./&quot;):
+        raw = raw[2:]
+    return raw
+
+
+def _path_in_scope(path: str, scope_entry: str) -&gt; bool:
+    norm_path = _strip_dot_slash(path)
+    if not norm_path or norm_path.startswith(&quot;/&quot;) or &quot;..&quot; in Path(norm_path).parts:
+        return False
+    norm_scope = _strip_dot_slash(scope_entry)
+    if norm_scope.endswith(&quot;/&quot;):
+        return norm_path.startswith(norm_scope)
+    return norm_path == norm_scope
+
+
+def find_scope_violations(changed_paths: list[str], scope: list[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Return sorted changed paths not covered by any entry in scope.
+
+    Directory scope entries end with &#x27;/&#x27;; all other entries match exact relative file paths.
+    &quot;&quot;&quot;
+    violations: list[str] = []
+    for raw_path in changed_paths:
+        if not any(_path_in_scope(raw_path, entry) for entry in scope):
+            violations.append(raw_path)
+    return sorted(set(violations))
+
+
+async def verify_task_branch(
+    worktree: str | Path,
+    *,
+    base_commit: str,
+    claimed_commits: list[str],
+    scope: list[str],
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Verify claimed commits exist on the task branch after base_commit and check path scope.&quot;&quot;&quot;
+    wt = Path(worktree)
+    branch_head = await head_commit(wt)
+    base_full = await resolve_commit(wt, base_commit)
+    if base_full is None:
+        raise RuntimeError(f&quot;Base commit {base_commit!r} not found in {wt}&quot;)
+
+    verified_commits: list[str] = []
+    missing_commits: list[str] = []
+    for sha in claimed_commits:
+        full = await resolve_commit(wt, sha)
+        if full is None:
+            missing_commits.append(sha)
+            continue
+        if (
+            full != base_full
+            and await is_ancestor(wt, base_full, full)
+            and await is_ancestor(wt, full, branch_head)
+        ):
+            verified_commits.append(full)
+        else:
+            missing_commits.append(sha)
+
+    code, diff_raw, err = await _run_git(wt, &quot;diff&quot;, &quot;--name-only&quot;, &quot;-z&quot;, f&quot;{base_full}..{branch_head}&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;git diff --name-only failed in {wt}: {_decode(err)}&quot;)
+    changed_paths = sorted(
+        {
+            tok.decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
+            for tok in diff_raw.split(b&quot;\x00&quot;)
+            if tok
+        }
+    )
+    scope_violations = find_scope_violations(changed_paths, scope)
+    return {
+        &quot;branch_head&quot;: branch_head,
+        &quot;verified_commits&quot;: verified_commits,
+        &quot;missing_commits&quot;: missing_commits,
+        &quot;changed_paths&quot;: changed_paths,
+        &quot;scope_violations&quot;: scope_violations,
+    }
+
+
+async def merge_task_branch(
+    integration_worktree: str | Path,
+    branch: str,
+    *,
+    message: str,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Merge branch into integration_worktree with --no-ff; leave conflicts in progress.&quot;&quot;&quot;
+    wt = Path(integration_worktree)
+    branch_head = await resolve_commit(wt, branch)
+    if branch_head is None:
+        raise RuntimeError(f&quot;Task branch {branch!r} not found in {wt}&quot;)
+
+    if await is_ancestor(wt, branch_head, &quot;HEAD&quot;):
+        return {
+            &quot;merged&quot;: True,
+            &quot;already_merged&quot;: True,
+            &quot;conflicted&quot;: False,
+            &quot;resumed&quot;: False,
+            &quot;conflicted_files&quot;: [],
+            &quot;commit&quot;: await head_commit(wt),
+            &quot;branch_head&quot;: branch_head,
+        }
+
+    in_progress = await merge_head(wt)
+    if in_progress is not None:
+        if in_progress == branch_head:
+            return {
+                &quot;merged&quot;: False,
+                &quot;already_merged&quot;: False,
+                &quot;conflicted&quot;: True,
+                &quot;resumed&quot;: True,
+                &quot;conflicted_files&quot;: await unmerged_files(wt),
+                &quot;commit&quot;: await head_commit(wt),
+                &quot;branch_head&quot;: branch_head,
+            }
+        raise RuntimeError(
+            f&quot;Unexpected merge already in progress in {wt} (MERGE_HEAD={in_progress}, expected {branch_head})&quot;
+        )
+
+    code, out, err = await _run_git(wt, &quot;merge&quot;, &quot;--no-ff&quot;, &quot;-m&quot;, message, branch)
+    if code == 0:
+        return {
+            &quot;merged&quot;: True,
+            &quot;already_merged&quot;: False,
+            &quot;conflicted&quot;: False,
+            &quot;resumed&quot;: False,
+            &quot;conflicted_files&quot;: [],
+            &quot;commit&quot;: await head_commit(wt),
+            &quot;branch_head&quot;: branch_head,
+        }
+
+    if await has_merge_in_progress(wt):
+        return {
+            &quot;merged&quot;: False,
+            &quot;already_merged&quot;: False,
+            &quot;conflicted&quot;: True,
+            &quot;resumed&quot;: False,
+            &quot;conflicted_files&quot;: await unmerged_files(wt),
+            &quot;commit&quot;: await head_commit(wt),
+            &quot;branch_head&quot;: branch_head,
+            &quot;stderr&quot;: _decode(err) or _decode(out),
+        }
+
+    raise RuntimeError(
+        f&quot;git merge --no-ff {branch} failed in {wt}: {_decode(err) or _decode(out)}&quot;
+    )
+
+
+async def abort_merge(integration_worktree: str | Path) -&gt; bool:
+    &quot;&quot;&quot;Abort an in-progress merge in integration_worktree if MERGE_HEAD exists.&quot;&quot;&quot;
+    wt = Path(integration_worktree)
+    if not await has_merge_in_progress(wt):
+        return False
+    code, out, err = await _run_git(wt, &quot;merge&quot;, &quot;--abort&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;git merge --abort failed in {wt}: {_decode(err) or _decode(out)}&quot;)
+    return True
+
+
+async def diff_between(
+    worktree: str | Path,
+    base_commit: str,
+    head_ref: str = &quot;HEAD&quot;,
+    *,
+    max_chars: int = 0,
+) -&gt; str:
+    &quot;&quot;&quot;Return unified diff between base_commit and head_ref in worktree.&quot;&quot;&quot;
+    wt = Path(worktree)
+    code, out, err = await _run_git(wt, &quot;diff&quot;, f&quot;{base_commit}..{head_ref}&quot;)
+    if code != 0:
+        raise RuntimeError(
+            f&quot;git diff {base_commit}..{head_ref} failed in {wt}: {_decode(err) or _decode(out)}&quot;
+        )
+    text = out.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;)
+    if max_chars &gt; 0 and len(text) &gt; max_chars:
+        return text[:max_chars] + &quot;\n...[diff truncated]\n&quot;
+    return text</code></pre></main></body></html>

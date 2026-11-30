@@ -1,0 +1,1055 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/build_activities.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/build_activities.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>f7d66253baeb0f5bf0b18a9adfade964f7195a1c87ad4eb443b7fa3624e28247</code></p><pre><code>&quot;&quot;&quot;Temporal Activity implementations for ProductForge BUILD_LOOP (`build_segment`).&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+from productforge.config import results_dir as state_results_dir
+from productforge.config import run_dir as state_run_dir
+from productforge.config import validate_project_id
+from productforge.git_ops import (
+    abort_merge,
+    current_branch,
+    diff_between,
+    ensure_task_worktree,
+    has_merge_in_progress,
+    head_commit,
+    is_ancestor,
+    is_worktree_clean,
+    merge_task_branch,
+    prepare_task_dependencies,
+    verify_task_branch,
+)
+from productforge.hc_client import HcClient, run_interactive_node
+from productforge.models import (
+    BuildSegmentState,
+    EvalReviewInput,
+    RunTaskReviewInput,
+    RunWorkerTaskInput,
+)
+from productforge.schemas import schema_json
+
+CHECK_TIMEOUT_SECS = 120.0
+TAIL_MAX_CHARS = 4000
+DIFF_PROMPT_EXCERPT_CHARS = 16_000
+REQUIREMENT_PROMPT_MAX_CHARS = 60_000
+VALID_TARGET_KINDS = frozenset({&quot;agentfabric&quot;, &quot;external&quot;})
+
+_KOREAN_SUMMARY_RULE = (
+    &#x27;Set `&quot;summary&quot;` to Korean (한국어): 1–2 short sentences, at most 200 characters, &#x27;
+    &quot;for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. &quot;
+    &quot;Only summary changes language; keep existing language rules for code, commit messages, &quot;
+    &quot;check commands, findings, and question texts.&quot;
+)
+
+
+def _heartbeat(payload: dict[str, Any]) -&gt; None:
+    if activity.in_activity():
+        activity.heartbeat(payload)
+
+
+def _requirement_context(
+    sections: dict[str, str], req_ids: list[str], sha: str,
+    run_dir: Path, node: str, segment: int,
+) -&gt; str:
+    &quot;&quot;&quot;Bound pane prompts without truncating the immutable normative text.&quot;&quot;&quot;
+    selected = &quot;\n&quot;.join(sections[req] for req in dict.fromkeys(req_ids))
+    authority = (
+        f&quot;## Normative Requirement Text\n&quot;
+        f&quot;This text is the normative spec at `Specs@{sha}` for the cited requirements. &quot;
+        &quot;Use this supplied text; do not look for other spec copies or try to locate &quot;
+        &quot;the Specs commit in the target repository or another local repository.\n\n&quot;
+    )
+    if len(selected) &gt; REQUIREMENT_PROMPT_MAX_CHARS:
+        path = run_dir / &quot;requirements&quot; / f&quot;{node}_s{segment}.md&quot;
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(selected.encode(&quot;utf-8&quot;))
+        return authority + f&quot;Read the complete cited sections from this file before proceeding: `{path}`.\n&quot;
+    return authority + selected
+
+
+def _normalize_questions(
+    raw_questions: list[dict[str, Any]],
+    default_role: str,
+) -&gt; list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in raw_questions:
+        normalized.append(
+            {
+                &quot;requirement&quot;: str(item[&quot;requirement&quot;]),
+                &quot;text&quot;: str(item[&quot;text&quot;]),
+                &quot;blocking&quot;: bool(item[&quot;blocking&quot;]),
+                &quot;raised_by&quot;: str(item.get(&quot;raised_by&quot;) or default_role),
+            }
+        )
+    return normalized
+
+
+def _criterion_to_dict(item: Any) -&gt; dict[str, Any]:
+    if isinstance(item, Mapping):
+        return {
+            &quot;id&quot;: str(item[&quot;id&quot;]),
+            &quot;req&quot;: str(item[&quot;req&quot;]),
+            &quot;text&quot;: str(item[&quot;text&quot;]),
+            &quot;verify&quot;: str(item[&quot;verify&quot;]),
+            &quot;command&quot;: item.get(&quot;command&quot;),
+            &quot;expected&quot;: str(item.get(&quot;expected&quot;, &quot;&quot;)),
+        }
+    return {
+        &quot;id&quot;: str(item.id),
+        &quot;req&quot;: str(item.req),
+        &quot;text&quot;: str(item.text),
+        &quot;verify&quot;: str(item.verify),
+        &quot;command&quot;: getattr(item, &quot;command&quot;, None),
+        &quot;expected&quot;: str(getattr(item, &quot;expected&quot;, &quot;&quot;)),
+    }
+
+
+def validate_target(target: Any) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Validate and normalize the BuildSegmentInput target descriptor.&quot;&quot;&quot;
+    if not isinstance(target, Mapping):
+        raise ValueError(&quot;target must be a JSON object&quot;)
+
+    kind = target.get(&quot;kind&quot;)
+    if kind not in VALID_TARGET_KINDS:
+        raise ValueError(f&quot;target.kind must be one of {sorted(VALID_TARGET_KINDS)}, got {kind!r}&quot;)
+
+    required_abs = (&quot;repo&quot;, &quot;integration_worktree&quot;, &quot;worktree_root&quot;)
+    normalized: dict[str, Any] = {&quot;kind&quot;: str(kind)}
+    for key in required_abs:
+        val = target.get(key)
+        if not isinstance(val, str) or not val.strip() or not Path(val).is_absolute():
+            raise ValueError(f&quot;target.{key} must be an absolute path string&quot;)
+        normalized[key] = val.strip()
+
+    integration_branch = target.get(&quot;integration_branch&quot;)
+    if not isinstance(integration_branch, str) or not integration_branch.strip():
+        raise ValueError(&quot;target.integration_branch must be a non-empty string&quot;)
+    normalized[&quot;integration_branch&quot;] = integration_branch.strip()
+
+    prefix = target.get(&quot;task_branch_prefix&quot;)
+    if (
+        not isinstance(prefix, str)
+        or not prefix.strip()
+        or prefix.startswith(&quot;/&quot;)
+        or &quot;..&quot; in Path(prefix).parts
+    ):
+        raise ValueError(&quot;target.task_branch_prefix must be a safe non-empty relative branch prefix&quot;)
+    normalized[&quot;task_branch_prefix&quot;] = prefix.strip()
+    return normalized
+
+
+def topological_task_order(tasks: list[dict[str, Any]]) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;Order plan tasks by dependency order, breaking ties deterministically by plan order.&quot;&quot;&quot;
+    by_id: dict[str, dict[str, Any]] = {}
+    order_index: dict[str, int] = {}
+    for idx, task in enumerate(tasks):
+        tid = str(task[&quot;id&quot;])
+        if tid in by_id:
+            raise ValueError(f&quot;Duplicate task id in plan: {tid!r}&quot;)
+        by_id[tid] = task
+        order_index[tid] = idx
+
+    in_degree: dict[str, int] = {tid: 0 for tid in by_id}
+    dependents: dict[str, list[str]] = {tid: [] for tid in by_id}
+    for task in tasks:
+        tid = str(task[&quot;id&quot;])
+        for dep in task.get(&quot;depends_on&quot;, []):
+            if dep not in by_id:
+                raise ValueError(f&quot;Task {tid!r} depends on unknown task {dep!r}&quot;)
+            in_degree[tid] += 1
+            dependents[dep].append(tid)
+
+    ordered: list[dict[str, Any]] = []
+    ready = sorted([tid for tid, deg in in_degree.items() if deg == 0], key=lambda t: order_index[t])
+    while ready:
+        tid = ready.pop(0)
+        ordered.append(by_id[tid])
+        for child in dependents[tid]:
+            in_degree[child] -= 1
+            if in_degree[child] == 0:
+                ready.append(child)
+        ready.sort(key=lambda t: order_index[t])
+
+    if len(ordered) != len(tasks):
+        raise ValueError(&quot;Cyclic task dependencies in plan&quot;)
+    return ordered
+
+
+def build_check_env(worktree: Path, rel_paths: list[str]) -&gt; dict[str, str]:
+    &quot;&quot;&quot;Return a subprocess environment with relative `path` dirs prepended to PATH.&quot;&quot;&quot;
+    env = dict(os.environ)
+    if not rel_paths:
+        return env
+    wt = worktree.resolve()
+    prefixes: list[str] = []
+    for raw in rel_paths:
+        p = Path(raw)
+        if not isinstance(raw, str) or not raw.strip() or p.is_absolute() or &quot;..&quot; in p.parts:
+            raise ValueError(f&quot;Invalid relative path entry for PATH prefix: {raw!r}&quot;)
+        resolved = (wt / p).resolve()
+        try:
+            resolved.relative_to(wt)
+        except ValueError as exc:
+            raise ValueError(f&quot;PATH entry {raw!r} escapes worktree {wt}&quot;) from exc
+        prefixes.append(str(resolved))
+    existing = env.get(&quot;PATH&quot;, &quot;&quot;)
+    env[&quot;PATH&quot;] = os.pathsep.join([*prefixes, existing]) if existing else os.pathsep.join(prefixes)
+    return env
+
+
+def _fail_fast(exc: Exception) -&gt; None:
+    if activity.in_activity():
+        raise ApplicationError(str(exc), type=type(exc).__name__, non_retryable=True) from exc
+    raise exc
+
+
+async def run_prepare(state: BuildSegmentState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Validate plan, load cited acceptance criteria at plan SHA, and record base commit.&quot;&quot;&quot;
+    from productforge import acceptance as pf_acceptance
+    from productforge import plan as pf_plan
+
+    plan_error_cls = getattr(pf_plan, &quot;PlanError&quot;, ValueError)
+    acceptance_error_cls = getattr(pf_acceptance, &quot;AcceptanceError&quot;, ValueError)
+    try:
+        project = validate_project_id(state[&quot;project&quot;])
+        target = validate_target(state[&quot;target&quot;])
+        normalized_plan = pf_plan.validate_plan(state[&quot;plan&quot;])
+        if normalized_plan.get(&quot;project&quot;) != project:
+            raise ValueError(
+                f&quot;Plan project {normalized_plan.get(&#x27;project&#x27;)!r} does not match workflow project {project!r}&quot;
+            )
+        sha = pf_plan.spec_sha(normalized_plan)
+
+        specs_repo = Path(state[&quot;specs_repo&quot;])
+        if not specs_repo.is_dir():
+            raise FileNotFoundError(f&quot;Specs repository does not exist: {specs_repo}&quot;)
+        repo_path = Path(target[&quot;repo&quot;])
+        if not repo_path.is_dir():
+            raise FileNotFoundError(f&quot;Target repository does not exist: {repo_path}&quot;)
+        integration_wt = Path(target[&quot;integration_worktree&quot;])
+        if not integration_wt.is_dir():
+            raise FileNotFoundError(f&quot;Integration worktree does not exist: {integration_wt}&quot;)
+
+        actual_branch = await current_branch(integration_wt)
+        if actual_branch != target[&quot;integration_branch&quot;]:
+            raise ValueError(
+                f&quot;Integration worktree {integration_wt} is on branch {actual_branch!r}, &quot;
+                f&quot;expected {target[&#x27;integration_branch&#x27;]!r}&quot;
+            )
+
+        spec_files = pf_acceptance.load_spec_files(specs_repo, sha, project)
+        all_criteria = pf_acceptance.parse_acceptance(spec_files)
+        cited_raw = pf_acceptance.cited(normalized_plan, all_criteria)
+        cited_dict = {str(ac_id): _criterion_to_dict(c) for ac_id, c in cited_raw.items()}
+        sections = pf_acceptance.requirement_sections(
+            spec_files, [req for task in normalized_plan[&quot;tasks&quot;] for req in task[&quot;req&quot;]]
+        )
+
+        # Preserve deterministic plan citation order for evaluation and reporting.
+        criteria_order: list[str] = []
+        seen: set[str] = set()
+        for task in normalized_plan[&quot;tasks&quot;]:
+            for ac_id in task.get(&quot;ac&quot;, []):
+                if ac_id in cited_dict and ac_id not in seen:
+                    seen.add(ac_id)
+                    criteria_order.append(ac_id)
+        for ac_id in sorted(cited_dict):
+            if ac_id not in seen:
+                seen.add(ac_id)
+                criteria_order.append(ac_id)
+
+        base_commit = await head_commit(integration_wt)
+        total_steps = 6 if len(normalized_plan[&quot;tasks&quot;]) &gt; 1 else 5
+        return {
+            &quot;plan&quot;: normalized_plan,
+            &quot;target&quot;: target,
+            &quot;segment&quot;: int(normalized_plan[&quot;segment&quot;]),
+            &quot;spec_sha&quot;: sha,
+            &quot;requirement_sections&quot;: sections,
+            &quot;criteria&quot;: cited_dict,
+            &quot;criteria_order&quot;: criteria_order,
+            &quot;base_commit&quot;: base_commit,
+            &quot;integration_head&quot;: base_commit,
+            &quot;total_steps&quot;: total_steps,
+        }
+    except (plan_error_cls, acceptance_error_cls, ValueError, KeyError, FileNotFoundError) as exc:
+        _fail_fast(exc)
+        raise  # pragma: no cover
+
+
+async def prepare_node(state: BuildSegmentState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for build_segment `prepare`.&quot;&quot;&quot;
+    return await run_prepare(state)
+
+
+async def run_worker_task(
+    params: RunWorkerTaskInput,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Create/reconcile the task worktree, run its pi-worker pane, and verify branch commits/scope.&quot;&quot;&quot;
+    project = validate_project_id(params.project)
+    task = params.task
+    task_id = str(task[&quot;id&quot;])
+    executor = str(task[&quot;executor&quot;])
+    branch = f&quot;{params.target[&#x27;task_branch_prefix&#x27;]}{task_id.lower()}&quot;
+    task_worktree = Path(params.target[&quot;worktree_root&quot;]) / branch
+
+    await ensure_task_worktree(
+        repo=params.target[&quot;repo&quot;],
+        branch=branch,
+        worktree=task_worktree,
+        base_commit=params.base_commit,
+    )
+
+    r_dir = state_run_dir(params.workflow_id, root=root)
+    res_dir = state_results_dir(params.workflow_id, root=root)
+    node_name = f&quot;worker-{task_id}&quot;
+    result_path = res_dir / f&quot;{node_name}_r{params.segment}.json&quot;
+
+    preparation = await prepare_task_dependencies(
+        task_worktree, params.base_commit, params.dependency_branches
+    )
+    if not preparation[&quot;ok&quot;]:
+        return {
+            &quot;task_id&quot;: task_id,
+            &quot;executor&quot;: executor,
+            &quot;branch&quot;: branch,
+            &quot;worktree&quot;: str(task_worktree.resolve()),
+            &quot;base_commit&quot;: params.base_commit,
+            &quot;start_commit&quot;: None,
+            &quot;branch_head&quot;: await head_commit(task_worktree),
+            &quot;failed&quot;: True,
+            &quot;dependency_error&quot;: preparation[&quot;error&quot;],
+            &quot;conflicted_files&quot;: preparation[&quot;conflicted_files&quot;],
+            &quot;commits&quot;: [],
+            &quot;claimed_commits&quot;: [],
+            &quot;commit_violations&quot;: [],
+            &quot;changed_paths&quot;: [],
+            &quot;scope_violations&quot;: [],
+            &quot;checks&quot;: [],
+            &quot;needs_spec&quot;: False,
+            &quot;questions&quot;: [],
+            &quot;summary&quot;: &quot;선행 작업의 변경 사항이 충돌해 구현을 시작하지 못했습니다.&quot;,
+            &quot;result_path&quot;: str(result_path),
+        }
+    start_commit = str(preparation[&quot;start_commit&quot;])
+
+    criteria_json = json.dumps(params.criteria, indent=2, ensure_ascii=False)
+    scope_json = json.dumps(list(task.get(&quot;scope&quot;, [])), indent=2)
+    path_note = (
+        f&quot;- Extra PATH prefixes (relative to worktree): `{json.dumps(params.path)}`&quot;
+        if params.path
+        else &quot;- Extra PATH prefixes: none&quot;
+    )
+    requirement_context = _requirement_context(
+        params.requirement_sections, task[&quot;req&quot;], params.spec_sha,
+        r_dir, node_name, params.segment,
+    )
+
+    prompt = f&quot;&quot;&quot;# Task: Implement {task_id} ({project}, Segment {params.segment})
+
+You are acting as `{executor}` implementing task `{task_id}` in ProductForge&#x27;s automated `build_segment` workflow.
+
+## Workspace and Git Constraints
+- Task worktree (cwd): `{task_worktree}`
+- Task branch: `{branch}` (start commit after dependency merges: `{start_commit}`)
+- Specification commit: `Specs@{params.spec_sha}`
+- Allowed edit scope (relative paths; trailing `/` marks a directory):
+```json
+{scope_json}
+```
+- Edit ONLY files inside the allowed scope above. The ONLY file you may write outside the worktree is the JSON result file at `{result_path}`.
+- Commit your work on `{branch}` using explicit file paths (`git add -- &lt;paths&gt;` then `git commit -m &quot;...&quot;`). NEVER use `git add -A`, `git add .`, `git add -u`, or `git commit -a`.
+- NEVER push, merge, rebase, switch branches, or launch subagents/extra terminals.
+
+## Goal
+{task[&quot;goal&quot;]}
+
+## Requirements &amp; Cited Acceptance Criteria
+- Requirements: {&quot;, &quot;.join(task.get(&quot;req&quot;, []))}
+- Acceptance Criteria: {&quot;, &quot;.join(task.get(&quot;ac&quot;, []))}
+```json
+{criteria_json}
+```
+
+{requirement_context}
+
+## Required Check
+- Command: `{task[&quot;check&quot;]}`
+{path_note}
+- Run the check command before committing and record its command and integer `exit_code` in `&quot;checks&quot;`.
+
+## Deliverables
+1. Implement the goal cleanly within scope, run checks, and commit your changes on `{branch}` (at least one commit unless `&quot;needs_spec&quot;: true`).
+2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(&quot;worker&quot;)}
+```
+
+- {_KOREAN_SUMMARY_RULE}
+- List every commit SHA you created on `{branch}` in `&quot;commits&quot;`.
+- Set `&quot;needs_spec&quot;: false` and `&quot;questions&quot;: []` unless a genuine specification defect or ambiguity blocks implementation; if `&quot;needs_spec&quot;: true`, include at least one blocking question with `&quot;raised_by&quot;: &quot;{executor}&quot;`.
+After committing and writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+
+    res = await run_interactive_node(
+        role=executor,
+        node=node_name,
+        prompt=prompt,
+        result_path=result_path,
+        workflow_id=params.workflow_id,
+        round_num=params.segment,
+        cwd=task_worktree,
+        run_dir=r_dir,
+        project=project,
+        hc=hc,
+    )
+
+    needs_spec = bool(res[&quot;needs_spec&quot;])
+    new_questions = _normalize_questions(res.get(&quot;questions&quot;, []), executor)
+
+    if needs_spec:
+        branch_head = await head_commit(task_worktree)
+        verified_commits: list[str] = []
+        commit_violations: list[str] = []
+        changed_paths: list[str] = []
+        scope_violations: list[str] = []
+    else:
+        git_check = await verify_task_branch(
+            task_worktree,
+            base_commit=start_commit,
+            claimed_commits=list(res[&quot;commits&quot;]),
+            scope=list(task.get(&quot;scope&quot;, [])),
+        )
+        branch_head = git_check[&quot;branch_head&quot;]
+        verified_commits = git_check[&quot;verified_commits&quot;]
+        commit_violations = git_check[&quot;missing_commits&quot;]
+        changed_paths = git_check[&quot;changed_paths&quot;]
+        scope_violations = git_check[&quot;scope_violations&quot;]
+
+    return {
+        &quot;task_id&quot;: task_id,
+        &quot;executor&quot;: executor,
+        &quot;branch&quot;: branch,
+        &quot;worktree&quot;: str(task_worktree.resolve()),
+        &quot;base_commit&quot;: params.base_commit,
+        &quot;start_commit&quot;: start_commit,
+        &quot;branch_head&quot;: branch_head,
+        &quot;commits&quot;: verified_commits if not needs_spec else list(res[&quot;commits&quot;]),
+        &quot;claimed_commits&quot;: list(res[&quot;commits&quot;]),
+        &quot;commit_violations&quot;: commit_violations,
+        &quot;changed_paths&quot;: changed_paths,
+        &quot;scope_violations&quot;: scope_violations,
+        &quot;checks&quot;: list(res[&quot;checks&quot;]),
+        &quot;needs_spec&quot;: needs_spec,
+        &quot;questions&quot;: new_questions,
+        &quot;summary&quot;: res[&quot;summary&quot;],
+        &quot;result_path&quot;: str(result_path),
+    }
+
+
+@activity.defn(name=&quot;run_worker_task&quot;)
+async def run_worker_task_activity(params: RunWorkerTaskInput) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Temporal Activity entrypoint for running one task worktree + pi-worker pane.&quot;&quot;&quot;
+    return await run_worker_task(params)
+
+
+async def run_integrate(
+    state: BuildSegmentState,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Merge task branches in dependency order (--no-ff); resolve conflicts via pi-worker-medium.&quot;&quot;&quot;
+    wf_id = state[&quot;workflow_id&quot;]
+    project = validate_project_id(state[&quot;project&quot;])
+    segment = int(state[&quot;segment&quot;])
+    integration_wt = Path(state[&quot;target&quot;][&quot;integration_worktree&quot;])
+    r_dir = state_run_dir(wf_id, root=root)
+    res_dir = state_results_dir(wf_id, root=root)
+
+    ordered_tasks = topological_task_order(state[&quot;plan&quot;][&quot;tasks&quot;])
+    merged_tasks: list[dict[str, Any]] = []
+    findings = list(state.get(&quot;findings&quot;, []))
+    questions = list(state.get(&quot;questions&quot;, []))
+    conflicts = 0
+    last_summary = &quot;&quot;
+
+    for idx, task in enumerate(ordered_tasks, start=1):
+        tid = str(task[&quot;id&quot;])
+        task_rec = state[&quot;tasks&quot;][tid]
+        branch = str(task_rec[&quot;branch&quot;])
+        merge_msg = f&quot;build({project}): merge {tid} (segment {segment})&quot;
+        _heartbeat({&quot;stage&quot;: &quot;integrate&quot;, &quot;task&quot;: tid, &quot;index&quot;: idx, &quot;total&quot;: len(ordered_tasks)})
+
+        merge_res = await merge_task_branch(integration_wt, branch, message=merge_msg)
+        if merge_res[&quot;merged&quot;]:
+            merged_tasks.append(
+                {
+                    &quot;task_id&quot;: tid,
+                    &quot;branch&quot;: branch,
+                    &quot;conflict&quot;: False,
+                    &quot;resolved&quot;: True,
+                    &quot;already_merged&quot;: bool(merge_res[&quot;already_merged&quot;]),
+                    &quot;commit&quot;: str(merge_res[&quot;commit&quot;]),
+                }
+            )
+            continue
+
+        # Merge conflict: leave the merge in progress and launch pi-worker-medium (node `integrate`).
+        conflicts += 1
+        conflicted_files = list(merge_res[&quot;conflicted_files&quot;])
+        result_path = res_dir / f&quot;integrate_r{idx}.json&quot;
+        req_id = str(task[&quot;req&quot;][0]) if task.get(&quot;req&quot;) else &quot;REQ-1&quot;
+
+        prompt = f&quot;&quot;&quot;# Task: Resolve Merge Conflict ({project}, Segment {segment}, Task {tid})
+
+You are acting as `pi-worker-medium` resolving a Git merge conflict during ProductForge&#x27;s `integrate` step.
+
+## Workspace State
+- Integration worktree (cwd): `{integration_wt}`
+- Integration branch: `{state[&quot;target&quot;][&quot;integration_branch&quot;]}`
+- Merging task branch: `{branch}` (task `{tid}`)
+- Task goal: {task[&quot;goal&quot;]}
+- Conflicted files:
+```json
+{json.dumps(conflicted_files, indent=2)}
+```
+
+## Rules
+- The merge is currently IN PROGRESS in `{integration_wt}`.
+- Resolve all conflict markers preserving the intended behavior of both already-merged tasks and `{tid}`.
+- Stage resolved files with explicit `git add -- &lt;paths&gt;` (NEVER `git add -A`, `git add .`, `git add -u`, or `git commit -a`) and complete the merge commit (`git commit --no-edit` or `git commit -m &quot;{merge_msg}&quot;`).
+- Do NOT run `git push`, `git rebase`, or modify branches outside `{integration_wt}`.
+- If the conflict cannot be cleanly resolved, do NOT fake a commit; set `&quot;resolved&quot;: false`, list `&quot;unresolved_files&quot;`, and explain clearly (the orchestrator will abort the merge cleanly).
+- If the conflict reveals a specification contradiction, set `&quot;needs_spec&quot;: true` and include at least one blocking question in `&quot;questions&quot;`.
+
+## Deliverables
+Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(&quot;integrate&quot;)}
+```
+
+- {_KOREAN_SUMMARY_RULE}
+- When `&quot;resolved&quot;: true`, set `&quot;commit&quot;` to the completed merge commit SHA and `&quot;unresolved_files&quot;: []`.
+After resolving/committing (or concluding unresolved) and writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+
+        res = await run_interactive_node(
+            role=&quot;pi-worker-medium&quot;,
+            node=&quot;integrate&quot;,
+            prompt=prompt,
+            result_path=result_path,
+            workflow_id=wf_id,
+            round_num=idx,
+            cwd=integration_wt,
+            run_dir=r_dir,
+            project=project,
+            hc=hc,
+        )
+        last_summary = str(res[&quot;summary&quot;])
+        new_questions = _normalize_questions(res.get(&quot;questions&quot;, []), &quot;pi-worker-medium&quot;)
+
+        if res[&quot;needs_spec&quot;]:
+            await abort_merge(integration_wt)
+            questions.extend(new_questions)
+            return {
+                &quot;integrate_ok&quot;: False,
+                &quot;integrate_summary&quot;: last_summary,
+                &quot;integrate_conflicts&quot;: conflicts,
+                &quot;integration_head&quot;: await head_commit(integration_wt),
+                &quot;merged_tasks&quot;: merged_tasks,
+                &quot;findings&quot;: findings,
+                &quot;questions&quot;: questions,
+                &quot;needs_spec&quot;: True,
+                &quot;summary&quot;: last_summary,
+            }
+
+        resolved_ok = False
+        if res[&quot;resolved&quot;]:
+            still_merging = await has_merge_in_progress(integration_wt)
+            clean = await is_worktree_clean(integration_wt)
+            merged_in = await is_ancestor(integration_wt, str(merge_res[&quot;branch_head&quot;]), &quot;HEAD&quot;)
+            resolved_ok = (not still_merging) and clean and merged_in
+
+        if resolved_ok:
+            merged_tasks.append(
+                {
+                    &quot;task_id&quot;: tid,
+                    &quot;branch&quot;: branch,
+                    &quot;conflict&quot;: True,
+                    &quot;resolved&quot;: True,
+                    &quot;already_merged&quot;: False,
+                    &quot;commit&quot;: await head_commit(integration_wt),
+                }
+            )
+            continue
+
+        # Unresolved conflict: abort merge cleanly and route to remaining_work.
+        await abort_merge(integration_wt)
+        unresolved_list = list(res.get(&quot;unresolved_files&quot;) or conflicted_files)
+        findings.append(
+            {
+                &quot;severity&quot;: &quot;high&quot;,
+                &quot;requirement&quot;: req_id,
+                &quot;text&quot;: f&quot;Unresolved merge conflict integrating {tid} ({branch}): {&#x27;, &#x27;.join(unresolved_list)}&quot;,
+            }
+        )
+        return {
+            &quot;integrate_ok&quot;: False,
+            &quot;integrate_summary&quot;: last_summary,
+            &quot;integrate_conflicts&quot;: conflicts,
+            &quot;integration_head&quot;: await head_commit(integration_wt),
+            &quot;merged_tasks&quot;: merged_tasks,
+            &quot;findings&quot;: findings,
+            &quot;questions&quot;: questions,
+            &quot;needs_spec&quot;: False,
+            &quot;summary&quot;: last_summary,
+        }
+
+    out: dict[str, Any] = {
+        &quot;integrate_ok&quot;: True,
+        &quot;integrate_summary&quot;: last_summary,
+        &quot;integrate_conflicts&quot;: conflicts,
+        &quot;integration_head&quot;: await head_commit(integration_wt),
+        &quot;merged_tasks&quot;: merged_tasks,
+        &quot;findings&quot;: findings,
+        &quot;questions&quot;: questions,
+        &quot;needs_spec&quot;: bool(state.get(&quot;needs_spec&quot;, False)),
+    }
+    if last_summary:
+        out[&quot;summary&quot;] = last_summary
+    return out
+
+
+async def integrate_node(state: BuildSegmentState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for `integrate`.&quot;&quot;&quot;
+    return await run_integrate(state)
+
+
+async def _run_shell_check(
+    *,
+    worktree: Path,
+    command: str,
+    env: dict[str, str],
+    timeout: float,
+) -&gt; dict[str, Any]:
+    proc = await asyncio.create_subprocess_exec(
+        &quot;bash&quot;,
+        &quot;-c&quot;,
+        command,
+        cwd=str(worktree),
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    timed_out = False
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        exit_code = proc.returncode if proc.returncode is not None else -1
+    except TimeoutError:
+        timed_out = True
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        stdout_b, stderr_b = await proc.communicate()
+        exit_code = 124
+
+    stdout_text = stdout_b.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;)
+    stderr_text = stderr_b.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;)
+    return {
+        &quot;command&quot;: command,
+        &quot;exit_code&quot;: int(exit_code),
+        &quot;stdout_tail&quot;: stdout_text[-TAIL_MAX_CHARS:],
+        &quot;stderr_tail&quot;: stderr_text[-TAIL_MAX_CHARS:],
+        &quot;timed_out&quot;: timed_out,
+    }
+
+
+async def run_checks(
+    state: BuildSegmentState,
+    *,
+    timeout: float = CHECK_TIMEOUT_SECS,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Run each task `check` and the plan `check` in the integration worktree.&quot;&quot;&quot;
+    integration_wt = Path(state[&quot;target&quot;][&quot;integration_worktree&quot;])
+    plan = state[&quot;plan&quot;]
+    env = build_check_env(integration_wt, list(plan.get(&quot;path&quot;, [])))
+
+    commands: list[tuple[str, str]] = [
+        (str(task[&quot;id&quot;]), str(task[&quot;check&quot;])) for task in plan[&quot;tasks&quot;]
+    ]
+    plan_check = plan.get(&quot;check&quot;)
+    if isinstance(plan_check, str) and plan_check.strip():
+        commands.append((&quot;plan&quot;, plan_check.strip()))
+
+    results: list[dict[str, Any]] = []
+    for idx, (label, cmd) in enumerate(commands, start=1):
+        _heartbeat({&quot;stage&quot;: &quot;checks&quot;, &quot;scope&quot;: label, &quot;index&quot;: idx, &quot;total&quot;: len(commands)})
+        res = await _run_shell_check(
+            worktree=integration_wt,
+            command=cmd,
+            env=env,
+            timeout=timeout,
+        )
+        results.append({&quot;scope&quot;: label, **res})
+
+    return {
+        &quot;checks&quot;: results,
+        &quot;checks_passed&quot;: all(r[&quot;exit_code&quot;] == 0 for r in results),
+    }
+
+
+async def checks_node(state: BuildSegmentState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for `checks`.&quot;&quot;&quot;
+    return await run_checks(state)
+
+
+async def run_task_review(
+    params: RunTaskReviewInput,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Run Sonnet (`round_reviewer`) to review one task&#x27;s diff against criteria and scope.&quot;&quot;&quot;
+    project = validate_project_id(params.project)
+    task = params.task
+    task_id = str(task[&quot;id&quot;])
+    integration_wt = Path(params.integration_worktree)
+    r_dir = state_run_dir(params.workflow_id, root=root)
+    res_dir = state_results_dir(params.workflow_id, root=root)
+    node_name = f&quot;task_review-{task_id}&quot;
+    result_path = res_dir / f&quot;{node_name}_r{params.segment}.json&quot;
+
+    diff_source = Path(str(params.task_result.get(&quot;worktree&quot;) or integration_wt))
+    if not diff_source.is_dir():
+        diff_source = integration_wt
+    head_ref = str(params.task_result.get(&quot;branch_head&quot;) or &quot;HEAD&quot;)
+    start_commit = str(params.task_result.get(&quot;start_commit&quot;) or params.base_commit)
+    diff_text = await diff_between(diff_source, start_commit, head_ref)
+    diff_file = r_dir / f&quot;diff_{task_id}_r{params.segment}.patch&quot;
+    diff_file.parent.mkdir(parents=True, exist_ok=True)
+    diff_file.write_text(diff_text, encoding=&quot;utf-8&quot;)
+    diff_excerpt = (
+        diff_text[:DIFF_PROMPT_EXCERPT_CHARS] + &quot;\n...[truncated; see patch file]&quot;
+        if len(diff_text) &gt; DIFF_PROMPT_EXCERPT_CHARS
+        else diff_text
+    )
+
+    task_checks = [c for c in params.checks if c.get(&quot;scope&quot;) in (task_id, &quot;plan&quot;)]
+    requirement_context = _requirement_context(
+        params.requirement_sections, task[&quot;req&quot;], params.spec_sha,
+        r_dir, node_name, params.segment,
+    )
+    prompt = f&quot;&quot;&quot;# Task: Build Task Review ({project}, Segment {params.segment}, Task {task_id})
+
+You are acting as `round_reviewer` (Sonnet) reviewing task `{task_id}` against its acceptance criteria and allowed scope.
+
+## Scope and Constraints
+- Integration worktree (READ-ONLY): `{integration_wt}`
+- Full task diff file: `{diff_file}`
+- Specification commit: `Specs@{params.spec_sha}`
+- Do NOT edit any files in `{integration_wt}`.
+- The ONLY file you may write is the JSON result file at `{result_path}`.
+- Do NOT run git write commands or launch subagents/extra terminals.
+
+## Task Specification
+- Goal: {task[&quot;goal&quot;]}
+- Requirements: {&quot;, &quot;.join(task.get(&quot;req&quot;, []))}
+- Acceptance criteria:
+```json
+{json.dumps(params.criteria, indent=2, ensure_ascii=False)}
+```
+- Allowed scope: `{json.dumps(task.get(&quot;scope&quot;, []))}`
+- Changed paths: `{json.dumps(params.task_result.get(&quot;changed_paths&quot;, []))}`
+- Recorded scope violations: `{json.dumps(params.task_result.get(&quot;scope_violations&quot;, []))}`
+- Recorded commit violations: `{json.dumps(params.task_result.get(&quot;commit_violations&quot;, []))}`
+
+{requirement_context}
+
+## Check Results
+```json
+{json.dumps(task_checks, indent=2, ensure_ascii=False)}
+```
+
+## Task Diff Excerpt
+```diff
+{diff_excerpt}
+```
+
+## Deliverables
+Review correctness, completeness against the acceptance criteria, check results, and scope compliance (flagging unacceptable scope/commit violations).
+Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(&quot;build_review&quot;)}
+```
+
+- {_KOREAN_SUMMARY_RULE}
+- Use `&quot;verdict&quot;: &quot;pass&quot;` ONLY when the implementation satisfies its criteria and scope without high-severity defects; otherwise use `&quot;verdict&quot;: &quot;fail&quot;` with concrete `&quot;findings&quot;`.
+- Set `&quot;needs_spec&quot;: false` and `&quot;questions&quot;: []` unless a specification defect or ambiguity blocks judging correctness (if true, include at least one blocking question with `&quot;raised_by&quot;: &quot;round_reviewer&quot;`).
+After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+
+    res = await run_interactive_node(
+        role=&quot;round_reviewer&quot;,
+        node=node_name,
+        prompt=prompt,
+        result_path=result_path,
+        workflow_id=params.workflow_id,
+        round_num=params.segment,
+        cwd=integration_wt,
+        run_dir=r_dir,
+        project=project,
+        hc=hc,
+    )
+    return {
+        &quot;task_id&quot;: task_id,
+        &quot;verdict&quot;: str(res[&quot;verdict&quot;]),
+        &quot;findings&quot;: list(res[&quot;findings&quot;]),
+        &quot;needs_spec&quot;: bool(res[&quot;needs_spec&quot;]),
+        &quot;questions&quot;: _normalize_questions(res.get(&quot;questions&quot;, []), &quot;round_reviewer&quot;),
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;result_path&quot;: str(result_path),
+    }
+
+
+@activity.defn(name=&quot;run_task_review&quot;)
+async def run_task_review_activity(params: RunTaskReviewInput) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Temporal Activity entrypoint for per-task Sonnet review.&quot;&quot;&quot;
+    return await run_task_review(params)
+
+
+async def run_build_macro_review(
+    state: BuildSegmentState,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Run Opus (`macro_reviewer`) on the integrated build diff across multiple tasks.&quot;&quot;&quot;
+    wf_id = state[&quot;workflow_id&quot;]
+    project = validate_project_id(state[&quot;project&quot;])
+    segment = int(state[&quot;segment&quot;])
+    integration_wt = Path(state[&quot;target&quot;][&quot;integration_worktree&quot;])
+    r_dir = state_run_dir(wf_id, root=root)
+    res_dir = state_results_dir(wf_id, root=root)
+    result_path = res_dir / f&quot;build_macro_review_r{segment}.json&quot;
+
+    diff_text = await diff_between(integration_wt, state[&quot;base_commit&quot;], state[&quot;integration_head&quot;])
+    diff_file = r_dir / f&quot;diff_integrated_r{segment}.patch&quot;
+    diff_file.parent.mkdir(parents=True, exist_ok=True)
+    diff_file.write_text(diff_text, encoding=&quot;utf-8&quot;)
+    diff_excerpt = (
+        diff_text[:DIFF_PROMPT_EXCERPT_CHARS] + &quot;\n...[truncated; see patch file]&quot;
+        if len(diff_text) &gt; DIFF_PROMPT_EXCERPT_CHARS
+        else diff_text
+    )
+
+    task_summaries = {
+        tid: {
+            &quot;changed_paths&quot;: rec.get(&quot;changed_paths&quot;, []),
+            &quot;scope_violations&quot;: rec.get(&quot;scope_violations&quot;, []),
+            &quot;commit_violations&quot;: rec.get(&quot;commit_violations&quot;, []),
+            &quot;review_verdict&quot;: state[&quot;task_reviews&quot;].get(tid, {}).get(&quot;verdict&quot;),
+            &quot;review_findings&quot;: state[&quot;task_reviews&quot;].get(tid, {}).get(&quot;findings&quot;, []),
+        }
+        for tid, rec in state[&quot;tasks&quot;].items()
+    }
+    requirement_context = _requirement_context(
+        state[&quot;requirement_sections&quot;],
+        [req for task in state[&quot;plan&quot;][&quot;tasks&quot;] for req in task[&quot;req&quot;]],
+        state[&quot;spec_sha&quot;], r_dir, &quot;build_macro_review&quot;, segment,
+    )
+
+    prompt = f&quot;&quot;&quot;# Task: Integrated Build Macro Review ({project}, Segment {segment})
+
+You are acting as `macro_reviewer` (Opus) reviewing the integrated diff across all tasks in segment {segment}.
+
+## Scope and Constraints
+- Integration worktree (READ-ONLY): `{integration_wt}`
+- Integrated commit range: `{state[&quot;base_commit&quot;]}..{state[&quot;integration_head&quot;]}`
+- Full integrated diff file: `{diff_file}`
+- Specification commit: `Specs@{state[&quot;spec_sha&quot;]}`
+- Do NOT edit any files in `{integration_wt}`.
+- The ONLY file you may write is the JSON result file at `{result_path}`.
+- Do NOT run git write commands or launch subagents/extra terminals.
+
+## Cited Acceptance Criteria
+```json
+{json.dumps([state[&quot;criteria&quot;][ac] for ac in state[&quot;criteria_order&quot;]], indent=2, ensure_ascii=False)}
+```
+
+{requirement_context}
+
+## Task Summaries &amp; Per-Task Reviews
+```json
+{json.dumps(task_summaries, indent=2, ensure_ascii=False)}
+```
+
+## Integrated Check Results
+```json
+{json.dumps(state[&quot;checks&quot;], indent=2, ensure_ascii=False)}
+```
+
+## Integrated Diff Excerpt
+```diff
+{diff_excerpt}
+```
+
+## Deliverables
+Review cross-task coherence, integration correctness, regressions, and full coverage of cited criteria.
+Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(&quot;build_review&quot;)}
+```
+
+- {_KOREAN_SUMMARY_RULE}
+- Use `&quot;verdict&quot;: &quot;pass&quot;` ONLY when the integrated change is coherent and ready; otherwise `&quot;verdict&quot;: &quot;fail&quot;` with concrete `&quot;findings&quot;`.
+- Set `&quot;needs_spec&quot;: false` and `&quot;questions&quot;: []` unless a genuine specification contradiction or gap blocks acceptance (if true, include at least one blocking question with `&quot;raised_by&quot;: &quot;macro_reviewer&quot;`).
+After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+
+    res = await run_interactive_node(
+        role=&quot;macro_reviewer&quot;,
+        node=&quot;build_macro_review&quot;,
+        prompt=prompt,
+        result_path=result_path,
+        workflow_id=wf_id,
+        round_num=segment,
+        cwd=integration_wt,
+        run_dir=r_dir,
+        project=project,
+        hc=hc,
+    )
+    new_findings = list(res[&quot;findings&quot;])
+    new_questions = _normalize_questions(res.get(&quot;questions&quot;, []), &quot;macro_reviewer&quot;)
+    needs_spec = bool(res[&quot;needs_spec&quot;])
+    macro_record = {
+        &quot;verdict&quot;: str(res[&quot;verdict&quot;]),
+        &quot;findings&quot;: new_findings,
+        &quot;needs_spec&quot;: needs_spec,
+        &quot;questions&quot;: new_questions,
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;result_path&quot;: str(result_path),
+    }
+    return {
+        &quot;macro_review&quot;: macro_record,
+        &quot;findings&quot;: [*state.get(&quot;findings&quot;, []), *new_findings],
+        &quot;questions&quot;: [*state.get(&quot;questions&quot;, []), *new_questions],
+        &quot;needs_spec&quot;: bool(state.get(&quot;needs_spec&quot;, False)) or needs_spec,
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+    }
+
+
+async def build_macro_review_node(state: BuildSegmentState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for integrated build `macro_review`.&quot;&quot;&quot;
+    return await run_build_macro_review(state)
+
+
+async def run_eval_review(
+    params: EvalReviewInput,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Run one Sonnet pane (`eval_review`) to judge unsettled/observable acceptance criteria.&quot;&quot;&quot;
+    project = validate_project_id(params.project)
+    worktree = Path(params.worktree)
+    r_dir = state_run_dir(params.workflow_id, root=root)
+    res_dir = state_results_dir(params.workflow_id, root=root)
+    result_path = res_dir / f&quot;eval_review_r{params.segment}.json&quot;
+
+    bundle = [
+        {
+            &quot;ac&quot;: item.get(&quot;ac&quot;),
+            &quot;criterion&quot;: params.criteria.get(str(item.get(&quot;ac&quot;)), {}),
+            &quot;evaluation&quot;: item,
+        }
+        for item in params.pending
+    ]
+    requirement_context = _requirement_context(
+        params.requirement_sections,
+        [str(params.criteria[str(item[&quot;ac&quot;])][&quot;req&quot;]) for item in params.pending],
+        params.spec_sha, r_dir, &quot;eval_review&quot;, params.segment,
+    )
+
+    prompt = f&quot;&quot;&quot;# Task: Acceptance Criteria Evaluation Review ({project}, Segment {params.segment})
+
+You are acting as `round_reviewer` (Sonnet) judging unsettled or observable acceptance criteria using the evidence files and the integrated worktree.
+
+## Scope and Constraints
+- Integration worktree (READ-ONLY): `{worktree}`
+- Do NOT edit any files in `{worktree}`.
+- The ONLY file you may write is the JSON result file at `{result_path}`.
+- Do NOT run git write commands or launch subagents/extra terminals.
+
+{requirement_context}
+
+## Pending Criteria and Evidence
+Read any `evidence_file` paths listed below and inspect `{worktree}` as needed before deciding each AC.
+```json
+{json.dumps(bundle, indent=2, ensure_ascii=False)}
+```
+
+## Deliverables
+Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(&quot;eval_review&quot;)}
+```
+
+- Include one judgment object per pending AC id with `&quot;status&quot;: &quot;met&quot;` or `&quot;unmet&quot;` and a concrete `&quot;reason&quot;`.
+- {_KOREAN_SUMMARY_RULE}
+- Optionally set `&quot;needs_spec&quot;: true` with blocking `&quot;questions&quot;` ONLY if an acceptance criterion itself is contradictory or unjudgeable due to a spec defect.
+After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+
+    res = await run_interactive_node(
+        role=&quot;round_reviewer&quot;,
+        node=&quot;eval_review&quot;,
+        prompt=prompt,
+        result_path=result_path,
+        workflow_id=params.workflow_id,
+        round_num=params.segment,
+        cwd=worktree,
+        run_dir=r_dir,
+        project=project,
+        hc=hc,
+    )
+    needs_spec = bool(res.get(&quot;needs_spec&quot;, False))
+    questions = _normalize_questions(res.get(&quot;questions&quot;, []), &quot;round_reviewer&quot;)
+    return {
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;judgments&quot;: list(res[&quot;judgments&quot;]),
+        &quot;needs_spec&quot;: needs_spec,
+        &quot;questions&quot;: questions,
+        &quot;result_path&quot;: str(result_path),
+    }
+
+
+@activity.defn(name=&quot;run_eval_review&quot;)
+async def run_eval_review_activity(params: EvalReviewInput) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Temporal Activity entrypoint for judging unsettled/observable ACs with Sonnet.&quot;&quot;&quot;
+    return await run_eval_review(params)</code></pre></main></body></html>

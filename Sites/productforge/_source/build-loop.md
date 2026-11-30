@@ -3,7 +3,7 @@
 구현 루프(`BUILD` 모드)는 사람이 승인한 명세 커밋(`Specs@<40자리 SHA>`)을 실제 코드 변경과 검증 증거로 바꾸는 단계입니다. Manager(`blacksmith`)가 코드를 직접 쓰지 않고 작업 분배 계획(`DispatchPlan`)을 데이터로 작성하면, Temporal의 `BuildSegmentWorkflow`가 등록된 `build_segment` 그래프를 실행해 구현·통합·점검·검토·인수 기준 평가를 차례로 마칩니다.
 
 > [!status] 구현·관찰 범위
-> `build_segment` 그래프, `DispatchPlan` 검증, 인수 기준 파싱·평가, 관련 워크플로와 Activity는 모두 **구현되어 오프라인 단위·워크플로 테스트를 통과**했습니다. 다만 실제 모델 창과 대상 저장소를 연결한 **라이브 실행 기록은 아직 없어 대기 중**입니다(`BUILD_LOOP.A1`, `BUILD_LOOP.A2`는 [PROJECT_STATE.md](PROJECT_STATE.md) 기준 미실행). 반면 승인된 명세 위의 변경 경로(Lane) 분류는 2026-12-01 라이브 호출로 확인되었습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
+> `build_segment` 그래프, `DispatchPlan` 검증, 인수 기준 파싱·평가, 관련 워크플로와 Activity는 구현되어 있고, 2026-12-01 시험용 외부 저장소(`wc-lite`)에서 **실제 모델 창으로 두 구간을 실행**했습니다. 작업 2개짜리 구간은 실제 결함을 찾아 `remaining_work`로 끝났고, 작업 1개짜리 경로 0 구간은 전체 검토 없이 인수 기준 14개를 모두 충족해 `pass`로 끝났습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)). 실제 프로젝트에서 구현 PR까지 낸 기록은 아직 없습니다.
 
 ## 구현 쪽에서 본 변경 경로(Lane 0–3)
 
