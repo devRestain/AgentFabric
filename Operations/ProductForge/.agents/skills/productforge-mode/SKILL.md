@@ -54,9 +54,10 @@ Apply the following precedence to the observed project state:
    over an implementation request.
 3. **BUILD:** the user requested implementation at an exact approved
    `Specs@<sha>`, and that SHA's human approval is verified and remains valid
-   for the requested spec. Resolve the SHA as a commit, inspect the associated
-   PR/reviews and sync after an owner merge through `spec-git`. No new spec
-   changes may be silently substituted for this pin. A request with missing
+   for the requested spec. Resolve the full 40-hex SHA as a commit on Specs
+   `main`, inspect the associated PR/reviews and sync after an owner merge
+   through `spec-git`. No new spec changes may be silently substituted for
+   this pin. A request with missing
    or unverifiable approval stops for that evidence; it never starts BUILD.
 4. **SPEC:** no open blocking question and no open spec PR, with specification
    work still to submit. A closed unmerged PR is not approval; reconcile its
@@ -85,8 +86,14 @@ BUILD — 요청된 Specs@<sha>의 사람 승인을 확인했습니다.
   new human approval before BUILD resumes at a new exact pin.
 - Load `productforge-interview` plus `spec-git` for INTERVIEW, and
   `productforge-spec` plus `spec-git` for SPEC. For BUILD load
-  `productforge-build` and the target's Git procedure. If a required skill or
-  registered workflow is missing, name it and stop; do not emulate its loop.
+  `productforge-build` and the target's Git procedure, then validate a plan and
+  start or reattach to `BuildSegmentWorkflow` (`build_segment`). A user-confirmed
+  lane 0 applies when existing approved ACs define the fix or observable
+  behavior stays unchanged: use one task citing those ACs, with checks,
+  Sonnet review and evaluation; skip spec work and only the build macro review.
+  Missing ACs or a spec defect returns to INTERVIEW/SPEC and fresh approval.
+  If a required skill or registered workflow is missing, name it and stop;
+  do not emulate its loop.
 - PENDING runs nothing and waits indefinitely without model calls, background
   PR watchers or periodic workflow launches. Re-observe on a user/resume event;
   after an owner merge sync using the owning Git skill before the next action.
