@@ -10,7 +10,7 @@
 - `temporal/`: independently startable shared PostgreSQL, schema, and Temporal Server recipe:
   - `compose.yaml`: digest-pinned ARM64 PostgreSQL, schema tools, and Temporal Server containers.
   - `setup-postgres.sh`: one database's schema setup and versioned migration.
-  - `service.py`: root-scoped `pull`, `start`, `stop`, and `status` controller.
+  - `service.py`: root-scoped `pull`, `start`, `stop`, `status`, and `sync-clock` controller.
   - `dynamicconfig.yaml`: static dynamic-configuration input for Temporal Server.
 - `test_provision.py` and `Makefile`: offline stdlib unit tests for `--plan` and `--prepare`.
 
@@ -30,6 +30,7 @@
 - Invoke upstream Hermes PM and source completion rather than duplicating environment management or using a plain editable pip install.
 - Refuse conflicting ownership, root, or recipe bytes without adopting, resetting, or deleting an existing installation.
 - Query PostgreSQL schema state on every explicit `start` so interrupted setup resumes without database deletion; `stop` removes only this root's containers/network and preserves bind-mounted data.
+- `sync-clock` aligns only the Docker VM clock on macOS hosts (where Docker always runs in a VM that pauses with host sleep): it reads the VM clock through the running PostgreSQL container and steps it to the host clock in a one-shot container from the pinned PostgreSQL image with only `CAP_SYS_TIME`, `--network none`, and `--pull never`. Elsewhere Docker shares the host kernel clock and the command changes nothing; never step a host clock.
 - Document architecture restrictions whenever changing registry identities or container platforms.
 - Leave live Docker/Hermes installation unclaimed unless actually exercised.
 
