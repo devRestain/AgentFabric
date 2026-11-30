@@ -24,9 +24,11 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 
 ## 지금 할 수 있는 것
 
-준비된 것: 로컬 `Vaults/Specs` 저장소(원격·승인 규칙은 아직 없음), `spec-git` skill, `blacksmith` Hermes profile과 실행기 `blacksmith`(프로젝트 루트에서 실행), Host Temporal의 `productforge` namespace와 고정된 실행 환경 버전([config/runtime-binding.json](config/runtime-binding.json)). profile 원본은 [hermes/blacksmith/](hermes/blacksmith/)에 있고 설치·갱신 절차는 `blacksmith-profile` skill이 맡는다.
+준비된 것: `Vaults/Specs` 저장소(원격 `SpecHub`와 승인 ruleset 포함), `spec-git` skill, `blacksmith` Hermes profile과 실행기 `blacksmith`(프로젝트 루트에서 실행), Host Temporal의 `productforge` namespace와 고정된 실행 환경 버전([config/runtime-binding.json](config/runtime-binding.json)). profile 원본은 [hermes/blacksmith/](hermes/blacksmith/)에 있고 설치·갱신 절차는 `blacksmith-profile` skill이 맡는다.
 
-아직 없는 것: 명세 작성 루프와 Worker 코드, Mode별 skill, Discord 알림 bot과 실제 발송. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
+Discord 알림은 Host 전송 기능과 ProductForge bot으로 시험 발송까지 확인했다(채널 설정은 `States/Operations/productforge/notify.json`). 명세 저장소는 GitHub `SpecHub`와 연결되어 있다.
+
+아직 없는 것: 명세 작성 루프와 Worker 코드, Mode별 skill. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
 
 사전 실험 결과(interactive 모델 창의 상태 보고, Temporal 위 루프의 장애 복구, Hermes·hc 알림 동작)는 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md), 기반 준비 결과는 [docs/evidence/2026-11-30-foundation.md](docs/evidence/2026-11-30-foundation.md)에 정리했다. 이는 ProductForge 구현이 동작한다는 증거가 아니다.
 
