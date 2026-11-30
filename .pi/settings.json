@@ -4,6 +4,7 @@
     "../OperationKit/.agents/skills",
     "../Host/.agents/skills",
     "../Sites/.agents/skills",
-    "../Operations/KnowledgeOS/.agents/skills"
+    "../Operations/KnowledgeOS/.agents/skills",
+    "../Operations/ProductForge/.agents/skills"
   ]
 }
