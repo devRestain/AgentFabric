@@ -1,6 +1,6 @@
 ---
 name: host-provision
-description: Run and verify AgentFabric host provisioning (shared Temporal, scoped Hermes) — read-only `--plan` preflight, offline `--prepare`, owner-authorized install per `--component`, explicit Temporal `service.py start|status|stop|sync-clock`, updating an installed Temporal recipe, Hermes `--version` check, disposable-checkout verification and cleanup, refusal handling, and Host maintenance checks. Use when planning, installing, starting, verifying, or cleaning Host-provisioned Temporal/Hermes, or after editing files under Host/.
+description: Run and verify AgentFabric host provisioning (shared Temporal, scoped Hermes, Discord notify transport) — read-only `--plan` preflight, offline `--prepare`, owner-authorized install per `--component`, explicit Temporal `service.py start|status|stop|sync-clock`, updating an installed Temporal/Notify recipe, Hermes `--version` check, Notify credential placement and offline `status`, disposable-checkout verification and cleanup, refusal handling, and Host maintenance checks. Use when planning, installing, starting, verifying, or cleaning Host-provisioned Temporal/Hermes/Notify, or after editing files under Host/.
 ---
 
 # Host Provision
@@ -21,7 +21,7 @@ ancestor and no control characters.
 
 | Flag | Effect |
 |---|---|
-| `--component {all,temporal,hermes}` | components to handle; default `all` |
+| `--component {all,temporal,hermes,notify}` | components to handle; default `all` |
 | `--plan` | read-only preflight and plan; writes nothing, needs no Docker/network/tools; wins over `--prepare` |
 | `--prepare` | writes recipes and ownership markers only; no Docker, network, install, or build |
 | (neither) | full install of the selected components; never starts a service |
@@ -43,30 +43,33 @@ ancestor and no control characters.
    sh Host/provision.sh --prepare
    ```
 
-   Creates `Runtimes/<Temporal|Hermes>-runtime/` recipes and the matching
-   `States/System/<Temporal|Hermes>/` state (including Temporal's private
-   `credentials.json` for a new install), each with a `.host-provision.json`
-   marker. Do it only in a disposable checkout or when the owner authorized
-   preparing this root. Run `--plan` afterwards; `prepare` becoming `install`
-   is expected.
+   Creates `Runtimes/<Temporal|Hermes|Notify>-runtime/` recipes and the matching
+   `States/System/<Temporal|Hermes|Notify>/` state (including Temporal's private
+   `credentials.json` for a new install and Notify's empty 0700 `bots/` directory,
+   never any bot token), each with a `.host-provision.json` marker. Do it only in
+   a disposable checkout or when the owner authorized preparing this root. Run
+   `--plan` afterwards; `prepare` becoming `install` is expected.
 3. **Install (owner-authorized, one component at a time):**
 
    ```sh
    sh Host/provision.sh --component temporal
    sh Host/provision.sh --component hermes
+   sh Host/provision.sh --component notify
    ```
 
-   Prerequisites: preinstalled Python 3.11+ and a POSIX shell; for Hermes,
+   Prerequisites: preinstalled Python 3.11+ and a POSIX shell; for Notify, no
+   extra prerequisites (stdlib only, no network call); for Hermes,
    `git`, `tar` and an extraction utility, plus (Linux) glibc with
    `libatomic.so.1`, `libstdc++.so.6`, `libgcc_s.so.1`; for Temporal, Docker,
-   Docker Compose and a reachable Linux daemon, with ARM64 (native or explicitly
-   provided emulation) because the recipe pins `linux/arm64`. Missing
+   Docker Compose and a reachable Linux daemon, with ARM64 or AMD64 (`linux/arm64`
+   or `linux/amd64` selected from the daemon architecture). Missing
    prerequisites are refused up front: never install them on the owner's
    behalf and never override the runtime's package-manager deny wrappers.
    Temporal install pulls images (`service.py pull`); Hermes install fetches the
-   pinned upstream commit and runs upstream PM and source completion. Neither
-   starts a service. Never run two provisions or `start` for the same root
-   concurrently.
+   pinned upstream commit and runs upstream PM and source completion; Notify
+   install materializes `Runtimes/Notify-runtime/notify.py` and the empty 0700
+   `States/System/Notify/bots/` directory offline. None starts a service. Never
+   run two provisions or `start` for the same root concurrently.
 4. **Service control (explicit, owner-authorized; Temporal only):**
 
    ```sh
@@ -103,15 +106,34 @@ ancestor and no control characters.
 
    Run nothing else: no provider authentication, gateway start, scheduled
    jobs, or model calls.
+6. **Notify credential placement & offline check (owner-managed):**
+
+   Provisioning creates only `States/System/Notify/bots/` (mode `0700`) and
+   never creates a bot token. For each Operation that sends Discord notices,
+   the owner creates a distinct bot token file manually with mode `0600`:
+
+   ```sh
+   umask 077
+   printf '{"token": "<bot token>"}\n' > States/System/Notify/bots/<operation_id>.json
+   chmod 600 States/System/Notify/bots/<operation_id>.json
+   python3 -B Runtimes/Notify-runtime/notify.py status
+   ```
+
+   - `<operation_id>` must match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`.
+   - `notify.py status` is offline and prints only Operations with a valid,
+     non-symlink `0600` token file (never prints any token).
+   - Operations invoke `notify.py send --operation <id> --channel <channel_id> [--idempotency-key <key>]`
+     with UTF-8 text (1–2000 chars) on stdin. Do not send live Discord messages
+     during provisioning verification unless explicitly authorized by the owner.
 
 ## Verifying a real install
 
 Never verify installs or services in the live checkout. Use a disposable
 worktree or clone (for example under `Tmp/worktrees/`, see `branch-flow`);
 the Temporal Compose project name hashes the canonical root, so each checkout
-is isolated from the live stack. In that checkout run steps 1–5 with owner
+is isolated from the live stack. In that checkout run steps 1–6 with owner
 authorization. State plainly which parts were actually exercised: claim a
-Docker or Hermes install only if it ran there.
+Docker install, Hermes install, or live Discord delivery only if it ran there.
 
 ### Disposable cleanup
 
@@ -121,8 +143,8 @@ disposable checkout, not the live root) and preserve any evidence you need:
 
 ```sh
 python3 Runtimes/Temporal-runtime/service.py stop
-rm -rf -- Runtimes/Temporal-runtime Runtimes/Hermes-runtime \
-  States/System/Temporal States/System/Hermes
+rm -rf -- Runtimes/Temporal-runtime Runtimes/Hermes-runtime Runtimes/Notify-runtime \
+  States/System/Temporal States/System/Hermes States/System/Notify
 ```
 
 On Linux Docker the PostgreSQL directory belongs to the container user (UID
@@ -144,10 +166,11 @@ state exists.
 
 Provisioning refuses, before writing anything: a non-empty unowned
 directory, symlink ancestors or leaves, modified managed files, an ownership
-marker from another root, a changed recipe, and a Temporal database whose
-original credentials file is missing. `service.py` likewise refuses a moved
-service, differing ownership markers, non-private credentials (must be mode
-0600), or missing state. On any refusal:
+marker from another root, a changed recipe, a non-`0700` `States/System/Notify/bots`
+directory, and a Temporal database whose original credentials file is missing.
+`service.py` and `notify.py` likewise refuse a moved runtime, differing
+ownership markers, non-private credentials (files must be mode `0600`;
+`States/System/Notify/bots` must be mode `0700`), symlinks, or missing state. On any refusal:
 
 - Report the message and stop. Do not adopt, reset, move, or delete the
   existing install; do not clear `.host-provision.json` markers.
@@ -183,6 +206,22 @@ sh Host/provision.sh --plan --component temporal   # must say: already installed
 Never touch `credentials.json` or `States/System/Temporal/postgres/`; restart
 (`stop` then `start`) only when a non-`service.py` file changed.
 
+### Updating an installed Notify recipe
+
+An edited `Host/notify/notify.py` makes provisioning refuse the existing
+install (`Different host provisioning ownership/root/recipe`). With the
+owner's authorization for that root, reconcile `notify.py` and the markers
+without touching `States/System/Notify/bots/`:
+
+```sh
+install -m 600 Host/notify/notify.py Runtimes/Notify-runtime/notify.py
+python3 -B -c 'import json, sys; sys.path.insert(0, "Host"); import provision as p
+t = p.REPO_ROOT / "Runtimes/Notify-runtime"
+r = json.dumps(p.receipt("notify", p.REPO_ROOT, p.generated_files("notify", t)), sort_keys=True) + "\n"
+for d in (t, p.REPO_ROOT / "States/System/Notify"): (d / ".host-provision.json").write_text(r)'
+sh Host/provision.sh --plan --component notify   # must say: already installed
+```
+
 ## Maintenance after editing Host
 
 ```sh
@@ -191,14 +230,17 @@ sh -n Host/provision.sh
 ```
 
 `make -C Host test` runs the offline stdlib unit tests
-(`python3 -m unittest discover -s . -p 'test_*.py'`); they cover `--plan` and
-`--prepare` only and need no Docker or network. Document architecture
-restrictions in `Host/README.md` whenever changing registry identities or
-container platforms. Leave live Docker/Hermes installation unclaimed unless
-actually exercised in a disposable checkout.
+(`python3 -m unittest discover -s . -p 'test_*.py'`); they cover `--plan`,
+`--prepare`, `notify` install/receipts/exit codes/refusals, and need no Docker
+or network. Document architecture restrictions in `Host/README.md` whenever
+changing registry identities or container platforms. Leave live Docker/Hermes
+installation and live Discord delivery unclaimed unless actually exercised in a
+disposable checkout.
 
 ## Report
 
 State which commands ran (`--plan`, `--prepare`, install, `start`/`status`/
-`stop`, `hermes --version`), in which checkout, the actual binding printed by
-`status`, any refusal verbatim, and which parts were not exercised.
+`stop`, `hermes --version`, `notify.py status`), in which checkout, the actual
+binding printed by `status`, any configured Notify operations listed by
+`notify.py status` (never tokens), any refusal verbatim, and which parts were
+not exercised.

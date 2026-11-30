@@ -11,10 +11,11 @@
 | `sites` | 생성된 `export-manifest.json`에 명시된 파일만 GET/HEAD 제공 | 디렉터리 목록, 소스 원본 전체 공개, State·자격 증명 제공 |
 | `interops` | 크기 제한·HMAC 프레이밍, 단일 Unix socket 교환, 명시적 발신자 grant 검사 | 재시도, 영수증 저장, Experience 구현 |
 | `hermes` | 순수 profile/settings/model route 검증·매핑 | provider 호출, 계정 설정, 설치, ACP 프로세스·세션 |
+| `notify` | 순수 알림 텍스트 렌더링(≤2000자, 절단 표시), Host `notify.py` 인자 구성, 종료 코드·영수증 분류 | subprocess 실행, 네트워크 호출, 토큰·상태 저장, 재시도 |
 | `wiki` | 범용 Operation 위키 렌더링과 `SpecificationExtension`·`diagrams` 주입 경계 | 도메인 명세나 위키 원본, Operation 전용 다이어그램의 소유권 |
 | `wiki_svg` | `SvgCanvas` 및 정적 `wiki.css` 클래스 기반 범용 SVG 레이아웃 기본 요소 | 특정 Operation의 시스템·기능·워크플로 다이어그램 |
 
-각 Operation은 ExOps 서버, canonical/digest 호출, InterOps 전송, Hermes profile 생성, 위키 빌드에 이 라이브러리를 선택적으로 소비할 수 있습니다. Operation별 route·admission·effect 실행·자격 증명·tool 정책·프로필 저장은 소유 Operation에 남고, Sites/Operation 원고·생성된 HTML·Operation 전용 다이어그램은 `Sites/`에 둡니다.
+각 Operation은 ExOps 서버, canonical/digest 호출, InterOps 전송, Hermes profile 생성, Host Discord 알림 전송 보조, 위키 빌드에 이 라이브러리를 선택적으로 소비할 수 있습니다. Operation별 route·admission·effect 실행·자격 증명·tool 정책·프로필 저장은 소유 Operation에 남고, Sites/Operation 원고·생성된 HTML·Operation 전용 다이어그램은 `Sites/`에 둡니다.
 
 ## 설치와 검증
 
