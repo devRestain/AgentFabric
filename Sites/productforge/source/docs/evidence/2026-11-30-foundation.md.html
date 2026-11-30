@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>docs/evidence/2026-11-30-foundation.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>6a204a5f8298cce121cfbb2f2ff9da683f4a3b0d02460092a2e2b0edec147663</code></p><pre><code><span id="foundation-observations-2026-11-30"></span># FOUNDATION observations, 2026-11-30
+<p>SHA-256 <code>c29c48dba2d4b886861b735e68b3d63f0d8d06bc98a3db9b37c5511774d1c548</code></p><pre><code><span id="foundation-observations-2026-11-30"></span># FOUNDATION observations, 2026-11-30
 
 Observations from the first FOUNDATION cycle on host `Kyusnotebook` (x86_64
 WSL2). &quot;Orchestrator&quot; marks what the orchestrating agent checked itself;
@@ -49,5 +49,21 @@ repeat.
 - Orchestrator: `make -C Host test` (24 tests) and `make -C OperationKit test`
   (86 tests) pass with the new Host `notify` component and
   `operationkit.notify`; root `make check` passes on `dev/structure`.
-- Not done: no bot token exists, so no Discord delivery was attempted, and the
-  notify component is not provisioned in the live root.</code></pre></main></body></html>
+- Orchestrator: after the owner placed the ProductForge bot token, the token
+  file was converted to `{&quot;token&quot;: ...}` (mode 0600) without displaying it; the
+  `notify` component was provisioned in the live root (the token was moved aside
+  while the unowned state directory was replaced and restored unchanged);
+  `notify.py status` lists `productforge`.
+- Orchestrator: one notice rendered with `operationkit.notify` and sent with key
+  `productforge:foundation:a6:test-1` to the owner-configured channel returned
+  exit 0, HTTP 200 and message `1576953275196907625` (`classify`: delivered); a
+  second send with the same key returned the same message id.
+
+<span id="specs-remote"></span>## Specs remote
+
+- Orchestrator: `Vaults/Specs` has remote `origin` for the private GitHub
+  repository `devRestain/SpecHub`, local `main` tracks `origin/main`, and the
+  active ruleset `protect-main-for-agent` on the default branch requires one
+  approving review, dismisses stale approvals on push and blocks deletion and
+  non-fast-forward updates. Its allowed merge methods also include squash and
+  rebase, which the Specs policy does not use.</code></pre></main></body></html>

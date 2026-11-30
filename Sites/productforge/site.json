@@ -11,7 +11,7 @@
     "landing": "/productforge/",
     "wiki": "/productforge/wiki/"
   },
-  "availability": "기반 준비 단계입니다. 명세 저장소·profile·Temporal namespace는 준비되었고, 실행 구현과 알림 발송은 아직 없습니다.",
+  "availability": "기반 준비 단계입니다. 명세 저장소·profile·Temporal namespace·Discord 알림은 준비되었고, 명세 작성·구현 루프는 아직 없습니다.",
   "wiki": {
     "source_base": ".",
     "groups": [
