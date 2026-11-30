@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -291,6 +292,11 @@ def test_build_node_schemas_and_korean_summary_enforcement() -> None:
             "judgments": [{"ac": "AC-1-2", "status": "met", "reason": "Observed clean output."}],
         },
     )["judgments"][0]["status"] == "met"
+
+    # Missing judgments reach workflow routing, which marks omitted ACs unmet.
+    assert validate_node_result(
+        "eval_review", {"summary": "인수 기준 판정이 누락되었습니다.", "judgments": []},
+    )["judgments"] == []
 
     # Duplicate AC in eval_review rejected.
     with pytest.raises(ValueError, match="duplicate judgment"):
@@ -869,9 +875,10 @@ async def test_run_checks_review_macro_and_eval_review_activities(
             project="demo",
             segment=1,
             worktree=str(int_wt),
-            pending=[{"ac": "AC-1-1", "status": "unsettled", "evidence_file": "/tmp/ev.json"}],
+            pending=[{"ac": "AC-1-1", "status": "pending_review", "evidence_file": "/tmp/ev.json"}],
             criteria=state["criteria"],
             spec_sha=state["spec_sha"],
+            path=["bin tools", "bin"],
             requirement_sections={**sections, "REQ-9": "UNRELATED REQUIREMENT"},
         ),
         hc=hc_er,
@@ -880,6 +887,14 @@ async def test_run_checks_review_macro_and_eval_review_activities(
     _assert_requirement_prompt(root, wf_id, "eval_review", sections, long)
     assert hc_er.launched[0][2] == get_executor_command("round_reviewer")
     assert er["judgments"] == [{"ac": "AC-1-1", "status": "met", "reason": "Verified from output"}]
+    prompt = (run_dir(wf_id, root=root) / "prompts/eval_review_r1.md").read_text()
+    assert "judging every cited acceptance criterion" in prompt
+    assert "recorded evidence does not show every observation" in prompt
+    assert "compound command's intermediate exit codes" in prompt
+    assert "Record the exact commands you ran and their observed exit codes and output" in prompt
+    assert '["bin tools", "bin"]' in prompt
+    assert "/tmp/ev.json" in prompt
+    assert state["criteria"]["AC-1-1"]["expected"] in prompt
 
 
 @pytest.mark.asyncio
@@ -1045,3 +1060,43 @@ def test_requirement_prompt_limit_counts_all_selected_sections(tmp_path, size):
         assert str(path) in context
         assert path.read_bytes() == expected.encode()
         assert len(context) < 1000
+
+
+def test_build_path_imports_without_system_one_or_typesafe():
+    # Use a fresh interpreter so another test's lane-tool imports cannot hide
+    # a build dependency in sys.modules. Reject transitive imports too.
+    code = """
+import ast
+import importlib
+import importlib.abc
+import inspect
+import sys
+
+forbidden = ("productforge.system_one", "typesafe_sdk")
+def is_forbidden(name):
+    return any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden)
+
+class RejectSystemOne(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        assert not is_forbidden(fullname), "Build path imported " + fullname
+        return None
+
+sys.meta_path.insert(0, RejectSystemOne())
+for name in ("evaluation", "build_graph", "build_activities", "git_ops", "models", "schemas", "worker", "workflows"):
+    module = importlib.import_module("productforge." + name)
+    # Also cover imports inside functions that were not executed on import.
+    for node in ast.walk(ast.parse(inspect.getsource(module))):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""] + [
+                (node.module + "." if node.module else "") + alias.name
+                for alias in node.names
+            ]
+        else:
+            continue
+        assert not any(is_forbidden(value) for value in names), (name, names)
+assert not any(is_forbidden(name) for name in sys.modules)
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr

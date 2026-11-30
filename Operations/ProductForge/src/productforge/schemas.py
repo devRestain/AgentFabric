@@ -213,7 +213,8 @@ NODE_SCHEMAS: dict[str, dict[str, Any]] = {
             "summary": _SUMMARY_SCHEMA,
             "judgments": {
                 "type": "array",
-                "minItems": 1,
+                # The workflow marks every omitted criterion unmet, even when
+                # the reviewer returns no judgments at all.
                 "items": _AC_JUDGMENT_SCHEMA,
             },
             "needs_spec": {"type": "boolean"},
