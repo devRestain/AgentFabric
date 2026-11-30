@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/owner.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e235920ec9de0bf2c13baf93671624e91fa58470fc81c32904d3b12ca1b7773b</code></p><pre><code>&quot;&quot;&quot;The Owner: admission, State, snapshots, effects, notices and read APIs (Blueprint §4.1, §6).
+<p>SHA-256 <code>30623dcff65c25dcaed180b3f11a986afa8ac9b460f912042838f334f29e86d5</code></p><pre><code>&quot;&quot;&quot;The Owner: admission, State, snapshots, effects, notices and read APIs (Blueprint §4.1, §6).
 
 ``Owner.submit`` commits an idempotent receipt and answers at once; a worker thread then
 runs the static Director (``Director.admit``), creates the Work with its snapshotted
@@ -506,11 +506,14 @@ class Owner:
         runner: RoleRunner | None = None,
         clock: Clock | None = None,
         notifier: Callable[[dict[str, Any]], Any] | None = None,
+        before_work: Callable[[], Any] | None = None,
     ):
         self.config = config
         self.runner = runner
         self.clock = clock or Clock()
         self.notifier = notifier
+        # Runs before any Workflow starts or resumes, e.g. Host Temporal clock alignment.
+        self.before_work = before_work
         self.identity = implementation_identity()
         self.store = Store(config.state)
         config.runtime.mkdir(parents=True, exist_ok=True)

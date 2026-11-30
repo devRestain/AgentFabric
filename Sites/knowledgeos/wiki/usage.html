@@ -119,7 +119,7 @@
 </tr></thead><tbody>
 <tr><td><code>knowledgeos install service --config owner.json [--dry-run]</code></td><td><code>serve --start-host-temporal</code>을 실행하는 macOS LaunchAgent 등록(<code>RunAtLoad</code>·<code>KeepAlive</code> 꺼짐, 로그는 Runtime <code>logs/</code>). <code>--dry-run</code>은 plist와 <code>launchctl</code> 인자만 출력(<a class="wikilink" href="c11.html#SUR-7">SUR-7</a>)</td></tr>
 <tr><td><code>knowledgeos install profiles --config owner.json [--dry-run]</code></td><td><code>config/roles.json</code>·<code>roles/</code> 기준으로 9개 역할 Profile과 <code>kos-ops</code> 설치(<a class="wikilink" href="c9.html">C9</a>)</td></tr>
-<tr><td><code>knowledgeos serve --config owner.json [--start-host-temporal]</code></td><td>Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행. 플래그를 주면 Owner 생성 전에 꺼진 loopback Host Temporal을 기동하며, 없으면 의존성을 켜지 않음</td></tr>
+<tr><td><code>knowledgeos serve --config owner.json [--start-host-temporal]</code></td><td>Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행. 플래그를 주면 Owner 생성 전에 꺼진 loopback Host Temporal을 기동하고, Mac이 잠들었다 깬 뒤 첫 Work 직전마다 Docker VM 시계를 Mac에 맞춤. 플래그가 없으면 의존성을 켜지도 시계를 맞추지도 않음</td></tr>
 <tr><td><code>knowledgeos health</code> / <code>vault-check</code></td><td>Owner·의존성(<code>search_semantic</code>, <code>system_one</code> 등) 상태 확인 / 깨진 YAML·충돌·중복 ID 점검</td></tr>
 <tr><td><code>knowledgeos index rebuild | verify | embed</code></td><td>키워드 색인 재구축, 의미 색인 준비 상태 점검, 남은 노트가 없을 때까지 <code>index.embed</code> 실행(<a class="wikilink" href="c3.html">C3</a>)</td></tr>
 <tr><td><code>knowledgeos standardize PATH --dry-run | --apply</code></td><td>폴더 또는 노트 대량 규격화 계획 출력 및 적용(<a class="wikilink" href="c11.html#SUR-5">SUR-5</a>)</td></tr>
@@ -205,7 +205,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="architecture.html">구조</a></li><li><a href="glossary.html">용어</a></li><li><a href="c11.html">C11 호출·관리 화면</a></li><li><a href="c12.html">C12 데일리 노트</a></li><li><a href="roadmap.html">로드맵</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>89848d724413e0bb</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>ba7737967c8b748d</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

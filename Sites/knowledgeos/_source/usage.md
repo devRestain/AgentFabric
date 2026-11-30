@@ -107,7 +107,7 @@ Obsidian에서 오늘 데일리 노트(`10_Journal/Daily/YYYY-MM-DD.md`)를 **�
 |---|---|
 | `knowledgeos install service --config owner.json [--dry-run]` | `serve --start-host-temporal`을 실행하는 macOS LaunchAgent 등록(`RunAtLoad`·`KeepAlive` 꺼짐, 로그는 Runtime `logs/`). `--dry-run`은 plist와 `launchctl` 인자만 출력([[SUR-7]]) |
 | `knowledgeos install profiles --config owner.json [--dry-run]` | `config/roles.json`·`roles/` 기준으로 9개 역할 Profile과 `kos-ops` 설치([[c9]]) |
-| `knowledgeos serve --config owner.json [--start-host-temporal]` | Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행. 플래그를 주면 Owner 생성 전에 꺼진 loopback Host Temporal을 기동하며, 없으면 의존성을 켜지 않음 |
+| `knowledgeos serve --config owner.json [--start-host-temporal]` | Owner, Temporal Worker, 스케줄러, ExOps와 관리 콘솔 실행. 플래그를 주면 Owner 생성 전에 꺼진 loopback Host Temporal을 기동하고, Mac이 잠들었다 깬 뒤 첫 Work 직전마다 Docker VM 시계를 Mac에 맞춤. 플래그가 없으면 의존성을 켜지도 시계를 맞추지도 않음 |
 | `knowledgeos health` / `vault-check` | Owner·의존성(`search_semantic`, `system_one` 등) 상태 확인 / 깨진 YAML·충돌·중복 ID 점검 |
 | `knowledgeos index rebuild \| verify \| embed` | 키워드 색인 재구축, 의미 색인 준비 상태 점검, 남은 노트가 없을 때까지 `index.embed` 실행([[c3]]) |
 | `knowledgeos standardize PATH --dry-run \| --apply` | 폴더 또는 노트 대량 규격화 계획 출력 및 적용([[SUR-5]]) |

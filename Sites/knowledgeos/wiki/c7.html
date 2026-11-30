@@ -64,7 +64,7 @@
 </ul>
 <div class="callout callout-tip">
 <p class="callout-title">도움말</p>
-<p>Docker VM에서 도는 공유 Temporal 서버의 시계가 Mac 잠자기 뒤 호스트보다 십수 분 뒤처질 수 있어, Activity 제한 시간 판정은 서버 시각이 아니라 워커의 로컬 단조 시계 기준으로 계산합니다(<a class="repo" href="../source/src/knowledgeos/temporal_runtime.py.html"><code>temporal_runtime.py</code></a>). 관련 이력은 <a class="wikilink" href="status.html">현재 상태</a>를 참고하세요.</p>
+<p>Docker VM에서 도는 공유 Temporal 서버의 시계는 Mac 잠자기 뒤 호스트보다 수십 분까지 뒤처질 수 있습니다. 워커 쪽 제한 시간은 절전 포함 로컬 시계로 재고(<a class="repo" href="../source/src/knowledgeos/temporal_runtime.py.html"><code>temporal_runtime.py</code></a>), 서버가 늦은 시계로 시간 초과를 선언하지 않도록 Owner가 잠자기 뒤 첫 Work 직전에 VM 시계를 Mac에 맞춥니다(<a class="wikilink" href="architecture.html">구조</a>, <a class="wikilink" href="c11.html#SUR-11">SUR-11</a>). 관련 이력은 <a class="wikilink" href="status.html">현재 상태</a>를 참고하세요.</p>
 </div>
 <h2 id="참고-구현과-관련-기능">참고 구현과 관련 기능<a class="anchor" href="#참고-구현과-관련-기능" aria-label="이 제목 링크">#</a></h2>
 <ul>
@@ -85,7 +85,7 @@
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="usage.html">사용 가이드</a></li><li><a href="architecture.html">구조</a></li><li><a href="glossary.html">용어</a></li><li><a href="c1.html">C1 정리</a></li><li><a href="c2.html">C2 규격화</a></li><li><a href="c3.html">C3 검색</a></li><li><a href="c4.html">C4 강화</a></li><li><a href="c5.html">C5 문서 관리</a></li><li><a href="c8.html">C8 알림</a></li><li><a href="c9.html">C9 학습·Experience</a></li><li><a href="c10.html">C10 Gateway</a></li><li><a href="c11.html">C11 호출·관리 화면</a></li><li><a href="c12.html">C12 데일리 노트</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>89848d724413e0bb</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>ba7737967c8b748d</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

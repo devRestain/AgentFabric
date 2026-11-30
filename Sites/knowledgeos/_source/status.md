@@ -22,7 +22,15 @@
 
 **이는 운영 반영이 아니라 소스 납품의 완료입니다.** 원장의 이슈 #11 목표·인수 기록은 아래 생성 뷰에서 읽을 수 있고, 격리 Temporal·스크립트 응답을 쓴 복구 테스트([[E_ISSUE11_RECOVERY_TESTS]]), C5/C8 테스트([[E_ISSUE11_NOTICE_TESTS]]), 최종 전체 테스트와 건너뛴 범위([[E_ISSUE11_FULL_TESTS]]), 인수 추적 검사([[E_ISSUE11_SPEC_TRACE]]), 린트·독립 소스 검토([[E_ISSUE11_LINT]], [[E_ISSUE11_SOURCE_REVIEW]])가 그 근거입니다. 최종 전체 테스트는 통과했지만 실제 Vault를 마운트하지 않았으므로 규격화 템플릿·Bases·모바일 `CaptureNote.js`의 해당 검사는 미확인으로 남습니다. 이 기록은 `static` 소스 검증 근거로 분류되어 있으며 운영 Mac 실행 관찰을 뜻하지 않습니다.
 
-운영 Mac의 절전·복귀, 기존 결과 불명 21건의 사람 확인 정리, 새벽 예약 실행 관찰은 미실행입니다([[E_ISSUE11_LIVE_RUNTIME]]). heartbeat·절전 방지는 별도 이슈 #12이며, Runtime 설치·Owner 재시작·Host·실제 Vault 변경([[E_ISSUE11_DEPLOYMENT]]), 실제 Hermes·모델 공급자·Ollama·Discord·HermesTrace 호출([[E_ISSUE11_EXTERNAL_SERVICES]]), Mac Obsidian·실물 iPhone 확인([[E_ISSUE11_DEVICES]])도 이번 범위에서 하지 않았습니다. 모바일 전달·기기 검증의 기존 차단과 인계는 그대로이며, 소스 테스트 통과로 해소된 것으로 표시하지 않습니다([[roadmap]]).
+운영 Mac의 절전·복귀, 기존 결과 불명 21건의 사람 확인 정리, 새벽 예약 실행 관찰은 이슈 #11 범위에서 미실행입니다([[E_ISSUE11_LIVE_RUNTIME]]). Runtime 설치·Owner 재시작·Host·실제 Vault 변경([[E_ISSUE11_DEPLOYMENT]]), 실제 Hermes·모델 공급자·Ollama·Discord·HermesTrace 호출([[E_ISSUE11_EXTERNAL_SERVICES]]), Mac Obsidian·실물 iPhone 확인([[E_ISSUE11_DEVICES]])도 그 범위에서 하지 않았습니다. 모바일 전달·기기 검증의 기존 차단과 인계는 그대로이며, 소스 테스트 통과로 해소된 것으로 표시하지 않습니다([[roadmap]]).
+
+## 이슈 #14: Temporal VM 시계 맞추기
+
+이슈 #11 이후에도 Mac이 잠들었다 깬 직후의 예약 Work가 시간 초과로 실패했습니다. 원인은 Docker VM 안 Temporal 서버의 시계가 깨어난 직후 크게 늦어 있다가 나중에 한 번에 보정되는 데 있었습니다([[E_ISSUE14_BASELINE]]). 이제 Host 명령 `sync-clock`과 Owner의 Work 직전 맞추기가 구현되어 있습니다([[architecture]], [[SUR-11]]).
+
+- **소스 검증**: Host 단위 테스트와 Operation 전체 테스트, 인수 추적 검사([[E_ISSUE14_TESTS]]).
+- **운영 Mac 적용**: 설치된 Temporal 레시피를 새 Host 소스로 맞춘 뒤, 일부러 300초 늦춘 VM 시계를 Mac 시각으로 되돌렸습니다([[E_ISSUE14_LIVE_STEP]]). Owner를 다시 켠 뒤 첫 예약 Work 직전에 맞추기가 실행된 것도 로그로 확인했습니다([[E_ISSUE14_OWNER_ALIGNMENT]]).
+- **아직 확인하지 않은 것**: 실제 하룻밤 절전·복귀를 거친 뒤 잘못된 시간 초과가 0건인지, Work 시작 시점의 시계 차이가 2초 이하인지는 미실행입니다([[E_ISSUE14_OVERNIGHT]]). 기존 결과 불명 21건의 사람 확인 정리, heartbeat, 배터리 절전 중 예약 작업 미루기는 이 범위 밖입니다.
 
 ## 모바일 사용성·단축어에서 확인한 범위
 
