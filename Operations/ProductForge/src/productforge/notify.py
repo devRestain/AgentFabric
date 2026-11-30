@@ -85,7 +85,7 @@ def _load_route_channel(route_file: Path) -> tuple[str | None, str | None]:
 
 
 def format_notice_text(notice: NotifyInput) -> str:
-    """Render a bounded Korean template without model prose."""
+    """Render a bounded Korean template with the node’s Korean summary."""
     return render(notice)
 
 

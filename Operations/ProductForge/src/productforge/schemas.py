@@ -15,7 +15,8 @@ _DIGEST_RE = r"^sha256:[0-9a-f]{64}$"
 _SUMMARY_SCHEMA: dict[str, Any] = {
     "type": "string",
     "minLength": 1,
-    "description": "1-3 sentences of plain prose summarizing the outcome (never a hash or checksum).",
+    "maxLength": 300,
+    "description": "Korean (한국어), 1–2 short sentences, at most 200 characters for a phone notice; plain words, no hashes, paths, or IDs.",
 }
 
 _QUESTION_SCHEMA: dict[str, Any] = {
@@ -147,6 +148,9 @@ def validate_node_result(
         raise ValueError("summary must be non-empty plain prose")
     if _HASH_ONLY_RE.fullmatch(summary):
         raise ValueError("summary must be plain prose, not a hash or digest")
+
+    if not re.search(r"[가-힣]", summary):
+        raise ValueError("summary must contain Korean (한국어) plain prose with at least one Hangul syllable")
 
     if node in ("draft", "revise") and data.get("needs_human") and not data.get("questions"):
         raise ValueError(
