@@ -19,13 +19,23 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-from typesafe_sdk import AsyncTypeSafeClient
+from typesafe_sdk import AsyncTypeSafeClient, TypeSafeAPIError
 
 from productforge.config import ExecutorSpec, load_executors, repo_root
 
 
 class SystemOneError(RuntimeError):
     """A credential or API maintenance failure with a key-free message."""
+
+
+def _error_summary(error: BaseException) -> str:
+    """Expose error identity and HTTP status, never SDK messages or metadata."""
+    name = type(error).__name__
+    if isinstance(error, SystemOneError):
+        return f"{name}: {error}"
+    if isinstance(error, TypeSafeAPIError) and type(error.status) is int:
+        return f"{name} (HTTP {error.status})"
+    return name
 
 
 def _executor() -> ExecutorSpec:
@@ -37,8 +47,10 @@ def _executor() -> ExecutorSpec:
         ):
             raise ValueError
         return spec
-    except Exception:
-        raise SystemOneError("System 1 requires a TypeSafe API executor binding") from None
+    except Exception as error:
+        raise SystemOneError(
+            f"System 1 requires a TypeSafe API executor binding ({_error_summary(error)})"
+        ) from None
 
 
 def _credential_path() -> Path:
@@ -68,8 +80,10 @@ def load_api_key(path: Path | None = None) -> str:
         return _validate_key(raw["api_key"])
     except SystemOneError:
         raise
-    except Exception:
-        raise SystemOneError("Cannot read a valid private TypeSafe credential") from None
+    except Exception as error:
+        raise SystemOneError(
+            f"Cannot read a valid private TypeSafe credential ({_error_summary(error)})"
+        ) from None
 
 
 def client(**kw: Any) -> AsyncTypeSafeClient:
@@ -86,8 +100,12 @@ def client(**kw: Any) -> AsyncTypeSafeClient:
         kw["base_url"] = "https://api.typesafe.ai"
     try:
         return AsyncTypeSafeClient(api_key=api_key, model=spec.model, **kw)
-    except Exception:
-        raise SystemOneError("Cannot construct the TypeSafe API client") from None
+    except SystemOneError:
+        raise
+    except Exception as error:
+        raise SystemOneError(
+            f"Cannot construct the TypeSafe API client ({_error_summary(error)})"
+        ) from None
 
 
 def _write_key(key: str) -> Path:
@@ -116,8 +134,10 @@ def _write_key(key: str) -> Path:
         os.replace(temporary, credential)
         temporary = None
         return credential
-    except Exception:
-        raise SystemOneError("Cannot store the private TypeSafe credential") from None
+    except Exception as error:
+        raise SystemOneError(
+            f"Cannot store the private TypeSafe credential ({_error_summary(error)})"
+        ) from None
     finally:
         if temporary is not None:
             try:
@@ -144,9 +164,11 @@ async def _check() -> None:
     try:
         async with client() as api:
             names = [entry.name for entry in (await api.models.list()).models]
-    except Exception:
+    except SystemOneError:
+        raise
+    except Exception as error:
         # SDK/HTTP exception text may contain request or response content.
-        raise SystemOneError("TypeSafe models check failed; verify credential and connectivity") from None
+        raise SystemOneError(f"TypeSafe models check failed ({_error_summary(error)})") from None
     # Prevent even an unexpected server echo from printing the stored secret.
     key = load_api_key()
     for name in names:
@@ -170,9 +192,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             asyncio.run(_check())
         return 0
-    except (Exception, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt) as error:
         # Do not emit raw exceptions, tracebacks, input, HTTP bodies or headers.
-        print(f"System 1 {args.action} failed; verify the private credential and binding", file=sys.stderr)
+        print(f"System 1 {args.action} failed: {_error_summary(error)}", file=sys.stderr)
         return 1
 
 

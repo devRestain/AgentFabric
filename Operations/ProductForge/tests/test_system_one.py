@@ -10,6 +10,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from httpx2 import Headers
+from typesafe_sdk import (
+    TypeSafeAPIConnectionError,
+    TypeSafeAPIError,
+    TypeSafeAPITimeoutError,
+    TypeSafeAuthenticationError,
+    TypeSafePermissionDeniedError,
+    TypeSafeRateLimitError,
+)
 
 from productforge import system_one
 
@@ -196,7 +205,7 @@ def test_client_sanitizes_sdk_constructor_failure(private_root, monkeypatch) -> 
 @pytest.mark.parametrize("names, expected, result", [
     (["jev-latest", "jev-preview"], "unlisted versioned ID; accepted per TypeSafe docs", 0),
     (["jev-1.14.0"], "Registry model jev-1.14.0: listed", 0),
-    (None, "failed", 1),
+    (None, "TypeSafe models check failed (RuntimeError)", 1),
 ])
 def test_check_only_lists_models(private_root, monkeypatch, capsys, names, expected, result) -> None:
     credential_file(private_root)
@@ -232,3 +241,86 @@ def test_check_only_lists_models(private_root, monkeypatch, capsys, names, expec
     if names:
         for name in names:
             assert name in output.out
+
+
+@pytest.mark.parametrize("error_type, status", [
+    (TypeSafeAuthenticationError, 401),
+    (TypeSafePermissionDeniedError, 403),
+    (TypeSafeRateLimitError, 429),
+    (TypeSafeAPIError, 503),
+    (TypeSafeAPIConnectionError, None),
+    (TypeSafeAPITimeoutError, None),
+])
+def test_check_reports_error_class_and_http_status_only(
+    private_root, monkeypatch, capsys, error_type, status,
+) -> None:
+    credential_file(private_root)
+    if status is not None:
+        error = error_type(
+            status,
+            {"body": TEST_KEY, "message": "private-body-marker"},
+            Headers({"authorization": TEST_KEY, "x-typesafe-request-id": "private-header-marker"}),
+            message=TEST_KEY,
+            endpoint="private-endpoint-marker",
+        )
+    elif error_type is TypeSafeAPITimeoutError:
+        error = error_type(5.0)
+    else:
+        error = error_type(TEST_KEY)
+
+    class FailingClient:
+        def __init__(self, **kw):
+            self.models = SimpleNamespace(list=self.list_models)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def list_models(self):
+            raise error
+
+    monkeypatch.setattr(system_one, "AsyncTypeSafeClient", FailingClient)
+    assert system_one.main(["check"]) == 1
+    output = capsys.readouterr()
+    identity = error_type.__name__ + (f" (HTTP {status})" if status is not None else "")
+    assert output.out == ""
+    assert output.err == f"System 1 check failed: SystemOneError: TypeSafe models check failed ({identity})\n"
+    for secret in (TEST_KEY, "private-body-marker", "private-header-marker", "private-endpoint-marker"):
+        assert secret not in output.out + output.err
+    assert "Traceback" not in output.err
+
+
+@pytest.mark.parametrize("kind, expected", [
+    ("missing", "FileNotFoundError"),
+    ("mode", "Credential must be a private regular file (mode 0600)"),
+    ("json", "JSONDecodeError"),
+    ("shape", "Credential must be a JSON object containing only api_key"),
+])
+def test_check_keeps_credential_diagnostics_key_free(private_root, capsys, kind, expected) -> None:
+    if kind == "mode":
+        credential_file(private_root, mode=0o644)
+    elif kind == "json":
+        credential_file(private_root, '{"api_key": "' + TEST_KEY + '",')
+    elif kind == "shape":
+        credential_file(private_root, json.dumps({"wrong": TEST_KEY}))
+    assert system_one.main(["check"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "SystemOneError:" in output.err
+    assert expected in output.err
+    assert TEST_KEY not in output.err
+    assert "Traceback" not in output.err
+
+
+def test_main_unknown_error_prints_only_class(monkeypatch, capsys) -> None:
+    def fail():
+        raise ValueError(TEST_KEY)
+
+    monkeypatch.setattr(system_one, "_set_key", fail)
+    assert system_one.main(["set-key"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "System 1 set-key failed: ValueError\n"
+    assert TEST_KEY not in output.err
