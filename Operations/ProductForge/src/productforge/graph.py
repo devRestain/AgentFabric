@@ -58,6 +58,9 @@ async def emit_notify(
     summary: str = "",
     budget: int = 1,
     level: int | None = None,
+    step: int | None = None,
+    steps: int | None = None,
+    notice_node_key: str | None = None,
 ) -> None:
     """Invoke the standalone Temporal notify activity with deterministic notice_id."""
     # All time and node positions are workflow-side facts, safe to recompute on replay.
@@ -68,7 +71,9 @@ async def emit_notify(
     }
     if level is not None:
         progress["level"] = level
-    if node != "workflow":
+    if step is not None and steps is not None:
+        progress.update(step=step, steps=steps)
+    elif node != "workflow":
         nodes = (
             ("apply_change", "change_review")
             if node in ("apply_change", "change_review")
@@ -77,8 +82,9 @@ async def emit_notify(
             else (("draft", "find_issues", "revise", "review") if round_num == 1 else ("find_issues", "revise", "review"))
         )
         progress.update(step=nodes.index(node) + 1, steps=len(nodes))
+    id_node = notice_node_key or node
     notice = NotifyInput(
-        notice_id=f"{workflow_id}:{node}:{round_num}:{phase}",
+        notice_id=f"{workflow_id}:{id_node}:{round_num}:{phase}",
         workflow_id=workflow_id,
         node=node,
         round=round_num,

@@ -8,7 +8,6 @@ import math
 import os
 import re
 import signal
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +15,7 @@ from temporalio import activity
 from typesafe_sdk import AsyncTypeSafeClient, Noul, RetryPolicy
 
 from productforge import system_one
+from productforge.models import EvalInput
 from productforge.config import load_executors, run_dir, validate_project_id
 
 COMMAND_TIMEOUT_SECONDS = 120
@@ -44,18 +44,6 @@ QUESTIONS = {
         "unmet_below": 0.3,
     },
 }
-
-
-@dataclass
-class EvalInput:
-    """Acceptance criteria already loaded from the segment's approved spec."""
-
-    workflow_id: str
-    project: str
-    worktree: str
-    criteria: list[dict[str, Any]]
-    path: list[str]
-    segment: int
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
