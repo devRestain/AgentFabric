@@ -4,23 +4,24 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>b7479fcdd7340929e6e06fffc38621e82f9bbe0abd2c79c25049c7d037a197f2</code></p><pre><code>/state version=1
+<p>SHA-256 <code>04d2bded461ab1a7eb30dcc56259a957c3b177e5744732f93c20383c7d9fdffb</code></p><pre><code>/state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T13:29:51Z
-/goal phase=current id=FOUNDATION state=active action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
-/goal phase=next id=SPEC_LOOP state=planned action=&quot;Implement the spec round graph the readiness gate and the spec PR on Host Temporal&quot;
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T13:44:01Z
+/goal phase=history id=FOUNDATION state=complete action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
+/goal phase=current id=SPEC_LOOP state=active action=&quot;Implement the spec round graph the readiness gate and the spec PR on Host Temporal&quot;
+/goal phase=next id=BUILD_LOOP state=planned action=&quot;Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation&quot;
 /accept id=FOUNDATION.A1 state=pass action=&quot;Specify modes graphs gates roles runtime binding notices and effects&quot; evidence=E_SPEC
 /accept id=FOUNDATION.A2 state=pass action=&quot;Create Vaults/Specs as a local Git repository with its AGENTS layout ID record and approval rules&quot; evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A3 state=pass action=&quot;Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main&quot; evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A4 state=pass action=&quot;Create the blacksmith Hermes profile with steer input mode no-notify pull collection and repository-tracked skills&quot; evidence=E_BLACKSMITH
 /accept id=FOUNDATION.A5 state=pass action=&quot;Create the productforge namespace on Host Temporal and pin the SDK temporalio-langgraph LangGraph and Server versions in the owner binding&quot; evidence=E_TEMPORAL_BINDING
 /accept id=FOUNDATION.A6 state=pass action=&quot;Deliver one status notice through the Host outbound Discord transport with the ProductForge bot&quot; evidence=E_NOTICE
-/accept id=FOUNDATION.A7 state=unconfigured action=&quot;Author canonical presentation/wiki in Sites/productforge/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals&quot; evidence=none
-/accept id=FOUNDATION.A8 state=unconfigured action=&quot;Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented&quot; evidence=none
+/accept id=FOUNDATION.A8 state=pass action=&quot;Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented&quot; evidence=E_EXOPS_SELECTION
 /accept id=SPEC_LOOP.A1 state=not_run action=&quot;Run spec round loops with interactive provider panes to ready budget exhausted and needs human endings&quot; evidence=E_SPEC_LOOP
 /accept id=SPEC_LOOP.A2 state=not_run action=&quot;Resume after Worker loss and Temporal restart without re-running completed nodes or duplicating panes and notices&quot; evidence=E_SPEC_LOOP
 /accept id=SPEC_LOOP.A3 state=not_run action=&quot;Open a spec PR only after the readiness gate and macro review pass on the exact digest&quot; evidence=E_SPEC_LOOP
+/accept id=BUILD_LOOP.A1 state=not_run action=&quot;Run a build segment from a dispatch plan with pi-worker panes integration checks round and macro review and AC evaluation&quot; evidence=E_BUILD_LOOP
 /accept id=FOUNDATION.A9 state=pass action=&quot;Configure the Specs remote upstreams and a main ruleset requiring the human approval&quot; evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed=&quot;Author the behavior specification for modes graphs gates roles runtime binding notices and effects&quot;
 /evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed=&quot;Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes&quot;
@@ -28,6 +29,8 @@
 /evidence id=E_HOST_TEMPORAL class=deployment result=pass source=&quot;python3 Runtimes/Temporal-runtime/service.py status&quot; observed=&quot;Install Host Temporal on linux/amd64 observe cluster health SERVING on loopback 7233 and stop it with its data kept&quot;
 /evidence id=E_NOTICE class=external_service result=pass source=&quot;docs/evidence/2026-11-30-foundation.md;SPEC.md&quot; observed=&quot;Deliver one notice to the owner channel with HTTP 200 and receive the same message id for a repeated idempotency key&quot;
 /evidence id=E_SPEC_LOOP class=runtime result=not_run source=none observed=&quot;Leave the spec loop unclaimed until it is implemented and run&quot;
+/evidence id=E_BUILD_LOOP class=runtime result=not_run source=none observed=&quot;Leave the build loop unclaimed until it is implemented and run&quot;
+/evidence id=E_EXOPS_SELECTION class=deployment result=pass source=&quot;tailscale serve status&quot; observed=&quot;Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed&quot;
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed=&quot;Defer operational adoption until owner acceptance&quot;
 /evidence id=E_HOST class=device result=not_run source=none observed=&quot;Defer another physical host until required&quot;
 /evidence id=E_SPECS_REPO class=static result=pass source=&quot;../../Vaults/Specs/AGENTS.md;.agents/skills/spec-git/SKILL.md;docs/evidence/2026-11-30-foundation.md&quot; observed=&quot;Create the local Specs repository with its contract and author the spec-git skill&quot;
@@ -51,7 +54,9 @@
 /decision id=D_NO_CLI state=accepted action=&quot;Add no user-facing CLI and operate through skills and existing CLIs&quot; source=user_request
 /decision id=D_HOST_PLATFORM state=accepted action=&quot;Select the Host Temporal image platform from the Docker daemon architecture&quot; source=../../Host/temporal/service.py
 /decision id=D_RETIRE_PROTOTYPES state=accepted action=&quot;Retire the yth and tech-lead Hermes prototypes once blacksmith works&quot; source=user_request
+/decision id=D_EXOPS_SURFACES state=accepted action=&quot;Expose only read-only static Sites on the private tailnet through the existing Tailscale Serve with no extra login no control ingress and a static ledger-explaining status page and restart the static server after manifest-changing merges&quot; source=user_request
+/scope id=S_WIKI_PUBLICATION state=pending action=&quot;Author canonical presentation/wiki in Sites/productforge/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals as the last task of this session&quot;
 /scope id=S_CONCURRENT state=out action=&quot;Run several projects concurrently&quot;
 /scope id=S_CONTROLS state=out action=&quot;Offer Discord or Web controls or merge PRs on the user behalf&quot;
 /scope id=S_LIVE state=out action=&quot;Change the yth and tech-lead profiles KnowledgeOS or live Vaults before FOUNDATION needs them&quot;
-/handoff state=incomplete action=&quot;Decide whether the generic wiki publication and ExOps ingress criteria A7 and A8 stay in FOUNDATION or move to a later goal then start SPEC_LOOP&quot;</code></pre></main></body></html>
+/handoff state=incomplete action=&quot;Implement SPEC_LOOP with delegated workers then BUILD_LOOP and finish the session by publishing the ProductForge wiki on the tailnet&quot;</code></pre></main></body></html>
