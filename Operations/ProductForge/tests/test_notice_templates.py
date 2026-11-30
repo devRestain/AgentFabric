@@ -16,10 +16,10 @@ from productforge.models import NotifyInput
 
 # All (node, phase, status) combinations emitted by graph.py and workflows.py.
 EVENTS = (
-    [(node, "start", "running") for node in ("draft", "find_issues", "revise", "review", "macro_review", "readiness_gate")]
+    [(node, "start", "running") for node in ("draft", "find_issues", "revise", "review", "macro_review", "readiness_gate", "apply_change", "change_review")]
     + [(node, "end", status) for node in ("draft", "find_issues", "revise") for status in ("running", "needs_human")]
     + [("review", "end", status) for status in ("running", "ready", "budget_exhausted", "needs_human")]
-    + [(node, "end", "running") for node in ("macro_review", "readiness_gate")]
+    + [(node, "end", "running") for node in ("macro_review", "readiness_gate", "apply_change", "change_review")]
     + [("workflow", "end", status) for status in ("ready", "budget_exhausted", "needs_human", "ready_for_pr", "not_ready")]
 )
 
@@ -51,7 +51,7 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     templates = nt.load_templates()["templates"]
     event = f"{node}.{phase}"
     assert f"{event}.{status}" in templates or event in templates
-    is_macro = node in ("macro_review", "readiness_gate") or status in {"ready_for_pr", "not_ready"}
+    is_macro = node in ("macro_review", "readiness_gate", "apply_change", "change_review") or status in {"ready_for_pr", "not_ready"}
     notice = sample_notice(node=node, phase=phase, status=status, task="" if is_macro else "핵심")
     text = nt.render(notice)
     assert ("시범" if is_macro else "시범/핵심") in text and re.search("[가-힣]", text)

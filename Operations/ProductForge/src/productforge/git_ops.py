@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,9 @@ async def commit_spec_changes(
     project: str,
     node: str,
     round_num: int,
+    *,
+    level: int | None = None,
+    change: str = "",
 ) -> dict[str, Any]:
     """Verify writer scope and commit changes under <project>/spec, skipping if unchanged.
 
@@ -85,8 +89,17 @@ async def commit_spec_changes(
         raise RuntimeError(f"git status failed in {wt}: {_decode(err)}")
 
     allowed_prefix = f"{project}/spec/"
+    extra_paths: list[str] = []
+    if level is not None:
+        if type(level) is not int or level not in (0, 1, 2):
+            raise ValueError("level must be 0, 1 or 2")
+        extra_paths.append(f"{project}/levels/L{level}.md")
+    if change:
+        if not re.fullmatch(r"CR-[1-9][0-9]*", change):
+            raise ValueError("change must be CR-<n>")
+        extra_paths.append(f"{project}/changes/{change}.md")
     changed_paths = _parse_porcelain_z(status_raw)
-    out_of_scope = [p for p in changed_paths if not p.startswith(allowed_prefix)]
+    out_of_scope = [p for p in changed_paths if not p.startswith(allowed_prefix) and p not in extra_paths]
     if out_of_scope:
         raise RuntimeError(
             f"Writer node {node} modified paths outside {allowed_prefix}: {sorted(set(out_of_scope))}"
@@ -106,7 +119,7 @@ async def commit_spec_changes(
         raise RuntimeError(f"git add failed in {wt}: {_decode(err) or _decode(out)}")
 
     code, staged_raw, err = await _run_git(
-        wt, "diff", "--cached", "--name-only", "-z", "--", f"{project}/spec"
+        wt, "diff", "--cached", "--name-only", "-z", "--", f"{project}/spec", *extra_paths
     )
     if code != 0:
         raise RuntimeError(f"git diff --cached failed in {wt}: {_decode(err)}")

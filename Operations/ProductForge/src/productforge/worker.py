@@ -15,6 +15,8 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 from productforge.activities import (
+    apply_change_activity,
+    change_review_activity,
     commit_spec_activity,
     compute_spec_snapshot_activity,
     macro_review_activity,
@@ -24,7 +26,7 @@ from productforge.config import RuntimeBinding, load_runtime_binding, state_root
 from productforge.graph import build_spec_round_graph
 from productforge.models import SPEC_ROUND_GRAPH_NAME
 from productforge.notify import notify_activity
-from productforge.workflows import SpecMacroReviewWorkflow, SpecRoundWorkflow
+from productforge.workflows import SpecChangeWorkflow, SpecMacroReviewWorkflow, SpecRoundWorkflow
 
 
 def parse_args(
@@ -91,13 +93,15 @@ def create_worker(
     return Worker(
         client,
         task_queue=task_queue,
-        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow],
+        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow, SpecChangeWorkflow],
         activities=[
             notify_activity,
             commit_spec_activity,
             compute_spec_snapshot_activity,
             macro_review_activity,
             run_readiness_gate_activity,
+            apply_change_activity,
+            change_review_activity,
         ],
         plugins=[plugin],
     )

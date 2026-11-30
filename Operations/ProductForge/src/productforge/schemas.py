@@ -55,6 +55,20 @@ _FINDING_SCHEMA: dict[str, Any] = {
     },
 }
 
+_STEERING_APPLIED_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "required": ["directive", "applied", "note"],
+        "additionalProperties": False,
+        "properties": {
+            "directive": {"type": "string", "pattern": r"^S-[1-9][0-9]*/D[1-9][0-9]*$"},
+            "applied": {"type": "boolean"},
+            "note": {"type": "string", "minLength": 1},
+        },
+    },
+}
+
 NODE_SCHEMAS: dict[str, dict[str, Any]] = {
     "draft": {
         "type": "object",
@@ -122,6 +136,22 @@ NODE_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
+# Empty steering evidence remains compatible with older rounds without records.
+# Activities require complete evidence whenever steering directives exist.
+NODE_SCHEMAS["review"]["properties"]["steering_applied"] = _STEERING_APPLIED_SCHEMA
+NODE_SCHEMAS["apply_change"] = {
+    **NODE_SCHEMAS["draft"],
+    "properties": dict(NODE_SCHEMAS["draft"]["properties"]),
+}
+NODE_SCHEMAS["change_review"] = {
+    **NODE_SCHEMAS["review"],
+    "required": [*NODE_SCHEMAS["review"]["required"], "digest"],
+    "properties": {
+        **NODE_SCHEMAS["review"]["properties"],
+        "digest": {"type": "string", "pattern": _DIGEST_RE},
+    },
+}
+
 
 def validate_node_result(
     node: str,
@@ -152,15 +182,20 @@ def validate_node_result(
     if not re.search(r"[가-힣]", summary):
         raise ValueError("summary must contain Korean (한국어) plain prose with at least one Hangul syllable")
 
-    if node in ("draft", "revise") and data.get("needs_human") and not data.get("questions"):
+    if node in ("draft", "revise", "apply_change") and data.get("needs_human") and not data.get("questions"):
         raise ValueError(
             f"{node}: needs_human is true, so questions must contain at least one question"
         )
 
-    if node == "macro_review" and expected_digest is not None:
+    if node in ("review", "change_review") and any(
+        not item["applied"] for item in data.get("steering_applied", [])
+    ):
+        data = {**data, "verdict": "fail"}
+
+    if node in ("macro_review", "change_review") and expected_digest is not None:
         if data["digest"] != expected_digest:
             raise ValueError(
-                f"macro_review digest mismatch: expected {expected_digest!r}, got {data['digest']!r}"
+                f"{node} digest mismatch: expected {expected_digest!r}, got {data['digest']!r}"
             )
 
     return data
@@ -190,9 +225,12 @@ def _validate_writer_files(
         try:
             resolved.relative_to(spec_root)
         except ValueError as exc:
-            raise ValueError(
-                f"Writer file {raw_file!r} is outside allowed directory {project}/spec/"
-            ) from exc
+            change_root = (wt_resolved / project / "changes").resolve()
+            if not (node == "apply_change" and resolved.parent == change_root
+                    and re.fullmatch(r"CR-[1-9][0-9]*\.md", resolved.name)):
+                raise ValueError(
+                    f"Writer file {raw_file!r} is outside allowed directory {project}/spec/"
+                ) from exc
         if not resolved.is_file():
             raise ValueError(f"Declared spec file does not exist: {raw_file!r}")
         if not resolved.read_text(encoding="utf-8").strip():
@@ -228,7 +266,7 @@ def load_and_validate_result(
         return None, f"Invalid JSON in {result_path}: {exc}"
     try:
         validated = validate_node_result(node, parsed, expected_digest=expected_digest)
-        if node in ("draft", "revise") and worktree is not None and project is not None:
+        if node in ("draft", "revise", "apply_change") and worktree is not None and project is not None:
             _validate_writer_files(node, validated, worktree, project)
     except ValueError as exc:
         return None, str(exc)
