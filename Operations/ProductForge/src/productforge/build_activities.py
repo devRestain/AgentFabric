@@ -25,6 +25,7 @@ from productforge.git_ops import (
     is_ancestor,
     is_worktree_clean,
     merge_task_branch,
+    prepare_task_dependencies,
     verify_task_branch,
 )
 from productforge.hc_client import HcClient, run_interactive_node
@@ -291,6 +292,34 @@ async def run_worker_task(
     node_name = f"worker-{task_id}"
     result_path = res_dir / f"{node_name}_r{params.segment}.json"
 
+    preparation = await prepare_task_dependencies(
+        task_worktree, params.base_commit, params.dependency_branches
+    )
+    if not preparation["ok"]:
+        return {
+            "task_id": task_id,
+            "executor": executor,
+            "branch": branch,
+            "worktree": str(task_worktree.resolve()),
+            "base_commit": params.base_commit,
+            "start_commit": None,
+            "branch_head": await head_commit(task_worktree),
+            "failed": True,
+            "dependency_error": preparation["error"],
+            "conflicted_files": preparation["conflicted_files"],
+            "commits": [],
+            "claimed_commits": [],
+            "commit_violations": [],
+            "changed_paths": [],
+            "scope_violations": [],
+            "checks": [],
+            "needs_spec": False,
+            "questions": [],
+            "summary": "선행 작업의 변경 사항이 충돌해 구현을 시작하지 못했습니다.",
+            "result_path": str(result_path),
+        }
+    start_commit = str(preparation["start_commit"])
+
     criteria_json = json.dumps(params.criteria, indent=2, ensure_ascii=False)
     scope_json = json.dumps(list(task.get("scope", [])), indent=2)
     path_note = (
@@ -305,7 +334,7 @@ You are acting as `{executor}` implementing task `{task_id}` in ProductForge's a
 
 ## Workspace and Git Constraints
 - Task worktree (cwd): `{task_worktree}`
-- Task branch: `{branch}` (branched from `{params.base_commit}`)
+- Task branch: `{branch}` (start commit after dependency merges: `{start_commit}`)
 - Specification commit: `Specs@{params.spec_sha}`
 - Allowed edit scope (relative paths; trailing `/` marks a directory):
 ```json
@@ -369,7 +398,7 @@ After committing and writing `{result_path}`, stop immediately and reply "Done."
     else:
         git_check = await verify_task_branch(
             task_worktree,
-            base_commit=params.base_commit,
+            base_commit=start_commit,
             claimed_commits=list(res["commits"]),
             scope=list(task.get("scope", [])),
         )
@@ -385,6 +414,7 @@ After committing and writing `{result_path}`, stop immediately and reply "Done."
         "branch": branch,
         "worktree": str(task_worktree.resolve()),
         "base_commit": params.base_commit,
+        "start_commit": start_commit,
         "branch_head": branch_head,
         "commits": verified_commits if not needs_spec else list(res["commits"]),
         "claimed_commits": list(res["commits"]),
@@ -679,7 +709,8 @@ async def run_task_review(
     if not diff_source.is_dir():
         diff_source = integration_wt
     head_ref = str(params.task_result.get("branch_head") or "HEAD")
-    diff_text = await diff_between(diff_source, params.base_commit, head_ref)
+    start_commit = str(params.task_result.get("start_commit") or params.base_commit)
+    diff_text = await diff_between(diff_source, start_commit, head_ref)
     diff_file = r_dir / f"diff_{task_id}_r{params.segment}.patch"
     diff_file.parent.mkdir(parents=True, exist_ok=True)
     diff_file.write_text(diff_text, encoding="utf-8")

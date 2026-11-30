@@ -304,6 +304,80 @@ async def ensure_task_worktree(
     }
 
 
+async def prepare_task_dependencies(
+    worktree: str | Path,
+    base_commit: str,
+    dependency_branches: list[str],
+) -> dict[str, Any]:
+    """Merge dependencies once and derive the worker's start from first-parent history.
+
+    Before the worker starts, first-parent commits can only be our dependency
+    merges. This also identifies partially completed preparation after a crash;
+    once every dependency is reachable, later commits belong to the worker.
+    """
+    wt = Path(worktree)
+    base = await resolve_commit(wt, base_commit)
+    if base is None:
+        raise RuntimeError(f"Base commit {base_commit!r} not found in {wt}")
+    dependencies: list[tuple[str, str]] = []
+    for branch in dependency_branches:
+        sha = await resolve_commit(wt, f"refs/heads/{branch}")
+        if sha is None:
+            raise RuntimeError(f"Dependency branch {branch!r} not found in {wt}")
+        dependencies.append((branch, sha))
+
+    if not dependencies:
+        return {"ok": True, "start_commit": base}
+
+    dependency_heads = {sha for _, sha in dependencies}
+    pending = await merge_head(wt)
+    if pending is not None:
+        if pending not in dependency_heads:
+            raise RuntimeError(f"Unexpected merge in progress in task worktree {wt}")
+        await abort_merge(wt)
+
+    code, out, err = await _run_git(
+        wt, "rev-list", "--first-parent", "--reverse", "--parents", f"{base}..HEAD"
+    )
+    if code != 0:
+        raise RuntimeError(f"Cannot read task preparation history in {wt}: {_decode(err)}")
+
+    cursor = base
+    for line in [*_decode(out).splitlines(), ""]:
+        contains_all = True
+        for sha in dependency_heads:
+            if not await is_ancestor(wt, sha, cursor):
+                contains_all = False
+                break
+        if contains_all:
+            return {"ok": True, "start_commit": cursor}
+        if not line:
+            break
+        commit, *parents = line.split()
+        if len(parents) != 2 or parents[0] != cursor or parents[1] not in dependency_heads:
+            raise RuntimeError(f"Cannot reconcile dependency preparation with existing task work in {wt}")
+        cursor = commit
+
+    if not await is_worktree_clean(wt):
+        raise RuntimeError(f"Cannot merge dependencies into dirty task worktree {wt}")
+    for branch, sha in dependencies:
+        if await is_ancestor(wt, sha):
+            continue
+        code, out, err = await _run_git(wt, "merge", "--no-ff", "--no-edit", sha)
+        if code != 0:
+            if not await has_merge_in_progress(wt):
+                raise RuntimeError(f"Dependency merge failed in {wt}: {_decode(err) or _decode(out)}")
+            conflicts = await unmerged_files(wt)
+            await abort_merge(wt)
+            return {
+                "ok": False,
+                "start_commit": None,
+                "conflicted_files": conflicts,
+                "error": f"Dependency branch {branch!r} conflicts: {', '.join(conflicts)}",
+            }
+    return {"ok": True, "start_commit": await head_commit(wt)}
+
+
 def _strip_dot_slash(raw: str) -> str:
     while raw.startswith("./"):
         raw = raw[2:]

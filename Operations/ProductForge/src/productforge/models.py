@@ -177,6 +177,7 @@ class RunWorkerTaskInput:
     target: dict[str, Any]
     base_commit: str
     path: list[str] = field(default_factory=list)
+    dependency_branches: list[str] = field(default_factory=list)
 
 
 @dataclass
