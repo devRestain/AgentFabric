@@ -10,6 +10,7 @@ dependencies = [
   "langgraph==1.2.24",
   "langchain-core==1.8.5",
   "jsonschema==4.26.0",
+  "typesafe-sdk==0.7.6",
 ]
 
 [tool.uv.sources]

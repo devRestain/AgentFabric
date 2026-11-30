@@ -129,9 +129,12 @@ def test_executors_registry_matches_contract() -> None:
             "--thinking",
             tier,
         ]
-    assert executors["system1"].provider == "jev"
-    assert executors["system1"].state == "unconfigured"
-    with pytest.raises(RuntimeError, match="unconfigured"):
+    assert executors["system1"].provider == "typesafe"
+    assert executors["system1"].mode == "api"
+    assert executors["system1"].model == "jev-1.14.0"
+    assert executors["system1"].credential == "States/Operations/productforge/typesafe.json"
+    assert executors["system1"].command is None
+    with pytest.raises(RuntimeError, match="uses an API"):
         get_executor_command("system1")
     with pytest.raises(KeyError):
         get_executor_command("unknown-role")
@@ -316,3 +319,24 @@ def test_load_and_validate_writer_scope_enforcement(tmp_path: Path) -> None:
     data, err = load_and_validate_result("draft", res_file, worktree=wt, project="demo")
     assert data is None
     assert err is not None and "outside allowed directory" in err
+
+
+@pytest.mark.parametrize("change", [
+    {"mode": "batch"},
+    {"command": ["typesafe"]},
+    {"model": None},
+    {"model": 42},
+    {"credential": None},
+    {"credential": ""},
+    {"credential": "/tmp/key.json"},
+    {"credential": "../key.json"},
+])
+def test_invalid_api_executor(tmp_path: Path, change: dict) -> None:
+    entry = {
+        "provider": "typesafe", "mode": "api", "command": None,
+        "model": "jev-1.14.0", "credential": "States/Operations/productforge/typesafe.json",
+    }
+    registry = tmp_path / "executors.json"
+    registry.write_text(json.dumps({"roles": {"system1": entry | change}}))
+    with pytest.raises(ValueError):
+        load_executors(registry)
