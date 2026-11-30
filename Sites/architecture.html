@@ -6,7 +6,7 @@
 <header class="site-header"><a href="index.html" translate="no">AgentFabric</a><span>Operation이 소유하는 설명과 근거</span></header>
 <main id="content" class="site-main"><nav class="breadcrumb" aria-label="위치"><a href="index.html">AgentFabric</a> › <span aria-current="page">구조 지도</span></nav>
 <h1>구조 지도</h1><p>공개 소스의 정적 구조와 의존 관계입니다. 실행 상태나 배포 성공을 뜻하지 않습니다. 노드를 선택해 근거를 읽거나 표로 보세요.</p><section class="arch-graph-host" aria-label="구조 지도"><details class="arch-graph-fallback" open><summary>구조 지도: 표로 읽기</summary>
-<p>AgentFabric 구조 지도 · 노드 19개 · 관계 18개</p>
+<p>AgentFabric 구조 지도 · 노드 21개 · 관계 18개</p>
 <div class="table-wrap"><table><caption>노드와 공개 근거</caption>
 <thead><tr><th scope="col">노드</th><th scope="col">분류</th><th scope="col">상태</th><th scope="col">설명·근거</th></tr></thead><tbody>
 <tr id="hub-graph-node-0"><th scope="row">Core catalog</th><td>Core 계약 · 계약 묶음</td><td>contract</td><td> </td></tr>
@@ -15,40 +15,42 @@
 <tr id="hub-graph-node-3"><th scope="row">schemas</th><td>Core 계약 · 계약 묶음</td><td>generated</td><td> </td></tr>
 <tr id="hub-graph-node-4"><th scope="row">Core tools</th><td>Core 계약 · 계약 묶음</td><td>implemented</td><td> </td></tr>
 <tr id="hub-graph-node-5"><th scope="row">Host/hermes_env.py</th><td>호스트 도구 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-6"><th scope="row">Host/provision.py</th><td>호스트 도구 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-7"><th scope="row">Host/temporal/service.py</th><td>호스트 도구 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-8"><th scope="row">operationkit.arch_graph</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-9"><th scope="row">operationkit.canonical</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-10"><th scope="row">operationkit.exops</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-11"><th scope="row">operationkit.hermes</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-12"><th scope="row">operationkit.interops</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-13"><th scope="row">operationkit.sites</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-14"><th scope="row">operationkit.wiki</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-15"><th scope="row">operationkit.wiki_svg</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
-<tr id="hub-graph-node-16"><th scope="row">HermesTrace</th><td>Operation · Operation</td><td>contract</td><td>다른 Operation이 보낸 경험을 접수·검토·승격하는 역할을 맡을 계획 단계의 Operation입니다. <a href="hermestrace/index.html">페이지</a> · <a href="hermestrace/wiki/index.html">위키</a></td></tr>
-<tr id="hub-graph-node-17"><th scope="row">KnowledgeOS</th><td>Operation · Operation</td><td>implemented</td><td>자유롭게 쓴 노트를 정리하고, 쌓인 생각으로 다음 생각을 돕습니다. <a href="knowledgeos/index.html">페이지</a> · <a href="knowledgeos/wiki/index.html">위키</a></td></tr>
-<tr id="hub-graph-node-18"><th scope="row">ProductForge</th><td>Operation · Operation</td><td>contract</td><td>아이디어를 승인된 명세로, 명세를 검증된 구현으로 옮기는 기획·구현 에이전트 workflow입니다. <a href="productforge/index.html">페이지</a> · <a href="productforge/wiki/index.html">위키</a></td></tr>
+<tr id="hub-graph-node-6"><th scope="row">Host/notify/notify.py</th><td>호스트 도구 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-7"><th scope="row">Host/provision.py</th><td>호스트 도구 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-8"><th scope="row">Host/temporal/service.py</th><td>호스트 도구 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-9"><th scope="row">operationkit.arch_graph</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-10"><th scope="row">operationkit.canonical</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-11"><th scope="row">operationkit.exops</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-12"><th scope="row">operationkit.hermes</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-13"><th scope="row">operationkit.interops</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-14"><th scope="row">operationkit.notify</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-15"><th scope="row">operationkit.sites</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-16"><th scope="row">operationkit.wiki</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-17"><th scope="row">operationkit.wiki_svg</th><td>공유 구현 · Python 모듈</td><td>implemented</td><td> </td></tr>
+<tr id="hub-graph-node-18"><th scope="row">HermesTrace</th><td>Operation · Operation</td><td>contract</td><td>다른 Operation이 보낸 경험을 접수·검토·승격하는 역할을 맡을 계획 단계의 Operation입니다. <a href="hermestrace/index.html">페이지</a> · <a href="hermestrace/wiki/index.html">위키</a></td></tr>
+<tr id="hub-graph-node-19"><th scope="row">KnowledgeOS</th><td>Operation · Operation</td><td>implemented</td><td>자유롭게 쓴 노트를 정리하고, 쌓인 생각으로 다음 생각을 돕습니다. <a href="knowledgeos/index.html">페이지</a> · <a href="knowledgeos/wiki/index.html">위키</a></td></tr>
+<tr id="hub-graph-node-20"><th scope="row">ProductForge</th><td>Operation · Operation</td><td>contract</td><td>아이디어를 승인된 명세로, 명세를 검증된 구현으로 옮기는 기획·구현 에이전트 workflow입니다. <a href="productforge/index.html">페이지</a> · <a href="productforge/wiki/index.html">위키</a></td></tr>
 </tbody></table></div>
 <div class="table-wrap"><table><caption>연결 관계와 추출 근거</caption>
 <thead><tr><th scope="col">출발</th><th scope="col">도착</th><th scope="col">관계</th><th scope="col">근거</th></tr></thead><tbody>
 <tr><td><a href="#hub-graph-node-0">Core catalog</a></td><td><a href="#hub-graph-node-1">ontology</a></td><td>생성 </td><td>Core/contracts/catalog.json:generated_sources</td></tr>
 <tr><td><a href="#hub-graph-node-0">Core catalog</a></td><td><a href="#hub-graph-node-2">ownership</a></td><td>생성 </td><td>Core/contracts/catalog.json:generated_sources</td></tr>
 <tr><td><a href="#hub-graph-node-0">Core catalog</a></td><td><a href="#hub-graph-node-3">schemas</a></td><td>생성 </td><td>Core/contracts/catalog.json:generated_sources</td></tr>
-<tr><td><a href="#hub-graph-node-6">Host/provision.py</a></td><td><a href="#hub-graph-node-5">Host/hermes_env.py</a></td><td>가져오기 </td><td>Host/provision.py:18</td></tr>
-<tr><td><a href="#hub-graph-node-8">operationkit.arch_graph</a></td><td><a href="#hub-graph-node-14">operationkit.wiki</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/arch_graph.py:28</td></tr>
-<tr><td><a href="#hub-graph-node-8">operationkit.arch_graph</a></td><td><a href="#hub-graph-node-14">operationkit.wiki</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/arch_graph.py:590</td></tr>
-<tr><td><a href="#hub-graph-node-10">operationkit.exops</a></td><td><a href="#hub-graph-node-13">operationkit.sites</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/exops.py:16</td></tr>
-<tr><td><a href="#hub-graph-node-12">operationkit.interops</a></td><td><a href="#hub-graph-node-9">operationkit.canonical</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/interops.py:20</td></tr>
-<tr><td><a href="#hub-graph-node-13">operationkit.sites</a></td><td><a href="#hub-graph-node-10">operationkit.exops</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/sites.py:116</td></tr>
-<tr><td><a href="#hub-graph-node-14">operationkit.wiki</a></td><td><a href="#hub-graph-node-8">operationkit.arch_graph</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/wiki.py:21</td></tr>
-<tr><td><a href="#hub-graph-node-16">HermesTrace</a></td><td><a href="#hub-graph-node-0">Core catalog</a></td><td>Core 채택 0.25.0</td><td>Operations/HermesTrace/config/core-adoption.json</td></tr>
-<tr><td><a href="#hub-graph-node-17">KnowledgeOS</a></td><td><a href="#hub-graph-node-0">Core catalog</a></td><td>Core 채택 0.25.0</td><td>Operations/KnowledgeOS/config/core-adoption.json</td></tr>
-<tr><td><a href="#hub-graph-node-17">KnowledgeOS</a></td><td><a href="#hub-graph-node-9">operationkit.canonical</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/capabilities/c10_gateway.py:18, Operations/KnowledgeOS/src/knowledgeos/capabilities/c2_standardize.py:27, Operations/KnowledgeOS/src/knowledgeos/capabilities/c5_stewardship.py:10, Operations/KnowledgeOS/src/knowledgeos/capabilities/c6_review.py:12, Operations/KnowledgeOS/src/knowledgeos/capabilities/c6_review.py:151, Operations/KnowledgeOS/src/knowledgeos/capabilities/c7_jobs.py:12, Operations/KnowledgeOS/src/knowledgeos/capabilities/c8_notify.py:12, Operations/KnowledgeOS/src/knowledgeos/core_records.py:29, Operations/KnowledgeOS/src/knowledgeos/engine.py:15, Operations/KnowledgeOS/src/knowledgeos/evidence.py:28, Operations/KnowledgeOS/src/knowledgeos/hermes.py:43, Operations/KnowledgeOS/src/knowledgeos/interops.py:15, Operations/KnowledgeOS/src/knowledgeos/learning.py:28, Operations/KnowledgeOS/src/knowledgeos/notes.py:16, Operations/KnowledgeOS/src/knowledgeos/owner.py:31, Operations/KnowledgeOS/src/knowledgeos/proposals.py:15, Operations/KnowledgeOS/src/knowledgeos/search.py:29, Operations/KnowledgeOS/src/knowledgeos/semantic.py:35, Operations/KnowledgeOS/src/knowledgeos/store.py:16, Operations/KnowledgeOS/src/knowledgeos/system_one.py:33, Operations/KnowledgeOS/src/knowledgeos/temporal_runtime.py:19, Operations/KnowledgeOS/src/knowledgeos/vault.py:22</td></tr>
-<tr><td><a href="#hub-graph-node-17">KnowledgeOS</a></td><td><a href="#hub-graph-node-10">operationkit.exops</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/exops.py:8</td></tr>
-<tr><td><a href="#hub-graph-node-17">KnowledgeOS</a></td><td><a href="#hub-graph-node-11">operationkit.hermes</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/hermes.py:44</td></tr>
-<tr><td><a href="#hub-graph-node-17">KnowledgeOS</a></td><td><a href="#hub-graph-node-12">operationkit.interops</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/capabilities/c10_gateway.py:19, Operations/KnowledgeOS/src/knowledgeos/interops.py:16</td></tr>
-<tr><td><a href="#hub-graph-node-17">KnowledgeOS</a></td><td><a href="#hub-graph-node-13">operationkit.sites</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/exops.py:9</td></tr>
-<tr><td><a href="#hub-graph-node-18">ProductForge</a></td><td><a href="#hub-graph-node-0">Core catalog</a></td><td>Core 채택 0.25.0</td><td>Operations/ProductForge/config/core-adoption.json</td></tr>
+<tr><td><a href="#hub-graph-node-7">Host/provision.py</a></td><td><a href="#hub-graph-node-5">Host/hermes_env.py</a></td><td>가져오기 </td><td>Host/provision.py:19</td></tr>
+<tr><td><a href="#hub-graph-node-9">operationkit.arch_graph</a></td><td><a href="#hub-graph-node-16">operationkit.wiki</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/arch_graph.py:28</td></tr>
+<tr><td><a href="#hub-graph-node-9">operationkit.arch_graph</a></td><td><a href="#hub-graph-node-16">operationkit.wiki</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/arch_graph.py:590</td></tr>
+<tr><td><a href="#hub-graph-node-11">operationkit.exops</a></td><td><a href="#hub-graph-node-15">operationkit.sites</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/exops.py:16</td></tr>
+<tr><td><a href="#hub-graph-node-13">operationkit.interops</a></td><td><a href="#hub-graph-node-10">operationkit.canonical</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/interops.py:20</td></tr>
+<tr><td><a href="#hub-graph-node-15">operationkit.sites</a></td><td><a href="#hub-graph-node-11">operationkit.exops</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/sites.py:116</td></tr>
+<tr><td><a href="#hub-graph-node-16">operationkit.wiki</a></td><td><a href="#hub-graph-node-9">operationkit.arch_graph</a></td><td>가져오기 </td><td>OperationKit/src/operationkit/wiki.py:21</td></tr>
+<tr><td><a href="#hub-graph-node-18">HermesTrace</a></td><td><a href="#hub-graph-node-0">Core catalog</a></td><td>Core 채택 0.25.0</td><td>Operations/HermesTrace/config/core-adoption.json</td></tr>
+<tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-0">Core catalog</a></td><td>Core 채택 0.25.0</td><td>Operations/KnowledgeOS/config/core-adoption.json</td></tr>
+<tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-10">operationkit.canonical</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/capabilities/c10_gateway.py:18, Operations/KnowledgeOS/src/knowledgeos/capabilities/c2_standardize.py:27, Operations/KnowledgeOS/src/knowledgeos/capabilities/c5_stewardship.py:10, Operations/KnowledgeOS/src/knowledgeos/capabilities/c6_review.py:12, Operations/KnowledgeOS/src/knowledgeos/capabilities/c6_review.py:151, Operations/KnowledgeOS/src/knowledgeos/capabilities/c7_jobs.py:12, Operations/KnowledgeOS/src/knowledgeos/capabilities/c8_notify.py:12, Operations/KnowledgeOS/src/knowledgeos/core_records.py:29, Operations/KnowledgeOS/src/knowledgeos/engine.py:15, Operations/KnowledgeOS/src/knowledgeos/evidence.py:28, Operations/KnowledgeOS/src/knowledgeos/hermes.py:43, Operations/KnowledgeOS/src/knowledgeos/interops.py:15, Operations/KnowledgeOS/src/knowledgeos/learning.py:28, Operations/KnowledgeOS/src/knowledgeos/notes.py:16, Operations/KnowledgeOS/src/knowledgeos/owner.py:31, Operations/KnowledgeOS/src/knowledgeos/proposals.py:15, Operations/KnowledgeOS/src/knowledgeos/search.py:29, Operations/KnowledgeOS/src/knowledgeos/semantic.py:35, Operations/KnowledgeOS/src/knowledgeos/store.py:16, Operations/KnowledgeOS/src/knowledgeos/system_one.py:33, Operations/KnowledgeOS/src/knowledgeos/temporal_runtime.py:19, Operations/KnowledgeOS/src/knowledgeos/vault.py:22</td></tr>
+<tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-11">operationkit.exops</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/exops.py:8</td></tr>
+<tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-12">operationkit.hermes</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/hermes.py:44</td></tr>
+<tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-13">operationkit.interops</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/capabilities/c10_gateway.py:19, Operations/KnowledgeOS/src/knowledgeos/interops.py:16</td></tr>
+<tr><td><a href="#hub-graph-node-19">KnowledgeOS</a></td><td><a href="#hub-graph-node-15">operationkit.sites</a></td><td>공유 구현 사용 </td><td>Operations/KnowledgeOS/src/knowledgeos/exops.py:9</td></tr>
+<tr><td><a href="#hub-graph-node-20">ProductForge</a></td><td><a href="#hub-graph-node-0">Core catalog</a></td><td>Core 채택 0.25.0</td><td>Operations/ProductForge/config/core-adoption.json</td></tr>
 </tbody></table></div>
 <ul class="arch-graph-notices"><li>hermestrace: no Python implementation modules</li><li>no Python modules discovered</li><li>productforge: no Python implementation modules</li></ul>
 </details></section></main>
