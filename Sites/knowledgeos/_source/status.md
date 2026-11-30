@@ -22,7 +22,7 @@
 
 **이는 운영 반영이 아니라 소스 납품의 완료입니다.** 원장의 이슈 #11 목표·인수 기록은 아래 생성 뷰에서 읽을 수 있고, 격리 Temporal·스크립트 응답을 쓴 복구 테스트([[E_ISSUE11_RECOVERY_TESTS]]), C5/C8 테스트([[E_ISSUE11_NOTICE_TESTS]]), 최종 전체 테스트와 건너뛴 범위([[E_ISSUE11_FULL_TESTS]]), 인수 추적 검사([[E_ISSUE11_SPEC_TRACE]]), 린트·독립 소스 검토([[E_ISSUE11_LINT]], [[E_ISSUE11_SOURCE_REVIEW]])가 그 근거입니다. 최종 전체 테스트는 통과했지만 실제 Vault를 마운트하지 않았으므로 규격화 템플릿·Bases·모바일 `CaptureNote.js`의 해당 검사는 미확인으로 남습니다. 이 기록은 `static` 소스 검증 근거로 분류되어 있으며 운영 Mac 실행 관찰을 뜻하지 않습니다.
 
-운영 Mac의 절전·복귀, 기존 결과 불명 21건의 사람 확인 정리, 새벽 예약 실행 관찰은 이슈 #11 범위에서 미실행입니다([[E_ISSUE11_LIVE_RUNTIME]]). Runtime 설치·Owner 재시작·Host·실제 Vault 변경([[E_ISSUE11_DEPLOYMENT]]), 실제 Hermes·모델 공급자·Ollama·Discord·HermesTrace 호출([[E_ISSUE11_EXTERNAL_SERVICES]]), Mac Obsidian·실물 iPhone 확인([[E_ISSUE11_DEVICES]])도 그 범위에서 하지 않았습니다. 모바일 전달·기기 검증의 기존 차단과 인계는 그대로이며, 소스 테스트 통과로 해소된 것으로 표시하지 않습니다([[roadmap]]).
+운영 Mac의 절전·복귀, 기존 결과 불명 21건의 사람 확인 정리, 새벽 예약 실행 관찰은 이슈 #11 범위에서 미실행입니다([[E_ISSUE11_LIVE_RUNTIME]]). Runtime 설치·Owner 재시작·Host·실제 Vault 변경([[E_ISSUE11_DEPLOYMENT]]), 실제 Hermes·모델 공급자·Ollama·Discord·HermesTrace 호출([[E_ISSUE11_EXTERNAL_SERVICES]]), Mac Obsidian·실물 iPhone 확인([[E_ISSUE11_DEVICES]])도 그 범위에서 하지 않았습니다. 모바일 전달·기기 검증의 차단은 이 소스 테스트가 아니라 이후 소유자의 iPhone 사용 보고로 해소되었습니다([[E_THREE_SHORTCUT_PHONE_RUNTIME]], [[roadmap]]).
 
 ## 이슈 #14: Temporal VM 시계 맞추기
 
@@ -36,12 +36,12 @@
 
 | 대상 | 확인한 것 | 아직 확인하지 않은 것 |
 |---|---|---|
-| 세 단축어(`KOS 캡처`·`KOS Pull`·`KOS Push`) | 내장 동작 admission과 donor 대조, Apple Anyone 서명, 로컬 배치([[E_THREE_SHORTCUT_NATIVE_ADMISSION]], [[E_THREE_SHORTCUT_SIGNING]], [[E_THREE_SHORTCUT_LOCAL_ASSETS]]) | 세 서명 파일의 원격 전달 근거와 실제 iPhone 가져오기·실행([[E_THREE_SHORTCUT_DELIVERY]], [[E_THREE_SHORTCUT_PHONE_RUNTIME]]) |
+| 세 단축어(`KOS 캡처`·`KOS Pull`·`KOS Push`) | 내장 동작 admission과 donor 대조, Apple Anyone 서명, 로컬 배치([[E_THREE_SHORTCUT_NATIVE_ADMISSION]], [[E_THREE_SHORTCUT_SIGNING]], [[E_THREE_SHORTCUT_LOCAL_ASSETS]]), 소유자 보고에 따른 iPhone 전달·가져오기와 캡처·Pull·Push 실사용([[E_THREE_SHORTCUT_DELIVERY]], [[E_THREE_SHORTCUT_PHONE_RUNTIME]]) | 신규·미추적·삭제 파일, 변경 없음 push, 기존 커밋 push, 취소, Working Copy 미전환의 사례별 기록([[E_THREE_SHORTCUT_PHONE_EDGE_CASES]]) |
 | 템플릿·캡처 파일명·Note Toolbar·Base 카드 | 컨테이너 테스트, view 평가, Mac Obsidian 렌더([[E_USABILITY_TESTS]], [[E_USABILITY_BASES]], [[E_USABILITY_MAC_RENDER]]) | iPhone의 툴바·캡처·인라인 제목·카드([[E_USABILITY_PHONE_DEVICE]]) |
 | 폰 Notebook Navigator·Style Settings·대시보드 밀도 | 일회용 Vault의 모바일 에뮬레이션([[E_PHONE_NAVIGATOR_LOAD]], [[E_PHONE_MOBILE_DENSITY]]) | iPhone의 플러그인 로드·렌더·Tasks JavaScript 설정([[E_PHONE_NAVIGATOR_DEVICE]]) |
 | Tasks·Weekly Review 대시보드와 툴바 갱신 | Mac 렌더, Note Toolbar가 외부 설정 변경을 다시 읽지 않는 원인([[E_DASHBOARDS_MAC_RENDER]], [[E_PHONE_TOOLBAR_RELOAD_CAUSE]]) | iPhone 강제 종료 후 갱신과 모바일 렌더([[E_DASHBOARDS_PHONE_DEVICE]]) |
 
-원격 전달은 대상별로 구별합니다. 폰 툴바 설정은 push된 Vault commit `1d89494319`에서 관측되었습니다([[E_PHONE_TOOLBAR_RELOAD_CAUSE]]). 세 서명 단축어 파일의 원격 전달을 입증하는 기록은 없습니다([[E_THREE_SHORTCUT_DELIVERY]]).
+원격 전달은 대상별로 구별합니다. 폰 툴바 설정은 push된 Vault commit `1d89494319`에서 관측되었습니다([[E_PHONE_TOOLBAR_RELOAD_CAUSE]]). 세 서명 단축어는 소유자가 iPhone에 전달해 쓰고 있다고 보고했습니다([[E_THREE_SHORTCUT_DELIVERY]]).
 
 밀도 측정은 Task 행 28px 시점의 기록입니다. 이후 참조 프리셋은 행 최소 높이 기본값 35px와 폰 폴더 매핑을 갖게 되었고 설정값만 정적으로 확인했습니다([[E_MOBILE_PROFILE_32DE202_CONFIG]]). 35px 렌더([[E_MOBILE_PROFILE_32DE202_RENDER]]), 실제 iPhone의 툴바([[E_MOBILE_PROFILE_32DE202_PHONE]]), Vault CSS 사본과의 일치([[E_MOBILE_PROFILE_32DE202_VAULT_CSS]])는 확인하지 않았습니다.
 
