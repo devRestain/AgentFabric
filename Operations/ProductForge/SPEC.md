@@ -195,7 +195,8 @@ resent.
   rounds three, and macro review plus the readiness gate two; spec round
   endings report rounds used and macro endings the completed steps, both with
   total elapsed time. The outbox intent records the summary and the exact text
-  sent.
+  sent. Events listed under `muted` in the same file (by default every node
+  start) are recorded in the outbox with outcome `muted` and never sent.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the

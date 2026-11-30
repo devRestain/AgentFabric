@@ -259,3 +259,21 @@ def test_macro_end_has_no_round_line(status):
     notice.facts.update(digest="12f998f130fe", gate_failures=0, step=2, steps=2)
     text = nt.render(notice)
     assert "라운드" not in text and "2/2단계 완료" in text
+
+
+def test_shipped_templates_mute_every_start_notice():
+    data = nt.load_templates()
+    starts = {key for key in data["templates"] if key.endswith(".start")}
+    assert starts and set(data["muted"]) == starts
+    assert nt.is_muted(sample_notice(node="draft", phase="start", status="running"))
+    assert not nt.is_muted(sample_notice())
+
+
+@pytest.mark.parametrize("muted", ["draft.start", ["default"], [""], ["a", "a"], [1]])
+def test_invalid_muted_lists_are_rejected(muted, tmp_path):
+    data = nt.load_templates()
+    data["muted"] = muted
+    path = tmp_path / "muted.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        nt.load_templates(path)

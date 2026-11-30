@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 def load_templates(path: Path | None = None) -> dict[str, Any]:
     """Load and strictly validate template shape and string.Template placeholders."""
     data = json.loads((path if path is not None else TEMPLATE_PATH).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != {"version", "labels", "templates", "progress", "elapsed"}:
-        raise ValueError("notice templates must contain version, labels, templates, progress and elapsed")
+    if not isinstance(data, dict) or set(data) != {"version", "labels", "templates", "progress", "elapsed", "muted"}:
+        raise ValueError("notice templates must contain version, labels, templates, progress, elapsed and muted")
     if type(data["version"]) is not int or data["version"] != 1:
         raise ValueError("unsupported notice template version")
     progress = data["progress"]
@@ -66,7 +66,26 @@ def load_templates(path: Path | None = None) -> dict[str, Any]:
             raise ValueError(f"invalid or unsupported placeholder in {key}")
         if key == "default" and not set(template.get_identifiers()) <= BASIC_FIELDS:
             raise ValueError("default template may use only basic fields")
+    muted = data["muted"]
+    if not isinstance(muted, list) or any(
+        not isinstance(key, str) or not key.strip() or key == "default" for key in muted
+    ) or len(set(muted)) != len(muted):
+        raise ValueError("muted must list distinct event keys other than default")
     return data
+
+
+def is_muted(notice: NotifyInput) -> bool:
+    """True when the owner listed this event (`<node>.<phase>[.<status>]`) under muted.
+
+    A configuration error never mutes: the notice is sent through render's fallback.
+    """
+    try:
+        muted = set(load_templates()["muted"])
+    except Exception as exc:
+        logger.warning("Notice mute check skipped notice_id=%s: %s", notice.notice_id, exc)
+        return False
+    event = f"{notice.node}.{notice.phase}"
+    return event in muted or f"{event}.{notice.status}" in muted
 
 
 def render(notice: NotifyInput) -> str:

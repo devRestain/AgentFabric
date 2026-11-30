@@ -47,5 +47,13 @@
     "under_minute": "1분 미만",
     "minutes": "${minutes}분",
     "hours": "${hours}시간 ${minutes}분"
-  }
+  },
+  "muted": [
+    "draft.start",
+    "find_issues.start",
+    "revise.start",
+    "review.start",
+    "macro_review.start",
+    "readiness_gate.start"
+  ]
 }

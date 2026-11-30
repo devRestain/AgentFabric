@@ -19,7 +19,7 @@ from productforge.config import (
     outbox_path,
 )
 from productforge.models import OPERATION_ID, NotifyInput
-from productforge.notice_templates import render
+from productforge.notice_templates import is_muted, render
 
 logger = logging.getLogger("productforge.notify")
 
@@ -141,7 +141,8 @@ async def deliver_notice(
             "attempt": attempt,
         }
 
-    rendered = format_notice_text(notice)
+    muted = is_muted(notice)
+    rendered = None if muted else format_notice_text(notice)
     intent_record: dict[str, Any] = {
         "kind": "intent",
         "notice_id": notice.notice_id,
@@ -161,6 +162,20 @@ async def deliver_notice(
         "ts": _utc_now(),
     }
     _append_outbox(outbox, intent_record)
+
+    if muted:
+        muted_record: dict[str, Any] = {
+            "kind": "outcome",
+            "notice_id": notice.notice_id,
+            "workflow_id": notice.workflow_id,
+            "outcome": "muted",
+            "reason": "event listed under muted in the notice templates",
+            "message_id": None,
+            "attempt": attempt,
+            "ts": _utc_now(),
+        }
+        _append_outbox(outbox, muted_record)
+        return muted_record
 
     channel, route_err = _load_route_channel(route_file)
     notify_script = runtime_dir / "notify.py"
