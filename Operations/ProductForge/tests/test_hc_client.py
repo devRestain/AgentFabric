@@ -124,7 +124,7 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
     res_path = run_dir / "results" / "find_issues_r1.json"
     res_path.parent.mkdir(parents=True)
     res_path.write_text(
-        json.dumps({"summary": "Already finished before crash.", "issues": []}),
+        json.dumps({"summary": "중단 전에 작업을 마쳤습니다.", "issues": []}),
         encoding="utf-8",
     )
 
@@ -149,7 +149,7 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
         hc=fake_hc,
         trust_settle_delay=0.0,
     )
-    assert out["summary"] == "Already finished before crash."
+    assert out["summary"] == "중단 전에 작업을 마쳤습니다."
     assert fake_hc.launched == []
     assert fake_hc.sent == []
     assert fake_hc.killed == [pane]
@@ -177,7 +177,7 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
             res_path.write_text(
                 json.dumps(
                     {
-                        "summary": "Spec passed after long turn.",
+                        "summary": "오랜 검토 끝에 명세가 통과했습니다.",
                         "verdict": "pass",
                         "findings": [],
                         "needs_human": False,
@@ -223,8 +223,9 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_summary", [None, "English summary.", "가" * 301])
 async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_corrective_prompt(
-    tmp_path: Path, fake_hc_cls: type[Any]
+    tmp_path: Path, fake_hc_cls: type[Any], invalid_summary: str | None
 ) -> None:
     wf_id = "wf-correct"
     pane = make_pane_name(wf_id, "review", 1)
@@ -234,12 +235,15 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
     def on_send(hc_inst: Any, p: str, text: str) -> None:
         res_path.parent.mkdir(parents=True, exist_ok=True)
         if len(hc_inst.sent) == 1:
-            res_path.write_text("{broken json", encoding="utf-8")
+            invalid = "{broken json" if invalid_summary is None else json.dumps({
+                "summary": invalid_summary, "verdict": "pass", "findings": [], "needs_human": False,
+            })
+            res_path.write_text(invalid, encoding="utf-8")
         else:
             res_path.write_text(
                 json.dumps(
                     {
-                        "summary": "Fixed JSON format.",
+                        "summary": "결과 형식을 바로잡았습니다.",
                         "verdict": "pass",
                         "findings": [],
                         "needs_human": False,
