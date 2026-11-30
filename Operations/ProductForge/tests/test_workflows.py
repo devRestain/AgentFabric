@@ -68,6 +68,13 @@ def _make_mock_notify(records: list[dict[str, Any]], *, fail_once_notice_id: str
             "workflow_id": notice.workflow_id,
             "summary": notice.summary,
         }
+        minutes = facts["elapsed_min"]
+        forms = template_data["elapsed"]
+        values["elapsed"] = (
+            forms["under_minute"] if minutes == 0
+            else Template(forms["minutes"]).substitute(minutes=minutes) if minutes < 60
+            else Template(forms["hours"]).substitute(hours=minutes // 60, minutes=minutes % 60)
+        )
         if notice.node != "workflow":
             nodes = (
                 ["macro_review", "readiness_gate"]
@@ -83,7 +90,7 @@ def _make_mock_notify(records: list[dict[str, Any]], *, fail_once_notice_id: str
             if notice.summary or "summary" not in Template(line).get_identifiers()
         )
         assert text == expected  # also proves no fallback was selected
-        assert f'{facts["elapsed_min"]}분 경과' in text
+        assert f'{values["elapsed"]} 경과' in text
         assert notice.project in text and notice.task in text
         assert "workflow:" not in text and "status:" not in text
         if notice.summary:
