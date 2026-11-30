@@ -10,7 +10,7 @@ ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 �
 
 ## 6개 모드와 파생 규칙
 
-모드 판정은 `python -m productforge.modes <project> --specs-root <PW> --pr-json <PR_JSON>`이 읽기 전용으로 수행합니다([modes.py](src/productforge/modes.py), [productforge-mode](.agents/skills/productforge-mode/SKILL.md)). `STATUS.md`는 사람이 읽는 파생 요약일 뿐 실행 상태를 결정하는 입력으로 쓰지 않습니다.
+모드 판정은 `python -m productforge.modes <project> --specs-root <PW> --pr-json <PR_JSON>`이 읽기 전용으로 수행합니다([modes.py](src/productforge/modes.py), `productforge-mode` skill). `STATUS.md`는 사람이 읽는 파생 요약일 뿐 실행 상태를 결정하는 입력으로 쓰지 않습니다.
 
 `derive_mode()`는 아래 우선순위를 위에서부터 순서대로 검사합니다.
 
@@ -26,12 +26,12 @@ ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 �
 ### 안전한 전환과 중단 규칙
 
 - **안전 경계 대기**: 이미 돌고 있는 원자적 그래프(`spec_round` 등)는 현재 실행을 마친 뒤에 `INTERVIEW`나 `STEER`로 전환합니다.
-- **오류 시 추측 금지(fail-closed)**: 질문·레벨·방향 지시 파일의 front matter가 규격과 다르거나, 프로젝트·하위 경로에 심볼릭 링크가 있거나, GitHub PR 정보를 읽을 수 없거나, 활성 프로젝트 PR이 여러 개인 경우에는 모드를 추측하지 않고 오류(`unknown`)로 멈춥니다([modes.py](src/productforge/modes.py), [productforge-mode](.agents/skills/productforge-mode/SKILL.md)).
+- **오류 시 추측 금지(fail-closed)**: 질문·레벨·방향 지시 파일의 front matter가 규격과 다르거나, 프로젝트·하위 경로에 심볼릭 링크가 있거나, GitHub PR 정보를 읽을 수 없거나, 활성 프로젝트 PR이 여러 개인 경우에는 모드를 추측하지 않고 오류(`unknown`)로 멈춥니다([modes.py](src/productforge/modes.py), `productforge-mode` skill).
 - **승인되었으나 미병합인 PR**: 명세 PR이 승인되었더라도 아직 병합되지 않았거나 구현 PR이 병합 대기 중이면, `blacksmith`는 중복 작업을 시작하지 않고 소유자 병합 대기를 보고합니다.
 
 ## 명세 단계(레벨 0~2)와 방향 지시 기록
 
-새 프로젝트(또는 경로 3의 대규모 재설계) 명세는 한 번에 세부 기준까지 쓰지 않고, **전체 프로젝트 문서 하나를 한 작성자가 3단계로 키웁니다**([SPEC.md](SPEC.md), [productforge-spec](.agents/skills/productforge-spec/SKILL.md)).
+새 프로젝트(또는 경로 3의 대규모 재설계) 명세는 한 번에 세부 기준까지 쓰지 않고, **전체 프로젝트 문서 하나를 한 작성자가 3단계로 키웁니다**([SPEC.md](SPEC.md), `productforge-spec` skill).
 
 | 레벨 | 이름 | 다루는 내용 | 해당 레벨의 검사 기준 |
 |---|---|---|---|
@@ -41,7 +41,7 @@ ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 �
 
 - **병렬 실행 제한**: 레벨 0~1은 전체 일관성을 위해 한 작성자가 전체 문서를 다룹니다. 병렬 `spec_round`는 레벨 2에서 골격 단계에 사용자가 합의한 섹션 경계·분리 파일 단위로만 허용됩니다. 아주 작은 새 프로젝트는 사용자가 명시하면 한 번에 레벨 2로 진행할 수 있습니다.
 - **레벨 기록(`levels/L<n>.md`)**: 각 레벨의 `SpecRoundWorkflow`가 끝나면 워크플로가 `<project>/levels/L<n>.md`에 `level`, `result` (`ready` | `budget_exhausted` | `needs_human`), `digest` (`sha256:...`), `workflow_id`, UTC `date`를 커밋합니다([workflows.py](src/productforge/workflows.py), [activities.py](src/productforge/activities.py)).
-- **방향 지시 기록(`steering/S-<n>.md`)**: 레벨 0 또는 1이 `ready`로 끝나면 모드가 `STEER`가 됩니다. `blacksmith`가 연 Opus Dialogue 창이 초안을 한국어로 설명하고 사용자 지시를 받아 `<project>/steering/S-<n>.md`를 커밋합니다([productforge-interview](.agents/skills/productforge-interview/SKILL.md)).
+- **방향 지시 기록(`steering/S-<n>.md`)**: 레벨 0 또는 1이 `ready`로 끝나면 모드가 `STEER`가 됩니다. `blacksmith`가 연 Opus Dialogue 창이 초안을 한국어로 설명하고 사용자 지시를 받아 `<project>/steering/S-<n>.md`를 커밋합니다(`productforge-interview` skill).
   - front matter에는 `level` (0~2), `next` (`advance` | `repeat` | `finish`), `recorded_by: dialogue`, 그리고 해당 레벨 기록보다 반드시 더 최신인 UTC `date`가 들어갑니다.
   - 본문은 두 섹션(`## User words`, `## Directives`)으로 고정됩니다. `## User words`에는 사용자가 말한 한국어 원문을 그대로 남기고, `## Directives`에는 `- D1: ...`, `- D2: ...` 형식으로 충실한 지시 목록을 적습니다.
   - 이후 모든 `spec_round`와 검토 노드는 프로젝트의 모든 방향 지시 기록을 입력으로 받으며, 라운드 검토자가 각 지시(`S-<n>/D<k>`)의 반영 여부를 검증합니다([[spec-loop]]).
@@ -74,7 +74,7 @@ ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 �
 
 ### 사용자의 한 줄 확정과 승격
 
-- `blacksmith`는 제안된 경로와 한국어 사유를 사용자에게 보여 주고, `ask_user`가 `false`일 때도 항상 **사용자의 명시적인 한 줄 확정**(예: `lane 1로 진행`)을 기다립니다([productforge-mode](.agents/skills/productforge-mode/SKILL.md)).
+- `blacksmith`는 제안된 경로와 한국어 사유를 사용자에게 보여 주고, `ask_user`가 `false`일 때도 항상 **사용자의 명시적인 한 줄 확정**(예: `lane 1로 진행`)을 기다립니다(`productforge-mode` skill).
 - Lane 1 또는 2로 확정되면 `blacksmith`가 `<project>/changes/CR-<n>.md`(`lane`, `status: open`, `requirements`, `confirmed_by: user`, `## Request`, `## Lane`, 빈 `## Delta`)를 커밋한 뒤 해당 워크플로로 넘깁니다.
 - 경로 확정은 명세 승인이 아닙니다. 명세가 바뀌는 Lane 1~3은 모두 사람의 GitHub 승인을 다시 받아야 하며, 실행 도중 실제 범위가 경로보다 크다는 사실이 드러나면(예: Lane 0 구현 중 명세 결함 발견) 상위 경로로 승격합니다.
 
@@ -87,5 +87,5 @@ ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 �
 
 - 모드 파생과 레코드 파서: [modes.py](src/productforge/modes.py), [gate.py](src/productforge/gate.py)
 - 변경 경로 분류와 System 1 클라이언트: [lanes.py](src/productforge/lanes.py), [system_one.py](src/productforge/system_one.py), [acceptance.py](src/productforge/acceptance.py)
-- Manager 절차 스킬: [productforge-mode](.agents/skills/productforge-mode/SKILL.md), [productforge-interview](.agents/skills/productforge-interview/SKILL.md), [productforge-spec](.agents/skills/productforge-spec/SKILL.md), [spec-git](.agents/skills/spec-git/SKILL.md)
+- Manager 절차 스킬: `productforge-mode` skill, `productforge-interview` skill, `productforge-spec` skill, `spec-git` skill
 - 설계 계약과 관찰 기록: [SPEC.md](SPEC.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)

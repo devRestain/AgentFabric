@@ -16,7 +16,7 @@ ProductForge는 호스트가 제공하는 공유 Temporal 서비스(`127.0.0.1:7
 
 모델과 Activity를 실제로 수행하는 주체는 호스트 가상환경(`Runtimes/productforge/.venv`)에서 실행되는 단일 Worker 프로세스 `python -m productforge.worker`입니다([worker.py](src/productforge/worker.py)).
 
-- **실행 위치**: Manager는 `hc run --bg --no-notify --outlive-parent --name pf-worker --cwd <repo_root>`로 기계당 하나의 `pf-worker` 터미널을 띄웁니다([productforge-runtime](.agents/skills/productforge-runtime/SKILL.md)). 시작 전에는 `hc ls`, `hc get pf-worker`, `temporal task-queue describe`로 기존 Worker와 폴러 상태를 먼저 확인해 중복 실행을 막습니다.
+- **실행 위치**: Manager는 `hc run --bg --no-notify --outlive-parent --name pf-worker --cwd <repo_root>`로 기계당 하나의 `pf-worker` 터미널을 띄웁니다(`productforge-runtime` skill). 시작 전에는 `hc ls`, `hc get pf-worker`, `temporal task-queue describe`로 기존 Worker와 폴러 상태를 먼저 확인해 중복 실행을 막습니다.
 - **등록 대상**: `create_worker`는 네 가지 Workflow(`SpecRoundWorkflow`, `SpecMacroReviewWorkflow`, `SpecChangeWorkflow`, `BuildSegmentWorkflow`), 두 가지 LangGraph 토폴로지(`spec_round`, `build_segment`), 그리고 알림·명세 커밋·거시 검토·제출 조건 검사·구현 작업·검토·인수 기준 평가 Activity를 등록합니다. 로그는 `States/Operations/productforge/worker.log`에 남습니다.
 
 ## `hc` 대화형 창과 재실행 전 대조(reconcile-before-launch)
@@ -81,4 +81,4 @@ System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목(`je
 - [Worker 진입점](src/productforge/worker.py), [Workflow 정의](src/productforge/workflows.py), [실행 환경 고정값](config/runtime-binding.json), [경로·설정 로더](src/productforge/config.py)
 - [대화형 hc 클라이언트·대조 로직](src/productforge/hc_client.py), [결과 스키마 검증](src/productforge/schemas.py), [역할별 실행기](config/executors.json)
 - [알림 Outbox·발송](src/productforge/notify.py), [한국어 템플릿 렌더러](src/productforge/notice_templates.py), [알림 문구](config/notice-templates.ko.json), [System 1 키·클라이언트](src/productforge/system_one.py)
-- [런타임 운영 skill](.agents/skills/productforge-runtime/SKILL.md), [동작 명세](SPEC.md), [기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [[build-loop]], [[status]]
+- 런타임 운영 skill(`productforge-runtime` skill), [동작 명세](SPEC.md), [기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [[build-loop]], [[status]]

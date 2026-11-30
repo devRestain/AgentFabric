@@ -23,7 +23,7 @@
 
 - **레벨 기록 커밋**: `SpecRoundWorkflow`가 끝나면 워크플로 자신이 `<project>/levels/L<level>.md`에 `level`, `result`, 현재 `spec_digest`, `workflow_id`, Temporal 시각 기준 UTC `date`를 써서 커밋합니다([workflows.py](src/productforge/workflows.py), [activities.py](src/productforge/activities.py)).
 - **`ready`**: 작업 브랜치를 통합한 뒤 `productforge-mode`를 다시 돌려 레벨 0·1이면 `STEER`로, 레벨 2이면 거시 검토로 넘깁니다.
-- **`budget_exhausted`**: 작업트리와 이슈 목록, 사용 라운드를 보존하고 사용자에게 범위 조정·예산 추가·중단 중 선택을 묻습니다. 자동으로 새 워크플로를 열어 예산을 우회하지 않습니다([productforge-spec](.agents/skills/productforge-spec/SKILL.md)).
+- **`budget_exhausted`**: 작업트리와 이슈 목록, 사용 라운드를 보존하고 사용자에게 범위 조정·예산 추가·중단 중 선택을 묻습니다. 자동으로 새 워크플로를 열어 예산을 우회하지 않습니다(`productforge-spec` skill).
 - **`needs_human`**: 그래프 노드는 질문 파일을 직접 쓰지 않고 JSON `questions` 배열로 반환합니다. `blacksmith`가 이를 통합 체크아웃의 `<project>/questions/Q-<n>.md`로 직렬화·커밋한 뒤 모드를 다시 파생해 `INTERVIEW`로 넘깁니다.
 
 ## 단계별 규칙과 방향 지시 검증
@@ -71,7 +71,7 @@
 
 ### 경로 2: 범위 제한 라운드와 집중 거시 검토(`focus`)
 
-새 요구사항을 추가하는 Lane 2는 확인된 CR의 관련 요구사항 ID로 `SpecRoundInput.requirements`를 제한해 레벨 1~2 `spec_round`를 실행합니다([productforge-spec](.agents/skills/productforge-spec/SKILL.md)). 이어서 `SpecMacroReviewWorkflow`를 시작할 때 `focus` 필드에 변경된 요구사항 ID 목록(예: `["REQ-3"]`)을 전달합니다.
+새 요구사항을 추가하는 Lane 2는 확인된 CR의 관련 요구사항 ID로 `SpecRoundInput.requirements`를 제한해 레벨 1~2 `spec_round`를 실행합니다(`productforge-spec` skill). 이어서 `SpecMacroReviewWorkflow`를 시작할 때 `focus` 필드에 변경된 요구사항 ID 목록(예: `["REQ-3"]`)을 전달합니다.
 
 `run_macro_review()`([activities.py](src/productforge/activities.py))는 이 `focus` 목록을 Opus 프롬프트에 넣어 **변경된 섹션과 인접 섹션의 일관성**에 집중해 검토하게 하되, 마지막 `run_readiness_gate`는 전체 프로젝트 명세의 제출 조건을 그대로 검사합니다.
 
@@ -95,4 +95,4 @@
 - 노드 Activity와 스키마: [activities.py](src/productforge/activities.py), [schemas.py](src/productforge/schemas.py), [git_ops.py](src/productforge/git_ops.py)
 - 제출 조건 검사: [gate.py](src/productforge/gate.py)
 - 한국어 알림: [notice_templates.py](src/productforge/notice_templates.py), [notify.py](src/productforge/notify.py), [알림 문구](config/notice-templates.ko.json)
-- 절차와 관찰 기록: [productforge-spec](.agents/skills/productforge-spec/SKILL.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)
+- 절차와 관찰 기록: `productforge-spec` skill, [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)

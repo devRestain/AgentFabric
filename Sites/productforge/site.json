@@ -128,13 +128,6 @@
     "src/productforge/git_ops.py",
     "src/productforge/schemas.py",
     "src/productforge/models.py",
-    "src/productforge/config.py",
-    ".agents/skills/productforge-mode/SKILL.md",
-    ".agents/skills/productforge-spec/SKILL.md",
-    ".agents/skills/productforge-interview/SKILL.md",
-    ".agents/skills/productforge-build/SKILL.md",
-    ".agents/skills/productforge-runtime/SKILL.md",
-    ".agents/skills/spec-git/SKILL.md",
-    ".agents/skills/blacksmith-profile/SKILL.md"
+    "src/productforge/config.py"
   ]
 }

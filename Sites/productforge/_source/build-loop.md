@@ -18,7 +18,7 @@
 
 ## 작업 분배 계획(DispatchPlan)
 
-Manager는 구현을 시작하기 전에 `States/Operations/productforge/plans/<project>/s<segment>.json`에 `DispatchPlan` JSON을 쓰고 `python -m productforge.plan check`로 검사합니다([plan.py](src/productforge/plan.py), [productforge-build](.agents/skills/productforge-build/SKILL.md)). 계획이 검사를 통과하지 못하면 워크플로를 시작하지 않습니다.
+Manager는 구현을 시작하기 전에 `States/Operations/productforge/plans/<project>/s<segment>.json`에 `DispatchPlan` JSON을 쓰고 `python -m productforge.plan check`로 검사합니다([plan.py](src/productforge/plan.py), `productforge-build` skill). 계획이 검사를 통과하지 못하면 워크플로를 시작하지 않습니다.
 
 - **고정값과 범위**: 40자리 커밋 해시가 든 `spec`(`Specs@<sha>`), `project`, `lane`(0–3), 양의 정수 `segment`, 동시 실행 상한 `max_parallel`(1–4), 선택 항목인 상대 `path`(점검 시 `PATH` 앞에 추가할 디렉터리)와 전체 `check` 명령을 담습니다.
 - **작업 목록(`tasks`)**: 각 작업은 고유한 `id`(`T<n>`), 자연어 목표 `goal`, 인용 요구사항 `req`(`REQ-<n>`), 인용 인수 기준 `ac`(`AC-<n>-<m>`, 반드시 같은 작업의 `req`에 속해야 함), 편집 허용 경로 `scope`(상대 경로, 디렉터리는 `/`로 끝남), 등록된 대화형 실행기 `executor`(`pi-worker-low`, `pi-worker-medium`, `pi-worker-high` 중 하나), 선행 작업 목록 `depends_on`, 필수 점검 명령 `check`를 가집니다.
@@ -47,7 +47,7 @@ Manager는 구현을 시작하기 전에 `States/Operations/productforge/plans/<
 
 ## 구간 종료 뒤 Manager가 하는 일
 
-워크플로는 원격 저장소에 `push`하거나 PR을 직접 열지 않으며, Manager도 PR을 승인하거나 병합하지 않습니다([productforge-build](.agents/skills/productforge-build/SKILL.md), [SPEC.md](SPEC.md)). 워크플로 결과를 회수한 Manager는 상태에 따라 다음 절차를 밟습니다.
+워크플로는 원격 저장소에 `push`하거나 PR을 직접 열지 않으며, Manager도 PR을 승인하거나 병합하지 않습니다(`productforge-build` skill, [SPEC.md](SPEC.md)). 워크플로 결과를 회수한 Manager는 상태에 따라 다음 절차를 밟습니다.
 
 - **`pass`일 때**: 증거 파일·범위 위반·질문 유무를 대조한 뒤 대상 저장소의 Git 절차로 구현 PR을 엽니다.
   - **AgentFabric Operation 대상**: `branch-flow` 절차에 따라 단위 테스트, 필요한 위키(`Sites/<id>`) 갱신, 스트림(`dev/<operation_id>`) 통합과 전체 검사(`make check`)를 마친 뒤 스트림을 푸시하고 `main`으로 향하는 PR을 엽니다.
@@ -60,4 +60,4 @@ Manager는 구현을 시작하기 전에 `States/Operations/productforge/plans/<
 
 - [구현 구간 그래프·분기](src/productforge/build_graph.py), [구현·통합·점검·검토 Activity](src/productforge/build_activities.py), [BuildSegmentWorkflow](src/productforge/workflows.py)
 - [DispatchPlan 검증·스케줄러](src/productforge/plan.py), [불변 명세 AC 파서](src/productforge/acceptance.py), [명령 증거·System 1 평가](src/productforge/evaluation.py), [변경 경로 분류](src/productforge/lanes.py)
-- [구현 절차 skill](.agents/skills/productforge-build/SKILL.md), [동작 명세](SPEC.md), [역할별 실행기](config/executors.json), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md), [[runtime]], [[status]]
+- 구현 절차 skill(`productforge-build` skill), [동작 명세](SPEC.md), [역할별 실행기](config/executors.json), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md), [[runtime]], [[status]]
