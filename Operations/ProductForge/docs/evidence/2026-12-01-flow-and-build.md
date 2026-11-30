@@ -89,3 +89,18 @@ Delta.
 A Dialogue steering conversation, a Manager-driven Specs PR on SpecHub, an
 implementation PR, a real (non-scratch) project and blacksmith driving these
 skills end to end.
+
+## System 1 limited to the lane intake tool
+
+Owner decision after these runs: System 1 must not carry gate responsibility
+and is used only as a tool the Manager calls. The build evaluation now only
+runs the command criteria and records the evidence; the Sonnet eval reviewer
+judges every cited criterion from it (and may re-run a Verify command). Live
+segment `pf-smoke-build-s3` (lane 0, one task citing the 14 criteria of REQ-4
+and REQ-5) ran prepare, worker, integration, checks, task review, evidence
+collection and the eval review, sent no System One request (no
+`system_one_request` file in its evidence), and completed `pass` with 14 of 14
+criteria met by the reviewer in about 2.5 minutes; the task review recorded one
+medium and one low finding about closed or unflushed stderr. System 1 now
+receives only lane intake data: the request, requirement titles and cited
+criteria.
