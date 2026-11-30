@@ -27,6 +27,7 @@ from productforge.build_graph import (
     CHECKS_ACTIVITY_METADATA,
     PREPARE_ACTIVITY_METADATA,
     build_build_segment_graph,
+    dependency_task_ids,
 )
 from productforge.config import results_dir
 from productforge.models import (
@@ -330,6 +331,7 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
     @activity.defn(name="run_worker_task")
     async def mock_worker(params: RunWorkerTaskInput) -> dict[str, Any]:
         tid = params.task["id"]
+        assert params.dependency_branches == ([] if tid == "T1" else ["wt/pf/demo/t1"])
         events.append(f"worker_start:{tid}")
         await asyncio.sleep(0.01)
         events.append(f"worker_end:{tid}")
@@ -339,6 +341,7 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
             "branch": f"wt/pf/demo/{tid.lower()}",
             "worktree": f"/tmp/pf-test/wt/wt/pf/demo/{tid.lower()}",
             "base_commit": params.base_commit,
+            "start_commit": params.base_commit if tid == "T1" else "e" * 40,
             "branch_head": f"{'c' if tid == 'T1' else 'd'}" * 40,
             "commits": [f"{'c' if tid == 'T1' else 'd'}" * 40],
             "claimed_commits": [f"{'c' if tid == 'T1' else 'd'}" * 40],
@@ -379,6 +382,7 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
     @activity.defn(name="run_task_review")
     async def mock_task_review(params: RunTaskReviewInput) -> dict[str, Any]:
         tid = params.task["id"]
+        assert params.base_commit == (BASE_SHA if tid == "T1" else "e" * 40)
         events.append(f"review:{tid}")
         return {
             "task_id": tid,
@@ -558,7 +562,7 @@ async def test_max_parallel_concurrency_and_dependency_gating_with_replay(
             {"id": "T1", "goal": "G1", "req": ["REQ-1"], "ac": ["AC-1-1"], "scope": ["a/"], "executor": "pi-worker-high", "depends_on": [], "check": "true"},
             {"id": "T2", "goal": "G2", "req": ["REQ-2"], "ac": ["AC-2-1"], "scope": ["b/"], "executor": "pi-worker-high", "depends_on": [], "check": "true"},
             {"id": "T3", "goal": "G3", "req": ["REQ-1"], "ac": ["AC-1-1"], "scope": ["c/"], "executor": "pi-worker-low", "depends_on": ["T1"], "check": "true"},
-            {"id": "T4", "goal": "G4", "req": ["REQ-2"], "ac": ["AC-2-1"], "scope": ["d/"], "executor": "pi-worker-low", "depends_on": [], "check": "true"},
+            {"id": "T4", "goal": "G4", "req": ["REQ-2"], "ac": ["AC-2-1"], "scope": ["d/"], "executor": "pi-worker-low", "depends_on": ["T3"], "check": "true"},
         ],
     }
 
@@ -566,6 +570,11 @@ async def test_max_parallel_concurrency_and_dependency_gating_with_replay(
     async def mock_worker(params: RunWorkerTaskInput) -> dict[str, Any]:
         nonlocal in_flight, max_in_flight, t3_started_after_t1
         tid = params.task["id"]
+        expected_dependencies = {
+            "T1": [], "T2": [], "T3": ["wt/pf/demo/t1"],
+            "T4": ["wt/pf/demo/t1", "wt/pf/demo/t3"],
+        }
+        assert params.dependency_branches == expected_dependencies[tid]
         in_flight += 1
         max_in_flight = max(max_in_flight, in_flight)
         started_order.append(tid)
@@ -1439,3 +1448,112 @@ async def test_create_worker_registers_build_segment_and_discovers_t15_eval(
             task_queue="tq-build-raw-dict",
         )
     assert raw_res["status"] == "pass"
+
+
+def test_dependency_closure_in_plan_order_with_shared_transitive_ancestors() -> None:
+    plan = {"tasks": [
+        {"id": "T4", "depends_on": ["T2", "T3"]},
+        {"id": "T3", "depends_on": ["T1"]},
+        {"id": "T1", "depends_on": []},
+        {"id": "T2", "depends_on": ["T1"]},
+        {"id": "T5", "depends_on": []},
+    ]}
+    assert dependency_task_ids(plan, "T4") == ["T3", "T1", "T2"]
+    assert dependency_task_ids(plan, "T1") == []
+
+
+@pytest.mark.asyncio
+async def test_conflicting_dependencies_route_remaining_work_without_worker_pane(
+    temporal_env: WorkflowEnvironment, tmp_path: Path, fake_hc_cls: type[Any],
+) -> None:
+    from test_build_git_ops import _git, _init_target_repo
+    from productforge.git_ops import has_merge_in_progress, is_worktree_clean
+
+    repo, int_wt, base = _init_target_repo(tmp_path)
+    root = tmp_path / "state"
+    wt_root = tmp_path / "worktrees"
+    wf_id = "pf-demo-dependency-conflict"
+    plan = _two_task_plan(depends=False, max_parallel=1)
+    plan["path"] = []
+    for task in plan["tasks"]:
+        task["scope"] = ["src/app.py"]
+        task["check"] = "true"
+    plan["tasks"].extend([
+        {**plan["tasks"][0], "id": "T3", "depends_on": ["T1", "T2"]},
+        {**plan["tasks"][0], "id": "T4", "depends_on": ["T3"]},
+    ])
+    target = {
+        "kind": "external", "repo": str(repo), "integration_worktree": str(int_wt),
+        "integration_branch": "pf/demo", "task_branch_prefix": "wt/pf/demo/",
+        "worktree_root": str(wt_root),
+    }
+
+    def on_send(hc: Any, pane: str, text: str) -> None:
+        wt = hc.launched[-1][1]
+        tid = wt.name.upper()
+        assert tid in ("T1", "T2"), "Conflicted or blocked task launched a pane"
+        (wt / "src/app.py").write_text(f"VALUE = {10 if tid == 'T1' else 20}\n")
+        _git(wt, "add", "--", "src/app.py")
+        _git(wt, "commit", "-m", tid)
+        result_path = results_dir(wf_id, root=root) / f"worker-{tid}_r1.json"
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        result_path.write_text(json.dumps({
+            "summary": "작업 구현을 마쳤습니다.", "commits": [_git(wt, "rev-parse", "HEAD")],
+            "checks": [{"command": "true", "exit_code": 0}],
+            "needs_spec": False, "questions": [],
+        }))
+
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=on_send)
+    inputs: dict[str, RunWorkerTaskInput] = {}
+
+    @activity.defn(name="run_worker_task")
+    async def real_worker(params: RunWorkerTaskInput) -> dict[str, Any]:
+        inputs[params.task["id"]] = params
+        return await run_worker_task(params, hc=hc, root=root)
+
+    async def prepare(state: BuildSegmentState) -> dict[str, Any]:
+        prepared = await _make_mock_prepare()(state)
+        return {**prepared, "base_commit": base, "integration_head": base}
+
+    async def should_not_run(state: BuildSegmentState) -> dict[str, Any]:
+        raise AssertionError("Failed worker must skip downstream stages")
+
+    notices: list[dict[str, Any]] = []
+    graph = build_build_segment_graph(
+        prepare_fn=prepare, integrate_fn=should_not_run, checks_fn=should_not_run,
+        macro_review_fn=should_not_run, activity_metadata=TEST_ACTIVITY_METADATA,
+        prepare_metadata=TEST_PREPARE_METADATA, checks_metadata=TEST_CHECKS_METADATA,
+    )
+    async with Worker(
+        temporal_env.client, task_queue="tq-build-dependency-conflict",
+        workflows=[BuildSegmentWorkflow], activities=[_make_mock_notify(notices), real_worker],
+        plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: graph})],
+    ):
+        result = await temporal_env.client.execute_workflow(
+            BuildSegmentWorkflow.run,
+            BuildSegmentInput(project="demo", plan=plan, specs_repo=str(tmp_path), target=target),
+            id=wf_id, task_queue="tq-build-dependency-conflict",
+        )
+
+    assert result["status"] == "remaining_work"
+    assert list(inputs) == ["T1", "T2", "T3"]
+    assert inputs["T3"].dependency_branches == ["wt/pf/demo/t1", "wt/pf/demo/t2"]
+    failed = result["tasks"]["T3"]
+    assert failed["failed"] is True
+    assert failed["conflicted_files"] == ["src/app.py"]
+    assert failed["needs_spec"] is False
+    assert failed["questions"] == []
+    assert failed["commits"] == []
+    assert "충돌" in failed["summary"]
+    assert len(hc.launched) == 2
+    assert await has_merge_in_progress(Path(failed["worktree"])) is False
+    assert await is_worktree_clean(Path(failed["worktree"])) is True
+    assert _git(int_wt, "rev-parse", "HEAD") == base
+    assert notices[-1]["status"] == "remaining_work"
+
+    # Retrying the failed activity retains the first merge and aborts the same conflict.
+    history = _git(Path(failed["worktree"]), "rev-list", "HEAD")
+    retried = await run_worker_task(inputs["T3"], hc=hc, root=root)
+    assert retried["failed"] is True
+    assert len(hc.launched) == 2
+    assert _git(Path(failed["worktree"]), "rev-list", "HEAD") == history
