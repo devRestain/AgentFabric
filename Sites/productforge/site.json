@@ -11,7 +11,7 @@
     "landing": "/productforge/",
     "wiki": "/productforge/wiki/"
   },
-  "availability": "작성 단계입니다. 구현·실행 환경·운영 채택은 구성되지 않았습니다.",
+  "availability": "기반 준비 단계입니다. 명세 저장소·profile·Temporal namespace는 준비되었고, 실행 구현과 알림 발송은 아직 없습니다.",
   "wiki": {
     "source_base": ".",
     "groups": [
@@ -52,6 +52,14 @@
       "FEASIBILITY": {
         "path": "docs/evidence/2026-11-30-feasibility.md",
         "title": "사전 실험 결과"
+      },
+      "FOUNDATION": {
+        "path": "docs/evidence/2026-11-30-foundation.md",
+        "title": "기반 준비 결과"
+      },
+      "BINDING": {
+        "path": "config/runtime-binding.json",
+        "title": "실행 환경 고정값"
       }
     }
   },
@@ -60,6 +68,8 @@
     "SPEC.md",
     "AGENTS.md",
     "PROJECT_STATE.md",
-    "docs/evidence/2026-11-30-feasibility.md"
+    "docs/evidence/2026-11-30-feasibility.md",
+    "docs/evidence/2026-11-30-foundation.md",
+    "config/runtime-binding.json"
   ]
 }
