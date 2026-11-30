@@ -54,8 +54,13 @@ the changed spec needs a new approval.
 
 ### Spec levels and steering
 
-A new spec matures in levels over one whole-project document, written by one
-writer so the big picture stays coherent:
+A new idea starts with an intake interview in the Dialogue pane: the Manager
+agrees the project ID with the user and opens the pane, which matures the idea
+with the user and writes `States/Operations/productforge/briefs/<project>.md`
+(the user's key words verbatim, the agreed summary, out of scope, open
+questions); no Specs file is written at intake. The spec then matures in
+levels over one whole-project document, written by one writer so the big
+picture stays coherent:
 
 | Level | Content | Checks at that level |
 |---|---|---|
