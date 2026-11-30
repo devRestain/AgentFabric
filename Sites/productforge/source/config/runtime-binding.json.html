@@ -1,0 +1,31 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>config/runtime-binding.json · ProductForge 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>config/runtime-binding.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>9d3cd6a2b845335ed2bc5bdb185fea3b4827f93757a360f475ba023cde6bb35b</code></p><pre><code>{
+  &quot;engine_id&quot;: &quot;agentfabric.operation.temporal_langgraph&quot;,
+  &quot;engine_version&quot;: &quot;1.0.0&quot;,
+  &quot;python&quot;: &quot;3.12&quot;,
+  &quot;packages&quot;: {
+    &quot;temporalio&quot;: &quot;1.37.0&quot;,
+    &quot;temporalio-langgraph&quot;: &quot;1.0.0&quot;,
+    &quot;langgraph&quot;: &quot;1.2.24&quot;,
+    &quot;langchain-core&quot;: &quot;1.8.5&quot;
+  },
+  &quot;temporal&quot;: {
+    &quot;server&quot;: &quot;1.31.3&quot;,
+    &quot;postgres&quot;: &quot;16.14&quot;,
+    &quot;images&quot;: {
+      &quot;postgres&quot;: &quot;postgres:16.14@sha256:95206741a5b214807675e14165369d05b93a9cf692223b616d07cca227e74b0b&quot;,
+      &quot;schema&quot;: &quot;temporalio/admin-tools:1.31.3@sha256:76a70ead160808b54acdbc98944dfc07990d9637dda999118a2d9ee1f58b9bc9&quot;,
+      &quot;server&quot;: &quot;temporalio/server:1.31.3@sha256:b4a78d2186e558aa3502be08d576086c3a82fccdf6184cb4c819eb27bea7bd63&quot;
+    },
+    &quot;address&quot;: &quot;127.0.0.1:7233&quot;,
+    &quot;namespace&quot;: &quot;productforge&quot;,
+    &quot;retention&quot;: &quot;720h&quot;
+  },
+  &quot;task_queue&quot;: &quot;productforge&quot;,
+  &quot;checkpointer&quot;: &quot;in_memory&quot;
+}</code></pre></main></body></html>
