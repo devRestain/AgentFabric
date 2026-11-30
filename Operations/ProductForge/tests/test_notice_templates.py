@@ -228,3 +228,34 @@ def test_progress_markers_are_owner_editable(tmp_path, monkeypatch):
     path.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(nt, "TEMPLATE_PATH", path)
     assert nt.render(sample_notice(phase="start")).splitlines()[1].startswith("●●○ ")
+
+
+@pytest.mark.parametrize("minutes,shown", [
+    (0, "1분 미만"), (1, "1분"), (59, "59분"), (60, "1시간 0분"), (125, "2시간 5분"),
+])
+def test_elapsed_is_rendered_in_readable_units(minutes, shown, caplog):
+    notice = sample_notice()
+    notice.facts.update(elapsed_min=minutes)
+    assert nt.render(notice).splitlines()[1].endswith(f"· {shown} 경과")
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: {k: v for k, v in d.items() if k != "elapsed"},
+    lambda d: {**d, "elapsed": {**d["elapsed"], "hours": "${hours}시간"}},
+    lambda d: {**d, "elapsed": {**d["elapsed"], "minutes": ""}},
+    lambda d: {**d, "elapsed": {**d["elapsed"], "under_minute": "${minutes}분"}},
+])
+def test_invalid_elapsed_forms_are_rejected(change, tmp_path):
+    path = tmp_path / "elapsed.json"
+    path.write_text(json.dumps(change(nt.load_templates())), encoding="utf-8")
+    with pytest.raises(ValueError):
+        nt.load_templates(path)
+
+
+@pytest.mark.parametrize("status", ["ready_for_pr", "not_ready"])
+def test_macro_end_has_no_round_line(status):
+    notice = sample_notice(node="workflow", phase="end", status=status, task="")
+    notice.facts.update(digest="12f998f130fe", gate_failures=0, step=2, steps=2)
+    text = nt.render(notice)
+    assert "라운드" not in text and "2/2단계 완료" in text

@@ -190,9 +190,12 @@ resent.
   this summary on an optional line, normalized and capped at 200 characters;
   raw `detail` stays in the outbox. Workflow facts provide round/budget, node
   step/steps and whole elapsed minutes from Temporal time; static templates own
-  the progress bar markers and Korean wording. Round 1 has four steps, later
-  rounds three, and macro review plus the readiness gate two; workflow endings
-  report rounds used and total elapsed minutes.
+  the progress bar markers, the elapsed-time forms (under a minute, minutes,
+  hours and minutes) and the Korean wording. Round 1 has four steps, later
+  rounds three, and macro review plus the readiness gate two; spec round
+  endings report rounds used and macro endings the completed steps, both with
+  total elapsed time. The outbox intent records the summary and the exact text
+  sent.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the

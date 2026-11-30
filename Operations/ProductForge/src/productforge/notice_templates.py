@@ -16,7 +16,9 @@ TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "config" / "notice-templat
 BASIC_FIELDS = frozenset({"project", "task", "round", "status", "verdict", "workflow_id"})
 FACT_FIELDS = frozenset({"open_high_issues", "questions", "commit", "findings", "digest", "gate_failures",
                          "budget", "step", "steps", "elapsed_min"})
-ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary"}
+ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed"}
+ELAPSED_FORMS = {"under_minute": frozenset(), "minutes": frozenset({"minutes"}),
+                 "hours": frozenset({"hours", "minutes"})}
 EMERGENCY_DEFAULT = "📌 ${project}/${task} 라운드 ${round} · ${status}"
 logger = logging.getLogger(__name__)
 
@@ -24,8 +26,8 @@ logger = logging.getLogger(__name__)
 def load_templates(path: Path | None = None) -> dict[str, Any]:
     """Load and strictly validate template shape and string.Template placeholders."""
     data = json.loads((path if path is not None else TEMPLATE_PATH).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != {"version", "labels", "templates", "progress"}:
-        raise ValueError("notice templates must contain version, labels, templates and progress")
+    if not isinstance(data, dict) or set(data) != {"version", "labels", "templates", "progress", "elapsed"}:
+        raise ValueError("notice templates must contain version, labels, templates, progress and elapsed")
     if type(data["version"]) is not int or data["version"] != 1:
         raise ValueError("unsupported notice template version")
     progress = data["progress"]
@@ -34,6 +36,16 @@ def load_templates(path: Path | None = None) -> dict[str, Any]:
         for value in progress.values()
     ) or progress["done"] == progress["todo"]:
         raise ValueError("progress must contain distinct single-character done and todo markers")
+    elapsed = data["elapsed"]
+    if not isinstance(elapsed, dict) or set(elapsed) != set(ELAPSED_FORMS):
+        raise ValueError("elapsed must contain under_minute, minutes and hours forms")
+    for name, fields in ELAPSED_FORMS.items():
+        form = elapsed[name]
+        if not isinstance(form, str) or not form.strip():
+            raise ValueError("elapsed forms must be non-empty strings")
+        template = Template(form)
+        if not template.is_valid() or set(template.get_identifiers()) != fields:
+            raise ValueError(f"elapsed {name} must use exactly {sorted(fields)}")
     labels = data["labels"]
     if not isinstance(labels, dict) or set(labels) != {"status", "verdict"}:
         raise ValueError("labels must contain status and verdict maps")
@@ -95,6 +107,17 @@ def render(notice: NotifyInput) -> str:
                 raise ValueError("progress requires 1 <= step <= steps <= 4")
             done = step - 1 if notice.phase == "start" else step
             values["bar"] = data["progress"]["done"] * done + data["progress"]["todo"] * (steps - done)
+        if "elapsed" in Template(template).get_identifiers():
+            minutes = facts["elapsed_min"]
+            if type(minutes) is not int or minutes < 0:
+                raise ValueError("elapsed requires a non-negative integer elapsed_min")
+            forms = data["elapsed"]
+            if minutes == 0:
+                values["elapsed"] = forms["under_minute"]
+            elif minutes < 60:
+                values["elapsed"] = Template(forms["minutes"]).substitute(minutes=minutes)
+            else:
+                values["elapsed"] = Template(forms["hours"]).substitute(hours=minutes // 60, minutes=minutes % 60)
         # A summary occupies an optional line, including any owner-configured prefix.
         lines = []
         for line in template.splitlines():
