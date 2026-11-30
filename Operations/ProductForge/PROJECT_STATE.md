@@ -1,20 +1,21 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T13:29:51Z
-/goal phase=current id=FOUNDATION state=active action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
-/goal phase=next id=SPEC_LOOP state=planned action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T13:44:01Z
+/goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
+/goal phase=current id=SPEC_LOOP state=active action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
+/goal phase=next id=BUILD_LOOP state=planned action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation"
 /accept id=FOUNDATION.A1 state=pass action="Specify modes graphs gates roles runtime binding notices and effects" evidence=E_SPEC
 /accept id=FOUNDATION.A2 state=pass action="Create Vaults/Specs as a local Git repository with its AGENTS layout ID record and approval rules" evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A3 state=pass action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A4 state=pass action="Create the blacksmith Hermes profile with steer input mode no-notify pull collection and repository-tracked skills" evidence=E_BLACKSMITH
 /accept id=FOUNDATION.A5 state=pass action="Create the productforge namespace on Host Temporal and pin the SDK temporalio-langgraph LangGraph and Server versions in the owner binding" evidence=E_TEMPORAL_BINDING
 /accept id=FOUNDATION.A6 state=pass action="Deliver one status notice through the Host outbound Discord transport with the ProductForge bot" evidence=E_NOTICE
-/accept id=FOUNDATION.A7 state=unconfigured action="Author canonical presentation/wiki in Sites/productforge/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals" evidence=none
-/accept id=FOUNDATION.A8 state=unconfigured action="Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented" evidence=none
+/accept id=FOUNDATION.A8 state=pass action="Select ExOps ingress exposure authentication and mode-appropriate browser protections and advertise optional pages only when implemented" evidence=E_EXOPS_SELECTION
 /accept id=SPEC_LOOP.A1 state=not_run action="Run spec round loops with interactive provider panes to ready budget exhausted and needs human endings" evidence=E_SPEC_LOOP
 /accept id=SPEC_LOOP.A2 state=not_run action="Resume after Worker loss and Temporal restart without re-running completed nodes or duplicating panes and notices" evidence=E_SPEC_LOOP
 /accept id=SPEC_LOOP.A3 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_LOOP
+/accept id=BUILD_LOOP.A1 state=not_run action="Run a build segment from a dispatch plan with pi-worker panes integration checks round and macro review and AC evaluation" evidence=E_BUILD_LOOP
 /accept id=FOUNDATION.A9 state=pass action="Configure the Specs remote upstreams and a main ruleset requiring the human approval" evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
 /evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes"
@@ -22,6 +23,8 @@
 /evidence id=E_HOST_TEMPORAL class=deployment result=pass source="python3 Runtimes/Temporal-runtime/service.py status" observed="Install Host Temporal on linux/amd64 observe cluster health SERVING on loopback 7233 and stop it with its data kept"
 /evidence id=E_NOTICE class=external_service result=pass source="docs/evidence/2026-11-30-foundation.md;SPEC.md" observed="Deliver one notice to the owner channel with HTTP 200 and receive the same message id for a repeated idempotency key"
 /evidence id=E_SPEC_LOOP class=runtime result=not_run source=none observed="Leave the spec loop unclaimed until it is implemented and run"
+/evidence id=E_BUILD_LOOP class=runtime result=not_run source=none observed="Leave the build loop unclaimed until it is implemented and run"
+/evidence id=E_EXOPS_SELECTION class=deployment result=pass source="tailscale serve status" observed="Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
 /evidence id=E_HOST class=device result=not_run source=none observed="Defer another physical host until required"
 /evidence id=E_SPECS_REPO class=static result=pass source="../../Vaults/Specs/AGENTS.md;.agents/skills/spec-git/SKILL.md;docs/evidence/2026-11-30-foundation.md" observed="Create the local Specs repository with its contract and author the spec-git skill"
@@ -45,7 +48,9 @@
 /decision id=D_NO_CLI state=accepted action="Add no user-facing CLI and operate through skills and existing CLIs" source=user_request
 /decision id=D_HOST_PLATFORM state=accepted action="Select the Host Temporal image platform from the Docker daemon architecture" source=../../Host/temporal/service.py
 /decision id=D_RETIRE_PROTOTYPES state=accepted action="Retire the yth and tech-lead Hermes prototypes once blacksmith works" source=user_request
+/decision id=D_EXOPS_SURFACES state=accepted action="Expose only read-only static Sites on the private tailnet through the existing Tailscale Serve with no extra login no control ingress and a static ledger-explaining status page and restart the static server after manifest-changing merges" source=user_request
+/scope id=S_WIKI_PUBLICATION state=pending action="Author canonical presentation/wiki in Sites/productforge/_source and publish owner ExOps admitted landing/wiki with source/spec references actual/planned flows and accessible visuals as the last task of this session"
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change the yth and tech-lead profiles KnowledgeOS or live Vaults before FOUNDATION needs them"
-/handoff state=incomplete action="Decide whether the generic wiki publication and ExOps ingress criteria A7 and A8 stay in FOUNDATION or move to a later goal then start SPEC_LOOP"
+/handoff state=incomplete action="Implement SPEC_LOOP with delegated workers then BUILD_LOOP and finish the session by publishing the ProductForge wiki on the tailnet"
