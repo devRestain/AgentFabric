@@ -1,6 +1,6 @@
 ---
 name: operationkit-change
-description: Change the shared stdlib-only OperationKit library safely — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, hermes, wiki, wiki_svg, wiki_assets, tests).
+description: Change the shared stdlib-only OperationKit library safely — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, hermes, notify, wiki, wiki_svg, wiki_assets, tests).
 ---
 
 # OperationKit Change
@@ -27,6 +27,7 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `sites` | directory listing, serving source trees, State or credentials |
 | `interops` | retries, receipt storage, Experience logic |
 | `hermes` | provider calls, account setup, installs, ACP processes/sessions |
+| `notify` | subprocess execution, network calls, bot tokens, delivery state or retries |
 | `wiki` | domain specification, wiki sources, ownership of Operation diagrams |
 | `wiki_svg` | system/feature/workflow diagrams of a specific Operation |
 
@@ -71,8 +72,8 @@ make -C OperationKit test PYTHON=python3.12
 The target runs `unittest` with `PYTHONDONTWRITEBYTECODE=1` and
 `PYTHONPATH=OperationKit/src`; it needs no Docker. `TESTS` defaults to `tests`
 (`discover -v -s tests`); a narrowed `TESTS` is for iteration only — finish with
-the full run. Test files: `test_boundary`, `test_exops`, `test_hermes`,
-`test_interops`, `test_sites`, `test_wiki`.
+the full run. Test files: `test_arch_graph`, `test_boundary`, `test_exops`,
+`test_hermes`, `test_interops`, `test_notify`, `test_sites`, `test_wiki`.
 
 Changing an export, framing or validation boundary (public names, frame
 format/size limits, HMAC checks, Host/Origin or JSON checks, manifest path
