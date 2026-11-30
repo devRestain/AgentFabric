@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "labels": {
+    "status": {
+      "running": "진행 중",
+      "ready": "명세 준비 완료",
+      "budget_exhausted": "라운드 한도 도달",
+      "needs_human": "사용자 답변 필요",
+      "ready_for_pr": "승인 요청 준비 완료",
+      "not_ready": "승인 요청 보류"
+    },
+    "verdict": {"pass": "통과", "fail": "보완 필요", "": "미정"}
+  },
+  "templates": {
+    "draft.start": "🛠️ ${project}/${task} 명세 라운드 ${round} 시작",
+    "draft.end": "✍️ ${project}/${task} 라운드 ${round} 초안 작성 완료",
+    "draft.end.needs_human": "❓ ${project}/${task} 라운드 ${round} 초안 작성 후 사용자 답변 필요",
+    "find_issues.start": "🔎 ${project}/${task} 라운드 ${round} 문제 찾기 시작",
+    "find_issues.end": "🔎 ${project}/${task} 라운드 ${round} 문제 찾기 완료 · 높은 심각도 ${open_high_issues}건",
+    "find_issues.end.needs_human": "❓ ${project}/${task} 라운드 ${round} 문제 찾기 후 사용자 답변 필요 · 높은 심각도 ${open_high_issues}건",
+    "revise.start": "✍️ ${project}/${task} 라운드 ${round} 명세 보완 시작",
+    "revise.end": "✍️ ${project}/${task} 라운드 ${round} 명세 보완 완료",
+    "revise.end.needs_human": "❓ ${project}/${task} 라운드 ${round} 명세 보완 후 사용자 답변 필요",
+    "review.start": "🧐 ${project}/${task} 라운드 ${round} 검토 시작",
+    "review.end": "🧐 ${project}/${task} 라운드 ${round} 검토 결과: ${verdict}",
+    "review.end.needs_human": "❓ ${project}/${task} 라운드 ${round} 검토 후 사용자 답변 필요 · ${verdict}",
+    "workflow.end.ready": "✅ ${project}/${task} 명세 준비 완료 (라운드 ${round}) · 높은 심각도 ${open_high_issues}건 · 변경 ${commit}",
+    "workflow.end.budget_exhausted": "⚠️ ${project}/${task} 라운드 한도 도달 · 사람 확인 필요 · 높은 심각도 ${open_high_issues}건",
+    "workflow.end.needs_human": "❓ ${project}/${task} 사용자 답변이 필요한 질문 ${questions}건",
+    "macro_review.start": "🧐 ${project}/${task} 명세 전체 검토 시작",
+    "macro_review.end": "🧐 ${project}/${task} 명세 전체 검토 결과: ${verdict} · 지적 ${findings}건",
+    "workflow.end.ready_for_pr": "✅ ${project}/${task} 승인 요청 준비 완료 · 명세 ${digest} · 준비 조건 미충족 ${gate_failures}건",
+    "workflow.end.not_ready": "⚠️ ${project}/${task} 승인 요청 보류 · 명세 ${digest} · 준비 조건 미충족 ${gate_failures}건",
+    "default": "📌 ${project}/${task} 라운드 ${round} · ${status}"
+  }
+}

@@ -19,6 +19,7 @@ from productforge.config import (
     outbox_path,
 )
 from productforge.models import OPERATION_ID, NotifyInput
+from productforge.notice_templates import render
 
 logger = logging.getLogger("productforge.notify")
 
@@ -84,26 +85,8 @@ def _load_route_channel(route_file: Path) -> tuple[str | None, str | None]:
 
 
 def format_notice_text(notice: NotifyInput) -> str:
-    """Format a NotifyInput using operationkit.notify.render_notice."""
-    title_parts = ["[ProductForge]"]
-    if notice.project:
-        title_parts.append(notice.project)
-    title_parts.append(f"{notice.node} r{notice.round} {notice.phase}")
-    lines = [
-        f"workflow: {notice.workflow_id}",
-        f"status: {notice.status}",
-    ]
-    if notice.verdict:
-        lines.append(f"verdict: {notice.verdict}")
-    if notice.detail:
-        lines.append(notice.detail)
-    return ok_notify.render_notice(
-        {
-            "title": " ".join(title_parts),
-            "lines": lines,
-            "links": list(notice.links),
-        }
-    )
+    """Render a bounded Korean template without model prose."""
+    return render(notice)
 
 
 def _parse_receipt_fields(stdout: bytes) -> dict[str, Any]:
@@ -164,6 +147,8 @@ async def deliver_notice(
         "notice_id": notice.notice_id,
         "workflow_id": notice.workflow_id,
         "project": notice.project,
+        "task": notice.task,
+        "facts": notice.facts,
         "node": notice.node,
         "round": notice.round,
         "phase": notice.phase,
