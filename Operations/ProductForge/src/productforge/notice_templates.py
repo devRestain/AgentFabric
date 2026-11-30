@@ -14,8 +14,12 @@ from productforge.models import NotifyInput
 
 TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "config" / "notice-templates.ko.json"
 BASIC_FIELDS = frozenset({"project", "task", "round", "status", "verdict", "workflow_id"})
-FACT_FIELDS = frozenset({"open_high_issues", "questions", "commit", "findings", "digest", "gate_failures",
-                         "budget", "step", "steps", "elapsed_min"})
+FACT_FIELDS = frozenset({
+    "open_high_issues", "questions", "commit", "findings", "digest", "gate_failures",
+    "budget", "step", "steps", "elapsed_min",
+    "segment", "tasks_done", "tasks_total", "checks_passed", "checks_total",
+    "ac_met", "ac_total", "conflicts",
+})
 ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed"}
 ELAPSED_FORMS = {"under_minute": frozenset(), "minutes": frozenset({"minutes"}),
                  "hours": frozenset({"hours", "minutes"})}
@@ -122,8 +126,8 @@ def render(notice: NotifyInput) -> str:
         values = {**facts, **basic, "summary": summary}
         if "bar" in Template(template).get_identifiers():
             step, steps = facts["step"], facts["steps"]
-            if type(step) is not int or type(steps) is not int or not 1 <= step <= steps <= 4:
-                raise ValueError("progress requires 1 <= step <= steps <= 4")
+            if type(step) is not int or type(steps) is not int or not 1 <= step <= steps <= 6:
+                raise ValueError("progress requires 1 <= step <= steps <= 6")
             done = step - 1 if notice.phase == "start" else step
             values["bar"] = data["progress"]["done"] * done + data["progress"]["todo"] * (steps - done)
         if "elapsed" in Template(template).get_identifiers():

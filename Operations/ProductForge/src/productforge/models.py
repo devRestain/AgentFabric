@@ -1,4 +1,4 @@
-"""Pure data models and constants for ProductForge SPEC_LOOP workflows."""
+"""Pure data models and constants for ProductForge SPEC_LOOP and BUILD_LOOP workflows."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any, TypedDict
 
 OPERATION_ID = "productforge"
 SPEC_ROUND_GRAPH_NAME = "spec_round"
+BUILD_SEGMENT_GRAPH_NAME = "build_segment"
 
 
 @dataclass
@@ -113,3 +114,102 @@ class SpecRoundState(TypedDict):
     summary: str
     results_dir: str
     node_log: list[dict[str, Any]]
+
+
+@dataclass
+class BuildSegmentInput:
+    """Workflow input for BuildSegmentWorkflow."""
+
+    project: str
+    plan: dict[str, Any]
+    specs_repo: str
+    target: dict[str, Any]
+
+
+@dataclass
+class EvalInput:
+    """Activity input for evaluate_acceptance (shared wire contract with T15)."""
+
+    workflow_id: str
+    project: str
+    worktree: str
+    criteria: list[dict[str, Any]]
+    path: list[str] = field(default_factory=list)
+    segment: int = 1
+
+
+@dataclass
+class RunWorkerTaskInput:
+    """Activity input for creating/reconciling a task worktree and running its pi pane."""
+
+    workflow_id: str
+    project: str
+    segment: int
+    task: dict[str, Any]
+    criteria: list[dict[str, Any]]
+    spec_sha: str
+    target: dict[str, Any]
+    base_commit: str
+    path: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RunTaskReviewInput:
+    """Activity input for running Sonnet (round_reviewer) against one task's diff."""
+
+    workflow_id: str
+    project: str
+    segment: int
+    task: dict[str, Any]
+    task_result: dict[str, Any]
+    criteria: list[dict[str, Any]]
+    checks: list[dict[str, Any]]
+    spec_sha: str
+    integration_worktree: str
+    base_commit: str
+
+
+@dataclass
+class EvalReviewInput:
+    """Activity input for running Sonnet (eval_review) on unsettled/observable criteria."""
+
+    workflow_id: str
+    project: str
+    segment: int
+    worktree: str
+    pending: list[dict[str, Any]]
+    criteria: dict[str, dict[str, Any]]
+
+
+class BuildSegmentState(TypedDict):
+    """LangGraph StateGraph state for build_segment."""
+
+    workflow_id: str
+    project: str
+    plan: dict[str, Any]
+    specs_repo: str
+    target: dict[str, Any]
+    segment: int
+    spec_sha: str
+    criteria: dict[str, dict[str, Any]]
+    criteria_order: list[str]
+    base_commit: str
+    integration_head: str
+    total_steps: int
+    tasks: dict[str, dict[str, Any]]
+    integrate_ok: bool
+    integrate_summary: str
+    integrate_conflicts: int
+    merged_tasks: list[dict[str, Any]]
+    checks: list[dict[str, Any]]
+    checks_passed: bool
+    task_reviews: dict[str, dict[str, Any]]
+    macro_review: dict[str, Any] | None
+    eval_raw: dict[str, Any] | None
+    eval_review: dict[str, Any] | None
+    acceptance: dict[str, str]
+    findings: list[dict[str, Any]]
+    questions: list[dict[str, Any]]
+    needs_spec: bool
+    status: str
+    summary: str

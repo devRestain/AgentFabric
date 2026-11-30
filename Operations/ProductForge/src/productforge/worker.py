@@ -20,11 +20,21 @@ from productforge.activities import (
     macro_review_activity,
     run_readiness_gate_activity,
 )
+from productforge.build_activities import (
+    run_eval_review_activity,
+    run_task_review_activity,
+    run_worker_task_activity,
+)
+from productforge.build_graph import build_build_segment_graph
 from productforge.config import RuntimeBinding, load_runtime_binding, state_root
 from productforge.graph import build_spec_round_graph
-from productforge.models import SPEC_ROUND_GRAPH_NAME
+from productforge.models import BUILD_SEGMENT_GRAPH_NAME, SPEC_ROUND_GRAPH_NAME
 from productforge.notify import notify_activity
-from productforge.workflows import SpecMacroReviewWorkflow, SpecRoundWorkflow
+from productforge.workflows import (
+    BuildSegmentWorkflow,
+    SpecMacroReviewWorkflow,
+    SpecRoundWorkflow,
+)
 
 
 def parse_args(
@@ -35,7 +45,7 @@ def parse_args(
     """Parse optional CLI overrides defaulting to config/runtime-binding.json."""
     resolved = binding or load_runtime_binding()
     parser = argparse.ArgumentParser(
-        description="Run the ProductForge SPEC_LOOP Temporal Worker."
+        description="Run the ProductForge Temporal Worker (SPEC_LOOP and BUILD_LOOP)."
     )
     parser.add_argument(
         "--address",
@@ -79,26 +89,58 @@ def _configure_logging(log_file: Path) -> logging.Logger:
     return logging.getLogger("productforge.worker")
 
 
+def _resolve_evaluate_acceptance() -> Any | None:
+    """Resolve the T15 `evaluate_acceptance` activity when `productforge.evaluation` is installed."""
+    try:
+        import productforge.evaluation as evaluation_mod
+    except ModuleNotFoundError:
+        return None
+    for attr in ("evaluate_acceptance", "evaluate_acceptance_activity"):
+        fn = getattr(evaluation_mod, attr, None)
+        if fn is not None:
+            return fn
+    for obj in vars(evaluation_mod).values():
+        defn = getattr(obj, "__temporal_activity_definition", None)
+        if defn is not None and getattr(defn, "name", None) == "evaluate_acceptance":
+            return obj
+    return None
+
+
 def create_worker(
     client: Client,
     *,
     task_queue: str,
     spec_round_graph: Any | None = None,
+    build_segment_graph: Any | None = None,
+    evaluate_acceptance_fn: Any | None = None,
 ) -> Worker:
     """Construct the configured ProductForge Temporal Worker."""
-    graph_builder = spec_round_graph or build_spec_round_graph()
-    plugin = LangGraphPlugin(graphs={SPEC_ROUND_GRAPH_NAME: graph_builder})
+    spec_builder = spec_round_graph or build_spec_round_graph()
+    build_builder = build_segment_graph or build_build_segment_graph()
+    plugin = LangGraphPlugin(
+        graphs={
+            SPEC_ROUND_GRAPH_NAME: spec_builder,
+            BUILD_SEGMENT_GRAPH_NAME: build_builder,
+        }
+    )
+    activities: list[Any] = [
+        notify_activity,
+        commit_spec_activity,
+        compute_spec_snapshot_activity,
+        macro_review_activity,
+        run_readiness_gate_activity,
+        run_worker_task_activity,
+        run_task_review_activity,
+        run_eval_review_activity,
+    ]
+    eval_activity = evaluate_acceptance_fn or _resolve_evaluate_acceptance()
+    if eval_activity is not None:
+        activities.append(eval_activity)
     return Worker(
         client,
         task_queue=task_queue,
-        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow],
-        activities=[
-            notify_activity,
-            commit_spec_activity,
-            compute_spec_snapshot_activity,
-            macro_review_activity,
-            run_readiness_gate_activity,
-        ],
+        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow, BuildSegmentWorkflow],
+        activities=activities,
         plugins=[plugin],
     )
 
