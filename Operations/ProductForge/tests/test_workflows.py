@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from datetime import timedelta
 from pathlib import Path
+from string import Template
 from typing import Any
 
 import pytest
@@ -32,6 +33,7 @@ from productforge.models import (
     SpecRoundInput,
     SpecRoundState,
 )
+from productforge.notice_templates import load_templates, render
 from productforge.workflows import SpecMacroReviewWorkflow, SpecRoundWorkflow
 
 TEST_ACTIVITY_METADATA: dict[str, Any] = {
@@ -48,10 +50,29 @@ def _make_mock_notify(records: list[dict[str, Any]], *, fail_once_notice_id: str
     @activity.defn(name="notify")
     async def mock_notify(notice: NotifyInput) -> dict[str, Any]:
         attempt = activity.info().attempt
+        template_data = load_templates()
+        templates = template_data["templates"]
+        event = f"{notice.node}.{notice.phase}"
+        assert f"{event}.{notice.status}" in templates or event in templates
+        text = render(notice)
+        chosen = templates.get(f"{event}.{notice.status}", templates.get(event))
+        expected = Template(chosen).substitute({
+            **notice.facts,
+            "project": notice.project, "task": notice.task, "round": notice.round,
+            "status": template_data["labels"]["status"].get(notice.status, notice.status),
+            "verdict": template_data["labels"]["verdict"].get(notice.verdict, notice.verdict),
+            "workflow_id": notice.workflow_id,
+        })
+        assert text == expected
+        assert notice.project in text and notice.task in text
+        assert "workflow:" not in text and "status:" not in text
+        assert not notice.detail or notice.detail not in text
         entry = {
             "notice_id": notice.notice_id,
             "workflow_id": notice.workflow_id,
             "project": notice.project,
+            "task": notice.task,
+            "facts": notice.facts,
             "node": notice.node,
             "round": notice.round,
             "phase": notice.phase,
@@ -439,6 +460,8 @@ async def test_spec_round_budget_exhausted(temporal_env: WorkflowEnvironment) ->
     ]
     assert notices[-1]["notice_id"] == "wf-pf-budget:workflow:2:end"
     assert notices[-1]["status"] == "budget_exhausted"
+    assert notices[-1]["task"] == "core"
+    assert notices[-1]["facts"] == {"open_high_issues": 1, "questions": 0, "commit": result["commit"][:7]}
 
 
 @pytest.mark.asyncio
@@ -538,6 +561,7 @@ async def test_spec_round_needs_human_from_any_node(
     assert notices[-2]["notice_id"] == f"{wf_id}:{trigger_node}:1:end"
     assert notices[-1]["notice_id"] == f"{wf_id}:workflow:1:end"
     assert notices[-1]["status"] == "needs_human"
+    assert notices[-1]["facts"]["questions"] == 1
 
 
 @pytest.mark.asyncio
@@ -720,6 +744,9 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
     assert result["findings"] == []
     assert result["gate"] == {"ready": True, "failures": []}
     assert result["ready_for_pr"] is True
+    assert all(n["task"] == "" for n in notices)
+    assert notices[1]["facts"] == {"findings": 0}
+    assert notices[-1]["facts"] == {"digest": expected_digest[7:19], "gate_failures": 0}
     assert [n["notice_id"] for n in notices] == [
         "wf-pf-macro-pass:macro_review:1:start",
         "wf-pf-macro-pass:macro_review:1:end",
@@ -757,6 +784,7 @@ async def test_macro_review_workflow_pass_gate_fail_and_replay(
     assert fail_res["gate"]["ready"] is False
     assert "2 open high-severity issue(s)" in fail_res["gate"]["failures"]
     assert fail_res["ready_for_pr"] is False
+    assert notices_fail[-1]["facts"]["gate_failures"] == len(fail_res["gate"]["failures"])
 
     # Verify macro verdict=="fail" sets ready_for_pr=False.
     @activity.defn(name="macro_review")

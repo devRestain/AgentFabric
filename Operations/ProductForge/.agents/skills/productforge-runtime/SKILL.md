@@ -141,3 +141,39 @@ Report commands and root, observed service/namespace/worker/poller/workflow
 states, unknowns, refusals, remaining provider panes and actual effects. No
 live service, provider call, notice delivery or recovery is proven by merely
 reading this skill or syncing packages.
+
+## System 1 (TypeSafe) key
+
+The server-side key lives only in
+`States/Operations/productforge/typesafe.json` (`{"api_key": "<key>"}`),
+with file mode 0600 and private directories mode 0700. The `system1` API
+executor in `config/executors.json` pins `jev-1.14.0`; System 1 graph nodes
+never decide a gate. Keep the key out of commands, environment files, logs,
+notices and reports.
+
+From the canonical live root, open an owner input pane using herdr-core:
+
+```sh
+hc run --bg --no-notify --outlive-parent --name pf-typesafe-key --cwd "$R" -- \
+  "$R/Runtimes/productforge/.venv/bin/python" -m productforge.system_one set-key
+hc attach pf-typesafe-key
+```
+
+The owner types the key directly into the hidden `getpass` prompt. Do not
+send it through `hc send`, `hc keys`, command arguments or agent messages.
+Reconcile an existing pane with that name before starting another. Success
+prints only the credential path and a mask showing at most the last four
+characters. Rotate by running `set-key` again; it atomically replaces the
+private file. Afterward:
+
+```sh
+"$R/Runtimes/productforge/.venv/bin/python" -m productforge.system_one check
+```
+
+`check` calls only the model listing endpoint, reports listed names and the
+registry model's listing/documented version-ID acceptance, and exits nonzero
+on failure. Unlisted versioned IDs are accepted per TypeSafe documentation;
+listing success does not prove model execution. No test or maintenance check
+sends System One question requests. Unit tests use fake clients and private
+temporary credentials; live key entry and model-list checks belong to the
+owner's authorized runtime procedure.

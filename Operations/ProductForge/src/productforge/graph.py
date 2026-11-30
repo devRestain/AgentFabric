@@ -53,6 +53,8 @@ async def emit_notify(
     detail: str = "",
     project: str = "",
     links: list[str] | None = None,
+    task: str = "",
+    facts: dict[str, Any] | None = None,
 ) -> None:
     """Invoke the standalone Temporal notify activity with deterministic notice_id."""
     notice = NotifyInput(
@@ -66,6 +68,8 @@ async def emit_notify(
         detail=detail,
         project=project,
         links=list(links or []),
+        task=task,
+        facts=dict(facts or {}),
     )
     await workflow.execute_activity(
         "notify",
@@ -109,6 +113,7 @@ async def after_draft(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
         node="draft",
         round_num=round_num,
         phase="end",
@@ -120,6 +125,7 @@ async def after_draft(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
         node="find_issues",
         round_num=round_num,
         phase="start",
@@ -135,10 +141,12 @@ async def after_find_issues(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
         node="find_issues",
         round_num=round_num,
         phase="end",
         status="needs_human" if state.get("needs_human") else "running",
+        facts={"open_high_issues": int(state.get("open_high_issues", 0))},
         detail=f"issues={len(state.get('issues', []))} high={state.get('open_high_issues', 0)}",
     )
     if state.get("needs_human"):
@@ -146,6 +154,7 @@ async def after_find_issues(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
         node="revise",
         round_num=round_num,
         phase="start",
@@ -161,6 +170,7 @@ async def after_revise(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
         node="revise",
         round_num=round_num,
         phase="end",
@@ -172,6 +182,7 @@ async def after_revise(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
         node="review",
         round_num=round_num,
         phase="start",
@@ -204,6 +215,7 @@ async def after_review(state: SpecRoundState) -> str:
     await emit_notify(
         workflow_id=wf_id,
         project=project,
+        task=state["task"],
         node="review",
         round_num=round_num,
         phase="end",
@@ -215,6 +227,7 @@ async def after_review(state: SpecRoundState) -> str:
         await emit_notify(
             workflow_id=wf_id,
             project=project,
+            task=state["task"],
             node="find_issues",
             round_num=round_num + 1,
             phase="start",

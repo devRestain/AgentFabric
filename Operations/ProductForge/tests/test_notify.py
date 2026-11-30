@@ -99,6 +99,8 @@ raise SystemExit(0)
         status="ready",
         verdict="pass",
         detail="Spec passed round review.",
+        task="core",
+        facts={"open_high_issues": 0},
     )
 
     first = await deliver_notice(notice, root=tmp_path, python=sys.executable)
@@ -124,12 +126,15 @@ raise SystemExit(0)
         "--idempotency-key",
         "wf-3:review:1:end",
     ]
-    assert "[ProductForge] demo review r1 end" in invocations[0]["stdin"]
-    assert "verdict: pass" in invocations[0]["stdin"]
+    assert invocations[0]["stdin"] == "🧐 demo/core 라운드 1 검토 결과: 통과"
+    assert notice.detail not in invocations[0]["stdin"]
 
     # Outbox recorded exactly one intent and one delivered outcome.
     entries = _read_outbox(tmp_path)
     assert [e["kind"] for e in entries] == ["intent", "outcome"]
+    assert entries[0]["task"] == "core"
+    assert entries[0]["facts"] == notice.facts
+    assert entries[0]["detail"] == notice.detail
 
 
 @pytest.mark.asyncio
