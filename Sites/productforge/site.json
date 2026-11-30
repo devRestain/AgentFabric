@@ -18,7 +18,16 @@
       [
         "시작하기",
         [
-          "index"
+          "index",
+          "flow"
+        ]
+      ],
+      [
+        "동작",
+        [
+          "spec-loop",
+          "build-loop",
+          "runtime"
         ]
       ],
       [
@@ -30,6 +39,10 @@
     ],
     "labels": {
       "index": "개요",
+      "flow": "모드와 흐름",
+      "spec-loop": "명세 루프",
+      "build-loop": "구현 루프",
+      "runtime": "실행 구조",
       "status": "현재 상태"
     },
     "documents": {
@@ -64,8 +77,25 @@
       "SPEC_LOOP": {
         "path": "docs/evidence/2026-11-30-spec-loop.md",
         "title": "명세 루프 첫 실행"
+      },
+      "FLOW_BUILD": {
+        "path": "docs/evidence/2026-12-01-flow-and-build.md",
+        "title": "경로 확장과 구현 루프 실행 기록"
+      },
+      "EXECUTORS": {
+        "path": "config/executors.json",
+        "title": "역할별 실행기"
+      },
+      "NOTICES": {
+        "path": "config/notice-templates.ko.json",
+        "title": "알림 문구"
       }
-    }
+    },
+    "diagrams": [
+      "mode-flow",
+      "spec-round",
+      "build-segment"
+    ]
   },
   "public_sources": [
     "README.md",
@@ -75,6 +105,36 @@
     "docs/evidence/2026-11-30-feasibility.md",
     "docs/evidence/2026-11-30-foundation.md",
     "config/runtime-binding.json",
-    "docs/evidence/2026-11-30-spec-loop.md"
+    "docs/evidence/2026-11-30-spec-loop.md",
+    "docs/evidence/2026-12-01-flow-and-build.md",
+    "config/executors.json",
+    "config/notice-templates.ko.json",
+    "src/productforge/graph.py",
+    "src/productforge/build_graph.py",
+    "src/productforge/workflows.py",
+    "src/productforge/activities.py",
+    "src/productforge/build_activities.py",
+    "src/productforge/gate.py",
+    "src/productforge/plan.py",
+    "src/productforge/acceptance.py",
+    "src/productforge/evaluation.py",
+    "src/productforge/lanes.py",
+    "src/productforge/modes.py",
+    "src/productforge/notify.py",
+    "src/productforge/notice_templates.py",
+    "src/productforge/hc_client.py",
+    "src/productforge/system_one.py",
+    "src/productforge/worker.py",
+    "src/productforge/git_ops.py",
+    "src/productforge/schemas.py",
+    "src/productforge/models.py",
+    "src/productforge/config.py",
+    ".agents/skills/productforge-mode/SKILL.md",
+    ".agents/skills/productforge-spec/SKILL.md",
+    ".agents/skills/productforge-interview/SKILL.md",
+    ".agents/skills/productforge-build/SKILL.md",
+    ".agents/skills/productforge-runtime/SKILL.md",
+    ".agents/skills/spec-git/SKILL.md",
+    ".agents/skills/blacksmith-profile/SKILL.md"
   ]
 }
