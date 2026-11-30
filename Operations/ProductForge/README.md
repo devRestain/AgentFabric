@@ -1,6 +1,6 @@
 # ProductForge
 
-ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 그 명세를 **검증된 구현**으로 옮기는 기획·구현 에이전트 workflow Operation이다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있다. 지금은 **계획 단계**다. 명세와 결정, 사전 실험 결과만 있고 실행할 수 있는 구현·Runtime·서비스는 없다.
+ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 그 명세를 **검증된 구현**으로 옮기는 기획·구현 에이전트 workflow Operation이다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있다. 지금은 **SPEC 단계 구현까지** 되어 있다. 명세 작성 루프·거시 검토·제출 조건 검사가 Host Temporal 위에서 실제 모델 창으로 동작하는 것을 확인했고, 구현(BUILD) 루프는 아직 없다.
 
 ## 어떻게 일하는가
 
@@ -28,7 +28,9 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 
 Discord 알림은 Host 전송 기능과 ProductForge bot으로 시험 발송까지 확인했다(채널 설정은 `States/Operations/productforge/notify.json`). 명세 저장소는 GitHub `SpecHub`와 연결되어 있다.
 
-아직 없는 것: 명세 작성 루프와 Worker 코드, Mode별 skill. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
+SPEC 루프 코드는 `src/productforge/`에 있고, 실행 환경은 `make -C Operations/ProductForge sync`로 `Runtimes/productforge/.venv`에 만든다. blacksmith가 쓰는 절차는 `productforge-mode`·`productforge-runtime`·`productforge-spec`·`productforge-interview` skill이다. 첫 실행 결과는 [docs/evidence/2026-11-30-spec-loop.md](docs/evidence/2026-11-30-spec-loop.md)에 있다.
+
+아직 없는 것: BUILD 루프, blacksmith가 실제 프로젝트로 처음부터 끝까지 진행한 기록. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
 
 사전 실험 결과(interactive 모델 창의 상태 보고, Temporal 위 루프의 장애 복구, Hermes·hc 알림 동작)는 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md), 기반 준비 결과는 [docs/evidence/2026-11-30-foundation.md](docs/evidence/2026-11-30-foundation.md)에 정리했다. 이는 ProductForge 구현이 동작한다는 증거가 아니다.
 
