@@ -178,6 +178,7 @@ class RunWorkerTaskInput:
     base_commit: str
     path: list[str] = field(default_factory=list)
     dependency_branches: list[str] = field(default_factory=list)
+    requirement_sections: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -194,6 +195,7 @@ class RunTaskReviewInput:
     spec_sha: str
     integration_worktree: str
     base_commit: str
+    requirement_sections: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -206,6 +208,8 @@ class EvalReviewInput:
     worktree: str
     pending: list[dict[str, Any]]
     criteria: dict[str, dict[str, Any]]
+    spec_sha: str = ""
+    requirement_sections: dict[str, str] = field(default_factory=dict)
 
 
 class BuildSegmentState(TypedDict):
@@ -218,6 +222,7 @@ class BuildSegmentState(TypedDict):
     target: dict[str, Any]
     segment: int
     spec_sha: str
+    requirement_sections: dict[str, str]
     criteria: dict[str, dict[str, Any]]
     criteria_order: list[str]
     base_commit: str

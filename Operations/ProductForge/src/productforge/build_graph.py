@@ -393,6 +393,9 @@ def build_build_segment_graph(
                         task=task,
                         criteria=task_criteria,
                         spec_sha=state["spec_sha"],
+                        requirement_sections={
+                            req: state["requirement_sections"][req] for req in task["req"]
+                        },
                         target=state["target"],
                         base_commit=state["base_commit"],
                         path=list(plan.get("path", [])),
@@ -509,6 +512,9 @@ def build_build_segment_graph(
                     criteria=task_criteria,
                     checks=list(state.get("checks", [])),
                     spec_sha=state["spec_sha"],
+                    requirement_sections={
+                        req: state["requirement_sections"][req] for req in task["req"]
+                    },
                     integration_worktree=state["target"]["integration_worktree"],
                     base_commit=str(state["tasks"][tid].get("start_commit") or state["base_commit"]),
                 ),
@@ -624,6 +630,12 @@ def build_build_segment_graph(
                     segment=segment,
                     worktree=state["target"]["integration_worktree"],
                     pending=pending,
+                    spec_sha=state["spec_sha"],
+                    requirement_sections={
+                        str(criteria[str(item["ac"])]["req"]):
+                            state["requirement_sections"][str(criteria[str(item["ac"])]["req"])]
+                        for item in pending
+                    },
                     criteria={
                         str(item["ac"]): criteria[str(item["ac"])]
                         for item in pending
@@ -685,8 +697,8 @@ def build_build_segment_graph(
             "questions": questions,
             "needs_spec": needs_spec,
         }
-        if eval_summary:
-            out["summary"] = eval_summary
+        # Evaluation's summary describes only its pending ACs. Preserve the
+        # segment-wide review summary for the workflow result and end notice.
         return out
 
     g: StateGraph[BuildSegmentState, Any, Any, Any] = StateGraph(BuildSegmentState)

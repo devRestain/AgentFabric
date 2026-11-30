@@ -66,6 +66,10 @@ TEST_CHECKS_METADATA: dict[str, Any] = {
 SPEC_SHA = "1" * 40
 BASE_SHA = "a" * 40
 HEAD_SHA = "b" * 40
+REQ_SECTIONS = {
+    "REQ-1": "## REQ-1: Core engine\nWhitespace means ASCII space and tab.\n",
+    "REQ-2": "## REQ-2: CLI\nPreserve empty arguments.\n",
+}
 
 
 def _stub_ready_tasks(plan: dict[str, Any], done: set[str], running: set[str]) -> list[str]:
@@ -147,6 +151,9 @@ def _install_t14_doubles(monkeypatch: pytest.MonkeyPatch) -> None:
     acc_mod.load_spec_files = load_spec_files  # type: ignore[attr-defined]
     acc_mod.parse_acceptance = parse_acceptance  # type: ignore[attr-defined]
     acc_mod.cited = cited  # type: ignore[attr-defined]
+    acc_mod.requirement_sections = lambda files, req_ids: {  # type: ignore[attr-defined]
+        req: REQ_SECTIONS[req] for req in dict.fromkeys(req_ids)
+    }
 
     monkeypatch.setitem(sys.modules, "productforge.plan", plan_mod)
     monkeypatch.setitem(sys.modules, "productforge.acceptance", acc_mod)
@@ -257,6 +264,9 @@ def _make_mock_prepare(criteria_map: dict[str, dict[str, Any]] | None = None):
             "plan": plan,
             "segment": int(plan["segment"]),
             "spec_sha": SPEC_SHA,
+            "requirement_sections": {
+                req: REQ_SECTIONS[req] for task in plan["tasks"] for req in task["req"]
+            },
             "criteria": criteria,
             "criteria_order": order,
             "base_commit": BASE_SHA,
@@ -332,6 +342,7 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
     async def mock_worker(params: RunWorkerTaskInput) -> dict[str, Any]:
         tid = params.task["id"]
         assert params.dependency_branches == ([] if tid == "T1" else ["wt/pf/demo/t1"])
+        assert params.requirement_sections == {req: REQ_SECTIONS[req] for req in params.task["req"]}
         events.append(f"worker_start:{tid}")
         await asyncio.sleep(0.01)
         events.append(f"worker_end:{tid}")
@@ -383,6 +394,7 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
     async def mock_task_review(params: RunTaskReviewInput) -> dict[str, Any]:
         tid = params.task["id"]
         assert params.base_commit == (BASE_SHA if tid == "T1" else "e" * 40)
+        assert params.requirement_sections == {req: REQ_SECTIONS[req] for req in params.task["req"]}
         events.append(f"review:{tid}")
         return {
             "task_id": tid,
@@ -395,6 +407,7 @@ async def test_two_tasks_dependency_order_notices_and_replay_determinism(
         }
 
     async def mock_macro_review(state: BuildSegmentState) -> dict[str, Any]:
+        assert state["requirement_sections"] == REQ_SECTIONS
         events.append("macro_review")
         return {
             "macro_review": {
@@ -1079,6 +1092,8 @@ async def test_unsettled_and_observable_eval_triggers_eval_review(
 
     @activity.defn(name="run_eval_review")
     async def mock_eval_review(params: EvalReviewInput) -> dict[str, Any]:
+        assert params.spec_sha == SPEC_SHA
+        assert params.requirement_sections == REQ_SECTIONS
         eval_review_seen.append(params)
         return {
             "summary": "보류 기준을 증빙과 함께 검토해 판정했습니다.",
@@ -1114,6 +1129,8 @@ async def test_unsettled_and_observable_eval_triggers_eval_review(
             task_queue=tq,
         )
 
+    assert result["summary"] == "전체 검토를 통과했습니다."
+    assert notices[-1]["summary"] == result["summary"]
     assert len(eval_review_seen) == 1
     assert [p["ac"] for p in eval_review_seen[0].pending] == ["AC-1-1", "AC-2-1"]
     assert result["acceptance"] == {"AC-1-1": "met", "AC-2-1": eval_verdict}
@@ -1261,6 +1278,7 @@ async def test_worker_loss_reconcile_adopts_valid_result_without_relaunch_in_wor
             "plan": state["plan"],
             "segment": 1,
             "spec_sha": SPEC_SHA,
+            "requirement_sections": {"REQ-1": REQ_SECTIONS["REQ-1"]},
             "criteria": {"AC-1-1": {"id": "AC-1-1", "req": "REQ-1", "text": "Ok", "verify": "`true`", "command": "true", "expected": ""}},
             "criteria_order": ["AC-1-1"],
             "base_commit": base_sha,
@@ -1557,3 +1575,81 @@ async def test_conflicting_dependencies_route_remaining_work_without_worker_pane
     assert retried["failed"] is True
     assert len(hc.launched) == 2
     assert _git(Path(failed["worktree"]), "rev-list", "HEAD") == history
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("single_task", [False, True])
+async def test_failed_segment_summary_comes_from_build_review_not_eval_review(
+    temporal_env: WorkflowEnvironment, single_task: bool,
+) -> None:
+    notices = []
+    review_summary = "구현 결함이 남아 있어 추가 작업이 필요합니다."
+    eval_summary = "보류 기준을 직접 재현해 확인했고, 충족합니다."
+    finding = {"severity": "high", "requirement": "REQ-1", "text": "Whitespace parsing loses tabs"}
+
+    @activity.defn(name="run_worker_task")
+    async def worker(params: RunWorkerTaskInput) -> dict[str, Any]:
+        return {"task_id": params.task["id"], "branch": "wt/pf/demo/" + params.task["id"].lower(),
+                "commits": [HEAD_SHA], "commit_violations": [], "summary": "구현을 마쳤습니다."}
+
+    async def integrate(state):
+        return {"integrate_ok": True, "integration_head": HEAD_SHA}
+
+    async def checks(state):
+        return {"checks_passed": True, "checks": [
+            {"scope": t["id"], "command": "true", "exit_code": 0} for t in state["plan"]["tasks"]
+        ]}
+
+    @activity.defn(name="run_task_review")
+    async def task_review(params: RunTaskReviewInput) -> dict[str, Any]:
+        return {"verdict": "fail" if single_task else "pass",
+                "summary": review_summary if single_task else "작업 검토를 통과했습니다.",
+                "findings": [finding] if single_task else [], "needs_spec": False, "questions": []}
+
+    async def macro_review(state):
+        assert not single_task
+        record = {"verdict": "fail", "summary": review_summary, "findings": [finding],
+                  "needs_spec": False, "questions": []}
+        return {"macro_review": record, "summary": review_summary, "findings": [finding]}
+
+    @activity.defn(name="evaluate_acceptance")
+    async def evaluate(params: EvalInput) -> dict[str, Any]:
+        return {"results": [{"ac": c["id"], "status": "observable"} for c in params.criteria]}
+
+    @activity.defn(name="run_eval_review")
+    async def eval_review(params: EvalReviewInput) -> dict[str, Any]:
+        assert params.spec_sha == SPEC_SHA
+        assert params.requirement_sections == {
+            c["req"]: REQ_SECTIONS[c["req"]] for c in params.criteria.values()
+        }
+        return {"summary": eval_summary, "judgments": [
+            {"ac": p["ac"], "status": "met", "reason": "Reproduced"} for p in params.pending
+        ]}
+
+    plan = _one_task_lane0_plan() if single_task else _two_task_plan()
+    graph = build_build_segment_graph(
+        prepare_fn=_make_mock_prepare(), integrate_fn=integrate, checks_fn=checks,
+        macro_review_fn=macro_review, activity_metadata=TEST_ACTIVITY_METADATA,
+        prepare_metadata=TEST_PREPARE_METADATA, checks_metadata=TEST_CHECKS_METADATA,
+    )
+    tq = f"tq-review-summary-{single_task}"
+    async with Worker(
+        temporal_env.client, task_queue=tq, workflows=[BuildSegmentWorkflow],
+        activities=[_make_mock_notify(notices), worker, task_review, evaluate, eval_review],
+        plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: graph})],
+    ):
+        result = await temporal_env.client.execute_workflow(
+            BuildSegmentWorkflow.run,
+            BuildSegmentInput(project="demo", plan=plan, specs_repo="/tmp/specs", target=_sample_target()),
+            id=f"pf-demo-review-summary-{single_task}", task_queue=tq,
+        )
+    assert result["status"] == "remaining_work"
+    assert result["findings"] == [finding]
+    assert all(status == "met" for status in result["acceptance"].values())
+    assert result["summary"] == review_summary
+    assert notices[-1]["node"] == "workflow"
+    assert notices[-1]["status"] == "remaining_work"
+    assert notices[-1]["summary"] == review_summary
+    assert review_summary in notices[-1]["text"]
+    assert eval_summary not in notices[-1]["text"]
+    assert next(n for n in notices if n["node"] == "eval" and n["phase"] == "end")["summary"] == eval_summary
