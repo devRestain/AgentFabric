@@ -1,6 +1,6 @@
 ---
 name: core-release
-description: Release a change to the Core payload — derive the payload from the catalog digest policy, edit contracts first (schemas, ontology and ownership index are generated), verify tool and template changes, choose the version, run release.py bump → --write → verify, then re-adopt every Operation with seed.py pin on its own work branch after Core is merged into dev and regenerate the affected Sites namespaces. Use when changing any Core file that ships in the release (AGENTS, README, docs, contracts, schemas, ontology, templates, tools) or adopting a new Core release in an Operation.
+description: Release a change to the Core payload — derive the payload from the catalog digest policy, edit contracts first (schemas, ontology and ownership index are generated), verify tool and template changes, choose the version, run release.py bump → --write → verify, then re-adopt every Operation with seed.py pin on its own work branch in dev/structure while every Operation stream equals main, and regenerate the affected Sites namespaces. Use when changing any Core file that ships in the release (AGENTS, README, docs, contracts, schemas, ontology, templates, tools) or adopting a new Core release in an Operation.
 ---
 
 # Core Release
@@ -140,13 +140,15 @@ git -C "$WT" commit -m "feat(core): release Core <version>" \
 Also stage each `Core/schemas/*.schema.json` that changed and every payload
 file whose bytes changed (guides whose quoted version moved, edited `AGENTS.md`,
 templates or tools). Never `git add -A`, `git add .`, `git add -u`,
-`git commit -a`, or a pathspec covering the whole tree. Merge it into `dev`
-(`branch-flow` step 5) before any Operation unit opens.
+`git commit -a`, or a pathspec covering the whole tree. Merge it into `dev/structure`
+(`branch-flow` step 5) before any Operation unit opens. A release cycle is the
+`branch-flow` lockstep exception: start it only while every Operation stream
+equals `main`, and carry the re-adoptions below in `dev/structure`.
 
 ## 6. Re-adopt every Operation
 
 `python3 Core/tools/seed.py check` lists each Operation with stale pins. In each
-`Operations/<OperationName>` work branch, opened from the updated `dev`
+`Operations/<OperationName>` work branch, opened from the updated `dev/structure`
 (`branch-flow` steps 0–2):
 
 ```sh
@@ -163,11 +165,11 @@ when it has one (`make -C Operations/<OperationName> test`): KnowledgeOS
 asserts its pins against the manifest, catalog and `WorkSpec` schema. Report a
 suite as unrun when its prerequisites, such as a container, are missing. Commit,
 staging `Operations/<OperationName>/config/core-adoption.json` (and the ledger
-when edited) explicitly by path, and merge each Operation into `dev`.
+when edited) explicitly by path, and merge each Operation into `dev/structure`.
 
 ## 7. Regenerate Sites
 
-After an Operation is in `dev`, its `Sites/<id>` unit regenerates output when the
+After an Operation is in `dev/structure`, its `Sites/<id>` unit regenerates output when the
 change touched a file in its `site.json` `public_sources` or `documents`:
 
 ```sh
@@ -178,7 +180,7 @@ make -C Sites check OPERATION=<id>
 
 A seeded namespace also lists `PROJECT_STATE.md`, `AGENTS.md` and `README.md`,
 so a ledger decision recorded in step 6 needs it as well. Run each unit with
-`operation-wiki`, then finish with `make -s check` in the `dev` checkout and
+`operation-wiki`, then finish with `make -s check` in the `dev/structure` checkout and
 `branch-flow` step 6.
 
 ## Never

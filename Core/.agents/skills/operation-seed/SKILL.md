@@ -22,8 +22,9 @@ release is `core-release`, not this skill.
 ## Branch
 
 Seeding is the one cross-unit change of `branch-flow`. Run it in the
-`Operations/<OperationName>` work branch (`branch-flow` steps 0–2, after Core is
-in `dev`). Besides the Operation, that branch then changes `Sites/<id>/` and
+`Operations/<OperationName>` work branch of the new stream `dev/<id>`, created
+from `main` after the Core it needs is merged there (`branch-flow` steps 0–2).
+Besides the Operation, that branch then changes `Sites/<id>/` and
 `Sites/sites.json` (the exception `branch-flow` names) and, because the root
 `AGENTS.md` keeps source and generated output together, the full-build output
 the registration forces, hub files included. Change nothing else outside the
