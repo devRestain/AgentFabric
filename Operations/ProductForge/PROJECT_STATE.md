@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T15:17:50Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-11-30T15:50:02Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=current id=SPEC_LOOP state=active action="Implement the spec round graph the readiness gate and the spec PR on Host Temporal"
 /goal phase=next id=BUILD_LOOP state=planned action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation"
@@ -18,6 +18,7 @@
 /accept id=SPEC_LOOP.A3 state=not_run action="Open a spec PR only after the readiness gate and macro review pass on the exact digest" evidence=E_SPEC_PR
 /accept id=SPEC_LOOP.A5 state=pass action="Render Discord notices as short Korean text from static templates" evidence=E_NOTICE_TEMPLATES
 /accept id=SPEC_LOOP.A6 state=pass action="Reach the TypeSafe API with the owner key stored only in the ProductForge State" evidence=E_SYSTEM1_KEY
+/accept id=SPEC_LOOP.A7 state=pass action="Show Korean node summaries and run progress in every notice without a separate translation model" evidence=E_NOTICE_PROGRESS
 /accept id=BUILD_LOOP.A1 state=not_run action="Run a build segment from a dispatch plan with pi-worker panes integration checks round and macro review and AC evaluation" evidence=E_BUILD_LOOP
 /accept id=FOUNDATION.A9 state=pass action="Configure the Specs remote upstreams and a main ruleset requiring the human approval" evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
@@ -31,6 +32,7 @@
 /evidence id=E_SPEC_PR class=external_service result=not_run source=none observed="Leave the Manager-driven Specs PR unclaimed until blacksmith runs a real project"
 /evidence id=E_NOTICE_TEMPLATES class=external_service result=pass source="config/notice-templates.ko.json;tests/test_notice_templates.py" observed="Deliver four template-rendered Korean notices to the owner channel with HTTP 200 while tests render every emitted event without fallback"
 /evidence id=E_SYSTEM1_KEY class=external_service result=pass source="docs/evidence/2026-11-30-spec-loop.md;src/productforge/system_one.py" observed="List TypeSafe models with the owner key read from the 0600 State file while an invalid key returns 401 and no question request is sent"
+/evidence id=E_NOTICE_PROGRESS class=runtime result=pass source="docs/evidence/2026-11-30-spec-loop.md;config/notice-templates.ko.json" observed="Deliver live spec round and macro notices with step bars rounds elapsed time and Korean summaries written by the existing provider nodes"
 /evidence id=E_BUILD_LOOP class=runtime result=not_run source=none observed="Leave the build loop unclaimed until it is implemented and run"
 /evidence id=E_EXOPS_SELECTION class=deployment result=pass source="tailscale serve status" observed="Observe tailnet-only Tailscale Serve proxying the loopback static Sites server with only the tailnet host allowed"
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed="Defer operational adoption until owner acceptance"
@@ -52,6 +54,7 @@
 /decision id=D_WORKTREES state=accepted action="Place every worktree under Tmp/worktrees with Vaults/Specs or External/repo prefixes for repositories other than AgentFabric" source=user_request
 /decision id=D_NOTICES state=accepted action="Send status-only Discord notices through the Host outbound transport and leave every control to Herdr App and GitHub" source=user_request
 /decision id=D_NOTICE_TEMPLATES state=accepted action="Write Discord notices as short Korean lines from editable static templates and keep model prose out of Discord" source=user_request
+/decision id=D_KOREAN_SUMMARY state=accepted action="Have the existing provider nodes write their summaries in Korean instead of adding a translation model to the notice bot" source=user_request
 /decision id=D_ONE_PROJECT state=accepted action="Run one project at a time with one named blacksmith session per project" source=user_request
 /decision id=D_STEER state=accepted action="Run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
 /decision id=D_NO_CLI state=accepted action="Add no user-facing CLI and operate through skills and existing CLIs" source=user_request
