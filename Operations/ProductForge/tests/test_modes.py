@@ -276,3 +276,15 @@ def test_cli_reads_pr_and_never_writes(tmp_path, capsys):
     pr_file.write_text("{")
     assert modes.main(["demo", "--specs-root", str(tmp_path), "--pr-json", str(pr_file)]) == 1
     assert capsys.readouterr().err
+
+
+def test_level_record_values_may_be_json_quoted(tmp_path):
+    # Observed live: SpecRoundWorkflow writes quoted scalars (result: "ready").
+    path = tmp_path / "L0.md"
+    path.write_text(
+        '---\nlevel: 0\nresult: "ready"\ndigest: "sha256:' + "a" * 64 + '"\n'
+        'workflow_id: "pf-notes-spec-l0-1"\ndate: "2026-11-30T17:05:04.286899+00:00"\n---\n',
+        encoding="utf-8",
+    )
+    record = modes.parse_level(path)
+    assert record["result"] == "ready" and record["level"] == 0
