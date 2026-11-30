@@ -891,4 +891,3 @@ async def test_spec_round_accepts_raw_dict_input_and_create_worker_validates(
 
     assert result["status"] == "ready"
     assert result["round"] == 1
-
