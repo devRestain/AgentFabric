@@ -25,6 +25,10 @@ AgentFabric/Tmp/worktrees/Vaults/Specs/
 └─ wt/atlas/requirements/               isolated task checkout
 ```
 
+Repository policy (`AGENTS.md` and other repository-level files) changes only on
+the persistent branch `_contract` (never a valid project ID), integrated and
+published like a project branch with its own PR to `main`.
+
 There is no integration stream between a project and `main`. Project IDs match
 `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; reserve `main` and `wt` for Git. Task slugs
 are kebab-case. Never use a branch that is another branch's path prefix.

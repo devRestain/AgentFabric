@@ -154,8 +154,8 @@ reading this skill or syncing packages.
 The server-side key lives only in
 `States/Operations/productforge/typesafe.json` (`{"api_key": "<key>"}`),
 with file mode 0600 and private directories mode 0700. The `system1` API
-executor in `config/executors.json` pins `jev-1.14.0`; System 1 graph nodes
-never decide a gate. Keep the key out of commands, environment files, logs,
+executor in `config/executors.json` pins `jev-1.14.0`; System 1 is only the
+lane intake tool (`productforge.lanes`), never a graph node or a gate. Keep the key out of commands, environment files, logs,
 notices and reports.
 
 From the canonical live root, open an owner input pane using herdr-core:

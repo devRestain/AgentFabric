@@ -26,7 +26,7 @@ user-facing CLI; procedures are skills that call existing CLIs (`hc`, `git`,
 | Atomic reviewer | Claude Sonnet 5.5, interactive pane | Review each loop round's result against its inputs. |
 | Macro reviewer | Claude Opus 5.5, interactive pane | Review the integrated result (merged spec set or integrated build). |
 | Implementer | `pi-worker` template variants (effort tiers), interactive panes | Implement assigned tasks in their own worktrees. |
-| System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, as graph nodes and as a tool (`python -m productforge.system_one`) that skills call | Answer typed questions (Noul, Choice, Score) about supplied state to classify and to select among candidates; code maps the answers to an outcome. Generates no text and never decides a gate. |
+| System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, only as a tool the Manager calls (today: lane intake, `python -m productforge.lanes classify`) | Answer typed questions about the request, requirement titles and cited criteria; code maps the answers to a proposal the user confirms. Not a graph node; generates no text, never decides a gate and never receives target program output. |
 | Approver | The user's human GitHub account | Approve specification and implementation PRs. |
 
 The machine GitHub account `IridiumScape` authors branches and PRs and never
@@ -54,8 +54,13 @@ the changed spec needs a new approval.
 
 ### Spec levels and steering
 
-A new spec matures in levels over one whole-project document, written by one
-writer so the big picture stays coherent:
+A new idea starts with an intake interview in the Dialogue pane: the Manager
+agrees the project ID with the user and opens the pane, which matures the idea
+with the user and writes `States/Operations/productforge/briefs/<project>.md`
+(the user's key words verbatim, the agreed summary, out of scope, open
+questions); no Specs file is written at intake. The spec then matures in
+levels over one whole-project document, written by one writer so the big
+picture stays coherent:
 
 | Level | Content | Checks at that level |
 |---|---|---|
@@ -160,7 +165,7 @@ Input: the approved `Specs` commit, the target, and a Manager-written
 `run_workers` (one Activity launching the plan's panes and waiting with
 `hc wait --children all`) → `integrate` (conflicts go to a pi worker) →
 `checks` → `review` (Sonnet, per task) → `macro_review` (Opus, integrated) →
-`eval` (map every AC to evidence) → route: `pass`, `remaining_work` (Manager
+`eval` (code runs every command criterion and records the output as evidence; the round reviewer (Sonnet) judges every cited AC from that evidence and may re-run a Verify command) → route: `pass`, `remaining_work` (Manager
 writes a new plan for the next segment) or `needs_spec` (question file).
 Executors are chosen only from the registered list. A plan may hold a single
 task (lanes 0 and 1); a single-task segment skips `macro_review` because the

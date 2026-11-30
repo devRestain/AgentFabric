@@ -589,31 +589,24 @@ def build_build_segment_graph(
 
         raw_results = list(eval_out.get("results", []))
         by_ac: dict[str, dict[str, Any]] = {}
-        acceptance: dict[str, str] = {}
         for item in raw_results:
-            ac_id = str(item["ac"])
-            by_ac[ac_id] = item
-            acceptance[ac_id] = str(item["status"])
+            by_ac[str(item["ac"])] = item
 
-        pending: list[dict[str, Any]] = []
-        for ac_id in criteria_order:
-            item = by_ac.get(ac_id)
-            if item is None:
-                acceptance[ac_id] = "unsettled"
-                pending.append(
-                    {
-                        "ac": ac_id,
-                        "status": "unsettled",
-                        "command": criteria[ac_id].get("command"),
-                        "exit_code": None,
-                        "stdout_tail": "",
-                        "stderr_tail": "Missing from evaluate_acceptance output",
-                        "probability": None,
-                        "evidence_file": None,
-                    }
-                )
-            elif item.get("status") in ("unsettled", "observable"):
-                pending.append(item)
+        # Evidence collection never decides acceptance, including old activity
+        # results that may carry a met/unmet status. Review every cited AC.
+        acceptance: dict[str, str] = {}
+        pending = [
+            by_ac.get(ac_id, {
+                "ac": ac_id,
+                "status": "pending_review",
+                "command": criteria[ac_id].get("command"),
+                "exit_code": None,
+                "stdout_tail": "",
+                "stderr_tail": "Missing from evaluate_acceptance output",
+                "evidence_file": None,
+            })
+            for ac_id in criteria_order
+        ]
 
         findings = list(state.get("findings", []))
         questions = list(state.get("questions", []))
@@ -630,6 +623,7 @@ def build_build_segment_graph(
                     segment=segment,
                     worktree=state["target"]["integration_worktree"],
                     pending=pending,
+                    path=list(state["plan"].get("path", [])),
                     spec_sha=state["spec_sha"],
                     requirement_sections={
                         str(criteria[str(item["ac"])]["req"]):
@@ -647,19 +641,31 @@ def build_build_segment_graph(
                 retry_policy=node_retry,
             )
             eval_summary = str(eval_review_res.get("summary", ""))
+            judgments: dict[str, list[dict[str, Any]]] = {}
             for judgment in eval_review_res.get("judgments", []):
-                ac_id = str(judgment["ac"])
-                if ac_id in criteria:
+                judgments.setdefault(str(judgment["ac"]), []).append(judgment)
+            for ac_id in criteria_order:
+                entries = judgments.get(ac_id, [])
+                if len(entries) != 1:
+                    j_status = "unmet"
+                    reason = (
+                        "Missing eval_review judgment"
+                        if not entries else "Duplicate eval_review judgments"
+                    )
+                else:
+                    judgment = entries[0]
                     j_status = str(judgment["status"])
-                    acceptance[ac_id] = j_status
-                    if j_status == "unmet":
-                        findings.append(
-                            {
-                                "severity": "high",
-                                "requirement": str(criteria[ac_id]["req"]),
-                                "text": f"{ac_id}: {judgment['reason']}",
-                            }
-                        )
+                    reason = str(judgment["reason"])
+                    if j_status not in ("met", "unmet"):
+                        j_status = "unmet"
+                        reason = "Invalid eval_review judgment status"
+                acceptance[ac_id] = j_status
+                if j_status == "unmet":
+                    findings.append({
+                        "severity": "high",
+                        "requirement": str(criteria[ac_id]["req"]),
+                        "text": f"{ac_id}: {reason}",
+                    })
             new_questions = list(eval_review_res.get("questions", []))
             if new_questions:
                 questions.extend(new_questions)
@@ -697,7 +703,7 @@ def build_build_segment_graph(
             "questions": questions,
             "needs_spec": needs_spec,
         }
-        # Evaluation's summary describes only its pending ACs. Preserve the
+        # Evaluation's summary describes acceptance evidence. Preserve the
         # segment-wide review summary for the workflow result and end notice.
         return out
 
