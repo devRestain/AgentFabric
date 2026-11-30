@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>SPEC.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>fab7012e7e564a6aa9ae5722ff23cedbfd5124e276a6466a7d4c04b92797f497</code></p><pre><code><span id="productforge-specification"></span># ProductForge specification
+<p>SHA-256 <code>d9ae286146262b64e23fced6eb18da0a2a391e017255f6fa744b4b40e9a16f82</code></p><pre><code><span id="productforge-specification"></span># ProductForge specification
 
 Status: SPEC mode runtime implemented (graphs `spec_round`, macro review and
 readiness gate on Host Temporal); BUILD mode planned. This document is the
@@ -201,7 +201,8 @@ resent.
   rounds three, and macro review plus the readiness gate two; spec round
   endings report rounds used and macro endings the completed steps, both with
   total elapsed time. The outbox intent records the summary and the exact text
-  sent.
+  sent. Events listed under `muted` in the same file (by default every node
+  start) are recorded in the outbox with outcome `muted` and never sent.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the
