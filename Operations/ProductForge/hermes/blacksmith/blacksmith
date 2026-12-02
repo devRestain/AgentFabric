@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# blacksmith — start or enter the ProductForge Manager (Hermes profile
+# `blacksmith`) in the herdr-core terminal named `blacksmith`.
+#
+#   blacksmith            start it if needed, then attach (Ctrl+\ detaches)
+#   blacksmith up         start it if needed; do not attach
+#   blacksmith status     show the terminal, its project and session
+#
+# Entering only: `hc attach blacksmith` (watch only: add --observe).
+#
+# The terminal's program is Hermes itself (through an interactive login of
+# the account shell, so PATH matches a normal terminal); when Hermes exits the
+# terminal finishes and the next `blacksmith` starts it again. Nothing is ever
+# typed into a terminal. A restart gets a new terminal address; ProductForge
+# collects child panes by name (`hc wait <name>`), never by parent address.
+#
+# One Manager per machine; its session is per project repository:
+# blacksmith-<repo-slug>-<path-hash>. Run it from the project root.
+set -euo pipefail
+
+name=blacksmith
+profile=blacksmith
+action=${1:-attach}
+case "$action" in attach | up | status) ;; *)
+  echo "usage: blacksmith [up|status]" >&2
+  exit 2
+  ;;
+esac
+
+project=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+project=$(cd "$project" && pwd -P)
+slug=$(printf '%s' "${project##*/}" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-' | tr -s '-' | cut -c1-18)
+key=$(printf '%s' "$project" | sha256sum | cut -c1-8)
+session="blacksmith-${slug}-${key}"
+
+# One JSON field of `hc get blacksmith` ("" when the terminal is absent).
+field() {
+  { hc get "$name" --json 2>/dev/null || true; } | python3 -c '
+import json, sys
+try:
+    value = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for key in sys.argv[1].split("."):
+    value = value.get(key) if isinstance(value, dict) else None
+print("" if value is None else value)
+' "$1"
+}
+
+state=$(field state)
+
+if [ "$action" = status ]; then
+  if [ -z "$state" ]; then
+    echo "blacksmith: not running (start: blacksmith up)"
+  else
+    echo "blacksmith: $state at $(field address), project $(field cwd)"
+    echo "this directory's session: $session"
+  fi
+  exit 0
+fi
+
+if [ "$state" = live ]; then
+  running=$(field cwd)
+  if [ "$running" != "$project" ]; then
+    echo "blacksmith is running for $running." >&2
+    echo "To switch projects, end it there first (/exit), then run blacksmith here." >&2
+    [ "$action" = up ] && exit 1
+  fi
+else
+  # Finished or lost: remove the record so the name is free, then start fresh.
+  [ -n "$state" ] && hc rm "$name" >/dev/null
+  shell=$(getent passwd "$(id -un)" | cut -d: -f7)
+  shell=${shell:-/bin/bash}
+  start="cd $(printf '%q' "$project") && exec env -u HERMES_TUI_GATEWAY_URL hermes -p $profile chat -c $(printf '%q' "$session") --create-if-missing"
+  # --no-parent: it must outlive whatever terminal ran this launcher.
+  hc run --bg --no-parent --no-notify --name "$name" --cwd "$project" \
+    -- "$shell" -ic "$start" >/dev/null
+  hc wait "$name" --timeout 60 >/dev/null || true
+  if [ "$(field state)" != live ]; then
+    echo "blacksmith did not start; see: hc read $name" >&2
+    exit 1
+  fi
+fi
+
+[ "$action" = up ] && exit 0
+exec hc attach "$name"

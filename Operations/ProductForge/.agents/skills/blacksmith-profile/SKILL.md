@@ -21,20 +21,20 @@ authorization.
   and local skills (and local skills outrank `skills.external_dirs`, silently
   shadowing tracked skills). Always create a fresh profile from `default` with
   `--no-alias` only if absent.
-- **Never touch other profiles or live terminals** (`default`, `yth`,
-  `tech-lead`, etc.).
+- **Never touch other profiles or live terminals** (`default`, etc.).
 - **Never overwrite `~/.hermes/profiles/blacksmith/config.yaml` wholesale.**
   Merge only the six keys declared in
   `Operations/ProductForge/hermes/blacksmith/config.yaml` via
   `hermes -p blacksmith config set`, leaving model selection, credentials,
   `_config_version`, and other profile-owned settings intact.
 - **Never create a Hermes alias for `blacksmith`** (`--no-alias` keeps
-  `~/.local/bin/blacksmith` reserved for the `hermes-hc-launch` wrapper).
+  `~/.local/bin/blacksmith` reserved for the tracked launcher).
 - **Never point `skills.external_dirs` at a `Tmp/worktrees/` path.** Always
   resolve the canonical live AgentFabric checkout root (`AF_ROOT`).
-- **Never run `blacksmith` during automated verification** — the launcher ends
-  with `exec hc attach blacksmith` and starts/attaches the live Manager host
-  terminal. Use the disposable `bs-probe` procedure below instead.
+- **Never run bare `blacksmith` during automated verification** — it ends with
+  `exec hc attach blacksmith`. `blacksmith status` is read-only; `blacksmith up`
+  starts the live Manager and needs the owner's go-ahead. Use the disposable
+  `bs-probe` procedure below for profile checks.
 
 ## Preflight
 
@@ -54,7 +54,6 @@ authorization.
    ```sh
    hermes --version
    hc --version
-   test -x "$HOME/.local/bin/hermes-hc-launch"
    hermes profile list
    hc get blacksmith --json 2>/dev/null || true
    ```
@@ -135,21 +134,24 @@ before removing it.
 
 ## 5. Install the `~/.local/bin/blacksmith` launcher
 
-Write `~/.local/bin/blacksmith` with mode `0755`:
+The tracked source is `Operations/ProductForge/hermes/blacksmith/blacksmith`.
+Install it unchanged (it is self-contained and needs only `hc`, `hermes`,
+`git`, `python3` and `sha256sum`):
 
 ```sh
 install -d -m 755 "$HOME/.local/bin"
-cat <<'EOF' > "$HOME/.local/bin/blacksmith"
-#!/usr/bin/env bash
-# Start (or reattach to) the blacksmith Hermes Manager inside herdr-core so
-# that provider panes it launches report back to it. One blacksmith process
-# per machine; each project gets its own named session. The host terminal
-# keeps its address across restarts (see hermes-hc-launch).
-exec "$HOME/.local/bin/hermes-hc-launch" blacksmith blacksmith blacksmith
-EOF
-chmod 755 "$HOME/.local/bin/blacksmith"
+install -m 755 "$SRC_ROOT/Operations/ProductForge/hermes/blacksmith/blacksmith" \
+  "$HOME/.local/bin/blacksmith"
 bash -n "$HOME/.local/bin/blacksmith"
+cmp -s "$SRC_ROOT/Operations/ProductForge/hermes/blacksmith/blacksmith" \
+  "$HOME/.local/bin/blacksmith"
 ```
+
+If a `blacksmith` terminal from the earlier kept-shell launcher exists
+(`hc get blacksmith --json` shows `"keep": true`), confirm with the owner that
+no conversation is in progress, end Hermes there with `/exit`, then
+`hc kill blacksmith; hc rm blacksmith`. Killing a running Hermes instead
+leaves its chat marked open in the gateway for some minutes.
 
 ## 6. Verify without attaching
 
@@ -179,7 +181,8 @@ hermes -p blacksmith skills list
 Expected:
 - All six config keys print the exact values from step 3 with no unknown-key
   warnings.
-- `cmp -s` exits 0; `~/.local/bin/blacksmith` is executable and passes `bash -n`.
+- `cmp -s` exits 0 for `SOUL.md` and the launcher; `~/.local/bin/blacksmith` is
+  executable and passes `bash -n`.
 - `hermes -p blacksmith skills list` includes `herdr-core` (from
   `~/.agents/skills`) and any ProductForge skills currently present under
   `$AF_ROOT/Operations/ProductForge/.agents/skills`. (If that directory does
@@ -236,22 +239,30 @@ hc run --bg --name bs-probe --cwd "$SCRATCH_DIR" -- \
    hc ls
    ```
 
-## 7. Starting `blacksmith` (normal user operation)
+## 7. Starting and entering `blacksmith` (normal user operation)
 
-From the root of a project repository (or project directory), the user runs:
+| Command | Effect |
+|---|---|
+| `blacksmith` | from the project root: start if needed, then attach |
+| `blacksmith up` | start if needed, no attach (idempotent) |
+| `blacksmith status` | read-only: address, project, this directory's session |
+| `hc attach blacksmith` | enter only; `--observe` to watch without typing |
+| `Ctrl+\` | detach; closing the attaching terminal also leaves it running |
 
-```sh
-blacksmith
-```
-
-- `hermes-hc-launch` resolves `git rev-parse --show-toplevel || pwd -P`, starts
-  or reuses the kept `blacksmith` `hc` host terminal, launches
-  `env -u HERMES_TUI_GATEWAY_URL hermes -p blacksmith chat -c blacksmith-<repo-slug>-<path-hash> --create-if-missing`,
-  and attaches to it (`Ctrl+\` detaches while leaving `blacksmith` running).
-- Only one `blacksmith` process runs per machine and projects run one at a
-  time. To switch projects, exit Hermes inside the `blacksmith` terminal (the
-  kept shell stays alive with its stable `HC_TERMINAL_ID`) and run `blacksmith`
-  from the new project root.
+- The `blacksmith` hc terminal's program is Hermes itself, started through an
+  interactive login of the account shell:
+  `hermes -p blacksmith chat -c blacksmith-<repo-slug>-<path-hash> --create-if-missing`
+  from the project root (`git rev-parse --show-toplevel || pwd -P`). There is
+  no kept shell and nothing is typed into a terminal.
+- `/exit` ends Hermes and finishes the terminal; the next `blacksmith` starts
+  a new terminal (new address) that resumes the same named session.
+- One Manager per machine. Run from another project while it is live and it
+  refuses (`up` exits 1); `/exit` there first to switch projects.
+- Because the address changes across restarts, a resumed session can hold a
+  stale `HC_TERMINAL_ID`: children launched from it get no parent and
+  `hc wait --children` returns at once. Collect panes only by name
+  (`hc wait <name>`), never by `--children`.
+- Two clients attached at once share one input; keep the second `--observe`.
 
 ## Report
 
@@ -263,6 +274,5 @@ Record verbatim:
   `$AF_ROOT/Operations/ProductForge/.agents/skills` existed on disk yet),
 - The disposable `bs-probe` observations (OSC 7501 status, role reply, steer
   vs redirect confirmation, and `hc kill`/`hc rm` cleanup),
-- Confirmation that other profiles (`default`, `yth`, `tech-lead`) and live
-  terminals (`yth`, `tech-lead`) were untouched, and that `~/.local/bin/blacksmith`
-  was not invoked.
+- Confirmation that other profiles (`default`) were untouched and that bare
+  `~/.local/bin/blacksmith` was not invoked.

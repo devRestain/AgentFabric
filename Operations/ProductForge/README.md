@@ -24,7 +24,7 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 
 ## 지금 할 수 있는 것
 
-준비된 것: `Vaults/Specs` 저장소(원격 `SpecHub`와 승인 ruleset 포함), `spec-git` skill, `blacksmith` Hermes profile과 실행기 `blacksmith`(프로젝트 루트에서 실행), Host Temporal의 `productforge` namespace와 고정된 실행 환경 버전([config/runtime-binding.json](config/runtime-binding.json)). profile 원본은 [hermes/blacksmith/](hermes/blacksmith/)에 있고 설치·갱신 절차는 `blacksmith-profile` skill이 맡는다.
+준비된 것: `Vaults/Specs` 저장소(원격 `SpecHub`와 승인 ruleset 포함), `spec-git` skill, `blacksmith` Hermes profile과 실행기 `blacksmith`(프로젝트 루트에서 `blacksmith`로 켜고 들어가기, 들어가기만은 `hc attach blacksmith`, 나오기는 `Ctrl+\`), Host Temporal의 `productforge` namespace와 고정된 실행 환경 버전([config/runtime-binding.json](config/runtime-binding.json)). profile 원본은 [hermes/blacksmith/](hermes/blacksmith/)에 있고 설치·갱신 절차는 `blacksmith-profile` skill이 맡는다.
 
 Discord 알림은 Host 전송 기능과 ProductForge bot으로 보낸다(채널 설정은 `States/Operations/productforge/notify.json`). 알림 문구는 [config/notice-templates.ko.json](config/notice-templates.ko.json)의 한국어 고정 문구에 프로젝트·라운드·건수만 채워 넣은 짧은 한 줄이고, 이 파일만 고치면 문구가 바뀐다.
 
