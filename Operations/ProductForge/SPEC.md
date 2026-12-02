@@ -1,10 +1,6 @@
 # ProductForge specification
 
-Status: SPEC mode runtime implemented (graphs `spec_round`, macro review and
-readiness gate on Host Temporal); BUILD mode planned. This document is the
-behavior and architecture contract that ProductForge implements. `PROJECT_STATE.md` records what
-has been observed. Feasibility observations behind the runtime choices are in
-[docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md).
+Status: SPEC and BUILD runtimes implemented (`spec_round` with levels and steering, `SpecChangeWorkflow`, macro review, readiness gate, `build_segment`); a first real project end to end is pending. This document is the behavior and architecture contract that ProductForge implements.
 
 ## 1. Purpose and scope
 
@@ -23,14 +19,14 @@ user-facing CLI; procedures are skills that call existing CLIs (`hc`, `git`,
 
 | Role | Executor | Responsibility |
 |---|---|---|
-| Manager | Hermes profile `blacksmith` | Derive the mode, choose and start graphs, write dispatch plans, operate worktrees and panes, report. Never writes product code, specs or approvals. |
-| Interviewer | Claude Opus 5.5, interactive pane the user talks to | Resolve open questions with the user; record decisions. |
+| Manager | Hermes profile `blacksmith` | Derive the mode, choose and start graphs, write dispatch plans, operate worktrees and panes, report. Never writes product code, specs or approvals, and never discusses spec content: content conversations go to the Dialogue pane. |
+| Dialogue | Claude Opus 5.5, interactive pane the user talks to | Interview: resolve blocking questions and record decisions. Steering: at each spec level boundary explain the draft and record the user's direction verbatim. |
 | Spec writer | Gemini 4 Neon (Antigravity `agy`), interactive pane | Draft and revise specifications. |
 | Issue finder | Codex, interactive pane | Find contradictions, gaps and unverifiable criteria. |
 | Atomic reviewer | Claude Sonnet 5.5, interactive pane | Review each loop round's result against its inputs. |
 | Macro reviewer | Claude Opus 5.5, interactive pane | Review the integrated result (merged spec set or integrated build). |
 | Implementer | `pi-worker` template variants (effort tiers), interactive panes | Implement assigned tasks in their own worktrees. |
-| System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, as graph nodes | Answer typed questions to classify, summarize and repair formats. Never decides a gate. |
+| System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, only as a tool the Manager calls (today: lane intake, `python -m productforge.lanes classify`) | Answer typed questions about the request, requirement titles and cited criteria; code maps the answers to a proposal the user confirms. Not a graph node; generates no text, never decides a gate and never receives target program output. |
 | Approver | The user's human GitHub account | Approve specification and implementation PRs. |
 
 The machine GitHub account `IridiumScape` authors branches and PRs and never
@@ -45,8 +41,9 @@ repository and PR state, never stored in the conversation:
 
 | Mode | Condition | Activity |
 |---|---|---|
-| INTERVIEW | The project has an open blocking question | Opus pane interviews the user; answers become decision records. |
-| SPEC | No open blocking question and the spec is not yet submitted | Run `spec_round` loops, then the macro spec review, then open the spec PR. |
+| INTERVIEW | The project has an open blocking question | The Dialogue pane interviews the user; answers become decision records. |
+| STEER | The current spec level is finished and has no steering record | The Dialogue pane walks the user through the draft; the user's direction becomes a steering record. Nothing else runs. |
+| SPEC | No open blocking question, no pending steering and the spec is not yet submitted | Run `spec_round` for the current level (or the change lane's path), then at the last level the macro spec review and the spec PR. |
 | PENDING | The spec PR is open without human approval | Nothing runs; waiting costs no model call. Indefinite. |
 | BUILD | The user asks to implement an approved spec at an exact `Specs` commit | Run `build_segment` graphs from dispatch plans until done or blocked. |
 
@@ -54,6 +51,55 @@ Transitions happen at safe boundaries: running loops finish their current
 atomic graph before INTERVIEW starts. A spec defect found in BUILD becomes a
 blocking question, pauses the affected build and returns to INTERVIEW and SPEC;
 the changed spec needs a new approval.
+
+### Spec levels and steering
+
+A new idea starts with an intake interview in the Dialogue pane: the Manager
+agrees the project ID with the user and opens the pane, which matures the idea
+with the user and writes `States/Operations/productforge/briefs/<project>.md`
+(the user's key words verbatim, the agreed summary, out of scope, open
+questions); no Specs file is written at intake. The spec then matures in
+levels over one whole-project document, written by one writer so the big
+picture stays coherent:
+
+| Level | Content | Checks at that level |
+|---|---|---|
+| 0 Skeleton | Goal, scope, glossary, main flows, the requirement list (title and one-line intent), open points | Coherence only; missing acceptance criteria are not issues yet |
+| 1 Behavior | Expected behavior per requirement | Missing flows, contradictions |
+| 2 Acceptance | Acceptance criteria, verification methods, edge cases | The readiness gate (§6) |
+
+Each level is one `spec_round` with the level as input; at its end the workflow
+commits `<project>/levels/L<n>.md` with the result and digest. When a level
+0 or 1 round is ready, the mode becomes STEER: the Manager only opens the Dialogue pane through the
+`productforge-interview` skill's steering path and waits. The Dialogue pane
+explains the draft in Korean, takes the user's direction and writes
+`<project>/steering/S-<n>.md` with `level`, the user's words verbatim and
+`next: advance|repeat|finish` (`finish` goes to the macro review and the spec PR). The next round must apply every steering record
+of the project and the round reviewer checks that it did. Parallel rounds are
+allowed only at level 2 and only along section boundaries the user accepted in
+the skeleton; the macro review then reviews the whole. A small new project may
+run levels 0–2 in one pass when the user says so.
+
+### Change lanes
+
+Every request to a project that already has an approved spec is classified
+into a lane before anything runs:
+
+| Lane | When | Path |
+|---|---|---|
+| 0 Spec unchanged | Existing acceptance criteria already define the wanted behavior (a bug), or observable behavior does not change (refactor, dependencies) | No spec work: BUILD from the approved `Specs@<sha>` citing the acceptance criteria, usually one task with checks and review |
+| 1 Small spec change | A few acceptance criteria are added or changed | `<project>/changes/CR-<n>.md` holds only the delta; one write and one review, no issue loop or macro review; the readiness gate covers the touched requirements; small spec PR; then BUILD |
+| 2 Feature | New requirements | Levels 1–2 on the affected sections only; macro review of the changed sections and their neighbors |
+| 3 New or major | New project or large redesign | All levels with steering |
+
+The Manager proposes the lane with its reasons through the System 1 tool: Jev
+answers Noul questions (does observable behavior change; do existing criteria
+already define it; is a new requirement needed) over the request and the cited
+requirement texts, and code maps the answers to a lane with a truth table. An
+unsettled answer (between 0.3 and 0.7) proposes the next larger lane or asks
+the user. The user confirms the lane in one line. Any spec change still needs
+the human approval. A run that turns out larger than its lane (for example a
+lane 0 build that finds a spec defect) escalates to the next lane.
 
 ## 4. Specifications repository
 
@@ -66,6 +112,9 @@ Vaults/Specs/
   <project>/spec/           normative behavior: requirements, acceptance, verification
   <project>/questions/Q-<n>.md   one question per file
   <project>/decisions/ADR-<n>.md decision records cited by the spec
+  <project>/steering/S-<n>.md    the user's direction at a level boundary, verbatim
+  <project>/changes/CR-<n>.md    a lane 1–2 change request, its lane decision and delta
+  <project>/levels/L<n>.md       result and digest of the latest round at level n
   <project>/STATUS.md       derived summary of the project's spec lifecycle
 ```
 
@@ -116,9 +165,12 @@ Input: the approved `Specs` commit, the target, and a Manager-written
 `run_workers` (one Activity launching the plan's panes and waiting with
 `hc wait --children all`) → `integrate` (conflicts go to a pi worker) →
 `checks` → `review` (Sonnet, per task) → `macro_review` (Opus, integrated) →
-`eval` (map every AC to evidence) → route: `pass`, `remaining_work` (Manager
+`eval` (code runs every command criterion and records the output as evidence; the round reviewer (Sonnet) judges every cited AC from that evidence and may re-run a Verify command) → route: `pass`, `remaining_work` (Manager
 writes a new plan for the next segment) or `needs_spec` (question file).
-Executors are chosen only from the registered list.
+Executors are chosen only from the registered list. A plan may hold a single
+task (lanes 0 and 1); a single-task segment skips `macro_review` because the
+per-task review already covers the whole change, and `eval` maps only the
+cited acceptance criteria.
 
 ## 6. Spec readiness gate
 
@@ -128,7 +180,8 @@ A spec may be submitted for approval only when all hold:
 2. every requirement has acceptance criteria with a command-checkable or
    observable verification method;
 3. no open high-severity issue from the issue finder;
-4. the macro reviewer passed the exact integrated digest.
+4. the macro reviewer passed the exact integrated digest (for a lane 1 change,
+   the round reviewer's pass on the exact digest takes its place).
 
 ## 7. Targets and Git
 
@@ -195,7 +248,8 @@ resent.
   rounds three, and macro review plus the readiness gate two; spec round
   endings report rounds used and macro endings the completed steps, both with
   total elapsed time. The outbox intent records the summary and the exact text
-  sent.
+  sent. Events listed under `muted` in the same file (by default every node
+  start) are recorded in the outbox with outcome `muted` and never sent.
 
 - The Host owns the bot token (`States/System/Notify/bots/productforge.json`,
   provisioned by `Host/provision.sh --component notify`); ProductForge owns the

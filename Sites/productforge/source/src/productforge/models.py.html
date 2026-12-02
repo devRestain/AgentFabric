@@ -1,0 +1,254 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/models.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/models.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>791a2e1ef45c6972a10dd216e24b381fadc72ddfff86644f7a5e86b254a0e6e2</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge SPEC_LOOP and BUILD_LOOP workflows.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, TypedDict
+
+OPERATION_ID = &quot;productforge&quot;
+SPEC_ROUND_GRAPH_NAME = &quot;spec_round&quot;
+BUILD_SEGMENT_GRAPH_NAME = &quot;build_segment&quot;
+
+
+@dataclass
+class SpecRoundInput:
+    &quot;&quot;&quot;Workflow input for SpecRoundWorkflow.&quot;&quot;&quot;
+
+    project: str
+    task: str
+    worktree: str
+    brief: str
+    requirements: list[str] = field(default_factory=list)
+    budget: int = 2
+    level: int = 2
+
+
+@dataclass
+class SpecMacroReviewInput:
+    &quot;&quot;&quot;Workflow input for SpecMacroReviewWorkflow.&quot;&quot;&quot;
+
+    project: str
+    worktree: str
+    open_high_issues: int = 0
+    focus: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CommitSpecInput:
+    &quot;&quot;&quot;Activity input for committing &lt;project&gt;/spec changes after a writer node.&quot;&quot;&quot;
+
+    worktree: str
+    project: str
+    node: str
+    round: int
+    level_record: dict[str, Any] | None = None
+    change: str = &quot;&quot;
+
+
+@dataclass
+class SpecSnapshotInput:
+    &quot;&quot;&quot;Activity input for computing the current spec digest and worktree commit.&quot;&quot;&quot;
+
+    worktree: str
+    project: str
+
+
+@dataclass
+class MacroReviewActivityInput:
+    &quot;&quot;&quot;Activity input for running the interactive macro_reviewer pane.&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    worktree: str
+    digest: str
+    commit: str
+    open_high_issues: int = 0
+    focus: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SpecChangeInput:
+    &quot;&quot;&quot;One confirmed lane-1 delta, with one write and one review.&quot;&quot;&quot;
+
+    project: str
+    change: str
+    worktree: str
+    budget: int = 1
+
+
+@dataclass
+class ChangeActivityInput:
+    workflow_id: str
+    project: str
+    change: str
+    worktree: str
+    digest: str = &quot;&quot;
+    commit: str = &quot;&quot;
+
+
+@dataclass
+class ReadinessGateInput:
+    &quot;&quot;&quot;Activity input for running productforge.gate.check.&quot;&quot;&quot;
+
+    worktree: str
+    project: str
+    open_high_issues: int
+    macro: dict[str, Any] | None
+
+
+@dataclass
+class NotifyInput:
+    &quot;&quot;&quot;Activity input for recording outbox intent/outcome and delivering Discord notices.&quot;&quot;&quot;
+
+    notice_id: str
+    workflow_id: str
+    node: str
+    round: int
+    phase: str  # &quot;start&quot; | &quot;end&quot;
+    status: str = &quot;running&quot;
+    verdict: str = &quot;&quot;
+    detail: str = &quot;&quot;
+    project: str = &quot;&quot;
+    links: list[str] = field(default_factory=list)
+    task: str = &quot;&quot;
+    facts: dict[str, Any] = field(default_factory=dict)
+    summary: str = &quot;&quot;
+
+
+class SpecRoundState(TypedDict):
+    &quot;&quot;&quot;LangGraph StateGraph state for spec_round.&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    task: str
+    worktree: str
+    brief: str
+    requirements: list[str]
+    level: int
+    budget: int
+    round: int
+    status: str
+    commit: str
+    files: list[str]
+    issues: list[dict[str, Any]]
+    addressed: list[str]
+    findings: list[dict[str, Any]]
+    open_high_issues: int
+    verdict: str
+    needs_human: bool
+    questions: list[dict[str, Any]]
+    summary: str
+    results_dir: str
+    node_log: list[dict[str, Any]]
+
+
+@dataclass
+class BuildSegmentInput:
+    &quot;&quot;&quot;Workflow input for BuildSegmentWorkflow.&quot;&quot;&quot;
+
+    project: str
+    plan: dict[str, Any]
+    specs_repo: str
+    target: dict[str, Any]
+
+
+@dataclass
+class EvalInput:
+    &quot;&quot;&quot;Activity input for evaluate_acceptance (shared wire contract with T15).&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    worktree: str
+    criteria: list[dict[str, Any]]
+    path: list[str] = field(default_factory=list)
+    segment: int = 1
+
+
+@dataclass
+class RunWorkerTaskInput:
+    &quot;&quot;&quot;Activity input for creating/reconciling a task worktree and running its pi pane.&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    segment: int
+    task: dict[str, Any]
+    criteria: list[dict[str, Any]]
+    spec_sha: str
+    target: dict[str, Any]
+    base_commit: str
+    path: list[str] = field(default_factory=list)
+    dependency_branches: list[str] = field(default_factory=list)
+    requirement_sections: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class RunTaskReviewInput:
+    &quot;&quot;&quot;Activity input for running Sonnet (round_reviewer) against one task&#x27;s diff.&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    segment: int
+    task: dict[str, Any]
+    task_result: dict[str, Any]
+    criteria: list[dict[str, Any]]
+    checks: list[dict[str, Any]]
+    spec_sha: str
+    integration_worktree: str
+    base_commit: str
+    requirement_sections: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class EvalReviewInput:
+    &quot;&quot;&quot;Activity input for running Sonnet (eval_review) on every cited acceptance criterion.&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    segment: int
+    worktree: str
+    pending: list[dict[str, Any]]
+    criteria: dict[str, dict[str, Any]]
+    spec_sha: str = &quot;&quot;
+    requirement_sections: dict[str, str] = field(default_factory=dict)
+    path: list[str] = field(default_factory=list)
+
+
+class BuildSegmentState(TypedDict):
+    &quot;&quot;&quot;LangGraph StateGraph state for build_segment.&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    plan: dict[str, Any]
+    specs_repo: str
+    target: dict[str, Any]
+    segment: int
+    spec_sha: str
+    requirement_sections: dict[str, str]
+    criteria: dict[str, dict[str, Any]]
+    criteria_order: list[str]
+    base_commit: str
+    integration_head: str
+    total_steps: int
+    tasks: dict[str, dict[str, Any]]
+    integrate_ok: bool
+    integrate_summary: str
+    integrate_conflicts: int
+    merged_tasks: list[dict[str, Any]]
+    checks: list[dict[str, Any]]
+    checks_passed: bool
+    task_reviews: dict[str, dict[str, Any]]
+    macro_review: dict[str, Any] | None
+    eval_raw: dict[str, Any] | None
+    eval_review: dict[str, Any] | None
+    acceptance: dict[str, str]
+    findings: list[dict[str, Any]]
+    questions: list[dict[str, Any]]
+    needs_spec: bool
+    status: str
+    summary: str</code></pre></main></body></html>

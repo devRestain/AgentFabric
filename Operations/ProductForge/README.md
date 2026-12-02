@@ -30,9 +30,11 @@ Discord 알림은 Host 전송 기능과 ProductForge bot으로 보낸다(채널 
 
 System 1은 TypeSafe의 System One 모델 Jev(`jev-1.14.0`)이다. 키는 `States/Operations/productforge/typesafe.json`에만 두며 `python -m productforge.system_one set-key`로 입력하고 `check`로 확인한다. TypeSafe 공식 skill은 `.agents/skills/typesafe-ai/`에 그대로 복사해 두었다. 명세 저장소는 GitHub `SpecHub`와 연결되어 있다.
 
-SPEC 루프 코드는 `src/productforge/`에 있고, 실행 환경은 `make -C Operations/ProductForge sync`로 `Runtimes/productforge/.venv`에 만든다. blacksmith가 쓰는 절차는 `productforge-mode`·`productforge-runtime`·`productforge-spec`·`productforge-interview` skill이다. 첫 실행 결과는 [docs/evidence/2026-11-30-spec-loop.md](docs/evidence/2026-11-30-spec-loop.md)에 있다.
+명세 루프와 구현 루프 코드는 `src/productforge/`에 있고, 실행 환경은 `make -C Operations/ProductForge sync`로 `Runtimes/productforge/.venv`에 만든다. blacksmith가 쓰는 절차는 `productforge-mode`·`productforge-runtime`·`productforge-spec`·`productforge-interview`·`productforge-build` skill이다. 실행 결과는 [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)과 [경로 확장·구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)에 있다.
 
-아직 없는 것: BUILD 루프, blacksmith가 실제 프로젝트로 처음부터 끝까지 진행한 기록. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
+명세 흐름(SPEC.md §3): 새 명세는 전체 골격 → 동작 → 수용 기준의 단계로 한 문서를 키우고, 단계가 끝날 때마다 Opus 대화 창에서 사용자가 방향을 정한다(기록은 `steering/S-<n>.md`). blacksmith는 명세 내용을 직접 다루지 않고 대화 창을 열어 줄 뿐이다. 이미 승인된 명세를 고칠 때는 요청을 경로 0(명세 그대로 구현)~3(새 프로젝트)으로 나누고, System 1(Jev)의 판단을 코드 규칙으로 바꿔 경로를 제안하면 사용자가 확정한다. 구현 루프는 작업별 `pi-worker` 창 → 통합 → 점검 → 작업별 검토 → 전체 검토(작업이 하나면 생략) → 인수 기준 평가(명령은 코드가 실행해 출력을 증거로 남기고, 충족 여부는 Sonnet 검토자가 판정)로 진행한다. System 1(Jev)은 그래프 안에서 쓰지 않고, 변경 요청을 받을 때 blacksmith가 경로를 제안하는 도구로만 쓴다.
+
+아직 확인하지 못한 것: Opus 대화 창에서의 실제 방향 지시, SpecHub 명세 PR과 구현 PR, blacksmith가 실제 프로젝트로 처음부터 끝까지 진행한 기록. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
 
 사전 실험 결과(interactive 모델 창의 상태 보고, Temporal 위 루프의 장애 복구, Hermes·hc 알림 동작)는 [docs/evidence/2026-11-30-feasibility.md](docs/evidence/2026-11-30-feasibility.md), 기반 준비 결과는 [docs/evidence/2026-11-30-foundation.md](docs/evidence/2026-11-30-foundation.md)에 정리했다. 이는 ProductForge 구현이 동작한다는 증거가 아니다.
 

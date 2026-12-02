@@ -11,14 +11,24 @@
     "landing": "/productforge/",
     "wiki": "/productforge/wiki/"
   },
-  "availability": "SPEC 단계 구현까지 되어 있습니다. 명세 작성 루프·거시 검토·제출 조건 검사가 동작하고, 구현(BUILD) 루프는 아직 없습니다.",
+  "availability": "명세 루프와 구현 루프가 구현되어 있고 시험용 저장소에서 실제로 실행해 보았습니다. 실제 프로젝트를 처음부터 끝까지 진행한 기록은 아직 없습니다.",
   "wiki": {
     "source_base": ".",
     "groups": [
       [
         "시작하기",
         [
-          "index"
+          "index",
+          "scenario",
+          "flow"
+        ]
+      ],
+      [
+        "동작",
+        [
+          "spec-loop",
+          "build-loop",
+          "runtime"
         ]
       ],
       [
@@ -30,7 +40,12 @@
     ],
     "labels": {
       "index": "개요",
-      "status": "현재 상태"
+      "flow": "모드와 흐름",
+      "spec-loop": "명세 루프",
+      "build-loop": "구현 루프",
+      "runtime": "실행 구조",
+      "status": "현재 상태",
+      "scenario": "사용 시나리오"
     },
     "documents": {
       "README": {
@@ -64,8 +79,25 @@
       "SPEC_LOOP": {
         "path": "docs/evidence/2026-11-30-spec-loop.md",
         "title": "명세 루프 첫 실행"
+      },
+      "FLOW_BUILD": {
+        "path": "docs/evidence/2026-12-01-flow-and-build.md",
+        "title": "경로 확장과 구현 루프 실행 기록"
+      },
+      "EXECUTORS": {
+        "path": "config/executors.json",
+        "title": "역할별 실행기"
+      },
+      "NOTICES": {
+        "path": "config/notice-templates.ko.json",
+        "title": "알림 문구"
       }
-    }
+    },
+    "diagrams": [
+      "mode-flow",
+      "spec-round",
+      "build-segment"
+    ]
   },
   "public_sources": [
     "README.md",
@@ -75,6 +107,29 @@
     "docs/evidence/2026-11-30-feasibility.md",
     "docs/evidence/2026-11-30-foundation.md",
     "config/runtime-binding.json",
-    "docs/evidence/2026-11-30-spec-loop.md"
+    "docs/evidence/2026-11-30-spec-loop.md",
+    "docs/evidence/2026-12-01-flow-and-build.md",
+    "config/executors.json",
+    "config/notice-templates.ko.json",
+    "src/productforge/graph.py",
+    "src/productforge/build_graph.py",
+    "src/productforge/workflows.py",
+    "src/productforge/activities.py",
+    "src/productforge/build_activities.py",
+    "src/productforge/gate.py",
+    "src/productforge/plan.py",
+    "src/productforge/acceptance.py",
+    "src/productforge/evaluation.py",
+    "src/productforge/lanes.py",
+    "src/productforge/modes.py",
+    "src/productforge/notify.py",
+    "src/productforge/notice_templates.py",
+    "src/productforge/hc_client.py",
+    "src/productforge/system_one.py",
+    "src/productforge/worker.py",
+    "src/productforge/git_ops.py",
+    "src/productforge/schemas.py",
+    "src/productforge/models.py",
+    "src/productforge/config.py"
   ]
 }

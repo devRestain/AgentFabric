@@ -4,12 +4,12 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>AGENTS.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>c6ef9f454c72ffcf8c5b4550f19a94489811e5050616427c9d83f7442b5a5f23</code></p><pre><code><span id="productforge-operation-contract"></span># ProductForge Operation Contract
+<p>SHA-256 <code>2c9c00c5bf65136306c4a07e82a664ef4da21a91e5d6c8a332910c33f8717db8</code></p><pre><code><span id="productforge-operation-contract"></span># ProductForge Operation Contract
 
 <span id="definition-and-ownership"></span>## Definition and ownership
 
 - Treat this directory as the source and authoring boundary for Operation `productforge`, the planning-to-implementation agent workflow for AgentFabric Operations and external programs.
-- Treat ProductForge as partly implemented: the SPEC_LOOP runtime (`src/productforge/`, `tests/`, `pyproject.toml`, `uv.lock`, `Makefile`, `config/executors.json`), the readiness gate, the Manager skills and the `blacksmith` profile source (`hermes/blacksmith/`) exist; BUILD_LOOP is planned. Build the venv only at `Runtimes/productforge/.venv` (`make sync`) and run `make test` before handoff; keep run records and the outbox in `States/Operations/productforge/`.
+- Treat ProductForge as implemented but not yet proven on a real project: the SPEC and BUILD runtimes (`src/productforge/`, `tests/`, `pyproject.toml`, `uv.lock`, `Makefile`, `config/executors.json`, `config/notice-templates.ko.json`), the readiness gate, mode derivation, the System 1 lane tool, the Manager skills and the `blacksmith` profile source (`hermes/blacksmith/`) exist; see `PROJECT_STATE.md` for what ran live. Build the venv only at `Runtimes/productforge/.venv` (`make sync`) and run `make test` before handoff; keep run records, plans and the outbox in `States/Operations/productforge/`. Run live workflows only from the primary checkout, where State and the TypeSafe key resolve.
 - Treat `SPEC.md` as the behavior contract; define the domain input, output, evaluation, recovery, and effects there before claiming adoption.
 - Own the `Vaults/Specs` specifications repository, its layout and its `spec-git` procedure; own run records and the notice outbox under `States/Operations/productforge/`; never own a target&#x27;s source, State or release decision.
 - Keep canonical state and durable control state owned by this Operation with `States/Operations/productforge/` as the default detachable storage.
@@ -22,7 +22,8 @@
 - Keep one Manager, the Hermes profile `blacksmith`, per machine with one named session per project; run projects one at a time.
 - Derive the mode (INTERVIEW, SPEC, PENDING, BUILD) from `Vaults/Specs` and PR state; never keep it only in a conversation.
 - Keep loops, retries, budgets and waits in Temporal Workflows over registered `temporalio-langgraph` graphs with the in-memory checkpointer only; the Manager selects graphs and writes dispatch plans as data and never runs a loop itself.
-- Keep provider roles fixed: Opus 5.5 interviews and macro-reviews, Neon writes specs, Codex finds issues, Sonnet 5.5 reviews each round, `pi-worker` variants implement; System 1 nodes (TypeSafe System One, registry entry `system1` in `config/executors.json`) classify, summarize and repair formats and never decide a gate.
+- Keep provider roles fixed: Opus 5.5 runs the Dialogue pane (interview and steering) and macro-reviews, Neon writes specs, Codex finds issues, Sonnet 5.5 reviews each round, `pi-worker` variants implement; System 1 (TypeSafe System One, registry entry `system1` in `config/executors.json`) is only a tool the Manager calls (lane intake, `productforge.lanes`): it answers typed questions, code turns them into a proposal the user confirms, and it is never a graph node, never decides a gate and never receives target program output.
+- Keep the Manager out of spec content: steering and interview conversations happen only in the Dialogue pane opened through `productforge-interview`.
 - Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600), written by `python -m productforge.system_one set-key`; never in env files, tracked files, logs or reports. `.agents/skills/typesafe-ai/` is the vendored official TypeSafe skill (typesafe-ai/skills v0.6.2); update it only by replacing the whole directory.
 - Keep Discord notice wording in `config/notice-templates.ko.json`; code passes values, never display text.
 - Run every provider as an interactive hc pane launched with `--no-notify --outlive-parent`, a deterministic name and a fresh session; collect results with `hc wait` and validated result files; reconcile before any relaunch.

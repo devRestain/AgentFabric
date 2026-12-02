@@ -1,6 +1,6 @@
 ---
 name: productforge-runtime
-description: Check and operate the Host Temporal connection and the single ProductForge pf-worker hc terminal, sync its Runtimes virtual environment, and inspect registered spec workflows without duplicating workers or claiming unobserved service health.
+description: Check and operate the Host Temporal connection and the single ProductForge pf-worker hc terminal, sync its Runtimes virtual environment, and inspect registered spec and build workflows without duplicating workers or claiming unobserved service health.
 ---
 
 # ProductForge Runtime
@@ -111,8 +111,15 @@ temporal workflow describe --address 127.0.0.1:7233 \
 Check type, run ID, input identity, status and pending/error details against
 the retained dispatch and ProductForge run records under
 `States/Operations/productforge/runs/`. Expected registered types are
-`SpecRoundWorkflow` (`spec_round`) and `SpecMacroReviewWorkflow`. Reattach
-to existing workflow/result wait panes through `productforge-spec`; restarting
+`SpecRoundWorkflow` (`spec_round`), `SpecMacroReviewWorkflow` and
+`BuildSegmentWorkflow` (`build_segment`). Verify the installed worker registers
+the required type/graph; this expected list is not proof of live registration.
+Reattach to existing workflow/result wait panes through `productforge-spec`
+or `productforge-build` as appropriate. Build IDs are
+`pf-<project>-build-s<segment>`; compare the retained plan, approved Specs pin
+and target checkout before resuming. A single-task lane 0 build still uses
+the build workflow, with macro review skipped. Missing registration stops
+dispatch; never substitute manual provider calls. Restarting
 the worker resumes history and is not a reason to start the workflow again.
 CLI/API failure is unknown, never proof of a nonexistent workflow.
 
@@ -147,8 +154,8 @@ reading this skill or syncing packages.
 The server-side key lives only in
 `States/Operations/productforge/typesafe.json` (`{"api_key": "<key>"}`),
 with file mode 0600 and private directories mode 0700. The `system1` API
-executor in `config/executors.json` pins `jev-1.14.0`; System 1 graph nodes
-never decide a gate. Keep the key out of commands, environment files, logs,
+executor in `config/executors.json` pins `jev-1.14.0`; System 1 is only the
+lane intake tool (`productforge.lanes`), never a graph node or a gate. Keep the key out of commands, environment files, logs,
 notices and reports.
 
 From the canonical live root, open an owner input pane using herdr-core:

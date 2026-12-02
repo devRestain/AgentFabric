@@ -1,0 +1,755 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/build_graph.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/build_graph.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>bf43f6f4e461078620682131e08b394f554d8281b614299ea4b4c260e9773938</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology and workflow-side routing for `build_segment`.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from typing import Any, Callable
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+
+with workflow.unsafe.imports_passed_through():
+    from langgraph.graph import END, START, StateGraph
+
+from productforge.graph import NODE_ACTIVITY_METADATA, emit_notify
+from productforge.models import (
+    BuildSegmentState,
+    EvalInput,
+    EvalReviewInput,
+    RunTaskReviewInput,
+    RunWorkerTaskInput,
+)
+
+PREPARE_ACTIVITY_METADATA: dict[str, Any] = {
+    &quot;execute_in&quot;: &quot;activity&quot;,
+    &quot;start_to_close_timeout&quot;: timedelta(seconds=60),
+    &quot;retry_policy&quot;: RetryPolicy(
+        initial_interval=timedelta(seconds=1),
+        backoff_coefficient=2.0,
+        maximum_interval=timedelta(seconds=10),
+        maximum_attempts=3,
+        non_retryable_error_types=[
+            &quot;PlanError&quot;,
+            &quot;AcceptanceError&quot;,
+            &quot;ValueError&quot;,
+            &quot;KeyError&quot;,
+            &quot;FileNotFoundError&quot;,
+        ],
+    ),
+}
+
+CHECKS_ACTIVITY_METADATA: dict[str, Any] = {
+    &quot;execute_in&quot;: &quot;activity&quot;,
+    &quot;start_to_close_timeout&quot;: timedelta(minutes=15),
+    &quot;retry_policy&quot;: RetryPolicy(
+        initial_interval=timedelta(seconds=2),
+        backoff_coefficient=2.0,
+        maximum_interval=timedelta(seconds=30),
+        maximum_attempts=3,
+    ),
+}
+
+EVAL_ACTIVITY_TIMEOUT = timedelta(minutes=15)
+
+
+def _default_ready_tasks(plan: dict[str, Any], done: set[str], running: set[str]) -&gt; list[str]:
+    with workflow.unsafe.imports_passed_through():
+        from productforge.plan import ready_tasks
+
+    return list(ready_tasks(plan, done, running))
+
+
+def dependency_task_ids(plan: dict[str, Any], task_id: str) -&gt; list[str]:
+    &quot;&quot;&quot;Return the transitive dependency closure in deterministic plan order.&quot;&quot;&quot;
+    tasks = {str(task[&quot;id&quot;]): task for task in plan[&quot;tasks&quot;]}
+    dependencies: set[str] = set()
+    pending = list(tasks[task_id].get(&quot;depends_on&quot;, []))
+    while pending:
+        tid = pending.pop()
+        if tid not in dependencies:
+            dependencies.add(tid)
+            pending.extend(tasks[tid].get(&quot;depends_on&quot;, []))
+    return [str(task[&quot;id&quot;]) for task in plan[&quot;tasks&quot;] if task[&quot;id&quot;] in dependencies]
+
+
+async def after_run_workers(state: BuildSegmentState) -&gt; str:
+    &quot;&quot;&quot;Deterministic routing after `run_workers`.&quot;&quot;&quot;
+    if (
+        state.get(&quot;needs_spec&quot;)
+        or state.get(&quot;questions&quot;)
+        or any(task.get(&quot;failed&quot;) for task in state.get(&quot;tasks&quot;, {}).values())
+    ):
+        return &quot;route&quot;
+    segment = int(state[&quot;segment&quot;])
+    await emit_notify(
+        workflow_id=state[&quot;workflow_id&quot;],
+        project=state[&quot;project&quot;],
+        node=&quot;integrate&quot;,
+        round_num=segment,
+        phase=&quot;start&quot;,
+        step=2,
+        steps=int(state[&quot;total_steps&quot;]),
+        facts={&quot;segment&quot;: segment},
+    )
+    return &quot;integrate&quot;
+
+
+async def after_integrate(state: BuildSegmentState) -&gt; str:
+    &quot;&quot;&quot;Deterministic routing after `integrate`.&quot;&quot;&quot;
+    wf_id = state[&quot;workflow_id&quot;]
+    project = state[&quot;project&quot;]
+    segment = int(state[&quot;segment&quot;])
+    total_steps = int(state[&quot;total_steps&quot;])
+    integrate_ok = bool(state.get(&quot;integrate_ok&quot;))
+    needs_spec = bool(state.get(&quot;needs_spec&quot;)) or bool(state.get(&quot;questions&quot;))
+    integrate_summary = str(state.get(&quot;integrate_summary&quot;, &quot;&quot;))
+
+    await emit_notify(
+        workflow_id=wf_id,
+        project=project,
+        node=&quot;integrate&quot;,
+        round_num=segment,
+        phase=&quot;end&quot;,
+        status=&quot;needs_spec&quot; if needs_spec else &quot;running&quot;,
+        verdict=&quot;pass&quot; if integrate_ok else &quot;fail&quot;,
+        summary=integrate_summary,
+        detail=integrate_summary or f&quot;ok={integrate_ok} conflicts={state.get(&#x27;integrate_conflicts&#x27;, 0)}&quot;,
+        step=2,
+        steps=total_steps,
+        facts={
+            &quot;segment&quot;: segment,
+            &quot;conflicts&quot;: int(state.get(&quot;integrate_conflicts&quot;, 0)),
+        },
+    )
+    if needs_spec or not integrate_ok:
+        return &quot;route&quot;
+
+    await emit_notify(
+        workflow_id=wf_id,
+        project=project,
+        node=&quot;checks&quot;,
+        round_num=segment,
+        phase=&quot;start&quot;,
+        step=3,
+        steps=total_steps,
+        facts={&quot;segment&quot;: segment},
+    )
+    return &quot;checks&quot;
+
+
+async def after_checks(state: BuildSegmentState) -&gt; str:
+    &quot;&quot;&quot;Emit `checks.end` and route deterministically to `review`.&quot;&quot;&quot;
+    checks = list(state.get(&quot;checks&quot;, []))
+    checks_total = len(checks)
+    checks_passed = sum(1 for c in checks if c.get(&quot;exit_code&quot;) == 0)
+    passed = bool(state.get(&quot;checks_passed&quot;))
+    segment = int(state[&quot;segment&quot;])
+
+    await emit_notify(
+        workflow_id=state[&quot;workflow_id&quot;],
+        project=state[&quot;project&quot;],
+        node=&quot;checks&quot;,
+        round_num=segment,
+        phase=&quot;end&quot;,
+        status=&quot;running&quot;,
+        verdict=&quot;pass&quot; if passed else &quot;fail&quot;,
+        detail=f&quot;passed={checks_passed}/{checks_total}&quot;,
+        step=3,
+        steps=int(state[&quot;total_steps&quot;]),
+        facts={
+            &quot;segment&quot;: segment,
+            &quot;checks_passed&quot;: checks_passed,
+            &quot;checks_total&quot;: checks_total,
+        },
+    )
+    return &quot;review&quot;
+
+
+async def after_review(state: BuildSegmentState) -&gt; str:
+    &quot;&quot;&quot;Route after per-task review: skip `macro_review` when plan has one task.&quot;&quot;&quot;
+    if state.get(&quot;needs_spec&quot;) or state.get(&quot;questions&quot;):
+        return &quot;route&quot;
+
+    wf_id = state[&quot;workflow_id&quot;]
+    project = state[&quot;project&quot;]
+    segment = int(state[&quot;segment&quot;])
+    total_steps = int(state[&quot;total_steps&quot;])
+
+    if len(state[&quot;plan&quot;][&quot;tasks&quot;]) &lt;= 1:
+        await emit_notify(
+            workflow_id=wf_id,
+            project=project,
+            node=&quot;eval&quot;,
+            round_num=segment,
+            phase=&quot;start&quot;,
+            step=total_steps,
+            steps=total_steps,
+            facts={&quot;segment&quot;: segment},
+        )
+        return &quot;eval&quot;
+
+    await emit_notify(
+        workflow_id=wf_id,
+        project=project,
+        node=&quot;build_macro_review&quot;,
+        round_num=segment,
+        phase=&quot;start&quot;,
+        step=5,
+        steps=total_steps,
+        facts={&quot;segment&quot;: segment},
+    )
+    return &quot;macro_review&quot;
+
+
+async def after_macro_review(state: BuildSegmentState) -&gt; str:
+    &quot;&quot;&quot;Emit `build_macro_review.end` and route to `eval` or `route`.&quot;&quot;&quot;
+    wf_id = state[&quot;workflow_id&quot;]
+    project = state[&quot;project&quot;]
+    segment = int(state[&quot;segment&quot;])
+    total_steps = int(state[&quot;total_steps&quot;])
+    macro = state.get(&quot;macro_review&quot;) or {}
+    verdict = str(macro.get(&quot;verdict&quot;, &quot;fail&quot;))
+    macro_summary = str(macro.get(&quot;summary&quot;, &quot;&quot;))
+    macro_findings = list(macro.get(&quot;findings&quot;, []))
+    needs_spec = bool(state.get(&quot;needs_spec&quot;)) or bool(state.get(&quot;questions&quot;))
+
+    await emit_notify(
+        workflow_id=wf_id,
+        project=project,
+        node=&quot;build_macro_review&quot;,
+        round_num=segment,
+        phase=&quot;end&quot;,
+        status=&quot;needs_spec&quot; if needs_spec else &quot;running&quot;,
+        verdict=verdict,
+        summary=macro_summary,
+        detail=macro_summary,
+        step=5,
+        steps=total_steps,
+        facts={
+            &quot;segment&quot;: segment,
+            &quot;findings&quot;: len(macro_findings),
+        },
+    )
+    if needs_spec:
+        return &quot;route&quot;
+
+    await emit_notify(
+        workflow_id=wf_id,
+        project=project,
+        node=&quot;eval&quot;,
+        round_num=segment,
+        phase=&quot;start&quot;,
+        step=total_steps,
+        steps=total_steps,
+        facts={&quot;segment&quot;: segment},
+    )
+    return &quot;eval&quot;
+
+
+async def route_build_segment(state: BuildSegmentState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Deterministic workflow-side terminal status assignment.&quot;&quot;&quot;
+    if state.get(&quot;needs_spec&quot;) or state.get(&quot;questions&quot;):
+        return {&quot;status&quot;: &quot;needs_spec&quot;}
+
+    plan_tasks = list(state[&quot;plan&quot;][&quot;tasks&quot;])
+    task_ids = [str(t[&quot;id&quot;]) for t in plan_tasks]
+    tasks = state.get(&quot;tasks&quot;, {})
+    all_tasks_ok = all(
+        tid in tasks and not tasks[tid].get(&quot;commit_violations&quot;) and not tasks[tid].get(&quot;failed&quot;)
+        for tid in task_ids
+    )
+    checks = list(state.get(&quot;checks&quot;, []))
+    checks_ok = (
+        bool(state.get(&quot;checks_passed&quot;))
+        and len(checks) &gt;= len(task_ids)
+        and all(c.get(&quot;exit_code&quot;) == 0 for c in checks)
+    )
+    task_reviews = state.get(&quot;task_reviews&quot;, {})
+    task_reviews_ok = all(
+        tid in task_reviews and task_reviews[tid].get(&quot;verdict&quot;) == &quot;pass&quot;
+        for tid in task_ids
+    )
+    macro_ok = (
+        True
+        if len(task_ids) &lt;= 1
+        else (
+            state.get(&quot;macro_review&quot;) is not None
+            and state[&quot;macro_review&quot;].get(&quot;verdict&quot;) == &quot;pass&quot;
+        )
+    )
+    criteria_order = list(state.get(&quot;criteria_order&quot;, []))
+    acceptance = state.get(&quot;acceptance&quot;, {})
+    ac_ok = all(acceptance.get(ac_id) == &quot;met&quot; for ac_id in criteria_order)
+
+    if (
+        bool(state.get(&quot;integrate_ok&quot;))
+        and all_tasks_ok
+        and checks_ok
+        and task_reviews_ok
+        and macro_ok
+        and ac_ok
+    ):
+        return {&quot;status&quot;: &quot;pass&quot;}
+    return {&quot;status&quot;: &quot;remaining_work&quot;}
+
+
+def build_build_segment_graph(
+    *,
+    prepare_fn: Callable[..., Any] | None = None,
+    integrate_fn: Callable[..., Any] | None = None,
+    checks_fn: Callable[..., Any] | None = None,
+    macro_review_fn: Callable[..., Any] | None = None,
+    ready_tasks_fn: Callable[[dict[str, Any], set[str], set[str]], list[str]] | None = None,
+    activity_metadata: dict[str, Any] | None = None,
+    prepare_metadata: dict[str, Any] | None = None,
+    checks_metadata: dict[str, Any] | None = None,
+) -&gt; StateGraph[BuildSegmentState, Any, Any, Any]:
+    &quot;&quot;&quot;Build the `build_segment` LangGraph StateGraph.
+
+    Effects run as Temporal Activities (`execute_in: &quot;activity&quot;` or via
+    `workflow.execute_activity` inside workflow-side orchestrator nodes);
+    scheduling, notices, and terminal routing run deterministically in the Workflow.
+    &quot;&quot;&quot;
+    if (
+        prepare_fn is None
+        or integrate_fn is None
+        or checks_fn is None
+        or macro_review_fn is None
+    ):
+        from productforge.build_activities import (
+            build_macro_review_node,
+            checks_node,
+            integrate_node,
+            prepare_node,
+        )
+
+        prepare_fn = prepare_fn or prepare_node
+        integrate_fn = integrate_fn or integrate_node
+        checks_fn = checks_fn or checks_node
+        macro_review_fn = macro_review_fn or build_macro_review_node
+
+    node_meta = dict(activity_metadata or NODE_ACTIVITY_METADATA)
+    node_meta[&quot;execute_in&quot;] = &quot;activity&quot;
+    prep_meta = dict(prepare_metadata or PREPARE_ACTIVITY_METADATA)
+    prep_meta[&quot;execute_in&quot;] = &quot;activity&quot;
+    chk_meta = dict(checks_metadata or CHECKS_ACTIVITY_METADATA)
+    chk_meta[&quot;execute_in&quot;] = &quot;activity&quot;
+
+    scheduler_fn = ready_tasks_fn or _default_ready_tasks
+    node_timeout = node_meta[&quot;start_to_close_timeout&quot;]
+    node_heartbeat = node_meta[&quot;heartbeat_timeout&quot;]
+    node_retry = node_meta[&quot;retry_policy&quot;]
+
+    async def run_workers_node(state: BuildSegmentState) -&gt; dict[str, Any]:
+        wf_id = state[&quot;workflow_id&quot;]
+        project = state[&quot;project&quot;]
+        segment = int(state[&quot;segment&quot;])
+        total_steps = int(state[&quot;total_steps&quot;])
+        plan = state[&quot;plan&quot;]
+        tasks_list = list(plan[&quot;tasks&quot;])
+        tasks_by_id = {str(t[&quot;id&quot;]): t for t in tasks_list}
+        plan_order = [str(t[&quot;id&quot;]) for t in tasks_list]
+        tasks_total = len(plan_order)
+
+        done: set[str] = set()
+        running: dict[str, asyncio.Task[dict[str, Any]]] = {}
+        task_results: dict[str, dict[str, Any]] = dict(state.get(&quot;tasks&quot;, {}))
+        questions: list[dict[str, Any]] = list(state.get(&quot;questions&quot;, []))
+        needs_spec = bool(state.get(&quot;needs_spec&quot;, False))
+        worker_failed = any(task.get(&quot;failed&quot;) for task in task_results.values())
+        last_summary = str(state.get(&quot;summary&quot;, &quot;&quot;))
+
+        while len(done) &lt; tasks_total or running:
+            if not needs_spec and not worker_failed:
+                ready = scheduler_fn(plan, set(done), set(running))
+                for tid in ready:
+                    task = tasks_by_id[tid]
+                    await emit_notify(
+                        workflow_id=wf_id,
+                        project=project,
+                        task=tid,
+                        node=&quot;worker&quot;,
+                        notice_node_key=f&quot;worker-{tid}&quot;,
+                        round_num=segment,
+                        phase=&quot;start&quot;,
+                        step=1,
+                        steps=total_steps,
+                        facts={
+                            &quot;segment&quot;: segment,
+                            &quot;tasks_done&quot;: len(done),
+                            &quot;tasks_total&quot;: tasks_total,
+                        },
+                    )
+                    task_criteria = [
+                        state[&quot;criteria&quot;][ac_id]
+                        for ac_id in task.get(&quot;ac&quot;, [])
+                        if ac_id in state[&quot;criteria&quot;]
+                    ]
+                    worker_input = RunWorkerTaskInput(
+                        workflow_id=wf_id,
+                        project=project,
+                        segment=segment,
+                        task=task,
+                        criteria=task_criteria,
+                        spec_sha=state[&quot;spec_sha&quot;],
+                        requirement_sections={
+                            req: state[&quot;requirement_sections&quot;][req] for req in task[&quot;req&quot;]
+                        },
+                        target=state[&quot;target&quot;],
+                        base_commit=state[&quot;base_commit&quot;],
+                        path=list(plan.get(&quot;path&quot;, [])),
+                        dependency_branches=[
+                            str(task_results[dep][&quot;branch&quot;])
+                            for dep in dependency_task_ids(plan, tid)
+                        ],
+                    )
+                    running[tid] = asyncio.create_task(
+                        workflow.execute_activity(
+                            &quot;run_worker_task&quot;,
+                            worker_input,
+                            start_to_close_timeout=node_timeout,
+                            heartbeat_timeout=node_heartbeat,
+                            retry_policy=node_retry,
+                        )
+                    )
+
+            if not running:
+                break
+
+            completed_futs, _ = await asyncio.wait(
+                list(running.values()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            completed_ids = [
+                tid for tid in plan_order if tid in running and running[tid] in completed_futs
+            ]
+            for tid in completed_ids:
+                fut = running.pop(tid)
+                res = fut.result()
+                done.add(tid)
+                task_results[tid] = res
+                worker_failed = worker_failed or bool(res.get(&quot;failed&quot;))
+                task_summary = str(res.get(&quot;summary&quot;, &quot;&quot;))
+                if task_summary:
+                    last_summary = task_summary
+                res_questions = list(res.get(&quot;questions&quot;, []))
+                if res_questions:
+                    questions.extend(res_questions)
+                task_needs_spec = bool(res.get(&quot;needs_spec&quot;)) or bool(res_questions)
+                if task_needs_spec:
+                    needs_spec = True
+                await emit_notify(
+                    workflow_id=wf_id,
+                    project=project,
+                    task=tid,
+                    node=&quot;worker&quot;,
+                    notice_node_key=f&quot;worker-{tid}&quot;,
+                    round_num=segment,
+                    phase=&quot;end&quot;,
+                    status=(
+                        &quot;needs_spec&quot; if task_needs_spec
+                        else &quot;remaining_work&quot; if res.get(&quot;failed&quot;) else &quot;running&quot;
+                    ),
+                    summary=task_summary,
+                    detail=task_summary,
+                    step=1,
+                    steps=total_steps,
+                    facts={
+                        &quot;segment&quot;: segment,
+                        &quot;tasks_done&quot;: len(done),
+                        &quot;tasks_total&quot;: tasks_total,
+                    },
+                )
+
+        return {
+            &quot;tasks&quot;: task_results,
+            &quot;questions&quot;: questions,
+            &quot;needs_spec&quot;: needs_spec,
+            &quot;summary&quot;: last_summary,
+        }
+
+    async def review_tasks_node(state: BuildSegmentState) -&gt; dict[str, Any]:
+        wf_id = state[&quot;workflow_id&quot;]
+        project = state[&quot;project&quot;]
+        segment = int(state[&quot;segment&quot;])
+        total_steps = int(state[&quot;total_steps&quot;])
+        plan = state[&quot;plan&quot;]
+
+        task_reviews: dict[str, dict[str, Any]] = dict(state.get(&quot;task_reviews&quot;, {}))
+        findings: list[dict[str, Any]] = list(state.get(&quot;findings&quot;, []))
+        questions: list[dict[str, Any]] = list(state.get(&quot;questions&quot;, []))
+        needs_spec = bool(state.get(&quot;needs_spec&quot;, False))
+        last_summary = str(state.get(&quot;summary&quot;, &quot;&quot;))
+
+        for task in plan[&quot;tasks&quot;]:
+            tid = str(task[&quot;id&quot;])
+            await emit_notify(
+                workflow_id=wf_id,
+                project=project,
+                task=tid,
+                node=&quot;task_review&quot;,
+                notice_node_key=f&quot;task_review-{tid}&quot;,
+                round_num=segment,
+                phase=&quot;start&quot;,
+                step=4,
+                steps=total_steps,
+                facts={&quot;segment&quot;: segment},
+            )
+            task_criteria = [
+                state[&quot;criteria&quot;][ac_id]
+                for ac_id in task.get(&quot;ac&quot;, [])
+                if ac_id in state[&quot;criteria&quot;]
+            ]
+            res = await workflow.execute_activity(
+                &quot;run_task_review&quot;,
+                RunTaskReviewInput(
+                    workflow_id=wf_id,
+                    project=project,
+                    segment=segment,
+                    task=task,
+                    task_result=state[&quot;tasks&quot;][tid],
+                    criteria=task_criteria,
+                    checks=list(state.get(&quot;checks&quot;, [])),
+                    spec_sha=state[&quot;spec_sha&quot;],
+                    requirement_sections={
+                        req: state[&quot;requirement_sections&quot;][req] for req in task[&quot;req&quot;]
+                    },
+                    integration_worktree=state[&quot;target&quot;][&quot;integration_worktree&quot;],
+                    base_commit=str(state[&quot;tasks&quot;][tid].get(&quot;start_commit&quot;) or state[&quot;base_commit&quot;]),
+                ),
+                start_to_close_timeout=node_timeout,
+                heartbeat_timeout=node_heartbeat,
+                retry_policy=node_retry,
+            )
+            task_reviews[tid] = res
+            res_findings = list(res.get(&quot;findings&quot;, []))
+            findings.extend(res_findings)
+            res_questions = list(res.get(&quot;questions&quot;, []))
+            if res_questions:
+                questions.extend(res_questions)
+            res_needs_spec = bool(res.get(&quot;needs_spec&quot;)) or bool(res_questions)
+            if res_needs_spec:
+                needs_spec = True
+            rev_summary = str(res.get(&quot;summary&quot;, &quot;&quot;))
+            if rev_summary:
+                last_summary = rev_summary
+
+            await emit_notify(
+                workflow_id=wf_id,
+                project=project,
+                task=tid,
+                node=&quot;task_review&quot;,
+                notice_node_key=f&quot;task_review-{tid}&quot;,
+                round_num=segment,
+                phase=&quot;end&quot;,
+                status=&quot;needs_spec&quot; if res_needs_spec else &quot;running&quot;,
+                verdict=str(res.get(&quot;verdict&quot;, &quot;fail&quot;)),
+                summary=rev_summary,
+                detail=rev_summary,
+                step=4,
+                steps=total_steps,
+                facts={
+                    &quot;segment&quot;: segment,
+                    &quot;findings&quot;: len(res_findings),
+                },
+            )
+            if needs_spec:
+                break
+
+        return {
+            &quot;task_reviews&quot;: task_reviews,
+            &quot;findings&quot;: findings,
+            &quot;questions&quot;: questions,
+            &quot;needs_spec&quot;: needs_spec,
+            &quot;summary&quot;: last_summary,
+        }
+
+    async def eval_node(state: BuildSegmentState) -&gt; dict[str, Any]:
+        wf_id = state[&quot;workflow_id&quot;]
+        project = state[&quot;project&quot;]
+        segment = int(state[&quot;segment&quot;])
+        total_steps = int(state[&quot;total_steps&quot;])
+        criteria = state[&quot;criteria&quot;]
+        criteria_order = list(state[&quot;criteria_order&quot;])
+
+        eval_out = await workflow.execute_activity(
+            &quot;evaluate_acceptance&quot;,
+            EvalInput(
+                workflow_id=wf_id,
+                project=project,
+                worktree=state[&quot;target&quot;][&quot;integration_worktree&quot;],
+                criteria=[criteria[ac_id] for ac_id in criteria_order],
+                path=list(state[&quot;plan&quot;].get(&quot;path&quot;, [])),
+                segment=segment,
+            ),
+            start_to_close_timeout=EVAL_ACTIVITY_TIMEOUT,
+            retry_policy=node_retry,
+        )
+
+        raw_results = list(eval_out.get(&quot;results&quot;, []))
+        by_ac: dict[str, dict[str, Any]] = {}
+        for item in raw_results:
+            by_ac[str(item[&quot;ac&quot;])] = item
+
+        # Evidence collection never decides acceptance, including old activity
+        # results that may carry a met/unmet status. Review every cited AC.
+        acceptance: dict[str, str] = {}
+        pending = [
+            by_ac.get(ac_id, {
+                &quot;ac&quot;: ac_id,
+                &quot;status&quot;: &quot;pending_review&quot;,
+                &quot;command&quot;: criteria[ac_id].get(&quot;command&quot;),
+                &quot;exit_code&quot;: None,
+                &quot;stdout_tail&quot;: &quot;&quot;,
+                &quot;stderr_tail&quot;: &quot;Missing from evaluate_acceptance output&quot;,
+                &quot;evidence_file&quot;: None,
+            })
+            for ac_id in criteria_order
+        ]
+
+        findings = list(state.get(&quot;findings&quot;, []))
+        questions = list(state.get(&quot;questions&quot;, []))
+        needs_spec = bool(state.get(&quot;needs_spec&quot;, False))
+        eval_review_res: dict[str, Any] | None = None
+        eval_summary = &quot;&quot;
+
+        if pending:
+            eval_review_res = await workflow.execute_activity(
+                &quot;run_eval_review&quot;,
+                EvalReviewInput(
+                    workflow_id=wf_id,
+                    project=project,
+                    segment=segment,
+                    worktree=state[&quot;target&quot;][&quot;integration_worktree&quot;],
+                    pending=pending,
+                    path=list(state[&quot;plan&quot;].get(&quot;path&quot;, [])),
+                    spec_sha=state[&quot;spec_sha&quot;],
+                    requirement_sections={
+                        str(criteria[str(item[&quot;ac&quot;])][&quot;req&quot;]):
+                            state[&quot;requirement_sections&quot;][str(criteria[str(item[&quot;ac&quot;])][&quot;req&quot;])]
+                        for item in pending
+                    },
+                    criteria={
+                        str(item[&quot;ac&quot;]): criteria[str(item[&quot;ac&quot;])]
+                        for item in pending
+                        if str(item[&quot;ac&quot;]) in criteria
+                    },
+                ),
+                start_to_close_timeout=node_timeout,
+                heartbeat_timeout=node_heartbeat,
+                retry_policy=node_retry,
+            )
+            eval_summary = str(eval_review_res.get(&quot;summary&quot;, &quot;&quot;))
+            judgments: dict[str, list[dict[str, Any]]] = {}
+            for judgment in eval_review_res.get(&quot;judgments&quot;, []):
+                judgments.setdefault(str(judgment[&quot;ac&quot;]), []).append(judgment)
+            for ac_id in criteria_order:
+                entries = judgments.get(ac_id, [])
+                if len(entries) != 1:
+                    j_status = &quot;unmet&quot;
+                    reason = (
+                        &quot;Missing eval_review judgment&quot;
+                        if not entries else &quot;Duplicate eval_review judgments&quot;
+                    )
+                else:
+                    judgment = entries[0]
+                    j_status = str(judgment[&quot;status&quot;])
+                    reason = str(judgment[&quot;reason&quot;])
+                    if j_status not in (&quot;met&quot;, &quot;unmet&quot;):
+                        j_status = &quot;unmet&quot;
+                        reason = &quot;Invalid eval_review judgment status&quot;
+                acceptance[ac_id] = j_status
+                if j_status == &quot;unmet&quot;:
+                    findings.append({
+                        &quot;severity&quot;: &quot;high&quot;,
+                        &quot;requirement&quot;: str(criteria[ac_id][&quot;req&quot;]),
+                        &quot;text&quot;: f&quot;{ac_id}: {reason}&quot;,
+                    })
+            new_questions = list(eval_review_res.get(&quot;questions&quot;, []))
+            if new_questions:
+                questions.extend(new_questions)
+            if eval_review_res.get(&quot;needs_spec&quot;) or new_questions:
+                needs_spec = True
+
+        ac_total = len(criteria_order)
+        ac_met = sum(1 for ac_id in criteria_order if acceptance.get(ac_id) == &quot;met&quot;)
+        all_met = ac_met == ac_total
+
+        await emit_notify(
+            workflow_id=wf_id,
+            project=project,
+            node=&quot;eval&quot;,
+            round_num=segment,
+            phase=&quot;end&quot;,
+            status=&quot;needs_spec&quot; if needs_spec else &quot;running&quot;,
+            verdict=&quot;pass&quot; if all_met else &quot;fail&quot;,
+            summary=eval_summary,
+            detail=eval_summary or f&quot;met={ac_met}/{ac_total}&quot;,
+            step=total_steps,
+            steps=total_steps,
+            facts={
+                &quot;segment&quot;: segment,
+                &quot;ac_met&quot;: ac_met,
+                &quot;ac_total&quot;: ac_total,
+            },
+        )
+
+        out: dict[str, Any] = {
+            &quot;eval_raw&quot;: eval_out,
+            &quot;eval_review&quot;: eval_review_res,
+            &quot;acceptance&quot;: acceptance,
+            &quot;findings&quot;: findings,
+            &quot;questions&quot;: questions,
+            &quot;needs_spec&quot;: needs_spec,
+        }
+        # Evaluation&#x27;s summary describes acceptance evidence. Preserve the
+        # segment-wide review summary for the workflow result and end notice.
+        return out
+
+    g: StateGraph[BuildSegmentState, Any, Any, Any] = StateGraph(BuildSegmentState)
+    g.add_node(&quot;prepare&quot;, prepare_fn, metadata=dict(prep_meta))
+    g.add_node(&quot;run_workers&quot;, run_workers_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+    g.add_node(&quot;integrate&quot;, integrate_fn, metadata=dict(node_meta))
+    g.add_node(&quot;checks&quot;, checks_fn, metadata=dict(chk_meta))
+    g.add_node(&quot;review&quot;, review_tasks_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+    g.add_node(&quot;macro_review&quot;, macro_review_fn, metadata=dict(node_meta))
+    g.add_node(&quot;eval&quot;, eval_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+    g.add_node(&quot;route&quot;, route_build_segment, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+
+    g.add_edge(START, &quot;prepare&quot;)
+    g.add_edge(&quot;prepare&quot;, &quot;run_workers&quot;)
+    g.add_conditional_edges(
+        &quot;run_workers&quot;,
+        after_run_workers,
+        {&quot;integrate&quot;: &quot;integrate&quot;, &quot;route&quot;: &quot;route&quot;},
+    )
+    g.add_conditional_edges(
+        &quot;integrate&quot;,
+        after_integrate,
+        {&quot;checks&quot;: &quot;checks&quot;, &quot;route&quot;: &quot;route&quot;},
+    )
+    g.add_conditional_edges(
+        &quot;checks&quot;,
+        after_checks,
+        {&quot;review&quot;: &quot;review&quot;},
+    )
+    g.add_conditional_edges(
+        &quot;review&quot;,
+        after_review,
+        {&quot;macro_review&quot;: &quot;macro_review&quot;, &quot;eval&quot;: &quot;eval&quot;, &quot;route&quot;: &quot;route&quot;},
+    )
+    g.add_conditional_edges(
+        &quot;macro_review&quot;,
+        after_macro_review,
+        {&quot;eval&quot;: &quot;eval&quot;, &quot;route&quot;: &quot;route&quot;},
+    )
+    g.add_edge(&quot;eval&quot;, &quot;route&quot;)
+    g.add_edge(&quot;route&quot;, END)
+    return g</code></pre></main></body></html>

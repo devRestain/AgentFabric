@@ -57,6 +57,10 @@ async def emit_notify(
     facts: dict[str, Any] | None = None,
     summary: str = "",
     budget: int = 1,
+    level: int | None = None,
+    step: int | None = None,
+    steps: int | None = None,
+    notice_node_key: str | None = None,
 ) -> None:
     """Invoke the standalone Temporal notify activity with deterministic notice_id."""
     # All time and node positions are workflow-side facts, safe to recompute on replay.
@@ -65,15 +69,22 @@ async def emit_notify(
         "budget": budget,
         "elapsed_min": max(0, int((workflow.now() - workflow.info().start_time).total_seconds() // 60)),
     }
-    if node != "workflow":
+    if level is not None:
+        progress["level"] = level
+    if step is not None and steps is not None:
+        progress.update(step=step, steps=steps)
+    elif node != "workflow":
         nodes = (
-            ("macro_review", "readiness_gate")
+            ("apply_change", "change_review")
+            if node in ("apply_change", "change_review")
+            else ("macro_review", "readiness_gate")
             if node in ("macro_review", "readiness_gate")
             else (("draft", "find_issues", "revise", "review") if round_num == 1 else ("find_issues", "revise", "review"))
         )
         progress.update(step=nodes.index(node) + 1, steps=len(nodes))
+    id_node = notice_node_key or node
     notice = NotifyInput(
-        notice_id=f"{workflow_id}:{node}:{round_num}:{phase}",
+        notice_id=f"{workflow_id}:{id_node}:{round_num}:{phase}",
         workflow_id=workflow_id,
         node=node,
         round=round_num,
@@ -131,6 +142,7 @@ async def after_draft(state: SpecRoundState) -> str:
         project=project,
         task=state["task"],
         budget=state["budget"],
+        level=state.get("level", 2),
         node="draft",
         round_num=round_num,
         phase="end",
@@ -145,6 +157,7 @@ async def after_draft(state: SpecRoundState) -> str:
         project=project,
         task=state["task"],
         budget=state["budget"],
+        level=state.get("level", 2),
         node="find_issues",
         round_num=round_num,
         phase="start",
@@ -162,6 +175,7 @@ async def after_find_issues(state: SpecRoundState) -> str:
         project=project,
         task=state["task"],
         budget=state["budget"],
+        level=state.get("level", 2),
         node="find_issues",
         round_num=round_num,
         phase="end",
@@ -177,6 +191,7 @@ async def after_find_issues(state: SpecRoundState) -> str:
         project=project,
         task=state["task"],
         budget=state["budget"],
+        level=state.get("level", 2),
         node="revise",
         round_num=round_num,
         phase="start",
@@ -194,6 +209,7 @@ async def after_revise(state: SpecRoundState) -> str:
         project=project,
         task=state["task"],
         budget=state["budget"],
+        level=state.get("level", 2),
         node="revise",
         round_num=round_num,
         phase="end",
@@ -208,6 +224,7 @@ async def after_revise(state: SpecRoundState) -> str:
         project=project,
         task=state["task"],
         budget=state["budget"],
+        level=state.get("level", 2),
         node="review",
         round_num=round_num,
         phase="start",
@@ -242,6 +259,7 @@ async def after_review(state: SpecRoundState) -> str:
         project=project,
         task=state["task"],
         budget=state["budget"],
+        level=state.get("level", 2),
         node="review",
         round_num=round_num,
         phase="end",
@@ -256,6 +274,7 @@ async def after_review(state: SpecRoundState) -> str:
             project=project,
             task=state["task"],
             budget=state["budget"],
+            level=state.get("level", 2),
             node="find_issues",
             round_num=round_num + 1,
             phase="start",

@@ -1,0 +1,223 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/acceptance.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/acceptance.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>43c8e5864561b485e63211f2b237379cad5f8e9e3a4136a080de2a1a21ae3064</code></p><pre><code>&quot;&quot;&quot;Read acceptance criteria from immutable Specs revisions (stdlib only).&quot;&quot;&quot;
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import subprocess
+from typing import TypedDict
+
+from productforge.config import validate_project_id
+
+_ID = r&quot;[1-9][0-9]*&quot;
+_REQ = re.compile(rf&quot;## (REQ-({_ID})): (\S.*)&quot;)
+_AC = re.compile(rf&quot;- (AC-({_ID})-({_ID})): (\S.*)&quot;)
+_VERIFY = re.compile(r&quot; {2,}- Verify: (.*)&quot;)
+
+
+class Criterion(TypedDict):
+    id: str
+    req: str
+    text: str
+    verify: str
+    command: str | None
+    expected: str
+
+
+def _verification(value: str) -&gt; tuple[str | None, str]:
+    # Match only the leading code span: subsequent spans belong to expected.
+    span = re.match(r&quot;(`+)(?!`)(.+?)(?&lt;!`)\1(?!`)&quot;, value)
+    if span:
+        return span[2], value[span.end():].strip()
+    return None, value
+
+
+def parse_acceptance(files: list[tuple[str, bytes]]) -&gt; dict[str, Criterion]:
+    &quot;&quot;&quot;Parse gate.py&#x27;s Markdown grammar, rejecting ambiguous/incomplete records.
+
+    File names are relative to spec/. Fenced examples cannot define criteria.
+    Errors are reported together as ValueError; no criterion is silently lost.
+    &quot;&quot;&quot;
+    criteria: dict[str, Criterion] = {}
+    requirements: dict[str, list[str]] = {}
+    problems: list[str] = []
+    for name, content in files:
+        if not name.endswith(&quot;.md&quot;):
+            continue
+        try:
+            lines = content.decode(&quot;utf-8&quot;).splitlines()
+        except UnicodeDecodeError:
+            problems.append(f&quot;spec/{name}: Markdown must be UTF-8&quot;)
+            continue
+        requirement = criterion = None
+        fence = None
+        for number, line in enumerate(lines, 1):
+            location = f&quot;spec/{name}:{number}&quot;
+            marker = re.match(r&quot; {0,3}(`{3,}|~{3,})(.*)&quot;, line)
+            if fence is not None:
+                if (marker and marker[1][0] == fence[0]
+                        and len(marker[1]) &gt;= len(fence) and not marker[2].strip()):
+                    fence = None
+                continue
+            if marker:
+                fence = marker[1]
+                continue
+            match = _REQ.fullmatch(line)
+            if match:
+                requirement, criterion = match[1], None
+                if requirement in requirements:
+                    problems.append(f&quot;{location}: duplicate {requirement}&quot;)
+                else:
+                    requirements[requirement] = []
+                continue
+            match = _AC.fullmatch(line)
+            if match:
+                criterion = match[1]
+                if requirement != f&quot;REQ-{match[2]}&quot;:
+                    problems.append(f&quot;{location}: {criterion} has no matching parent REQ&quot;)
+                elif criterion in criteria:
+                    problems.append(f&quot;{location}: duplicate {criterion}&quot;)
+                else:
+                    requirements[requirement].append(criterion)
+                    criteria[criterion] = Criterion(id=criterion, req=requirement, text=match[4],
+                                                    verify=&quot;&quot;, command=None, expected=&quot;&quot;)
+                continue
+            match = _VERIFY.fullmatch(line)
+            if match:
+                if criterion not in criteria:
+                    problems.append(f&quot;{location}: Verify has no matching AC&quot;)
+                elif criteria[criterion][&quot;verify&quot;]:
+                    problems.append(f&quot;{location}: duplicate Verify for {criterion}&quot;)
+                elif not match[1].strip().strip(&quot;` &quot;):
+                    problems.append(f&quot;{location}: empty Verify for {criterion}&quot;)
+                else:
+                    value = match[1].strip()
+                    command, expected = _verification(value)
+                    criteria[criterion].update(verify=value, command=command, expected=expected)
+                continue
+            if re.match(r&quot;\s*#{1,6}\s*REQ-&quot;, line):
+                problems.append(f&quot;{location}: malformed REQ heading&quot;)
+                requirement = criterion = None
+            elif re.match(r&quot;\s*[-*+]\s*AC-&quot;, line):
+                problems.append(f&quot;{location}: malformed AC&quot;)
+                criterion = None
+            elif re.match(r&quot;\s*[-*+]\s*Verify\s*:&quot;, line):
+                problems.append(f&quot;{location}: malformed Verify&quot;)
+            elif re.match(r&quot;#{1,2}\s&quot;, line):
+                requirement = criterion = None
+            elif line and not line[0].isspace():
+                criterion = None
+        if fence is not None:
+            problems.append(f&quot;spec/{name}: unclosed code fence&quot;)
+    if not requirements:
+        problems.append(&quot;spec/: no requirements found&quot;)
+    for requirement, children in requirements.items():
+        if not children:
+            problems.append(f&quot;{requirement}: no acceptance criteria&quot;)
+    for criterion, record in criteria.items():
+        if not record[&quot;verify&quot;]:
+            problems.append(f&quot;{criterion}: missing non-empty Verify&quot;)
+    if problems:
+        raise ValueError(&quot;\n&quot;.join(problems))
+    return criteria
+
+
+def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -&gt; dict[str, str]:
+    &quot;&quot;&quot;Select exact REQ Markdown, including line endings, in citation order.
+
+    Like parse_acceptance, fenced examples do not define headings. A section
+    ends at the next level-one/two heading outside a fence, or the file&#x27;s end.
+    &quot;&quot;&quot;
+    sections: dict[str, str] = {}
+    requested = dict.fromkeys(req_ids)
+    problems: list[str] = []
+    for name, content in files:
+        if not name.endswith(&quot;.md&quot;):
+            continue
+        try:
+            lines = content.decode(&quot;utf-8&quot;).splitlines(keepends=True)
+        except UnicodeDecodeError:
+            problems.append(f&quot;spec/{name}: Markdown must be UTF-8&quot;)
+            continue
+        requirement = None
+        start = 0
+        fence = None
+        for index, raw_line in enumerate(lines):
+            line = raw_line.rstrip(&quot;\r\n&quot;)
+            marker = re.match(r&quot; {0,3}(`{3,}|~{3,})(.*)&quot;, line)
+            if fence is not None:
+                if (marker and marker[1][0] == fence[0]
+                        and len(marker[1]) &gt;= len(fence) and not marker[2].strip()):
+                    fence = None
+                continue
+            if marker:
+                fence = marker[1]
+                continue
+            if re.match(r&quot;#{1,2}\s&quot;, line):
+                if requirement is not None:
+                    sections[requirement] = &quot;&quot;.join(lines[start:index])
+                    requirement = None
+                match = _REQ.fullmatch(line)
+                if match and match[1] in requested:
+                    requirement, start = match[1], index
+                    if requirement in sections:
+                        problems.append(f&quot;spec/{name}:{index + 1}: duplicate {requirement}&quot;)
+        if requirement is not None:
+            sections[requirement] = &quot;&quot;.join(lines[start:])
+        if fence is not None:
+            problems.append(f&quot;spec/{name}: unclosed code fence&quot;)
+    missing = [req for req in requested if req not in sections]
+    if missing:
+        problems.append(&quot;Missing cited requirements: &quot; + &quot;, &quot;.join(missing))
+    if problems:
+        raise ValueError(&quot;\n&quot;.join(problems))
+    return {req: sections[req] for req in requested}
+
+
+def load_spec_files(specs_repo: Path, sha: str, project: str) -&gt; list[tuple[str, bytes]]:
+    &quot;&quot;&quot;Read Markdown blobs at an exact commit without consulting the checkout.&quot;&quot;&quot;
+    validate_project_id(project)
+    if not isinstance(sha, str) or not re.fullmatch(r&quot;[0-9a-fA-F]{40}&quot;, sha):
+        raise ValueError(&quot;sha: expected a full 40-hex commit SHA&quot;)
+
+    def git(*args: str) -&gt; bytes:
+        result = subprocess.run([&quot;git&quot;, &quot;-C&quot;, str(specs_repo), *args],
+                                stdin=subprocess.DEVNULL, capture_output=True, check=False)
+        if result.returncode:
+            raise ValueError(&quot;Cannot read Specs commit: &quot; + result.stderr.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;).strip())
+        return result.stdout
+
+    prefix = f&quot;{project}/spec/&quot;
+    if git(&quot;show&quot;, &quot;--no-patch&quot;, &quot;--format=%H&quot;, sha).strip() != sha.lower().encode(&quot;ascii&quot;):
+        raise ValueError(&quot;sha: expected a commit object&quot;)
+    entries = git(&quot;ls-tree&quot;, &quot;-r&quot;, &quot;-z&quot;, &quot;--full-tree&quot;, sha, &quot;--&quot;, prefix)
+    files = []
+    for entry in entries.split(b&quot;\x00&quot;):
+        if not entry:
+            continue
+        metadata, raw_name = entry.split(b&quot;\t&quot;, 1)
+        name = raw_name.decode(&quot;utf-8&quot;)
+        if not name.endswith(&quot;.md&quot;):
+            continue
+        mode, kind, _oid = metadata.split()
+        if mode not in {b&quot;100644&quot;, b&quot;100755&quot;} or kind != b&quot;blob&quot;:
+            raise ValueError(f&quot;{name}: expected an ordinary Markdown file&quot;)
+        files.append((name.removeprefix(prefix), git(&quot;show&quot;, f&quot;{sha}:{name}&quot;)))
+    if not files:
+        raise ValueError(f&quot;{prefix}: no Markdown files at {sha}&quot;)
+    return sorted(files)
+
+
+def cited(plan: dict, criteria: dict[str, Criterion]) -&gt; dict[str, Criterion]:
+    &quot;&quot;&quot;Select every cited AC once, in plan order; report all missing IDs.&quot;&quot;&quot;
+    ids = dict.fromkeys(ac for task in plan[&quot;tasks&quot;] for ac in task[&quot;ac&quot;])
+    missing = [ac for ac in ids if ac not in criteria]
+    if missing:
+        raise ValueError(&quot;Missing cited acceptance criteria: &quot; + &quot;, &quot;.join(missing))
+    return {ac: criteria[ac].copy() for ac in ids}</code></pre></main></body></html>

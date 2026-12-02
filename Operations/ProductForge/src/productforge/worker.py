@@ -15,16 +15,30 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 from productforge.activities import (
+    apply_change_activity,
+    change_review_activity,
     commit_spec_activity,
     compute_spec_snapshot_activity,
     macro_review_activity,
     run_readiness_gate_activity,
 )
+from productforge.build_activities import (
+    run_eval_review_activity,
+    run_task_review_activity,
+    run_worker_task_activity,
+)
+from productforge.build_graph import build_build_segment_graph
 from productforge.config import RuntimeBinding, load_runtime_binding, state_root
+from productforge.evaluation import evaluate_acceptance
 from productforge.graph import build_spec_round_graph
-from productforge.models import SPEC_ROUND_GRAPH_NAME
+from productforge.models import BUILD_SEGMENT_GRAPH_NAME, SPEC_ROUND_GRAPH_NAME
 from productforge.notify import notify_activity
-from productforge.workflows import SpecMacroReviewWorkflow, SpecRoundWorkflow
+from productforge.workflows import (
+    BuildSegmentWorkflow,
+    SpecChangeWorkflow,
+    SpecMacroReviewWorkflow,
+    SpecRoundWorkflow,
+)
 
 
 def parse_args(
@@ -35,7 +49,7 @@ def parse_args(
     """Parse optional CLI overrides defaulting to config/runtime-binding.json."""
     resolved = binding or load_runtime_binding()
     parser = argparse.ArgumentParser(
-        description="Run the ProductForge SPEC_LOOP Temporal Worker."
+        description="Run the ProductForge Temporal Worker (SPEC_LOOP and BUILD_LOOP)."
     )
     parser.add_argument(
         "--address",
@@ -84,21 +98,36 @@ def create_worker(
     *,
     task_queue: str,
     spec_round_graph: Any | None = None,
+    build_segment_graph: Any | None = None,
+    evaluate_acceptance_fn: Any | None = None,
 ) -> Worker:
     """Construct the configured ProductForge Temporal Worker."""
-    graph_builder = spec_round_graph or build_spec_round_graph()
-    plugin = LangGraphPlugin(graphs={SPEC_ROUND_GRAPH_NAME: graph_builder})
+    spec_builder = spec_round_graph or build_spec_round_graph()
+    build_builder = build_segment_graph or build_build_segment_graph()
+    plugin = LangGraphPlugin(
+        graphs={
+            SPEC_ROUND_GRAPH_NAME: spec_builder,
+            BUILD_SEGMENT_GRAPH_NAME: build_builder,
+        }
+    )
+    activities: list[Any] = [
+        notify_activity,
+        commit_spec_activity,
+        compute_spec_snapshot_activity,
+        macro_review_activity,
+        run_readiness_gate_activity,
+        apply_change_activity,
+        change_review_activity,
+        run_worker_task_activity,
+        run_task_review_activity,
+        run_eval_review_activity,
+        evaluate_acceptance_fn or evaluate_acceptance,
+    ]
     return Worker(
         client,
         task_queue=task_queue,
-        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow],
-        activities=[
-            notify_activity,
-            commit_spec_activity,
-            compute_spec_snapshot_activity,
-            macro_review_activity,
-            run_readiness_gate_activity,
-        ],
+        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow, SpecChangeWorkflow, BuildSegmentWorkflow],
+        activities=activities,
         plugins=[plugin],
     )
 

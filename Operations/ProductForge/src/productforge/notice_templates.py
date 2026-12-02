@@ -14,9 +14,13 @@ from productforge.models import NotifyInput
 
 TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "config" / "notice-templates.ko.json"
 BASIC_FIELDS = frozenset({"project", "task", "round", "status", "verdict", "workflow_id"})
-FACT_FIELDS = frozenset({"open_high_issues", "questions", "commit", "findings", "digest", "gate_failures",
-                         "budget", "step", "steps", "elapsed_min"})
-ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed"}
+FACT_FIELDS = frozenset({
+    "open_high_issues", "questions", "commit", "findings", "digest", "gate_failures",
+    "budget", "step", "steps", "elapsed_min", "level",
+    "segment", "tasks_done", "tasks_total", "checks_passed", "checks_total",
+    "ac_met", "ac_total", "conflicts",
+})
+ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed", "level_label"}
 ELAPSED_FORMS = {"under_minute": frozenset(), "minutes": frozenset({"minutes"}),
                  "hours": frozenset({"hours", "minutes"})}
 EMERGENCY_DEFAULT = "📌 ${project}/${task} 라운드 ${round} · ${status}"
@@ -26,8 +30,8 @@ logger = logging.getLogger(__name__)
 def load_templates(path: Path | None = None) -> dict[str, Any]:
     """Load and strictly validate template shape and string.Template placeholders."""
     data = json.loads((path if path is not None else TEMPLATE_PATH).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != {"version", "labels", "templates", "progress", "elapsed"}:
-        raise ValueError("notice templates must contain version, labels, templates, progress and elapsed")
+    if not isinstance(data, dict) or set(data) != {"version", "labels", "templates", "progress", "elapsed", "muted"}:
+        raise ValueError("notice templates must contain version, labels, templates, progress, elapsed and muted")
     if type(data["version"]) is not int or data["version"] != 1:
         raise ValueError("unsupported notice template version")
     progress = data["progress"]
@@ -47,7 +51,7 @@ def load_templates(path: Path | None = None) -> dict[str, Any]:
         if not template.is_valid() or set(template.get_identifiers()) != fields:
             raise ValueError(f"elapsed {name} must use exactly {sorted(fields)}")
     labels = data["labels"]
-    if not isinstance(labels, dict) or set(labels) != {"status", "verdict"}:
+    if not isinstance(labels, dict) or set(labels) not in ({"status", "verdict"}, {"status", "verdict", "level"}):
         raise ValueError("labels must contain status and verdict maps")
     for mapping in labels.values():
         if not isinstance(mapping, dict) or any(
@@ -66,7 +70,26 @@ def load_templates(path: Path | None = None) -> dict[str, Any]:
             raise ValueError(f"invalid or unsupported placeholder in {key}")
         if key == "default" and not set(template.get_identifiers()) <= BASIC_FIELDS:
             raise ValueError("default template may use only basic fields")
+    muted = data["muted"]
+    if not isinstance(muted, list) or any(
+        not isinstance(key, str) or not key.strip() or key == "default" for key in muted
+    ) or len(set(muted)) != len(muted):
+        raise ValueError("muted must list distinct event keys other than default")
     return data
+
+
+def is_muted(notice: NotifyInput) -> bool:
+    """True when the owner listed this event (`<node>.<phase>[.<status>]`) under muted.
+
+    A configuration error never mutes: the notice is sent through render's fallback.
+    """
+    try:
+        muted = set(load_templates()["muted"])
+    except Exception as exc:
+        logger.warning("Notice mute check skipped notice_id=%s: %s", notice.notice_id, exc)
+        return False
+    event = f"{notice.node}.{notice.phase}"
+    return event in muted or f"{event}.{notice.status}" in muted
 
 
 def render(notice: NotifyInput) -> str:
@@ -101,10 +124,11 @@ def render(notice: NotifyInput) -> str:
         if len(summary) > 200:
             summary = summary[:199] + "…"
         values = {**facts, **basic, "summary": summary}
+        values["level_label"] = data["labels"].get("level", {}).get(str(facts.get("level")), "")
         if "bar" in Template(template).get_identifiers():
             step, steps = facts["step"], facts["steps"]
-            if type(step) is not int or type(steps) is not int or not 1 <= step <= steps <= 4:
-                raise ValueError("progress requires 1 <= step <= steps <= 4")
+            if type(step) is not int or type(steps) is not int or not 1 <= step <= steps <= 6:
+                raise ValueError("progress requires 1 <= step <= steps <= 6")
             done = step - 1 if notice.phase == "start" else step
             values["bar"] = data["progress"]["done"] * done + data["progress"]["todo"] * (steps - done)
         if "elapsed" in Template(template).get_identifiers():
