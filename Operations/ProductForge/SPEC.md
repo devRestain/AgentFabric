@@ -24,10 +24,10 @@ user-facing CLI; procedures are skills that call existing CLIs (`hc`, `git`,
 | Whole-spec drafter (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Write and revise the whole-project draft of level 0 and 1 rounds. |
 | Detail drafter (`spec_draft_detail`) | Antigravity, Gemini 4 Neon medium | Write and revise level 2 and requirement-subset drafts; apply lane 1 change deltas. |
 | Issue finder (`spec_issue_finder`) | pi, GPT-6.2 Sol high | Find contradictions, gaps and unverifiable criteria. |
-| Issue-resolution reviewer (`spec_issue_review`) | pi, Claude Sonnet 5.5 high | Review each round's revision and each lane 1 delta. |
-| Spec macro reviewer (`spec_macro_review`) | pi, Claude Opus 5.5 high | Review the integrated spec at its exact digest. |
+| Issue-resolution reviewer (`spec_issue_review`) | Claude Code, Sonnet 5.5 high | Review each round's revision and each lane 1 delta. |
+| Spec macro reviewer (`spec_macro_review`) | Claude Code, Opus 5.5 high | Review the integrated spec at its exact digest. |
 | Implementers (`build_light`, `build_standard`, `build_complex`) | light: Antigravity Gemini 4 Hydrogen high; standard: Antigravity Neon medium or pi GPT-6.2 Sol high; complex: Antigravity Neon xhigh or pi GPT-6.2 Sol xhigh | Implement assigned tasks in their own worktrees; `build_standard` also resolves integration conflicts. |
-| Build reviewers (`build_review_light`, `build_review_complex`) | pi, Claude Sonnet 5.5 high; pi, Claude Opus 5.5 high | Light: review light and standard tasks, and judge acceptance criteria from evidence. Complex: review complex tasks and the integrated multi-task segment. |
+| Build reviewers (`build_review_light`, `build_review_complex`) | Claude Code, Sonnet 5.5 high; Claude Code, Opus 5.5 high | Light: review light and standard tasks, and judge acceptance criteria from evidence. Complex: review complex tasks and the integrated multi-task segment. |
 | System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, only as a tool the Manager calls (today: lane intake, `python -m productforge.lanes classify`) | Answer typed questions about the request, requirement titles and cited criteria; code maps the answers to a proposal the user confirms. Not a graph node; generates no text, never decides a gate and never receives target program output. |
 | Approver | The user's human GitHub account | Approve specification and implementation PRs. |
 
@@ -55,6 +55,12 @@ pane.
   discovery is off (pi `--no-skills`, Claude Code `--disable-slash-commands`,
   Antigravity `excludeDefaultComponents` with an explicit tool list). A worker
   therefore always has exactly its role's skills and no other.
+- Claude models run in Claude Code, never pi: pi warns that Anthropic
+  subscription use from a third-party harness is billed per token as extra
+  usage, while Claude Code draws on the plan. Claude Code workers also run
+  without MCP servers or project settings (`--strict-mcp-config`,
+  `--setting-sources user`) and with only Bash, Read, Edit, Write, Glob and
+  Grep.
 - pi workers use their own profile directory `Runtimes/productforge/harness/pi`
   (project trust never, built-in tools only, no extensions or MCP, prompt-cache
   warming only while streaming, credentials linked to the owner's pi login).

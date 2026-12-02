@@ -30,7 +30,7 @@ herdr-core (`hc`) panes, and reporting verified state.
   - Spec drafts: Gemini 4 Neon (`agy`), xhigh for whole-project level 0–1
     drafts, medium for detailed drafts and change deltas
   - Spec issues: GPT-6.2 Sol high (`pi`); issue-resolution review: Claude
-    Sonnet 5.5 high (`pi`); whole-spec review: Claude Opus 5.5 high (`pi`)
+    Sonnet 5.5 high; whole-spec review: Claude Opus 5.5 high (Claude Code)
   - Implementation: the `DispatchPlan` names a build role per task:
     `build_light` (Gemini 4 Hydrogen high), `build_standard` (Neon medium or
     GPT-6.2 Sol high) or `build_complex` (Neon xhigh or GPT-6.2 Sol xhigh)

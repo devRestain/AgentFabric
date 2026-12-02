@@ -24,18 +24,19 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 | 기획 전체 초안 (`spec_draft_full`) | antigravity:neon:xhigh |
 | 기획 세부 초안 (`spec_draft_detail`) | antigravity:neon:medium |
 | 기획 이슈 발견 (`spec_issue_finder`) | pi:gpt-6.2-sol:high |
-| 기획 이슈 해결 검토 (`spec_issue_review`) | pi:sonnet-5.5:high |
-| 기획 전체 검토 (`spec_macro_review`) | pi:opus-5.5:high |
+| 기획 이슈 해결 검토 (`spec_issue_review`) | claude:sonnet-5.5:high |
+| 기획 전체 검토 (`spec_macro_review`) | claude:opus-5.5:high |
 | 구현 경량 (`build_light`) | antigravity:hydrogen:high |
 | 구현 일반 (`build_standard`) | antigravity:neon:medium / pi:gpt-6.2-sol:high |
 | 구현 고도 (`build_complex`) | antigravity:neon:xhigh / pi:gpt-6.2-sol:xhigh |
-| 구현 검토 경량 (`build_review_light`) | pi:sonnet-5.5:high |
-| 구현 검토 고도 (`build_review_complex`) | pi:opus-5.5:high |
+| 구현 검토 경량 (`build_review_light`) | claude:sonnet-5.5:high |
+| 구현 검토 고도 (`build_review_complex`) | claude:opus-5.5:high |
 | 대화 창 (`dialogue`) | claude:opus-5.5:high |
 
 - 새 모델은 harness의 별칭 한 줄, 새 harness는 항목 하나(필요하면 템플릿 파일 하나)를 더하면 된다.
 - 각 역할의 skill(`worker-skills/`)은 금지 목록과 함께 역할 안내문 하나로 묶여 system prompt에 들어가고, harness 자체의 skill 탐색은 꺼 둔다. 그래서 worker는 자기 역할의 skill만 갖는다.
-- pi worker는 전용 설정 폴더 `Runtimes/productforge/harness/pi`를 쓴다.
+- Claude 모델(Sonnet·Opus)은 pi가 아니라 Claude Code로 돌린다. pi로 Anthropic 구독을 쓰면 요금제 한도가 아니라 추가 사용량(토큰당 과금)으로 청구된다는 경고가 뜨기 때문이다. pi에도 별칭은 남겨 두었다.
+- pi worker(GPT)는 전용 설정 폴더 `Runtimes/productforge/harness/pi`를 쓴다.
 - blacksmith 자신의 설정(모델, 도구, skill, 기억 끄기 등)과 그 이유는 [hermes/blacksmith/config.json](hermes/blacksmith/config.json)에 있고 `python -m productforge.blacksmith apply`로 적용한다.
 
 ## 구성 요소와 소유

@@ -48,6 +48,7 @@ class RegistryError(ValueError):
 class FileSpec:
     path: str
     template: str
+    merge: str | None = None  # "json": own only the template's top-level keys
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,7 @@ class Launch:
     role: str
     executor: str
     argv: tuple[str, ...]
-    files: tuple[tuple[Path, str], ...]
+    files: tuple[tuple[Path, str, str | None], ...]
     links: tuple[tuple[Path, Path], ...]
 
 
@@ -190,7 +191,10 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
                 problems.append(f"{where}.files[{i}].path: only {{home}}, {{agent}} and {{role}} are allowed")
             if not (op / spec["template"]).is_file():
                 problems.append(f"{where}.files[{i}].template: missing {spec['template']}")
-            files.append(FileSpec(spec["path"], spec["template"]))
+            merge = spec.get("merge")
+            if merge not in (None, "json"):
+                problems.append(f"{where}.files[{i}].merge: only \"json\" is supported")
+            files.append(FileSpec(spec["path"], spec["template"], merge))
         links = []
         for i, spec in enumerate(entry.get("links") or []):
             if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not isinstance(spec.get("target"), str):
@@ -386,11 +390,11 @@ def resolve(
     if spec.home is not None:
         values["home"] = str(base / spec.home)
     argv = tuple(_expand(part, values) for part in spec.argv)
-    files: list[tuple[Path, str]] = [(brief_path, brief_text)]
+    files: list[tuple[Path, str, str | None]] = [(brief_path, brief_text, None)]
     for file in spec.files:
         template = (reg.op_root / file.template).read_text(encoding="utf-8")
         content = _expand(template, {**values, "brief_text": brief_text.rstrip("\n")})
-        files.append((_host_path(_expand(file.path, values)), content))
+        files.append((_host_path(_expand(file.path, values)), content, file.merge))
     links = tuple(
         (_host_path(_expand(link.path, values)), _host_path(link.target)) for link in spec.links
     )
@@ -402,11 +406,33 @@ def command_for(role_name: str, harness: str | None = None, *, root: Path | None
     return list(resolve(role_name, harness, root=root).argv)
 
 
+def _wanted(path: Path, content: str, merge: str | None) -> str | None:
+    """Return the content to write, or None when the file already matches.
+
+    With merge "json" only the template's top-level keys are owned; keys the
+    harness adds itself (such as pi's `lastChangelogVersion`) are kept.
+    """
+    existing = path.read_text(encoding="utf-8") if path.is_file() else None
+    if merge != "json":
+        return None if existing == content else content
+    desired = json.loads(content)
+    try:
+        current = json.loads(existing) if existing is not None else {}
+    except ValueError:
+        current = {}
+    if not isinstance(current, dict):
+        current = {}
+    if existing is not None and all(current.get(k) == v for k, v in desired.items()):
+        return None
+    return json.dumps({**current, **desired}, indent=2) + "\n"
+
+
 def materialize(launch: Launch) -> list[Path]:
     """Write the launch's files and links when they differ; return what changed."""
     changed: list[Path] = []
-    for path, content in launch.files:
-        if path.is_file() and path.read_text(encoding="utf-8") == content:
+    for path, content, merge in launch.files:
+        content = _wanted(path, content, merge)
+        if content is None:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -429,10 +455,10 @@ def materialize(launch: Launch) -> list[Path]:
 def drift(launch: Launch) -> list[str]:
     """Describe files or links that differ from the registry (read-only)."""
     problems = []
-    for path, content in launch.files:
+    for path, content, merge in launch.files:
         if not path.is_file():
             problems.append(f"missing {path}")
-        elif path.read_text(encoding="utf-8") != content:
+        elif _wanted(path, content, merge) is not None:
             problems.append(f"stale {path}")
     for path, target in launch.links:
         if not path.is_symlink() or Path(os.readlink(path)) != target:
