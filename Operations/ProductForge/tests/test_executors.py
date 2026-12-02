@@ -18,13 +18,13 @@ def test_owner_assignment_is_registered() -> None:
         "spec_draft_full": ["antigravity:neon:xhigh"],
         "spec_draft_detail": ["antigravity:neon:medium"],
         "spec_issue_finder": ["pi:gpt-6.2-sol:high"],
-        "spec_issue_review": ["pi:sonnet-5.5:high"],
-        "spec_macro_review": ["pi:opus-5.5:high"],
+        "spec_issue_review": ["claude:sonnet-5.5:high"],
+        "spec_macro_review": ["claude:opus-5.5:high"],
         "build_light": ["antigravity:hydrogen:high"],
         "build_standard": ["antigravity:neon:medium", "pi:gpt-6.2-sol:high"],
         "build_complex": ["antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
-        "build_review_light": ["pi:sonnet-5.5:high"],
-        "build_review_complex": ["pi:opus-5.5:high"],
+        "build_review_light": ["claude:sonnet-5.5:high"],
+        "build_review_complex": ["claude:opus-5.5:high"],
         "dialogue": ["claude:opus-5.5:high"],
     }
     assert {name: [e.ref for e in role.executors] for name, role in reg.roles.items()} == expected
@@ -36,13 +36,16 @@ def test_owner_assignment_is_registered() -> None:
 
 
 def test_argv_per_harness(tmp_path: Path) -> None:
-    pi = ex.resolve("spec_issue_review", root=tmp_path)
+    pi = ex.resolve("spec_issue_finder", root=tmp_path)
     assert pi.argv == (
         "pi", "--agent-dir", str(tmp_path / "Runtimes/productforge/harness/pi"), "--no-skills",
         "--no-prompt-templates", "--no-extensions", "--append-system-prompt",
-        str(tmp_path / "Runtimes/productforge/harness/briefs/spec_issue_review.md"),
-        "--model", "anthropic/claude-sonnet-5-5", "--thinking", "high",
+        str(tmp_path / "Runtimes/productforge/harness/briefs/spec_issue_finder.md"),
+        "--model", "openai-codex/gpt-6.2-sol", "--thinking", "high",
     )
+    review = ex.resolve("build_review_light", root=tmp_path)
+    assert review.argv[-4:] == ("--model", "claude-sonnet-5-5", "--effort", "high")
+    assert "--strict-mcp-config" in review.argv and "Bash,Read,Edit,Write,Glob,Grep" in review.argv
     agy = ex.resolve("build_light", root=tmp_path)
     assert agy.argv == ("agy", "--model", "gemini-4-hydrogen-high", "--agent", "pf-build-light",
                         "--dangerously-skip-permissions")
@@ -50,8 +53,8 @@ def test_argv_per_harness(tmp_path: Path) -> None:
     assert ex.resolve("build_complex", "pi", root=tmp_path).argv[-3:] == (
         "openai-codex/gpt-6.2-sol", "--thinking", "xhigh")
     claude = ex.resolve("dialogue", root=tmp_path)
-    assert claude.argv[:4] == ("claude", "--dangerously-skip-permissions", "--disable-slash-commands",
-                               "--append-system-prompt-file")
+    assert claude.argv[:3] == ("claude", "--dangerously-skip-permissions", "--disable-slash-commands")
+    assert claude.argv[claude.argv.index("--append-system-prompt-file") + 1].endswith("briefs/dialogue.md")
     assert claude.argv[-4:] == ("--model", "claude-opus-5-5", "--effort", "high")
     with pytest.raises(KeyError, match="no 'claude' executor"):
         ex.resolve("build_standard", "claude", root=tmp_path)
@@ -77,24 +80,34 @@ def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
 def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
     reg = ex.load_registry()
     launch = ex.resolve("build_light", registry=reg, root=tmp_path)
-    paths = [path for path, _ in launch.files]
+    paths = [path for path, _, _ in launch.files]
     assert paths[0] == tmp_path / "Runtimes/productforge/harness/briefs/build_light.md"
-    agent_path, agent_text = launch.files[1]
+    agent_path, agent_text, _ = launch.files[1]
     assert agent_path == Path.home() / ".gemini/config/agents/pf-build-light.md"
     assert agent_text.startswith("---\nname: pf-build-light\n")
     assert "excludeDefaultComponents: true" in agent_text
     assert "# ProductForge role `build_light`" in agent_text
 
-    pi = ex.resolve("spec_macro_review", registry=reg, root=tmp_path)
+    pi = ex.resolve("spec_issue_finder", registry=reg, root=tmp_path)
     target = tmp_path / "auth.json"
     target.write_text("{}")
     pi = ex.Launch(pi.role, pi.executor, pi.argv, pi.files, ((pi.links[0][0], target),))
     assert ex.drift(pi)
     changed = ex.materialize(pi)
-    assert set(changed) == {path for path, _ in pi.files} | {pi.links[0][0]}
+    assert set(changed) == {path for path, _, _ in pi.files} | {pi.links[0][0]}
     settings = json.loads((tmp_path / "Runtimes/productforge/harness/pi/settings.json").read_text())
     assert settings["defaultProjectTrust"] == "never"
     assert (tmp_path / "Runtimes/productforge/harness/pi/auth.json").resolve() == target
+    assert ex.drift(pi) == [] and ex.materialize(pi) == []
+
+    # pi records its own keys in settings.json; only the template's keys are owned.
+    settings_path = tmp_path / "Runtimes/productforge/harness/pi/settings.json"
+    settings_path.write_text(json.dumps({**settings, "lastChangelogVersion": "9.9.9", "quietStartup": False}))
+    assert ex.drift(pi) == [f"stale {settings_path}"]
+    assert ex.materialize(pi) == [settings_path]
+    merged = json.loads(settings_path.read_text())
+    assert merged["lastChangelogVersion"] == "9.9.9" and merged["quietStartup"] == "header"
+    settings_path.write_text(json.dumps({**merged, "lastChangelogVersion": "10.0.0"}))
     assert ex.drift(pi) == [] and ex.materialize(pi) == []
 
     link = pi.links[0][0]

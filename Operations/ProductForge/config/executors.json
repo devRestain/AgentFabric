@@ -2,114 +2,350 @@
   "version": "2.0.0",
   "harnesses": {
     "antigravity": {
-      "argv": ["agy", "--model", "{model}-{effort}", "--agent", "{agent}", "--dangerously-skip-permissions"],
+      "argv": [
+        "agy",
+        "--model",
+        "{model}-{effort}",
+        "--agent",
+        "{agent}",
+        "--dangerously-skip-permissions"
+      ],
       "models": {
         "neon": "gemini-4-neon",
         "hydrogen": "gemini-4-hydrogen"
       },
-      "efforts": ["low", "medium", "high", "xhigh"],
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
       "files": [
-        {"path": "~/.gemini/config/agents/{agent}.md", "template": "config/harness/antigravity-agent.md"}
+        {
+          "path": "~/.gemini/config/agents/{agent}.md",
+          "template": "config/harness/antigravity-agent.md"
+        }
       ]
     },
     "pi": {
       "home": "Runtimes/productforge/harness/pi",
       "argv": [
-        "pi", "--agent-dir", "{home}", "--no-skills", "--no-prompt-templates", "--no-extensions",
-        "--append-system-prompt", "{brief}", "--model", "{model}", "--thinking", "{effort}"
+        "pi",
+        "--agent-dir",
+        "{home}",
+        "--no-skills",
+        "--no-prompt-templates",
+        "--no-extensions",
+        "--append-system-prompt",
+        "{brief}",
+        "--model",
+        "{model}",
+        "--thinking",
+        "{effort}"
       ],
       "models": {
         "gpt-6.2-sol": "openai-codex/gpt-6.2-sol",
         "sonnet-5.5": "anthropic/claude-sonnet-5-5",
         "opus-5.5": "anthropic/claude-opus-5-5"
       },
-      "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
       "files": [
-        {"path": "{home}/settings.json", "template": "config/harness/pi-settings.json"}
+        {
+          "path": "{home}/settings.json",
+          "template": "config/harness/pi-settings.json",
+          "merge": "json"
+        }
       ],
       "links": [
-        {"path": "{home}/auth.json", "target": "~/.pi/agent/auth.json"}
+        {
+          "path": "{home}/auth.json",
+          "target": "~/.pi/agent/auth.json"
+        }
       ]
     },
     "claude": {
       "argv": [
-        "claude", "--dangerously-skip-permissions", "--disable-slash-commands",
-        "--append-system-prompt-file", "{brief}", "--model", "{model}", "--effort", "{effort}"
+        "claude",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "user",
+        "--tools",
+        "Bash,Read,Edit,Write,Glob,Grep",
+        "--append-system-prompt-file",
+        "{brief}",
+        "--model",
+        "{model}",
+        "--effort",
+        "{effort}"
       ],
       "models": {
+        "sonnet-5.5": "claude-sonnet-5-5",
         "opus-5.5": "claude-opus-5-5"
       },
-      "efforts": ["low", "medium", "high", "xhigh", "max"]
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
     }
   },
   "skills": {
     "root": "worker-skills",
     "groups": {
-      "manager": ["productforge-*", "spec-git", "herdr-core", "blacksmith-profile", "typesafe-ai"],
+      "manager": [
+        "productforge-*",
+        "spec-git",
+        "herdr-core",
+        "blacksmith-profile",
+        "typesafe-ai"
+      ],
       "repository": [
-        "branch-flow", "operation-wiki", "sites-publish", "operation-seed", "core-release",
-        "project-state", "operationkit-change", "host-provision", "knowledgeos-*"
+        "branch-flow",
+        "operation-wiki",
+        "sites-publish",
+        "operation-seed",
+        "core-release",
+        "project-state",
+        "operationkit-change",
+        "host-provision",
+        "knowledgeos-*"
       ]
     }
   },
   "roles": {
     "spec_draft_full": {
       "description": "Writes the whole-project draft of a level 0 or 1 spec round (no requirement subset assigned) and revises that draft.",
-      "executors": ["antigravity:neon:xhigh"],
-      "skills": {"use": ["pf-worker", "pf-spec-author"], "deny": ["@manager", "@repository", "pf-spec-issues", "pf-spec-review", "pf-spec-macro-review", "pf-build-*", "pf-dialogue"]}
+      "executors": [
+        "antigravity:neon:xhigh"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-spec-author"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-spec-issues",
+          "pf-spec-review",
+          "pf-spec-macro-review",
+          "pf-build-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "spec_draft_detail": {
       "description": "Writes and revises level 2 and requirement-subset spec drafts, and applies lane 1 change deltas.",
-      "executors": ["antigravity:neon:medium"],
-      "skills": {"use": ["pf-worker", "pf-spec-author"], "deny": ["@manager", "@repository", "pf-spec-issues", "pf-spec-review", "pf-spec-macro-review", "pf-build-*", "pf-dialogue"]}
+      "executors": [
+        "antigravity:neon:medium"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-spec-author"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-spec-issues",
+          "pf-spec-review",
+          "pf-spec-macro-review",
+          "pf-build-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "spec_issue_finder": {
       "description": "Finds contradictions, gaps and ambiguities in a spec round draft.",
-      "executors": ["pi:gpt-6.2-sol:high"],
-      "skills": {"use": ["pf-worker", "pf-spec-issues"], "deny": ["@manager", "@repository", "pf-spec-author", "pf-spec-review", "pf-spec-macro-review", "pf-build-*", "pf-dialogue"]}
+      "executors": [
+        "pi:gpt-6.2-sol:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-spec-issues"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-spec-author",
+          "pf-spec-review",
+          "pf-spec-macro-review",
+          "pf-build-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "spec_issue_review": {
       "description": "Checks that a revision resolved the round's issues, and reviews lane 1 change deltas.",
-      "executors": ["pi:sonnet-5.5:high"],
-      "skills": {"use": ["pf-worker", "pf-spec-review"], "deny": ["@manager", "@repository", "pf-spec-author", "pf-spec-issues", "pf-spec-macro-review", "pf-build-*", "pf-dialogue"]}
+      "executors": [
+        "claude:sonnet-5.5:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-spec-review"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-spec-author",
+          "pf-spec-issues",
+          "pf-spec-macro-review",
+          "pf-build-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "spec_macro_review": {
       "description": "Reviews the integrated specification at its exact digest for submission readiness.",
-      "executors": ["pi:opus-5.5:high"],
-      "skills": {"use": ["pf-worker", "pf-spec-macro-review"], "deny": ["@manager", "@repository", "pf-spec-author", "pf-spec-issues", "pf-spec-review", "pf-build-*", "pf-dialogue"]}
+      "executors": [
+        "claude:opus-5.5:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-spec-macro-review"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-spec-author",
+          "pf-spec-issues",
+          "pf-spec-review",
+          "pf-build-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "build_light": {
       "description": "Implements a small, well-bounded task of a build segment.",
       "dispatch": true,
-      "executors": ["antigravity:hydrogen:high"],
-      "skills": {"use": ["pf-worker", "pf-build-implement"], "deny": ["@manager", "@repository", "pf-build-review", "pf-spec-*", "pf-dialogue"]}
+      "executors": [
+        "antigravity:hydrogen:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-build-implement"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-build-review",
+          "pf-spec-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "build_standard": {
       "description": "Implements an ordinary build task; also resolves integration merge conflicts.",
       "dispatch": true,
-      "executors": ["antigravity:neon:medium", "pi:gpt-6.2-sol:high"],
-      "skills": {"use": ["pf-worker", "pf-build-implement"], "deny": ["@manager", "@repository", "pf-build-review", "pf-spec-*", "pf-dialogue"]}
+      "executors": [
+        "antigravity:neon:medium",
+        "pi:gpt-6.2-sol:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-build-implement"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-build-review",
+          "pf-spec-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "build_complex": {
       "description": "Implements a hard build task (design-heavy, cross-cutting or risky).",
       "dispatch": true,
-      "executors": ["antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
-      "skills": {"use": ["pf-worker", "pf-build-implement"], "deny": ["@manager", "@repository", "pf-build-review", "pf-spec-*", "pf-dialogue"]}
+      "executors": [
+        "antigravity:neon:xhigh",
+        "pi:gpt-6.2-sol:xhigh"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-build-implement"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-build-review",
+          "pf-spec-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "build_review_light": {
       "description": "Reviews one light or standard task's diff, and judges acceptance criteria from collected evidence.",
-      "executors": ["pi:sonnet-5.5:high"],
-      "skills": {"use": ["pf-worker", "pf-build-review"], "deny": ["@manager", "@repository", "pf-build-implement", "pf-spec-*", "pf-dialogue"]}
+      "executors": [
+        "claude:sonnet-5.5:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-build-review"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-build-implement",
+          "pf-spec-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "build_review_complex": {
       "description": "Reviews one complex task's diff, and the integrated diff of a multi-task segment.",
-      "executors": ["pi:opus-5.5:high"],
-      "skills": {"use": ["pf-worker", "pf-build-review"], "deny": ["@manager", "@repository", "pf-build-implement", "pf-spec-*", "pf-dialogue"]}
+      "executors": [
+        "claude:opus-5.5:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-worker",
+          "pf-build-review"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-build-implement",
+          "pf-spec-*",
+          "pf-dialogue"
+        ]
+      }
     },
     "dialogue": {
       "description": "Talks directly with the user in the Dialogue pane for intake, blocking-question interviews and level-boundary steering.",
-      "executors": ["claude:opus-5.5:high"],
-      "skills": {"use": ["pf-dialogue"], "deny": ["@manager", "@repository", "pf-worker", "pf-spec-*", "pf-build-*"]}
+      "executors": [
+        "claude:opus-5.5:high"
+      ],
+      "skills": {
+        "use": [
+          "pf-dialogue"
+        ],
+        "deny": [
+          "@manager",
+          "@repository",
+          "pf-worker",
+          "pf-spec-*",
+          "pf-build-*"
+        ]
+      }
     },
     "system1": {
       "description": "TypeSafe System 1 for change-lane intake proposals only.",
