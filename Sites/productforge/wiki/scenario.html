@@ -24,7 +24,7 @@
 <th>어디서</th>
 <th>사용자가 하는 일</th>
 </tr></thead><tbody>
-<tr><td><code>blacksmith</code> 대화</td><td>Herdr 앱(PC·휴대폰)의 <code>blacksmith</code> 터미널</td><td>일을 시키고, 진행 상황을 묻고, 경로를 확정합니다. blacksmith는 진행만 맡고 명세 내용은 다루지 않습니다.</td></tr>
+<tr><td><code>blacksmith</code> 대화</td><td>Herdr 앱(PC·휴대폰)의 터미널에서 <code>hc attach blacksmith</code></td><td>일을 시키고, 진행 상황을 묻고, 경로를 확정합니다. blacksmith는 진행만 맡고 명세 내용은 다루지 않습니다.</td></tr>
 <tr><td>대화 창(Dialogue)</td><td>Herdr 앱에서 blacksmith가 열어 주는 Opus 창</td><td>아이디어 인터뷰, 질문에 답하기, 단계마다 방향 지시. 명세 <strong>내용</strong>에 관한 대화는 모두 여기서 합니다.</td></tr>
 <tr><td>Discord</td><td>ProductForge bot 채널</td><td>진행 알림을 <strong>읽기만</strong> 합니다. 알림으로는 아무것도 조작하지 않습니다.</td></tr>
 <tr><td>GitHub</td><td>사람 계정</td><td>명세 PR(SpecHub)과 구현 PR을 읽고 승인·merge합니다. 승인은 사람만 할 수 있습니다.</td></tr>
@@ -37,7 +37,18 @@
 <h2 id="시나리오-1-새-아이디어에서-구현까지">시나리오 1: 새 아이디어에서 구현까지<a class="anchor" href="#시나리오-1-새-아이디어에서-구현까지" aria-label="이 제목 링크">#</a></h2>
 <p>예시: &quot;휴대폰 메모를 터미널에서 관리하는 작은 도구 <code>notes</code>를 만들고 싶다.&quot;</p>
 <h3 id="1-시작-blacksmith에게-말하기">1. 시작 — blacksmith에게 말하기<a class="anchor" href="#1-시작-blacksmith에게-말하기" aria-label="이 제목 링크">#</a></h3>
-<p>Herdr 앱에서 <code>blacksmith</code> 터미널을 열고 이렇게 말합니다.</p>
+<p>Herdr 앱에서 새 터미널을 열고 들어갑니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>하고 싶은 것</th>
+<th>입력</th>
+</tr></thead><tbody>
+<tr><td>들어가기</td><td><code>hc attach blacksmith</code></td></tr>
+<tr><td>꺼져 있을 때 켜고 들어가기</td><td><code>cd ~/AgentFabric &amp;&amp; blacksmith</code></td></tr>
+<tr><td>보기만 하기</td><td><code>hc attach --observe blacksmith</code></td></tr>
+<tr><td>나오기</td><td><code>Ctrl+\</code> (blacksmith는 계속 실행됩니다. 터미널 창을 닫아도 같습니다)</td></tr>
+</tbody></table></div>
+<p>blacksmith를 끝낼 때는 그 안에서 <code>/exit</code>를 입력합니다. 다음에 <code>blacksmith</code>를 실행하면 같은 대화가 이어집니다. 들어가서 이렇게 말합니다.</p>
 <blockquote>
 <p>새 프로젝트를 시작하고 싶어. 터미널에서 메모를 추가·검색·삭제하는 도구야.</p>
 </blockquote>
@@ -92,7 +103,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>1c293b808421b535</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>aef40d7ca435583f</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

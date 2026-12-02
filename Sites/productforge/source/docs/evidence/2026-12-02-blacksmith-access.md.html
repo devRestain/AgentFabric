@@ -1,0 +1,46 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>docs/evidence/2026-12-02-blacksmith-access.md · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>docs/evidence/2026-12-02-blacksmith-access.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>f3f12aa1d0069ec6e225ae75b5be378f7ffbd69e116ff674108cb0cc7bee64e4</code></p><pre><code><span id="blacksmith-access-2026-12-02"></span># blacksmith access, 2026-12-02
+
+Observations by the orchestrating agent on host `Kyusnotebook` with hc 0.1.21
+and Hermes 0.23.5.
+
+<span id="why-the-kept-shell-launcher-was-replaced"></span>## Why the kept-shell launcher was replaced
+
+The earlier launcher ran Hermes inside a kept interactive shell
+(`hc run --keep`) so that the terminal address recorded by Hermes sessions
+stayed fixed, and restarted Hermes by typing a command into that shell.
+Observed problems: after `/exit` the `blacksmith` terminal was left as a plain
+zsh; once that terminal ended, the launcher recreated it at a new address
+(`t14g` became `t14v`), so the address was not kept anyway.
+
+hc checks with throwaway `sleep` terminals: a child started with a missing or
+stale parent address (`HC_TERMINAL_ID=t999`) starts normally but records no
+parent, and `hc wait --children all` from that address returns at once
+without waiting; closing a terminal attached to another leaves the target
+running. ProductForge collects panes by name, so a stable address is not
+needed.
+
+<span id="new-launcher"></span>## New launcher
+
+`hermes/blacksmith/blacksmith` runs Hermes as the terminal&#x27;s own program
+(through an interactive login of the account shell), never types into a
+terminal, and offers `blacksmith`, `blacksmith up` and `blacksmith status`;
+entering is `hc attach blacksmith`. Live checks: `up` started Hermes and
+resumed the named session `blacksmith-AgentFabric-edb3cfa1`; a second `up`
+left one terminal; `/exit` finished the terminal with no shell left and the
+next `up` resumed the same session at a new address; killing a terminal
+attached through the launcher left Hermes running; `up` from another
+directory refused with exit 1.
+
+Killing a running Hermes (as the old terminal was cleaned up) left its chat
+marked open in the gateway (&quot;open in another Hermes window&quot;), which blocked a
+restart for several minutes until it expired; a normal `/exit` did not.
+
+The legacy `yth` and `tech-lead` Hermes profiles, their terminals and
+launchers were deleted at the owner&#x27;s request (`hermes profile delete`), along
+with the shared `hermes-hc-launch` helper.</code></pre></main></body></html>
