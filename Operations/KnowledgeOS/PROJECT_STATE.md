@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=complete
-/checkpoint revision=c7cc244366e550aa6ca4fda7c93e4fef16739af7 dirty=true updated=2026-12-02T08:22:16Z
+/checkpoint revision=cd71ad1b885aaa30ea503ee2f4786e91a0a08f20 dirty=true updated=2026-12-02T12:11:25Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -143,6 +143,10 @@
 /decision id=D_OWNER_LAUNCHAGENT state=accepted action="Run the Owner as an on demand LaunchAgent started and stopped from the Obsidian Thin Client" source=user_request
 /decision id=D_NOTICE_NO_FAILURE_REASON state=accepted action="Keep notice records without delivery failure reasons" source=user_request
 /decision id=D_CAPABILITIES_TOP_LEVEL state=accepted action="Use docs/CAPABILITIES.md as the top-level implementation criterion and preserve Core contracts and schemas unchanged" source=user_request
+/decision id=D_SPECHUB_BASELINE state=accepted action="Use blacksmith to prepare the whole KnowledgeOS baseline from the existing specs and a fixed source revision with code and tests as evidence resolve conflicts with the owner and require human approval and merge in SpecHub before switching authority" source="user_request;AGENTS.md;docs/CAPABILITIES.md;docs/CAPABILITY_TRACE.md;USER_FEATURE_SPEC.md;OBSIDIAN_VAULT_BLUEPRINT.md"
+/decision id=D_SPECHUB_CAPABILITY_SYNC state=accepted action="Make SpecHub the sole product behavior and acceptance authority after adoption and retain docs/CAPABILITIES.md as the committed projection of the exact adopted Specs commit with stable local capability and acceptance IDs mapped to SpecHub while KnowledgeOS owns the implementation trace and wiki" source=user_request
+/decision id=D_SPECHUB_ADOPTION_ORDER state=accepted action="Keep current spec authority until a separate behavior-preserving adoption updates KnowledgeOS rules and adds deterministic projection and source drift verification without GitHub access for routine tests or wiki builds" source=user_request
+/decision id=D_SPECHUB_CHANGE_DELIVERY state=accepted action="Adopt a changed Specs commit only with the matching code tests trace and regenerated wiki in the same verified AgentFabric PR after human spec approval and merge and leave the existing pin unchanged for fixes against existing acceptance criteria" source=user_request
 /decision id=D_C9_PENDING_CLASSIFICATION state=accepted action="Preserve ordinary TeamReview proposals as local source events and emit Candidates only for independently evidenced eligible events without automatic promotion" source=user_request
 /decision id=D_COMPACT_SIDEBAR state=accepted action="Expose existing Thin Client commands through one native sidebar with four short primary buttons contextual proposal decisions power and more without document lists or management features" source=user_request
 /decision id=D_SIDEBAR_INLINE state=accepted action="Use four sidebar navigation buttons with inline forms search results preview decisions and feedback instead of popup menus or dialogs while retaining palette commands" source=user_request
