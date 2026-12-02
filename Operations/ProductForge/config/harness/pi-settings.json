@@ -1,0 +1,11 @@
+{
+  "defaultProjectTrust": "never",
+  "defaultTools": ["read", "bash", "edit", "write", "grep", "find", "ls"],
+  "extensions": ["-builtin:mcp", "-builtin:llama.cpp", "-builtin:codemode", "-builtin:tool-search"],
+  "enableSkillCommands": false,
+  "cacheWarming": "streaming",
+  "quietStartup": "header",
+  "collapseChangelog": true,
+  "theme": "system",
+  "fullscreenScrollbar": "always"
+}

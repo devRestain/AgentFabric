@@ -15,7 +15,8 @@ from typing import Any
 from uuid import uuid4
 
 from productforge import system_one
-from productforge.config import load_executors, repo_root, state_root, validate_project_id
+from productforge.config import repo_root, state_root, validate_project_id
+from productforge.executors import api_role
 
 
 YES_THRESHOLD = 0.7
@@ -130,7 +131,7 @@ async def classify(state: dict, *, client: Any = None, log_dir: Path | None = No
     Logs contain the request body, never client configuration or HTTP headers.
     """
     state = _validated_state(state)
-    model = load_executors()["system1"].model
+    model = api_role("system1").model
     if not model:
         raise LaneError("System 1 has no configured model")
     payload = {"model": model, "state": state, "questions": deepcopy(QUESTIONS)}

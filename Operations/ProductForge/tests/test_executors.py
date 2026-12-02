@@ -1,0 +1,170 @@
+"""Tests for the executor registry: harnesses, role assignments and skill binding."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from productforge import executors as ex
+from productforge.config import operation_root
+
+
+def test_owner_assignment_is_registered() -> None:
+    reg = ex.load_registry()
+    expected = {
+        "spec_draft_full": ["antigravity:neon:xhigh"],
+        "spec_draft_detail": ["antigravity:neon:medium"],
+        "spec_issue_finder": ["pi:gpt-6.2-sol:high"],
+        "spec_issue_review": ["pi:sonnet-5.5:high"],
+        "spec_macro_review": ["pi:opus-5.5:high"],
+        "build_light": ["antigravity:hydrogen:high"],
+        "build_standard": ["antigravity:neon:medium", "pi:gpt-6.2-sol:high"],
+        "build_complex": ["antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
+        "build_review_light": ["pi:sonnet-5.5:high"],
+        "build_review_complex": ["pi:opus-5.5:high"],
+        "dialogue": ["claude:opus-5.5:high"],
+    }
+    assert {name: [e.ref for e in role.executors] for name, role in reg.roles.items()} == expected
+    assert {name for name, role in reg.roles.items() if role.dispatch} == {
+        "build_light", "build_standard", "build_complex"}
+    system1 = ex.api_role("system1", reg)
+    assert (system1.api, system1.model, system1.credential) == (
+        "typesafe", "jev-1.14.0", "States/Operations/productforge/typesafe.json")
+
+
+def test_argv_per_harness(tmp_path: Path) -> None:
+    pi = ex.resolve("spec_issue_review", root=tmp_path)
+    assert pi.argv == (
+        "pi", "--agent-dir", str(tmp_path / "Runtimes/productforge/harness/pi"), "--no-skills",
+        "--no-prompt-templates", "--no-extensions", "--append-system-prompt",
+        str(tmp_path / "Runtimes/productforge/harness/briefs/spec_issue_review.md"),
+        "--model", "anthropic/claude-sonnet-5-5", "--thinking", "high",
+    )
+    agy = ex.resolve("build_light", root=tmp_path)
+    assert agy.argv == ("agy", "--model", "gemini-4-hydrogen-high", "--agent", "pf-build-light",
+                        "--dangerously-skip-permissions")
+    assert ex.resolve("build_standard", "pi", root=tmp_path).executor == "pi:gpt-6.2-sol:high"
+    assert ex.resolve("build_complex", "pi", root=tmp_path).argv[-3:] == (
+        "openai-codex/gpt-6.2-sol", "--thinking", "xhigh")
+    claude = ex.resolve("dialogue", root=tmp_path)
+    assert claude.argv[:4] == ("claude", "--dangerously-skip-permissions", "--disable-slash-commands",
+                               "--append-system-prompt-file")
+    assert claude.argv[-4:] == ("--model", "claude-opus-5-5", "--effort", "high")
+    with pytest.raises(KeyError, match="no 'claude' executor"):
+        ex.resolve("build_standard", "claude", root=tmp_path)
+    with pytest.raises(RuntimeError, match="uses an API"):
+        ex.resolve("system1", root=tmp_path)
+    with pytest.raises(KeyError):
+        ex.resolve("unknown_role", root=tmp_path)
+
+
+def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
+    reg = ex.load_registry()
+    brief = ex.render_brief(reg, "build_standard")
+    assert brief.startswith("# ProductForge role `build_standard`")
+    assert "## Skill `pf-worker`" in brief and "## Skill `pf-build-implement`" in brief
+    assert "### ProductForge worker contract" in brief  # skill headings demoted under the role
+    assert "name: pf-worker" not in brief  # frontmatter stripped
+    denied = brief.split("## Prohibited skills", 1)[1]
+    for name in ("`branch-flow`", "`productforge-*`", "`herdr-core`", "`pf-build-review`", "`pf-spec-*`"):
+        assert name in denied
+    assert "pf-spec-author" not in ex.render_brief(reg, "build_light").split("## Prohibited")[0]
+
+
+def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
+    reg = ex.load_registry()
+    launch = ex.resolve("build_light", registry=reg, root=tmp_path)
+    paths = [path for path, _ in launch.files]
+    assert paths[0] == tmp_path / "Runtimes/productforge/harness/briefs/build_light.md"
+    agent_path, agent_text = launch.files[1]
+    assert agent_path == Path.home() / ".gemini/config/agents/pf-build-light.md"
+    assert agent_text.startswith("---\nname: pf-build-light\n")
+    assert "excludeDefaultComponents: true" in agent_text
+    assert "# ProductForge role `build_light`" in agent_text
+
+    pi = ex.resolve("spec_macro_review", registry=reg, root=tmp_path)
+    target = tmp_path / "auth.json"
+    target.write_text("{}")
+    pi = ex.Launch(pi.role, pi.executor, pi.argv, pi.files, ((pi.links[0][0], target),))
+    assert ex.drift(pi)
+    changed = ex.materialize(pi)
+    assert set(changed) == {path for path, _ in pi.files} | {pi.links[0][0]}
+    settings = json.loads((tmp_path / "Runtimes/productforge/harness/pi/settings.json").read_text())
+    assert settings["defaultProjectTrust"] == "never"
+    assert (tmp_path / "Runtimes/productforge/harness/pi/auth.json").resolve() == target
+    assert ex.drift(pi) == [] and ex.materialize(pi) == []
+
+    link = pi.links[0][0]
+    link.unlink()
+    link.write_text("{}")
+    with pytest.raises(RuntimeError, match="refusing to replace"):
+        ex.materialize(pi)
+
+
+def _copy_registry(tmp_path: Path) -> tuple[Path, dict]:
+    op = tmp_path / "op"
+    shutil.copytree(operation_root() / "config", op / "config")
+    shutil.copytree(operation_root() / "worker-skills", op / "worker-skills")
+    return op, json.loads((op / "config/executors.json").read_text())
+
+
+def _write(op: Path, raw: dict) -> None:
+    (op / "config/executors.json").write_text(json.dumps(raw))
+
+
+def test_new_model_and_harness_are_config_only(tmp_path: Path) -> None:
+    op, raw = _copy_registry(tmp_path)
+    raw["harnesses"]["pi"]["models"]["gpt-6.3-sol"] = "openai-codex/gpt-6.3-sol"
+    raw["harnesses"]["newcli"] = {
+        "argv": ["newcli", "--model", "{model}", "--reasoning", "{effort}", "--system", "{brief}"],
+        "models": {"nova": "nova-2"}, "efforts": ["high"],
+    }
+    raw["roles"]["build_standard"]["executors"] = ["pi:gpt-6.3-sol:high", "newcli:nova:high"]
+    _write(op, raw)
+    reg = ex.load_registry(op_root=op)
+    assert ex.resolve("build_standard", registry=reg, root=tmp_path).argv[-3:] == (
+        "openai-codex/gpt-6.3-sol", "--thinking", "high")
+    argv = ex.resolve("build_standard", "newcli", registry=reg, root=tmp_path).argv
+    assert argv[:5] == ("newcli", "--model", "nova-2", "--reasoning", "high")
+
+
+@pytest.mark.parametrize("mutate,message", [
+    (lambda r: r["roles"]["build_light"].update(executors=["antigravity:neon"]), "is not <harness>"),
+    (lambda r: r["roles"]["build_light"].update(executors=["nocli:neon:high"]), "unknown harness"),
+    (lambda r: r["roles"]["build_light"].update(executors=["antigravity:argon:high"]), "no model alias"),
+    (lambda r: r["roles"]["build_light"].update(executors=["antigravity:neon:max"]), "no effort"),
+    (lambda r: r["roles"]["build_light"]["skills"].update(use=["pf-missing"]), "missing worker-skills/pf-missing"),
+    (lambda r: r["roles"]["build_light"]["skills"].update(deny=["pf-build-*"]), "both used and denied"),
+    (lambda r: r["roles"]["build_light"]["skills"].update(deny=["@nogroup"]), "unknown group"),
+    (lambda r: r["harnesses"]["pi"]["argv"].append("{secret}"), "unknown placeholder"),
+    (lambda r: r["harnesses"]["pi"]["files"][0].update(template="config/harness/none.json"), "missing"),
+    (lambda r: r["roles"]["system1"].update(credential="/tmp/key.json"), "repository-relative"),
+    (lambda r: r["roles"]["system1"].update(model=None), "need model and credential"),
+    (lambda r: r["roles"]["build_light"].update(dispatch="yes"), "expected a boolean"),
+])
+def test_invalid_registries_are_refused(tmp_path: Path, mutate, message: str) -> None:
+    op, raw = _copy_registry(tmp_path)
+    mutate(raw)
+    _write(op, raw)
+    with pytest.raises(ex.RegistryError, match=message):
+        ex.load_registry(op_root=op)
+
+
+def test_cli_check_reports_roles(capsys) -> None:
+    code = ex.main(["check"])
+    out = capsys.readouterr().out
+    assert "build_standard: antigravity:neon:medium, pi:gpt-6.2-sol:high | use pf-worker, pf-build-implement" in out
+    assert "system1: typesafe jev-1.14.0" in out
+    assert code in (0, 1)  # 1 only reports drift of installed files on this host
+
+
+def test_task_reviewer_follows_task_difficulty() -> None:
+    from productforge.build_activities import task_reviewer
+    reg = ex.load_registry()
+    assert task_reviewer({"executor": "build_complex"}) == "build_review_complex"
+    for role in ("build_light", "build_standard"):
+        assert task_reviewer({"executor": role}) == "build_review_light"
+    assert {task_reviewer({"executor": r}) for r in reg.roles if reg.roles[r].dispatch} <= set(reg.roles)

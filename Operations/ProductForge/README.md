@@ -9,11 +9,34 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 | Mode | 언제 | 하는 일 |
 |---|---|---|
 | INTERVIEW | 막혀 있는(blocking) 질문이 남아 있을 때 | Opus 5.5 창이 사용자와 직접 대화해 결정을 기록 |
-| SPEC | 질문이 없고 명세를 아직 제출하지 않았을 때 | Neon 작성 → Codex 이슈 발견 → Neon 수정 → Sonnet 검토 루프, 통합 후 Opus 거시 검토, 명세 PR |
+| SPEC | 질문이 없고 명세를 아직 제출하지 않았을 때 | Neon 작성 → GPT 이슈 발견 → Neon 수정 → Sonnet 검토 루프, 통합 후 Opus 거시 검토, 명세 PR |
 | PENDING | 명세 PR이 승인되지 않았을 때 | 아무것도 실행하지 않고 기다림(기간 제한 없음) |
-| BUILD | 승인된 명세의 정확한 commit을 지정해 구현을 요청했을 때 | `pi-worker`들에게 작업을 나눠 구현, 통합, 검토, 평가 |
+| BUILD | 승인된 명세의 정확한 commit을 지정해 구현을 요청했을 때 | 작업마다 난이도(경량·일반·고도)에 맞는 구현자에게 나눠 구현, 통합, 검토, 평가 |
 
 각 단계 진행 상황은 ProductForge 전용 Discord bot이 알리기만 하고, 조작은 하지 않는다. 자세한 동작과 규칙은 [SPEC.md](SPEC.md)에 있다.
+
+## 역할 배정과 skill 고정
+
+어떤 역할을 어떤 harness·모델·effort가 맡고, 어떤 skill을 반드시 쓰고 어떤 skill은 쓰지 않는지는 [config/executors.json](config/executors.json) 한 곳에만 적는다(`<harness>:<model>:<effort>` 표기).
+
+| 역할 | 배정 |
+|---|---|
+| 기획 전체 초안 (`spec_draft_full`) | antigravity:neon:xhigh |
+| 기획 세부 초안 (`spec_draft_detail`) | antigravity:neon:medium |
+| 기획 이슈 발견 (`spec_issue_finder`) | pi:gpt-6.2-sol:high |
+| 기획 이슈 해결 검토 (`spec_issue_review`) | pi:sonnet-5.5:high |
+| 기획 전체 검토 (`spec_macro_review`) | pi:opus-5.5:high |
+| 구현 경량 (`build_light`) | antigravity:hydrogen:high |
+| 구현 일반 (`build_standard`) | antigravity:neon:medium / pi:gpt-6.2-sol:high |
+| 구현 고도 (`build_complex`) | antigravity:neon:xhigh / pi:gpt-6.2-sol:xhigh |
+| 구현 검토 경량 (`build_review_light`) | pi:sonnet-5.5:high |
+| 구현 검토 고도 (`build_review_complex`) | pi:opus-5.5:high |
+| 대화 창 (`dialogue`) | claude:opus-5.5:high |
+
+- 새 모델은 harness의 별칭 한 줄, 새 harness는 항목 하나(필요하면 템플릿 파일 하나)를 더하면 된다.
+- 각 역할의 skill(`worker-skills/`)은 금지 목록과 함께 역할 안내문 하나로 묶여 system prompt에 들어가고, harness 자체의 skill 탐색은 꺼 둔다. 그래서 worker는 자기 역할의 skill만 갖는다.
+- pi worker는 전용 설정 폴더 `Runtimes/productforge/harness/pi`를 쓴다.
+- blacksmith 자신의 설정(모델, 도구, skill, 기억 끄기 등)과 그 이유는 [hermes/blacksmith/config.json](hermes/blacksmith/config.json)에 있고 `python -m productforge.blacksmith apply`로 적용한다.
 
 ## 구성 요소와 소유
 
@@ -32,7 +55,7 @@ System 1은 TypeSafe의 System One 모델 Jev(`jev-1.14.0`)이다. 키는 `State
 
 명세 루프와 구현 루프 코드는 `src/productforge/`에 있고, 실행 환경은 `make -C Operations/ProductForge sync`로 `Runtimes/productforge/.venv`에 만든다. blacksmith가 쓰는 절차는 `productforge-mode`·`productforge-runtime`·`productforge-spec`·`productforge-interview`·`productforge-build` skill이다. 실행 결과는 [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)과 [경로 확장·구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)에 있다.
 
-명세 흐름(SPEC.md §3): 새 명세는 전체 골격 → 동작 → 수용 기준의 단계로 한 문서를 키우고, 단계가 끝날 때마다 Opus 대화 창에서 사용자가 방향을 정한다(기록은 `steering/S-<n>.md`). blacksmith는 명세 내용을 직접 다루지 않고 대화 창을 열어 줄 뿐이다. 이미 승인된 명세를 고칠 때는 요청을 경로 0(명세 그대로 구현)~3(새 프로젝트)으로 나누고, System 1(Jev)의 판단을 코드 규칙으로 바꿔 경로를 제안하면 사용자가 확정한다. 구현 루프는 작업별 `pi-worker` 창 → 통합 → 점검 → 작업별 검토 → 전체 검토(작업이 하나면 생략) → 인수 기준 평가(명령은 코드가 실행해 출력을 증거로 남기고, 충족 여부는 Sonnet 검토자가 판정)로 진행한다. System 1(Jev)은 그래프 안에서 쓰지 않고, 변경 요청을 받을 때 blacksmith가 경로를 제안하는 도구로만 쓴다.
+명세 흐름(SPEC.md §3): 새 명세는 전체 골격 → 동작 → 수용 기준의 단계로 한 문서를 키우고, 단계가 끝날 때마다 Opus 대화 창에서 사용자가 방향을 정한다(기록은 `steering/S-<n>.md`). blacksmith는 명세 내용을 직접 다루지 않고 대화 창을 열어 줄 뿐이다. 이미 승인된 명세를 고칠 때는 요청을 경로 0(명세 그대로 구현)~3(새 프로젝트)으로 나누고, System 1(Jev)의 판단을 코드 규칙으로 바꿔 경로를 제안하면 사용자가 확정한다. 구현 루프는 작업별 구현자 창 → 통합 → 점검 → 작업별 검토 → 전체 검토(작업이 하나면 생략) → 인수 기준 평가(명령은 코드가 실행해 출력을 증거로 남기고, 충족 여부는 Sonnet 검토자가 판정)로 진행한다. System 1(Jev)은 그래프 안에서 쓰지 않고, 변경 요청을 받을 때 blacksmith가 경로를 제안하는 도구로만 쓴다.
 
 아직 확인하지 못한 것: Opus 대화 창에서의 실제 방향 지시, SpecHub 명세 PR과 구현 PR, blacksmith가 실제 프로젝트로 처음부터 끝까지 진행한 기록. 순서와 수락 기준은 [PROJECT_STATE.md](PROJECT_STATE.md)에 있다.
 

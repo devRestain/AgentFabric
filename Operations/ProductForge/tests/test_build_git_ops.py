@@ -23,7 +23,8 @@ from productforge.build_activities import (
     topological_task_order,
     validate_target,
 )
-from productforge.config import get_executor_command, results_dir, run_dir
+from productforge.config import results_dir, run_dir
+from productforge.executors import command_for
 from productforge.git_ops import (
     abort_merge,
     current_branch,
@@ -266,7 +267,7 @@ def test_build_node_schemas_and_korean_summary_enforcement() -> None:
         "checks": [],
         "needs_spec": True,
         "questions": [
-            {"requirement": "REQ-1", "text": "Clarify behavior", "blocking": True, "raised_by": "pi-worker-high"}
+            {"requirement": "REQ-1", "text": "Clarify behavior", "blocking": True, "raised_by": "build_complex"}
         ],
     }
     assert validate_node_result("worker-T1", valid_worker_ns)["needs_spec"] is True
@@ -388,7 +389,7 @@ async def test_prepare_validates_plan_target_and_loads_criteria(
                     "req": ["REQ-1"],
                     "ac": ["AC-1-1", "AC-1-2"],
                     "scope": ["src/"],
-                    "executor": "pi-worker-high",
+                    "executor": "build_complex",
                     "depends_on": [],
                     "check": "true",
                 }
@@ -475,7 +476,7 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
         "req": ["REQ-1"],
         "ac": ["AC-1-1"],
         "scope": ["src/"],
-        "executor": "pi-worker-high",
+        "executor": "build_complex",
         "depends_on": [],
         "check": "true",
     }
@@ -518,7 +519,7 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
     _assert_requirement_prompt(root, wf_id, "worker-T1", params.requirement_sections, long)
     assert first["start_commit"] == base_sha
     assert len(hc1.launched) == 1
-    assert hc1.launched[0][2] == get_executor_command("pi-worker-high")
+    assert hc1.launched[0][2] == command_for("build_complex")
     assert first["commit_violations"] == []
     assert first["scope_violations"] == ["README.md"]  # recorded, not fatal!
     assert first["changed_paths"] == ["README.md", "src/app.py"]
@@ -573,7 +574,7 @@ async def test_run_integrate_conflict_resolved_and_unresolved_on_real_repo(
     res_path = results_dir(wf_id, root=root) / "integrate_r2.json"
 
     def on_conflict_send(hc_inst: Any, pane: str, text: str) -> None:
-        # Merge MUST still be in progress when pi-worker-medium runs!
+        # Merge MUST still be in progress when build_standard runs!
         assert (int_wt / ".git").exists()
         check_mh = subprocess.run(
             ["git", "-C", str(int_wt), "rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
@@ -667,7 +668,7 @@ async def test_run_integrate_conflict_resolved_and_unresolved_on_real_repo(
 
     upd = await run_integrate(state, hc=hc, root=root)
     assert len(hc.launched) == 1
-    assert hc.launched[0][2] == get_executor_command("pi-worker-medium")
+    assert hc.launched[0][2] == command_for("build_standard")
     assert upd["integrate_conflicts"] == 1
     assert await has_merge_in_progress(int_wt) is False
     assert await is_worktree_clean(int_wt) is True
@@ -719,7 +720,7 @@ async def test_run_checks_review_macro_and_eval_review_activities(
                     "req": ["REQ-1"],
                     "ac": ["AC-1-1"],
                     "scope": ["src/"],
-                    "executor": "pi-worker-high",
+                    "executor": "build_standard",
                     "depends_on": [],
                     "check": "mycheck && false",
                 }
@@ -788,7 +789,7 @@ async def test_run_checks_review_macro_and_eval_review_activities(
     assert chk_upd["checks"][1]["exit_code"] == 0
     state.update(chk_upd)
 
-    # Task review -> round_reviewer (Sonnet).
+    # Task review -> build_review_light (complex tasks: build_review_complex).
     tr_res_path = results_dir(wf_id, root=root) / "task_review-T1_r1.json"
 
     def on_tr_send(hc_inst: Any, pane: str, text: str) -> None:
@@ -824,12 +825,12 @@ async def test_run_checks_review_macro_and_eval_review_activities(
         hc=hc_tr,
         root=root,
     )
-    assert hc_tr.launched[0][2] == get_executor_command("round_reviewer")
+    assert hc_tr.launched[0][2] == command_for("build_review_light")
     assert tr["verdict"] == "pass"
     _assert_requirement_prompt(root, wf_id, "task_review-T1", sections, long)
     state["task_reviews"]["T1"] = tr
 
-    # Build macro review -> macro_reviewer (Opus).
+    # Build macro review -> build_review_complex.
     mr_res_path = results_dir(wf_id, root=root) / "build_macro_review_r1.json"
 
     def on_mr_send(hc_inst: Any, pane: str, text: str) -> None:
@@ -849,11 +850,11 @@ async def test_run_checks_review_macro_and_eval_review_activities(
 
     hc_mr = fake_hc_cls(boot_status={"app": "claude-code", "state": "idle"}, on_send=on_mr_send)
     mr_upd = await run_build_macro_review(state, hc=hc_mr, root=root)
-    assert hc_mr.launched[0][2] == get_executor_command("macro_reviewer")
+    assert hc_mr.launched[0][2] == command_for("build_review_complex")
     assert mr_upd["macro_review"]["verdict"] == "pass"
     _assert_requirement_prompt(root, wf_id, "build_macro_review", sections, long)
 
-    # Eval review -> round_reviewer (Sonnet).
+    # Eval review -> build_review_light.
     er_res_path = results_dir(wf_id, root=root) / "eval_review_r1.json"
 
     def on_er_send(hc_inst: Any, pane: str, text: str) -> None:
@@ -885,7 +886,7 @@ async def test_run_checks_review_macro_and_eval_review_activities(
         root=root,
     )
     _assert_requirement_prompt(root, wf_id, "eval_review", sections, long)
-    assert hc_er.launched[0][2] == get_executor_command("round_reviewer")
+    assert hc_er.launched[0][2] == command_for("build_review_light")
     assert er["judgments"] == [{"ac": "AC-1-1", "status": "met", "reason": "Verified from output"}]
     prompt = (run_dir(wf_id, root=root) / "prompts/eval_review_r1.md").read_text()
     assert "judging every cited acceptance criterion" in prompt
@@ -922,7 +923,7 @@ async def test_dependent_worker_scope_review_retry_and_integration(
     }
     task = {
         "id": "T2", "goal": "Extend dependency", "req": ["REQ-1"], "ac": ["AC-1-1"],
-        "scope": ["src/app.py", "src/cli.py"], "executor": "pi-worker-high",
+        "scope": ["src/app.py", "src/cli.py"], "executor": "build_complex",
         "depends_on": ["T1"], "check": "true",
     }
     params = RunWorkerTaskInput(
