@@ -91,6 +91,10 @@
       "NOTICES": {
         "path": "config/notice-templates.ko.json",
         "title": "알림 문구"
+      },
+      "ACCESS": {
+        "path": "docs/evidence/2026-12-02-blacksmith-access.md",
+        "title": "blacksmith 접근 방식"
       }
     },
     "diagrams": [
@@ -130,6 +134,7 @@
     "src/productforge/git_ops.py",
     "src/productforge/schemas.py",
     "src/productforge/models.py",
-    "src/productforge/config.py"
+    "src/productforge/config.py",
+    "docs/evidence/2026-12-02-blacksmith-access.md"
   ]
 }

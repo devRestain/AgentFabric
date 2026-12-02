@@ -4,7 +4,7 @@
 
 | 접점 | 어디서 | 사용자가 하는 일 |
 |---|---|---|
-| `blacksmith` 대화 | Herdr 앱(PC·휴대폰)의 `blacksmith` 터미널 | 일을 시키고, 진행 상황을 묻고, 경로를 확정합니다. blacksmith는 진행만 맡고 명세 내용은 다루지 않습니다. |
+| `blacksmith` 대화 | Herdr 앱(PC·휴대폰)의 터미널에서 `hc attach blacksmith` | 일을 시키고, 진행 상황을 묻고, 경로를 확정합니다. blacksmith는 진행만 맡고 명세 내용은 다루지 않습니다. |
 | 대화 창(Dialogue) | Herdr 앱에서 blacksmith가 열어 주는 Opus 창 | 아이디어 인터뷰, 질문에 답하기, 단계마다 방향 지시. 명세 **내용**에 관한 대화는 모두 여기서 합니다. |
 | Discord | ProductForge bot 채널 | 진행 알림을 **읽기만** 합니다. 알림으로는 아무것도 조작하지 않습니다. |
 | GitHub | 사람 계정 | 명세 PR(SpecHub)과 구현 PR을 읽고 승인·merge합니다. 승인은 사람만 할 수 있습니다. |
@@ -20,7 +20,16 @@
 
 ### 1. 시작 — blacksmith에게 말하기
 
-Herdr 앱에서 `blacksmith` 터미널을 열고 이렇게 말합니다.
+Herdr 앱에서 새 터미널을 열고 들어갑니다.
+
+| 하고 싶은 것 | 입력 |
+|---|---|
+| 들어가기 | `hc attach blacksmith` |
+| 꺼져 있을 때 켜고 들어가기 | `cd ~/AgentFabric && blacksmith` |
+| 보기만 하기 | `hc attach --observe blacksmith` |
+| 나오기 | `Ctrl+\` (blacksmith는 계속 실행됩니다. 터미널 창을 닫아도 같습니다) |
+
+blacksmith를 끝낼 때는 그 안에서 `/exit`를 입력합니다. 다음에 `blacksmith`를 실행하면 같은 대화가 이어집니다. 들어가서 이렇게 말합니다.
 
 > 새 프로젝트를 시작하고 싶어. 터미널에서 메모를 추가·검색·삭제하는 도구야.
 

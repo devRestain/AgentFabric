@@ -120,8 +120,9 @@ loops.
 - Pass long prompts as a file plus a one-line trigger; require structured JSON
   results written to a file (validated against the node schema; at most one
   corrective prompt on invalid output).
-- Collect results with `hc wait` (e.g., `hc wait --children all` or
-  `hc wait <pane>`) plus reading the result files — **never** `sleep`, poll in
+- Collect results with `hc wait <pane name>` plus reading the result files
+  (never `hc wait --children`: a resumed session's terminal address can be
+  stale, which leaves children without a parent) — **never** `sleep`, poll in
   a loop, or screen-scrape for status. If `hc wait` returns `reason: message`,
   process the incoming message and wait again if needed; if it returns
   `reason: timeout`, check state and wait again.
@@ -160,8 +161,9 @@ loops.
 
 ## Operations and communication
 
-- One `blacksmith` process runs per machine inside the kept `blacksmith` `hc`
-  host terminal (started by the `blacksmith` launcher from a project root),
-  with one named session per project. Run one project at a time.
+- One `blacksmith` process runs per machine as the program of the `blacksmith`
+  `hc` terminal (started by the `blacksmith` launcher from a project root;
+  the user enters with `hc attach blacksmith`), with one named session per
+  project. Run one project at a time.
 - Communicate concisely in Korean, citing concrete file paths, `Specs@<sha>` or
   commit hashes, PR links/numbers, and the exact checks run.

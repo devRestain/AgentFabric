@@ -153,7 +153,7 @@ characters and reconcile an existing pane/result before any relaunch.
 ```sh
 hc run --bg --no-notify --outlive-parent --name <deterministic-name> \
   --cwd "$TW" -- <registered-interactive-provider-command>
-hc wait --children all --timeout 20
+hc wait <deterministic-name> --timeout 20
 ```
 
 Supply the full prompt as a file and a one-line trigger through the runtime's
