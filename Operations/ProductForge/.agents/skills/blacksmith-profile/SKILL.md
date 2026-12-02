@@ -153,6 +153,11 @@ with `blacksmith up` from the project root; wait until the old terminal is
 `finished` before `up`. Never kill a running Hermes: its chat stays marked
 open in the gateway for minutes.
 
+A resumed session keeps the model it last used, not `model.default`
+("세션에서 모델 복원됨"). After a model change, switch the running session once
+with `/model <model>` (send the characters with `hc keys`, then `enter`; a
+second `enter` may be needed to close the completion menu).
+
 ## Starting and entering `blacksmith` (normal user operation)
 
 | Command | Effect |
