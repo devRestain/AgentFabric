@@ -19,9 +19,23 @@ ProductForge는 호스트가 제공하는 공유 Temporal 서비스(`127.0.0.1:7
 - **실행 위치**: Manager는 `hc run --bg --no-notify --outlive-parent --name pf-worker --cwd <repo_root>`로 기계당 하나의 `pf-worker` 터미널을 띄웁니다(`productforge-runtime` skill). 시작 전에는 `hc ls`, `hc get pf-worker`, `temporal task-queue describe`로 기존 Worker와 폴러 상태를 먼저 확인해 중복 실행을 막습니다.
 - **등록 대상**: `create_worker`는 네 가지 Workflow(`SpecRoundWorkflow`, `SpecMacroReviewWorkflow`, `SpecChangeWorkflow`, `BuildSegmentWorkflow`), 두 가지 LangGraph 토폴로지(`spec_round`, `build_segment`), 그리고 알림·명세 커밋·거시 검토·제출 조건 검사·구현 작업·검토·인수 기준 평가 Activity를 등록합니다. 로그는 `States/Operations/productforge/worker.log`에 남습니다.
 
+## 역할 배정과 skill 고정
+
+어떤 역할을 어떤 harness·모델·effort가 맡는지와 각 역할이 쓰는 skill은 [config/executors.json](config/executors.json) 한 곳에만 있습니다([executors.py](src/productforge/executors.py)).
+
+- **harness**: CLI 하나를 띄우는 방법입니다. 명령 틀(`{model}`, `{effort}`, `{brief}` 등의 자리), 모델 별칭, 허용 effort, 띄우기 전에 써 둘 파일을 적습니다. 지금은 `antigravity`(`agy`), `pi`, `claude`(Claude Code) 세 가지입니다.
+- **역할**: 실행자를 `<harness>:<모델 별칭>:<effort>`로 적고(예: `pi:gpt-6.2-sol:high`), 반드시 쓰는 skill(`use`)과 쓰지 않는 skill(`deny`)을 적습니다. 실행자가 둘인 구현 역할은 계획 안의 작업마다 번갈아 쓰고, 작업에 `harness`를 적으면 그쪽으로 고정합니다.
+- **새 모델·새 harness**: 새 모델은 별칭 한 줄, 새 harness는 항목 하나(필요하면 템플릿 파일 하나)를 더하면 되고 코드는 바꾸지 않습니다. 잘못된 별칭·effort·skill 이름은 불러올 때 바로 거부합니다.
+- **skill 고정**: 역할의 skill(`worker-skills/`)을 금지 목록과 함께 역할 안내문 하나로 묶어 system prompt에 넣고, harness 자체의 skill 탐색은 끕니다(`pi --no-skills`, Claude Code `--disable-slash-commands`, Antigravity는 기본 구성을 뺀 전용 agent). 그래서 worker는 자기 역할의 skill만 가지며, 저장소의 `branch-flow` 같은 skill은 읽지도 따르지도 않습니다.
+- **Claude 모델은 Claude Code로**: pi로 Anthropic 구독을 쓰면 요금제 한도가 아니라 추가 사용량(토큰당 과금)으로 청구된다는 경고가 떠서, Sonnet·Opus 역할은 Claude Code로 돌립니다(MCP 없음, 사용자 설정만, 도구 6가지).
+- **pi worker 전용 설정**: `Runtimes/productforge/harness/pi`(프로젝트 신뢰 안 함, 기본 도구만, 확장·MCP 없음, 로그인은 사용자 pi 로그인에 연결).
+- **확인 명령**: `python -m productforge.executors check`(검사만), `install`(생성 파일 쓰기), `argv <역할>`(명령 출력).
+
+blacksmith 자신의 설정(모델 `gpt-6.2-sol`, reasoning high, 쓰는 도구 5가지, 항상 불러오는 skill, 기억·자동 skill 수정 끄기, 강제 push 같은 명령 차단)은 이유와 함께 [hermes/blacksmith/config.json](hermes/blacksmith/config.json)에 있고 `python -m productforge.blacksmith check|apply`로 확인·적용합니다.
+
 ## `hc` 대화형 창과 재실행 전 대조(reconcile-before-launch)
 
-ProductForge는 headless 출력 모드 대신 모든 모델 역할(Neon `agy`, Codex `codex`, Sonnet·Opus `claude`, 구현자 `pi-worker-*`)을 [역할별 실행기](config/executors.json)에 등록된 명령으로 대화형 `hc` 창에 띄워 실행합니다([hc_client.py](src/productforge/hc_client.py)).
+ProductForge는 headless 출력 모드 대신 모든 모델 역할을 [역할별 실행기](config/executors.json)가 만든 명령으로 대화형 `hc` 창에 띄워 실행합니다([hc_client.py](src/productforge/hc_client.py)). 창을 띄우기 직전에 그 역할의 안내문과 harness 파일을 먼저 씁니다.
 
 1. **결정적 창 이름**: `(workflow_id, node, round)` 조합에서 최대 32자(`[a-z0-9_-]`)의 결정적 창 이름을 만듭니다(길거나 특수문자가 있으면 SHA-256 앞 8자리로 축약).
 2. **프롬프트 파일 기록**: 전체 지시문은 `States/Operations/productforge/runs/<workflow_id>/prompts/<node>_r<round>.md`에 파일로 저장합니다.

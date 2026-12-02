@@ -1,7 +1,6 @@
 """DispatchPlan validation, scheduling, and CLI contract tests."""
 
 from copy import deepcopy
-from dataclasses import replace
 import json
 import os
 import re
@@ -10,14 +9,14 @@ import sys
 
 import pytest
 
-from productforge import config
+from productforge import executors as pf_executors
 from productforge.plan import PlanError, ready_tasks, spec_sha, validate_plan
 
 
 def task(task_id="T1", deps=None):
     return {"id": task_id, "goal": "Build the requested behavior", "req": ["REQ-3"],
             "ac": ["AC-3-1"], "scope": ["src/x/", "tests/test_x.py"],
-            "executor": "pi-worker-high", "depends_on": [] if deps is None else deps,
+            "executor": "build_complex", "depends_on": [] if deps is None else deps,
             "check": "make test"}
 
 
@@ -37,6 +36,7 @@ def test_valid_plan_normalizes_an_independent_copy():
     assert result["spec"] == "Specs@" + "ab" * 20
     assert result["path"] == ["bin", "."]
     assert result["tasks"][0]["scope"] == ["src/x/", "tests/test_x.py"]
+    assert result["tasks"][0]["harness"] == "antigravity"
     result["tasks"][0]["req"].append("REQ-4")
     assert raw == before
     assert validate_plan(plan())["path"] == []
@@ -126,24 +126,28 @@ def test_non_object_and_multiple_problems():
         assert fragment in str(error.value)
 
 
-def test_registered_executor_roles_come_from_config(monkeypatch):
-    registry = config.load_executors()
-    custom = replace(registry["pi-worker-low"], role="pi-worker-custom")
-    registry[custom.role] = custom
-    monkeypatch.setattr(config, "load_executors", lambda: registry)
+def test_dispatch_roles_and_harness_alternation():
     raw = plan()
-    raw["tasks"][0]["executor"] = custom.role
-    assert validate_plan(raw)["tasks"][0]["executor"] == custom.role
-    for changes in ({"mode": "api"}, {"state": "unconfigured"}, {"command": None}):
-        registry[custom.role] = replace(custom, **changes)
-        with pytest.raises(PlanError, match="interactive pi-worker-"):
+    raw["tasks"] = [task("T1"), task("T2"), task("T3"), task("T4")]
+    raw["tasks"][2]["executor"] = "build_light"
+    raw["tasks"][3]["harness"] = "antigravity"
+    value = validate_plan(raw)
+    assert [(t["executor"], t["harness"]) for t in value["tasks"]] == [
+        ("build_complex", "antigravity"), ("build_complex", "pi"),
+        ("build_light", "antigravity"), ("build_complex", "antigravity")]
+    raw["tasks"][3]["harness"] = "claude"
+    with pytest.raises(PlanError, match="build_complex runs on antigravity, pi"):
+        validate_plan(raw)
+    for role in ("spec_issue_review", "dialogue", "system1", "pi-worker-high"):
+        raw["tasks"][3] = task("T4") | {"executor": role}
+        with pytest.raises(PlanError, match="expected a build dispatch role"):
             validate_plan(raw)
 
 
 def test_registry_failure_is_reported_with_input_errors(monkeypatch):
     def broken():
         raise ValueError("bad registry")
-    monkeypatch.setattr(config, "load_executors", broken)
+    monkeypatch.setattr(pf_executors, "load_registry", broken)
     raw = plan()
     raw["lane"] = -1
     with pytest.raises(PlanError) as error:
@@ -189,8 +193,8 @@ def test_all_numeric_boundaries_and_executor_tiers():
         for parallel in range(1, 5):
             raw = plan()
             raw.update(lane=lane, segment=12, max_parallel=parallel, check="make all", path=[])
-            for tier in ("low", "medium", "high"):
-                raw["tasks"][0]["executor"] = f"pi-worker-{tier}"
+            for role in ("build_light", "build_standard", "build_complex"):
+                raw["tasks"][0]["executor"] = role
                 assert validate_plan(raw)["lane"] == lane
 
 
@@ -209,8 +213,8 @@ def test_cli_check_success_and_failures(tmp_path):
     path.write_text(json.dumps(plan()))
     result = run()
     assert result.returncode == 0
-    assert len(result.stdout.splitlines()) == 1
-    assert "example" in result.stdout and "1 task(s)" in result.stdout
+    assert result.stdout.splitlines() == [
+        "example: segment 1, lane 0, 1 task(s), max_parallel=2", "  T1: build_complex on antigravity"]
     path.write_text('{"lane": 5}')
     result = run()
     assert result.returncode == 1

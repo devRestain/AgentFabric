@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/system_one.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>1c6342cb25c2b727cd2691c7ada8b161dcc27497c6e7f9cd36099f78b27ac8a6</code></p><pre><code>&quot;&quot;&quot;TypeSafe System One binding and owner credential maintenance.
+<p>SHA-256 <code>d06046dae033174c10ef8216bb8121113cbe10f5f3a17061cd9a61c1652af33e</code></p><pre><code>&quot;&quot;&quot;TypeSafe System One binding and owner credential maintenance.
 
 System One may supply judgments to graph nodes; it has no gate authority.
 The maintenance check only lists models and never sends question requests.
@@ -27,7 +27,8 @@ from typing import Any
 
 from typesafe_sdk import AsyncTypeSafeClient, TypeSafeAPIError
 
-from productforge.config import ExecutorSpec, load_executors, repo_root
+from productforge.config import repo_root
+from productforge.executors import ApiRole, api_role
 
 
 class SystemOneError(RuntimeError):
@@ -44,13 +45,10 @@ def _error_summary(error: BaseException) -&gt; str:
     return name
 
 
-def _executor() -&gt; ExecutorSpec:
+def _executor() -&gt; ApiRole:
     try:
-        spec = load_executors()[&quot;system1&quot;]
-        if (
-            spec.provider != &quot;typesafe&quot; or spec.mode != &quot;api&quot;
-            or not spec.model or not spec.credential
-        ):
+        spec = api_role(&quot;system1&quot;)
+        if spec.api != &quot;typesafe&quot;:
             raise ValueError
         return spec
     except Exception as error:

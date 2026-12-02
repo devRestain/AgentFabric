@@ -1,0 +1,519 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/executors.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/executors.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>b21a14dc56f657db8302d2b68fbbefe2dccad1c377598ddc1283f33e179b3e44</code></p><pre><code>&quot;&quot;&quot;Executor registry: harnesses, role assignments and skill binding.
+
+`config/executors.json` declares three things:
+
+- harnesses: how to start one interactive CLI (an argv template with
+  `{model}`, `{effort}`, `{home}`, `{brief}`, `{agent}` and `{role}`
+  placeholders), its model aliases and efforts, and the files or links it
+  needs on disk;
+- roles: the executors (`&lt;harness&gt;:&lt;model alias&gt;:&lt;effort&gt;`) assigned to each
+  workflow role, and the skills each role must use and must not use;
+- skill groups that deny lists reference as `@&lt;group&gt;`.
+
+A new model is one alias line; a new harness is one entry (plus a template
+file when the CLI needs one). The skills a role uses are rendered into one
+role brief that the harness injects into the system prompt, while the
+harness&#x27;s own skill discovery is switched off; nothing else is loadable.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import fnmatch
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import sys
+from typing import Any
+
+from productforge.config import executors_path, operation_root, repo_root
+
+_REF = re.compile(r&quot;\A([a-z][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*):([a-z]+)\Z&quot;)
+_NAME = re.compile(r&quot;\A[a-z][a-z0-9_]*\Z&quot;)
+_SKILL = re.compile(r&quot;\A[a-z0-9]+(-[a-z0-9]+)*\Z&quot;)
+_PLACEHOLDER = re.compile(r&quot;\{([a-z_]+)\}&quot;)
+_ARGV_KEYS = frozenset({&quot;home&quot;, &quot;brief&quot;, &quot;agent&quot;, &quot;model&quot;, &quot;effort&quot;, &quot;role&quot;})
+_PATH_KEYS = frozenset({&quot;home&quot;, &quot;agent&quot;, &quot;role&quot;})
+BRIEF_DIR = Path(&quot;Runtimes&quot;) / &quot;productforge&quot; / &quot;harness&quot; / &quot;briefs&quot;
+
+
+class RegistryError(ValueError):
+    &quot;&quot;&quot;Every problem found in config/executors.json.&quot;&quot;&quot;
+
+
+@dataclass(frozen=True)
+class FileSpec:
+    path: str
+    template: str
+    merge: str | None = None  # &quot;json&quot;: own only the template&#x27;s top-level keys
+
+
+@dataclass(frozen=True)
+class LinkSpec:
+    path: str
+    target: str
+
+
+@dataclass(frozen=True)
+class Harness:
+    name: str
+    argv: tuple[str, ...]
+    models: dict[str, str]
+    efforts: tuple[str, ...]
+    home: str | None = None
+    files: tuple[FileSpec, ...] = ()
+    links: tuple[LinkSpec, ...] = ()
+
+
+@dataclass(frozen=True)
+class Executor:
+    ref: str
+    harness: str
+    model: str
+    effort: str
+
+
+@dataclass(frozen=True)
+class Role:
+    name: str
+    description: str
+    executors: tuple[Executor, ...]
+    use: tuple[str, ...]
+    deny: tuple[str, ...]
+    dispatch: bool = False
+
+    @property
+    def harnesses(self) -&gt; tuple[str, ...]:
+        return tuple(executor.harness for executor in self.executors)
+
+
+@dataclass(frozen=True)
+class ApiRole:
+    name: str
+    description: str
+    api: str
+    model: str
+    credential: str
+
+
+@dataclass(frozen=True)
+class Registry:
+    version: str
+    harnesses: dict[str, Harness]
+    roles: dict[str, Role]
+    api_roles: dict[str, ApiRole]
+    skills_root: Path
+    op_root: Path
+
+
+@dataclass(frozen=True)
+class Launch:
+    &quot;&quot;&quot;Everything needed to start one role&#x27;s pane: argv plus files to materialize.&quot;&quot;&quot;
+
+    role: str
+    executor: str
+    argv: tuple[str, ...]
+    files: tuple[tuple[Path, str, str | None], ...]
+    links: tuple[tuple[Path, Path], ...]
+
+
+def _strings(value: Any) -&gt; bool:
+    return isinstance(value, list) and all(isinstance(item, str) and item for item in value)
+
+
+def _placeholders(text: str) -&gt; set[str]:
+    return set(_PLACEHOLDER.findall(text))
+
+
+def _skill_text(skills_root: Path, name: str) -&gt; str:
+    return (skills_root / name / &quot;SKILL.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+
+
+def _frontmatter_name(text: str) -&gt; str | None:
+    match = re.match(r&quot;\A---\n(.*?)\n---\n&quot;, text, re.S)
+    if not match:
+        return None
+    for line in match.group(1).splitlines():
+        if line.startswith(&quot;name:&quot;):
+            return line.split(&quot;:&quot;, 1)[1].strip().strip(&quot;\&quot;&#x27;&quot;)
+    return None
+
+
+def load_registry(path: Path | None = None, op_root: Path | None = None) -&gt; Registry:
+    &quot;&quot;&quot;Load and fully validate the executor registry, reporting every problem.&quot;&quot;&quot;
+    op = operation_root() if op_root is None else Path(op_root)
+    file = executors_path(op) if path is None else Path(path)
+    raw = json.loads(file.read_text(encoding=&quot;utf-8&quot;))
+    problems: list[str] = []
+    if not isinstance(raw, dict):
+        raise RegistryError(f&quot;{file}: expected an object&quot;)
+
+    harnesses: dict[str, Harness] = {}
+    for name, entry in (raw.get(&quot;harnesses&quot;) or {}).items():
+        where = f&quot;harnesses.{name}&quot;
+        if not re.fullmatch(r&quot;[a-z][a-z0-9-]*&quot;, name) or not isinstance(entry, dict):
+            problems.append(f&quot;{where}: invalid harness&quot;)
+            continue
+        argv = entry.get(&quot;argv&quot;)
+        models = entry.get(&quot;models&quot;)
+        efforts = entry.get(&quot;efforts&quot;)
+        if not _strings(argv):
+            problems.append(f&quot;{where}.argv: expected non-empty strings&quot;)
+            argv = []
+        for part in argv:
+            unknown = _placeholders(part) - _ARGV_KEYS
+            if unknown:
+                problems.append(f&quot;{where}.argv: unknown placeholder(s) {sorted(unknown)}&quot;)
+        if not isinstance(models, dict) or not models or not all(
+            isinstance(k, str) and k and isinstance(v, str) and v for k, v in models.items()
+        ):
+            problems.append(f&quot;{where}.models: expected a non-empty alias map&quot;)
+            models = {}
+        if not _strings(efforts) or not efforts:
+            problems.append(f&quot;{where}.efforts: expected non-empty strings&quot;)
+            efforts = []
+        home = entry.get(&quot;home&quot;)
+        if home is not None and (not isinstance(home, str) or Path(home).is_absolute() or &quot;..&quot; in Path(home).parts):
+            problems.append(f&quot;{where}.home: expected a repository-relative path&quot;)
+            home = None
+        uses_home = any(&quot;{home}&quot; in part for part in argv)
+        if uses_home and home is None:
+            problems.append(f&quot;{where}: argv uses {{home}} without home&quot;)
+        files = []
+        for i, spec in enumerate(entry.get(&quot;files&quot;) or []):
+            if not isinstance(spec, dict) or not isinstance(spec.get(&quot;path&quot;), str) or not isinstance(spec.get(&quot;template&quot;), str):
+                problems.append(f&quot;{where}.files[{i}]: expected path and template&quot;)
+                continue
+            if _placeholders(spec[&quot;path&quot;]) - _PATH_KEYS:
+                problems.append(f&quot;{where}.files[{i}].path: only {{home}}, {{agent}} and {{role}} are allowed&quot;)
+            if not (op / spec[&quot;template&quot;]).is_file():
+                problems.append(f&quot;{where}.files[{i}].template: missing {spec[&#x27;template&#x27;]}&quot;)
+            merge = spec.get(&quot;merge&quot;)
+            if merge not in (None, &quot;json&quot;):
+                problems.append(f&quot;{where}.files[{i}].merge: only \&quot;json\&quot; is supported&quot;)
+            files.append(FileSpec(spec[&quot;path&quot;], spec[&quot;template&quot;], merge))
+        links = []
+        for i, spec in enumerate(entry.get(&quot;links&quot;) or []):
+            if not isinstance(spec, dict) or not isinstance(spec.get(&quot;path&quot;), str) or not isinstance(spec.get(&quot;target&quot;), str):
+                problems.append(f&quot;{where}.links[{i}]: expected path and target&quot;)
+                continue
+            links.append(LinkSpec(spec[&quot;path&quot;], spec[&quot;target&quot;]))
+        harnesses[name] = Harness(name, tuple(argv), dict(models), tuple(efforts), home, tuple(files), tuple(links))
+
+    skills_cfg = raw.get(&quot;skills&quot;) if isinstance(raw.get(&quot;skills&quot;), dict) else {}
+    skills_root = op / str(skills_cfg.get(&quot;root&quot;) or &quot;worker-skills&quot;)
+    groups = skills_cfg.get(&quot;groups&quot;) or {}
+    if not isinstance(groups, dict) or not all(_strings(v) for v in groups.values()):
+        problems.append(&quot;skills.groups: expected lists of skill names or patterns&quot;)
+        groups = {}
+
+    roles: dict[str, Role] = {}
+    api_roles: dict[str, ApiRole] = {}
+    for name, entry in (raw.get(&quot;roles&quot;) or {}).items():
+        where = f&quot;roles.{name}&quot;
+        if not _NAME.fullmatch(name) or not isinstance(entry, dict):
+            problems.append(f&quot;{where}: invalid role&quot;)
+            continue
+        description = entry.get(&quot;description&quot;)
+        if not isinstance(description, str) or not description.strip():
+            problems.append(f&quot;{where}.description: expected prose&quot;)
+            description = &quot;&quot;
+        if &quot;api&quot; in entry:
+            model, credential = entry.get(&quot;model&quot;), entry.get(&quot;credential&quot;)
+            if not isinstance(model, str) or not model or not isinstance(credential, str) or not credential:
+                problems.append(f&quot;{where}: API roles need model and credential&quot;)
+                continue
+            if Path(credential).is_absolute() or &quot;..&quot; in Path(credential).parts:
+                problems.append(f&quot;{where}.credential: must be repository-relative&quot;)
+                continue
+            if &quot;executors&quot; in entry or &quot;skills&quot; in entry:
+                problems.append(f&quot;{where}: API roles have no executors or skills&quot;)
+                continue
+            api_roles[name] = ApiRole(name, description, str(entry[&quot;api&quot;]), model, credential)
+            continue
+        executors: list[Executor] = []
+        refs = entry.get(&quot;executors&quot;)
+        if not _strings(refs) or not refs:
+            problems.append(f&quot;{where}.executors: expected a non-empty list&quot;)
+            refs = []
+        for ref in refs:
+            match = _REF.fullmatch(ref)
+            if not match:
+                problems.append(f&quot;{where}.executors: {ref!r} is not &lt;harness&gt;:&lt;model&gt;:&lt;effort&gt;&quot;)
+                continue
+            harness_name, model, effort = match.groups()
+            harness = harnesses.get(harness_name)
+            if harness is None:
+                problems.append(f&quot;{where}.executors: unknown harness in {ref!r}&quot;)
+                continue
+            if model not in harness.models:
+                problems.append(f&quot;{where}.executors: {harness_name} has no model alias {model!r}&quot;)
+            if effort not in harness.efforts:
+                problems.append(f&quot;{where}.executors: {harness_name} has no effort {effort!r}&quot;)
+            executors.append(Executor(ref, harness_name, model, effort))
+        if len({e.harness for e in executors}) != len(executors):
+            problems.append(f&quot;{where}.executors: one executor per harness&quot;)
+        skills = entry.get(&quot;skills&quot;) if isinstance(entry.get(&quot;skills&quot;), dict) else {}
+        use, deny = skills.get(&quot;use&quot;), skills.get(&quot;deny&quot;, [])
+        if not _strings(use) or not use:
+            problems.append(f&quot;{where}.skills.use: expected a non-empty list&quot;)
+            use = []
+        if not isinstance(deny, list) or not all(isinstance(d, str) and d for d in deny):
+            problems.append(f&quot;{where}.skills.deny: expected a list&quot;)
+            deny = []
+        expanded: list[str] = []
+        for item in deny:
+            if item.startswith(&quot;@&quot;):
+                if item[1:] not in groups:
+                    problems.append(f&quot;{where}.skills.deny: unknown group {item}&quot;)
+                    continue
+                expanded.extend(groups[item[1:]])
+            else:
+                expanded.append(item)
+        expanded = list(dict.fromkeys(expanded))
+        for skill in use:
+            if not _SKILL.fullmatch(skill):
+                problems.append(f&quot;{where}.skills.use: invalid skill name {skill!r}&quot;)
+                continue
+            skill_file = skills_root / skill / &quot;SKILL.md&quot;
+            if not skill_file.is_file():
+                problems.append(f&quot;{where}.skills.use: missing {skill_file.relative_to(op)}&quot;)
+            elif _frontmatter_name(skill_file.read_text(encoding=&quot;utf-8&quot;)) != skill:
+                problems.append(f&quot;{where}.skills.use: {skill} frontmatter name differs&quot;)
+            clash = [pattern for pattern in expanded if fnmatch.fnmatchcase(skill, pattern)]
+            if clash:
+                problems.append(f&quot;{where}.skills: {skill} is both used and denied by {clash}&quot;)
+        dispatch = entry.get(&quot;dispatch&quot;, False)
+        if not isinstance(dispatch, bool):
+            problems.append(f&quot;{where}.dispatch: expected a boolean&quot;)
+            dispatch = False
+        roles[name] = Role(name, description.strip(), tuple(executors), tuple(use), tuple(expanded), dispatch)
+
+    if problems:
+        raise RegistryError(&quot;\n&quot;.join(problems))
+    return Registry(str(raw.get(&quot;version&quot;) or &quot;&quot;), harnesses, roles, api_roles, skills_root, op)
+
+
+def api_role(name: str, registry: Registry | None = None) -&gt; ApiRole:
+    &quot;&quot;&quot;Return an API role (for example `system1`).&quot;&quot;&quot;
+    reg = load_registry() if registry is None else registry
+    if name not in reg.api_roles:
+        raise KeyError(f&quot;Unknown API role: {name!r}&quot;)
+    return reg.api_roles[name]
+
+
+def select(role: Role, harness: str | None = None) -&gt; Executor:
+    &quot;&quot;&quot;Return the role&#x27;s executor for `harness`, or its first executor.&quot;&quot;&quot;
+    if harness is None:
+        return role.executors[0]
+    for executor in role.executors:
+        if executor.harness == harness:
+            return executor
+    raise KeyError(f&quot;Role {role.name!r} has no {harness!r} executor (options: {&#x27;, &#x27;.join(role.harnesses)})&quot;)
+
+
+def _demote(body: str, levels: int) -&gt; str:
+    out, fence = [], False
+    for line in body.splitlines():
+        if line.lstrip().startswith((&quot;```&quot;, &quot;~~~&quot;)):
+            fence = not fence
+        if not fence and re.match(r&quot;#{1,6} &quot;, line):
+            line = &quot;#&quot; * levels + line
+        out.append(line)
+    return &quot;\n&quot;.join(out)
+
+
+def render_brief(registry: Registry, role_name: str) -&gt; str:
+    &quot;&quot;&quot;Render the role brief: every bound skill in full plus the prohibited list.&quot;&quot;&quot;
+    role = registry.roles[role_name]
+    parts = [
+        f&quot;# ProductForge role `{role.name}`&quot;,
+        &quot;&quot;,
+        role.description,
+        &quot;&quot;,
+        &quot;The skills below are bound to this role. They are already loaded and stay in force for &quot;
+        &quot;the whole session; follow them. The task prompt you receive adds the task&#x27;s specifics.&quot;,
+    ]
+    for skill in role.use:
+        text = _skill_text(registry.skills_root, skill)
+        body = re.sub(r&quot;\A---\n.*?\n---\n&quot;, &quot;&quot;, text, count=1, flags=re.S).strip()
+        parts += [&quot;&quot;, f&quot;## Skill `{skill}`&quot;, &quot;&quot;, _demote(body, 2)]
+    if role.deny:
+        names = &quot;, &quot;.join(f&quot;`{item}`&quot; for item in role.deny)
+        parts += [
+            &quot;&quot;,
+            &quot;## Prohibited skills&quot;,
+            &quot;&quot;,
+            &quot;Never load, read or follow these skills, even when a file such as `AGENTS.md` points &quot;
+            f&quot;to them: {names}. Use no skill other than those bound above.&quot;,
+        ]
+    return &quot;\n&quot;.join(parts) + &quot;\n&quot;
+
+
+def _expand(text: str, values: dict[str, str]) -&gt; str:
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+def _host_path(text: str) -&gt; Path:
+    return Path(os.path.expanduser(text))
+
+
+def resolve(
+    role_name: str,
+    harness: str | None = None,
+    *,
+    registry: Registry | None = None,
+    root: Path | None = None,
+) -&gt; Launch:
+    &quot;&quot;&quot;Compute the launch for one role (pure: writes nothing).&quot;&quot;&quot;
+    reg = load_registry() if registry is None else registry
+    if role_name in reg.api_roles:
+        raise RuntimeError(f&quot;Role {role_name!r} uses an API and has no interactive command&quot;)
+    if role_name not in reg.roles:
+        raise KeyError(f&quot;Unknown executor role: {role_name!r}&quot;)
+    role = reg.roles[role_name]
+    executor = select(role, harness)
+    spec = reg.harnesses[executor.harness]
+    base = repo_root() if root is None else Path(root)
+    brief_path = base / BRIEF_DIR / f&quot;{role.name}.md&quot;
+    brief_text = render_brief(reg, role.name)
+    values = {
+        &quot;role&quot;: role.name,
+        &quot;agent&quot;: &quot;pf-&quot; + role.name.replace(&quot;_&quot;, &quot;-&quot;),
+        &quot;model&quot;: spec.models[executor.model],
+        &quot;effort&quot;: executor.effort,
+        &quot;brief&quot;: str(brief_path),
+    }
+    if spec.home is not None:
+        values[&quot;home&quot;] = str(base / spec.home)
+    argv = tuple(_expand(part, values) for part in spec.argv)
+    files: list[tuple[Path, str, str | None]] = [(brief_path, brief_text, None)]
+    for file in spec.files:
+        template = (reg.op_root / file.template).read_text(encoding=&quot;utf-8&quot;)
+        content = _expand(template, {**values, &quot;brief_text&quot;: brief_text.rstrip(&quot;\n&quot;)})
+        files.append((_host_path(_expand(file.path, values)), content, file.merge))
+    links = tuple(
+        (_host_path(_expand(link.path, values)), _host_path(link.target)) for link in spec.links
+    )
+    return Launch(role.name, executor.ref, argv, tuple(files), links)
+
+
+def command_for(role_name: str, harness: str | None = None, *, root: Path | None = None) -&gt; list[str]:
+    &quot;&quot;&quot;Return the argv for a role without writing anything.&quot;&quot;&quot;
+    return list(resolve(role_name, harness, root=root).argv)
+
+
+def _wanted(path: Path, content: str, merge: str | None) -&gt; str | None:
+    &quot;&quot;&quot;Return the content to write, or None when the file already matches.
+
+    With merge &quot;json&quot; only the template&#x27;s top-level keys are owned; keys the
+    harness adds itself (such as pi&#x27;s `lastChangelogVersion`) are kept.
+    &quot;&quot;&quot;
+    existing = path.read_text(encoding=&quot;utf-8&quot;) if path.is_file() else None
+    if merge != &quot;json&quot;:
+        return None if existing == content else content
+    desired = json.loads(content)
+    try:
+        current = json.loads(existing) if existing is not None else {}
+    except ValueError:
+        current = {}
+    if not isinstance(current, dict):
+        current = {}
+    if existing is not None and all(current.get(k) == v for k, v in desired.items()):
+        return None
+    return json.dumps({**current, **desired}, indent=2) + &quot;\n&quot;
+
+
+def materialize(launch: Launch) -&gt; list[Path]:
+    &quot;&quot;&quot;Write the launch&#x27;s files and links when they differ; return what changed.&quot;&quot;&quot;
+    changed: list[Path] = []
+    for path, content, merge in launch.files:
+        content = _wanted(path, content, merge)
+        if content is None:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f&quot;.{path.name}.{os.getpid()}.tmp&quot;)
+        tmp.write_text(content, encoding=&quot;utf-8&quot;)
+        os.replace(tmp, path)
+        changed.append(path)
+    for path, target in launch.links:
+        if path.is_symlink():
+            if Path(os.readlink(path)) == target:
+                continue
+            path.unlink()
+        elif path.exists():
+            raise RuntimeError(f&quot;{path} exists and is not a link to {target}; refusing to replace it&quot;)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+        changed.append(path)
+    return changed
+
+
+def drift(launch: Launch) -&gt; list[str]:
+    &quot;&quot;&quot;Describe files or links that differ from the registry (read-only).&quot;&quot;&quot;
+    problems = []
+    for path, content, merge in launch.files:
+        if not path.is_file():
+            problems.append(f&quot;missing {path}&quot;)
+        elif _wanted(path, content, merge) is not None:
+            problems.append(f&quot;stale {path}&quot;)
+    for path, target in launch.links:
+        if not path.is_symlink() or Path(os.readlink(path)) != target:
+            problems.append(f&quot;link {path} does not point to {target}&quot;)
+    return problems
+
+
+def _all_launches(reg: Registry) -&gt; list[Launch]:
+    return [resolve(name, e.harness, registry=reg) for name, role in reg.roles.items() for e in role.executors]
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(prog=&quot;python -m productforge.executors&quot;, description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest=&quot;command&quot;, required=True)
+    sub.add_parser(&quot;check&quot;, help=&quot;validate the registry and report drift of installed files (read-only)&quot;)
+    sub.add_parser(&quot;install&quot;, help=&quot;write every role&#x27;s brief, harness files and links&quot;)
+    show = sub.add_parser(&quot;argv&quot;, help=&quot;install one role&#x27;s files and print its argv, one argument per line&quot;)
+    show.add_argument(&quot;role&quot;)
+    show.add_argument(&quot;--harness&quot;)
+    show.add_argument(&quot;--shell&quot;, action=&quot;store_true&quot;, help=&quot;print one shell-quoted line instead&quot;)
+    sub.add_parser(&quot;brief&quot;, help=&quot;print the role brief&quot;).add_argument(&quot;role&quot;)
+    args = parser.parse_args(argv)
+    try:
+        reg = load_registry()
+        if args.command == &quot;check&quot;:
+            problems = [p for launch in _all_launches(reg) for p in drift(launch)]
+            for name, role in reg.roles.items():
+                print(f&quot;{name}: {&#x27;, &#x27;.join(e.ref for e in role.executors)} | use {&#x27;, &#x27;.join(role.use)}&quot;)
+            for name, role in reg.api_roles.items():
+                print(f&quot;{name}: {role.api} {role.model}&quot;)
+            for problem in dict.fromkeys(problems):
+                print(f&quot;drift: {problem}&quot;)
+            return 1 if problems else 0
+        if args.command == &quot;install&quot;:
+            for launch in _all_launches(reg):
+                for path in materialize(launch):
+                    print(f&quot;wrote {path}&quot;)
+            return 0
+        if args.command == &quot;brief&quot;:
+            sys.stdout.write(render_brief(reg, args.role))
+            return 0
+        launch = resolve(args.role, args.harness, registry=reg)
+        materialize(launch)
+        print(shlex.join(launch.argv) if args.shell else &quot;\n&quot;.join(launch.argv))
+        return 0
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == &quot;__main__&quot;:
+    sys.exit(main())</code></pre></main></body></html>

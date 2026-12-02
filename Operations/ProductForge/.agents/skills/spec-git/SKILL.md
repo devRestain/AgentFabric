@@ -144,8 +144,9 @@ git -C "$SPECS" worktree add -b "$T" "$TW" "$PROJECT"
 ```
 
 Start one fresh interactive worker per task in a batch using the registered
-ProductForge role/provider binding. Neon writes, Codex finds issues, Sonnet
-reviews each round, and Opus reviews the integrated result. A reviewer never
+ProductForge role/provider binding in `config/executors.json` (drafters write,
+the issue finder finds issues, the issue-resolution reviewer reviews each
+round, the macro reviewer reviews the integrated result). A reviewer never
 reviews its own output. System 1 cannot decide a gate. Read `hc --skill` before
 driving panes. Use deterministic pane names of at most 32 `[a-z0-9_-]`
 characters and reconcile an existing pane/result before any relaunch.
@@ -227,8 +228,8 @@ Gate all four conditions in ProductForge `SPEC.md` section 6:
 1. No question with `blocking: true` and `status: open`.
 2. Every stable REQ has ACs, each with a command-checkable or observable
    verification method and expected result; IDs and references resolve.
-3. No open high-severity issue from Codex, the issue finder. Missing issue
-   review evidence is unknown, not a pass; Sonnet's round review also precedes
+3. No open high-severity issue from the issue finder. Missing issue
+   review evidence is unknown, not a pass; the round review also precedes
    submission under the `spec_round` contract.
 4. Independent Opus macro review passes the exact integrated digest after
    integration and all writer follow-ups.

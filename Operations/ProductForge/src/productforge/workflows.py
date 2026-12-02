@@ -145,7 +145,7 @@ class SpecRoundWorkflow:
 
 @workflow.defn
 class SpecMacroReviewWorkflow:
-    """Computes spec_digest, runs macro_reviewer (Opus), and evaluates the readiness gate."""
+    """Computes spec_digest, runs spec_macro_review, and evaluates the readiness gate."""
 
     @workflow.run
     async def run(self, params: SpecMacroReviewInput) -> dict[str, Any]:

@@ -14,7 +14,7 @@ from typing import Any
 
 from temporalio import activity
 
-from productforge.config import get_executor_command
+from productforge import executors as pf_executors
 from productforge.schemas import load_and_validate_result
 
 logger = logging.getLogger("productforge.hc_client")
@@ -121,6 +121,7 @@ def append_launch_log(
     command: list[str],
     cwd: Path,
     address: str | None = None,
+    executor: str | None = None,
 ) -> None:
     """Append one JSONL record whenever a provider pane is launched."""
     entry = {
@@ -131,6 +132,7 @@ def append_launch_log(
         "node": node,
         "round": round_num,
         "role": role,
+        "executor": executor,
         "command": command,
         "cwd": str(cwd),
         "address": address,
@@ -178,6 +180,10 @@ class HcClient:
                 return None
             raise RuntimeError(f"hc get {pane} failed (exit={code}): {err or out}")
         return self._parse_json_maybe(out)
+
+    async def prepare_launch(self, launch: pf_executors.Launch) -> None:
+        """Write the role brief and harness files a launch needs (idempotent)."""
+        pf_executors.materialize(launch)
 
     async def run_bg(
         self, name: str, cwd: Path, command: list[str]
@@ -532,6 +538,7 @@ async def run_interactive_node(
     expected_digest: str | None = None,
     hc: HcClient | None = None,
     command: list[str] | None = None,
+    harness: str | None = None,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
 ) -> dict[str, Any]:
@@ -548,7 +555,8 @@ async def run_interactive_node(
     5. Validate result JSON against node schema; send at most ONE corrective prompt on invalid output.
     6. `hc kill` + `hc rm` the pane after a valid result.
     """
-    resolved_cmd = list(command) if command is not None else get_executor_command(role)
+    launch = None if command is not None else pf_executors.resolve(role, harness)
+    resolved_cmd = list(command) if command is not None else list(launch.argv)
     hc_client = hc or HcClient()
     attempt = _activity_attempt()
 
@@ -612,6 +620,8 @@ async def run_interactive_node(
         )
         # Clear any stale invalid result file from an earlier failed attempt before fresh launch.
         result_p.unlink(missing_ok=True)
+        if launch is not None:
+            await hc_client.prepare_launch(launch)
         launch_res = await hc_client.run_bg(pane, cwd_p, resolved_cmd)
         append_launch_log(
             launch_log,
@@ -624,6 +634,7 @@ async def run_interactive_node(
             command=resolved_cmd,
             cwd=cwd_p,
             address=launch_res.get("address"),
+            executor=launch.executor if launch is not None else None,
         )
         launched_now = True
         info = await _wait_for_pane_ready(

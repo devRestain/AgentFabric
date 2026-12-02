@@ -1,12 +1,12 @@
 ---
 name: blacksmith-profile
-description: Install, update, and verify the ProductForge `blacksmith` Hermes profile (`~/.hermes/profiles/blacksmith`) and `~/.local/bin/blacksmith` launcher — fresh creation from `default` without `--clone`, merging only ProductForge config keys via `hermes -p blacksmith config set`, copying tracked `SOUL.md`, backing up an existing profile first, non-attaching verification (config, skills, disposable `bs-probe` steer check), and starting `blacksmith` from a project root. Use only when the owner authorizes creating, updating, or verifying the live `blacksmith` Hermes profile or launcher.
+description: Install, update and verify the ProductForge `blacksmith` Hermes profile (`~/.hermes/profiles/blacksmith`), its settings, `SOUL.md` and the `~/.local/bin/blacksmith` launcher — creation from `default` without `--clone`, `python -m productforge.blacksmith check|apply` for the tracked settings (with backup, bundled-skill opt-out, SOUL and launcher install), a disposable `bs-probe` session check, and how the owner starts and enters `blacksmith`. Use only when the owner authorizes creating, updating or verifying the live profile or launcher.
 ---
 
 # Blacksmith Hermes Profile
 
 `Operations/ProductForge/AGENTS.md` and `Operations/ProductForge/SPEC.md` own
-the ProductForge Manager contract. This skill is the install, update, and
+the ProductForge Manager contract. This skill is the install, update and
 verification procedure for the live `blacksmith` Hermes profile and its
 launcher; it grants no authority on its own.
 
@@ -14,81 +14,54 @@ Creating or modifying `~/.hermes/profiles/blacksmith` or
 `~/.local/bin/blacksmith` is a live host effect and requires explicit owner
 authorization.
 
+## What is tracked
+
+- `Operations/ProductForge/hermes/blacksmith/config.json`: every profile
+  setting ProductForge owns, each with its reason (model, reasoning effort,
+  enabled toolsets, skill binding, memory and background review off, deny
+  rules). `{AF_ROOT}` stands for the live checkout. Profile settings not
+  listed there (credentials, `_config_version`, owner choices) are never
+  touched.
+- `hermes/blacksmith/SOUL.md` and the launcher `hermes/blacksmith/blacksmith`.
+
+The Manager's skill binding: it uses the tracked Manager skills
+(`Operations/ProductForge/.agents/skills`, with `typesafe-ai` disabled) and
+`herdr-core`; `herdr-core` and `productforge-mode` are always loaded. Bundled
+Hermes skills are opted out, repository skills of the project root are not
+discovered, and worker skills (`worker-skills/`) are never mounted.
+
 ## Invariants
 
-- **Never use `--clone`, `--clone-from`, or `--clone-all`** when creating
-  `blacksmith`. Cloning copies another profile's `SOUL.md`, memories, plugins,
-  and local skills (and local skills outrank `skills.external_dirs`, silently
-  shadowing tracked skills). Always create a fresh profile from `default` with
-  `--no-alias` only if absent.
+- **Never use `--clone`, `--clone-from` or `--clone-all`** when creating the
+  profile: cloning copies another profile's `SOUL.md`, memories, plugins and
+  local skills, and local skills shadow tracked ones.
 - **Never touch other profiles or live terminals** (`default`, etc.).
-- **Never overwrite `~/.hermes/profiles/blacksmith/config.yaml` wholesale.**
-  Merge only the six keys declared in
-  `Operations/ProductForge/hermes/blacksmith/config.yaml` via
-  `hermes -p blacksmith config set`, leaving model selection, credentials,
-  `_config_version`, and other profile-owned settings intact.
+- **Never overwrite `~/.hermes/profiles/blacksmith/config.yaml` wholesale**;
+  change settings only through `python -m productforge.blacksmith apply`.
 - **Never create a Hermes alias for `blacksmith`** (`--no-alias` keeps
   `~/.local/bin/blacksmith` reserved for the tracked launcher).
-- **Never point `skills.external_dirs` at a `Tmp/worktrees/` path.** Always
-  resolve the canonical live AgentFabric checkout root (`AF_ROOT`).
+- **`skills.external_dirs` always names the live checkout**, never a
+  `Tmp/worktrees/` path; the tool refuses a worktree as `--af-root`.
 - **Never run bare `blacksmith` during automated verification** — it ends with
   `exec hc attach blacksmith`. `blacksmith status` is read-only; `blacksmith up`
-  starts the live Manager and needs the owner's go-ahead. Use the disposable
-  `bs-probe` procedure below for profile checks.
+  starts the live Manager and needs the owner's go-ahead.
 
-## Preflight
-
-1. Confirm explicit owner authorization for the live profile/launcher change.
-2. Set the paths:
-   - `AF_ROOT`: canonical absolute path of the **live** AgentFabric checkout
-     (for example `/path/to/AgentFabric`; must not be inside
-     `Tmp/worktrees/`).
-   - `SRC_ROOT`: checkout holding the tracked `SOUL.md` and `config.yaml`
-     source (normally equal to `AF_ROOT`; during a pre-merge worktree task it
-     may be that task's worktree while `AF_ROOT` remains the live checkout).
-   ```sh
-   AF_ROOT=$(cd /path/to/live/AgentFabric && pwd -P)
-   SRC_ROOT="$AF_ROOT"   # or the task worktree path if installing before merge
-   ```
-3. Check prerequisites (read-only):
-   ```sh
-   hermes --version
-   hc --version
-   hermes profile list
-   hc get blacksmith --json 2>/dev/null || true
-   ```
-   If a live `blacksmith` chat process is currently running inside the
-   `blacksmith` terminal, stop or coordinate with the owner before changing the
-   existing profile (and remember `SOUL.md` / config changes take effect cleanly
-   on a new session).
-
-## 1. Back up an existing profile or launcher first
-
-If `~/.hermes/profiles/blacksmith` or `~/.local/bin/blacksmith` already exists,
-back up the files that will be modified before touching anything. Store the
-backup inside `~/.hermes/profiles/blacksmith/backups/` (never directly under
-`~/.hermes/profiles/`, where Hermes scans for profile directories, and never
-inside Git or `Vaults/`):
+## 1. Preflight
 
 ```sh
-PROFILE_DIR="$HOME/.hermes/profiles/blacksmith"
-LAUNCHER="$HOME/.local/bin/blacksmith"
-
-if [ -d "$PROFILE_DIR" ] || [ -e "$LAUNCHER" ]; then
-  BACKUP_DIR="$PROFILE_DIR/backups/blacksmith-profile-$(date -u +%Y%m%dT%H%M%SZ)"
-  (umask 077 && mkdir -p "$BACKUP_DIR")
-  [ -f "$PROFILE_DIR/config.yaml" ] && cp -p "$PROFILE_DIR/config.yaml" "$BACKUP_DIR/config.yaml"
-  [ -f "$PROFILE_DIR/SOUL.md" ] && cp -p "$PROFILE_DIR/SOUL.md" "$BACKUP_DIR/SOUL.md"
-  [ -e "$LAUNCHER" ] && cp -p "$LAUNCHER" "$BACKUP_DIR/blacksmith.launcher"
-  echo "Backup saved to $BACKUP_DIR"
-fi
+R=/path/to/live/AgentFabric          # live checkout (never Tmp/worktrees/)
+PY="$R/Runtimes/productforge/.venv/bin/python"
+hermes --version; hc --version; hermes profile list
+hc get blacksmith --json 2>/dev/null || true
 ```
 
-## 2. Create the profile only if absent
+If `blacksmith` is live, confirm with the owner that no conversation is in
+progress; settings and `SOUL.md` apply to the next session. Run the tool from
+the checkout whose tracked files you install (the live checkout, or a task
+worktree before merge with `PYTHONPATH=<worktree>/Operations/ProductForge/src`
+and `--af-root "$R"`).
 
-Never pass `--clone`, `--clone-from`, or `--clone-all`. Unset
-`HERMES_TUI_GATEWAY_URL` so creation runs locally against this machine's Hermes
-home:
+## 2. Create the profile only if absent
 
 ```sh
 if [ ! -d "$HOME/.hermes/profiles/blacksmith" ]; then
@@ -96,101 +69,36 @@ if [ ! -d "$HOME/.hermes/profiles/blacksmith" ]; then
 fi
 ```
 
-This initializes `~/.hermes/profiles/blacksmith` with `default`'s model choice
-and shared OAuth logins, skips wrapper alias creation, and copies no memories,
-`SOUL.md`, or skills from other named profiles.
-
-## 3. Merge only the ProductForge config keys
-
-Apply ONLY the six keys documented in
-`Operations/ProductForge/hermes/blacksmith/config.yaml` using
-`hermes -p blacksmith config set`. List-typed keys require valid YAML/JSON list
-literals:
+## 3. Check, apply, check
 
 ```sh
-EXT_DIRS=$(python3 -c 'import json, sys; print(json.dumps([f"{sys.argv[1]}/Operations/ProductForge/.agents/skills", "~/.agents/skills"]))' "$AF_ROOT")
-
-hermes -p blacksmith config set terminal.backend local
-hermes -p blacksmith config set terminal.home_mode real
-hermes -p blacksmith config set terminal.client_env_passthrough '["HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SESSION", "HC_SOCKET"]'
-hermes -p blacksmith config set display.busy_input_mode steer
-hermes -p blacksmith config set skills.external_dirs "$EXT_DIRS"
-hermes -p blacksmith config set skills.auto_load '["herdr-core"]'
+"$PY" -m productforge.blacksmith show --af-root "$R"    # settings and reasons
+"$PY" -m productforge.blacksmith check --af-root "$R"   # read-only, exit 1 on any difference
+"$PY" -m productforge.blacksmith apply --af-root "$R"
+"$PY" -m productforge.blacksmith check --af-root "$R"   # must print nothing and exit 0
 ```
 
-## 4. Install `SOUL.md` and check for shadowing local skills
+`apply` first copies `config.yaml`, `SOUL.md` and the launcher into
+`~/.hermes/profiles/blacksmith/backups/blacksmith-profile-<UTC>/`, then sets
+each differing key with `hermes -p blacksmith config set` (re-reading it),
+runs `hermes -p blacksmith skills opt-out --remove --yes` once (unmodified
+bundled skills only), and installs `SOUL.md` (0600) and the launcher (0755).
+A key Hermes refuses stops the run; report it instead of forcing it.
 
-Copy the tracked `SOUL.md` into the profile:
+Then confirm the binding:
 
 ```sh
-install -m 600 "$SRC_ROOT/Operations/ProductForge/hermes/blacksmith/SOUL.md" \
-  "$HOME/.hermes/profiles/blacksmith/SOUL.md"
+hermes -p blacksmith skills list     # 8 enabled tracked/external skills, typesafe-ai disabled, 0 builtin
+hermes -p blacksmith tools list      # enabled: terminal, file, skills, todo, clarify
 ```
 
 Check that no profile-local skill in `~/.hermes/profiles/blacksmith/skills/`
-shares a name with a tracked skill (`herdr-core`, `blacksmith-profile`,
-`spec-git`, `productforge-*`). If a duplicate exists, report it to the owner
-before removing it.
+shares a name with a tracked skill; report a duplicate to the owner before
+removing it.
 
-## 5. Install the `~/.local/bin/blacksmith` launcher
+## 4. Verify without attaching
 
-The tracked source is `Operations/ProductForge/hermes/blacksmith/blacksmith`.
-Install it unchanged (it is self-contained and needs only `hc`, `hermes`,
-`git`, `python3` and `sha256sum`):
-
-```sh
-install -d -m 755 "$HOME/.local/bin"
-install -m 755 "$SRC_ROOT/Operations/ProductForge/hermes/blacksmith/blacksmith" \
-  "$HOME/.local/bin/blacksmith"
-bash -n "$HOME/.local/bin/blacksmith"
-cmp -s "$SRC_ROOT/Operations/ProductForge/hermes/blacksmith/blacksmith" \
-  "$HOME/.local/bin/blacksmith"
-```
-
-If a `blacksmith` terminal from the earlier kept-shell launcher exists
-(`hc get blacksmith --json` shows `"keep": true`), confirm with the owner that
-no conversation is in progress, end Hermes there with `/exit`, then
-`hc kill blacksmith; hc rm blacksmith`. Killing a running Hermes instead
-leaves its chat marked open in the gateway for some minutes.
-
-## 6. Verify without attaching
-
-Do **not** invoke `~/.local/bin/blacksmith` during verification (it attaches
-interactively and starts the live `blacksmith` host terminal).
-
-### 6.1 Config, SOUL, launcher, and skills
-
-```sh
-for key in \
-  terminal.backend \
-  terminal.home_mode \
-  terminal.client_env_passthrough \
-  display.busy_input_mode \
-  skills.external_dirs \
-  skills.auto_load; do
-  printf '%s = ' "$key"
-  hermes -p blacksmith config get "$key"
-done
-
-cmp -s "$SRC_ROOT/Operations/ProductForge/hermes/blacksmith/SOUL.md" \
-  "$HOME/.hermes/profiles/blacksmith/SOUL.md"
-test -x "$HOME/.local/bin/blacksmith"
-hermes -p blacksmith skills list
-```
-
-Expected:
-- All six config keys print the exact values from step 3 with no unknown-key
-  warnings.
-- `cmp -s` exits 0 for `SOUL.md` and the launcher; `~/.local/bin/blacksmith` is
-  executable and passes `bash -n`.
-- `hermes -p blacksmith skills list` includes `herdr-core` (from
-  `~/.agents/skills`) and any ProductForge skills currently present under
-  `$AF_ROOT/Operations/ProductForge/.agents/skills`. (If that directory does
-  not exist yet on disk in `$AF_ROOT` before a PR merge, Hermes skips it
-  without error and activates it automatically once merged; note that
-  explicitly in your report.)
-
-### 6.2 Disposable chat probe (OSC 7501 status, role, and `steer` check)
+### Disposable chat probe (OSC 7501 status, role, and `steer` check)
 
 Run a disposable interactive `hermes -p blacksmith chat` pane inside a private
 scratch directory (never a live project repository or State path):
@@ -239,7 +147,18 @@ hc run --bg --name bs-probe --cwd "$SCRATCH_DIR" -- \
    hc ls
    ```
 
-## 7. Starting and entering `blacksmith` (normal user operation)
+If `blacksmith` itself must pick up new settings, the owner (or you, with the
+owner's go-ahead while it is idle) ends it with `/exit` and starts it again
+with `blacksmith up` from the project root; wait until the old terminal is
+`finished` before `up`. Never kill a running Hermes: its chat stays marked
+open in the gateway for minutes.
+
+A resumed session keeps the model it last used, not `model.default`
+("세션에서 모델 복원됨"). After a model change, switch the running session once
+with `/model <model>` (send the characters with `hc keys`, then `enter`; a
+second `enter` may be needed to close the completion menu).
+
+## Starting and entering `blacksmith` (normal user operation)
 
 | Command | Effect |
 |---|---|
@@ -266,13 +185,7 @@ hc run --bg --name bs-probe --cwd "$SCRATCH_DIR" -- \
 
 ## Report
 
-Record verbatim:
-- Whether `blacksmith` was newly created or updated (and the backup directory
-  path if updated),
-- The exact `hermes -p blacksmith config get` outputs for all six keys and
-  `hermes -p blacksmith skills list` findings (including whether
-  `$AF_ROOT/Operations/ProductForge/.agents/skills` existed on disk yet),
-- The disposable `bs-probe` observations (OSC 7501 status, role reply, steer
-  vs redirect confirmation, and `hc kill`/`hc rm` cleanup),
-- Confirmation that other profiles (`default`) were untouched and that bare
-  `~/.local/bin/blacksmith` was not invoked.
+Record: created or updated (and the backup directory), the `check` output
+before and after `apply`, the `skills list` and `tools list` findings, the
+disposable `bs-probe` observations and cleanup, whether `blacksmith` was
+restarted, and that other profiles were untouched.

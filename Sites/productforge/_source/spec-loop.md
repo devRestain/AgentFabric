@@ -14,10 +14,10 @@
 
 | 노드 | 실행 주체 | 역할과 쓰기 범위 | 분기 조건 |
 |---|---|---|---|
-| `draft` → `commit_draft` | `spec_writer` (Gemini 4 Neon) → `commit_spec` | 브리프와 방향 지시를 읽고 `<project>/spec/*.md`를 작성한 뒤 JSON 결과를 기록합니다. 이어서 `commit_spec` Activity가 변경을 커밋합니다. | `needs_human: true` → `finalize`, 그 외 → `find_issues` |
-| `find_issues` | `issue_finder` (Codex, 읽기 전용) | `<project>/spec/`의 모순·빈틈·검증 불가 기준을 찾아 심각도(`high`/`medium`/`low`)와 함께 JSON으로 보고합니다. | `needs_human` 이슈가 1건 이상 → `finalize`, 그 외 → `revise` |
-| `revise` → `commit_revise` | `spec_writer` (Gemini 4 Neon) → `commit_spec` | 지적된 이슈를 반영해 `<project>/spec/*.md`를 고치고, `commit_spec` Activity가 변경을 커밋합니다. | `needs_human: true` → `finalize`, 그 외 → `review` |
-| `review` | `round_reviewer` (Claude Sonnet 5.5, 읽기 전용) | 수정 결과가 높은 심각도 이슈와 해당 레벨 규칙, 모든 방향 지시를 충족했는지 독립 검토합니다. | `needs_human` → `finalize`, `pass` → `finalize`(`ready`), `fail` & `round < budget` → `next_round` → `find_issues`, `fail` & 예산 소진 → `finalize`(`budget_exhausted`) |
+| `draft` → `commit_draft` | `spec_draft_full`(레벨 0·1 전체 초안, Neon xhigh) 또는 `spec_draft_detail`(그 밖, Neon medium) → `commit_spec` | 브리프와 방향 지시를 읽고 `<project>/spec/*.md`를 작성한 뒤 JSON 결과를 기록합니다. 이어서 `commit_spec` Activity가 변경을 커밋합니다. | `needs_human: true` → `finalize`, 그 외 → `find_issues` |
+| `find_issues` | `spec_issue_finder` (GPT-6.2 Sol, 읽기 전용) | `<project>/spec/`의 모순·빈틈·검증 불가 기준을 찾아 심각도(`high`/`medium`/`low`)와 함께 JSON으로 보고합니다. | `needs_human` 이슈가 1건 이상 → `finalize`, 그 외 → `revise` |
+| `revise` → `commit_revise` | 그 라운드의 초안 역할 → `commit_spec` | 지적된 이슈를 반영해 `<project>/spec/*.md`를 고치고, `commit_spec` Activity가 변경을 커밋합니다. | `needs_human: true` → `finalize`, 그 외 → `review` |
+| `review` | `spec_issue_review` (Claude Sonnet 5.5, 읽기 전용) | 수정 결과가 높은 심각도 이슈와 해당 레벨 규칙, 모든 방향 지시를 충족했는지 독립 검토합니다. | `needs_human` → `finalize`, `pass` → `finalize`(`ready`), `fail` & `round < budget` → `next_round` → `find_issues`, `fail` & 예산 소진 → `finalize`(`budget_exhausted`) |
 
 ### 종료 처리와 실패·차단 경로
 
@@ -47,7 +47,7 @@
 명세가 통합되면 `SpecMacroReviewWorkflow`([workflows.py](src/productforge/workflows.py))가 두 단계를 차례로 실행합니다.
 
 1. **스냅숏 해시 계산(`compute_spec_snapshot`)**: `<project>/spec/` 아래 모든 일반 파일을 상대 경로 순으로 정렬해 경로 길이·경로·내용 길이·원본 바이트를 SHA-256으로 해시(`spec_digest`, `sha256:...`)하고 현재 Git HEAD 커밋을 기록합니다([gate.py](src/productforge/gate.py)).
-2. **Opus 거시 검토(`macro_review`)**: `macro_reviewer`(Opus 5.5, 읽기 전용)가 통합된 명세의 파일 간 일관성, 요구사항 완전성, 모순 부재, `AC`/`Verify` 검증 가능성을 검토합니다. 결과 JSON의 `digest` 필드는 입력받은 `spec_digest`와 글자 하나 틀리지 않게 일치해야 합니다.
+2. **Opus 거시 검토(`macro_review`)**: `spec_macro_review`(Opus 5.5, 읽기 전용)가 통합된 명세의 파일 간 일관성, 요구사항 완전성, 모순 부재, `AC`/`Verify` 검증 가능성을 검토합니다. 결과 JSON의 `digest` 필드는 입력받은 `spec_digest`와 글자 하나 틀리지 않게 일치해야 합니다.
 3. **제출 조건 검사(`run_readiness_gate`)**: [gate.py](src/productforge/gate.py)의 `check()`가 아래 4가지 조건을 모두 fail-closed로 검사합니다. 파일 형식 오류, 닫히지 않은 코드 블록, 잘못된 `REQ`/`AC`/`Verify` 문법, 심볼릭 링크도 모두 실패로 처리합니다.
    - 열려 있는 차단 질문(`blocking: true`, `status: open`)이 0건일 것
    - 모든 `REQ-<n>`에 하나 이상의 `AC-<n>-<m>`이 있고, 모든 `AC`에 비어 있지 않은 `Verify:`가 있을 것
@@ -64,9 +64,9 @@
 
 소수의 수용 기준만 바꾸는 Lane 1은 `SpecChangeWorkflow`([workflows.py](src/productforge/workflows.py), [activities.py](src/productforge/activities.py))가 처리합니다. 예산은 `budget=1`로 고정되며 다른 값은 비재시도 오류로 거부합니다.
 
-1. **`apply_change` (`spec_writer`, Neon)**: 사용자가 확정한 `<project>/changes/CR-<n>.md`의 변경분만 관련 요구사항 섹션에 반영하고, CR 파일의 `## Delta`를 채우며 `status: applied`로 바꿉니다. 코드가 전후를 비교해 원래의 `Request`·`Lane`·다른 front matter를 건드렸거나 관련 없는 파일을 신고하면 오류로 막습니다.
+1. **`apply_change` (`spec_draft_detail`, Neon medium)**: 사용자가 확정한 `<project>/changes/CR-<n>.md`의 변경분만 관련 요구사항 섹션에 반영하고, CR 파일의 `## Delta`를 채우며 `status: applied`로 바꿉니다. 코드가 전후를 비교해 원래의 `Request`·`Lane`·다른 front matter를 건드렸거나 관련 없는 파일을 신고하면 오류로 막습니다.
 2. **커밋과 스냅숏**: `commit_spec`으로 커밋한 뒤 `compute_spec_snapshot`으로 정확한 `spec_digest`를 계산합니다.
-3. **`change_review` (`round_reviewer`, Sonnet)**: 적용된 변경분과 인접 섹션, `AC`/`Verify`, 방향 지시 반영 여부를 정확한 `digest` 기준으로 1회 독립 검토합니다. 검토 도중 `spec_digest`가 바뀌면 실패 처리합니다.
+3. **`change_review` (`spec_issue_review`, Sonnet)**: 적용된 변경분과 인접 섹션, `AC`/`Verify`, 방향 지시 반영 여부를 정확한 `digest` 기준으로 1회 독립 검토합니다. 검토 도중 `spec_digest`가 바뀌면 실패 처리합니다.
 4. **`run_readiness_gate`**: 별도의 이슈 탐색 루프나 Opus 거시 검토 없이, `change_review`의 `pass` 판정과 `digest`를 거시 검토 기록 자리에 넣어 제출 조건 검사를 통과하면 `ready_for_pr`로 종료합니다.
 
 ### 경로 2: 범위 제한 라운드와 집중 거시 검토(`focus`)

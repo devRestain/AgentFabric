@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>be713acfaff2f1f4a23f8c1429616dda5b9fab0030d9269fc4ddc7d1cdc02efe</code></p><pre><code>/state version=1
+<p>SHA-256 <code>d15a34df7d5d56015cd8ae4aea118a7088da8656a932a3e73647489f5a7db636</code></p><pre><code>/state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-12-02T08:49:58Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-12-02T09:58:55Z
 /goal phase=history id=FOUNDATION state=complete action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
 /goal phase=history id=SPEC_LOOP state=complete action=&quot;Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal&quot;
 /goal phase=history id=BUILD_LOOP state=complete action=&quot;Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane&quot;
@@ -46,6 +46,8 @@
 /evidence id=E_NOTICE_PROGRESS class=runtime result=pass source=&quot;docs/evidence/2026-11-30-spec-loop.md;config/notice-templates.ko.json&quot; observed=&quot;Deliver live spec round and macro notices with step bars rounds elapsed time and Korean summaries written by the existing provider nodes&quot;
 /evidence id=E_BUILD_LOOP class=runtime result=pass source=&quot;docs/evidence/2026-12-01-flow-and-build.md&quot; observed=&quot;Run a two-task segment on an external target through workers integration checks reviews and macro review to remaining_work with real defects found and a reset resuming after the failed step and judge acceptance by the reviewer alone in a later segment&quot;
 /evidence id=E_BUILD_LANE0 class=runtime result=pass source=&quot;docs/evidence/2026-12-01-flow-and-build.md&quot; observed=&quot;Complete a single-task lane 0 segment without macro review to pass with all fourteen cited criteria met&quot;
+/evidence id=E_EXECUTORS class=runtime result=pass source=&quot;docs/evidence/2026-12-02-executors-and-skills.md;config/executors.json;tests/test_executors.py&quot; observed=&quot;Probe every harness with bound role skills and none other and complete a two-task build segment through agy pi and Claude Code roles to pass&quot;
+/evidence id=E_BLACKSMITH_SETTINGS class=runtime result=pass source=&quot;docs/evidence/2026-12-02-executors-and-skills.md;hermes/blacksmith/config.json;tests/test_blacksmith.py&quot; observed=&quot;Apply the tracked blacksmith settings with backup and observe a clean check eight Manager skills five toolsets and model gpt-6.2-sol&quot;
 /evidence id=E_SPEC_LEVELS class=runtime result=not_run source=&quot;docs/evidence/2026-12-01-flow-and-build.md&quot; observed=&quot;Complete a level 0 round with its level record and derive STEER while no Dialogue steering conversation has run&quot;
 /evidence id=E_CHANGE_LANES class=external_service result=pass source=&quot;docs/evidence/2026-12-01-flow-and-build.md&quot; observed=&quot;Classify four requests with System 1 and run lane 1 changes to needs_human with an INTERVIEW question and to ready_for_pr on the exact digest in a scratch clone&quot;
 /evidence id=E_REAL_PROJECT class=external_service result=not_run source=none observed=&quot;Leave the end-to-end real project unclaimed until the owner chooses one&quot;
@@ -55,7 +57,7 @@
 /evidence id=E_ADOPTION class=deployment result=not_run source=none observed=&quot;Defer operational adoption until owner acceptance&quot;
 /evidence id=E_HOST class=device result=not_run source=none observed=&quot;Defer another physical host until required&quot;
 /evidence id=E_SPECS_REPO class=static result=pass source=&quot;../../Vaults/Specs/AGENTS.md;.agents/skills/spec-git/SKILL.md;docs/evidence/2026-11-30-foundation.md&quot; observed=&quot;Create the local Specs repository with its contract and author the spec-git skill&quot;
-/evidence id=E_BLACKSMITH class=runtime result=pass source=&quot;hermes/blacksmith/SOUL.md;hermes/blacksmith/config.yaml;docs/evidence/2026-11-30-foundation.md&quot; observed=&quot;Install the blacksmith profile and launcher and observe steer input mode and OSC 7501 status in a probe session&quot;
+/evidence id=E_BLACKSMITH class=runtime result=pass source=&quot;hermes/blacksmith/SOUL.md;hermes/blacksmith/config.json;docs/evidence/2026-11-30-foundation.md&quot; observed=&quot;Install the blacksmith profile and launcher and observe steer input mode and OSC 7501 status in a probe session&quot;
 /evidence id=E_TEMPORAL_BINDING class=deployment result=pass source=&quot;config/runtime-binding.json;docs/evidence/2026-11-30-foundation.md&quot; observed=&quot;Observe the registered productforge namespace with 720h retention on Host Temporal and the pinned packages resolving together&quot;
 /evidence id=E_SPECS_REMOTE class=external_service result=pass source=docs/evidence/2026-11-30-foundation.md observed=&quot;Observe the SpecHub remote tracked by main and the active ruleset requiring one approval with stale approval dismissal&quot;
 /blocker id=B_SPECS_REMOTE state=resolved action=&quot;Create the Specs GitHub repository remote upstreams and the main ruleset requiring the human approval&quot; source=user_request
@@ -64,7 +66,7 @@
 /decision id=D_MANAGER state=accepted action=&quot;Use one Hermes profile blacksmith as Manager with modes derived from Vaults/Specs and PR state&quot; source=user_request
 /decision id=D_DURABILITY state=accepted action=&quot;Keep loops retries budgets and waits in Temporal over temporalio-langgraph graphs with only the in-memory checkpointer&quot; source=&quot;user_request;SPEC.md&quot;
 /decision id=D_INTERACTIVE state=accepted action=&quot;Run every provider as an interactive hc pane instead of headless print modes&quot; source=&quot;user_request;docs/evidence/2026-11-30-feasibility.md&quot;
-/decision id=D_ROLES state=accepted action=&quot;Assign Opus 5.5 to interview and macro review Neon to spec writing Codex to issues Sonnet 5.5 to round review and pi-worker to implementation&quot; source=user_request
+/decision id=D_ROLES state=accepted action=&quot;Assign roles per config/executors.json Neon xhigh and medium spec drafts GPT-6.2 Sol issues Sonnet 5.5 issue review Opus 5.5 macro review Hydrogen Neon and GPT-6.2 Sol build tiers Sonnet and Opus build review Opus Dialogue with Claude models in Claude Code&quot; source=&quot;user_request;docs/evidence/2026-12-02-executors-and-skills.md&quot;
 /decision id=D_SYSTEM1 state=accepted action=&quot;Bind System 1 to the TypeSafe System One model Jev through the owner API key without gate authority&quot; source=user_request
 /decision id=D_SPECS_REPO state=accepted action=&quot;Keep specifications in the separate Vaults/Specs repository with direct PRs to main under the spec-git skill and register it in the root repository map&quot; source=user_request
 /decision id=D_APPROVAL state=accepted action=&quot;Let the machine account IridiumScape author branches and PRs and approve only with the human GitHub account&quot; source=user_request
@@ -82,6 +84,9 @@
 /decision id=D_ONE_PROJECT state=accepted action=&quot;Run one project at a time with one named blacksmith session per project&quot; source=user_request
 /decision id=D_STEER state=accepted action=&quot;Run blacksmith with steer input mode and collect children with no-notify panes and hc wait&quot; source=&quot;user_request;docs/evidence/2026-11-30-feasibility.md&quot;
 /decision id=D_BLACKSMITH_ACCESS state=accepted action=&quot;Run blacksmith as the program of its named hc terminal without a kept shell enter it with hc attach and collect child panes by name&quot; source=&quot;user_request;docs/evidence/2026-12-02-blacksmith-access.md&quot;
+/decision id=D_SKILL_BINDING state=accepted action=&quot;Bind each role to its used skills as one injected role brief with harness skill discovery off and its denied skills named as prohibited&quot; source=&quot;user_request;config/executors.json&quot;
+/decision id=D_EXECUTOR_REGISTRY state=accepted action=&quot;Declare harnesses model aliases efforts and role executors as harness model effort in config/executors.json so a new model or harness is a config change&quot; source=&quot;user_request;config/executors.json&quot;
+/decision id=D_BLACKSMITH_SETTINGS state=accepted action=&quot;Keep the blacksmith profile settings with reasons in hermes/blacksmith/config.json applied and checked by productforge.blacksmith&quot; source=&quot;user_request;hermes/blacksmith/config.json&quot;
 /decision id=D_NO_CLI state=accepted action=&quot;Add no user-facing CLI and operate through skills and existing CLIs&quot; source=user_request
 /decision id=D_HOST_PLATFORM state=accepted action=&quot;Select the Host Temporal image platform from the Docker daemon architecture&quot; source=../../Host/temporal/service.py
 /decision id=D_EXOPS_SURFACES state=accepted action=&quot;Expose only read-only static Sites on the private tailnet through the existing Tailscale Serve with no extra login no control ingress and a static ledger-explaining status page and restart the static server after manifest-changing merges&quot; source=user_request

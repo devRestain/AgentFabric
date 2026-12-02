@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/workflows.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>cd6198a18dc339848fb79c3e1a1e1598b09199c9cb90be1fb12959da59e859d8</code></p><pre><code>&quot;&quot;&quot;Temporal Workflow definitions for ProductForge SPEC_LOOP and BUILD_LOOP.&quot;&quot;&quot;
+<p>SHA-256 <code>10dc41bc84b72e36c53f3e8365321d54cb749e0c19a5ecfe7c1cebf51fae9f39</code></p><pre><code>&quot;&quot;&quot;Temporal Workflow definitions for ProductForge SPEC_LOOP and BUILD_LOOP.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -151,7 +151,7 @@ class SpecRoundWorkflow:
 
 @workflow.defn
 class SpecMacroReviewWorkflow:
-    &quot;&quot;&quot;Computes spec_digest, runs macro_reviewer (Opus), and evaluates the readiness gate.&quot;&quot;&quot;
+    &quot;&quot;&quot;Computes spec_digest, runs spec_macro_review, and evaluates the readiness gate.&quot;&quot;&quot;
 
     @workflow.run
     async def run(self, params: SpecMacroReviewInput) -&gt; dict[str, Any]:

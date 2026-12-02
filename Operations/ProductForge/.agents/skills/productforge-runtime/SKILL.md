@@ -68,6 +68,26 @@ This uses the committed frozen lockfile and the Runtimes venv. Do not create
 ad hoc. Missing Makefile/lock/package means not installed/implemented; report
 it instead of filling in code. Stop on failed sync and retain its error.
 
+### Executors and harness files
+
+`config/executors.json` assigns each workflow role its executors
+(`<harness>:<model>:<effort>`) and the skills it uses and must not use. Check
+it, and see whether the generated files on this host are current:
+
+```sh
+"$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors check
+"$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors install
+```
+
+`check` is read-only (exit 1 lists drift). `install` writes each role's brief
+under `Runtimes/productforge/harness/briefs/`, the worker pi profile
+`Runtimes/productforge/harness/pi/` (settings plus an `auth.json` link to
+`~/.pi/agent/auth.json`) and the Antigravity agents
+`~/.gemini/config/agents/pf-<role>.md`. The Worker also writes a role's files
+before each launch, so `install` is only needed to inspect or pre-warm them.
+A changed assignment or skill takes effect at the next pane launch; running
+panes keep their session.
+
 ## 3. Reconcile and start exactly one worker
 
 Inspect `hc ls --json`, then `hc get pf-worker --json` and `hc read pf-worker

@@ -91,6 +91,13 @@ def _level_rules(state: SpecRoundState) -> str:
     return f"## Level {level}\n{rules[level]}\nAssigned requirements: {requirements}. Edit/review only these requirement sections; preserve all other sections.\n"
 
 
+def _writer_role(state: SpecRoundState) -> str:
+    """Whole-project level 0/1 rounds use the full drafter; everything else the detail drafter."""
+    if state.get("level", 2) in (0, 1) and not state.get("requirements"):
+        return "spec_draft_full"
+    return "spec_draft_detail"
+
+
 def _record_body(path: Path) -> str:
     """Text after the flat front matter (already validated by productforge.modes)."""
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -132,7 +139,8 @@ async def run_draft(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Draft spec files under <project>/spec/ using the spec_writer role."""
+    """Draft spec files under <project>/spec/ using the round's writer role."""
+    writer = _writer_role(state)
     wf_id = state["workflow_id"]
     project = validate_project_id(state["project"])
     round_num = state["round"]
@@ -145,7 +153,7 @@ async def run_draft(
 
     prompt = f"""# Task: Draft Specification ({project} / {state["task"]}, Round {round_num})
 
-You are acting as the `spec_writer` in ProductForge's automated `spec_round` workflow.
+You are acting as `{writer}` in ProductForge's automated `spec_round` workflow.
 
 ## Scope and Constraints
 - Worktree: `{worktree}`
@@ -174,11 +182,11 @@ You are acting as the `spec_writer` in ProductForge's automated `spec_round` wor
 
 - List every written file in `"files"` as a path relative to the worktree (for example `"{project}/spec/{state["task"]}.md"`).
 - Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
-- Set `"needs_human": false` and `"questions": []` unless a genuine product ambiguity blocks drafting; if `"needs_human": true`, include at least one question object with `"blocking": true` and `"raised_by": "spec_writer"`.
+- Set `"needs_human": false` and `"questions": []` unless a genuine product ambiguity blocks drafting; if `"needs_human": true`, include at least one question object with `"blocking": true` and `"raised_by": "{writer}"`.
 After writing the spec file(s) and `{result_path}`, stop immediately and reply "Done.".
 """
     res = await run_interactive_node(
-        role="spec_writer",
+        role=writer,
         node="draft",
         prompt=prompt,
         result_path=result_path,
@@ -189,10 +197,10 @@ After writing the spec file(s) and `{result_path}`, stop immediately and reply "
         project=project,
         hc=hc,
     )
-    new_questions = _normalize_questions(res.get("questions", []), "spec_writer")
+    new_questions = _normalize_questions(res.get("questions", []), writer)
     entry = {
         "node": "draft",
-        "role": "spec_writer",
+        "role": writer,
         "round": round_num,
         "pane": make_pane_name(wf_id, "draft", round_num),
         "attempt": _attempt(),
@@ -221,7 +229,7 @@ async def run_find_issues(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Inspect <project>/spec/ for flaws using the issue_finder role."""
+    """Inspect <project>/spec/ for flaws using the spec_issue_finder role."""
     wf_id = state["workflow_id"]
     project = validate_project_id(state["project"])
     round_num = state["round"]
@@ -242,7 +250,7 @@ async def run_find_issues(
 
     prompt = f"""# Task: Find Specification Issues ({project} / {state["task"]}, Round {round_num})
 
-You are acting as the `issue_finder` in ProductForge's automated `spec_round` workflow.
+You are acting as the `spec_issue_finder` in ProductForge's automated `spec_round` workflow.
 
 ## Scope and Constraints
 - Worktree (READ-ONLY): `{worktree}`
@@ -274,7 +282,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
     res = await run_interactive_node(
-        role="issue_finder",
+        role="spec_issue_finder",
         node="find_issues",
         prompt=prompt,
         result_path=result_path,
@@ -291,7 +299,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
             "requirement": str(item["requirement"]),
             "text": str(item["text"]),
             "blocking": True,
-            "raised_by": "issue_finder",
+            "raised_by": "spec_issue_finder",
         }
         for item in issues
         if item.get("needs_human")
@@ -300,7 +308,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
     open_high = sum(1 for item in issues if item.get("severity") == "high")
     entry = {
         "node": "find_issues",
-        "role": "issue_finder",
+        "role": "spec_issue_finder",
         "round": round_num,
         "pane": make_pane_name(wf_id, "find_issues", round_num),
         "attempt": _attempt(),
@@ -331,7 +339,8 @@ async def run_revise(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Revise spec files under <project>/spec/ using the spec_writer role."""
+    """Revise spec files under <project>/spec/ using the round's writer role."""
+    writer = _writer_role(state)
     wf_id = state["workflow_id"]
     project = validate_project_id(state["project"])
     round_num = state["round"]
@@ -343,7 +352,7 @@ async def run_revise(
 
     prompt = f"""# Task: Revise Specification ({project} / {state["task"]}, Round {round_num})
 
-You are acting as the `spec_writer` revising `{worktree}/{project}/spec/` to address the issues below.
+You are acting as `{writer}` revising `{worktree}/{project}/spec/` to address the issues below.
 
 ## Scope and Constraints
 - Worktree: `{worktree}`
@@ -371,11 +380,11 @@ You are acting as the `spec_writer` revising `{worktree}/{project}/spec/` to add
 
 - List modified files in `"files"` relative to the worktree, and list addressed issue IDs in `"addressed"`.
 - Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters, for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs. Only summary changes language; keep existing language rules for spec text, issue texts, and file contents.
-- Set `"needs_human": false` and `"questions": []` unless human input is strictly required; if `"needs_human": true`, include at least one question with `"blocking": true` and `"raised_by": "spec_writer"`.
+- Set `"needs_human": false` and `"questions": []` unless human input is strictly required; if `"needs_human": true`, include at least one question with `"blocking": true` and `"raised_by": "{writer}"`.
 After writing the updated spec file(s) and `{result_path}`, stop immediately and reply "Done.".
 """
     res = await run_interactive_node(
-        role="spec_writer",
+        role=writer,
         node="revise",
         prompt=prompt,
         result_path=result_path,
@@ -386,7 +395,7 @@ After writing the updated spec file(s) and `{result_path}`, stop immediately and
         project=project,
         hc=hc,
     )
-    new_questions = _normalize_questions(res.get("questions", []), "spec_writer")
+    new_questions = _normalize_questions(res.get("questions", []), writer)
     addressed = list(res["addressed"])
     addressed_set = set(addressed)
     remaining_high = sum(
@@ -397,7 +406,7 @@ After writing the updated spec file(s) and `{result_path}`, stop immediately and
     merged_files = sorted(set([*state.get("files", []), *res["files"]]))
     entry = {
         "node": "revise",
-        "role": "spec_writer",
+        "role": writer,
         "round": round_num,
         "pane": make_pane_name(wf_id, "revise", round_num),
         "attempt": _attempt(),
@@ -429,7 +438,7 @@ async def run_review(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Review revised spec files and return pass/fail verdict via round_reviewer."""
+    """Review revised spec files and return pass/fail verdict via spec_issue_review."""
     wf_id = state["workflow_id"]
     project = validate_project_id(state["project"])
     round_num = state["round"]
@@ -443,7 +452,7 @@ async def run_review(
 
     prompt = f"""# Task: Round Specification Review ({project} / {state["task"]}, Round {round_num} of {state["budget"]})
 
-You are acting as the `round_reviewer` reviewing `{worktree}/{project}/spec/` after revision.
+You are acting as the `spec_issue_review` reviewing `{worktree}/{project}/spec/` after revision.
 
 ## Scope and Constraints
 - Worktree (READ-ONLY): `{worktree}`
@@ -483,7 +492,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
     res = await run_interactive_node(
-        role="round_reviewer",
+        role="spec_issue_review",
         node="review",
         prompt=prompt,
         result_path=result_path,
@@ -500,7 +509,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         res = {**res, "verdict": "fail"}
     open_high = sum(1 for f in findings if f.get("severity") == "high")
     needs_human = bool(res["needs_human"])
-    new_questions = _normalize_questions(res.get("questions", []), "round_reviewer")
+    new_questions = _normalize_questions(res.get("questions", []), "spec_issue_review")
     if needs_human and not new_questions:
         if findings:
             new_questions = [
@@ -508,7 +517,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
                     "requirement": str(f["requirement"]),
                     "text": str(f["text"]),
                     "blocking": True,
-                    "raised_by": "round_reviewer",
+                    "raised_by": "spec_issue_review",
                 }
                 for f in findings
             ]
@@ -518,12 +527,12 @@ After writing `{result_path}`, stop immediately and reply "Done.".
                     "requirement": (state["requirements"][0] if state["requirements"] else "REQ-1"),
                     "text": str(res["summary"]),
                     "blocking": True,
-                    "raised_by": "round_reviewer",
+                    "raised_by": "spec_issue_review",
                 }
             ]
     entry = {
         "node": "review",
-        "role": "round_reviewer",
+        "role": "spec_issue_review",
         "round": round_num,
         "pane": make_pane_name(wf_id, "review", round_num),
         "attempt": _attempt(),
@@ -603,7 +612,7 @@ async def run_macro_review(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Run the interactive macro_reviewer (Opus) pane against the exact integrated digest."""
+    """Run the interactive spec_macro_review (Opus) pane against the exact integrated digest."""
     project = validate_project_id(params.project)
     worktree = Path(params.worktree)
     r_dir = state_run_dir(params.workflow_id, root=root)
@@ -612,7 +621,7 @@ async def run_macro_review(
 
     prompt = f"""# Task: Macro Specification Review ({project})
 
-You are acting as the `macro_reviewer` reviewing the integrated specification set for `{project}`.
+You are acting as the `spec_macro_review` reviewing the integrated specification set for `{project}`.
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
@@ -639,7 +648,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
     return await run_interactive_node(
-        role="macro_reviewer",
+        role="spec_macro_review",
         node="macro_review",
         prompt=prompt,
         result_path=result_path,
@@ -655,7 +664,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
 
 @activity.defn(name="macro_review")
 async def macro_review_activity(params: MacroReviewActivityInput) -> dict[str, Any]:
-    """Temporal Activity entrypoint for running the interactive macro_reviewer pane."""
+    """Temporal Activity entrypoint for running the interactive spec_macro_review pane."""
     return await run_macro_review(params)
 
 
@@ -703,7 +712,7 @@ async def run_apply_change(
     res_dir = state_results_dir(params.workflow_id, root=root)
     result_path = res_dir / "apply_change_r1.json"
     prompt = f"""# Task: Apply lane-1 change {params.change} ({project})
-You are the spec_writer. Apply only this confirmed delta once; no issue loop.
+You are `spec_draft_detail`. Apply only this confirmed delta once; no issue loop.
 Worktree: `{worktree}`. Related requirements: {before['requirements']}.
 Edit ONLY related requirement sections in `{project}/spec/*.md` and `{project}/changes/{params.change}.md`.
 In the CR preserve Request, Lane and all front matter except status; fill `## Delta` and set `status: applied`.
@@ -725,7 +734,7 @@ Set summary to Korean (한국어), 1–2 short sentences, at most 200 characters
 The JSON result is the only permitted write outside the paths above. Stop after writing it.
 """
     result = await run_interactive_node(
-        role="spec_writer", node="apply_change", prompt=prompt, result_path=result_path,
+        role="spec_draft_detail", node="apply_change", prompt=prompt, result_path=result_path,
         workflow_id=params.workflow_id, round_num=1, cwd=worktree,
         run_dir=state_run_dir(params.workflow_id, root=root), project=project, hc=hc,
     )
@@ -742,7 +751,7 @@ The JSON result is the only permitted write outside the paths above. Stop after 
     allowed_cr = f"{project}/changes/{params.change}.md"
     if any(not (name.startswith(f"{project}/spec/") or name == allowed_cr) for name in result["files"]):
         raise ValueError("apply_change declared an unrelated file")
-    return {**result, "questions": _normalize_questions(result["questions"], "spec_writer")}
+    return {**result, "questions": _normalize_questions(result["questions"], "spec_draft_detail")}
 
 
 @activity.defn(name="apply_change")
@@ -765,7 +774,7 @@ async def run_change_review(
     steering, directives = _steering_context(worktree, project)
     result_path = state_results_dir(params.workflow_id, root=root) / "change_review_r1.json"
     prompt = f"""# Task: Review lane-1 change {params.change} ({project})
-You are the round_reviewer, independently reviewing this applied delta once.
+You are `spec_issue_review`, independently reviewing this applied delta once.
 Worktree (READ-ONLY): `{worktree}`. Commit: `{params.commit}`.
 Exact spec digest: `{params.digest}`. Related requirements: {fields['requirements']}.
 Review the CR's Request/Delta against related spec sections and their neighbors, all affected AC/Verify methods, and preserved behavior.
@@ -787,7 +796,7 @@ Set summary to Korean (한국어), 1–2 short sentences, at most 200 characters
 The result is your only write. Stop after writing it.
 """
     result = await run_interactive_node(
-        role="round_reviewer", node="change_review", prompt=prompt, result_path=result_path,
+        role="spec_issue_review", node="change_review", prompt=prompt, result_path=result_path,
         workflow_id=params.workflow_id, round_num=1, cwd=worktree,
         run_dir=state_run_dir(params.workflow_id, root=root), project=project,
         expected_digest=params.digest, hc=hc,
@@ -800,7 +809,7 @@ The result is your only write. Stop after writing it.
             "severity": "high", "requirement": fields["requirements"],
             "text": "Spec digest changed during review",
         }]}
-    return {**result, "questions": _normalize_questions(result.get("questions", []), "round_reviewer")}
+    return {**result, "questions": _normalize_questions(result.get("questions", []), "spec_issue_review")}
 
 
 @activity.defn(name="change_review")

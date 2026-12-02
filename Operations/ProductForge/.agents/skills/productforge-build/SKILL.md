@@ -30,8 +30,15 @@ spec edits or spec approval cycle is needed. A missing criterion or spec
 defect leaves lane 0 through `needs_spec`, never by inventing acceptance.
 Other lanes enter BUILD only after their spec changes have human approval.
 For a larger build, partition into scoped tasks with explicit dependencies;
-avoid concurrent writers to the same file. Choose only registered interactive
-`pi-worker-*` executors, with effort appropriate to the task.
+avoid concurrent writers to the same file.
+
+Give each task a build role from `config/executors.json` by difficulty:
+`build_light` (small, well-bounded change), `build_standard` (ordinary task)
+or `build_complex` (design-heavy, cross-cutting or risky). A role with two
+executors alternates them over its tasks in plan order; set the task's
+optional `"harness"` (`antigravity` or `pi`) only to pin one, for example when
+one provider is out of quota. Complex tasks get the complex reviewer
+automatically; never name reviewers or provider commands in a plan.
 
 ## 2. Prepare the target and persist dispatch data
 
@@ -63,7 +70,7 @@ with segment 1. Example shape (replace placeholders before validation):
  "max_parallel":1,"path":["bin"],"check":"make test",
  "tasks":[{"id":"T1","goal":"Fix the behavior defined by the cited criterion",
  "req":["REQ-3"],"ac":["AC-3-1"],"scope":["src/x/","tests/test_x.py"],
- "executor":"pi-worker-high","depends_on":[],"check":"make test"}]}
+ "executor":"build_standard","depends_on":[],"check":"make test"}]}
 ```
 
 Lane is 0–3, segment positive and parallelism 1–4. Task IDs are unique
@@ -79,7 +86,8 @@ PLAN_FILE="$R/States/Operations/productforge/plans/$PROJECT/s$SEGMENT.json"
 "$PY" -m productforge.plan check "$PLAN_FILE"
 ```
 
-Stop on validation errors. Ensure the runtime through `productforge-runtime`;
+The check prints each task's role and the harness it will run on. Stop on
+validation errors. Ensure the runtime through `productforge-runtime`;
 missing plan module or registered `BuildSegmentWorkflow` is a blocker, not
 permission to emulate it. Retain one input JSON file under this workflow's
 `States/Operations/productforge/runs/<workflow_id>/prompts/` with exactly:

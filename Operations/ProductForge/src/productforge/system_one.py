@@ -21,7 +21,8 @@ from typing import Any
 
 from typesafe_sdk import AsyncTypeSafeClient, TypeSafeAPIError
 
-from productforge.config import ExecutorSpec, load_executors, repo_root
+from productforge.config import repo_root
+from productforge.executors import ApiRole, api_role
 
 
 class SystemOneError(RuntimeError):
@@ -38,13 +39,10 @@ def _error_summary(error: BaseException) -> str:
     return name
 
 
-def _executor() -> ExecutorSpec:
+def _executor() -> ApiRole:
     try:
-        spec = load_executors()["system1"]
-        if (
-            spec.provider != "typesafe" or spec.mode != "api"
-            or not spec.model or not spec.credential
-        ):
+        spec = api_role("system1")
+        if spec.api != "typesafe":
             raise ValueError
         return spec
     except Exception as error:

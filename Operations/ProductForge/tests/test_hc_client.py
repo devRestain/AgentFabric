@@ -148,7 +148,7 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
         }
     )
     out = await run_interactive_node(
-        "issue_finder",
+        "spec_issue_finder",
         "find_issues",
         "prompt body",
         res_path,
@@ -210,7 +210,7 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
         on_wait=on_wait,
     )
     out = await run_interactive_node(
-        "round_reviewer",
+        "spec_issue_review",
         "review",
         "review prompt",
         res_path,
@@ -273,7 +273,7 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
         on_send=on_send,
     )
     out = await run_interactive_node(
-        "round_reviewer",
+        "spec_issue_review",
         "review",
         "full prompt contents",
         res_path,
@@ -323,7 +323,7 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
     )
     with pytest.raises(RuntimeError, match="failed schema validation after corrective prompt"):
         await run_interactive_node(
-            "issue_finder",
+            "spec_issue_finder",
             "find_issues",
             "prompt",
             res_path,
@@ -354,7 +354,7 @@ async def test_non_trust_blocked_prompt_fails_without_pressing_keys(
     )
     with pytest.raises(RuntimeError, match="blocked on non-trust prompt"):
         await run_interactive_node(
-            "spec_writer",
+            "spec_draft_detail",
             "draft",
             "prompt",
             res_path,
