@@ -37,15 +37,18 @@
 <th>맡은 일</th>
 </tr></thead><tbody>
 <tr><td>관리자(Manager)</td><td>Hermes profile <code>blacksmith</code></td><td>명세 저장소와 PR 상태를 보고 현재 모드를 판정하고, 그래프 시작·배치 계획 작성·worktree와 창 운영·결과 보고를 맡습니다. 제품 코드, 명세 본문, 승인은 직접 쓰지 않으며 명세 내용도 논의하지 않습니다.</td></tr>
-<tr><td>대화 창(Dialogue)</td><td>Claude Opus 5.5 (<code>claude</code> interactive 창)</td><td>막힌 질문이 있을 때 사용자와 직접 인터뷰해 결정(<code>ADR</code>)을 기록하고, 명세 단계가 끝날 때마다 초안을 한국어로 설명해 사용자의 방향 지시(<code>steering</code>)를 원문 그대로 기록합니다.</td></tr>
-<tr><td>명세 작성자(Spec writer)</td><td>Gemini 4 Neon (<code>agy</code> interactive 창)</td><td>명세 초안 작성, 지적 사항 수정, 경로 1의 작은 명세 변경(delta) 반영을 맡습니다.</td></tr>
-<tr><td>문제 탐색자(Issue finder)</td><td>Codex (<code>codex</code> interactive 창)</td><td>초안에서 모순, 빠진 흐름, 검증할 수 없는 기준을 찾습니다.</td></tr>
-<tr><td>라운드 검토자(Atomic reviewer)</td><td>Claude Sonnet 5.5 (<code>claude</code> interactive 창)</td><td>매 라운드의 명세 수정 결과, 경로 1 변경 결과, 구현 루프의 작업별 결과를 독립 검토합니다.</td></tr>
-<tr><td>거시 검토자(Macro reviewer)</td><td>Claude Opus 5.5 (<code>claude</code> interactive 창)</td><td>통합된 명세 전체(경로 2에서는 변경 구간과 인접 구간)와 통합된 구현 결과를 검토합니다.</td></tr>
-<tr><td>구현자(Implementer)</td><td><code>pi-worker</code> 변형(<code>low</code>·<code>medium</code>·<code>high</code>, <code>pi</code> interactive 창)</td><td>배치 계획에 따라 각자의 작업 worktree에서 구현을 수행합니다.</td></tr>
+<tr><td>대화 창(<code>dialogue</code>)</td><td>Claude Code, Opus 5.5 high</td><td>막힌 질문이 있을 때 사용자와 직접 인터뷰해 결정(<code>ADR</code>)을 기록하고, 명세 단계가 끝날 때마다 초안을 한국어로 설명해 사용자의 방향 지시(<code>steering</code>)를 원문 그대로 기록합니다.</td></tr>
+<tr><td>기획 전체 초안(<code>spec_draft_full</code>)</td><td>Antigravity <code>agy</code>, Gemini 4 Neon xhigh</td><td>레벨 0·1 라운드에서 프로젝트 전체 초안을 쓰고 고칩니다.</td></tr>
+<tr><td>기획 세부 초안(<code>spec_draft_detail</code>)</td><td>Antigravity <code>agy</code>, Gemini 4 Neon medium</td><td>레벨 2와 요구사항 일부만 맡은 라운드의 초안·수정, 경로 1의 작은 명세 변경(delta) 반영을 맡습니다.</td></tr>
+<tr><td>기획 이슈 발견(<code>spec_issue_finder</code>)</td><td><code>pi</code>, GPT-6.2 Sol high</td><td>초안에서 모순, 빠진 흐름, 검증할 수 없는 기준을 찾습니다.</td></tr>
+<tr><td>기획 이슈 해결 검토(<code>spec_issue_review</code>)</td><td>Claude Code, Sonnet 5.5 high</td><td>라운드마다 지적이 해결됐는지, 경로 1 변경이 맞게 들어갔는지 검토합니다.</td></tr>
+<tr><td>기획 전체 검토(<code>spec_macro_review</code>)</td><td>Claude Code, Opus 5.5 high</td><td>통합된 명세 전체(경로 2에서는 변경 구간과 인접 구간)를 정확한 <code>digest</code> 기준으로 검토합니다.</td></tr>
+<tr><td>구현(<code>build_light</code>·<code>build_standard</code>·<code>build_complex</code>)</td><td>경량: Hydrogen high / 일반: Neon medium 또는 GPT-6.2 Sol high / 고도: Neon xhigh 또는 GPT-6.2 Sol xhigh</td><td>배치 계획이 작업마다 난이도를 정하고, 각자의 작업 worktree에서 구현합니다. 일반 역할은 통합 충돌 해결도 맡습니다.</td></tr>
+<tr><td>구현 검토(<code>build_review_light</code>·<code>build_review_complex</code>)</td><td>Claude Code, Sonnet 5.5 high / Opus 5.5 high</td><td>경량: 경량·일반 작업 검토와 인수 기준 판정. 고도: 고도 작업 검토와 작업이 여럿인 구간의 통합 검토.</td></tr>
 <tr><td>System 1</td><td>TypeSafe System One 모델 Jev(<code>jev-1.14.0</code>, API 호출)</td><td>blacksmith가 변경 요청의 경로를 제안할 때만 쓰는 <strong>도구</strong>입니다. 정형 질문에 확률로 답하고, 코드가 그 답을 제안으로 바꾸며, 사용자가 확정합니다. 그래프 안에서 돌지 않고 통과(gate)를 결정하지 않습니다.</td></tr>
 <tr><td>승인자(Approver)</td><td>사용자의 사람 GitHub 계정</td><td>명세 PR과 구현 PR을 최종 승인하고 병합합니다. 기계 계정 <code>IridiumScape</code>는 브랜치와 PR 작성만 맡고 절대 승인하지 않습니다.</td></tr>
 </tbody></table></div>
+<p>배정과 skill 고정 방법은 <a class="wikilink" href="runtime.html">실행 구조</a>의 &quot;역할 배정과 skill 고정&quot;에 있습니다.</p>
 <h2 id="아이디어에서-승인된-명세-검증된-구현까지">아이디어에서 승인된 명세, 검증된 구현까지<a class="anchor" href="#아이디어에서-승인된-명세-검증된-구현까지" aria-label="이 제목 링크">#</a></h2>
 <p>ProductForge의 흐름은 <strong>명세 작성과 사람 승인</strong>을 거친 뒤에만 <strong>구현</strong>으로 넘어가도록 나뉘어 있습니다.</p>
 <ol>
@@ -72,7 +75,7 @@
 <li><a class="wikilink" href="scenario.html">사용 시나리오</a>: 사용자가 어디서 무엇을 하면 되는지 예시로 보는 사용 시나리오</li>
 <li><a class="wikilink" href="flow.html">모드와 흐름</a>: 6개 모드의 파생 우선순위, 명세 레벨 0~2와 방향 지시 기록, 변경 경로 0~3과 System 1 분류 절차</li>
 <li><a class="wikilink" href="spec-loop.html">명세 루프</a>: <code>spec_round</code> 그래프의 노드와 분기, 단계별·방향 지시 검증, 거시 검토와 제출 조건 검사, 경로 1(<code>SpecChangeWorkflow</code>)·경로 2 처리, 한국어 알림 구조</li>
-<li><a class="wikilink" href="build-loop.html">구현 루프</a>: 배치 계획(<code>DispatchPlan</code>) 기반 <code>build_segment</code> 구현 루프, <code>pi-worker</code> 실행·통합·점검·검토·인수 기준 평가</li>
+<li><a class="wikilink" href="build-loop.html">구현 루프</a>: 배치 계획(<code>DispatchPlan</code>) 기반 <code>build_segment</code> 구현 루프, 난이도별 구현자 실행·통합·점검·검토·인수 기준 평가</li>
 <li><a class="wikilink" href="runtime.html">실행 구조</a>: Host Temporal, <code>temporalio-langgraph</code>, <code>hc</code> interactive 창 운영과 재접속 복구, 저장소·State·알림 경계</li>
 <li><a class="wikilink" href="status.html">현재 상태</a>: 구현 완료 항목, 실제 관찰된 실행 기록, 미실행 항목과 상태 원장(<code>PROJECT_STATE.md</code>) 안내</li>
 </ul>
@@ -80,22 +83,23 @@
 <p>이 위키는 아래 공개 근거 파일만 참조합니다. 사람용 요약은 <a class="repo" href="../source/README.md.html">README.md</a>, 동작 계약은 <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, 소유권과 작업 규칙은 <a class="repo" href="../source/AGENTS.md.html">AGENTS.md</a>, 진행·수락 기준·증거의 유일한 원장은 <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>입니다.</p>
 <div class="table-wrap"><table class="sources">
 <thead><tr><th>문서</th><th>경로</th><th>SHA-256</th></tr></thead><tbody>
-<tr><td>README</td><td><a class="repo" href="../source/README.md.html"><code>README.md</code></a></td><td><code>8380fd97f976889e</code></td></tr>
-<tr><td>동작 명세</td><td><a class="repo" href="../source/SPEC.md.html"><code>SPEC.md</code></a></td><td><code>a303b0c5d2d260fe</code></td></tr>
-<tr><td>작업 지침</td><td><a class="repo" href="../source/AGENTS.md.html"><code>AGENTS.md</code></a></td><td><code>2c9c00c5bf651363</code></td></tr>
-<tr><td>상태 원장</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>be713acfaff2f1f4</code></td></tr>
+<tr><td>README</td><td><a class="repo" href="../source/README.md.html"><code>README.md</code></a></td><td><code>5ed8f672b8e68d3e</code></td></tr>
+<tr><td>동작 명세</td><td><a class="repo" href="../source/SPEC.md.html"><code>SPEC.md</code></a></td><td><code>6e8489f5fc081faf</code></td></tr>
+<tr><td>작업 지침</td><td><a class="repo" href="../source/AGENTS.md.html"><code>AGENTS.md</code></a></td><td><code>e9629f36f72077ac</code></td></tr>
+<tr><td>상태 원장</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>d15a34df7d5d5601</code></td></tr>
 <tr><td>사전 실험 결과</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-feasibility.md.html"><code>docs/evidence/2026-11-30-feasibility.md</code></a></td><td><code>3f3ff254613ebd4a</code></td></tr>
 <tr><td>기반 준비 결과</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-foundation.md.html"><code>docs/evidence/2026-11-30-foundation.md</code></a></td><td><code>c29c48dba2d4b886</code></td></tr>
 <tr><td>실행 환경 고정값</td><td><a class="repo" href="../source/config/runtime-binding.json.html"><code>config/runtime-binding.json</code></a></td><td><code>9d3cd6a2b845335e</code></td></tr>
 <tr><td>명세 루프 첫 실행</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html"><code>docs/evidence/2026-11-30-spec-loop.md</code></a></td><td><code>1cca07521cb3abc7</code></td></tr>
 <tr><td>경로 확장과 구현 루프 실행 기록</td><td><a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html"><code>docs/evidence/2026-12-01-flow-and-build.md</code></a></td><td><code>63b69ffacc047606</code></td></tr>
-<tr><td>역할별 실행기</td><td><a class="repo" href="../source/config/executors.json.html"><code>config/executors.json</code></a></td><td><code>0be51e862bcf1861</code></td></tr>
+<tr><td>역할별 실행기</td><td><a class="repo" href="../source/config/executors.json.html"><code>config/executors.json</code></a></td><td><code>b5a4d56bc2990a0c</code></td></tr>
 <tr><td>알림 문구</td><td><a class="repo" href="../source/config/notice-templates.ko.json.html"><code>config/notice-templates.ko.json</code></a></td><td><code>1152126e8cef7ac3</code></td></tr>
 <tr><td>blacksmith 접근 방식</td><td><a class="repo" href="../source/docs/evidence/2026-12-02-blacksmith-access.md.html"><code>docs/evidence/2026-12-02-blacksmith-access.md</code></a></td><td><code>f3f12aa1d0069ec6</code></td></tr>
+<tr><td>역할 배정·skill 고정·blacksmith 설정 기록</td><td><a class="repo" href="../source/docs/evidence/2026-12-02-executors-and-skills.md.html"><code>docs/evidence/2026-12-02-executors-and-skills.md</code></a></td><td><code>0e7e60f8b66ef222</code></td></tr>
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="scenario.html">사용 시나리오</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>aef40d7ca435583f</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>d66c964ec022b937</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

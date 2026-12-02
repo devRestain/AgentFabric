@@ -95,6 +95,10 @@
       "ACCESS": {
         "path": "docs/evidence/2026-12-02-blacksmith-access.md",
         "title": "blacksmith 접근 방식"
+      },
+      "EXECUTOR_SKILLS": {
+        "path": "docs/evidence/2026-12-02-executors-and-skills.md",
+        "title": "역할 배정·skill 고정·blacksmith 설정 기록"
       }
     },
     "diagrams": [
@@ -135,6 +139,9 @@
     "src/productforge/schemas.py",
     "src/productforge/models.py",
     "src/productforge/config.py",
-    "docs/evidence/2026-12-02-blacksmith-access.md"
+    "docs/evidence/2026-12-02-blacksmith-access.md",
+    "src/productforge/executors.py",
+    "hermes/blacksmith/config.json",
+    "docs/evidence/2026-12-02-executors-and-skills.md"
   ]
 }

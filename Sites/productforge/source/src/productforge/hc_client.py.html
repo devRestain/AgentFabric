@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/hc_client.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>025719d4088a30e2e98a3ac71dbc0045969a55f6f1a5d0faa5280d235ee4bb3f</code></p><pre><code>&quot;&quot;&quot;Interactive herdr-core (hc) client and reconcile-before-launch node runner.&quot;&quot;&quot;
+<p>SHA-256 <code>41e1f4f6f0e8addc8227a317b977b1c08b8d086f5e44897275eeed53878ff545</code></p><pre><code>&quot;&quot;&quot;Interactive herdr-core (hc) client and reconcile-before-launch node runner.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from typing import Any
 
 from temporalio import activity
 
-from productforge.config import get_executor_command
+from productforge import executors as pf_executors
 from productforge.schemas import load_and_validate_result
 
 logger = logging.getLogger(&quot;productforge.hc_client&quot;)
@@ -127,6 +127,7 @@ def append_launch_log(
     command: list[str],
     cwd: Path,
     address: str | None = None,
+    executor: str | None = None,
 ) -&gt; None:
     &quot;&quot;&quot;Append one JSONL record whenever a provider pane is launched.&quot;&quot;&quot;
     entry = {
@@ -137,6 +138,7 @@ def append_launch_log(
         &quot;node&quot;: node,
         &quot;round&quot;: round_num,
         &quot;role&quot;: role,
+        &quot;executor&quot;: executor,
         &quot;command&quot;: command,
         &quot;cwd&quot;: str(cwd),
         &quot;address&quot;: address,
@@ -184,6 +186,10 @@ class HcClient:
                 return None
             raise RuntimeError(f&quot;hc get {pane} failed (exit={code}): {err or out}&quot;)
         return self._parse_json_maybe(out)
+
+    async def prepare_launch(self, launch: pf_executors.Launch) -&gt; None:
+        &quot;&quot;&quot;Write the role brief and harness files a launch needs (idempotent).&quot;&quot;&quot;
+        pf_executors.materialize(launch)
 
     async def run_bg(
         self, name: str, cwd: Path, command: list[str]
@@ -538,6 +544,7 @@ async def run_interactive_node(
     expected_digest: str | None = None,
     hc: HcClient | None = None,
     command: list[str] | None = None,
+    harness: str | None = None,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
 ) -&gt; dict[str, Any]:
@@ -554,7 +561,8 @@ async def run_interactive_node(
     5. Validate result JSON against node schema; send at most ONE corrective prompt on invalid output.
     6. `hc kill` + `hc rm` the pane after a valid result.
     &quot;&quot;&quot;
-    resolved_cmd = list(command) if command is not None else get_executor_command(role)
+    launch = None if command is not None else pf_executors.resolve(role, harness)
+    resolved_cmd = list(command) if command is not None else list(launch.argv)
     hc_client = hc or HcClient()
     attempt = _activity_attempt()
 
@@ -618,6 +626,8 @@ async def run_interactive_node(
         )
         # Clear any stale invalid result file from an earlier failed attempt before fresh launch.
         result_p.unlink(missing_ok=True)
+        if launch is not None:
+            await hc_client.prepare_launch(launch)
         launch_res = await hc_client.run_bg(pane, cwd_p, resolved_cmd)
         append_launch_log(
             launch_log,
@@ -630,6 +640,7 @@ async def run_interactive_node(
             command=resolved_cmd,
             cwd=cwd_p,
             address=launch_res.get(&quot;address&quot;),
+            executor=launch.executor if launch is not None else None,
         )
         launched_now = True
         info = await _wait_for_pane_ready(
