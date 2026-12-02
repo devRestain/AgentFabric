@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>f79334f4d662827a62fc3e74ab4ca3b9b107993811eeb8153341d8b996e78de6</code></p><pre><code>/state version=1
+<p>SHA-256 <code>a423f79c33a317d12f19911959dbb8d06373a3983d3bbc5fe56d6c6afa854348</code></p><pre><code>/state version=1
 /project id=knowledgeos
 /status value=complete
-/checkpoint revision=c7cc244366e550aa6ca4fda7c93e4fef16739af7 dirty=true updated=2026-12-02T08:22:16Z
+/checkpoint revision=cd71ad1b885aaa30ea503ee2f4786e91a0a08f20 dirty=true updated=2026-12-02T12:11:25Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action=&quot;Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups&quot;
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action=&quot;Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets&quot;
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action=&quot;Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core&quot;
@@ -149,6 +149,10 @@
 /decision id=D_OWNER_LAUNCHAGENT state=accepted action=&quot;Run the Owner as an on demand LaunchAgent started and stopped from the Obsidian Thin Client&quot; source=user_request
 /decision id=D_NOTICE_NO_FAILURE_REASON state=accepted action=&quot;Keep notice records without delivery failure reasons&quot; source=user_request
 /decision id=D_CAPABILITIES_TOP_LEVEL state=accepted action=&quot;Use docs/CAPABILITIES.md as the top-level implementation criterion and preserve Core contracts and schemas unchanged&quot; source=user_request
+/decision id=D_SPECHUB_BASELINE state=accepted action=&quot;Use blacksmith to prepare the whole KnowledgeOS baseline from the existing specs and a fixed source revision with code and tests as evidence resolve conflicts with the owner and require human approval and merge in SpecHub before switching authority&quot; source=&quot;user_request;AGENTS.md;docs/CAPABILITIES.md;docs/CAPABILITY_TRACE.md;USER_FEATURE_SPEC.md;OBSIDIAN_VAULT_BLUEPRINT.md&quot;
+/decision id=D_SPECHUB_CAPABILITY_SYNC state=accepted action=&quot;Make SpecHub the sole product behavior and acceptance authority after adoption and retain docs/CAPABILITIES.md as the committed projection of the exact adopted Specs commit with stable local capability and acceptance IDs mapped to SpecHub while KnowledgeOS owns the implementation trace and wiki&quot; source=user_request
+/decision id=D_SPECHUB_ADOPTION_ORDER state=accepted action=&quot;Keep current spec authority until a separate behavior-preserving adoption updates KnowledgeOS rules and adds deterministic projection and source drift verification without GitHub access for routine tests or wiki builds&quot; source=user_request
+/decision id=D_SPECHUB_CHANGE_DELIVERY state=accepted action=&quot;Adopt a changed Specs commit only with the matching code tests trace and regenerated wiki in the same verified AgentFabric PR after human spec approval and merge and leave the existing pin unchanged for fixes against existing acceptance criteria&quot; source=user_request
 /decision id=D_C9_PENDING_CLASSIFICATION state=accepted action=&quot;Preserve ordinary TeamReview proposals as local source events and emit Candidates only for independently evidenced eligible events without automatic promotion&quot; source=user_request
 /decision id=D_COMPACT_SIDEBAR state=accepted action=&quot;Expose existing Thin Client commands through one native sidebar with four short primary buttons contextual proposal decisions power and more without document lists or management features&quot; source=user_request
 /decision id=D_SIDEBAR_INLINE state=accepted action=&quot;Use four sidebar navigation buttons with inline forms search results preview decisions and feedback instead of popup menus or dialogs while retaining palette commands&quot; source=user_request
