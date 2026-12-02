@@ -17,14 +17,18 @@ ProductForge는 한 모델에 모든 일을 맡기지 않고 역할을 고정해
 | 역할 | 실행기 | 맡은 일 |
 |---|---|---|
 | 관리자(Manager) | Hermes profile `blacksmith` | 명세 저장소와 PR 상태를 보고 현재 모드를 판정하고, 그래프 시작·배치 계획 작성·worktree와 창 운영·결과 보고를 맡습니다. 제품 코드, 명세 본문, 승인은 직접 쓰지 않으며 명세 내용도 논의하지 않습니다. |
-| 대화 창(Dialogue) | Claude Opus 5.5 (`claude` interactive 창) | 막힌 질문이 있을 때 사용자와 직접 인터뷰해 결정(`ADR`)을 기록하고, 명세 단계가 끝날 때마다 초안을 한국어로 설명해 사용자의 방향 지시(`steering`)를 원문 그대로 기록합니다. |
-| 명세 작성자(Spec writer) | Gemini 4 Neon (`agy` interactive 창) | 명세 초안 작성, 지적 사항 수정, 경로 1의 작은 명세 변경(delta) 반영을 맡습니다. |
-| 문제 탐색자(Issue finder) | Codex (`codex` interactive 창) | 초안에서 모순, 빠진 흐름, 검증할 수 없는 기준을 찾습니다. |
-| 라운드 검토자(Atomic reviewer) | Claude Sonnet 5.5 (`claude` interactive 창) | 매 라운드의 명세 수정 결과, 경로 1 변경 결과, 구현 루프의 작업별 결과를 독립 검토합니다. |
-| 거시 검토자(Macro reviewer) | Claude Opus 5.5 (`claude` interactive 창) | 통합된 명세 전체(경로 2에서는 변경 구간과 인접 구간)와 통합된 구현 결과를 검토합니다. |
-| 구현자(Implementer) | `pi-worker` 변형(`low`·`medium`·`high`, `pi` interactive 창) | 배치 계획에 따라 각자의 작업 worktree에서 구현을 수행합니다. |
+| 대화 창(`dialogue`) | Claude Code, Opus 5.5 high | 막힌 질문이 있을 때 사용자와 직접 인터뷰해 결정(`ADR`)을 기록하고, 명세 단계가 끝날 때마다 초안을 한국어로 설명해 사용자의 방향 지시(`steering`)를 원문 그대로 기록합니다. |
+| 기획 전체 초안(`spec_draft_full`) | Antigravity `agy`, Gemini 4 Neon xhigh | 레벨 0·1 라운드에서 프로젝트 전체 초안을 쓰고 고칩니다. |
+| 기획 세부 초안(`spec_draft_detail`) | Antigravity `agy`, Gemini 4 Neon medium | 레벨 2와 요구사항 일부만 맡은 라운드의 초안·수정, 경로 1의 작은 명세 변경(delta) 반영을 맡습니다. |
+| 기획 이슈 발견(`spec_issue_finder`) | `pi`, GPT-6.2 Sol high | 초안에서 모순, 빠진 흐름, 검증할 수 없는 기준을 찾습니다. |
+| 기획 이슈 해결 검토(`spec_issue_review`) | Claude Code, Sonnet 5.5 high | 라운드마다 지적이 해결됐는지, 경로 1 변경이 맞게 들어갔는지 검토합니다. |
+| 기획 전체 검토(`spec_macro_review`) | Claude Code, Opus 5.5 high | 통합된 명세 전체(경로 2에서는 변경 구간과 인접 구간)를 정확한 `digest` 기준으로 검토합니다. |
+| 구현(`build_light`·`build_standard`·`build_complex`) | 경량: Hydrogen high / 일반: Neon medium 또는 GPT-6.2 Sol high / 고도: Neon xhigh 또는 GPT-6.2 Sol xhigh | 배치 계획이 작업마다 난이도를 정하고, 각자의 작업 worktree에서 구현합니다. 일반 역할은 통합 충돌 해결도 맡습니다. |
+| 구현 검토(`build_review_light`·`build_review_complex`) | Claude Code, Sonnet 5.5 high / Opus 5.5 high | 경량: 경량·일반 작업 검토와 인수 기준 판정. 고도: 고도 작업 검토와 작업이 여럿인 구간의 통합 검토. |
 | System 1 | TypeSafe System One 모델 Jev(`jev-1.14.0`, API 호출) | blacksmith가 변경 요청의 경로를 제안할 때만 쓰는 **도구**입니다. 정형 질문에 확률로 답하고, 코드가 그 답을 제안으로 바꾸며, 사용자가 확정합니다. 그래프 안에서 돌지 않고 통과(gate)를 결정하지 않습니다. |
 | 승인자(Approver) | 사용자의 사람 GitHub 계정 | 명세 PR과 구현 PR을 최종 승인하고 병합합니다. 기계 계정 `IridiumScape`는 브랜치와 PR 작성만 맡고 절대 승인하지 않습니다. |
+
+배정과 skill 고정 방법은 [[runtime]]의 "역할 배정과 skill 고정"에 있습니다.
 
 ## 아이디어에서 승인된 명세, 검증된 구현까지
 
@@ -51,7 +55,7 @@ ProductForge는 별도의 사용자용 CLI나 웹 콘솔, Discord 조작 버튼�
 - [[scenario]]: 사용자가 어디서 무엇을 하면 되는지 예시로 보는 사용 시나리오
 - [[flow]]: 6개 모드의 파생 우선순위, 명세 레벨 0~2와 방향 지시 기록, 변경 경로 0~3과 System 1 분류 절차
 - [[spec-loop]]: `spec_round` 그래프의 노드와 분기, 단계별·방향 지시 검증, 거시 검토와 제출 조건 검사, 경로 1(`SpecChangeWorkflow`)·경로 2 처리, 한국어 알림 구조
-- [[build-loop]]: 배치 계획(`DispatchPlan`) 기반 `build_segment` 구현 루프, `pi-worker` 실행·통합·점검·검토·인수 기준 평가
+- [[build-loop]]: 배치 계획(`DispatchPlan`) 기반 `build_segment` 구현 루프, 난이도별 구현자 실행·통합·점검·검토·인수 기준 평가
 - [[runtime]]: Host Temporal, `temporalio-langgraph`, `hc` interactive 창 운영과 재접속 복구, 저장소·State·알림 경계
 - [[status]]: 구현 완료 항목, 실제 관찰된 실행 기록, 미실행 항목과 상태 원장(`PROJECT_STATE.md`) 안내
 

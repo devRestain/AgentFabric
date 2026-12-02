@@ -49,15 +49,15 @@
 <p>위 그림은 <code>BuildSegmentWorkflow</code>가 실행하는 <code>build_segment</code> 그래프의 7단계와 종료 분기를 보여 줍니다(<a class="repo" href="../source/src/productforge/build_graph.py.html">build_graph.py</a>, <a class="repo" href="../source/src/productforge/build_activities.py.html">build_activities.py</a>). 작업이 2개 이상이면 6단계(거시 검토 포함), 작업이 1개뿐이면 5단계(거시 검토 생략)로 진행 막대가 계산됩니다.</p>
 <ol>
 <li><strong><code>prepare</code> (준비·고정)</strong>: <code>DispatchPlan</code>과 대상 저장소 정보(<code>target</code>)를 다시 검증하고, <code>git show</code>로 불변 커밋 <code>Specs@&lt;sha&gt;</code>에서 인용된 인수 기준을 직접 읽습니다(<a class="repo" href="../source/src/productforge/acceptance.py.html">acceptance.py</a>). 통합 worktree가 기대한 브랜치에 있는지 확인한 뒤 기준 커밋(<code>base_commit</code>)을 기록합니다. 계획·대상·인수 기준에 오류가 있으면 재시도 없이 즉시 실패합니다.</li>
-<li><strong><code>workers</code> (작업자 실행)</strong>: 워크플로가 <code>ready_tasks</code>로 의존성이 끝난 작업을 <code>max_parallel</code> 한도 안에서 결정적으로 골라 <code>run_worker_task</code> Activity를 병렬로 실행합니다. 각 작업은 전용 브랜치와 작업 worktree를 받아 지정된 <code>pi-worker-*</code> 대화형 창에서 코드를 작성하고 점검 명령을 돌린 뒤 커밋합니다. 종료 후 <code>verify_task_branch</code>가 실제 커밋 존재 여부와 허용 <code>scope</code> 밖 파일 수정 여부를 검사합니다. 작업 중 하나라도 <code>needs_spec</code>을 반환하면 새 작업을 더 띄우지 않고 종료 분기(<code>route</code>)로 이동합니다.</li>
-<li><strong><code>integrate</code> (통합)</strong>: 완료된 작업 브랜치들을 의존 순서(위상 정렬)대로 통합 worktree에 <code>--no-ff</code> 병합합니다. 충돌이 나면 병합 진행 상태를 유지한 채 <code>pi-worker-medium</code> 창을 띄워 충돌을 해결하게 합니다. 해결할 수 없거나 병합이 깨끗하게 끝나지 않으면 <code>git merge --abort</code>로 되돌리고 <code>remaining_work</code>로 종료합니다. 충돌 해결 중 명세 모순이 발견되면 병합을 중단하고 <code>needs_spec</code>으로 분기합니다.</li>
+<li><strong><code>workers</code> (작업자 실행)</strong>: 워크플로가 <code>ready_tasks</code>로 의존성이 끝난 작업을 <code>max_parallel</code> 한도 안에서 결정적으로 골라 <code>run_worker_task</code> Activity를 병렬로 실행합니다. 각 작업은 전용 브랜치와 작업 worktree를 받아 계획이 정한 구현 역할(<code>build_light</code>·<code>build_standard</code>·<code>build_complex</code>)의 대화형 창에서 코드를 작성하고 점검 명령을 돌린 뒤 커밋합니다. 종료 후 <code>verify_task_branch</code>가 실제 커밋 존재 여부와 허용 <code>scope</code> 밖 파일 수정 여부를 검사합니다. 작업 중 하나라도 <code>needs_spec</code>을 반환하면 새 작업을 더 띄우지 않고 종료 분기(<code>route</code>)로 이동합니다.</li>
+<li><strong><code>integrate</code> (통합)</strong>: 완료된 작업 브랜치들을 의존 순서(위상 정렬)대로 통합 worktree에 <code>--no-ff</code> 병합합니다. 충돌이 나면 병합 진행 상태를 유지한 채 <code>build_standard</code> 창을 띄워 충돌을 해결하게 합니다. 해결할 수 없거나 병합이 깨끗하게 끝나지 않으면 <code>git merge --abort</code>로 되돌리고 <code>remaining_work</code>로 종료합니다. 충돌 해결 중 명세 모순이 발견되면 병합을 중단하고 <code>needs_spec</code>으로 분기합니다.</li>
 <li><strong><code>checks</code> (통합 점검)</strong>: 통합 worktree에서 각 작업의 <code>check</code> 명령과 계획 전체의 <code>check</code> 명령을 순서대로 실행합니다. 계획의 <code>path</code> 항목은 worktree 내부 상대 경로만 허용되어 <code>PATH</code> 앞에 붙으며, 명령마다 120초 제한이 적용됩니다.</li>
-<li><strong><code>review</code> (작업별 검토)</strong>: Sonnet 5.5(<code>round_reviewer</code>)가 작업마다 통합 worktree(읽기 전용)와 저장된 <code>.patch</code> diff, 점검 결과, 범위·커밋 위반 기록을 검토해 <code>pass</code> 또는 <code>fail</code>과 구체적 지적(<code>findings</code>)을 냅니다. 명세 결함이 보이면 <code>needs_spec</code>으로 중단합니다.</li>
-<li><strong><code>macro_review</code> (거시 검토 — 단일 작업 시 생략)</strong>: 작업이 2개 이상일 때만 Opus 5.5(<code>macro_reviewer</code>)가 <code>base_commit..integration_head</code> 전체 통합 diff와 작업별 요약·점검 결과를 보고 작업 간 일관성과 회귀를 검토합니다. <strong>계획에 작업이 1개뿐이면 작업별 검토가 이미 전체 변경을 다루므로 이 단계를 건너뛰고 바로 <code>eval</code>로 이동합니다.</strong></li>
+<li><strong><code>review</code> (작업별 검토)</strong>: 작업마다 Sonnet 5.5(<code>build_review_light</code>, 고도 작업이면 Opus 5.5 <code>build_review_complex</code>)가 통합 worktree(읽기 전용)와 저장된 <code>.patch</code> diff, 점검 결과, 범위·커밋 위반 기록을 검토해 <code>pass</code> 또는 <code>fail</code>과 구체적 지적(<code>findings</code>)을 냅니다. 명세 결함이 보이면 <code>needs_spec</code>으로 중단합니다.</li>
+<li><strong><code>macro_review</code> (거시 검토 — 단일 작업 시 생략)</strong>: 작업이 2개 이상일 때만 Opus 5.5(<code>build_review_complex</code>)가 <code>base_commit..integration_head</code> 전체 통합 diff와 작업별 요약·점검 결과를 보고 작업 간 일관성과 회귀를 검토합니다. <strong>계획에 작업이 1개뿐이면 작업별 검토가 이미 전체 변경을 다루므로 이 단계를 건너뛰고 바로 <code>eval</code>로 이동합니다.</strong></li>
 <li><strong><code>eval</code> (인수 기준 평가)</strong>: 인용된 모든 <code>AC</code>를 증거에 연결합니다.
 <ul>
 <li>먼저 <code>evaluate_acceptance</code> Activity가 코드로 각 명령형 <code>AC</code>의 검증 명령을 통합 worktree에서 실행합니다(120초 제한, 시간 초과 시 프로세스 그룹 종료). 실행 결과와 출력 끝부분은 <code>States/Operations/productforge/runs/&lt;workflow_id&gt;/evidence/&lt;AC&gt;.json</code>에 저장합니다(<a class="repo" href="../source/src/productforge/evaluation.py.html">evaluation.py</a>).</li>
-<li>그다음 <code>run_eval_review</code> Activity가 Sonnet 5.5 창을 열어, 인용된 <strong>모든</strong> <code>AC</code>를 요구사항 본문·기대 결과·증거 파일을 보고 <code>met</code>/<code>unmet</code>(또는 <code>needs_spec</code>)으로 판정합니다. 기록된 증거만으로 기대 결과의 일부(예: 한 줄에 이어 붙인 명령들의 중간 종료 코드)를 확인할 수 없으면 검증 명령을 통합 worktree에서 다시 실행할 수 있고, 실행한 내용을 남깁니다.</li>
+<li>그다음 <code>run_eval_review</code> Activity가 Sonnet 5.5(<code>build_review_light</code>) 창을 열어, 인용된 <strong>모든</strong> <code>AC</code>를 요구사항 본문·기대 결과·증거 파일을 보고 <code>met</code>/<code>unmet</code>(또는 <code>needs_spec</code>)으로 판정합니다. 기록된 증거만으로 기대 결과의 일부(예: 한 줄에 이어 붙인 명령들의 중간 종료 코드)를 확인할 수 없으면 검증 명령을 통합 worktree에서 다시 실행할 수 있고, 실행한 내용을 남깁니다.</li>
 <li>System 1(TypeSafe Jev)은 이 단계에 쓰지 않습니다. 대상 프로그램의 출력은 외부 판정 서비스로 보내지 않습니다.</li>
 </ul></li>
 <li><strong><code>route</code> (종료 판정)</strong>: 워크플로가 결정적으로 최종 상태를 정합니다.
@@ -87,7 +87,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="runtime.html">실행 구조</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>aef40d7ca435583f</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>d66c964ec022b937</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

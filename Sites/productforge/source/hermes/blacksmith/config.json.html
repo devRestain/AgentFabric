@@ -1,0 +1,34 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>hermes/blacksmith/config.json · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>hermes/blacksmith/config.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>8098db847aece48a1754a85bbe46af959bc337a511c475896873baf0f86325d7</code></p><pre><code>{
+  &quot;profile&quot;: &quot;blacksmith&quot;,
+  &quot;bundled_skills&quot;: &quot;opt-out&quot;,
+  &quot;settings&quot;: [
+    {&quot;key&quot;: &quot;model.provider&quot;, &quot;value&quot;: &quot;openai-codex&quot;, &quot;why&quot;: &quot;ChatGPT subscription route shared with the pi workers.&quot;},
+    {&quot;key&quot;: &quot;model.default&quot;, &quot;value&quot;: &quot;gpt-6.2-sol&quot;, &quot;why&quot;: &quot;Newest Sol model, the same family the GPT workers use.&quot;},
+    {&quot;key&quot;: &quot;agent.reasoning_effort&quot;, &quot;value&quot;: &quot;high&quot;, &quot;why&quot;: &quot;Dispatch plans, lane proposals and PR handling are costly to get wrong.&quot;},
+    {&quot;key&quot;: &quot;agent.clarify_timeout&quot;, &quot;value&quot;: 0, &quot;why&quot;: &quot;Never continue on its own while waiting for the owner&#x27;s confirmation (default 90 s).&quot;},
+    {&quot;key&quot;: &quot;agent.disabled_toolsets&quot;, &quot;value&quot;: [&quot;web&quot;, &quot;browser&quot;, &quot;code_execution&quot;, &quot;vision&quot;, &quot;image_gen&quot;, &quot;tts&quot;, &quot;memory&quot;, &quot;session_search&quot;, &quot;connections&quot;, &quot;delegation&quot;, &quot;cronjob&quot;, &quot;computer_use&quot;], &quot;why&quot;: &quot;The Manager needs only terminal, file, skills, todo and clarify; providers run as hc panes, never Hermes subagents.&quot;},
+    {&quot;key&quot;: &quot;terminal.backend&quot;, &quot;value&quot;: &quot;local&quot;, &quot;why&quot;: &quot;Run hc, git, gh and temporal on this host.&quot;},
+    {&quot;key&quot;: &quot;terminal.home_mode&quot;, &quot;value&quot;: &quot;real&quot;, &quot;why&quot;: &quot;Tools see the real HOME, so git, gh, ssh, hc and provider CLIs find their configuration.&quot;},
+    {&quot;key&quot;: &quot;terminal.client_env_passthrough&quot;, &quot;value&quot;: [&quot;HC_SCOPE&quot;, &quot;HC_TERMINAL_ID&quot;, &quot;HC_TERMINAL_SOCKET&quot;, &quot;HC_SESSION&quot;, &quot;HC_SOCKET&quot;], &quot;why&quot;: &quot;hc commands run from tools reach the same hc server and scope as the blacksmith terminal.&quot;},
+    {&quot;key&quot;: &quot;display.busy_input_mode&quot;, &quot;value&quot;: &quot;steer&quot;, &quot;why&quot;: &quot;Owner messages during a tool call steer the turn instead of interrupting it.&quot;},
+    {&quot;key&quot;: &quot;display.language&quot;, &quot;value&quot;: &quot;ko&quot;, &quot;why&quot;: &quot;Static messages such as approval prompts in Korean.&quot;},
+    {&quot;key&quot;: &quot;timezone&quot;, &quot;value&quot;: &quot;Asia/Seoul&quot;, &quot;why&quot;: &quot;Owner time zone, stated explicitly.&quot;},
+    {&quot;key&quot;: &quot;skills.external_dirs&quot;, &quot;value&quot;: [&quot;{AF_ROOT}/Operations/ProductForge/.agents/skills&quot;, &quot;~/.agents/skills&quot;], &quot;why&quot;: &quot;Tracked Manager skills and herdr-core, mounted read-only from the live checkout.&quot;},
+    {&quot;key&quot;: &quot;skills.auto_load&quot;, &quot;value&quot;: [&quot;herdr-core&quot;, &quot;productforge-mode&quot;], &quot;why&quot;: &quot;Always loaded: hc rules and the mode router every request starts from.&quot;},
+    {&quot;key&quot;: &quot;skills.disabled&quot;, &quot;value&quot;: [&quot;typesafe-ai&quot;], &quot;why&quot;: &quot;Developer craft for TypeSafe code; the Manager uses only the lanes CLI.&quot;},
+    {&quot;key&quot;: &quot;skills.project_discovery&quot;, &quot;value&quot;: false, &quot;why&quot;: &quot;No scan of the project root&#x27;s skills; a target&#x27;s Git procedure (such as branch-flow) is read by path only when productforge-build calls for it.&quot;},
+    {&quot;key&quot;: &quot;skills.index_desc_limit&quot;, &quot;value&quot;: 600, &quot;why&quot;: &quot;The Manager skills&#x27; routing descriptions are longer than the default 60 characters.&quot;},
+    {&quot;key&quot;: &quot;skills.write_approval&quot;, &quot;value&quot;: true, &quot;why&quot;: &quot;Any skill change by the Manager waits for owner approval; tracked skills change only through Git.&quot;},
+    {&quot;key&quot;: &quot;memory.memory_enabled&quot;, &quot;value&quot;: false, &quot;why&quot;: &quot;State comes from Specs, PRs and State files, never from remembered notes.&quot;},
+    {&quot;key&quot;: &quot;memory.user_profile_enabled&quot;, &quot;value&quot;: false, &quot;why&quot;: &quot;Same reason; owner preferences live in SOUL.md.&quot;},
+    {&quot;key&quot;: &quot;auxiliary.background_review.enabled&quot;, &quot;value&quot;: false, &quot;why&quot;: &quot;No background self-improvement fork that writes memory or patches skills.&quot;},
+    {&quot;key&quot;: &quot;curator.enabled&quot;, &quot;value&quot;: false, &quot;why&quot;: &quot;No background skill maintenance.&quot;},
+    {&quot;key&quot;: &quot;approvals.deny&quot;, &quot;value&quot;: [&quot;*git push*--force*&quot;, &quot;*git push* -f*&quot;, &quot;*git add -A*&quot;, &quot;*git add --all*&quot;, &quot;*git add .&quot;, &quot;*git add . *&quot;, &quot;*gh pr merge*&quot;], &quot;why&quot;: &quot;Owner rules as hard blocks: never force-push, never stage everything, the owner merges PRs.&quot;}
+  ]
+}</code></pre></main></body></html>

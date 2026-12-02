@@ -34,8 +34,20 @@
 <li><strong>실행 위치</strong>: Manager는 <code>hc run --bg --no-notify --outlive-parent --name pf-worker --cwd &lt;repo_root&gt;</code>로 기계당 하나의 <code>pf-worker</code> 터미널을 띄웁니다(<code>productforge-runtime</code> skill). 시작 전에는 <code>hc ls</code>, <code>hc get pf-worker</code>, <code>temporal task-queue describe</code>로 기존 Worker와 폴러 상태를 먼저 확인해 중복 실행을 막습니다.</li>
 <li><strong>등록 대상</strong>: <code>create_worker</code>는 네 가지 Workflow(<code>SpecRoundWorkflow</code>, <code>SpecMacroReviewWorkflow</code>, <code>SpecChangeWorkflow</code>, <code>BuildSegmentWorkflow</code>), 두 가지 LangGraph 토폴로지(<code>spec_round</code>, <code>build_segment</code>), 그리고 알림·명세 커밋·거시 검토·제출 조건 검사·구현 작업·검토·인수 기준 평가 Activity를 등록합니다. 로그는 <code>States/Operations/productforge/worker.log</code>에 남습니다.</li>
 </ul>
+<h2 id="역할-배정과-skill-고정">역할 배정과 skill 고정<a class="anchor" href="#역할-배정과-skill-고정" aria-label="이 제목 링크">#</a></h2>
+<p>어떤 역할을 어떤 harness·모델·effort가 맡는지와 각 역할이 쓰는 skill은 <a class="repo" href="../source/config/executors.json.html">config/executors.json</a> 한 곳에만 있습니다(<a class="repo" href="../source/src/productforge/executors.py.html">executors.py</a>).</p>
+<ul>
+<li><strong>harness</strong>: CLI 하나를 띄우는 방법입니다. 명령 틀(<code>{model}</code>, <code>{effort}</code>, <code>{brief}</code> 등의 자리), 모델 별칭, 허용 effort, 띄우기 전에 써 둘 파일을 적습니다. 지금은 <code>antigravity</code>(<code>agy</code>), <code>pi</code>, <code>claude</code>(Claude Code) 세 가지입니다.</li>
+<li><strong>역할</strong>: 실행자를 <code>&lt;harness&gt;:&lt;모델 별칭&gt;:&lt;effort&gt;</code>로 적고(예: <code>pi:gpt-6.2-sol:high</code>), 반드시 쓰는 skill(<code>use</code>)과 쓰지 않는 skill(<code>deny</code>)을 적습니다. 실행자가 둘인 구현 역할은 계획 안의 작업마다 번갈아 쓰고, 작업에 <code>harness</code>를 적으면 그쪽으로 고정합니다.</li>
+<li><strong>새 모델·새 harness</strong>: 새 모델은 별칭 한 줄, 새 harness는 항목 하나(필요하면 템플릿 파일 하나)를 더하면 되고 코드는 바꾸지 않습니다. 잘못된 별칭·effort·skill 이름은 불러올 때 바로 거부합니다.</li>
+<li><strong>skill 고정</strong>: 역할의 skill(<code>worker-skills/</code>)을 금지 목록과 함께 역할 안내문 하나로 묶어 system prompt에 넣고, harness 자체의 skill 탐색은 끕니다(<code>pi --no-skills</code>, Claude Code <code>--disable-slash-commands</code>, Antigravity는 기본 구성을 뺀 전용 agent). 그래서 worker는 자기 역할의 skill만 가지며, 저장소의 <code>branch-flow</code> 같은 skill은 읽지도 따르지도 않습니다.</li>
+<li><strong>Claude 모델은 Claude Code로</strong>: pi로 Anthropic 구독을 쓰면 요금제 한도가 아니라 추가 사용량(토큰당 과금)으로 청구된다는 경고가 떠서, Sonnet·Opus 역할은 Claude Code로 돌립니다(MCP 없음, 사용자 설정만, 도구 6가지).</li>
+<li><strong>pi worker 전용 설정</strong>: <code>Runtimes/productforge/harness/pi</code>(프로젝트 신뢰 안 함, 기본 도구만, 확장·MCP 없음, 로그인은 사용자 pi 로그인에 연결).</li>
+<li><strong>확인 명령</strong>: <code>python -m productforge.executors check</code>(검사만), <code>install</code>(생성 파일 쓰기), <code>argv &lt;역할&gt;</code>(명령 출력).</li>
+</ul>
+<p>blacksmith 자신의 설정(모델 <code>gpt-6.2-sol</code>, reasoning high, 쓰는 도구 5가지, 항상 불러오는 skill, 기억·자동 skill 수정 끄기, 강제 push 같은 명령 차단)은 이유와 함께 <a class="repo" href="../source/hermes/blacksmith/config.json.html">hermes/blacksmith/config.json</a>에 있고 <code>python -m productforge.blacksmith check|apply</code>로 확인·적용합니다.</p>
 <h2 id="hc-대화형-창과-재실행-전-대조reconcile-before-launch"><code>hc</code> 대화형 창과 재실행 전 대조(reconcile-before-launch)<a class="anchor" href="#hc-대화형-창과-재실행-전-대조reconcile-before-launch" aria-label="이 제목 링크">#</a></h2>
-<p>ProductForge는 headless 출력 모드 대신 모든 모델 역할(Neon <code>agy</code>, Codex <code>codex</code>, Sonnet·Opus <code>claude</code>, 구현자 <code>pi-worker-*</code>)을 <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>에 등록된 명령으로 대화형 <code>hc</code> 창에 띄워 실행합니다(<a class="repo" href="../source/src/productforge/hc_client.py.html">hc_client.py</a>).</p>
+<p>ProductForge는 headless 출력 모드 대신 모든 모델 역할을 <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>가 만든 명령으로 대화형 <code>hc</code> 창에 띄워 실행합니다(<a class="repo" href="../source/src/productforge/hc_client.py.html">hc_client.py</a>). 창을 띄우기 직전에 그 역할의 안내문과 harness 파일을 먼저 씁니다.</p>
 <ol>
 <li><strong>결정적 창 이름</strong>: <code>(workflow_id, node, round)</code> 조합에서 최대 32자(<code>[a-z0-9_-]</code>)의 결정적 창 이름을 만듭니다(길거나 특수문자가 있으면 SHA-256 앞 8자리로 축약).</li>
 <li><strong>프롬프트 파일 기록</strong>: 전체 지시문은 <code>States/Operations/productforge/runs/&lt;workflow_id&gt;/prompts/&lt;node&gt;_r&lt;round&gt;.md</code>에 파일로 저장합니다.</li>
@@ -104,7 +116,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="build-loop.html">구현 루프</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>aef40d7ca435583f</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>d66c964ec022b937</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
