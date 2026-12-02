@@ -163,9 +163,11 @@ Give the interviewer this grill-with-docs style instruction in the brief:
 
 ## 2. Open or reattach the interactive Opus pane
 
-Read the `interviewer` registry entry; it must select the interactive Opus
-executor `claude --dangerously-skip-permissions --model opus` (Opus 5.5).
-Do not replace it with Sonnet, a headless print invocation or a Hermes child.
+Take the command from the `dialogue` role of `config/executors.json`
+(interactive Claude Opus 5.5 with only the `pf-dialogue` skill bound; slash
+commands are disabled in that pane). Never type a provider command yourself,
+and never replace it with another model, a headless print invocation or a
+Hermes child.
 Use a deterministic retained interview-pane name with at most 32
 `[a-z0-9_-]` characters. Inspect `hc ls`, `hc get` and existing results before
 launching: reattach to this interview if live, adopt its proven completed
@@ -173,10 +175,14 @@ records if finished, and stop on an unrelated occupant. A fresh interview
 gets a fresh provider session; never reuse the macro reviewer's session.
 
 ```sh
+PY="$R/Runtimes/productforge/.venv/bin/python"   # R: live AgentFabric root
+eval "set -- $("$PY" -m productforge.executors argv dialogue --shell)"
 hc run --bg --no-notify --outlive-parent --name "$INTERVIEW_PANE" \
-  --cwd "$PW" -- claude --dangerously-skip-permissions --model opus \
+  --cwd "$PW" -- "$@" \
   'Read <absolute interview brief> and begin the direct user interview.'
 ```
+
+`argv` also writes the role brief the command injects; stop if it fails.
 
 Use a brief path safely quoted as data, not shell-expanded user text. The
 first prompt is only the one-line file trigger. Check `first_message.sent`
@@ -237,8 +243,9 @@ user turn or retained user statement and the source question. A later spec
 writer will cite the ADR from the spec; neither Opus interviewer nor Manager
 edits normative spec text during this step.
 
-The interviewer explicitly stages/commits only its assigned Q/ADR files using
-`spec-git`'s conventional subject/body format in `$PW`; it never pushes.
+The interviewer explicitly stages/commits only its assigned Q/ADR files in
+`$PW`; it never pushes. It cannot load `spec-git`, so the brief spells out the
+exact `git add -- <paths>` and the commit subject/body in `spec-git`'s format.
 The Manager checks the diff, exact metadata, provenance, ADR links and clean
 checkout. If evidence of a claimed human answer is missing, report it as
 unverified and return it for clarification, rather than manufacturing it.

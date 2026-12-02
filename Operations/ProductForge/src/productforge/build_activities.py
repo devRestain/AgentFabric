@@ -291,13 +291,18 @@ async def prepare_node(state: BuildSegmentState) -> dict[str, Any]:
     return await run_prepare(state)
 
 
+def task_reviewer(task: dict[str, Any]) -> str:
+    """Complex tasks get the complex reviewer; light and standard tasks the light one."""
+    return "build_review_complex" if task.get("executor") == "build_complex" else "build_review_light"
+
+
 async def run_worker_task(
     params: RunWorkerTaskInput,
     *,
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Create/reconcile the task worktree, run its pi-worker pane, and verify branch commits/scope."""
+    """Create/reconcile the task worktree, run its build-role pane, and verify branch commits/scope."""
     project = validate_project_id(params.project)
     task = params.task
     task_id = str(task["id"])
@@ -406,6 +411,7 @@ After committing and writing `{result_path}`, stop immediately and reply "Done."
 
     res = await run_interactive_node(
         role=executor,
+        harness=task.get("harness"),
         node=node_name,
         prompt=prompt,
         result_path=result_path,
@@ -442,6 +448,7 @@ After committing and writing `{result_path}`, stop immediately and reply "Done."
     return {
         "task_id": task_id,
         "executor": executor,
+        "harness": task.get("harness"),
         "branch": branch,
         "worktree": str(task_worktree.resolve()),
         "base_commit": params.base_commit,
@@ -462,7 +469,7 @@ After committing and writing `{result_path}`, stop immediately and reply "Done."
 
 @activity.defn(name="run_worker_task")
 async def run_worker_task_activity(params: RunWorkerTaskInput) -> dict[str, Any]:
-    """Temporal Activity entrypoint for running one task worktree + pi-worker pane."""
+    """Temporal Activity entrypoint for running one task worktree + build-role pane."""
     return await run_worker_task(params)
 
 
@@ -472,7 +479,7 @@ async def run_integrate(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Merge task branches in dependency order (--no-ff); resolve conflicts via pi-worker-medium."""
+    """Merge task branches in dependency order (--no-ff); resolve conflicts via build_standard."""
     wf_id = state["workflow_id"]
     project = validate_project_id(state["project"])
     segment = int(state["segment"])
@@ -508,7 +515,7 @@ async def run_integrate(
             )
             continue
 
-        # Merge conflict: leave the merge in progress and launch pi-worker-medium (node `integrate`).
+        # Merge conflict: leave the merge in progress and launch build_standard (node `integrate`).
         conflicts += 1
         conflicted_files = list(merge_res["conflicted_files"])
         result_path = res_dir / f"integrate_r{idx}.json"
@@ -516,7 +523,7 @@ async def run_integrate(
 
         prompt = f"""# Task: Resolve Merge Conflict ({project}, Segment {segment}, Task {tid})
 
-You are acting as `pi-worker-medium` resolving a Git merge conflict during ProductForge's `integrate` step.
+You are acting as `build_standard` resolving a Git merge conflict during ProductForge's `integrate` step.
 
 ## Workspace State
 - Integration worktree (cwd): `{integration_wt}`
@@ -549,7 +556,7 @@ After resolving/committing (or concluding unresolved) and writing `{result_path}
 """
 
         res = await run_interactive_node(
-            role="pi-worker-medium",
+            role="build_standard",
             node="integrate",
             prompt=prompt,
             result_path=result_path,
@@ -561,7 +568,7 @@ After resolving/committing (or concluding unresolved) and writing `{result_path}
             hc=hc,
         )
         last_summary = str(res["summary"])
-        new_questions = _normalize_questions(res.get("questions", []), "pi-worker-medium")
+        new_questions = _normalize_questions(res.get("questions", []), "build_standard")
 
         if res["needs_spec"]:
             await abort_merge(integration_wt)
@@ -726,9 +733,10 @@ async def run_task_review(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Run Sonnet (`round_reviewer`) to review one task's diff against criteria and scope."""
+    """Review one task's diff against criteria and scope (complex tasks get the complex reviewer)."""
     project = validate_project_id(params.project)
     task = params.task
+    reviewer = task_reviewer(task)
     task_id = str(task["id"])
     integration_wt = Path(params.integration_worktree)
     r_dir = state_run_dir(params.workflow_id, root=root)
@@ -758,7 +766,7 @@ async def run_task_review(
     )
     prompt = f"""# Task: Build Task Review ({project}, Segment {params.segment}, Task {task_id})
 
-You are acting as `round_reviewer` (Sonnet) reviewing task `{task_id}` against its acceptance criteria and allowed scope.
+You are acting as `{reviewer}` reviewing task `{task_id}` against its acceptance criteria and allowed scope.
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{integration_wt}`
@@ -802,12 +810,12 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 
 - {_KOREAN_SUMMARY_RULE}
 - Use `"verdict": "pass"` ONLY when the implementation satisfies its criteria and scope without high-severity defects; otherwise use `"verdict": "fail"` with concrete `"findings"`.
-- Set `"needs_spec": false` and `"questions": []` unless a specification defect or ambiguity blocks judging correctness (if true, include at least one blocking question with `"raised_by": "round_reviewer"`).
+- Set `"needs_spec": false` and `"questions": []` unless a specification defect or ambiguity blocks judging correctness (if true, include at least one blocking question with `"raised_by": "{reviewer}"`).
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
 
     res = await run_interactive_node(
-        role="round_reviewer",
+        role=reviewer,
         node=node_name,
         prompt=prompt,
         result_path=result_path,
@@ -823,7 +831,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         "verdict": str(res["verdict"]),
         "findings": list(res["findings"]),
         "needs_spec": bool(res["needs_spec"]),
-        "questions": _normalize_questions(res.get("questions", []), "round_reviewer"),
+        "questions": _normalize_questions(res.get("questions", []), reviewer),
         "summary": str(res["summary"]),
         "result_path": str(result_path),
     }
@@ -841,7 +849,7 @@ async def run_build_macro_review(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Run Opus (`macro_reviewer`) on the integrated build diff across multiple tasks."""
+    """Run `build_review_complex` on the integrated build diff across multiple tasks."""
     wf_id = state["workflow_id"]
     project = validate_project_id(state["project"])
     segment = int(state["segment"])
@@ -878,7 +886,7 @@ async def run_build_macro_review(
 
     prompt = f"""# Task: Integrated Build Macro Review ({project}, Segment {segment})
 
-You are acting as `macro_reviewer` (Opus) reviewing the integrated diff across all tasks in segment {segment}.
+You are acting as `build_review_complex` reviewing the integrated diff across all tasks in segment {segment}.
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{integration_wt}`
@@ -921,12 +929,12 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 
 - {_KOREAN_SUMMARY_RULE}
 - Use `"verdict": "pass"` ONLY when the integrated change is coherent and ready; otherwise `"verdict": "fail"` with concrete `"findings"`.
-- Set `"needs_spec": false` and `"questions": []` unless a genuine specification contradiction or gap blocks acceptance (if true, include at least one blocking question with `"raised_by": "macro_reviewer"`).
+- Set `"needs_spec": false` and `"questions": []` unless a genuine specification contradiction or gap blocks acceptance (if true, include at least one blocking question with `"raised_by": "build_review_complex"`).
 After writing `{result_path}`, stop immediately and reply "Done.".
 """
 
     res = await run_interactive_node(
-        role="macro_reviewer",
+        role="build_review_complex",
         node="build_macro_review",
         prompt=prompt,
         result_path=result_path,
@@ -938,7 +946,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         hc=hc,
     )
     new_findings = list(res["findings"])
-    new_questions = _normalize_questions(res.get("questions", []), "macro_reviewer")
+    new_questions = _normalize_questions(res.get("questions", []), "build_review_complex")
     needs_spec = bool(res["needs_spec"])
     macro_record = {
         "verdict": str(res["verdict"]),
@@ -991,7 +999,7 @@ async def run_eval_review(
 
     prompt = f"""# Task: Acceptance Criteria Evaluation Review ({project}, Segment {params.segment})
 
-You are acting as `round_reviewer` (Sonnet) judging every cited acceptance criterion using the evidence files and the integrated worktree.
+You are acting as `build_review_light` judging every cited acceptance criterion using the evidence files and the integrated worktree.
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
@@ -1023,7 +1031,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
 """
 
     res = await run_interactive_node(
-        role="round_reviewer",
+        role="build_review_light",
         node="eval_review",
         prompt=prompt,
         result_path=result_path,
@@ -1035,7 +1043,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         hc=hc,
     )
     needs_spec = bool(res.get("needs_spec", False))
-    questions = _normalize_questions(res.get("questions", []), "round_reviewer")
+    questions = _normalize_questions(res.get("questions", []), "build_review_light")
     return {
         "summary": str(res["summary"]),
         "judgments": list(res["judgments"]),

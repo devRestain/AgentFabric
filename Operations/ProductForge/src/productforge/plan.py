@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 
-from productforge import config
+from productforge import config, executors as pf_executors
 
 _SPEC = re.compile(r"Specs@([0-9a-fA-F]{40})")
 _ID = r"[1-9][0-9]*"
@@ -52,7 +52,9 @@ def validate_plan(raw: dict) -> dict:
 
     Optional PATH entries default to an empty list. Paths use POSIX spelling;
     redundant separators and dot components are collapsed, preserving scope
-    directory suffixes. No input data or executor configuration is changed.
+    directory suffixes. A task without `harness` gets one of its dispatch
+    role's harnesses, alternating in plan order among that role's tasks. No
+    input data or executor configuration is changed.
     """
     if not isinstance(raw, dict):
         raise PlanError(["plan: expected an object"])
@@ -93,10 +95,11 @@ def validate_plan(raw: dict) -> dict:
     if "check" in plan:
         command(plan, "check")
     try:
-        executors = config.load_executors()
+        roles = pf_executors.load_registry().roles
     except (OSError, ValueError) as error:
         problems.append(f"executors: {error}")
-        executors = {}
+        roles = {}
+    role_counts: dict[str, int] = {}
     tasks = plan.get("tasks")
     if not isinstance(tasks, list) or not tasks:
         problems.append("tasks: expected a non-empty list")
@@ -140,12 +143,18 @@ def validate_plan(raw: dict) -> dict:
             elif f"REQ-{match[1]}" not in valid_reqs:
                 problems.append(f"{location}.ac: {ac} belongs to REQ-{match[1]}, which is not listed in req")
         paths(task, "scope", f"{location}.scope", required=True)
-        role = task.get("executor")
-        executor = executors.get(role) if isinstance(role, str) else None
-        if (not isinstance(role, str) or not role.startswith("pi-worker-")
-                or executor is None or executor.mode != "interactive"
-                or executor.state == "unconfigured" or not executor.command):
-            problems.append(f"{location}.executor: expected registered interactive pi-worker- role")
+        role = roles.get(task.get("executor")) if isinstance(task.get("executor"), str) else None
+        if role is None or not role.dispatch:
+            dispatch = ", ".join(name for name, entry in roles.items() if entry.dispatch)
+            problems.append(f"{location}.executor: expected a build dispatch role ({dispatch})")
+        elif "harness" in task:
+            if task["harness"] not in role.harnesses:
+                problems.append(f"{location}.harness: {role.name} runs on {', '.join(role.harnesses)}")
+        else:
+            ordinal = role_counts.get(role.name, 0)
+            task["harness"] = role.harnesses[ordinal % len(role.harnesses)]
+        if role is not None:
+            role_counts[role.name] = role_counts.get(role.name, 0) + 1
         command(task, f"{location}.check")
         deps = task.get("depends_on")
         if not isinstance(deps, list):
@@ -200,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"{plan['project']}: segment {plan['segment']}, lane {plan['lane']}, "
           f"{len(plan['tasks'])} task(s), max_parallel={plan['max_parallel']}")
+    for task in plan["tasks"]:
+        print(f"  {task['id']}: {task['executor']} on {task['harness']}")
     return 0
 
 

@@ -190,7 +190,7 @@ def _two_task_plan(*, depends: bool = True, max_parallel: int = 2) -> dict[str, 
                 "req": ["REQ-1"],
                 "ac": ["AC-1-1"],
                 "scope": ["src/core/"],
-                "executor": "pi-worker-high",
+                "executor": "build_complex",
                 "depends_on": [],
                 "check": "pytest tests/test_core.py",
             },
@@ -200,7 +200,7 @@ def _two_task_plan(*, depends: bool = True, max_parallel: int = 2) -> dict[str, 
                 "req": ["REQ-2"],
                 "ac": ["AC-2-1"],
                 "scope": ["src/cli/"],
-                "executor": "pi-worker-medium",
+                "executor": "build_standard",
                 "depends_on": ["T1"] if depends else [],
                 "check": "pytest tests/test_cli.py",
             },
@@ -223,7 +223,7 @@ def _one_task_lane0_plan() -> dict[str, Any]:
                 "req": ["REQ-1"],
                 "ac": ["AC-1-1"],
                 "scope": ["src/core/bug.py"],
-                "executor": "pi-worker-low",
+                "executor": "build_light",
                 "depends_on": [],
                 "check": "pytest tests/test_bug.py",
             }
@@ -590,10 +590,10 @@ async def test_max_parallel_concurrency_and_dependency_gating_with_replay(
         "max_parallel": 2,
         "path": [],
         "tasks": [
-            {"id": "T1", "goal": "G1", "req": ["REQ-1"], "ac": ["AC-1-1"], "scope": ["a/"], "executor": "pi-worker-high", "depends_on": [], "check": "true"},
-            {"id": "T2", "goal": "G2", "req": ["REQ-2"], "ac": ["AC-2-1"], "scope": ["b/"], "executor": "pi-worker-high", "depends_on": [], "check": "true"},
-            {"id": "T3", "goal": "G3", "req": ["REQ-1"], "ac": ["AC-1-1"], "scope": ["c/"], "executor": "pi-worker-low", "depends_on": ["T1"], "check": "true"},
-            {"id": "T4", "goal": "G4", "req": ["REQ-2"], "ac": ["AC-2-1"], "scope": ["d/"], "executor": "pi-worker-low", "depends_on": ["T3"], "check": "true"},
+            {"id": "T1", "goal": "G1", "req": ["REQ-1"], "ac": ["AC-1-1"], "scope": ["a/"], "executor": "build_complex", "depends_on": [], "check": "true"},
+            {"id": "T2", "goal": "G2", "req": ["REQ-2"], "ac": ["AC-2-1"], "scope": ["b/"], "executor": "build_complex", "depends_on": [], "check": "true"},
+            {"id": "T3", "goal": "G3", "req": ["REQ-1"], "ac": ["AC-1-1"], "scope": ["c/"], "executor": "build_light", "depends_on": ["T1"], "check": "true"},
+            {"id": "T4", "goal": "G4", "req": ["REQ-2"], "ac": ["AC-2-1"], "scope": ["d/"], "executor": "build_light", "depends_on": ["T3"], "check": "true"},
         ],
     }
 
@@ -992,7 +992,7 @@ async def test_worker_needs_spec_routes_needs_spec_and_skips_downstream(
         "requirement": "REQ-1",
         "text": "Should retry backoff be exponential or fixed?",
         "blocking": True,
-        "raised_by": "pi-worker-high",
+        "raised_by": "build_complex",
     }
 
     @activity.defn(name="run_worker_task")
@@ -1450,7 +1450,7 @@ async def test_create_worker_registers_build_segment_and_discovers_t15_eval(
     async def mock_worker(params: RunWorkerTaskInput) -> dict[str, Any]:
         return {
             "task_id": "T1",
-            "executor": "pi-worker-low",
+            "executor": "build_light",
             "branch": "wt/pf/demo/t1",
             "worktree": "/tmp/wt/t1",
             "base_commit": BASE_SHA,

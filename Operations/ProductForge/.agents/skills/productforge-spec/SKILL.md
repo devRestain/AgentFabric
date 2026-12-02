@@ -133,8 +133,10 @@ same ID and compare inputs before doing anything else. Never terminate a live
 execution, reset history or loosen reuse policy to obtain another attempt.
 The registered `spec_round` graph owns
 `draft → find_issues → revise → review → route`, retries and the budget.
-Neon writes, Codex finds issues, Sonnet reviews; fresh interactive provider
-panes and their result-schema validation are Activity responsibilities.
+The roles and their executors come from `config/executors.json` (drafts:
+`spec_draft_full`/`spec_draft_detail`, issues: `spec_issue_finder`, review:
+`spec_issue_review`); fresh interactive provider panes, their skill briefs and
+result-schema validation are Activity responsibilities.
 Activities commit writer edits under `<project>/spec` after each writer node
 as `spec(<project>): <node> r<round>`, skipping unchanged trees. Do not start
 the same provider nodes manually or duplicate these commits. At completion

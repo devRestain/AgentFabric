@@ -1,4 +1,4 @@
-"""Runtime binding, repository paths, and executor registry for ProductForge."""
+"""Runtime binding and repository paths for ProductForge (executors: productforge.executors)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 PROJECT_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 RESERVED_PROJECT_IDS = frozenset({"main", "wt"})
@@ -112,19 +111,6 @@ class RuntimeBinding:
     packages: dict[str, str]
 
 
-@dataclass(frozen=True)
-class ExecutorSpec:
-    """Typed view of one role entry in config/executors.json."""
-
-    role: str
-    provider: str
-    command: tuple[str, ...] | None
-    mode: str = "interactive"
-    state: str = "configured"
-    model: str | None = None
-    credential: str | None = None
-
-
 def load_runtime_binding(path: Path | None = None) -> RuntimeBinding:
     """Load and validate config/runtime-binding.json."""
     binding_file = runtime_binding_path() if path is None else Path(path)
@@ -165,73 +151,3 @@ def load_runtime_binding(path: Path | None = None) -> RuntimeBinding:
         checkpointer=checkpointer,
         packages=dict(packages_raw),
     )
-
-
-def load_executors(path: Path | None = None) -> dict[str, ExecutorSpec]:
-    """Load and validate config/executors.json."""
-    exec_file = executors_path() if path is None else Path(path)
-    raw = json.loads(exec_file.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or not isinstance(raw.get("roles"), dict):
-        raise ValueError(f"Executors registry must contain a 'roles' object: {exec_file}")
-
-    specs: dict[str, ExecutorSpec] = {}
-    for role, entry in raw["roles"].items():
-        if not isinstance(role, str) or not isinstance(entry, dict):
-            raise ValueError(f"Invalid executor entry for role {role!r} in {exec_file}")
-        provider = str(entry.get("provider") or "").strip()
-        state = str(entry.get("state") or "configured").strip()
-        mode = str(entry.get("mode") or "interactive").strip()
-        if mode not in {"interactive", "api"}:
-            raise ValueError(f"Executor mode for role {role!r} must be interactive or api")
-        model = entry.get("model")
-        credential = entry.get("credential")
-        for name, value in (("model", model), ("credential", credential)):
-            if value is not None and (not isinstance(value, str) or not value.strip()):
-                raise ValueError(f"Executor {name} for role {role!r} must be a non-empty string")
-        if mode == "api":
-            if entry.get("command") is not None:
-                raise ValueError(f"API executor role {role!r} must have no command")
-            if model is None or credential is None:
-                raise ValueError(f"API executor role {role!r} requires model and credential")
-            credential_path = Path(credential)
-            if credential_path.is_absolute() or ".." in credential_path.parts:
-                raise ValueError(f"API executor credential for role {role!r} must be repository-relative")
-        cmd_raw = entry.get("command")
-        command: tuple[str, ...] | None
-        if cmd_raw is None:
-            command = None
-        else:
-            if (
-                not isinstance(cmd_raw, list)
-                or not cmd_raw
-                or not all(isinstance(part, str) and part for part in cmd_raw)
-            ):
-                raise ValueError(
-                    f"Executor command for role {role!r} must be a non-empty list of strings"
-                )
-            command = tuple(cmd_raw)
-        specs[role] = ExecutorSpec(
-            role=role,
-            provider=provider,
-            command=command,
-            mode=mode,
-            state=state,
-            model=model,
-            credential=credential,
-        )
-    return specs
-
-
-def get_executor_command(role: str, path: Path | None = None) -> list[str]:
-    """Return the exact interactive command argv for a configured role."""
-    specs = load_executors(path)
-    if role not in specs:
-        raise KeyError(f"Unknown executor role: {role!r}")
-    spec = specs[role]
-    if spec.mode == "api":
-        raise RuntimeError(f"Executor role {role!r} uses an API and has no interactive command")
-    if spec.state == "unconfigured" or spec.command is None:
-        raise RuntimeError(
-            f"Executor role {role!r} (provider={spec.provider!r}) is unconfigured"
-        )
-    return list(spec.command)

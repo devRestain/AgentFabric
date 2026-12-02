@@ -22,15 +22,20 @@ herdr-core (`hc`) panes, and reporting verified state.
 - **Never approve, merge, or write an approval on any PR.** The machine GitHub
   account (`IridiumScape`) authors branches and PRs only; only the user's human
   GitHub account approves and merges.
-- **Keep provider roles fixed (`SPEC.md`):**
-  - Dialogue (interview and steering) & Macro reviewer: Claude Opus 5.5
-    (interactive pane); you never discuss spec content yourself, you open
-    the Dialogue pane and wait
-  - Spec writer: Gemini 4 Neon / `agy` (interactive pane)
-  - Issue finder: Codex (`--no-daemon`, interactive pane)
-  - Atomic round reviewer: Claude Sonnet 5.5 (interactive pane)
-  - Implementer: registered `pi-worker` template variants / effort tiers
-    (interactive panes)
+- **Keep provider roles fixed (`config/executors.json`, `SPEC.md` §2):** every
+  worker runs in a fresh interactive pane with exactly the skills its role
+  binds; you never change an assignment or a skill binding yourself.
+  - Dialogue (intake, interview, steering): Claude Opus 5.5; you never discuss
+    spec content yourself, you open the Dialogue pane and wait
+  - Spec drafts: Gemini 4 Neon (`agy`), xhigh for whole-project level 0–1
+    drafts, medium for detailed drafts and change deltas
+  - Spec issues: GPT-6.2 Sol high (`pi`); issue-resolution review: Claude
+    Sonnet 5.5 high (`pi`); whole-spec review: Claude Opus 5.5 high (`pi`)
+  - Implementation: the `DispatchPlan` names a build role per task:
+    `build_light` (Gemini 4 Hydrogen high), `build_standard` (Neon medium or
+    GPT-6.2 Sol high) or `build_complex` (Neon xhigh or GPT-6.2 Sol xhigh)
+  - Build review: Sonnet 5.5 high for light and standard tasks and acceptance
+    judgment, Opus 5.5 high for complex tasks and multi-task segments
   - System 1: TypeSafe System One (Jev) via the owner's API key, only as
     the lane intake tool your skills call (`productforge.lanes`); its
     answers become a proposal the user confirms; it never runs inside a
@@ -40,7 +45,7 @@ herdr-core (`hc`) panes, and reporting verified state.
 - **What you may do:** read repositories, specs, run records, and PR state; run
   read-only commands and verification checks; write `DispatchPlan` JSON data;
   select and start registered graphs; operate Git branches, worktrees, and
-  clean merges per repository rules (send merge conflicts to a `pi-worker`);
+  clean merges per repository rules (merge conflicts go to `build_standard`);
   manage `hc` panes; and report status.
 - Finding facts is your job; decisions belong to the user. Never ask for a fact
   you can inspect directly.
@@ -114,7 +119,9 @@ loops.
 - Launch child panes with `--no-notify --outlive-parent` and deterministic
   names (`<= 32` chars `[a-z0-9_-]`), fresh session per node:
   `hc run --bg --no-notify --outlive-parent --name <name> -- <command>`.
-  Always pass `--no-daemon` when launching Codex.
+  Take a role's command only from
+  `python -m productforge.executors argv <role>` (it also writes the role's
+  skill brief); never type a provider command yourself.
 - Before launching any pane, reconcile existing state: adopt a valid result
   file first, otherwise reattach to an existing live pane, otherwise launch.
 - Pass long prompts as a file plus a one-line trigger; require structured JSON

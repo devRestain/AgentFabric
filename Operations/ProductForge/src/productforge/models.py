@@ -55,7 +55,7 @@ class SpecSnapshotInput:
 
 @dataclass
 class MacroReviewActivityInput:
-    """Activity input for running the interactive macro_reviewer pane."""
+    """Activity input for running the interactive spec_macro_review pane."""
 
     workflow_id: str
     project: str
@@ -183,7 +183,7 @@ class RunWorkerTaskInput:
 
 @dataclass
 class RunTaskReviewInput:
-    """Activity input for running Sonnet (round_reviewer) against one task's diff."""
+    """Activity input for reviewing one task's diff (build_review_light or build_review_complex)."""
 
     workflow_id: str
     project: str

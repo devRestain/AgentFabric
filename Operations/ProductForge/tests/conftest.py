@@ -33,6 +33,7 @@ class FakeHc(HcClient):
             "msg": "Trust this folder?",
         }
         self.launched: list[tuple[str, Path, list[str]]] = []
+        self.prepared: list[Any] = []
         self.sent: list[str] = []
         self.wait_timeouts: list[int] = []
         self.send_timeouts: list[int] = []
@@ -45,6 +46,9 @@ class FakeHc(HcClient):
 
     async def get(self, pane: str) -> dict[str, Any] | None:
         return dict(self.panes[pane]) if pane in self.panes else None
+
+    async def prepare_launch(self, launch) -> None:
+        self.prepared.append(launch)
 
     async def run_bg(self, name: str, cwd: Path, command: list[str]) -> dict[str, Any]:
         self.launched.append((name, cwd, list(command)))

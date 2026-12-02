@@ -16,7 +16,8 @@ from productforge.activities import (
     run_review,
     run_revise,
 )
-from productforge.config import get_executor_command, results_dir
+from productforge.config import results_dir
+from productforge.executors import command_for
 from productforge.models import MacroReviewActivityInput, SpecRoundState
 
 
@@ -59,7 +60,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
     state = _base_state(wt, brief)
     res_dir = results_dir("wf-act-1", root=root)
 
-    # 1. draft -> spec_writer (Neon)
+    # 1. draft -> spec_draft_detail (requirement subset)
     def on_draft_send(hc: Any, pane: str, text: str) -> None:
         (wt / "demo" / "spec" / "core.md").write_text(
             "## REQ-1: CLI\n- AC-1-1: Runs\n  - Verify: `demo --help` exits 0\n",
@@ -80,12 +81,12 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
     hc_draft = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_draft_send)
     upd = await run_draft(state, hc=hc_draft, root=root)
     assert hc_draft.launched[0][1] == wt
-    assert hc_draft.launched[0][2] == get_executor_command("spec_writer")
+    assert hc_draft.launched[0][2] == command_for("spec_draft_detail")
     assert upd["files"] == ["demo/spec/core.md"]
     assert upd["results_dir"] == str(res_dir)
     state.update(upd)
 
-    # 2. find_issues -> issue_finder (Codex)
+    # 2. find_issues -> spec_issue_finder
     def on_find_send(hc: Any, pane: str, text: str) -> None:
         (res_dir / "find_issues_r1.json").write_text(
             json.dumps(
@@ -107,7 +108,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
 
     hc_find = fake_hc_cls(boot_status={"app": "codex", "state": "idle"}, on_send=on_find_send)
     upd = await run_find_issues(state, hc=hc_find, root=root)
-    assert hc_find.launched[0][2] == get_executor_command("issue_finder")
+    assert hc_find.launched[0][2] == command_for("spec_issue_finder")
     assert upd["open_high_issues"] == 1
     assert upd["needs_human"] is True
     assert upd["questions"] == [
@@ -115,12 +116,12 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
             "requirement": "REQ-1",
             "text": "Should config be YAML or TOML?",
             "blocking": True,
-            "raised_by": "issue_finder",
+            "raised_by": "spec_issue_finder",
         }
     ]
     state.update(upd)
 
-    # 3. revise -> spec_writer (Neon)
+    # 3. revise -> spec_draft_detail
     def on_revise_send(hc: Any, pane: str, text: str) -> None:
         (res_dir / "revise_r1.json").write_text(
             json.dumps(
@@ -137,12 +138,12 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
 
     hc_revise = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_revise_send)
     upd = await run_revise(state, hc=hc_revise, root=root)
-    assert hc_revise.launched[0][2] == get_executor_command("spec_writer")
+    assert hc_revise.launched[0][2] == command_for("spec_draft_detail")
     assert upd["open_high_issues"] == 0
     assert upd["addressed"] == ["ISS-1"]
     state.update(upd)
 
-    # 4. review -> round_reviewer (Sonnet)
+    # 4. review -> spec_issue_review
     def on_review_send(hc: Any, pane: str, text: str) -> None:
         (res_dir / "review_r1.json").write_text(
             json.dumps(
@@ -158,11 +159,11 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
 
     hc_review = fake_hc_cls(boot_status={"app": "claude-code", "state": "idle"}, on_send=on_review_send)
     upd = await run_review(state, hc=hc_review, root=root)
-    assert hc_review.launched[0][2] == get_executor_command("round_reviewer")
+    assert hc_review.launched[0][2] == command_for("spec_issue_review")
     assert upd["verdict"] == "pass"
     assert upd["open_high_issues"] == 0
 
-    # 5. macro_review -> macro_reviewer (Opus) with digest echo enforcement
+    # 5. macro_review -> spec_macro_review with digest echo enforcement
     expected_digest = "sha256:" + hashlib.sha256(b"integrated").hexdigest()
     macro_res_dir = results_dir("wf-macro-1", root=root)
 
@@ -197,7 +198,7 @@ async def test_all_spec_round_and_macro_activities_wire_roles_and_state(
         hc=hc_macro,
         root=root,
     )
-    assert hc_macro.launched[0][2] == get_executor_command("macro_reviewer")
+    assert hc_macro.launched[0][2] == command_for("spec_macro_review")
     assert len(hc_macro.sent) == 2  # digest mismatch triggered one corrective prompt
     assert macro_out["digest"] == expected_digest
     assert macro_out["verdict"] == "pass"

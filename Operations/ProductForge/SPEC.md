@@ -20,18 +20,51 @@ user-facing CLI; procedures are skills that call existing CLIs (`hc`, `git`,
 | Role | Executor | Responsibility |
 |---|---|---|
 | Manager | Hermes profile `blacksmith` | Derive the mode, choose and start graphs, write dispatch plans, operate worktrees and panes, report. Never writes product code, specs or approvals, and never discusses spec content: content conversations go to the Dialogue pane. |
-| Dialogue | Claude Opus 5.5, interactive pane the user talks to | Interview: resolve blocking questions and record decisions. Steering: at each spec level boundary explain the draft and record the user's direction verbatim. |
-| Spec writer | Gemini 4 Neon (Antigravity `agy`), interactive pane | Draft and revise specifications. |
-| Issue finder | Codex, interactive pane | Find contradictions, gaps and unverifiable criteria. |
-| Atomic reviewer | Claude Sonnet 5.5, interactive pane | Review each loop round's result against its inputs. |
-| Macro reviewer | Claude Opus 5.5, interactive pane | Review the integrated result (merged spec set or integrated build). |
-| Implementer | `pi-worker` template variants (effort tiers), interactive panes | Implement assigned tasks in their own worktrees. |
+| Dialogue (`dialogue`) | Claude Code, Opus 5.5 high; interactive pane the user talks to | Interview: resolve blocking questions and record decisions. Steering: at each spec level boundary explain the draft and record the user's direction verbatim. |
+| Whole-spec drafter (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Write and revise the whole-project draft of level 0 and 1 rounds. |
+| Detail drafter (`spec_draft_detail`) | Antigravity, Gemini 4 Neon medium | Write and revise level 2 and requirement-subset drafts; apply lane 1 change deltas. |
+| Issue finder (`spec_issue_finder`) | pi, GPT-6.2 Sol high | Find contradictions, gaps and unverifiable criteria. |
+| Issue-resolution reviewer (`spec_issue_review`) | pi, Claude Sonnet 5.5 high | Review each round's revision and each lane 1 delta. |
+| Spec macro reviewer (`spec_macro_review`) | pi, Claude Opus 5.5 high | Review the integrated spec at its exact digest. |
+| Implementers (`build_light`, `build_standard`, `build_complex`) | light: Antigravity Gemini 4 Hydrogen high; standard: Antigravity Neon medium or pi GPT-6.2 Sol high; complex: Antigravity Neon xhigh or pi GPT-6.2 Sol xhigh | Implement assigned tasks in their own worktrees; `build_standard` also resolves integration conflicts. |
+| Build reviewers (`build_review_light`, `build_review_complex`) | pi, Claude Sonnet 5.5 high; pi, Claude Opus 5.5 high | Light: review light and standard tasks, and judge acceptance criteria from evidence. Complex: review complex tasks and the integrated multi-task segment. |
 | System 1 | TypeSafe System One model Jev (`jev-1.14.0`) through the owner's API key, only as a tool the Manager calls (today: lane intake, `python -m productforge.lanes classify`) | Answer typed questions about the request, requirement titles and cited criteria; code maps the answers to a proposal the user confirms. Not a graph node; generates no text, never decides a gate and never receives target program output. |
 | Approver | The user's human GitHub account | Approve specification and implementation PRs. |
 
 The machine GitHub account `IridiumScape` authors branches and PRs and never
 approves. A reviewer never reviews its own output; every node runs in a fresh
 pane.
+
+### Executor registry and skill binding
+
+`config/executors.json` is the only place these assignments live:
+
+- **Harnesses** declare how to start one CLI: an argv template with
+  `{model}`, `{effort}`, `{home}`, `{brief}` and `{agent}`, model aliases,
+  allowed efforts, and files or links to write before a launch. Adding a model
+  is one alias line; adding a harness is one entry, plus a template file when
+  the CLI needs one.
+- **Roles** list executors as `<harness>:<model>:<effort>` and the skills the
+  role uses (`skills.use`, from `worker-skills/`) and must not use
+  (`skills.deny`, names, patterns or `@group`s). A role with two executors
+  alternates them over a plan's tasks unless a task pins `harness`.
+- **Skill binding:** a role's skills are rendered, with its prohibited list,
+  into one role brief that the harness injects into the system prompt (pi
+  `--append-system-prompt`, Claude Code `--append-system-prompt-file`, the
+  body of an Antigravity custom agent), while the harness's own skill
+  discovery is off (pi `--no-skills`, Claude Code `--disable-slash-commands`,
+  Antigravity `excludeDefaultComponents` with an explicit tool list). A worker
+  therefore always has exactly its role's skills and no other.
+- pi workers use their own profile directory `Runtimes/productforge/harness/pi`
+  (project trust never, built-in tools only, no extensions or MCP, prompt-cache
+  warming only while streaming, credentials linked to the owner's pi login).
+- `python -m productforge.executors check|install|argv <role>` validates the
+  registry, writes the generated files and prints a role's command; the
+  Worker writes a role's files before every launch.
+
+The Manager's own settings and skill binding live in
+`hermes/blacksmith/config.json`, applied with
+`python -m productforge.blacksmith apply` (`blacksmith-profile` skill).
 
 ## 3. Modes
 
@@ -138,8 +171,10 @@ registered data; the Manager never generates executable code.
 
 ### spec_round
 
-`draft` (Neon) → `find_issues` (Codex) → `revise` (Neon) → `review` (Sonnet) →
-route:
+`draft` → `find_issues` (`spec_issue_finder`) → `revise` → `review`
+(`spec_issue_review`) → route. `draft` and `revise` use `spec_draft_full` for a
+whole-project level 0 or 1 round (no requirement subset) and
+`spec_draft_detail` otherwise. Routes:
 
 - `pass` → `ready` for macro review;
 - `fail` with rounds remaining → `find_issues`;
@@ -148,8 +183,8 @@ route:
   written the question file.
 
 Parallel `spec_round` runs are partitioned by requirement group, one writer per
-file, each in its own Specs task worktree. After merging them, the macro
-reviewer (Opus) reviews the integrated spec at its exact digest before the PR.
+file, each in its own Specs task worktree. After merging them,
+`spec_macro_review` reviews the integrated spec at its exact digest before the PR.
 
 ### build_segment
 
@@ -159,15 +194,18 @@ Input: the approved `Specs` commit, the target, and a Manager-written
 ```json
 {"spec": "Specs@<sha>", "max_parallel": 2,
  "tasks": [{"id": "T1", "req": ["REQ-3"], "ac": ["AC-3-1"], "scope": ["src/x/"],
-            "executor": "pi-worker-high", "depends_on": [], "check": "make test"}]}
+            "executor": "build_standard", "depends_on": [], "check": "make test"}]}
 ```
 
 `run_workers` (one Activity launching the plan's panes and waiting with
-`hc wait --children all`) → `integrate` (conflicts go to a pi worker) →
-`checks` → `review` (Sonnet, per task) → `macro_review` (Opus, integrated) →
-`eval` (code runs every command criterion and records the output as evidence; the round reviewer (Sonnet) judges every cited AC from that evidence and may re-run a Verify command) → route: `pass`, `remaining_work` (Manager
+`hc wait --children all`) → `integrate` (conflicts go to `build_standard`) →
+`checks` → `review` (per task: `build_review_light`, or `build_review_complex`
+for complex tasks) → `macro_review` (`build_review_complex`, integrated) →
+`eval` (code runs every command criterion and records the output as evidence; `build_review_light` judges every cited AC from that evidence and may re-run a Verify command) → route: `pass`, `remaining_work` (Manager
 writes a new plan for the next segment) or `needs_spec` (question file).
-Executors are chosen only from the registered list. A plan may hold a single
+Each task names a build role (`build_light`, `build_standard`,
+`build_complex`) and optionally a `harness`; nothing else about executors is
+chosen in a plan. A plan may hold a single
 task (lanes 0 and 1); a single-task segment skips `macro_review` because the
 per-task review already covers the whole change, and `eval` maps only the
 cited acceptance criteria.
