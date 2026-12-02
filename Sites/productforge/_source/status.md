@@ -6,7 +6,7 @@ ProductForge는 **명세 루프와 구현 루프가 모두 구현**되어 있고
 |---|---|
 | 동작 명세(`SPEC.md`) | 작성됨. 명세 단계·방향 지시·변경 경로까지 포함 |
 | 명세 저장소 `Vaults/Specs` | 규칙 작성됨, GitHub `SpecHub`와 연결, 사람 승인 1명 필수 ruleset 적용. 방향 지시·단계·변경 기록 형식 추가는 SpecHub 반영 대기 |
-| `blacksmith` Hermes profile과 실행기 | 설치됨. steer 입력 모드와 상태 보고를 시험 세션에서 확인 |
+| `blacksmith` Hermes profile과 실행기 | 설치됨. `hc attach blacksmith`로 들어가고, Hermes가 터미널 프로그램 자체로 실행됨. 켜기·끄기·대화 이어가기 확인 |
 | Host Temporal `productforge` namespace | 등록됨(보존 720시간). 서비스는 평소 꺼 둠. 실행 중 재시작 복구 확인 |
 | Discord 알림 | 한국어 고정 문구에 값만 채우고, 진행 막대·단계·경과 시간·단계 요약을 보여 줌. 시작 알림은 꺼 둠 |
 | System 1(TypeSafe Jev `jev-1.14.0`) | 키는 `States/Operations/productforge/typesafe.json`에만 보관. 변경 경로를 제안하는 도구로만 사용(실제 요청 확인). 구현 단계의 인수 기준은 Sonnet 검토자가 판정 |
