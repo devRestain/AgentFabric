@@ -40,7 +40,7 @@
 /accept id=SPEC_REDESIGN.P4-LIVE state=not_run action="Run a revision 2 Cycle with live Temporal and provider panes" evidence=E_REDESIGN_P4_LIVE
 /accept id=SPEC_REDESIGN.P4-THREAD state=not_run action="Deliver live feature loop notices to the persistent Discord thread" evidence=E_REDESIGN_P4_THREAD
 /accept id=SPEC_REDESIGN.P5 state=pass action="Retire revision 1 paths for new runs and pass the ProductForge suite" evidence=E_REDESIGN_P5
-/accept id=SPEC_REDESIGN.P5-WIKI state=not_run action="Verify the revised wiki and generated export after Sites integration" evidence=E_REDESIGN_P5_WIKI
+/accept id=SPEC_REDESIGN.P5-WIKI state=pass action="Verify the revised wiki and generated export after Sites integration" evidence=E_REDESIGN_P5_WIKI
 /accept id=SPEC_REDESIGN.P5-LIVE state=not_run action="Run the owner test scenario end to end on revision 2" evidence=E_REDESIGN_P5_LIVE
 /accept id=FOUNDATION.A9 state=pass action="Configure the Specs remote upstreams and a main ruleset requiring the human approval" evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
@@ -58,7 +58,7 @@
 /evidence id=E_REDESIGN_P4_LIVE class=runtime result=not_run source=none observed="Leave the live Cycle workflow and provider panes unrun"
 /evidence id=E_REDESIGN_P4_THREAD class=external_service result=not_run source=none observed="Leave live feature thread delivery unrun"
 /evidence id=E_REDESIGN_P5 class=static result=pass source="src/productforge/worker.py;config/executors.json;pytest tests" observed="Inspect the remaining workflow registrations and executor roles after retirement and pass the ProductForge pytest suite"
-/evidence id=E_REDESIGN_P5_WIKI class=static result=not_run source=../../Sites/productforge/site.json observed="Leave final wiki and export verification pending the Sites integration"
+/evidence id=E_REDESIGN_P5_WIKI class=static result=pass source="make check;../../Sites/productforge/site.json" observed="Pass the Sites publication check for manifests SHA-256 links local assets and source freshness after the revision 2 Sites build without a browser review"
 /evidence id=E_REDESIGN_P5_LIVE class=runtime result=not_run source=none observed="Leave the owner test scenario unrun until rollout prerequisites are in place"
 /evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes"
 /evidence id=E_HERMES_HC class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe interrupt input mode turn hc notes into turn redirects while no-notify pull collection stays clean"
