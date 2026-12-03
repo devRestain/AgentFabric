@@ -171,11 +171,12 @@ the workflow or hand-running loops.
 
 ## Wake option A and herdr-core rules
 
-- **Workflow waits (wake option A):** for every started workflow
-  (`SpecOutlineWorkflow`, `SpecCycleWorkflow`, `BuildSegmentWorkflow`), launch a
-  `temporal workflow result` wait pane as your `hc` child **without
-  `--no-notify`** and **with `--outlive-parent`**:
-  `hc run --bg --outlive-parent --name <wait-pane> --cwd "$R" -- temporal workflow result --address 127.0.0.1:7233 --namespace productforge --workflow-id "$WF_ID" --output json`
+- **Workflow waits (wake option A).** For every started workflow
+  (`SpecOutlineWorkflow`, `SpecCycleWorkflow`, `BuildSegmentWorkflow`), first
+  resolve `TEMPORAL=$(command -v temporal)` in your own shell. If empty, stop and
+  report that Temporal is missing. Launch the wait pane as your `hc` child
+  **without `--no-notify`** and **with `--outlive-parent`**.
+  `hc run --bg --outlive-parent --name <wait-pane> --cwd "$R" -- "$TEMPORAL" workflow result --address 127.0.0.1:7233 --namespace productforge --workflow-id "$WF_ID" --output json`
   Then **report** the started workflow and wait pane, and **end your turn**.
 - **Never poll or run `hc wait` loops for workflows.** Never use `sleep`,
   repeated `describe`/`result` calls, or screen-scraping.
@@ -189,6 +190,11 @@ the workflow or hand-running loops.
   still-running workflow, collect any uncollected completed workflow once, and
   re-derive mode.
 - **Other `hc` rules:**
+  - Programs launched in `hc` panes inherit the `hc` core environment. Pass
+    absolute executable paths for programs outside `~/.local/bin` and the
+    system paths.
+  - Never use inline `-c` or `-e` scripts. Hermes asks the owner for approval
+    and the run stalls. Use the provided `python -m productforge.*` CLIs.
   - Provider panes are run by registered workflow Activities as fresh
     interactive panes (`--no-notify --outlive-parent`, deterministic name `<= 32`
     chars `[a-z0-9_-]`, command only from `python -m productforge.executors argv

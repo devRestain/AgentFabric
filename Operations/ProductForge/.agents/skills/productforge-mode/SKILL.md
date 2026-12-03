@@ -277,11 +277,16 @@ git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
 
 `productforge-spec` and `productforge-build` attach one wake wait pane
 (deterministic name `<= 32` chars `[a-z0-9_-]`) to every started workflow
-**without `--no-notify`** and **with `--outlive-parent`**:
+**without `--no-notify`** and **with `--outlive-parent`**. Run this in
+blacksmith's own shell. If Temporal is missing, stop and report it.
 
 ```sh
+if ! TEMPORAL=$(command -v temporal) || [ -z "$TEMPORAL" ]; then
+  printf '%s\n' 'temporal not found in blacksmith PATH' >&2
+  exit 1
+fi
 hc run --bg --outlive-parent --name "$WF_PANE" --cwd "$R" -- \
-  temporal workflow result --address 127.0.0.1:7233 \
+  "$TEMPORAL" workflow result --address 127.0.0.1:7233 \
   --namespace productforge --workflow-id "$WF_ID" --output json
 ```
 

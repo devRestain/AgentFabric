@@ -238,7 +238,7 @@ does not change PR state, and its receipt is no decision.
 Update the PR body with the converged evidence first (step 3).
 
 ```sh
-"$PY" -c 'import sys; from pathlib import Path; from productforge.gate import spec_digest; print(spec_digest(Path(sys.argv[1])))' "$PW/$PROJECT"
+"$PY" -m productforge.specs digest "$PW/$PROJECT"
 git -C "$SPECS" fetch --prune "$REMOTE"
 test "$(git -C "$SPECS" rev-parse "$REMOTE/$PROJECT")" = "$(git -C "$SPECS" rev-parse "$PROJECT")"
 gh pr view --repo "$REPO" <number> --json url,isDraft,headRefOid

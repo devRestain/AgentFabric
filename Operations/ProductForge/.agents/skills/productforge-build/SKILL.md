@@ -143,12 +143,17 @@ temporal workflow start --address 127.0.0.1:7233 --namespace productforge \
 
 Retain the returned run ID; reconcile an uncertain start against the same ID
 and input. Inspect `hc ls` and `hc get` for this stable name, reuse a live wait
-pane of this terminal, otherwise launch:
+pane of this terminal, or launch a new one from blacksmith's own shell using
+the command below. If Temporal is missing, stop and report it.
 
 ```sh
 WF_PANE="w-$(printf %s "$WF_ID" | sha256sum | cut -c1-24)"
+if ! TEMPORAL=$(command -v temporal) || [ -z "$TEMPORAL" ]; then
+  printf '%s\n' 'temporal not found in blacksmith PATH' >&2
+  exit 1
+fi
 hc run --bg --outlive-parent --name "$WF_PANE" --cwd "$R" -- \
-  temporal workflow result --address 127.0.0.1:7233 --namespace productforge \
+  "$TEMPORAL" workflow result --address 127.0.0.1:7233 --namespace productforge \
   --workflow-id "$WF_ID" --output json
 ```
 

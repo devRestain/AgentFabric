@@ -19,7 +19,7 @@ from typing import Iterator, Literal
 from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
-from productforge.gate import _REQ, _check_question, _files, _text_scalar
+from productforge.gate import _REQ, _check_question, _files, _text_scalar, spec_digest
 
 _FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID}\Z")
@@ -891,6 +891,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="validate every record of one project directory")
     check.add_argument("project_dir", type=Path)
+    digest = commands.add_parser("digest", help="print the digest of a project's spec/ directory")
+    digest.add_argument("project_dir", type=Path)
     following = commands.add_parser("next", help="print the next free record number")
     following.add_argument("project_dir", type=Path)
     following.add_argument("kind", choices=["D", "Q", "ADR"])
@@ -903,6 +905,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("\n".join(errors), file=sys.stderr)
                 return 1
             print("OK")
+        elif args.command == "digest":
+            print(spec_digest(args.project_dir))
         else:
             if not args.project_dir.is_dir():
                 raise ValueError(f"{args.project_dir}: expected a project directory")

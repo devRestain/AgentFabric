@@ -5,6 +5,7 @@ import copy
 import pytest
 
 from productforge import specs
+from productforge.gate import spec_digest
 
 
 STAMP = "2026-12-04T01:02:03Z"
@@ -564,6 +565,28 @@ def test_cli_check_lists_every_error(project, capsys):
 def test_cli_check_brief_before_outline(tmp_path, brief, code):
     write(tmp_path / "demo", "brief.md", brief)
     assert specs.main(["check", str(tmp_path / "demo")]) == code
+
+
+def test_cli_digest_prints_gate_digest(project, capsys):
+    assert specs.main(["digest", str(project)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"{spec_digest(project)}\n"
+    assert captured.err == ""
+
+
+def test_cli_digest_requires_spec_directory(tmp_path, capsys):
+    assert specs.main(["digest", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "specs digest failed: spec/: missing directory" in captured.err
+
+
+def test_cli_digest_rejects_symlink(project, capsys):
+    (project / "spec" / "copy.md").symlink_to("index.md")
+    assert specs.main(["digest", str(project)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "specs digest failed: spec/copy.md" in captured.err
 
 
 def test_cli_next_and_errors(project, tmp_path, capsys):

@@ -90,6 +90,10 @@ panes keep their session.
 
 ## 3. Reconcile and start exactly one worker
 
+Programs launched in `hc` panes inherit the `hc` core environment. Pass
+absolute executable paths for programs outside `~/.local/bin` and the system
+paths.
+
 Inspect `hc ls --json`, then `hc get pf-worker --json` and `hc read pf-worker
 --lines 60` if the name exists. Inspect other apparent ProductForge workers
 as well, including the observed command, cwd and foreground process. The
@@ -149,13 +153,14 @@ the worker resumes history and is no reason to start a workflow again. A CLI or
 API failure is unknown, never proof of a nonexistent workflow.
 
 Results arrive through wake option A: each outline, cycle and build workflow
-has a `temporal workflow result` wait pane that is blacksmith's `hc` child,
-with `--outlive-parent` and without `--no-notify`, launched and collected as in
-`productforge-spec` sections 5–6. Do not poll it. After an unavoidable restart,
-follow `productforge-mode`'s recovery: a new wait pane for each running
-workflow under the new terminal, one collection for each completed one, then
-re-derive the mode. Provider panes started by Activities keep
-`--no-notify --outlive-parent`; they are not blacksmith's to wait on.
+has a wait pane that is blacksmith's `hc` child, with `--outlive-parent` and
+without `--no-notify`. Resolve `TEMPORAL=$(command -v temporal)` in blacksmith's
+own shell and stop and report if empty. Pass `"$TEMPORAL" workflow result` to
+`hc run` and collect as in `productforge-spec` sections 5–6. Do not poll it.
+After an unavoidable restart, follow `productforge-mode`'s recovery. Launch a
+new wait pane for each running workflow under the new terminal, collect each
+completed workflow once, then re-derive the mode. Provider panes started by
+Activities keep `--no-notify --outlive-parent`; they are not blacksmith's to wait on.
 
 ## 5. Stop only the requested process
 
