@@ -13,7 +13,7 @@
 |---|---|
 | 기다리기 | `blacksmith`가 워크플로를 시작하고 결과 대기 창을 자식으로 띄운 뒤 차례를 끝냅니다. 창의 종료 메모로 깨어나 결과를 한 번 수거합니다([[runtime]]). |
 | 알림 | 구간 알림은 메인 채널에 올라옵니다. 구현 PR을 연 뒤에는 `blacksmith`가 `python -m productforge.notify event`로 PR 링크 알림을 보냅니다. 알림 실패는 보고하되 구현 진행을 막지 않습니다([notify.py](src/productforge/notify.py)). |
-| 변경 분류 | 번호로 부르던 네 가지 경로 대신 변경 수준 세 가지를 씁니다([[flow]]). |
+| 변경 분류 | 승인된 명세의 변경 수준은 `none`, `detail`, `outline`입니다. 구현 계획에는 첫 구현을 뜻하는 `new`도 쓸 수 있습니다([[flow]]). |
 
 ## 변경 수준에서 본 구현 진입
 
@@ -22,14 +22,16 @@
 | 변경 수준 | 구현에 들어가기 전 | 구현 계획의 특징 |
 |---|---|---|
 | 명세 변경 없음 | 명세 수정·재승인 없이 승인된 `Specs@<sha>`에서 바로 시작 | 보통 작업 1개(`max_parallel: 1`)로 구성해 거시 검토를 생략하고, 기존 `REQ`/`AC`에 대한 점검·검토·평가를 수행. 명세 결함이나 기준 누락이 드러나면 임의로 기준을 만들지 않고 `needs_spec`으로 빠져나감 |
-| 세부 수준 | 영향받는 기능의 주기를 거쳐 명세 PR을 사람이 새로 승인 | 새로 승인한 `Specs@<sha>`를 기준으로 작업을 나눔 |
+| 세부 수준 | 대상 기능을 지정해 주기를 진행하고 명세 PR을 사람이 새로 승인 | 새로 승인한 `Specs@<sha>`를 기준으로 작업을 나눔 |
 | 큰 그림 수준 | 개요 수정, 사용자 검토, 주기를 거쳐 명세 PR을 사람이 새로 승인 | 범위가 크면 여러 작업과 여러 구간(`segment`)으로 나누고 의존 관계를 명시 |
+| 새 명세 | 새 프로젝트의 명세 PR을 사람이 승인·병합하고 첫 구현을 요청 | 처음 승인한 `Specs@<sha>`에서 구현 범위를 계획 |
 
 ## 작업 분배 계획(DispatchPlan)
 
 Manager는 구현을 시작하기 전에 `States/Operations/productforge/plans/<project>/s<segment>.json`에 `DispatchPlan` JSON을 쓰고 `python -m productforge.plan check`로 검사합니다([plan.py](src/productforge/plan.py), `productforge-build` skill). 계획이 검사를 통과하지 못하면 워크플로를 시작하지 않습니다.
 
-- **고정값과 범위**: 40자리 커밋 해시가 든 `spec`(`Specs@<sha>`), `project`, 이 구간의 변경 분류 값, 양의 정수 `segment`, 동시 실행 상한 `max_parallel`(1–4), 선택 항목인 상대 `path`(점검 시 `PATH` 앞에 추가할 디렉터리)와 전체 `check` 명령을 담습니다.
+- **고정값과 범위**를 담는 항목은 40자리 커밋 해시가 든 `spec`(`Specs@<sha>`), `project`, `change_level`, 양의 정수 `segment`, 동시 실행 상한 `max_parallel`(1–4)입니다. 점검 때 `PATH` 앞에 붙일 상대 디렉터리 `path`와 전체 `check` 명령도 넣을 수 있습니다.
+- **변경 수준(`change_level`)**은 명세 변경이 없으면 `none`, 세부 변경 뒤에는 `detail`, 개요 변경 뒤에는 `outline`, 새로 승인한 명세의 첫 구현에는 `new`를 씁니다.
 - **작업 목록(`tasks`)**: 각 작업은 고유한 `id`(`T<n>`), 자연어 목표 `goal`, 인용 요구사항 `req`(`REQ-<n>`), 인용 인수 기준 `ac`(`AC-<n>-<m>`, 반드시 같은 작업의 `req`에 속해야 함), 편집 허용 경로 `scope`(상대 경로, 디렉터리는 `/`로 끝남), 난이도에 맞는 구현 역할 `executor`(`build_light`, `build_standard`, `build_complex`), 선행 작업 목록 `depends_on`, 필수 점검 명령 `check`를 가집니다. 한 역할에 실행기가 둘이면 계획 순서대로 번갈아 배정하며, 선택 항목 `harness`로 하나를 지정할 수 있습니다.
 - **비순환 의존성 검사**: `depends_on`은 같은 계획 안의 작업만 가리킬 수 있으며 순환 의존성이 있으면 거절됩니다.
 
