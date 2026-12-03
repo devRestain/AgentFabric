@@ -152,7 +152,7 @@ Allowed `kind` / `status` pairs and `## Directives` rules:
 |---|---|---|---|
 | `outline_revise` | `draft` \| `confirmed` \| `applied` | Required (`- D<k>: ...`) | `draft` saves an ongoing outline-review conversation across turns/pauses; `confirmed` marks owner-confirmed edits ready for `SpecOutlineWorkflow`; `applied` is set by workflow only. |
 | `outline_approve` | `confirmed` | May be empty | Recorded only on explicit owner approval words for the current outline (direction record only, never a GitHub approval). |
-| `adjust` | `queued` \| `applied` | Required (`- D<k>: ...`) | Detail-level request inside `spec/features/*.md` (no shared-contract, feature-list, REQ-band, or `ontology.md` change), queued for next Detail; `applied` is set by workflow only. |
+| `adjust` | `queued` \| `applied` | Required (`- D<k>: ...`) | Detail-level request inside `spec/features/*.md` (no shared-contract, feature-list, REQ-band, or `ontology.md` change), or an owner cycle-budget extension after `HALTED` (consuming an `adjust` resets `SpecCycleWorkflow`'s cycle-budget count and transitions `HALTED` → `CYCLE`; never raise `cycle_budget` instead). Queued for next Detail; `applied` is set by workflow only. |
 | `park` | `confirmed` | May be empty | Project parking (`productforge-mode` §4). |
 | `resume` | `confirmed` | May be empty | Resuming a parked project (`productforge-mode` §4). |
 
@@ -188,9 +188,9 @@ Rules:
 ## 4. Blocking-question interview (`INTERVIEW` → `questions/Q-<n>.md` + `decisions/ADR-<n>.md`)
 
 Use this path when mode is `INTERVIEW` (any `questions/Q-<n>.md` has
-`blocking: true` and `status: open`). Spec workflows serialize their own
-returned questions via Activity; if BUILD ends in `needs_spec`, serialize the
-returned questions first with `productforge.specs next "$PW/$PROJECT" Q` (one
+`blocking: true` and `status: open`). `SpecOutlineWorkflow` and
+`SpecCycleWorkflow` serialize their own returned questions via Activity; if
+BUILD ends in `needs_spec`, serialize the returned questions first with `productforge.specs next "$PW/$PROJECT" Q` (one
 file per question, `status: open`, `answer: null`, exact 5 fields below), run
 §1's validate → commit → STATUS sequence, and re-derive `INTERVIEW`.
 

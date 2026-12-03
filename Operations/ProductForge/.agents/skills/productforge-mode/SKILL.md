@@ -77,7 +77,7 @@ order (1–10):
 | 5 | `APPROVED` | `wait_for_build_request` | Merged spec PR matching `main`, no open spec PR or pending changes. Report verified `Specs@<sha>`; never auto-start `BUILD`. Wait for explicit build request or approved-spec change request (§3). |
 | 6 | `OUTLINE_REVIEW` | `outline_review` \| `outline_round` | `spec/index.md` lacks a confirmed `outline_approve`, a newer `outline_revise` exists, or the latest cycle stopped on an `outline`-level finding. `outline_review` → `productforge-interview`; `outline_round` (confirmed `outline_revise`) → propose `SpecOutlineWorkflow` (`productforge-spec`). |
 | 7 | `READY` | `mark_ready` | Latest cycle `converged` at current `spec/` digest, no queued `adjust`, PR still draft or not marked ready. Load `productforge-spec` & `spec-git` to push if needed and mark PR ready (`PENDING`). |
-| 8 | `HALTED` | `report_halt` | Outline approved and latest cycle stopped for `no_progress`, `cycle_budget`, or `error`, with no newer queued `adjust` or budget extension. Report findings and kept task branches/worktrees; wait for owner direction (`adjust`, `outline_revise`, budget extension, or `park`). |
+| 8 | `HALTED` | `report_halt` | Outline approved and latest cycle stopped for `no_progress`, `cycle_budget`, or `error`, with no newer queued `adjust`. Report findings and kept task branches/worktrees; wait for owner direction (`adjust` — including a cycle-budget extension, which resets the cycle-budget count and leaves `HALTED` for `CYCLE` — `outline_revise`, or `park`). Never raise `cycle_budget` instead of recording an `adjust`. |
 | 9 | `CYCLE` | `cycle` | Outline approved with no cycle yet, latest cycle `continue`, or queued `adjust` exists. Load `productforge-spec` for `SpecCycleWorkflow` (auto-continues on wake after `continue`; requires confirmation when entering fresh or exiting `HALTED`). |
 | 10 | `INTAKE` | `intake_or_outline` | No `spec/index.md` yet. Load `productforge-interview` (intake) or, if a sufficient source/issue already exists, propose `SpecOutlineWorkflow` (`productforge-spec`). |
 
@@ -100,7 +100,7 @@ Classify every owner input with this table before acting:
 | Start outline | `brief.md` or sufficient source exists, no outline yet | Propose `SpecOutlineWorkflow` (`productforge-spec`) |
 | Outline revision | Outline unapproved, or outline-level change requested | Record `outline_revise` verbatim (`productforge-interview`) → propose Outline round (`productforge-spec`) |
 | Outline approval | Explicit owner approval words for current outline | Record `outline_approve` (`productforge-interview`) → start Cycle 1 (`productforge-spec`) |
-| Adjustment | Detail-level request during cycles | Queue `adjust` direction (`productforge-interview`) for next Detail |
+| Adjustment | Detail-level request during cycles, or owner cycle-budget extension after `HALTED` | Queue `adjust` direction (`productforge-interview`) for next Detail (resets cycle-budget count; do not raise `cycle_budget` instead) |
 | Question answer | Open blocking question (`Q-<n>.md`) | Interview directly → record `Q-<n>.md` answer + `ADR-<n>.md` (`productforge-interview`) |
 | Status / explanation | Information request | Read records, `STATUS.md`, PR/Temporal state and answer concisely; run nothing |
 | Change on approved spec | Request after spec PR merge (`APPROVED`) | Three-level classification with System 1 assist (§3) |
@@ -227,8 +227,19 @@ git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
 
 5. Push `<project>` via `spec-git` if a configured upstream exists and a draft
    PR is open. Preserve cycle-referenced task worktrees/branches.
-6. Report the park commit, `STATUS.md`'s `## 재개 지점`, and any park-notice
-   omission (if no Manager-callable notice CLI exists; a delivery receipt is
+6. Emit one idempotent main-channel `park` notice via the Manager CLI
+   (`park.end.*` template in `config/notice-templates.ko.json`; omit `--link`
+   if no PR URL exists; keep `--summary` short plain Korean, `<= 200` chars, no
+   hashes/paths/IDs):
+
+```sh
+"$PY" -m productforge.notify event --project "$PROJECT" --node park \
+  --status parked --notice-id "park:$PROJECT:D-$N" \
+  [--link "$PR_URL"] --summary "<short Korean summary>"
+```
+
+7. Report the park commit, `STATUS.md`'s `## 재개 지점`, and the actual notice
+   outcome (`delivered`, `unconfigured`, `unknown`, etc.; a delivery receipt is
    never a decision). Instruct the owner to start a **fresh Hermes session via
    `/new` or `/clear`** before switching projects (`/new` and `/clear` keep the
    same `blacksmith` `hc` terminal; switching target root via the `blacksmith`
@@ -246,8 +257,20 @@ git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
    verbatim `## User words`, and an empty `## Directives` heading. Validate
    (`specs check`), commit explicitly via `spec-git`, regenerate and commit
    `STATUS.md` (`status render ... --write`).
-4. Re-run `productforge.modes`, report the derived mode and `STATUS.md`'s
-   `## 재개 지점`, and propose the next action for one-line confirmation.
+4. Emit one idempotent main-channel `resume` notice (`resume.end.*` template;
+   omit `--link` if no PR URL exists):
+
+```sh
+"$PY" -m productforge.notify event --project "$PROJECT" --node resume \
+  --status resumed --notice-id "resume:$PROJECT:D-$N" \
+  [--link "$PR_URL"] --summary "<short Korean summary>"
+```
+
+   (PR-link notices use the same CLI with `--node pr` and `pr.end.*` templates
+   via `productforge-spec`.)
+5. Re-run `productforge.modes`, report the derived mode, actual notice outcome,
+   and `STATUS.md`'s `## 재개 지점`, and propose the next action for one-line
+   confirmation.
 
 ## 5. Wake option A and unavoidable-restart reconciliation
 

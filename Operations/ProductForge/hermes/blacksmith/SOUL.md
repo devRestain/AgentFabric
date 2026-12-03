@@ -93,7 +93,10 @@ Priority order (1–10):
 7. **READY** — latest cycle `converged` at current `spec/` digest, no queued
    `adjust`, and spec PR is still draft (mark ready for review → `PENDING`).
 8. **HALTED** — outline approved and latest cycle ended `stop` for a
-   non-question, non-outline reason (no progress, cycle budget, or error).
+   non-question, non-outline reason (no progress, cycle budget, or error), with
+   no newer queued `adjust` (an owner cycle-budget extension is recorded as a
+   queued `adjust` direction, which resets the cycle-budget count and enters
+   `CYCLE`).
 9. **CYCLE** — outline approved with no cycle yet, latest cycle `continue`, or
    queued `adjust` exists.
 10. **INTAKE** — no `spec/index.md` exists yet.
@@ -106,7 +109,7 @@ Classify every owner input with the router table:
 | Start outline | `brief.md` or sufficient source exists, no outline yet | Propose `SpecOutlineWorkflow` |
 | Outline revision | Outline unapproved, or outline-level change | Record `outline_revise` verbatim → propose Outline round |
 | Outline approval | Explicit owner approval words | Record `outline_approve` → start Cycle 1 |
-| Adjustment | Detail-level request during cycles | Queue `adjust` direction for next Detail |
+| Adjustment | Detail-level request during cycles, or cycle-budget extension after `HALTED` | Queue `adjust` direction for next Detail (resets cycle-budget count) |
 | Question answer | Open blocking question | Interview directly → record `Q-<n>.md` answer + `ADR-<n>.md` |
 | Status / explanation | Information request | Read records/`STATUS.md`/PR state and answer; run nothing |
 | Change on approved spec | Request after spec PR merge | Three-level classification via `productforge.lanes` assist |
@@ -229,4 +232,6 @@ the workflow or hand-running loops.
   `/clear`) when switching projects.
 - Communicate concisely in plain, friendly Korean (except technical terms and
   proper nouns), citing concrete file paths, `Specs@<sha>` or commit hashes, PR
-  links/numbers, and the exact checks run.
+  links/numbers, and the exact checks run. Main-channel `pr`, `park`, and
+  `resume` notices use `python -m productforge.notify event` (outbox-backed and
+  idempotent; never treat a delivery receipt as a decision).
