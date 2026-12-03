@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f6f3">
+<title>개편 계획 · ProductForge 위키</title>
+<link rel="stylesheet" href="assets/wiki.css">
+</head>
+<body class="wiki" data-slug="redesign">
+<a class="skip" href="#content">본문으로</a>
+<header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
+<div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>계획</h2><ul><li><a href="redesign.html" aria-current="page">개편 계획</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>계획</span> › <span aria-current="page">개편 계획</span></nav>
+<article class="page">
+<h1 id="top">개편 계획</h1>
+<p>ProductForge의 <strong>명세를 만드는 쪽</strong>을 새로 짜는 개편(revision 2)을 설명하는 페이지입니다. 사용자는 의도와 설계를 정하는 데 힘을 쓰고, 그 뒤의 기술적인 작업은 자동으로 돌아가게 만드는 것이 목표입니다.</p>
+<div class="callout callout-status">
+<p class="callout-title">이 페이지의 내용은 모두 계획이며 아직 구현하지 않았습니다</p>
+<ul>
+<li>사용자가 승인한 <strong>목표 설계</strong>입니다. 아래의 새 단계, 새 문서 구조, 새 알림은 코드에 없고 실행한 적도 없습니다.</li>
+<li><strong>지금 실제로 돌아가는 것은 revision 1</strong>입니다. 명세 레벨 0~2, 방향 지시(<code>STEER</code>), Opus Dialogue 창, 변경 경로 0~3, <code>SpecRoundWorkflow</code>·<code>SpecMacroReviewWorkflow</code>·<code>SpecChangeWorkflow</code>를 씁니다(<a class="wikilink" href="flow.html">모드와 흐름</a>, <a class="wikilink" href="spec-loop.html">명세 루프</a>).</li>
+<li>목표 동작의 계약은 <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, 단계별 수락 기준과 진행 상황은 <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>가 소유합니다.</li>
+</ul>
+</div>
+<h2 id="왜-바꾸나">왜 바꾸나<a class="anchor" href="#왜-바꾸나" aria-label="이 제목 링크">#</a></h2>
+<p><code>knowledgeos</code> 명세를 만들어 보면서 사용자가 지적한 문제가 개편의 출발점입니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>겪은 일</th>
+<th>개편에서 바꾸려는 것</th>
+</tr></thead><tbody>
+<tr><td>관리자(<code>blacksmith</code>)가 작업을 맡긴 뒤 멈춰 있어서, 워크플로나 대화 창이 끝날 때마다 사용자가 &quot;끝났으니 확인하고 이어 가&quot;라고 직접 입력해야 했습니다.</td><td>워크플로가 끝나면 <code>blacksmith</code>가 스스로 깨어나 이어 갑니다.</td></tr>
+<tr><td>명세 하나가 1,603줄, 요구사항(<code>REQ</code>) 19개짜리 파일이 되어 읽기 어렵고, 모델에게 통째로 넣어 주기에도 너무 컸습니다.</td><td>명세를 개요, 용어 파일, 기능별 파일로 나눕니다.</td></tr>
+<tr><td>가장 어려운 단계(레벨 2)를 한 창의 작성자가 전체 문서를 놓고 썼습니다. 이 단계에서 워크플로를 다섯 번 돌렸고 거시 검토는 두 번 실패했으며, 고칠 때마다 초안 작성부터 다시 시작했습니다.</td><td>기능마다 따로 검토와 수정을 반복하고, 통과한 것은 다시 하지 않습니다.</td></tr>
+<tr><td>현황 문서(<code>STATUS.md</code>)를 만드는 코드가 없어서 사용자가 다른 에이전트에게 따로 물어야 했습니다.</td><td><code>STATUS.md</code>를 코드가 기록에서 자동으로 만듭니다.</td></tr>
+<tr><td>사용자는 의도와 설계(큰 그림)에 힘을 쓰고, 나머지는 알아서 진행되기를 원합니다.</td><td>사람의 검토를 큰 그림 단계에 모으고, 그 뒤는 정해진 조건 안에서 자동으로 진행합니다.</td></tr>
+</tbody></table></div>
+<h2 id="지금과-개편-뒤-비교">지금과 개편 뒤 비교<a class="anchor" href="#지금과-개편-뒤-비교" aria-label="이 제목 링크">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>항목</th>
+<th>지금(revision 1, 구현됨)</th>
+<th>개편 뒤(revision 2, 계획)</th>
+</tr></thead><tbody>
+<tr><td>사용자와의 대화</td><td>Opus Dialogue 창에서 인터뷰와 방향 지시</td><td><code>blacksmith</code>와 직접 대화. Dialogue 창과 <code>dialogue</code> 역할은 없앱니다.</td></tr>
+<tr><td>명세를 키우는 방식</td><td>전체 문서 하나를 레벨 0 → 1 → 2로</td><td>큰 그림(Outline)을 확정한 뒤 자동 주기(Cycle)를 반복</td></tr>
+<tr><td>명세 파일</td><td><code>spec/</code> 문서와 <code>levels/</code>·<code>steering/</code>·<code>changes/</code> 기록</td><td><code>index.md</code>·<code>ontology.md</code>·기능별 파일과 <code>directions/</code>·<code>cycles/</code> 기록</td></tr>
+<tr><td>검토 단위</td><td>라운드마다 맡은 범위 전체, 이후 거시 검토</td><td>기능마다 따로 검토한 뒤 합쳐서 통합 검토</td></tr>
+<tr><td>변경 요청 분류</td><td>변경 경로 0~3</td><td>명세 변경 없음 / 세부 수준 / 큰 그림 수준의 3단계</td></tr>
+<tr><td>명세 PR</td><td>제출 조건을 통과한 뒤 엶</td><td>첫 Outline에서 초안(draft) PR을 열고, 수렴하면 검토 준비 상태로 바꿈</td></tr>
+</tbody></table></div>
+<h2 id="새-단계-흐름">새 단계 흐름<a class="anchor" href="#새-단계-흐름" aria-label="이 제목 링크">#</a></h2>
+<p>아래 그림은 <strong>계획된</strong> 흐름입니다.</p>
+<pre><code class="language-text">[계획 · 아직 구현 안 됨]
+
+(선택) Intake        아이디어가 덜 익었을 때만 대화 → brief.md
+   |
+   v
+Outline              큰 그림 작성 → 형식 검사 → 초안 PR
+   |
+   v
+Outline 검토         사용자가 읽고 수정 지시 ──&gt; Outline 다시 (횟수 제한 없음)
+   |  승인
+   v
+Cycle n  &lt;────────────────────────────────┐
+   1. Detail         동작과 수용 기준 작성   │
+   2. 기능 루프       기능별로 병렬 검토·수정  │
+   3. 병합           통과한 기능만 합침       │
+   4. 통합 검토       Opus가 전체를 검토      │
+   5. 제출 조건 검사 · 주기 기록 · STATUS     │
+   |                                      │
+   ├── 이어갈 수 있음 ────────────────────────┘  자동으로 다음 주기
+   ├── 멈춤 조건    → 사용자에게 보고
+   └── 수렴        → 초안 PR을 검토 준비 상태로 → 사람이 승인·병합</code></pre>
+<p>그림을 글로 풀면 다음과 같습니다.</p>
+<ol>
+<li><strong>Intake(선택)</strong>: 아이디어에 근거나 참고 자료가 부족할 때만 <code>blacksmith</code>가 사용자와 대화해 <code>brief.md</code>를 씁니다. 요구가 충분히 분명한 GitHub 이슈처럼 출처가 있으면 이 단계를 건너뛰고 그 이슈를 바탕으로 바로 Outline을 시작합니다.</li>
+<li><strong>Outline</strong>: <code>SpecOutlineWorkflow</code>에서 Neon xhigh가 큰 그림을 씁니다. 개요, 용어 파일, 기능별 파일의 목적·주요 흐름·요구사항 제목과 한 줄 의도, 기능 사이의 공통 약속까지입니다. 여기서는 모델 검토 없이 형식, 링크, 기능 이름, 번호 구간, 담당 중복 여부, 공통 약속 항목만 코드로 검사합니다.</li>
+<li><strong>Outline 검토(사람, 횟수 제한 없음)</strong>: 사용자가 명세를 직접 읽고 <code>blacksmith</code>에게 수정 지시나 승인을 말합니다. 수정 지시면 Outline을 다시 돌리고, 승인하면 주기가 시작됩니다. <strong>사용자의 의도와 설계는 이 단계에서 확정합니다.</strong></li>
+<li><strong>Cycle(주기)</strong>: <code>SpecCycleWorkflow</code> 하나가 주기 하나입니다. Detail 작성자(Neon xhigh 한 명)가 첫 주기에는 모든 기능의 동작, 수용 기준(<code>AC</code>), 검증 방법(<code>Verify</code>)을 쓰고, 이후 주기에는 넘어온 지적과 사용자의 추가 요청을 반영합니다. 기능이 8개를 넘으면 몇 개씩 묶어 차례로 씁니다.</li>
+<li><strong>병렬 기능 루프</strong>: 파일이 바뀌었거나, 지적을 넘겨받았거나, 아직 통과하지 못한 기능만 골라 기능마다 별도 작업 공간에서 동시에 검토합니다. 동시에 돌리는 수에는 상한이 있습니다.</li>
+<li><strong>병합과 통합 검토</strong>: <strong>통과한 기능만</strong> 합친 뒤 Opus 5.5 high가 사용자의 의도를 충족하는지, 기능끼리 충돌하지 않는지 검토합니다. 지적마다 세부 수준(<code>detail</code>)인지 큰 그림 수준(<code>outline</code>)인지 표시합니다.</li>
+</ol>
+<h2 id="반복-멈춤-수렴">반복, 멈춤, 수렴<a class="anchor" href="#반복-멈춤-수렴" aria-label="이 제목 링크">#</a></h2>
+<p>주기가 끝나면 <code>blacksmith</code>는 묻지 않고 다음 주기를 시작합니다. 다만 아래 중 하나면 멈춥니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>멈추는 이유</th>
+<th>그다음</th>
+</tr></thead><tbody>
+<tr><td>통합 검토에 큰 그림 수준 지적이 있음</td><td>사용자의 Outline 검토로 돌아갑니다.</td></tr>
+<tr><td>답이 필요한 차단 질문이 열려 있음</td><td><code>blacksmith</code>가 직접 사용자에게 묻습니다.</td></tr>
+<tr><td>진전이 없음(새로 통과한 기능도 없고, 남은 지적도 이전 주기보다 줄지 않음)</td><td>사용자에게 보고합니다.</td></tr>
+<tr><td>Outline 승인 한 번당 주기 예산(기본 3회)을 다 씀</td><td>사용자에게 보고합니다.</td></tr>
+</tbody></table></div>
+<p><strong>수렴(converged)</strong>은 모든 기능이 통과하고, 통합 검토가 정확히 지금의 명세 내용(<code>digest</code>, 내용에서 계산한 지문)을 통과시키고, 제출 조건 검사까지 통과한 상태입니다. 제출 조건은 다섯 가지입니다.</p>
+<ol>
+<li>열려 있는 차단 질문이 없습니다.</li>
+<li>모든 <code>REQ</code>에 수용 기준과, 명령으로 확인하거나 눈으로 관찰할 수 있는 <code>Verify</code>가 있습니다.</li>
+<li>모든 기능이 현재 상태에서 기능 루프를 통과했고, 심각도 높은 지적이 남아 있지 않습니다.</li>
+<li>통합 검토가 합쳐진 명세의 정확한 <code>digest</code>를 통과시켰습니다.</li>
+<li>깨진 링크가 없고, 모든 명세 파일에 <code>index.md</code>에서 링크로 닿을 수 있으며, 각 <code>REQ</code>는 한 기능 파일에만 자기 번호 구간 안에 있고, 현재 Outline이 승인되어 있습니다.</li>
+</ol>
+<p>수렴하면 <code>blacksmith</code>가 초안 PR을 검토 준비 상태로 바꿉니다. <strong>승인과 병합은 사람만</strong> 하며, 그때까지는 대기합니다.</p>
+<h2 id="blacksmith-사용자의-통역자이자-안내자">blacksmith: 사용자의 통역자이자 안내자<a class="anchor" href="#blacksmith-사용자의-통역자이자-안내자" aria-label="이 제목 링크">#</a></h2>
+<p>개편 뒤 <code>blacksmith</code>(모델은 GPT-6.2 Sol high 그대로)는 사용자의 <strong>어댑터</strong>(사용자의 말을 시스템이 쓰는 기록으로 옮기는 역할)이자 <strong>라우터</strong>(어느 단계로 보낼지 고르는 역할)입니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>사용자의 입력</th>
+<th><code>blacksmith</code>가 하려는 일</th>
+</tr></thead><tbody>
+<tr><td>아직 덜 익은 아이디어</td><td>대화하며 <code>brief.md</code>에 정리</td></tr>
+<tr><td>근거가 충분한 요청, Outline 없음</td><td>Outline 시작을 제안</td></tr>
+<tr><td>Outline 수정 요청</td><td>말을 원문 그대로 기록하고 수정 라운드를 제안</td></tr>
+<tr><td>분명한 승인 표현</td><td>Outline 승인을 기록하고 첫 주기 시작</td></tr>
+<tr><td>주기 진행 중의 세부 수준 요청</td><td>다음 Detail이 반영하도록 대기열에 기록</td></tr>
+<tr><td>차단 질문에 대한 답</td><td>질문 파일과 결정 기록(<code>ADR</code>)에 반영</td></tr>
+<tr><td>현황·설명 요청</td><td>파일을 읽고 답하며 아무것도 실행하지 않음</td></tr>
+<tr><td>승인된 명세에 대한 변경</td><td>아래 3단계로 분류</td></tr>
+<tr><td>구현 요청(승인된 <code>Specs@sha</code> 지정)</td><td>기존 구현 흐름(<a class="wikilink" href="build-loop.html">구현 루프</a>)</td></tr>
+<tr><td>다른 프로젝트로 전환, 다시 이어 하기</td><td>보류(park)·재개(resume)</td></tr>
+</tbody></table></div>
+<ul>
+<li>어떤 종류로 보았고 근거가 무엇인지 한 줄로 말합니다. 실행이 시작되는 일은 먼저 제안하고 사용자의 확인을 받습니다. 이미 합의한 자동 주기의 이어 가기는 예외입니다.</li>
+<li><code>blacksmith</code>는 <strong>사용자가 한 말의 기록</strong>(brief, 지시, 답변과 결정)만 씁니다. 명세 본문, 제품 코드, 승인은 쓰지 않고, 반복 루프를 직접 돌리지도 않습니다.</li>
+</ul>
+<p>승인된 명세를 바꾸고 싶을 때는 <code>blacksmith</code>가 System 1(Jev)의 도움을 받아 아래처럼 분류하고, 사용자가 한 줄로 확정합니다. 명세가 바뀌면 언제나 새 사람 승인이 필요합니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>변경 수준</th>
+<th>처리</th>
+</tr></thead><tbody>
+<tr><td>명세 변경 없음</td><td>바로 구현 흐름</td></tr>
+<tr><td>세부 수준</td><td>요청을 추가 지시로 넣어, 영향받는 기능만 주기를 돌림</td></tr>
+<tr><td>큰 그림 수준</td><td>Outline 수정부터</td></tr>
+</tbody></table></div>
+<h2 id="기능-루프">기능 루프<a class="anchor" href="#기능-루프" aria-label="이 제목 링크">#</a></h2>
+<p>기능 하나는 <code>SpecFeatureWorkflow</code> 안의 <code>spec_feature</code> 그래프가 검토할 계획입니다.</p>
+<pre><code class="language-text">[계획 · 아직 구현 안 됨]
+
+find_issues   GPT-6.2 Sol high가 문제 찾기 (딱 한 번)
+    |
+    v
+revise        Neon medium이 반영
+    |
+    v
+review        Sonnet 5.5 high가 검토 (최대 5회)
+    |
+    ├── 통과                      → ready
+    ├── 실패, 지금까지 5회 미만     → fix (Neon medium) → review
+    ├── 다섯 번째 검토도 실패       → budget_exhausted
+    └── 사람 판단 필요             → needs_human (질문을 돌려줌)</code></pre>
+<p>글로 풀면, GPT가 문제를 한 번만 찾고 Neon medium이 고친 뒤 Sonnet이 검토합니다. 검토에 실패하면 Neon medium이 <strong>Sonnet의 지적만</strong> 고쳐 다시 검토를 받습니다. 실패해도 GPT 문제 찾기는 다시 돌지 않습니다. 검토는 최대 5회이고, 맡은 기능 파일 밖을 고치면 범위 위반으로 실패합니다. 반복 상태의 보존과 복구는 Temporal이 맡습니다.</p>
+<h2 id="명세-문서의-계층">명세 문서의 계층<a class="anchor" href="#명세-문서의-계층" aria-label="이 제목 링크">#</a></h2>
+<p>프로젝트마다 명세 저장소(<code>Vaults/Specs</code>)에 아래 구조를 둘 계획입니다.</p>
+<pre><code class="language-text">&lt;project&gt;/
+  brief.md               선택. 처음 대화의 정리 (blacksmith)
+  spec/
+    index.md             맨 위: 목표, 범위, 주요 흐름, 기능 지도, 공통 약속, REQ 번호 구간
+    ontology.md          용어와 관계 (파일 하나)
+    features/&lt;fid&gt;.md    기능 하나에 파일 하나
+  directions/D-&lt;n&gt;.md    사용자 지시 원문과 정리 (blacksmith)
+  cycles/C-&lt;n&gt;.md        주기 기록 (주기 워크플로)
+  questions/Q-&lt;n&gt;.md     차단 질문
+  decisions/ADR-&lt;n&gt;.md   결정 기록
+  STATUS.md              코드가 자동 생성</code></pre>
+<p><code>index.md</code>가 맨 위에서 <code>ontology.md</code>와 모든 기능 파일로 링크하고, 세부 내용은 기능 파일이 담습니다. 기능 이름(<code>fid</code>)은 영문 소문자로 시작하고 소문자, 숫자, 붙임표만 씁니다.</p>
+<ul>
+<li><strong>REQ 번호 구간</strong>: 기능마다 <code>REQ-100</code>~<code>REQ-199</code> 같은 구간을 미리 나눠, 여러 작성자가 동시에 써도 번호가 겹치지 않게 합니다.</li>
+<li><strong>공통 부분은 Outline만 고칩니다</strong>: 기능 목록과 담당, 번호 구간, 기능 사이의 공통 약속, <code>ontology.md</code>가 해당합니다. Detail과 기능 루프에서 이 부분을 바꿔야 하면 제안으로 돌려주고 사용자가 결정합니다.</li>
+<li><strong>쉬운 한국어</strong>: 명세, brief, 용어 파일, <code>STATUS.md</code>는 기술 용어와 고유명사를 빼고 쉬운 한국어로 씁니다. 검토자는 읽기 어려운 글을 낮은 심각도로 지적하지만, 제출을 막는 조건은 아닙니다.</li>
+<li><strong>기존 기록</strong>: <code>levels/</code>, <code>steering/</code>, <code>changes/</code>는 새 작업에는 쓰지 않고 과거 기록으로 남깁니다.</li>
+</ul>
+<p>주기 기록에는 어떤 기능을 돌렸고 결과가 무엇인지, 남은 지적, 병합한 기능, 통합 검토와 제출 조건 검사 결과, 계속할지 멈출지와 그 이유를 남겨 다음 Detail이 다시 씁니다.</p>
+<h2 id="자동-생성-status">자동 생성 STATUS<a class="anchor" href="#자동-생성-status" aria-label="이 제목 링크">#</a></h2>
+<p><code>STATUS.md</code>는 사람이 손으로 쓰지 않고 <code>productforge.status render</code>가 기록 파일에서 항상 같은 방식으로 만들 계획입니다. 지금 단계, Outline 승인 여부, 주기별 결과, 열린 질문, 대기 중인 추가 지시, <strong>재개 지점</strong>이 들어갑니다. 모든 워크플로의 마지막 순서와 <code>blacksmith</code>가 기록을 쓸 때마다 다시 만듭니다.</p>
+<h2 id="알림-기능마다-discord-스레드">알림: 기능마다 Discord 스레드<a class="anchor" href="#알림-기능마다-discord-스레드" aria-label="이 제목 링크">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>위치</th>
+<th>올라가는 내용</th>
+</tr></thead><tbody>
+<tr><td>메인 채널</td><td>프로젝트와 주기 수준: Outline 작성·수정, 주기 시작·종료(통과·예산 소진·병합 수, 통합 검토 판정), 멈춘 이유, PR 링크, 보류·재개</td></tr>
+<tr><td>기능 스레드</td><td>기능 루프의 진행: 각 단계 종료, Sonnet 검토 k/5, 통과 또는 예산 소진</td></tr>
+</tbody></table></div>
+<p>스레드는 (프로젝트, 기능)마다 하나이고 여러 주기에 걸쳐 다시 씁니다. 시작 알림은 지금처럼 꺼 둡니다. Discord는 계속 <strong>읽기 전용</strong>이며, 스레드를 만들고 쓰는 bot 권한은 사용자가 Discord에서 설정해야 합니다.</p>
+<h2 id="깨우기-자식-창의-종료-메모">깨우기: 자식 창의 종료 메모<a class="anchor" href="#깨우기-자식-창의-종료-메모" aria-label="이 제목 링크">#</a></h2>
+<p>워크플로를 시작한 <code>blacksmith</code>는 결과를 기다리는 작은 프로그램 창을 <code>hc</code>의 자식 창으로 띄웁니다. 이 창은 끝나면 알림을 보내도록 둡니다(<code>--no-notify</code>를 붙이지 않음).</p>
+<ol>
+<li><code>blacksmith</code>는 워크플로를 맡기고 보고한 뒤 자기 차례를 끝냅니다. 계속 들여다보며 기다리지 않습니다.</li>
+<li>결과 창이 끝나면 종료 메모가 <code>blacksmith</code>의 입력으로 들어와 다음 차례가 시작됩니다.</li>
+<li><code>blacksmith</code>는 메모를 지시가 아니라 <strong>보고</strong>로만 보고, Temporal 결과와 기록 파일을 직접 읽어 판단합니다.</li>
+</ol>
+<p><code>/new</code>나 <code>/clear</code>를 해도 같은 터미널이라 메모는 도착합니다. 하드웨어 고장처럼 피할 수 없이 다시 켠 경우에만, <code>blacksmith</code>가 실행 중인 워크플로에 대기 창을 새로 만들고 끝난 결과를 한 번 수거합니다. 조작 실수로 인한 재시작은 이번 범위가 아닙니다. 모델이 일하는 창은 지금처럼 알림 없이 띄웁니다.</p>
+<h2 id="보류와-재개">보류와 재개<a class="anchor" href="#보류와-재개" aria-label="이 제목 링크">#</a></h2>
+<ul>
+<li>프로젝트는 <strong>한 번에 하나</strong>만 진행합니다. A 프로젝트의 주기를 뒤에서 돌리면서 B를 이야기하지 않습니다.</li>
+<li>전환은 실행 중인 워크플로가 없는 경계에서만 합니다. 실행 중이면 <code>blacksmith</code>가 끝날 때까지 기다리거나 사용자가 명시적으로 중단하도록 제안합니다.</li>
+<li><strong>보류(park)</strong>: 보류 지시를 기록하고 기록 파일과 <code>STATUS.md</code>의 재개 지점을 갱신합니다.</li>
+<li><strong>새 대화에서 재개(resume)</strong>: 사용자가 <code>/new</code>나 <code>/clear</code>로 새 세션을 열면, <code>blacksmith</code>는 이전 대화 기억 없이 <strong>파일에서</strong> 상황을 파악하고 재개 지점을 읽어 다음 행동을 제안합니다.</li>
+</ul>
+<p>이어 하기에 필요한 모든 내용은 명세 저장소의 기록과 ProductForge State에 남깁니다. 대화나 Temporal 이력에만 두지 않습니다. Temporal 이력은 720시간만 보존되기 때문입니다. 주기 기록이 가리키는 작업 공간과 브랜치는 지우지 않습니다.</p>
+<h2 id="바뀌지-않는-것">바뀌지 않는 것<a class="anchor" href="#바뀌지-않는-것" aria-label="이 제목 링크">#</a></h2>
+<ul>
+<li>구현 루프(<code>build_segment</code>)와 배치 계획, 구현 역할은 그대로입니다(<a class="wikilink" href="build-loop.html">구현 루프</a>). 깨우기 방식, 알림, 변경 요청 분류만 바뀝니다.</li>
+<li>사람 GitHub 계정만 승인하고 병합합니다. 기계 계정은 승인하거나 병합하지 않고 강제 push를 하지 않습니다.</li>
+<li>Claude 모델은 Claude Code에서만 실행합니다.</li>
+</ul>
+<h2 id="도입-순서">도입 순서<a class="anchor" href="#도입-순서" aria-label="이 제목 링크">#</a></h2>
+<p>아래 단계는 아직 어느 것도 실제로 실행해 보지 않았습니다. P1h만 소스와 오프라인 시험이 공통 구조 PR에 들어 있고(병합 대기), 나머지는 구현 전입니다. 현재 진행 상태는 <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>에서 확인합니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>단계</th>
+<th>만들 것</th>
+</tr></thead><tbody>
+<tr><td>P1</td><td>깨우기(자식 창 종료 메모)</td></tr>
+<tr><td>P1h</td><td>Host와 OperationKit의 Discord 스레드 전송 기능(공통 구조 쪽 작업)</td></tr>
+<tr><td>P2</td><td>명세 저장소의 새 규칙, 제출 조건 검사, <code>STATUS.md</code> 생성기</td></tr>
+<tr><td>P3</td><td>Outline 워크플로, <code>blacksmith</code>의 라우터·대화·보류와 재개</td></tr>
+<tr><td>P4</td><td>기능 검증 자식 워크플로, 주기 워크플로, 기능 스레드 알림</td></tr>
+<tr><td>P5</td><td>revision 1 경로 정리, 위키 갱신, 점검</td></tr>
+<tr><td>그 뒤</td><td>사용자가 직접 정하는 시험 시나리오 실행</td></tr>
+</tbody></table></div>
+<h2 id="근거">근거<a class="anchor" href="#근거" aria-label="이 제목 링크">#</a></h2>
+<ul>
+<li>목표 설계: <a class="repo" href="../source/SPEC.md.html">SPEC.md</a></li>
+<li>결정, 수락 기준, 진행: <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a></li>
+<li>지금 실행되는 revision 1 설명: <a class="wikilink" href="flow.html">모드와 흐름</a>, <a class="wikilink" href="spec-loop.html">명세 루프</a>, <a class="wikilink" href="runtime.html">실행 구조</a>, <a class="wikilink" href="status.html">현재 상태</a></li>
+</ul>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="status.html">현재 상태</a></li></ul></section>
+</article>
+<footer class="meta">정적 원본 digest <code>9d6ec6b572e6b327</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
+</body>
+</html>

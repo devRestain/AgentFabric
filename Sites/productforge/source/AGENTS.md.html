@@ -4,13 +4,14 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>AGENTS.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e9629f36f72077ac4de1a5c0a019e65941cd97952e9a4bdcc8fd049b66f526bc</code></p><pre><code><span id="productforge-operation-contract"></span># ProductForge Operation Contract
+<p>SHA-256 <code>357e0b45755331da1ae93b98c7b3dab3c3eab61be69c20a8ed84a9734a2959a0</code></p><pre><code><span id="productforge-operation-contract"></span># ProductForge Operation Contract
 
 <span id="definition-and-ownership"></span>## Definition and ownership
 
 - Treat this directory as the source and authoring boundary for Operation `productforge`, the planning-to-implementation agent workflow for AgentFabric Operations and external programs.
 - Treat ProductForge as implemented but not yet proven on a real project: the SPEC and BUILD runtimes (`src/productforge/`, `tests/`, `pyproject.toml`, `uv.lock`, `Makefile`, `config/executors.json`, `config/notice-templates.ko.json`), the readiness gate, mode derivation, the System 1 lane tool, the Manager skills and the `blacksmith` profile source (`hermes/blacksmith/`) exist; see `PROJECT_STATE.md` for what ran live. Build the venv only at `Runtimes/productforge/.venv` (`make sync`) and run `make test` before handoff; keep run records, plans and the outbox in `States/Operations/productforge/`. Run live workflows only from the primary checkout, where State and the TypeSafe key resolve.
 - Treat `SPEC.md` as the behavior contract; define the domain input, output, evaluation, recovery, and effects there before claiming adoption.
+- Treat `SPEC.md` revision 2 as the owner-approved target while its §13 rollout is incomplete: the runtime, the Manager skills and the rules below still describe revision 1, so operate by them and implement revision 2 only through the rollout phases recorded in `PROJECT_STATE.md`.
 - Own the `Vaults/Specs` specifications repository, its layout and its `spec-git` procedure; own run records and the notice outbox under `States/Operations/productforge/`; never own a target&#x27;s source, State or release decision.
 - Keep canonical state and durable control state owned by this Operation with `States/Operations/productforge/` as the default detachable storage.
 - Assign reconstructable Runtime and shared service execution to the host through private trusted bindings.
