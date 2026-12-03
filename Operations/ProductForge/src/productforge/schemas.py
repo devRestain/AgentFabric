@@ -482,6 +482,17 @@ def validate_node_result(
             f"{node}: needs_human is true, so questions must contain at least one question"
         )
 
+    # A revision 2 stop must leave an open blocking question, or the mode derived from the
+    # records would start the next cycle instead of the owner interview.
+    if (
+        schema_name in ("outline", "detail", "feature_revise", "fix", "feature_review")
+        and data.get("needs_human")
+        and not any(item["blocking"] for item in data["questions"])
+    ):
+        raise ValueError(
+            f"{node}: needs_human is true, so at least one question must have blocking: true"
+        )
+
     if schema_name in ("review", "change_review") and any(
         not item["applied"] for item in data.get("steering_applied", [])
     ):

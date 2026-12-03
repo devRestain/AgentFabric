@@ -576,10 +576,14 @@ async def run_interactive_node(
     pane = make_pane_name(workflow_id, node, round_num)
     _heartbeat({"pane": pane, "stage": "reconcile", "attempt": attempt})
 
+    # Whole-spec writers are checked while the pane can still take a correction. Names may
+    # carry a suffix (`outline-fix`, `detail-b2`). Single-file feature writers are not: their
+    # scope violations are a feature outcome decided by the commit Activity.
+    checks_files = node.split("-", 1)[0] in ("draft", "revise", "outline", "detail")
     validate_kwargs: dict[str, Any] = {
         "expected_digest": expected_digest,
-        "worktree": cwd_p if node in ("draft", "revise") else None,
-        "project": project if node in ("draft", "revise") else None,
+        "worktree": cwd_p if checks_files else None,
+        "project": project if checks_files else None,
     }
 
     # Reconcile step 1: adopt existing valid result without launching.

@@ -211,6 +211,26 @@ def _format_directions_context(
     return "\n\n".join(sections)
 
 
+def _format_decisions_context(project_dir: Path) -> str:
+    """Accepted owner answers, so a resumed node applies them instead of asking again."""
+    if not (project_dir / "decisions").is_dir():
+        return "(none)"
+    specs = _load_specs_module()
+    questions = {str(item["id"]): item for item in specs.parse_questions(project_dir)}
+    sections: list[str] = []
+    for decision in specs.parse_decisions(project_dir):
+        if decision["status"] != "accepted":
+            continue
+        question = questions[str(decision["source_question"])]
+        sections.append(
+            f"### {decision['id']} (`{project_dir.name}/decisions/{decision['id']}.md`, "
+            f"answers {question['id']}, {question['requirement']})\n"
+            f"Question: {question['text']}\n"
+            f"Owner answer: {question['answer'] or '(see the decision record)'}"
+        )
+    return "\n\n".join(sections) or "(none)"
+
+
 def _extract_feature_from_path(project: str, rel_path: str) -> str | None:
     prefix = f"{project}/spec/features/"
     if not rel_path.startswith(prefix) or not rel_path.endswith(".md"):
@@ -619,6 +639,8 @@ def _summarize_prior_cycles(
     # Replay per-feature pass state across prior cycles under this outline approval.
     passed_clean: set[str] = set()
     for rec in prior_same_outline:
+        # A Detail edit voids an earlier pass until this or a later cycle verifies it again.
+        passed_clean.difference_update((rec.get("detail") or {}).get("changed_features") or [])
         merged_set = set(rec.get("merged") or [])
         for fid, f_rec in (rec.get("features") or {}).items():
             if fid not in feature_set:
@@ -632,7 +654,13 @@ def _summarize_prior_cycles(
             if finding.get("level") == "detail" and fid in feature_set:
                 passed_clean.discard(fid)
 
-    prev_cycle = sequence_cycles[-1] if sequence_cycles else None
+    # A cycle halted in Detail verified nothing: carried findings and the progress baseline
+    # come from the last cycle that did.
+    verified_cycles = [
+        rec for rec in sequence_cycles
+        if (rec.get("integrated") or {}).get("verdict") != "skipped"
+    ]
+    prev_cycle = verified_cycles[-1] if verified_cycles else None
     carried_from = f"C-{prev_cycle['cycle']}" if prev_cycle is not None else ""
     carried_findings: list[dict[str, Any]] = []
     prev_open_findings = 0
@@ -745,6 +773,9 @@ You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWor
 
 ## Brief Content
 {brief_section}
+
+## Accepted Owner Decisions (binding; do not ask these again)
+{_format_decisions_context(project_dir)}
 
 ## Deliverables
 1. Write or revise `{worktree}/{project}/spec/index.md`, `{worktree}/{project}/spec/ontology.md`, and every `{worktree}/{project}/spec/features/<fid>.md` skeleton cleanly.
@@ -870,6 +901,9 @@ You are acting as `spec_draft_full` (Detail writer) in ProductForge's revision 2
 ## Brief (READ-ONLY)
 {brief_text or "(none)"}
 
+## Accepted Owner Decisions (binding; do not ask these again)
+{_format_decisions_context(project_dir)}
+
 ## Deliverables
 1. Detail behavior, edge cases, `AC-<n>-<m>`, and `Verify:` for the assigned feature files under `{worktree}/{project}/spec/features/*.md` (applying carried findings and queued adjustments when present).
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
@@ -953,6 +987,9 @@ You are acting as `spec_issue_finder` in ProductForge's revision 2 `spec_feature
 - Contradictions, missing flows, ambiguous behavior, boundary/error gaps, or untestable/unverifiable `AC-<n>-<m>` / `Verify:` criteria in `{feature_rel}`.
 - Compliance with shared contracts in `spec/index.md`, terminology in `spec/ontology.md`, and this feature's assigned REQ band.
 - {_KOREAN_SPEC_RULE} Report hard-to-read prose as low-severity findings.
+
+## Accepted Owner Decisions (binding; do not ask these again)
+{_format_decisions_context(worktree / project)}
 
 ## Deliverables
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
@@ -1060,6 +1097,9 @@ You are acting as `spec_draft_detail` revising `{worktree}/{feature_rel}` to res
 {carried_json}
 ```
 
+## Accepted Owner Decisions (binding; do not ask these again)
+{_format_decisions_context(worktree / project)}
+
 ## Deliverables
 1. Update `{worktree}/{feature_rel}` to address all issues cleanly while staying strictly within this file.
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
@@ -1164,6 +1204,9 @@ You are acting as `spec_issue_review` verifying `{worktree}/{feature_rel}` after
 - Consistent with `spec/index.md` shared contracts and `spec/ontology.md` terms.
 - {_KOREAN_SPEC_RULE} Report hard-to-read Korean prose as `"low"` severity findings (do not fail review solely for readability unless meaning is ambiguous).
 
+## Accepted Owner Decisions (binding; do not ask these again)
+{_format_decisions_context(worktree / project)}
+
 ## Deliverables
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
@@ -1258,6 +1301,9 @@ You are acting as `spec_draft_detail` fixing `{worktree}/{feature_rel}` based st
 ```json
 {findings_json}
 ```
+
+## Accepted Owner Decisions (binding; do not ask these again)
+{_format_decisions_context(worktree / project)}
 
 ## Deliverables
 1. Update `{worktree}/{feature_rel}` to resolve every finding cleanly.
@@ -1510,13 +1556,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput) -> dict[str, Any]:
         outline_approved = approve_rec is not None
         if approve_rec is not None:
             approve_n = int(approve_rec.get("n", 0))
-            newer_unapplied_revise = any(
-                d.get("kind") == "outline_revise"
-                and d.get("status") != "applied"
-                and int(d.get("n", 0)) > approve_n
+            # Same rule as `modes`: any later revision, applied or not, needs a new approval.
+            newer_revise = any(
+                d.get("kind") == "outline_revise" and int(d.get("n", 0)) > approve_n
                 for d in directions
             )
-            if newer_unapplied_revise:
+            if newer_revise:
                 outline_approved = False
 
         cycles = list(specs.parse_cycles(project_dir))

@@ -113,11 +113,11 @@ def _compute_affected_features(
     prior_passed_set = set(prior_passed_features) & all_set
     not_yet_passed = all_set - prior_passed_set
 
+    # A restriction narrows only the not-yet-passed set: whatever Detail changed or a
+    # carried finding names is always verified.
     if requested_features:
-        allowed = set(requested_features) & all_set
-        affected_set = (changed_set | carried_set | not_yet_passed) & allowed
-    else:
-        affected_set = changed_set | carried_set | not_yet_passed
+        not_yet_passed &= set(requested_features)
+    affected_set = changed_set | carried_set | not_yet_passed
 
     return [fid for fid in all_features if fid in affected_set]
 
@@ -973,7 +973,8 @@ class SpecCycleWorkflow:
             )
 
         # Effective per-feature results across the whole project for readiness gate.
-        prior_passed_set = set(prior_passed_features)
+        # A Detail edit that this cycle did not verify (Detail halted) is not a pass.
+        prior_passed_set = set(prior_passed_features) - (set(changed_features) - set(feature_records))
         merged_set = set(merged_features)
         effective_feature_results: dict[str, str] = {}
         for fid in all_features:
