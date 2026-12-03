@@ -1,5 +1,8 @@
 # 모드와 흐름
 
+> [!note] 현재 방식(revision 1) 설명
+> 이 페이지의 모드, 명세 레벨, 변경 경로는 지금 실행되는 **revision 1**입니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다. [SPEC.md](SPEC.md)는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.
+
 ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 기억에 맡기지 않습니다. **명세 저장소(`Vaults/Specs`)의 파일과 GitHub PR 상태를 매번 읽어 모드를 계산**하고, 새 명세는 단계적으로 키우며, 이미 승인된 명세에 대한 변경 요청은 크기에 맞는 변경 경로(Lane)로 분류한 뒤 사용자 확인을 거쳐 실행합니다([SPEC.md](SPEC.md), [modes.py](src/productforge/modes.py), [lanes.py](src/productforge/lanes.py)).
 
 ## 전체 모드 흐름
