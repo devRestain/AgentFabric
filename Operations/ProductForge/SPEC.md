@@ -230,7 +230,9 @@ generates executable code.
    per-directive application.
 2. `commit_spec` + `outline_check` (mechanical Activity only, no model review): verifies format,
    relative links, feature IDs, REQ bands, single REQ ownership and shared-contract section presence.
-   On check failure, ends returning failures for `blacksmith` to report (default; owner may change).
+   On check failure, the writer gets one corrective write with the failures and the check runs
+   again; a second failure ends the workflow returning the failures for `blacksmith` to report
+   (default; owner may change).
 3. Marks applied `outline_revise` directions `applied`, regenerates `STATUS.md`, commits and ends;
    `blacksmith` wakes.
 
@@ -435,12 +437,12 @@ account, and recovery from operator-error restarts.
 
 ## 13. Revision 2 rollout
 
-All phases below are **not yet implemented** (status: planned):
+Status per phase (no phase has run live):
 
 | Phase | Scope | Status |
 |---|---|---|
 | **P1** | Wake option A: `blacksmith` launches `temporal workflow result` wait panes with `--outlive-parent` and without `--no-notify`, drops Manager `hc wait` polling loops, and reconciles on unavoidable restarts. | Not yet implemented |
-| **P1h** | Host and OperationKit thread transport (`dev/structure`): add idempotent per-message public Discord `thread` creation/lookup to Host `notify.py` and `operationkit.notify`. | Not yet implemented |
+| **P1h** | Host and OperationKit thread transport (`dev/structure`): add idempotent per-message public Discord `thread` creation/lookup to Host `notify.py` and `operationkit.notify`. | Source and offline tests in the `dev/structure` PR, not yet merged; no live Discord call |
 | **P2** | Specs contract, readiness gate and STATUS generator: adopt revision 2 `Vaults/Specs` layout (`brief.md`, `spec/index.md`, `spec/ontology.md`, `spec/features/<fid>.md`, `directions/`, `cycles/`, REQ bands, Korean rule), implement mechanical outline check, 5-condition readiness gate and deterministic `productforge.status render`. | Not yet implemented |
 | **P3** | Outline workflow and Manager router/conversation/park-resume: implement `SpecOutlineWorkflow`, draft PR from first outline, 10-mode derivation, Manager router with 3-level approved-spec System 1 assist, direct `blacksmith` intake/outline-review/interview flows, and park/resume switching. | Not yet implemented |
 | **P4** | Feature Verify child, Cycle workflow and feature-thread notices: implement `spec_feature` graph and child `SpecFeatureWorkflow`, `SpecCycleWorkflow` (Detail with >8-feature batching, affected-feature fan-out, passed-only merge, Opus integrated review, auto-continue/stop), workflow-owned Specs worktree Activities, `notify-threads.json` and reorganized `config/notice-templates.ko.json`. | Not yet implemented |
