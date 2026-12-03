@@ -212,11 +212,13 @@ returned questions even when status claims pass.
 
 ```sh
 "$PY" -m productforge.notify event --project "$PROJECT" --node pr \
-  --status open --notice-id "$WF_ID:pr:$PR_NUMBER:open" --link "$PR_URL"
+  --status open --notice-id "$WF_ID:pr:$PR_NUMBER:open" --link "$PR_URL" \
+  --summary "구현 PR이에요."
 ```
 
-Take `PR_NUMBER` and `PR_URL` from the observed PR. Retries reuse the same ID;
-report a failed or unknown delivery instead of resending under a new one.
+Take `PR_NUMBER` and `PR_URL` from the observed PR. Exit 1 is not delivered or
+unconfigured and 3 unknown: report it without blocking the build route. A retry
+reuses the same ID; never blindly repeat an unknown delivery.
 
 ### Returned build questions
 

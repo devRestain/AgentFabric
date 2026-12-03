@@ -206,19 +206,23 @@ checks run and omitted, and: "Draft until converged. Human account approval is
 required. Merge with Create a merge commit; never squash or rebase."
 Reconcile uncertain creation with `gh pr list` before retrying.
 
-Once a newly created draft PR is observed, send its link notice:
+Once the draft PR is observed at the pushed head (created or updated), send its
+link notice:
 
 ```sh
 "$PY" -m productforge.notify event --project "$PROJECT" --node pr \
-  --status draft --notice-id "pf-$PROJECT:pr:$PR_NUMBER:draft" --link "$PR_URL"
+  --status draft --notice-id "pf-$PROJECT:pr:$PR_NUMBER:draft:$HEAD_SHA" \
+  --link "$PR_URL"
 ```
 
 ### PR-link notices
 
 `productforge.notify event` records and delivers one main-channel notice
 through the outbox; run it from `$R`. Set `PR_NUMBER` and `PR_URL` from the
-observed PR, never from a guess. A retry reuses the same `--notice-id`. Report
-a failed or unknown delivery; never resend it under a new ID. A notice failure
+observed PR, never from a guess. Exit 0 is delivered or muted, 1 not delivered
+or unconfigured, 3 unknown. A nonzero exit is the one exception to the stop
+rule: report it and continue. A retry reuses the same `--notice-id`; never
+blindly repeat an unknown delivery or resend under a new ID. A notice failure
 does not change PR state, and its receipt is no decision.
 
 ## 4. Draft and ready state
@@ -295,6 +299,13 @@ git -C "$SPECS" merge --ff-only "$REMOTE/main"
 git -C "$SPECS" -C "$PW" merge --ff-only main
 ```
 
+After those checks pass for a project PR, send the merge notice (step 3 rules):
+
+```sh
+"$PY" -m productforge.notify event --project "$PROJECT" --node pr \
+  --status merged --notice-id "pf-$PROJECT:pr:$PR_NUMBER:merged" --link "$PR_URL"
+```
+
 If the project checkout was removed, reopen it at the same canonical path only
 after confirming it is not held elsewhere. A project with unmerged commits is
 reported, never reset or merged into main. A merge commit has two parents
@@ -310,7 +321,7 @@ Repository policy (`AGENTS.md` and other repository-level files) changes only
 on the persistent branch `_contract`, integrated and published like a project
 branch with its own PR to `main`, under an explicitly authorized maintenance
 change. Run steps 0–1 with `PROJECT=_contract`. It has no spec workflows,
-draft stage or spec readiness gate.
+draft stage, spec readiness gate or PR-link notices.
 
 A writer edits in `$PW`, or in task worktrees with disjoint files:
 
