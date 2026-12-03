@@ -79,6 +79,11 @@ def notify_route_path(root: Path | None = None) -> Path:
     return state_root(root) / "notify.json"
 
 
+def notify_threads_path(root: Path | None = None) -> Path:
+    """Return States/Operations/productforge/notify-threads.json."""
+    return state_root(root) / "notify-threads.json"
+
+
 def notify_runtime_dir(root: Path | None = None) -> Path:
     """Return Runtimes/Notify-runtime/."""
     base = repo_root() if root is None else Path(root)
