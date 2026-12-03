@@ -319,7 +319,7 @@ def _install_w1_doubles(
             "stop_reason",
             "summary",
         }
-        assert set(record.keys()) == expected_top, f"Unexpected cycle record keys: {set(record.keys())}"
+        assert set(record.keys()) - {"final_commit"} == expected_top, f"Unexpected cycle record keys: {set(record.keys())}"
         assert len(record["base_commit"]) == 40 and all(c in "0123456789abcdef" for c in record["base_commit"])
         assert set(record["inputs"].keys()) == {"carried_from", "findings", "adjustments"}
         assert set(record["detail"].keys()) == {"commit", "changed_features", "outline_proposals"}

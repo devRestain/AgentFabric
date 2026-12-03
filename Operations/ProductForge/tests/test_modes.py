@@ -1,4 +1,4 @@
-"""Revision 2 mode precedence and the revision 1 record readers still in use."""
+"""Revision 2 mode precedence."""
 
 import json
 
@@ -12,24 +12,11 @@ from test_specs import direction, make_project, question, write, write_cycle
 T1 = "2026-12-04T01:00:00Z"
 T2 = "2026-12-04T02:00:00Z"
 T3 = "2026-12-04T03:00:00Z"
-STAMP = "2026-12-01T10:00:00Z"
-LATER = "2026-12-01T10:00:01+00:00"
-STEERING = {"level": 0, "next": "advance", "recorded_by": "dialogue", "date": LATER}
-STEERING_BODY = "\n## User words\n\n기능을 더 자세히 써 주세요.\n\n## Directives\n\n- D1: 동작을 구체화한다.\n"
-CHANGE = {"lane": 1, "status": "open", "requirements": "REQ-3, REQ-7", "confirmed_by": "user"}
-CHANGE_BODY = "\n## Request\n\n목록을 정렬해 주세요.\n\n## Lane\n\n동작 변경: 예. lane 1로 확인함.\n\n## Delta\n"
 NONE = None
 DRAFT = {"state": "open", "draft": True, "approved": False}
 OPEN = {"state": "open", "draft": False, "approved": False}
 APPROVED_OPEN = {"state": "open", "draft": False, "approved": True}
 MERGED = {"state": "merged", "draft": False, "approved": True}
-
-
-def record(path, fields, body=""):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("---\n" + "".join(f"{key}: {value}\n" for key, value in fields.items()) + "---\n" + body,
-                    encoding="utf-8")
-    return path
 
 
 @pytest.fixture
@@ -303,95 +290,3 @@ def test_cli_reads_pr_and_never_writes(project, tmp_path, capsys):
     pr_file.write_text("{")
     assert modes.main(["demo", "--specs-root", str(tmp_path), "--pr-json", str(pr_file)]) == 1
     assert capsys.readouterr().err
-
-
-# --- revision 1 readers used by the running workflows ---------------------------
-
-
-@pytest.mark.parametrize(("parser", "fields", "body"), [
-    (modes.parse_steering, STEERING, STEERING_BODY),
-    (modes.parse_change, CHANGE, CHANGE_BODY),
-])
-@pytest.mark.parametrize("damage", ["opening", "closing", "nested", "duplicate", "unknown", "missing"])
-def test_malformed_front_matter_rejected(tmp_path, parser, fields, body, damage):
-    path = record(tmp_path / "record.md", fields, body)
-    text = path.read_text()
-    if damage == "opening":
-        text = text.removeprefix("---\n")
-    elif damage == "closing":
-        text = text.replace("\n---\n", "\n", 1)
-    elif damage == "nested":
-        text = text.replace("---\n", "---\n  invalid: nested\n", 1)
-    elif damage == "duplicate":
-        key = next(iter(fields))
-        text = text.replace("---\n", f"---\n{key}: {fields[key]}\n", 1)
-    elif damage == "unknown":
-        text = text.replace("---\n", "---\nunknown: value\n", 1)
-    else:
-        key = next(iter(fields))
-        text = text.replace(f"{key}: {fields[key]}\n", "", 1)
-    path.write_text(text)
-    with pytest.raises(ValueError):
-        parser(path)
-
-
-@pytest.mark.parametrize(("parser", "base", "body", "key", "value"), [
-    (modes.parse_steering, STEERING, STEERING_BODY, "next", "stop"),
-    (modes.parse_steering, STEERING, STEERING_BODY, "recorded_by", "manager"),
-    (modes.parse_change, CHANGE, CHANGE_BODY, "lane", "0"),
-    (modes.parse_change, CHANGE, CHANGE_BODY, "status", "closed"),
-    (modes.parse_change, CHANGE, CHANGE_BODY, "confirmed_by", "manager"),
-    (modes.parse_change, CHANGE, CHANGE_BODY, "requirements", "REQ-3, REQ-3"),
-    (modes.parse_change, CHANGE, CHANGE_BODY, "requirements", "REQ-0"),
-    (modes.parse_change, CHANGE, CHANGE_BODY, "requirements", "REQ-3,"),
-])
-def test_invalid_field_values(tmp_path, parser, base, body, key, value):
-    with pytest.raises(ValueError):
-        parser(record(tmp_path / "record.md", {**base, key: value}, body))
-
-
-@pytest.mark.parametrize("parser,base,body", [(modes.parse_steering, STEERING, STEERING_BODY)])
-@pytest.mark.parametrize("date", ["2026-12-01", "2026-12-01T10:00:00", "2026-12-01T10:00:00+09:00",
-                                  "2026-02-30T10:00:00Z", "2026-12-01T25:00:00Z"])
-def test_invalid_dates(tmp_path, parser, base, body, date):
-    with pytest.raises(ValueError):
-        parser(record(tmp_path / "record.md", {**base, "date": date}, body))
-
-
-@pytest.mark.parametrize("body", ["", STEERING_BODY.replace("## User words", "## Words"),
-                                  STEERING_BODY.replace("- D1:", "- D0:"),
-                                  STEERING_BODY + "- D1: 중복\n",
-                                  STEERING_BODY.replace("- D1: 동작을 구체화한다.", "")])
-def test_invalid_steering_body(tmp_path, body):
-    with pytest.raises(ValueError):
-        modes.parse_steering(record(tmp_path / "S-1.md", STEERING, body))
-
-
-def test_valid_records_preserve_typed_fields_and_words(tmp_path):
-    parsed = modes.parse_steering(record(tmp_path / "S-1.md", STEERING, STEERING_BODY))
-    assert parsed["user_words"] == "기능을 더 자세히 써 주세요."
-    assert parsed["directives"] == [{"id": "D1", "text": "동작을 구체화한다."}]
-    for lane in (1, 2):
-        parsed = modes.parse_change(record(tmp_path / "CR-1.md", {**CHANGE, "lane": lane}, CHANGE_BODY))
-        assert parsed["lane"] == lane
-        assert parsed["requirements"] == ["REQ-3", "REQ-7"]
-        assert parsed["delta"] == ""
-    with pytest.raises(ValueError):
-        modes.parse_change(record(tmp_path / "CR-1.md", {**CHANGE, "status": "applied"}, CHANGE_BODY))
-    assert modes.parse_change(record(tmp_path / "CR-1.md", {**CHANGE, "status": "applied"},
-                                     CHANGE_BODY + "정렬 기준을 추가함.\n"))["delta"]
-
-
-@pytest.mark.parametrize("body", ["", CHANGE_BODY.replace("## Request", "## 요청"),
-                                  CHANGE_BODY.replace("목록을 정렬해 주세요.", ""),
-                                  CHANGE_BODY.replace("동작 변경: 예. lane 1로 확인함.", "")])
-def test_invalid_change_body(tmp_path, body):
-    with pytest.raises(ValueError):
-        modes.parse_change(record(tmp_path / "CR-1.md", CHANGE, body))
-
-
-def test_revision_1_record_values_may_be_json_quoted(tmp_path):
-    parsed = modes.parse_steering(record(tmp_path / "S-1.md",
-                                         {**STEERING, "next": '"advance"', "date": f'"{LATER}"'},
-                                         STEERING_BODY))
-    assert parsed["next"] == "advance" and parsed["date"] == LATER

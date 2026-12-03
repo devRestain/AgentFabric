@@ -320,7 +320,7 @@
       }
     },
     "system1": {
-      "description": "TypeSafe System 1 for change-lane intake proposals only.",
+      "description": "TypeSafe System 1 for approved-spec change-level intake proposals only.",
       "api": "typesafe",
       "model": "jev-1.14.0",
       "credential": "States/Operations/productforge/typesafe.json"

@@ -135,13 +135,10 @@ temporal workflow describe --address 127.0.0.1:7233 \
 | `SpecFeatureWorkflow` | `spec_feature` | `<cycle id>-f-<fid>` | its cycle only |
 | `BuildSegmentWorkflow` | `build_segment` | `pf-<project>-build-s<segment>` | `productforge-build` |
 
-Revision 1 types (`SpecRoundWorkflow` / `spec_round`,
-`SpecMacroReviewWorkflow`, `SpecChangeWorkflow`) are retired: never start
-them, even if an installed worker still registers them. Report any unfinished
-one to the owner. Verify the installed worker registers the type and graph you
-need; this table is not proof of live registration, and a worker started before
-a source update still runs the old code until an authorized restart. Missing
-registration stops dispatch; never substitute manual provider calls.
+Start only the types listed above and report any unfinished revision 1 run to
+the owner. Verify the running worker registers the required type and graph.
+A local source update takes effect on the worker's next authorized restart.
+Missing registration stops dispatch.
 
 Check type, run ID, input identity, status and pending or error details against
 the retained input and run records under

@@ -14,14 +14,7 @@ from temporalio.client import Client
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
-from productforge.activities import (
-    apply_change_activity,
-    change_review_activity,
-    commit_spec_activity,
-    compute_spec_snapshot_activity,
-    macro_review_activity,
-    run_readiness_gate_activity,
-)
+from productforge.activities import compute_spec_snapshot_activity
 from productforge.build_activities import (
     run_eval_review_activity,
     run_task_review_activity,
@@ -30,11 +23,9 @@ from productforge.build_activities import (
 from productforge.build_graph import build_build_segment_graph
 from productforge.config import RuntimeBinding, load_runtime_binding, state_root
 from productforge.evaluation import evaluate_acceptance
-from productforge.graph import build_spec_round_graph
 from productforge.models import (
     BUILD_SEGMENT_GRAPH_NAME,
     SPEC_FEATURE_GRAPH_NAME,
-    SPEC_ROUND_GRAPH_NAME,
 )
 from productforge.notify import notify_activity
 from productforge.spec_feature_graph import build_spec_feature_graph
@@ -60,12 +51,7 @@ from productforge.spec_v2_workflows import (
     SpecFeatureWorkflow,
     SpecOutlineWorkflow,
 )
-from productforge.workflows import (
-    BuildSegmentWorkflow,
-    SpecChangeWorkflow,
-    SpecMacroReviewWorkflow,
-    SpecRoundWorkflow,
-)
+from productforge.workflows import BuildSegmentWorkflow
 
 
 def parse_args(
@@ -76,7 +62,7 @@ def parse_args(
     """Parse optional CLI overrides defaulting to config/runtime-binding.json."""
     resolved = binding or load_runtime_binding()
     parser = argparse.ArgumentParser(
-        description="Run the ProductForge Temporal Worker (SPEC_LOOP and BUILD_LOOP)."
+        description="Run the ProductForge Temporal Worker for spec and build workflows."
     )
     parser.add_argument(
         "--address",
@@ -124,30 +110,22 @@ def create_worker(
     client: Client,
     *,
     task_queue: str,
-    spec_round_graph: Any | None = None,
     build_segment_graph: Any | None = None,
     spec_feature_graph: Any | None = None,
     evaluate_acceptance_fn: Any | None = None,
 ) -> Worker:
     """Construct the configured ProductForge Temporal Worker."""
-    spec_builder = spec_round_graph or build_spec_round_graph()
     build_builder = build_segment_graph or build_build_segment_graph()
     feature_builder = spec_feature_graph or build_spec_feature_graph()
     plugin = LangGraphPlugin(
         graphs={
-            SPEC_ROUND_GRAPH_NAME: spec_builder,
             BUILD_SEGMENT_GRAPH_NAME: build_builder,
             SPEC_FEATURE_GRAPH_NAME: feature_builder,
         }
     )
     activities: list[Any] = [
         notify_activity,
-        commit_spec_activity,
         compute_spec_snapshot_activity,
-        macro_review_activity,
-        run_readiness_gate_activity,
-        apply_change_activity,
-        change_review_activity,
         run_worker_task_activity,
         run_task_review_activity,
         run_eval_review_activity,
@@ -172,9 +150,6 @@ def create_worker(
         client,
         task_queue=task_queue,
         workflows=[
-            SpecRoundWorkflow,
-            SpecMacroReviewWorkflow,
-            SpecChangeWorkflow,
             BuildSegmentWorkflow,
             SpecOutlineWorkflow,
             SpecCycleWorkflow,

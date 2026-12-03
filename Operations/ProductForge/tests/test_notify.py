@@ -26,20 +26,20 @@ def _read_outbox(root: Path) -> list[dict]:
 @pytest.mark.asyncio
 async def test_notify_missing_route_records_unconfigured_without_failing(tmp_path: Path) -> None:
     notice = NotifyInput(
-        notice_id="wf-1:draft:1:end",
+        notice_id="wf-1:outline:1:end",
         workflow_id="wf-1",
         project="demo",
-        node="draft",
+        node="outline",
         round=1,
         phase="end",
     )
     res = await deliver_notice(notice, root=tmp_path)
     assert res["outcome"] == "unconfigured"
-    assert res["notice_id"] == "wf-1:draft:1:end"
+    assert res["notice_id"] == "wf-1:outline:1:end"
 
     entries = _read_outbox(tmp_path)
     assert [e["kind"] for e in entries] == ["intent", "outcome"]
-    assert entries[0]["notice_id"] == "wf-1:draft:1:end"
+    assert entries[0]["notice_id"] == "wf-1:outline:1:end"
     assert entries[0]["text"] == format_notice_text(notice)
     assert entries[0]["summary"] == ""
     assert entries[1]["outcome"] == "unconfigured"
@@ -52,10 +52,10 @@ async def test_notify_missing_runtime_records_unconfigured_without_failing(tmp_p
     route.write_text(json.dumps({"channel": "1234567890"}), encoding="utf-8")
 
     notice = NotifyInput(
-        notice_id="wf-2:draft:1:end",
+        notice_id="wf-2:outline:1:end",
         workflow_id="wf-2",
         project="demo",
-        node="draft",
+        node="outline",
         round=1,
         phase="end",
         detail="Draft complete.",
@@ -97,17 +97,17 @@ raise SystemExit(0)
     )
 
     notice = NotifyInput(
-        notice_id="wf-3:review:1:end",
+        notice_id="wf-3:task_review:1:end",
         workflow_id="wf-3",
         project="demo",
-        node="review",
+        node="task_review",
         round=1,
         phase="end",
         status="ready",
         verdict="pass",
         detail="Spec passed round review.",
         task="core",
-        facts={"open_high_issues": 0, "round": 1, "budget": 2, "step": 4, "steps": 4, "elapsed_min": 5},
+        facts={"round": 1, "segment": 1, "findings": 0, "step": 4, "steps": 4, "elapsed_min": 5},
         summary="명세가 검토를 통과했습니다.",
     )
 
@@ -132,9 +132,9 @@ raise SystemExit(0)
         "--channel",
         "9876543210",
         "--idempotency-key",
-        "wf-3:review:1:end",
+        "wf-3:task_review:1:end",
     ]
-    assert invocations[0]["stdin"] == "🧐 demo/core 라운드 1 검토 결과: 통과\n▰▰▰▰ 라운드 1/2 · 4/4단계 · 5분 경과\n└ 명세가 검토를 통과했습니다."
+    assert invocations[0]["stdin"] == "🧐 demo/core 구간 1 작업 검토 결과: 통과 · 지적 0건\n▰▰▰▰ 4/4단계 · 5분 경과\n└ 명세가 검토를 통과했습니다."
     assert notice.detail not in invocations[0]["stdin"]
 
     # Outbox recorded exactly one intent and one delivered outcome.
@@ -178,9 +178,9 @@ raise SystemExit(1)
     )
 
     n1 = NotifyInput(
-        notice_id="wf-4:revise:1:end",
+        notice_id="wf-4:outline_check:1:end",
         workflow_id="wf-4",
-        node="revise",
+        node="outline_check",
         round=1,
         phase="end",
     )
@@ -197,9 +197,9 @@ raise SystemExit(1)
 
     # A different notice_id returning HTTP 400 records not_delivered without raising.
     n2 = NotifyInput(
-        notice_id="wf-4:draft:1:end",
+        notice_id="wf-4:outline:1:end",
         workflow_id="wf-4",
-        node="draft",
+        node="outline",
         round=1,
         phase="end",
     )
@@ -212,8 +212,8 @@ async def test_muted_event_is_recorded_but_never_sent(tmp_path: Path) -> None:
     route = notify_route_path(tmp_path)
     route.parent.mkdir(parents=True)
     route.write_text(json.dumps({"channel": "1234567890"}), encoding="utf-8")
-    notice = NotifyInput(notice_id="wf-m:draft:1:start", workflow_id="wf-m", project="demo",
-                         task="core", node="draft", round=1, phase="start")
+    notice = NotifyInput(notice_id="wf-m:outline:1:start", workflow_id="wf-m", project="demo",
+                         task="core", node="outline", round=1, phase="start")
     res = await deliver_notice(notice, root=tmp_path, python="/nonexistent/python")
     assert res["outcome"] == "muted"
     entries = _read_outbox(tmp_path)

@@ -68,16 +68,16 @@ Write the plan as actual JSON at
 with segment 1. Example shape (replace placeholders before validation):
 
 ```json
-{"spec":"Specs@<40-hex sha>","project":"atlas","lane":0,"segment":1,
+{"spec":"Specs@<40-hex sha>","project":"atlas","change_level":"none","segment":1,
  "max_parallel":1,"path":["bin"],"check":"make test",
  "tasks":[{"id":"T1","goal":"Fix the behavior defined by the cited criterion",
  "req":["REQ-3"],"ac":["AC-3-1"],"scope":["src/x/","tests/test_x.py"],
  "executor":"build_standard","depends_on":[],"check":"make test"}]}
 ```
 
-The validator still requires an integer `lane` (0–3): write 0 for no spec
-change, 2 after a detail-level change and 3 otherwise. Segment is positive and
-parallelism 1–4. Task IDs are unique
+Set `change_level` to `none` for no spec change, `detail` after a detail-level
+change, `outline` after an outline-level change, or `new` for the first build
+of a newly approved spec. Segment is positive and parallelism is 1–4. Task IDs are unique
 `T<n>`; dependencies name known tasks and form an acyclic graph. Each AC
 belongs to a listed REQ and exists at the pinned spec revision. Scope is
 nonempty relative paths (directories end in `/`); scope and optional PATH

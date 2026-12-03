@@ -145,14 +145,13 @@ prompts and logs (`productforge-runtime` owns the TypeSafe key).
    dispatching (even when `ask_user` is false). Retain the proposal and actual
    owner confirmation in the intake run record.
 
-Map the confirmed change level (accepting either revision-2 level names or
-legacy numeric `lane` values until `lanes.py` retires them):
+Use the confirmed `change_level` to choose the next action.
 
-| Change level | Former lane | When | Action after confirmation |
-|---|---|---|---|
-| **No spec change** | `0` | Existing ACs already define the wanted behavior (bug), or observable behavior is unchanged (refactor/deps) | No spec work. Load `productforge-build` from approved `Specs@<sha>` citing existing ACs (usually single-task `build_segment`). |
-| **Detail-level** | `1`–`2` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecCycleWorkflow` restricted to affected `features` (`productforge-spec`). |
-| **Outline-level** | `3` | New features, structural redesign, shared-contract, REQ-band, or `ontology.md` changes | Record `outline_revise` (`status: confirmed`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecOutlineWorkflow` → outline review → cycles (`productforge-spec`). |
+| Change level | When | Action after confirmation |
+|---|---|---|
+| `none` | Existing ACs already define the wanted behavior (bug), or observable behavior is unchanged (refactor/deps) | No spec work. Load `productforge-build` from approved `Specs@<sha>` citing existing ACs (usually single-task `build_segment`). |
+| `detail` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecCycleWorkflow` restricted to affected `features` (`productforge-spec`). |
+| `outline` | New features, structural redesign, shared-contract, REQ-band, or `ontology.md` changes | Record `outline_revise` (`status: confirmed`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecOutlineWorkflow` → outline review → cycles (`productforge-spec`). |
 
 Confirmation is neither spec approval nor permission to merge. Any spec change
 requires fresh human GitHub approval before `BUILD` at the new pin.

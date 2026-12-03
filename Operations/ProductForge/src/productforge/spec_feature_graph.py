@@ -56,6 +56,7 @@ class CommitV2SpecInput:
     node: str
     round: int
     base_commit: str = ""
+    previous_cycle_commit: str = ""
 
 
 @dataclass

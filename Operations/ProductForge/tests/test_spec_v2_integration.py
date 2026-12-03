@@ -21,6 +21,8 @@ import operationkit
 import pytest
 import pytest_asyncio
 from temporalio import activity
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
 import productforge
@@ -229,6 +231,7 @@ class Notices:
     """Fake delivery: records every NotifyInput and renders it with the real templates."""
 
     def __init__(self) -> None:
+        self.interrupt_after_detail: int | None = None
         self.inputs: list[NotifyInput] = []
         self.rendered: list[tuple[NotifyInput, str | None, str]] = []
 
@@ -238,6 +241,8 @@ class Notices:
             key = next((key for key in template_keys(notice) if key in templates), None)
             self.inputs.append(notice)
             self.rendered.append((notice, key, render(notice)))
+            if notice.node == "detail" and notice.phase == "end" and notice.round == self.interrupt_after_detail:
+                raise ApplicationError("interrupted after Detail commit", non_retryable=True)
             return {"notice_id": notice.notice_id, "outcome": "delivered"}
 
         self.activity = fake_notify
@@ -694,6 +699,54 @@ async def test_feature_changed_by_a_halted_detail_is_verified_again(harness) -> 
     result = await repo.cycle(3)
 
     assert result["detail"]["changed_features"] == []
+    assert list(result["features"]) == ["search"]
+    assert result["decision"] == "converged"
+
+
+@pytest.mark.parametrize("legacy_record", [False, True])
+async def test_feature_changed_by_an_interrupted_cycle_is_verified_again(harness, legacy_record) -> None:
+    repo, providers, notices = harness
+    approval = await repo.approved_outline()
+    first = await repo.cycle(1)
+    assert first["decision"] == "converged"
+    assert first["final_commit"] != first["detail"]["commit"]  # verification edited both features
+    assert _git(repo.wt, "diff", "--name-only", first["final_commit"], first["commit"], "--", f"{PROJECT}/spec") == ""
+    if legacy_record:
+        record = repo.cycles()[-1]
+        del record["final_commit"]
+        repo.commit_records({"cycles/C-1.md": specs.render_cycle_record(record, date=record["date"])})
+
+    def change_search(call: dict[str, Any]) -> dict[str, Any]:
+        relative = f"{PROJECT}/spec/features/search.md"
+        path = call["cwd"] / relative
+        path.write_text(path.read_text(encoding="utf-8") + "\n검색 결과를 정렬합니다.\n", encoding="utf-8")
+        return {"files": [relative]}
+
+    providers.script["detail"] = change_search
+    notices.interrupt_after_detail = 2
+    with pytest.raises(WorkflowFailureError) as failed:
+        await repo.env.client.execute_workflow(
+            SpecCycleWorkflow.run,
+            SpecCycleInput(
+                project=PROJECT, worktree=str(repo.wt), specs_repo=str(repo.repo),
+                cycle=2, outline_approval=approval, features=["search"],
+            ),
+            id=f"{repo.task_queue}-interrupted-cycle",
+            task_queue=repo.task_queue,
+        )
+    assert failed.value.cause.cause.message == "interrupted after Detail commit"
+    notices.interrupt_after_detail = None
+    repo.assert_clean()
+    assert [record["cycle"] for record in repo.cycles()] == [1]
+    assert "검색 결과를 정렬합니다." in (repo.project / "spec/features/search.md").read_text(encoding="utf-8")
+
+    del providers.script["detail"]
+    providers.idle.add("detail")
+    repo.direction("adjust", "queued", "로그인을 검토해 주세요.", ("auth 조정: 형식 점검",))
+    result = await repo.cycle(2, features=["auth"])
+
+    assert result["detail"]["commit"] == result["base_commit"]
+    assert result["detail"]["changed_features"] == ["search"]
     assert list(result["features"]) == ["search"]
     assert result["decision"] == "converged"
 

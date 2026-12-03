@@ -21,7 +21,7 @@ def task(task_id="T1", deps=None):
 
 
 def plan():
-    return {"spec": "Specs@" + "a" * 40, "project": "example", "lane": 0,
+    return {"spec": "Specs@" + "a" * 40, "project": "example", "change_level": "none",
             "segment": 1, "max_parallel": 2, "tasks": [task()]}
 
 
@@ -49,8 +49,8 @@ def test_valid_plan_normalizes_an_independent_copy():
     ("spec", "Specs@" + "a" * 40 + "\n", "spec:"),
     ("project", "../example", "project:"), ("project", "main", "project:"),
     ("project", "wt", "project:"), ("project", "Bad", "project:"),
-    ("project", None, "project:"), ("lane", -1, "lane:"),
-    ("lane", 4, "lane:"), ("lane", True, "lane:"), ("lane", "0", "lane:"),
+    ("project", None, "project:"), ("change_level", -1, "change_level:"),
+    ("change_level", "major", "change_level:"), ("change_level", True, "change_level:"), ("change_level", "0", "change_level:"),
     ("segment", 0, "segment:"), ("segment", 1.0, "segment:"),
     ("segment", True, "segment:"), ("max_parallel", 0, "max_parallel:"),
     ("max_parallel", 5, "max_parallel:"), ("max_parallel", False, "max_parallel:"),
@@ -95,7 +95,7 @@ def test_invalid_task_fields(field, value, fragment):
     assert fragment in str(error.value)
 
 
-@pytest.mark.parametrize("field", ["spec", "project", "lane", "segment", "max_parallel", "tasks"])
+@pytest.mark.parametrize("field", ["spec", "project", "change_level", "segment", "max_parallel", "tasks"])
 def test_missing_plan_fields(field):
     raw = plan()
     del raw[field]
@@ -117,12 +117,12 @@ def test_non_object_and_multiple_problems():
     with pytest.raises(PlanError, match="object"):
         validate_plan([])
     raw = plan()
-    raw.update(spec="bad", lane=5, path=["../bin"])
+    raw.update(spec="bad", change_level=5, path=["../bin"])
     raw["tasks"][0].update(executor="bad", ac=["AC-2-1"], check="", depends_on=["T9"])
     with pytest.raises(PlanError) as error:
         validate_plan(raw)
     assert len(error.value.problems) == 7
-    for fragment in ("spec:", "lane:", "path[0]", ".executor:", ".ac:", ".check:", "unknown task"):
+    for fragment in ("spec:", "change_level:", "path[0]", ".executor:", ".ac:", ".check:", "unknown task"):
         assert fragment in str(error.value)
 
 
@@ -149,11 +149,11 @@ def test_registry_failure_is_reported_with_input_errors(monkeypatch):
         raise ValueError("bad registry")
     monkeypatch.setattr(pf_executors, "load_registry", broken)
     raw = plan()
-    raw["lane"] = -1
+    raw["change_level"] = -1
     with pytest.raises(PlanError) as error:
         validate_plan(raw)
     assert "bad registry" in str(error.value)
-    assert "lane:" in str(error.value)
+    assert "change_level:" in str(error.value)
 
 
 def test_duplicate_ids_and_cycles():
@@ -188,14 +188,14 @@ def test_scheduler_order_dependencies_and_capacity():
     assert ready_tasks(value, {"T1", "T2", "T3", "T4"}, set()) == []
 
 
-def test_all_numeric_boundaries_and_executor_tiers():
-    for lane in range(4):
+def test_all_change_levels_parallelism_bounds_and_executor_tiers():
+    for level in ("none", "detail", "outline", "new"):
         for parallel in range(1, 5):
             raw = plan()
-            raw.update(lane=lane, segment=12, max_parallel=parallel, check="make all", path=[])
+            raw.update(change_level=level, segment=12, max_parallel=parallel, check="make all", path=[])
             for role in ("build_light", "build_standard", "build_complex"):
                 raw["tasks"][0]["executor"] = role
-                assert validate_plan(raw)["lane"] == lane
+                assert validate_plan(raw)["change_level"] == level
 
 
 def test_spec_sha():
@@ -214,11 +214,11 @@ def test_cli_check_success_and_failures(tmp_path):
     result = run()
     assert result.returncode == 0
     assert result.stdout.splitlines() == [
-        "example: segment 1, lane 0, 1 task(s), max_parallel=2", "  T1: build_complex on antigravity"]
-    path.write_text('{"lane": 5}')
+        "example: segment 1, change_level=none, 1 task(s), max_parallel=2", "  T1: build_complex on antigravity"]
+    path.write_text('{"change_level": 5}')
     result = run()
     assert result.returncode == 1
-    assert all(field in result.stderr for field in ("spec:", "lane:", "tasks:"))
+    assert all(field in result.stderr for field in ("spec:", "change_level:", "tasks:"))
     path.write_text("{")
     assert run().returncode == 1
     path.unlink()

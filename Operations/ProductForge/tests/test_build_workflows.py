@@ -178,7 +178,7 @@ def _two_task_plan(*, depends: bool = True, max_parallel: int = 2) -> dict[str, 
     return {
         "spec": f"Specs@{SPEC_SHA}",
         "project": "demo",
-        "lane": 2,
+        "change_level": "detail",
         "segment": 1,
         "max_parallel": max_parallel,
         "path": ["bin"],
@@ -208,11 +208,11 @@ def _two_task_plan(*, depends: bool = True, max_parallel: int = 2) -> dict[str, 
     }
 
 
-def _one_task_lane0_plan() -> dict[str, Any]:
+def _one_task_no_spec_change_plan() -> dict[str, Any]:
     return {
         "spec": f"Specs@{SPEC_SHA}",
         "project": "demo",
-        "lane": 0,
+        "change_level": "none",
         "segment": 1,
         "max_parallel": 1,
         "path": [],
@@ -585,7 +585,7 @@ async def test_max_parallel_concurrency_and_dependency_gating_with_replay(
     plan = {
         "spec": f"Specs@{SPEC_SHA}",
         "project": "demo",
-        "lane": 2,
+        "change_level": "detail",
         "segment": 1,
         "max_parallel": 2,
         "path": [],
@@ -708,7 +708,7 @@ async def test_max_parallel_concurrency_and_dependency_gating_with_replay(
 
 
 @pytest.mark.asyncio
-async def test_single_task_lane0_skips_macro_review(
+async def test_single_task_no_spec_change_skips_macro_review(
     temporal_env: WorkflowEnvironment,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -769,16 +769,16 @@ async def test_single_task_lane0_skips_macro_review(
     )
     async with Worker(
         temporal_env.client,
-        task_queue="tq-build-lane0",
+        task_queue="tq-build-no-spec-change",
         workflows=[BuildSegmentWorkflow],
         activities=[_make_mock_notify(notices), mock_worker, mock_task_review, mock_eval, _passing_eval_review],
         plugins=[LangGraphPlugin(graphs={BUILD_SEGMENT_GRAPH_NAME: g})],
     ):
         result = await temporal_env.client.execute_workflow(
             BuildSegmentWorkflow.run,
-            BuildSegmentInput(project="demo", plan=_one_task_lane0_plan(), specs_repo="/tmp/specs", target=_sample_target()),
-            id="pf-demo-build-lane0",
-            task_queue="tq-build-lane0",
+            BuildSegmentInput(project="demo", plan=_one_task_no_spec_change_plan(), specs_repo="/tmp/specs", target=_sample_target()),
+            id="pf-demo-build-no-spec-change",
+            task_queue="tq-build-no-spec-change",
         )
 
     assert result["status"] == "pass"
@@ -967,7 +967,7 @@ async def test_check_failure_routes_remaining_work(
     ):
         result = await temporal_env.client.execute_workflow(
             BuildSegmentWorkflow.run,
-            BuildSegmentInput(project="demo", plan=_one_task_lane0_plan(), specs_repo="/tmp/specs", target=_sample_target()),
+            BuildSegmentInput(project="demo", plan=_one_task_no_spec_change_plan(), specs_repo="/tmp/specs", target=_sample_target()),
             id="pf-demo-chk-fail",
             task_queue="tq-build-chk-fail",
         )
@@ -1245,7 +1245,7 @@ async def test_scope_violation_recorded_and_passed_to_task_review(
     ):
         result = await temporal_env.client.execute_workflow(
             BuildSegmentWorkflow.run,
-            BuildSegmentInput(project="demo", plan=_one_task_lane0_plan(), specs_repo="/tmp/specs", target=_sample_target()),
+            BuildSegmentInput(project="demo", plan=_one_task_no_spec_change_plan(), specs_repo="/tmp/specs", target=_sample_target()),
             id="pf-demo-scope",
             task_queue="tq-build-scope",
         )
@@ -1342,7 +1342,7 @@ async def test_worker_loss_reconcile_adopts_valid_result_without_relaunch_in_wor
     async def mock_eval(params: EvalInput) -> dict[str, Any]:
         return {"results": [{"ac": "AC-1-1", "status": "pending_review", "command": "true", "exit_code": 0, "stdout_tail": "", "stderr_tail": "", "evidence_file": None}], "summary_counts": {"pending_review": 1}}
 
-    plan = _one_task_lane0_plan()
+    plan = _one_task_no_spec_change_plan()
     plan["tasks"][0]["scope"] = ["src/bug.py"]
     target = {
         "kind": "external",
@@ -1500,7 +1500,7 @@ async def test_create_worker_registers_build_segment_and_discovers_t15_eval(
             "BuildSegmentWorkflow",
             {
                 "project": "demo",
-                "plan": _one_task_lane0_plan(),
+                "plan": _one_task_no_spec_change_plan(),
                 "specs_repo": "/tmp/specs",
                 "target": _sample_target(),
             },
@@ -1668,7 +1668,7 @@ async def test_failed_segment_summary_comes_from_build_review_not_eval_review(
             {"ac": p["ac"], "status": "met", "reason": "Reproduced"} for p in params.pending
         ]}
 
-    plan = _one_task_lane0_plan() if single_task else _two_task_plan()
+    plan = _one_task_no_spec_change_plan() if single_task else _two_task_plan()
     graph = build_build_segment_graph(
         prepare_fn=_make_mock_prepare(), integrate_fn=integrate, checks_fn=checks,
         macro_review_fn=macro_review, activity_metadata=TEST_ACTIVITY_METADATA,
