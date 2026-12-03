@@ -1,0 +1,154 @@
+"""Generated STATUS.md: determinism, Korean output and the CLI."""
+
+import pytest
+
+from productforge import status
+from productforge.gate import spec_digest
+from test_specs import STAMP, decision, direction, make_project, question, write, write_cycle
+
+
+COMMIT = "e" * 40
+SECTIONS = ["현재 단계", "아웃라인 승인", "기능 목록", "사이클 결과", "열린 질문", "대기 중인 조정",
+            "결정 기록", "명세 PR", "재개 지점"]
+
+
+def full_project(root):
+    project = make_project(root)
+    direction(project, 1, "outline_approve")
+    write_cycle(project, 1)
+    write_cycle(project, 2, results={"save-note": "conflict"})
+    direction(project, 2, "adjust", directives=["저장 알림을 | 추가한다."])
+    question(project, 1, status="answered", answer="로컬")
+    question(project, 2, blocking="false")
+    decision(project, 1)
+    return project
+
+
+def render(project, **changes):
+    return status.render(project, **{"source_commit": COMMIT, "observed_at": STAMP, **changes})
+
+
+def section(text, name):
+    return text.split(f"\n## {name}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def test_full_summary_is_korean_and_complete(tmp_path):
+    project = full_project(tmp_path)
+    pr = {"state": "open", "draft": True, "approved": False, "url": "https://example.invalid/pull/3"}
+    text = render(project, pr=pr)
+    assert text.startswith("# demo 진행 상태\n\n> ")
+    assert "자동 생성한 요약" in text and "원본이 아니며" in text
+    assert f"- 원본 커밋: `{COMMIT}`" in text and f"- 관찰 시각: {STAMP}" in text
+    assert spec_digest(project) in text
+    assert [line[3:] for line in text.splitlines() if line.startswith("## ")] == SECTIONS
+    assert "(`CYCLE`)" in section(text, "현재 단계")
+    assert "승인됨: D-1" in section(text, "아웃라인 승인")
+    features = section(text, "기능 목록")
+    assert "| `search` | REQ-100..REQ-199 | 2 | C-1 통과 |" in features
+    assert "| `save-note` | REQ-200..REQ-299 | 1 | C-2 병합 충돌 |" in features
+    cycles = section(text, "사이클 결과")
+    assert "| C-1 | 다음 사이클 계속 | search | save-note(리뷰 횟수 소진) | 건너뜀 | 미충족 1건 |" in cycles
+    assert "`wt/demo/save-note-c2`" in cycles
+    assert "Q-2 (참고 질문, REQ-100)" in section(text, "열린 질문")
+    assert "- Q-1 " not in section(text, "열린 질문")
+    assert "저장 알림을 \\| 추가한다." in section(text, "대기 중인 조정")
+    assert "ADR-1 (확정, Q-1에서): 저장 위치" in section(text, "결정 기록")
+    assert "초안(draft)" in section(text, "명세 PR") and pr["url"] in section(text, "명세 PR")
+    resume = section(text, "재개 지점")
+    assert "(`cycle`)" in resume and "D-2" in resume
+
+
+def test_same_inputs_give_same_bytes(tmp_path):
+    first = full_project(tmp_path / "one")
+    second = full_project(tmp_path / "two")
+    text = render(first)
+    assert render(first).encode() == text.encode() == render(second).encode()
+    write(first, "STATUS.md", text)
+    assert render(first) == text
+    assert str(tmp_path) not in text
+    assert render(first, observed_at="2026-12-05T00:00:00+00:00") != text
+
+
+@pytest.mark.parametrize(("pr", "label", "mode"), [
+    (None, "아직 없음", "CYCLE"),
+    ({"state": "none", "draft": False, "approved": False}, "아직 없음", "CYCLE"),
+    ({"state": "merged", "draft": False, "approved": True}, "병합됨", "APPROVED"),
+    ({"state": "open", "draft": False, "approved": True}, "승인됨, 병합 전", "PENDING"),
+])
+def test_pr_states(tmp_path, pr, label, mode):
+    project = make_project(tmp_path)
+    direction(project, 1, "outline_approve")
+    text = render(project, pr=pr)
+    assert label in section(text, "명세 PR") and f"(`{mode}`)" in text
+
+
+def test_intake_shows_brief_resume_note(tmp_path):
+    project = tmp_path / "demo"
+    write(project, "brief.md", "## 사용자 원문\n말\n## 대화 재개 지점\n대상 사용자를 정하는 중\n")
+    text = render(project)
+    assert "(`INTAKE`)" in text and "아직 아웃라인이 없습니다." in text
+    assert "`spec/` 다이제스트: 아직 없음" in text
+    assert "> 대상 사용자를 정하는 중" in section(text, "재개 지점")
+
+
+def test_legacy_blocking_and_pending_revision(tmp_path):
+    legacy = tmp_path / "old"
+    write(legacy, "levels/L0.md", "old")
+    assert "이전 방식" in render(legacy)
+    project = make_project(tmp_path)
+    direction(project, 1, "outline_revise", "confirmed", directives=["검색을 나눈다."])
+    text = render(project)
+    assert "수정 지시 D-1 (확정, 반영 전)" in text and "D1: 검색을 나눈다." in text
+    question(project)
+    assert "답이 필요한 질문: Q-1" in section(render(project), "재개 지점")
+
+
+def test_open_question_without_a_requirement(tmp_path):
+    project = make_project(tmp_path)
+    path = question(project)
+    path.write_text(path.read_text().replace("requirement: REQ-100", "requirement: none"))
+    assert "Q-1 (진행을 막는 질문, 관련 요구사항 없음)" in section(render(project), "열린 질문")
+
+
+def test_unfinished_outline_is_reported_but_bad_records_raise(tmp_path):
+    project = make_project(tmp_path)
+    write(project, "spec/index.md", "# 미완성\n")
+    assert "기능 지도를 읽을 수 없습니다" in render(project)
+    write(project, "directions/D-1.md", "broken")
+    with pytest.raises(ValueError):
+        render(project)
+
+
+@pytest.mark.parametrize("changes", [
+    {"source_commit": ""}, {"source_commit": "a b"}, {"observed_at": "now"},
+    {"pr": {"state": "open"}}, {"pr": []},
+    {"pr": {"state": "none", "draft": False, "approved": False, "url": "two words"}},
+])
+def test_invalid_inputs(tmp_path, changes):
+    with pytest.raises(ValueError):
+        render(make_project(tmp_path), **changes)
+
+
+def test_cli_prints_or_writes(tmp_path, capsys):
+    project = full_project(tmp_path)
+    arguments = ["render", "--specs", str(tmp_path), "--project", "demo", "--source-commit", COMMIT,
+                 "--observed-at", STAMP, "--pr-state", "open", "--pr-draft", "false",
+                 "--pr-approved", "false", "--pr-url", "https://example.invalid/pull/3"]
+    expected = render(project, pr={"state": "open", "draft": False, "approved": False,
+                                   "url": "https://example.invalid/pull/3"})
+    assert status.main(arguments) == 0
+    assert capsys.readouterr().out == expected
+    assert not (project / "STATUS.md").exists()
+    assert status.main([*arguments, "--write"]) == 0
+    assert (project / "STATUS.md").read_bytes() == expected.encode()
+    assert sorted(path.name for path in project.iterdir() if path.is_file()) == ["STATUS.md"]
+
+
+def test_cli_errors(tmp_path, capsys):
+    base = ["render", "--specs", str(tmp_path), "--source-commit", COMMIT, "--observed-at", STAMP]
+    assert status.main([*base, "--project", "demo"]) == 1
+    assert status.main([*base, "--project", "../x"]) == 1
+    assert capsys.readouterr().err
+    for extra in (["--pr-url", "https://example.invalid"], ["--pr-state", "open"]):
+        with pytest.raises(SystemExit):
+            status.main([*base, "--project", "demo", *extra])

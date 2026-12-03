@@ -1,54 +1,27 @@
-"""Derive the specification mode from read-only Specs files and supplied PR state."""
+"""Derive the revision 2 mode from read-only Specs records and supplied PR state.
+
+BUILD is never derived: implementation needs an explicit owner request. The
+parse_steering and parse_change readers serve the revision 1 workflows only.
+"""
 
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime
 import json
 from pathlib import Path
 import re
 import sys
 
-from productforge.config import repo_root, validate_project_id, validate_workflow_id
-from productforge.gate import _check_question, _files, _text_scalar
+from productforge.config import repo_root, validate_project_id
+from productforge.gate import _text_scalar, spec_digest
+from productforge.specs import (
+    _enum, _front_matter, _utc, parse_cycles, parse_directions, parse_questions,
+)
 
 
 _ID = r"[1-9][0-9]*"
-
-
-def _front_matter(path: Path, required: set[str], optional: frozenset[str] = frozenset()) -> tuple[dict, str]:
-    path = Path(path)
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"{path.name}: expected an ordinary file")
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0] != "---":
-        raise ValueError(f"{path.name}: missing front matter opening ---")
-    try:
-        end = lines.index("---", 1)
-    except ValueError:
-        raise ValueError(f"{path.name}: missing front matter closing ---") from None
-    fields = {}
-    for line in lines[1:end]:
-        if not line.strip():
-            continue
-        match = re.fullmatch(r"([a-z_]+):\s*(.*?)\s*", line)
-        if not match:
-            raise ValueError(f"{path.name}: expected flat 'key: value' front matter")
-        key, value = match.groups()
-        if key not in required | optional or key in fields:
-            raise ValueError(f"{path.name}: unknown or duplicate field {key}")
-        fields[key] = value
-    if required - fields.keys():
-        raise ValueError(f"{path.name}: missing fields {', '.join(sorted(required - fields.keys()))}")
-    return fields, "\n".join(lines[end + 1:])
-
-
-def _enum(fields: dict, key: str, choices: set[str]) -> str:
-    # Same scalar grammar as gate.py: a JSON-quoted value equals its unquoted text.
-    fields[key] = _text_scalar(fields[key])
-    if fields[key] not in choices:
-        raise ValueError(f"{key} must be one of {', '.join(sorted(choices))}")
-    return fields[key]
+_PR_KEYS = {"state", "draft", "approved"}
 
 
 def _sections(body: str, names: list[str]) -> dict[str, str]:
@@ -61,30 +34,8 @@ def _sections(body: str, names: list[str]) -> dict[str, str]:
     }
 
 
-def _utc(value: str) -> str:
-    value = _text_scalar(value)
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)", value):
-        raise ValueError("date must be an ISO-8601 UTC datetime")
-    if datetime.fromisoformat(value).utcoffset() != timedelta(0):
-        raise ValueError("date must be UTC")
-    return value
-
-
-def parse_level(path: Path) -> dict:
-    """Read a finished level round record; STATUS.md is never execution state."""
-    fields, _ = _front_matter(path, {"level", "result", "digest", "workflow_id", "date"})
-    fields["level"] = int(_enum(fields, "level", {"0", "1", "2"}))
-    _enum(fields, "result", {"ready", "budget_exhausted", "needs_human"})
-    fields["digest"] = _text_scalar(fields["digest"])
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", fields["digest"]):
-        raise ValueError("digest must be sha256:<64 lowercase hex digits>")
-    fields["workflow_id"] = validate_workflow_id(_text_scalar(fields["workflow_id"]))
-    fields["date"] = _utc(fields["date"])
-    return fields
-
-
 def parse_steering(path: Path) -> dict:
-    """Read a Dialogue steering record, preserving user words and directive text."""
+    """Read a revision 1 steering record, preserving user words and directive text."""
     fields, body = _front_matter(path, {"level", "next", "recorded_by", "date"})
     fields["level"] = int(_enum(fields, "level", {"0", "1", "2"}))
     _enum(fields, "next", {"advance", "repeat", "finish"})
@@ -109,7 +60,7 @@ def parse_steering(path: Path) -> dict:
 
 
 def parse_change(path: Path) -> dict:
-    """Read a lane 1/2 change record, requiring an applied record's delta."""
+    """Read a revision 1 lane 1/2 change record, requiring an applied record's delta."""
     fields, body = _front_matter(path, {"lane", "status", "requirements", "confirmed_by"})
     fields["lane"] = int(_enum(fields, "lane", {"1", "2"}))
     _enum(fields, "status", {"open", "applied"})
@@ -126,82 +77,123 @@ def parse_change(path: Path) -> dict:
             "lane_reason": sections["Lane"], "delta": sections["Delta"]}
 
 
-def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) -> dict:
-    """Apply question, PR, steering and spec-round rules in that priority order.
+def _pr_state(spec_pr: dict | None) -> dict:
+    if spec_pr is None:
+        return {"state": "none", "draft": False, "approved": False, "merged_at": None}
+    if (not isinstance(spec_pr, dict) or not _PR_KEYS <= set(spec_pr) <= _PR_KEYS | {"merged_at"}
+            or spec_pr["state"] not in ("none", "open", "merged")
+            or type(spec_pr["draft"]) is not bool or type(spec_pr["approved"]) is not bool):
+        raise ValueError("spec_pr must contain state (none/open/merged), draft and approved (booleans), "
+                         "and optionally merged_at")
+    merged_at = spec_pr.get("merged_at")
+    if merged_at is not None:
+        if not isinstance(merged_at, str):
+            raise ValueError("spec_pr.merged_at must be an ISO-8601 UTC datetime or null")
+        merged_at = _utc(merged_at)
+    return {**spec_pr, "merged_at": merged_at}
 
-    APPROVED never starts BUILD: implementation still requires a user request.
-    Steering records are ordered by their numeric S-<n> filename, not dates.
+
+def _after(later: str, earlier: str) -> bool:
+    return datetime.fromisoformat(later) > datetime.fromisoformat(earlier)
+
+
+def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) -> dict:
+    """Apply the SPEC section 3 priority table to records and the current spec PR.
+
+    specs_root is a Specs checkout holding <project>/. spec_pr describes the
+    current spec PR; report 'merged' only while <project> matches main. An
+    optional merged_at lets a merge newer than a park direction lift the park.
+    Directions are ordered by D-<n>. Malformed records raise ValueError.
     """
     project_dir = Path(specs_root) / validate_project_id(project)
     if project_dir.is_symlink():
         raise ValueError("project must not be a symbolic link")
+    pr = _pr_state(spec_pr)
+    # Read every record first so a malformed one is never skipped by priority.
+    directions = parse_directions(project_dir)
+    cycles = parse_cycles(project_dir)
+    questions = parse_questions(project_dir)
+    spec = project_dir / "spec"
+    index = spec / "index.md"
+    if spec.is_symlink() or index.is_symlink():
+        raise ValueError("spec/ and spec/index.md must not be symbolic links")
 
-    def result(mode: str, level: int | None, action: str, reason: str) -> dict:
-        return {"mode": mode, "level": level, "next_action": action, "reasons": [reason]}
+    approvals = [item for item in directions if item["kind"] == "outline_approve"]
+    last_approval = approvals[-1] if approvals else None
+    approved_n = last_approval["n"] if last_approval else 0
+    # A revision recorded after the approval means the current outline is not approved.
+    newer_revisions = [item for item in directions
+                       if item["kind"] == "outline_revise" and item["n"] > approved_n]
+    approval = None if newer_revisions else last_approval
+    pending = [item for item in newer_revisions if item["status"] != "applied"]
+    queued = [item for item in directions if item["kind"] == "adjust" and item["status"] == "queued"]
+    latest = cycles[-1] if cycles else None
+    under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None
 
-    questions = project_dir / "questions"
-    blocking = []
-    if questions.exists() or questions.is_symlink():
-        for name, content in _files(questions):
-            failures: list[str] = []
-            _check_question(name, content, failures)
-            if failures and all(": open blocking question (" in failure for failure in failures):
-                blocking.append(name)
-            elif failures:
-                raise ValueError("; ".join(failures))
+    def result(mode: str, action: str, *reasons: str) -> dict:
+        return {"mode": mode, "next_action": action, "reasons": list(reasons),
+                "cycle": latest["cycle"] if latest else None,
+                "outline_approval": approval["id"] if approval else None,
+                "pending_directions": [item["id"] for item in pending],
+                "queued_adjustments": [item["id"] for item in queued]}
+
+    switches = [item for item in directions if item["kind"] in ("park", "resume")]
+    if switches and switches[-1]["kind"] == "park":
+        park = switches[-1]
+        newer_cycle = any(_after(cycle["date"], park["date"]) for cycle in cycles)
+        newer_merge = (pr["state"] == "merged" and pr["merged_at"] is not None
+                       and _after(pr["merged_at"], park["date"]))
+        if not (newer_cycle or newer_merge):
+            return result("PARKED", "resume_or_switch", f"{park['id']} parked the project")
+
+    blocking = [item["id"] for item in questions if item["blocking"] and item["status"] == "open"]
     if blocking:
-        return result("INTERVIEW", None, "dialogue", "Unanswered blocking questions: " + ", ".join(blocking))
+        return result("INTERVIEW", "interview", "Unanswered blocking questions: " + ", ".join(blocking))
 
-    pr = {"state": "none", "approved": False} if spec_pr is None else spec_pr
-    if (not isinstance(pr, dict) or set(pr) != {"state", "approved"}
-            or pr["state"] not in {"none", "open", "merged"} or type(pr["approved"]) is not bool):
-        raise ValueError("spec_pr must contain state (none/open/merged) and approved (boolean)")
-    if pr["state"] == "open" and not pr["approved"]:
-        return result("PENDING", None, "wait_for_approval", "Spec PR is open without approval")
-    if pr["state"] == "merged":
-        return result("APPROVED", None, "wait_for_build_request", "Spec PR is merged; BUILD requires a user request")
+    if not pending and not queued:
+        if pr["state"] == "open" and not pr["draft"]:
+            return result("PENDING", "wait_for_approval", "Spec PR is ready for review and not merged")
+        if pr["state"] == "merged":
+            return result("APPROVED", "wait_for_build_request",
+                          "Spec PR is merged; BUILD requires an explicit owner request")
 
-    levels = []
-    directory = project_dir / "levels"
-    if directory.exists() or directory.is_symlink():
-        for name, _ in _files(directory):
-            match = re.fullmatch(r"L([012])\.md", name)
-            if not match:
-                raise ValueError("expected L0.md, L1.md or L2.md directly under levels/")
-            record = parse_level(directory / name)
-            if record["level"] != int(match[1]):
-                raise ValueError("level must match its L<n>.md filename")
-            levels.append(record)
-    current = max(levels, key=lambda record: record["level"]) if levels else None
-    steering = []
-    directory = project_dir / "steering"
-    if directory.exists() or directory.is_symlink():
-        for name, _ in _files(directory):
-            match = re.fullmatch(rf"S-({_ID})\.md", name)
-            if not match:
-                raise ValueError("expected S-<n>.md directly under steering/")
-            steering.append((int(match[1]), parse_steering(directory / name)))
-    steering.sort(key=lambda record: record[0])
-    if current is None:
-        return result("SPEC", 0, "spec_round", "No level record; start at level 0")
-    level = current["level"]
-    if (current["result"] == "ready" and level in {0, 1}
-            and not any(record["level"] == level
-                        and datetime.fromisoformat(record["date"]) > datetime.fromisoformat(current["date"])
-                        for _, record in steering)):
-        return result("STEER", level, "dialogue", f"Level {level} is ready without newer steering")
-    if current["result"] == "ready" and level == 2:
-        return result("SPEC", level, "macro_review_and_pr", "Level 2 is ready")
-    if steering:
-        last = steering[-1][1]
-        if last["next"] == "finish":
-            return result("SPEC", level, "macro_review_and_pr", "Last steering record requests finish")
-        level = last["level"] + (last["next"] == "advance")
-    return result("SPEC", level, "spec_round", f"Continue spec rounds at level {level}")
+    if not index.exists():
+        legacy = [name for name in ("levels", "steering") if (project_dir / name).exists()]
+        reasons = ["No spec/index.md outline yet"]
+        if legacy:
+            reasons.append(f"Legacy revision 1 layout ({', '.join(name + '/' for name in legacy)}) "
+                           "without spec/index.md")
+        return result("INTAKE", "intake_or_outline", *reasons)
+
+    outline_stop = (under is not None and under["decision"] == "stop" and under["stop_reason"] == "outline")
+    if approval is None or outline_stop:
+        if outline_stop:
+            reason = f"C-{under['cycle']} stopped on an outline-level finding"
+        elif pending:
+            reason = "Unapplied outline revisions: " + ", ".join(item["id"] for item in pending)
+        else:
+            reason = "The current outline has no confirmed outline_approve"
+        confirmed = bool(pending) and pending[-1]["status"] == "confirmed"
+        return result("OUTLINE_REVIEW", "outline_round" if confirmed else "outline_review", reason)
+
+    if queued:
+        return result("CYCLE", "cycle", "Queued adjustments: " + ", ".join(item["id"] for item in queued))
+    if under is None:
+        return result("CYCLE", "cycle", f"No cycle has run under {approval['id']}")
+    label = f"C-{under['cycle']}"
+    if under["decision"] == "converged":
+        if under["digest"] == spec_digest(project_dir):
+            return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
+        return result("CYCLE", "cycle", f"spec/ changed after {label} converged")
+    if under["decision"] == "continue":
+        return result("CYCLE", "cycle", f"{label} ended with continue")
+    if under["stop_reason"] == "question":
+        return result("CYCLE", "cycle", f"{label} stopped on questions that are no longer open")
+    return result("HALTED", "report_halt", f"{label} stopped: {under['stop_reason']}")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="python -m productforge.modes", description=__doc__)
     parser.add_argument("project")
     parser.add_argument("--specs-root", type=Path, default=repo_root() / "Vaults" / "Specs")
     parser.add_argument("--pr-json", type=Path)
