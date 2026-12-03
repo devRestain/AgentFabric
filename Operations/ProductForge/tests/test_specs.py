@@ -273,6 +273,24 @@ def test_missing_documents_and_links_out_of_spec(project, tmp_path):
     assert_outline_failure(tmp_path / "linked", "symbolic link")
 
 
+@pytest.mark.parametrize("body", [
+    "# 메모 저장\n", "# 메모 저장\n\n## 목적\n저장합니다.\n", "# 메모 저장\n\n```\n## REQ-200: 예시\n```\n",
+])
+@pytest.mark.parametrize("listed", [True, False])
+def test_every_feature_file_needs_a_requirement(project, body, listed):
+    if not listed:
+        # The rule holds even when the feature map itself cannot be read.
+        replace(project, "spec/index.md", "## 기능 지도", "## 지도")
+    write(project, "spec/features/save-note.md", body)
+    assert_outline_failure(project, "spec/features/save-note.md: needs at least one '## REQ-<n>: <title>'")
+    assert not any("search.md: needs at least one" in failure for failure in specs.outline_check(project))
+
+
+def test_outline_skeleton_requirement_is_enough(project):
+    write(project, "spec/features/save-note.md", "# 메모 저장\n\n## REQ-200: 저장\n한 줄 의도입니다.\n")
+    assert specs.outline_check(project) == []
+
+
 @pytest.mark.parametrize("damage", ["## REQ-100 제목", "## REQ-101: 중복", "```"])
 def test_feature_requirements_fail_closed(project, damage):
     write(project, "spec/features/search.md", SEARCH + damage + "\n")
@@ -385,7 +403,17 @@ def test_write_question_quotes_awkward_scalars(project, raised_by):
     assert specs.parse_questions(project)[0]["raised_by"] == raised_by
 
 
+def test_question_without_a_requirement(project):
+    item = {"requirement": "none", "text": "대상 사용자는 누구인가요?", "blocking": True,
+            "raised_by": "spec_draft_full"}
+    path = specs.write_question(project, item, 1)
+    assert "\nrequirement: none\n" in path.read_text(encoding="utf-8")
+    assert specs.parse_questions(project)[0]["requirement"] == "none"
+    assert specs.check_project(project) == []
+
+
 @pytest.mark.parametrize("change", [
+    {"requirement": "None"}, {"requirement": "REQ-0"},
     {"requirement": "steering"}, {"requirement": ""}, {"text": "  "}, {"raised_by": None},
     {"blocking": "true"},
 ])

@@ -426,6 +426,8 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
                 elif not bands[name][0] <= n <= bands[name][1]:
                     low, high = bands[name]
                     failures.append(f"{location}: {requirement} is outside the band REQ-{low}..REQ-{high}")
+        if re.fullmatch(r"features/[^/]+\.md", name) and not any(_REQ.fullmatch(line) for _, line in visible):
+            failures.append(f"spec/{name}: needs at least one '## REQ-<n>: <title>' heading")
         graph[name] = set()
         for number, target in _link_targets(visible):
             location = f"spec/{name}:{number}"
@@ -569,7 +571,7 @@ def parse_questions(project_dir: Path) -> list[dict]:
 def write_question(project_dir: Path, question: dict, n: int) -> Path:
     """Create questions/Q-<n>.md as an open question; an identical retry is a no-op.
 
-    question holds requirement (REQ-<n>), raised_by, text and boolean blocking.
+    question holds requirement (REQ-<n> or 'none'), raised_by, text and boolean blocking.
     An existing file with other content raises ValueError and stays unchanged.
     """
     if type(n) is not int or n < 1:
@@ -580,8 +582,8 @@ def write_question(project_dir: Path, question: dict, n: int) -> Path:
         if not isinstance(question.get(key), str) or not question[key].strip():
             raise ValueError(f"question needs a non-empty {key}")
     requirement = question["requirement"].strip()
-    if not re.fullmatch(rf"REQ-{_ID}", requirement):
-        raise ValueError(f"question requirement must be REQ-<n>, got {requirement!r}")
+    if not re.fullmatch(rf"REQ-{_ID}|none", requirement):
+        raise ValueError(f"question requirement must be REQ-<n> or none, got {requirement!r}")
     content = (
         "---\n"
         f"blocking: {'true' if question['blocking'] else 'false'}\n"

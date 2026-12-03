@@ -335,6 +335,15 @@ class GateV2Tests(unittest.TestCase):
         question(self.project, status="closed")
         self.assert_failure("status must be")
 
+    def test_question_without_a_requirement(self):
+        path = question(self.project)
+        path.write_text(path.read_text().replace("requirement: REQ-100", "requirement: none"))
+        self.assert_failure("open blocking question (none)")
+
+    def test_feature_without_a_requirement(self):
+        write(self.project, "spec/features/save-note.md", "# 메모 저장\n")
+        self.assert_failure("spec/features/save-note.md: needs at least one")
+
     def test_criteria_and_verify(self):
         replace(self.project, "spec/features/search.md", "  - Verify: 목록 길이가 0입니다.", "")
         self.assert_failure("AC-101-1: missing non-empty Verify")

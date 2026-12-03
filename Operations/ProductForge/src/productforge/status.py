@@ -161,7 +161,8 @@ def _question_lines(questions: list[dict]) -> list[str]:
     if not opened:
         return ["열린 질문이 없습니다."]
     return [f"- {item['id']} ({'진행을 막는 질문' if item['blocking'] else '참고 질문'}, "
-            f"{item['requirement']}): {specs._inline(item['text'])}" for item in opened]
+            f"{'관련 요구사항 없음' if item['requirement'] == 'none' else item['requirement']}): "
+            f"{specs._inline(item['text'])}" for item in opened]
 
 
 def _adjustment_lines(mode: dict, directions: list[dict]) -> list[str]:

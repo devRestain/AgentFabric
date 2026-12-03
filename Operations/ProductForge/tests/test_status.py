@@ -103,6 +103,13 @@ def test_legacy_blocking_and_pending_revision(tmp_path):
     assert "답이 필요한 질문: Q-1" in section(render(project), "재개 지점")
 
 
+def test_open_question_without_a_requirement(tmp_path):
+    project = make_project(tmp_path)
+    path = question(project)
+    path.write_text(path.read_text().replace("requirement: REQ-100", "requirement: none"))
+    assert "Q-1 (진행을 막는 질문, 관련 요구사항 없음)" in section(render(project), "열린 질문")
+
+
 def test_unfinished_outline_is_reported_but_bad_records_raise(tmp_path):
     project = make_project(tmp_path)
     write(project, "spec/index.md", "# 미완성\n")

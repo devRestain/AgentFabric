@@ -194,8 +194,9 @@ def _check_question(name: str, content: bytes, failures: list[str]) -> None:
             raise ValueError("blocking must be true or false")
         if fields["status"] not in {"open", "answered"}:
             raise ValueError("status must be open or answered")
-        if not re.fullmatch(rf"REQ-{_ID}", _text_scalar(fields["requirement"])):
-            raise ValueError("requirement must be REQ-<n>")
+        # 'none' marks a question raised before any related requirement exists.
+        if not re.fullmatch(rf"REQ-{_ID}|none", _text_scalar(fields["requirement"])):
+            raise ValueError("requirement must be REQ-<n> or none")
         if not _text_scalar(fields["raised_by"]).strip():
             raise ValueError("raised_by must be non-empty")
         if fields["status"] == "open":
