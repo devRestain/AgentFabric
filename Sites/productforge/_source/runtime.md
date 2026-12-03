@@ -1,5 +1,8 @@
 # 실행 구조
 
+> [!note] 현재 방식(revision 1) 설명
+> 이 페이지의 실행 구조(Dialogue pane, `--no-notify` 수거 방식)는 지금 실행되는 **revision 1**입니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다. [SPEC.md](SPEC.md)는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.
+
 ProductForge는 모델 호출과 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. **반복·재시도·대기 이력은 Host Temporal과 `temporalio-langgraph`가 맡고, 실제 모델 실행은 `hc`가 띄운 대화형 터미널 창에서 처리하며, 모든 실행 기록과 알림 대기열은 `States/Operations/productforge/`에 남깁니다.**
 
 > [!status] 구현·관찰 범위

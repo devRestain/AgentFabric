@@ -13,10 +13,14 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html" aria-current="page">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>계획</h2><ul><li><a href="redesign.html">개편 계획</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html" aria-current="page">현재 상태</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>현황</span> › <span aria-current="page">현재 상태</span></nav>
 <article class="page">
 <h1 id="top">현재 상태</h1>
+<div class="callout callout-note">
+<p class="callout-title">현재 방식(revision 1) 설명</p>
+<p>이 페이지의 구현·실행 현황은 지금의 <strong>revision 1</strong>에 관한 것입니다. 아직 구현하지 않은 개편(revision 2) 계획은 <a class="wikilink" href="redesign.html">개편 계획</a>에 있습니다. <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.</p>
+</div>
 <p>ProductForge는 <strong>명세 루프와 구현 루프가 모두 구현</strong>되어 있고, 시험용 저장소에서 실제 모델 창으로 실행해 보았습니다. 실제 프로젝트를 처음부터 끝까지 진행한 기록은 아직 없습니다.</p>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -38,9 +42,9 @@
 <tr><td>실제 프로젝트를 처음부터 PR까지 진행</td><td>아직 실행하지 않음</td></tr>
 </tbody></table></div>
 <p>근거는 <a class="repo" href="../source/docs/evidence/2026-11-30-foundation.md.html">기반 준비 결과</a>, <a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>, <a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>, <a class="repo" href="../source/docs/evidence/2026-12-02-executors-and-skills.md.html">역할 배정·skill 고정·blacksmith 설정 기록</a>에 있습니다. 진행과 다음 작업, 수락 기준, 증거의 유일한 원장은 <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>입니다. 이 페이지는 설명이며 별도의 상태 원장이 아닙니다.</p>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="redesign.html">개편 계획</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>d66c964ec022b937</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>9d6ec6b572e6b327</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

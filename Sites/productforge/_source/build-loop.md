@@ -1,5 +1,8 @@
 # 구현 루프
 
+> [!note] 현재 방식(revision 1) 설명
+> 이 페이지의 구현 루프는 개편 뒤에도 거의 그대로지만, 작업 재개 방식과 알림, 변경 분류는 지금 실행되는 **revision 1** 기준입니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다.
+
 구현 루프(`BUILD` 모드)는 사람이 승인한 명세 커밋(`Specs@<40자리 SHA>`)을 실제 코드 변경과 검증 증거로 바꾸는 단계입니다. Manager(`blacksmith`)가 코드를 직접 쓰지 않고 작업 분배 계획(`DispatchPlan`)을 데이터로 작성하면, Temporal의 `BuildSegmentWorkflow`가 등록된 `build_segment` 그래프를 실행해 구현·통합·점검·검토·인수 기준 평가를 차례로 마칩니다.
 
 > [!status] 구현·관찰 범위

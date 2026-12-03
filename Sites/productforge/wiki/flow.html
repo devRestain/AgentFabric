@@ -13,10 +13,14 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>계획</h2><ul><li><a href="redesign.html">개편 계획</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>시작하기</span> › <span aria-current="page">모드와 흐름</span></nav>
 <article class="page">
 <h1 id="top">모드와 흐름</h1>
+<div class="callout callout-note">
+<p class="callout-title">현재 방식(revision 1) 설명</p>
+<p>이 페이지의 모드, 명세 레벨, 변경 경로는 지금 실행되는 <strong>revision 1</strong>입니다. 아직 구현하지 않은 개편(revision 2) 계획은 <a class="wikilink" href="redesign.html">개편 계획</a>에 있습니다. <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.</p>
+</div>
 <p>ProductForge는 &quot;지금 무엇을 해야 하는가&quot;를 에이전트의 대화 기억에 맡기지 않습니다. <strong>명세 저장소(<code>Vaults/Specs</code>)의 파일과 GitHub PR 상태를 매번 읽어 모드를 계산</strong>하고, 새 명세는 단계적으로 키우며, 이미 승인된 명세에 대한 변경 요청은 크기에 맞는 변경 경로(Lane)로 분류한 뒤 사용자 확인을 거쳐 실행합니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>).</p>
 <h2 id="전체-모드-흐름">전체 모드 흐름<a class="anchor" href="#전체-모드-흐름" aria-label="이 제목 링크">#</a></h2>
 <figure class="diagram diagram-mode-flow">
@@ -120,9 +124,9 @@
 <li>Manager 절차 스킬: <code>productforge-mode</code> skill, <code>productforge-interview</code> skill, <code>productforge-spec</code> skill, <code>spec-git</code> skill</li>
 <li>설계 계약과 관찰 기록: <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a></li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="redesign.html">개편 계획</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>d66c964ec022b937</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>9d6ec6b572e6b327</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
