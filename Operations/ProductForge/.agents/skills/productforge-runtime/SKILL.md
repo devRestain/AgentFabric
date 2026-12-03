@@ -1,11 +1,11 @@
 ---
 name: productforge-runtime
-description: Check and operate the Host Temporal connection and the single ProductForge pf-worker hc terminal, sync its Runtimes virtual environment, and inspect registered spec and build workflows without duplicating workers or claiming unobserved service health.
+description: Check and operate the Host Temporal connection and the single ProductForge pf-worker hc terminal, sync its Runtimes virtual environment, and inspect the registered outline, cycle, feature and build workflows without duplicating workers or claiming unobserved service health.
 ---
 
 # ProductForge Runtime
 
-Read ProductForge `AGENTS.md`, `SPEC.md` sections 8–11,
+Read ProductForge `AGENTS.md`, `SPEC.md` sections 5 and 8–11,
 `config/runtime-binding.json`, `Host/AGENTS.md` and
 `Host/.agents/skills/host-provision/SKILL.md`. Read `hc --skill` before pane
 operations. Use `blacksmith-profile` only for separately authorized profile
@@ -128,20 +128,37 @@ temporal workflow describe --address 127.0.0.1:7233 \
   --namespace productforge --workflow-id "$WF_ID"
 ```
 
-Check type, run ID, input identity, status and pending/error details against
-the retained dispatch and ProductForge run records under
-`States/Operations/productforge/runs/`. Expected registered types are
-`SpecRoundWorkflow` (`spec_round`), `SpecMacroReviewWorkflow` and
-`BuildSegmentWorkflow` (`build_segment`). Verify the installed worker registers
-the required type/graph; this expected list is not proof of live registration.
-Reattach to existing workflow/result wait panes through `productforge-spec`
-or `productforge-build` as appropriate. Build IDs are
-`pf-<project>-build-s<segment>`; compare the retained plan, approved Specs pin
-and target checkout before resuming. A single-task lane 0 build still uses
-the build workflow, with macro review skipped. Missing registration stops
-dispatch; never substitute manual provider calls. Restarting
-the worker resumes history and is not a reason to start the workflow again.
-CLI/API failure is unknown, never proof of a nonexistent workflow.
+| Registered type | Graph | Workflow ID | Started by |
+|---|---|---|---|
+| `SpecOutlineWorkflow` | — | `pf-<project>-outline-<round>` | `productforge-spec` |
+| `SpecCycleWorkflow` | — | `pf-<project>-cycle-<n>` | `productforge-spec` |
+| `SpecFeatureWorkflow` | `spec_feature` | `<cycle id>-f-<fid>` | its cycle only |
+| `BuildSegmentWorkflow` | `build_segment` | `pf-<project>-build-s<segment>` | `productforge-build` |
+
+Revision 1 types (`SpecRoundWorkflow` / `spec_round`,
+`SpecMacroReviewWorkflow`, `SpecChangeWorkflow`) are retired: never start
+them, even if an installed worker still registers them. Report any unfinished
+one to the owner. Verify the installed worker registers the type and graph you
+need; this table is not proof of live registration, and a worker started before
+a source update still runs the old code until an authorized restart. Missing
+registration stops dispatch; never substitute manual provider calls.
+
+Check type, run ID, input identity, status and pending or error details against
+the retained input and run records under
+`States/Operations/productforge/runs/<workflow_id>/`. For a build also compare
+the plan, approved Specs pin and target checkout. Never start, signal, wait on
+or terminate a feature child on your own: its parent cycle owns it. Restarting
+the worker resumes history and is no reason to start a workflow again. A CLI or
+API failure is unknown, never proof of a nonexistent workflow.
+
+Results arrive through wake option A: each outline, cycle and build workflow
+has a `temporal workflow result` wait pane that is blacksmith's `hc` child,
+with `--outlive-parent` and without `--no-notify`, launched and collected as in
+`productforge-spec` sections 5–6. Do not poll it. After an unavoidable restart,
+follow `productforge-mode`'s recovery: a new wait pane for each running
+workflow under the new terminal, one collection for each completed one, then
+re-derive the mode. Provider panes started by Activities keep
+`--no-notify --outlive-parent`; they are not blacksmith's to wait on.
 
 ## 5. Stop only the requested process
 
@@ -175,8 +192,9 @@ The server-side key lives only in
 `States/Operations/productforge/typesafe.json` (`{"api_key": "<key>"}`),
 with file mode 0600 and private directories mode 0700. The `system1` API
 executor in `config/executors.json` pins `jev-1.14.0`; System 1 is only the
-lane intake tool (`productforge.lanes`), never a graph node or a gate. Keep the key out of commands, environment files, logs,
-notices and reports.
+router assist that classifies changes on an approved spec
+(`productforge.lanes`), never a graph node or a gate. Keep the key out of
+commands, environment files, logs, notices and reports.
 
 From the canonical live root, open an owner input pane using herdr-core:
 

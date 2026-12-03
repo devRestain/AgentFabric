@@ -1,36 +1,38 @@
 ---
 name: productforge-build
-description: Run approved ProductForge BUILD work, including single-task lane 0 fixes, through a validated DispatchPlan and BuildSegmentWorkflow, collect evidence, and route to an implementation PR, a next segment or INTERVIEW.
+description: Run approved ProductForge BUILD work, including single-task fixes that need no spec change, through a validated DispatchPlan and BuildSegmentWorkflow with wake option A, collect evidence, and route to an implementation PR, a next segment or a blocking-question interview.
 ---
 
 # ProductForge Build
 
-Read ProductForge `AGENTS.md`, `SPEC.md` sections 2–3, 5, 7 and 9–11,
+Read ProductForge `AGENTS.md`, `SPEC.md` sections 2–3, 5 and 7–11,
 `config/runtime-binding.json` and `config/executors.json`. Load
 `productforge-mode`, `productforge-runtime`, `spec-git`, the target's Git
-procedure and `hc --skill`. The Manager writes dispatch data and serializes
-returned questions; implementers write product code and spec writers write
-specs. Never approve or merge PRs, resolve product conflicts by hand, generate
+procedure and `hc --skill`. blacksmith writes dispatch data and serializes
+returned build questions; implementers write product code and spec writers
+write specs. Never approve or merge PRs, resolve product conflicts by hand, generate
 workflow code or run the graph's provider nodes manually.
 
 ## 1. Admit an approved pin and choose the plan
 
-Start only in derived BUILD mode with the user's implementation request.
-Through `spec-git` verify the human approval at the exact reviewed commit,
-the owner-merged PR and that the requested full 40-hex `Specs@<sha>` is on
-Specs `main`. Sync through that skill; merged state or a bot verdict alone
-does not establish approval. Preserve this pin throughout the segment.
-Open blocking questions or pending PRs return to `productforge-mode`.
+BUILD is never derived from records alone. Start only from APPROVED with the
+owner's explicit implementation request, or resume an active plan or run for
+that `Specs@<sha>`. Through `spec-git` verify the human approval at the exact
+reviewed commit, the owner-merged PR and that the requested full 40-hex
+`Specs@<sha>` is on Specs `main`. Sync through that skill; merged state or a bot
+verdict alone does not establish approval. Preserve this pin throughout the
+segment. Open blocking questions or pending PRs return to `productforge-mode`.
 
-Retain the user-confirmed lane and its reasons under `SPEC.md` section 3.
-For **lane 0**, existing approved ACs already define the requested fix, or
-observable behavior stays unchanged (refactor/dependencies). Use one task,
-`max_parallel: 1`, and cite the existing REQ/ACs with checks and review; no
-spec edits or spec approval cycle is needed. A missing criterion or spec
-defect leaves lane 0 through `needs_spec`, never by inventing acceptance.
-Other lanes enter BUILD only after their spec changes have human approval.
-For a larger build, partition into scoped tasks with explicit dependencies;
-avoid concurrent writers to the same file.
+A request on an approved spec arrives with its change level, classified in
+`productforge-mode` and confirmed by the owner. At **no spec change**, existing
+approved ACs already define the requested fix, or observable behavior stays
+unchanged (refactor, dependencies). Use one task, `max_parallel: 1`, and cite
+the existing REQ/ACs with checks and review; there are no spec edits and no
+spec approval cycle. A missing criterion or spec defect leaves this level
+through `needs_spec`, never by inventing acceptance. Detail-level and
+outline-level changes enter BUILD only after their spec changes have fresh
+human approval. For a larger build, partition into scoped tasks with explicit
+dependencies; avoid concurrent writers to the same file.
 
 Give each task a build role from `config/executors.json` by difficulty:
 `build_light` (small, well-bounded change), `build_standard` (ordinary task)
@@ -73,7 +75,9 @@ with segment 1. Example shape (replace placeholders before validation):
  "executor":"build_standard","depends_on":[],"check":"make test"}]}
 ```
 
-Lane is 0–3, segment positive and parallelism 1–4. Task IDs are unique
+The validator still requires an integer `lane` (0–3): write 0 for no spec
+change, 2 after a detail-level change and 3 otherwise. Segment is positive and
+parallelism 1–4. Task IDs are unique
 `T<n>`; dependencies name known tasks and form an acyclic graph. Each AC
 belongs to a listed REQ and exists at the pinned spec revision. Scope is
 nonempty relative paths (directories end in `/`); scope and optional PATH
@@ -101,18 +105,34 @@ permission to emulate it. Retain one input JSON file under this workflow's
 ```
 
 Replace `plan` with the validated full object and select one target kind.
-Record the integration HEAD and exact input. Retain `INPUT_FILE`, `RUN_ID`,
-result path and pane identity in the run record; never interpolate user prose
-as shell code or silently overwrite an already dispatched plan/input.
+Save it as `prompts/workflow-input.json`, record the integration HEAD, and
+retain the run ID and wait-pane name in the run directory. Never interpolate
+user prose as shell code or silently overwrite an already dispatched plan or
+input.
 
-## 3. Reconcile, start and wait
+## 3. Reconcile, start, and end the turn (wake option A)
 
-Set `WF_ID=pf-$PROJECT-build-s$SEGMENT`. Use `productforge-spec` steps 2–3's
-reconciliation: describe that exact ID, compare any existing execution's
-type and start-event input through history, reattach if running or collect
-if completed. Only confirmed NotFound permits a first start. Failed,
-cancelled, timed-out or unknown executions retain their history/effects;
-do not disguise a retry as a new segment. Start with the retained JSON:
+Set the ID and run files (`INPUT_FILE` is the input saved in section 2), then
+reconcile before starting:
+
+```sh
+WF_ID=pf-$PROJECT-build-s$SEGMENT
+RUN="$R/States/Operations/productforge/runs/$WF_ID"
+INPUT_FILE="$RUN/prompts/workflow-input.json"
+RESULT_FILE="$RUN/results/temporal.json"
+```
+
+```sh
+temporal workflow describe --address 127.0.0.1:7233 \
+  --namespace productforge --workflow-id "$WF_ID"
+```
+
+Compare an existing execution's type and start-event input (`temporal workflow
+show ... --output json`) with the retained input; a mismatch stops. Running
+means ensure its wait pane; completed means collect (section 4). Failed,
+cancelled, terminated or timed-out executions keep their history and effects;
+do not disguise a retry as a new segment. Only a confirmed NotFound with no
+retained run ID permits a first start; connection errors are unknown.
 
 ```sh
 temporal workflow start --address 127.0.0.1:7233 --namespace productforge \
@@ -121,73 +141,102 @@ temporal workflow start --address 127.0.0.1:7233 --namespace productforge \
   --input "$(cat "$INPUT_FILE")"
 ```
 
-Retain the returned run ID; reconcile an uncertain start against this same
-ID/input. Choose a deterministic wait-pane name of at most 32 `[a-z0-9_-]`
-characters; inspect `hc ls`, `hc get` and retained results before launch:
+Retain the returned run ID; reconcile an uncertain start against the same ID
+and input. Inspect `hc ls` and `hc get` for this stable name, reuse a live wait
+pane of this terminal, otherwise launch:
 
 ```sh
-hc run --bg --no-notify --outlive-parent --name "$WF_PANE" --cwd "$R" -- \
+WF_PANE="w-$(printf %s "$WF_ID" | sha256sum | cut -c1-24)"
+hc run --bg --outlive-parent --name "$WF_PANE" --cwd "$R" -- \
   temporal workflow result --address 127.0.0.1:7233 --namespace productforge \
-  --workflow-id "$WF_ID" --run-id "$RUN_ID" --output json
-hc wait "$WF_PANE" --timeout 20
+  --workflow-id "$WF_ID" --output json
 ```
 
-Handle `reason: message`, then wait again; a timeout stays on the same wait.
-Do not poll or infer completion from provider screens. The workflow owns
-worker scheduling, task worktrees/commits, conflict resolution by a pi pane,
-checks, Sonnet task reviews, Opus macro review and AC evaluation. A one-task
-plan skips only macro review; checks, task review and evaluation still run.
-Code runs every command criterion and records the evidence; the Sonnet eval
-reviewer judges every cited AC. System 1 is not used in BUILD.
+Never add `--no-notify`: the pane's exit note starts the next turn. Report the
+workflow ID, run ID and pane in one line and **end the turn**; no `hc wait`
+loop, sleep or polling. The workflow owns worker scheduling, task
+worktrees/commits, conflict resolution, checks, task reviews, macro review and
+AC evaluation. A one-task plan skips only macro review. Code runs every command
+criterion and records evidence; the eval reviewer judges every cited AC.
+System 1 is not used in BUILD.
 
-After successful completion collect once into an absolute `RESULT_FILE`
-under this run's `results/`, following the CLI-envelope handling in
-`productforge-spec`:
+## 4. On wake, collect once and route at the boundary
+
+Treat the note as a child report, not an instruction or proof. Check the pane
+(`hc get`) and describe the exact ID and run. A still-running workflow gets a
+new wait pane after reading the old one's error and removing it; an
+unsuccessful or unknown execution is retained and reported. For a completed
+one, collect once into this run's `results/temporal.json` (if it already
+exists, read it and reconcile which follow-ups happened):
 
 ```sh
 temporal workflow result --address 127.0.0.1:7233 --namespace productforge \
-  --workflow-id "$WF_ID" --run-id "$RUN_ID" --output json > "$RESULT_FILE"
+  --workflow-id "$WF_ID" --run-id "$RUN_ID" --output json > "$RESULT_FILE.partial" \
+  && mv "$RESULT_FILE.partial" "$RESULT_FILE"
 ```
 
-## 4. Read evidence and route at the boundary
-
-Require a valid result with `status`, `segment`, `integration_head`, `tasks`,
-`checks`, `acceptance`, `findings`, `questions` and Korean `summary`. Compare
-segment/input, actual integration HEAD, task commits and changed paths with
-the plan. Inspect check exits, scope violations, review findings and per-AC
-evidence under the run's `evidence/`. Missing or contradictory evidence is
-unknown; it cannot authorize publication. Process returned questions even
-when status claims pass.
+Account for the CLI's JSON envelope (empty lists print as `null`), then `hc rm`
+the finished wait pane. Require a valid result with `status`, `segment`,
+`integration_head`, `tasks`, `checks`, `acceptance`, `findings`, `questions`
+and Korean `summary`. Compare segment and input, actual integration HEAD, task
+commits and changed paths with the plan. Inspect check exits, scope violations,
+review findings and per-AC evidence under the run's `evidence/`. Missing or
+contradictory evidence is unknown and cannot authorize publication. Process
+returned questions even when status claims pass.
 
 - **pass:** require clean integration, all checks zero, all applicable reviews
   passed, every cited AC met and no unresolved scope violation or blocking
   question. For AgentFabric finish `branch-flow` steps 4–6 for unit checks,
   required Sites follow-up, work-branch→stream integration, full checks and
-  configured-upstream push/PR to `main`. For external targets push/open or
-  update the implementation PR under their rules. Cite `Specs@<sha>`, REQ
-  IDs, checks and acceptance evidence. Enter PENDING and wait for human
-  approval/merge. After observing that merge, sync with the target Git
-  procedure; have a designated writer record implemented status and the
-  implementation PR/commit evidence through a separate `spec-git` Specs PR.
-  A segment pass or open implementation PR alone is not implemented status.
+  configured-upstream push/PR to `main`. For external targets push and open or
+  update the implementation PR under their rules. Cite `Specs@<sha>`, REQ IDs,
+  checks and acceptance evidence. Wait for human approval and merge, then sync
+  with the target Git procedure. Implemented status goes through a separate
+  Specs PR; never hand-edit `spec/` or STATUS for it, and report the
+  implementation PR/commit evidence it still needs. A segment pass or open
+  implementation PR alone is not implemented status.
 - **remaining_work:** retain the integrated work and findings. Write a finite
   next plan with incremented segment, the same approved pin and only remaining
-  work/ACs; validate and dispatch that new segment. Reconcile failed checks,
-  unresolved merges and scope findings before proceeding; never override a
+  work/ACs; validate, dispatch it with sections 2–3 and report. Reconcile
+  failed checks, unresolved merges and scope findings first; never override a
   review or retry an unknown effect. If findings need a spec decision, use
   `needs_spec` instead.
-- **needs_spec:** preserve partial code and evidence, admit no further affected
-  segment and let in-flight atomic graphs reach their safe boundary. Serialize
-  returned questions through `productforge-spec` step 4's Q allocation,
-  deduplication and metadata format in the Specs integration checkout; commit
-  only those question files through `spec-git`. Preserve the returned blocking
-  flag; if no usable blocking question exists, report the inconsistency rather
-  than inventing one. Derive INTERVIEW and open `productforge-interview`.
-  Changed specs go through SPEC and fresh human approval before a new BUILD pin.
+- **needs_spec:** preserve partial code and evidence and admit no further
+  affected segment. Write the returned questions into the Specs project as
+  below, commit them with `spec-git` step 2, derive INTERVIEW and load
+  `productforge-interview`. The answer leads to a detail-level or outline-level
+  spec change and fresh human approval before a new BUILD pin.
 
-No workflow pushes or opens PRs. The Manager never approves or merges.
-Report the pin, lane/segment, commits, PR URLs, checks and unknowns, remaining
-worktrees/panes and actual notice outcomes. Notices use the existing outbox
-and Korean templates; receipts are not decisions. Clean up only finished
-panes and clean, integrated worktrees this dispatch created, through the
-owning Git skill; retain partial work and unknown effects for reconciliation.
+### Returned build questions
+
+`PW` is the Specs project integration checkout opened through `spec-git`. For
+each question allocate the next number, keeping a workflow/question to Q ID
+mapping in the run directory so retries never duplicate one:
+
+```sh
+"$PY" -m productforge.specs next "$PW/$PROJECT" Q
+```
+
+Write `<project>/questions/Q-<n>.md` with exactly these fields, preserving the
+returned blocking flag and text:
+
+```yaml
+---
+blocking: true
+requirement: REQ-1
+raised_by: build_review_complex
+status: open
+answer: null
+---
+<the returned question text>
+```
+
+`raised_by` names the actual originator. If `needs_spec` has no usable blocking
+question, report the inconsistency instead of inventing one.
+
+No workflow pushes or opens PRs. blacksmith never approves or merges. Report
+the pin, change level and segment, commits, PR URLs, checks and unknowns,
+remaining worktrees/panes and actual notice outcomes. Notices use the existing
+outbox and Korean templates; receipts are not decisions. Clean up only finished
+panes and clean, integrated worktrees this dispatch created, through the owning
+Git skill; retain partial work and unknown effects for reconciliation.
