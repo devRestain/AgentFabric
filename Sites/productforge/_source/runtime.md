@@ -1,101 +1,127 @@
 # 실행 구조
 
-> [!note] 현재 방식(revision 1) 설명
-> 이 페이지의 실행 구조(Dialogue pane, `--no-notify` 수거 방식)는 지금 실행되는 **revision 1**입니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다. [SPEC.md](SPEC.md)는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.
-
-ProductForge는 모델 호출과 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. **반복·재시도·대기 이력은 Host Temporal과 `temporalio-langgraph`가 맡고, 실제 모델 실행은 `hc`가 띄운 대화형 터미널 창에서 처리하며, 모든 실행 기록과 알림 대기열은 `States/Operations/productforge/`에 남깁니다.**
+ProductForge는 모델 호출, 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. **반복·재시도·대기 이력은 Host Temporal이, 모델 실행은 `hc`의 대화형 창이, 명세와 사용자의 말은 명세 저장소가, 실행 기록과 알림 대기열은 `States/Operations/productforge/`가 맡습니다.**
 
 > [!status] 구현·관찰 범위
-> Host Temporal `productforge` 네임스페이스 등록, `pf-worker` 실행, 대화형 `hc` 창 기반 `SpecRoundWorkflow`·`SpecMacroReviewWorkflow` 완료, Worker 강제 종료 후 실행 중인 창에 다시 붙는 복구, 한국어 템플릿 기반 Discord 발송, TypeSafe 키 저장·인증 확인은 실제 환경에서 관찰되었습니다([기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)). 2026-12-01에는 실행 중 Host Temporal 서비스를 껐다 켜도 두 workflow가 실패·재시도 없이 끝났고, `BuildSegmentWorkflow`·`SpecChangeWorkflow`도 실제로 실행했습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
+> revision 2의 워크플로 등록, 깨우기, 기능 스레드는 소스와 절차에 있고 단위·워크플로 시험이 있지만 **실제로는 실행하지 않았습니다**(깨우기 대기 창과 실제 Discord 스레드 포함). 바탕이 되는 기능, 즉 Host Temporal `productforge` 네임스페이스, `pf-worker`, 대화형 창과 재접속 복구, Temporal 재시작 복구, 한국어 Discord 발송은 이전 방식(revision 1)의 워크플로와 구현 루프로 실제 환경에서 관찰했습니다([기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
 
 ## Host Temporal과 `temporalio-langgraph`
 
-ProductForge는 호스트가 제공하는 공유 Temporal 서비스(`127.0.0.1:7233`) 위의 전용 네임스페이스 `productforge`(이력 보존 720시간)와 작업 큐 `productforge`를 사용합니다. 정확한 버전은 [실행 환경 고정값](config/runtime-binding.json)에 고정되어 있습니다(`temporalio 1.37.0`, `temporalio-langgraph 1.0.0`, `langgraph 1.2.24`, Temporal Server `1.31.3`, PostgreSQL `16.14`). Host Temporal 서비스는 평소 꺼 두고 작업할 때만 Host 제어 스크립트(`Runtimes/Temporal-runtime/service.py`)로 켭니다.
+ProductForge는 호스트가 제공하는 공유 Temporal 서비스(`127.0.0.1:7233`)의 전용 네임스페이스 `productforge`(이력 보존 720시간)와 작업 큐 `productforge`를 씁니다. 버전은 [실행 환경 고정값](config/runtime-binding.json)에 고정되어 있습니다. 서비스는 평소 꺼 두고 작업할 때 켭니다(`productforge-runtime` skill).
 
-- **역할 분리**: LangGraph `StateGraph`는 **메모리 내 체크포인터(`InMemorySaver`)만** 사용합니다([workflows.py](src/productforge/workflows.py), [config.py](src/productforge/config.py)). 영속 이력·루프·재시도·시간 제한은 Temporal이 전담합니다.
-- **Workflow와 Activity 경계**: 상태 전이·분기·알림 일정 계산은 Workflow 안에서 결정적으로 실행되고, 모델 창 실행·Git 커밋·검증 명령·알림 발송 같은 외부 효과는 모두 Temporal Activity(`execute_in: "activity"`)로 실행됩니다([graph.py](src/productforge/graph.py), [build_graph.py](src/productforge/build_graph.py)).
+- LangGraph `StateGraph`는 **메모리 체크포인터만** 쓰고, 영속 이력·반복·재시도·시간 제한은 Temporal이 맡습니다([config.py](src/productforge/config.py)).
+- 분기와 상태 계산은 Workflow 안에서 결정적으로 실행하고, 모델 창 실행·Git·검사·알림 같은 바깥 효과는 Activity가 맡습니다. 모델 Activity는 제한 시간 15분, heartbeat 35초, 최대 3회 시도입니다.
+- 관리자는 등록된 워크플로를 고르고 입력 데이터를 쓸 뿐, 실행 코드를 만들지 않습니다.
 
-## 단일 `pf-worker` 프로세스
+## 등록된 워크플로
 
-모델과 Activity를 실제로 수행하는 주체는 호스트 가상환경(`Runtimes/productforge/.venv`)에서 실행되는 단일 Worker 프로세스 `python -m productforge.worker`입니다([worker.py](src/productforge/worker.py)).
+Worker 프로세스 `python -m productforge.worker` 하나가 모두 실행합니다([worker.py](src/productforge/worker.py)). `hc`의 `pf-worker` 터미널에서 기계당 하나만 띄웁니다.
 
-- **실행 위치**: Manager는 `hc run --bg --no-notify --outlive-parent --name pf-worker --cwd <repo_root>`로 기계당 하나의 `pf-worker` 터미널을 띄웁니다(`productforge-runtime` skill). 시작 전에는 `hc ls`, `hc get pf-worker`, `temporal task-queue describe`로 기존 Worker와 폴러 상태를 먼저 확인해 중복 실행을 막습니다.
-- **등록 대상**: `create_worker`는 네 가지 Workflow(`SpecRoundWorkflow`, `SpecMacroReviewWorkflow`, `SpecChangeWorkflow`, `BuildSegmentWorkflow`), 두 가지 LangGraph 토폴로지(`spec_round`, `build_segment`), 그리고 알림·명세 커밋·거시 검토·제출 조건 검사·구현 작업·검토·인수 기준 평가 Activity를 등록합니다. 로그는 `States/Operations/productforge/worker.log`에 남습니다.
+| 워크플로 | 그래프 | 워크플로 ID | 누가 시작하나 |
+|---|---|---|---|
+| `SpecOutlineWorkflow` | 없음 | `pf-<project>-outline-<round>` | `blacksmith` |
+| `SpecCycleWorkflow` | 없음 | `pf-<project>-cycle-<n>` | `blacksmith` |
+| `SpecFeatureWorkflow` | `spec_feature` | `<주기 ID>-f-<fid>` | 부모 주기만 |
+| `BuildSegmentWorkflow` | `build_segment` | `pf-<project>-build-s<segment>` | `blacksmith` |
+
+시작 전에는 같은 ID의 실행이 있는지 먼저 확인합니다. 실행 중이면 새로 만들지 않고, 실패한 실행은 보고하고 멈추며 몰래 다시 만들지 않습니다. 입력 JSON은 시작 전에 State에 보관합니다(`productforge-spec` skill). Worker는 소스가 바뀌어도 다시 띄우기 전에는 옛 코드를 실행합니다.
+
+## 깨우기: 자식 창의 종료 메모
+
+워크플로를 시작한 `blacksmith`는 결과를 계속 들여다보지 않습니다.
+
+```text
+blacksmith  ──시작──>  Temporal 워크플로
+     |
+     └── hc 자식 창: temporal workflow result ...   (--outlive-parent, --no-notify 없음)
+                 워크플로가 끝나면 창이 종료
+                          |
+                    hc 종료 메모가 blacksmith의 입력으로 도착 → 다음 차례 시작
+```
+
+1. 워크플로를 시작하고 결과 대기 창을 자식으로 띄운 뒤, 보고하고 **차례를 끝냅니다**.
+2. 워크플로가 끝나면 창이 종료되고 종료 메모가 `blacksmith`를 깨웁니다.
+3. `blacksmith`는 메모를 지시나 증거가 아니라 **보고**로만 보고, Temporal 결과와 명세 저장소의 기록·커밋을 직접 읽어 한 번 수거합니다.
+4. 결과에 따라 push·초안 PR 갱신, 다음 주기 시작, 검토 대기 전환, 보고를 합니다.
+
+`hc wait` 반복이나 `sleep`으로 기다리지 않습니다. `/new`, `/clear`를 해도 같은 터미널이므로 메모는 도착합니다. 하드웨어 고장처럼 어쩔 수 없이 다시 켠 경우에만, 실행 중인 워크플로에 대기 창을 새로 붙이고 끝난 것은 한 번 수거합니다. 조작 실수로 인한 재시작은 범위 밖입니다([hermes/blacksmith/SOUL.md](hermes/blacksmith/SOUL.md), `productforge-mode` skill).
+
+## 모델 창과 재실행 전 대조
+
+모델 창은 깨우기 대기 창과 달리 알림 없이 띄우고, Activity가 결과를 수거합니다([hc_client.py](src/productforge/hc_client.py)).
+
+1. **결정적 창 이름**: 워크플로 ID, 단계, 라운드로 만든 32자 이하 이름.
+2. **지시문 파일**: `runs/<workflow_id>/prompts/`에 저장하고 창에는 한 줄만 보냅니다.
+3. **실행 전 대조**: 형식에 맞는 결과 파일이 이미 있으면 채택하고, 같은 이름의 창이 살아 있으면 다시 붙고, 아니면 새로 띄웁니다(`hc run --bg --no-notify --outlive-parent`).
+4. **대기**: `hc wait --timeout 20`을 반복하며 heartbeat를 보냅니다. 화면 글자를 긁어 상태를 추측하지 않습니다.
+5. **결과 검증**: [schemas.py](src/productforge/schemas.py)로 확인하고, 틀리면 한 번만 교정을 요청합니다.
+
+기능 루프의 작업 폴더와 브랜치는 워크플로 Activity가 `Tmp/worktrees/Vaults/Specs/` 아래에 만들고 커밋·병합합니다([git_ops.py](src/productforge/git_ops.py)).
 
 ## 역할 배정과 skill 고정
 
-어떤 역할을 어떤 harness·모델·effort가 맡는지와 각 역할이 쓰는 skill은 [config/executors.json](config/executors.json) 한 곳에만 있습니다([executors.py](src/productforge/executors.py)).
+어떤 역할을 어떤 harness·모델·effort가 맡고 어떤 skill을 쓰는지는 [config/executors.json](config/executors.json) 한 곳에만 있습니다([executors.py](src/productforge/executors.py)).
 
-- **harness**: CLI 하나를 띄우는 방법입니다. 명령 틀(`{model}`, `{effort}`, `{brief}` 등의 자리), 모델 별칭, 허용 effort, 띄우기 전에 써 둘 파일을 적습니다. 지금은 `antigravity`(`agy`), `pi`, `claude`(Claude Code) 세 가지입니다.
-- **역할**: 실행자를 `<harness>:<모델 별칭>:<effort>`로 적고(예: `pi:gpt-6.2-sol:high`), 반드시 쓰는 skill(`use`)과 쓰지 않는 skill(`deny`)을 적습니다. 실행자가 둘인 구현 역할은 계획 안의 작업마다 번갈아 쓰고, 작업에 `harness`를 적으면 그쪽으로 고정합니다.
-- **새 모델·새 harness**: 새 모델은 별칭 한 줄, 새 harness는 항목 하나(필요하면 템플릿 파일 하나)를 더하면 되고 코드는 바꾸지 않습니다. 잘못된 별칭·effort·skill 이름은 불러올 때 바로 거부합니다.
-- **skill 고정**: 역할의 skill(`worker-skills/`)을 금지 목록과 함께 역할 안내문 하나로 묶어 system prompt에 넣고, harness 자체의 skill 탐색은 끕니다(`pi --no-skills`, Claude Code `--disable-slash-commands`, Antigravity는 기본 구성을 뺀 전용 agent). 그래서 worker는 자기 역할의 skill만 가지며, 저장소의 `branch-flow` 같은 skill은 읽지도 따르지도 않습니다.
-- **Claude 모델은 Claude Code로**: pi로 Anthropic 구독을 쓰면 요금제 한도가 아니라 추가 사용량(토큰당 과금)으로 청구된다는 경고가 떠서, Sonnet·Opus 역할은 Claude Code로 돌립니다(MCP 없음, 사용자 설정만, 도구 6가지).
-- **pi worker 전용 설정**: `Runtimes/productforge/harness/pi`(프로젝트 신뢰 안 함, 기본 도구만, 확장·MCP 없음, 로그인은 사용자 pi 로그인에 연결).
-- **확인 명령**: `python -m productforge.executors check`(검사만), `install`(생성 파일 쓰기), `argv <역할>`(명령 출력).
+- **harness**: CLI 하나를 띄우는 방법(`antigravity`, `pi`, `claude`)입니다.
+- **역할**: 실행자를 `<harness>:<모델 별칭>:<effort>`로 적고 쓰는 skill과 쓰지 않는 skill을 적습니다.
+- **skill 고정**: 역할의 skill(`worker-skills/`)을 금지 목록과 함께 system prompt에 넣고 harness의 skill 탐색은 끕니다. worker는 저장소의 관리용 skill을 읽지 않습니다.
+- **Claude 모델은 Claude Code로만** 실행합니다. 요금 청구 방식 때문입니다.
+- **확인**: `python -m productforge.executors check`.
 
-blacksmith 자신의 설정(모델 `gpt-6.2-sol`, reasoning high, 쓰는 도구 5가지, 항상 불러오는 skill, 기억·자동 skill 수정 끄기, 강제 push 같은 명령 차단)은 이유와 함께 [hermes/blacksmith/config.json](hermes/blacksmith/config.json)에 있고 `python -m productforge.blacksmith check|apply`로 확인·적용합니다.
+`blacksmith` 자신의 설정은 [hermes/blacksmith/config.json](hermes/blacksmith/config.json), 지침 원본은 [hermes/blacksmith/SOUL.md](hermes/blacksmith/SOUL.md)입니다. 설치본에 반영하는 일은 별도 절차(`blacksmith-profile` skill)이며, 원본을 바꾼 것만으로 실행 중인 설치본이 바뀌지 않습니다.
 
-## `hc` 대화형 창과 재실행 전 대조(reconcile-before-launch)
-
-ProductForge는 headless 출력 모드 대신 모든 모델 역할을 [역할별 실행기](config/executors.json)가 만든 명령으로 대화형 `hc` 창에 띄워 실행합니다([hc_client.py](src/productforge/hc_client.py)). 창을 띄우기 직전에 그 역할의 안내문과 harness 파일을 먼저 씁니다.
-
-1. **결정적 창 이름**: `(workflow_id, node, round)` 조합에서 최대 32자(`[a-z0-9_-]`)의 결정적 창 이름을 만듭니다(길거나 특수문자가 있으면 SHA-256 앞 8자리로 축약).
-2. **프롬프트 파일 기록**: 전체 지시문은 `States/Operations/productforge/runs/<workflow_id>/prompts/<node>_r<round>.md`에 파일로 저장합니다.
-3. **실행 전 대조(reconcile-before-launch)**: 창을 띄우기 전에 반드시 현재 상태를 확인합니다.
-   - 이미 스키마 검증을 통과한 결과 JSON 파일(`results/<node>_r<round>.json`)이 있으면 새 창을 띄우지 않고 기존 창만 정리한 뒤 그 결과를 그대로 채택합니다.
-   - 같은 이름의 창이 이미 `live` 상태이면 새 창을 띄우지 않고 그 창에 다시 붙어(`Reconcile reattach`) 완료를 기다립니다(아직 턴이 시작되지 않았고 결과 파일도 없을 때만 트리거 문장을 보냄).
-   - 둘 다 아니면 끝난 옛 창(`finished`)과 유효하지 않은 이전 결과 파일을 치운 뒤 `hc run --bg --no-notify --outlive-parent --name <name> --cwd <cwd> -- <cmd>`로 새 창을 띄우고 `launches.jsonl`에 기록합니다.
-4. **대기와 Heartbeat**: 창이 준비되면 한 줄 트리거를 보내고, `hc wait --timeout 20` 루프로 대기하면서 Temporal Activity heartbeat를 보냅니다(`heartbeat_timeout` 35초). 화면 텍스트를 긁어 상태를 추측하지 않으며 `hc get --json`의 구조화 상태(`{app, state, kind, msg}`)만 신뢰합니다. `status.state == "blocked"`일 때만 화면을 읽어 작업 공간 신뢰 대화상자 여부를 판별합니다.
-5. **결과 파일 검증과 정리**: 모델이 결과 파일에 JSON 하나를 쓰면 [schemas.py](src/productforge/schemas.py)로 검증합니다. 형식이 틀리면 같은 창에 최대 1회 교정 프롬프트를 보내고, 그래도 실패하면 창을 정리한 뒤 Activity 오류를 냅니다. 유효한 결과를 받으면 `hc kill`과 `hc rm`으로 창을 정리합니다.
-
-## State 경로와 Outbox
-
-ProductForge가 소유한 모든 실행 상태와 알림 기록은 `States/Operations/productforge/` 아래에 모입니다([config.py](src/productforge/config.py)). 명세 저장소(`Vaults/Specs`)나 재구성 가능한 가상환경(`Runtimes/productforge/.venv`)과 분리되어 있습니다.
+## State 경로
 
 | 경로 (`States/Operations/productforge/` 기준) | 역할 |
 |---|---|
-| `runs/<workflow_id>/prompts/` | 노드별 전체 프롬프트 파일 (`<node>_r<round>.md`) |
-| `runs/<workflow_id>/results/` | 스키마 검증을 통과한 노드 결과 JSON (`<node>_r<round>.json`) |
-| `runs/<workflow_id>/launches.jsonl` | `hc` 창 기동 이력(창 이름·시도 횟수·역할·명령·작업 디렉터리) |
-| `runs/<workflow_id>/evidence/` | 구현 구간 `AC`별 명령 실행 증거(`<AC>.json`) |
-| `plans/<project>/s<segment>.json` | Manager가 작성·검증한 구현 구간 `DispatchPlan` |
-| `lanes/<uuid>.json` | System 1 변경 경로 분류 요청 본문 기록 |
-| `outbox.jsonl` | 모든 알림의 발송 의도(`intent`)와 결과(`outcome`)를 기록하는 영속 대기열 |
-| `notify.json` | ProductForge Discord 채널 ID 경로 설정(파일 권한 `0600`) |
-| `typesafe.json` | TypeSafe System One API 키 파일(파일 권한 `0600`) |
-| `worker.log` | `pf-worker` 프로세스 로그 |
+| `runs/<workflow_id>/prompts/` | 워크플로 입력과 단계별 지시문, 실행 중에 맡아 둔 사용자의 말 |
+| `runs/<workflow_id>/results/` | 검증한 단계 결과와 수거한 워크플로 결과 |
+| `runs/<workflow_id>/launches.jsonl` | 창 기동 이력 |
+| `runs/<workflow_id>/evidence/` | 구현 구간의 수용 기준 실행 증거 |
+| `plans/<project>/s<segment>.json` | 구현 구간의 작업 계획 |
+| `lanes/` | System 1 요청 본문 기록 |
+| `outbox.jsonl` | 모든 알림의 발송 의도와 결과 |
+| `notify.json` | 메인 채널 설정(`0600`) |
+| `notify-threads.json` | 프로젝트·기능별 스레드 ID(`0600`) |
+| `typesafe.json` | System 1 API 키(`0600`) |
+| `worker.log` | Worker 로그 |
 
-## 한국어 템플릿 Discord 알림과 시작 알림 음소거
+명세와 이어 하기에 필요한 내용은 명세 저장소의 기록과 이 State에 남기며, 대화나 Temporal 이력에만 두지 않습니다. Temporal 이력은 720시간만 보존됩니다.
 
-모든 노드 시작·종료와 워크플로 종료는 독립된 `notify` Activity를 거칩니다([notify.py](src/productforge/notify.py), [notice_templates.py](src/productforge/notice_templates.py)).
+## Discord 알림: 메인 채널과 기능 스레드
 
-- **고정 한국어 템플릿**: 표시 문구는 모두 [알림 문구](config/notice-templates.ko.json)에 있으며 코드는 값만 채웁니다. `<node>.<phase>.<status>` → `<node>.<phase>` → `default` 순서로 템플릿을 찾고, Temporal 시각으로 계산한 경과 시간(`1분 미만`, `N분`, `N시간 M분`), 진행 막대(`▰`/`▱`), 라운드·단계 수치를 채웁니다.
-- **노드 자체 한국어 요약**: 별도 번역 모델을 두지 않고, 기존 모델 노드가 결과 JSON의 `summary` 필드에 한국어 1–2문장(200자 이하, 한글 포함 검증)을 직접 작성해 종료 알림에 함께 표시합니다.
-- **시작 알림 음소거(`muted`)**: `config/notice-templates.ko.json`의 `muted` 목록(기본값: 모든 `*.start` 이벤트)에 들어 있는 이벤트는 `outbox.jsonl`에 `outcome: "muted"`로 기록만 남기고 Discord로 보내지 않습니다.
-- **중복 방지와 권한 경계**: 봇 토큰은 Host(`States/System/Notify/bots/productforge.json`)가, 채널 경로는 ProductForge(`notify.json`)가 따로 소유합니다. 발송은 `Runtimes/Notify-runtime/notify.py send`에 결정적 `notice_id`(`<workflow_id>:<node_key>:<round>:<phase>`)를 멱등성 키로 넘겨 수행하며, 이미 `outbox.jsonl`에 `delivered`가 있으면 재전송하지 않습니다. Discord 알림은 상태 보고와 링크 전달 전용이며 어떤 제어 기능도 제공하지 않습니다.
+모든 워크플로 알림은 독립된 `notify` Activity를 거칩니다([notify.py](src/productforge/notify.py), [notice_templates.py](src/productforge/notice_templates.py)). 문구는 [알림 문구](config/notice-templates.ko.json)가 소유하고 코드는 값만 넘깁니다.
 
-## System 1(TypeSafe Jev) 키 보관과 사용 범위
+| 위치 | 올라가는 내용 |
+|---|---|
+| 메인 채널 | 개요 작성, 주기의 상세 작성·기능 검증 착수·병합·통합 검토·제출 조건·종료와 멈춘 이유, 구현 구간 알림, PR 링크, 보류·재개 |
+| 기능 스레드 | 기능 루프의 단계 종료, 검토 `k/5`, 통과·한도 도달·질문·범위 위반 |
 
-System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목(`jev-1.14.0`)으로 고정되어 있으며, blacksmith가 변경 요청의 경로를 제안할 때 부르는 도구([lanes.py](src/productforge/lanes.py))에서만 쓰입니다. 보내는 내용은 요청 문장, 요구사항 제목, 인용된 인수 기준뿐이며 대상 프로그램의 출력은 보내지 않습니다. 텍스트를 생성하지 않고, 그래프 안에서 돌지 않으며, 제출 조건(게이트)도 결정하지 않습니다.
+- **스레드 만들기**: (프로젝트, 기능)마다 하나이고 주기를 넘어 다시 씁니다. 처음에는 메인 채널에 시작 메시지를 보내고 그 메시지에 스레드를 만든 뒤 ID를 `notify-threads.json`에 저장합니다.
+- **새지 않기**: 스레드를 확정하지 못하면 메인 채널로 대신 보내지 않고 실패를 `outbox.jsonl`에 남깁니다. 같은 식별자로 다시 시도합니다.
+- **중복 방지**: 알림마다 고정 ID가 있고, 이미 전달한 ID는 다시 보내지 않습니다.
+- **관리자 알림**: PR, 보류, 재개는 `python -m productforge.notify event`가 같은 대기열로 보냅니다.
+- **시작 알림**: 단계 시작은 대부분 음소거(`muted`)로 기록만 합니다.
+- **읽기 전용**: 알림 수신 확인은 사람의 결정이 아니며, Discord로는 아무것도 조작할 수 없습니다.
 
-- **키 위치와 권한**: API 키는 오직 `States/Operations/productforge/typesafe.json`(`{"api_key": "<key>"}`, 파일 모드 `0600`, 상위 디렉터리 `0700`)에만 보관합니다([system_one.py](src/productforge/system_one.py)). 환경 변수 파일, Git 추적 파일, 로그, 알림, 보고서에는 절대 남기지 않습니다.
-- **입력과 확인**: 소유자가 `hc` 창에서 `python -m productforge.system_one set-key`를 실행해 숨김 프롬프트(`getpass`)로 직접 입력하며, `python -m productforge.system_one check`는 질문 요청을 보내지 않고 모델 목록 조회로 키 인증만 확인합니다.
+실제 스레드 발송에는 설치된 Host 알림 실행본이 스레드 기능을 갖추고, bot에 "Create Public Threads"와 "Send Messages in Threads" 권한이 있어야 합니다. 이 설정은 소유자가 합니다([SPEC.md](SPEC.md)).
 
-## Worker가 중단되면 무엇이 살아남는가
+## System 1(TypeSafe Jev) 키와 범위
 
-- **살아남는 것**:
-  - 모든 모델 창은 `--outlive-parent`로 실행되므로 `pf-worker`가 강제 종료되어도 실행 중인 모델 창과 작업 중인 worktree 파일은 그대로 남습니다.
-  - Temporal 서버(PostgreSQL)의 워크플로 이력과 `States/Operations/productforge/`의 결과 파일·`outbox.jsonl`은 그대로 유지됩니다.
-- **재시작 후 복구 방식**:
-  - `pf-worker`를 다시 띄우면 Temporal이 이력을 재생해 이미 끝난 노드는 다시 실행하지 않습니다.
-  - 중단 당시 실행 중이던 Activity는 재시도 시 `reconcile-before-launch`를 거쳐, 결과 파일이 이미 완성되었으면 그대로 채택하고 창이 아직 작업 중이면 그 창에 다시 붙어 완료를 기다립니다.
-  - 알림은 `outbox.jsonl`의 `delivered` 기록과 Discord 멱등성 키로 중복 발송을 막습니다.
-- **확인된 범위와 미실행 범위**: Worker 강제 종료 후 실행 중인 `revise` 창에 다시 붙어 중복 창·중복 알림 없이 완료하는 동작은 2026-11-30 라이브 실행에서 관찰되었습니다([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)). Host Temporal 서비스 재시작 복구도 현재 ProductForge 코드로 확인했습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)). 실패한 단계는 `temporal workflow reset`으로 그 직전부터 다시 실행해, 이미 끝난 작업 창을 되풀이하지 않았습니다.
+System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목으로 고정되어 있고, 승인된 명세의 변경 수준을 제안하는 도구([lanes.py](src/productforge/lanes.py))에서만 씁니다. 그래프 안에서 돌지 않고, 게이트를 결정하지 않으며, 대상 프로그램의 출력을 받지 않습니다. 키는 `typesafe.json`(`0600`)에만 두고 소유자가 `python -m productforge.system_one set-key`의 숨김 입력으로 넣습니다([system_one.py](src/productforge/system_one.py)).
+
+## 중단되면 무엇이 살아남는가
+
+- 모델 창은 `--outlive-parent`라 Worker가 죽어도 남고, 명세 저장소의 커밋과 State의 결과 파일도 남습니다.
+- Worker를 다시 띄우면 Temporal 이력으로 끝난 단계를 건너뛰고, 실행 중이던 Activity는 위의 대조를 거쳐 결과를 채택하거나 창에 다시 붙습니다.
+- Temporal 서비스를 다시 켜면 저장된 이력에서 이어집니다.
+- 기록이 가리키는 작업 폴더와 브랜치는 지우지 않습니다.
+
+Worker 강제 종료와 Temporal 재시작 복구는 이전 방식의 워크플로로 관찰한 것이며([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)), revision 2의 개요·주기 워크플로로는 아직 실행하지 않았습니다.
 
 ## 구현 근거
 
-- [Worker 진입점](src/productforge/worker.py), [Workflow 정의](src/productforge/workflows.py), [실행 환경 고정값](config/runtime-binding.json), [경로·설정 로더](src/productforge/config.py)
-- [대화형 hc 클라이언트·대조 로직](src/productforge/hc_client.py), [결과 스키마 검증](src/productforge/schemas.py), [역할별 실행기](config/executors.json)
-- [알림 Outbox·발송](src/productforge/notify.py), [한국어 템플릿 렌더러](src/productforge/notice_templates.py), [알림 문구](config/notice-templates.ko.json), [System 1 키·클라이언트](src/productforge/system_one.py)
-- 런타임 운영 skill(`productforge-runtime` skill), [동작 명세](SPEC.md), [기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [[build-loop]], [[status]]
+- [Worker](src/productforge/worker.py), [실행 환경 고정값](config/runtime-binding.json), [설정 로더](src/productforge/config.py)
+- [창 실행과 대조](src/productforge/hc_client.py), [결과 형식](src/productforge/schemas.py), [역할별 실행기](config/executors.json)
+- [알림 발송](src/productforge/notify.py), [문구 렌더러](src/productforge/notice_templates.py), [알림 문구](config/notice-templates.ko.json)
+- 절차: `productforge-runtime`·`productforge-spec` skill, 관련 페이지: [[spec-loop]], [[build-loop]], [[status]]
