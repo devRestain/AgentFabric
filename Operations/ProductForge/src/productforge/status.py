@@ -102,17 +102,20 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
     lines = [f"제목: {specs._inline(index['title'])}", "",
              "| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |", "|---|---|---|---|---|"]
     for feature in index["features"]:
+        feature_id = feature["id"]
         try:
-            count = str(len(specs.feature_requirements(project_dir, feature["id"])))
+            count = str(len(specs.feature_requirements(project_dir, feature_id)))
         except ValueError:
             count = "읽을 수 없음"
-        outcome = "아직 검증 전"
+        outcome = None
         for cycle in cycles:
-            if feature["id"] in cycle["features"]:
-                outcome = (f"C-{cycle['cycle']} "
-                           f"{specs.RESULT_LABELS[cycle['features'][feature['id']]['result']]}")
+            result = cycle["features"].get(feature_id)
+            if result is not None:
+                outcome = f"C-{cycle['cycle']} {specs.RESULT_LABELS[result['result']]}"
+            elif outcome is not None and feature_id in cycle["detail"]["changed_features"]:
+                outcome = f"C-{cycle['cycle']} 재검증 대기"
         low, high = feature["band"]
-        lines.append(f"| `{feature['id']}` | REQ-{low}..REQ-{high} | {count} | {outcome} | "
+        lines.append(f"| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or '아직 검증 전'} | "
                      f"{_cell(feature['summary'])} |")
     return lines
 
