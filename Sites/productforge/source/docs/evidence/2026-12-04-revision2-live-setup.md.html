@@ -1,0 +1,85 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>docs/evidence/2026-12-04-revision2-live-setup.md · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>docs/evidence/2026-12-04-revision2-live-setup.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>5d960f9c65f32091bafd16393a6ce8fbaa9e49d6b113bf664a09333d389c701d</code></p><pre><code><span id="revision-2-live-setup-2026-12-04"></span># Revision 2 live setup, 2026-12-04
+
+Observations by the orchestrating agent on host `Kyusnotebook` (hc 0.1.21,
+Hermes 0.23.5, temporal CLI 1.10.1) after the owner merged AgentFabric PR #36
+and SpecHub PR #3 and pulled the live checkout (`main` at `b1535b5`). No
+revision 2 spec workflow (`SpecOutlineWorkflow`, `SpecCycleWorkflow`) has run
+live yet; these are setup and transport checks only.
+
+<span id="worker-restart"></span>## Worker restart
+
+Before the restart `temporal workflow list` with `ExecutionStatus=&quot;Running&quot;`
+returned no workflow in namespace `productforge`, and cluster health was
+`SERVING`. The revision 1 worker (pid 119115) was stopped with `hc kill`, and
+`python -m productforge.worker` was started as `pf-worker` from the live
+checkout with `--no-notify --outlive-parent`. Its log reported
+`ProductForge Worker ready` and `temporal task-queue describe` showed workflow
+and activity pollers for the new pid 1319780.
+
+<span id="notify-runtime-and-discord-threads"></span>## Notify runtime and Discord threads
+
+The installed `Runtimes/Notify-runtime/notify.py` differed from
+`Host/notify/notify.py`; provisioning refused it as a changed recipe. Following
+the host-provision &quot;Updating an installed Notify recipe&quot; procedure, the file
+and both ownership markers were replaced; `--plan --component notify` then
+reported `already installed`, and the bot token directory was untouched.
+
+A probe in the ProductForge notice channel used the Host transport directly:
+`send` with an idempotency key returned HTTP 200 and a message id; `thread`
+on that message returned HTTP 201 with `existing: false`; a `send` to the
+thread id returned HTTP 200; repeating `thread` on the same message returned
+HTTP 200 with the same thread id and `existing: true` (the 160004
+reconciliation read). The probe message and its thread remain in the channel.
+
+<span id="blacksmith-profile"></span>## blacksmith profile
+
+`python -m productforge.blacksmith check` (it takes over two minutes) reported
+only `SOUL.md` as different; `apply` wrote a backup under
+`~/.hermes/profiles/blacksmith/backups/blacksmith-profile-20261203T162839.907196Z`
+and installed `SOUL.md`; a second `check` printed nothing and exited 0.
+`skills list` showed the eight tracked Manager skills enabled, `typesafe-ai`
+disabled and one builtin `hermes-agent` enabled; `tools list` showed terminal,
+file, skills, todo and clarify. No profile-local skill shares a tracked name.
+The idle Manager was ended with `/exit`, started again with `blacksmith up`
+(terminal `t1bk`) and given a fresh session with `/new`.
+
+<span id="wake-through-hc-child-exit-notes"></span>## Wake through hc child exit notes
+
+Disposable `hermes -p blacksmith chat -q &lt;probe&gt;` sessions in a scratch
+directory, seeded through `-q` so the probe turn is an owner turn:
+
+1. A child `sleep 25` started with `hc run --bg --outlive-parent` (no
+   `--no-notify`) after the probe ended its turn: the exit note started a new
+   turn, the probe checked the exit code with `hc get` and removed the pane.
+2. A wait pane exiting while the probe ran a 30-second shell command: Hermes
+   showed the note as steered into the running turn (`조정됨`) and the command
+   completed without interruption.
+3. A wait pane `sh -c &#x27;sleep 15; &lt;absolute temporal path&gt; workflow result ...&#x27;`
+   on the completed workflow `pf-knowledgeos-spec-macro-3`: the note woke the
+   idle probe, which reported exit 0 and a completed workflow result.
+
+<span id="defects-found"></span>## Defects found
+
+- Programs started with `hc run` get the hc core environment, whose PATH lacks
+  `/home/linuxbrew/.linuxbrew/bin`; `temporal workflow result` started as
+  `hc run ... -- temporal ...` exited 127 (`temporal: not found`), and `gh` is
+  missing there too. The same pane with the absolute `temporal` path exited 0.
+- Hermes&#x27; dangerous-command guard stopped a probe on an inline
+  `python3 -c` script (&quot;script execution via -e/-c flag&quot;) and waited about five
+  minutes for an owner choice; `spec-git` used `&quot;$PY&quot; -c` for the spec digest.
+
+Both are corrected in the same change as this record (absolute `temporal`
+path for wait panes, `python -m productforge.specs digest`, and a rule against
+inline scripts).
+
+<span id="not-exercised"></span>## Not exercised
+
+Revision 2 Outline and Cycle workflows with provider panes, the draft Specs PR
+from the live Manager, feature-loop notices through ProductForge&#x27;s own thread
+routing, reconciliation after an unavoidable restart, and the owner scenario.</code></pre></main></body></html>

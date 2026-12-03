@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/specs.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>41b23a83a9d85e8a1444183386946770944589dea877d43c8cd3ea17a82a1546</code></p><pre><code>&quot;&quot;&quot;Strict readers and writers for revision 2 Specs documents and records (SPEC section 4).
+<p>SHA-256 <code>86bea9e74799aabf84f713006194e414c2ce68fa9eaefd56b1df0b891c952c75</code></p><pre><code>&quot;&quot;&quot;Strict readers and writers for revision 2 Specs documents and records (SPEC section 4).
 
 Documents live under &lt;project&gt;/spec/; records are brief.md, directions/,
 cycles/, questions/ and decisions/. Malformed input raises ValueError (or is
@@ -25,7 +25,7 @@ from typing import Iterator, Literal
 from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
-from productforge.gate import _REQ, _check_question, _files, _text_scalar
+from productforge.gate import _REQ, _check_question, _files, _text_scalar, spec_digest
 
 _FEATURE_ID = r&quot;[a-z][a-z0-9]*(?:-[a-z0-9]+)*&quot;
 FEATURE_ID_RE = re.compile(rf&quot;\A{_FEATURE_ID}\Z&quot;)
@@ -897,6 +897,8 @@ def main(argv: list[str] | None = None) -&gt; int:
     commands = parser.add_subparsers(dest=&quot;command&quot;, required=True)
     check = commands.add_parser(&quot;check&quot;, help=&quot;validate every record of one project directory&quot;)
     check.add_argument(&quot;project_dir&quot;, type=Path)
+    digest = commands.add_parser(&quot;digest&quot;, help=&quot;print the digest of a project&#x27;s spec/ directory&quot;)
+    digest.add_argument(&quot;project_dir&quot;, type=Path)
     following = commands.add_parser(&quot;next&quot;, help=&quot;print the next free record number&quot;)
     following.add_argument(&quot;project_dir&quot;, type=Path)
     following.add_argument(&quot;kind&quot;, choices=[&quot;D&quot;, &quot;Q&quot;, &quot;ADR&quot;])
@@ -909,6 +911,8 @@ def main(argv: list[str] | None = None) -&gt; int:
                 print(&quot;\n&quot;.join(errors), file=sys.stderr)
                 return 1
             print(&quot;OK&quot;)
+        elif args.command == &quot;digest&quot;:
+            print(spec_digest(args.project_dir))
         else:
             if not args.project_dir.is_dir():
                 raise ValueError(f&quot;{args.project_dir}: expected a project directory&quot;)

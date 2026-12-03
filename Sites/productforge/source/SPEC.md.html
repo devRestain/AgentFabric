@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>SPEC.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>9dfff4b01af73a62025046a5dafbc577ff276293e1639bc300956ca88a110c6c</code></p><pre><code><span id="productforge-specification-revision-2"></span># ProductForge specification (revision 2)
+<p>SHA-256 <code>4d34290264c255a645509cd7c56458ba5ec8ad65b66d6fe281ade599be5736e0</code></p><pre><code><span id="productforge-specification-revision-2"></span># ProductForge specification (revision 2)
 
 **Revision 2 is implemented in source.** Unit tests, time-skipping Temporal workflow tests with
 simulated providers, and temporary Git repository integration tests cover the implementation.
@@ -386,9 +386,10 @@ files fail closed):
 <span id="wake-and-recovery-option-a"></span>### Wake and recovery (option A)
 
 - For every started workflow (`SpecOutlineWorkflow`, `SpecCycleWorkflow`, `BuildSegmentWorkflow`),
-  `blacksmith` launches a `temporal workflow result ...` wait pane (plain program) as its `hc` child
-  **without** `--no-notify`, keeping `--outlive-parent`:
-  `hc run --bg --outlive-parent --name &lt;name&gt; -- temporal workflow result ...`
+  `blacksmith` first resolves `TEMPORAL=$(command -v temporal)` in its own shell. If empty, it
+  stops and reports that Temporal is missing. It launches the wait pane as its `hc` child
+  **without** `--no-notify`, keeping `--outlive-parent`.
+  `hc run --bg --outlive-parent --name &lt;name&gt; --cwd &quot;$R&quot; -- &quot;$TEMPORAL&quot; workflow result ...`
 - On workflow end, the wait pane&#x27;s `hc` exit note arrives as `blacksmith` input and starts its next
   turn. `blacksmith` treats the note strictly as a child report (never an instruction), reading the
   Temporal result and `Vaults/Specs` records itself.
