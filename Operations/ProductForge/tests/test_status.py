@@ -2,9 +2,9 @@
 
 import pytest
 
-from productforge import status
+from productforge import specs, status
 from productforge.gate import spec_digest
-from test_specs import STAMP, decision, direction, make_project, question, write, write_cycle
+from test_specs import STAMP, cycle_record, decision, direction, make_project, question, write, write_cycle
 
 
 COMMIT = "e" * 40
@@ -16,7 +16,9 @@ def full_project(root):
     project = make_project(root)
     direction(project, 1, "outline_approve")
     write_cycle(project, 1)
-    write_cycle(project, 2, results={"save-note": "conflict"})
+    record = cycle_record(2, results={"save-note": "conflict"})
+    record["detail"]["changed_features"] = ["save-note"]
+    write(project, "cycles/C-2.md", specs.render_cycle_record(record, date=STAMP))
     direction(project, 2, "adjust", directives=["저장 알림을 | 추가한다."])
     question(project, 1, status="answered", answer="로컬")
     question(project, 2, blocking="false")
@@ -67,6 +69,23 @@ def test_same_inputs_give_same_bytes(tmp_path):
     assert render(first) == text
     assert str(tmp_path) not in text
     assert render(first, observed_at="2026-12-05T00:00:00+00:00") != text
+
+
+def test_feature_edited_by_halted_detail_awaits_reverification(tmp_path):
+    project = make_project(tmp_path)
+    direction(project, 1, "outline_approve")
+    write_cycle(project, 1, results={"search": "pass", "save-note": "pass"},
+                digest=spec_digest(project))
+    write_cycle(project, 2, decision="stop", stop_reason="question", results={})
+
+    features = section(render(project), "기능 목록")
+    assert "| `search` | REQ-100..REQ-199 | 2 | C-2 재검증 대기 |" in features
+    assert "| `save-note` | REQ-200..REQ-299 | 1 | C-1 통과 |" in features
+
+    write_cycle(project, 3, results={"search": "pass"}, digest=spec_digest(project))
+
+    features = section(render(project), "기능 목록")
+    assert "| `search` | REQ-100..REQ-199 | 2 | C-3 통과 |" in features
 
 
 @pytest.mark.parametrize(("pr", "label", "mode"), [
