@@ -13,10 +13,14 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html" aria-current="page">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html" aria-current="page">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>계획</h2><ul><li><a href="redesign.html">개편 계획</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a></nav>
 <article class="page">
 <h1 id="top">ProductForge 개요</h1>
+<div class="callout callout-note">
+<p class="callout-title">현재 방식(revision 1) 설명</p>
+<p>이 페이지는 지금 실행되는 <strong>revision 1</strong>을 설명합니다. 아직 구현하지 않은 개편(revision 2) 계획은 <a class="wikilink" href="redesign.html">개편 계획</a>에 있습니다. <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.</p>
+</div>
 <p>ProductForge(<code>productforge</code>)는 사용자의 아이디어를 <strong>승인된 명세</strong>로 만들고, 그 명세를 <strong>검증된 구현</strong>으로 옮기는 기획·구현 에이전트 workflow Operation입니다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있습니다.</p>
 <p>ProductForge는 워크플로 실행, 별도 명세 저장소(<code>Vaults/Specs</code>), 실행 기록과 알림 대기열(<code>States/Operations/productforge/</code>)을 소유합니다. 대상 프로그램의 소스 코드, State, 릴리스 결정은 대상 쪽에 남깁니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/AGENTS.md.html">AGENTS.md</a>).</p>
 <div class="callout callout-status">
@@ -84,9 +88,9 @@
 <div class="table-wrap"><table class="sources">
 <thead><tr><th>문서</th><th>경로</th><th>SHA-256</th></tr></thead><tbody>
 <tr><td>README</td><td><a class="repo" href="../source/README.md.html"><code>README.md</code></a></td><td><code>5ed8f672b8e68d3e</code></td></tr>
-<tr><td>동작 명세</td><td><a class="repo" href="../source/SPEC.md.html"><code>SPEC.md</code></a></td><td><code>6e8489f5fc081faf</code></td></tr>
-<tr><td>작업 지침</td><td><a class="repo" href="../source/AGENTS.md.html"><code>AGENTS.md</code></a></td><td><code>e9629f36f72077ac</code></td></tr>
-<tr><td>상태 원장</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>d15a34df7d5d5601</code></td></tr>
+<tr><td>동작 명세</td><td><a class="repo" href="../source/SPEC.md.html"><code>SPEC.md</code></a></td><td><code>35b3069aa92ef64d</code></td></tr>
+<tr><td>작업 지침</td><td><a class="repo" href="../source/AGENTS.md.html"><code>AGENTS.md</code></a></td><td><code>357e0b45755331da</code></td></tr>
+<tr><td>상태 원장</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>cdc5204e093994ea</code></td></tr>
 <tr><td>사전 실험 결과</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-feasibility.md.html"><code>docs/evidence/2026-11-30-feasibility.md</code></a></td><td><code>3f3ff254613ebd4a</code></td></tr>
 <tr><td>기반 준비 결과</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-foundation.md.html"><code>docs/evidence/2026-11-30-foundation.md</code></a></td><td><code>c29c48dba2d4b886</code></td></tr>
 <tr><td>실행 환경 고정값</td><td><a class="repo" href="../source/config/runtime-binding.json.html"><code>config/runtime-binding.json</code></a></td><td><code>9d3cd6a2b845335e</code></td></tr>
@@ -99,7 +103,7 @@
 </tbody></table></div>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="scenario.html">사용 시나리오</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>d66c964ec022b937</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>9d6ec6b572e6b327</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

@@ -1,5 +1,8 @@
 # 명세 루프
 
+> [!note] 현재 방식(revision 1) 설명
+> 이 페이지의 명세 루프와 거시 검토는 지금 실행되는 **revision 1**입니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다. [SPEC.md](SPEC.md)는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.
+
 명세 루프는 사용자의 의도와 결정(`ADR`), 방향 지시(`steering`)를 바탕으로 **사람이 검토·승인할 수 있는 수준의 명세**를 자동으로 작성·검증하는 과정입니다. 반복·재시도·라운드 예산은 Host Temporal 위에서 도는 등록된 워크플로가 소유하며, 각 제공자 노드는 새 interactive `hc` 창에서 실행됩니다([SPEC.md](SPEC.md), [graph.py](src/productforge/graph.py), [workflows.py](src/productforge/workflows.py)).
 
 ## `spec_round` 그래프와 전체 흐름

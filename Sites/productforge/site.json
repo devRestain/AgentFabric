@@ -32,6 +32,12 @@
         ]
       ],
       [
+        "계획",
+        [
+          "redesign"
+        ]
+      ],
+      [
         "현황",
         [
           "status"
@@ -45,7 +51,8 @@
       "build-loop": "구현 루프",
       "runtime": "실행 구조",
       "status": "현재 상태",
-      "scenario": "사용 시나리오"
+      "scenario": "사용 시나리오",
+      "redesign": "개편 계획"
     },
     "documents": {
       "README": {

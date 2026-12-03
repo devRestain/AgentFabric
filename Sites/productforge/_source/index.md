@@ -1,5 +1,8 @@
 # ProductForge 개요
 
+> [!note] 현재 방식(revision 1) 설명
+> 이 페이지는 지금 실행되는 **revision 1**을 설명합니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다. [SPEC.md](SPEC.md)는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.
+
 ProductForge(`productforge`)는 사용자의 아이디어를 **승인된 명세**로 만들고, 그 명세를 **검증된 구현**으로 옮기는 기획·구현 에이전트 workflow Operation입니다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있습니다.
 
 ProductForge는 워크플로 실행, 별도 명세 저장소(`Vaults/Specs`), 실행 기록과 알림 대기열(`States/Operations/productforge/`)을 소유합니다. 대상 프로그램의 소스 코드, State, 릴리스 결정은 대상 쪽에 남깁니다([SPEC.md](SPEC.md), [AGENTS.md](AGENTS.md)).
