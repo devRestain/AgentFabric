@@ -1,11 +1,12 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-12-02T09:58:55Z
+/checkpoint revision=UNKNOWN dirty=true updated=2026-12-03T12:43:35Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
-/goal phase=current id=SPEC_FLOW state=active action="Mature specs by levels with Dialogue-pane steering classify change lanes with the System 1 tool and open Manager-driven Specs PRs"
+/goal phase=history id=SPEC_FLOW state=cancelled action="Supersede before completion the goal to mature specs by levels with Dialogue-pane steering classify change lanes with the System 1 tool and open Manager-driven Specs PRs"
+/goal phase=current id=SPEC_REDESIGN state=active action="Implement revision 2 with an owner adapter Manager Outline then Cycle stages with parallel feature loops generated STATUS per-feature Discord threads and wake through hc child notes"
 /accept id=FOUNDATION.A1 state=pass action="Specify modes graphs gates roles runtime binding notices and effects" evidence=E_SPEC
 /accept id=FOUNDATION.A2 state=pass action="Create Vaults/Specs as a local Git repository with its AGENTS layout ID record and approval rules" evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A3 state=pass action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_SPECS_REPO
@@ -25,8 +26,22 @@
 /accept id=SPEC_FLOW.A3 state=not_run action="Mature one whole-project spec through skeleton behavior and acceptance levels with steering records written by the Dialogue pane" evidence=E_SPEC_LEVELS
 /accept id=SPEC_FLOW.A4 state=pass action="Propose change lanes from System 1 tool judgments and run lane 1 spec deltas with one write and one review" evidence=E_CHANGE_LANES
 /accept id=SPEC_FLOW.A5 state=not_run action="Drive a first real project with blacksmith from interview through steering a human-approved Specs PR a build segment and an implementation PR" evidence=E_REAL_PROJECT
+/accept id=SPEC_REDESIGN.P0 state=pass action="Specify revision 2 as the target behavior contract in SPEC.md and record the decisions it changes" evidence=E_REDESIGN_P0
+/accept id=SPEC_REDESIGN.P1 state=not_run action="Wake blacksmith through hc child exit notes of workflow result wait panes with no Manager-side wait loop and reconcile the active project after an unavoidable restart" evidence=E_REDESIGN_P1
+/accept id=SPEC_REDESIGN.P1h state=not_run action="Provide the Host notify thread operation and the OperationKit thread transport through the dev/structure stream" evidence=E_REDESIGN_P1H
+/accept id=SPEC_REDESIGN.P2 state=not_run action="Apply the revision 2 Specs contract with its readiness gate and the deterministic STATUS generator" evidence=E_REDESIGN_P2
+/accept id=SPEC_REDESIGN.P3 state=not_run action="Run the Outline workflow with the Manager router owner conversation and project park and resume" evidence=E_REDESIGN_P3
+/accept id=SPEC_REDESIGN.P4 state=not_run action="Run the Cycle workflow with parallel feature Verify child workflows merge of passed features integrated review and feature thread notices" evidence=E_REDESIGN_P4
+/accept id=SPEC_REDESIGN.P5 state=not_run action="Retire revision 1 paths update the wiki pass the checks and then run the owner test scenario" evidence=E_REDESIGN_P5
 /accept id=FOUNDATION.A9 state=pass action="Configure the Specs remote upstreams and a main ruleset requiring the human approval" evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed="Author the behavior specification for modes graphs gates roles runtime binding notices and effects"
+/evidence id=E_REDESIGN_P0 class=static result=pass source=SPEC.md observed="Author the revision 2 target specification in SPEC.md in the same change as these decisions while claiming no revision 2 implementation"
+/evidence id=E_REDESIGN_P1 class=runtime result=not_run source=none observed="Leave wake through child exit notes and restart reconciliation unimplemented and unrun"
+/evidence id=E_REDESIGN_P1H class=runtime result=not_run source=none observed="Leave the Host and OperationKit thread transport unimplemented and unrun in this stream"
+/evidence id=E_REDESIGN_P2 class=runtime result=not_run source=none observed="Leave the revision 2 Specs contract gate and STATUS generator unimplemented and unrun"
+/evidence id=E_REDESIGN_P3 class=runtime result=not_run source=none observed="Leave the Outline workflow Manager router and park and resume unimplemented and unrun"
+/evidence id=E_REDESIGN_P4 class=runtime result=not_run source=none observed="Leave the feature loop Cycle workflow and feature thread notices unimplemented and unrun"
+/evidence id=E_REDESIGN_P5 class=runtime result=not_run source=none observed="Leave revision 1 retirement wiki update checks and the owner test scenario unrun"
 /evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes"
 /evidence id=E_HERMES_HC class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed="Observe interrupt input mode turn hc notes into turn redirects while no-notify pull collection stays clean"
 /evidence id=E_HOST_TEMPORAL class=deployment result=pass source="python3 Runtimes/Temporal-runtime/service.py status" observed="Install Host Temporal on linux/amd64 observe cluster health SERVING on loopback 7233 and stop it with its data kept"
@@ -57,10 +72,10 @@
 /blocker id=B_SPECS_REMOTE state=resolved action="Create the Specs GitHub repository remote upstreams and the main ruleset requiring the human approval" source=user_request
 /blocker id=B_DISCORD_BOT state=resolved action="Create the ProductForge Discord bot place its token under States/System/Notify/bots and choose the notice channel" source=user_request
 /decision id=D_SCOPE state=accepted action="Build a planning-to-implementation agent workflow whose targets are AgentFabric Operations or external programs" source=user_request
-/decision id=D_MANAGER state=accepted action="Use one Hermes profile blacksmith as Manager with modes derived from Vaults/Specs and PR state" source=user_request
+/decision id=D_MANAGER state=rejected action="Supersede by D_MANAGER_ADAPTER the earlier decision to use one Hermes profile blacksmith as Manager with modes derived from Vaults/Specs and PR state" source=user_request
 /decision id=D_DURABILITY state=accepted action="Keep loops retries budgets and waits in Temporal over temporalio-langgraph graphs with only the in-memory checkpointer" source="user_request;SPEC.md"
 /decision id=D_INTERACTIVE state=accepted action="Run every provider as an interactive hc pane instead of headless print modes" source="user_request;docs/evidence/2026-11-30-feasibility.md"
-/decision id=D_ROLES state=accepted action="Assign roles per config/executors.json Neon xhigh and medium spec drafts GPT-6.2 Sol issues Sonnet 5.5 issue review Opus 5.5 macro review Hydrogen Neon and GPT-6.2 Sol build tiers Sonnet and Opus build review Opus Dialogue with Claude models in Claude Code" source="user_request;docs/evidence/2026-12-02-executors-and-skills.md"
+/decision id=D_ROLES state=rejected action="Supersede by D_ROLES_REV2 the earlier decision to assign roles per config/executors.json Neon xhigh and medium spec drafts GPT-6.2 Sol issues Sonnet 5.5 issue review Opus 5.5 macro review Hydrogen Neon and GPT-6.2 Sol build tiers Sonnet and Opus build review Opus Dialogue with Claude models in Claude Code" source="user_request;docs/evidence/2026-12-02-executors-and-skills.md"
 /decision id=D_SYSTEM1 state=accepted action="Bind System 1 to the TypeSafe System One model Jev through the owner API key without gate authority" source=user_request
 /decision id=D_SPECS_REPO state=accepted action="Keep specifications in the separate Vaults/Specs repository with direct PRs to main under the spec-git skill and register it in the root repository map" source=user_request
 /decision id=D_APPROVAL state=accepted action="Let the machine account IridiumScape author branches and PRs and approve only with the human GitHub account" source=user_request
@@ -69,14 +84,14 @@
 /decision id=D_NOTICE_TEMPLATES state=accepted action="Write Discord notices as short Korean lines from editable static templates and keep model prose out of Discord" source=user_request
 /decision id=D_KOREAN_SUMMARY state=accepted action="Have the existing provider nodes write their summaries in Korean instead of adding a translation model to the notice bot" source=user_request
 /decision id=D_MUTE_STARTS state=accepted action="Mute every node start notice and keep the muted list in the notice template file" source=user_request
-/decision id=D_SPEC_LEVELS state=accepted action="Mature a new spec as one whole-project document through skeleton behavior and acceptance levels with parallel rounds only at the last level" source=user_request
-/decision id=D_DIALOGUE_PANE state=accepted action="Hold interview and steering conversations in the Opus Dialogue pane opened by skill so the Manager stays an operator" source=user_request
-/decision id=D_CHANGE_LANES state=accepted action="Route requests on approved specs through lanes 0 to 3 confirmed by the user with spec changes still needing human approval" source=user_request
-/decision id=D_SYSTEM1_TOOL state=accepted action="Use System 1 only as a tool the Manager calls with code mapping its answers to a proposal the user confirms and never inside a graph or a gate" source=user_request
+/decision id=D_SPEC_LEVELS state=rejected action="Supersede by D_OUTLINE_CYCLE the earlier decision to mature a new spec as one whole-project document through skeleton behavior and acceptance levels with parallel rounds only at the last level" source=user_request
+/decision id=D_DIALOGUE_PANE state=rejected action="Supersede by D_MANAGER_ADAPTER the earlier decision to hold interview and steering conversations in the Opus Dialogue pane opened by skill so the Manager stays an operator" source=user_request
+/decision id=D_CHANGE_LANES state=rejected action="Supersede by D_CHANGE_LEVELS the earlier decision to route requests on approved specs through lanes 0 to 3 confirmed by the user with spec changes still needing human approval" source=user_request
+/decision id=D_SYSTEM1_TOOL state=accepted action="Use System 1 only as a tool the Manager calls for router assist on the change level of a request on an approved spec with code mapping its answers to a proposal the user confirms and never inside a graph or a gate" source="user_request;SPEC.md"
 /decision id=D_SPECS_POLICY_BRANCH state=accepted action="Change Specs repository policy only on the persistent contract branch with its own PR to SpecHub main" source=user_request
 /decision id=D_SYSTEM1_DATA state=accepted action="Send System 1 only the lane intake request requirement titles and cited criteria and never target program output" source=user_request
-/decision id=D_ONE_PROJECT state=accepted action="Run one project at a time with one named blacksmith session per project" source=user_request
-/decision id=D_STEER state=accepted action="Run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
+/decision id=D_ONE_PROJECT state=accepted action="Run one project at a time and switch only at an intended boundary with no running workflow after a park record and then open a fresh blacksmith session" source="user_request;SPEC.md"
+/decision id=D_STEER state=rejected action="Supersede by D_WAKE the earlier decision to run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
 /decision id=D_BLACKSMITH_ACCESS state=accepted action="Run blacksmith as the program of its named hc terminal without a kept shell enter it with hc attach and collect child panes by name" source="user_request;docs/evidence/2026-12-02-blacksmith-access.md"
 /decision id=D_SKILL_BINDING state=accepted action="Bind each role to its used skills as one injected role brief with harness skill discovery off and its denied skills named as prohibited" source="user_request;config/executors.json"
 /decision id=D_EXECUTOR_REGISTRY state=accepted action="Declare harnesses model aliases efforts and role executors as harness model effort in config/executors.json so a new model or harness is a config change" source="user_request;config/executors.json"
@@ -84,8 +99,25 @@
 /decision id=D_NO_CLI state=accepted action="Add no user-facing CLI and operate through skills and existing CLIs" source=user_request
 /decision id=D_HOST_PLATFORM state=accepted action="Select the Host Temporal image platform from the Docker daemon architecture" source=../../Host/temporal/service.py
 /decision id=D_EXOPS_SURFACES state=accepted action="Expose only read-only static Sites on the private tailnet through the existing Tailscale Serve with no extra login no control ingress and a static ledger-explaining status page and restart the static server after manifest-changing merges" source=user_request
+/decision id=D_MANAGER_ADAPTER state=accepted action="Use one Hermes profile blacksmith as the Manager that is the owner adapter and router holding every owner conversation with modes derived from Vaults/Specs and PR state and writing only records of the owner words while never writing spec text product code or approvals and never running loops" source="user_request;SPEC.md"
+/decision id=D_ROLES_REV2 state=accepted action="Assign roles per config/executors.json with Neon xhigh outline and detail writers GPT-6.2 Sol high issue finder Neon medium fixer Sonnet 5.5 feature review and Opus 5.5 integrated review while BUILD roles and Approver stay unchanged the dialogue role is retired and Claude models run only in Claude Code" source="user_request;SPEC.md"
+/decision id=D_OUTLINE_CYCLE state=accepted action="Mature specs through an optional intake then an Outline stage with unlimited human review and after explicit outline approval autonomous Cycle stages" source="user_request;SPEC.md"
+/decision id=D_FEATURE_FILES state=accepted action="Split each project spec into an index overview one ontology file and one file per feature with a REQ number band per feature and shared parts owned only by the Outline" source="user_request;SPEC.md"
+/decision id=D_FEATURE_LOOP state=accepted action="Verify each affected feature in a parallel loop that runs the GPT issue finder once and a Neon medium revision and then alternates Sonnet review and Neon medium fixes up to 5 reviews" source="user_request;SPEC.md"
+/decision id=D_INTEGRATED_REVIEW state=accepted action="Merge only passed features and then run one Opus integrated review of intent satisfaction and cross-feature conflicts before the readiness gate" source="user_request;SPEC.md"
+/decision id=D_CYCLE_FINDINGS state=accepted action="Store findings in cycle records for reuse by the next Detail and report them while the owner decides through the auto-continue rules" source="user_request;SPEC.md"
+/decision id=D_AUTO_CONTINUE state=accepted action="Start the next cycle automatically unless an outline-level finding an open blocking question no progress the cycle budget per outline approval with default 3 or convergence stops it" source="user_request;SPEC.md"
+/decision id=D_CHANGE_LEVELS state=accepted action="Classify requests on approved specs into no spec change detail-level or outline-level confirmed by the owner with every spec change still needing human approval" source="user_request;SPEC.md"
+/decision id=D_WAKE state=accepted action="Wake blacksmith through exit notes of workflow result wait panes launched as its hc children without no-notify while keeping steer input mode and keeping provider panes on no-notify" source="user_request;SPEC.md"
+/decision id=D_STATUS_GENERATED state=accepted action="Generate each project STATUS file by code from records only and never write it by hand" source="user_request;SPEC.md"
+/decision id=D_BRIEF_IN_SPECS state=accepted action="Keep the optional project brief in Vaults/Specs written by blacksmith during intake" source="user_request;SPEC.md"
+/decision id=D_KOREAN_SPECS state=accepted action="Write spec documents brief ontology and STATUS in plain easy Korean except technical terms and proper nouns while gate markers keep their exact form" source="user_request;SPEC.md"
+/decision id=D_DRAFT_PR state=accepted action="Open a draft Specs PR at the first Outline update it after every Outline round and cycle and mark it ready only on convergence with approval and merge left to the human" source="user_request;SPEC.md"
+/decision id=D_FEATURE_THREADS state=accepted action="Keep one persistent Discord thread per project and feature for feature loop notices and keep project and cycle notices in the main channel" source="user_request;SPEC.md"
+/decision id=D_CONTEXT_IN_FILES state=accepted action="Keep all resume context in Specs records and ProductForge State and never only in a conversation or Temporal history" source="user_request;SPEC.md"
 /scope id=S_WIKI_PUBLICATION state=in action="Publish the ProductForge landing and wiki with source and spec references actual and planned flows and accessible diagrams through the owner tailnet Sites"
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
+/scope id=S_BACKGROUND_CYCLES state=out action="Run background cycles of another project while one project is active"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change KnowledgeOS or live Vaults other than Specs from ProductForge work"
-/handoff state=incomplete action="Run a first real project with blacksmith through interview Dialogue steering a SpecHub PR a build segment and an implementation PR then publish the ProductForge wiki on the tailnet"
+/handoff state=incomplete action="Implement revision 2 phases P1 P1h P2 P3 P4 and P5 and then run the owner test scenario"
