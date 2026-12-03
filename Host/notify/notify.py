@@ -1,4 +1,4 @@
-"""Host Discord notify transport. Single-attempt outbound delivery; never retries or prints tokens.
+"""Host Discord notify transport. Single-attempt outbound delivery and thread creation; never retries or prints tokens.
 
 Discord HTTP API v10 references verified against official discord/discord-api-docs:
 - Base URL & versioning: https://discord.com/developers/docs/reference#api-versioning
@@ -11,6 +11,13 @@ Discord HTTP API v10 references verified against official discord/discord-api-do
 - Threads as channels: https://discord.com/developers/docs/topics/threads
 - Rate limits (HTTP 429, retry_after float / Retry-After header):
   https://discord.com/developers/docs/topics/rate-limits#exceeding-a-rate-limit
+
+References for `thread` (not re-verified against the live documentation):
+- Start Thread from Message (POST /channels/{channel.id}/messages/{message.id}/threads):
+  https://discord.com/developers/docs/resources/channel#start-thread-from-message
+- Get Channel Message (message.thread): https://discord.com/developers/docs/resources/message#get-channel-message
+- JSON error code 160004 (thread already created for this message):
+  https://discord.com/developers/docs/topics/opcodes-and-status-codes#json
 """
 from __future__ import annotations
 
@@ -23,6 +30,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -38,6 +46,10 @@ MAX_STDIN_BYTES = 65536
 MAX_TOKEN_BYTES = 16384
 MAX_RESPONSE_BYTES = 65536
 REQUEST_TIMEOUT = 15.0
+MAX_THREAD_NAME_LENGTH = 100
+AUTO_ARCHIVE_MINUTES = (60, 1440, 4320, 10080)
+DEFAULT_AUTO_ARCHIVE_MINUTES = 10080
+THREAD_EXISTS_ERROR_CODE = 160004
 
 OPERATION_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 CHANNEL_ID_RE = re.compile(r"\A[0-9]+\Z")
@@ -81,6 +93,27 @@ def validate_channel_id(value: str) -> str:
 def validate_idempotency_key(value: str) -> str:
     if not isinstance(value, str) or not value.strip() or any(ch in value for ch in "\x00\r\n"):
         raise argparse.ArgumentTypeError("idempotency key must be a non-empty single-line string")
+    return value
+
+
+def validate_message_id(value: str) -> str:
+    if not isinstance(value, str) or not CHANNEL_ID_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError("message id must be a numeric Discord message id")
+    return value
+
+
+def validate_thread_name(value: str) -> str:
+    # Cs rejects undecodable argv bytes (surrogate escapes), which cannot be sent as UTF-8.
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > MAX_THREAD_NAME_LENGTH
+        or any(unicodedata.category(ch) in ("Cc", "Cs") for ch in value)
+    ):
+        raise argparse.ArgumentTypeError(
+            f"thread name must be non-empty, at most {MAX_THREAD_NAME_LENGTH} characters, "
+            "without control characters"
+        )
     return value
 
 
@@ -265,37 +298,36 @@ def _parse_retry_after(body_data: Any, headers: Any) -> float | None:
     return None
 
 
-def send_message(
+def _build_request(
+    token: str,
+    url: str,
+    *,
+    method: str,
+    payload: dict[str, Any] | None = None,
+) -> urllib.request.Request:
+    headers = {
+        "Authorization": f"Bot {token}",
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+    }
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return urllib.request.Request(url, data=body, method=method, headers=headers)
+
+
+def _call_discord(
+    request: urllib.request.Request,
     *,
     token: str,
-    channel: str,
-    content: str,
-    idempotency_key: str | None = None,
-    timeout: float = REQUEST_TIMEOUT,
-) -> tuple[int, dict[str, Any]]:
-    """POST one message to Discord REST API v10. Never retries and never echoes the token."""
-    payload: dict[str, Any] = {
-        "content": content,
-        "allowed_mentions": {"parse": []},
-    }
-    if idempotency_key is not None:
-        payload["nonce"] = derive_nonce(idempotency_key)
-        payload["enforce_nonce"] = True
+    timeout: float,
+) -> tuple[int | None, int | None, Any, str | None, float | None]:
+    """Perform exactly one request.
 
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    url = f"{DISCORD_API_BASE}/channels/{channel}/messages"
-    request = urllib.request.Request(
-        url,
-        data=body,
-        method="POST",
-        headers={
-            "Authorization": f"Bot {token}",
-            "User-Agent": USER_AGENT,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-    )
-
+    Returns (failure_exit, status, body, error, retry_after). failure_exit is None only for a
+    2xx response with parsable JSON; body is that JSON, or the parsed HTTP error body if any.
+    """
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             status = getattr(response, "status", None)
@@ -332,51 +364,58 @@ def send_message(
             detail = f"HTTP {status}: {exc.reason or 'request failed'}"
         error_text = _sanitize_error(detail, token)
         exit_code = EXIT_NOT_DELIVERED if 400 <= status < 500 else EXIT_UNKNOWN
-        return exit_code, _make_receipt(
-            success=False,
-            error=error_text,
-            status=status,
-            message_id=None,
-            retry_after=retry_after,
-        )
+        return exit_code, status, parsed_err, error_text, retry_after
     except (urllib.error.URLError, TimeoutError, http.client.HTTPException, OSError) as exc:
         reason = getattr(exc, "reason", exc)
-        error_text = _sanitize_error(f"transport error: {reason}", token)
-        return EXIT_UNKNOWN, _make_receipt(
-            success=False,
-            error=error_text,
-            status=None,
-            message_id=None,
-            retry_after=None,
-        )
+        return EXIT_UNKNOWN, None, None, _sanitize_error(f"transport error: {reason}", token), None
 
     if not isinstance(status, int) or isinstance(status, bool) or not 200 <= status < 300:
-        return EXIT_UNKNOWN, _make_receipt(
-            success=False,
-            error=_sanitize_error(f"unexpected HTTP status: {status}", token),
-            status=status if isinstance(status, int) and not isinstance(status, bool) else None,
-            message_id=None,
-            retry_after=None,
+        return (
+            EXIT_UNKNOWN,
+            status if isinstance(status, int) and not isinstance(status, bool) else None,
+            None,
+            _sanitize_error(f"unexpected HTTP status: {status}", token),
+            None,
         )
 
     if len(raw) > MAX_RESPONSE_BYTES:
-        return EXIT_UNKNOWN, _make_receipt(
-            success=False,
-            error="unparsable Discord response: response too large",
-            status=status,
-            message_id=None,
-            retry_after=None,
-        )
+        return EXIT_UNKNOWN, status, None, "unparsable Discord response: response too large", None
 
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return EXIT_UNKNOWN, _make_receipt(
+        return EXIT_UNKNOWN, status, None, "unparsable Discord response", None
+
+    return None, status, parsed, None, None
+
+
+def send_message(
+    *,
+    token: str,
+    channel: str,
+    content: str,
+    idempotency_key: str | None = None,
+    timeout: float = REQUEST_TIMEOUT,
+) -> tuple[int, dict[str, Any]]:
+    """POST one message to Discord REST API v10. Never retries and never echoes the token."""
+    payload: dict[str, Any] = {
+        "content": content,
+        "allowed_mentions": {"parse": []},
+    }
+    if idempotency_key is not None:
+        payload["nonce"] = derive_nonce(idempotency_key)
+        payload["enforce_nonce"] = True
+
+    url = f"{DISCORD_API_BASE}/channels/{channel}/messages"
+    request = _build_request(token, url, method="POST", payload=payload)
+    failure, status, parsed, error, retry_after = _call_discord(request, token=token, timeout=timeout)
+    if failure is not None:
+        return failure, _make_receipt(
             success=False,
-            error="unparsable Discord response",
+            error=error,
             status=status,
             message_id=None,
-            retry_after=None,
+            retry_after=retry_after,
         )
 
     message_id = parsed.get("id") if isinstance(parsed, dict) else None
@@ -398,6 +437,101 @@ def send_message(
     )
 
 
+def _make_thread_receipt(
+    *,
+    success: bool,
+    error: str | None = None,
+    status: int | None = None,
+    thread_id: str | None = None,
+    existing: bool = False,
+    retry_after: float | None = None,
+) -> dict[str, Any]:
+    return {
+        "success": success,
+        "error": error,
+        "status": status,
+        "thread_id": thread_id,
+        "existing": existing,
+        "retry_after": retry_after,
+    }
+
+
+def _snowflake(data: Any) -> str | None:
+    value = data.get("id") if isinstance(data, dict) else None
+    return value if isinstance(value, str) and CHANNEL_ID_RE.fullmatch(value) else None
+
+
+def _call_discord_for_thread(
+    request: urllib.request.Request,
+    *,
+    token: str,
+    timeout: float,
+) -> tuple[int | None, int | None, Any, str | None, float | None]:
+    try:
+        return _call_discord(request, token=token, timeout=timeout)
+    except http.client.HTTPException as exc:
+        # Connection lost while reading an HTTP error body.
+        return EXIT_UNKNOWN, None, None, _sanitize_error(f"transport error: {exc}", token), None
+
+
+def _read_existing_thread(
+    *,
+    token: str,
+    message_url: str,
+    timeout: float,
+) -> tuple[int, dict[str, Any]]:
+    """Reconcile an already-threaded message with ONE read; any shortfall is an unknown outcome."""
+    request = _build_request(token, message_url, method="GET")
+    failure, status, parsed, error, retry_after = _call_discord_for_thread(request, token=token, timeout=timeout)
+    if failure is None:
+        thread_id = _snowflake(parsed.get("thread") if isinstance(parsed, dict) else None)
+        if thread_id is not None:
+            return EXIT_DELIVERED, _make_thread_receipt(
+                success=True,
+                status=status,
+                thread_id=thread_id,
+                existing=True,
+            )
+        error = "message response lacks thread.id"
+    return EXIT_UNKNOWN, _make_thread_receipt(
+        success=False,
+        error=_sanitize_error(
+            f"thread already exists (code {THREAD_EXISTS_ERROR_CODE}) but reconciliation read failed: {error}",
+            token,
+        ),
+        status=status,
+        retry_after=retry_after,
+    )
+
+
+def create_thread(
+    *,
+    token: str,
+    channel: str,
+    message: str,
+    name: str,
+    auto_archive: int = DEFAULT_AUTO_ARCHIVE_MINUTES,
+    timeout: float = REQUEST_TIMEOUT,
+) -> tuple[int, dict[str, Any]]:
+    """POST one public thread from an existing message. Never repeats the POST or echoes the token."""
+    message_url = f"{DISCORD_API_BASE}/channels/{channel}/messages/{message}"
+    request = _build_request(
+        token,
+        f"{message_url}/threads",
+        method="POST",
+        payload={"name": name, "auto_archive_duration": auto_archive},
+    )
+    failure, status, parsed, error, retry_after = _call_discord_for_thread(request, token=token, timeout=timeout)
+    if failure is None:
+        thread_id = _snowflake(parsed)
+        if thread_id is not None:
+            return EXIT_DELIVERED, _make_thread_receipt(success=True, status=status, thread_id=thread_id)
+        failure, error = EXIT_UNKNOWN, "unparsable Discord response: missing thread id"
+    elif status == 400 and isinstance(parsed, dict) and parsed.get("code") == THREAD_EXISTS_ERROR_CODE:
+        return _read_existing_thread(token=token, message_url=message_url, timeout=timeout)
+    return failure, _make_thread_receipt(success=False, error=error, status=status, retry_after=retry_after)
+
+
 def emit_receipt(receipt: dict[str, Any]) -> None:
     print(json.dumps(receipt, ensure_ascii=False))
 
@@ -414,6 +548,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         type=validate_idempotency_key,
         help="Optional idempotency key mapped to Discord nonce with enforce_nonce=true",
+    )
+
+    thread = subparsers.add_parser("thread", help="Create a public Discord thread from an existing message")
+    thread.add_argument("--operation", required=True, type=validate_operation_id, help="Owning Operation id")
+    thread.add_argument("--channel", required=True, type=validate_channel_id, help="Discord channel id")
+    thread.add_argument("--message", required=True, type=validate_message_id, help="Discord message id")
+    thread.add_argument("--name", required=True, type=validate_thread_name, help="Thread name (1-100 characters)")
+    thread.add_argument(
+        "--auto-archive",
+        default=DEFAULT_AUTO_ARCHIVE_MINUTES,
+        type=int,
+        choices=AUTO_ARCHIVE_MINUTES,
+        help="Inactivity minutes before Discord archives the thread (default: %(default)s)",
     )
 
     subparsers.add_parser("status", help="Offline list of Operations with a valid 0600 bot token file")
@@ -437,6 +584,22 @@ def main(argv: list[str] | None = None) -> int:
         for filename, reason in skipped:
             print(f"notify status: skipped {filename}: {reason}", file=sys.stderr)
         return EXIT_DELIVERED
+
+    if args.action == "thread":
+        try:
+            token = load_bot_token(bots, args.operation)
+        except NotDeliveredError as error:
+            emit_receipt(_make_thread_receipt(success=False, error=str(error)))
+            return EXIT_NOT_DELIVERED
+        exit_code, receipt = create_thread(
+            token=token,
+            channel=args.channel,
+            message=args.message,
+            name=args.name,
+            auto_archive=args.auto_archive,
+        )
+        emit_receipt(receipt)
+        return exit_code
 
     try:
         token = load_bot_token(bots, args.operation)

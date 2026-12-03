@@ -123,8 +123,12 @@ ancestor and no control characters.
    - `notify.py status` is offline and prints only Operations with a valid,
      non-symlink `0600` token file (never prints any token).
    - Operations invoke `notify.py send --operation <id> --channel <channel_id> [--idempotency-key <key>]`
-     with UTF-8 text (1–2000 chars) on stdin. Do not send live Discord messages
-     during provisioning verification unless explicitly authorized by the owner.
+     with UTF-8 text (1–2000 chars) on stdin.
+   - Operations invoke `notify.py thread --operation <id> --channel <channel_id> --message <message_id> --name <name> [--auto-archive 60|1440|4320|10080]`
+     to create a public thread from a message; the bot needs "Create Public Threads"
+     and "Send Messages in Threads".
+   - Do not send live Discord messages or create live threads during provisioning
+     verification unless explicitly authorized by the owner.
 
 ## Verifying a real install
 
