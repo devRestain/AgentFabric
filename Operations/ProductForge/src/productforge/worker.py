@@ -31,8 +31,35 @@ from productforge.build_graph import build_build_segment_graph
 from productforge.config import RuntimeBinding, load_runtime_binding, state_root
 from productforge.evaluation import evaluate_acceptance
 from productforge.graph import build_spec_round_graph
-from productforge.models import BUILD_SEGMENT_GRAPH_NAME, SPEC_ROUND_GRAPH_NAME
+from productforge.models import (
+    BUILD_SEGMENT_GRAPH_NAME,
+    SPEC_FEATURE_GRAPH_NAME,
+    SPEC_ROUND_GRAPH_NAME,
+)
 from productforge.notify import notify_activity
+from productforge.spec_feature_graph import build_spec_feature_graph
+from productforge.spec_v2_activities import (
+    commit_feature_spec_activity,
+    commit_v2_records_activity,
+    commit_v2_spec_activity,
+    detail_activity,
+    ensure_feature_worktree_activity,
+    integrated_review_activity,
+    mark_directions_applied_activity,
+    merge_passed_features_activity,
+    outline_activity,
+    outline_check_activity,
+    prepare_spec_cycle_activity,
+    readiness_gate_v2_activity,
+    render_status_activity,
+    write_cycle_record_activity,
+    write_spec_questions_activity,
+)
+from productforge.spec_v2_workflows import (
+    SpecCycleWorkflow,
+    SpecFeatureWorkflow,
+    SpecOutlineWorkflow,
+)
 from productforge.workflows import (
     BuildSegmentWorkflow,
     SpecChangeWorkflow,
@@ -99,15 +126,18 @@ def create_worker(
     task_queue: str,
     spec_round_graph: Any | None = None,
     build_segment_graph: Any | None = None,
+    spec_feature_graph: Any | None = None,
     evaluate_acceptance_fn: Any | None = None,
 ) -> Worker:
     """Construct the configured ProductForge Temporal Worker."""
     spec_builder = spec_round_graph or build_spec_round_graph()
     build_builder = build_segment_graph or build_build_segment_graph()
+    feature_builder = spec_feature_graph or build_spec_feature_graph()
     plugin = LangGraphPlugin(
         graphs={
             SPEC_ROUND_GRAPH_NAME: spec_builder,
             BUILD_SEGMENT_GRAPH_NAME: build_builder,
+            SPEC_FEATURE_GRAPH_NAME: feature_builder,
         }
     )
     activities: list[Any] = [
@@ -122,11 +152,34 @@ def create_worker(
         run_task_review_activity,
         run_eval_review_activity,
         evaluate_acceptance_fn or evaluate_acceptance,
+        outline_activity,
+        outline_check_activity,
+        commit_v2_spec_activity,
+        commit_feature_spec_activity,
+        mark_directions_applied_activity,
+        render_status_activity,
+        commit_v2_records_activity,
+        prepare_spec_cycle_activity,
+        detail_activity,
+        ensure_feature_worktree_activity,
+        merge_passed_features_activity,
+        write_spec_questions_activity,
+        integrated_review_activity,
+        readiness_gate_v2_activity,
+        write_cycle_record_activity,
     ]
     return Worker(
         client,
         task_queue=task_queue,
-        workflows=[SpecRoundWorkflow, SpecMacroReviewWorkflow, SpecChangeWorkflow, BuildSegmentWorkflow],
+        workflows=[
+            SpecRoundWorkflow,
+            SpecMacroReviewWorkflow,
+            SpecChangeWorkflow,
+            BuildSegmentWorkflow,
+            SpecOutlineWorkflow,
+            SpecCycleWorkflow,
+            SpecFeatureWorkflow,
+        ],
         activities=activities,
         plugins=[plugin],
     )
