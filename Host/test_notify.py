@@ -452,6 +452,257 @@ class HostNotifyTest(unittest.TestCase):
             self.assertNotIn(secret, result.stdout)
             self.assertNotIn(secret, result.stderr)
 
+    def _thread_argv(self, *extra: str, operation: str = "product-forge", name: str = "Feature thread") -> list[str]:
+        return [
+            "thread", "--operation", operation, "--channel", "987654321098765432",
+            "--message", "1345678901234567890", "--name", name, *extra,
+        ]
+
+    def _run_thread(self, outcomes: list, argv: list[str] | None = None):
+        """Run `thread` against scripted outcomes (responses or exceptions), capturing each request."""
+        requests: list[dict] = []
+        remaining = list(outcomes)
+
+        def fake_urlopen(request, timeout=None):
+            requests.append(
+                {
+                    "url": request.full_url,
+                    "method": request.get_method(),
+                    "headers": {k.lower(): v for k, v in request.header_items()},
+                    "body": None if request.data is None else json.loads(request.data.decode("utf-8")),
+                    "timeout": timeout,
+                }
+            )
+            outcome = remaining.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        code, out, err, _ = self._run_cli(argv or self._thread_argv(), urlopen_side_effect=fake_urlopen)
+        self.assertEqual(err, "")
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        receipt = json.loads(lines[0])
+        self.assertEqual(
+            set(receipt), {"success", "error", "status", "thread_id", "existing", "retry_after"}
+        )
+        return code, receipt, requests, out
+
+    def test_thread_created_posts_expected_request_and_receipt(self):
+        secret = "thread-token-super-secret"
+        self._write_token("product-forge", json.dumps({"token": secret}))
+        name = "기능 thread " + "x" * 90
+        self.assertEqual(len(name), 100)
+        code, receipt, requests, out = self._run_thread(
+            [_FakeResponse(201, b'{"id": "1400000000000000001", "type": 11}')],
+            self._thread_argv(name=name),
+        )
+        self.assertEqual(code, 0)
+        self.assertNotIn(secret, out)
+        self.assertEqual(
+            receipt,
+            {
+                "success": True,
+                "error": None,
+                "status": 201,
+                "thread_id": "1400000000000000001",
+                "existing": False,
+                "retry_after": None,
+            },
+        )
+        self.assertEqual(len(requests), 1)
+        request = requests[0]
+        self.assertEqual(
+            request["url"],
+            "https://discord.com/api/v10/channels/987654321098765432/messages/1345678901234567890/threads",
+        )
+        self.assertEqual(request["method"], "POST")
+        self.assertEqual(request["headers"]["authorization"], f"Bot {secret}")
+        self.assertEqual(request["headers"]["user-agent"], self.notify.USER_AGENT)
+        self.assertEqual(request["headers"]["content-type"], "application/json")
+        self.assertEqual(request["timeout"], self.notify.REQUEST_TIMEOUT)
+        self.assertEqual(request["body"], {"name": name, "auto_archive_duration": 10080})
+
+        for minutes in (60, 1440, 4320, 10080):
+            with self.subTest(auto_archive=minutes):
+                code, _, requests, _ = self._run_thread(
+                    [_FakeResponse(201, b'{"id": "7"}')],
+                    self._thread_argv("--auto-archive", str(minutes)),
+                )
+                self.assertEqual(code, 0)
+                self.assertEqual(requests[0]["body"]["auto_archive_duration"], minutes)
+
+    def _already_threaded(self):
+        return _http_error(
+            400,
+            json.dumps({"message": "A thread has already been created for this message", "code": 160004}).encode(),
+            reason="Bad Request",
+        )
+
+    def test_thread_already_created_reports_existing_thread_after_one_read(self):
+        secret = "thread-token-existing"
+        self._write_token("product-forge", json.dumps({"token": secret}))
+        body = json.dumps({"id": "1345678901234567890", "thread": {"id": "1400000000000000002"}}).encode()
+        code, receipt, requests, out = self._run_thread([self._already_threaded(), _FakeResponse(200, body)])
+        self.assertEqual(code, 0)
+        self.assertNotIn(secret, out)
+        self.assertEqual(
+            receipt,
+            {
+                "success": True,
+                "error": None,
+                "status": 200,
+                "thread_id": "1400000000000000002",
+                "existing": True,
+                "retry_after": None,
+            },
+        )
+        self.assertEqual([r["method"] for r in requests], ["POST", "GET"])
+        read = requests[1]
+        self.assertEqual(
+            read["url"],
+            "https://discord.com/api/v10/channels/987654321098765432/messages/1345678901234567890",
+        )
+        self.assertIsNone(read["body"])
+        self.assertEqual(read["headers"]["authorization"], f"Bot {secret}")
+        self.assertEqual(read["headers"]["user-agent"], self.notify.USER_AGENT)
+        self.assertEqual(read["timeout"], self.notify.REQUEST_TIMEOUT)
+
+    def test_thread_already_created_with_failed_or_incomplete_read_is_unknown(self):
+        secret = "thread-token-reconcile"
+        self._write_token("product-forge", json.dumps({"token": secret}))
+        cases = [
+            ("403", _http_error(403, json.dumps({"message": f"Missing Access {secret}"}).encode()), 403, None),
+            ("404", _http_error(404, b"missing"), 404, None),
+            ("429", _http_error(429, b'{"message": "slow down", "retry_after": 3.5}'), 429, 3.5),
+            ("500", _http_error(500, b"boom"), 500, None),
+            ("timeout", TimeoutError("timed out"), None, None),
+            ("urlerror", urllib.error.URLError(f"reset {secret}"), None, None),
+            ("bad_json", _FakeResponse(200, b"not json"), 200, None),
+            ("non_dict", _FakeResponse(200, b"[]"), 200, None),
+            ("no_thread", _FakeResponse(200, b'{"id": "1345678901234567890"}'), 200, None),
+            ("null_thread", _FakeResponse(200, b'{"thread": null}'), 200, None),
+            ("no_thread_id", _FakeResponse(200, b'{"thread": {}}'), 200, None),
+            ("bad_thread_id", _FakeResponse(200, b'{"thread": {"id": "abc"}}'), 200, None),
+        ]
+        for label, read_outcome, status, retry_after in cases:
+            with self.subTest(case=label):
+                code, receipt, requests, out = self._run_thread([self._already_threaded(), read_outcome])
+                self.assertEqual(code, 3)
+                self.assertEqual([r["method"] for r in requests], ["POST", "GET"])
+                self.assertNotIn(secret, out)
+                self.assertFalse(receipt["success"])
+                self.assertFalse(receipt["existing"])
+                self.assertIsNone(receipt["thread_id"])
+                self.assertEqual(receipt["status"], status)
+                self.assertEqual(receipt["retry_after"], retry_after)
+                self.assertIn("160004", receipt["error"])
+
+    def test_thread_4xx_and_429_are_not_created_without_read_or_retry(self):
+        secret = "thread-token-4xx"
+        self._write_token("product-forge", json.dumps({"token": secret}))
+        cases = [
+            ("429", _http_error(429, b'{"message": "rate limited", "retry_after": 1.25}'), 429, 1.25),
+            ("429_header", _http_error(429, b"slow", headers={"Retry-After": "9"}), 429, 9.0),
+            ("400_other_code", _http_error(400, b'{"message": "Invalid Form Body", "code": 50035}'), 400, None),
+            ("400_string_code", _http_error(400, b'{"message": "odd", "code": "160004"}'), 400, None),
+            ("400_non_json", _http_error(400, b"160004"), 400, None),
+            ("403", _http_error(403, json.dumps({"message": f"Missing {secret}", "code": 50013}).encode()), 403, None),
+            ("404_with_160004", _http_error(404, b'{"message": "odd", "code": 160004}'), 404, None),
+        ]
+        for label, outcome, status, retry_after in cases:
+            with self.subTest(case=label):
+                code, receipt, requests, out = self._run_thread([outcome])
+                self.assertEqual(code, 1)
+                self.assertEqual([r["method"] for r in requests], ["POST"])
+                self.assertNotIn(secret, out)
+                self.assertFalse(receipt["success"])
+                self.assertFalse(receipt["existing"])
+                self.assertIsNone(receipt["thread_id"])
+                self.assertEqual(receipt["status"], status)
+                self.assertEqual(receipt["retry_after"], retry_after)
+                self.assertTrue(receipt["error"])
+
+    def test_thread_5xx_timeout_connection_loss_and_unparsable_response_are_unknown(self):
+        secret = "thread-token-unknown"
+        self._write_token("product-forge", json.dumps({"token": secret}))
+        cut_body = _http_error(502, b"")
+        cut_body.read = mock.Mock(side_effect=http.client.IncompleteRead(b""))
+        cases = [
+            ("500", _http_error(500, b'{"message": "Internal Server Error"}'), 500),
+            ("503", _http_error(503, b"unavailable"), 503),
+            ("cut_error_body", cut_body, None),
+            ("timeout", TimeoutError("timed out"), None),
+            ("urlerror", urllib.error.URLError(f"reset {secret}"), None),
+            ("disconnected", http.client.RemoteDisconnected("closed"), None),
+            ("bad_json", _FakeResponse(201, b"not json"), 201),
+            ("too_large", _FakeResponse(201, b" " * 70000), 201),
+            ("missing_id", _FakeResponse(201, b'{"name": "x"}'), 201),
+            ("non_numeric_id", _FakeResponse(201, b'{"id": "abc"}'), 201),
+            ("unexpected_status", _FakeResponse(302, b'{"id": "1"}'), 302),
+        ]
+        for label, outcome, status in cases:
+            with self.subTest(case=label):
+                code, receipt, requests, out = self._run_thread([outcome])
+                self.assertEqual(code, 3)
+                self.assertEqual([r["method"] for r in requests], ["POST"])
+                self.assertNotIn(secret, out)
+                self.assertFalse(receipt["success"])
+                self.assertIsNone(receipt["thread_id"])
+                self.assertEqual(receipt["status"], status)
+                self.assertTrue(receipt["error"])
+
+    def test_thread_missing_token_is_not_created_without_network(self):
+        code, receipt, requests, _ = self._run_thread([])
+        self.assertEqual(code, 1)
+        self.assertEqual(requests, [])
+        self.assertFalse(receipt["success"])
+        self.assertIsNone(receipt["status"])
+        self.assertIn("missing bot token", receipt["error"])
+
+    def test_thread_invalid_arguments_and_loose_token_return_exit_2_without_network(self):
+        secret = "thread-token-usage"
+        self._write_token("product-forge", json.dumps({"token": secret}))
+        self._write_token("loose-op", json.dumps({"token": secret}), mode=0o644)
+        valid = self._thread_argv()
+
+        def replaced(flag: str, value: str) -> list[str]:
+            argv = list(valid)
+            argv[argv.index(flag) + 1] = value
+            return argv
+
+        bad_argvs = [
+            replaced("--operation", "Bad_Op"),
+            replaced("--channel", "abc"),
+            replaced("--channel", ""),
+            replaced("--message", "abc"),
+            replaced("--message", "12/threads"),
+            replaced("--message", "123\n"),
+            replaced("--message", "١٢٣"),
+            replaced("--name", ""),
+            replaced("--name", "   "),
+            replaced("--name", "x" * 101),
+            replaced("--name", "a\nb"),
+            replaced("--name", "a\tb"),
+            replaced("--name", "a\x00b"),
+            replaced("--name", "a\x7fb"),
+            replaced("--name", "a\x85b"),
+            replaced("--name", "a\udcffb"),
+            [*valid, "--auto-archive", "0"],
+            [*valid, "--auto-archive", "61"],
+            [*valid, "--auto-archive", "week"],
+            valid[:-2],
+            replaced("--operation", "loose-op"),
+        ]
+        for argv in bad_argvs:
+            with self.subTest(argv=argv):
+                code, out, err, urlopen = self._run_cli(argv)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertTrue(err)
+                self.assertNotIn(secret, err)
+                urlopen.assert_not_called()
+
     def test_cli_subprocess_exit_codes_for_missing_token_and_ownership_refusal(self):
         missing = subprocess.run(
             [sys.executable, "-B", str(self.script), "send", "--operation", "no-bot", "--channel", "12345"],

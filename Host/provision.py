@@ -283,7 +283,7 @@ def main():
             print("Temporal control: python3 " + shlex.quote(str(target / "service.py")) + " {start|stop|status}")
         elif component == "notify":
             (state / "bots").mkdir(mode=0o700, exist_ok=True)
-            print("Notify CLI: python3 " + shlex.quote(str(target / "notify.py")) + " {send|status}")
+            print("Notify CLI: python3 " + shlex.quote(str(target / "notify.py")) + " {send|thread|status}")
         else:
             create_file(state / "config.yaml", b"cli:\n  expose_on_path: false\n")
             print("Hermes CLI: " + shlex.quote(str(target / "bin/hermes")))

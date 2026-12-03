@@ -13,7 +13,7 @@
   - `service.py`: root-scoped `pull`, `start`, `stop`, `status`, and `sync-clock` controller.
   - `dynamicconfig.yaml`: static dynamic-configuration input for Temporal Server.
 - `notify/`: stdlib-only single-attempt outbound Discord REST API v10 transport recipe:
-  - `notify.py`: root-scoped `send` (reads UTF-8 stdin, posts one message per Operation bot identity, emits one JSON receipt line) and offline `status` (lists Operations with a valid 0600 token file).
+  - `notify.py`: root-scoped `send` (reads UTF-8 stdin, posts one message per Operation bot identity, emits one JSON receipt line), `thread` (creates one public thread from an existing message, emits one JSON receipt line) and offline `status` (lists Operations with a valid 0600 token file).
 - `test_provision.py`, `test_notify.py`, and `Makefile`: offline stdlib unit tests for `--plan`, `--prepare`, `notify` install, receipts, exit codes, and refusals.
 
 ## Ownership
@@ -32,12 +32,14 @@
 - Install only after the read-only `--plan` preflight and only when the owner authorized the installation; `--prepare` materializes recipes offline. `--component notify` install performs no network call and starts nothing.
 - Invoke upstream Hermes PM and source completion rather than duplicating environment management or using a plain editable pip install.
 - Refuse conflicting ownership, root, or recipe bytes without adopting, resetting, or deleting an existing installation.
-- Require `States/System/Notify/bots` to be mode `0700` and each `bots/<operation_id>.json` to be a non-symlink regular file of mode `0600` containing `{"token": "..."}`; validate operation ids against `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and numeric channel/thread ids; never retry automatically and never print any token.
+- Require `States/System/Notify/bots` to be mode `0700` and each `bots/<operation_id>.json` to be a non-symlink regular file of mode `0600` containing `{"token": "..."}`; validate operation ids against `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and numeric channel/thread/message ids; never retry automatically and never print any token.
 - Emit one JSON receipt line (`success`, `error`, `status`, `message_id`, `retry_after`) on stdout for `notify.py send` with exit codes `0` (delivered), `1` (definitely not delivered: HTTP 4xx incl. 429, invalid stdin, missing/invalid token), `3` (unknown outcome: timeout/connection loss, 5xx, unparsable response), and `2` (usage/ownership/permission refusal on stderr).
+- `notify.py thread --operation <id> --channel <channel_id> --message <message_id> --name <name> [--auto-archive 60|1440|4320|10080]` (default 10080) needs the bot permissions "Create Public Threads" and "Send Messages in Threads" (the reconciliation read also needs "View Channel" and "Read Message History"). Validate the name (non-empty after strip, at most 100 characters, no control characters) before any request. POST once; only on HTTP 400 with error `code` 160004 read the message once and report its `thread.id` as `existing`.
+- Emit one JSON receipt line (`success`, `error`, `status` of the decisive response, `thread_id`, `existing`, `retry_after`) on stdout for `notify.py thread` with exit codes `0` (created or existing thread found), `1` (definitely not created: other HTTP 4xx incl. 429, missing/invalid token), `3` (unknown outcome: timeout/connection loss, 5xx, unparsable response, or 160004 whose read failed or lacked `thread.id`), and `2` (usage/ownership/permission refusal on stderr).
 - Query PostgreSQL schema state on every explicit `start` so interrupted setup resumes without database deletion; `stop` removes only this root's containers/network and preserves bind-mounted data.
 - `sync-clock` aligns only the Docker VM clock on macOS hosts (where Docker always runs in a VM that pauses with host sleep): it reads the VM clock through the running PostgreSQL container and steps it to the host clock in a one-shot container from the pinned PostgreSQL image with only `CAP_SYS_TIME`, `--network none`, and `--pull never`. Elsewhere Docker shares the host kernel clock and the command changes nothing; never step a host clock.
 - Document architecture restrictions whenever changing registry identities or container platforms.
-- Leave live Docker/Hermes installation and live Discord delivery unclaimed unless actually exercised.
+- Leave live Docker/Hermes installation and live Discord delivery or thread creation unclaimed unless actually exercised.
 
 ## Skills
 
