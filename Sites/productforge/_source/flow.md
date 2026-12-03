@@ -1,97 +1,108 @@
 # 모드와 흐름
 
-> [!note] 현재 방식(revision 1) 설명
-> 이 페이지의 모드, 명세 레벨, 변경 경로는 지금 실행되는 **revision 1**입니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다. [SPEC.md](SPEC.md)는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.
+ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 기억에 맡기지 않습니다. **명세 저장소(`Vaults/Specs`)의 기록, 프로젝트 브랜치 상태, GitHub 명세 PR 상태를 읽어 모드를 계산**하고, 사용자의 말은 라우터 표로 분류한 뒤 정해진 워크플로로 보냅니다([SPEC.md](SPEC.md), [modes.py](src/productforge/modes.py), [hermes/blacksmith/SOUL.md](hermes/blacksmith/SOUL.md)).
 
-ProductForge는 "지금 무엇을 해야 하는가"를 에이전트의 대화 기억에 맡기지 않습니다. **명세 저장소(`Vaults/Specs`)의 파일과 GitHub PR 상태를 매번 읽어 모드를 계산**하고, 새 명세는 단계적으로 키우며, 이미 승인된 명세에 대한 변경 요청은 크기에 맞는 변경 경로(Lane)로 분류한 뒤 사용자 확인을 거쳐 실행합니다([SPEC.md](SPEC.md), [modes.py](src/productforge/modes.py), [lanes.py](src/productforge/lanes.py)).
+## 전체 단계
 
-## 전체 모드 흐름
+```text
+(선택) Intake  →  Outline  →  Outline 검토  →  Cycle 반복  →  PENDING  →  APPROVED  →  BUILD
+                    ^             |  수정          |
+                    |_____________|                |
+                    ^______ 큰 그림 수준 지적 ______|
+```
 
-{{svg:mode-flow}}
+Intake는 아이디어가 덜 익었을 때만 거칩니다. Outline 검토에서 수정 지시를 하면 Outline으로 돌아가고, 승인하면 Cycle이 시작됩니다. Cycle은 수렴할 때까지 반복하되 큰 그림 수준의 문제가 나오면 Outline 검토로 되돌아갑니다. 수렴하면 PR이 검토 대기(`PENDING`)가 되고, 사람이 병합하면 `APPROVED`가 됩니다. `BUILD`는 사용자가 요청해야 시작합니다.
 
-위 그림의 흐름을 문장으로 풀면 다음과 같습니다. `blacksmith`가 상태를 읽으면 가장 먼저 미응답 차단 질문이 있는지 확인해 **`INTERVIEW`**로 보냅니다. 차단 질문이 없고 명세 PR이 승인 없이 열려 있으면 **`PENDING`**에서 대기하고, 병합되어 있으면 **`APPROVED`**로 보고합니다. PR 단계가 아니라면 완료된 레벨 0·1 뒤에 최신 방향 지시가 없을 때 **`STEER`**로 넘겨 Dialogue 창만 열고, 그 밖에는 **`SPEC`**에서 해당 레벨의 `spec_round` 또는 거시 검토·PR 제출을 진행합니다. **`BUILD`**는 `APPROVED`에서 자동으로 넘어가지 않으며, 사용자가 승인된 명세 커밋을 지정해 구현을 요청할 때만 시작합니다. 구현 중 명세 결함이 발견되면 차단 질문을 남겨 다시 `INTERVIEW`와 `SPEC`으로 돌아갑니다.
+## 모드 파생 규칙
 
-## 6개 모드와 파생 규칙
+모드 판정은 `python -m productforge.modes`가 읽기 전용으로 수행합니다([modes.py](src/productforge/modes.py), `productforge-mode` skill). 위에서부터 순서대로 검사합니다. `STATUS.md`는 사람이 읽는 파생 요약이며 판정 입력이 아닙니다.
 
-모드 판정은 `python -m productforge.modes <project> --specs-root <PW> --pr-json <PR_JSON>`이 읽기 전용으로 수행합니다([modes.py](src/productforge/modes.py), `productforge-mode` skill). `STATUS.md`는 사람이 읽는 파생 요약일 뿐 실행 상태를 결정하는 입력으로 쓰지 않습니다.
-
-`derive_mode()`는 아래 우선순위를 위에서부터 순서대로 검사합니다.
-
-| 우선순위 | 모드 | 파생 조건 | 다음 동작(`next_action`)과 하는 일 |
+| 순서 | 모드 | 파생 조건 | 다음 행동 |
 |---|---|---|---|
-| 1 | `INTERVIEW` | `<project>/questions/Q-<n>.md` 중 `blocking: true`이면서 `status: open`인 파일이 1개 이상 있음 | `dialogue` — Opus Dialogue 창을 열어 사용자와 직접 인터뷰하고, 합의된 답변을 질문 파일과 `decisions/ADR-<n>.md`에 기록합니다. |
-| 2 | `PENDING` | 관측된 명세 PR이 `state: "open"`이고 `approved: false`임 | `wait_for_approval` — 아무 모델도 호출하지 않고 사람의 GitHub 승인을 무기한 기다립니다. |
-| 3 | `APPROVED` | 관측된 명세 PR이 `state: "merged"`임 | `wait_for_build_request` — 승인 상태를 보고하고 대기합니다. 이 모드는 `BUILD`를 자동으로 시작하지 않습니다. |
-| 4 | `STEER` | 가장 높은 단계 기록(`levels/L0.md` 또는 `L1.md`)의 `result`가 `ready`이고, 그 단계에 대해 `levels/L<n>.md`의 UTC `date`보다 더 최신인 `steering/S-<n>.md`가 없음 | `dialogue` — Dialogue 창의 방향 지시 경로만 열어 초안을 한국어로 설명하고 사용자 지시를 기다립니다. 다른 작업은 실행하지 않습니다. |
-| 5 | `SPEC` | 위 조건에 모두 해당하지 않음 | 단계 기록이 없으면 레벨 0 `spec_round`, 레벨 2가 `ready`이거나 마지막 방향 지시(`S-<n>` 번호가 가장 큰 파일)의 `next`가 `finish`이면 `macro_review_and_pr`, `advance`이면 다음 레벨 `spec_round`, `repeat`이면 같은 레벨 `spec_round`를 선택합니다. |
-| 별도 진입 | `BUILD` | `APPROVED` 상태에서 사용자가 정확한 40자리 승인 커밋(`Specs@<sha>`)을 지정해 구현을 요청함 | `productforge-build` 경로로 `build_segment` 구현 루프를 실행합니다([[build-loop]]). |
+| 1 | `PARKED` | 가장 최근의 보류·재개 지시가 보류. 그 뒤에 새 주기 기록이나 PR 병합이 있으면 해제 | 재개를 요청하거나 다른 프로젝트로 전환 |
+| 2 | `INTERVIEW` | 열려 있는 차단 질문이 있음 | `blacksmith`가 직접 인터뷰 |
+| 3 | `PENDING` | 명세 PR이 검토 대기(초안 아님)로 열려 있고, 반영 전 개요 수정 지시나 대기 중인 조정이 없음 | 사람의 승인·병합을 기다림. 모델 호출 없음 |
+| 4 | `BUILD` | 코드가 자동으로 판정하지 않음. `APPROVED`에서 사용자가 구현을 요청했을 때만 | 구현 루프([[build-loop]]) |
+| 5 | `APPROVED` | 명세 PR이 병합됨, 반영 전 지시·조정 없음 | 구현 요청이나 변경 요청을 기다림 |
+| 6 | `OUTLINE_REVIEW` | 개요(`spec/index.md`)는 있는데 지금 개요의 승인이 없거나, 승인 뒤에 새 수정 지시가 있거나, 최근 주기가 큰 그림 수준 문제로 멈춤 | 사용자 검토. 확정한 수정 지시가 있으면 개요 라운드 제안 |
+| 7 | `READY` | 최근 주기가 지금의 명세 내용에서 수렴함 | 초안 PR을 검토 대기로 변경 |
+| 8 | `HALTED` | 최근 주기가 진전 없음·주기 예산 소진·실행 오류로 멈춤 | 보고하고 사용자의 지시를 기다림 |
+| 9 | `CYCLE` | 개요가 승인됐고 아직 주기가 없거나, 최근 주기가 계속이거나, 대기 중인 조정이 있음 | 주기 실행 |
+| 10 | `INTAKE` | 아직 개요가 없음 | 필요하면 정리 대화, 아니면 개요 작성 제안 |
 
-### 안전한 전환과 중단 규칙
+두 가지 경우는 `CYCLE`로 돌아갑니다. 수렴한 뒤 `spec/` 내용이 바뀌었을 때, 그리고 질문 때문에 멈춘 주기의 질문이 모두 닫혔을 때입니다. 이전 방식의 기록(`levels/`, `steering/`)만 있고 새 개요가 없는 프로젝트는 PR 상태를 먼저 보고, 해당이 없으면 `INTAKE`로 판정하면서 그 이유를 알려 줍니다.
 
-- **안전 경계 대기**: 이미 돌고 있는 원자적 그래프(`spec_round` 등)는 현재 실행을 마친 뒤에 `INTERVIEW`나 `STEER`로 전환합니다.
-- **오류 시 추측 금지(fail-closed)**: 질문·레벨·방향 지시 파일의 front matter가 규격과 다르거나, 프로젝트·하위 경로에 심볼릭 링크가 있거나, GitHub PR 정보를 읽을 수 없거나, 활성 프로젝트 PR이 여러 개인 경우에는 모드를 추측하지 않고 오류(`unknown`)로 멈춥니다([modes.py](src/productforge/modes.py), `productforge-mode` skill).
-- **승인되었으나 미병합인 PR**: 명세 PR이 승인되었더라도 아직 병합되지 않았거나 구현 PR이 병합 대기 중이면, `blacksmith`는 중복 작업을 시작하지 않고 소유자 병합 대기를 보고합니다.
+- **안전한 경계**: 실행 중인 워크플로는 끝난 뒤에 모드를 바꿉니다.
+- **추측하지 않기**: 기록 형식이 틀리거나 PR 정보를 확인할 수 없으면 모드를 지어내지 않고 오류로 멈춥니다.
 
-## 명세 단계(레벨 0~2)와 방향 지시 기록
+## 라우터: 사용자의 말을 어디로 보내나
 
-새 아이디어는 먼저 **접수 인터뷰(intake)** 를 거칩니다. `blacksmith`는 사용자와 프로젝트 이름만 정하고, 아이디어 내용은 Opus 대화 창이 사용자와 직접 묻고 답하며 다듬습니다. 대화 창은 사용자의 핵심 발언(원문), 합의된 요약, 범위 밖, 열린 질문을 `States/Operations/productforge/briefs/<project>.md`에 남기고, 이 단계에서는 명세 저장소에 아무것도 쓰지 않습니다. 그다음 레벨 0이 시작됩니다(`productforge-interview` skill, [SPEC.md](SPEC.md)). 접수 인터뷰는 절차로 정의되어 있으며 아직 실제로 실행한 기록은 없습니다.
+`blacksmith`는 받은 입력을 아래 종류 가운데 하나로 분류하고, **종류와 근거를 한 줄로 말한 뒤** 움직입니다. 워크플로를 시작하는 일은 먼저 제안하고 확인을 받습니다. 예외는 이미 합의한 자동 주기의 이어 가기입니다(`productforge-mode` skill).
 
-새 프로젝트(또는 경로 3의 대규모 재설계) 명세는 한 번에 세부 기준까지 쓰지 않고, **전체 프로젝트 문서 하나를 한 작성자가 3단계로 키웁니다**([SPEC.md](SPEC.md), `productforge-spec` skill).
-
-| 레벨 | 이름 | 다루는 내용 | 해당 레벨의 검사 기준 |
-|---|---|---|---|
-| 0 | 골격(Skeleton) | 목표, 범위, 용어집, 주요 흐름, 요구사항 목록(제목과 한 줄 의도), 미결 사항 | 전체 일관성만 검사합니다. 수용 기준이나 검증 방법이 빠져 있어도 문제로 삼지 않습니다. |
-| 1 | 동작(Behavior) | 요구사항별 기대 동작 | 빠진 흐름과 모순을 검사합니다. 수용 기준·검증 방법 부재로 실패 처리하지 않습니다. |
-| 2 | 수용 기준(Acceptance) | `AC-<n>-<m>` 수용 기준, `Verify:` 검증 방법, 경계·예외 사례 | 정확한 `REQ`/`AC`/`Verify` 형식과 검증 가능성을 검사하며, 제출 조건 검사(readiness gate)가 적용됩니다. |
-
-- **병렬 실행 제한**: 레벨 0~1은 전체 일관성을 위해 한 작성자가 전체 문서를 다룹니다. 병렬 `spec_round`는 레벨 2에서 골격 단계에 사용자가 합의한 섹션 경계·분리 파일 단위로만 허용됩니다. 아주 작은 새 프로젝트는 사용자가 명시하면 한 번에 레벨 2로 진행할 수 있습니다.
-- **레벨 기록(`levels/L<n>.md`)**: 각 레벨의 `SpecRoundWorkflow`가 끝나면 워크플로가 `<project>/levels/L<n>.md`에 `level`, `result` (`ready` | `budget_exhausted` | `needs_human`), `digest` (`sha256:...`), `workflow_id`, UTC `date`를 커밋합니다([workflows.py](src/productforge/workflows.py), [activities.py](src/productforge/activities.py)).
-- **방향 지시 기록(`steering/S-<n>.md`)**: 레벨 0 또는 1이 `ready`로 끝나면 모드가 `STEER`가 됩니다. `blacksmith`가 연 Opus Dialogue 창이 초안을 한국어로 설명하고 사용자 지시를 받아 `<project>/steering/S-<n>.md`를 커밋합니다(`productforge-interview` skill).
-  - front matter에는 `level` (0~2), `next` (`advance` | `repeat` | `finish`), `recorded_by: dialogue`, 그리고 해당 레벨 기록보다 반드시 더 최신인 UTC `date`가 들어갑니다.
-  - 본문은 두 섹션(`## User words`, `## Directives`)으로 고정됩니다. `## User words`에는 사용자가 말한 한국어 원문을 그대로 남기고, `## Directives`에는 `- D1: ...`, `- D2: ...` 형식으로 충실한 지시 목록을 적습니다.
-  - 이후 모든 `spec_round`와 검토 노드는 프로젝트의 모든 방향 지시 기록을 입력으로 받으며, 라운드 검토자가 각 지시(`S-<n>/D<k>`)의 반영 여부를 검증합니다([[spec-loop]]).
-
-## 변경 경로(Lane 0~3)와 System 1 분류
-
-이미 승인된 명세가 있는 프로젝트에 수정·기능 추가 요청이 들어오면, 작업을 시작하기 전에 요청을 **4개 변경 경로(Lane 0~3)** 중 하나로 분류합니다([SPEC.md](SPEC.md), [lanes.py](src/productforge/lanes.py)).
-
-| 경로 | 언제 선택하는가 | 진행 방식 |
+| 입력의 종류 | 근거 | `blacksmith`의 행동 |
 |---|---|---|
-| Lane 0 (명세 변경 없음) | 기존 수용 기준이 이미 원하는 동작을 정의하는 버그 수정이거나, 관찰 가능한 동작이 바뀌지 않는 리팩터링·의존성 갱신 | 명세 작업 없이 승인된 `Specs@<sha>`와 기존 `AC`를 인용해 `BUILD`로 진행합니다. 보통 단일 작업으로 실행하며 거시 검토를 생략합니다. |
-| Lane 1 (작은 명세 변경) | 기존 요구사항 안에서 소수의 수용 기준을 추가하거나 수정 | `<project>/changes/CR-<n>.md`에 변경분만 담고 `SpecChangeWorkflow`로 작성 1회·검토 1회·제출 조건 검사만 수행합니다(이슈 루프·Opus 거시 검토 생략). 작은 명세 PR 승인 후 `BUILD`로 이어집니다. |
-| Lane 2 (기능 추가) | 기존 요구사항이 다루지 않는 새 요구사항이 필요 | 영향받는 요구사항으로 범위를 제한해 레벨 1~2 `spec_round`와 변경·인접 구간 집중 거시 검토(`focus`)를 거친 뒤 명세 PR 승인 후 `BUILD`로 이어집니다. |
-| Lane 3 (신규·대규모 재설계) | 프로그램의 전체 목적이나 요구사항 대부분을 바꾸는 변경 | 기존 승인 기록을 보존한 채 레벨 0부터 전체 단계와 방향 지시(`STEER`)를 거치는 새 명세 주기를 시작합니다. |
+| 익어 가는 아이디어 | 근거나 참고 자료가 부족 | 대화하며 `brief.md` 작성 |
+| 개요 시작 | `brief.md`나 충분한 출처가 있고 개요가 없음 | 개요 워크플로 제안 |
+| 개요 수정 | 개요 미승인, 또는 큰 그림 수준의 변경 | 원문 기록 후 개요 라운드 제안 |
+| 개요 승인 | 분명한 승인 표현 | 승인 기록 후 첫 주기 시작 |
+| 조정 | 주기 중의 세부 요청, 또는 `HALTED` 뒤의 주기 예산 추가 | 대기 지시로 기록해 다음 상세 작성에 반영 |
+| 질문에 대한 답 | 열린 차단 질문 | 직접 인터뷰해 질문 파일과 결정 기록에 반영 |
+| 현황·설명 | 정보 요청 | 기록을 읽고 답함. 아무것도 실행하지 않음 |
+| 승인된 명세의 변경 | 명세 PR 병합 뒤의 요청 | 아래 세 단계로 분류 |
+| 구현 요청 | 확인된 `Specs@<sha>`와 명시적 요청 | 구현 루프 |
+| 보류·재개 | 프로젝트 전환 | 아래 "보류와 재개" |
 
-### System 1 질문과 코드 진리표
+### 사용자의 말을 남기는 기록
 
-경로 제안은 `python -m productforge.lanes classify`가 수행합니다([lanes.py](src/productforge/lanes.py), [system_one.py](src/productforge/system_one.py)).
+`blacksmith`가 쓰는 것은 **사용자가 한 말의 기록**뿐입니다: `brief.md`, `directions/D-<n>.md`, 질문의 답과 결정 기록(`decisions/ADR-<n>.md`). 지시 기록은 사용자 원문(`## User words`)과 충실한 정리(`## Directives`, `D1`, `D2` …)로 나뉩니다([specs.py](src/productforge/specs.py), `productforge-interview` skill).
 
-1. **입력 준비와 기록**: 승인된 `Specs@<sha>`에서 관련 요구사항(`REQ`)과 수용 기준(`AC`)을 읽고, 사용자의 요청 원문과 묶어 JSON 요청 본문을 만든 뒤 API 호출 직전에 `States/Operations/productforge/lanes/<uuid>.json`에 기록합니다.
-2. **System 1 단일 호출**: TypeSafe System One 모델 Jev(`jev-1.14.0`)에 4개의 Noul 질문을 한 번에 보냅니다.
-   - `large_redesign`: 프로그램의 전체 목적이나 요구사항 대부분을 바꾸는가?
-   - `new_requirement`: 기존 요구사항이 다루지 않는 새 기능이 필요한가?
-   - `behavior_changes`: 사용자가 관찰할 수 있는 동작이 바뀌는가?
-   - `already_specified`: 기존 수용 기준이 요청한 동작을 이미 정의하고 있는가?
-3. **코드 진리표 매핑**: 모델은 확률(`0 <= p <= 1`)만 돌려주고, 최종 경로 계산은 코드(`route_answers()`)가 맡습니다.
-   - `p > 0.7`은 `yes`, `p < 0.3`은 `no`, `0.3 <= p <= 0.7`은 미확정(`unsettled`)으로 읽습니다.
-   - 미확정 답변이 있으면 참·거짓 모든 조합을 진리표(`large_redesign → 3`, `new_requirement → 2`, `not behavior_changes → 0`, `already_specified → 0`, 그 외 `1`)에 대입해 후보 경로 집합을 만듭니다.
-   - 후보가 둘 이상이면 추측으로 좁히지 않고 가능한 경로 중 더 큰 경로(`max(candidates)`)를 제안하며 `ask_user: true`를 반환합니다. API 호출이나 검증에 실패하면 추측 경로로 대체하지 않고 종료 코드 1로 실패합니다.
+| 종류(`kind`) | 상태(`status`) | 뜻 |
+|---|---|---|
+| `outline_revise` | `draft`, `confirmed`, `applied` | 대화 중, 확정, 개요에 반영됨 |
+| `outline_approve` | `confirmed` | 지금 개요를 승인함(GitHub 승인이 아님) |
+| `adjust` | `queued`, `applied` | 다음 상세 작성에 반영할 세부 요청, 반영됨 |
+| `park`, `resume` | `confirmed` | 프로젝트 보류, 재개 |
 
-### 사용자의 한 줄 확정과 승격
+`applied` 표시는 워크플로가 합니다. 기록을 쓸 때마다 `blacksmith`는 번호를 `productforge.specs next`로 받고, `productforge.specs check`로 검사하고, `STATUS.md`를 코드로 다시 만듭니다. 워크플로가 실행 중인 동안에는 명세 저장소에 쓰지 않고, 새 요청의 원문을 State에 맡아 두었다가 경계에서 기록합니다(`productforge-spec` skill).
 
-- `blacksmith`는 제안된 경로와 한국어 사유를 사용자에게 보여 주고, `ask_user`가 `false`일 때도 항상 **사용자의 명시적인 한 줄 확정**(예: `lane 1로 진행`)을 기다립니다(`productforge-mode` skill).
-- Lane 1 또는 2로 확정되면 `blacksmith`가 `<project>/changes/CR-<n>.md`(`lane`, `status: open`, `requirements`, `confirmed_by: user`, `## Request`, `## Lane`, 빈 `## Delta`)를 커밋한 뒤 해당 워크플로로 넘깁니다.
-- 경로 확정은 명세 승인이 아닙니다. 명세가 바뀌는 Lane 1~3은 모두 사람의 GitHub 승인을 다시 받아야 하며, 실행 도중 실제 범위가 경로보다 크다는 사실이 드러나면(예: Lane 0 구현 중 명세 결함 발견) 상위 경로로 승격합니다.
+## 승인된 명세를 바꾸는 세 단계
 
-## 구현과 실제 관찰 구분
+| 변경 수준 | 언제 | 진행 |
+|---|---|---|
+| 명세 변경 없음 | 기존 수용 기준이 이미 원하는 동작을 정의(버그)하거나, 관찰 가능한 동작이 그대로(리팩터링·의존성) | 승인된 `Specs@<sha>`와 기존 기준을 인용해 바로 구현 |
+| 세부 수준 | 기능 안의 동작·수용 기준이 바뀌고, 공통 약속·기능 목록·번호 구간·용어는 그대로 | 조정 지시를 남기고 영향받는 기능만 주기 실행 |
+| 큰 그림 수준 | 새 기능, 구조 재설계, 공통 약속·용어·번호 구간 변경 | 개요 수정 → 사용자 검토 → 주기 |
 
-- **실제 관찰됨**: `python -m productforge.lanes classify`로 4개 표본 요청을 TypeSafe API(`jev-1.14.0`)에 보내 경로 0·1 판정과 미확정 구간(`0.3–0.7`)에서의 상위 경로 제안·사용자 확인 요청 동작을 확인했습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
-- **시험 저장소에서 관찰됨**: 레벨 0 라운드가 `levels/L0.md`를 남기고 모드가 `STEER`로 바뀌는 것, 경로 1 변경이 범위 밖 모순을 질문으로 남겨 `INTERVIEW`로 가는 경우와 `ready_for_pr`까지 가는 경우를 확인했습니다([경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)). 이때 사용자 확인은 시험용 사본에서 오케스트레이터가 대신했습니다.
-- **아직 실행하지 않음**: Opus 대화 창에서 사용자가 실제로 방향을 지시하는 `STEER` 대화와, 실제 프로젝트에서 레벨 0→1→2를 끝까지 진행해 명세 PR을 여는 흐름([[status]]).
+### System 1의 도움과 사용자 확인
+
+분류 제안은 `python -m productforge.lanes`가 만듭니다([lanes.py](src/productforge/lanes.py), [system_one.py](src/productforge/system_one.py)). TypeSafe System One 모델 Jev(`jev-1.14.0`)에 "프로그램의 목적을 크게 바꾸는가", "새 요구사항이 필요한가", "관찰 가능한 동작이 바뀌는가", "기존 기준이 이미 정의하는가"를 묻고, 모델은 확률만 답합니다. 코드의 진리표가 이를 변경 수준으로 바꾸며, 확률이 `0.3`~`0.7`이라 정해지지 않으면 더 큰 수준을 제안하고 사용자에게 묻습니다. 보내는 내용은 요청 문장, 요구사항 제목, 인용한 수용 기준뿐입니다. 호출이 실패하면 추측하지 않고 멈춥니다.
+
+어느 경우든 **사용자의 한 줄 확정**이 있어야 기록하거나 실행합니다. 이 확정은 명세 승인이 아니며, 명세가 바뀌면 새 GitHub 승인이 필요합니다.
+
+## 주기가 계속되거나 멈추는 규칙
+
+주기의 마지막에 코드가 결정합니다([spec_v2_workflows.py](src/productforge/spec_v2_workflows.py)). 수렴하지 않았고 아래 멈춤 조건도 없으면 `continue`이며, `blacksmith`가 깨어나 다음 주기를 시작합니다.
+
+| 결정 | 조건 | 다음 모드 |
+|---|---|---|
+| `converged` | 모든 기능 통과, 통합 검토가 지금의 명세 지문(`digest`)을 통과, 제출 조건 충족 | `READY` |
+| `stop` / `outline` | 상세 작성의 큰 그림 변경 제안이나 통합 검토의 큰 그림 수준 지적 | `OUTLINE_REVIEW` |
+| `stop` / `question` | 답이 필요한 차단 질문 | `INTERVIEW` |
+| `stop` / `no_progress` | 둘째 주기 이후, 새로 통과한 기능이 없고 열린 지적도 줄지 않음 | `HALTED` |
+| `stop` / `cycle_budget` | 개요 승인 한 번 아래의 주기 수가 예산(기본 3)에 도달 | `HALTED` |
+
+주기 예산을 늘리고 싶으면 사용자의 말을 조정 지시로 남깁니다. 조정을 반영한 주기부터 다시 셉니다.
+
+## 보류와 재개
+
+- 프로젝트는 **한 번에 하나**만 진행합니다. 다른 프로젝트의 주기를 뒤에서 돌리지 않습니다.
+- 전환은 실행 중인 워크플로가 없을 때만 합니다. 실행 중이면 기다리거나 사용자가 명시적으로 중단하도록 제안합니다.
+- **보류**: 보류 지시를 기록하고 `STATUS.md`의 재개 지점을 갱신한 뒤, 새 대화(`/new`, `/clear`)를 열도록 안내합니다.
+- **재개**: 파일과 `STATUS.md`를 읽고, 확인을 받아 재개 지시를 남긴 뒤 모드를 다시 파생합니다.
 
 ## 구현 근거
 
-- 모드 파생과 레코드 파서: [modes.py](src/productforge/modes.py), [gate.py](src/productforge/gate.py)
-- 변경 경로 분류와 System 1 클라이언트: [lanes.py](src/productforge/lanes.py), [system_one.py](src/productforge/system_one.py), [acceptance.py](src/productforge/acceptance.py)
-- Manager 절차 스킬: `productforge-mode` skill, `productforge-interview` skill, `productforge-spec` skill, `spec-git` skill
-- 설계 계약과 관찰 기록: [SPEC.md](SPEC.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)
+- 모드 파생: [modes.py](src/productforge/modes.py), 기록 형식: [specs.py](src/productforge/specs.py)
+- 변경 수준 제안: [lanes.py](src/productforge/lanes.py), [system_one.py](src/productforge/system_one.py)
+- 관리자 규칙: [hermes/blacksmith/SOUL.md](hermes/blacksmith/SOUL.md), `productforge-mode`·`productforge-interview`·`productforge-spec` skill, `spec-git` skill
+- 계약: [SPEC.md](SPEC.md). 실제 실행 여부는 [[status]]
