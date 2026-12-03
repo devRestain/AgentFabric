@@ -87,13 +87,210 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     assert not caplog.records
 
 
+# Revision 2 events: main-channel nodes and per-feature thread nodes with their end statuses.
+OUTLINE_NODES = {
+    "outline": ("running", "needs_human"),
+    "outline_check": ("running", "check_failed"),
+    "outline_done": ("running", "outlined", "check_failed", "needs_human"),
+}
+CYCLE_NODES = {
+    "detail": ("running", "needs_human", "scope_violation"),
+    "feature_start": ("running",),
+    "merge": ("running", "conflict"),
+    "integrated_review": ("running", "needs_human"),
+    "readiness_gate": ("running", "ready"),
+    "cycle_done": ("running", "continue", "converged", "stop", "needs_human"),
+}
+THREAD_NODES = {
+    "find_issues": ("running", "needs_human"),
+    "revise": ("running", "needs_human", "scope_violation"),
+    "review": ("running", "ready", "pass", "budget_exhausted", "needs_human"),
+    "fix": ("running", "needs_human", "scope_violation"),
+    "feature_done": ("running", "ready", "pass", "budget_exhausted", "needs_human", "scope_violation", "conflict"),
+}
+V2_NODES = {**OUTLINE_NODES, **CYCLE_NODES, **THREAD_NODES}
+# Manager notices (productforge.notify event); unlisted statuses use the node's generic template.
+MANAGER_EVENTS = (
+    ("pr", "draft"), ("pr", "ready"), ("pr", "open"), ("pr", "other"),
+    ("park", "parked"), ("resume", "resumed"),
+)
+
+
+def manager_notice(node, status, **changes) -> NotifyInput:
+    return replace(
+        sample_notice(node=node, phase="end", status=status, task="", verdict=""),
+        facts={}, round=0, **changes,
+    )
+V2_EVENTS = [
+    (node, phase, status)
+    for node, statuses in V2_NODES.items()
+    for phase, status in [("start", "running"), *(("end", status) for status in statuses)]
+]
+V2_STATUSES = (
+    "running", "needs_human", "ready", "outlined", "check_failed", "pass", "budget_exhausted",
+    "scope_violation", "conflict", "continue", "converged", "stop",
+)
+V2_FACTS = {
+    "cycle": 2, "features_total": 3, "features_run": 2, "features_passed": 1, "features_exhausted": 1,
+    "merged": 1, "conflicts": 0, "review": 3, "review_budget": 5, "findings": 4, "questions": 1,
+    "decision": "stop", "stop_reason": "no_progress", "failures": 2, "feature": "검색",
+    "step": 2, "steps": 4, "elapsed_min": 7,
+}
+
+
+def v2_notice(node, phase, status, *, facts=None, **changes) -> NotifyInput:
+    values = dict(V2_FACTS if facts is None else facts)
+    if node in OUTLINE_NODES:
+        values.pop("cycle", None)
+    return replace(
+        sample_notice(node=node, phase=phase, status=status, task="",
+                      thread="검색" if node in THREAD_NODES else ""),
+        facts=values,
+        **changes,
+    )
+
+
+def selected_key(notice: NotifyInput) -> str:
+    templates = nt.load_templates()["templates"]
+    return next(key for key in nt.template_keys(notice) if key in templates)
+
+
 def test_every_tracked_template_has_an_event_sample() -> None:
     templates = set(nt.load_templates()["templates"])
-    selected = {
-        f"{node}.{phase}.{status}" if f"{node}.{phase}.{status}" in templates else f"{node}.{phase}"
-        for node, phase, status in EVENTS
-    }
-    assert templates == selected | {"default"}
+    first = {selected_key(sample_notice(node=node, phase=phase, status=status))
+             for node, phase, status in EVENTS}
+    second = {selected_key(v2_notice(*event)) for event in V2_EVENTS}
+    third = {selected_key(manager_notice(node, status)) for node, status in MANAGER_EVENTS}
+    assert templates == first | second | third | {"default"}
+    assert not first & second and not third & (first | second)
+
+
+@pytest.mark.parametrize("node,status", MANAGER_EVENTS)
+def test_every_manager_event_renders_its_own_korean_template(node, status, caplog) -> None:
+    notice = manager_notice(node, status, links=["https://example.test/pr/1"])
+    lines = nt.render(notice).splitlines()
+    assert "시범" in lines[0] and not re.search(r"[A-Za-z_]+", "".join(lines[:-1]))
+    assert lines[1:] == ["└ " + notice.summary, "https://example.test/pr/1"]
+    assert nt.render(replace(notice, summary="", links=[])) == lines[0]
+    two = replace(notice, links=["https://example.test/pr/1", "https://example.test/pr/2"])
+    assert nt.render(two).splitlines()[2:] == two.links
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("status", ["draft", "ready", "open"])
+def test_pull_request_templates_place_the_link_themselves(status) -> None:
+    key = f"pr.end.{status}"
+    assert "${link}" in nt.load_templates()["templates"][key]
+    assert selected_key(manager_notice("pr", status)) == key
+
+
+def test_each_pull_request_status_has_distinct_wording() -> None:
+    heads = {nt.render(manager_notice("pr", status)).splitlines()[0] for status in ("draft", "ready", "open")}
+    assert len(heads) == 3
+
+
+@pytest.mark.parametrize("node,phase,status", V2_EVENTS)
+def test_every_revision_2_event_renders_its_own_korean_template(node, phase, status, caplog) -> None:
+    notice = v2_notice(node, phase, status)
+    text = nt.render(notice)
+    lines = text.splitlines()
+    assert ("시범/검색" if node in THREAD_NODES else "시범") in lines[0]
+    assert ("/" in lines[0].split(" 검토 결과")[0]) == (node in THREAD_NODES)
+    assert re.search("[가-힣]", text) and not re.search(r"[A-Za-z_]+", text)
+    assert "2/4단계 · 7분 경과" in text
+    assert ("▰▱▱▱" if phase == "start" else "▰▰▱▱") in text
+    assert ("사이클 2 ·" in text) == (node not in OUTLINE_NODES)
+    assert (lines[-1] == "└ " + notice.summary) == (phase == "end")
+    assert "? " not in text and len(text) <= 2000
+    assert notice.workflow_id not in text and notice.detail not in text
+    assert not caplog.records
+
+
+def test_any_revision_2_status_and_verdict_renders_without_optional_facts(caplog) -> None:
+    for node in V2_NODES:
+        for phase in ("start", "end"):
+            for status in V2_STATUSES:
+                for verdict in ("pass", "fail", "skipped", ""):
+                    # readiness_gate shares its name with revision 1 and is told apart by cycle facts.
+                    facts = {"cycle": 1} if node == "readiness_gate" else {}
+                    notice = v2_notice(node, phase, status, facts=facts, verdict=verdict, summary="")
+                    text = nt.render(notice)
+                    assert "시범" in text and "$" not in text and "? " not in text
+                    assert not caplog.records, (node, phase, status, verdict)
+
+
+def test_review_notice_shows_count_and_feature_thread_wording() -> None:
+    text = nt.render(v2_notice("review", "end", "running", verdict="fail", summary=""))
+    assert text.splitlines() == [
+        "🧐 시범/검색 검토 결과: 보완 필요", "검토 3/5", "지적 4건",
+        "▰▰▱▱ 사이클 2 · 2/4단계 · 7분 경과",
+    ]
+    # The feature name falls back to the thread id when no feature fact is given.
+    notice = v2_notice("feature_done", "end", "pass", facts={}, summary="")
+    assert nt.render(replace(notice, thread="search")) == "✅ 시범/search 기능 검증 통과"
+
+
+@pytest.mark.parametrize("node", ["review", "feature_done"])
+def test_a_passed_feature_reads_the_same_as_ready_or_pass(node) -> None:
+    assert nt.render(v2_notice(node, "end", "ready")) == nt.render(v2_notice(node, "end", "pass"))
+    assert nt.render(v2_notice(node, "end", "ready")).startswith("✅ ")
+
+
+@pytest.mark.parametrize("reason,shown", [
+    ("outline", "개요 검토 필요"), ("question", "사용자 답변 필요"), ("no_progress", "진전 없음"),
+    ("cycle_budget", "사이클 한도 도달"), ("error", "실행 오류"), ("", None), ("other", None),
+])
+def test_stop_reason_is_translated_or_omitted(reason, shown, caplog) -> None:
+    notice = v2_notice("cycle_done", "end", "stop")
+    notice.facts["stop_reason"] = reason
+    text = nt.render(notice)
+    assert text.startswith("⏸️ 시범 사이클 중단\n")
+    assert (f"중단 사유: {shown}" in text) if shown else ("중단 사유" not in text)
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("change", [{"steps": 7}, {"step": None}, {"elapsed_min": -1}])
+def test_unusable_optional_values_drop_only_their_line(change, caplog) -> None:
+    notice = v2_notice("merge", "end", "running", summary="")
+    notice.facts.update(change)
+    assert nt.render(notice) == "🔀 시범 통과 기능 병합 완료\n병합 1개\n충돌 0건"
+    assert not caplog.records
+
+
+def test_thread_starter_and_name_come_from_owner_templates(tmp_path, monkeypatch, caplog) -> None:
+    starter = nt.render_thread_starter("시범", "검색")
+    assert starter.startswith("🧵 시범/검색 기능 스레드\n") and not re.search(r"[A-Za-z_]", starter)
+    assert nt.render_thread_name("시범", "검색") == "시범 · 검색"
+    long_name = nt.render_thread_name("a" * 90, "b" * 90)
+    assert len(long_name) == 100
+    assert not caplog.records
+    data = nt.load_templates()
+    data["thread"] = {"starter": "시작 ${feature}", "name": "이름\t${project}"}
+    path = tmp_path / "thread.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(nt, "TEMPLATE_PATH", path)
+    assert nt.render_thread_starter("시범", "검색") == "시작 검색"
+    assert nt.render_thread_name("시범", "검색") == "이름 시범"
+    path.write_text("{", encoding="utf-8")
+    assert nt.render_thread_starter("시범", "검색") == "📌 시범/검색"
+    assert nt.render_thread_name("시범", "검색") == "시범/검색"
+    assert "fallback" in caplog.text
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: {k: v for k, v in d.items() if k != "thread"},
+    lambda d: {**d, "thread": {"starter": "시작"}},
+    lambda d: {**d, "thread": {**d["thread"], "name": " "}},
+    lambda d: {**d, "thread": {**d["thread"], "name": "두\n줄"}},
+    lambda d: {**d, "thread": {**d["thread"], "starter": "${task}"}},
+    lambda d: {**d, "templates": {"default": "기본", "merge.end": "? 병합 ${merged}"}},
+    lambda d: {**d, "labels": {**d["labels"], "other": {}}},
+])
+def test_invalid_thread_and_optional_configuration_is_rejected(change, tmp_path) -> None:
+    path = tmp_path / "invalid.json"
+    path.write_text(json.dumps(change(nt.load_templates())), encoding="utf-8")
+    with pytest.raises(ValueError):
+        nt.load_templates(path)
 
 
 def test_lookup_priority_label_translation_and_owner_edits(tmp_path, monkeypatch, caplog) -> None:
@@ -281,8 +478,10 @@ def test_macro_end_has_no_round_line(status):
 
 def test_shipped_templates_mute_every_start_notice():
     data = nt.load_templates()
-    starts = {key for key in data["templates"] if key.endswith(".start")}
+    starts = {key.removeprefix("feature.").removeprefix("cycle.")
+              for key in data["templates"] if key.endswith(".start")}
     assert starts and set(data["muted"]) == starts
+    assert all(nt.is_muted(v2_notice(node, "start", "running")) for node in V2_NODES)
     assert nt.is_muted(sample_notice(node="draft", phase="start", status="running"))
     assert not nt.is_muted(sample_notice())
 
