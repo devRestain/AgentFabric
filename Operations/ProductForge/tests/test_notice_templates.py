@@ -104,9 +104,9 @@ CYCLE_NODES = {
 THREAD_NODES = {
     "find_issues": ("running", "needs_human"),
     "revise": ("running", "needs_human", "scope_violation"),
-    "review": ("running", "pass", "budget_exhausted", "needs_human"),
+    "review": ("running", "ready", "pass", "budget_exhausted", "needs_human"),
     "fix": ("running", "needs_human", "scope_violation"),
-    "feature_done": ("running", "pass", "budget_exhausted", "needs_human", "scope_violation", "conflict"),
+    "feature_done": ("running", "ready", "pass", "budget_exhausted", "needs_human", "scope_violation", "conflict"),
 }
 V2_NODES = {**OUTLINE_NODES, **CYCLE_NODES, **THREAD_NODES}
 # Manager notices (productforge.notify event); unlisted statuses use the node's generic template.
@@ -228,6 +228,12 @@ def test_review_notice_shows_count_and_feature_thread_wording() -> None:
     # The feature name falls back to the thread id when no feature fact is given.
     notice = v2_notice("feature_done", "end", "pass", facts={}, summary="")
     assert nt.render(replace(notice, thread="search")) == "✅ 시범/search 기능 검증 통과"
+
+
+@pytest.mark.parametrize("node", ["review", "feature_done"])
+def test_a_passed_feature_reads_the_same_as_ready_or_pass(node) -> None:
+    assert nt.render(v2_notice(node, "end", "ready")) == nt.render(v2_notice(node, "end", "pass"))
+    assert nt.render(v2_notice(node, "end", "ready")).startswith("✅ ")
 
 
 @pytest.mark.parametrize("reason,shown", [
