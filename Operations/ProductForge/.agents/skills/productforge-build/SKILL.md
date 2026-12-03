@@ -190,7 +190,8 @@ returned questions even when status claims pass.
   required Sites follow-up, work-branch→stream integration, full checks and
   configured-upstream push/PR to `main`. For external targets push and open or
   update the implementation PR under their rules. Cite `Specs@<sha>`, REQ IDs,
-  checks and acceptance evidence. Wait for human approval and merge, then sync
+  checks and acceptance evidence. Send the observed PR's link notice (below).
+  Wait for human approval and merge, then sync
   with the target Git procedure. Implemented status goes through a separate
   Specs PR; never hand-edit `spec/` or STATUS for it, and report the
   implementation PR/commit evidence it still needs. A segment pass or open
@@ -206,6 +207,16 @@ returned questions even when status claims pass.
   below, commit them with `spec-git` step 2, derive INTERVIEW and load
   `productforge-interview`. The answer leads to a detail-level or outline-level
   spec change and fresh human approval before a new BUILD pin.
+
+### Implementation PR-link notice
+
+```sh
+"$PY" -m productforge.notify event --project "$PROJECT" --node pr \
+  --status open --notice-id "$WF_ID:pr:$PR_NUMBER:open" --link "$PR_URL"
+```
+
+Take `PR_NUMBER` and `PR_URL` from the observed PR. Retries reuse the same ID;
+report a failed or unknown delivery instead of resending under a new one.
 
 ### Returned build questions
 

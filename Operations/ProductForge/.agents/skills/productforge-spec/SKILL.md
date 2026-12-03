@@ -105,7 +105,8 @@ in `src/productforge/models.py`.
   the confirmed requirements, and keep that list for its continuations; if the
   change cannot be mapped, use `[]`.
 - Budgets and batch size are the defaults shown. Change one only on the
-  owner's explicit words, retained in the run directory.
+  owner's explicit words, retained in the run directory. A budget extension is
+  not such a change: record it as an `adjust` (section 7).
 
 ## 4. Reconcile, then start
 
@@ -223,7 +224,7 @@ Per-directive application is in the outline node results under `results/`.
 |---|---|
 | `outlined` | Report the summary, each directive's application (name unapplied ones), proposals and the draft PR link. Wait in outline review (`productforge-interview`), unlimited rounds. |
 | `check_failed` | The writer's one corrective write also failed. Report the failures and PR link; another round needs a confirmed proposal. |
-| `needs_human` | Report the returned questions. Blocking `questions/Q-<n>.md` files route to INTERVIEW. If a returned question has no file, do not author one: ask the owner from the retained result, record the answer as `outline_revise` words, and report the omission. |
+| `needs_human` | Report the returned questions. The workflow writes them to `questions/Q-<n>.md` and commits them; blocking ones route to INTERVIEW. A returned question without a committed file is contradictory evidence (section 6); do not author it. |
 
 ### SpecCycleWorkflow
 
@@ -241,8 +242,12 @@ failures, questions and kept task branches/commits.
 | `stop` / `no_progress` or `cycle_budget` | HALTED: report findings and kept branches; wait for `adjust`, `outline_revise`, a budget extension or `park`. |
 | `stop` / `error` | HALTED: report the error evidence; no retry without owner direction. |
 
-A budget extension is the owner's explicit words: retain them in the next run
-directory and raise only `cycle_budget` in that input.
+A budget extension is the owner's explicit words: record them as a queued
+`adjust` direction whose directive states the extension, and commit it. The
+mode then leaves HALTED for CYCLE; confirm, and start the next cycle with that
+D-id in `adjustments`. Keep `cycle_budget` unchanged: the workflow counts
+cycles under the current outline approval from the last cycle that consumed an
+`adjust`, that cycle included.
 
 The derived mode's priority wins over the recorded decision (for example a new
 blocking question or `park`). Any other disagreement is reported, not resolved
@@ -260,6 +265,7 @@ BUILD still needs an explicit owner request at an exact `Specs@<sha>`.
 ## Report
 
 State observed workflow status, commits, PR state, checks run and not run,
-kept worktrees/panes and unknown effects. Workflows emit their own notices; if
-a PR-link or mode notice has no Manager-callable path, report that omission
-rather than hand-sending text. A delivery receipt is no decision.
+kept worktrees/panes, notice outcomes and unknown effects. Workflows emit their
+own notices; `spec-git` steps 3–4 send the PR-link notices, and
+`productforge-mode` owns mode notices. Never hand-send text another way. A
+delivery receipt is no decision.

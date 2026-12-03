@@ -206,6 +206,21 @@ checks run and omitted, and: "Draft until converged. Human account approval is
 required. Merge with Create a merge commit; never squash or rebase."
 Reconcile uncertain creation with `gh pr list` before retrying.
 
+Once a newly created draft PR is observed, send its link notice:
+
+```sh
+"$PY" -m productforge.notify event --project "$PROJECT" --node pr \
+  --status draft --notice-id "pf-$PROJECT:pr:$PR_NUMBER:draft" --link "$PR_URL"
+```
+
+### PR-link notices
+
+`productforge.notify event` records and delivers one main-channel notice
+through the outbox; run it from `$R`. Set `PR_NUMBER` and `PR_URL` from the
+observed PR, never from a guess. A retry reuses the same `--notice-id`. Report
+a failed or unknown delivery; never resend it under a new ID. A notice failure
+does not change PR state, and its receipt is no decision.
+
 ## 4. Draft and ready state
 
 **Mark ready only on convergence.** Require all of:
@@ -216,6 +231,8 @@ Reconcile uncertain creation with `gh pr list` before retrying.
 - that integrated digest equals the current `spec/` digest below;
 - `$PW` clean, and local, remote and PR head all the same commit.
 
+Update the PR body with the converged evidence first (step 3).
+
 ```sh
 "$PY" -c 'import sys; from pathlib import Path; from productforge.gate import spec_digest; print(spec_digest(Path(sys.argv[1])))' "$PW/$PROJECT"
 git -C "$SPECS" fetch --prune "$REMOTE"
@@ -225,9 +242,18 @@ gh pr ready --repo "$REPO" <number>
 gh pr view --repo "$REPO" <number> --json url,isDraft,headRefOid
 ```
 
-Update the body with the converged evidence first (step 3). The gate
-conditions are ProductForge `SPEC.md` section 6; the workflow evaluates them,
-and blacksmith never substitutes its own review or overrides a failure.
+Once the PR is observed ready (`isDraft` false), send the link notice (step 3
+rules):
+
+```sh
+"$PY" -m productforge.notify event --project "$PROJECT" --node pr \
+  --status ready --notice-id "pf-$PROJECT:pr:$PR_NUMBER:ready:$HEAD_SHA" \
+  --link "$PR_URL"
+```
+
+`HEAD_SHA` is the observed PR head. The gate conditions are ProductForge
+`SPEC.md` section 6; the workflow evaluates them, and blacksmith never
+substitutes its own review or overrides a failure.
 
 **Return to draft** before starting any new Outline round or cycle on a
 project whose PR is ready, so unconverged revisions are never up for approval:
