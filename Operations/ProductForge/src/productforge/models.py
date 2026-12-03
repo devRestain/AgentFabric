@@ -8,6 +8,7 @@ from typing import Any, TypedDict
 OPERATION_ID = "productforge"
 SPEC_ROUND_GRAPH_NAME = "spec_round"
 BUILD_SEGMENT_GRAPH_NAME = "build_segment"
+SPEC_FEATURE_GRAPH_NAME = "spec_feature"
 
 
 @dataclass
@@ -113,6 +114,8 @@ class NotifyInput:
     task: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
     summary: str = ""
+    # Feature id for revision 2 per-feature Discord threads; "" = main channel.
+    thread: str = ""
 
 
 class SpecRoundState(TypedDict):
@@ -246,3 +249,75 @@ class BuildSegmentState(TypedDict):
     needs_spec: bool
     status: str
     summary: str
+
+
+# --- Revision 2 spec workflows (SPEC.md sections 3-5) ---
+
+
+@dataclass
+class SpecOutlineInput:
+    """Workflow input for SpecOutlineWorkflow (write or revise the L0 outline)."""
+
+    project: str
+    worktree: str  # absolute project integration checkout on branch <project>
+    round: int = 1  # outline round number, unique per project
+    directions: list[str] = field(default_factory=list)  # confirmed outline_revise D-ids to apply
+    brief: str = ""  # absolute brief source; "" means <worktree>/<project>/brief.md when present
+
+
+@dataclass
+class SpecCycleInput:
+    """Workflow input for SpecCycleWorkflow (one Detail + feature verification cycle)."""
+
+    project: str
+    worktree: str  # absolute project integration checkout on branch <project>
+    specs_repo: str  # absolute main Vaults/Specs repository (worktree add source)
+    cycle: int
+    outline_approval: str  # D-id of the outline_approve direction in force
+    adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
+    features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
+    review_budget: int = 5
+    max_parallel: int = 2
+    cycle_budget: int = 3
+    detail_batch: int = 8
+
+
+@dataclass
+class SpecFeatureInput:
+    """Child workflow input for one feature's verification loop."""
+
+    project: str
+    feature: str
+    cycle: int
+    worktree: str  # absolute feature task worktree
+    branch: str
+    base_commit: str
+    carried_findings: list[dict[str, Any]] = field(default_factory=list)
+    review_budget: int = 5
+
+
+class SpecFeatureState(TypedDict):
+    """LangGraph StateGraph state for spec_feature."""
+
+    workflow_id: str
+    project: str
+    feature: str
+    cycle: int
+    worktree: str
+    branch: str
+    base_commit: str
+    review_budget: int
+    reviews: int
+    status: str  # running | ready | budget_exhausted | needs_human | scope_violation
+    commit: str
+    files: list[str]
+    issues: list[dict[str, Any]]
+    addressed: list[str]
+    findings: list[dict[str, Any]]
+    carried_findings: list[dict[str, Any]]
+    verdict: str
+    needs_human: bool
+    questions: list[dict[str, Any]]
+    summary: str
+    results_dir: str
+    node_log: list[dict[str, Any]]
