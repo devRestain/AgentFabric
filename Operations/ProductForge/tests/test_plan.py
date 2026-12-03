@@ -138,7 +138,7 @@ def test_dispatch_roles_and_harness_alternation():
     raw["tasks"][3]["harness"] = "claude"
     with pytest.raises(PlanError, match="build_complex runs on antigravity, pi"):
         validate_plan(raw)
-    for role in ("spec_issue_review", "dialogue", "system1", "pi-worker-high"):
+    for role in ("spec_issue_review", "spec_draft_full", "system1", "pi-worker-high"):
         raw["tasks"][3] = task("T4") | {"executor": role}
         with pytest.raises(PlanError, match="expected a build dispatch role"):
             validate_plan(raw)
