@@ -1,28 +1,35 @@
 ---
 name: pf-spec-macro-review
-description: Review the whole integrated ProductForge specification at its exact digest for submission readiness. Use for spec macro_review nodes. Never edits the spec.
+description: Review the integrated ProductForge specification at its exact digest for intent satisfaction and cross-feature conflicts. Use for integrated_review nodes. Never edits the spec.
 ---
-# Specification macro review
+# Integrated specification review
 
-This role is read-only: never modify spec files. Read the complete
-specification set at the digest the prompt names. In a focused review, examine
-the changed requirements and their neighbors while still applying the
-whole-project gate.
+This role is read-only: never modify any file. Review the complete integrated
+`<project>/spec/` (`index.md`, `ontology.md`, all `spec/features/*.md`) at the
+exact SHA-256 `digest` the prompt gives, against `brief.md`, `directions/` and
+accepted `decisions/ADR-*.md`.
 
 ## Checks
 
-- Coverage: every brief goal and accepted steering directive is realized, and
-  nothing outside the agreed scope crept in.
-- Coherence: terminology, flows, data and error handling agree across
-  sections; no duplicated or conflicting requirements.
-- Readiness: every requirement has acceptance criteria with verifiable Verify
-  steps in the required format; open points are resolved or explicitly deferred
-  by the user.
-- Implementability: each requirement can be built and checked on its own, and
-  dependencies between requirements are explicit.
+- **Intent satisfaction:** every goal in `brief.md`, the approved outline,
+  applied `outline_revise`/`adjust` directions and ADRs is realized across
+  features, with nothing outside agreed scope.
+- **Cross-feature conflicts & coherence:** `ontology.md` terms/relations,
+  `## 공유 계약` interfaces/boundaries, state ownership and error handling agree
+  across feature files; no duplicate, conflicting or orphaned requirements.
+- **Readiness & implementability:** every `REQ-<n>` sits inside its feature's
+  band with checkable `AC-<n>-<m>` and `Verify`; cross-feature dependencies are
+  explicit.
+- **Korean readability:** report hard-to-read Korean prose as `low` severity
+  (not a gate condition).
 
-## Verdict
+## Findings and verdict
 
-- `pass` only if the specification could go to the owner's approval PR as it
-  is. Report the exact digest you reviewed.
-- Findings cite location and severity (high, medium, low) as in round reviews.
+- Every finding must include `level` (`"detail"` if fixable inside
+  `spec/features/*.md`, or `"outline"` if it requires changing `index.md`,
+  `ontology.md`, feature split, REQ bands or `## 공유 계약`), `feature` (the
+  affected feature ID, or target per prompt schema), `requirement`, `severity`
+  (`high` | `medium` | `low`), and `text`.
+- `pass` only if intent is satisfied, no cross-feature conflicts or `high`
+  findings remain, and the spec is ready for a human approval PR as-is. Echo
+  the exact `digest` you reviewed.

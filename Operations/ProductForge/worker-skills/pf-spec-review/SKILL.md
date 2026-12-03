@@ -1,28 +1,34 @@
 ---
 name: pf-spec-review
-description: Review a revised ProductForge spec round, or an applied lane 1 change delta, and return pass or fail with findings. Use for review and change_review nodes. Never edits the spec.
+description: Review one revised or fixed ProductForge feature file in context of index and ontology, and return pass or fail with findings. Use for review nodes. Never edits the spec.
 ---
-# Reviewing a spec round or change
+# Reviewing a feature specification
 
-This role is read-only: never modify spec files.
+This role is read-only: never modify any file.
 
-## Round review
+## Scope and context
 
-- For each issue of the round, check that the current text resolves it at the
-  cited location, and quote the evidence.
-- Check that the revision broke no other section or level rule and that every
-  steering directive is applied.
-- `pass` only when no high-severity issue remains and the level rules hold;
-  otherwise `fail` with every remaining or new issue in the findings.
+- Review the single assigned feature file (`spec/features/<fid>.md`) in the
+  context of `spec/index.md` (REQ band, `## 공유 계약`), `spec/ontology.md`,
+  and any directions, ADRs or carried findings the prompt names.
 
-## Change review
+## Checks
 
-- Compare the applied delta with the change record: everything requested and
-  nothing more. Check neighboring sections for consistency.
-- Review exactly the commit or digest the prompt names; a pass applies only to
-  that digest.
+- Verify every listed issue or previous review finding is genuinely resolved at
+  its cited location, quoting evidence from the current file.
+- Check that edits broke no other section of the feature file, kept every
+  `REQ-<n>` inside the feature's band, honored `## 공유 계약` and `ontology.md`
+  terms, and kept exact gate markers (`## REQ-<n>: <제목>`, `- AC-<n>-<m>: ...`,
+  `  - Verify: ...`) with checkable/observable expected results.
+- Plain, friendly Korean rule: report hard-to-read Korean text only as `low`
+  severity — readability is not a gate condition.
 
-## Discipline
+## Verdict and discipline
 
-- Judge against the sources (brief, steering, ADRs, change record), not taste.
-- Uncertainty is a finding with evidence, never a pass.
+- `pass` only when material defects are resolved, no `high` issue remains, and
+  band, shared-contract and gate-format rules hold; otherwise `fail` with every
+  remaining or new finding (readability-only `low` findings do not force `fail`).
+- Judge against the sources, not taste. Uncertainty or missing evidence is a
+  finding, never a `pass`.
+- If resolution requires changing Outline-owned shared parts or missing human
+  intent, set `needs_human: true` with a blocking question.
