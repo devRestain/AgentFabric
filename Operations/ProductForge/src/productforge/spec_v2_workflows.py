@@ -658,6 +658,7 @@ class SpecCycleWorkflow:
                 node="detail",
                 round=cycle,
                 base_commit=base_commit,
+                previous_cycle_commit=str(prep.get("previous_cycle_commit", "")),
             ),
             start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
             retry_policy=SHORT_ACTIVITY_RETRY,
@@ -1133,6 +1134,7 @@ class SpecCycleWorkflow:
             "cycle": cycle,
             "workflow_id": wf_id,
             "base_commit": base_commit,
+            "final_commit": post_merge_commit,
             "outline_approval": params.outline_approval,
             "inputs": {
                 "carried_from": carried_from,

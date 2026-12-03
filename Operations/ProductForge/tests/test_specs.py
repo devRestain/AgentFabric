@@ -447,6 +447,7 @@ def test_next_number(project):
 ])
 def test_cycle_record_round_trip(changes):
     record = cycle_record(2, **changes)
+    record["final_commit"] = "e" * 40
     record["integrated"]["findings"] = [
         {"level": "outline", "feature": "search", "requirement": "REQ-100", "severity": "high",
          "text": "```\n## 기록\n```json\n줄 바꿈 | 표"}]
@@ -474,6 +475,7 @@ def test_cycle_summary_is_korean():
     lambda r: r.update(extra=1),
     lambda r: r.update(cycle=True),
     lambda r: r.update(base_commit="abc"),
+    lambda r: r.update(final_commit="abc"),
     lambda r: r.update(outline_approval=""),
     lambda r: r.update(decision="done"),
     lambda r: r.update(decision="stop", stop_reason=""),

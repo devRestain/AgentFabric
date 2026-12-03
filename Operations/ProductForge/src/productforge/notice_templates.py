@@ -17,15 +17,15 @@ TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "config" / "notice-templat
 BASIC_FIELDS = frozenset({"project", "task", "round", "status", "verdict", "workflow_id"})
 FACT_FIELDS = frozenset({
     "open_high_issues", "questions", "commit", "findings", "digest", "gate_failures",
-    "budget", "step", "steps", "elapsed_min", "level",
+    "budget", "step", "steps", "elapsed_min",
     "segment", "tasks_done", "tasks_total", "checks_passed", "checks_total",
     "ac_met", "ac_total", "conflicts",
     "cycle", "features_total", "features_run", "features_passed", "features_exhausted",
     "merged", "review", "review_budget", "decision", "stop_reason", "failures", "feature",
 })
-ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed", "level_label", "stop_reason_label", "link"}
+ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed", "stop_reason_label", "link"}
 THREAD_FIELDS = frozenset({"project", "feature"})
-OPTIONAL_LABELS = frozenset({"level", "stop_reason"})
+OPTIONAL_LABELS = frozenset({"stop_reason"})
 # A template line with this prefix is dropped when one of its values is absent or invalid.
 OPTIONAL_PREFIX = "? "
 ELAPSED_FORMS = {"under_minute": frozenset(), "minutes": frozenset({"minutes"}),
@@ -118,9 +118,8 @@ def is_muted(notice: NotifyInput) -> bool:
 def template_keys(notice: NotifyInput) -> list[str]:
     """Candidate template keys, most specific first.
 
-    Node names shared by both spec workflow revisions resolve through a scope
-    prefix: `feature.` for feature-thread notices and `cycle.` for notices that
-    carry cycle facts. Each scope falls back to the unscoped keys.
+    Feature-thread notices use the `feature.` prefix. Notices with cycle facts
+    prefer the `cycle.` prefix. Each scope falls back to the unscoped keys.
     """
     event = f"{notice.node}.{notice.phase}"
     keys = [f"{event}.{notice.status}", event]
@@ -187,7 +186,6 @@ def render(notice: NotifyInput) -> str:
         if len(summary) > 200:
             summary = summary[:199] + "…"
         values = {**facts, **basic, "summary": summary}
-        values["level_label"] = data["labels"].get("level", {}).get(str(facts.get("level")), "")
         stop_label = data["labels"].get("stop_reason", {}).get(str(facts.get("stop_reason")))
         if stop_label:
             values["stop_reason_label"] = stop_label

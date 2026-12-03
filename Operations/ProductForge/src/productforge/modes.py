@@ -1,7 +1,6 @@
 """Derive the revision 2 mode from read-only Specs records and supplied PR state.
 
-BUILD is never derived: implementation needs an explicit owner request. The
-parse_steering and parse_change readers serve the revision 1 workflows only.
+BUILD is never derived: implementation needs an explicit owner request.
 """
 
 from __future__ import annotations
@@ -10,71 +9,16 @@ import argparse
 from datetime import datetime
 import json
 from pathlib import Path
-import re
 import sys
 
 from productforge.config import repo_root, validate_project_id
-from productforge.gate import _text_scalar, spec_digest
+from productforge.gate import spec_digest
 from productforge.specs import (
-    _enum, _front_matter, _utc, parse_cycles, parse_directions, parse_questions,
+    _utc, parse_cycles, parse_directions, parse_questions,
 )
 
 
-_ID = r"[1-9][0-9]*"
 _PR_KEYS = {"state", "draft", "approved"}
-
-
-def _sections(body: str, names: list[str]) -> dict[str, str]:
-    headings = list(re.finditer(r"^## (.+)$", body, re.MULTILINE))
-    if [match[1] for match in headings] != names or body[:headings[0].start()].strip():
-        raise ValueError(f"expected body sections in order: {', '.join(names)}")
-    return {
-        match[1]: body[match.end():headings[index + 1].start() if index + 1 < len(headings) else len(body)].strip("\n")
-        for index, match in enumerate(headings)
-    }
-
-
-def parse_steering(path: Path) -> dict:
-    """Read a revision 1 steering record, preserving user words and directive text."""
-    fields, body = _front_matter(path, {"level", "next", "recorded_by", "date"})
-    fields["level"] = int(_enum(fields, "level", {"0", "1", "2"}))
-    _enum(fields, "next", {"advance", "repeat", "finish"})
-    _enum(fields, "recorded_by", {"dialogue"})
-    fields["date"] = _utc(fields["date"])
-    sections = _sections(body, ["User words", "Directives"])
-    if not sections["User words"].strip():
-        raise ValueError("User words must be non-empty")
-    directives = []
-    seen = set()
-    for line in sections["Directives"].splitlines():
-        if not line.strip():
-            continue
-        match = re.fullmatch(rf"- (D{_ID}): (\S.*)", line)
-        if not match or match[1] in seen:
-            raise ValueError("expected unique '- D<k>: <instruction>' directives")
-        seen.add(match[1])
-        directives.append({"id": match[1], "text": match[2]})
-    if not directives:
-        raise ValueError("Directives must be non-empty")
-    return {**fields, "user_words": sections["User words"], "directives": directives}
-
-
-def parse_change(path: Path) -> dict:
-    """Read a revision 1 lane 1/2 change record, requiring an applied record's delta."""
-    fields, body = _front_matter(path, {"lane", "status", "requirements", "confirmed_by"})
-    fields["lane"] = int(_enum(fields, "lane", {"1", "2"}))
-    _enum(fields, "status", {"open", "applied"})
-    _enum(fields, "confirmed_by", {"user"})
-    requirements = [value.strip() for value in _text_scalar(fields["requirements"]).split(",")]
-    if (any(not re.fullmatch(rf"REQ-{_ID}", value) for value in requirements)
-            or len(set(requirements)) != len(requirements)):
-        raise ValueError("requirements must be unique comma-separated REQ-<n> ids")
-    sections = _sections(body, ["Request", "Lane", "Delta"])
-    for name in ["Request", "Lane"] + (["Delta"] if fields["status"] == "applied" else []):
-        if not sections[name].strip():
-            raise ValueError(f"{name} must be non-empty")
-    return {**fields, "requirements": requirements, "request": sections["Request"],
-            "lane_reason": sections["Lane"], "delta": sections["Delta"]}
 
 
 def _pr_state(spec_pr: dict | None) -> dict:

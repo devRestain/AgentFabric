@@ -14,40 +14,30 @@ from productforge import notice_templates as nt
 from productforge.models import NotifyInput
 
 
-# All (node, phase, status) combinations emitted by graph.py, build_graph.py, and workflows.py.
+# Build events emitted by the build graph and workflow.
+BUILD_NODES = ("worker", "integrate", "checks", "task_review", "build_macro_review", "eval")
 EVENTS = (
-    [(node, "start", "running") for node in (
-        "draft", "find_issues", "revise", "review", "macro_review", "readiness_gate",
-        "apply_change", "change_review",
-        "worker", "integrate", "checks", "task_review", "build_macro_review", "eval",
-    )]
-    + [(node, "end", status) for node in ("draft", "find_issues", "revise") for status in ("running", "needs_human")]
-    + [("review", "end", status) for status in ("running", "ready", "budget_exhausted", "needs_human")]
-    + [(node, "end", "running") for node in ("macro_review", "readiness_gate", "apply_change", "change_review")]
-    + [(node, "end", status) for node in ("worker", "integrate", "task_review", "build_macro_review", "eval") for status in ("running", "needs_spec")]
-    + [("checks", "end", "running")]
-    + [("workflow", "end", status) for status in (
-        "ready", "budget_exhausted", "needs_human", "ready_for_pr", "not_ready",
-        "pass", "remaining_work", "needs_spec",
-    )]
+    [(node, "start", "running") for node in BUILD_NODES]
+    + [(node, "end", "running") for node in BUILD_NODES]
+    + [(node, "end", "needs_spec") for node in BUILD_NODES if node != "checks"]
+    + [("workflow", "end", status) for status in ("pass", "remaining_work", "needs_spec")]
 )
 
 
 def sample_notice(**changes) -> NotifyInput:
     return replace(
         NotifyInput(
-            notice_id="wf-hidden:review:2:end",
+            notice_id="wf-hidden:worker:2:end",
             workflow_id="wf-hidden",
             project="시범",
             task="핵심",
-            node="review",
+            node="worker",
             round=2,
             phase="end",
             status="ready",
             verdict="pass",
             detail="Long English model summary must never be sent.",
-            facts={"open_high_issues": 3, "questions": 2, "commit": "abcdef0",
-                   "findings": 4, "digest": "123456abcdef", "gate_failures": 1,
+            facts={"questions": 2, "commit": "abcdef0", "findings": 4,
                    "round": 2, "budget": 2, "step": 3, "steps": 3, "elapsed_min": 12,
                    "segment": 1, "tasks_done": 1, "tasks_total": 2,
                    "checks_passed": 2, "checks_total": 2,
@@ -63,19 +53,13 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     templates = nt.load_templates()["templates"]
     event = f"{node}.{phase}"
     assert f"{event}.{status}" in templates or event in templates
-    is_project_wide = (
-        node in ("macro_review", "readiness_gate", "apply_change", "change_review",
-                 "integrate", "checks", "build_macro_review", "eval")
-        or (node == "workflow" and status in {"ready_for_pr", "not_ready", "pass", "remaining_work", "needs_spec"})
-    )
+    is_project_wide = node in {"integrate", "checks", "build_macro_review", "eval", "workflow"}
     notice = sample_notice(node=node, phase=phase, status=status, task="" if is_project_wide else "핵심")
     text = nt.render(notice)
     assert ("시범" if is_project_wide else "시범/핵심") in text and re.search("[가-힣]", text)
     if is_project_wide:
         assert "/" not in text.splitlines()[0].split("·")[0].split("(")[0]
         assert "명세 명세" not in text
-    if status == "ready_for_pr":
-        assert "미충족" not in text and "0건" not in text
     assert len(text.splitlines()) == (3 if phase == "end" else 2)
     assert "12분 경과" in text
     if node != "workflow":
@@ -83,7 +67,7 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     assert len(text) <= 2000
     assert "workflow:" not in text and "status:" not in text
     assert notice.workflow_id not in text and notice.detail not in text
-    assert not re.search(r"[A-Za-z_]+", text.replace("abcdef0", "").replace("123456abcdef", ""))
+    assert not re.search(r"[A-Za-z_]+", text.replace("abcdef0", ""))
     assert not caplog.records
 
 
@@ -296,8 +280,8 @@ def test_invalid_thread_and_optional_configuration_is_rejected(change, tmp_path)
 def test_lookup_priority_label_translation_and_owner_edits(tmp_path, monkeypatch, caplog) -> None:
     data = nt.load_templates()
     data["templates"] = {
-        "review.end.ready": "구체 ${status} ${verdict}",
-        "review.end": "일반 ${status} ${verdict}",
+        "worker.end.ready": "구체 ${status} ${verdict}",
+        "worker.end": "일반 ${status} ${verdict}",
         "default": "기본 ${project}/${task} ${status} ${verdict}",
     }
     path = tmp_path / "templates.json"
@@ -312,7 +296,7 @@ def test_lookup_priority_label_translation_and_owner_edits(tmp_path, monkeypatch
     assert nt.render(sample_notice(status="custom", verdict="other")) == "일반 custom other"
     assert nt.render(sample_notice(node="unknown")) == "기본 시범/핵심 명세 준비 완료 통과"
     assert "fallback" in caplog.text
-    data["templates"]["review.end.ready"] = "수정 ${project}"
+    data["templates"]["worker.end.ready"] = "수정 ${project}"
     save()
     assert nt.render(sample_notice()) == "수정 시범"
 
@@ -326,10 +310,10 @@ def test_lookup_priority_label_translation_and_owner_edits(tmp_path, monkeypatch
     lambda d: {**d, "labels": {"status": {"x": 1}, "verdict": {}}},
     lambda d: {**d, "labels": {"status": {"x": " "}, "verdict": {}}},
     lambda d: {**d, "templates": []},
-    lambda d: {**d, "templates": {"review.end": "검토"}},
+    lambda d: {**d, "templates": {"worker.end": "검토"}},
     lambda d: {**d, "templates": {"default": " "}},
     lambda d: {**d, "templates": {"default": 1}},
-    lambda d: {**d, "templates": {"default": "기본", "review.end": "${detail}"}},
+    lambda d: {**d, "templates": {"default": "기본", "worker.end": "${detail}"}},
     lambda d: {k: v for k, v in d.items() if k != "progress"},
     lambda d: {**d, "progress": []},
     lambda d: {**d, "progress": {"done": "▰"}},
@@ -339,8 +323,8 @@ def test_lookup_priority_label_translation_and_owner_edits(tmp_path, monkeypatch
     lambda d: {**d, "progress": {"done": "xx", "todo": "▱"}},
     lambda d: {**d, "progress": {"done": " ", "todo": "▱"}},
     lambda d: {**d, "progress": {"done": "▰", "todo": "▰"}},
-    lambda d: {**d, "templates": {"default": "기본", "review.end": "${invalid}"}},
-    lambda d: {**d, "templates": {"default": "기본", "review.end": "${project"}},
+    lambda d: {**d, "templates": {"default": "기본", "worker.end": "${invalid}"}},
+    lambda d: {**d, "templates": {"default": "기본", "worker.end": "${project"}},
     lambda d: {**d, "templates": {"default": "${questions}"}},
 ])
 def test_rejects_invalid_configuration(tmp_path: Path, change) -> None:
@@ -364,7 +348,7 @@ def test_missing_or_broken_file_never_breaks_rendering(tmp_path, monkeypatch, ca
 
 
 def test_missing_fact_uses_default_with_translated_basic_fields(caplog) -> None:
-    text = nt.render(sample_notice(node="find_issues", facts={}))
+    text = nt.render(sample_notice(facts={}))
     assert text == "📌 시범/핵심 라운드 2 · 명세 준비 완료"
     assert "fallback" in caplog.text
 
@@ -372,7 +356,7 @@ def test_missing_fact_uses_default_with_translated_basic_fields(caplog) -> None:
 def test_only_explicit_fact_placeholders_are_used_and_basic_fields_cannot_be_overridden() -> None:
     notice = sample_notice()
     notice.facts.update(project="영향 없음", status="영향 없음", detail="몰래 삽입", summary="몰래 삽입", bar="몰래 삽입")
-    assert nt.render(notice).startswith("🧐 시범/핵심 라운드 2 검토 결과: 통과\n▰▰▰")
+    assert nt.render(notice).startswith("🔨 시범/핵심 구간 1 구현 완료 (1/2)\n▰▰▰")
     assert "몰래 삽입" not in nt.render(notice)
 
 
@@ -384,25 +368,14 @@ def test_render_bounds_long_fields_and_preserves_links() -> None:
     assert text.endswith("...[truncated]")
 
 
-def test_old_notify_inputs_remain_compatible_with_independent_fact_defaults() -> None:
-    a = NotifyInput("old", "wf", "draft", 1, "start")
-    b = NotifyInput("old2", "wf", "draft", 1, "start")
+def test_notify_inputs_have_independent_fact_defaults() -> None:
+    a = NotifyInput("old", "wf", "worker", 1, "start")
+    b = NotifyInput("old2", "wf", "worker", 1, "start")
     assert a.task == "" and a.facts == {}
     a.facts["questions"] = 1
     assert b.facts == {}
     assert a.summary == ""
-    assert nt.render(replace(a, phase="end"))  # old payloads still render through fallback
-
-
-@pytest.mark.parametrize("node,phase,status,expected", [
-    ("macro_review", "start", "running", "🧐 시범 전체 명세 검토 시작"),
-    ("macro_review", "end", "running", "🧐 시범 전체 명세 검토 결과: 통과 · 지적 4건"),
-    ("workflow", "end", "ready_for_pr", "✅ 시범 명세 승인 요청 준비 완료 · 명세 123456abcdef"),
-    ("workflow", "end", "not_ready", "⚠️ 시범 명세 승인 요청 보류 · 미충족 조건 1건"),
-])
-def test_project_wide_notices_use_only_project_name(node, phase, status, expected) -> None:
-    notice = sample_notice(node=node, phase=phase, status=status, task="")
-    assert nt.render(notice).splitlines()[0] == expected
+    assert nt.render(replace(a, phase="end"))  # Missing facts use the fallback.
 
 
 @pytest.mark.parametrize("phase,step,steps,bar", [
@@ -468,25 +441,17 @@ def test_invalid_elapsed_forms_are_rejected(change, tmp_path):
         nt.load_templates(path)
 
 
-@pytest.mark.parametrize("status", ["ready_for_pr", "not_ready"])
-def test_macro_end_has_no_round_line(status):
-    notice = sample_notice(node="workflow", phase="end", status=status, task="")
-    notice.facts.update(digest="12f998f130fe", gate_failures=0, step=2, steps=2)
-    text = nt.render(notice)
-    assert "라운드" not in text and "2/2단계 완료" in text
-
-
 def test_shipped_templates_mute_every_start_notice():
     data = nt.load_templates()
     starts = {key.removeprefix("feature.").removeprefix("cycle.")
               for key in data["templates"] if key.endswith(".start")}
     assert starts and set(data["muted"]) == starts
     assert all(nt.is_muted(v2_notice(node, "start", "running")) for node in V2_NODES)
-    assert nt.is_muted(sample_notice(node="draft", phase="start", status="running"))
+    assert nt.is_muted(sample_notice(node="worker", phase="start", status="running"))
     assert not nt.is_muted(sample_notice())
 
 
-@pytest.mark.parametrize("muted", ["draft.start", ["default"], [""], ["a", "a"], [1]])
+@pytest.mark.parametrize("muted", ["worker.start", ["default"], [""], ["a", "a"], [1]])
 def test_invalid_muted_lists_are_rejected(muted, tmp_path):
     data = nt.load_templates()
     data["muted"] = muted

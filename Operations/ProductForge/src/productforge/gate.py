@@ -1,7 +1,6 @@
 """Read-only specification readiness checks (ProductForge SPEC section 6).
 
-check_v2 implements the revision 2 conditions; check is the revision 1 gate that
-the running workflows still use. Only the documented Markdown and flat question
+Only the documented Markdown and flat question
 front matter are accepted. A format that could conceal a requirement or blocking
 question fails closed.
 """
@@ -211,48 +210,6 @@ def _check_question(name: str, content: bytes, failures: list[str]) -> None:
         return
     if fields["blocking"] == "true" and fields["status"] == "open":
         failures.append(f"{location}: open blocking question ({fields['requirement']})")
-
-
-def check(specs_root: Path, project: str, *, open_high_issues: int,
-          macro: dict | None) -> dict:
-    """Return {ready, failures} for all four spec readiness conditions.
-
-    Missing/malformed inputs fail closed. The same in-memory spec snapshot is
-    used for both structural checks and matching the macro review digest.
-    """
-    failures: list[str] = []
-    if not isinstance(project, str) or not re.fullmatch(r"[a-z][a-z0-9]*(-[a-z0-9]+)*", project) or project in {"main", "wt"}:
-        return {"ready": False, "failures": ["invalid project ID"]}
-    project_dir = specs_root / project
-    digest = None
-    if project_dir.is_symlink():
-        failures.append(f"{project}: project directory must not be a symbolic link")
-    else:
-        try:
-            files = _files(project_dir / "spec")
-            digest = _digest(files)
-            _check_specs(files, failures)
-        except (OSError, ValueError) as error:
-            failures.append(f"spec/: {error}")
-        questions = project_dir / "questions"
-        if questions.exists() or questions.is_symlink():
-            try:
-                for name, content in _files(questions):
-                    _check_question(name, content, failures)
-            except (OSError, ValueError) as error:
-                failures.append(f"questions/: {error}")
-    if type(open_high_issues) is not int or open_high_issues < 0:
-        failures.append("open_high_issues must be a non-negative integer")
-    elif open_high_issues:
-        failures.append(f"{open_high_issues} open high-severity issue(s)")
-    if not isinstance(macro, dict):
-        failures.append("macro review is missing or invalid")
-    else:
-        if macro.get("verdict") != "pass":
-            failures.append("macro review verdict must be pass")
-        if digest is None or macro.get("digest") != digest:
-            failures.append("macro review digest does not match current spec digest")
-    return {"ready": not failures, "failures": failures}
 
 
 def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],

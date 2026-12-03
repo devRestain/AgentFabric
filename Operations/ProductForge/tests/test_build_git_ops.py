@@ -378,7 +378,7 @@ async def test_prepare_validates_plan_target_and_loads_criteria(
         "plan": {
             "spec": f"Specs@{spec_commit}",
             "project": "demo",
-            "lane": 0,
+            "change_level": "none",
             "segment": 1,
             "max_parallel": 2,
             "path": [],
@@ -1064,7 +1064,7 @@ def test_requirement_prompt_limit_counts_all_selected_sections(tmp_path, size):
 
 
 def test_build_path_imports_without_system_one_or_typesafe():
-    # Use a fresh interpreter so another test's lane-tool imports cannot hide
+    # Use a fresh interpreter so another test's change-level tool imports cannot hide
     # a build dependency in sys.modules. Reject transitive imports too.
     code = """
 import ast

@@ -68,7 +68,9 @@ def validate_plan(raw: dict) -> dict:
         config.validate_project_id(plan.get("project"))
     except ValueError as error:
         problems.append(f"project: {error}")
-    for field, minimum, maximum in (("lane", 0, 3), ("segment", 1, None), ("max_parallel", 1, 4)):
+    if plan.get("change_level") not in ("none", "detail", "outline", "new"):
+        problems.append("change_level: expected none, detail, outline or new")
+    for field, minimum, maximum in (("segment", 1, None), ("max_parallel", 1, 4)):
         value = plan.get(field)
         if type(value) is not int or value < minimum or (maximum is not None and value > maximum):
             bounds = f"{minimum}–{maximum}" if maximum is not None else f">= {minimum}"
@@ -207,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    print(f"{plan['project']}: segment {plan['segment']}, lane {plan['lane']}, "
+    print(f"{plan['project']}: segment {plan['segment']}, change_level={plan['change_level']}, "
           f"{len(plan['tasks'])} task(s), max_parallel={plan['max_parallel']}")
     for task in plan["tasks"]:
         print(f"  {task['id']}: {task['executor']} on {task['harness']}")

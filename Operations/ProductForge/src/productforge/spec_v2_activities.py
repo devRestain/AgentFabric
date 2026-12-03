@@ -246,15 +246,17 @@ async def _diff_changed_features(
     worktree: Path,
     project: str,
     base_commit: str,
+    head: str,
 ) -> list[str]:
     if not base_commit:
         return []
     code, raw, err = await _run_git(
-        worktree, "diff", "--name-only", "-z", f"{base_commit}..HEAD"
+        worktree, "diff", "--no-renames", "--name-only", "-z",
+        base_commit, head, "--", f"{project}/spec/features/"
     )
     if code != 0:
         raise RuntimeError(
-            f"git diff --name-only {base_commit}..HEAD failed in {worktree}: {_decode(err)}"
+            f"git diff {base_commit}..{head} failed in {worktree}: {_decode(err)}"
         )
     features: set[str] = set()
     for tok in raw.split(b"\x00"):
@@ -299,6 +301,7 @@ async def commit_v2_spec_changes(
     node: str,
     round_num: int,
     base_commit: str = "",
+    previous_cycle_commit: str = "",
 ) -> dict[str, Any]:
     """Verify v2 writer scope (`outline`: spec/**, `detail`: spec/features/*.md) and commit."""
     validate_project_id(project)
@@ -357,7 +360,7 @@ async def commit_v2_spec_changes(
 
     commit_sha = await head_commit(wt)
     if base_commit:
-        changed_features = await _diff_changed_features(wt, project, base_commit)
+        changed_features = await _diff_changed_features(wt, project, base_commit, commit_sha)
     else:
         changed_features = sorted(
             {
@@ -366,6 +369,9 @@ async def commit_v2_spec_changes(
                 if (fid := _extract_feature_from_path(project, path)) is not None
             }
         )
+    if previous_cycle_commit and previous_cycle_commit != base_commit:
+        unrecorded_changes = await _diff_changed_features(wt, project, previous_cycle_commit, commit_sha)
+        changed_features = sorted(set(changed_features) | set(unrecorded_changes))
     return {
         "committed": committed,
         "commit": commit_sha,
@@ -1459,6 +1465,7 @@ async def commit_v2_spec_activity(params: CommitV2SpecInput) -> dict[str, Any]:
         node=params.node,
         round_num=params.round,
         base_commit=params.base_commit,
+        previous_cycle_commit=params.previous_cycle_commit,
     )
 
 
@@ -1573,9 +1580,23 @@ async def prepare_spec_cycle(params: PrepareCycleInput) -> dict[str, Any]:
             current_adjustments=list(params.adjustments),
         )
         base_commit = await head_commit(wt)
+        previous = next((record for record in reversed(cycles) if record["cycle"] < params.cycle), None)
+        previous_cycle_commit = ""
+        if previous is not None:
+            previous_cycle_commit = previous.get("final_commit", "")
+            if not previous_cycle_commit:
+                # Older records omit the post-merge pin. Their Git introduction contains that spec tree.
+                cycle_path = f"{project}/cycles/C-{previous['cycle']}.md"
+                code, out, err = await _run_git(
+                    wt, "log", "-1", "--format=%H", "--diff-filter=A", base_commit, "--", cycle_path
+                )
+                if code != 0:
+                    raise RuntimeError(f"git log for {cycle_path} failed in {wt}: {_decode(err)}")
+                previous_cycle_commit = _decode(out)
         existing_blocking = _open_blocking_questions_on_disk(project_dir)
         return {
             "base_commit": base_commit,
+            "previous_cycle_commit": previous_cycle_commit,
             "all_features": all_features,
             "outline_approved": outline_approved,
             "existing_open_blocking_questions": existing_blocking,

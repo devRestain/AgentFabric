@@ -4,7 +4,7 @@
   "settings": [
     {"key": "model.provider", "value": "openai-codex", "why": "ChatGPT subscription route shared with the pi workers."},
     {"key": "model.default", "value": "gpt-6.2-sol", "why": "Newest Sol model, the same family the GPT workers use."},
-    {"key": "agent.reasoning_effort", "value": "high", "why": "Dispatch plans, lane proposals and PR handling are costly to get wrong."},
+    {"key": "agent.reasoning_effort", "value": "high", "why": "Dispatch plans, change-level proposals and PR handling are costly to get wrong."},
     {"key": "agent.clarify_timeout", "value": 0, "why": "Never continue on its own while waiting for the owner's confirmation (default 90 s)."},
     {"key": "agent.disabled_toolsets", "value": ["web", "browser", "code_execution", "vision", "image_gen", "tts", "memory", "session_search", "connections", "delegation", "cronjob", "computer_use"], "why": "The Manager needs only terminal, file, skills, todo and clarify; providers run as hc panes, never Hermes subagents."},
     {"key": "terminal.backend", "value": "local", "why": "Run hc, git, gh and temporal on this host."},

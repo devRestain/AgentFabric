@@ -1,4 +1,4 @@
-"""JSON schemas and validation helpers for ProductForge SPEC_LOOP and BUILD_LOOP node outputs."""
+"""JSON schemas and validation helpers for ProductForge workflow node outputs."""
 
 from __future__ import annotations
 
@@ -31,19 +31,6 @@ _QUESTION_SCHEMA: dict[str, Any] = {
         "text": {"type": "string", "minLength": 1},
         "blocking": {"type": "boolean"},
         "raised_by": {"type": "string", "minLength": 1},
-    },
-}
-
-_ISSUE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "required": ["id", "severity", "requirement", "text", "needs_human"],
-    "additionalProperties": False,
-    "properties": {
-        "id": {"type": "string", "minLength": 1},
-        "severity": {"type": "string", "enum": ["high", "medium", "low"]},
-        "requirement": {"type": "string", "minLength": 1},
-        "text": {"type": "string", "minLength": 1},
-        "needs_human": {"type": "boolean"},
     },
 }
 
@@ -110,20 +97,6 @@ _DIRECTIVES_APPLIED_SCHEMA: dict[str, Any] = {
     },
 }
 
-_STEERING_APPLIED_SCHEMA: dict[str, Any] = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "required": ["directive", "applied", "note"],
-        "additionalProperties": False,
-        "properties": {
-            "directive": {"type": "string", "pattern": r"^S-[1-9][0-9]*/D[1-9][0-9]*$"},
-            "applied": {"type": "boolean"},
-            "note": {"type": "string", "minLength": 1},
-        },
-    },
-}
-
 _CHECK_RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["command", "exit_code"],
@@ -146,70 +119,6 @@ _AC_JUDGMENT_SCHEMA: dict[str, Any] = {
 }
 
 NODE_SCHEMAS: dict[str, dict[str, Any]] = {
-    "draft": {
-        "type": "object",
-        "required": ["summary", "files", "needs_human", "questions"],
-        "additionalProperties": False,
-        "properties": {
-            "summary": _SUMMARY_SCHEMA,
-            "files": {
-                "type": "array",
-                "items": {"type": "string", "minLength": 1},
-            },
-            "needs_human": {"type": "boolean"},
-            "questions": {"type": "array", "items": _QUESTION_SCHEMA},
-        },
-    },
-    "find_issues": {
-        "type": "object",
-        "required": ["summary", "issues"],
-        "additionalProperties": False,
-        "properties": {
-            "summary": _SUMMARY_SCHEMA,
-            "issues": {"type": "array", "items": _ISSUE_SCHEMA},
-        },
-    },
-    "revise": {
-        "type": "object",
-        "required": ["summary", "files", "addressed", "needs_human", "questions"],
-        "additionalProperties": False,
-        "properties": {
-            "summary": _SUMMARY_SCHEMA,
-            "files": {
-                "type": "array",
-                "items": {"type": "string", "minLength": 1},
-            },
-            "addressed": {
-                "type": "array",
-                "items": {"type": "string", "minLength": 1},
-            },
-            "needs_human": {"type": "boolean"},
-            "questions": {"type": "array", "items": _QUESTION_SCHEMA},
-        },
-    },
-    "review": {
-        "type": "object",
-        "required": ["summary", "verdict", "findings", "needs_human"],
-        "additionalProperties": False,
-        "properties": {
-            "summary": _SUMMARY_SCHEMA,
-            "verdict": {"type": "string", "enum": ["pass", "fail"]},
-            "findings": {"type": "array", "items": _FINDING_SCHEMA},
-            "needs_human": {"type": "boolean"},
-            "questions": {"type": "array", "items": _QUESTION_SCHEMA},
-        },
-    },
-    "macro_review": {
-        "type": "object",
-        "required": ["summary", "verdict", "digest", "findings"],
-        "additionalProperties": False,
-        "properties": {
-            "summary": _SUMMARY_SCHEMA,
-            "verdict": {"type": "string", "enum": ["pass", "fail"]},
-            "digest": {"type": "string", "pattern": _DIGEST_RE},
-            "findings": {"type": "array", "items": _FINDING_SCHEMA},
-        },
-    },
     "worker": {
         "type": "object",
         "required": ["summary", "commits", "checks", "needs_spec", "questions"],
@@ -278,22 +187,6 @@ NODE_SCHEMAS: dict[str, dict[str, Any]] = {
 
 # Empty steering evidence remains compatible with older rounds without records.
 # Activities require complete evidence whenever steering directives exist.
-NODE_SCHEMAS["review"]["properties"]["steering_applied"] = _STEERING_APPLIED_SCHEMA
-NODE_SCHEMAS["apply_change"] = {
-    **NODE_SCHEMAS["draft"],
-    "properties": dict(NODE_SCHEMAS["draft"]["properties"]),
-}
-NODE_SCHEMAS["change_review"] = {
-    **NODE_SCHEMAS["review"],
-    "required": [*NODE_SCHEMAS["review"]["required"], "digest"],
-    "properties": {
-        **NODE_SCHEMAS["review"]["properties"],
-        "digest": {"type": "string", "pattern": _DIGEST_RE},
-    },
-}
-
-# --- Revision 2 spec node schemas ---
-
 NODE_SCHEMAS["outline"] = {
     "type": "object",
     "required": [
@@ -464,39 +357,18 @@ def validate_node_result(
     if not re.search(r"[가-힣]", summary):
         raise ValueError("summary must contain Korean (한국어) plain prose with at least one Hangul syllable")
 
-    if (
-        schema_name in (
-            "draft",
-            "revise",
-            "apply_change",
-            "outline",
-            "detail",
-            "feature_revise",
-            "fix",
-            "feature_review",
-        )
-        and data.get("needs_human")
-        and not data.get("questions")
-    ):
-        raise ValueError(
-            f"{node}: needs_human is true, so questions must contain at least one question"
-        )
-
     # A revision 2 stop must leave an open blocking question, or the mode derived from the
     # records would start the next cycle instead of the owner interview.
-    if (
-        schema_name in ("outline", "detail", "feature_revise", "fix", "feature_review")
-        and data.get("needs_human")
-        and not any(item["blocking"] for item in data["questions"])
-    ):
-        raise ValueError(
-            f"{node}: needs_human is true, so at least one question must have blocking: true"
-        )
-
-    if schema_name in ("review", "change_review") and any(
-        not item["applied"] for item in data.get("steering_applied", [])
-    ):
-        data = {**data, "verdict": "fail"}
+    if schema_name in ("outline", "detail", "feature_revise", "fix", "feature_review") and data.get("needs_human"):
+        questions = data["questions"]
+        if not questions:
+            raise ValueError(
+                f"{node}: needs_human is true, so questions must contain at least one question"
+            )
+        if not any(item["blocking"] for item in questions):
+            raise ValueError(
+                f"{node}: needs_human is true, so at least one question must have blocking: true"
+            )
 
     if schema_name in ("worker", "integrate", "build_review", "eval_review"):
         if data.get("needs_spec") and not data.get("questions"):
@@ -523,7 +395,7 @@ def validate_node_result(
                 raise ValueError(f"{node}: duplicate judgment for {ac_id}")
             seen_acs.add(ac_id)
 
-    if schema_name in ("macro_review", "change_review", "integrated_review") and expected_digest is not None:
+    if schema_name == "integrated_review" and expected_digest is not None:
         if data["digest"] != expected_digest:
             raise ValueError(
                 f"{node} digest mismatch: expected {expected_digest!r}, got {data['digest']!r}"
@@ -533,7 +405,7 @@ def validate_node_result(
 
 
 _WRITER_SCHEMAS = frozenset(
-    {"draft", "revise", "apply_change", "outline", "detail", "feature_revise", "fix"}
+    {"outline", "detail", "feature_revise", "fix"}
 )
 
 
@@ -551,7 +423,7 @@ def _validate_writer_files(
     spec_root = (wt_resolved / project / "spec").resolve()
     features_root = (spec_root / "features").resolve()
     files = data.get("files", [])
-    if schema_name in ("draft", "outline") and not data.get("needs_human") and not files:
+    if schema_name == "outline" and not data.get("needs_human") and not files:
         raise ValueError(
             f"{schema_name} must list at least one written spec file under {project}/spec/"
         )
@@ -584,15 +456,9 @@ def _validate_writer_files(
             try:
                 resolved.relative_to(spec_root)
             except ValueError as exc:
-                change_root = (wt_resolved / project / "changes").resolve()
-                if not (
-                    schema_name == "apply_change"
-                    and resolved.parent == change_root
-                    and re.fullmatch(r"CR-[1-9][0-9]*\.md", resolved.name)
-                ):
-                    raise ValueError(
-                        f"Writer file {raw_file!r} is outside allowed directory {project}/spec/"
-                    ) from exc
+                raise ValueError(
+                    f"Writer file {raw_file!r} is outside allowed directory {project}/spec/"
+                ) from exc
         if not resolved.is_file():
             raise ValueError(f"Declared spec file does not exist: {raw_file!r}")
         if not resolved.read_text(encoding="utf-8").strip():

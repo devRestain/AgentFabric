@@ -1,4 +1,4 @@
-"""Pure data models and constants for ProductForge SPEC_LOOP and BUILD_LOOP workflows."""
+"""Pure data models and constants for ProductForge workflows."""
 
 from __future__ import annotations
 
@@ -6,44 +6,8 @@ from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
 OPERATION_ID = "productforge"
-SPEC_ROUND_GRAPH_NAME = "spec_round"
 BUILD_SEGMENT_GRAPH_NAME = "build_segment"
 SPEC_FEATURE_GRAPH_NAME = "spec_feature"
-
-
-@dataclass
-class SpecRoundInput:
-    """Workflow input for SpecRoundWorkflow."""
-
-    project: str
-    task: str
-    worktree: str
-    brief: str
-    requirements: list[str] = field(default_factory=list)
-    budget: int = 2
-    level: int = 2
-
-
-@dataclass
-class SpecMacroReviewInput:
-    """Workflow input for SpecMacroReviewWorkflow."""
-
-    project: str
-    worktree: str
-    open_high_issues: int = 0
-    focus: list[str] = field(default_factory=list)
-
-
-@dataclass
-class CommitSpecInput:
-    """Activity input for committing <project>/spec changes after a writer node."""
-
-    worktree: str
-    project: str
-    node: str
-    round: int
-    level_record: dict[str, Any] | None = None
-    change: str = ""
 
 
 @dataclass
@@ -52,49 +16,6 @@ class SpecSnapshotInput:
 
     worktree: str
     project: str
-
-
-@dataclass
-class MacroReviewActivityInput:
-    """Activity input for running the interactive spec_macro_review pane."""
-
-    workflow_id: str
-    project: str
-    worktree: str
-    digest: str
-    commit: str
-    open_high_issues: int = 0
-    focus: list[str] = field(default_factory=list)
-
-
-@dataclass
-class SpecChangeInput:
-    """One confirmed lane-1 delta, with one write and one review."""
-
-    project: str
-    change: str
-    worktree: str
-    budget: int = 1
-
-
-@dataclass
-class ChangeActivityInput:
-    workflow_id: str
-    project: str
-    change: str
-    worktree: str
-    digest: str = ""
-    commit: str = ""
-
-
-@dataclass
-class ReadinessGateInput:
-    """Activity input for running productforge.gate.check."""
-
-    worktree: str
-    project: str
-    open_high_issues: int
-    macro: dict[str, Any] | None
 
 
 @dataclass
@@ -116,33 +37,6 @@ class NotifyInput:
     summary: str = ""
     # Feature id for revision 2 per-feature Discord threads; "" = main channel.
     thread: str = ""
-
-
-class SpecRoundState(TypedDict):
-    """LangGraph StateGraph state for spec_round."""
-
-    workflow_id: str
-    project: str
-    task: str
-    worktree: str
-    brief: str
-    requirements: list[str]
-    level: int
-    budget: int
-    round: int
-    status: str
-    commit: str
-    files: list[str]
-    issues: list[dict[str, Any]]
-    addressed: list[str]
-    findings: list[dict[str, Any]]
-    open_high_issues: int
-    verdict: str
-    needs_human: bool
-    questions: list[dict[str, Any]]
-    summary: str
-    results_dir: str
-    node_log: list[dict[str, Any]]
 
 
 @dataclass

@@ -106,11 +106,6 @@ def _ordinary_text(path: Path) -> str:
         raise ValueError(f"{path.name}: must be UTF-8") from None
 
 
-def _front_matter(path: Path, required: set[str],
-                  optional: frozenset[str] = frozenset()) -> tuple[dict, str]:
-    return _front_matter_text(Path(path).name, _ordinary_text(path), required, optional)
-
-
 def _enum(fields: dict, key: str, choices: set[str]) -> str:
     # Same scalar grammar as gate.py: a JSON-quoted value equals its unquoted text.
     fields[key] = _text_scalar(fields[key])
@@ -708,7 +703,12 @@ def _digest_or_empty(value: object, where: str) -> None:
 
 
 def _validate_cycle(record: object) -> dict:
-    record = _mapping(record, _CYCLE_KEYS, "record")
+    optional_commit = ("final_commit",) if isinstance(record, dict) and "final_commit" in record else ()
+    record = _mapping(record, _CYCLE_KEYS + optional_commit, "record")
+    if "final_commit" in record:
+        _require(isinstance(record["final_commit"], str)
+                 and bool(re.fullmatch(r"[0-9a-f]{40}", record["final_commit"])),
+                 "final_commit must be 40 lowercase hex digits")
     _require(type(record["cycle"]) is int and record["cycle"] >= 1, "cycle must be a positive integer")
     validate_workflow_id(record["workflow_id"])
     _require(isinstance(record["base_commit"], str)
@@ -798,8 +798,10 @@ def render_cycle_record(record: dict, *, date: str) -> str:
              "date": _utc(date), "digest": record["integrated"]["digest"]}
     header = "".join(
         f"{key}: {front[key] if key == 'cycle' else _scalar(front[key])}\n" for key in _CYCLE_FRONT)
-    body = json.dumps({key: record[key] for key in _CYCLE_KEYS}, ensure_ascii=False, indent=2,
-                      allow_nan=False)
+    body = json.dumps(
+        {key: record[key] for key in (*_CYCLE_KEYS, "final_commit") if key in record},
+        ensure_ascii=False, indent=2, allow_nan=False,
+    )
     return f"---\n{header}---\n## 요약\n{_cycle_overview(record)}\n{_CYCLE_MARKER}{body}\n```\n"
 
 
