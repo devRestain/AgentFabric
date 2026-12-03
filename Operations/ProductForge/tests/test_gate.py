@@ -5,7 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from productforge.gate import check, spec_digest
+from productforge.gate import check, check_v2, spec_digest
+from test_specs import make_project, question, replace, write
 
 
 VALID_SPEC = """# Example
@@ -300,6 +301,90 @@ Where should documents be saved?
         self.assertEqual(first, self.run_gate(macro=None))
         after = {path.relative_to(self.project): path.read_bytes() for path in self.project.rglob("*") if path.is_file()}
         self.assertEqual(before, after)
+
+
+class GateV2Tests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.project = make_project(self.root)
+
+    def run_gate(self, **changes):
+        arguments = {
+            "integrated": {"verdict": "pass", "digest": spec_digest(self.project), "findings": []},
+            "feature_results": {"search": "pass", "save-note": "pass"},
+            "open_high_issues": 0, "outline_approved": True, **changes,
+        }
+        return check_v2(self.project, **arguments)
+
+    def assert_failure(self, fragment, **changes):
+        result = self.run_gate(**changes)
+        self.assertIs(result["ready"], False, result)
+        self.assertTrue(any(fragment in failure for failure in result["failures"]), result)
+        return result
+
+    def test_ready(self):
+        self.assertEqual(self.run_gate(), {"ready": True, "failures": [], "digest": spec_digest(self.project)})
+
+    def test_open_blocking_and_malformed_questions(self):
+        question(self.project)
+        self.assert_failure("open blocking question")
+        question(self.project, blocking="false")
+        self.assertTrue(self.run_gate()["ready"])
+        question(self.project, status="closed")
+        self.assert_failure("status must be")
+
+    def test_criteria_and_verify(self):
+        replace(self.project, "spec/features/search.md", "  - Verify: 목록 길이가 0입니다.", "")
+        self.assert_failure("AC-101-1: missing non-empty Verify")
+        replace(self.project, "spec/features/search.md", "- AC-101-1: 없으면 빈 목록이 나옵니다.", "")
+        self.assert_failure("REQ-101: no acceptance criteria")
+
+    def test_every_feature_must_pass(self):
+        self.assert_failure("feature save-note: not passed (no result)", feature_results={"search": "pass"})
+        self.assert_failure("feature search: not passed (conflict)",
+                            feature_results={"search": "conflict", "save-note": "pass"})
+        self.assert_failure("feature results", feature_results=None)
+        self.assertTrue(self.run_gate(feature_results={"search": "pass", "save-note": "pass",
+                                                       "retired": "conflict"})["ready"])
+
+    def test_open_high_issues(self):
+        self.assert_failure("2 open high-severity", open_high_issues=2)
+        for value in (-1, True, None):
+            self.assert_failure("non-negative integer", open_high_issues=value)
+
+    def test_integrated_review_pins_current_digest(self):
+        digest = spec_digest(self.project)
+        self.assert_failure("integrated review is missing", integrated=None)
+        self.assert_failure("verdict must be pass", integrated={"verdict": "skipped", "digest": digest})
+        self.assert_failure("digest does not match", integrated={"verdict": "pass", "digest": ""})
+        write(self.project, "spec/features/search.md",
+              (self.project / "spec/features/search.md").read_text() + "\n추가 설명\n")
+        self.assert_failure("digest does not match", integrated={"verdict": "pass", "digest": digest})
+
+    def test_structure_and_outline_approval(self):
+        for value in (False, None, "yes"):
+            self.assert_failure("outline_approve", outline_approved=value)
+        replace(self.project, "spec/features/search.md", "save-note.md", "gone.md")
+        self.assert_failure("broken link")
+        replace(self.project, "spec/features/search.md", "## REQ-101:", "## REQ-250:")
+        self.assert_failure("outside the band")
+        write(self.project, "spec/orphan.md", "# 고아\n")
+        self.assert_failure("not reachable")
+
+    def test_missing_inputs_fail_closed(self):
+        (self.project / "spec/index.md").unlink()
+        self.assert_failure("spec/index.md: missing")
+        self.assert_failure("valid feature map")
+        result = check_v2(self.root / "absent", integrated={"verdict": "pass", "digest": ""},
+                          feature_results={}, open_high_issues=0, outline_approved=True)
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["digest"], "")
+        (self.root / "linked").symlink_to(self.project)
+        result = check_v2(self.root / "linked", integrated=None, feature_results={},
+                          open_high_issues=0, outline_approved=True)
+        self.assertTrue(any("symbolic link" in failure for failure in result["failures"]))
 
 
 if __name__ == "__main__":

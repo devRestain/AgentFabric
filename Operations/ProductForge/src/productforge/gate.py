@@ -1,7 +1,9 @@
 """Read-only specification readiness checks (ProductForge SPEC section 6).
 
-Only the documented Markdown and flat question front matter are accepted. A
-format that could conceal a requirement or blocking question fails closed.
+check_v2 implements the revision 2 conditions; check is the revision 1 gate that
+the running workflows still use. Only the documented Markdown and flat question
+front matter are accepted. A format that could conceal a requirement or blocking
+question fails closed.
 """
 
 from __future__ import annotations
@@ -250,3 +252,65 @@ def check(specs_root: Path, project: str, *, open_high_issues: int,
         if digest is None or macro.get("digest") != digest:
             failures.append("macro review digest does not match current spec digest")
     return {"ready": not failures, "failures": failures}
+
+
+def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
+             open_high_issues: int, outline_approved: bool) -> dict:
+    """Return {ready, failures, digest} for the five revision 2 readiness conditions.
+
+    Missing/malformed inputs fail closed. Requirement, structure and digest
+    checks share one in-memory spec/ snapshot; digest is "" when unreadable.
+    """
+    # specs builds on this module's grammar, so it is imported at call time.
+    from productforge import specs
+
+    project_dir = Path(project_dir)
+    failures: list[str] = []
+    digest = ""
+    features: list[str] | None = None
+    if project_dir.is_symlink():
+        failures.append(f"{project_dir.name}: project directory must not be a symbolic link")
+    else:
+        try:
+            files = _files(project_dir / "spec")
+        except (OSError, ValueError) as error:
+            failures.append(f"spec/: {error}")
+        else:
+            digest = _digest(files)
+            _check_specs(files, failures)
+            failures.extend(specs._outline_failures(files))
+            try:
+                index = specs._parse_index_text(dict(files)["index.md"].decode("utf-8"))
+                features = [feature["id"] for feature in index["features"]]
+            except (KeyError, ValueError):
+                pass  # already reported by the structure checks
+        questions = project_dir / "questions"
+        if questions.exists() or questions.is_symlink():
+            try:
+                for name, content in _files(questions):
+                    _check_question(name, content, failures)
+            except (OSError, ValueError) as error:
+                failures.append(f"questions/: {error}")
+    if features is None:
+        failures.append("feature results cannot be matched without a valid feature map")
+    elif not isinstance(feature_results, dict):
+        failures.append("feature results are missing or invalid")
+    else:
+        for feature in features:
+            if feature_results.get(feature) != "pass":
+                failures.append(f"feature {feature}: not passed ({feature_results.get(feature, 'no result')})")
+    if type(open_high_issues) is not int or open_high_issues < 0:
+        failures.append("open_high_issues must be a non-negative integer")
+    elif open_high_issues:
+        failures.append(f"{open_high_issues} open high-severity issue(s)")
+    if not isinstance(integrated, dict):
+        failures.append("integrated review is missing or invalid")
+    else:
+        if integrated.get("verdict") != "pass":
+            failures.append("integrated review verdict must be pass")
+        if not digest or integrated.get("digest") != digest:
+            failures.append("integrated review digest does not match current spec digest")
+    if outline_approved is not True:
+        failures.append("current outline has no confirmed outline_approve direction")
+    failures = list(dict.fromkeys(failures))
+    return {"ready": not failures, "failures": failures, "digest": digest}
