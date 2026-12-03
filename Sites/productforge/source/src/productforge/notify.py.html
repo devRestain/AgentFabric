@@ -4,14 +4,25 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/notify.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>74eb6c116505063a36e7d3ed700fd0c12238205f5845c82fb86da819d4950f55</code></p><pre><code>&quot;&quot;&quot;Standalone notice outbox and Host Discord notify delivery for ProductForge.&quot;&quot;&quot;
+<p>SHA-256 <code>05555537c8e432a546f8980bb05baa74f1a3295a3d73938404b0f74683fd5a81</code></p><pre><code>&quot;&quot;&quot;Standalone notice outbox and Host Discord notify delivery for ProductForge.
+
+Manager notices that no workflow emits (spec PR, park, resume) use the same path:
+`python -m productforge.notify event --project &lt;p&gt; --node pr|park|resume --status &lt;s&gt;
+--notice-id &lt;stable id&gt; [--link &lt;url&gt;] [--summary &lt;ko text&gt;]`. It prints the outcome
+record and exits 0 (delivered or muted), 1 (not delivered or unconfigured),
+2 (usage) or 3 (unknown outcome; rerun with the same notice id).
+&quot;&quot;&quot;
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -20,16 +31,33 @@ from operationkit import notify as ok_notify
 from temporalio import activity
 
 from productforge.config import (
+    PROJECT_ID_RE,
     notify_route_path,
     notify_runtime_dir,
+    notify_threads_path,
     outbox_path,
+    validate_project_id,
 )
 from productforge.models import OPERATION_ID, NotifyInput
-from productforge.notice_templates import is_muted, render
+from productforge.notice_templates import (
+    is_muted,
+    render,
+    render_thread_name,
+    render_thread_starter,
+)
 
 logger = logging.getLogger(&quot;productforge.notify&quot;)
 
 NOTIFY_SUBPROCESS_TIMEOUT_SECS = 20.0
+# All Host calls of one delivery share this budget so a first feature notice (starter,
+# thread, notice) still returns inside the workflow&#x27;s 30 s Activity timeout.
+NOTIFY_DELIVERY_BUDGET_SECS = 25.0
+NOTIFY_MIN_CALL_SECS = 1.0
+MANAGER_NODES = (&quot;pr&quot;, &quot;park&quot;, &quot;resume&quot;)
+MANAGER_WORKFLOW_ID = &quot;manager&quot;
+# Outbox identities owned by feature thread creation; a Manager notice must not take them.
+RESERVED_NOTICE_PREFIXES = (&quot;thread-start:&quot;, &quot;thread-create:&quot;)
+EVENT_EXIT_CODES = {&quot;delivered&quot;: 0, &quot;muted&quot;: 0, &quot;not_delivered&quot;: 1, &quot;unconfigured&quot;: 1, &quot;unknown&quot;: 3}
 
 
 def _utc_now() -&gt; str:
@@ -117,6 +145,215 @@ def _parse_receipt_fields(stdout: bytes) -&gt; dict[str, Any]:
     }
 
 
+async def _run_host(argv: list[str], data: bytes, deadline: float, timeout: float) -&gt; tuple[int, bytes, bytes]:
+    &quot;&quot;&quot;Run Host notify.py once within the delivery deadline; never leaves it running.&quot;&quot;&quot;
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(
+            proc.communicate(input=data),
+            timeout=min(timeout, deadline - asyncio.get_running_loop().time()),
+        )
+    finally:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+    return proc.returncode if proc.returncode is not None else -1, stdout_b, stderr_b
+
+
+def _has_time(deadline: float) -&gt; bool:
+    return deadline - asyncio.get_running_loop().time() &gt;= NOTIFY_MIN_CALL_SECS
+
+
+def _stderr_note(stderr_b: bytes) -&gt; str:
+    return stderr_b.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;).strip()[:240]
+
+
+async def _send(argv: list[str], text: str, deadline: float, timeout: float) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;One Host `send`; return the outcome fields of its outbox record.&quot;&quot;&quot;
+    if not _has_time(deadline):
+        return {&quot;outcome&quot;: &quot;not_delivered&quot;, &quot;error&quot;: &quot;delivery time budget exhausted&quot;, &quot;message_id&quot;: None}
+    try:
+        rc, stdout_b, stderr_b = await _run_host(argv, text.encode(&quot;utf-8&quot;), deadline, timeout)
+    except (OSError, TimeoutError) as exc:
+        return {&quot;outcome&quot;: &quot;unknown&quot;, &quot;error&quot;: str(exc)[:240] or type(exc).__name__, &quot;message_id&quot;: None}
+    classified = ok_notify.classify(rc, stdout_b)
+    receipt = _parse_receipt_fields(stdout_b)
+    stderr_note = _stderr_note(stderr_b)
+    return {
+        &quot;outcome&quot;: classified,
+        &quot;returncode&quot;: rc,
+        &quot;message_id&quot;: receipt.get(&quot;message_id&quot;),
+        &quot;http_status&quot;: receipt.get(&quot;http_status&quot;),
+        &quot;error&quot;: receipt.get(&quot;error&quot;) or (stderr_note if classified != &quot;delivered&quot; and stderr_note else None),
+        &quot;retry_after&quot;: receipt.get(&quot;retry_after&quot;),
+    }
+
+
+async def _create_thread(argv: list[str], deadline: float, timeout: float) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;One Host `thread`; outcome is created, existing, not_created or unknown.&quot;&quot;&quot;
+    if not _has_time(deadline):
+        return {&quot;outcome&quot;: &quot;not_created&quot;, &quot;error&quot;: &quot;delivery time budget exhausted&quot;, &quot;thread_id&quot;: None}
+    try:
+        rc, stdout_b, stderr_b = await _run_host(argv, b&quot;&quot;, deadline, timeout)
+    except (OSError, TimeoutError) as exc:
+        return {&quot;outcome&quot;: &quot;unknown&quot;, &quot;error&quot;: str(exc)[:240] or type(exc).__name__, &quot;thread_id&quot;: None}
+    classified, thread_id = ok_notify.classify_thread(rc, stdout_b)
+    receipt = _parse_receipt_fields(stdout_b)
+    return {
+        &quot;outcome&quot;: classified,
+        &quot;returncode&quot;: rc,
+        &quot;thread_id&quot;: thread_id,
+        &quot;http_status&quot;: receipt.get(&quot;http_status&quot;),
+        &quot;error&quot;: receipt.get(&quot;error&quot;) or (None if thread_id else _stderr_note(stderr_b) or None),
+        &quot;retry_after&quot;: receipt.get(&quot;retry_after&quot;),
+    }
+
+
+def _load_threads(path: Path) -&gt; tuple[dict[str, Any] | None, str | None]:
+    &quot;&quot;&quot;Read notify-threads.json -&gt; (mapping, error_reason); a missing file is empty.&quot;&quot;&quot;
+    if path.is_symlink():
+        return None, &quot;notify thread map is a symlink&quot;
+    try:
+        data = json.loads(path.read_text(encoding=&quot;utf-8&quot;))
+    except FileNotFoundError:
+        return {}, None
+    except (OSError, ValueError) as exc:
+        return None, f&quot;invalid notify thread map: {exc}&quot;
+    if not isinstance(data, dict):
+        return None, &quot;notify thread map must be a JSON object&quot;
+    return data, None
+
+
+def _mapped_thread(threads: dict[str, Any], key: str) -&gt; tuple[str | None, str | None]:
+    if key not in threads:
+        return None, None
+    entry = threads[key]
+    thread_id = entry.get(&quot;thread&quot;) if isinstance(entry, dict) else None
+    if not isinstance(thread_id, str) or not ok_notify.CHANNEL_ID_RE.fullmatch(thread_id):
+        return None, f&quot;notify thread map entry {key} lacks a numeric &#x27;thread&#x27;&quot;
+    return thread_id, None
+
+
+def _write_private_json(path: Path, data: dict[str, Any]) -&gt; None:
+    &quot;&quot;&quot;Atomically replace path with a 0600 JSON file.&quot;&quot;&quot;
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f&quot;.{path.name}.&quot;, suffix=&quot;.tmp&quot;)
+    try:
+        with os.fdopen(fd, &quot;w&quot;, encoding=&quot;utf-8&quot;) as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            fh.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + &quot;\n&quot;)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temp_name, path)
+    finally:
+        Path(temp_name).unlink(missing_ok=True)
+
+
+async def _feature_thread(
+    notice: NotifyInput,
+    *,
+    root: Path | None,
+    channel: str,
+    python: str,
+    deadline: float,
+    timeout: float,
+    attempt: int,
+) -&gt; tuple[str | None, str, str]:
+    &quot;&quot;&quot;Resolve the (project, feature) thread, creating it once.
+
+    Returns (thread_id, &quot;&quot;, &quot;&quot;) or (None, notice outcome, reason). Each call makes at
+    most one starter send and one thread request. A later call reconciles through the
+    same stable identities: a delivered starter is read back from the outbox, an
+    unconfirmed one is sent again with the same idempotency key, and the Host returns
+    the existing thread of an already threaded message.
+    &quot;&quot;&quot;
+    feature = notice.thread
+    try:
+        project = validate_project_id(notice.project)
+    except ValueError as exc:
+        return None, &quot;unconfigured&quot;, str(exc)
+    if not PROJECT_ID_RE.fullmatch(feature):
+        return None, &quot;unconfigured&quot;, f&quot;invalid feature id for thread routing: {feature!r}&quot;
+
+    key = f&quot;{project}/{feature}&quot;
+    threads_file = notify_threads_path(root)
+    threads, error = _load_threads(threads_file)
+    if threads is not None:
+        thread_id, error = _mapped_thread(threads, key)
+        if thread_id is not None:
+            return thread_id, &quot;&quot;, &quot;&quot;
+    if error is not None:
+        return None, &quot;unconfigured&quot;, error
+
+    outbox = outbox_path(root)
+    runtime_dir = notify_runtime_dir(root)
+
+    def record(kind: str, op_id: str, **fields: Any) -&gt; None:
+        _append_outbox(outbox, {
+            &quot;kind&quot;: kind,
+            &quot;notice_id&quot;: op_id,
+            &quot;workflow_id&quot;: notice.workflow_id,
+            &quot;project&quot;: project,
+            &quot;thread&quot;: feature,
+            &quot;channel&quot;: channel,
+            **fields,
+            &quot;attempt&quot;: attempt,
+            &quot;ts&quot;: _utc_now(),
+        })
+
+    starter_id = f&quot;thread-start:{project}:{feature}&quot;
+    prior = _find_delivered_outcome(outbox, starter_id)
+    if prior is not None and prior.get(&quot;channel&quot;) == channel:
+        message_id = prior.get(&quot;message_id&quot;)
+    else:
+        text = render_thread_starter(project, feature)
+        try:
+            argv = ok_notify.notice_argv(
+                runtime_dir=runtime_dir, operation=OPERATION_ID, channel=channel,
+                key=starter_id, python=python,
+            )
+        except ValueError as exc:
+            return None, &quot;unconfigured&quot;, str(exc)
+        record(&quot;intent&quot;, starter_id, text=text)
+        sent = await _send(argv, text, deadline, timeout)
+        record(&quot;outcome&quot;, starter_id, **sent)
+        if sent[&quot;outcome&quot;] != &quot;delivered&quot;:
+            return None, &quot;not_delivered&quot;, f&quot;feature thread starter outcome: {sent[&#x27;outcome&#x27;]}&quot;
+        message_id = sent[&quot;message_id&quot;]
+
+    create_id = f&quot;thread-create:{project}:{feature}&quot;
+    name = render_thread_name(project, feature)
+    try:
+        argv = ok_notify.thread_argv(
+            runtime_dir, OPERATION_ID, channel, message_id, name, python=python,
+        )
+    except ValueError as exc:
+        return None, &quot;unconfigured&quot;, str(exc)
+    record(&quot;intent&quot;, create_id, message_id=message_id, name=name)
+    created = await _create_thread(argv, deadline, timeout)
+    record(&quot;outcome&quot;, create_id, message_id=message_id, **created)
+    thread_id = created[&quot;thread_id&quot;]
+    if thread_id is None:
+        return None, &quot;not_delivered&quot;, f&quot;feature thread creation outcome: {created[&#x27;outcome&#x27;]}&quot;
+
+    # Re-read and replace without awaiting, so concurrent features keep their entries.
+    threads, error = _load_threads(threads_file)
+    if threads is None:
+        return None, &quot;unconfigured&quot;, str(error)
+    threads[key] = {&quot;thread&quot;: thread_id, &quot;starter&quot;: message_id}
+    try:
+        _write_private_json(threads_file, threads)
+    except OSError as exc:
+        return None, &quot;not_delivered&quot;, f&quot;feature thread map not persisted: {exc}&quot;[:240]
+    return thread_id, &quot;&quot;, &quot;&quot;
+
+
 async def deliver_notice(
     notice: NotifyInput,
     *,
@@ -126,10 +363,13 @@ async def deliver_notice(
 ) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Append intent and outcome to outbox.jsonl and deliver via Host notify.py.
 
-    A missing route file or Host notify runtime records `unconfigured` and never
-    raises. A previously delivered notice_id is deduplicated without resending.
+    A notice with `thread` set goes to that (project, feature) Discord thread, which
+    is created on first use; it never falls back to the main channel. A missing route
+    file or Host notify runtime records `unconfigured` and never raises. A previously
+    delivered notice_id is deduplicated without resending.
     &quot;&quot;&quot;
     attempt = _activity_attempt()
+    deadline = asyncio.get_running_loop().time() + NOTIFY_DELIVERY_BUDGET_SECS
     outbox = outbox_path(root)
     route_file = notify_route_path(root)
     runtime_dir = notify_runtime_dir(root)
@@ -155,6 +395,7 @@ async def deliver_notice(
         &quot;workflow_id&quot;: notice.workflow_id,
         &quot;project&quot;: notice.project,
         &quot;task&quot;: notice.task,
+        &quot;thread&quot;: notice.thread,
         &quot;facts&quot;: notice.facts,
         &quot;node&quot;: notice.node,
         &quot;round&quot;: notice.round,
@@ -169,111 +410,115 @@ async def deliver_notice(
     }
     _append_outbox(outbox, intent_record)
 
-    if muted:
-        muted_record: dict[str, Any] = {
-            &quot;kind&quot;: &quot;outcome&quot;,
-            &quot;notice_id&quot;: notice.notice_id,
-            &quot;workflow_id&quot;: notice.workflow_id,
-            &quot;outcome&quot;: &quot;muted&quot;,
-            &quot;reason&quot;: &quot;event listed under muted in the notice templates&quot;,
-            &quot;message_id&quot;: None,
-            &quot;attempt&quot;: attempt,
-            &quot;ts&quot;: _utc_now(),
-        }
-        _append_outbox(outbox, muted_record)
-        return muted_record
-
-    channel, route_err = _load_route_channel(route_file)
-    notify_script = runtime_dir / &quot;notify.py&quot;
-    if route_err is not None or notify_script.is_symlink() or not notify_script.is_file():
-        reason = route_err or f&quot;notify runtime missing: {notify_script}&quot;
+    def finish(**fields: Any) -&gt; dict[str, Any]:
         outcome_record: dict[str, Any] = {
             &quot;kind&quot;: &quot;outcome&quot;,
             &quot;notice_id&quot;: notice.notice_id,
             &quot;workflow_id&quot;: notice.workflow_id,
-            &quot;outcome&quot;: &quot;unconfigured&quot;,
-            &quot;reason&quot;: reason,
             &quot;message_id&quot;: None,
+            **fields,
             &quot;attempt&quot;: attempt,
             &quot;ts&quot;: _utc_now(),
         }
         _append_outbox(outbox, outcome_record)
-        logger.info(&quot;notify unconfigured notice_id=%s reason=%s&quot;, notice.notice_id, reason)
+        logger.info(
+            &quot;notify completed notice_id=%s outcome=%s attempt=%d&quot;,
+            notice.notice_id,
+            outcome_record[&quot;outcome&quot;],
+            attempt,
+        )
         return outcome_record
+
+    if muted:
+        return finish(outcome=&quot;muted&quot;, reason=&quot;event listed under muted in the notice templates&quot;)
+
+    channel, route_err = _load_route_channel(route_file)
+    notify_script = runtime_dir / &quot;notify.py&quot;
+    if route_err is not None or notify_script.is_symlink() or not notify_script.is_file():
+        return finish(outcome=&quot;unconfigured&quot;, reason=route_err or f&quot;notify runtime missing: {notify_script}&quot;)
+
+    target = channel
+    if notice.thread:
+        target, outcome, reason = await _feature_thread(
+            notice, root=root, channel=channel, python=python,
+            deadline=deadline, timeout=timeout, attempt=attempt,
+        )
+        if target is None:
+            return finish(outcome=outcome, reason=reason)
 
     try:
         argv = ok_notify.notice_argv(
             runtime_dir=runtime_dir,
             operation=OPERATION_ID,
-            channel=channel,
+            channel=target,
             key=notice.notice_id,
             python=python,
         )
     except ValueError as exc:
-        outcome_record = {
-            &quot;kind&quot;: &quot;outcome&quot;,
-            &quot;notice_id&quot;: notice.notice_id,
-            &quot;workflow_id&quot;: notice.workflow_id,
-            &quot;outcome&quot;: &quot;unconfigured&quot;,
-            &quot;reason&quot;: str(exc),
-            &quot;message_id&quot;: None,
-            &quot;attempt&quot;: attempt,
-            &quot;ts&quot;: _utc_now(),
-        }
-        _append_outbox(outbox, outcome_record)
-        return outcome_record
+        return finish(outcome=&quot;unconfigured&quot;, reason=str(exc))
 
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout_b, stderr_b = await asyncio.wait_for(
-            proc.communicate(input=rendered.encode(&quot;utf-8&quot;)),
-            timeout=timeout,
-        )
-        rc = proc.returncode if proc.returncode is not None else -1
-        classified = ok_notify.classify(rc, stdout_b)
-        receipt = _parse_receipt_fields(stdout_b)
-        stderr_note = stderr_b.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;).strip()[:240]
-        outcome_record = {
-            &quot;kind&quot;: &quot;outcome&quot;,
-            &quot;notice_id&quot;: notice.notice_id,
-            &quot;workflow_id&quot;: notice.workflow_id,
-            &quot;outcome&quot;: classified,
-            &quot;returncode&quot;: rc,
-            &quot;message_id&quot;: receipt.get(&quot;message_id&quot;),
-            &quot;http_status&quot;: receipt.get(&quot;http_status&quot;),
-            &quot;error&quot;: receipt.get(&quot;error&quot;) or (stderr_note if classified != &quot;delivered&quot; and stderr_note else None),
-            &quot;retry_after&quot;: receipt.get(&quot;retry_after&quot;),
-            &quot;attempt&quot;: attempt,
-            &quot;ts&quot;: _utc_now(),
-        }
-    except (OSError, TimeoutError) as exc:
-        outcome_record = {
-            &quot;kind&quot;: &quot;outcome&quot;,
-            &quot;notice_id&quot;: notice.notice_id,
-            &quot;workflow_id&quot;: notice.workflow_id,
-            &quot;outcome&quot;: &quot;unknown&quot;,
-            &quot;error&quot;: str(exc)[:240],
-            &quot;message_id&quot;: None,
-            &quot;attempt&quot;: attempt,
-            &quot;ts&quot;: _utc_now(),
-        }
-
-    _append_outbox(outbox, outcome_record)
-    logger.info(
-        &quot;notify completed notice_id=%s outcome=%s attempt=%d&quot;,
-        notice.notice_id,
-        outcome_record[&quot;outcome&quot;],
-        attempt,
-    )
-    return outcome_record
+    return finish(channel=target, **await _send(argv, rendered, deadline, timeout))
 
 
 @activity.defn(name=&quot;notify&quot;)
 async def notify_activity(notice: NotifyInput) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Temporal Activity entrypoint for recording and delivering notices.&quot;&quot;&quot;
-    return await deliver_notice(notice)</code></pre></main></body></html>
+    return await deliver_notice(notice)
+
+
+def _single_line(value: str) -&gt; str:
+    if not value.strip() or not value.isprintable():
+        raise argparse.ArgumentTypeError(&quot;must be non-empty single-line text&quot;)
+    return value
+
+
+def _notice_id(value: str) -&gt; str:
+    _single_line(value)
+    if value.startswith(RESERVED_NOTICE_PREFIXES):
+        raise argparse.ArgumentTypeError(f&quot;must not start with {&#x27; or &#x27;.join(RESERVED_NOTICE_PREFIXES)}&quot;)
+    return value
+
+
+def _project(value: str) -&gt; str:
+    try:
+        return validate_project_id(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _link(value: str) -&gt; str:
+    if not value.startswith((&quot;https://&quot;, &quot;http://&quot;)) or not value.isprintable() or &quot; &quot; in value:
+        raise argparse.ArgumentTypeError(&quot;must be an http(s) URL without spaces&quot;)
+    return value
+
+
+def main(argv: list[str] | None = None, *, root: Path | None = None) -&gt; int:
+    &quot;&quot;&quot;Record and deliver one main-channel Manager notice.&quot;&quot;&quot;
+    parser = argparse.ArgumentParser(prog=&quot;python -m productforge.notify&quot;, description=main.__doc__)
+    commands = parser.add_subparsers(dest=&quot;command&quot;, required=True)
+    event = commands.add_parser(&quot;event&quot;, help=main.__doc__)
+    event.add_argument(&quot;--project&quot;, required=True, type=_project)
+    event.add_argument(&quot;--node&quot;, required=True, choices=MANAGER_NODES)
+    event.add_argument(&quot;--status&quot;, required=True, type=_single_line)
+    event.add_argument(&quot;--notice-id&quot;, required=True, type=_notice_id, help=&quot;stable id; reuse it to retry&quot;)
+    event.add_argument(&quot;--link&quot;, type=_link)
+    event.add_argument(&quot;--summary&quot;, default=&quot;&quot;, help=&quot;short Korean text&quot;)
+    args = parser.parse_args(argv)
+    notice = NotifyInput(
+        notice_id=args.notice_id,
+        workflow_id=MANAGER_WORKFLOW_ID,
+        project=args.project,
+        node=args.node,
+        round=0,
+        phase=&quot;end&quot;,
+        status=args.status,
+        links=[args.link] if args.link else [],
+        summary=args.summary,
+    )
+    result = asyncio.run(deliver_notice(notice, root=root))
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return EVENT_EXIT_CODES.get(result[&quot;outcome&quot;], 3)
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

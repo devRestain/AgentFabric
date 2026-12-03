@@ -1,0 +1,314 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/status.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/status.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>6c3f81fec896d0318731e39be32f1582a3115d40fb136f3a516f9f8d8d114bbf</code></p><pre><code>&quot;&quot;&quot;Render &lt;project&gt;/STATUS.md deterministically from Specs records (SPEC section 4).
+
+The output is a generated Korean summary. It depends only on the records, the
+spec/ files and the supplied source commit, observation time and PR state.
+Malformed records raise ValueError; unfinished spec/ documents are reported in
+the summary instead.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import re
+import sys
+
+from productforge import specs
+from productforge.config import validate_project_id
+from productforge.gate import spec_digest
+from productforge.modes import derive_mode
+
+_HEADER = (&quot;&gt; 이 문서는 `productforge.status`가 명세 저장소의 기록으로 자동 생성한 요약입니다. &quot;
+           &quot;판단의 근거가 되는 원본이 아니며, 직접 고치지 않습니다.&quot;)
+
+_MODES = {
+    &quot;PARKED&quot;: &quot;보류&quot;,
+    &quot;INTERVIEW&quot;: &quot;질문 답변 대기&quot;,
+    &quot;PENDING&quot;: &quot;PR 승인 대기&quot;,
+    &quot;APPROVED&quot;: &quot;명세 승인 완료&quot;,
+    &quot;OUTLINE_REVIEW&quot;: &quot;아웃라인 검토&quot;,
+    &quot;READY&quot;: &quot;승인 요청 준비 완료&quot;,
+    &quot;HALTED&quot;: &quot;자동 진행 멈춤&quot;,
+    &quot;CYCLE&quot;: &quot;상세 작성·검증 사이클&quot;,
+    &quot;INTAKE&quot;: &quot;아이디어 정리&quot;,
+}
+
+_NEXT_ACTIONS = {
+    &quot;resume_or_switch&quot;: &quot;이 프로젝트를 다시 시작하려면 재개를 요청하세요. 아니면 다른 프로젝트로 넘어갑니다.&quot;,
+    &quot;interview&quot;: &quot;blacksmith와 대화하며 열린 질문에 답해 주세요.&quot;,
+    &quot;wait_for_approval&quot;: &quot;GitHub에서 명세 PR을 검토하고 승인·병합해 주세요.&quot;,
+    &quot;wait_for_build_request&quot;: &quot;구현을 시작하려면 직접 요청해 주세요. 명세 변경 요청도 할 수 있습니다.&quot;,
+    &quot;outline_review&quot;: &quot;`spec/`의 아웃라인을 읽고 수정 지시나 승인을 알려 주세요.&quot;,
+    &quot;outline_round&quot;: &quot;확정된 수정 지시를 반영하는 아웃라인 작성을 시작합니다.&quot;,
+    &quot;mark_ready&quot;: &quot;초안 PR을 검토 대기 상태로 바꿉니다.&quot;,
+    &quot;report_halt&quot;: &quot;멈춘 이유를 확인하고 조정, 아웃라인 수정, 사이클 한도 연장, 보류 중에서 정해 주세요.&quot;,
+    &quot;cycle&quot;: &quot;다음 상세 작성·검증 사이클을 실행합니다.&quot;,
+    &quot;intake_or_outline&quot;: &quot;필요하면 아이디어를 더 정리한 뒤 아웃라인 작성을 시작합니다.&quot;,
+}
+
+
+def _cell(value: str) -&gt; str:
+    return specs._inline(value) or &quot;-&quot;
+
+
+def _pr(pr: dict | None) -&gt; tuple[dict | None, str]:
+    if pr is None:
+        return None, &quot;&quot;
+    if not isinstance(pr, dict):
+        raise ValueError(&quot;pr must be an object&quot;)
+    url = pr.get(&quot;url&quot;) or &quot;&quot;
+    if not isinstance(url, str) or any(character.isspace() for character in url):
+        raise ValueError(&quot;pr.url must be a single URL&quot;)
+    return {key: value for key, value in pr.items() if key != &quot;url&quot;}, url
+
+
+def _pr_lines(state: dict | None, url: str) -&gt; list[str]:
+    if state is None or state[&quot;state&quot;] == &quot;none&quot;:
+        label = &quot;아직 없음&quot;
+    elif state[&quot;state&quot;] == &quot;merged&quot;:
+        label = &quot;병합됨&quot;
+    elif state[&quot;draft&quot;]:
+        label = &quot;초안(draft)&quot;
+    else:
+        label = &quot;검토 대기&quot; + (&quot; (승인됨, 병합 전)&quot; if state[&quot;approved&quot;] else &quot;&quot;)
+    lines = [f&quot;- 상태: {label}&quot;]
+    if url:
+        lines.append(f&quot;- 링크: {url}&quot;)
+    return lines
+
+
+def _approval_lines(mode: dict, directions: list[dict]) -&gt; list[str]:
+    by_id = {item[&quot;id&quot;]: item for item in directions}
+    if mode[&quot;outline_approval&quot;]:
+        approval = by_id[mode[&quot;outline_approval&quot;]]
+        lines = [f&quot;- 승인됨: {approval[&#x27;id&#x27;]} ({approval[&#x27;date&#x27;]})&quot;]
+    else:
+        lines = [&quot;- 현재 아웃라인은 아직 승인되지 않았습니다.&quot;]
+    for identifier in mode[&quot;pending_directions&quot;]:
+        item = by_id[identifier]
+        state = &quot;대화 중&quot; if item[&quot;status&quot;] == &quot;draft&quot; else &quot;확정, 반영 전&quot;
+        lines.append(f&quot;- 아웃라인 수정 지시 {identifier} ({state})&quot;)
+        lines.extend(f&quot;  - {specs._inline(directive)}&quot; for directive in item[&quot;directives&quot;])
+    return lines
+
+
+def _feature_lines(project_dir: Path, cycles: list[dict]) -&gt; list[str]:
+    if not (project_dir / &quot;spec&quot; / &quot;index.md&quot;).exists():
+        return [&quot;아직 아웃라인이 없습니다.&quot;]
+    try:
+        index = specs.parse_index(project_dir)
+    except ValueError as error:
+        return [&quot;기능 지도를 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.&quot;, &quot;&quot;, f&quot;- {specs._inline(str(error))}&quot;]
+    lines = [f&quot;제목: {specs._inline(index[&#x27;title&#x27;])}&quot;, &quot;&quot;,
+             &quot;| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |&quot;, &quot;|---|---|---|---|---|&quot;]
+    for feature in index[&quot;features&quot;]:
+        feature_id = feature[&quot;id&quot;]
+        try:
+            count = str(len(specs.feature_requirements(project_dir, feature_id)))
+        except ValueError:
+            count = &quot;읽을 수 없음&quot;
+        outcome = None
+        for cycle in cycles:
+            result = cycle[&quot;features&quot;].get(feature_id)
+            if result is not None:
+                outcome = f&quot;C-{cycle[&#x27;cycle&#x27;]} {specs.RESULT_LABELS[result[&#x27;result&#x27;]]}&quot;
+            elif outcome is not None and feature_id in cycle[&quot;detail&quot;][&quot;changed_features&quot;]:
+                outcome = f&quot;C-{cycle[&#x27;cycle&#x27;]} 재검증 대기&quot;
+        low, high = feature[&quot;band&quot;]
+        lines.append(f&quot;| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or &#x27;아직 검증 전&#x27;} | &quot;
+                     f&quot;{_cell(feature[&#x27;summary&#x27;])} |&quot;)
+    return lines
+
+
+def _cycle_lines(cycles: list[dict]) -&gt; list[str]:
+    if not cycles:
+        return [&quot;아직 실행한 사이클이 없습니다.&quot;]
+    lines = [&quot;| 사이클 | 결정 | 통과 기능 | 통과하지 못한 기능 | 통합 검토 | 승인 요청 조건 |&quot;,
+             &quot;|---|---|---|---|---|---|&quot;]
+    for cycle in cycles:
+        decision = specs.DECISION_LABELS[cycle[&quot;decision&quot;]]
+        if cycle[&quot;stop_reason&quot;]:
+            decision += f&quot;: {specs.STOP_LABELS[cycle[&#x27;stop_reason&#x27;]]}&quot;
+        features = sorted(cycle[&quot;features&quot;].items())
+        passed = &quot;, &quot;.join(fid for fid, item in features if item[&quot;result&quot;] == &quot;pass&quot;)
+        failed = &quot;, &quot;.join(f&quot;{fid}({specs.RESULT_LABELS[item[&#x27;result&#x27;]]})&quot;
+                           for fid, item in features if item[&quot;result&quot;] != &quot;pass&quot;)
+        gate = cycle[&quot;gate&quot;]
+        lines.append(
+            f&quot;| C-{cycle[&#x27;cycle&#x27;]} | {decision} | {passed or &#x27;-&#x27;} | {failed or &#x27;-&#x27;} | &quot;
+            f&quot;{specs.VERDICT_LABELS[cycle[&#x27;integrated&#x27;][&#x27;verdict&#x27;]]} | &quot;
+            f&quot;{&#x27;충족&#x27; if gate[&#x27;ready&#x27;] else &#x27;미충족 &#x27; + str(len(gate[&#x27;failures&#x27;])) + &#x27;건&#x27;} |&quot;)
+    latest = cycles[-1]
+    lines += [&quot;&quot;, f&quot;### 최근 사이클 C-{latest[&#x27;cycle&#x27;]}&quot;, &quot;&quot;,
+              specs._inline(latest[&quot;summary&quot;]) or &quot;요약이 없습니다.&quot;]
+    kept = [(fid, item) for fid, item in sorted(latest[&quot;features&quot;].items())
+            if item[&quot;result&quot;] != &quot;pass&quot; and item[&quot;branch&quot;]]
+    if kept:
+        lines += [&quot;&quot;, &quot;보관 중인 작업 브랜치:&quot;, &quot;&quot;]
+        lines.extend(f&quot;- `{fid}`: `{item[&#x27;branch&#x27;]}` ({len(item[&#x27;findings&#x27;])}건의 지적)&quot; for fid, item in kept)
+    if latest[&quot;integrated&quot;][&quot;findings&quot;]:
+        lines += [&quot;&quot;, &quot;통합 검토 지적:&quot;, &quot;&quot;]
+        for finding in latest[&quot;integrated&quot;][&quot;findings&quot;]:
+            level = &quot;아웃라인&quot; if finding[&quot;level&quot;] == &quot;outline&quot; else &quot;상세&quot;
+            where = &quot; &quot;.join(part for part in (finding[&quot;feature&quot;], finding[&quot;requirement&quot;]) if part)
+            lines.append(f&quot;- [{level}/{specs._inline(finding[&#x27;severity&#x27;])}] {specs._inline(where)}: &quot;
+                         f&quot;{specs._inline(finding[&#x27;text&#x27;])}&quot;)
+    if latest[&quot;detail&quot;][&quot;outline_proposals&quot;]:
+        lines += [&quot;&quot;, &quot;아웃라인 변경 제안:&quot;, &quot;&quot;]
+        lines.extend(f&quot;- {specs._inline(proposal)}&quot; for proposal in latest[&quot;detail&quot;][&quot;outline_proposals&quot;])
+    return lines
+
+
+def _question_lines(questions: list[dict]) -&gt; list[str]:
+    opened = [item for item in questions if item[&quot;status&quot;] == &quot;open&quot;]
+    if not opened:
+        return [&quot;열린 질문이 없습니다.&quot;]
+    return [f&quot;- {item[&#x27;id&#x27;]} ({&#x27;진행을 막는 질문&#x27; if item[&#x27;blocking&#x27;] else &#x27;참고 질문&#x27;}, &quot;
+            f&quot;{&#x27;관련 요구사항 없음&#x27; if item[&#x27;requirement&#x27;] == &#x27;none&#x27; else item[&#x27;requirement&#x27;]}): &quot;
+            f&quot;{specs._inline(item[&#x27;text&#x27;])}&quot; for item in opened]
+
+
+def _adjustment_lines(mode: dict, directions: list[dict]) -&gt; list[str]:
+    queued = [item for item in directions if item[&quot;id&quot;] in mode[&quot;queued_adjustments&quot;]]
+    if not queued:
+        return [&quot;대기 중인 조정이 없습니다.&quot;]
+    lines = []
+    for item in queued:
+        lines.append(f&quot;- {item[&#x27;id&#x27;]} ({item[&#x27;date&#x27;]})&quot;)
+        lines.extend(f&quot;  - {specs._inline(directive)}&quot; for directive in item[&quot;directives&quot;])
+    return lines
+
+
+def _decision_lines(decisions: list[dict]) -&gt; list[str]:
+    if not decisions:
+        return [&quot;아직 결정 기록이 없습니다.&quot;]
+    labels = {&quot;proposed&quot;: &quot;제안&quot;, &quot;accepted&quot;: &quot;확정&quot;, &quot;superseded&quot;: &quot;대체됨&quot;}
+    return [f&quot;- {item[&#x27;id&#x27;]} ({labels[item[&#x27;status&#x27;]]}, {item[&#x27;source_question&#x27;]}에서)&quot;
+            + (f&quot;: {specs._inline(item[&#x27;title&#x27;])}&quot; if item[&quot;title&quot;] else &quot;&quot;) for item in decisions]
+
+
+def _brief_lines(project_dir: Path) -&gt; tuple[list[str], str]:
+    &quot;&quot;&quot;Return the intake summary line and the brief&#x27;s own conversation resume note.&quot;&quot;&quot;
+    path = project_dir / &quot;brief.md&quot;
+    if not (path.exists() or path.is_symlink()):
+        return [&quot;- 아이디어 정리 문서(`brief.md`): 없음&quot;], &quot;&quot;
+    lines = specs._ordinary_text(path).splitlines()
+    spans = specs._section_spans(lines, &quot;대화 재개 지점&quot;)
+    note = &quot;\n&quot;.join(lines[spans[0][0]:spans[0][1]]).strip() if spans else &quot;&quot;
+    return [&quot;- 아이디어 정리 문서(`brief.md`): 있음&quot;], note
+
+
+def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict | None = None) -&gt; str:
+    &quot;&quot;&quot;Return STATUS.md text; pr is {state, draft, approved[, url, merged_at]} or None.&quot;&quot;&quot;
+    project_dir = Path(project_dir)
+    if (not isinstance(source_commit, str) or not source_commit
+            or re.search(r&quot;[\s`]&quot;, source_commit)):
+        raise ValueError(&quot;source_commit must be a commit id&quot;)
+    observed_at = specs._utc(observed_at)
+    state, url = _pr(pr)
+    mode = derive_mode(project_dir.parent, project_dir.name, spec_pr=state)
+    directions = specs.parse_directions(project_dir)
+    cycles = specs.parse_cycles(project_dir)
+    questions = specs.parse_questions(project_dir)
+    decisions = specs.parse_decisions(project_dir)
+    try:
+        digest = f&quot;`{spec_digest(project_dir)}`&quot; if (project_dir / &quot;spec&quot;).exists() else &quot;아직 없음&quot;
+    except (OSError, ValueError):
+        digest = &quot;계산할 수 없음&quot;
+    brief, note = _brief_lines(project_dir)
+    legacy = (not (project_dir / &quot;spec&quot; / &quot;index.md&quot;).exists()
+              and any((project_dir / name).exists() for name in (&quot;levels&quot;, &quot;steering&quot;)))
+
+    stage = [f&quot;- 단계: {_MODES[mode[&#x27;mode&#x27;]]} (`{mode[&#x27;mode&#x27;]}`)&quot;,
+             f&quot;- 최근 사이클: {&#x27;C-&#x27; + str(mode[&#x27;cycle&#x27;]) if mode[&#x27;cycle&#x27;] else &#x27;없음&#x27;}&quot;, *brief]
+    if legacy:
+        stage.append(&quot;- 이전 방식(`levels/`, `steering/`)의 기록만 있고 `spec/index.md`가 없습니다. &quot;
+                     &quot;이전 기록은 이력으로 남겨 둡니다.&quot;)
+
+    resume = [f&quot;- 다음 할 일: {_NEXT_ACTIONS[mode[&#x27;next_action&#x27;]]} (`{mode[&#x27;next_action&#x27;]}`)&quot;]
+    blocking = [item[&quot;id&quot;] for item in questions if item[&quot;blocking&quot;] and item[&quot;status&quot;] == &quot;open&quot;]
+    if blocking:
+        resume.append(f&quot;- 답이 필요한 질문: {&#x27;, &#x27;.join(blocking)}&quot;)
+    if mode[&quot;pending_directions&quot;]:
+        resume.append(f&quot;- 반영 전 아웃라인 수정 지시: {&#x27;, &#x27;.join(mode[&#x27;pending_directions&#x27;])}&quot;)
+    if mode[&quot;queued_adjustments&quot;]:
+        resume.append(f&quot;- 다음 사이클에 반영할 조정: {&#x27;, &#x27;.join(mode[&#x27;queued_adjustments&#x27;])}&quot;)
+    if note and mode[&quot;mode&quot;] in (&quot;INTAKE&quot;, &quot;PARKED&quot;):
+        resume += [&quot;&quot;, &quot;아이디어 정리 대화의 재개 지점:&quot;, &quot;&quot;]
+        resume.extend(f&quot;&gt; {line}&quot;.rstrip() for line in note.splitlines())
+
+    sections = [
+        (&quot;현재 단계&quot;, stage),
+        (&quot;아웃라인 승인&quot;, _approval_lines(mode, directions)),
+        (&quot;기능 목록&quot;, _feature_lines(project_dir, cycles)),
+        (&quot;사이클 결과&quot;, _cycle_lines(cycles)),
+        (&quot;열린 질문&quot;, _question_lines(questions)),
+        (&quot;대기 중인 조정&quot;, _adjustment_lines(mode, directions)),
+        (&quot;결정 기록&quot;, _decision_lines(decisions)),
+        (&quot;명세 PR&quot;, _pr_lines(state, url)),
+        (&quot;재개 지점&quot;, resume),
+    ]
+    output = [f&quot;# {project_dir.name} 진행 상태&quot;, &quot;&quot;, _HEADER, &quot;&quot;,
+              f&quot;- 원본 커밋: `{source_commit}`&quot;,
+              f&quot;- 관찰 시각: {observed_at}&quot;,
+              f&quot;- `spec/` 다이제스트: {digest}&quot;]
+    for heading, lines in sections:
+        output += [&quot;&quot;, f&quot;## {heading}&quot;, &quot;&quot;, *lines]
+    return &quot;\n&quot;.join(output) + &quot;\n&quot;
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(prog=&quot;python -m productforge.status&quot;, description=__doc__)
+    commands = parser.add_subparsers(dest=&quot;command&quot;, required=True)
+    command = commands.add_parser(&quot;render&quot;, help=&quot;render one project&#x27;s STATUS.md&quot;)
+    command.add_argument(&quot;--specs&quot;, type=Path, required=True, help=&quot;Specs checkout holding &lt;project&gt;/&quot;)
+    command.add_argument(&quot;--project&quot;, required=True)
+    command.add_argument(&quot;--source-commit&quot;, required=True)
+    command.add_argument(&quot;--observed-at&quot;, required=True)
+    command.add_argument(&quot;--pr-url&quot;)
+    command.add_argument(&quot;--pr-state&quot;, choices=[&quot;none&quot;, &quot;open&quot;, &quot;merged&quot;])
+    command.add_argument(&quot;--pr-draft&quot;, choices=[&quot;true&quot;, &quot;false&quot;])
+    command.add_argument(&quot;--pr-approved&quot;, choices=[&quot;true&quot;, &quot;false&quot;])
+    command.add_argument(&quot;--pr-merged-at&quot;)
+    command.add_argument(&quot;--write&quot;, action=&quot;store_true&quot;, help=&quot;write &lt;project&gt;/STATUS.md instead of printing&quot;)
+    args = parser.parse_args(argv)
+    extras = (args.pr_url, args.pr_draft, args.pr_approved, args.pr_merged_at)
+    if args.pr_state is None and any(value is not None for value in extras):
+        parser.error(&quot;--pr-state is required with other --pr-* options&quot;)
+    if args.pr_state == &quot;open&quot; and args.pr_draft is None:
+        parser.error(&quot;--pr-draft is required for an open PR&quot;)
+    pr = None
+    if args.pr_state is not None:
+        pr = {&quot;state&quot;: args.pr_state, &quot;draft&quot;: args.pr_draft == &quot;true&quot;,
+              &quot;approved&quot;: args.pr_approved == &quot;true&quot;}
+        if args.pr_url:
+            pr[&quot;url&quot;] = args.pr_url
+        if args.pr_merged_at:
+            pr[&quot;merged_at&quot;] = args.pr_merged_at
+    try:
+        project_dir = args.specs / validate_project_id(args.project)
+        if not project_dir.is_dir():
+            raise ValueError(f&quot;{args.project}: project directory not found under {args.specs}&quot;)
+        text = render(project_dir, source_commit=args.source_commit, observed_at=args.observed_at, pr=pr)
+        if args.write:
+            target = project_dir / &quot;STATUS.md&quot;
+            if target.is_symlink():
+                raise ValueError(&quot;STATUS.md must not be a symbolic link&quot;)
+            specs._write_atomic(target, text.encode(&quot;utf-8&quot;))
+            print(target)
+        else:
+            sys.stdout.write(text)
+    except (OSError, ValueError) as error:
+        print(f&quot;STATUS render failed: {error}&quot;, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

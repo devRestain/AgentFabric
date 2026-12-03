@@ -1,24 +1,38 @@
 # 현재 상태
 
-> [!note] 현재 방식(revision 1) 설명
-> 이 페이지의 구현·실행 현황은 지금의 **revision 1**에 관한 것입니다. 아직 구현하지 않은 개편(revision 2) 계획은 [[redesign|개편 계획]]에 있습니다. [SPEC.md](SPEC.md)는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.
+ProductForge의 지금 명세 흐름(revision 2의 개요 → 주기 → 기능 루프)과 구현 루프는 **소스에 구현되어 있고 단위·워크플로 시험이 있습니다**. revision 2는 **아직 실제로 실행하지 않았습니다**. 실제 프로젝트를 처음부터 끝까지 진행한 기록도 없습니다.
 
-ProductForge는 **명세 루프와 구현 루프가 모두 구현**되어 있고, 시험용 저장소에서 실제 모델 창으로 실행해 보았습니다. 실제 프로젝트를 처음부터 끝까지 진행한 기록은 아직 없습니다.
+세 가지를 구분해서 읽어 주세요.
 
-| 항목 | 상태 |
-|---|---|
-| 동작 명세(`SPEC.md`) | 작성됨. 명세 단계·방향 지시·변경 경로까지 포함 |
-| 명세 저장소 `Vaults/Specs` | 규칙 작성됨, GitHub `SpecHub`와 연결, 사람 승인 1명 필수 ruleset 적용. 방향 지시·단계·변경 기록 형식 추가는 SpecHub 반영 대기 |
-| `blacksmith` Hermes profile과 실행기 | 설치됨. `hc attach blacksmith`로 들어가고, Hermes가 터미널 프로그램 자체로 실행됨. 켜기·끄기·대화 이어가기 확인 |
-| Host Temporal `productforge` namespace | 등록됨(보존 720시간). 서비스는 평소 꺼 둠. 실행 중 재시작 복구 확인 |
-| Discord 알림 | 한국어 고정 문구에 값만 채우고, 진행 막대·단계·경과 시간·단계 요약을 보여 줌. 시작 알림은 꺼 둠 |
-| System 1(TypeSafe Jev `jev-1.14.0`) | 키는 `States/Operations/productforge/typesafe.json`에만 보관. 변경 경로를 제안하는 도구로만 사용(실제 요청 확인). 구현 단계의 인수 기준은 Sonnet 검토자가 판정 |
-| 명세 루프(`spec_round`)·거시 검토·제출 조건 검사 | 실제 모델 창으로 실행 확인 |
-| 명세 단계·방향 지시 | 레벨 0 라운드와 `STEER` 판정 확인. 실제 대화 창 방향 지시는 아직 실행하지 않음 |
-| 변경 경로 0~3 | System 1 판정, 경로 0 구현, 경로 1 변경(질문으로 멈춤과 승인 요청 준비 완료) 확인 |
-| 구현 루프(`build_segment`) | 작업 2개 구간과 경로 0 작업 1개 구간 실행 확인 |
-| 역할 배정과 skill 고정 | 소유자 배정 적용. harness마다 역할 skill만 갖는지 확인하고, Antigravity·pi·Claude Code 역할로 작업 2개 구간을 끝까지 통과 |
-| blacksmith 설정 | 추적 설정 적용(모델 `gpt-6.2-sol`, 도구 5가지, Manager skill만, 기억 끔). 적용 후 검사 차이 없음 |
-| 실제 프로젝트를 처음부터 PR까지 진행 | 아직 실행하지 않음 |
+- **구현**: 소스에 있음
+- **시험**에는 모델·외부 서비스의 응답을 대신 만든 단위 시험과 Temporal 시험 환경의 워크플로 시험이 있습니다. 명세 통합 시험은 임시 명세 저장소와 실제 Worker 코드를 사용해 개요·주기·기능 검증·기록을 함께 확인합니다. 모델 창과 Discord 전송은 시험용으로 대체합니다. [명세 통합 시험](tests/test_spec_v2_integration.py)
+- **관찰**: 실제 환경에서 실행해 본 기록. [PROJECT_STATE.md](PROJECT_STATE.md)의 증거가 기준입니다.
 
-근거는 [기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md), [역할 배정·skill 고정·blacksmith 설정 기록](docs/evidence/2026-12-02-executors-and-skills.md)에 있습니다. 진행과 다음 작업, 수락 기준, 증거의 유일한 원장은 [PROJECT_STATE.md](PROJECT_STATE.md)입니다. 이 페이지는 설명이며 별도의 상태 원장이 아닙니다.
+| 항목 | 구현·시험 | 실제 관찰 |
+|---|---|---|
+| 개요 워크플로와 형식 검사 | 있음 | 아직 실행하지 않음 |
+| 주기 워크플로, 기능 루프, 선택 병합, 통합 검토, 제출 조건 | 있음 | 아직 실행하지 않음 |
+| 명세 기록 형식, 모드 파생, `STATUS.md` 생성 | 있음 | 실제 프로젝트에서는 아직 실행하지 않음 |
+| `blacksmith`의 대화·라우터·보류와 재개 | 절차(skill, 지침)로 작성 | revision 2 절차는 아직 실행하지 않음 |
+| 자식 창 종료 메모로 깨우기 | 절차로 작성 | 아직 실행하지 않음 |
+| 기능별 Discord 스레드 | 있음 | 실제 Discord에서는 아직 실행하지 않음 |
+| 구현 루프(`build_segment`) | 있음 | 이전 방식 때 시험용 저장소에서 실행 확인. 깨우기·변경 수준 변경 뒤에는 아직 실행하지 않음 |
+| 대화형 창 실행과 재접속, Temporal 재시작 복구 | 있음 | 이전 방식의 워크플로로 확인 |
+| 역할 배정과 skill 고정 | 있음 | 이전 방식 때 harness별 확인과 구현 구간 통과. 지금의 명세 역할 구성은 실행하지 않음 |
+| System 1 호출 | 있음 | 이전 경로 분류로 실제 요청 확인. 변경 수준 출력은 아직 실행하지 않음 |
+| 명세 PR 열기부터 사람 승인까지 | 절차로 작성 | 아직 실행하지 않음 |
+
+## 실제로 돌리기 전에 필요한 것
+
+소스가 바뀐 것만으로 설치된 환경은 바뀌지 않습니다. 실행하려면 소유자의 허락과 해당 절차로 다음을 맞춰야 합니다.
+
+- Worker를 새 코드로 다시 띄우기(`productforge-runtime` skill)
+- `blacksmith` 설치본에 새 지침과 설정 반영(`blacksmith-profile` skill)
+- 명세 저장소의 규칙을 새 구조로 반영(명세 저장소의 별도 PR)
+- Host 알림 실행본의 스레드 기능과 bot의 스레드 권한 설정([[runtime]])
+
+각 항목이 지금 되어 있는지는 이 페이지가 아니라 원장과 실제 환경에서 확인합니다.
+
+## 근거
+
+이전 방식(revision 1) 때의 실행 기록은 [기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md), [역할 배정·skill 고정·blacksmith 설정 기록](docs/evidence/2026-12-02-executors-and-skills.md)에 있습니다. 진행과 다음 작업, 수락 기준, 증거의 유일한 원장은 [PROJECT_STATE.md](PROJECT_STATE.md)입니다. 이 페이지는 원장을 설명할 뿐이며 별도의 상태 원장이 아닙니다.

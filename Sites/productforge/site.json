@@ -11,7 +11,7 @@
     "landing": "/productforge/",
     "wiki": "/productforge/wiki/"
   },
-  "availability": "명세 루프와 구현 루프가 구현되어 있고 시험용 저장소에서 실제로 실행해 보았습니다. 실제 프로젝트를 처음부터 끝까지 진행한 기록은 아직 없습니다.",
+  "availability": "개요와 주기로 명세를 만드는 지금 방식(revision 2)과 구현 루프가 소스에 구현되어 있습니다. 단위·워크플로 시험과 임시 명세 저장소를 쓰는 명세 통합 시험이 있습니다. revision 2는 아직 실제로 실행하지 않았고, 실제 프로젝트를 처음부터 끝까지 진행한 기록도 없습니다.",
   "wiki": {
     "source_base": ".",
     "groups": [
@@ -32,15 +32,15 @@
         ]
       ],
       [
-        "계획",
-        [
-          "redesign"
-        ]
-      ],
-      [
         "현황",
         [
           "status"
+        ]
+      ],
+      [
+        "이력",
+        [
+          "redesign"
         ]
       ]
     ],
@@ -52,7 +52,7 @@
       "runtime": "실행 구조",
       "status": "현재 상태",
       "scenario": "사용 시나리오",
-      "redesign": "개편 계획"
+      "redesign": "바뀐 점"
     },
     "documents": {
       "README": {
@@ -108,11 +108,7 @@
         "title": "역할 배정·skill 고정·blacksmith 설정 기록"
       }
     },
-    "diagrams": [
-      "mode-flow",
-      "spec-round",
-      "build-segment"
-    ]
+    "diagrams": []
   },
   "public_sources": [
     "README.md",
@@ -129,7 +125,6 @@
     "src/productforge/graph.py",
     "src/productforge/build_graph.py",
     "src/productforge/workflows.py",
-    "src/productforge/activities.py",
     "src/productforge/build_activities.py",
     "src/productforge/gate.py",
     "src/productforge/plan.py",
@@ -149,6 +144,13 @@
     "docs/evidence/2026-12-02-blacksmith-access.md",
     "src/productforge/executors.py",
     "hermes/blacksmith/config.json",
-    "docs/evidence/2026-12-02-executors-and-skills.md"
+    "docs/evidence/2026-12-02-executors-and-skills.md",
+    "src/productforge/spec_v2_workflows.py",
+    "src/productforge/spec_v2_activities.py",
+    "src/productforge/spec_feature_graph.py",
+    "src/productforge/specs.py",
+    "src/productforge/status.py",
+    "hermes/blacksmith/SOUL.md",
+    "tests/test_spec_v2_integration.py"
   ]
 }

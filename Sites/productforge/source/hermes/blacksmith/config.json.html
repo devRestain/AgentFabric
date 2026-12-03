@@ -4,13 +4,13 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>hermes/blacksmith/config.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>8098db847aece48a1754a85bbe46af959bc337a511c475896873baf0f86325d7</code></p><pre><code>{
+<p>SHA-256 <code>cf92b4e57e1584d8491c42d94b032d48ad75319b1f5adcefabe110e1f3b77e15</code></p><pre><code>{
   &quot;profile&quot;: &quot;blacksmith&quot;,
   &quot;bundled_skills&quot;: &quot;opt-out&quot;,
   &quot;settings&quot;: [
     {&quot;key&quot;: &quot;model.provider&quot;, &quot;value&quot;: &quot;openai-codex&quot;, &quot;why&quot;: &quot;ChatGPT subscription route shared with the pi workers.&quot;},
     {&quot;key&quot;: &quot;model.default&quot;, &quot;value&quot;: &quot;gpt-6.2-sol&quot;, &quot;why&quot;: &quot;Newest Sol model, the same family the GPT workers use.&quot;},
-    {&quot;key&quot;: &quot;agent.reasoning_effort&quot;, &quot;value&quot;: &quot;high&quot;, &quot;why&quot;: &quot;Dispatch plans, lane proposals and PR handling are costly to get wrong.&quot;},
+    {&quot;key&quot;: &quot;agent.reasoning_effort&quot;, &quot;value&quot;: &quot;high&quot;, &quot;why&quot;: &quot;Dispatch plans, change-level proposals and PR handling are costly to get wrong.&quot;},
     {&quot;key&quot;: &quot;agent.clarify_timeout&quot;, &quot;value&quot;: 0, &quot;why&quot;: &quot;Never continue on its own while waiting for the owner&#x27;s confirmation (default 90 s).&quot;},
     {&quot;key&quot;: &quot;agent.disabled_toolsets&quot;, &quot;value&quot;: [&quot;web&quot;, &quot;browser&quot;, &quot;code_execution&quot;, &quot;vision&quot;, &quot;image_gen&quot;, &quot;tts&quot;, &quot;memory&quot;, &quot;session_search&quot;, &quot;connections&quot;, &quot;delegation&quot;, &quot;cronjob&quot;, &quot;computer_use&quot;], &quot;why&quot;: &quot;The Manager needs only terminal, file, skills, todo and clarify; providers run as hc panes, never Hermes subagents.&quot;},
     {&quot;key&quot;: &quot;terminal.backend&quot;, &quot;value&quot;: &quot;local&quot;, &quot;why&quot;: &quot;Run hc, git, gh and temporal on this host.&quot;},
