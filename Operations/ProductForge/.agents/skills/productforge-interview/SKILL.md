@@ -1,50 +1,99 @@
 ---
 name: productforge-interview
-description: Open ProductForge's Opus Dialogue pane for new-idea/lane-3 intake, blocking-question interviews or level-boundary steering, write the intake brief or record accepted user answers/verbatim direction through spec-git, and never edit specification text.
+description: Hold direct owner conversations in blacksmith for optional intake (brief.md), outline review and directions (directions/D-<n>.md), detail adjustments, and blocking-question interviews (questions/Q-<n>.md and decisions/ADR-<n>.md), validating with productforge.specs check and regenerating STATUS.md after every record write.
 ---
 
 # ProductForge Interview
 
-Read ProductForge `AGENTS.md`, `SPEC.md` sections 2–6 and 9–11,
-`hermes/blacksmith/SOUL.md`, `config/executors.json`, and
-`Vaults/Specs/AGENTS.md`. Load `productforge-mode`, `spec-git` and
-`hc --skill`. This is the direct human Dialogue for intake, INTERVIEW or
-STEER, not a graph node that decides for the user. The Manager never discusses
-idea or spec content; it assembles context, opens this pane and waits. Never
-open it before running atomic graphs reach the safe boundary. Pause an
-affected BUILD and preserve its approved spec pin and partial evidence.
+Read ProductForge `AGENTS.md`, `SPEC.md` §§2–4, 6, 9 and 11,
+`hermes/blacksmith/SOUL.md`, and `Vaults/Specs/AGENTS.md`. Load
+`productforge-mode` and `spec-git`. `blacksmith` holds **every** owner
+conversation directly in plain, friendly Korean — never launch a separate
+provider pane or delegate owner conversations. Never edit `<project>/spec/**`,
+product code, or GitHub approvals; write only records of the owner's words and
+regenerate `STATUS.md` via code.
 
-## Intake path (new idea or lane 3)
+## 1. Shared conversation discipline and record protocol
 
-Use this path when the user brings a new idea (no Specs project yet) or
-confirms a lane-3 re-scope in `productforge-mode`. The Manager picks and
-validates the project ID with the user against `spec-git`'s rules
-(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; `main` and `wt` reserved), never discusses
-the idea's content itself, and opens the Dialogue pane. Reconcile any existing
-brief and retained intake results before launching; never invent user answers
-or proceed before the user says the intake is enough.
+### Conversation rules (all paths)
 
-Prepare retained prompt/result files under
-`States/Operations/productforge/runs/<intake-id>/{prompts,results}/` and
-launch/collect with step 2 below (deterministic pane name `<= 32` chars from
-`[a-z0-9_-]`, fresh Opus session, `hc wait "$INTERVIEW_PANE" --timeout 20`).
-Run with `--cwd "$R"` for a new project without a Specs checkout yet (or
-supply bounded read-only paths to the existing spec, ADRs and prior brief for
-lane 3). Instruct Opus in the same grill-with-docs style as step 1—ask
-focused questions, explain options and trade-offs, challenge contradictions or
-unverifiable assumptions, restate ambiguous intent for user acceptance, never
-infer consent from silence or invent answers—to mature the idea across goal,
-users, core flows, must/should/won't, constraints and open points, stopping
-when the user says it is enough.
+- Read existing project records (`brief.md`, `spec/`, `directions/`, `cycles/`,
+  `questions/`, `decisions/`, `STATUS.md`) before asking; never ask for a fact
+  you can inspect directly.
+- Speak concisely in plain, friendly Korean (except technical terms and proper
+  nouns).
+- Ask one focused question at a time; present concrete options, trade-offs,
+  consequences, and a reasoned recommendation when helpful.
+- Challenge contradictions and unverifiable assumptions. Restate ambiguous
+  intent and wait for explicit owner acceptance.
+- Never invent an owner answer or infer consent from silence, your
+  recommendation, a prior summary, or a Discord notice receipt.
 
-The Dialogue pane's write allowlist is only the brief at
-`States/Operations/productforge/briefs/<project>.md` (mode `0600` not
-required) and its retained intake result JSON (brief path, observed user
-provenance and summary). Write the brief in Korean with these sections:
+### Safe-boundary guard
+
+- Never write or commit inside `$PW` while a Temporal workflow is actively
+  running on `$PW`. Let running workflows reach their boundary first.
+- If a BUILD defect raises a blocking question (`needs_spec`), pause the
+  affected build while keeping its approved `Specs@<sha>` pin and partial
+  evidence.
+
+### Record-write sequence (run after every record write)
+
+Resolve canonical live AgentFabric root `R`, `SPECS="$R/Vaults/Specs"`,
+`PW="$R/Tmp/worktrees/Vaults/Specs/$PROJECT"`, and
+`PY="$R/Runtimes/productforge/.venv/bin/python"`:
+
+```sh
+# 1. Allocate numeric ID when creating D-<n>, Q-<n> or ADR-<n> (never reuse retired IDs):
+N=$("$PY" -m productforge.specs next "$PW/$PROJECT" D)   # D | Q | ADR
+
+# 2. Write or update the record file under "$PW/$PROJECT/..."
+
+# 3. Validate every record in the project (exit 1 lists errors; fix before commit):
+"$PY" -m productforge.specs check "$PW/$PROJECT"
+
+# 4. Commit ONLY the written record file(s) explicitly via spec-git:
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/<record-path>"
+git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): <subject>" -m "- <what changed and why>"
+
+# 5. Regenerate STATUS.md via code (never hand-write) and commit it explicitly:
+SOURCE_COMMIT=$(git -C "$SPECS" rev-parse "$PROJECT^{commit}")
+OBSERVED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+"$PY" -m productforge.status render --specs "$PW" --project "$PROJECT" \
+  --source-commit "$SOURCE_COMMIT" --observed-at "$OBSERVED_AT" \
+  --pr-state "$PR_STATE" --pr-draft "$PR_DRAFT" --pr-approved "$PR_APPROVED" \
+  [--pr-url "$PR_URL"] --write
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/STATUS.md"
+git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
+  -m "- updated after <record>"
+```
+
+Omit `--pr-url` when `PR_STATE=none`. Commits outside `<project>/spec/` do not
+invalidate a `spec/` digest review. After step 5, re-derive mode with
+`python -m productforge.modes` (`productforge-mode` §1).
+
+## 2. Intake conversation (`INTAKE` → `<project>/brief.md`)
+
+Intake is **optional**. Use it when the idea is immature or lacks a sufficient
+reference. If a sufficient source (such as a clear GitHub issue) already exists,
+skip intake conversation and either propose `SpecOutlineWorkflow` directly or
+record `<project>/brief.md` with the issue URL and a verbatim snapshot of its
+body.
+
+1. Pick and validate `<project>` ID with the owner
+   (`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; `main`, `wt`, `_contract` reserved) and
+   prepare the `<project>` checkout `$PW` via `spec-git`.
+2. If `$PW/$PROJECT/brief.md` already exists, read it first and resume from
+   `## 대화 재개 지점`.
+3. Mature the idea across goal, users, core flows, must/should/won't,
+   constraints, out-of-scope items, and open points. Stop when the owner says
+   it is enough.
+4. Write `$PW/$PROJECT/brief.md` in plain, friendly Korean with these exact
+   sections (updating before any pause so nothing is lost):
 
 ```markdown
 ## 사용자 원문
-<verbatim key statements as spoken by the user>
+<verbatim key statements as spoken by the owner>
 
 ## 합의된 요약
 <agreed goal, users, core flows, must/should/won't and constraints>
@@ -53,219 +102,150 @@ provenance and summary). Write the brief in Korean with these sections:
 <explicitly excluded scope>
 
 ## 열린 질문
-<unresolved points to carry into level 0>
+<unresolved points to carry into Outline>
+
+## 대화 재개 지점
+<where to resume if paused, or ready-for-outline status>
 ```
 
-No `Vaults/Specs` file is written, edited or committed at intake; open
-questions stay in the brief and become level-0 "open points". The Manager
-verifies the brief sections and observed user provenance, records the absolute
-brief path (`$R/States/Operations/productforge/briefs/<project>.md`) for
-every later round, and hands off to `productforge-spec` to start the level-0
-round (or, only if the user explicitly asks for a tiny project, the one-pass
-level-2 round). Retain a pane still awaiting the user and apply step 4's
-ownership/cleanup rules once the user is finished.
+(Issue-source alternative: record the issue URL and a verbatim snapshot of the
+issue body.)
 
-## Steering path (STEER)
+5. Run §1's validate → commit → STATUS → re-derive sequence.
+6. When intake is sufficient, propose `SpecOutlineWorkflow` (`productforge-spec`)
+   and wait for one-line owner confirmation.
 
-At a ready level-0 or level-1 boundary without a newer steering record for
-that level (compare UTC `date` against `levels/L<level>.md`),
-`productforge-mode` derives STEER. Use this path instead of the Q/ADR steps
-below. Level 2 ready normally routes to macro review/PR through
-`productforge-spec`. Reconcile existing steering files and retained Dialogue
-results before opening another pane; never fabricate a direction or proceed
-while the user has not answered.
+## 3. Outline review and directions (`OUTLINE_REVIEW` / `adjust` → `directions/D-<n>.md`)
 
-Prepare the same retained Dialogue brief/result locations and launch/collect
-with step 2 below, using a deterministic identity for this steering event.
-Give Opus the exact Specs checkout/commit, completed level, bounded read-only
-draft/brief/previous-steering paths and the verified Specs project-branch link
-(`https://github.com/devRestain/SpecHub/tree/<project>`). State whether the
-local draft commit is actually published at that link; do not push to make a
-link appear current. If local-only, explain that and provide its exact commit
-and checkout alongside the branch link.
+Use this path when mode is `OUTLINE_REVIEW` (after an Outline round, after a
+cycle stopped on an `outline`-level finding or outline proposal, or after
+confirming an outline-level change on an approved spec) and whenever recording
+a detail-level `adjust` direction.
 
-The steering brief tells the Dialogue pane to explain this level's draft in
-Korean with that link, walk the user through choices and take direction.
-Use step 1's direct-user/provenance rules; the Manager supplies no content
-answers. Confirm whether the user wants `advance`, `repeat` or `finish`;
-`finish` requests macro review/PR and never bypasses readiness. Do not use
-`stop` as a record value. Silence and a pane becoming idle are not direction.
-
-Allocate a fresh positive project-local S number from current/history IDs
-and retain the mapping for retries; the filename number is independent of
-`level` (0–2), so repeat boundaries retain earlier records. The only Specs
-write allowlist for this path is `<project>/steering/S-<n>.md`:
+1. For `OUTLINE_REVIEW`, read `spec/index.md`, `spec/ontology.md`,
+   `spec/features/*.md`, latest `cycles/C-<n>.md` (if any), prior `directions/`,
+   and the draft PR URL (state explicitly if local-only). Present a concise
+   Korean summary of the feature map, REQ bands, shared contracts, per-directive
+   application from the last round, any outline-level findings/proposals, and
+   the draft PR link so the owner can review `spec/` directly.
+2. Allocate `N` with `productforge.specs next "$PW/$PROJECT" D` and write
+   `$PW/$PROJECT/directions/D-$N.md` with flat one-line `key: value` front
+   matter:
 
 ```markdown
 ---
-level: 0
-next: advance
-recorded_by: dialogue
-date: 2026-12-01T10:00:00Z
+kind: outline_revise
+status: confirmed
+recorded_by: blacksmith
+date: 2026-12-04T01:02:03Z
 ---
 ## User words
-<verbatim Korean words as spoken by the user>
+<verbatim owner words, immutable once recorded>
 
 ## Directives
-- D1: <one faithful restatement of the user's instruction>
+- D1: <faithful restatement of the owner's instruction>
 ```
 
-Use the actual completed level, confirmed next action and current ISO-8601
-UTC datetime, strictly newer than the level result. Keep front matter flat,
-one-line scalars. Number directives D1, D2, … within the record; preserve the user's wording separately from Opus's faithful
-restatements. Clarify ambiguous direction directly with the user. Opus commits
-only this steering file via `spec-git`'s explicit-file convention in `PW`,
-never pushes or edits any other Specs file on this path.
-Retain the commit, file, directive IDs and observed user provenance in the
-Dialogue result. No interview Q/ADR record is required for steering alone.
+Allowed `kind` / `status` pairs and `## Directives` rules:
 
-The Manager verifies those records and the clean scoped diff, then re-runs
-`productforge-mode`: advance/repeat hands the exact steering commit to
-`productforge-spec`; finish hands off `macro_review_and_pr`. Preserve all
-records for writer/reviewer input. Report remaining uncertainty and retain a
-pane awaiting the user; use step 4's ownership/cleanup rules. No other work
-runs while STEER is awaiting direction.
+| `kind` | Allowed `status` | `## Directives` | Usage |
+|---|---|---|---|
+| `outline_revise` | `draft` \| `confirmed` \| `applied` | Required (`- D<k>: ...`) | `draft` saves an ongoing outline-review conversation across turns/pauses; `confirmed` marks owner-confirmed edits ready for `SpecOutlineWorkflow`; `applied` is set by workflow only. |
+| `outline_approve` | `confirmed` | May be empty | Recorded only on explicit owner approval words for the current outline (direction record only, never a GitHub approval). |
+| `adjust` | `queued` \| `applied` | Required (`- D<k>: ...`) | Detail-level request inside `spec/features/*.md` (no shared-contract, feature-list, REQ-band, or `ontology.md` change), or an owner cycle-budget extension after `HALTED` (consuming an `adjust` resets `SpecCycleWorkflow`'s cycle-budget count and transitions `HALTED` → `CYCLE`; never raise `cycle_budget` instead). Queued for next Detail; `applied` is set by workflow only. |
+| `park` | `confirmed` | May be empty | Project parking (`productforge-mode` §4). |
+| `resume` | `confirmed` | May be empty | Resuming a parked project (`productforge-mode` §4). |
 
-## 1. Assemble the unresolved questions (INTERVIEW)
+Rules:
+- `recorded_by` is always `blacksmith`; `date` is ISO-8601 UTC
+  (`YYYY-MM-DDTHH:MM:SSZ`).
+- Always keep both `## User words` and `## Directives` headings; the
+  `## Directives` body may be empty only for `outline_approve`, `park`, and
+  `resume`.
+- Never alter recorded owner words in `## User words`. When continuing a `draft`
+  `outline_revise`, keep prior verbatim lines intact and append new verbatim
+  owner turns before updating `## Directives`, `date`, and (once confirmed)
+  `status: confirmed`. Never edit `confirmed`, `queued`, or `applied` records.
+- Number directives uniquely `D1`, `D2`, ...; restate faithfully without
+  inventing unasked scope.
+- If a workflow is currently running in `$PW` when the owner gives a
+  detail-level adjustment, acknowledge the owner's verbatim words and write/commit
+  the queued `adjust` `D-<n>.md` at the workflow boundary right before launching
+  the next `SpecCycleWorkflow`.
 
-Use the project integration checkout prepared through `spec-git`. Read all
-open questions and their requirement references, associated spec context,
-prior ADRs and the original user brief. Inspect any completed workflow results
-not yet serialized; the Manager allocates/writes returned questions in that
-checkout through `productforge-spec` before opening the interview. Do not
-start another project or concurrently write the same question/ADR files.
+3. Run §1's validate → commit → STATUS → re-derive sequence, then route:
+   - `outline_revise` (`draft`) → stay in `OUTLINE_REVIEW` and continue the
+     conversation.
+   - `outline_revise` (`confirmed`) → propose `SpecOutlineWorkflow`
+     (`productforge-spec`) and wait for one-line owner confirmation.
+   - `outline_approve` (`confirmed`) → hand off to `productforge-spec` to start
+     Cycle 1 (`SpecCycleWorkflow`; if the owner's approval message did not also
+     confirm starting Cycle 1, get one-line confirmation first).
+   - `adjust` (`queued`) → propose `SpecCycleWorkflow` (`productforge-spec`; for
+     a detail-level change on an approved spec, restrict to affected `features`)
+     or carry it into the next cycle.
 
-Create a retained interview brief under ProductForge-owned
-`States/Operations/productforge/runs/<interview-id>/prompts/`, with:
+## 4. Blocking-question interview (`INTERVIEW` → `questions/Q-<n>.md` + `decisions/ADR-<n>.md`)
 
-- The exact project checkout and input commit, the Q IDs and their current
-  metadata/text, related REQ/AC IDs, and bounded read-only spec/ADR/brief paths.
-- An explicit write allowlist of the question files and allocated
-  `decisions/ADR-<n>.md` files; allocate positive project-local ADR numbers
-  against current/history IDs without reusing retired IDs. No `spec/**` edits,
-  implementation work, Git branches/worktrees/remotes/push/PR or further agents.
-- The record formats below, and a result path under the interview's `results/`
-  for answered/unanswered Q IDs, ADR paths, decision provenance and summary.
-  Keep uncertain decisions open; a summary is not evidence of user acceptance.
+Use this path when mode is `INTERVIEW` (any `questions/Q-<n>.md` has
+`blocking: true` and `status: open`). `SpecOutlineWorkflow` and
+`SpecCycleWorkflow` serialize their own returned questions via Activity; if
+BUILD ends in `needs_spec`, serialize the returned questions first with `productforge.specs next "$PW/$PROJECT" Q` (one
+file per question, `status: open`, `answer: null`, exact 5 fields below), run
+§1's validate → commit → STATUS sequence, and re-derive `INTERVIEW`.
 
-Give the interviewer this grill-with-docs style instruction in the brief:
-
-> Read the supplied documents before asking. Find facts in those documents
-> yourself. Walk the user through unresolved choices and their dependencies;
-> ask one focused question at a time, explain concrete options, consequences
-> and a reasoned recommendation when useful, and challenge contradictions or
-> unverifiable assumptions. Let the user answer directly in this pane. When
-> the answer is ambiguous, restate the proposed decision and get the user's
-> acceptance. Do not infer consent from silence, your recommendation, a
-> Manager message, an earlier model summary or a Discord receipt. Never
-> invent an answer. Preserve unresolved questions and report the remaining
-> blocker instead of choosing for the user.
-
-## 2. Open or reattach the interactive Opus pane
-
-Take the command from the `dialogue` role of `config/executors.json`
-(interactive Claude Opus 5.5 with only the `pf-dialogue` skill bound; slash
-commands are disabled in that pane). Never type a provider command yourself,
-and never replace it with another model, a headless print invocation or a
-Hermes child.
-Use a deterministic retained interview-pane name with at most 32
-`[a-z0-9_-]` characters. Inspect `hc ls`, `hc get` and existing results before
-launching: reattach to this interview if live, adopt its proven completed
-records if finished, and stop on an unrelated occupant. A fresh interview
-gets a fresh provider session; never reuse the macro reviewer's session.
-
-```sh
-PY="$R/Runtimes/productforge/.venv/bin/python"   # R: live AgentFabric root
-eval "set -- $("$PY" -m productforge.executors argv dialogue --shell)"
-hc run --bg --no-notify --outlive-parent --name "$INTERVIEW_PANE" \
-  --cwd "$PW" -- "$@" \
-  'Read <absolute interview brief> and begin the direct user interview.'
-```
-
-`argv` also writes the role brief the command injects; stop if it fails.
-
-Use a brief path safely quoted as data, not shell-expanded user text. The
-first prompt is only the one-line file trigger. Check `first_message.sent`
-where provided and the pane's actual readiness; on a failed/uncertain launch
-or send, read and reconcile before resending. Give the user the pane name and
-how to select it in Herdr App; `hc attach <pane>` is the optional terminal
-route, with `Ctrl+\` to detach. The user talks directly to Opus in that pane;
-the Manager routes content discussion there, never answers for the user or
-attaches its own tool call to the live session.
-
-Inspect OSC 7501 `hc get` status as an object (`app`, `state`, `kind`, `msg`).
-Use `hc wait "$INTERVIEW_PANE" --timeout 20` for collection. An interactive
-agent becoming idle/done may merely mean it asked a question; check the
-records and its message, never assume the interview is complete. `reason:
-message` is processed before waiting again; timeout is no reason to relaunch.
-When Opus is waiting for the user, report the pane and open Q IDs and yield
-without a background model/polling loop. Send ordinary clarification through
-`hc send` only after state/read inspection; slash commands use `hc keys`.
-
-## 3. Record only accepted user answers
-
-The interviewer writes the human's actual accepted answer to the existing
-question, preserving its original body and required metadata. While unresolved
-retain `status: open` and `answer: null`; do not use an empty string or a
-guessed default to make the gate pass. Once answered, use:
+1. Read all open questions, their referenced `REQ-<n>` / `AC-<n>-<m>`, related
+   `spec/` files, prior `decisions/ADR-<n>.md`, `brief.md`, and latest
+   `cycles/C-<n>.md`.
+2. Interview the owner directly (§1 discipline). Keep any unresolved question
+   at `status: open` and `answer: null` — never write an empty string or a
+   guessed default to satisfy the gate.
+3. For each question with an explicitly accepted owner answer:
+   - Update `$PW/$PROJECT/questions/Q-<n>.md`, preserving `blocking`,
+     `requirement`, `raised_by`, and the original question body verbatim,
+     changing only `status` and `answer` (flat one-line `key: value` front
+     matter; exact 5 fields):
 
 ```yaml
 ---
 blocking: true
-requirement: REQ-1
+requirement: REQ-101
 raised_by: spec_writer
 status: answered
-answer: <YAML-safe text of the actual accepted answer>
+answer: "Owner's actual accepted answer as a YAML-safe one-line scalar"
 ---
 <original question text>
 ```
 
-Keep the originating `blocking`, `requirement` and `raised_by` values intact.
-Retain the question as provenance. For each accepted decision write the
-allocated `decisions/ADR-<n>.md` recording all fields required by Specs AGENTS:
+     Keep `answer` on one line and JSON double-quote (`"..."`) whenever it
+     contains colons (`: `), `#`, quotes, or special characters; never use YAML
+     block scalars (`|`, `>`) in `Q-<n>.md` (`gate._check_question` parses flat
+     one-line scalars only). Retain `Q-<n>.md` as provenance.
+
+   - Allocate `M` with `productforge.specs next "$PW/$PROJECT" ADR` and write
+     `$PW/$PROJECT/decisions/ADR-$M.md`:
 
 ```yaml
 ---
 status: accepted
-context: <the documented choice and originating question>
-decision: <the user's accepted decision>
-consequences: <consequences discussed and accepted by the user>
+context: "Documented choice and originating question"
+decision: "Owner's accepted decision"
+consequences: "Consequences discussed and accepted by the owner"
 source_question: ../questions/Q-1.md
 ---
 ```
 
-Use block scalars/quoting for multiline or special-character values; the ADR
-may contain supporting prose but must preserve those fields. A proposed
-interpretation remains `status: proposed` until the user accepts it. Do not
-present inferred consequences as accepted facts; ask if material consequences
-remain undecided. Link the answer/ADR in the interview result to the observed
-user turn or retained user statement and the source question. A later spec
-writer will cite the ADR from the spec; neither Opus interviewer nor Manager
-edits normative spec text during this step.
-
-The interviewer explicitly stages/commits only its assigned Q/ADR files in
-`$PW`; it never pushes. It cannot load `spec-git`, so the brief spells out the
-exact `git add -- <paths>` and the commit subject/body in `spec-git`'s format.
-The Manager checks the diff, exact metadata, provenance, ADR links and clean
-checkout. If evidence of a claimed human answer is missing, report it as
-unverified and return it for clarification, rather than manufacturing it.
-
-## 4. Return to SPEC or preserve the block
-
-Re-read questions/ADRs and PR state with `productforge-mode`. If blocking
-questions remain, report their IDs and the interview pane and stay in
-INTERVIEW; user absence, silence or a pane crash never resolves them. Preserve
-partial accepted records and resume the same interview context after recovery.
-
-When all blocking questions have accepted answers/ADRs, derive the next mode.
-For SPEC, hand the exact decision commit and ADR references to
-`productforge-spec`; a fresh registered spec task applies the decisions and
-repeats readiness/macro review before submission. If an old PR is still open,
-report PENDING and coordinate the explicitly requested correction through
-SPEC without treating old approval as approval of the new spec. Any changed
-spec needs new human approval; never resume BUILD just because answers exist.
-
-Report Q/ADR IDs, exact commit, still-open questions, observed versus claimed
-answers, next mode, retained panes and actual notice outcomes. Kill/remove only
-an interview pane this run started, after records are retained and the user is
-finished with it; preserve a pane still awaiting a direct user conversation.
+     Use flat one-line scalars (JSON-quoted when needed) in front matter and
+     put any longer supporting prose in the Markdown body below `---`. Keep
+     `status: proposed` until the owner explicitly accepts the decision; never
+     record inferred consequences as accepted facts.
+4. Run §1's validate (`productforge.specs check "$PW/$PROJECT"`) → commit
+   (explicit `Q-<n>.md` and `ADR-<n>.md` paths) → STATUS → re-derive sequence.
+5. Route on the re-derived mode:
+   - Blocking questions still open → report remaining open Q IDs and stay in
+     `INTERVIEW`.
+   - All blocking questions answered → report Q/ADR IDs, commit SHA, and
+     derived next mode (`OUTLINE_REVIEW`, `CYCLE`, etc.), and propose the next
+     workflow (`productforge-spec`) for one-line owner confirmation. Never edit
+     `spec/**` directly and never resume `BUILD` until the revised spec passes
+     verification and receives fresh human GitHub approval.
