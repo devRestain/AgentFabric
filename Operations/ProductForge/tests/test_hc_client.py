@@ -30,7 +30,7 @@ def test_pane_name_determinism_length_and_collision_safety() -> None:
         "Mixed.Case/Workflow:ID!",
     ]
     for wf_id in samples:
-        for node in ("draft", "find_issues", "revise", "review", "macro_review"):
+        for node in ("outline", "feature_issues", "feature_revise", "feature_review", "integrated_review"):
             n1 = make_pane_name(wf_id, node, 1)
             n2 = make_pane_name(wf_id, node, 1)
             assert n1 == n2
@@ -39,7 +39,7 @@ def test_pane_name_determinism_length_and_collision_safety() -> None:
             assert n1 != make_pane_name(wf_id, node, 2)
 
     # Punctuation-distinct IDs must not collide after sanitization.
-    assert make_pane_name("wf.a", "draft", 1) != make_pane_name("wf-a", "draft", 1)
+    assert make_pane_name("wf.a", "outline", 1) != make_pane_name("wf-a", "outline", 1)
 
 
 def test_status_object_normalization() -> None:
@@ -129,9 +129,9 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     wf_id = "wf-adopt"
-    pane = make_pane_name(wf_id, "find_issues", 1)
+    pane = make_pane_name(wf_id, "feature_issues", 1)
     run_dir = tmp_path / "runs" / wf_id
-    res_path = run_dir / "results" / "find_issues_r1.json"
+    res_path = run_dir / "results" / "feature_issues_r1.json"
     res_path.parent.mkdir(parents=True)
     res_path.write_text(
         json.dumps({"summary": "중단 전에 작업을 마쳤습니다.", "issues": []}),
@@ -149,7 +149,7 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
     )
     out = await run_interactive_node(
         "spec_issue_finder",
-        "find_issues",
+        "feature_issues",
         "prompt body",
         res_path,
         workflow_id=wf_id,
@@ -175,9 +175,9 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
     monkeypatch.setattr(hc_client, "_heartbeat", lambda payload: heartbeats.append(payload))
 
     wf_id = "wf-reattach"
-    pane = make_pane_name(wf_id, "review", 1)
+    pane = make_pane_name(wf_id, "feature_review", 1)
     run_dir = tmp_path / "runs" / wf_id
-    res_path = run_dir / "results" / "review_r1.json"
+    res_path = run_dir / "results" / "feature_review_r1.json"
     waits = {"n": 0}
 
     def on_wait(hc_inst: Any, p: str) -> None:
@@ -191,6 +191,7 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
                         "verdict": "pass",
                         "findings": [],
                         "needs_human": False,
+                            "questions": [],
                     }
                 ),
                 encoding="utf-8",
@@ -211,7 +212,7 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
     )
     out = await run_interactive_node(
         "spec_issue_review",
-        "review",
+        "feature_review",
         "review prompt",
         res_path,
         workflow_id=wf_id,
@@ -238,15 +239,15 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
     tmp_path: Path, fake_hc_cls: type[Any], invalid_summary: str | None
 ) -> None:
     wf_id = "wf-correct"
-    pane = make_pane_name(wf_id, "review", 1)
+    pane = make_pane_name(wf_id, "feature_review", 1)
     run_dir = tmp_path / "runs" / wf_id
-    res_path = run_dir / "results" / "review_r1.json"
+    res_path = run_dir / "results" / "feature_review_r1.json"
 
     def on_send(hc_inst: Any, p: str, text: str) -> None:
         res_path.parent.mkdir(parents=True, exist_ok=True)
         if len(hc_inst.sent) == 1:
             invalid = "{broken json" if invalid_summary is None else json.dumps({
-                "summary": invalid_summary, "verdict": "pass", "findings": [], "needs_human": False,
+                "summary": invalid_summary, "verdict": "pass", "findings": [], "needs_human": False, "questions": [],
             })
             res_path.write_text(invalid, encoding="utf-8")
         else:
@@ -257,6 +258,7 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
                         "verdict": "pass",
                         "findings": [],
                         "needs_human": False,
+                            "questions": [],
                     }
                 ),
                 encoding="utf-8",
@@ -274,7 +276,7 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
     )
     out = await run_interactive_node(
         "spec_issue_review",
-        "review",
+        "feature_review",
         "full prompt contents",
         res_path,
         workflow_id=wf_id,
@@ -286,7 +288,7 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
     )
     assert out["verdict"] == "pass"
     # Prompt file written and referenced in one-line trigger.
-    prompt_file = run_dir / "prompts" / "review_r1.md"
+    prompt_file = run_dir / "prompts" / "feature_review_r1.md"
     assert prompt_file.read_text(encoding="utf-8") == "full prompt contents"
     assert str(prompt_file) in fake_hc.sent[0]
     assert str(res_path) in fake_hc.sent[0]
@@ -309,9 +311,9 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     wf_id = "wf-still-bad"
-    pane = make_pane_name(wf_id, "find_issues", 1)
+    pane = make_pane_name(wf_id, "feature_issues", 1)
     run_dir = tmp_path / "runs" / wf_id
-    res_path = run_dir / "results" / "find_issues_r1.json"
+    res_path = run_dir / "results" / "feature_issues_r1.json"
 
     def always_bad(hc_inst: Any, p: str, text: str) -> None:
         res_path.parent.mkdir(parents=True, exist_ok=True)
@@ -324,7 +326,7 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
     with pytest.raises(RuntimeError, match="failed schema validation after corrective prompt"):
         await run_interactive_node(
             "spec_issue_finder",
-            "find_issues",
+            "feature_issues",
             "prompt",
             res_path,
             workflow_id=wf_id,
@@ -346,7 +348,7 @@ async def test_non_trust_blocked_prompt_fails_without_pressing_keys(
 ) -> None:
     wf_id = "wf-blocked-q"
     run_dir = tmp_path / "runs" / wf_id
-    res_path = run_dir / "results" / "draft_r1.json"
+    res_path = run_dir / "results" / "outline_r1.json"
 
     fake_hc = fake_hc_cls(
         boot_status={"app": "antigravity", "state": "blocked", "kind": "question", "msg": "Question"},
@@ -354,8 +356,8 @@ async def test_non_trust_blocked_prompt_fails_without_pressing_keys(
     )
     with pytest.raises(RuntimeError, match="blocked on non-trust prompt"):
         await run_interactive_node(
-            "spec_draft_detail",
-            "draft",
+            "spec_draft_full",
+            "outline",
             "prompt",
             res_path,
             workflow_id=wf_id,

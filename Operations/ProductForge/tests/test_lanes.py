@@ -1,4 +1,4 @@
-"""Offline lane routing, SDK payload, logging and CLI failure checks."""
+"""Offline change-level routing, SDK payload, logging and CLI failure checks."""
 
 from copy import deepcopy
 from itertools import product
@@ -53,43 +53,43 @@ def offline(tmp_path, monkeypatch):
 @pytest.mark.parametrize("bits", list(product([False, True], repeat=4)))
 def test_all_settled_truth_table_rows(bits):
     large, new, behavior, specified = bits
-    expected = 3 if large else 2 if new else 1 if behavior and not specified else 0
+    expected = "outline" if large else "detail" if new or (behavior and not specified) else "none"
     result = lanes.route_answers(dict(zip(lanes.QUESTIONS, [0.9 if bit else 0.1 for bit in bits])))
-    assert result["lane"] == expected
+    assert result["change_level"] == expected
     assert result["ask_user"] is False
     assert result["reasons_ko"]
 
 
 @pytest.mark.parametrize(("values", "expected", "ask"), [
-    ([0.5, 0.1, 0.1, 0.1], 3, True),  # redesign decides between 0 and 3
-    ([0.1, 0.5, 0.1, 0.1], 2, True),  # new requirement decides between 0 and 2
-    ([0.1, 0.1, 0.5, 0.1], 1, True),  # behavior decides between 0 and 1
-    ([0.1, 0.1, 0.9, 0.5], 1, True),  # specified decides between 0 and 1
-    ([0.1, 0.1, 0.5, 0.9], 0, False), # either behavior answer leads to 0
-    ([0.1, 0.1, 0.1, 0.5], 0, False), # specified is irrelevant
-    ([0.1, 0.9, 0.5, 0.5], 2, False), # later uncertainty is irrelevant
-    ([0.9, 0.5, 0.5, 0.5], 3, False), # all later uncertainty is irrelevant
-    ([0.5, 0.5, 0.5, 0.5], 3, True),
-    ([0.1, 0.5, 0.9, 0.1], 2, True),
-    ([0.1, 0.1, 0.5, 0.5], 1, True),
+    ([0.5, 0.1, 0.1, 0.1], "outline", True),
+    ([0.1, 0.5, 0.1, 0.1], "detail", True),
+    ([0.1, 0.1, 0.5, 0.1], "detail", True),
+    ([0.1, 0.1, 0.9, 0.5], "detail", True),
+    ([0.1, 0.1, 0.5, 0.9], "none", False),
+    ([0.1, 0.1, 0.1, 0.5], "none", False),
+    ([0.1, 0.9, 0.5, 0.5], "detail", False),
+    ([0.9, 0.5, 0.5, 0.5], "outline", False),
+    ([0.5, 0.5, 0.5, 0.5], "outline", True),
+    ([0.1, 0.5, 0.9, 0.1], "detail", False),  # Either answer leads to Detail.
+    ([0.1, 0.1, 0.5, 0.5], "detail", True),
 ])
 def test_every_deciding_unsettled_branch_and_irrelevant_answers(values, expected, ask):
     result = lanes.route_answers(dict(zip(lanes.QUESTIONS, values)))
-    assert (result["lane"], result["ask_user"]) == (expected, ask)
+    assert (result["change_level"], result["ask_user"]) == (expected, ask)
     if ask:
         assert "확정되지" in result["reasons_ko"][0]
 
 
 @pytest.mark.parametrize("values", list(product([0.1, 0.5, 0.9], repeat=4)))
-def test_every_three_valued_combination_has_a_lane(values):
+def test_every_three_valued_combination_has_a_change_level(values):
     result = lanes.route_answers(dict(zip(lanes.QUESTIONS, values)))
-    assert result["lane"] in range(4)
-    # A deciding unknown is precisely an unknown whose resolutions change the lane.
-    candidate_lanes = set()
+    levels = ("none", "detail", "outline")
+    # A deciding unknown is precisely an unknown whose resolutions change the level.
+    candidates = set()
     for resolved in product(*([0.1, 0.9] if value == 0.5 else [value] for value in values)):
-        candidate_lanes.add(lanes.route_answers(dict(zip(lanes.QUESTIONS, resolved)))["lane"])
-    assert result["lane"] == max(candidate_lanes)
-    assert result["ask_user"] == (len(candidate_lanes) > 1)
+        candidates.add(lanes.route_answers(dict(zip(lanes.QUESTIONS, resolved)))["change_level"])
+    assert result["change_level"] == max(candidates, key=levels.index)
+    assert result["ask_user"] == (len(candidates) > 1)
 
 
 @pytest.mark.parametrize("value,reading", [(0, "no"), (0.2999, "no"), (0.3, "unsettled"),
@@ -101,7 +101,7 @@ def test_exact_threshold_boundaries(value, reading):
 
 @pytest.mark.parametrize("value", [True, None, "0.9", -0.1, 1.1, float("nan"), float("inf")])
 def test_invalid_probability_never_becomes_an_answer(value):
-    with pytest.raises(lanes.LaneError):
+    with pytest.raises(lanes.ChangeLevelError):
         lanes.route_answers(dict.fromkeys(lanes.QUESTIONS, value))
 
 
@@ -110,7 +110,7 @@ async def test_batched_fake_client_payload_matches_key_free_log(tmp_path):
     client = FakeClient()
     state = deepcopy(STATE)
     result = await lanes.classify(state, client=client)
-    assert result["lane"] == 0
+    assert result["change_level"] == "none"
     assert len(client.calls) == 1
     payload = client.calls[0]
     assert payload["state"] == STATE
@@ -140,7 +140,7 @@ async def test_production_factory_client_closed_and_logs_retained(tmp_path, monk
 
 @pytest.mark.asyncio
 async def test_failure_logs_request_and_suppresses_key(tmp_path):
-    with pytest.raises(lanes.LaneError) as caught:
+    with pytest.raises(lanes.ChangeLevelError) as caught:
         await lanes.classify(STATE, client=FakeClient(error=RuntimeError(KEY)))
     assert KEY not in str(caught.value)
     assert len(list((tmp_path / "state" / "lanes").glob("*.json"))) == 1
@@ -148,7 +148,7 @@ async def test_failure_logs_request_and_suppresses_key(tmp_path):
 
 @pytest.mark.asyncio
 async def test_incomplete_response_is_failure():
-    with pytest.raises(lanes.LaneError):
+    with pytest.raises(lanes.ChangeLevelError):
         await lanes.classify(STATE, client=FakeClient({"large_redesign": 0.9}))
 
 
@@ -188,7 +188,7 @@ async def test_invalid_state_rejected_before_logging(tmp_path, mutate):
 
 @pytest.fixture
 def cli(tmp_path, monkeypatch):
-    """T14's acceptance module is deliberately replaced, even if installed later."""
+    """Supply pinned specification files and acceptance criteria without a Git repository."""
     acceptance = ModuleType("productforge.acceptance")
     files = [("demo/spec/main.md", b"## REQ-1: Sort\n## REQ-2: Export\n")]
     criteria = {
@@ -218,7 +218,7 @@ def test_cli_default_selection(cli, tmp_path, monkeypatch, capsys):
     client = FakeClient()
     monkeypatch.setattr(lanes.system_one, "client", lambda: client)
     assert lanes.main(args) == 0
-    assert json.loads(capsys.readouterr().out)["lane"] == 0
+    assert json.loads(capsys.readouterr().out)["change_level"] == "none"
     assert loads == [(tmp_path / "specs", "a" * 40, "demo")]
     state = client.calls[0]["state"]
     assert [item["id"] for item in state["requirements"]] == ["REQ-1", "REQ-2"]
@@ -245,7 +245,7 @@ def test_cli_bad_citations_fail_before_api(cli, selection, capsys):
     assert not output.out and output.err
 
 
-def test_cli_api_error_exit_one_no_guessed_lane_or_key(cli, monkeypatch, tmp_path, capsys):
+def test_cli_api_error_exit_one_no_guessed_level_or_key(cli, monkeypatch, tmp_path, capsys):
     args, _ = cli
     client = FakeClient(error=RuntimeError(KEY))
     monkeypatch.setattr(lanes.system_one, "client", lambda: client)

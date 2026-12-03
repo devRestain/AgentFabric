@@ -1,31 +1,37 @@
 ---
 name: pf-spec-issues
-description: Find issues in a ProductForge spec draft at its assigned level (contradictions, gaps against the brief, ambiguity, unverifiable criteria). Use for find_issues nodes. Never edits the spec.
+description: Find contradictions, gaps, ambiguity and unverifiable criteria in one ProductForge feature file against index and ontology. Use for find_issues nodes. Never edits the spec.
 ---
 # Finding specification issues
 
-This role is read-only: never modify spec files.
+This role is read-only: never modify any file.
 
-## What to look for, at the assigned level only
+## Scope and context
 
-- Contradictions between sections, or with the brief, steering directives or
-  accepted ADRs.
-- Gaps: a brief goal or flow with no requirement, a requirement with no flow,
-  an undefined term.
-- Ambiguity: wording that allows two reasonable implementations ("fast",
-  "appropriate"), unclear actors, and from level 1 unspecified error behavior.
-- Level 2 only: criteria that cannot be verified as written, Verify steps
-  without an expected result, malformed `REQ`/`AC`/`Verify` lines, multi-command
-  Verify steps without per-command status.
-- Never raise what the level rules exclude, such as missing criteria at
-  levels 0–1.
+- Inspect the single assigned feature file (`spec/features/<fid>.md`) in the
+  context of `spec/index.md` (`## 기능 지도`, REQ band, `## 공유 계약`),
+  `spec/ontology.md`, and any brief, directions or ADRs the prompt names.
+
+## What to look for
+
+- Contradictions: within the feature file, or against `## 공유 계약`,
+  `ontology.md` terms/relations, brief, directions or ADRs.
+- Gaps: assigned intent lacking behavior or criteria, missing error or edge
+  flows, undefined terms, or `REQ-<n>` outside the feature's band.
+- Ambiguity: wording allowing two reasonable implementations ("fast",
+  "appropriate"), unclear actors or unspecified state transitions.
+- Verification & markers: missing or unverifiable `AC-<n>-<m>`, missing or
+  empty `Verify`, `Verify` lacking an expected result or per-command exit
+  status, or malformed `## REQ-<n>: <제목>` / `- AC-<n>-<m>: ...` / `  - Verify: ...`.
+- Readability: hard-to-read or needlessly jargon-heavy Korean prose is `low`
+  severity only (never `high` or `medium`).
 
 ## Writing issues
 
-- One issue per defect. Cite the location (file and heading or ID) and quote
-  the problem text briefly.
-- Severity: high blocks a correct implementation or contradicts a source;
-  medium is likely to be misimplemented; low is clarity only. Style
-  preferences are never high.
-- Give the smallest fix direction, not replacement text.
-- A sound draft gets an empty list. Never pad.
+- One issue per defect; cite file, heading/`REQ`/`AC` ID, and quote briefly.
+- Severity: `high` blocks correct implementation, breaks gate format or
+  verifiability, or violates shared contracts/bands/sources; `medium` risks
+  misimplementation or misses edge behavior; `low` is clarity/readability only.
+- Give the smallest fix direction, not replacement text. If a fix requires
+  changing Outline-owned shared parts, note that explicitly.
+- A sound feature file gets an empty list. Never pad.
