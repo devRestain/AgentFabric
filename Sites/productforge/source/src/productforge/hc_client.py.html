@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/hc_client.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>41e1f4f6f0e8addc8227a317b977b1c08b8d086f5e44897275eeed53878ff545</code></p><pre><code>&quot;&quot;&quot;Interactive herdr-core (hc) client and reconcile-before-launch node runner.&quot;&quot;&quot;
+<p>SHA-256 <code>50c8e3453fc9f8e4b4871d00d7a2e2d5497551034fc2859784d507a9a50cd8af</code></p><pre><code>&quot;&quot;&quot;Interactive herdr-core (hc) client and reconcile-before-launch node runner.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -28,15 +28,6 @@ logger = logging.getLogger(&quot;productforge.hc_client&quot;)
 HC_WAIT_TIMEOUT_SECS = 20
 MAX_WAIT_ITERATIONS = 30  # up to ~10 minutes per turn (30 * 20s)
 TRUST_SETTLE_DELAY_SECS = 0.5
-
-_NODE_SHORT: dict[str, str] = {
-    &quot;draft&quot;: &quot;dr&quot;,
-    &quot;find_issues&quot;: &quot;fi&quot;,
-    &quot;revise&quot;: &quot;rv&quot;,
-    &quot;review&quot;: &quot;rw&quot;,
-    &quot;macro_review&quot;: &quot;mr&quot;,
-}
-
 
 @dataclass(frozen=True)
 class PaneStatus:
@@ -104,7 +95,7 @@ def make_pane_name(workflow_id: str, node: str, round_num: int) -&gt; str:
     if lossless and len(candidate) &lt;= 32:
         return candidate
 
-    short_node = _NODE_SHORT.get(clean_node, clean_node[:4] or &quot;nd&quot;)
+    short_node = clean_node[:4]
     digest = hashlib.sha256(f&quot;{workflow_id}:{node}:{round_num}&quot;.encode(&quot;utf-8&quot;)).hexdigest()[:8]
     suffix = f&quot;-{digest}-{short_node}-r{round_num}&quot;
     if len(suffix) &gt;= 32:
@@ -582,10 +573,14 @@ async def run_interactive_node(
     pane = make_pane_name(workflow_id, node, round_num)
     _heartbeat({&quot;pane&quot;: pane, &quot;stage&quot;: &quot;reconcile&quot;, &quot;attempt&quot;: attempt})
 
+    # Whole-spec writers are checked while the pane can still take a correction. Names may
+    # carry a suffix (`outline-fix`, `detail-b2`). Single-file feature writers are not: their
+    # scope violations are a feature outcome decided by the commit Activity.
+    checks_files = node.split(&quot;-&quot;, 1)[0] in (&quot;outline&quot;, &quot;detail&quot;)
     validate_kwargs: dict[str, Any] = {
         &quot;expected_digest&quot;: expected_digest,
-        &quot;worktree&quot;: cwd_p if node in (&quot;draft&quot;, &quot;revise&quot;) else None,
-        &quot;project&quot;: project if node in (&quot;draft&quot;, &quot;revise&quot;) else None,
+        &quot;worktree&quot;: cwd_p if checks_files else None,
+        &quot;project&quot;: project if checks_files else None,
     }
 
     # Reconcile step 1: adopt existing valid result without launching.

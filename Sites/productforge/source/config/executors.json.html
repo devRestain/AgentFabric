@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>config/executors.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>b5a4d56bc2990a0c76eb8e74055dc9841471f94bb3adad4abd4843c1bf83455b</code></p><pre><code>{
+<p>SHA-256 <code>ebd652162129ce2c84c170c2ee24f9518f0c6aa7907a9259f0736edfe6ca374f</code></p><pre><code>{
   &quot;version&quot;: &quot;2.0.0&quot;,
   &quot;harnesses&quot;: {
     &quot;antigravity&quot;: {
@@ -131,7 +131,7 @@
   },
   &quot;roles&quot;: {
     &quot;spec_draft_full&quot;: {
-      &quot;description&quot;: &quot;Writes the whole-project draft of a level 0 or 1 spec round (no requirement subset assigned) and revises that draft.&quot;,
+      &quot;description&quot;: &quot;Writes and revises the L0 outline (index, ontology, feature skeletons, REQ bands, shared contracts) and writes or updates feature details across features.&quot;,
       &quot;executors&quot;: [
         &quot;antigravity:neon:xhigh&quot;
       ],
@@ -146,13 +146,12 @@
           &quot;pf-spec-issues&quot;,
           &quot;pf-spec-review&quot;,
           &quot;pf-spec-macro-review&quot;,
-          &quot;pf-build-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-build-*&quot;
         ]
       }
     },
     &quot;spec_draft_detail&quot;: {
-      &quot;description&quot;: &quot;Writes and revises level 2 and requirement-subset spec drafts, and applies lane 1 change deltas.&quot;,
+      &quot;description&quot;: &quot;Revises one feature file after issues and fixes it after failed reviews.&quot;,
       &quot;executors&quot;: [
         &quot;antigravity:neon:medium&quot;
       ],
@@ -167,13 +166,12 @@
           &quot;pf-spec-issues&quot;,
           &quot;pf-spec-review&quot;,
           &quot;pf-spec-macro-review&quot;,
-          &quot;pf-build-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-build-*&quot;
         ]
       }
     },
     &quot;spec_issue_finder&quot;: {
-      &quot;description&quot;: &quot;Finds contradictions, gaps and ambiguities in a spec round draft.&quot;,
+      &quot;description&quot;: &quot;Finds contradictions, gaps, ambiguity and unverifiable criteria in one feature file.&quot;,
       &quot;executors&quot;: [
         &quot;pi:gpt-6.2-sol:high&quot;
       ],
@@ -188,13 +186,12 @@
           &quot;pf-spec-author&quot;,
           &quot;pf-spec-review&quot;,
           &quot;pf-spec-macro-review&quot;,
-          &quot;pf-build-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-build-*&quot;
         ]
       }
     },
     &quot;spec_issue_review&quot;: {
-      &quot;description&quot;: &quot;Checks that a revision resolved the round&#x27;s issues, and reviews lane 1 change deltas.&quot;,
+      &quot;description&quot;: &quot;Reviews one revised or fixed feature file and returns pass or fail with findings.&quot;,
       &quot;executors&quot;: [
         &quot;claude:sonnet-5.5:high&quot;
       ],
@@ -209,13 +206,12 @@
           &quot;pf-spec-author&quot;,
           &quot;pf-spec-issues&quot;,
           &quot;pf-spec-macro-review&quot;,
-          &quot;pf-build-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-build-*&quot;
         ]
       }
     },
     &quot;spec_macro_review&quot;: {
-      &quot;description&quot;: &quot;Reviews the integrated specification at its exact digest for submission readiness.&quot;,
+      &quot;description&quot;: &quot;Reviews the integrated specification at its exact digest for intent satisfaction and cross-feature conflicts.&quot;,
       &quot;executors&quot;: [
         &quot;claude:opus-5.5:high&quot;
       ],
@@ -230,8 +226,7 @@
           &quot;pf-spec-author&quot;,
           &quot;pf-spec-issues&quot;,
           &quot;pf-spec-review&quot;,
-          &quot;pf-build-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-build-*&quot;
         ]
       }
     },
@@ -250,8 +245,7 @@
           &quot;@manager&quot;,
           &quot;@repository&quot;,
           &quot;pf-build-review&quot;,
-          &quot;pf-spec-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-spec-*&quot;
         ]
       }
     },
@@ -271,8 +265,7 @@
           &quot;@manager&quot;,
           &quot;@repository&quot;,
           &quot;pf-build-review&quot;,
-          &quot;pf-spec-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-spec-*&quot;
         ]
       }
     },
@@ -292,8 +285,7 @@
           &quot;@manager&quot;,
           &quot;@repository&quot;,
           &quot;pf-build-review&quot;,
-          &quot;pf-spec-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-spec-*&quot;
         ]
       }
     },
@@ -311,8 +303,7 @@
           &quot;@manager&quot;,
           &quot;@repository&quot;,
           &quot;pf-build-implement&quot;,
-          &quot;pf-spec-*&quot;,
-          &quot;pf-dialogue&quot;
+          &quot;pf-spec-*&quot;
         ]
       }
     },
@@ -330,31 +321,12 @@
           &quot;@manager&quot;,
           &quot;@repository&quot;,
           &quot;pf-build-implement&quot;,
-          &quot;pf-spec-*&quot;,
-          &quot;pf-dialogue&quot;
-        ]
-      }
-    },
-    &quot;dialogue&quot;: {
-      &quot;description&quot;: &quot;Talks directly with the user in the Dialogue pane for intake, blocking-question interviews and level-boundary steering.&quot;,
-      &quot;executors&quot;: [
-        &quot;claude:opus-5.5:high&quot;
-      ],
-      &quot;skills&quot;: {
-        &quot;use&quot;: [
-          &quot;pf-dialogue&quot;
-        ],
-        &quot;deny&quot;: [
-          &quot;@manager&quot;,
-          &quot;@repository&quot;,
-          &quot;pf-worker&quot;,
-          &quot;pf-spec-*&quot;,
-          &quot;pf-build-*&quot;
+          &quot;pf-spec-*&quot;
         ]
       }
     },
     &quot;system1&quot;: {
-      &quot;description&quot;: &quot;TypeSafe System 1 for change-lane intake proposals only.&quot;,
+      &quot;description&quot;: &quot;TypeSafe System 1 for approved-spec change-level intake proposals only.&quot;,
       &quot;api&quot;: &quot;typesafe&quot;,
       &quot;model&quot;: &quot;jev-1.14.0&quot;,
       &quot;credential&quot;: &quot;States/Operations/productforge/typesafe.json&quot;

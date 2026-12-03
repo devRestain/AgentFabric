@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/schemas.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e089a46a5c44458d640e3572f948e86a7cf84f0731df53fefbfb75dfe36c4239</code></p><pre><code>&quot;&quot;&quot;JSON schemas and validation helpers for ProductForge SPEC_LOOP and BUILD_LOOP node outputs.&quot;&quot;&quot;
+<p>SHA-256 <code>f0ba33dbda69bb6cc92e98c4da523837b214404df8dcdaa8b596e89e8bb40d8f</code></p><pre><code>&quot;&quot;&quot;JSON schemas and validation helpers for ProductForge workflow node outputs.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ _HASH_ONLY_RE = re.compile(r&quot;\A(?:sha256:)?[0-9a-fA-F]{64}\Z&quot;)
 _DIGEST_RE = r&quot;^sha256:[0-9a-f]{64}$&quot;
 _COMMIT_SHA_RE = r&quot;^[0-9a-fA-F]{7,40}$&quot;
 _AC_ID_RE = r&quot;^AC-[1-9][0-9]*-[1-9][0-9]*$&quot;
+_V2_QUESTION_REQ_RE = r&quot;^(REQ-[1-9][0-9]*|none)$&quot;
 
 _SUMMARY_SCHEMA: dict[str, Any] = {
     &quot;type&quot;: &quot;string&quot;,
@@ -39,14 +40,26 @@ _QUESTION_SCHEMA: dict[str, Any] = {
     },
 }
 
-_ISSUE_SCHEMA: dict[str, Any] = {
+_V2_QUESTION_SCHEMA: dict[str, Any] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;requirement&quot;, &quot;text&quot;, &quot;blocking&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: _V2_QUESTION_REQ_RE},
+        &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        &quot;blocking&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;raised_by&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+    },
+}
+
+_V2_ISSUE_SCHEMA: dict[str, Any] = {
     &quot;type&quot;: &quot;object&quot;,
     &quot;required&quot;: [&quot;id&quot;, &quot;severity&quot;, &quot;requirement&quot;, &quot;text&quot;, &quot;needs_human&quot;],
     &quot;additionalProperties&quot;: False,
     &quot;properties&quot;: {
         &quot;id&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
         &quot;severity&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;high&quot;, &quot;medium&quot;, &quot;low&quot;]},
-        &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: _V2_QUESTION_REQ_RE},
         &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
         &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
     },
@@ -63,14 +76,27 @@ _FINDING_SCHEMA: dict[str, Any] = {
     },
 }
 
-_STEERING_APPLIED_SCHEMA: dict[str, Any] = {
+_INTEGRATED_FINDING_SCHEMA: dict[str, Any] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;level&quot;, &quot;feature&quot;, &quot;severity&quot;, &quot;requirement&quot;, &quot;text&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;level&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;detail&quot;, &quot;outline&quot;]},
+        &quot;feature&quot;: {&quot;type&quot;: &quot;string&quot;},
+        &quot;severity&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;high&quot;, &quot;medium&quot;, &quot;low&quot;]},
+        &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+    },
+}
+
+_DIRECTIVES_APPLIED_SCHEMA: dict[str, Any] = {
     &quot;type&quot;: &quot;array&quot;,
     &quot;items&quot;: {
         &quot;type&quot;: &quot;object&quot;,
         &quot;required&quot;: [&quot;directive&quot;, &quot;applied&quot;, &quot;note&quot;],
         &quot;additionalProperties&quot;: False,
         &quot;properties&quot;: {
-            &quot;directive&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: r&quot;^S-[1-9][0-9]*/D[1-9][0-9]*$&quot;},
+            &quot;directive&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
             &quot;applied&quot;: {&quot;type&quot;: &quot;boolean&quot;},
             &quot;note&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
         },
@@ -99,70 +125,6 @@ _AC_JUDGMENT_SCHEMA: dict[str, Any] = {
 }
 
 NODE_SCHEMAS: dict[str, dict[str, Any]] = {
-    &quot;draft&quot;: {
-        &quot;type&quot;: &quot;object&quot;,
-        &quot;required&quot;: [&quot;summary&quot;, &quot;files&quot;, &quot;needs_human&quot;, &quot;questions&quot;],
-        &quot;additionalProperties&quot;: False,
-        &quot;properties&quot;: {
-            &quot;summary&quot;: _SUMMARY_SCHEMA,
-            &quot;files&quot;: {
-                &quot;type&quot;: &quot;array&quot;,
-                &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
-            },
-            &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
-            &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _QUESTION_SCHEMA},
-        },
-    },
-    &quot;find_issues&quot;: {
-        &quot;type&quot;: &quot;object&quot;,
-        &quot;required&quot;: [&quot;summary&quot;, &quot;issues&quot;],
-        &quot;additionalProperties&quot;: False,
-        &quot;properties&quot;: {
-            &quot;summary&quot;: _SUMMARY_SCHEMA,
-            &quot;issues&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _ISSUE_SCHEMA},
-        },
-    },
-    &quot;revise&quot;: {
-        &quot;type&quot;: &quot;object&quot;,
-        &quot;required&quot;: [&quot;summary&quot;, &quot;files&quot;, &quot;addressed&quot;, &quot;needs_human&quot;, &quot;questions&quot;],
-        &quot;additionalProperties&quot;: False,
-        &quot;properties&quot;: {
-            &quot;summary&quot;: _SUMMARY_SCHEMA,
-            &quot;files&quot;: {
-                &quot;type&quot;: &quot;array&quot;,
-                &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
-            },
-            &quot;addressed&quot;: {
-                &quot;type&quot;: &quot;array&quot;,
-                &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
-            },
-            &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
-            &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _QUESTION_SCHEMA},
-        },
-    },
-    &quot;review&quot;: {
-        &quot;type&quot;: &quot;object&quot;,
-        &quot;required&quot;: [&quot;summary&quot;, &quot;verdict&quot;, &quot;findings&quot;, &quot;needs_human&quot;],
-        &quot;additionalProperties&quot;: False,
-        &quot;properties&quot;: {
-            &quot;summary&quot;: _SUMMARY_SCHEMA,
-            &quot;verdict&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;pass&quot;, &quot;fail&quot;]},
-            &quot;findings&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _FINDING_SCHEMA},
-            &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
-            &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _QUESTION_SCHEMA},
-        },
-    },
-    &quot;macro_review&quot;: {
-        &quot;type&quot;: &quot;object&quot;,
-        &quot;required&quot;: [&quot;summary&quot;, &quot;verdict&quot;, &quot;digest&quot;, &quot;findings&quot;],
-        &quot;additionalProperties&quot;: False,
-        &quot;properties&quot;: {
-            &quot;summary&quot;: _SUMMARY_SCHEMA,
-            &quot;verdict&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;pass&quot;, &quot;fail&quot;]},
-            &quot;digest&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: _DIGEST_RE},
-            &quot;findings&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _FINDING_SCHEMA},
-        },
-    },
     &quot;worker&quot;: {
         &quot;type&quot;: &quot;object&quot;,
         &quot;required&quot;: [&quot;summary&quot;, &quot;commits&quot;, &quot;checks&quot;, &quot;needs_spec&quot;, &quot;questions&quot;],
@@ -231,17 +193,119 @@ NODE_SCHEMAS: dict[str, dict[str, Any]] = {
 
 # Empty steering evidence remains compatible with older rounds without records.
 # Activities require complete evidence whenever steering directives exist.
-NODE_SCHEMAS[&quot;review&quot;][&quot;properties&quot;][&quot;steering_applied&quot;] = _STEERING_APPLIED_SCHEMA
-NODE_SCHEMAS[&quot;apply_change&quot;] = {
-    **NODE_SCHEMAS[&quot;draft&quot;],
-    &quot;properties&quot;: dict(NODE_SCHEMAS[&quot;draft&quot;][&quot;properties&quot;]),
-}
-NODE_SCHEMAS[&quot;change_review&quot;] = {
-    **NODE_SCHEMAS[&quot;review&quot;],
-    &quot;required&quot;: [*NODE_SCHEMAS[&quot;review&quot;][&quot;required&quot;], &quot;digest&quot;],
+NODE_SCHEMAS[&quot;outline&quot;] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [
+        &quot;summary&quot;,
+        &quot;files&quot;,
+        &quot;needs_human&quot;,
+        &quot;questions&quot;,
+        &quot;directives_applied&quot;,
+        &quot;proposals&quot;,
+    ],
+    &quot;additionalProperties&quot;: False,
     &quot;properties&quot;: {
-        **NODE_SCHEMAS[&quot;review&quot;][&quot;properties&quot;],
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
+        &quot;files&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        },
+        &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
+        &quot;directives_applied&quot;: _DIRECTIVES_APPLIED_SCHEMA,
+        &quot;proposals&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        },
+    },
+}
+
+NODE_SCHEMAS[&quot;detail&quot;] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [
+        &quot;summary&quot;,
+        &quot;files&quot;,
+        &quot;needs_human&quot;,
+        &quot;questions&quot;,
+        &quot;outline_proposals&quot;,
+    ],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
+        &quot;files&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        },
+        &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
+        &quot;outline_proposals&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        },
+    },
+}
+
+NODE_SCHEMAS[&quot;feature_issues&quot;] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;summary&quot;, &quot;issues&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
+        &quot;issues&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_ISSUE_SCHEMA},
+    },
+}
+
+_FEATURE_WRITER_SCHEMA: dict[str, Any] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;summary&quot;, &quot;files&quot;, &quot;addressed&quot;, &quot;needs_human&quot;, &quot;questions&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
+        &quot;files&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        },
+        &quot;addressed&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        },
+        &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
+    },
+}
+
+NODE_SCHEMAS[&quot;feature_revise&quot;] = {
+    **_FEATURE_WRITER_SCHEMA,
+    &quot;properties&quot;: dict(_FEATURE_WRITER_SCHEMA[&quot;properties&quot;]),
+}
+
+NODE_SCHEMAS[&quot;fix&quot;] = {
+    **_FEATURE_WRITER_SCHEMA,
+    &quot;properties&quot;: dict(_FEATURE_WRITER_SCHEMA[&quot;properties&quot;]),
+}
+
+NODE_SCHEMAS[&quot;feature_review&quot;] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;summary&quot;, &quot;verdict&quot;, &quot;findings&quot;, &quot;needs_human&quot;, &quot;questions&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
+        &quot;verdict&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;pass&quot;, &quot;fail&quot;]},
+        &quot;findings&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _FINDING_SCHEMA},
+        &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
+    },
+}
+
+NODE_SCHEMAS[&quot;integrated_review&quot;] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;summary&quot;, &quot;verdict&quot;, &quot;digest&quot;, &quot;findings&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
+        &quot;verdict&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;pass&quot;, &quot;fail&quot;]},
         &quot;digest&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: _DIGEST_RE},
+        &quot;findings&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _INTEGRATED_FINDING_SCHEMA},
     },
 }
 
@@ -250,6 +314,14 @@ def resolve_schema_name(node: str) -&gt; str:
     &quot;&quot;&quot;Map concrete node names (including per-task nodes like `worker-T1`) to a schema key.&quot;&quot;&quot;
     if node in NODE_SCHEMAS:
         return node
+    if node.startswith(&quot;outline-&quot;) and len(node) &gt; len(&quot;outline-&quot;):
+        return &quot;outline&quot;
+    if node.startswith(&quot;detail-&quot;) and len(node) &gt; len(&quot;detail-&quot;):
+        return &quot;detail&quot;
+    if node.startswith(&quot;fix-&quot;) and len(node) &gt; len(&quot;fix-&quot;):
+        return &quot;fix&quot;
+    if node.startswith(&quot;feature_review-&quot;) and len(node) &gt; len(&quot;feature_review-&quot;):
+        return &quot;feature_review&quot;
     if node.startswith(&quot;worker-&quot;) and len(node) &gt; len(&quot;worker-&quot;):
         return &quot;worker&quot;
     if node.startswith(&quot;integrate-&quot;) and len(node) &gt; len(&quot;integrate-&quot;):
@@ -291,15 +363,18 @@ def validate_node_result(
     if not re.search(r&quot;[가-힣]&quot;, summary):
         raise ValueError(&quot;summary must contain Korean (한국어) plain prose with at least one Hangul syllable&quot;)
 
-    if schema_name in (&quot;draft&quot;, &quot;revise&quot;, &quot;apply_change&quot;) and data.get(&quot;needs_human&quot;) and not data.get(&quot;questions&quot;):
-        raise ValueError(
-            f&quot;{node}: needs_human is true, so questions must contain at least one question&quot;
-        )
-
-    if schema_name in (&quot;review&quot;, &quot;change_review&quot;) and any(
-        not item[&quot;applied&quot;] for item in data.get(&quot;steering_applied&quot;, [])
-    ):
-        data = {**data, &quot;verdict&quot;: &quot;fail&quot;}
+    # A revision 2 stop must leave an open blocking question, or the mode derived from the
+    # records would start the next cycle instead of the owner interview.
+    if schema_name in (&quot;outline&quot;, &quot;detail&quot;, &quot;feature_revise&quot;, &quot;fix&quot;, &quot;feature_review&quot;) and data.get(&quot;needs_human&quot;):
+        questions = data[&quot;questions&quot;]
+        if not questions:
+            raise ValueError(
+                f&quot;{node}: needs_human is true, so questions must contain at least one question&quot;
+            )
+        if not any(item[&quot;blocking&quot;] for item in questions):
+            raise ValueError(
+                f&quot;{node}: needs_human is true, so at least one question must have blocking: true&quot;
+            )
 
     if schema_name in (&quot;worker&quot;, &quot;integrate&quot;, &quot;build_review&quot;, &quot;eval_review&quot;):
         if data.get(&quot;needs_spec&quot;) and not data.get(&quot;questions&quot;):
@@ -326,7 +401,7 @@ def validate_node_result(
                 raise ValueError(f&quot;{node}: duplicate judgment for {ac_id}&quot;)
             seen_acs.add(ac_id)
 
-    if schema_name in (&quot;macro_review&quot;, &quot;change_review&quot;) and expected_digest is not None:
+    if schema_name == &quot;integrated_review&quot; and expected_digest is not None:
         if data[&quot;digest&quot;] != expected_digest:
             raise ValueError(
                 f&quot;{node} digest mismatch: expected {expected_digest!r}, got {data[&#x27;digest&#x27;]!r}&quot;
@@ -335,33 +410,58 @@ def validate_node_result(
     return data
 
 
+_WRITER_SCHEMAS = frozenset(
+    {&quot;outline&quot;, &quot;detail&quot;, &quot;feature_revise&quot;, &quot;fix&quot;}
+)
+
+
 def _validate_writer_files(
     node: str,
     data: dict[str, Any],
     worktree: Path,
     project: str,
+    *,
+    feature: str | None = None,
 ) -&gt; None:
-    &quot;&quot;&quot;Ensure writer-declared files stay inside &lt;worktree&gt;/&lt;project&gt;/spec/ and exist.&quot;&quot;&quot;
+    &quot;&quot;&quot;Ensure writer-declared files stay inside each node&#x27;s allowed spec scope and exist.&quot;&quot;&quot;
+    schema_name = resolve_schema_name(node)
     wt_resolved = worktree.resolve()
     spec_root = (wt_resolved / project / &quot;spec&quot;).resolve()
+    features_root = (spec_root / &quot;features&quot;).resolve()
     files = data.get(&quot;files&quot;, [])
-    if node == &quot;draft&quot; and not data.get(&quot;needs_human&quot;) and not files:
+    if schema_name == &quot;outline&quot; and not data.get(&quot;needs_human&quot;) and not files:
         raise ValueError(
-            f&quot;draft must list at least one written spec file under {project}/spec/&quot;
+            f&quot;{schema_name} must list at least one written spec file under {project}/spec/&quot;
         )
+
+    expected_feature_file: Path | None = None
+    if schema_name in (&quot;feature_revise&quot;, &quot;fix&quot;):
+        if not feature or not isinstance(feature, str):
+            raise ValueError(f&quot;{node}: feature id is required for writer scope validation&quot;)
+        expected_feature_file = (features_root / f&quot;{feature}.md&quot;).resolve()
 
     normalized: list[str] = []
     for raw_file in files:
         candidate = Path(raw_file)
-        resolved = (
-            candidate.resolve() if candidate.is_absolute() else (wt_resolved / candidate).resolve()
-        )
-        try:
-            resolved.relative_to(spec_root)
-        except ValueError as exc:
-            change_root = (wt_resolved / project / &quot;changes&quot;).resolve()
-            if not (node == &quot;apply_change&quot; and resolved.parent == change_root
-                    and re.fullmatch(r&quot;CR-[1-9][0-9]*\.md&quot;, resolved.name)):
+        direct = candidate if candidate.is_absolute() else (wt_resolved / candidate)
+        if direct.is_symlink():
+            raise ValueError(f&quot;Declared spec file must not be a symlink: {raw_file!r}&quot;)
+        resolved = direct.resolve()
+        if schema_name == &quot;detail&quot;:
+            if resolved.parent != features_root or resolved.suffix != &quot;.md&quot; or resolved.name == &quot;.md&quot;:
+                raise ValueError(
+                    f&quot;Writer file {raw_file!r} is outside allowed directory {project}/spec/features/*.md&quot;
+                )
+        elif schema_name in (&quot;feature_revise&quot;, &quot;fix&quot;):
+            if resolved != expected_feature_file:
+                raise ValueError(
+                    f&quot;Writer file {raw_file!r} is outside allowed feature file &quot;
+                    f&quot;{project}/spec/features/{feature}.md&quot;
+                )
+        else:
+            try:
+                resolved.relative_to(spec_root)
+            except ValueError as exc:
                 raise ValueError(
                     f&quot;Writer file {raw_file!r} is outside allowed directory {project}/spec/&quot;
                 ) from exc
@@ -381,6 +481,7 @@ def load_and_validate_result(
     expected_digest: str | None = None,
     worktree: Path | None = None,
     project: str | None = None,
+    feature: str | None = None,
 ) -&gt; tuple[dict[str, Any] | None, str | None]:
     &quot;&quot;&quot;Read and validate result_path.
 
@@ -400,8 +501,9 @@ def load_and_validate_result(
         return None, f&quot;Invalid JSON in {result_path}: {exc}&quot;
     try:
         validated = validate_node_result(node, parsed, expected_digest=expected_digest)
-        if node in (&quot;draft&quot;, &quot;revise&quot;, &quot;apply_change&quot;) and worktree is not None and project is not None:
-            _validate_writer_files(node, validated, worktree, project)
+        schema_name = resolve_schema_name(node)
+        if schema_name in _WRITER_SCHEMAS and worktree is not None and project is not None:
+            _validate_writer_files(schema_name, validated, worktree, project, feature=feature)
     except ValueError as exc:
         return None, str(exc)
     return validated, None

@@ -1,0 +1,923 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/specs.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/specs.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>41b23a83a9d85e8a1444183386946770944589dea877d43c8cd3ea17a82a1546</code></p><pre><code>&quot;&quot;&quot;Strict readers and writers for revision 2 Specs documents and records (SPEC section 4).
+
+Documents live under &lt;project&gt;/spec/; records are brief.md, directions/,
+cycles/, questions/ and decisions/. Malformed input raises ValueError (or is
+reported as a failure string by the check functions), never silently skipped.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta
+import json
+import os
+from pathlib import Path
+import posixpath
+import re
+import sys
+from typing import Iterator, Literal
+from urllib.parse import unquote
+
+from productforge.config import validate_project_id, validate_workflow_id
+from productforge.gate import _REQ, _check_question, _files, _text_scalar
+
+_FEATURE_ID = r&quot;[a-z][a-z0-9]*(?:-[a-z0-9]+)*&quot;
+FEATURE_ID_RE = re.compile(rf&quot;\A{_FEATURE_ID}\Z&quot;)
+
+_ID = r&quot;[1-9][0-9]*&quot;
+_TABLE_HEADER = [&quot;기능&quot;, &quot;파일&quot;, &quot;REQ 대역&quot;, &quot;설명&quot;]
+_BAND = re.compile(rf&quot;REQ-({_ID})\s*(?:\.\.|–|—|-|~)\s*REQ-({_ID})&quot;)
+_DIGEST = re.compile(r&quot;sha256:[0-9a-f]{64}&quot;)
+_MALFORMED_REQ = re.compile(r&quot;\s*#{1,6}\s*REQ-&quot;)
+
+DIRECTION_STATUSES = {
+    &quot;outline_revise&quot;: (&quot;draft&quot;, &quot;confirmed&quot;, &quot;applied&quot;),
+    &quot;outline_approve&quot;: (&quot;confirmed&quot;,),
+    &quot;adjust&quot;: (&quot;queued&quot;, &quot;applied&quot;),
+    &quot;park&quot;: (&quot;confirmed&quot;,),
+    &quot;resume&quot;: (&quot;confirmed&quot;,),
+}
+_EMPTY_DIRECTIVES_ALLOWED = {&quot;outline_approve&quot;, &quot;park&quot;, &quot;resume&quot;}
+_DIRECTION_FIELDS = {&quot;kind&quot;, &quot;status&quot;, &quot;recorded_by&quot;, &quot;date&quot;}
+
+FEATURE_RESULTS = (&quot;pass&quot;, &quot;budget_exhausted&quot;, &quot;needs_human&quot;, &quot;conflict&quot;, &quot;scope_violation&quot;)
+INTEGRATED_VERDICTS = (&quot;pass&quot;, &quot;fail&quot;, &quot;skipped&quot;)
+DECISIONS = (&quot;continue&quot;, &quot;converged&quot;, &quot;stop&quot;)
+STOP_REASONS = (&quot;outline&quot;, &quot;question&quot;, &quot;no_progress&quot;, &quot;cycle_budget&quot;, &quot;error&quot;)
+
+RESULT_LABELS = {
+    &quot;pass&quot;: &quot;통과&quot;, &quot;budget_exhausted&quot;: &quot;리뷰 횟수 소진&quot;, &quot;needs_human&quot;: &quot;답변 필요&quot;,
+    &quot;conflict&quot;: &quot;병합 충돌&quot;, &quot;scope_violation&quot;: &quot;작업 범위 위반&quot;,
+}
+VERDICT_LABELS = {&quot;pass&quot;: &quot;통과&quot;, &quot;fail&quot;: &quot;실패&quot;, &quot;skipped&quot;: &quot;건너뜀&quot;}
+DECISION_LABELS = {&quot;continue&quot;: &quot;다음 사이클 계속&quot;, &quot;converged&quot;: &quot;수렴&quot;, &quot;stop&quot;: &quot;중단&quot;}
+STOP_LABELS = {
+    &quot;outline&quot;: &quot;아웃라인 수준의 변경 필요&quot;, &quot;question&quot;: &quot;답변이 필요한 질문&quot;,
+    &quot;no_progress&quot;: &quot;진전 없음&quot;, &quot;cycle_budget&quot;: &quot;사이클 한도 소진&quot;, &quot;error&quot;: &quot;실행 오류&quot;,
+}
+
+_CYCLE_KEYS = (&quot;cycle&quot;, &quot;workflow_id&quot;, &quot;base_commit&quot;, &quot;outline_approval&quot;, &quot;inputs&quot;, &quot;detail&quot;,
+               &quot;features&quot;, &quot;merged&quot;, &quot;integrated&quot;, &quot;gate&quot;, &quot;questions&quot;, &quot;decision&quot;,
+               &quot;stop_reason&quot;, &quot;summary&quot;)
+_CYCLE_FRONT = (&quot;cycle&quot;, &quot;workflow_id&quot;, &quot;date&quot;, &quot;base_commit&quot;, &quot;outline_approval&quot;, &quot;decision&quot;,
+                &quot;stop_reason&quot;, &quot;digest&quot;)
+_CYCLE_MARKER = &quot;\n## 기록\n```json\n&quot;
+
+_BRIEF_SECTIONS = (&quot;사용자 원문&quot;, &quot;합의된 요약&quot;, &quot;범위 밖&quot;, &quot;열린 질문&quot;, &quot;대화 재개 지점&quot;)
+_ADR_FIELDS = (&quot;status&quot;, &quot;context&quot;, &quot;decision&quot;, &quot;consequences&quot;, &quot;source_question&quot;)
+_NUMBERED = {&quot;D&quot;: &quot;directions&quot;, &quot;Q&quot;: &quot;questions&quot;, &quot;ADR&quot;: &quot;decisions&quot;, &quot;C&quot;: &quot;cycles&quot;}
+
+
+# --- Shared flat record grammar -------------------------------------------------
+
+
+def _front_matter_text(name: str, text: str, required: set[str],
+                       optional: frozenset[str] = frozenset()) -&gt; tuple[dict, str]:
+    lines = text.splitlines()
+    if not lines or lines[0] != &quot;---&quot;:
+        raise ValueError(f&quot;{name}: missing front matter opening ---&quot;)
+    try:
+        end = lines.index(&quot;---&quot;, 1)
+    except ValueError:
+        raise ValueError(f&quot;{name}: missing front matter closing ---&quot;) from None
+    fields: dict = {}
+    for line in lines[1:end]:
+        if not line.strip():
+            continue
+        match = re.fullmatch(r&quot;([a-z_]+):\s*(.*?)\s*&quot;, line)
+        if not match:
+            raise ValueError(f&quot;{name}: expected flat &#x27;key: value&#x27; front matter&quot;)
+        key, value = match.groups()
+        if key not in required | optional or key in fields:
+            raise ValueError(f&quot;{name}: unknown or duplicate field {key}&quot;)
+        fields[key] = value
+    if required - fields.keys():
+        raise ValueError(f&quot;{name}: missing fields {&#x27;, &#x27;.join(sorted(required - fields.keys()))}&quot;)
+    return fields, &quot;\n&quot;.join(lines[end + 1:])
+
+
+def _ordinary_text(path: Path) -&gt; str:
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f&quot;{path.name}: expected an ordinary file&quot;)
+    try:
+        return path.read_bytes().decode(&quot;utf-8&quot;)
+    except UnicodeDecodeError:
+        raise ValueError(f&quot;{path.name}: must be UTF-8&quot;) from None
+
+
+def _enum(fields: dict, key: str, choices: set[str]) -&gt; str:
+    # Same scalar grammar as gate.py: a JSON-quoted value equals its unquoted text.
+    fields[key] = _text_scalar(fields[key])
+    if fields[key] not in choices:
+        raise ValueError(f&quot;{key} must be one of {&#x27;, &#x27;.join(sorted(choices))}&quot;)
+    return fields[key]
+
+
+def _utc(value: str) -&gt; str:
+    value = _text_scalar(value)
+    if not re.fullmatch(r&quot;\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)&quot;, value):
+        raise ValueError(&quot;date must be an ISO-8601 UTC datetime&quot;)
+    if datetime.fromisoformat(value).utcoffset() != timedelta(0):
+        raise ValueError(&quot;date must be UTC&quot;)
+    return value
+
+
+def _scalar(value: str) -&gt; str:
+    &quot;&quot;&quot;Render one string as a flat front matter scalar that reads back unchanged.&quot;&quot;&quot;
+    try:
+        if value == value.strip() and &quot;\n&quot; not in value and value.isprintable() and _text_scalar(value) == value:
+            return value
+    except ValueError:
+        pass
+    # Escape everything when the value holds characters that would split the line.
+    return json.dumps(value, ensure_ascii=not value.isprintable())
+
+
+def _project_dir(project_dir: Path) -&gt; Path:
+    project_dir = Path(project_dir)
+    if project_dir.is_symlink():
+        raise ValueError(f&quot;{project_dir.name}: project directory must not be a symbolic link&quot;)
+    return project_dir
+
+
+def _write_atomic(path: Path, content: bytes) -&gt; None:
+    temporary = path.with_name(f&quot;.{path.name}.tmp&quot;)
+    temporary.write_bytes(content)
+    os.replace(temporary, path)
+
+
+def _record_files(project_dir: Path, subdirectory: str, prefix: str) -&gt; list[tuple[int, str, bytes]]:
+    &quot;&quot;&quot;Return (n, filename, bytes) of &lt;subdirectory&gt;/&lt;prefix&gt;-&lt;n&gt;.md in numeric order.&quot;&quot;&quot;
+    directory = _project_dir(project_dir) / subdirectory
+    if not (directory.exists() or directory.is_symlink()):
+        return []
+    records = []
+    for name, content in _files(directory):
+        match = re.fullmatch(rf&quot;{prefix}-({_ID})\.md&quot;, name)
+        if not match:
+            raise ValueError(f&quot;{subdirectory}/{name}: expected {prefix}-&lt;n&gt;.md directly under {subdirectory}/&quot;)
+        records.append((int(match[1]), name, content))
+    return sorted(records)
+
+
+def next_number(project_dir: Path, kind: Literal[&quot;D&quot;, &quot;Q&quot;, &quot;ADR&quot;, &quot;C&quot;]) -&gt; int:
+    &quot;&quot;&quot;Return max existing record number of this kind plus one (1 when there is none).&quot;&quot;&quot;
+    if kind not in _NUMBERED:
+        raise ValueError(f&quot;unknown record kind {kind!r}: expected D, Q, ADR or C&quot;)
+    directory = _project_dir(project_dir) / _NUMBERED[kind]
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise ValueError(f&quot;{directory.name}/: expected an ordinary directory&quot;)
+    numbers = [0]
+    if directory.exists():
+        for path in directory.iterdir():
+            match = re.fullmatch(rf&quot;{kind}-({_ID})\.md&quot;, path.name)
+            if match:
+                numbers.append(int(match[1]))
+    return max(numbers) + 1
+
+
+# --- Markdown documents ---------------------------------------------------------
+
+
+def _markdown(lines: list[str]) -&gt; tuple[list[tuple[int, str]], bool]:
+    &quot;&quot;&quot;Return (line number, line) outside fenced code and whether a fence stayed open.&quot;&quot;&quot;
+    visible = []
+    fence = None
+    for number, line in enumerate(lines, 1):
+        marker = re.match(r&quot; {0,3}(`{3,}|~{3,})(.*)&quot;, line)
+        if fence is not None:
+            if (marker and marker[1][0] == fence[0]
+                    and len(marker[1]) &gt;= len(fence) and not marker[2].strip()):
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        visible.append((number, line))
+    return visible, fence is not None
+
+
+def _section_spans(lines: list[str], heading: str) -&gt; list[tuple[int, int]]:
+    &quot;&quot;&quot;Return [start, end) line indexes of the bodies of every &#x27;## &lt;heading&gt;&#x27; section.&quot;&quot;&quot;
+    headings = [(number - 1, line.rstrip()) for number, line in _markdown(lines)[0]
+                if re.match(r&quot;#{1,2}\s&quot;, line)]
+    spans = []
+    for position, (index, line) in enumerate(headings):
+        if line == f&quot;## {heading}&quot;:
+            end = headings[position + 1][0] if position + 1 &lt; len(headings) else len(lines)
+            spans.append((index + 1, end))
+    return spans
+
+
+def _has_section(lines: list[str], heading: str) -&gt; bool:
+    return any(any(line.strip() for line in lines[start:end])
+               for start, end in _section_spans(lines, heading))
+
+
+def _title(lines: list[str]) -&gt; str | None:
+    match = re.fullmatch(r&quot;# (\S.*?)\s*&quot;, lines[0]) if lines else None
+    return match[1] if match else None
+
+
+def _cells(line: str) -&gt; list[str]:
+    line = line.strip()
+    if len(line) &lt; 2 or not line.endswith(&quot;|&quot;) or line.endswith(&quot;\\|&quot;):
+        raise ValueError(f&quot;spec/index.md: table row must start and end with &#x27;|&#x27;: {line}&quot;)
+    return [cell.strip() for cell in re.split(r&quot;(?&lt;!\\)\|&quot;, line[1:-1])]
+
+
+def _parse_index_text(text: str) -&gt; dict:
+    lines = text.splitlines()
+    title = _title(lines)
+    if title is None:
+        raise ValueError(&quot;spec/index.md: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
+    spans = _section_spans(lines, &quot;기능 지도&quot;)
+    if len(spans) != 1:
+        raise ValueError(&quot;spec/index.md: expected exactly one &#x27;## 기능 지도&#x27; section&quot;)
+    start, end = spans[0]
+    tables: list[list[str]] = []
+    previous = None
+    for number, line in _markdown(lines)[0]:
+        if start &lt; number &lt;= end and line.lstrip().startswith(&quot;|&quot;):
+            if previous != number - 1:
+                tables.append([])
+            tables[-1].append(line)
+            previous = number
+    if len(tables) != 1:
+        raise ValueError(&quot;spec/index.md: &#x27;## 기능 지도&#x27; must contain exactly one table&quot;)
+    rows = [_cells(line) for line in tables[0]]
+    if rows[0] != _TABLE_HEADER:
+        raise ValueError(f&quot;spec/index.md: table header must be &#x27;| {&#x27; | &#x27;.join(_TABLE_HEADER)} |&#x27;&quot;)
+    if (len(rows) &lt; 2 or len(rows[1]) != 4
+            or not all(re.fullmatch(r&quot;:?-+:?&quot;, cell) for cell in rows[1])):
+        raise ValueError(&quot;spec/index.md: table header needs a four-column separator row&quot;)
+    features: list[dict] = []
+    for row in rows[2:]:
+        if len(row) != 4:
+            raise ValueError(f&quot;spec/index.md: feature row must have four cells: {&#x27; | &#x27;.join(row)}&quot;)
+        identifier = re.fullmatch(r&quot;`([^`]+)`&quot;, row[0])
+        if not identifier or not FEATURE_ID_RE.fullmatch(identifier[1]):
+            raise ValueError(f&quot;spec/index.md: feature id must be a kebab-case id in backticks: {row[0]}&quot;)
+        fid = identifier[1]
+        if any(feature[&quot;id&quot;] == fid for feature in features):
+            raise ValueError(f&quot;spec/index.md: duplicate feature id {fid}&quot;)
+        link = re.fullmatch(r&quot;\[[^\]]*\]\(([^()\s]+)\)&quot;, row[1])
+        if not link or link[1] != f&quot;features/{fid}.md&quot;:
+            raise ValueError(f&quot;spec/index.md: file cell of {fid} must link to features/{fid}.md&quot;)
+        band = _BAND.fullmatch(row[2])
+        if not band or int(band[1]) &gt; int(band[2]):
+            raise ValueError(f&quot;spec/index.md: REQ band of {fid} must be REQ-&lt;lo&gt;..REQ-&lt;hi&gt; with lo &lt;= hi&quot;)
+        low, high = int(band[1]), int(band[2])
+        for other in features:
+            if low &lt;= other[&quot;band&quot;][1] and other[&quot;band&quot;][0] &lt;= high:
+                raise ValueError(f&quot;spec/index.md: REQ bands of {other[&#x27;id&#x27;]} and {fid} overlap&quot;)
+        if not row[3]:
+            raise ValueError(f&quot;spec/index.md: feature {fid} needs a one-line description&quot;)
+        features.append({&quot;id&quot;: fid, &quot;file&quot;: link[1], &quot;band&quot;: [low, high], &quot;summary&quot;: row[3]})
+    if not features:
+        raise ValueError(&quot;spec/index.md: feature table lists no feature&quot;)
+    return {&quot;title&quot;: title, &quot;features&quot;: features}
+
+
+def _spec_file(project_dir: Path, name: str) -&gt; str:
+    spec = _project_dir(project_dir) / &quot;spec&quot;
+    path = spec / name
+    if spec.is_symlink() or path.parent.is_symlink():
+        raise ValueError(f&quot;spec/{name}: parent directory must not be a symbolic link&quot;)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f&quot;spec/{name}: missing ordinary file&quot;)
+    return _ordinary_text(path)
+
+
+def parse_index(project_dir: Path) -&gt; dict:
+    &quot;&quot;&quot;Read spec/index.md&#x27;s title and feature map.&quot;&quot;&quot;
+    return _parse_index_text(_spec_file(project_dir, &quot;index.md&quot;))
+
+
+def feature_requirements(project_dir: Path, fid: str) -&gt; list[str]:
+    &quot;&quot;&quot;Return the REQ ids of spec/features/&lt;fid&gt;.md in file order.&quot;&quot;&quot;
+    if not isinstance(fid, str) or not FEATURE_ID_RE.fullmatch(fid):
+        raise ValueError(f&quot;invalid feature id {fid!r}&quot;)
+    name = f&quot;features/{fid}.md&quot;
+    visible, unclosed = _markdown(_spec_file(project_dir, name).splitlines())
+    if unclosed:
+        raise ValueError(f&quot;spec/{name}: unclosed code fence&quot;)
+    requirements: list[str] = []
+    for number, line in visible:
+        match = _REQ.fullmatch(line)
+        if match:
+            if match[1] in requirements:
+                raise ValueError(f&quot;spec/{name}:{number}: duplicate {match[1]}&quot;)
+            requirements.append(match[1])
+        elif _MALFORMED_REQ.match(line):
+            raise ValueError(f&quot;spec/{name}:{number}: malformed REQ heading; use &#x27;## REQ-&lt;n&gt;: &lt;title&gt;&#x27;&quot;)
+    return requirements
+
+
+def _link_targets(visible: list[tuple[int, str]]) -&gt; Iterator[tuple[int, str]]:
+    for number, line in visible:
+        # Links quoted as inline code are examples, not relations.
+        line = re.sub(r&quot;(?&lt;!`)(`+)(?!`)(.+?)(?&lt;!`)\1(?!`)&quot;, &quot;code&quot;, line)
+        for match in re.finditer(
+                r&quot;&quot;&quot;\]\(\s*(&lt;[^&lt;&gt;]*&gt;|(?:[^()\s]|\([^()\s]*\))*)(?:\s+(?:&quot;[^&quot;]*&quot;|&#x27;[^&#x27;]*&#x27;|\([^()]*\)))?\s*\)&quot;&quot;&quot;,
+                line):
+            yield number, match[1]
+        definition = re.fullmatch(
+            r&quot;&quot;&quot; {0,3}\[(?!\^)[^\]]+\]:\s*(&lt;[^&lt;&gt;]*&gt;|\S+)(?:\s+(?:&quot;[^&quot;]*&quot;|&#x27;[^&#x27;]*&#x27;|\([^()]*\)))?\s*&quot;&quot;&quot;, line)
+        if definition:
+            yield number, definition[1]
+
+
+def _resolve_link(source: str, target: str) -&gt; str | None:
+    &quot;&quot;&quot;Return the spec/-relative destination, None for external or same-file links.&quot;&quot;&quot;
+    if target.startswith(&quot;&lt;&quot;):
+        target = target[1:-1]
+    if re.match(r&quot;(?i)(https?|mailto):&quot;, target):
+        return None
+    path = target.split(&quot;#&quot;, 1)[0]
+    if not path:
+        if target.startswith(&quot;#&quot;):
+            return None
+        raise ValueError(&quot;empty link target&quot;)
+    if re.match(r&quot;[A-Za-z][A-Za-z0-9+.-]*:&quot;, path) or path.startswith(&quot;/&quot;):
+        raise ValueError(&quot;link must be relative and stay inside spec/&quot;)
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(source), unquote(path)))
+    if resolved == &quot;..&quot; or resolved.startswith((&quot;../&quot;, &quot;/&quot;)):
+        raise ValueError(&quot;link leaves spec/&quot;)
+    return resolved
+
+
+def _snapshot(project_dir: Path) -&gt; list[tuple[str, bytes]]:
+    &quot;&quot;&quot;Snapshot spec/ rejecting links and special files anywhere inside it.&quot;&quot;&quot;
+    return _files(_project_dir(project_dir) / &quot;spec&quot;)
+
+
+def _outline_failures(files: list[tuple[str, bytes]]) -&gt; list[str]:
+    &quot;&quot;&quot;Mechanical structure checks over one in-memory spec/ snapshot.&quot;&quot;&quot;
+    failures: list[str] = []
+    names = {name for name, _ in files}
+    documents: dict[str, list[str]] = {}
+    for name, content in files:
+        if name.endswith(&quot;.md&quot;):
+            try:
+                documents[name] = content.decode(&quot;utf-8&quot;).splitlines()
+            except UnicodeDecodeError:
+                failures.append(f&quot;spec/{name}: Markdown must be UTF-8&quot;)
+
+    index = None
+    if &quot;index.md&quot; not in names:
+        failures.append(&quot;spec/index.md: missing&quot;)
+    elif &quot;index.md&quot; in documents:
+        lines = documents[&quot;index.md&quot;]
+        try:
+            index = _parse_index_text(&quot;\n&quot;.join(lines))
+        except ValueError as error:
+            failures.append(str(error))
+        if not _has_section(lines, &quot;공유 계약&quot;):
+            failures.append(&quot;spec/index.md: missing non-empty &#x27;## 공유 계약&#x27; section&quot;)
+    if &quot;ontology.md&quot; not in names:
+        failures.append(&quot;spec/ontology.md: missing&quot;)
+    elif &quot;ontology.md&quot; in documents:
+        for heading in (&quot;용어&quot;, &quot;관계&quot;):
+            if not _has_section(documents[&quot;ontology.md&quot;], heading):
+                failures.append(f&quot;spec/ontology.md: missing non-empty &#x27;## {heading}&#x27; section&quot;)
+
+    bands = {}
+    if index is not None:
+        bands = {feature[&quot;file&quot;]: feature[&quot;band&quot;] for feature in index[&quot;features&quot;]}
+        for name in bands:
+            if name not in names:
+                failures.append(f&quot;spec/{name}: listed in the feature map but missing&quot;)
+            elif name in documents and _title(documents[name]) is None:
+                failures.append(f&quot;spec/{name}: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
+        for name in sorted(documents):
+            if re.fullmatch(r&quot;features/[^/]+\.md&quot;, name) and name not in bands:
+                failures.append(f&quot;spec/{name}: not listed in the feature map&quot;)
+
+    owners: dict[str, str] = {}
+    graph: dict[str, set[str]] = {}
+    for name, lines in sorted(documents.items()):
+        visible, unclosed = _markdown(lines)
+        if unclosed:
+            failures.append(f&quot;spec/{name}: unclosed code fence&quot;)
+        for number, line in visible:
+            location = f&quot;spec/{name}:{number}&quot;
+            match = _REQ.fullmatch(line)
+            if not match:
+                if _MALFORMED_REQ.match(line):
+                    failures.append(f&quot;{location}: malformed REQ heading; use &#x27;## REQ-&lt;n&gt;: &lt;title&gt;&#x27;&quot;)
+                continue
+            requirement, n = match[1], int(match[2])
+            if requirement in owners:
+                failures.append(f&quot;{location}: duplicate {requirement}, first defined at {owners[requirement]}&quot;)
+            else:
+                owners[requirement] = location
+            if name in (&quot;index.md&quot;, &quot;ontology.md&quot;):
+                failures.append(f&quot;{location}: {requirement} must live in a feature file&quot;)
+            elif index is not None:
+                if name not in bands:
+                    failures.append(f&quot;{location}: {requirement} is outside the listed feature files&quot;)
+                elif not bands[name][0] &lt;= n &lt;= bands[name][1]:
+                    low, high = bands[name]
+                    failures.append(f&quot;{location}: {requirement} is outside the band REQ-{low}..REQ-{high}&quot;)
+        if re.fullmatch(r&quot;features/[^/]+\.md&quot;, name) and not any(_REQ.fullmatch(line) for _, line in visible):
+            failures.append(f&quot;spec/{name}: needs at least one &#x27;## REQ-&lt;n&gt;: &lt;title&gt;&#x27; heading&quot;)
+        graph[name] = set()
+        for number, target in _link_targets(visible):
+            location = f&quot;spec/{name}:{number}&quot;
+            try:
+                destination = _resolve_link(name, target)
+            except ValueError as error:
+                failures.append(f&quot;{location}: {error}: {target}&quot;)
+                continue
+            if destination is None:
+                continue
+            if destination not in names:
+                failures.append(f&quot;{location}: broken link: {target}&quot;)
+                continue
+            graph[name].add(destination)
+
+    if &quot;index.md&quot; in documents:
+        if &quot;ontology.md&quot; in names and &quot;ontology.md&quot; not in graph[&quot;index.md&quot;]:
+            failures.append(&quot;spec/index.md: must link to ontology.md&quot;)
+        reached = {&quot;index.md&quot;}
+        pending = [&quot;index.md&quot;]
+        while pending:
+            for destination in graph.get(pending.pop(), ()):
+                if destination not in reached:
+                    reached.add(destination)
+                    pending.append(destination)
+        for name in sorted(documents.keys() - reached):
+            failures.append(f&quot;spec/{name}: not reachable from spec/index.md&quot;)
+    return failures
+
+
+def outline_check(project_dir: Path) -&gt; list[str]:
+    &quot;&quot;&quot;Return mechanical outline failures of &lt;project&gt;/spec/; an empty list passes.&quot;&quot;&quot;
+    try:
+        files = _snapshot(project_dir)
+    except (OSError, ValueError) as error:
+        return [str(error)]
+    return _outline_failures(files)
+
+
+# --- Directions -----------------------------------------------------------------
+
+
+def _parse_direction(name: str, n: int, text: str) -&gt; dict:
+    try:
+        fields, body = _front_matter_text(name, text, _DIRECTION_FIELDS)
+        kind = _enum(fields, &quot;kind&quot;, set(DIRECTION_STATUSES))
+        status = _enum(fields, &quot;status&quot;, set(DIRECTION_STATUSES[kind]))
+        _enum(fields, &quot;recorded_by&quot;, {&quot;blacksmith&quot;})
+        date = _utc(fields[&quot;date&quot;])
+        lines = body.split(&quot;\n&quot;)
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        # The user&#x27;s words are verbatim and may hold headings: the last marker splits.
+        markers = [index for index, line in enumerate(lines) if line.rstrip() == &quot;## Directives&quot;]
+        if not lines or lines[0].rstrip() != &quot;## User words&quot; or not markers:
+            raise ValueError(&quot;expected &#x27;## User words&#x27; followed by &#x27;## Directives&#x27;&quot;)
+        words = &quot;\n&quot;.join(lines[1:markers[-1]]).strip(&quot;\n&quot;)
+        if not words.strip():
+            raise ValueError(&quot;User words must be non-empty&quot;)
+        directives: list[str] = []
+        seen: set[str] = set()
+        for line in lines[markers[-1] + 1:]:
+            if not line.strip():
+                continue
+            match = re.fullmatch(rf&quot;- (D{_ID}): (\S.*?)\s*&quot;, line)
+            if not match or match[1] in seen:
+                raise ValueError(&quot;expected unique &#x27;- D&lt;k&gt;: &lt;restatement&gt;&#x27; directives&quot;)
+            seen.add(match[1])
+            directives.append(f&quot;{match[1]}: {match[2]}&quot;)
+        if not directives and kind not in _EMPTY_DIRECTIVES_ALLOWED:
+            raise ValueError(f&quot;{kind} needs at least one directive&quot;)
+    except ValueError as error:
+        message = str(error).removeprefix(f&quot;{name}: &quot;)
+        raise ValueError(f&quot;directions/{name}: {message}&quot;) from None
+    return {&quot;id&quot;: f&quot;D-{n}&quot;, &quot;n&quot;: n, &quot;kind&quot;: kind, &quot;status&quot;: status, &quot;recorded_by&quot;: &quot;blacksmith&quot;,
+            &quot;date&quot;: date, &quot;user_words&quot;: words, &quot;directives&quot;: directives}
+
+
+def _decode(location: str, content: bytes) -&gt; str:
+    try:
+        return content.decode(&quot;utf-8&quot;)
+    except UnicodeDecodeError:
+        raise ValueError(f&quot;{location}: must be UTF-8&quot;) from None
+
+
+def parse_directions(project_dir: Path) -&gt; list[dict]:
+    &quot;&quot;&quot;Read directions/D-&lt;n&gt;.md in numeric order; each directive is &#x27;D&lt;k&gt;: &lt;text&gt;&#x27;.&quot;&quot;&quot;
+    return [_parse_direction(name, n, _decode(f&quot;directions/{name}&quot;, content))
+            for n, name, content in _record_files(project_dir, &quot;directions&quot;, &quot;D&quot;)]
+
+
+def set_direction_status(path: Path, status: str) -&gt; None:
+    &quot;&quot;&quot;Rewrite only the status field of one valid direction record.&quot;&quot;&quot;
+    path = Path(path)
+    match = re.fullmatch(rf&quot;D-({_ID})\.md&quot;, path.name)
+    if not match:
+        raise ValueError(f&quot;{path.name}: expected D-&lt;n&gt;.md&quot;)
+    text = _ordinary_text(path)
+    record = _parse_direction(path.name, int(match[1]), text)
+    if status not in DIRECTION_STATUSES[record[&quot;kind&quot;]]:
+        raise ValueError(f&quot;{path.name}: status {status!r} is not valid for {record[&#x27;kind&#x27;]}&quot;)
+    if status == record[&quot;status&quot;]:
+        return
+    lines = text.splitlines(keepends=True)
+    for index in range(1, len(lines)):
+        content = lines[index].splitlines()[0]
+        if content == &quot;---&quot;:
+            break
+        if content.startswith(&quot;status:&quot;):
+            lines[index] = f&quot;status: {status}&quot; + lines[index][len(content):]
+            break
+    _write_atomic(path, &quot;&quot;.join(lines).encode(&quot;utf-8&quot;))
+
+
+# --- Questions, decisions and brief ---------------------------------------------
+
+
+def _parse_question(name: str, n: int, content: bytes) -&gt; dict:
+    failures: list[str] = []
+    _check_question(name, content, failures)
+    # gate reports a well-formed open blocking question as a failure too.
+    malformed = [failure for failure in failures
+                 if not failure.startswith(f&quot;questions/{name}: open blocking question (&quot;)]
+    if malformed:
+        raise ValueError(&quot;; &quot;.join(malformed))
+    fields, body = _front_matter_text(name, content.decode(&quot;utf-8&quot;),
+                                      {&quot;blocking&quot;, &quot;requirement&quot;, &quot;raised_by&quot;, &quot;status&quot;, &quot;answer&quot;})
+    return {&quot;id&quot;: f&quot;Q-{n}&quot;, &quot;n&quot;: n, &quot;blocking&quot;: fields[&quot;blocking&quot;] == &quot;true&quot;,
+            &quot;requirement&quot;: _text_scalar(fields[&quot;requirement&quot;]),
+            &quot;raised_by&quot;: _text_scalar(fields[&quot;raised_by&quot;]), &quot;status&quot;: fields[&quot;status&quot;],
+            &quot;answer&quot;: None if fields[&quot;answer&quot;] == &quot;null&quot; else _text_scalar(fields[&quot;answer&quot;]),
+            &quot;text&quot;: body.strip()}
+
+
+def parse_questions(project_dir: Path) -&gt; list[dict]:
+    &quot;&quot;&quot;Read questions/Q-&lt;n&gt;.md in numeric order.&quot;&quot;&quot;
+    return [_parse_question(name, n, content)
+            for n, name, content in _record_files(project_dir, &quot;questions&quot;, &quot;Q&quot;)]
+
+
+def write_question(project_dir: Path, question: dict, n: int) -&gt; Path:
+    &quot;&quot;&quot;Create questions/Q-&lt;n&gt;.md as an open question; an identical retry is a no-op.
+
+    question holds requirement (REQ-&lt;n&gt; or &#x27;none&#x27;), raised_by, text and boolean blocking.
+    An existing file with other content raises ValueError and stays unchanged.
+    &quot;&quot;&quot;
+    if type(n) is not int or n &lt; 1:
+        raise ValueError(&quot;question number must be a positive integer&quot;)
+    if not isinstance(question, dict) or type(question.get(&quot;blocking&quot;)) is not bool:
+        raise ValueError(&quot;question needs a boolean blocking field&quot;)
+    for key in (&quot;requirement&quot;, &quot;raised_by&quot;, &quot;text&quot;):
+        if not isinstance(question.get(key), str) or not question[key].strip():
+            raise ValueError(f&quot;question needs a non-empty {key}&quot;)
+    requirement = question[&quot;requirement&quot;].strip()
+    if not re.fullmatch(rf&quot;REQ-{_ID}|none&quot;, requirement):
+        raise ValueError(f&quot;question requirement must be REQ-&lt;n&gt; or none, got {requirement!r}&quot;)
+    content = (
+        &quot;---\n&quot;
+        f&quot;blocking: {&#x27;true&#x27; if question[&#x27;blocking&#x27;] else &#x27;false&#x27;}\n&quot;
+        f&quot;requirement: {requirement}\n&quot;
+        f&quot;raised_by: {_scalar(question[&#x27;raised_by&#x27;].strip())}\n&quot;
+        &quot;status: open\n&quot;
+        &quot;answer: null\n&quot;
+        &quot;---\n&quot;
+        f&quot;{question[&#x27;text&#x27;].strip()}\n&quot;
+    ).encode(&quot;utf-8&quot;)
+    name = f&quot;Q-{n}.md&quot;
+    _parse_question(name, n, content)
+    directory = _project_dir(project_dir) / &quot;questions&quot;
+    if directory.is_symlink():
+        raise ValueError(&quot;questions/: must not be a symbolic link&quot;)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    if path.exists() or path.is_symlink():
+        if not path.is_symlink() and path.read_bytes() == content:
+            return path
+        raise ValueError(f&quot;questions/{name}: already exists with different content&quot;)
+    _write_atomic(path, content)
+    return path
+
+
+def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -&gt; dict:
+    &quot;&quot;&quot;Read an ADR&#x27;s front matter, which may use indented block scalars.&quot;&quot;&quot;
+    location = f&quot;decisions/{name}&quot;
+    lines = _decode(location, content).splitlines()
+    if not lines or lines[0] != &quot;---&quot; or &quot;---&quot; not in lines[1:]:
+        raise ValueError(f&quot;{location}: missing front matter delimiters&quot;)
+    end = lines.index(&quot;---&quot;, 1)
+    fields: dict[str, list[str]] = {}
+    key = None
+    for line in lines[1:end]:
+        if not line.strip():
+            continue
+        if line[0].isspace() and key is not None:
+            fields[key].append(line.strip())
+            continue
+        match = re.fullmatch(r&quot;([a-z_]+):\s*(.*?)\s*&quot;, line)
+        if not match or match[1] in fields:
+            raise ValueError(f&quot;{location}: expected unique &#x27;key: value&#x27; front matter&quot;)
+        key = match[1]
+        fields[key] = [match[2]]
+    values = {}
+    for field in _ADR_FIELDS:
+        parts = fields.get(field, [])
+        if parts and re.fullmatch(r&quot;[|&gt;][+-]?&quot;, parts[0]):
+            parts = parts[1:]
+        value = &quot; &quot;.join(part for part in parts if part).strip()
+        if value.strip(&quot;\&quot;&#x27; &quot;) in (&quot;&quot;, &quot;null&quot;, &quot;~&quot;):
+            raise ValueError(f&quot;{location}: missing non-empty {field}&quot;)
+        values[field] = value
+    status = values[&quot;status&quot;].strip(&quot;\&quot;&#x27;&quot;)
+    if status not in (&quot;proposed&quot;, &quot;accepted&quot;, &quot;superseded&quot;):
+        raise ValueError(f&quot;{location}: status must be proposed, accepted or superseded&quot;)
+    source = values[&quot;source_question&quot;].strip(&quot;\&quot;&#x27;&quot;)
+    question = re.fullmatch(rf&quot;(?:\.\./)?questions/(Q-{_ID}\.md)&quot;, source)
+    if not question or not (Path(project_dir) / &quot;questions&quot; / question[1]).is_file():
+        raise ValueError(f&quot;{location}: source_question must point to an existing questions/Q-&lt;n&gt;.md&quot;)
+    title = next((match[1] for line in lines[end + 1:]
+                  if (match := re.fullmatch(r&quot;# (\S.*?)\s*&quot;, line))), &quot;&quot;)
+    return {&quot;id&quot;: f&quot;ADR-{n}&quot;, &quot;n&quot;: n, &quot;status&quot;: status, &quot;source_question&quot;: question[1][:-3],
+            &quot;title&quot;: re.sub(rf&quot;\AADR-{n}\s*[:—-]\s*&quot;, &quot;&quot;, title)}
+
+
+def parse_decisions(project_dir: Path) -&gt; list[dict]:
+    &quot;&quot;&quot;Read decisions/ADR-&lt;n&gt;.md in numeric order.&quot;&quot;&quot;
+    return [_parse_decision(project_dir, n, name, content)
+            for n, name, content in _record_files(project_dir, &quot;decisions&quot;, &quot;ADR&quot;)]
+
+
+def _check_brief(text: str) -&gt; None:
+    lines = text.splitlines()
+    headings = {line.rstrip()[3:] for _, line in _markdown(lines)[0] if line.startswith(&quot;## &quot;)}
+    if headings.intersection(_BRIEF_SECTIONS):
+        missing = [name for name in _BRIEF_SECTIONS if name not in headings]
+        if missing:
+            raise ValueError(&quot;brief.md: missing sections &quot; + &quot;, &quot;.join(f&quot;&#x27;## {name}&#x27;&quot; for name in missing))
+    elif not re.search(r&quot;https?://\S+&quot;, text):
+        raise ValueError(&quot;brief.md: expected the intake sections or an issue URL with its snapshot&quot;)
+
+
+# --- Cycle records --------------------------------------------------------------
+
+
+def _require(condition: bool, message: str) -&gt; None:
+    if not condition:
+        raise ValueError(f&quot;cycle record: {message}&quot;)
+
+
+def _mapping(value: object, keys: tuple[str, ...], where: str) -&gt; dict:
+    _require(isinstance(value, dict) and set(value) == set(keys),
+             f&quot;{where} must be an object with keys {&#x27;, &#x27;.join(keys)}&quot;)
+    return value
+
+
+def _strings(value: object, where: str, pattern: str | None = None) -&gt; list:
+    _require(isinstance(value, list)
+             and all(isinstance(item, str) and (pattern is None or re.fullmatch(pattern, item))
+                     for item in value),
+             f&quot;{where} must be a list of {&#x27;strings matching &#x27; + pattern if pattern else &#x27;strings&#x27;}&quot;)
+    return value
+
+
+def _findings(value: object, where: str, *, integrated: bool = False) -&gt; None:
+    _require(isinstance(value, list), f&quot;{where} must be a list&quot;)
+    keys = (&quot;severity&quot;, &quot;requirement&quot;, &quot;text&quot;) + ((&quot;level&quot;, &quot;feature&quot;) if integrated else ())
+    for item in value:
+        _require(isinstance(item, dict) and all(isinstance(item.get(key), str) for key in keys),
+                 f&quot;{where} entries need string fields {&#x27;, &#x27;.join(keys)}&quot;)
+        _require(bool(item[&quot;severity&quot;].strip() and item[&quot;text&quot;].strip()),
+                 f&quot;{where} entries need non-empty severity and text&quot;)
+        _require(not integrated or item[&quot;level&quot;] in (&quot;detail&quot;, &quot;outline&quot;),
+                 f&quot;{where} level must be detail or outline&quot;)
+
+
+def _digest_or_empty(value: object, where: str) -&gt; None:
+    _require(value == &quot;&quot; or (isinstance(value, str) and bool(_DIGEST.fullmatch(value))),
+             f&quot;{where} must be sha256:&lt;64 hex&gt; or empty&quot;)
+
+
+def _validate_cycle(record: object) -&gt; dict:
+    optional_commit = (&quot;final_commit&quot;,) if isinstance(record, dict) and &quot;final_commit&quot; in record else ()
+    record = _mapping(record, _CYCLE_KEYS + optional_commit, &quot;record&quot;)
+    if &quot;final_commit&quot; in record:
+        _require(isinstance(record[&quot;final_commit&quot;], str)
+                 and bool(re.fullmatch(r&quot;[0-9a-f]{40}&quot;, record[&quot;final_commit&quot;])),
+                 &quot;final_commit must be 40 lowercase hex digits&quot;)
+    _require(type(record[&quot;cycle&quot;]) is int and record[&quot;cycle&quot;] &gt;= 1, &quot;cycle must be a positive integer&quot;)
+    validate_workflow_id(record[&quot;workflow_id&quot;])
+    _require(isinstance(record[&quot;base_commit&quot;], str)
+             and bool(re.fullmatch(r&quot;[0-9a-f]{40}&quot;, record[&quot;base_commit&quot;])),
+             &quot;base_commit must be 40 lowercase hex digits&quot;)
+    _require(isinstance(record[&quot;outline_approval&quot;], str)
+             and bool(re.fullmatch(rf&quot;D-{_ID}&quot;, record[&quot;outline_approval&quot;])),
+             &quot;outline_approval must be D-&lt;n&gt;&quot;)
+    inputs = _mapping(record[&quot;inputs&quot;], (&quot;carried_from&quot;, &quot;findings&quot;, &quot;adjustments&quot;), &quot;inputs&quot;)
+    _require(isinstance(inputs[&quot;carried_from&quot;], str)
+             and bool(re.fullmatch(rf&quot;(C-{_ID})?&quot;, inputs[&quot;carried_from&quot;])),
+             &quot;inputs.carried_from must be C-&lt;n&gt; or empty&quot;)
+    _findings(inputs[&quot;findings&quot;], &quot;inputs.findings&quot;)
+    _strings(inputs[&quot;adjustments&quot;], &quot;inputs.adjustments&quot;, rf&quot;D-{_ID}&quot;)
+    detail = _mapping(record[&quot;detail&quot;], (&quot;commit&quot;, &quot;changed_features&quot;, &quot;outline_proposals&quot;), &quot;detail&quot;)
+    _require(isinstance(detail[&quot;commit&quot;], str), &quot;detail.commit must be a string&quot;)
+    _strings(detail[&quot;changed_features&quot;], &quot;detail.changed_features&quot;, _FEATURE_ID)
+    _strings(detail[&quot;outline_proposals&quot;], &quot;detail.outline_proposals&quot;)
+    _require(isinstance(record[&quot;features&quot;], dict), &quot;features must be an object&quot;)
+    for fid, feature in record[&quot;features&quot;].items():
+        _require(isinstance(fid, str) and bool(FEATURE_ID_RE.fullmatch(fid)), f&quot;invalid feature id {fid!r}&quot;)
+        _mapping(feature, (&quot;result&quot;, &quot;reviews&quot;, &quot;findings&quot;, &quot;branch&quot;, &quot;commit&quot;, &quot;workflow_id&quot;),
+                 f&quot;features.{fid}&quot;)
+        _require(feature[&quot;result&quot;] in FEATURE_RESULTS,
+                 f&quot;features.{fid}.result must be one of {&#x27;, &#x27;.join(FEATURE_RESULTS)}&quot;)
+        _require(type(feature[&quot;reviews&quot;]) is int and feature[&quot;reviews&quot;] &gt;= 0,
+                 f&quot;features.{fid}.reviews must be a non-negative integer&quot;)
+        _findings(feature[&quot;findings&quot;], f&quot;features.{fid}.findings&quot;)
+        _require(all(isinstance(feature[key], str) for key in (&quot;branch&quot;, &quot;commit&quot;, &quot;workflow_id&quot;)),
+                 f&quot;features.{fid} branch, commit and workflow_id must be strings&quot;)
+    _strings(record[&quot;merged&quot;], &quot;merged&quot;, _FEATURE_ID)
+    integrated = _mapping(record[&quot;integrated&quot;], (&quot;verdict&quot;, &quot;digest&quot;, &quot;findings&quot;), &quot;integrated&quot;)
+    _require(integrated[&quot;verdict&quot;] in INTEGRATED_VERDICTS,
+             f&quot;integrated.verdict must be one of {&#x27;, &#x27;.join(INTEGRATED_VERDICTS)}&quot;)
+    _digest_or_empty(integrated[&quot;digest&quot;], &quot;integrated.digest&quot;)
+    _findings(integrated[&quot;findings&quot;], &quot;integrated.findings&quot;, integrated=True)
+    gate = _mapping(record[&quot;gate&quot;], (&quot;ready&quot;, &quot;failures&quot;), &quot;gate&quot;)
+    _require(type(gate[&quot;ready&quot;]) is bool, &quot;gate.ready must be a boolean&quot;)
+    _strings(gate[&quot;failures&quot;], &quot;gate.failures&quot;)
+    _strings(record[&quot;questions&quot;], &quot;questions&quot;, rf&quot;Q-{_ID}&quot;)
+    _require(record[&quot;decision&quot;] in DECISIONS, f&quot;decision must be one of {&#x27;, &#x27;.join(DECISIONS)}&quot;)
+    if record[&quot;decision&quot;] == &quot;stop&quot;:
+        _require(record[&quot;stop_reason&quot;] in STOP_REASONS,
+                 f&quot;stop_reason must be one of {&#x27;, &#x27;.join(STOP_REASONS)}&quot;)
+    else:
+        _require(record[&quot;stop_reason&quot;] == &quot;&quot;, &quot;stop_reason must be empty unless decision is stop&quot;)
+    _require(isinstance(record[&quot;summary&quot;], str), &quot;summary must be a string&quot;)
+    return record
+
+
+def _inline(value: str) -&gt; str:
+    return &quot; &quot;.join(value.split()).replace(&quot;|&quot;, &quot;\\|&quot;)
+
+
+def _cycle_overview(record: dict) -&gt; str:
+    decision = DECISION_LABELS[record[&quot;decision&quot;]]
+    if record[&quot;stop_reason&quot;]:
+        decision += f&quot; ({STOP_LABELS[record[&#x27;stop_reason&#x27;]]})&quot;
+    gate = record[&quot;gate&quot;]
+    lines = [
+        _inline(record[&quot;summary&quot;]) or &quot;요약이 없습니다.&quot;,
+        &quot;&quot;,
+        &quot;| 항목 | 내용 |&quot;,
+        &quot;|---|---|&quot;,
+        f&quot;| 사이클 | C-{record[&#x27;cycle&#x27;]} |&quot;,
+        f&quot;| 결정 | {decision} |&quot;,
+        f&quot;| 통합 검토 | {VERDICT_LABELS[record[&#x27;integrated&#x27;][&#x27;verdict&#x27;]]} &quot;
+        f&quot;(지적 {len(record[&#x27;integrated&#x27;][&#x27;findings&#x27;])}건) |&quot;,
+        f&quot;| 승인 요청 조건 | {&#x27;충족&#x27; if gate[&#x27;ready&#x27;] else &#x27;미충족 &#x27; + str(len(gate[&#x27;failures&#x27;])) + &#x27;건&#x27;} |&quot;,
+        f&quot;| 병합한 기능 | {&#x27;, &#x27;.join(record[&#x27;merged&#x27;]) or &#x27;없음&#x27;} |&quot;,
+        f&quot;| 새 질문 | {&#x27;, &#x27;.join(record[&#x27;questions&#x27;]) or &#x27;없음&#x27;} |&quot;,
+    ]
+    if record[&quot;features&quot;]:
+        lines += [&quot;&quot;, &quot;| 기능 | 결과 | 리뷰 횟수 | 남은 지적 | 작업 브랜치 |&quot;, &quot;|---|---|---|---|---|&quot;]
+        for fid, feature in sorted(record[&quot;features&quot;].items()):
+            lines.append(f&quot;| `{fid}` | {RESULT_LABELS[feature[&#x27;result&#x27;]]} | {feature[&#x27;reviews&#x27;]} | &quot;
+                         f&quot;{len(feature[&#x27;findings&#x27;])}건 | {_inline(feature[&#x27;branch&#x27;]) or &#x27;-&#x27;} |&quot;)
+    return &quot;\n&quot;.join(lines)
+
+
+def render_cycle_record(record: dict, *, date: str) -&gt; str:
+    &quot;&quot;&quot;Render cycles/C-&lt;n&gt;.md. &#x27;date&#x27; and &#x27;digest&#x27; keys of a parsed record are ignored.&quot;&quot;&quot;
+    _require(isinstance(record, dict), &quot;record must be an object&quot;)
+    record = _validate_cycle({key: value for key, value in record.items()
+                              if key not in (&quot;date&quot;, &quot;digest&quot;)})
+    front = {**{key: record[key] for key in _CYCLE_FRONT if key in record},
+             &quot;date&quot;: _utc(date), &quot;digest&quot;: record[&quot;integrated&quot;][&quot;digest&quot;]}
+    header = &quot;&quot;.join(
+        f&quot;{key}: {front[key] if key == &#x27;cycle&#x27; else _scalar(front[key])}\n&quot; for key in _CYCLE_FRONT)
+    body = json.dumps(
+        {key: record[key] for key in (*_CYCLE_KEYS, &quot;final_commit&quot;) if key in record},
+        ensure_ascii=False, indent=2, allow_nan=False,
+    )
+    return f&quot;---\n{header}---\n## 요약\n{_cycle_overview(record)}\n{_CYCLE_MARKER}{body}\n```\n&quot;
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -&gt; dict:
+    result = dict(pairs)
+    _require(len(result) == len(pairs), &quot;duplicate JSON key&quot;)
+    return result
+
+
+def parse_cycle_text(text: str) -&gt; dict:
+    &quot;&quot;&quot;Return the record JSON of a cycle file plus its front matter &#x27;date&#x27; and &#x27;digest&#x27;.&quot;&quot;&quot;
+    text = text.replace(&quot;\r\n&quot;, &quot;\n&quot;)
+    fields, _ = _front_matter_text(&quot;cycle record&quot;, text, set(_CYCLE_FRONT))
+    # JSON strings may hold characters str.splitlines() treats as line breaks.
+    start = text.rfind(_CYCLE_MARKER)
+    _require(start &gt;= 0 and &quot;\n## 요약\n&quot; in text[:start + 1], &quot;expected &#x27;## 요약&#x27; and &#x27;## 기록&#x27; with a json block&quot;)
+    block = text[start + len(_CYCLE_MARKER):]
+    end = block.find(&quot;\n```&quot;)
+    _require(end &gt;= 0 and not block[end + 4:].strip(), &quot;unterminated or trailing content after the json block&quot;)
+    record = _validate_cycle(json.loads(block[:end], object_pairs_hook=_unique_object))
+    date = _utc(fields[&quot;date&quot;])
+    _require(fields[&quot;cycle&quot;] == str(record[&quot;cycle&quot;]), &quot;front matter cycle differs from the record&quot;)
+    for key in (&quot;workflow_id&quot;, &quot;base_commit&quot;, &quot;outline_approval&quot;, &quot;decision&quot;, &quot;stop_reason&quot;, &quot;digest&quot;):
+        expected = record[&quot;integrated&quot;][&quot;digest&quot;] if key == &quot;digest&quot; else record[key]
+        value = fields[key]
+        value = &quot;&quot; if value in (&#x27;&quot;&quot;&#x27;, &quot;&#x27;&#x27;&quot;) else _text_scalar(value)
+        _require(value == expected, f&quot;front matter {key} differs from the record&quot;)
+    return {**record, &quot;date&quot;: date, &quot;digest&quot;: record[&quot;integrated&quot;][&quot;digest&quot;]}
+
+
+def _parse_cycle_file(n: int, name: str, content: bytes) -&gt; dict:
+    location = f&quot;cycles/{name}&quot;
+    try:
+        record = parse_cycle_text(_decode(location, content))
+        _require(record[&quot;cycle&quot;] == n, &quot;cycle must match the C-&lt;n&gt;.md filename&quot;)
+    except ValueError as error:
+        raise ValueError(f&quot;{location}: {str(error).removeprefix(location + &#x27;: &#x27;)}&quot;) from None
+    return record
+
+
+def parse_cycles(project_dir: Path) -&gt; list[dict]:
+    &quot;&quot;&quot;Read cycles/C-&lt;n&gt;.md in numeric order.&quot;&quot;&quot;
+    return [_parse_cycle_file(n, name, content)
+            for n, name, content in _record_files(project_dir, &quot;cycles&quot;, &quot;C&quot;)]
+
+
+# --- CLI ------------------------------------------------------------------------
+
+
+def check_project(project_dir: Path) -&gt; list[str]:
+    &quot;&quot;&quot;Return every malformed record and, once spec/index.md exists, outline failures.&quot;&quot;&quot;
+    project_dir = Path(project_dir)
+    if project_dir.is_symlink() or not project_dir.is_dir():
+        return [f&quot;{project_dir}: expected an ordinary project directory&quot;]
+    errors: list[str] = []
+    kinds = (
+        (&quot;directions&quot;, &quot;D&quot;, lambda n, name, content: _parse_direction(name, n, _decode(f&quot;directions/{name}&quot;, content))),
+        (&quot;cycles&quot;, &quot;C&quot;, _parse_cycle_file),
+        (&quot;questions&quot;, &quot;Q&quot;, lambda n, name, content: _parse_question(name, n, content)),
+        (&quot;decisions&quot;, &quot;ADR&quot;, lambda n, name, content: _parse_decision(project_dir, n, name, content)),
+    )
+    for subdirectory, prefix, parse in kinds:
+        try:
+            records = _record_files(project_dir, subdirectory, prefix)
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
+            continue
+        for record in records:
+            try:
+                parse(*record)
+            except ValueError as error:
+                errors.append(str(error))
+    brief = project_dir / &quot;brief.md&quot;
+    if brief.exists() or brief.is_symlink():
+        try:
+            _check_brief(_ordinary_text(brief))
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
+    spec = project_dir / &quot;spec&quot;
+    if spec.is_symlink() or (spec / &quot;index.md&quot;).exists() or (spec / &quot;index.md&quot;).is_symlink():
+        errors.extend(outline_check(project_dir))
+    return errors
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(prog=&quot;python -m productforge.specs&quot;, description=__doc__)
+    commands = parser.add_subparsers(dest=&quot;command&quot;, required=True)
+    check = commands.add_parser(&quot;check&quot;, help=&quot;validate every record of one project directory&quot;)
+    check.add_argument(&quot;project_dir&quot;, type=Path)
+    following = commands.add_parser(&quot;next&quot;, help=&quot;print the next free record number&quot;)
+    following.add_argument(&quot;project_dir&quot;, type=Path)
+    following.add_argument(&quot;kind&quot;, choices=[&quot;D&quot;, &quot;Q&quot;, &quot;ADR&quot;])
+    args = parser.parse_args(argv)
+    try:
+        if args.command == &quot;check&quot;:
+            validate_project_id(Path(os.path.abspath(args.project_dir)).name)
+            errors = check_project(args.project_dir)
+            if errors:
+                print(&quot;\n&quot;.join(errors), file=sys.stderr)
+                return 1
+            print(&quot;OK&quot;)
+        else:
+            if not args.project_dir.is_dir():
+                raise ValueError(f&quot;{args.project_dir}: expected a project directory&quot;)
+            print(next_number(args.project_dir, args.kind))
+    except (OSError, ValueError) as error:
+        print(f&quot;specs {args.command} failed: {error}&quot;, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == &quot;__main__&quot;:
+    raise SystemExit(main())</code></pre></main></body></html>

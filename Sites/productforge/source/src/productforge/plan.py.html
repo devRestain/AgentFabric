@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/plan.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>a0af4345c3d4d15a888329b8138b45467d92abdd224a0ab6949e1fd0fee6213b</code></p><pre><code>&quot;&quot;&quot;DispatchPlan validation and deterministic build-task scheduling (stdlib only).&quot;&quot;&quot;
+<p>SHA-256 <code>dc35293a3c6c4542c1563d0750f70dc65bedec02e686483bd16b70f25152ce74</code></p><pre><code>&quot;&quot;&quot;DispatchPlan validation and deterministic build-task scheduling (stdlib only).&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -74,7 +74,9 @@ def validate_plan(raw: dict) -&gt; dict:
         config.validate_project_id(plan.get(&quot;project&quot;))
     except ValueError as error:
         problems.append(f&quot;project: {error}&quot;)
-    for field, minimum, maximum in ((&quot;lane&quot;, 0, 3), (&quot;segment&quot;, 1, None), (&quot;max_parallel&quot;, 1, 4)):
+    if plan.get(&quot;change_level&quot;) not in (&quot;none&quot;, &quot;detail&quot;, &quot;outline&quot;, &quot;new&quot;):
+        problems.append(&quot;change_level: expected none, detail, outline or new&quot;)
+    for field, minimum, maximum in ((&quot;segment&quot;, 1, None), (&quot;max_parallel&quot;, 1, 4)):
         value = plan.get(field)
         if type(value) is not int or value &lt; minimum or (maximum is not None and value &gt; maximum):
             bounds = f&quot;{minimum}–{maximum}&quot; if maximum is not None else f&quot;&gt;= {minimum}&quot;
@@ -213,7 +215,7 @@ def main(argv: list[str] | None = None) -&gt; int:
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    print(f&quot;{plan[&#x27;project&#x27;]}: segment {plan[&#x27;segment&#x27;]}, lane {plan[&#x27;lane&#x27;]}, &quot;
+    print(f&quot;{plan[&#x27;project&#x27;]}: segment {plan[&#x27;segment&#x27;]}, change_level={plan[&#x27;change_level&#x27;]}, &quot;
           f&quot;{len(plan[&#x27;tasks&#x27;])} task(s), max_parallel={plan[&#x27;max_parallel&#x27;]}&quot;)
     for task in plan[&quot;tasks&quot;]:
         print(f&quot;  {task[&#x27;id&#x27;]}: {task[&#x27;executor&#x27;]} on {task[&#x27;harness&#x27;]}&quot;)

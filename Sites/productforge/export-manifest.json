@@ -3,31 +3,31 @@
   "files": {
     "productforge/index.html": {
       "owner": "productforge",
-      "sha256": "0fb42df0870eb8796bc3e94264c019971c1be31f0c125c836a3a4b1fec3e4cac"
+      "sha256": "fa9ce85758c769e2d8250646182a09e642c69767917b25c0cbce2f556b90450c"
     },
     "productforge/source/AGENTS.md.html": {
       "owner": "productforge",
-      "sha256": "e89f2db18d2be5b485a905686ae1f448251462ec38c4f0673745c6dc762ff6a5"
+      "sha256": "d75ca6a91a92d5f92fd17cccfc51bed8df2f9d92e458a0d9ff05dac68605757d"
     },
     "productforge/source/PROJECT_STATE.md.html": {
       "owner": "productforge",
-      "sha256": "82cc646a4a19e7ef9532c7a35098e384903e7b7733242a7d58b9c784c04c1a93"
+      "sha256": "64534113c25da369adb93124b7b040c6711aa2e6ed0543a21583409e93e67651"
     },
     "productforge/source/README.md.html": {
       "owner": "productforge",
-      "sha256": "31c7242fc398d4db946e7632ae359c9a1c930917b19dcb7bc6e6c3112e6712b9"
+      "sha256": "e786ff0b9334507b3541833a791151a3263ac0213880631eae8d06fd2016f0dd"
     },
     "productforge/source/SPEC.md.html": {
       "owner": "productforge",
-      "sha256": "38665a3e120571afc1bfdc5ae6728faced84949390e57ec53e191d4ac2bf336e"
+      "sha256": "8f04002775dee626de1bb8bc3542d0390e5af3d96229c338617d6e9b64392635"
     },
     "productforge/source/config/executors.json.html": {
       "owner": "productforge",
-      "sha256": "848f46561491618575db4dfa032224020d8fc49ee948e8e6212e540bad15874b"
+      "sha256": "ffbf88c9a45164f0da72f47240af8235e0ffd51d984a91d394ff303c75233b04"
     },
     "productforge/source/config/notice-templates.ko.json.html": {
       "owner": "productforge",
-      "sha256": "369bac6c432829e9491ce6e0d04fa7d139b5de95d452fe4ff0b50b8974680ff5"
+      "sha256": "8c07d87f29ac89394fdb685a7d34f4449a30742ad62fa26e7ddfa72b7772d223"
     },
     "productforge/source/config/runtime-binding.json.html": {
       "owner": "productforge",
@@ -57,17 +57,17 @@
       "owner": "productforge",
       "sha256": "a5349510a1d650d408c569ec54add5dbf82bdfbe244bb1f9523efe832d9006ab"
     },
+    "productforge/source/hermes/blacksmith/SOUL.md.html": {
+      "owner": "productforge",
+      "sha256": "316f5f0b5bb37eac3939c3d62d094dd0c00699e3e1c1fb9256edb4d5ade2419d"
+    },
     "productforge/source/hermes/blacksmith/config.json.html": {
       "owner": "productforge",
-      "sha256": "c0544898506cfc62b02d9fe305d7a103a58baef0736878e9fe3d921b64681966"
+      "sha256": "3a87cc8b5cce4b07308b97799352b4afbb4cbb1b2c144c21a2f8d7c14ac41aee"
     },
     "productforge/source/src/productforge/acceptance.py.html": {
       "owner": "productforge",
       "sha256": "2e300cea2bb4ddeb9051f2ee87c4daf42fd6823031ea265a1b1774760403fbbd"
-    },
-    "productforge/source/src/productforge/activities.py.html": {
-      "owner": "productforge",
-      "sha256": "6ab93b9f4923eedef57d8a58b2524769fe3964d7a9c107806cb6a549161d4358"
     },
     "productforge/source/src/productforge/build_activities.py.html": {
       "owner": "productforge",
@@ -79,7 +79,7 @@
     },
     "productforge/source/src/productforge/config.py.html": {
       "owner": "productforge",
-      "sha256": "41b7d5ca1c4d4ce820db4b7b28d1b5807f9b6cea825aaba74aa7470423caed20"
+      "sha256": "b9b5a741ebac52e1645306dfc2c9bcc90aff24b777cff3951127bf64b05b2316"
     },
     "productforge/source/src/productforge/evaluation.py.html": {
       "owner": "productforge",
@@ -91,47 +91,67 @@
     },
     "productforge/source/src/productforge/gate.py.html": {
       "owner": "productforge",
-      "sha256": "c27383a194911d3fd55eb80c258a5a5adb6541a325ab47f05afe94f938ccb2ae"
+      "sha256": "3ebb4d0c2cfc4603c42091e3933ece1a32df01fc0eaebe13fd365d2aacb338d2"
     },
     "productforge/source/src/productforge/git_ops.py.html": {
       "owner": "productforge",
-      "sha256": "e1dbfc2307734012bf3040f9fcb177ac6b82576db1c454614a7aebca08773671"
+      "sha256": "542dca04178a3ea517f64a29949c67f51483f61105a70aee9f334314b2ae3215"
     },
     "productforge/source/src/productforge/graph.py.html": {
       "owner": "productforge",
-      "sha256": "6dee2bd0f13930bbd66c6b95558400c0f893da17f9850470b95cd3ff7e186db4"
+      "sha256": "a4fd561c69efeced4f52aabd889bb40609f96ba962c3d235daaef41e36fe3f8e"
     },
     "productforge/source/src/productforge/hc_client.py.html": {
       "owner": "productforge",
-      "sha256": "a30bb607eff50633e236ed186d9038d2b791770cf5b76fcb08e2b1caba554855"
+      "sha256": "c0e00e4c5dafb31f4d708374152cf3ff90472abfc67e8099ebe7ae5ef9031732"
     },
     "productforge/source/src/productforge/lanes.py.html": {
       "owner": "productforge",
-      "sha256": "62d2e7520132f50972557afeb198a7f02c1d38ecd7673339a237dc6e32c8f22b"
+      "sha256": "0ddb4330e1acc22cc610a0f77a893bf6561632ec235c0a822bd62c2a3a03ecbd"
     },
     "productforge/source/src/productforge/models.py.html": {
       "owner": "productforge",
-      "sha256": "7503b00a269cbf458ab4ecd8519c72efbc68c38ee63aecf635fff4dfd019ed10"
+      "sha256": "4d8df3bc128d611d3f0c7586dce53a571ed234b06d08ed5377009d5b68e8718b"
     },
     "productforge/source/src/productforge/modes.py.html": {
       "owner": "productforge",
-      "sha256": "315490cbb336399fb638e474b7fa17bfa314c695f54d486affe80aee62d7cb56"
+      "sha256": "d5abf499f6c1653071afae1bfac850ca396772ea763106f2045e97bf718c8f21"
     },
     "productforge/source/src/productforge/notice_templates.py.html": {
       "owner": "productforge",
-      "sha256": "2558f134652c0e91ee398770cb0f643cf1f06505a63ff9ffd17673641a64288c"
+      "sha256": "d462920cf69219bc3fb8d10883af52b29aefbe774656fdc2b8e0fb7043b97cac"
     },
     "productforge/source/src/productforge/notify.py.html": {
       "owner": "productforge",
-      "sha256": "b1ee62b2f9d8ed95d9c8792e31df06fe4ac0c10df73abb11b2cc19300aa2f2eb"
+      "sha256": "ecc8cfe7f30719751453a077ed3054e4a2bfd067bcf6622a299275f83a260191"
     },
     "productforge/source/src/productforge/plan.py.html": {
       "owner": "productforge",
-      "sha256": "a47df1a6799a7ce53bd708bf6b9fb4150df2c0fb6686ab1f82965c1f94a16ecd"
+      "sha256": "35c6d8cf0333285b2240e2606c20570933db779bf2e53ba41443729fa2f45584"
     },
     "productforge/source/src/productforge/schemas.py.html": {
       "owner": "productforge",
-      "sha256": "ab93f8eca0c6a36a5b20d3d6fbeb7c3e84fdb9b080322cb16aee33273f786bba"
+      "sha256": "35c4248af8dfce1af2c7044bff1393a54c40c0b77474252f13e1ed901c25f904"
+    },
+    "productforge/source/src/productforge/spec_feature_graph.py.html": {
+      "owner": "productforge",
+      "sha256": "98966d7ea30f8ac71f555b36c25948789b9b9f3769231e2707f68d043860126d"
+    },
+    "productforge/source/src/productforge/spec_v2_activities.py.html": {
+      "owner": "productforge",
+      "sha256": "151c880d030b6067a9c80ca2aa708c192b6d81a41652a9b97c55db9fb0ce7609"
+    },
+    "productforge/source/src/productforge/spec_v2_workflows.py.html": {
+      "owner": "productforge",
+      "sha256": "8debd8a265d06e967be875a413171f0a47fa37aacc130d5709ffddf5498e8cf6"
+    },
+    "productforge/source/src/productforge/specs.py.html": {
+      "owner": "productforge",
+      "sha256": "6f9b1a770b8327c892c971b7433249530a17eb85cc838ba51d647a8ce93029f5"
+    },
+    "productforge/source/src/productforge/status.py.html": {
+      "owner": "productforge",
+      "sha256": "771baf2ba32a86ad2f9c91f4b5c42d26b6472545eb98687ba0e98b637f8aff0a"
     },
     "productforge/source/src/productforge/system_one.py.html": {
       "owner": "productforge",
@@ -139,15 +159,19 @@
     },
     "productforge/source/src/productforge/worker.py.html": {
       "owner": "productforge",
-      "sha256": "e7ecf82bb02fb618ab808552bf8dddabc1b479989c985adf0ae7cc084fecfa6d"
+      "sha256": "472814ee02b67f9108edd26690f5b815067bdd4f6c08cec2d793730a604185a4"
     },
     "productforge/source/src/productforge/workflows.py.html": {
       "owner": "productforge",
-      "sha256": "b243349d0aca6c605ce0a0b856fbd03749a43511bf3aa53e12f44d23392a1396"
+      "sha256": "1050811bc82488299ca2fdaa86cad6903c48d48a2a96a0873632a8eb4a8cbc4c"
+    },
+    "productforge/source/tests/test_spec_v2_integration.py.html": {
+      "owner": "productforge",
+      "sha256": "286f07c3bd5710aca9a5012d1037dd2fab1951b2d8a5bff98aa35fdea9f6c4f3"
     },
     "productforge/wiki/assets/search-index.js": {
       "owner": "productforge",
-      "sha256": "bae969d7d90cae0f7fdcba0c4f39162ea3e5f6eb7b4d615d9f2bd81462232319"
+      "sha256": "7df438d69dfacfec1e80e9e258c5aaaf4f74de030d24dfa1093f03b129b6f90f"
     },
     "productforge/wiki/assets/wiki.css": {
       "owner": "productforge",
@@ -159,35 +183,35 @@
     },
     "productforge/wiki/build-loop.html": {
       "owner": "productforge",
-      "sha256": "4d0eff9613d112506bd0b141b12ae2b28c1d93cd624121587ed60d566499c7f0"
+      "sha256": "cd4349f032aafa2b757c1cc2efc85133d95be0562333f6f551068c802375f743"
     },
     "productforge/wiki/flow.html": {
       "owner": "productforge",
-      "sha256": "e240ac808bfb512c951b21fed452839ac19374e49dd1f6f092cf12eb242b110e"
+      "sha256": "fb71db008547da9b10fdde7a57d2f3d5ad6582ed87a0c25ca8f66522b12a476a"
     },
     "productforge/wiki/index.html": {
       "owner": "productforge",
-      "sha256": "b9d0b1428254acc0596bf95b6f413175e15e33ce2926153ec184bff9d5bf30c4"
+      "sha256": "e24e25dd6d4079760cf5f97ca08a70dae3757d354e901ac4bfa4c4a0aab037a8"
     },
     "productforge/wiki/redesign.html": {
       "owner": "productforge",
-      "sha256": "4912e4f9168b91ec5abf13918b9cabc0f7e3856ff44142d9c4ce4e9464836cd0"
+      "sha256": "829a42bfe2ac0367855b32d273e65d5bb1aac96b676f6d1bcfb3697057b8bb34"
     },
     "productforge/wiki/runtime.html": {
       "owner": "productforge",
-      "sha256": "cbb41f7b56c10e20244b9a5402865ba08555e0a4d7683f3861414665b56d595a"
+      "sha256": "9bce7f32e10bd2cf833f4a279360f849a3f6135b36e8e467b694ad1606dc3f3d"
     },
     "productforge/wiki/scenario.html": {
       "owner": "productforge",
-      "sha256": "ab225eb82c70274fa3bbdb4d59e9e46e53c246182c246d8360935e528c0b04ea"
+      "sha256": "0db22c0cbf0a29abef6ef687cde6d0f8f9d9b2e77af8f269dcbf02276b344427"
     },
     "productforge/wiki/spec-loop.html": {
       "owner": "productforge",
-      "sha256": "28d98a53d0f616b2ec32689a4b68eb7332aa5bb46b8a0261d40dea9e5fc3700d"
+      "sha256": "b90e16aef373f8912a5c19d95c3ced4bd01cdd5bad781db675473a3f2225d4b5"
     },
     "productforge/wiki/status.html": {
       "owner": "productforge",
-      "sha256": "cfd37af88ac9f6a0154512a958106dce9e517e8c2b5875a12c4702b7c2a96b4b"
+      "sha256": "c252575dd18c594fa8d153b358f79de5e13b7c3556527525096ad347a566acd3"
     }
   }
 }

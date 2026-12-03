@@ -4,16 +4,13 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/git_ops.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>f3ba2d1a82a20e6858d6debdc49c665824c89e5617a7e1728173136406364874</code></p><pre><code>&quot;&quot;&quot;Git worktree helpers for SPEC_LOOP (&lt;project&gt;/spec commits) and BUILD_LOOP targets.&quot;&quot;&quot;
+<p>SHA-256 <code>88eb2a60dcfe3938fac7f395661429d75f193390e3198c0949e0cb9f4eccd069</code></p><pre><code>&quot;&quot;&quot;Git worktree helpers for Specs and build targets.&quot;&quot;&quot;
 
 from __future__ import annotations
 
 import asyncio
-import re
 from pathlib import Path
 from typing import Any
-
-from productforge.config import validate_project_id
 
 
 async def _run_git(worktree: Path, *args: str) -&gt; tuple[int, bytes, bytes]:
@@ -66,92 +63,6 @@ async def head_commit(worktree: str | Path) -&gt; str:
     if code != 0:
         raise RuntimeError(f&quot;git rev-parse HEAD failed in {wt}: {_decode(err) or _decode(out)}&quot;)
     return _decode(out)
-
-
-async def commit_spec_changes(
-    worktree: str | Path,
-    project: str,
-    node: str,
-    round_num: int,
-    *,
-    level: int | None = None,
-    change: str = &quot;&quot;,
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Verify writer scope and commit changes under &lt;project&gt;/spec, skipping if unchanged.
-
-    Uses explicit file paths (never `git add -A`, `git add .`, `git add -u`, or `git commit -a`).
-    &quot;&quot;&quot;
-    validate_project_id(project)
-    wt = Path(worktree)
-    if not wt.is_dir():
-        raise RuntimeError(f&quot;Specs worktree does not exist: {wt}&quot;)
-
-    code, out, err = await _run_git(wt, &quot;rev-parse&quot;, &quot;--show-toplevel&quot;)
-    if code != 0:
-        raise RuntimeError(f&quot;Not a Git worktree: {wt}: {_decode(err) or _decode(out)}&quot;)
-
-    code, status_raw, err = await _run_git(wt, &quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;, &quot;-uall&quot;)
-    if code != 0:
-        raise RuntimeError(f&quot;git status failed in {wt}: {_decode(err)}&quot;)
-
-    allowed_prefix = f&quot;{project}/spec/&quot;
-    extra_paths: list[str] = []
-    if level is not None:
-        if type(level) is not int or level not in (0, 1, 2):
-            raise ValueError(&quot;level must be 0, 1 or 2&quot;)
-        extra_paths.append(f&quot;{project}/levels/L{level}.md&quot;)
-    if change:
-        if not re.fullmatch(r&quot;CR-[1-9][0-9]*&quot;, change):
-            raise ValueError(&quot;change must be CR-&lt;n&gt;&quot;)
-        extra_paths.append(f&quot;{project}/changes/{change}.md&quot;)
-    changed_paths = _parse_porcelain_z(status_raw)
-    out_of_scope = [p for p in changed_paths if not p.startswith(allowed_prefix) and p not in extra_paths]
-    if out_of_scope:
-        raise RuntimeError(
-            f&quot;Writer node {node} modified paths outside {allowed_prefix}: {sorted(set(out_of_scope))}&quot;
-        )
-
-    spec_paths = sorted(set(changed_paths))
-    if not spec_paths:
-        return {
-            &quot;committed&quot;: False,
-            &quot;commit&quot;: await head_commit(wt),
-            &quot;files&quot;: [],
-        }
-
-    # Stage only explicit changed/untracked/deleted paths under &lt;project&gt;/spec/.
-    code, out, err = await _run_git(wt, &quot;add&quot;, &quot;--&quot;, *spec_paths)
-    if code != 0:
-        raise RuntimeError(f&quot;git add failed in {wt}: {_decode(err) or _decode(out)}&quot;)
-
-    code, staged_raw, err = await _run_git(
-        wt, &quot;diff&quot;, &quot;--cached&quot;, &quot;--name-only&quot;, &quot;-z&quot;, &quot;--&quot;, f&quot;{project}/spec&quot;, *extra_paths
-    )
-    if code != 0:
-        raise RuntimeError(f&quot;git diff --cached failed in {wt}: {_decode(err)}&quot;)
-
-    staged_files = sorted(
-        tok.decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
-        for tok in staged_raw.split(b&quot;\x00&quot;)
-        if tok
-    )
-    if not staged_files:
-        return {
-            &quot;committed&quot;: False,
-            &quot;commit&quot;: await head_commit(wt),
-            &quot;files&quot;: [],
-        }
-
-    message = f&quot;spec({project}): {node} r{round_num}&quot;
-    code, out, err = await _run_git(wt, &quot;commit&quot;, &quot;-m&quot;, message)
-    if code != 0:
-        raise RuntimeError(f&quot;git commit failed in {wt}: {_decode(err) or _decode(out)}&quot;)
-
-    return {
-        &quot;committed&quot;: True,
-        &quot;commit&quot;: await head_commit(wt),
-        &quot;files&quot;: staged_files,
-    }
 
 
 async def current_branch(worktree: str | Path) -&gt; str:

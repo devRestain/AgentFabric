@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>cdc5204e093994eae9cc36cb72c3d402a60728bb9affc178fede60017502f0c3</code></p><pre><code>/state version=1
+<p>SHA-256 <code>c5e88d564e4ac8d01f6ecbb93e25f7d214a0fd54b3b8a3400dd615104ca9db9b</code></p><pre><code>/state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=UNKNOWN dirty=true updated=2026-12-03T12:43:35Z
+/checkpoint revision=24319408545ff6e7be6f5369dbf2e2e288b4efe5 dirty=true updated=2026-12-03T14:44:30Z
 /goal phase=history id=FOUNDATION state=complete action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
 /goal phase=history id=SPEC_LOOP state=complete action=&quot;Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal&quot;
 /goal phase=history id=BUILD_LOOP state=complete action=&quot;Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane&quot;
@@ -33,21 +33,39 @@
 /accept id=SPEC_FLOW.A4 state=pass action=&quot;Propose change lanes from System 1 tool judgments and run lane 1 spec deltas with one write and one review&quot; evidence=E_CHANGE_LANES
 /accept id=SPEC_FLOW.A5 state=not_run action=&quot;Drive a first real project with blacksmith from interview through steering a human-approved Specs PR a build segment and an implementation PR&quot; evidence=E_REAL_PROJECT
 /accept id=SPEC_REDESIGN.P0 state=pass action=&quot;Specify revision 2 as the target behavior contract in SPEC.md and record the decisions it changes&quot; evidence=E_REDESIGN_P0
-/accept id=SPEC_REDESIGN.P1 state=not_run action=&quot;Wake blacksmith through hc child exit notes of workflow result wait panes with no Manager-side wait loop and reconcile the active project after an unavoidable restart&quot; evidence=E_REDESIGN_P1
-/accept id=SPEC_REDESIGN.P1h state=not_run action=&quot;Provide the Host notify thread operation and the OperationKit thread transport through the dev/structure stream&quot; evidence=E_REDESIGN_P1H
-/accept id=SPEC_REDESIGN.P2 state=not_run action=&quot;Apply the revision 2 Specs contract with its readiness gate and the deterministic STATUS generator&quot; evidence=E_REDESIGN_P2
-/accept id=SPEC_REDESIGN.P3 state=not_run action=&quot;Run the Outline workflow with the Manager router owner conversation and project park and resume&quot; evidence=E_REDESIGN_P3
-/accept id=SPEC_REDESIGN.P4 state=not_run action=&quot;Run the Cycle workflow with parallel feature Verify child workflows merge of passed features integrated review and feature thread notices&quot; evidence=E_REDESIGN_P4
-/accept id=SPEC_REDESIGN.P5 state=not_run action=&quot;Retire revision 1 paths update the wiki pass the checks and then run the owner test scenario&quot; evidence=E_REDESIGN_P5
+/accept id=SPEC_REDESIGN.P1 state=pass action=&quot;Define the child exit wake and restart procedures and test profile configuration on a fixture&quot; evidence=E_REDESIGN_P1
+/accept id=SPEC_REDESIGN.P1-LIVE state=not_run action=&quot;Wake live blacksmith from a workflow result child exit and reconcile the active project after an unavoidable restart&quot; evidence=E_REDESIGN_P1_LIVE
+/accept id=SPEC_REDESIGN.P1h state=pass action=&quot;Merge the Host notify thread command and OperationKit transport and test them offline&quot; evidence=E_REDESIGN_P1H
+/accept id=SPEC_REDESIGN.P1h-LIVE state=not_run action=&quot;Verify deployed Notify can create and recover a public thread with the ProductForge bot&quot; evidence=E_REDESIGN_P1H_LIVE
+/accept id=SPEC_REDESIGN.P2 state=pass action=&quot;Test revision 2 record parsing the outline check the readiness gate and deterministic STATUS rendering&quot; evidence=E_REDESIGN_P2
+/accept id=SPEC_REDESIGN.P2-CONTRACT state=not_run action=&quot;Adopt the revision 2 layout in Specs main through the owner merged contract PR&quot; evidence=E_REDESIGN_P2_CONTRACT
+/accept id=SPEC_REDESIGN.P3 state=pass action=&quot;Test the Outline workflow mode derivation and System 1 change-level routing offline&quot; evidence=E_REDESIGN_P3
+/accept id=SPEC_REDESIGN.P3-LIVE state=not_run action=&quot;Exercise live Outline provider panes blacksmith owner conversations and park and resume&quot; evidence=E_REDESIGN_P3_LIVE
+/accept id=SPEC_REDESIGN.P3-PR state=not_run action=&quot;Open and update the draft Specs PR from the live Manager&quot; evidence=E_REDESIGN_P3_PR
+/accept id=SPEC_REDESIGN.P4 state=pass action=&quot;Test the Cycle workflow feature children selective merge integrated review and thread notice routing offline&quot; evidence=E_REDESIGN_P4
+/accept id=SPEC_REDESIGN.P4-LIVE state=not_run action=&quot;Run a revision 2 Cycle with live Temporal and provider panes&quot; evidence=E_REDESIGN_P4_LIVE
+/accept id=SPEC_REDESIGN.P4-THREAD state=not_run action=&quot;Deliver live feature loop notices to the persistent Discord thread&quot; evidence=E_REDESIGN_P4_THREAD
+/accept id=SPEC_REDESIGN.P5 state=pass action=&quot;Retire revision 1 paths for new runs and pass the ProductForge suite&quot; evidence=E_REDESIGN_P5
+/accept id=SPEC_REDESIGN.P5-WIKI state=not_run action=&quot;Verify the revised wiki and generated export after Sites integration&quot; evidence=E_REDESIGN_P5_WIKI
+/accept id=SPEC_REDESIGN.P5-LIVE state=not_run action=&quot;Run the owner test scenario end to end on revision 2&quot; evidence=E_REDESIGN_P5_LIVE
 /accept id=FOUNDATION.A9 state=pass action=&quot;Configure the Specs remote upstreams and a main ruleset requiring the human approval&quot; evidence=E_SPECS_REMOTE
 /evidence id=E_SPEC class=static result=pass source=SPEC.md observed=&quot;Author the behavior specification for modes graphs gates roles runtime binding notices and effects&quot;
 /evidence id=E_REDESIGN_P0 class=static result=pass source=SPEC.md observed=&quot;Author the revision 2 target specification in SPEC.md in the same change as these decisions while claiming no revision 2 implementation&quot;
-/evidence id=E_REDESIGN_P1 class=runtime result=not_run source=none observed=&quot;Leave wake through child exit notes and restart reconciliation unimplemented and unrun&quot;
-/evidence id=E_REDESIGN_P1H class=runtime result=not_run source=none observed=&quot;Leave the Host and OperationKit thread transport unimplemented and unrun in this stream&quot;
-/evidence id=E_REDESIGN_P2 class=runtime result=not_run source=none observed=&quot;Leave the revision 2 Specs contract gate and STATUS generator unimplemented and unrun&quot;
-/evidence id=E_REDESIGN_P3 class=runtime result=not_run source=none observed=&quot;Leave the Outline workflow Manager router and park and resume unimplemented and unrun&quot;
-/evidence id=E_REDESIGN_P4 class=runtime result=not_run source=none observed=&quot;Leave the feature loop Cycle workflow and feature thread notices unimplemented and unrun&quot;
-/evidence id=E_REDESIGN_P5 class=runtime result=not_run source=none observed=&quot;Leave revision 1 retirement wiki update checks and the owner test scenario unrun&quot;
+/evidence id=E_REDESIGN_P1 class=static result=pass source=&quot;.agents/skills/productforge-mode/SKILL.md;.agents/skills/productforge-spec/SKILL.md;.agents/skills/productforge-build/SKILL.md;tests/test_blacksmith.py&quot; observed=&quot;Read the documented wait child and reconciliation procedures and test profile overlay and fixture apply and check&quot;
+/evidence id=E_REDESIGN_P1_LIVE class=runtime result=not_run source=none observed=&quot;Leave live child exit wake and restart reconciliation unrun&quot;
+/evidence id=E_REDESIGN_P1H class=static result=pass source=&quot;../../Host/test_notify.py;../../OperationKit/tests/test_notify.py&quot; observed=&quot;Confirm the thread transport merged to main and pass Host and OperationKit tests using simulated replies&quot;
+/evidence id=E_REDESIGN_P1H_LIVE class=external_service result=not_run source=none observed=&quot;Leave the Notify runtime update thread grants and live create and lookup unverified&quot;
+/evidence id=E_REDESIGN_P2 class=static result=pass source=&quot;tests/test_specs.py;tests/test_gate.py;tests/test_status.py&quot; observed=&quot;Pass record and gate tests and render deterministic STATUS with halted Detail invalidation&quot;
+/evidence id=E_REDESIGN_P2_CONTRACT class=external_service result=not_run source=none observed=&quot;Leave adoption on Specs main pending the owner merge&quot;
+/evidence id=E_REDESIGN_P3 class=static result=pass source=&quot;tests/test_spec_v2_integration.py;tests/test_spec_v2_workflows.py;tests/test_modes.py;tests/test_lanes.py&quot; observed=&quot;Pass time-skipping Outline tests with fake panes and temporary Git plus mode and change-level tests with supplied PR state and simulated System 1 responses&quot;
+/evidence id=E_REDESIGN_P3_LIVE class=runtime result=not_run source=none observed=&quot;Leave the live Outline workflow provider panes blacksmith conversations and project switching unrun&quot;
+/evidence id=E_REDESIGN_P3_PR class=external_service result=not_run source=none observed=&quot;Leave live GitHub draft opening and updates unrun&quot;
+/evidence id=E_REDESIGN_P4 class=static result=pass source=&quot;tests/test_spec_v2_workflows.py;tests/test_spec_v2_integration.py;tests/test_notify.py&quot; observed=&quot;Pass time-skipping Cycle workflow tests with fake provider panes temporary Git worktrees and simulated notices and verify thread routing with mocked transport&quot;
+/evidence id=E_REDESIGN_P4_LIVE class=runtime result=not_run source=none observed=&quot;Leave the live Cycle workflow and provider panes unrun&quot;
+/evidence id=E_REDESIGN_P4_THREAD class=external_service result=not_run source=none observed=&quot;Leave live feature thread delivery unrun&quot;
+/evidence id=E_REDESIGN_P5 class=static result=pass source=&quot;src/productforge/worker.py;config/executors.json;pytest tests&quot; observed=&quot;Inspect the remaining workflow registrations and executor roles after retirement and pass the ProductForge pytest suite&quot;
+/evidence id=E_REDESIGN_P5_WIKI class=static result=not_run source=../../Sites/productforge/site.json observed=&quot;Leave final wiki and export verification pending the Sites integration&quot;
+/evidence id=E_REDESIGN_P5_LIVE class=runtime result=not_run source=none observed=&quot;Leave the owner test scenario unrun until rollout prerequisites are in place&quot;
 /evidence id=E_FEASIBILITY class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed=&quot;Observe prototype spec round workflows on dev and Host Temporal survive Worker loss and service restart with interactive provider panes&quot;
 /evidence id=E_HERMES_HC class=runtime result=pass source=docs/evidence/2026-11-30-feasibility.md observed=&quot;Observe interrupt input mode turn hc notes into turn redirects while no-notify pull collection stays clean&quot;
 /evidence id=E_HOST_TEMPORAL class=deployment result=pass source=&quot;python3 Runtimes/Temporal-runtime/service.py status&quot; observed=&quot;Install Host Temporal on linux/amd64 observe cluster health SERVING on loopback 7233 and stop it with its data kept&quot;
@@ -126,4 +144,4 @@
 /scope id=S_BACKGROUND_CYCLES state=out action=&quot;Run background cycles of another project while one project is active&quot;
 /scope id=S_CONTROLS state=out action=&quot;Offer Discord or Web controls or merge PRs on the user behalf&quot;
 /scope id=S_LIVE state=out action=&quot;Change KnowledgeOS or live Vaults other than Specs from ProductForge work&quot;
-/handoff state=incomplete action=&quot;Implement revision 2 phases P1 P1h P2 P3 P4 and P5 and then run the owner test scenario&quot;</code></pre></main></body></html>
+/handoff state=incomplete action=&quot;Have the owner merge the revision 2 changes restart pf-worker apply the blacksmith profile update the Notify runtime grant bot thread permissions merge the Specs contract PR and then run the owner test scenario&quot;</code></pre></main></body></html>

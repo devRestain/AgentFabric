@@ -1,0 +1,1244 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/spec_v2_workflows.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/spec_v2_workflows.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>07adf6fb53784497c5c2fb0b24f8019f931b4ca73ee304abdf2ecbd2c166c318</code></p><pre><code>&quot;&quot;&quot;Temporal Workflow definitions for ProductForge revision 2 SPEC workflows.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from typing import Any
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
+
+with workflow.unsafe.imports_passed_through():
+    from langgraph.checkpoint.memory import InMemorySaver
+    from temporalio.langgraph import graph
+
+from productforge.graph import NODE_ACTIVITY_METADATA
+from productforge.models import (
+    SPEC_FEATURE_GRAPH_NAME,
+    SpecCycleInput,
+    SpecFeatureInput,
+    SpecFeatureState,
+    SpecOutlineInput,
+    SpecSnapshotInput,
+)
+from productforge.spec_feature_graph import (
+    CommitV2RecordsInput,
+    CommitV2SpecInput,
+    DetailActivityInput,
+    EnsureFeatureWorktreeInput,
+    IntegratedReviewActivityInput,
+    MarkDirectionsInput,
+    MergePassedFeaturesInput,
+    OutlineActivityInput,
+    OutlineCheckInput,
+    PrepareCycleInput,
+    ReadinessGateV2Input,
+    RenderStatusInput,
+    WriteCycleRecordInput,
+    WriteQuestionsInput,
+    emit_v2_notify,
+)
+
+SHORT_ACTIVITY_TIMEOUT = timedelta(seconds=30)
+SHORT_ACTIVITY_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(seconds=10),
+    maximum_attempts=3,
+)
+
+PREPARE_ACTIVITY_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(seconds=10),
+    maximum_attempts=3,
+    non_retryable_error_types=[&quot;ValueError&quot;, &quot;KeyError&quot;, &quot;FileNotFoundError&quot;],
+)
+
+MERGE_ACTIVITY_TIMEOUT = timedelta(minutes=2)
+
+# Activity execution options for interactive provider panes (without LangGraph execute_in).
+PROVIDER_ACTIVITY_ARGS: dict[str, Any] = {
+    key: NODE_ACTIVITY_METADATA[key]
+    for key in (&quot;start_to_close_timeout&quot;, &quot;heartbeat_timeout&quot;, &quot;retry_policy&quot;)
+}
+
+
+def _workflow_utc_now() -&gt; str:
+    &quot;&quot;&quot;Deterministic ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) from Temporal workflow time.&quot;&quot;&quot;
+    return workflow.now().replace(microsecond=0).isoformat().replace(&quot;+00:00&quot;, &quot;Z&quot;)
+
+
+def _default_cycle_summary(
+    *,
+    decision: str,
+    stop_reason: str,
+    merged_count: int,
+    total_features: int,
+) -&gt; str:
+    &quot;&quot;&quot;Deterministic Korean fallback summary (&lt;=200 chars, no hashes/paths/IDs).&quot;&quot;&quot;
+    if decision == &quot;converged&quot;:
+        return &quot;모든 기능 검증과 통합 검토를 통과해 승인 요청 준비가 끝났습니다.&quot;
+    if decision == &quot;continue&quot;:
+        return f&quot;통과한 기능 {merged_count}개를 반영했고 남은 항목을 다음 사이클에서 이어갑니다.&quot;
+    if stop_reason == &quot;outline&quot;:
+        return &quot;개요 수준 수정이 필요해 사이클을 멈추고 개요 검토로 전환합니다.&quot;
+    if stop_reason == &quot;question&quot;:
+        return &quot;사용자 답변이 필요한 차단 질문이 있어 사이클을 멈췄습니다.&quot;
+    if stop_reason == &quot;no_progress&quot;:
+        return &quot;이전 사이클 대비 진전이 없어 사이클을 중단했습니다.&quot;
+    if stop_reason == &quot;cycle_budget&quot;:
+        return f&quot;사이클 한도에 도달해 중단했습니다(전체 {total_features}개 기능 중 {merged_count}개 병합).&quot;
+    return &quot;사이클 실행을 중단했습니다.&quot;
+
+
+def _compute_affected_features(
+    *,
+    all_features: list[str],
+    requested_features: list[str],
+    changed_features: list[str],
+    carried_findings: list[dict[str, Any]],
+    prior_passed_features: list[str],
+) -&gt; list[str]:
+    &quot;&quot;&quot;Deterministic affected-feature selection preserving `spec/index.md` order.&quot;&quot;&quot;
+    all_set = set(all_features)
+    changed_set = set(changed_features) &amp; all_set
+    carried_set = {
+        str(item.get(&quot;feature&quot;, &quot;&quot;))
+        for item in carried_findings
+        if str(item.get(&quot;feature&quot;, &quot;&quot;)) in all_set
+    }
+    prior_passed_set = set(prior_passed_features) &amp; all_set
+    not_yet_passed = all_set - prior_passed_set
+
+    # A restriction narrows only the not-yet-passed set: whatever Detail changed or a
+    # carried finding names is always verified.
+    if requested_features:
+        not_yet_passed &amp;= set(requested_features)
+    affected_set = changed_set | carried_set | not_yet_passed
+
+    return [fid for fid in all_features if fid in affected_set]
+
+
+@workflow.defn
+class SpecOutlineWorkflow:
+    &quot;&quot;&quot;Writes or revises the revision 2 L0 outline with one mechanical-check corrective retry.&quot;&quot;&quot;
+
+    @workflow.run
+    async def run(self, params: SpecOutlineInput) -&gt; dict[str, Any]:
+        if type(params.round) is not int or params.round &lt; 1:
+            raise ApplicationError(&quot;round must be a positive integer&quot;, non_retryable=True)
+
+        wf_id = workflow.info().workflow_id
+        round_num = params.round
+        all_questions: list[dict[str, Any]] = []
+        all_proposals: list[str] = []
+        directives_applied: list[dict[str, Any]] = []
+        failures: list[str] = []
+        summary = &quot;&quot;
+        commit = &quot;&quot;
+        status = &quot;outlined&quot;
+
+        # Attempt 1: initial outline write + commit + mechanical check.
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;outline&quot;,
+            round_num=round_num,
+            phase=&quot;start&quot;,
+            step=1,
+            steps=2,
+            thread=&quot;&quot;,
+        )
+        outline_res = await workflow.execute_activity(
+            &quot;v2_outline&quot;,
+            OutlineActivityInput(
+                workflow_id=wf_id,
+                project=params.project,
+                worktree=params.worktree,
+                round=round_num,
+                attempt=1,
+                directions=list(params.directions),
+                brief=params.brief,
+                prior_failures=[],
+            ),
+            **PROVIDER_ACTIVITY_ARGS,
+        )
+        summary = str(outline_res.get(&quot;summary&quot;, &quot;&quot;))
+        all_questions.extend(list(outline_res.get(&quot;questions&quot;, [])))
+        all_proposals.extend(list(outline_res.get(&quot;proposals&quot;, [])))
+        directives_applied = list(outline_res.get(&quot;directives_applied&quot;, []))
+        needs_human = bool(outline_res.get(&quot;needs_human&quot;)) or any(
+            bool(q.get(&quot;blocking&quot;)) for q in all_questions
+        )
+
+        commit_res = await workflow.execute_activity(
+            &quot;v2_commit_spec&quot;,
+            CommitV2SpecInput(
+                worktree=params.worktree,
+                project=params.project,
+                mode=&quot;outline&quot;,
+                node=&quot;outline&quot;,
+                round=round_num,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        commit = str(commit_res.get(&quot;commit&quot;, &quot;&quot;))
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;outline&quot;,
+            round_num=round_num,
+            phase=&quot;end&quot;,
+            step=1,
+            steps=2,
+            thread=&quot;&quot;,
+            status=&quot;needs_human&quot; if needs_human else &quot;running&quot;,
+            summary=summary,
+            detail=summary,
+        )
+
+        if needs_human:
+            status = &quot;needs_human&quot;
+        else:
+            await emit_v2_notify(
+                workflow_id=wf_id,
+                project=params.project,
+                node=&quot;outline_check&quot;,
+                round_num=round_num,
+                phase=&quot;start&quot;,
+                step=2,
+                steps=2,
+                thread=&quot;&quot;,
+            )
+            check_res = await workflow.execute_activity(
+                &quot;v2_outline_check&quot;,
+                OutlineCheckInput(worktree=params.worktree, project=params.project),
+                start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+            failures = list(check_res.get(&quot;failures&quot;, []))
+            await emit_v2_notify(
+                workflow_id=wf_id,
+                project=params.project,
+                node=&quot;outline_check&quot;,
+                round_num=round_num,
+                phase=&quot;end&quot;,
+                step=2,
+                steps=2,
+                thread=&quot;&quot;,
+                status=&quot;pass&quot; if not failures else &quot;check_failed&quot;,
+                verdict=&quot;pass&quot; if not failures else &quot;fail&quot;,
+                facts={&quot;failures&quot;: len(failures)},
+            )
+
+            if failures:
+                # One corrective outline write with exact mechanical check failures.
+                await emit_v2_notify(
+                    workflow_id=wf_id,
+                    project=params.project,
+                    node=&quot;outline&quot;,
+                    notice_node_key=&quot;outline-fix&quot;,
+                    round_num=round_num,
+                    phase=&quot;start&quot;,
+                    step=1,
+                    steps=2,
+                    thread=&quot;&quot;,
+                    facts={&quot;failures&quot;: len(failures)},
+                )
+                fix_res = await workflow.execute_activity(
+                    &quot;v2_outline&quot;,
+                    OutlineActivityInput(
+                        workflow_id=wf_id,
+                        project=params.project,
+                        worktree=params.worktree,
+                        round=round_num,
+                        attempt=2,
+                        directions=list(params.directions),
+                        brief=params.brief,
+                        prior_failures=list(failures),
+                    ),
+                    **PROVIDER_ACTIVITY_ARGS,
+                )
+                summary = str(fix_res.get(&quot;summary&quot;, summary))
+                all_questions.extend(list(fix_res.get(&quot;questions&quot;, [])))
+                all_proposals.extend(list(fix_res.get(&quot;proposals&quot;, [])))
+                if fix_res.get(&quot;directives_applied&quot;):
+                    directives_applied = list(fix_res[&quot;directives_applied&quot;])
+                needs_human = bool(fix_res.get(&quot;needs_human&quot;)) or any(
+                    bool(q.get(&quot;blocking&quot;)) for q in all_questions
+                )
+
+                fix_commit = await workflow.execute_activity(
+                    &quot;v2_commit_spec&quot;,
+                    CommitV2SpecInput(
+                        worktree=params.worktree,
+                        project=params.project,
+                        mode=&quot;outline&quot;,
+                        node=&quot;outline-fix&quot;,
+                        round=round_num,
+                    ),
+                    start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                    retry_policy=SHORT_ACTIVITY_RETRY,
+                )
+                commit = str(fix_commit.get(&quot;commit&quot;, commit))
+
+                await emit_v2_notify(
+                    workflow_id=wf_id,
+                    project=params.project,
+                    node=&quot;outline&quot;,
+                    notice_node_key=&quot;outline-fix&quot;,
+                    round_num=round_num,
+                    phase=&quot;end&quot;,
+                    step=1,
+                    steps=2,
+                    thread=&quot;&quot;,
+                    status=&quot;needs_human&quot; if needs_human else &quot;running&quot;,
+                    summary=summary,
+                    detail=summary,
+                )
+
+                if needs_human:
+                    status = &quot;needs_human&quot;
+                else:
+                    await emit_v2_notify(
+                        workflow_id=wf_id,
+                        project=params.project,
+                        node=&quot;outline_check&quot;,
+                        notice_node_key=&quot;outline_check-fix&quot;,
+                        round_num=round_num,
+                        phase=&quot;start&quot;,
+                        step=2,
+                        steps=2,
+                        thread=&quot;&quot;,
+                    )
+                    second_check = await workflow.execute_activity(
+                        &quot;v2_outline_check&quot;,
+                        OutlineCheckInput(worktree=params.worktree, project=params.project),
+                        start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                        retry_policy=SHORT_ACTIVITY_RETRY,
+                    )
+                    failures = list(second_check.get(&quot;failures&quot;, []))
+                    await emit_v2_notify(
+                        workflow_id=wf_id,
+                        project=params.project,
+                        node=&quot;outline_check&quot;,
+                        notice_node_key=&quot;outline_check-fix&quot;,
+                        round_num=round_num,
+                        phase=&quot;end&quot;,
+                        step=2,
+                        steps=2,
+                        thread=&quot;&quot;,
+                        status=&quot;pass&quot; if not failures else &quot;check_failed&quot;,
+                        verdict=&quot;pass&quot; if not failures else &quot;fail&quot;,
+                        facts={&quot;failures&quot;: len(failures)},
+                    )
+                    status = &quot;outlined&quot; if not failures else &quot;check_failed&quot;
+            else:
+                status = &quot;outlined&quot;
+
+        # Serialize any returned questions before updating STATUS and committing records.
+        written_question_ids: list[str] = []
+        if all_questions:
+            q_res = await workflow.execute_activity(
+                &quot;v2_write_questions&quot;,
+                WriteQuestionsInput(
+                    worktree=params.worktree,
+                    project=params.project,
+                    questions=all_questions,
+                ),
+                start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+            written_question_ids = list(q_res.get(&quot;question_ids&quot;, []))
+
+        # Mark applied outline_revise directions only when the outline check passed.
+        if status == &quot;outlined&quot; and params.directions:
+            unapplied_dirs = {
+                str(item.get(&quot;directive&quot;, &quot;&quot;)).split(&quot;/&quot;, 1)[0]
+                for item in directives_applied
+                if not item.get(&quot;applied&quot;) and &quot;/&quot; in str(item.get(&quot;directive&quot;, &quot;&quot;))
+            }
+            directions_to_mark = [d for d in params.directions if d not in unapplied_dirs]
+            if directions_to_mark:
+                await workflow.execute_activity(
+                    &quot;v2_mark_directions_applied&quot;,
+                    MarkDirectionsInput(
+                        worktree=params.worktree,
+                        project=params.project,
+                        directions=directions_to_mark,
+                        status=&quot;applied&quot;,
+                    ),
+                    start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                    retry_policy=SHORT_ACTIVITY_RETRY,
+                )
+
+        observed_at = _workflow_utc_now()
+        await workflow.execute_activity(
+            &quot;v2_render_status&quot;,
+            RenderStatusInput(
+                worktree=params.worktree,
+                project=params.project,
+                source_commit=commit,
+                observed_at=observed_at,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        rec_commit = await workflow.execute_activity(
+            &quot;v2_commit_records&quot;,
+            CommitV2RecordsInput(
+                worktree=params.worktree,
+                project=params.project,
+                label=&quot;outline-records&quot;,
+                round=round_num,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        final_commit = str(rec_commit.get(&quot;commit&quot;, commit))
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;outline_done&quot;,
+            round_num=round_num,
+            phase=&quot;end&quot;,
+            step=2,
+            steps=2,
+            thread=&quot;&quot;,
+            status=status,
+            verdict=&quot;pass&quot; if status == &quot;outlined&quot; else &quot;fail&quot;,
+            summary=summary,
+            detail=summary,
+            facts={
+                &quot;failures&quot;: len(failures),
+                &quot;questions&quot;: len(written_question_ids),
+                &quot;commit&quot;: final_commit[:7],
+            },
+        )
+
+        return {
+            &quot;status&quot;: status,
+            &quot;commit&quot;: final_commit,
+            &quot;failures&quot;: failures,
+            &quot;questions&quot;: written_question_ids,
+            &quot;summary&quot;: summary,
+            &quot;proposals&quot;: list(dict.fromkeys(all_proposals)),
+        }
+
+
+@workflow.defn
+class SpecFeatureWorkflow:
+    &quot;&quot;&quot;Child workflow executing the registered `spec_feature` graph for one feature.&quot;&quot;&quot;
+
+    @workflow.run
+    async def run(self, params: SpecFeatureInput) -&gt; dict[str, Any]:
+        wf_id = workflow.info().workflow_id
+        review_budget = params.review_budget if params.review_budget &gt; 0 else 5
+
+        initial_state: SpecFeatureState = {
+            &quot;workflow_id&quot;: wf_id,
+            &quot;project&quot;: params.project,
+            &quot;feature&quot;: params.feature,
+            &quot;cycle&quot;: params.cycle,
+            &quot;worktree&quot;: params.worktree,
+            &quot;branch&quot;: params.branch,
+            &quot;base_commit&quot;: params.base_commit,
+            &quot;review_budget&quot;: review_budget,
+            &quot;reviews&quot;: 0,
+            &quot;status&quot;: &quot;running&quot;,
+            &quot;commit&quot;: params.base_commit,
+            &quot;files&quot;: [],
+            &quot;issues&quot;: [],
+            &quot;addressed&quot;: [],
+            &quot;findings&quot;: [],
+            &quot;carried_findings&quot;: list(params.carried_findings),
+            &quot;verdict&quot;: &quot;&quot;,
+            &quot;needs_human&quot;: False,
+            &quot;questions&quot;: [],
+            &quot;summary&quot;: &quot;&quot;,
+            &quot;results_dir&quot;: &quot;&quot;,
+            &quot;node_log&quot;: [],
+        }
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            task=params.feature,
+            node=&quot;find_issues&quot;,
+            round_num=1,
+            phase=&quot;start&quot;,
+            step=1,
+            steps=4,
+            budget=review_budget,
+            thread=params.feature,
+            facts={
+                &quot;cycle&quot;: params.cycle,
+                &quot;feature&quot;: params.feature,
+                &quot;review&quot;: 0,
+                &quot;review_budget&quot;: review_budget,
+            },
+        )
+
+        # LangGraph in-memory checkpointer only; Temporal owns durability.
+        compiled = graph(SPEC_FEATURE_GRAPH_NAME).compile(checkpointer=InMemorySaver())
+        final_state = await compiled.ainvoke(
+            initial_state,
+            config={&quot;configurable&quot;: {&quot;thread_id&quot;: wf_id}},
+        )
+
+        state_status = str(final_state[&quot;status&quot;])
+        result_status = &quot;pass&quot; if state_status == &quot;ready&quot; else state_status
+        reviews = int(final_state.get(&quot;reviews&quot;, 0))
+        findings = list(final_state.get(&quot;findings&quot;, []))
+        questions = list(final_state.get(&quot;questions&quot;, []))
+        commit = str(final_state.get(&quot;commit&quot;, &quot;&quot;))
+        summary = str(final_state.get(&quot;summary&quot;, &quot;&quot;))
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            task=params.feature,
+            node=&quot;feature_done&quot;,
+            round_num=reviews,
+            phase=&quot;end&quot;,
+            step=4,
+            steps=4,
+            budget=review_budget,
+            thread=params.feature,
+            status=result_status,
+            verdict=&quot;pass&quot; if result_status == &quot;pass&quot; else &quot;fail&quot;,
+            summary=summary,
+            detail=summary,
+            facts={
+                &quot;cycle&quot;: params.cycle,
+                &quot;feature&quot;: params.feature,
+                &quot;review&quot;: reviews,
+                &quot;review_budget&quot;: review_budget,
+                &quot;findings&quot;: len(findings),
+                &quot;questions&quot;: len(questions),
+                &quot;commit&quot;: commit[:7],
+            },
+        )
+
+        return {
+            &quot;feature&quot;: params.feature,
+            &quot;status&quot;: state_status,
+            &quot;result&quot;: result_status,
+            &quot;reviews&quot;: reviews,
+            &quot;findings&quot;: findings,
+            &quot;questions&quot;: questions,
+            &quot;branch&quot;: params.branch,
+            &quot;worktree&quot;: params.worktree,
+            &quot;commit&quot;: commit,
+            &quot;workflow_id&quot;: wf_id,
+            &quot;summary&quot;: summary,
+            &quot;results_dir&quot;: str(final_state.get(&quot;results_dir&quot;, &quot;&quot;)),
+        }
+
+
+@workflow.defn
+class SpecCycleWorkflow:
+    &quot;&quot;&quot;Runs one revision 2 cycle: Detail, parallel feature verification, selective merge, Opus review, gate.&quot;&quot;&quot;
+
+    @workflow.run
+    async def run(self, params: SpecCycleInput) -&gt; dict[str, Any]:
+        if type(params.cycle) is not int or params.cycle &lt; 1:
+            raise ApplicationError(&quot;cycle must be a positive integer&quot;, non_retryable=True)
+
+        wf_id = workflow.info().workflow_id
+        cycle = params.cycle
+        review_budget = params.review_budget if params.review_budget &gt; 0 else 5
+        max_parallel = params.max_parallel if params.max_parallel &gt; 0 else 2
+        cycle_budget = params.cycle_budget if params.cycle_budget &gt; 0 else 3
+        detail_batch = params.detail_batch if params.detail_batch &gt; 0 else 8
+
+        # 0. Prepare cycle context (index, prior cycles, carried findings, base commit).
+        prep = await workflow.execute_activity(
+            &quot;v2_prepare_cycle&quot;,
+            PrepareCycleInput(
+                worktree=params.worktree,
+                project=params.project,
+                cycle=cycle,
+                outline_approval=params.outline_approval,
+                adjustments=list(params.adjustments),
+                features=list(params.features),
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=PREPARE_ACTIVITY_RETRY,
+        )
+        base_commit = str(prep[&quot;base_commit&quot;])
+        all_features = list(prep[&quot;all_features&quot;])
+        outline_approved = bool(prep[&quot;outline_approved&quot;])
+        prior_passed_features = list(prep.get(&quot;prior_passed_features&quot;, []))
+        has_prev_cycle = bool(prep.get(&quot;has_prev_cycle&quot;, False))
+        carried_from = str(prep.get(&quot;carried_from&quot;, &quot;&quot;))
+        carried_findings = list(prep.get(&quot;carried_findings&quot;, []))
+        prev_open_findings = int(prep.get(&quot;prev_open_findings&quot;, 0))
+        cycles_in_budget = int(prep.get(&quot;cycles_in_budget&quot;, 1))
+        existing_blocking = list(prep.get(&quot;existing_open_blocking_questions&quot;, []))
+
+        # 1. Detail (sequential batches of up to detail_batch features, default 8).
+        detail_scope = list(params.features) if params.features else list(all_features)
+        batches = [
+            detail_scope[i : i + detail_batch]
+            for i in range(0, len(detail_scope), detail_batch)
+        ]
+        total_batches = len(batches)
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;detail&quot;,
+            round_num=cycle,
+            phase=&quot;start&quot;,
+            step=1,
+            steps=6,
+            thread=&quot;&quot;,
+            facts={&quot;cycle&quot;: cycle, &quot;features_total&quot;: len(all_features)},
+        )
+
+        detail_questions: list[dict[str, Any]] = []
+        outline_proposals: list[str] = []
+        detail_needs_human = False
+        detail_summary = &quot;&quot;
+        detail_halted = False
+
+        for batch_index, batch_features in enumerate(batches, start=1):
+            batch_set = set(batch_features)
+            batch_carried = [
+                item
+                for item in carried_findings
+                if not item.get(&quot;feature&quot;) or str(item.get(&quot;feature&quot;)) in batch_set
+            ]
+            d_res = await workflow.execute_activity(
+                &quot;v2_detail&quot;,
+                DetailActivityInput(
+                    workflow_id=wf_id,
+                    project=params.project,
+                    worktree=params.worktree,
+                    cycle=cycle,
+                    outline_approval=params.outline_approval,
+                    batch_features=batch_features,
+                    batch_index=batch_index,
+                    total_batches=total_batches,
+                    carried_findings=batch_carried,
+                    adjustments=list(params.adjustments),
+                ),
+                **PROVIDER_ACTIVITY_ARGS,
+            )
+            if d_res.get(&quot;summary&quot;):
+                detail_summary = str(d_res[&quot;summary&quot;])
+            batch_questions = list(d_res.get(&quot;questions&quot;, []))
+            detail_questions.extend(batch_questions)
+            batch_proposals = list(d_res.get(&quot;outline_proposals&quot;, []))
+            outline_proposals.extend(batch_proposals)
+            batch_needs_human = bool(d_res.get(&quot;needs_human&quot;)) or any(
+                bool(q.get(&quot;blocking&quot;)) for q in batch_questions
+            )
+            if batch_needs_human:
+                detail_needs_human = True
+            if batch_needs_human or batch_proposals:
+                detail_halted = True
+                break
+
+        outline_proposals = list(dict.fromkeys(outline_proposals))
+
+        detail_commit_res = await workflow.execute_activity(
+            &quot;v2_commit_spec&quot;,
+            CommitV2SpecInput(
+                worktree=params.worktree,
+                project=params.project,
+                mode=&quot;detail&quot;,
+                node=&quot;detail&quot;,
+                round=cycle,
+                base_commit=base_commit,
+                previous_cycle_commit=str(prep.get(&quot;previous_cycle_commit&quot;, &quot;&quot;)),
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        detail_commit = str(detail_commit_res.get(&quot;commit&quot;, base_commit))
+        changed_features = list(detail_commit_res.get(&quot;changed_features&quot;, []))
+
+        if not detail_halted and params.adjustments:
+            await workflow.execute_activity(
+                &quot;v2_mark_directions_applied&quot;,
+                MarkDirectionsInput(
+                    worktree=params.worktree,
+                    project=params.project,
+                    directions=list(params.adjustments),
+                    status=&quot;applied&quot;,
+                ),
+                start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;detail&quot;,
+            round_num=cycle,
+            phase=&quot;end&quot;,
+            step=1,
+            steps=6,
+            thread=&quot;&quot;,
+            status=&quot;needs_human&quot; if detail_needs_human else &quot;running&quot;,
+            summary=detail_summary,
+            detail=detail_summary,
+            facts={
+                &quot;cycle&quot;: cycle,
+                &quot;features_total&quot;: len(all_features),
+                &quot;questions&quot;: len(detail_questions),
+            },
+        )
+
+        # 2. Affected features (deterministic) + 3. Parallel verification + 4. Selective merge.
+        affected_features: list[str] = []
+        feature_records: dict[str, dict[str, Any]] = {}
+        merged_features: list[str] = []
+        merge_conflicts: dict[str, list[str]] = {}
+        all_questions: list[dict[str, Any]] = list(detail_questions)
+        post_merge_commit = detail_commit
+
+        if not detail_halted:
+            affected_features = _compute_affected_features(
+                all_features=all_features,
+                requested_features=list(params.features),
+                changed_features=changed_features,
+                carried_findings=carried_findings,
+                prior_passed_features=prior_passed_features,
+            )
+
+        if affected_features:
+            await emit_v2_notify(
+                workflow_id=wf_id,
+                project=params.project,
+                node=&quot;feature_start&quot;,
+                round_num=cycle,
+                phase=&quot;end&quot;,
+                step=2,
+                steps=6,
+                thread=&quot;&quot;,
+                status=&quot;running&quot;,
+                facts={
+                    &quot;cycle&quot;: cycle,
+                    &quot;features_total&quot;: len(all_features),
+                    &quot;features_run&quot;: len(affected_features),
+                },
+            )
+
+            # Create/reconcile task worktrees sequentially to avoid git worktree lock races.
+            feature_worktrees: dict[str, dict[str, Any]] = {}
+            for fid in affected_features:
+                feature_worktrees[fid] = await workflow.execute_activity(
+                    &quot;v2_ensure_feature_worktree&quot;,
+                    EnsureFeatureWorktreeInput(
+                        specs_repo=params.specs_repo,
+                        project=params.project,
+                        feature=fid,
+                        cycle=cycle,
+                        base_commit=detail_commit,
+                    ),
+                    start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                    retry_policy=SHORT_ACTIVITY_RETRY,
+                )
+
+            # Fan out child SpecFeatureWorkflows bounded by max_parallel.
+            pending = list(affected_features)
+            running: dict[str, asyncio.Task[dict[str, Any]]] = {}
+            feature_outputs: dict[str, dict[str, Any]] = {}
+
+            async def _run_feature_child(fid: str) -&gt; dict[str, Any]:
+                wt_info = feature_worktrees[fid]
+                child_id = f&quot;{wf_id}-f-{fid}&quot;
+                fid_carried = [
+                    item
+                    for item in carried_findings
+                    if not item.get(&quot;feature&quot;) or str(item.get(&quot;feature&quot;)) == fid
+                ]
+                handle = await workflow.start_child_workflow(
+                    SpecFeatureWorkflow.run,
+                    SpecFeatureInput(
+                        project=params.project,
+                        feature=fid,
+                        cycle=cycle,
+                        worktree=str(wt_info[&quot;worktree&quot;]),
+                        branch=str(wt_info[&quot;branch&quot;]),
+                        base_commit=detail_commit,
+                        carried_findings=fid_carried,
+                        review_budget=review_budget,
+                    ),
+                    id=child_id,
+                    task_queue=workflow.info().task_queue,
+                )
+                return await handle
+
+            while pending or running:
+                while pending and len(running) &lt; max_parallel:
+                    fid = pending.pop(0)
+                    running[fid] = asyncio.create_task(_run_feature_child(fid))
+                if not running:
+                    break
+                done_futs, _ = await workflow.wait(
+                    list(running.values()),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                completed_fids = [
+                    fid
+                    for fid in affected_features
+                    if fid in running and running[fid] in done_futs
+                ]
+                for fid in completed_fids:
+                    fut = running.pop(fid)
+                    feature_outputs[fid] = fut.result()
+
+            # Build per-feature records and collect questions in deterministic index order.
+            passed_candidates: list[dict[str, str]] = []
+            for fid in affected_features:
+                out = feature_outputs[fid]
+                raw_res = str(out.get(&quot;result&quot;) or out.get(&quot;status&quot;) or &quot;budget_exhausted&quot;)
+                norm_res = &quot;pass&quot; if raw_res == &quot;ready&quot; else raw_res
+                feature_records[fid] = {
+                    &quot;result&quot;: norm_res,
+                    &quot;reviews&quot;: int(out.get(&quot;reviews&quot;, 0)),
+                    &quot;findings&quot;: list(out.get(&quot;findings&quot;, [])),
+                    &quot;branch&quot;: str(out.get(&quot;branch&quot;, feature_worktrees[fid][&quot;branch&quot;])),
+                    &quot;commit&quot;: str(out.get(&quot;commit&quot;, detail_commit)),
+                    &quot;workflow_id&quot;: str(out.get(&quot;workflow_id&quot;, f&quot;{wf_id}-f-{fid}&quot;)),
+                }
+                all_questions.extend(list(out.get(&quot;questions&quot;, [])))
+                if norm_res == &quot;pass&quot;:
+                    passed_candidates.append(
+                        {&quot;feature&quot;: fid, &quot;branch&quot;: feature_records[fid][&quot;branch&quot;]}
+                    )
+
+            exhausted_count = sum(
+                1 for rec in feature_records.values() if rec[&quot;result&quot;] == &quot;budget_exhausted&quot;
+            )
+
+            # 4. Selective merge: merge passed features only.
+            await emit_v2_notify(
+                workflow_id=wf_id,
+                project=params.project,
+                node=&quot;merge&quot;,
+                round_num=cycle,
+                phase=&quot;start&quot;,
+                step=3,
+                steps=6,
+                thread=&quot;&quot;,
+                facts={
+                    &quot;cycle&quot;: cycle,
+                    &quot;features_passed&quot;: len(passed_candidates),
+                    &quot;features_exhausted&quot;: exhausted_count,
+                },
+            )
+            merge_res = await workflow.execute_activity(
+                &quot;v2_merge_passed_features&quot;,
+                MergePassedFeaturesInput(
+                    worktree=params.worktree,
+                    project=params.project,
+                    cycle=cycle,
+                    candidates=passed_candidates,
+                ),
+                start_to_close_timeout=MERGE_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+            merged_features = list(merge_res.get(&quot;merged&quot;, []))
+            merge_conflicts = dict(merge_res.get(&quot;conflicts&quot;, {}))
+            post_merge_commit = str(merge_res.get(&quot;commit&quot;, detail_commit))
+
+            for fid, conflicted_files in merge_conflicts.items():
+                if fid in feature_records:
+                    feature_records[fid][&quot;result&quot;] = &quot;conflict&quot;
+                    feature_records[fid][&quot;findings&quot;] = [
+                        *feature_records[fid][&quot;findings&quot;],
+                        {
+                            &quot;severity&quot;: &quot;high&quot;,
+                            &quot;requirement&quot;: fid,
+                            &quot;text&quot;: (
+                                f&quot;Merge conflict integrating {fid}: &quot;
+                                f&quot;{&#x27;, &#x27;.join(conflicted_files) or &#x27;conflicting changes&#x27;}&quot;
+                            ),
+                        },
+                    ]
+
+            await emit_v2_notify(
+                workflow_id=wf_id,
+                project=params.project,
+                node=&quot;merge&quot;,
+                round_num=cycle,
+                phase=&quot;end&quot;,
+                step=3,
+                steps=6,
+                thread=&quot;&quot;,
+                status=&quot;conflict&quot; if merge_conflicts else &quot;pass&quot;,
+                verdict=&quot;fail&quot; if merge_conflicts else &quot;pass&quot;,
+                facts={
+                    &quot;cycle&quot;: cycle,
+                    &quot;merged&quot;: len(merged_features),
+                    &quot;conflicts&quot;: len(merge_conflicts),
+                    &quot;features_passed&quot;: len(merged_features),
+                    &quot;features_exhausted&quot;: exhausted_count,
+                },
+            )
+
+        # Serialize returned questions to questions/Q-&lt;n&gt;.md BEFORE gating.
+        written_question_ids: list[str] = []
+        new_blocking_written = False
+        if all_questions:
+            q_res = await workflow.execute_activity(
+                &quot;v2_write_questions&quot;,
+                WriteQuestionsInput(
+                    worktree=params.worktree,
+                    project=params.project,
+                    questions=all_questions,
+                ),
+                start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+            written_question_ids = list(q_res.get(&quot;question_ids&quot;, []))
+            new_blocking_written = bool(q_res.get(&quot;has_blocking&quot;))
+
+        # 5. Integrated review (Opus 5.5 high) at exact spec/ digest (skipped if Detail halted).
+        integrated: dict[str, Any] = {&quot;verdict&quot;: &quot;skipped&quot;, &quot;digest&quot;: &quot;&quot;, &quot;findings&quot;: []}
+        integrated_summary = &quot;&quot;
+        snapshot_digest = &quot;&quot;
+
+        if not detail_halted:
+            snapshot = await workflow.execute_activity(
+                &quot;compute_spec_snapshot&quot;,
+                SpecSnapshotInput(worktree=params.worktree, project=params.project),
+                start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+            snapshot_digest = str(snapshot[&quot;digest&quot;])
+            snapshot_commit = str(snapshot[&quot;commit&quot;])
+            post_merge_commit = snapshot_commit
+            short_digest = snapshot_digest.removeprefix(&quot;sha256:&quot;)[:12]
+
+            await emit_v2_notify(
+                workflow_id=wf_id,
+                project=params.project,
+                node=&quot;integrated_review&quot;,
+                round_num=cycle,
+                phase=&quot;start&quot;,
+                step=4,
+                steps=6,
+                thread=&quot;&quot;,
+                facts={&quot;cycle&quot;: cycle, &quot;digest&quot;: short_digest},
+            )
+            int_res = await workflow.execute_activity(
+                &quot;v2_integrated_review&quot;,
+                IntegratedReviewActivityInput(
+                    workflow_id=wf_id,
+                    project=params.project,
+                    worktree=params.worktree,
+                    cycle=cycle,
+                    digest=snapshot_digest,
+                    commit=snapshot_commit,
+                    feature_summary=feature_records,
+                    merged=merged_features,
+                ),
+                **PROVIDER_ACTIVITY_ARGS,
+            )
+            integrated = {
+                &quot;verdict&quot;: str(int_res[&quot;verdict&quot;]),
+                &quot;digest&quot;: str(int_res[&quot;digest&quot;]),
+                &quot;findings&quot;: list(int_res.get(&quot;findings&quot;, [])),
+            }
+            integrated_summary = str(int_res.get(&quot;summary&quot;, &quot;&quot;))
+            await emit_v2_notify(
+                workflow_id=wf_id,
+                project=params.project,
+                node=&quot;integrated_review&quot;,
+                round_num=cycle,
+                phase=&quot;end&quot;,
+                step=4,
+                steps=6,
+                thread=&quot;&quot;,
+                status=&quot;running&quot;,
+                verdict=integrated[&quot;verdict&quot;],
+                summary=integrated_summary,
+                detail=integrated_summary,
+                facts={
+                    &quot;cycle&quot;: cycle,
+                    &quot;findings&quot;: len(integrated[&quot;findings&quot;]),
+                    &quot;digest&quot;: short_digest,
+                },
+            )
+
+        # Effective per-feature results across the whole project for readiness gate.
+        # A Detail edit that this cycle did not verify (Detail halted) is not a pass.
+        prior_passed_set = set(prior_passed_features) - (set(changed_features) - set(feature_records))
+        merged_set = set(merged_features)
+        effective_feature_results: dict[str, str] = {}
+        for fid in all_features:
+            if fid in feature_records:
+                effective_feature_results[fid] = str(feature_records[fid][&quot;result&quot;])
+            elif fid in prior_passed_set:
+                effective_feature_results[fid] = &quot;pass&quot;
+            else:
+                effective_feature_results[fid] = &quot;not_run&quot;
+
+        open_high_issues = sum(
+            1
+            for rec in feature_records.values()
+            if rec[&quot;result&quot;] != &quot;pass&quot;
+            for f in rec.get(&quot;findings&quot;, [])
+            if f.get(&quot;severity&quot;) == &quot;high&quot;
+        ) + sum(
+            1 for f in integrated[&quot;findings&quot;] if f.get(&quot;severity&quot;) == &quot;high&quot;
+        )
+
+        # 6. Readiness gate (5 conditions via gate.check_v2).
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;readiness_gate&quot;,
+            round_num=cycle,
+            phase=&quot;start&quot;,
+            step=5,
+            steps=6,
+            thread=&quot;&quot;,
+            facts={&quot;cycle&quot;: cycle},
+        )
+        gate_integrated_arg = (
+            {&quot;verdict&quot;: integrated[&quot;verdict&quot;], &quot;digest&quot;: integrated[&quot;digest&quot;]}
+            if integrated[&quot;verdict&quot;] != &quot;skipped&quot;
+            else None
+        )
+        gate_res = await workflow.execute_activity(
+            &quot;v2_readiness_gate&quot;,
+            ReadinessGateV2Input(
+                worktree=params.worktree,
+                project=params.project,
+                integrated=gate_integrated_arg,
+                feature_results=effective_feature_results,
+                open_high_issues=open_high_issues,
+                outline_approved=outline_approved,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        gate_ready = bool(gate_res.get(&quot;ready&quot;))
+        gate_failures = list(gate_res.get(&quot;failures&quot;, []))
+        gate_digest = str(gate_res.get(&quot;digest&quot;) or snapshot_digest)
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;readiness_gate&quot;,
+            round_num=cycle,
+            phase=&quot;end&quot;,
+            step=5,
+            steps=6,
+            thread=&quot;&quot;,
+            status=&quot;ready&quot; if gate_ready else &quot;running&quot;,
+            verdict=&quot;pass&quot; if gate_ready else &quot;fail&quot;,
+            facts={
+                &quot;cycle&quot;: cycle,
+                &quot;failures&quot;: len(gate_failures),
+                &quot;gate_failures&quot;: len(gate_failures),
+            },
+        )
+
+        # 7. Continuation decision (deterministic).
+        all_features_passed = bool(all_features) and all(
+            effective_feature_results.get(fid) == &quot;pass&quot; for fid in all_features
+        )
+        integrated_passed = (
+            integrated[&quot;verdict&quot;] == &quot;pass&quot;
+            and bool(integrated[&quot;digest&quot;])
+            and integrated[&quot;digest&quot;] == snapshot_digest
+            and integrated[&quot;digest&quot;] == gate_digest
+        )
+        has_outline_issue = bool(outline_proposals) or any(
+            item.get(&quot;level&quot;) == &quot;outline&quot; for item in integrated[&quot;findings&quot;]
+        )
+        has_blocking_question = (
+            bool(existing_blocking)
+            or new_blocking_written
+            or any(bool(q.get(&quot;blocking&quot;)) for q in all_questions)
+            or detail_needs_human
+            or any(rec[&quot;result&quot;] == &quot;needs_human&quot; for rec in feature_records.values())
+        )
+
+        # Compute clean passed set &amp; open findings symmetrically with prepare_spec_cycle.
+        curr_passed_clean = {
+            fid
+            for fid in all_features
+            if (
+                (fid in feature_records and feature_records[fid][&quot;result&quot;] == &quot;pass&quot; and fid in merged_set)
+                or (fid not in feature_records and fid in prior_passed_set)
+            )
+        }
+        for finding in integrated[&quot;findings&quot;]:
+            fid = str(finding.get(&quot;feature&quot;) or &quot;&quot;)
+            if finding.get(&quot;level&quot;) == &quot;detail&quot; and fid in curr_passed_clean:
+                curr_passed_clean.discard(fid)
+
+        curr_open_findings = sum(
+            len(rec.get(&quot;findings&quot;, []))
+            for rec in feature_records.values()
+            if rec[&quot;result&quot;] != &quot;pass&quot;
+        ) + len(integrated[&quot;findings&quot;])
+
+        newly_passed = curr_passed_clean - prior_passed_set
+        is_no_progress = (
+            cycle &gt; 1
+            and has_prev_cycle
+            and not newly_passed
+            and curr_open_findings &gt;= prev_open_findings
+        )
+
+        converged = (
+            all_features_passed
+            and integrated_passed
+            and gate_ready
+            and not has_outline_issue
+            and not has_blocking_question
+        )
+
+        if converged:
+            decision, stop_reason = &quot;converged&quot;, &quot;&quot;
+        elif has_outline_issue:
+            decision, stop_reason = &quot;stop&quot;, &quot;outline&quot;
+        elif has_blocking_question:
+            decision, stop_reason = &quot;stop&quot;, &quot;question&quot;
+        elif is_no_progress:
+            decision, stop_reason = &quot;stop&quot;, &quot;no_progress&quot;
+        elif cycles_in_budget &gt;= cycle_budget:
+            decision, stop_reason = &quot;stop&quot;, &quot;cycle_budget&quot;
+        else:
+            decision, stop_reason = &quot;continue&quot;, &quot;&quot;
+
+        cycle_summary = (
+            integrated_summary
+            if decision == &quot;converged&quot; and integrated_summary
+            else _default_cycle_summary(
+                decision=decision,
+                stop_reason=stop_reason,
+                merged_count=len(merged_features),
+                total_features=len(all_features),
+            )
+        )
+
+        # 8. Cycle record (cycles/C-&lt;n&gt;.md), STATUS.md, commit outside spec/, cycle_done notice.
+        cycle_record: dict[str, Any] = {
+            &quot;cycle&quot;: cycle,
+            &quot;workflow_id&quot;: wf_id,
+            &quot;base_commit&quot;: base_commit,
+            &quot;final_commit&quot;: post_merge_commit,
+            &quot;outline_approval&quot;: params.outline_approval,
+            &quot;inputs&quot;: {
+                &quot;carried_from&quot;: carried_from,
+                &quot;findings&quot;: carried_findings,
+                &quot;adjustments&quot;: [] if detail_halted else list(params.adjustments),
+            },
+            &quot;detail&quot;: {
+                &quot;commit&quot;: detail_commit,
+                &quot;changed_features&quot;: changed_features,
+                &quot;outline_proposals&quot;: outline_proposals,
+            },
+            &quot;features&quot;: feature_records,
+            &quot;merged&quot;: merged_features,
+            &quot;integrated&quot;: integrated,
+            &quot;gate&quot;: {
+                &quot;ready&quot;: gate_ready,
+                &quot;failures&quot;: gate_failures,
+            },
+            &quot;questions&quot;: written_question_ids,
+            &quot;decision&quot;: decision,
+            &quot;stop_reason&quot;: stop_reason,
+            &quot;summary&quot;: cycle_summary,
+        }
+
+        observed_at = _workflow_utc_now()
+        await workflow.execute_activity(
+            &quot;v2_write_cycle_record&quot;,
+            WriteCycleRecordInput(
+                worktree=params.worktree,
+                project=params.project,
+                cycle=cycle,
+                record=cycle_record,
+                date=observed_at,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        await workflow.execute_activity(
+            &quot;v2_render_status&quot;,
+            RenderStatusInput(
+                worktree=params.worktree,
+                project=params.project,
+                source_commit=post_merge_commit,
+                observed_at=observed_at,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        rec_commit = await workflow.execute_activity(
+            &quot;v2_commit_records&quot;,
+            CommitV2RecordsInput(
+                worktree=params.worktree,
+                project=params.project,
+                label=&quot;cycle-records&quot;,
+                round=cycle,
+            ),
+            start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+            retry_policy=SHORT_ACTIVITY_RETRY,
+        )
+        final_commit = str(rec_commit.get(&quot;commit&quot;, post_merge_commit))
+
+        exhausted_total = sum(
+            1 for rec in feature_records.values() if rec[&quot;result&quot;] == &quot;budget_exhausted&quot;
+        )
+        passed_total = sum(
+            1 for res in effective_feature_results.values() if res == &quot;pass&quot;
+        )
+
+        await emit_v2_notify(
+            workflow_id=wf_id,
+            project=params.project,
+            node=&quot;cycle_done&quot;,
+            round_num=cycle,
+            phase=&quot;end&quot;,
+            step=6,
+            steps=6,
+            thread=&quot;&quot;,
+            status=decision,
+            verdict=str(integrated[&quot;verdict&quot;]),
+            summary=cycle_summary,
+            detail=cycle_summary,
+            facts={
+                &quot;cycle&quot;: cycle,
+                &quot;features_total&quot;: len(all_features),
+                &quot;features_run&quot;: len(affected_features),
+                &quot;features_passed&quot;: passed_total,
+                &quot;features_exhausted&quot;: exhausted_total,
+                &quot;merged&quot;: len(merged_features),
+                &quot;conflicts&quot;: len(merge_conflicts),
+                &quot;findings&quot;: curr_open_findings,
+                &quot;decision&quot;: decision,
+                &quot;stop_reason&quot;: stop_reason,
+                &quot;questions&quot;: len(written_question_ids),
+                &quot;commit&quot;: final_commit[:7],
+            },
+        )
+
+        return {
+            **cycle_record,
+            &quot;commit&quot;: final_commit,
+        }</code></pre></main></body></html>

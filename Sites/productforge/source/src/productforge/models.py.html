@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/models.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>94f263cf7ab754988f1453d165e2cc61df87ae83d07de3008137887c159bd973</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge SPEC_LOOP and BUILD_LOOP workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>2a48e4193818190fbd8f3bd4ef001afb327310628189561633174305a428f97e</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -12,43 +12,8 @@ from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
 OPERATION_ID = &quot;productforge&quot;
-SPEC_ROUND_GRAPH_NAME = &quot;spec_round&quot;
 BUILD_SEGMENT_GRAPH_NAME = &quot;build_segment&quot;
-
-
-@dataclass
-class SpecRoundInput:
-    &quot;&quot;&quot;Workflow input for SpecRoundWorkflow.&quot;&quot;&quot;
-
-    project: str
-    task: str
-    worktree: str
-    brief: str
-    requirements: list[str] = field(default_factory=list)
-    budget: int = 2
-    level: int = 2
-
-
-@dataclass
-class SpecMacroReviewInput:
-    &quot;&quot;&quot;Workflow input for SpecMacroReviewWorkflow.&quot;&quot;&quot;
-
-    project: str
-    worktree: str
-    open_high_issues: int = 0
-    focus: list[str] = field(default_factory=list)
-
-
-@dataclass
-class CommitSpecInput:
-    &quot;&quot;&quot;Activity input for committing &lt;project&gt;/spec changes after a writer node.&quot;&quot;&quot;
-
-    worktree: str
-    project: str
-    node: str
-    round: int
-    level_record: dict[str, Any] | None = None
-    change: str = &quot;&quot;
+SPEC_FEATURE_GRAPH_NAME = &quot;spec_feature&quot;
 
 
 @dataclass
@@ -57,49 +22,6 @@ class SpecSnapshotInput:
 
     worktree: str
     project: str
-
-
-@dataclass
-class MacroReviewActivityInput:
-    &quot;&quot;&quot;Activity input for running the interactive spec_macro_review pane.&quot;&quot;&quot;
-
-    workflow_id: str
-    project: str
-    worktree: str
-    digest: str
-    commit: str
-    open_high_issues: int = 0
-    focus: list[str] = field(default_factory=list)
-
-
-@dataclass
-class SpecChangeInput:
-    &quot;&quot;&quot;One confirmed lane-1 delta, with one write and one review.&quot;&quot;&quot;
-
-    project: str
-    change: str
-    worktree: str
-    budget: int = 1
-
-
-@dataclass
-class ChangeActivityInput:
-    workflow_id: str
-    project: str
-    change: str
-    worktree: str
-    digest: str = &quot;&quot;
-    commit: str = &quot;&quot;
-
-
-@dataclass
-class ReadinessGateInput:
-    &quot;&quot;&quot;Activity input for running productforge.gate.check.&quot;&quot;&quot;
-
-    worktree: str
-    project: str
-    open_high_issues: int
-    macro: dict[str, Any] | None
 
 
 @dataclass
@@ -119,33 +41,8 @@ class NotifyInput:
     task: str = &quot;&quot;
     facts: dict[str, Any] = field(default_factory=dict)
     summary: str = &quot;&quot;
-
-
-class SpecRoundState(TypedDict):
-    &quot;&quot;&quot;LangGraph StateGraph state for spec_round.&quot;&quot;&quot;
-
-    workflow_id: str
-    project: str
-    task: str
-    worktree: str
-    brief: str
-    requirements: list[str]
-    level: int
-    budget: int
-    round: int
-    status: str
-    commit: str
-    files: list[str]
-    issues: list[dict[str, Any]]
-    addressed: list[str]
-    findings: list[dict[str, Any]]
-    open_high_issues: int
-    verdict: str
-    needs_human: bool
-    questions: list[dict[str, Any]]
-    summary: str
-    results_dir: str
-    node_log: list[dict[str, Any]]
+    # Feature id for revision 2 per-feature Discord threads; &quot;&quot; = main channel.
+    thread: str = &quot;&quot;
 
 
 @dataclass
@@ -251,4 +148,76 @@ class BuildSegmentState(TypedDict):
     questions: list[dict[str, Any]]
     needs_spec: bool
     status: str
-    summary: str</code></pre></main></body></html>
+    summary: str
+
+
+# --- Revision 2 spec workflows (SPEC.md sections 3-5) ---
+
+
+@dataclass
+class SpecOutlineInput:
+    &quot;&quot;&quot;Workflow input for SpecOutlineWorkflow (write or revise the L0 outline).&quot;&quot;&quot;
+
+    project: str
+    worktree: str  # absolute project integration checkout on branch &lt;project&gt;
+    round: int = 1  # outline round number, unique per project
+    directions: list[str] = field(default_factory=list)  # confirmed outline_revise D-ids to apply
+    brief: str = &quot;&quot;  # absolute brief source; &quot;&quot; means &lt;worktree&gt;/&lt;project&gt;/brief.md when present
+
+
+@dataclass
+class SpecCycleInput:
+    &quot;&quot;&quot;Workflow input for SpecCycleWorkflow (one Detail + feature verification cycle).&quot;&quot;&quot;
+
+    project: str
+    worktree: str  # absolute project integration checkout on branch &lt;project&gt;
+    specs_repo: str  # absolute main Vaults/Specs repository (worktree add source)
+    cycle: int
+    outline_approval: str  # D-id of the outline_approve direction in force
+    adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
+    features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
+    review_budget: int = 5
+    max_parallel: int = 2
+    cycle_budget: int = 3
+    detail_batch: int = 8
+
+
+@dataclass
+class SpecFeatureInput:
+    &quot;&quot;&quot;Child workflow input for one feature&#x27;s verification loop.&quot;&quot;&quot;
+
+    project: str
+    feature: str
+    cycle: int
+    worktree: str  # absolute feature task worktree
+    branch: str
+    base_commit: str
+    carried_findings: list[dict[str, Any]] = field(default_factory=list)
+    review_budget: int = 5
+
+
+class SpecFeatureState(TypedDict):
+    &quot;&quot;&quot;LangGraph StateGraph state for spec_feature.&quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    feature: str
+    cycle: int
+    worktree: str
+    branch: str
+    base_commit: str
+    review_budget: int
+    reviews: int
+    status: str  # running | ready | budget_exhausted | needs_human | scope_violation
+    commit: str
+    files: list[str]
+    issues: list[dict[str, Any]]
+    addressed: list[str]
+    findings: list[dict[str, Any]]
+    carried_findings: list[dict[str, Any]]
+    verdict: str
+    needs_human: bool
+    questions: list[dict[str, Any]]
+    summary: str
+    results_dir: str
+    node_log: list[dict[str, Any]]</code></pre></main></body></html>

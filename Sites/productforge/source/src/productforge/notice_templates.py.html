@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/notice_templates.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>b05cfec2293cc83309d39a3eab138e41caf8e479baa4fa35b4dae3d9a0f7b9d0</code></p><pre><code>&quot;&quot;&quot;Validate and render owner-editable Korean notice templates without delivery effects.&quot;&quot;&quot;
+<p>SHA-256 <code>a44734da6fafd884d0e915cc4445bb90e631be446bbf5eb31e2f7147b06e7f70</code></p><pre><code>&quot;&quot;&quot;Validate and render owner-editable Korean notice templates without delivery effects.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
+from operationkit import notify as ok_notify
 from operationkit.notify import render_notice
 
 from productforge.models import NotifyInput
@@ -22,22 +23,31 @@ TEMPLATE_PATH = Path(__file__).resolve().parents[2] / &quot;config&quot; / &quot
 BASIC_FIELDS = frozenset({&quot;project&quot;, &quot;task&quot;, &quot;round&quot;, &quot;status&quot;, &quot;verdict&quot;, &quot;workflow_id&quot;})
 FACT_FIELDS = frozenset({
     &quot;open_high_issues&quot;, &quot;questions&quot;, &quot;commit&quot;, &quot;findings&quot;, &quot;digest&quot;, &quot;gate_failures&quot;,
-    &quot;budget&quot;, &quot;step&quot;, &quot;steps&quot;, &quot;elapsed_min&quot;, &quot;level&quot;,
+    &quot;budget&quot;, &quot;step&quot;, &quot;steps&quot;, &quot;elapsed_min&quot;,
     &quot;segment&quot;, &quot;tasks_done&quot;, &quot;tasks_total&quot;, &quot;checks_passed&quot;, &quot;checks_total&quot;,
     &quot;ac_met&quot;, &quot;ac_total&quot;, &quot;conflicts&quot;,
+    &quot;cycle&quot;, &quot;features_total&quot;, &quot;features_run&quot;, &quot;features_passed&quot;, &quot;features_exhausted&quot;,
+    &quot;merged&quot;, &quot;review&quot;, &quot;review_budget&quot;, &quot;decision&quot;, &quot;stop_reason&quot;, &quot;failures&quot;, &quot;feature&quot;,
 })
-ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {&quot;bar&quot;, &quot;summary&quot;, &quot;elapsed&quot;, &quot;level_label&quot;}
+ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {&quot;bar&quot;, &quot;summary&quot;, &quot;elapsed&quot;, &quot;stop_reason_label&quot;, &quot;link&quot;}
+THREAD_FIELDS = frozenset({&quot;project&quot;, &quot;feature&quot;})
+OPTIONAL_LABELS = frozenset({&quot;stop_reason&quot;})
+# A template line with this prefix is dropped when one of its values is absent or invalid.
+OPTIONAL_PREFIX = &quot;? &quot;
 ELAPSED_FORMS = {&quot;under_minute&quot;: frozenset(), &quot;minutes&quot;: frozenset({&quot;minutes&quot;}),
                  &quot;hours&quot;: frozenset({&quot;hours&quot;, &quot;minutes&quot;})}
 EMERGENCY_DEFAULT = &quot;📌 ${project}/${task} 라운드 ${round} · ${status}&quot;
+EMERGENCY_THREAD = {&quot;starter&quot;: &quot;📌 ${project}/${feature}&quot;, &quot;name&quot;: &quot;${project}/${feature}&quot;}
 logger = logging.getLogger(__name__)
 
 
 def load_templates(path: Path | None = None) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Load and strictly validate template shape and string.Template placeholders.&quot;&quot;&quot;
     data = json.loads((path if path is not None else TEMPLATE_PATH).read_text(encoding=&quot;utf-8&quot;))
-    if not isinstance(data, dict) or set(data) != {&quot;version&quot;, &quot;labels&quot;, &quot;templates&quot;, &quot;progress&quot;, &quot;elapsed&quot;, &quot;muted&quot;}:
-        raise ValueError(&quot;notice templates must contain version, labels, templates, progress, elapsed and muted&quot;)
+    if not isinstance(data, dict) or set(data) != {
+        &quot;version&quot;, &quot;labels&quot;, &quot;templates&quot;, &quot;thread&quot;, &quot;progress&quot;, &quot;elapsed&quot;, &quot;muted&quot;,
+    }:
+        raise ValueError(&quot;notice templates must contain version, labels, templates, thread, progress, elapsed and muted&quot;)
     if type(data[&quot;version&quot;]) is not int or data[&quot;version&quot;] != 1:
         raise ValueError(&quot;unsupported notice template version&quot;)
     progress = data[&quot;progress&quot;]
@@ -57,7 +67,7 @@ def load_templates(path: Path | None = None) -&gt; dict[str, Any]:
         if not template.is_valid() or set(template.get_identifiers()) != fields:
             raise ValueError(f&quot;elapsed {name} must use exactly {sorted(fields)}&quot;)
     labels = data[&quot;labels&quot;]
-    if not isinstance(labels, dict) or set(labels) not in ({&quot;status&quot;, &quot;verdict&quot;}, {&quot;status&quot;, &quot;verdict&quot;, &quot;level&quot;}):
+    if not isinstance(labels, dict) or not {&quot;status&quot;, &quot;verdict&quot;} &lt;= set(labels) &lt;= {&quot;status&quot;, &quot;verdict&quot;} | OPTIONAL_LABELS:
         raise ValueError(&quot;labels must contain status and verdict maps&quot;)
     for mapping in labels.values():
         if not isinstance(mapping, dict) or any(
@@ -74,8 +84,21 @@ def load_templates(path: Path | None = None) -&gt; dict[str, Any]:
         template = Template(value)
         if not template.is_valid() or not set(template.get_identifiers()) &lt;= ALLOWED_FIELDS:
             raise ValueError(f&quot;invalid or unsupported placeholder in {key}&quot;)
+        if all(line.startswith(OPTIONAL_PREFIX) for line in value.splitlines() if line.strip()):
+            raise ValueError(f&quot;template {key} needs at least one required line&quot;)
         if key == &quot;default&quot; and not set(template.get_identifiers()) &lt;= BASIC_FIELDS:
             raise ValueError(&quot;default template may use only basic fields&quot;)
+    thread = data[&quot;thread&quot;]
+    if not isinstance(thread, dict) or set(thread) != set(EMERGENCY_THREAD):
+        raise ValueError(&quot;thread must contain starter and name&quot;)
+    for key, value in thread.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(&quot;thread texts must be non-empty strings&quot;)
+        template = Template(value)
+        if not template.is_valid() or not set(template.get_identifiers()) &lt;= THREAD_FIELDS:
+            raise ValueError(f&quot;thread {key} may use only project and feature&quot;)
+    if len(thread[&quot;name&quot;].splitlines()) != 1:
+        raise ValueError(&quot;thread name must be a single line&quot;)
     muted = data[&quot;muted&quot;]
     if not isinstance(muted, list) or any(
         not isinstance(key, str) or not key.strip() or key == &quot;default&quot; for key in muted
@@ -98,12 +121,48 @@ def is_muted(notice: NotifyInput) -&gt; bool:
     return event in muted or f&quot;{event}.{notice.status}&quot; in muted
 
 
+def template_keys(notice: NotifyInput) -&gt; list[str]:
+    &quot;&quot;&quot;Candidate template keys, most specific first.
+
+    Feature-thread notices use the `feature.` prefix. Notices with cycle facts
+    prefer the `cycle.` prefix. Each scope falls back to the unscoped keys.
+    &quot;&quot;&quot;
+    event = f&quot;{notice.node}.{notice.phase}&quot;
+    keys = [f&quot;{event}.{notice.status}&quot;, event]
+    if notice.thread:
+        return [f&quot;feature.{key}&quot; for key in keys] + keys
+    if &quot;cycle&quot; in notice.facts or &quot;failures&quot; in notice.facts:
+        return [f&quot;cycle.{key}&quot; for key in keys] + keys
+    return keys
+
+
+def _progress_bar(progress: dict[str, str], facts: dict[str, Any], phase: str) -&gt; str:
+    step, steps = facts[&quot;step&quot;], facts[&quot;steps&quot;]
+    if type(step) is not int or type(steps) is not int or not 1 &lt;= step &lt;= steps &lt;= 6:
+        raise ValueError(&quot;progress requires 1 &lt;= step &lt;= steps &lt;= 6&quot;)
+    done = step - 1 if phase == &quot;start&quot; else step
+    return progress[&quot;done&quot;] * done + progress[&quot;todo&quot;] * (steps - done)
+
+
+def _elapsed(forms: dict[str, str], facts: dict[str, Any]) -&gt; str:
+    minutes = facts[&quot;elapsed_min&quot;]
+    if type(minutes) is not int or minutes &lt; 0:
+        raise ValueError(&quot;elapsed requires a non-negative integer elapsed_min&quot;)
+    if minutes == 0:
+        return forms[&quot;under_minute&quot;]
+    if minutes &lt; 60:
+        return Template(forms[&quot;minutes&quot;]).substitute(minutes=minutes)
+    return Template(forms[&quot;hours&quot;]).substitute(hours=minutes // 60, minutes=minutes % 60)
+
+
 def render(notice: NotifyInput) -&gt; str:
     &quot;&quot;&quot;Render known event facts; malformed configuration or missing facts use default.
 
     Detail stays in the outbox; only the explicit summary is displayed at end.
     Facts cannot override basic fields or add
-    arbitrary placeholders. Configuration is reloaded so owner edits take effect.
+    arbitrary placeholders. A line marked optional is left out when its facts are
+    unavailable. Links follow the text; a first link the template places itself is
+    not repeated. Configuration is reloaded so owner edits take effect.
     &quot;&quot;&quot;
     basic = {
         &quot;project&quot;: notice.project,
@@ -114,50 +173,79 @@ def render(notice: NotifyInput) -&gt; str:
         &quot;workflow_id&quot;: notice.workflow_id,
     }
     fallback = EMERGENCY_DEFAULT
+    links = notice.links
     try:
         data = load_templates()
         for name in (&quot;status&quot;, &quot;verdict&quot;):
             basic[name] = data[&quot;labels&quot;][name].get(basic[name], basic[name])
         templates = data[&quot;templates&quot;]
         fallback = templates[&quot;default&quot;]
-        event = f&quot;{notice.node}.{notice.phase}&quot;
-        key = next((key for key in (f&quot;{event}.{notice.status}&quot;, event) if key in templates), None)
+        key = next((key for key in template_keys(notice) if key in templates), None)
         if key is None:
-            raise KeyError(f&quot;no template for {event}.{notice.status}&quot;)
-        facts = {name: notice.facts[name] for name in FACT_FIELDS if name in notice.facts}
-        template = templates[key]
+            raise KeyError(f&quot;no template for {notice.node}.{notice.phase}.{notice.status}&quot;)
+        facts = {
+            name: notice.facts[name]
+            for name in FACT_FIELDS
+            if notice.facts.get(name) is not None
+        }
         summary = &quot; &quot;.join(notice.summary.split()) if notice.phase == &quot;end&quot; else &quot;&quot;
         if len(summary) &gt; 200:
             summary = summary[:199] + &quot;…&quot;
         values = {**facts, **basic, &quot;summary&quot;: summary}
-        values[&quot;level_label&quot;] = data[&quot;labels&quot;].get(&quot;level&quot;, {}).get(str(facts.get(&quot;level&quot;)), &quot;&quot;)
-        if &quot;bar&quot; in Template(template).get_identifiers():
-            step, steps = facts[&quot;step&quot;], facts[&quot;steps&quot;]
-            if type(step) is not int or type(steps) is not int or not 1 &lt;= step &lt;= steps &lt;= 6:
-                raise ValueError(&quot;progress requires 1 &lt;= step &lt;= steps &lt;= 6&quot;)
-            done = step - 1 if notice.phase == &quot;start&quot; else step
-            values[&quot;bar&quot;] = data[&quot;progress&quot;][&quot;done&quot;] * done + data[&quot;progress&quot;][&quot;todo&quot;] * (steps - done)
-        if &quot;elapsed&quot; in Template(template).get_identifiers():
-            minutes = facts[&quot;elapsed_min&quot;]
-            if type(minutes) is not int or minutes &lt; 0:
-                raise ValueError(&quot;elapsed requires a non-negative integer elapsed_min&quot;)
-            forms = data[&quot;elapsed&quot;]
-            if minutes == 0:
-                values[&quot;elapsed&quot;] = forms[&quot;under_minute&quot;]
-            elif minutes &lt; 60:
-                values[&quot;elapsed&quot;] = Template(forms[&quot;minutes&quot;]).substitute(minutes=minutes)
-            else:
-                values[&quot;elapsed&quot;] = Template(forms[&quot;hours&quot;]).substitute(hours=minutes // 60, minutes=minutes % 60)
-        # A summary occupies an optional line, including any owner-configured prefix.
+        stop_label = data[&quot;labels&quot;].get(&quot;stop_reason&quot;, {}).get(str(facts.get(&quot;stop_reason&quot;)))
+        if stop_label:
+            values[&quot;stop_reason_label&quot;] = stop_label
+        feature = facts.get(&quot;feature&quot;) or notice.thread or notice.task
+        if feature:
+            values[&quot;feature&quot;] = feature
+        if links:
+            values[&quot;link&quot;] = links[0]
+        link_placed = False
         lines = []
-        for line in template.splitlines():
-            if not summary and &quot;summary&quot; in Template(line).get_identifiers():
+        for line in templates[key].splitlines():
+            optional = line.startswith(OPTIONAL_PREFIX)
+            template = Template(line.removeprefix(OPTIONAL_PREFIX))
+            names = set(template.get_identifiers())
+            # A summary occupies an optional line, including any owner-configured prefix.
+            if not summary and &quot;summary&quot; in names:
                 continue
-            rendered = Template(line).substitute(values).strip()
+            try:
+                if &quot;bar&quot; in names:
+                    values[&quot;bar&quot;] = _progress_bar(data[&quot;progress&quot;], facts, notice.phase)
+                if &quot;elapsed&quot; in names:
+                    values[&quot;elapsed&quot;] = _elapsed(data[&quot;elapsed&quot;], facts)
+                rendered = template.substitute(values).strip()
+            except (KeyError, ValueError):
+                if optional:
+                    continue
+                raise
             if rendered:
                 lines.append(rendered)
+                link_placed = link_placed or &quot;link&quot; in names
         text = &quot;\n&quot;.join(lines)
+        if link_placed:
+            links = links[1:]
     except Exception as exc:
         logger.warning(&quot;Notice template fallback notice_id=%s: %s&quot;, notice.notice_id, exc)
         text = Template(fallback).substitute(basic)
-    return render_notice({&quot;title&quot;: text, &quot;links&quot;: notice.links})</code></pre></main></body></html>
+    return render_notice({&quot;title&quot;: text, &quot;links&quot;: links})
+
+
+def _thread_text(kind: str, project: str, feature: str) -&gt; str:
+    values = {&quot;project&quot;: project, &quot;feature&quot;: feature}
+    try:
+        return Template(load_templates()[&quot;thread&quot;][kind]).substitute(values).strip()
+    except Exception as exc:
+        logger.warning(&quot;Thread %s template fallback %s/%s: %s&quot;, kind, project, feature, exc)
+        return Template(EMERGENCY_THREAD[kind]).substitute(values)
+
+
+def render_thread_starter(project: str, feature: str) -&gt; str:
+    &quot;&quot;&quot;Render the main-channel message a feature thread is created from.&quot;&quot;&quot;
+    return render_notice({&quot;title&quot;: _thread_text(&quot;starter&quot;, project, feature)})
+
+
+def render_thread_name(project: str, feature: str) -&gt; str:
+    &quot;&quot;&quot;Render a feature thread name within the Discord thread name limit.&quot;&quot;&quot;
+    name = &quot; &quot;.join(_thread_text(&quot;name&quot;, project, feature).split())
+    return name[:ok_notify.MAX_THREAD_NAME_CHARS].rstrip()</code></pre></main></body></html>
