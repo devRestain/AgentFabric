@@ -54,7 +54,7 @@ blacksmith  ──시작──>  Temporal 워크플로
 2. **지시문 파일**: `runs/<workflow_id>/prompts/`에 저장하고 창에는 한 줄만 보냅니다.
 3. **실행 전 대조**: 형식에 맞는 결과 파일이 이미 있으면 채택하고, 같은 이름의 창이 살아 있으면 다시 붙고, 아니면 새로 띄웁니다(`hc run --bg --no-notify --outlive-parent`).
 4. **대기**: `hc wait --timeout 20`을 반복하며 heartbeat를 보냅니다. 화면 글자를 긁어 상태를 추측하지 않습니다.
-5. **결과 검증**: [schemas.py](src/productforge/schemas.py)로 확인하고, 틀리면 한 번만 교정을 요청합니다.
+5. **결과 검증**은 창을 닫기 전에 합니다. 결과의 형식을 검사하고, 개요·상세 작성은 결과에 적은 파일이 허용된 범위에 있고 비어 있지 않은지도 확인합니다. 다시 쓰는 개요와 나눠 쓰는 상세 작성에도 같은 검사를 적용합니다. 오류가 나면 창이 살아 있는 동안 한 번 교정을 요청합니다. [결과 검증 규칙](src/productforge/schemas.py), [창 실행과 교정](src/productforge/hc_client.py)
 
 기능 루프의 작업 폴더와 브랜치는 워크플로 Activity가 `Tmp/worktrees/Vaults/Specs/` 아래에 만들고 커밋·병합합니다([git_ops.py](src/productforge/git_ops.py)).
 
