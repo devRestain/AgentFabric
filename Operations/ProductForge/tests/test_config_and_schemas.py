@@ -269,6 +269,13 @@ def test_load_and_validate_writer_scope_enforcement(tmp_path: Path) -> None:
     ("revise", {"files": [], "addressed": [], "needs_human": False, "questions": []}),
     ("review", {"verdict": "pass", "findings": [], "needs_human": False}),
     ("macro_review", {"verdict": "pass", "findings": [], "digest": "sha256:" + "a" * 64}),
+    ("outline", {"files": [], "needs_human": False, "questions": [], "directives_applied": [], "proposals": []}),
+    ("detail", {"files": [], "needs_human": False, "questions": [], "outline_proposals": []}),
+    ("feature_issues", {"issues": []}),
+    ("feature_revise", {"files": [], "addressed": [], "needs_human": False, "questions": []}),
+    ("fix", {"files": [], "addressed": [], "needs_human": False, "questions": []}),
+    ("feature_review", {"verdict": "pass", "findings": [], "needs_human": False, "questions": []}),
+    ("integrated_review", {"verdict": "pass", "findings": [], "digest": "sha256:" + "a" * 64}),
 ])
 @pytest.mark.parametrize("summary,valid", [
     ("검토를 마쳤습니다.", True), ("가" * 300, True), ("가" * 301, False),
@@ -282,3 +289,255 @@ def test_shared_summary_requires_hangul_and_at_most_300_characters(node, extra, 
     else:
         with pytest.raises(ValueError, match="summary"):
             validate_node_result(node, payload)
+
+
+def test_v2_schema_validation_all_nodes() -> None:
+    digest = "sha256:" + hashlib.sha256(b"v2-spec").hexdigest()
+
+    assert validate_node_result(
+        "outline",
+        {
+            "summary": "개요와 기능 지도를 작성했습니다.",
+            "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search.md"],
+            "needs_human": False,
+            "questions": [],
+            "directives_applied": [
+                {"directive": "D-1/D1", "applied": True, "note": "검색 기능 추가"}
+            ],
+            "proposals": ["인증 기능 분리 제안"],
+        },
+    )["directives_applied"][0]["directive"] == "D-1/D1"
+
+    assert validate_node_result(
+        "outline-fix",
+        {
+            "summary": "개요 점검 오류를 수정했습니다.",
+            "files": ["demo/spec/index.md"],
+            "needs_human": False,
+            "questions": [],
+            "directives_applied": [],
+            "proposals": [],
+        },
+    )["files"] == ["demo/spec/index.md"]
+
+    assert validate_node_result(
+        "detail-b1",
+        {
+            "summary": "검색 기능의 상세 기준을 작성했습니다.",
+            "files": ["demo/spec/features/search.md"],
+            "needs_human": False,
+            "questions": [],
+            "outline_proposals": ["공유 에러 코드 표 확장 필요"],
+        },
+    )["outline_proposals"] == ["공유 에러 코드 표 확장 필요"]
+
+    assert validate_node_result(
+        "feature_issues",
+        {
+            "summary": "누락된 경계 조건을 찾았습니다.",
+            "issues": [
+                {
+                    "id": "ISS-1",
+                    "severity": "high",
+                    "requirement": "REQ-100",
+                    "text": "빈 검색어 처리 기준이 없습니다.",
+                    "needs_human": False,
+                }
+            ],
+        },
+    )["issues"][0]["requirement"] == "REQ-100"
+
+    for writer_node in ("feature_revise", "fix"):
+        assert validate_node_result(
+            writer_node,
+            {
+                "summary": "검색 기능 문서를 보완했습니다.",
+                "files": ["demo/spec/features/search.md"],
+                "addressed": ["ISS-1"],
+                "needs_human": False,
+                "questions": [],
+            },
+        )["addressed"] == ["ISS-1"]
+
+    assert validate_node_result(
+        "feature_review",
+        {
+            "summary": "기능 명세가 검증 기준을 충족합니다.",
+            "verdict": "pass",
+            "findings": [],
+            "needs_human": False,
+            "questions": [],
+        },
+    )["verdict"] == "pass"
+
+    assert validate_node_result(
+        "integrated_review",
+        {
+            "summary": "통합 명세에 교차 충돌이 없습니다.",
+            "verdict": "fail",
+            "digest": digest,
+            "findings": [
+                {
+                    "level": "outline",
+                    "feature": "search",
+                    "severity": "high",
+                    "requirement": "REQ-100",
+                    "text": "공유 계약과 검색 응답 스키마가 불일치합니다.",
+                }
+            ],
+        },
+        expected_digest=digest,
+    )["findings"][0]["level"] == "outline"
+
+    for node in (
+        "outline",
+        "detail",
+        "feature_issues",
+        "feature_revise",
+        "fix",
+        "feature_review",
+        "integrated_review",
+    ):
+        parsed = json.loads(schema_json(node))
+        assert parsed["type"] == "object"
+
+    # Reject bad level enum and digest mismatch on integrated_review.
+    with pytest.raises(ValueError, match="Schema validation failed"):
+        validate_node_result(
+            "integrated_review",
+            {
+                "summary": "잘못된 레벨 값입니다.",
+                "verdict": "fail",
+                "digest": digest,
+                "findings": [
+                    {
+                        "level": "macro",
+                        "feature": "search",
+                        "severity": "high",
+                        "requirement": "REQ-100",
+                        "text": "bad",
+                    }
+                ],
+            },
+        )
+    with pytest.raises(ValueError, match="digest mismatch"):
+        validate_node_result(
+            "integrated_review",
+            {"summary": "다이제스트 불일치입니다.", "verdict": "pass", "digest": digest, "findings": []},
+            expected_digest="sha256:" + "0" * 64,
+        )
+    # needs_human without questions rejected across v2 nodes.
+    for node, payload in [
+        ("outline", {"summary": "질문 필요.", "files": [], "needs_human": True, "questions": [], "directives_applied": [], "proposals": []}),
+        ("detail", {"summary": "질문 필요.", "files": [], "needs_human": True, "questions": [], "outline_proposals": []}),
+        ("feature_revise", {"summary": "질문 필요.", "files": [], "addressed": [], "needs_human": True, "questions": []}),
+        ("fix", {"summary": "질문 필요.", "files": [], "addressed": [], "needs_human": True, "questions": []}),
+        ("feature_review", {"summary": "질문 필요.", "verdict": "fail", "findings": [], "needs_human": True, "questions": []}),
+    ]:
+        with pytest.raises(ValueError, match="at least one question"):
+            validate_node_result(node, payload)
+
+    # Revision 2 question requirement must match ^(REQ-[1-9][0-9]*|none)$ (impl.md §9.4).
+    for valid_req in ("REQ-1", "REQ-100", "none"):
+        q = {"requirement": valid_req, "text": "확인 필요", "blocking": True}
+        assert validate_node_result(
+            "outline",
+            {"summary": "질문 있음.", "files": [], "needs_human": True, "questions": [q], "directives_applied": [], "proposals": []},
+        )["questions"][0]["requirement"] == valid_req
+        assert validate_node_result(
+            "feature_issues",
+            {"summary": "문제 있음.", "issues": [{"id": "ISS-1", "severity": "high", "requirement": valid_req, "text": "x", "needs_human": True}]},
+        )["issues"][0]["requirement"] == valid_req
+
+    for bad_req in ("REQ-0", "REQ-abc", "general", "shared", "NONE", ""):
+        q = {"requirement": bad_req, "text": "확인 필요", "blocking": True}
+        for node, payload in [
+            ("outline", {"summary": "질문 있음.", "files": [], "needs_human": True, "questions": [q], "directives_applied": [], "proposals": []}),
+            ("detail", {"summary": "질문 있음.", "files": [], "needs_human": True, "questions": [q], "outline_proposals": []}),
+            ("feature_revise", {"summary": "질문 있음.", "files": [], "addressed": [], "needs_human": True, "questions": [q]}),
+            ("fix", {"summary": "질문 있음.", "files": [], "addressed": [], "needs_human": True, "questions": [q]}),
+            ("feature_review", {"summary": "질문 있음.", "verdict": "fail", "findings": [], "needs_human": True, "questions": [q]}),
+            ("feature_issues", {"summary": "문제 있음.", "issues": [{"id": "ISS-1", "severity": "high", "requirement": bad_req, "text": "x", "needs_human": True}]}),
+        ]:
+            with pytest.raises(ValueError, match="Schema validation failed"):
+                validate_node_result(node, payload)
+
+
+def test_v2_writer_scope_validation(tmp_path: Path) -> None:
+    wt = tmp_path / "wt"
+    (wt / "demo" / "spec" / "features").mkdir(parents=True)
+    (wt / "demo" / "spec" / "index.md").write_text("# 데모\n", encoding="utf-8")
+    (wt / "demo" / "spec" / "ontology.md").write_text("# 용어\n", encoding="utf-8")
+    (wt / "demo" / "spec" / "features" / "search.md").write_text("# 검색\n", encoding="utf-8")
+    (wt / "demo" / "spec" / "features" / "auth.md").write_text("# 인증\n", encoding="utf-8")
+    (wt / "demo" / "questions").mkdir(parents=True)
+    (wt / "demo" / "questions" / "Q-1.md").write_text("q\n", encoding="utf-8")
+
+    res_file = tmp_path / "res.json"
+
+    # outline may write spec/** only.
+    res_file.write_text(json.dumps({
+        "summary": "개요를 작성했습니다.",
+        "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search.md"],
+        "needs_human": False,
+        "questions": [],
+        "directives_applied": [],
+        "proposals": [],
+    }), encoding="utf-8")
+    data, err = load_and_validate_result("outline", res_file, worktree=wt, project="demo")
+    assert err is None and data is not None and len(data["files"]) == 3
+
+    res_file.write_text(json.dumps({
+        "summary": "잘못된 경로입니다.",
+        "files": ["demo/questions/Q-1.md"],
+        "needs_human": False,
+        "questions": [],
+        "directives_applied": [],
+        "proposals": [],
+    }), encoding="utf-8")
+    data, err = load_and_validate_result("outline", res_file, worktree=wt, project="demo")
+    assert data is None and err is not None and "outside allowed directory" in err
+
+    # detail may write spec/features/*.md only (never index.md or ontology.md).
+    res_file.write_text(json.dumps({
+        "summary": "기능 상세를 작성했습니다.",
+        "files": ["demo/spec/features/search.md", "demo/spec/features/auth.md"],
+        "needs_human": False,
+        "questions": [],
+        "outline_proposals": [],
+    }), encoding="utf-8")
+    data, err = load_and_validate_result("detail", res_file, worktree=wt, project="demo")
+    assert err is None and data is not None
+
+    for forbidden in ("demo/spec/index.md", "demo/spec/ontology.md", "demo/questions/Q-1.md"):
+        res_file.write_text(json.dumps({
+            "summary": "금지된 파일을 적었습니다.",
+            "files": [forbidden],
+            "needs_human": False,
+            "questions": [],
+            "outline_proposals": [],
+        }), encoding="utf-8")
+        data, err = load_and_validate_result("detail", res_file, worktree=wt, project="demo")
+        assert data is None and err is not None and "spec/features/*.md" in err
+
+    # feature_revise and fix may write ONLY their own feature file.
+    for node in ("feature_revise", "fix"):
+        res_file.write_text(json.dumps({
+            "summary": "검색 기능을 수정했습니다.",
+            "files": ["demo/spec/features/search.md"],
+            "addressed": ["ISS-1"],
+            "needs_human": False,
+            "questions": [],
+        }), encoding="utf-8")
+        data, err = load_and_validate_result(node, res_file, worktree=wt, project="demo", feature="search")
+        assert err is None and data is not None
+
+        res_file.write_text(json.dumps({
+            "summary": "다른 기능을 수정했습니다.",
+            "files": ["demo/spec/features/auth.md"],
+            "addressed": ["ISS-1"],
+            "needs_human": False,
+            "questions": [],
+        }), encoding="utf-8")
+        data, err = load_and_validate_result(node, res_file, worktree=wt, project="demo", feature="search")
+        assert data is None and err is not None and "demo/spec/features/search.md" in err
