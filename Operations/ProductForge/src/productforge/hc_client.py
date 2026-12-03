@@ -23,15 +23,6 @@ HC_WAIT_TIMEOUT_SECS = 20
 MAX_WAIT_ITERATIONS = 30  # up to ~10 minutes per turn (30 * 20s)
 TRUST_SETTLE_DELAY_SECS = 0.5
 
-_NODE_SHORT: dict[str, str] = {
-    "draft": "dr",
-    "find_issues": "fi",
-    "revise": "rv",
-    "review": "rw",
-    "macro_review": "mr",
-}
-
-
 @dataclass(frozen=True)
 class PaneStatus:
     """Normalized representation of `hc get --json` status object."""
@@ -98,7 +89,7 @@ def make_pane_name(workflow_id: str, node: str, round_num: int) -> str:
     if lossless and len(candidate) <= 32:
         return candidate
 
-    short_node = _NODE_SHORT.get(clean_node, clean_node[:4] or "nd")
+    short_node = clean_node[:4]
     digest = hashlib.sha256(f"{workflow_id}:{node}:{round_num}".encode("utf-8")).hexdigest()[:8]
     suffix = f"-{digest}-{short_node}-r{round_num}"
     if len(suffix) >= 32:
@@ -576,10 +567,14 @@ async def run_interactive_node(
     pane = make_pane_name(workflow_id, node, round_num)
     _heartbeat({"pane": pane, "stage": "reconcile", "attempt": attempt})
 
+    # Whole-spec writers are checked while the pane can still take a correction. Names may
+    # carry a suffix (`outline-fix`, `detail-b2`). Single-file feature writers are not: their
+    # scope violations are a feature outcome decided by the commit Activity.
+    checks_files = node.split("-", 1)[0] in ("outline", "detail")
     validate_kwargs: dict[str, Any] = {
         "expected_digest": expected_digest,
-        "worktree": cwd_p if node in ("draft", "revise") else None,
-        "project": project if node in ("draft", "revise") else None,
+        "worktree": cwd_p if checks_files else None,
+        "project": project if checks_files else None,
     }
 
     # Reconcile step 1: adopt existing valid result without launching.

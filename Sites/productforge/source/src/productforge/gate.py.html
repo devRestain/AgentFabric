@@ -4,10 +4,11 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/gate.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>fd415815bd3e0a3890966d7a0b19436eca57b60b3df087840d80e377709f269b</code></p><pre><code>&quot;&quot;&quot;Read-only specification readiness checks (ProductForge SPEC section 6).
+<p>SHA-256 <code>750cfa3e5561d7cddf4dcf721b942e1e5433a3d1cb902dc454c14580642b5c9a</code></p><pre><code>&quot;&quot;&quot;Read-only specification readiness checks (ProductForge SPEC section 6).
 
-Only the documented Markdown and flat question front matter are accepted. A
-format that could conceal a requirement or blocking question fails closed.
+Only the documented Markdown and flat question
+front matter are accepted. A format that could conceal a requirement or blocking
+question fails closed.
 &quot;&quot;&quot;
 
 from __future__ import annotations
@@ -198,8 +199,9 @@ def _check_question(name: str, content: bytes, failures: list[str]) -&gt; None:
             raise ValueError(&quot;blocking must be true or false&quot;)
         if fields[&quot;status&quot;] not in {&quot;open&quot;, &quot;answered&quot;}:
             raise ValueError(&quot;status must be open or answered&quot;)
-        if not re.fullmatch(rf&quot;REQ-{_ID}&quot;, _text_scalar(fields[&quot;requirement&quot;])):
-            raise ValueError(&quot;requirement must be REQ-&lt;n&gt;&quot;)
+        # &#x27;none&#x27; marks a question raised before any related requirement exists.
+        if not re.fullmatch(rf&quot;REQ-{_ID}|none&quot;, _text_scalar(fields[&quot;requirement&quot;])):
+            raise ValueError(&quot;requirement must be REQ-&lt;n&gt; or none&quot;)
         if not _text_scalar(fields[&quot;raised_by&quot;]).strip():
             raise ValueError(&quot;raised_by must be non-empty&quot;)
         if fields[&quot;status&quot;] == &quot;open&quot;:
@@ -216,27 +218,36 @@ def _check_question(name: str, content: bytes, failures: list[str]) -&gt; None:
         failures.append(f&quot;{location}: open blocking question ({fields[&#x27;requirement&#x27;]})&quot;)
 
 
-def check(specs_root: Path, project: str, *, open_high_issues: int,
-          macro: dict | None) -&gt; dict:
-    &quot;&quot;&quot;Return {ready, failures} for all four spec readiness conditions.
+def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
+             open_high_issues: int, outline_approved: bool) -&gt; dict:
+    &quot;&quot;&quot;Return {ready, failures, digest} for the five revision 2 readiness conditions.
 
-    Missing/malformed inputs fail closed. The same in-memory spec snapshot is
-    used for both structural checks and matching the macro review digest.
+    Missing/malformed inputs fail closed. Requirement, structure and digest
+    checks share one in-memory spec/ snapshot; digest is &quot;&quot; when unreadable.
     &quot;&quot;&quot;
+    # specs builds on this module&#x27;s grammar, so it is imported at call time.
+    from productforge import specs
+
+    project_dir = Path(project_dir)
     failures: list[str] = []
-    if not isinstance(project, str) or not re.fullmatch(r&quot;[a-z][a-z0-9]*(-[a-z0-9]+)*&quot;, project) or project in {&quot;main&quot;, &quot;wt&quot;}:
-        return {&quot;ready&quot;: False, &quot;failures&quot;: [&quot;invalid project ID&quot;]}
-    project_dir = specs_root / project
-    digest = None
+    digest = &quot;&quot;
+    features: list[str] | None = None
     if project_dir.is_symlink():
-        failures.append(f&quot;{project}: project directory must not be a symbolic link&quot;)
+        failures.append(f&quot;{project_dir.name}: project directory must not be a symbolic link&quot;)
     else:
         try:
             files = _files(project_dir / &quot;spec&quot;)
-            digest = _digest(files)
-            _check_specs(files, failures)
         except (OSError, ValueError) as error:
             failures.append(f&quot;spec/: {error}&quot;)
+        else:
+            digest = _digest(files)
+            _check_specs(files, failures)
+            failures.extend(specs._outline_failures(files))
+            try:
+                index = specs._parse_index_text(dict(files)[&quot;index.md&quot;].decode(&quot;utf-8&quot;))
+                features = [feature[&quot;id&quot;] for feature in index[&quot;features&quot;]]
+            except (KeyError, ValueError):
+                pass  # already reported by the structure checks
         questions = project_dir / &quot;questions&quot;
         if questions.exists() or questions.is_symlink():
             try:
@@ -244,15 +255,26 @@ def check(specs_root: Path, project: str, *, open_high_issues: int,
                     _check_question(name, content, failures)
             except (OSError, ValueError) as error:
                 failures.append(f&quot;questions/: {error}&quot;)
+    if features is None:
+        failures.append(&quot;feature results cannot be matched without a valid feature map&quot;)
+    elif not isinstance(feature_results, dict):
+        failures.append(&quot;feature results are missing or invalid&quot;)
+    else:
+        for feature in features:
+            if feature_results.get(feature) != &quot;pass&quot;:
+                failures.append(f&quot;feature {feature}: not passed ({feature_results.get(feature, &#x27;no result&#x27;)})&quot;)
     if type(open_high_issues) is not int or open_high_issues &lt; 0:
         failures.append(&quot;open_high_issues must be a non-negative integer&quot;)
     elif open_high_issues:
         failures.append(f&quot;{open_high_issues} open high-severity issue(s)&quot;)
-    if not isinstance(macro, dict):
-        failures.append(&quot;macro review is missing or invalid&quot;)
+    if not isinstance(integrated, dict):
+        failures.append(&quot;integrated review is missing or invalid&quot;)
     else:
-        if macro.get(&quot;verdict&quot;) != &quot;pass&quot;:
-            failures.append(&quot;macro review verdict must be pass&quot;)
-        if digest is None or macro.get(&quot;digest&quot;) != digest:
-            failures.append(&quot;macro review digest does not match current spec digest&quot;)
-    return {&quot;ready&quot;: not failures, &quot;failures&quot;: failures}</code></pre></main></body></html>
+        if integrated.get(&quot;verdict&quot;) != &quot;pass&quot;:
+            failures.append(&quot;integrated review verdict must be pass&quot;)
+        if not digest or integrated.get(&quot;digest&quot;) != digest:
+            failures.append(&quot;integrated review digest does not match current spec digest&quot;)
+    if outline_approved is not True:
+        failures.append(&quot;current outline has no confirmed outline_approve direction&quot;)
+    failures = list(dict.fromkeys(failures))
+    return {&quot;ready&quot;: not failures, &quot;failures&quot;: failures, &quot;digest&quot;: digest}</code></pre></main></body></html>

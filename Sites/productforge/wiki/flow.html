@@ -13,120 +13,123 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>계획</h2><ul><li><a href="redesign.html">개편 계획</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>시작하기</span> › <span aria-current="page">모드와 흐름</span></nav>
 <article class="page">
 <h1 id="top">모드와 흐름</h1>
-<div class="callout callout-note">
-<p class="callout-title">현재 방식(revision 1) 설명</p>
-<p>이 페이지의 모드, 명세 레벨, 변경 경로는 지금 실행되는 <strong>revision 1</strong>입니다. 아직 구현하지 않은 개편(revision 2) 계획은 <a class="wikilink" href="redesign.html">개편 계획</a>에 있습니다. <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.</p>
-</div>
-<p>ProductForge는 &quot;지금 무엇을 해야 하는가&quot;를 에이전트의 대화 기억에 맡기지 않습니다. <strong>명세 저장소(<code>Vaults/Specs</code>)의 파일과 GitHub PR 상태를 매번 읽어 모드를 계산</strong>하고, 새 명세는 단계적으로 키우며, 이미 승인된 명세에 대한 변경 요청은 크기에 맞는 변경 경로(Lane)로 분류한 뒤 사용자 확인을 거쳐 실행합니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>).</p>
-<h2 id="전체-모드-흐름">전체 모드 흐름<a class="anchor" href="#전체-모드-흐름" aria-label="이 제목 링크">#</a></h2>
-<figure class="diagram diagram-mode-flow">
-<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 960 430" width="100%" preserveAspectRatio="xMidYMid meet"><title>ProductForge 모드와 변경 경로 흐름: INTERVIEW, STEER, SPEC, PENDING, APPROVED, BUILD 상태 전환과 승인된 명세 위의 변경 경로(Lane 0~3) 분류</title><defs><marker id="d-arrow-mode-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="d-edge" d="M1,1 L9,5 L1,9" fill="none"/></marker></defs><rect class="d-lane" x="10" y="8" width="940" height="210" rx="10"/><text class="d-label-small" x="22" y="26" text-anchor="start" font-size="13">명세 저장소와 PR 상태로 파생되는 모드 흐름</text><rect class="d-box-warn" x="25" y="42" width="148" height="66" rx="8"/><text class="d-label" x="99" y="62" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="99" dy="0" font-size="14">INTERVIEW</tspan><tspan class="d-label-small" x="99" dy="18" font-size="13">차단 질문 해결</tspan><tspan class="d-label-small" x="99" dy="18" font-size="13">Opus 대화 → ADR</tspan></text><rect class="d-box-accent" x="205" y="42" width="175" height="66" rx="8"/><text class="d-label" x="292.5" y="62" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="292.5" dy="0" font-size="14">SPEC</tspan><tspan class="d-label-small" x="292.5" dy="18" font-size="13">명세 라운드·거시 검토</tspan><tspan class="d-label-small" x="292.5" dy="18" font-size="13">제출 검사 → 명세 PR</tspan></text><rect class="d-box-muted" x="412" y="42" width="148" height="66" rx="8"/><text class="d-label" x="486" y="62" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="486" dy="0" font-size="14">PENDING</tspan><tspan class="d-label-small" x="486" dy="18" font-size="13">명세 PR 미승인</tspan><tspan class="d-label-small" x="486" dy="18" font-size="13">실행 없이 대기</tspan></text><rect class="d-box-ok" x="597" y="42" width="148" height="66" rx="8"/><text class="d-label" x="671" y="62" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="671" dy="0" font-size="14">APPROVED</tspan><tspan class="d-label-small" x="671" dy="18" font-size="13">사람 승인·병합</tspan><tspan class="d-label-small" x="671" dy="18" font-size="13">구현 요청 대기</tspan></text><rect class="d-box-accent" x="782" y="42" width="152" height="66" rx="8"/><text class="d-label" x="858" y="62" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="858" dy="0" font-size="14">BUILD</tspan><tspan class="d-label-small" x="858" dy="18" font-size="13">구현 구간 실행</tspan><tspan class="d-label-small" x="858" dy="18" font-size="13">검증·구현 PR</tspan></text><path class="d-edge" d="M173,75 L205,75" fill="none" marker-end="url(#d-arrow-mode-flow)"/><path class="d-edge" d="M380,75 L412,75" fill="none" marker-end="url(#d-arrow-mode-flow)"/><path class="d-edge" d="M560,75 L597,75" fill="none" marker-end="url(#d-arrow-mode-flow)"/><path class="d-edge" d="M745,75 L782,75" fill="none" marker-end="url(#d-arrow-mode-flow)"/><text class="d-label-small" x="763" y="66" text-anchor="middle" font-size="13">요청</text><rect class="d-box" x="205" y="142" width="175" height="60" rx="8"/><text class="d-label" x="292.5" y="159" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="292.5" dy="0" font-size="14">STEER</tspan><tspan class="d-label-small" x="292.5" dy="18" font-size="13">L0·L1 완료 후 방향</tspan><tspan class="d-label-small" x="292.5" dy="18" font-size="13">Opus 대화 → S-n</tspan></text><path class="d-edge" d="M265,108 L265,142" fill="none" marker-end="url(#d-arrow-mode-flow)"/><text class="d-label-small" x="258" y="128" text-anchor="end" font-size="13">L0·L1 완료</text><path class="d-edge" d="M320,142 L320,108" fill="none" marker-end="url(#d-arrow-mode-flow)"/><text class="d-label-small" x="327" y="128" text-anchor="start" font-size="13">방향 기록</text><path class="d-edge d-edge-dashed" d="M205,94 L188,94 L188,168 L99,168 L99,108" fill="none" marker-end="url(#d-arrow-mode-flow)"/><text class="d-label-small" x="144" y="160" text-anchor="middle" font-size="13">질문 발생</text><path class="d-edge d-edge-dashed" d="M858,108 L858,200 L60,200 L60,108" fill="none" marker-end="url(#d-arrow-mode-flow)"/><text class="d-label-small" x="530" y="193" text-anchor="middle" font-size="13">구현 중 명세 결함(needs_spec) → 질문 기록 후 INTERVIEW 복귀</text><rect class="d-lane" x="10" y="234" width="940" height="166" rx="10"/><text class="d-label-small" x="22" y="252" text-anchor="start" font-size="13">승인된 명세(APPROVED) 위 새 요청의 변경 경로 분류 (System 1 Jev + 코드 진리표 → 사용자 확인)</text><rect class="d-box-accent" x="20" y="278" width="166" height="76" rx="8"/><text class="d-label" x="103" y="294" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="103" dy="0" font-size="14">새 요청 접수</tspan><tspan class="d-label-small" x="103" dy="18" font-size="13">System 1 질문 4건</tspan><tspan class="d-label-small" x="103" dy="18" font-size="13">미확정 시 큰 경로</tspan><tspan class="d-label-small" x="103" dy="18" font-size="13">사용자 1줄 확인</tspan></text><rect class="d-box-ok" x="210" y="278" width="172" height="76" rx="8"/><text class="d-label" x="296" y="303" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="296" dy="0" font-size="14">Lane 0 · 불변</tspan><tspan class="d-label-small" x="296" dy="18" font-size="13">버그 수정·리팩터</tspan><tspan class="d-label-small" x="296" dy="18" font-size="13">바로 BUILD 진입</tspan></text><rect class="d-box" x="395" y="278" width="172" height="76" rx="8"/><text class="d-label" x="481" y="303" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="481" dy="0" font-size="14">Lane 1 · 소규모</tspan><tspan class="d-label-small" x="481" dy="18" font-size="13">CR 작성·검토 각 1회</tspan><tspan class="d-label-small" x="481" dy="18" font-size="13">승인 후 BUILD</tspan></text><rect class="d-box" x="580" y="278" width="172" height="76" rx="8"/><text class="d-label" x="666" y="303" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="666" dy="0" font-size="14">Lane 2 · 기능 추가</tspan><tspan class="d-label-small" x="666" dy="18" font-size="13">해당 절 L1~L2·검토</tspan><tspan class="d-label-small" x="666" dy="18" font-size="13">승인 후 BUILD</tspan></text><rect class="d-box-warn" x="765" y="278" width="172" height="76" rx="8"/><text class="d-label" x="851" y="303" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="851" dy="0" font-size="14">Lane 3 · 신규·개편</tspan><tspan class="d-label-small" x="851" dy="18" font-size="13">L0~L2·STEER 전체</tspan><tspan class="d-label-small" x="851" dy="18" font-size="13">승인 후 BUILD</tspan></text><path class="d-edge" d="M186,316 L210,316" fill="none" marker-end="url(#d-arrow-mode-flow)"/><path class="d-edge" d="M103,354 L103,376 L851,376" fill="none"/><path class="d-edge" d="M481,376 L481,354" fill="none" marker-end="url(#d-arrow-mode-flow)"/><path class="d-edge" d="M666,376 L666,354" fill="none" marker-end="url(#d-arrow-mode-flow)"/><path class="d-edge" d="M851,376 L851,354" fill="none" marker-end="url(#d-arrow-mode-flow)"/><path class="d-edge d-edge-dashed" d="M671,108 L671,224 L103,224 L103,278" fill="none" marker-end="url(#d-arrow-mode-flow)"/><text class="d-label-small" x="480" y="418" text-anchor="middle" font-size="13">모드는 대화가 아니라 Vaults/Specs 파일과 PR 상태에서 계산한다 · 모든 명세 변경은 사람 GitHub 승인이 필요하다</text></svg>
-</figure>
-<p>위 그림의 흐름을 문장으로 풀면 다음과 같습니다. <code>blacksmith</code>가 상태를 읽으면 가장 먼저 미응답 차단 질문이 있는지 확인해 <strong><code>INTERVIEW</code></strong>로 보냅니다. 차단 질문이 없고 명세 PR이 승인 없이 열려 있으면 <strong><code>PENDING</code></strong>에서 대기하고, 병합되어 있으면 <strong><code>APPROVED</code></strong>로 보고합니다. PR 단계가 아니라면 완료된 레벨 0·1 뒤에 최신 방향 지시가 없을 때 <strong><code>STEER</code></strong>로 넘겨 Dialogue 창만 열고, 그 밖에는 <strong><code>SPEC</code></strong>에서 해당 레벨의 <code>spec_round</code> 또는 거시 검토·PR 제출을 진행합니다. <strong><code>BUILD</code></strong>는 <code>APPROVED</code>에서 자동으로 넘어가지 않으며, 사용자가 승인된 명세 커밋을 지정해 구현을 요청할 때만 시작합니다. 구현 중 명세 결함이 발견되면 차단 질문을 남겨 다시 <code>INTERVIEW</code>와 <code>SPEC</code>으로 돌아갑니다.</p>
-<h2 id="6개-모드와-파생-규칙">6개 모드와 파생 규칙<a class="anchor" href="#6개-모드와-파생-규칙" aria-label="이 제목 링크">#</a></h2>
-<p>모드 판정은 <code>python -m productforge.modes &lt;project&gt; --specs-root &lt;PW&gt; --pr-json &lt;PR_JSON&gt;</code>이 읽기 전용으로 수행합니다(<a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <code>productforge-mode</code> skill). <code>STATUS.md</code>는 사람이 읽는 파생 요약일 뿐 실행 상태를 결정하는 입력으로 쓰지 않습니다.</p>
-<p><code>derive_mode()</code>는 아래 우선순위를 위에서부터 순서대로 검사합니다.</p>
+<p>ProductForge는 &quot;지금 무엇을 해야 하는가&quot;를 에이전트의 대화 기억에 맡기지 않습니다. <strong>명세 저장소(<code>Vaults/Specs</code>)의 기록, 프로젝트 브랜치 상태, GitHub 명세 PR 상태를 읽어 모드를 계산</strong>하고, 사용자의 말은 라우터 표로 분류한 뒤 정해진 워크플로로 보냅니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <a class="repo" href="../source/hermes/blacksmith/SOUL.md.html">hermes/blacksmith/SOUL.md</a>).</p>
+<h2 id="전체-단계">전체 단계<a class="anchor" href="#전체-단계" aria-label="이 제목 링크">#</a></h2>
+<pre><code class="language-text">(선택) Intake  →  Outline  →  Outline 검토  →  Cycle 반복  →  PENDING  →  APPROVED  →  BUILD
+                    ^             |  수정          |
+                    |_____________|                |
+                    ^______ 큰 그림 수준 지적 ______|</code></pre>
+<p>Intake는 아이디어가 덜 익었을 때만 거칩니다. Outline 검토에서 수정 지시를 하면 Outline으로 돌아가고, 승인하면 Cycle이 시작됩니다. Cycle은 수렴할 때까지 반복하되 큰 그림 수준의 문제가 나오면 Outline 검토로 되돌아갑니다. 수렴하면 PR이 검토 대기(<code>PENDING</code>)가 되고, 사람이 병합하면 <code>APPROVED</code>가 됩니다. <code>BUILD</code>는 사용자가 요청해야 시작합니다.</p>
+<h2 id="모드-파생-규칙">모드 파생 규칙<a class="anchor" href="#모드-파생-규칙" aria-label="이 제목 링크">#</a></h2>
+<p>모드 판정은 <code>python -m productforge.modes</code>가 읽기 전용으로 수행합니다(<a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <code>productforge-mode</code> skill). 위에서부터 순서대로 검사합니다. <code>STATUS.md</code>는 사람이 읽는 파생 요약이며 판정 입력이 아닙니다.</p>
 <div class="table-wrap"><table>
 <thead><tr>
-<th>우선순위</th>
+<th>순서</th>
 <th>모드</th>
 <th>파생 조건</th>
-<th>다음 동작(<code>next_action</code>)과 하는 일</th>
+<th>다음 행동</th>
 </tr></thead><tbody>
-<tr><td>1</td><td><code>INTERVIEW</code></td><td><code>&lt;project&gt;/questions/Q-&lt;n&gt;.md</code> 중 <code>blocking: true</code>이면서 <code>status: open</code>인 파일이 1개 이상 있음</td><td><code>dialogue</code> — Opus Dialogue 창을 열어 사용자와 직접 인터뷰하고, 합의된 답변을 질문 파일과 <code>decisions/ADR-&lt;n&gt;.md</code>에 기록합니다.</td></tr>
-<tr><td>2</td><td><code>PENDING</code></td><td>관측된 명세 PR이 <code>state: &quot;open&quot;</code>이고 <code>approved: false</code>임</td><td><code>wait_for_approval</code> — 아무 모델도 호출하지 않고 사람의 GitHub 승인을 무기한 기다립니다.</td></tr>
-<tr><td>3</td><td><code>APPROVED</code></td><td>관측된 명세 PR이 <code>state: &quot;merged&quot;</code>임</td><td><code>wait_for_build_request</code> — 승인 상태를 보고하고 대기합니다. 이 모드는 <code>BUILD</code>를 자동으로 시작하지 않습니다.</td></tr>
-<tr><td>4</td><td><code>STEER</code></td><td>가장 높은 단계 기록(<code>levels/L0.md</code> 또는 <code>L1.md</code>)의 <code>result</code>가 <code>ready</code>이고, 그 단계에 대해 <code>levels/L&lt;n&gt;.md</code>의 UTC <code>date</code>보다 더 최신인 <code>steering/S-&lt;n&gt;.md</code>가 없음</td><td><code>dialogue</code> — Dialogue 창의 방향 지시 경로만 열어 초안을 한국어로 설명하고 사용자 지시를 기다립니다. 다른 작업은 실행하지 않습니다.</td></tr>
-<tr><td>5</td><td><code>SPEC</code></td><td>위 조건에 모두 해당하지 않음</td><td>단계 기록이 없으면 레벨 0 <code>spec_round</code>, 레벨 2가 <code>ready</code>이거나 마지막 방향 지시(<code>S-&lt;n&gt;</code> 번호가 가장 큰 파일)의 <code>next</code>가 <code>finish</code>이면 <code>macro_review_and_pr</code>, <code>advance</code>이면 다음 레벨 <code>spec_round</code>, <code>repeat</code>이면 같은 레벨 <code>spec_round</code>를 선택합니다.</td></tr>
-<tr><td>별도 진입</td><td><code>BUILD</code></td><td><code>APPROVED</code> 상태에서 사용자가 정확한 40자리 승인 커밋(<code>Specs@&lt;sha&gt;</code>)을 지정해 구현을 요청함</td><td><code>productforge-build</code> 경로로 <code>build_segment</code> 구현 루프를 실행합니다(<a class="wikilink" href="build-loop.html">구현 루프</a>).</td></tr>
+<tr><td>1</td><td><code>PARKED</code></td><td>가장 최근의 보류·재개 지시가 보류. 그 뒤에 새 주기 기록이나 PR 병합이 있으면 해제</td><td>재개를 요청하거나 다른 프로젝트로 전환</td></tr>
+<tr><td>2</td><td><code>INTERVIEW</code></td><td>열려 있는 차단 질문이 있음</td><td><code>blacksmith</code>가 직접 인터뷰</td></tr>
+<tr><td>3</td><td><code>PENDING</code></td><td>명세 PR이 검토 대기(초안 아님)로 열려 있고, 반영 전 개요 수정 지시나 대기 중인 조정이 없음</td><td>사람의 승인·병합을 기다림. 모델 호출 없음</td></tr>
+<tr><td>4</td><td><code>BUILD</code></td><td>코드가 자동으로 판정하지 않음. <code>APPROVED</code>에서 사용자가 구현을 요청했을 때만</td><td>구현 루프(<a class="wikilink" href="build-loop.html">구현 루프</a>)</td></tr>
+<tr><td>5</td><td><code>APPROVED</code></td><td>명세 PR이 병합됨, 반영 전 지시·조정 없음</td><td>구현 요청이나 변경 요청을 기다림</td></tr>
+<tr><td>6</td><td><code>OUTLINE_REVIEW</code></td><td>개요(<code>spec/index.md</code>)는 있는데 지금 개요의 승인이 없거나, 승인 뒤에 새 수정 지시가 있거나, 최근 주기가 큰 그림 수준 문제로 멈춤</td><td>사용자 검토. 확정한 수정 지시가 있으면 개요 라운드 제안</td></tr>
+<tr><td>7</td><td><code>READY</code></td><td>최근 주기가 지금의 명세 내용에서 수렴함</td><td>초안 PR을 검토 대기로 변경</td></tr>
+<tr><td>8</td><td><code>HALTED</code></td><td>최근 주기가 진전 없음·주기 예산 소진·실행 오류로 멈춤</td><td>보고하고 사용자의 지시를 기다림</td></tr>
+<tr><td>9</td><td><code>CYCLE</code></td><td>개요가 승인됐고 아직 주기가 없거나, 최근 주기가 계속이거나, 대기 중인 조정이 있음</td><td>주기 실행</td></tr>
+<tr><td>10</td><td><code>INTAKE</code></td><td>아직 개요가 없음</td><td>필요하면 정리 대화, 아니면 개요 작성 제안</td></tr>
 </tbody></table></div>
-<h3 id="안전한-전환과-중단-규칙">안전한 전환과 중단 규칙<a class="anchor" href="#안전한-전환과-중단-규칙" aria-label="이 제목 링크">#</a></h3>
+<p>승인 이후에 기록한 <code>outline_revise</code> 지시는 이미 개요에 반영했더라도 새 승인이 필요합니다. 주기의 제출 조건 검사도 같은 규칙으로 승인 기록을 확인합니다.</p>
+<p>두 가지 경우는 <code>CYCLE</code>로 돌아갑니다. 수렴한 뒤 <code>spec/</code> 내용이 바뀌었을 때, 그리고 질문 때문에 멈춘 주기의 질문이 모두 닫혔을 때입니다. 이전 방식의 기록(<code>levels/</code>, <code>steering/</code>)만 있고 새 개요가 없는 프로젝트는 PR 상태를 먼저 보고, 해당이 없으면 <code>INTAKE</code>로 판정하면서 그 이유를 알려 줍니다.</p>
 <ul>
-<li><strong>안전 경계 대기</strong>: 이미 돌고 있는 원자적 그래프(<code>spec_round</code> 등)는 현재 실행을 마친 뒤에 <code>INTERVIEW</code>나 <code>STEER</code>로 전환합니다.</li>
-<li><strong>오류 시 추측 금지(fail-closed)</strong>: 질문·레벨·방향 지시 파일의 front matter가 규격과 다르거나, 프로젝트·하위 경로에 심볼릭 링크가 있거나, GitHub PR 정보를 읽을 수 없거나, 활성 프로젝트 PR이 여러 개인 경우에는 모드를 추측하지 않고 오류(<code>unknown</code>)로 멈춥니다(<a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <code>productforge-mode</code> skill).</li>
-<li><strong>승인되었으나 미병합인 PR</strong>: 명세 PR이 승인되었더라도 아직 병합되지 않았거나 구현 PR이 병합 대기 중이면, <code>blacksmith</code>는 중복 작업을 시작하지 않고 소유자 병합 대기를 보고합니다.</li>
+<li><strong>안전한 경계</strong>: 실행 중인 워크플로는 끝난 뒤에 모드를 바꿉니다.</li>
+<li><strong>추측하지 않기</strong>: 기록 형식이 틀리거나 PR 정보를 확인할 수 없으면 모드를 지어내지 않고 오류로 멈춥니다.</li>
 </ul>
-<h2 id="명세-단계레벨-02와-방향-지시-기록">명세 단계(레벨 0~2)와 방향 지시 기록<a class="anchor" href="#명세-단계레벨-02와-방향-지시-기록" aria-label="이 제목 링크">#</a></h2>
-<p>새 아이디어는 먼저 <strong>접수 인터뷰(intake)</strong> 를 거칩니다. <code>blacksmith</code>는 사용자와 프로젝트 이름만 정하고, 아이디어 내용은 Opus 대화 창이 사용자와 직접 묻고 답하며 다듬습니다. 대화 창은 사용자의 핵심 발언(원문), 합의된 요약, 범위 밖, 열린 질문을 <code>States/Operations/productforge/briefs/&lt;project&gt;.md</code>에 남기고, 이 단계에서는 명세 저장소에 아무것도 쓰지 않습니다. 그다음 레벨 0이 시작됩니다(<code>productforge-interview</code> skill, <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>). 접수 인터뷰는 절차로 정의되어 있으며 아직 실제로 실행한 기록은 없습니다.</p>
-<p>새 프로젝트(또는 경로 3의 대규모 재설계) 명세는 한 번에 세부 기준까지 쓰지 않고, <strong>전체 프로젝트 문서 하나를 한 작성자가 3단계로 키웁니다</strong>(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <code>productforge-spec</code> skill).</p>
+<h2 id="라우터-사용자의-말을-어디로-보내나">라우터: 사용자의 말을 어디로 보내나<a class="anchor" href="#라우터-사용자의-말을-어디로-보내나" aria-label="이 제목 링크">#</a></h2>
+<p><code>blacksmith</code>는 받은 입력을 아래 종류 가운데 하나로 분류하고, <strong>종류와 근거를 한 줄로 말한 뒤</strong> 움직입니다. 워크플로를 시작하는 일은 먼저 제안하고 확인을 받습니다. 예외는 이미 합의한 자동 주기의 이어 가기입니다(<code>productforge-mode</code> skill).</p>
 <div class="table-wrap"><table>
 <thead><tr>
-<th>레벨</th>
-<th>이름</th>
-<th>다루는 내용</th>
-<th>해당 레벨의 검사 기준</th>
+<th>입력의 종류</th>
+<th>근거</th>
+<th><code>blacksmith</code>의 행동</th>
 </tr></thead><tbody>
-<tr><td>0</td><td>골격(Skeleton)</td><td>목표, 범위, 용어집, 주요 흐름, 요구사항 목록(제목과 한 줄 의도), 미결 사항</td><td>전체 일관성만 검사합니다. 수용 기준이나 검증 방법이 빠져 있어도 문제로 삼지 않습니다.</td></tr>
-<tr><td>1</td><td>동작(Behavior)</td><td>요구사항별 기대 동작</td><td>빠진 흐름과 모순을 검사합니다. 수용 기준·검증 방법 부재로 실패 처리하지 않습니다.</td></tr>
-<tr><td>2</td><td>수용 기준(Acceptance)</td><td><code>AC-&lt;n&gt;-&lt;m&gt;</code> 수용 기준, <code>Verify:</code> 검증 방법, 경계·예외 사례</td><td>정확한 <code>REQ</code>/<code>AC</code>/<code>Verify</code> 형식과 검증 가능성을 검사하며, 제출 조건 검사(readiness gate)가 적용됩니다.</td></tr>
+<tr><td>익어 가는 아이디어</td><td>근거나 참고 자료가 부족</td><td>대화하며 <code>brief.md</code> 작성</td></tr>
+<tr><td>개요 시작</td><td><code>brief.md</code>나 충분한 출처가 있고 개요가 없음</td><td>개요 워크플로 제안</td></tr>
+<tr><td>개요 수정</td><td>개요 미승인, 또는 큰 그림 수준의 변경</td><td>원문 기록 후 개요 라운드 제안</td></tr>
+<tr><td>개요 승인</td><td>분명한 승인 표현</td><td>승인 기록 후 첫 주기 시작</td></tr>
+<tr><td>조정</td><td>주기 중의 세부 요청, 또는 <code>HALTED</code> 뒤의 주기 예산 추가</td><td>대기 지시로 기록해 다음 상세 작성에 반영</td></tr>
+<tr><td>질문에 대한 답</td><td>열린 차단 질문</td><td>직접 인터뷰해 질문 파일과 결정 기록에 반영</td></tr>
+<tr><td>현황·설명</td><td>정보 요청</td><td>기록을 읽고 답함. 아무것도 실행하지 않음</td></tr>
+<tr><td>승인된 명세의 변경</td><td>명세 PR 병합 뒤의 요청</td><td>아래 세 단계로 분류</td></tr>
+<tr><td>구현 요청</td><td>확인된 <code>Specs@&lt;sha&gt;</code>와 명시적 요청</td><td>구현 루프</td></tr>
+<tr><td>보류·재개</td><td>프로젝트 전환</td><td>아래 &quot;보류와 재개&quot;</td></tr>
 </tbody></table></div>
-<ul>
-<li><strong>병렬 실행 제한</strong>: 레벨 0~1은 전체 일관성을 위해 한 작성자가 전체 문서를 다룹니다. 병렬 <code>spec_round</code>는 레벨 2에서 골격 단계에 사용자가 합의한 섹션 경계·분리 파일 단위로만 허용됩니다. 아주 작은 새 프로젝트는 사용자가 명시하면 한 번에 레벨 2로 진행할 수 있습니다.</li>
-<li><strong>레벨 기록(<code>levels/L&lt;n&gt;.md</code>)</strong>: 각 레벨의 <code>SpecRoundWorkflow</code>가 끝나면 워크플로가 <code>&lt;project&gt;/levels/L&lt;n&gt;.md</code>에 <code>level</code>, <code>result</code> (<code>ready</code> | <code>budget_exhausted</code> | <code>needs_human</code>), <code>digest</code> (<code>sha256:...</code>), <code>workflow_id</code>, UTC <code>date</code>를 커밋합니다(<a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>, <a class="repo" href="../source/src/productforge/activities.py.html">activities.py</a>).</li>
-<li><strong>방향 지시 기록(<code>steering/S-&lt;n&gt;.md</code>)</strong>: 레벨 0 또는 1이 <code>ready</code>로 끝나면 모드가 <code>STEER</code>가 됩니다. <code>blacksmith</code>가 연 Opus Dialogue 창이 초안을 한국어로 설명하고 사용자 지시를 받아 <code>&lt;project&gt;/steering/S-&lt;n&gt;.md</code>를 커밋합니다(<code>productforge-interview</code> skill).
-<ul>
-<li>front matter에는 <code>level</code> (0~2), <code>next</code> (<code>advance</code> | <code>repeat</code> | <code>finish</code>), <code>recorded_by: dialogue</code>, 그리고 해당 레벨 기록보다 반드시 더 최신인 UTC <code>date</code>가 들어갑니다.</li>
-<li>본문은 두 섹션(<code>## User words</code>, <code>## Directives</code>)으로 고정됩니다. <code>## User words</code>에는 사용자가 말한 한국어 원문을 그대로 남기고, <code>## Directives</code>에는 <code>- D1: ...</code>, <code>- D2: ...</code> 형식으로 충실한 지시 목록을 적습니다.</li>
-<li>이후 모든 <code>spec_round</code>와 검토 노드는 프로젝트의 모든 방향 지시 기록을 입력으로 받으며, 라운드 검토자가 각 지시(<code>S-&lt;n&gt;/D&lt;k&gt;</code>)의 반영 여부를 검증합니다(<a class="wikilink" href="spec-loop.html">명세 루프</a>).</li>
-</ul></li>
-</ul>
-<h2 id="변경-경로lane-03와-system-1-분류">변경 경로(Lane 0~3)와 System 1 분류<a class="anchor" href="#변경-경로lane-03와-system-1-분류" aria-label="이 제목 링크">#</a></h2>
-<p>이미 승인된 명세가 있는 프로젝트에 수정·기능 추가 요청이 들어오면, 작업을 시작하기 전에 요청을 <strong>4개 변경 경로(Lane 0~3)</strong> 중 하나로 분류합니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>).</p>
+<h3 id="사용자의-말을-남기는-기록">사용자의 말을 남기는 기록<a class="anchor" href="#사용자의-말을-남기는-기록" aria-label="이 제목 링크">#</a></h3>
+<p><code>blacksmith</code>가 쓰는 것은 <strong>사용자가 한 말의 기록</strong>뿐입니다: <code>brief.md</code>, <code>directions/D-&lt;n&gt;.md</code>, 질문의 답과 결정 기록(<code>decisions/ADR-&lt;n&gt;.md</code>). 지시 기록은 사용자 원문(<code>## User words</code>)과 충실한 정리(<code>## Directives</code>, <code>D1</code>, <code>D2</code> …)로 나뉩니다(<a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>, <code>productforge-interview</code> skill).</p>
 <div class="table-wrap"><table>
 <thead><tr>
-<th>경로</th>
-<th>언제 선택하는가</th>
-<th>진행 방식</th>
+<th>종류(<code>kind</code>)</th>
+<th>상태(<code>status</code>)</th>
+<th>뜻</th>
 </tr></thead><tbody>
-<tr><td>Lane 0 (명세 변경 없음)</td><td>기존 수용 기준이 이미 원하는 동작을 정의하는 버그 수정이거나, 관찰 가능한 동작이 바뀌지 않는 리팩터링·의존성 갱신</td><td>명세 작업 없이 승인된 <code>Specs@&lt;sha&gt;</code>와 기존 <code>AC</code>를 인용해 <code>BUILD</code>로 진행합니다. 보통 단일 작업으로 실행하며 거시 검토를 생략합니다.</td></tr>
-<tr><td>Lane 1 (작은 명세 변경)</td><td>기존 요구사항 안에서 소수의 수용 기준을 추가하거나 수정</td><td><code>&lt;project&gt;/changes/CR-&lt;n&gt;.md</code>에 변경분만 담고 <code>SpecChangeWorkflow</code>로 작성 1회·검토 1회·제출 조건 검사만 수행합니다(이슈 루프·Opus 거시 검토 생략). 작은 명세 PR 승인 후 <code>BUILD</code>로 이어집니다.</td></tr>
-<tr><td>Lane 2 (기능 추가)</td><td>기존 요구사항이 다루지 않는 새 요구사항이 필요</td><td>영향받는 요구사항으로 범위를 제한해 레벨 1~2 <code>spec_round</code>와 변경·인접 구간 집중 거시 검토(<code>focus</code>)를 거친 뒤 명세 PR 승인 후 <code>BUILD</code>로 이어집니다.</td></tr>
-<tr><td>Lane 3 (신규·대규모 재설계)</td><td>프로그램의 전체 목적이나 요구사항 대부분을 바꾸는 변경</td><td>기존 승인 기록을 보존한 채 레벨 0부터 전체 단계와 방향 지시(<code>STEER</code>)를 거치는 새 명세 주기를 시작합니다.</td></tr>
+<tr><td><code>outline_revise</code></td><td><code>draft</code>, <code>confirmed</code>, <code>applied</code></td><td>대화 중, 확정, 개요에 반영됨</td></tr>
+<tr><td><code>outline_approve</code></td><td><code>confirmed</code></td><td>지금 개요를 승인함(GitHub 승인이 아님)</td></tr>
+<tr><td><code>adjust</code></td><td><code>queued</code>, <code>applied</code></td><td>다음 상세 작성에 반영할 세부 요청, 반영됨</td></tr>
+<tr><td><code>park</code>, <code>resume</code></td><td><code>confirmed</code></td><td>프로젝트 보류, 재개</td></tr>
 </tbody></table></div>
-<h3 id="system-1-질문과-코드-진리표">System 1 질문과 코드 진리표<a class="anchor" href="#system-1-질문과-코드-진리표" aria-label="이 제목 링크">#</a></h3>
-<p>경로 제안은 <code>python -m productforge.lanes classify</code>가 수행합니다(<a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>, <a class="repo" href="../source/src/productforge/system_one.py.html">system_one.py</a>).</p>
-<ol>
-<li><strong>입력 준비와 기록</strong>: 승인된 <code>Specs@&lt;sha&gt;</code>에서 관련 요구사항(<code>REQ</code>)과 수용 기준(<code>AC</code>)을 읽고, 사용자의 요청 원문과 묶어 JSON 요청 본문을 만든 뒤 API 호출 직전에 <code>States/Operations/productforge/lanes/&lt;uuid&gt;.json</code>에 기록합니다.</li>
-<li><strong>System 1 단일 호출</strong>: TypeSafe System One 모델 Jev(<code>jev-1.14.0</code>)에 4개의 Noul 질문을 한 번에 보냅니다.
+<p><code>applied</code> 표시는 워크플로가 합니다. 기록을 쓸 때마다 <code>blacksmith</code>는 번호를 <code>productforge.specs next</code>로 받고, <code>productforge.specs check</code>로 검사하고, <code>STATUS.md</code>를 코드로 다시 만듭니다. 워크플로가 실행 중인 동안에는 명세 저장소에 쓰지 않고, 새 요청의 원문을 State에 맡아 두었다가 경계에서 기록합니다(<code>productforge-spec</code> skill).</p>
+<h2 id="승인된-명세를-바꾸는-세-단계">승인된 명세를 바꾸는 세 단계<a class="anchor" href="#승인된-명세를-바꾸는-세-단계" aria-label="이 제목 링크">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>변경 수준</th>
+<th>언제</th>
+<th>진행</th>
+</tr></thead><tbody>
+<tr><td>명세 변경 없음 (<code>none</code>)</td><td>기존 수용 기준이 이미 원하는 동작을 정의(버그)하거나, 관찰 가능한 동작이 그대로(리팩터링·의존성)</td><td>승인된 <code>Specs@&lt;sha&gt;</code>와 기존 기준을 인용해 바로 구현</td></tr>
+<tr><td>세부 수준 (<code>detail</code>)</td><td>기능 안의 동작·수용 기준이 바뀌고, 공통 약속·기능 목록·번호 구간·용어는 그대로</td><td>조정 지시를 남기고 상세 작성의 대상 기능을 지정해 주기 실행. 다시 검증할 기능은 <a class="wikilink" href="spec-loop.html">명세 루프</a>의 규칙으로 결정</td></tr>
+<tr><td>큰 그림 수준 (<code>outline</code>)</td><td>새 기능, 구조 재설계, 공통 약속·용어·번호 구간 변경</td><td>개요 수정 → 사용자 검토 → 주기</td></tr>
+</tbody></table></div>
+<h3 id="system-1의-도움과-사용자-확인">System 1의 도움과 사용자 확인<a class="anchor" href="#system-1의-도움과-사용자-확인" aria-label="이 제목 링크">#</a></h3>
+<p>분류 제안은 <code>python -m productforge.lanes classify</code>가 만듭니다. TypeSafe System One 모델 Jev(<code>jev-1.14.0</code>)에 &quot;프로그램의 목적이나 요구사항 대부분을 바꾸는가&quot;, &quot;새 요구사항이 필요한가&quot;, &quot;관찰 가능한 동작이 바뀌는가&quot;, &quot;기존 기준이 이미 정의하는가&quot;를 묻고, 모델은 확률로 답합니다. 보내는 내용은 요청 문장, 요구사항 제목, 인용한 수용 기준입니다. 호출이 실패하면 오류를 보고하고 멈춥니다. <a class="repo" href="../source/src/productforge/lanes.py.html">변경 수준 계산</a>, <a class="repo" href="../source/src/productforge/system_one.py.html">System 1 연결</a></p>
+<p>코드는 전체 목적이나 요구사항 대부분을 바꾸면 <code>outline</code>을 제안합니다. 그 조건에 해당하지 않으면 새 요구사항이 필요하거나 기존 기준에 없는 동작 변경에 <code>detail</code>을, 나머지에 <code>none</code>을 제안합니다. 출력의 <code>change_level</code>에 제안 값이 들어갑니다. <code>0.3</code>에서 <code>0.7</code> 사이(양 끝 포함)의 답을 어느 쪽으로 해석하느냐에 따라 제안이 달라지면, 가능한 가장 큰 수준과 <code>ask_user: true</code>를 반환합니다.</p>
+<p><code>ask_user</code> 값과 관계없이 <strong>사용자의 한 줄 확정</strong>을 받은 뒤 지시를 기록하거나 작업을 시작합니다. 명세가 바뀌면 GitHub에서 새 승인을 받습니다.</p>
+<h2 id="주기가-계속되거나-멈추는-규칙">주기가 계속되거나 멈추는 규칙<a class="anchor" href="#주기가-계속되거나-멈추는-규칙" aria-label="이 제목 링크">#</a></h2>
+<p>주기의 마지막에 코드가 결정합니다(<a class="repo" href="../source/src/productforge/spec_v2_workflows.py.html">spec_v2_workflows.py</a>). 수렴하지 않았고 아래 멈춤 조건도 없으면 <code>continue</code>이며, <code>blacksmith</code>가 깨어나 다음 주기를 시작합니다.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>결정</th>
+<th>조건</th>
+<th>다음 모드</th>
+</tr></thead><tbody>
+<tr><td><code>converged</code></td><td>모든 기능 통과, 통합 검토가 지금의 명세 지문(<code>digest</code>)을 통과, 제출 조건 충족</td><td><code>READY</code></td></tr>
+<tr><td><code>stop</code> / <code>outline</code></td><td>상세 작성의 큰 그림 변경 제안이나 통합 검토의 큰 그림 수준 지적</td><td><code>OUTLINE_REVIEW</code></td></tr>
+<tr><td><code>stop</code> / <code>question</code></td><td>답이 필요한 차단 질문</td><td><code>INTERVIEW</code></td></tr>
+<tr><td><code>stop</code> / <code>no_progress</code></td><td>둘째 주기 이후, 이어지는 주기들 가운데 마지막으로 검증한 주기와 비교해 새로 통과한 기능이 없고 열린 지적도 줄지 않음</td><td><code>HALTED</code></td></tr>
+<tr><td><code>stop</code> / <code>cycle_budget</code></td><td>개요 승인 한 번 아래의 주기 수가 예산(기본 3)에 도달</td><td><code>HALTED</code></td></tr>
+</tbody></table></div>
+<p>상세 작성에서 멈춘 주기도 주기 예산에 포함됩니다. 주기 예산을 늘리고 싶으면 사용자의 말을 조정 지시로 남깁니다. 조정을 반영한 주기부터 다시 셉니다.</p>
+<h2 id="보류와-재개">보류와 재개<a class="anchor" href="#보류와-재개" aria-label="이 제목 링크">#</a></h2>
 <ul>
-<li><code>large_redesign</code>: 프로그램의 전체 목적이나 요구사항 대부분을 바꾸는가?</li>
-<li><code>new_requirement</code>: 기존 요구사항이 다루지 않는 새 기능이 필요한가?</li>
-<li><code>behavior_changes</code>: 사용자가 관찰할 수 있는 동작이 바뀌는가?</li>
-<li><code>already_specified</code>: 기존 수용 기준이 요청한 동작을 이미 정의하고 있는가?</li>
-</ul></li>
-<li><strong>코드 진리표 매핑</strong>: 모델은 확률(<code>0 &lt;= p &lt;= 1</code>)만 돌려주고, 최종 경로 계산은 코드(<code>route_answers()</code>)가 맡습니다.
-<ul>
-<li><code>p &gt; 0.7</code>은 <code>yes</code>, <code>p &lt; 0.3</code>은 <code>no</code>, <code>0.3 &lt;= p &lt;= 0.7</code>은 미확정(<code>unsettled</code>)으로 읽습니다.</li>
-<li>미확정 답변이 있으면 참·거짓 모든 조합을 진리표(<code>large_redesign → 3</code>, <code>new_requirement → 2</code>, <code>not behavior_changes → 0</code>, <code>already_specified → 0</code>, 그 외 <code>1</code>)에 대입해 후보 경로 집합을 만듭니다.</li>
-<li>후보가 둘 이상이면 추측으로 좁히지 않고 가능한 경로 중 더 큰 경로(<code>max(candidates)</code>)를 제안하며 <code>ask_user: true</code>를 반환합니다. API 호출이나 검증에 실패하면 추측 경로로 대체하지 않고 종료 코드 1로 실패합니다.</li>
-</ul></li>
-</ol>
-<h3 id="사용자의-한-줄-확정과-승격">사용자의 한 줄 확정과 승격<a class="anchor" href="#사용자의-한-줄-확정과-승격" aria-label="이 제목 링크">#</a></h3>
-<ul>
-<li><code>blacksmith</code>는 제안된 경로와 한국어 사유를 사용자에게 보여 주고, <code>ask_user</code>가 <code>false</code>일 때도 항상 <strong>사용자의 명시적인 한 줄 확정</strong>(예: <code>lane 1로 진행</code>)을 기다립니다(<code>productforge-mode</code> skill).</li>
-<li>Lane 1 또는 2로 확정되면 <code>blacksmith</code>가 <code>&lt;project&gt;/changes/CR-&lt;n&gt;.md</code>(<code>lane</code>, <code>status: open</code>, <code>requirements</code>, <code>confirmed_by: user</code>, <code>## Request</code>, <code>## Lane</code>, 빈 <code>## Delta</code>)를 커밋한 뒤 해당 워크플로로 넘깁니다.</li>
-<li>경로 확정은 명세 승인이 아닙니다. 명세가 바뀌는 Lane 1~3은 모두 사람의 GitHub 승인을 다시 받아야 하며, 실행 도중 실제 범위가 경로보다 크다는 사실이 드러나면(예: Lane 0 구현 중 명세 결함 발견) 상위 경로로 승격합니다.</li>
-</ul>
-<h2 id="구현과-실제-관찰-구분">구현과 실제 관찰 구분<a class="anchor" href="#구현과-실제-관찰-구분" aria-label="이 제목 링크">#</a></h2>
-<ul>
-<li><strong>실제 관찰됨</strong>: <code>python -m productforge.lanes classify</code>로 4개 표본 요청을 TypeSafe API(<code>jev-1.14.0</code>)에 보내 경로 0·1 판정과 미확정 구간(<code>0.3–0.7</code>)에서의 상위 경로 제안·사용자 확인 요청 동작을 확인했습니다(<a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>).</li>
-<li><strong>시험 저장소에서 관찰됨</strong>: 레벨 0 라운드가 <code>levels/L0.md</code>를 남기고 모드가 <code>STEER</code>로 바뀌는 것, 경로 1 변경이 범위 밖 모순을 질문으로 남겨 <code>INTERVIEW</code>로 가는 경우와 <code>ready_for_pr</code>까지 가는 경우를 확인했습니다(<a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>). 이때 사용자 확인은 시험용 사본에서 오케스트레이터가 대신했습니다.</li>
-<li><strong>아직 실행하지 않음</strong>: Opus 대화 창에서 사용자가 실제로 방향을 지시하는 <code>STEER</code> 대화와, 실제 프로젝트에서 레벨 0→1→2를 끝까지 진행해 명세 PR을 여는 흐름(<a class="wikilink" href="status.html">현재 상태</a>).</li>
+<li>프로젝트는 <strong>한 번에 하나</strong>만 진행합니다. 다른 프로젝트의 주기를 뒤에서 돌리지 않습니다.</li>
+<li>전환은 실행 중인 워크플로가 없을 때만 합니다. 실행 중이면 기다리거나 사용자가 명시적으로 중단하도록 제안합니다.</li>
+<li><strong>보류</strong>: 보류 지시를 기록하고 <code>STATUS.md</code>의 재개 지점을 갱신한 뒤, 새 대화(<code>/new</code>, <code>/clear</code>)를 열도록 안내합니다.</li>
+<li><strong>재개</strong>: 파일과 <code>STATUS.md</code>를 읽고, 확인을 받아 재개 지시를 남긴 뒤 모드를 다시 파생합니다.</li>
 </ul>
 <h2 id="구현-근거">구현 근거<a class="anchor" href="#구현-근거" aria-label="이 제목 링크">#</a></h2>
 <ul>
-<li>모드 파생과 레코드 파서: <a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <a class="repo" href="../source/src/productforge/gate.py.html">gate.py</a></li>
-<li>변경 경로 분류와 System 1 클라이언트: <a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>, <a class="repo" href="../source/src/productforge/system_one.py.html">system_one.py</a>, <a class="repo" href="../source/src/productforge/acceptance.py.html">acceptance.py</a></li>
-<li>Manager 절차 스킬: <code>productforge-mode</code> skill, <code>productforge-interview</code> skill, <code>productforge-spec</code> skill, <code>spec-git</code> skill</li>
-<li>설계 계약과 관찰 기록: <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a></li>
+<li>모드 파생: <a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, 기록 형식: <a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a></li>
+<li>변경 수준 제안: <a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>, <a class="repo" href="../source/src/productforge/system_one.py.html">system_one.py</a></li>
+<li>관리자 규칙: <a class="repo" href="../source/hermes/blacksmith/SOUL.md.html">hermes/blacksmith/SOUL.md</a>, <code>productforge-mode</code>·<code>productforge-interview</code>·<code>productforge-spec</code> skill, <code>spec-git</code> skill</li>
+<li>계약: <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>. 실제 실행 여부는 <a class="wikilink" href="status.html">현재 상태</a></li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="redesign.html">개편 계획</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>9d6ec6b572e6b327</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>a0ccf590b0ef4704</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

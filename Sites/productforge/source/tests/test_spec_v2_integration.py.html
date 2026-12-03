@@ -1,0 +1,797 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>tests/test_spec_v2_integration.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>tests/test_spec_v2_integration.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>282aa0d80c9bb039e465c40e06921c49ead5eda5bc6b08b0b1bae8debba76f20</code></p><pre><code>&quot;&quot;&quot;End-to-end revision 2 integration: real records, gate, STATUS, modes, Git, Worker and templates.
+
+Only the provider panes and Discord delivery are fake. The real `run_interactive_node`
+drives an in-memory hc pane that writes spec files and JSON results, so result schemas,
+the executor registry and the corrective prompt stay in the loop. Owner records are
+written the way `spec-git` step 2 does: records, `specs check`, STATUS, explicit commit.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+import operationkit
+import pytest
+import pytest_asyncio
+from temporalio import activity
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import WorkflowEnvironment
+
+import productforge
+import productforge.config as pf_config
+import productforge.gate as gate
+import productforge.modes as modes
+import productforge.spec_v2_activities as v2_activities
+import productforge.specs as specs
+import productforge.worker as pf_worker
+from productforge.hc_client import run_interactive_node
+from productforge.models import NotifyInput, SpecCycleInput, SpecOutlineInput
+from productforge.notice_templates import is_muted, load_templates, render, template_keys
+from productforge.spec_v2_workflows import SpecCycleWorkflow, SpecOutlineWorkflow
+
+PROJECT = &quot;demo&quot;
+FEATURES = {&quot;auth&quot;: (100, &quot;로그인&quot;), &quot;search&quot;: (200, &quot;검색&quot;)}
+# One event loop for the shared time-skipping server, the Worker fixture and the tests.
+pytestmark = pytest.mark.asyncio(loop_scope=&quot;module&quot;)
+DRAFT_PR = {&quot;state&quot;: &quot;open&quot;, &quot;draft&quot;: True, &quot;approved&quot;: False}
+# Template keys that only revision 2 events use; `default` and revision 1 keys never match.
+REVISION_2_KEY = re.compile(
+    r&quot;\A(?:outline|outline_check|outline_done|detail|feature_start|merge|integrated_review|&quot;
+    r&quot;cycle_done|feature_done|fix|feature\.[a-z_]+|cycle\.readiness_gate)\.&quot;
+)
+
+
+def _git(cwd: Path, *args: str) -&gt; str:
+    return subprocess.run(
+        [&quot;git&quot;, &quot;-C&quot;, str(cwd), *args], check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def _cli(module: str, *args: str) -&gt; str:
+    &quot;&quot;&quot;Run a ProductForge CLI from the same sources as this test.&quot;&quot;&quot;
+    sources = [str(Path(package.__file__).resolve().parents[1]) for package in (productforge, operationkit)]
+    done = subprocess.run(
+        [sys.executable, &quot;-m&quot;, module, *args], capture_output=True, text=True,
+        env={**os.environ, &quot;PYTHONPATH&quot;: os.pathsep.join(sources), &quot;PYTHONDONTWRITEBYTECODE&quot;: &quot;1&quot;},
+    )
+    assert done.returncode == 0, f&quot;{module} {args} exited {done.returncode}: {done.stderr}&quot;
+    return done.stdout
+
+
+# --- Provider documents in the impl.md section 1 formats --------------------------
+
+
+def _index_text() -&gt; str:
+    rows = &quot;\n&quot;.join(
+        f&quot;| `{fid}` | [features/{fid}.md](features/{fid}.md) | REQ-{low}..REQ-{low + 99} | {name} 기능 |&quot;
+        for fid, (low, name) in FEATURES.items()
+    )
+    return (
+        &quot;# 데모 서비스\n\n용어는 [용어집](ontology.md)을 따릅니다.\n\n## 기능 지도\n\n&quot;
+        &quot;| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n&quot;
+        f&quot;{rows}\n\n## 공유 계약\n\n- 모든 기능은 같은 오류 형식을 씁니다.\n&quot;
+    )
+
+
+def _ontology_text() -&gt; str:
+    return &quot;# 용어집\n\n## 용어\n\n- 사용자(user): 서비스를 쓰는 사람\n\n## 관계\n\n- 사용자는 로그인한 뒤 검색합니다.\n&quot;
+
+
+def _skeleton_text(fid: str) -&gt; str:
+    low, name = FEATURES[fid]
+    return f&quot;# {name}\n\n[용어집](../ontology.md)\n\n## REQ-{low}: {name} 기본 흐름\n\n{name}을 할 수 있습니다.\n&quot;
+
+
+def _detail_text(fid: str, cycle: int) -&gt; str:
+    low, _ = FEATURES[fid]
+    return (
+        _skeleton_text(fid)
+        + f&quot;\n- AC-{low}-1: 올바른 입력이면 성공합니다. (사이클 {cycle})\n&quot;
+        + &quot;  - Verify: `make check` 명령이 0으로 끝납니다.\n&quot;
+    )
+
+
+def _finding(requirement: str, text: str, severity: str = &quot;high&quot;) -&gt; dict[str, str]:
+    return {&quot;severity&quot;: severity, &quot;requirement&quot;: requirement, &quot;text&quot;: text}
+
+
+class Providers:
+    &quot;&quot;&quot;Scripted provider panes: each call writes real files and one JSON result.&quot;&quot;&quot;
+
+    def __init__(self, hc_cls: type) -&gt; None:
+        self.hc_cls = hc_cls
+        self.calls: list[dict[str, Any]] = []
+        self.corrections: list[str] = []
+        # Nodes whose default provider reports without editing any file.
+        self.idle: set[str] = set()
+        # Overrides keyed by &quot;&lt;node&gt;&quot; or &quot;&lt;node&gt;:&lt;feature&gt;&quot;; each returns result fields.
+        self.script: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+
+    async def run(self, role: str, node: str, prompt: str, result_path: Path, **kwargs: Any) -&gt; dict[str, Any]:
+        cwd = Path(kwargs[&quot;cwd&quot;])
+        workflow_id = kwargs[&quot;workflow_id&quot;]
+        feature = workflow_id.rsplit(&quot;-f-&quot;, 1)[1] if &quot;-f-&quot; in workflow_id else &quot;&quot;
+        call = {
+            &quot;role&quot;: role, &quot;node&quot;: node, &quot;prompt&quot;: prompt, &quot;cwd&quot;: cwd, &quot;feature&quot;: feature,
+            &quot;workflow_id&quot;: workflow_id, &quot;round&quot;: kwargs[&quot;round_num&quot;],
+            &quot;digest&quot;: kwargs.get(&quot;expected_digest&quot;), &quot;turn&quot;: 0,
+        }
+        self.calls.append(call)
+
+        def on_send(_hc: Any, _pane: str, text: str) -&gt; None:
+            call[&quot;turn&quot;] += 1
+            if call[&quot;turn&quot;] &gt; 1:
+                self.corrections.append(text)
+            result = self._result(call)
+            Path(result_path).write_text(json.dumps(result, ensure_ascii=False), encoding=&quot;utf-8&quot;)
+
+        pane = self.hc_cls(boot_status={&quot;app&quot;: &quot;fake&quot;, &quot;state&quot;: &quot;idle&quot;}, on_send=on_send)
+        assert kwargs.pop(&quot;hc&quot;, None) is None
+        return await run_interactive_node(
+            role, node, prompt, result_path, hc=pane, trust_settle_delay=0, **kwargs,
+        )
+
+    def of(self, node: str, *, feature: str = &quot;&quot;, workflow_id: str = &quot;&quot;) -&gt; list[dict[str, Any]]:
+        return [
+            call for call in self.calls
+            if call[&quot;node&quot;] == node
+            and (not feature or call[&quot;feature&quot;] == feature)
+            and (not workflow_id or call[&quot;workflow_id&quot;].startswith(workflow_id))
+        ]
+
+    def _result(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        base = call[&quot;node&quot;].split(&quot;-&quot;, 1)[0]
+        keys = [f&quot;{call[&#x27;node&#x27;]}:{call[&#x27;feature&#x27;]}&quot;, f&quot;{base}:{call[&#x27;feature&#x27;]}&quot;, call[&quot;node&quot;], base]
+        override = next((self.script[key] for key in keys if key in self.script), None)
+        default = getattr(self, f&quot;_{base}&quot;)(call)
+        return {**default, **(override(call) if override else {})}
+
+    def _outline(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        spec = call[&quot;cwd&quot;] / PROJECT / &quot;spec&quot;
+        (spec / &quot;features&quot;).mkdir(parents=True, exist_ok=True)
+        documents = {&quot;index.md&quot;: _index_text(), &quot;ontology.md&quot;: _ontology_text()}
+        documents.update({f&quot;features/{fid}.md&quot;: _skeleton_text(fid) for fid in FEATURES})
+        for name, text in documents.items():
+            if not (spec / name).exists():
+                (spec / name).write_text(text, encoding=&quot;utf-8&quot;)
+        directives = re.findall(r&quot;^- (D-\d+/D\d+):&quot;, call[&quot;prompt&quot;], re.MULTILINE)
+        return {
+            &quot;summary&quot;: &quot;두 기능의 개요를 정리했습니다.&quot;,
+            &quot;files&quot;: [f&quot;{PROJECT}/spec/{name}&quot; for name in documents],
+            &quot;needs_human&quot;: False,
+            &quot;questions&quot;: [],
+            &quot;directives_applied&quot;: [{&quot;directive&quot;: item, &quot;applied&quot;: True, &quot;note&quot;: &quot;반영함&quot;} for item in directives],
+            &quot;proposals&quot;: [],
+        }
+
+    def _detail(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        files = []
+        assigned = [] if &quot;detail&quot; in self.idle else re.findall(r&quot;^- `([a-z-]+)` -&gt; &quot;, call[&quot;prompt&quot;], re.MULTILINE)
+        for fid in assigned:
+            path = call[&quot;cwd&quot;] / PROJECT / &quot;spec&quot; / &quot;features&quot; / f&quot;{fid}.md&quot;
+            text = path.read_text(encoding=&quot;utf-8&quot;)
+            # First detail adds criteria; later ones touch only features named by the inputs.
+            if &quot;AC-&quot; not in text:
+                path.write_text(_detail_text(fid, call[&quot;round&quot;]), encoding=&quot;utf-8&quot;)
+                files.append(f&quot;{PROJECT}/spec/features/{fid}.md&quot;)
+            elif f&#x27;&quot;feature&quot;: &quot;{fid}&quot;&#x27; in call[&quot;prompt&quot;] or f&quot;{fid} 조정&quot; in call[&quot;prompt&quot;]:
+                path.write_text(text + f&quot;\n사이클 {call[&#x27;round&#x27;]}에서 보완했습니다.\n&quot;, encoding=&quot;utf-8&quot;)
+                files.append(f&quot;{PROJECT}/spec/features/{fid}.md&quot;)
+        return {
+            &quot;summary&quot;: &quot;기능별 인수 기준을 작성했습니다.&quot;, &quot;files&quot;: files,
+            &quot;needs_human&quot;: False, &quot;questions&quot;: [], &quot;outline_proposals&quot;: [],
+        }
+
+    def _feature_issues(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        return {&quot;summary&quot;: &quot;눈에 띄는 문제를 정리했습니다.&quot;, &quot;issues&quot;: []}
+
+    def _edit_feature(self, call: dict[str, Any]) -&gt; list[str]:
+        relative = f&quot;{PROJECT}/spec/features/{call[&#x27;feature&#x27;]}.md&quot;
+        path = call[&quot;cwd&quot;] / relative
+        path.write_text(
+            path.read_text(encoding=&quot;utf-8&quot;) + f&quot;\n{call[&#x27;workflow_id&#x27;]} {call[&#x27;node&#x27;]} {call[&#x27;round&#x27;]} 수정\n&quot;,
+            encoding=&quot;utf-8&quot;,
+        )
+        return [relative]
+
+    def _feature_revise(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        return {
+            &quot;summary&quot;: &quot;기능 문서를 다듬었습니다.&quot;, &quot;files&quot;: self._edit_feature(call),
+            &quot;addressed&quot;: [], &quot;needs_human&quot;: False, &quot;questions&quot;: [],
+        }
+
+    def _fix(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        return {
+            &quot;summary&quot;: &quot;검토 지적을 반영했습니다.&quot;, &quot;files&quot;: self._edit_feature(call),
+            &quot;addressed&quot;: [&quot;검토 지적&quot;], &quot;needs_human&quot;: False, &quot;questions&quot;: [],
+        }
+
+    def _feature_review(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        return {
+            &quot;summary&quot;: &quot;기능 검토를 통과했습니다.&quot;, &quot;verdict&quot;: &quot;pass&quot;, &quot;findings&quot;: [],
+            &quot;needs_human&quot;: False, &quot;questions&quot;: [],
+        }
+
+    def _integrated_review(self, call: dict[str, Any]) -&gt; dict[str, Any]:
+        return {
+            &quot;summary&quot;: &quot;통합 명세가 의도를 충족합니다.&quot;, &quot;verdict&quot;: &quot;pass&quot;,
+            &quot;digest&quot;: call[&quot;digest&quot;], &quot;findings&quot;: [],
+        }
+
+
+class Notices:
+    &quot;&quot;&quot;Fake delivery: records every NotifyInput and renders it with the real templates.&quot;&quot;&quot;
+
+    def __init__(self) -&gt; None:
+        self.interrupt_after_detail: int | None = None
+        self.inputs: list[NotifyInput] = []
+        self.rendered: list[tuple[NotifyInput, str | None, str]] = []
+
+        @activity.defn(name=&quot;notify&quot;)
+        async def fake_notify(notice: NotifyInput) -&gt; dict[str, Any]:
+            templates = load_templates()[&quot;templates&quot;]
+            key = next((key for key in template_keys(notice) if key in templates), None)
+            self.inputs.append(notice)
+            self.rendered.append((notice, key, render(notice)))
+            if notice.node == &quot;detail&quot; and notice.phase == &quot;end&quot; and notice.round == self.interrupt_after_detail:
+                raise ApplicationError(&quot;interrupted after Detail commit&quot;, non_retryable=True)
+            return {&quot;notice_id&quot;: notice.notice_id, &quot;outcome&quot;: &quot;delivered&quot;}
+
+        self.activity = fake_notify
+
+    def assert_revision_2(self) -&gt; None:
+        assert self.rendered, &quot;no notice was emitted&quot;
+        for notice, key, text in self.rendered:
+            event = f&quot;{notice.node}.{notice.phase}.{notice.status}&quot;
+            assert key is not None and REVISION_2_KEY.match(key), f&quot;{event} resolved to {key!r}&quot;
+            assert text.strip() and &quot;${&quot; not in text, f&quot;{event} rendered badly: {text!r}&quot;
+            assert PROJECT in text, f&quot;{event} lost the project: {text!r}&quot;
+            if notice.phase == &quot;start&quot;:
+                assert is_muted(notice), f&quot;{event} should be muted&quot;
+        identifiers = [notice.notice_id for notice in self.inputs]
+        assert len(set(identifiers)) == len(identifiers), &quot;notice ids repeat&quot;
+
+
+class Specs:
+    &quot;&quot;&quot;A Specs repository with the persistent project branch checkout spec-git creates.&quot;&quot;&quot;
+
+    def __init__(self, root: Path, env: WorkflowEnvironment, task_queue: str) -&gt; None:
+        self.root = root
+        self.env = env
+        self.task_queue = task_queue
+        self.repo = root / &quot;Vaults&quot; / &quot;Specs&quot;
+        self.repo.mkdir(parents=True)
+        _git(self.repo, &quot;init&quot;, &quot;-b&quot;, &quot;main&quot;)
+        _git(self.repo, &quot;config&quot;, &quot;user.name&quot;, &quot;Test Author&quot;)
+        _git(self.repo, &quot;config&quot;, &quot;user.email&quot;, &quot;test@example.invalid&quot;)
+        _git(self.repo, &quot;config&quot;, &quot;commit.gpgsign&quot;, &quot;false&quot;)
+        (self.repo / &quot;AGENTS.md&quot;).write_text(&quot;# Specs\n&quot;, encoding=&quot;utf-8&quot;)
+        (self.repo / &quot;README.md&quot;).write_text(&quot;# 명세 저장소\n&quot;, encoding=&quot;utf-8&quot;)
+        _git(self.repo, &quot;add&quot;, &quot;--&quot;, &quot;AGENTS.md&quot;, &quot;README.md&quot;)
+        _git(self.repo, &quot;commit&quot;, &quot;-m&quot;, &quot;init main&quot;)
+        _git(self.repo, &quot;branch&quot;, PROJECT, &quot;main&quot;)
+        self.wt = root / &quot;Tmp&quot; / &quot;worktrees&quot; / &quot;Vaults&quot; / &quot;Specs&quot; / PROJECT
+        _git(self.repo, &quot;worktree&quot;, &quot;add&quot;, str(self.wt), PROJECT)
+        self.project = self.wt / PROJECT
+        self.project.mkdir()
+        self.commit_records({
+            &quot;brief.md&quot;: &quot;# 데모 브리프\n\n## 사용자 원문\n로그인과 검색이 필요해요.\n\n## 합의된 요약\n&quot;
+                        &quot;로그인한 사용자가 검색합니다.\n\n## 범위 밖\n결제\n\n## 열린 질문\n없음\n\n&quot;
+                        &quot;## 대화 재개 지점\n개요 작성 전\n&quot;,
+        })
+
+    # Owner records (blacksmith), as spec-git step 2.
+    def commit_records(self, files: dict[str, str]) -&gt; None:
+        for name, text in files.items():
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding=&quot;utf-8&quot;)
+        _cli(&quot;productforge.specs&quot;, &quot;check&quot;, str(self.project))
+        _cli(
+            &quot;productforge.status&quot;, &quot;render&quot;, &quot;--specs&quot;, str(self.wt), &quot;--project&quot;, PROJECT,
+            &quot;--source-commit&quot;, self.head(), &quot;--observed-at&quot;, &quot;2026-12-04T00:00:00Z&quot;, &quot;--write&quot;,
+        )
+        paths = [f&quot;{PROJECT}/{name}&quot; for name in [*files, &quot;STATUS.md&quot;]]
+        _git(self.wt, &quot;add&quot;, &quot;--&quot;, *paths)
+        _git(self.wt, &quot;commit&quot;, &quot;-m&quot;, f&quot;docs({PROJECT}): owner records&quot;)
+        self.assert_clean()
+
+    def direction(self, kind: str, status: str, words: str, directives: tuple[str, ...] = ()) -&gt; str:
+        number = int(_cli(&quot;productforge.specs&quot;, &quot;next&quot;, str(self.project), &quot;D&quot;))
+        body = &quot;&quot;.join(f&quot;- D{index}: {text}\n&quot; for index, text in enumerate(directives, 1))
+        self.commit_records({
+            f&quot;directions/D-{number}.md&quot;: f&quot;---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\n&quot;
+                                         f&quot;date: 2026-12-04T00:{number:02d}:00Z\n---\n&quot;
+                                         f&quot;## User words\n{words}\n\n## Directives\n{body}&quot;,
+        })
+        return f&quot;D-{number}&quot;
+
+    def answer(self, question: str, answer: str) -&gt; None:
+        path = self.project / &quot;questions&quot; / f&quot;{question}.md&quot;
+        text = path.read_text(encoding=&quot;utf-8&quot;)
+        text = text.replace(&quot;status: open&quot;, &quot;status: answered&quot;).replace(&quot;answer: null&quot;, f&quot;answer: {answer}&quot;)
+        number = int(_cli(&quot;productforge.specs&quot;, &quot;next&quot;, str(self.project), &quot;ADR&quot;))
+        self.commit_records({
+            f&quot;questions/{question}.md&quot;: text,
+            f&quot;decisions/ADR-{number}.md&quot;: f&quot;---\nstatus: accepted\ncontext: 질문에 답함\ndecision: {answer}\n&quot;
+                                          f&quot;consequences: 명세에 반영\nsource_question: questions/{question}.md\n&quot;
+                                          f&quot;---\n# ADR-{number}: 사용자 결정\n&quot;,
+        })
+
+    def head(self) -&gt; str:
+        return _git(self.wt, &quot;rev-parse&quot;, &quot;HEAD&quot;)
+
+    def assert_clean(self) -&gt; None:
+        assert _git(self.wt, &quot;status&quot;, &quot;--porcelain&quot;, &quot;-uall&quot;) == &quot;&quot;
+
+    def mode(self, spec_pr: dict | None = None) -&gt; dict:
+        return modes.derive_mode(self.wt, PROJECT, spec_pr=spec_pr)
+
+    def cycles(self) -&gt; list[dict]:
+        return specs.parse_cycles(self.project)
+
+    async def outline(self, round_num: int = 1, directions: tuple[str, ...] = ()) -&gt; dict[str, Any]:
+        result = await self.env.client.execute_workflow(
+            SpecOutlineWorkflow.run,
+            SpecOutlineInput(project=PROJECT, worktree=str(self.wt), round=round_num, directions=list(directions)),
+            id=f&quot;{self.task_queue}-outline-{round_num}&quot;,
+            task_queue=self.task_queue,
+        )
+        self.assert_clean()
+        _cli(&quot;productforge.specs&quot;, &quot;check&quot;, str(self.project))
+        return result
+
+    async def cycle(self, number: int, **overrides: Any) -&gt; dict[str, Any]:
+        &quot;&quot;&quot;Start a cycle with the inputs the Manager takes from the derived mode.&quot;&quot;&quot;
+        mode = self.mode()
+        assert mode[&quot;mode&quot;] == &quot;CYCLE&quot;, mode
+        params = SpecCycleInput(
+            project=PROJECT, worktree=str(self.wt), specs_repo=str(self.repo), cycle=number,
+            outline_approval=mode[&quot;outline_approval&quot;], adjustments=mode[&quot;queued_adjustments&quot;],
+        )
+        for name, value in overrides.items():
+            setattr(params, name, value)
+        result = await self.env.client.execute_workflow(
+            SpecCycleWorkflow.run, params,
+            id=f&quot;{self.task_queue}-cycle-{number}&quot;, task_queue=self.task_queue,
+        )
+        self.assert_clean()
+        _cli(&quot;productforge.specs&quot;, &quot;check&quot;, str(self.project))
+        record = self.cycles()[-1]
+        assert record[&quot;cycle&quot;] == number
+        assert {key: value for key, value in record.items() if key not in (&quot;date&quot;, &quot;digest&quot;)} == {
+            key: value for key, value in result.items() if key != &quot;commit&quot;
+        }
+        assert result[&quot;commit&quot;] == self.head()
+        return result
+
+    async def approved_outline(self) -&gt; str:
+        assert (await self.outline())[&quot;status&quot;] == &quot;outlined&quot;
+        return self.direction(&quot;outline_approve&quot;, &quot;confirmed&quot;, &quot;이 개요로 진행해 주세요.&quot;)
+
+
+@pytest_asyncio.fixture(scope=&quot;module&quot;)
+async def temporal_env():
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        yield env
+
+
+@pytest_asyncio.fixture
+async def harness(
+    temporal_env: WorkflowEnvironment,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_hc_cls: type,
+    caplog: pytest.LogCaptureFixture,
+    request: pytest.FixtureRequest,
+):
+    providers = Providers(fake_hc_cls)
+    notices = Notices()
+    # Run records and prompts go to the temporary root, never the checkout&#x27;s States/.
+    monkeypatch.setattr(pf_config, &quot;repo_root&quot;, lambda: tmp_path)
+    monkeypatch.setattr(v2_activities, &quot;run_interactive_node&quot;, providers.run)
+    monkeypatch.setattr(pf_worker, &quot;notify_activity&quot;, notices.activity)
+    task_queue = &quot;tq-int-&quot; + re.sub(r&quot;[^a-z0-9]+&quot;, &quot;-&quot;, request.node.name.lower()).strip(&quot;-&quot;)[:60]
+    caplog.set_level(logging.WARNING, logger=&quot;productforge.notice_templates&quot;)
+    async with pf_worker.create_worker(temporal_env.client, task_queue=task_queue):
+        yield Specs(tmp_path, temporal_env, task_queue), providers, notices
+    notices.assert_revision_2()
+    fallbacks = [
+        record.getMessage()
+        for phase in (&quot;setup&quot;, &quot;call&quot;)
+        for record in caplog.get_records(phase)
+        if record.name == &quot;productforge.notice_templates&quot;
+    ]
+    assert fallbacks == []
+
+
+# --- (a) + (b): first outline, then a converging cycle ------------------------------
+
+
+async def test_first_outline_then_converged_cycle_reaches_ready_with_draft_pr(harness) -&gt; None:
+    repo, providers, notices = harness
+    assert repo.mode()[&quot;mode&quot;] == &quot;INTAKE&quot;
+
+    outline = await repo.outline()
+
+    assert outline[&quot;status&quot;] == &quot;outlined&quot; and outline[&quot;failures&quot;] == [] and outline[&quot;questions&quot;] == []
+    assert outline[&quot;commit&quot;] == repo.head()
+    assert specs.outline_check(repo.project) == []
+    assert _git(repo.wt, &quot;ls-files&quot;, f&quot;{PROJECT}/STATUS.md&quot;) == f&quot;{PROJECT}/STATUS.md&quot;
+    status = (repo.project / &quot;STATUS.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+    assert &quot;`OUTLINE_REVIEW`&quot; in status and &quot;`auth`&quot; in status and &quot;`search`&quot; in status
+    assert _cli(&quot;productforge.specs&quot;, &quot;check&quot;, str(repo.project)).strip() == &quot;OK&quot;
+    mode = repo.mode(DRAFT_PR)
+    assert (mode[&quot;mode&quot;], mode[&quot;next_action&quot;]) == (&quot;OUTLINE_REVIEW&quot;, &quot;outline_review&quot;)
+
+    approval = repo.direction(&quot;outline_approve&quot;, &quot;confirmed&quot;, &quot;이 개요로 진행해 주세요.&quot;)
+    result = await repo.cycle(1)
+
+    assert result[&quot;outline_approval&quot;] == approval
+    assert {fid: item[&quot;result&quot;] for fid, item in result[&quot;features&quot;].items()} == {&quot;auth&quot;: &quot;pass&quot;, &quot;search&quot;: &quot;pass&quot;}
+    assert result[&quot;merged&quot;] == [&quot;auth&quot;, &quot;search&quot;]
+    assert result[&quot;integrated&quot;] == {&quot;verdict&quot;: &quot;pass&quot;, &quot;digest&quot;: gate.spec_digest(repo.project), &quot;findings&quot;: []}
+    assert result[&quot;gate&quot;] == {&quot;ready&quot;: True, &quot;failures&quot;: []}
+    assert (result[&quot;decision&quot;], result[&quot;stop_reason&quot;]) == (&quot;converged&quot;, &quot;&quot;)
+    for fid in FEATURES:
+        branch = f&quot;wt/{PROJECT}/{fid}-c1&quot;
+        _git(repo.wt, &quot;merge-base&quot;, &quot;--is-ancestor&quot;, branch, &quot;HEAD&quot;)
+        assert (repo.root / &quot;Tmp&quot; / &quot;worktrees&quot; / &quot;Vaults&quot; / &quot;Specs&quot; / branch).is_dir()
+        assert f&quot;-f-{fid} feature_revise 1 수정&quot; in (repo.project / &quot;spec&quot; / &quot;features&quot; / f&quot;{fid}.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+    parsed = specs.parse_cycles(repo.project)
+    assert [item[&quot;cycle&quot;] for item in parsed] == [1]
+    assert parsed[0][&quot;digest&quot;] == gate.spec_digest(repo.project)
+    mode = repo.mode(DRAFT_PR)
+    assert (mode[&quot;mode&quot;], mode[&quot;next_action&quot;]) == (&quot;READY&quot;, &quot;mark_ready&quot;)
+    assert &quot;`READY`&quot; in (repo.project / &quot;STATUS.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+    assert repo.mode({&quot;state&quot;: &quot;open&quot;, &quot;draft&quot;: False, &quot;approved&quot;: False})[&quot;mode&quot;] == &quot;PENDING&quot;
+    assert {call[&quot;role&quot;] for call in providers.calls} == {
+        &quot;spec_draft_full&quot;, &quot;spec_issue_finder&quot;, &quot;spec_draft_detail&quot;, &quot;spec_issue_review&quot;, &quot;spec_macro_review&quot;,
+    }
+    assert providers.corrections == []
+    assert notices.inputs[-1].status == &quot;converged&quot;
+
+
+# --- (c): exhausted feature is kept out and carried into the next cycle ----------------
+
+
+async def test_exhausted_feature_is_not_merged_and_its_findings_reach_cycle_2(harness) -&gt; None:
+    repo, providers, notices = harness
+    await repo.approved_outline()
+    review_text = &quot;검색 결과가 없을 때의 기준이 없습니다.&quot;
+    integrated_text = &quot;검색 기능이 로그인 흐름과 이어지지 않습니다.&quot;
+    providers.script[&quot;feature_review:search&quot;] = lambda call: {
+        &quot;summary&quot;: &quot;검색 기준이 아직 부족합니다.&quot;, &quot;verdict&quot;: &quot;fail&quot;,
+        &quot;findings&quot;: [_finding(&quot;REQ-200&quot;, f&quot;{review_text} ({call[&#x27;round&#x27;]}번째)&quot;)],
+    }
+    providers.script[&quot;integrated_review&quot;] = lambda call: {
+        &quot;summary&quot;: &quot;검색 보완이 더 필요합니다.&quot;, &quot;verdict&quot;: &quot;fail&quot;,
+        &quot;findings&quot;: [{**_finding(&quot;REQ-200&quot;, integrated_text), &quot;level&quot;: &quot;detail&quot;, &quot;feature&quot;: &quot;search&quot;}],
+    }
+
+    first = await repo.cycle(1)
+
+    assert first[&quot;features&quot;][&quot;search&quot;][&quot;result&quot;] == &quot;budget_exhausted&quot;
+    assert first[&quot;features&quot;][&quot;search&quot;][&quot;reviews&quot;] == 5
+    assert len(providers.of(&quot;feature_review&quot;, feature=&quot;search&quot;)) == 5
+    assert len(providers.of(&quot;fix&quot;, feature=&quot;search&quot;)) == 4
+    assert first[&quot;merged&quot;] == [&quot;auth&quot;]
+    assert (first[&quot;decision&quot;], first[&quot;stop_reason&quot;]) == (&quot;continue&quot;, &quot;&quot;)
+    kept = first[&quot;features&quot;][&quot;search&quot;][&quot;branch&quot;]
+    assert kept == f&quot;wt/{PROJECT}/search-c1&quot;
+    assert _git(repo.repo, &quot;rev-parse&quot;, kept) == first[&quot;features&quot;][&quot;search&quot;][&quot;commit&quot;]
+    assert (repo.root / &quot;Tmp&quot; / &quot;worktrees&quot; / &quot;Vaults&quot; / &quot;Specs&quot; / kept).is_dir()
+    assert &quot;수정&quot; not in (repo.project / &quot;spec&quot; / &quot;features&quot; / &quot;search.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+    assert repo.mode(DRAFT_PR)[&quot;mode&quot;] == &quot;CYCLE&quot;
+
+    providers.script.clear()
+    second = await repo.cycle(2)
+
+    detail_prompt = providers.of(&quot;detail&quot;, workflow_id=second[&quot;workflow_id&quot;])[0][&quot;prompt&quot;]
+    assert f&quot;{review_text} (5번째)&quot; in detail_prompt and integrated_text in detail_prompt
+    finder_prompt = providers.of(&quot;feature_issues&quot;, feature=&quot;search&quot;, workflow_id=second[&quot;workflow_id&quot;])[0][&quot;prompt&quot;]
+    assert f&quot;{review_text} (5번째)&quot; in finder_prompt
+    assert second[&quot;inputs&quot;][&quot;carried_from&quot;] == &quot;C-1&quot;
+    assert {item[&quot;text&quot;] for item in second[&quot;inputs&quot;][&quot;findings&quot;]} == {f&quot;{review_text} (5번째)&quot;, integrated_text}
+    assert second[&quot;features&quot;][&quot;search&quot;][&quot;result&quot;] == &quot;pass&quot;
+    assert second[&quot;features&quot;][&quot;search&quot;][&quot;branch&quot;] == f&quot;wt/{PROJECT}/search-c2&quot;
+    assert &quot;search&quot; in second[&quot;merged&quot;]
+    assert (second[&quot;decision&quot;], second[&quot;gate&quot;]) == (&quot;converged&quot;, {&quot;ready&quot;: True, &quot;failures&quot;: []})
+    assert [item[&quot;cycle&quot;] for item in repo.cycles()] == [1, 2]
+    assert repo.mode(DRAFT_PR)[&quot;mode&quot;] == &quot;READY&quot;
+    assert any(n.status == &quot;budget_exhausted&quot; and n.thread == &quot;search&quot; for n in notices.inputs)
+
+
+# --- (d): a queued adjustment is consumed and marked applied --------------------------
+
+
+async def test_queued_adjustment_after_convergence_is_consumed_and_applied(harness) -&gt; None:
+    repo, providers, _ = harness
+    await repo.approved_outline()
+    assert (await repo.cycle(1))[&quot;decision&quot;] == &quot;converged&quot;
+
+    adjust = repo.direction(&quot;adjust&quot;, &quot;queued&quot;, &quot;검색에 빈 입력 처리를 넣어 주세요.&quot;, (&quot;search 조정: 빈 입력 기준 추가&quot;,))
+    mode = repo.mode(DRAFT_PR)
+    assert (mode[&quot;mode&quot;], mode[&quot;queued_adjustments&quot;]) == (&quot;CYCLE&quot;, [adjust])
+    assert adjust in (repo.project / &quot;STATUS.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+
+    result = await repo.cycle(2)
+
+    prompt = providers.of(&quot;detail&quot;, workflow_id=result[&quot;workflow_id&quot;])[0][&quot;prompt&quot;]
+    assert f&quot;{adjust}/D1: search 조정: 빈 입력 기준 추가&quot; in prompt
+    assert result[&quot;inputs&quot;][&quot;adjustments&quot;] == [adjust]
+    assert result[&quot;detail&quot;][&quot;changed_features&quot;] == [&quot;search&quot;]
+    assert list(result[&quot;features&quot;]) == [&quot;search&quot;]
+    assert result[&quot;decision&quot;] == &quot;converged&quot;
+    directions = {item[&quot;id&quot;]: item[&quot;status&quot;] for item in specs.parse_directions(repo.project)}
+    assert directions[adjust] == &quot;applied&quot;
+    mode = repo.mode(DRAFT_PR)
+    assert (mode[&quot;mode&quot;], mode[&quot;queued_adjustments&quot;]) == (&quot;READY&quot;, [])
+
+
+# --- (e): an outline-level integrated finding returns to outline review --------------
+
+
+async def test_outline_level_integrated_finding_stops_and_returns_to_outline_review(harness) -&gt; None:
+    repo, providers, notices = harness
+    await repo.approved_outline()
+    providers.script[&quot;integrated_review&quot;] = lambda call: {
+        &quot;summary&quot;: &quot;공유 계약을 개요에서 다시 정해야 합니다.&quot;, &quot;verdict&quot;: &quot;fail&quot;,
+        &quot;findings&quot;: [{**_finding(&quot;none&quot;, &quot;두 기능의 세션 계약이 없습니다.&quot;), &quot;level&quot;: &quot;outline&quot;, &quot;feature&quot;: &quot;&quot;}],
+    }
+
+    result = await repo.cycle(1)
+
+    assert (result[&quot;decision&quot;], result[&quot;stop_reason&quot;]) == (&quot;stop&quot;, &quot;outline&quot;)
+    mode = repo.mode(DRAFT_PR)
+    assert (mode[&quot;mode&quot;], mode[&quot;next_action&quot;]) == (&quot;OUTLINE_REVIEW&quot;, &quot;outline_review&quot;)
+    assert &quot;세션 계약&quot; in (repo.project / &quot;STATUS.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+    assert notices.inputs[-1].facts[&quot;stop_reason&quot;] == &quot;outline&quot;
+
+    revision = repo.direction(&quot;outline_revise&quot;, &quot;confirmed&quot;, &quot;세션 계약을 정해 주세요.&quot;, (&quot;공유 계약에 세션 추가&quot;,))
+    assert repo.mode(DRAFT_PR)[&quot;next_action&quot;] == &quot;outline_round&quot;
+    outline = await repo.outline(2, (revision,))
+    assert outline[&quot;status&quot;] == &quot;outlined&quot;
+    assert f&quot;{revision}/D1&quot; in providers.of(&quot;outline&quot;)[-1][&quot;prompt&quot;]
+    assert repo.mode(DRAFT_PR)[&quot;mode&quot;] == &quot;OUTLINE_REVIEW&quot;
+    repo.direction(&quot;outline_approve&quot;, &quot;confirmed&quot;, &quot;이제 좋아요.&quot;)
+    providers.script.clear()
+    assert (await repo.cycle(2))[&quot;decision&quot;] == &quot;converged&quot;
+
+
+# --- Regressions found while integrating -------------------------------------------
+
+
+def _blocking(requirement: str, text: str, blocking: bool = True) -&gt; dict[str, Any]:
+    return {&quot;requirement&quot;: requirement, &quot;text&quot;: text, &quot;blocking&quot;: blocking}
+
+
+@pytest.mark.parametrize(&quot;node&quot;, [&quot;outline&quot;, &quot;detail&quot;])
+async def test_writer_declaring_a_missing_file_gets_the_corrective_prompt(harness, node: str) -&gt; None:
+    repo, providers, _ = harness
+    providers.script[node] = lambda call: (
+        {&quot;files&quot;: [f&quot;{PROJECT}/spec/features/ghost.md&quot;]} if call[&quot;turn&quot;] == 1 else {}
+    )
+
+    if node == &quot;outline&quot;:
+        assert (await repo.outline())[&quot;status&quot;] == &quot;outlined&quot;
+    else:
+        await repo.approved_outline()
+        assert (await repo.cycle(1))[&quot;decision&quot;] == &quot;converged&quot;
+
+    assert len(providers.corrections) == 1 and &quot;ghost.md&quot; in providers.corrections[0]
+    assert len(providers.of(node)) == 1
+
+
+async def test_needs_human_without_a_blocking_question_is_corrected(harness) -&gt; None:
+    repo, providers, _ = harness
+    await repo.approved_outline()
+    providers.script[&quot;detail&quot;] = lambda call: {
+        &quot;files&quot;: [], &quot;needs_human&quot;: True,
+        &quot;questions&quot;: [_blocking(&quot;none&quot;, &quot;세션 시간은 얼마인가요?&quot;, blocking=call[&quot;turn&quot;] &gt; 1)],
+    }
+
+    result = await repo.cycle(1)
+
+    assert len(providers.corrections) == 1 and &quot;blocking&quot; in providers.corrections[0]
+    assert (result[&quot;decision&quot;], result[&quot;stop_reason&quot;]) == (&quot;stop&quot;, &quot;question&quot;)
+    assert repo.mode()[&quot;mode&quot;] == &quot;INTERVIEW&quot;
+
+
+async def test_answered_outline_question_reaches_the_next_outline_round(harness) -&gt; None:
+    repo, providers, _ = harness
+    providers.script[&quot;outline&quot;] = lambda call: {
+        &quot;needs_human&quot;: True, &quot;questions&quot;: [_blocking(&quot;none&quot;, &quot;대상 사용자는 누구인가요?&quot;)],
+    }
+    first = await repo.outline()
+    assert first[&quot;status&quot;] == &quot;needs_human&quot; and repo.mode()[&quot;mode&quot;] == &quot;INTERVIEW&quot;
+    questions = specs.parse_questions(repo.project)
+    assert [item[&quot;status&quot;] for item in questions] == [&quot;open&quot;]
+    repo.answer(questions[0][&quot;id&quot;], &quot;일반 사용자입니다.&quot;)
+    assert repo.mode()[&quot;mode&quot;] == &quot;OUTLINE_REVIEW&quot;
+    providers.script.clear()
+
+    assert (await repo.outline(2))[&quot;status&quot;] == &quot;outlined&quot;
+
+    assert &quot;Owner answer: 일반 사용자입니다.&quot; in providers.of(&quot;outline&quot;)[-1][&quot;prompt&quot;]
+
+
+async def test_findings_survive_a_cycle_halted_by_a_detail_question(harness) -&gt; None:
+    repo, providers, _ = harness
+    await repo.approved_outline()
+    text = &quot;검색 결과 정렬 기준이 없습니다.&quot;
+    providers.script[&quot;feature_review:search&quot;] = lambda call: {
+        &quot;verdict&quot;: &quot;fail&quot;, &quot;findings&quot;: [_finding(&quot;REQ-200&quot;, text)],
+    }
+    assert (await repo.cycle(1))[&quot;decision&quot;] == &quot;continue&quot;
+    providers.script[&quot;detail&quot;] = lambda call: {
+        &quot;files&quot;: [], &quot;needs_human&quot;: True, &quot;questions&quot;: [_blocking(&quot;REQ-200&quot;, &quot;정렬은 최신순인가요?&quot;)],
+    }
+    halted = await repo.cycle(2)
+    assert (halted[&quot;decision&quot;], halted[&quot;stop_reason&quot;]) == (&quot;stop&quot;, &quot;question&quot;)
+    assert halted[&quot;features&quot;] == {} and repo.mode()[&quot;mode&quot;] == &quot;INTERVIEW&quot;
+
+    repo.answer(halted[&quot;questions&quot;][0], &quot;최신순입니다.&quot;)
+    del providers.script[&quot;detail&quot;]
+    providers.script[&quot;feature_review:search&quot;] = lambda call: (
+        {&quot;verdict&quot;: &quot;fail&quot;, &quot;findings&quot;: [_finding(&quot;REQ-200&quot;, &quot;문장 하나가 모호합니다.&quot;, &quot;medium&quot;)]}
+        if call[&quot;round&quot;] &lt; 2 else {}
+    )
+    providers.script[&quot;integrated_review&quot;] = lambda call: {&quot;verdict&quot;: &quot;fail&quot;}
+    result = await repo.cycle(3, cycle_budget=5)
+
+    prompt = providers.of(&quot;detail&quot;, workflow_id=result[&quot;workflow_id&quot;])[0][&quot;prompt&quot;]
+    assert text in prompt and &quot;Owner answer: 최신순입니다.&quot; in prompt
+    for node in (&quot;feature_issues&quot;, &quot;feature_revise&quot;, &quot;feature_review&quot;, &quot;fix&quot;):
+        call = providers.of(node, feature=&quot;search&quot;, workflow_id=result[&quot;workflow_id&quot;])[0]
+        assert &quot;Owner answer: 최신순입니다.&quot; in call[&quot;prompt&quot;], node
+    assert result[&quot;inputs&quot;][&quot;carried_from&quot;] == &quot;C-1&quot;
+    assert result[&quot;features&quot;][&quot;search&quot;][&quot;result&quot;] == &quot;pass&quot;
+    assert result[&quot;decision&quot;] == &quot;continue&quot;
+
+
+async def test_first_verification_after_a_halted_first_cycle_is_not_no_progress(harness) -&gt; None:
+    repo, providers, _ = harness
+    await repo.approved_outline()
+    providers.script[&quot;detail&quot;] = lambda call: {
+        &quot;files&quot;: [], &quot;needs_human&quot;: True, &quot;questions&quot;: [_blocking(&quot;none&quot;, &quot;대상 사용자는 누구인가요?&quot;)],
+    }
+    halted = await repo.cycle(1)
+    repo.answer(halted[&quot;questions&quot;][0], &quot;일반 사용자입니다.&quot;)
+    del providers.script[&quot;detail&quot;]
+    providers.script[&quot;feature_review&quot;] = lambda call: {
+        &quot;verdict&quot;: &quot;fail&quot;, &quot;findings&quot;: [_finding(&quot;none&quot;, &quot;기준이 부족합니다.&quot;)],
+    }
+
+    result = await repo.cycle(2)
+
+    assert (result[&quot;decision&quot;], result[&quot;stop_reason&quot;]) == (&quot;continue&quot;, &quot;&quot;)
+
+
+async def test_feature_changed_by_a_halted_detail_is_verified_again(harness) -&gt; None:
+    repo, providers, _ = harness
+    await repo.approved_outline()
+    assert (await repo.cycle(1))[&quot;decision&quot;] == &quot;converged&quot;
+    repo.direction(&quot;adjust&quot;, &quot;queued&quot;, &quot;검색을 바꿔 주세요.&quot;, (&quot;search 조정: 정렬 추가&quot;,))
+
+    def change_then_ask(call: dict[str, Any]) -&gt; dict[str, Any]:
+        path = call[&quot;cwd&quot;] / PROJECT / &quot;spec&quot; / &quot;features&quot; / &quot;search.md&quot;
+        path.write_text(path.read_text(encoding=&quot;utf-8&quot;) + &quot;\n정렬을 추가합니다.\n&quot;, encoding=&quot;utf-8&quot;)
+        return {&quot;files&quot;: [f&quot;{PROJECT}/spec/features/search.md&quot;], &quot;needs_human&quot;: True,
+                &quot;questions&quot;: [_blocking(&quot;REQ-200&quot;, &quot;정렬 방향은 무엇인가요?&quot;)]}
+
+    providers.script[&quot;detail&quot;] = change_then_ask
+    halted = await repo.cycle(2)
+    assert halted[&quot;detail&quot;][&quot;changed_features&quot;] == [&quot;search&quot;] and halted[&quot;features&quot;] == {}
+    repo.answer(halted[&quot;questions&quot;][0], &quot;내림차순입니다.&quot;)
+    # The resumed detail changes nothing; the unverified edit must still be verified.
+    del providers.script[&quot;detail&quot;]
+    providers.idle.add(&quot;detail&quot;)
+
+    result = await repo.cycle(3)
+
+    assert result[&quot;detail&quot;][&quot;changed_features&quot;] == []
+    assert list(result[&quot;features&quot;]) == [&quot;search&quot;]
+    assert result[&quot;decision&quot;] == &quot;converged&quot;
+
+
+@pytest.mark.parametrize(&quot;legacy_record&quot;, [False, True])
+async def test_feature_changed_by_an_interrupted_cycle_is_verified_again(harness, legacy_record) -&gt; None:
+    repo, providers, notices = harness
+    approval = await repo.approved_outline()
+    first = await repo.cycle(1)
+    assert first[&quot;decision&quot;] == &quot;converged&quot;
+    assert first[&quot;final_commit&quot;] != first[&quot;detail&quot;][&quot;commit&quot;]  # verification edited both features
+    assert _git(repo.wt, &quot;diff&quot;, &quot;--name-only&quot;, first[&quot;final_commit&quot;], first[&quot;commit&quot;], &quot;--&quot;, f&quot;{PROJECT}/spec&quot;) == &quot;&quot;
+    if legacy_record:
+        record = repo.cycles()[-1]
+        del record[&quot;final_commit&quot;]
+        repo.commit_records({&quot;cycles/C-1.md&quot;: specs.render_cycle_record(record, date=record[&quot;date&quot;])})
+
+    def change_search(call: dict[str, Any]) -&gt; dict[str, Any]:
+        relative = f&quot;{PROJECT}/spec/features/search.md&quot;
+        path = call[&quot;cwd&quot;] / relative
+        path.write_text(path.read_text(encoding=&quot;utf-8&quot;) + &quot;\n검색 결과를 정렬합니다.\n&quot;, encoding=&quot;utf-8&quot;)
+        return {&quot;files&quot;: [relative]}
+
+    providers.script[&quot;detail&quot;] = change_search
+    notices.interrupt_after_detail = 2
+    with pytest.raises(WorkflowFailureError) as failed:
+        await repo.env.client.execute_workflow(
+            SpecCycleWorkflow.run,
+            SpecCycleInput(
+                project=PROJECT, worktree=str(repo.wt), specs_repo=str(repo.repo),
+                cycle=2, outline_approval=approval, features=[&quot;search&quot;],
+            ),
+            id=f&quot;{repo.task_queue}-interrupted-cycle&quot;,
+            task_queue=repo.task_queue,
+        )
+    assert failed.value.cause.cause.message == &quot;interrupted after Detail commit&quot;
+    notices.interrupt_after_detail = None
+    repo.assert_clean()
+    assert [record[&quot;cycle&quot;] for record in repo.cycles()] == [1]
+    assert &quot;검색 결과를 정렬합니다.&quot; in (repo.project / &quot;spec/features/search.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+
+    del providers.script[&quot;detail&quot;]
+    providers.idle.add(&quot;detail&quot;)
+    repo.direction(&quot;adjust&quot;, &quot;queued&quot;, &quot;로그인을 검토해 주세요.&quot;, (&quot;auth 조정: 형식 점검&quot;,))
+    result = await repo.cycle(2, features=[&quot;auth&quot;])
+
+    assert result[&quot;detail&quot;][&quot;commit&quot;] == result[&quot;base_commit&quot;]
+    assert result[&quot;detail&quot;][&quot;changed_features&quot;] == [&quot;search&quot;]
+    assert list(result[&quot;features&quot;]) == [&quot;search&quot;]
+    assert result[&quot;decision&quot;] == &quot;converged&quot;
+
+
+async def test_restricted_cycle_also_verifies_other_features_detail_changed(harness) -&gt; None:
+    repo, providers, _ = harness
+    await repo.approved_outline()
+    assert (await repo.cycle(1))[&quot;decision&quot;] == &quot;converged&quot;
+    repo.direction(&quot;adjust&quot;, &quot;queued&quot;, &quot;검색을 바꿔 주세요.&quot;, (&quot;search 조정: 정렬 추가&quot;,))
+
+    def change_both(call: dict[str, Any]) -&gt; dict[str, Any]:
+        files = []
+        for fid in FEATURES:
+            path = call[&quot;cwd&quot;] / PROJECT / &quot;spec&quot; / &quot;features&quot; / f&quot;{fid}.md&quot;
+            path.write_text(path.read_text(encoding=&quot;utf-8&quot;) + &quot;\n정렬을 반영합니다.\n&quot;, encoding=&quot;utf-8&quot;)
+            files.append(f&quot;{PROJECT}/spec/features/{fid}.md&quot;)
+        return {&quot;files&quot;: files}
+
+    providers.script[&quot;detail&quot;] = change_both
+    result = await repo.cycle(2, features=[&quot;search&quot;])
+
+    assert sorted(result[&quot;features&quot;]) == [&quot;auth&quot;, &quot;search&quot;]
+    assert result[&quot;decision&quot;] == &quot;converged&quot;
+
+
+async def test_cycle_gate_rejects_an_approval_older_than_an_outline_revision(harness) -&gt; None:
+    repo, providers, _ = harness
+    approval = await repo.approved_outline()
+    revision = repo.direction(&quot;outline_revise&quot;, &quot;confirmed&quot;, &quot;로그인을 바꿔 주세요.&quot;, (&quot;로그인 흐름 수정&quot;,))
+    assert (await repo.outline(2, (revision,)))[&quot;status&quot;] == &quot;outlined&quot;
+    assert repo.mode()[&quot;mode&quot;] == &quot;OUTLINE_REVIEW&quot;
+
+    result = await repo.env.client.execute_workflow(
+        SpecCycleWorkflow.run,
+        SpecCycleInput(project=PROJECT, worktree=str(repo.wt), specs_repo=str(repo.repo),
+                       cycle=1, outline_approval=approval),
+        id=f&quot;{repo.task_queue}-cycle-1&quot;, task_queue=repo.task_queue,
+    )
+
+    assert result[&quot;gate&quot;][&quot;ready&quot;] is False
+    assert any(&quot;outline_approve&quot; in failure for failure in result[&quot;gate&quot;][&quot;failures&quot;])
+    assert result[&quot;decision&quot;] != &quot;converged&quot;</code></pre></main></body></html>

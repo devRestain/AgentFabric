@@ -13,97 +13,106 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html" aria-current="page">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>계획</h2><ul><li><a href="redesign.html">개편 계획</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html" aria-current="page">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a></nav>
 <article class="page">
 <h1 id="top">ProductForge 개요</h1>
-<div class="callout callout-note">
-<p class="callout-title">현재 방식(revision 1) 설명</p>
-<p>이 페이지는 지금 실행되는 <strong>revision 1</strong>을 설명합니다. 아직 구현하지 않은 개편(revision 2) 계획은 <a class="wikilink" href="redesign.html">개편 계획</a>에 있습니다. <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.</p>
-</div>
-<p>ProductForge(<code>productforge</code>)는 사용자의 아이디어를 <strong>승인된 명세</strong>로 만들고, 그 명세를 <strong>검증된 구현</strong>으로 옮기는 기획·구현 에이전트 workflow Operation입니다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있습니다.</p>
+<p>ProductForge(<code>productforge</code>)는 사용자의 아이디어를 <strong>승인된 명세</strong>로 만들고, 그 명세를 <strong>검증된 구현</strong>으로 옮기는 기획·구현 에이전트 workflow Operation입니다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있습니다. 사용자는 의도와 설계(큰 그림)를 정하고 마지막 승인을 맡으며, 그 사이의 세부 작성·검증·구현은 정해진 조건 안에서 자동으로 진행되도록 만들었습니다.</p>
 <p>ProductForge는 워크플로 실행, 별도 명세 저장소(<code>Vaults/Specs</code>), 실행 기록과 알림 대기열(<code>States/Operations/productforge/</code>)을 소유합니다. 대상 프로그램의 소스 코드, State, 릴리스 결정은 대상 쪽에 남깁니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/AGENTS.md.html">AGENTS.md</a>).</p>
 <div class="callout callout-status">
-<p class="callout-title">현재 구현과 실제 관찰 범위</p>
+<p class="callout-title">구현된 것과 실제로 확인한 것</p>
 <ul>
-<li><strong>실제 실행 관찰됨</strong>: 명세 작성 루프(<code>spec_round</code>)·거시 검토·제출 조건 검사·Worker 재접속 복구·한국어 진행 알림(<a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>)과 System 1(Jev) 기반 변경 경로 분류(<a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>).</li>
-<li><strong>시험 저장소에서 실제 실행 관찰됨</strong>: 구현 루프 두 구간(작업 2개 <code>remaining_work</code>, 경로 0 작업 1개 <code>pass</code>), 레벨 0 라운드와 <code>STEER</code> 판정, 경로 1 변경 워크플로, 실행 중 Temporal 재시작 복구(<a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>).</li>
-<li><strong>아직 없음</strong>: 실제 대화 창 방향 지시, SpecHub 명세 PR과 구현 PR, <code>blacksmith</code>가 실제 프로젝트를 처음부터 끝까지 진행한 기록.</li>
-<li>항목별 자세한 현황과 수락 기준은 <a class="wikilink" href="status.html">현재 상태</a>와 <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>에서 확인합니다.</li>
+<li><strong>소스에 구현됨</strong>: 지금의 명세 흐름(revision 2)인 개요(Outline) 워크플로, 주기(Cycle) 워크플로, 기능별 검토 루프, 명세 기록과 자동 생성 <code>STATUS.md</code>, 기능별 Discord 스레드, <code>blacksmith</code>의 절차, 구현 루프(<a class="wikilink" href="spec-loop.html">명세 루프</a>, <a class="wikilink" href="runtime.html">실행 구조</a>).</li>
+<li><strong>시험으로 확인함</strong>: 단위 시험과 Temporal 시험 환경의 워크플로 시험이 있습니다. 시험 통과는 실제 운영에서 동작한다는 증거가 아닙니다.</li>
+<li><strong>아직 실제로 실행하지 않음</strong>: revision 2의 개요·주기·기능 루프를 실제 모델 창으로 돌린 적, 실제 Discord 기능 스레드, SpecHub 명세 PR, 실제 프로젝트의 처음부터 끝까지.</li>
+<li><strong>이전 방식(revision 1) 때 실제로 확인함</strong>: 구현 루프, 모델 창 재접속, Temporal 재시작 복구, 한국어 알림 발송 같은 바탕 기능(<a class="wikilink" href="status.html">현재 상태</a>).</li>
 </ul>
 </div>
+<h2 id="한눈에-보는-흐름">한눈에 보는 흐름<a class="anchor" href="#한눈에-보는-흐름" aria-label="이 제목 링크">#</a></h2>
+<pre><code class="language-text">아이디어 또는 GitHub 이슈
+   |   (아이디어가 덜 익었을 때만) Intake: blacksmith와 대화 → brief.md
+   v
+Outline        큰 그림 작성 → 형식 검사 → 초안 PR
+   |
+Outline 검토   사용자가 읽고 수정 지시(횟수 제한 없음) 또는 승인
+   |  승인
+   v
+Cycle 반복     상세 작성 → 기능별 검토·수정 → 통과분 병합 → 통합 검토 → 제출 조건 검사
+   |  수렴
+   v
+명세 PR 검토   사람이 GitHub에서 승인·merge
+   |  구현을 직접 요청
+   v
+BUILD          작업 나누기 → 구현 → 점검·검토·수용 기준 평가 → 구현 PR</code></pre>
+<p>글로 풀면 다음과 같습니다.</p>
+<ol>
+<li><strong>정리(선택)</strong>: 아이디어에 근거나 참고 자료가 부족할 때만 <code>blacksmith</code>와 대화해 <code>brief.md</code>를 만듭니다. 설명이 충분한 GitHub 이슈가 있으면 건너뜁니다.</li>
+<li><strong>개요(Outline)</strong>: 목표, 범위, 기능 지도, 기능 사이의 공통 약속을 담은 큰 그림을 만들고, 사용자가 직접 읽고 고치게 합니다. 의도와 설계는 여기서 확정합니다.</li>
+<li><strong>주기(Cycle)</strong>: 개요를 승인하면 상세 동작과 수용 기준을 쓰고, 기능마다 따로 검토·수정한 뒤 통과한 것만 합쳐 전체를 검토합니다. 멈출 이유가 없으면 다음 주기를 스스로 시작합니다.</li>
+<li><strong>승인</strong>: 모든 조건을 통과하면(수렴) 초안 PR을 검토 대기로 바꿉니다. 승인과 병합은 사람만 합니다.</li>
+<li><strong>구현(BUILD)</strong>: 병합된 명세 커밋을 지정해 사용자가 요청할 때만 시작합니다(<a class="wikilink" href="build-loop.html">구현 루프</a>).</li>
+</ol>
 <h2 id="역할과-실행기">역할과 실행기<a class="anchor" href="#역할과-실행기" aria-label="이 제목 링크">#</a></h2>
-<p>ProductForge는 한 모델에 모든 일을 맡기지 않고 역할을 고정해 나눕니다. 각 모델은 headless 출력 모드가 아니라 <code>hc</code>가 띄운 interactive 창에서 새 세션으로 일하며, 검토자는 자신이 작성한 결과를 검토하지 않습니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>).</p>
+<p>ProductForge는 한 모델에 모든 일을 맡기지 않고 역할을 고정해 나눕니다. 모델은 <code>hc</code>가 띄운 interactive 창에서 새 세션으로 일하며, 검토자는 자신이 작성한 결과를 검토하지 않습니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>).</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>역할</th>
 <th>실행기</th>
 <th>맡은 일</th>
 </tr></thead><tbody>
-<tr><td>관리자(Manager)</td><td>Hermes profile <code>blacksmith</code></td><td>명세 저장소와 PR 상태를 보고 현재 모드를 판정하고, 그래프 시작·배치 계획 작성·worktree와 창 운영·결과 보고를 맡습니다. 제품 코드, 명세 본문, 승인은 직접 쓰지 않으며 명세 내용도 논의하지 않습니다.</td></tr>
-<tr><td>대화 창(<code>dialogue</code>)</td><td>Claude Code, Opus 5.5 high</td><td>막힌 질문이 있을 때 사용자와 직접 인터뷰해 결정(<code>ADR</code>)을 기록하고, 명세 단계가 끝날 때마다 초안을 한국어로 설명해 사용자의 방향 지시(<code>steering</code>)를 원문 그대로 기록합니다.</td></tr>
-<tr><td>기획 전체 초안(<code>spec_draft_full</code>)</td><td>Antigravity <code>agy</code>, Gemini 4 Neon xhigh</td><td>레벨 0·1 라운드에서 프로젝트 전체 초안을 쓰고 고칩니다.</td></tr>
-<tr><td>기획 세부 초안(<code>spec_draft_detail</code>)</td><td>Antigravity <code>agy</code>, Gemini 4 Neon medium</td><td>레벨 2와 요구사항 일부만 맡은 라운드의 초안·수정, 경로 1의 작은 명세 변경(delta) 반영을 맡습니다.</td></tr>
-<tr><td>기획 이슈 발견(<code>spec_issue_finder</code>)</td><td><code>pi</code>, GPT-6.2 Sol high</td><td>초안에서 모순, 빠진 흐름, 검증할 수 없는 기준을 찾습니다.</td></tr>
-<tr><td>기획 이슈 해결 검토(<code>spec_issue_review</code>)</td><td>Claude Code, Sonnet 5.5 high</td><td>라운드마다 지적이 해결됐는지, 경로 1 변경이 맞게 들어갔는지 검토합니다.</td></tr>
-<tr><td>기획 전체 검토(<code>spec_macro_review</code>)</td><td>Claude Code, Opus 5.5 high</td><td>통합된 명세 전체(경로 2에서는 변경 구간과 인접 구간)를 정확한 <code>digest</code> 기준으로 검토합니다.</td></tr>
-<tr><td>구현(<code>build_light</code>·<code>build_standard</code>·<code>build_complex</code>)</td><td>경량: Hydrogen high / 일반: Neon medium 또는 GPT-6.2 Sol high / 고도: Neon xhigh 또는 GPT-6.2 Sol xhigh</td><td>배치 계획이 작업마다 난이도를 정하고, 각자의 작업 worktree에서 구현합니다. 일반 역할은 통합 충돌 해결도 맡습니다.</td></tr>
-<tr><td>구현 검토(<code>build_review_light</code>·<code>build_review_complex</code>)</td><td>Claude Code, Sonnet 5.5 high / Opus 5.5 high</td><td>경량: 경량·일반 작업 검토와 인수 기준 판정. 고도: 고도 작업 검토와 작업이 여럿인 구간의 통합 검토.</td></tr>
-<tr><td>System 1</td><td>TypeSafe System One 모델 Jev(<code>jev-1.14.0</code>, API 호출)</td><td>blacksmith가 변경 요청의 경로를 제안할 때만 쓰는 <strong>도구</strong>입니다. 정형 질문에 확률로 답하고, 코드가 그 답을 제안으로 바꾸며, 사용자가 확정합니다. 그래프 안에서 돌지 않고 통과(gate)를 결정하지 않습니다.</td></tr>
-<tr><td>승인자(Approver)</td><td>사용자의 사람 GitHub 계정</td><td>명세 PR과 구현 PR을 최종 승인하고 병합합니다. 기계 계정 <code>IridiumScape</code>는 브랜치와 PR 작성만 맡고 절대 승인하지 않습니다.</td></tr>
+<tr><td>관리자(<code>blacksmith</code>)</td><td>Hermes profile, GPT-6.2 Sol high</td><td>사용자와의 모든 대화, 입력 분류, 워크플로 시작과 결과 보고. 사용자가 한 말의 기록만 쓰고 명세 본문·제품 코드·승인은 쓰지 않습니다.</td></tr>
+<tr><td>개요·상세 작성(<code>spec_draft_full</code>)</td><td>Antigravity, Gemini 4 Neon xhigh</td><td>개요를 쓰고 고치며, 주기마다 기능의 상세 동작·수용 기준·검증 방법을 씁니다.</td></tr>
+<tr><td>문제 찾기(<code>spec_issue_finder</code>)</td><td><code>pi</code>, GPT-6.2 Sol high</td><td>기능 루프 첫 단계에서 한 번 모순·빈틈·검증할 수 없는 기준을 찾습니다.</td></tr>
+<tr><td>고치기(<code>spec_draft_detail</code>)</td><td>Antigravity, Gemini 4 Neon medium</td><td>지적된 문제를 반영하고, 검토에 실패하면 검토 지적을 고칩니다.</td></tr>
+<tr><td>기능 검토(<code>spec_issue_review</code>)</td><td>Claude Code, Sonnet 5.5 high</td><td>기능 파일 하나를 검토해 통과·실패를 냅니다.</td></tr>
+<tr><td>통합 검토(<code>spec_macro_review</code>)</td><td>Claude Code, Opus 5.5 high</td><td>합친 명세 전체가 사용자의 의도를 충족하고 기능끼리 충돌하지 않는지 봅니다.</td></tr>
+<tr><td>구현(<code>build_light</code>, <code>build_standard</code>, <code>build_complex</code>)</td><td>경량: Hydrogen high / 일반: Neon medium 또는 GPT-6.2 Sol high / 고도: Neon xhigh 또는 GPT-6.2 Sol xhigh</td><td>배치 계획이 작업마다 난이도를 정하고, 각자의 작업 worktree에서 구현합니다. 일반 역할은 병합 충돌 해결도 맡습니다.</td></tr>
+<tr><td>구현 검토(<code>build_review_light</code>, <code>build_review_complex</code>)</td><td>Claude Code, Sonnet 5.5 high / Opus 5.5 high</td><td>작업별 검토, 통합 검토, 수용 기준 판정.</td></tr>
+<tr><td>System 1</td><td>TypeSafe System One 모델 Jev(<code>jev-1.14.0</code>)</td><td>승인된 명세를 바꾸는 요청의 크기를 제안할 때만 쓰는 <strong>도구</strong>입니다. 코드가 답을 제안으로 바꾸고 사용자가 확정합니다.</td></tr>
+<tr><td>승인자</td><td>사용자의 사람 GitHub 계정</td><td>명세 PR과 구현 PR을 승인·병합합니다. 기계 계정 <code>IridiumScape</code>는 승인하지 않습니다.</td></tr>
 </tbody></table></div>
 <p>배정과 skill 고정 방법은 <a class="wikilink" href="runtime.html">실행 구조</a>의 &quot;역할 배정과 skill 고정&quot;에 있습니다.</p>
-<h2 id="아이디어에서-승인된-명세-검증된-구현까지">아이디어에서 승인된 명세, 검증된 구현까지<a class="anchor" href="#아이디어에서-승인된-명세-검증된-구현까지" aria-label="이 제목 링크">#</a></h2>
-<p>ProductForge의 흐름은 <strong>명세 작성과 사람 승인</strong>을 거친 뒤에만 <strong>구현</strong>으로 넘어가도록 나뉘어 있습니다.</p>
-<ol>
-<li><strong>요청 접수와 모드 판정</strong>: <code>blacksmith</code>가 대화 기억이 아니라 <code>Vaults/Specs</code>의 파일과 GitHub PR 상태를 읽어 현재 모드(<code>INTERVIEW</code>·<code>STEER</code>·<code>SPEC</code>·<code>PENDING</code>·<code>APPROVED</code>)를 파생합니다. 이미 승인된 명세가 있는 프로젝트에 새 요청이 오면 먼저 변경 경로(Lane 0~3)를 System 1과 코드 진리표로 제안하고 사용자의 한 줄 확정을 받습니다(<a class="wikilink" href="flow.html">모드와 흐름</a>).</li>
-<li><strong>인터뷰와 명세 성숙</strong>: 막힌 질문이 있으면 Opus Dialogue 창에서 사용자 답변을 받아 <code>decisions/ADR-&lt;n&gt;.md</code>로 남깁니다. 질문이 해소되면 새 명세는 골격(레벨 0) → 동작(레벨 1) → 수용 기준(레벨 2) 순서로 <code>spec_round</code>(작성 → 문제 찾기 → 수정 → 검토)를 거치고, 레벨 0·1이 끝날 때마다 Dialogue 창에서 사용자의 방향 지시를 받아 다음 라운드에 반영합니다(<a class="wikilink" href="spec-loop.html">명세 루프</a>).</li>
-<li><strong>거시 검토, 제출 조건 검사, 사람 승인</strong>: 명세가 준비되면 Opus 거시 검토와 4가지 제출 조건 검사(readiness gate)를 정확한 파일 해시(<code>spec_digest</code>) 기준으로 통과한 뒤에만 <code>SpecHub</code> 저장소 <code>main</code>으로 명세 PR을 엽니다. PR이 열려 있는 동안(<code>PENDING</code>)은 아무 모델도 호출하지 않고 사람의 GitHub 승인·병합을 기다립니다.</li>
-<li><strong>검증된 구현</strong>: 명세 PR이 병합되어 <code>APPROVED</code>가 되어도 구현은 자동으로 시작되지 않습니다. 사용자가 정확한 승인 커밋(<code>Specs@&lt;sha&gt;</code>)을 지정해 구현을 요청해야 <code>BUILD</code> 모드로 들어가 <code>build_segment</code>(작업자 실행 → 통합 → 점검 → 작업별·거시 검토 → 인수 기준 평가)를 실행합니다(<a class="wikilink" href="build-loop.html">구현 루프</a>). 구현 중 명세 결함이 드러나면 차단 질문을 남겨 다시 인터뷰와 명세 수정으로 돌아가며, 바뀐 명세는 새 사람 승인이 필요합니다.</li>
-</ol>
 <h2 id="사용자가-어디서-무엇을-하는가">사용자가 어디서 무엇을 하는가<a class="anchor" href="#사용자가-어디서-무엇을-하는가" aria-label="이 제목 링크">#</a></h2>
-<p>ProductForge는 별도의 사용자용 CLI나 웹 콘솔, Discord 조작 버튼을 두지 않습니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>). 사용자는 세 곳에서만 상호작용합니다.</p>
+<p>ProductForge는 별도의 사용자용 CLI나 웹 콘솔, Discord 조작 버튼을 두지 않습니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>).</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>공간</th>
 <th>사용자가 하는 일</th>
-<th>특징</th>
 </tr></thead><tbody>
-<tr><td>Herdr App(모바일 포함)의 <code>blacksmith</code> 대화</td><td>새 프로젝트 시작, 진행 상태 확인, 변경 경로 한 줄 확정, 승인된 명세 커밋 기반 구현 요청</td><td><code>blacksmith</code>는 <code>steer</code> 입력 모드로 동작해 진행 중에도 방향을 조정할 수 있으며, 명세 본문 논의는 직접 하지 않고 Dialogue 창으로 연결합니다.</td></tr>
-<tr><td>Herdr App의 Opus Dialogue 창</td><td>막힌 질문에 답하기(<code>INTERVIEW</code>), 레벨 0·1 초안 설명을 듣고 방향 지시하기(<code>STEER</code>)</td><td><code>blacksmith</code>가 창 이름과 선택 방법을 안내하면 사용자가 Opus와 직접 대화합니다. 침묵이나 창 유휴 상태는 합의로 간주하지 않습니다.</td></tr>
-<tr><td>GitHub(<code>SpecHub</code> 및 대상 저장소)</td><td>명세 PR과 구현 PR 검토·승인·병합</td><td>사람 GitHub 계정만 승인할 수 있으며, <code>SpecHub</code>의 <code>main</code>에는 사람 승인 1명 필수와 변경 시 이전 승인 무효화 규칙이 적용되어 있습니다.</td></tr>
-<tr><td>Discord (읽기 전용 알림)</td><td>진행 막대, 라운드·단계, 경과 시간, 각 노드의 한국어 요약 수신</td><td>상태 전달과 PR 링크 안내만 하며 조작이나 승인 권한이 없습니다.</td></tr>
+<tr><td>Herdr App(모바일 포함)의 <code>blacksmith</code> 대화</td><td>아이디어 정리, 개요 수정 지시와 승인, 질문에 답하기, 추가 요청, 구현 요청, 보류와 재개. 모든 대화가 여기서 이뤄집니다.</td></tr>
+<tr><td>GitHub</td><td>초안 PR에서 명세를 읽고, 검토 대기 PR을 승인·병합합니다. 구현 PR도 같습니다.</td></tr>
+<tr><td>Discord(읽기 전용 알림)</td><td>진행 상황, 멈춘 이유, PR 링크를 받아 봅니다. 아무것도 조작하지 않습니다.</td></tr>
 </tbody></table></div>
 <h2 id="이-위키의-구성">이 위키의 구성<a class="anchor" href="#이-위키의-구성" aria-label="이 제목 링크">#</a></h2>
 <ul>
-<li><a class="wikilink" href="scenario.html">사용 시나리오</a>: 사용자가 어디서 무엇을 하면 되는지 예시로 보는 사용 시나리오</li>
-<li><a class="wikilink" href="flow.html">모드와 흐름</a>: 6개 모드의 파생 우선순위, 명세 레벨 0~2와 방향 지시 기록, 변경 경로 0~3과 System 1 분류 절차</li>
-<li><a class="wikilink" href="spec-loop.html">명세 루프</a>: <code>spec_round</code> 그래프의 노드와 분기, 단계별·방향 지시 검증, 거시 검토와 제출 조건 검사, 경로 1(<code>SpecChangeWorkflow</code>)·경로 2 처리, 한국어 알림 구조</li>
-<li><a class="wikilink" href="build-loop.html">구현 루프</a>: 배치 계획(<code>DispatchPlan</code>) 기반 <code>build_segment</code> 구현 루프, 난이도별 구현자 실행·통합·점검·검토·인수 기준 평가</li>
-<li><a class="wikilink" href="runtime.html">실행 구조</a>: Host Temporal, <code>temporalio-langgraph</code>, <code>hc</code> interactive 창 운영과 재접속 복구, 저장소·State·알림 경계</li>
-<li><a class="wikilink" href="status.html">현재 상태</a>: 구현 완료 항목, 실제 관찰된 실행 기록, 미실행 항목과 상태 원장(<code>PROJECT_STATE.md</code>) 안내</li>
+<li><a class="wikilink" href="scenario.html">사용 시나리오</a>: 처음 쓰는 사람을 위한 따라 하기 예시</li>
+<li><a class="wikilink" href="flow.html">모드와 흐름</a>: 모드 판정, 입력 분류(라우터), 승인된 명세를 바꾸는 세 단계</li>
+<li><a class="wikilink" href="spec-loop.html">명세 루프</a>: 개요 워크플로, 주기, 기능 루프, 명세 기록, <code>STATUS.md</code>, 제출 조건</li>
+<li><a class="wikilink" href="build-loop.html">구현 루프</a>: 승인된 명세에서 구현 PR까지</li>
+<li><a class="wikilink" href="runtime.html">실행 구조</a>: Temporal, 등록된 워크플로, 깨우기, 모델 창, 알림 스레드</li>
+<li><a class="wikilink" href="status.html">현재 상태</a>: 구현·시험·실제 실행을 구분한 현황</li>
+<li><a class="wikilink" href="redesign.html">바뀐 점</a>: 이전 방식(revision 1)에서 무엇이 왜 바뀌었는지</li>
 </ul>
 <h2 id="근거-문서">근거 문서<a class="anchor" href="#근거-문서" aria-label="이 제목 링크">#</a></h2>
-<p>이 위키는 아래 공개 근거 파일만 참조합니다. 사람용 요약은 <a class="repo" href="../source/README.md.html">README.md</a>, 동작 계약은 <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, 소유권과 작업 규칙은 <a class="repo" href="../source/AGENTS.md.html">AGENTS.md</a>, 진행·수락 기준·증거의 유일한 원장은 <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>입니다.</p>
+<p>이 위키는 아래 공개 근거 파일만 링크합니다. 사람용 요약은 <a class="repo" href="../source/README.md.html">README.md</a>, 동작 계약은 <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, 소유권과 작업 규칙은 <a class="repo" href="../source/AGENTS.md.html">AGENTS.md</a>, 진행·수락 기준·증거의 유일한 원장은 <a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>입니다.</p>
 <div class="table-wrap"><table class="sources">
 <thead><tr><th>문서</th><th>경로</th><th>SHA-256</th></tr></thead><tbody>
-<tr><td>README</td><td><a class="repo" href="../source/README.md.html"><code>README.md</code></a></td><td><code>5ed8f672b8e68d3e</code></td></tr>
-<tr><td>동작 명세</td><td><a class="repo" href="../source/SPEC.md.html"><code>SPEC.md</code></a></td><td><code>35b3069aa92ef64d</code></td></tr>
-<tr><td>작업 지침</td><td><a class="repo" href="../source/AGENTS.md.html"><code>AGENTS.md</code></a></td><td><code>357e0b45755331da</code></td></tr>
-<tr><td>상태 원장</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>cdc5204e093994ea</code></td></tr>
+<tr><td>README</td><td><a class="repo" href="../source/README.md.html"><code>README.md</code></a></td><td><code>cb68c49b3bfff310</code></td></tr>
+<tr><td>동작 명세</td><td><a class="repo" href="../source/SPEC.md.html"><code>SPEC.md</code></a></td><td><code>9dfff4b01af73a62</code></td></tr>
+<tr><td>작업 지침</td><td><a class="repo" href="../source/AGENTS.md.html"><code>AGENTS.md</code></a></td><td><code>32b208a5f3ee0ae5</code></td></tr>
+<tr><td>상태 원장</td><td><a class="repo" href="../source/PROJECT_STATE.md.html"><code>PROJECT_STATE.md</code></a></td><td><code>f85d2887803ddc77</code></td></tr>
 <tr><td>사전 실험 결과</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-feasibility.md.html"><code>docs/evidence/2026-11-30-feasibility.md</code></a></td><td><code>3f3ff254613ebd4a</code></td></tr>
 <tr><td>기반 준비 결과</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-foundation.md.html"><code>docs/evidence/2026-11-30-foundation.md</code></a></td><td><code>c29c48dba2d4b886</code></td></tr>
 <tr><td>실행 환경 고정값</td><td><a class="repo" href="../source/config/runtime-binding.json.html"><code>config/runtime-binding.json</code></a></td><td><code>9d3cd6a2b845335e</code></td></tr>
 <tr><td>명세 루프 첫 실행</td><td><a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html"><code>docs/evidence/2026-11-30-spec-loop.md</code></a></td><td><code>1cca07521cb3abc7</code></td></tr>
 <tr><td>경로 확장과 구현 루프 실행 기록</td><td><a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html"><code>docs/evidence/2026-12-01-flow-and-build.md</code></a></td><td><code>63b69ffacc047606</code></td></tr>
-<tr><td>역할별 실행기</td><td><a class="repo" href="../source/config/executors.json.html"><code>config/executors.json</code></a></td><td><code>b5a4d56bc2990a0c</code></td></tr>
-<tr><td>알림 문구</td><td><a class="repo" href="../source/config/notice-templates.ko.json.html"><code>config/notice-templates.ko.json</code></a></td><td><code>1152126e8cef7ac3</code></td></tr>
+<tr><td>역할별 실행기</td><td><a class="repo" href="../source/config/executors.json.html"><code>config/executors.json</code></a></td><td><code>ebd652162129ce2c</code></td></tr>
+<tr><td>알림 문구</td><td><a class="repo" href="../source/config/notice-templates.ko.json.html"><code>config/notice-templates.ko.json</code></a></td><td><code>7dd0702cbb6437f3</code></td></tr>
 <tr><td>blacksmith 접근 방식</td><td><a class="repo" href="../source/docs/evidence/2026-12-02-blacksmith-access.md.html"><code>docs/evidence/2026-12-02-blacksmith-access.md</code></a></td><td><code>f3f12aa1d0069ec6</code></td></tr>
 <tr><td>역할 배정·skill 고정·blacksmith 설정 기록</td><td><a class="repo" href="../source/docs/evidence/2026-12-02-executors-and-skills.md.html"><code>docs/evidence/2026-12-02-executors-and-skills.md</code></a></td><td><code>0e7e60f8b66ef222</code></td></tr>
 </tbody></table></div>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="scenario.html">사용 시나리오</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>9d6ec6b572e6b327</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>a0ccf590b0ef4704</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

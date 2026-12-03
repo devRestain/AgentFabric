@@ -13,103 +13,117 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html" aria-current="page">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>계획</h2><ul><li><a href="redesign.html">개편 계획</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html" aria-current="page">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>동작</span> › <span aria-current="page">명세 루프</span></nav>
 <article class="page">
 <h1 id="top">명세 루프</h1>
-<div class="callout callout-note">
-<p class="callout-title">현재 방식(revision 1) 설명</p>
-<p>이 페이지의 명세 루프와 거시 검토는 지금 실행되는 <strong>revision 1</strong>입니다. 아직 구현하지 않은 개편(revision 2) 계획은 <a class="wikilink" href="redesign.html">개편 계획</a>에 있습니다. <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>는 개편 목표를 기준으로 하므로 이 페이지의 설명과 다를 수 있습니다.</p>
+<p>명세 루프는 사용자의 의도를 <strong>사람이 검토·승인할 수 있는 명세</strong>로 만드는 과정입니다. 개요(Outline) 한 번과 주기(Cycle) 여러 번으로 나뉘고, 반복·재시도·예산은 Temporal 워크플로가 소유합니다. 모델은 새 <code>hc</code> 창에서 정해진 파일만 씁니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/src/productforge/spec_v2_workflows.py.html">spec_v2_workflows.py</a>, <a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">spec_v2_activities.py</a>).</p>
+<div class="callout callout-status">
+<p class="callout-title">구현·시험·실행</p>
+<p>이 페이지의 워크플로는 소스에 구현되어 있고 단위·워크플로 시험이 있습니다. 실제 모델 창으로는 <strong>아직 실행하지 않았습니다</strong>(<a class="wikilink" href="status.html">현재 상태</a>).</p>
 </div>
-<p>명세 루프는 사용자의 의도와 결정(<code>ADR</code>), 방향 지시(<code>steering</code>)를 바탕으로 <strong>사람이 검토·승인할 수 있는 수준의 명세</strong>를 자동으로 작성·검증하는 과정입니다. 반복·재시도·라운드 예산은 Host Temporal 위에서 도는 등록된 워크플로가 소유하며, 각 제공자 노드는 새 interactive <code>hc</code> 창에서 실행됩니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/src/productforge/graph.py.html">graph.py</a>, <a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>).</p>
-<h2 id="spec_round-그래프와-전체-흐름"><code>spec_round</code> 그래프와 전체 흐름<a class="anchor" href="#spec_round-그래프와-전체-흐름" aria-label="이 제목 링크">#</a></h2>
-<figure class="diagram diagram-spec-round">
-<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 960 360" width="100%" preserveAspectRatio="xMidYMid meet"><title>명세 라운드(spec_round) 그래프: draft, find_issues, revise, review 단계와 통과·재시도·한도 도달·질문 분기</title><defs><marker id="d-arrow-spec-round" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="d-edge" d="M1,1 L9,5 L1,9" fill="none"/></marker></defs><rect class="d-lane" x="10" y="8" width="940" height="218" rx="10"/><text class="d-label-small" x="22" y="26" text-anchor="start" font-size="13">spec_round 그래프 (Temporal Workflow + LangGraph · 라운드 기본 한도 2회)</text><rect class="d-box-accent" x="25" y="62" width="150" height="74" rx="8"/><text class="d-label" x="100" y="86" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="100" dy="0" font-size="14">1. draft</tspan><tspan class="d-label-small" x="100" dy="18" font-size="13">Neon (agy)</tspan><tspan class="d-label-small" x="100" dy="18" font-size="13">초안 작성·커밋</tspan></text><rect class="d-box" x="205" y="62" width="155" height="74" rx="8"/><text class="d-label" x="282.5" y="86" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="282.5" dy="0" font-size="14">2. find_issues</tspan><tspan class="d-label-small" x="282.5" dy="18" font-size="13">Codex</tspan><tspan class="d-label-small" x="282.5" dy="18" font-size="13">모순·누락·검증성</tspan></text><rect class="d-box" x="390" y="62" width="150" height="74" rx="8"/><text class="d-label" x="465" y="86" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="465" dy="0" font-size="14">3. revise</tspan><tspan class="d-label-small" x="465" dy="18" font-size="13">Neon (agy)</tspan><tspan class="d-label-small" x="465" dy="18" font-size="13">이슈 반영·커밋</tspan></text><rect class="d-box-accent" x="570" y="62" width="150" height="74" rx="8"/><text class="d-label" x="645" y="86" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="645" dy="0" font-size="14">4. review</tspan><tspan class="d-label-small" x="645" dy="18" font-size="13">Sonnet 5.5</tspan><tspan class="d-label-small" x="645" dy="18" font-size="13">라운드 결과 판정</tspan></text><path class="d-edge" d="M175,99 L205,99" fill="none" marker-end="url(#d-arrow-spec-round)"/><path class="d-edge" d="M360,99 L390,99" fill="none" marker-end="url(#d-arrow-spec-round)"/><path class="d-edge" d="M540,99 L570,99" fill="none" marker-end="url(#d-arrow-spec-round)"/><path class="d-edge" d="M645,136 L645,198 L282,198 L282,136" fill="none" marker-end="url(#d-arrow-spec-round)"/><text class="d-label-small" x="463" y="189" text-anchor="middle" font-size="13">보완 필요(fail) · 잔여 라운드 있음 → 다음 라운드(find_issues부터 3단계)</text><rect class="d-box-ok" x="770" y="28" width="170" height="52" rx="8"/><text class="d-label" x="855" y="50" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="855" dy="0" font-size="14">ready</tspan><tspan class="d-label-small" x="855" dy="18" font-size="13">통과 · 다음 단계</tspan></text><rect class="d-box-warn" x="770" y="98" width="170" height="52" rx="8"/><text class="d-label" x="855" y="120" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="855" dy="0" font-size="14">budget_exhausted</tspan><tspan class="d-label-small" x="855" dy="18" font-size="13">한도 도달 · 확인</tspan></text><path class="d-edge" d="M720,80 L770,54" fill="none" marker-end="url(#d-arrow-spec-round)"/><text class="d-label-small" x="742" y="54" text-anchor="end" font-size="13">통과</text><path class="d-edge" d="M720,118 L770,124" fill="none" marker-end="url(#d-arrow-spec-round)"/><text class="d-label-small" x="744" y="138" text-anchor="middle" font-size="13">한도</text><rect class="d-lane" x="10" y="242" width="940" height="90" rx="10"/><text class="d-label-small" x="22" y="260" text-anchor="start" font-size="13">중간 중단 경로 · 어느 단계에서든 차단 질문이 생기면 즉시 종료</text><rect class="d-box-warn" x="330" y="266" width="300" height="54" rx="8"/><text class="d-label" x="480" y="289" text-anchor="middle" font-size="14"><tspan class="d-label-strong" x="480" dy="0" font-size="14">needs_human</tspan><tspan class="d-label-small" x="480" dy="18" font-size="13">질문 파일 기록 → INTERVIEW 모드</tspan></text><path class="d-edge d-edge-dashed" d="M100,136 L100,250" fill="none"/><path class="d-edge d-edge-dashed" d="M282,136 L282,250" fill="none"/><path class="d-edge d-edge-dashed" d="M465,136 L465,250" fill="none"/><path class="d-edge d-edge-dashed" d="M645,136 L645,250" fill="none"/><path class="d-edge d-edge-dashed" d="M100,250 L645,250" fill="none"/><path class="d-edge d-edge-dashed" d="M480,250 L480,266" fill="none" marker-end="url(#d-arrow-spec-round)"/><text class="d-label-small" x="480" y="348" text-anchor="middle" font-size="13">종료 시 levels/L&lt;n&gt;.md를 커밋한다 · L2가 ready이면 거시 검토(Opus)와 제출 조건 검사로 이어진다</text></svg>
-</figure>
-<p>위 그림을 순서대로 따라가면 다음과 같습니다. 한 번의 <code>SpecRoundWorkflow</code>는 <code>draft</code>(Neon 초안 작성) → <code>commit_draft</code>(자동 커밋) → <code>find_issues</code>(Codex 문제 찾기) → <code>revise</code>(Neon 수정) → <code>commit_revise</code>(자동 커밋) → <code>review</code>(Sonnet 라운드 검토) 순으로 흐릅니다. 검토가 <code>pass</code>이면 <code>ready</code>로 끝나고, <code>fail</code>이지만 라운드 예산(기본 2)이 남아 있으면 라운드 번호를 1 올린 뒤 <code>draft</code>를 건너뛰고 <code>find_issues</code>부터 다시 돕니다. 예산을 다 쓰면 <code>budget_exhausted</code>로 끝나며, 어느 노드에서든 사람 판단이 필요(<code>needs_human: true</code>)하면 즉시 <code>needs_human</code>으로 종료합니다. 마지막 단계까지 준비되면 <code>SpecMacroReviewWorkflow</code>가 Opus 거시 검토와 제출 조건 검사(readiness gate)를 거쳐 PR 제출 가능 여부(<code>ready_for_pr</code>)를 판정합니다.</p>
-<h2 id="spec_round의-노드와-분기"><code>spec_round</code>의 노드와 분기<a class="anchor" href="#spec_round의-노드와-분기" aria-label="이 제목 링크">#</a></h2>
-<p><code>spec_round</code>는 <a class="repo" href="../source/src/productforge/graph.py.html">graph.py</a>에 정의된 LangGraph <code>StateGraph</code>이며, <code>SpecRoundWorkflow</code>(<a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>)가 <code>temporalio-langgraph</code>와 메모리 체크포인터(<code>InMemorySaver</code>)로 실행합니다. 모델이 일하는 4개 노드는 Temporal Activity(<code>execute_in: &quot;activity&quot;</code>, 제한 시간 15분, heartbeat 35초, 최대 3회 시도)로 돌고, 커밋 호출과 상태 전이·분기 판단은 Workflow 안에서 결정적으로 실행됩니다.</p>
+<h2 id="명세-파일과-기록">명세 파일과 기록<a class="anchor" href="#명세-파일과-기록" aria-label="이 제목 링크">#</a></h2>
+<pre><code class="language-text">Vaults/Specs/&lt;project&gt;/
+  brief.md               선택. 처음 대화의 정리            (blacksmith)
+  spec/
+    index.md             목표, 범위, 주요 흐름, 기능 지도, 공통 약속   (개요)
+    ontology.md          용어와 관계                        (개요)
+    features/&lt;fid&gt;.md    기능 하나에 파일 하나              (개요 뼈대 → 주기에서 상세)
+  directions/D-&lt;n&gt;.md    사용자 지시 원문과 정리            (blacksmith)
+  cycles/C-&lt;n&gt;.md        주기 기록                          (주기 워크플로)
+  questions/Q-&lt;n&gt;.md     질문                              (워크플로·blacksmith)
+  decisions/ADR-&lt;n&gt;.md   결정 기록                          (blacksmith)
+  STATUS.md              자동 생성 요약                     (코드)</code></pre>
+<p><code>index.md</code>가 맨 위 문서이고 <code>ontology.md</code>와 모든 기능 파일로 링크합니다. 큰 명세를 한 파일에 몰지 않고 기능별로 나눠, 여러 기능을 따로 검토할 수 있게 했습니다.</p>
+<ul>
+<li><strong>기능 지도</strong>: <code>index.md</code>의 <code>## 기능 지도</code> 표는 <code>기능</code>, <code>파일</code>, <code>REQ 대역</code>, <code>설명</code> 열을 가집니다. 기능마다 겹치지 않는 요구사항 번호 구간(예: <code>REQ-100</code>~<code>REQ-199</code>)을 줍니다.</li>
+<li><strong>공통 부분은 개요만 고칩니다</strong>: 기능 목록, 번호 구간, <code>## 공유 계약</code>, <code>ontology.md</code>. 주기 중에 바꿔야 하면 제안으로 돌려주고 사용자가 결정합니다.</li>
+<li><strong>쉬운 한국어</strong>: 명세·brief·용어·<code>STATUS.md</code>는 기술 용어와 고유명사를 빼고 쉬운 한국어로 씁니다. 검토자는 읽기 어려운 글을 낮은 심각도로 지적합니다.</li>
+<li><strong>정해진 표기</strong>: 요구사항 <code>## REQ-&lt;n&gt;: &lt;제목&gt;</code>, 수용 기준 <code>- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;</code>, 그 아래 들여쓴 <code>  - Verify: &lt;확인 방법&gt;</code>.</li>
+</ul>
+<p>기록의 형식을 읽고 쓰는 코드는 <a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>입니다. 형식이 틀린 기록은 건너뛰지 않고 오류가 됩니다. <code>python -m productforge.specs check</code>로 한 프로젝트 전체를 검사합니다.</p>
+<h2 id="개요-워크플로-specoutlineworkflow">개요 워크플로 (<code>SpecOutlineWorkflow</code>)<a class="anchor" href="#개요-워크플로-specoutlineworkflow" aria-label="이 제목 링크">#</a></h2>
+<p>시작 조건은 새 개요 작성, 또는 확정된 개요 수정 지시입니다.</p>
+<pre><code class="language-text">outline (Neon xhigh)  →  커밋  →  형식 검사 (코드)
+                                      |
+                    실패 → 실패 목록을 주고 한 번만 다시 쓰기 → 커밋 → 다시 검사
+                                      |
+          질문 파일 · 지시 상태 · STATUS.md  →  기록 커밋  →  종료 알림</code></pre>
+<p>작성자가 <code>spec/</code> 아래만 쓰면 코드가 커밋하고 형식을 검사합니다. 검사에 실패하면 실패 목록을 주고 <strong>한 번만</strong> 다시 쓰게 합니다. 답 없이는 진행할 수 없는 차단 질문이 나오면 검사를 건너뛰고 질문을 남깁니다. 내용 검토는 사용자가 직접 합니다.</p>
+<p>코드가 검사하는 것은 다음과 같습니다: <code>index.md</code>와 <code>ontology.md</code>의 필수 절(<code>## 기능 지도</code>, <code>## 공유 계약</code>, <code>## 용어</code>, <code>## 관계</code>), 기능 표와 실제 파일의 일치, 기능 파일마다 요구사항이 하나 이상 있고 자기 번호 구간 안에 있는지, 번호 중복, <code>spec/</code> 안의 상대 링크가 깨지지 않았는지, 모든 파일이 <code>index.md</code>에서 링크로 닿는지.</p>
 <div class="table-wrap"><table>
 <thead><tr>
-<th>노드</th>
-<th>실행 주체</th>
-<th>역할과 쓰기 범위</th>
-<th>분기 조건</th>
+<th>결과</th>
+<th>뜻</th>
 </tr></thead><tbody>
-<tr><td><code>draft</code> → <code>commit_draft</code></td><td><code>spec_draft_full</code>(레벨 0·1 전체 초안, Neon xhigh) 또는 <code>spec_draft_detail</code>(그 밖, Neon medium) → <code>commit_spec</code></td><td>브리프와 방향 지시를 읽고 <code>&lt;project&gt;/spec/*.md</code>를 작성한 뒤 JSON 결과를 기록합니다. 이어서 <code>commit_spec</code> Activity가 변경을 커밋합니다.</td><td><code>needs_human: true</code> → <code>finalize</code>, 그 외 → <code>find_issues</code></td></tr>
-<tr><td><code>find_issues</code></td><td><code>spec_issue_finder</code> (GPT-6.2 Sol, 읽기 전용)</td><td><code>&lt;project&gt;/spec/</code>의 모순·빈틈·검증 불가 기준을 찾아 심각도(<code>high</code>/<code>medium</code>/<code>low</code>)와 함께 JSON으로 보고합니다.</td><td><code>needs_human</code> 이슈가 1건 이상 → <code>finalize</code>, 그 외 → <code>revise</code></td></tr>
-<tr><td><code>revise</code> → <code>commit_revise</code></td><td>그 라운드의 초안 역할 → <code>commit_spec</code></td><td>지적된 이슈를 반영해 <code>&lt;project&gt;/spec/*.md</code>를 고치고, <code>commit_spec</code> Activity가 변경을 커밋합니다.</td><td><code>needs_human: true</code> → <code>finalize</code>, 그 외 → <code>review</code></td></tr>
-<tr><td><code>review</code></td><td><code>spec_issue_review</code> (Claude Sonnet 5.5, 읽기 전용)</td><td>수정 결과가 높은 심각도 이슈와 해당 레벨 규칙, 모든 방향 지시를 충족했는지 독립 검토합니다.</td><td><code>needs_human</code> → <code>finalize</code>, <code>pass</code> → <code>finalize</code>(<code>ready</code>), <code>fail</code> &amp; <code>round &lt; budget</code> → <code>next_round</code> → <code>find_issues</code>, <code>fail</code> &amp; 예산 소진 → <code>finalize</code>(<code>budget_exhausted</code>)</td></tr>
+<tr><td><code>outlined</code></td><td>검사 통과. 반영한 수정 지시를 <code>applied</code>로 표시하고 지시마다 반영 여부를 보고</td></tr>
+<tr><td><code>check_failed</code></td><td>다시 쓴 뒤에도 실패. 실패 목록을 보고</td></tr>
+<tr><td><code>needs_human</code></td><td>질문이 필요. 질문 파일을 만들고 <code>INTERVIEW</code>로</td></tr>
 </tbody></table></div>
-<h3 id="종료-처리와-실패차단-경로">종료 처리와 실패·차단 경로<a class="anchor" href="#종료-처리와-실패차단-경로" aria-label="이 제목 링크">#</a></h3>
+<p>끝나면 <code>blacksmith</code>가 깨어나 <code>&lt;project&gt;</code> 브랜치를 올리고 초안 PR을 열거나 갱신합니다. 워크플로는 push하거나 PR을 열지 않습니다(<code>spec-git</code> skill).</p>
+<h2 id="주기-워크플로-speccycleworkflow">주기 워크플로 (<code>SpecCycleWorkflow</code>)<a class="anchor" href="#주기-워크플로-speccycleworkflow" aria-label="이 제목 링크">#</a></h2>
+<p>개요가 승인된 뒤 시작합니다. 주기 하나는 여섯 단계입니다.</p>
+<pre><code class="language-text">1. detail             상세 작성 (Neon xhigh, 한 명)
+2. 기능 루프          대상 기능마다 SpecFeatureWorkflow (기본 동시 상한 2개)
+3. merge              통과한 기능만 병합
+4. integrated_review  Opus가 합친 명세 전체를 검토
+5. readiness_gate     제출 조건 검사
+6. 주기 기록          결정(계속·수렴·중단) → C-&lt;n&gt;.md, STATUS.md</code></pre>
+<h3 id="1-상세-작성">1. 상세 작성<a class="anchor" href="#1-상세-작성" aria-label="이 제목 링크">#</a></h3>
+<p>첫 주기에는 모든 기능의 동작·수용 기준·확인 방법을 씁니다. 이후 주기에는 <strong>마지막으로 검증을 진행한 주기</strong>에서 넘어온 지적(통과하지 못한 기능의 지적, 통합 검토의 세부 수준 지적)과 대기 중인 조정을 반영합니다. 중간에 상세 작성에서 멈춘 주기가 있어도 이 지적은 이어집니다. 대상 기능이 지정되면 작성자는 그 기능을 맡고, 기본값으로 최대 8개씩 차례로 씁니다. 실제 변경이 <code>spec/features/*.md</code> 밖에 있으면 커밋 단계에서 오류가 납니다.</p>
+<p>공통 부분을 바꿔야 한다는 제안이나 차단 질문이 나오면 그때까지 작성한 내용을 커밋하고 남은 묶음, 기능 루프, 병합, 통합 검토를 건너뜁니다. 대기 중인 조정은 그대로 두고, 바뀐 기능은 다시 검증할 때까지 이전 통과를 제출 조건과 통과 수에 반영하지 않습니다.</p>
+<h3 id="2-어떤-기능을-다시-보나">2. 어떤 기능을 다시 보나<a class="anchor" href="#2-어떤-기능을-다시-보나" aria-label="이 제목 링크">#</a></h3>
+<p>다음 중 하나에 해당하는 기능을 검증합니다.</p>
 <ul>
-<li><strong>레벨 기록 커밋</strong>: <code>SpecRoundWorkflow</code>가 끝나면 워크플로 자신이 <code>&lt;project&gt;/levels/L&lt;level&gt;.md</code>에 <code>level</code>, <code>result</code>, 현재 <code>spec_digest</code>, <code>workflow_id</code>, Temporal 시각 기준 UTC <code>date</code>를 써서 커밋합니다(<a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>, <a class="repo" href="../source/src/productforge/activities.py.html">activities.py</a>).</li>
-<li><strong><code>ready</code></strong>: 작업 브랜치를 통합한 뒤 <code>productforge-mode</code>를 다시 돌려 레벨 0·1이면 <code>STEER</code>로, 레벨 2이면 거시 검토로 넘깁니다.</li>
-<li><strong><code>budget_exhausted</code></strong>: 작업트리와 이슈 목록, 사용 라운드를 보존하고 사용자에게 범위 조정·예산 추가·중단 중 선택을 묻습니다. 자동으로 새 워크플로를 열어 예산을 우회하지 않습니다(<code>productforge-spec</code> skill).</li>
-<li><strong><code>needs_human</code></strong>: 그래프 노드는 질문 파일을 직접 쓰지 않고 JSON <code>questions</code> 배열로 반환합니다. <code>blacksmith</code>가 이를 통합 체크아웃의 <code>&lt;project&gt;/questions/Q-&lt;n&gt;.md</code>로 직렬화·커밋한 뒤 모드를 다시 파생해 <code>INTERVIEW</code>로 넘깁니다.</li>
+<li>이번 상세 작성에서 바뀌었거나, 직전 주기 기록이 가리키는 명세에서 이번 상세 작성 뒤의 명세까지 비교했을 때 파일이 바뀐 기능. 이 비교로 주기 기록을 남기기 전에 중단된 작업의 변경도 찾습니다.</li>
+<li>지난 검증에서 넘어온 지적이 가리키는 기능.</li>
+<li>아직 통과하지 못한 기능. 세부 변경 요청에서 대상 기능을 지정하면 이 항목만 그 범위로 좁힙니다.</li>
 </ul>
-<h2 id="단계별-규칙과-방향-지시-검증">단계별 규칙과 방향 지시 검증<a class="anchor" href="#단계별-규칙과-방향-지시-검증" aria-label="이 제목 링크">#</a></h2>
-<h3 id="레벨별-검사-기준-level-0-1-2">레벨별 검사 기준 (<code>level</code> 0, 1, 2)<a class="anchor" href="#레벨별-검사-기준-level-0-1-2" aria-label="이 제목 링크">#</a></h3>
-<p><a class="repo" href="../source/src/productforge/activities.py.html">activities.py</a>의 <code>_level_rules()</code>와 <code>_spec_format_rules()</code>는 입력 <code>level</code>에 따라 작성·탐색·검토 노드에 서로 다른 기준을 부여합니다.</p>
-<ul>
-<li><strong>레벨 0 (골격)</strong>: 목표, 범위, 용어집, 주요 흐름, 요구사항 제목과 한 줄 의도, 미결 사항만 다룹니다. 일관성만 검사하며 <code>AC</code>/<code>Verify</code> 누락으로 검토를 실패시키지 않습니다.</li>
-<li><strong>레벨 1 (동작)</strong>: 요구사항별 기대 동작을 구체화하고 빠진 흐름과 모순을 찾습니다. 여전히 <code>AC</code>/<code>Verify</code> 누락은 실패 사유가 아닙니다.</li>
-<li><strong>레벨 2 (수용 기준)</strong>: 제출 조건 검사가 읽는 정확한 마크다운 형식(<code>## REQ-&lt;n&gt;: &lt;title&gt;</code>, <code>- AC-&lt;n&gt;-&lt;m&gt;: &lt;criterion&gt;</code>, 들여쓴 <code>  - Verify: &lt;명령 또는 관찰 가능한 동작&gt;</code>)과 검증 가능성, 경계 사례를 검사합니다.</li>
-</ul>
-<h3 id="방향-지시steering-강제-검증">방향 지시(<code>steering</code>) 강제 검증<a class="anchor" href="#방향-지시steering-강제-검증" aria-label="이 제목 링크">#</a></h3>
-<p><code>_steering_context()</code>는 작업트리의 모든 <code>&lt;project&gt;/steering/S-*.md</code> 파일을 읽어 사용자 원문과 지시 ID(<code>S-&lt;n&gt;/D&lt;k&gt;</code>)를 <code>draft</code>·<code>find_issues</code>·<code>revise</code>·<code>review</code>(및 경로 1의 <code>apply_change</code>·<code>change_review</code>) 프롬프트에 넣습니다(<a class="repo" href="../source/src/productforge/activities.py.html">activities.py</a>).</p>
-<p>검토 노드(<code>review</code>, <code>change_review</code>)는 모든 지시 ID에 대해 <code>steering_applied</code> 근거 배열을 반환해야 합니다. <code>_steering_findings()</code>가 결과를 검사해 지시 ID가 하나라도 빠졌거나 중복되었거나 <code>applied: false</code>이면 높은 심각도 지적을 추가하고 판정을 코드에서 강제로 <code>fail</code>로 바꿉니다.</p>
-<h2 id="거시-검토와-제출-조건-검사readiness-gate">거시 검토와 제출 조건 검사(Readiness Gate)<a class="anchor" href="#거시-검토와-제출-조건-검사readiness-gate" aria-label="이 제목 링크">#</a></h2>
-<p>명세가 통합되면 <code>SpecMacroReviewWorkflow</code>(<a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>)가 두 단계를 차례로 실행합니다.</p>
+<p>고른 기능마다 상세 작성 직후의 커밋에서 별도의 브랜치 <code>wt/&lt;project&gt;/&lt;fid&gt;-c&lt;n&gt;</code>와 작업 폴더를 만들고, 자식 워크플로를 시작합니다.</p>
+<h2 id="기능-루프-specfeatureworkflow-spec_feature-그래프">기능 루프 (<code>SpecFeatureWorkflow</code>, <code>spec_feature</code> 그래프)<a class="anchor" href="#기능-루프-specfeatureworkflow-spec_feature-그래프" aria-label="이 제목 링크">#</a></h2>
+<pre><code class="language-text">find_issues   GPT-6.2 Sol high가 문제 찾기 (한 번만)
+    |
+revise        Neon medium이 반영 → 커밋 + 범위 검사
+    |
+review        Sonnet 5.5 high 검토 (최대 5회)
+    |
+    ├── 통과                    → ready (주기 결과 pass)
+    ├── 실패, 검토 5회 미만      → fix (Neon medium) → 커밋 + 범위 검사 → review
+    ├── 다섯 번째 검토도 실패    → budget_exhausted
+    └── 사람 판단 필요           → needs_human</code></pre>
+<p>GPT의 문제 찾기는 처음 한 번뿐입니다. 검토에 실패하면 Neon medium이 <strong>Sonnet의 지적만</strong> 고쳐 다시 검토받습니다. 차단 질문이 나오면 해당 기능 루프는 끝나고 질문을 부모 주기로 돌려줍니다. 개요·상세 작성과 기능 수정·검토가 <code>needs_human</code>을 반환할 때에는 결과에 <code>blocking: true</code>인 질문이 하나 이상 있어야 합니다. 사용자가 답하고 수락된 결정 기록(<code>ADR</code>)이 생기면, 다음 개요·상세 작성과 기능 루프의 지시문에 그 답을 넣어 이어서 작업합니다.</p>
+<p>글을 고치는 단계가 자기 기능 파일 밖을 건드리면 <code>scope_violation</code>으로 끝내고 커밋하지 않습니다. 그래프는 <a class="repo" href="../source/src/productforge/spec_feature_graph.py.html">spec_feature_graph.py</a>에 있고, 메모리 체크포인터만 써서 영속성은 Temporal이 맡습니다.</p>
+<h2 id="병합-통합-검토-제출-조건">병합, 통합 검토, 제출 조건<a class="anchor" href="#병합-통합-검토-제출-조건" aria-label="이 제목 링크">#</a></h2>
+<p><strong>병합</strong>은 통과한 기능만 합칩니다. 상세 작성의 초안은 이미 프로젝트 브랜치에 커밋되어 있으며, 여기서 합치는 것은 기능 루프에서 고친 내용입니다. 병합이 충돌하면 되돌리고 그 기능을 <code>conflict</code>로 기록합니다. 합치지 않은 기능의 브랜치와 작업 폴더는 지우지 않습니다.</p>
+<p><strong>통합 검토</strong>는 합친 <code>spec/</code> 전체를 그 내용에서 계산한 지문(<code>digest</code>)과 함께 Opus에게 줍니다. 검토자는 사용자의 의도(brief, 개요, 지시) 충족과 기능 사이의 충돌을 보고, 지적마다 세부 수준(<code>detail</code>)인지 큰 그림 수준(<code>outline</code>)인지 표시합니다. 결과의 지문은 준 값과 같아야 합니다.</p>
+<p><strong>제출 조건 검사</strong>(<a class="repo" href="../source/src/productforge/gate.py.html">gate.py</a>)는 다섯 가지를 모두 요구합니다. 파일이 없거나 형식이 틀리면 실패입니다.</p>
 <ol>
-<li><strong>스냅숏 해시 계산(<code>compute_spec_snapshot</code>)</strong>: <code>&lt;project&gt;/spec/</code> 아래 모든 일반 파일을 상대 경로 순으로 정렬해 경로 길이·경로·내용 길이·원본 바이트를 SHA-256으로 해시(<code>spec_digest</code>, <code>sha256:...</code>)하고 현재 Git HEAD 커밋을 기록합니다(<a class="repo" href="../source/src/productforge/gate.py.html">gate.py</a>).</li>
-<li><strong>Opus 거시 검토(<code>macro_review</code>)</strong>: <code>spec_macro_review</code>(Opus 5.5, 읽기 전용)가 통합된 명세의 파일 간 일관성, 요구사항 완전성, 모순 부재, <code>AC</code>/<code>Verify</code> 검증 가능성을 검토합니다. 결과 JSON의 <code>digest</code> 필드는 입력받은 <code>spec_digest</code>와 글자 하나 틀리지 않게 일치해야 합니다.</li>
-<li><strong>제출 조건 검사(<code>run_readiness_gate</code>)</strong>: <a class="repo" href="../source/src/productforge/gate.py.html">gate.py</a>의 <code>check()</code>가 아래 4가지 조건을 모두 fail-closed로 검사합니다. 파일 형식 오류, 닫히지 않은 코드 블록, 잘못된 <code>REQ</code>/<code>AC</code>/<code>Verify</code> 문법, 심볼릭 링크도 모두 실패로 처리합니다.
-<ul>
-<li>열려 있는 차단 질문(<code>blocking: true</code>, <code>status: open</code>)이 0건일 것</li>
-<li>모든 <code>REQ-&lt;n&gt;</code>에 하나 이상의 <code>AC-&lt;n&gt;-&lt;m&gt;</code>이 있고, 모든 <code>AC</code>에 비어 있지 않은 <code>Verify:</code>가 있을 것</li>
-<li>열려 있는 높은 심각도 이슈(<code>open_high_issues</code>)가 0건일 것</li>
-<li>거시 검토 판정이 <code>pass</code>이고, 검토한 <code>digest</code>가 현재 <code>spec/</code> 스냅숏의 <code>digest</code>와 정확히 일치할 것</li>
-</ul></li>
+<li>열려 있는 차단 질문이 없습니다.</li>
+<li>모든 요구사항에 수용 기준과 비어 있지 않은 <code>Verify</code>가 있습니다.</li>
+<li>모든 기능이 지금 상태에서 통과했고, 심각도 높은 지적이 남아 있지 않습니다.</li>
+<li>통합 검토가 지금의 명세 지문을 통과시켰습니다.</li>
+<li>구조가 온전하고(링크, 도달 가능성, 번호 구간) 지금 개요에 승인 기록이 있습니다. 승인 뒤에 <code>outline_revise</code> 지시가 생겼다면 이미 반영한 지시여도 새 승인이 필요합니다.</li>
 </ol>
-<p>최종 <code>ready_for_pr</code>은 게이트 통과, <code>verdict == &quot;pass&quot;</code>, <code>digest</code> 일치가 모두 성립할 때만 <code>true</code>가 됩니다. 검토가 끝난 뒤 명세나 메타데이터를 수정해 커밋이 바뀌면 이전 검토는 무효가 되어 다시 검토해야 합니다.</p>
-<h2 id="변경-경로-1과-2의-명세-처리">변경 경로 1과 2의 명세 처리<a class="anchor" href="#변경-경로-1과-2의-명세-처리" aria-label="이 제목 링크">#</a></h2>
-<p>이미 승인된 명세를 고칠 때는 전체 3단계 루프를 매번 돌리지 않고 확정된 변경 경로에 맞춰 축소된 흐름을 씁니다(<a class="wikilink" href="flow.html">모드와 흐름</a>).</p>
-<h3 id="경로-1-specchangeworkflow-작성-1회-검토-1회">경로 1: <code>SpecChangeWorkflow</code> (작성 1회 + 검토 1회)<a class="anchor" href="#경로-1-specchangeworkflow-작성-1회-검토-1회" aria-label="이 제목 링크">#</a></h3>
-<p>소수의 수용 기준만 바꾸는 Lane 1은 <code>SpecChangeWorkflow</code>(<a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>, <a class="repo" href="../source/src/productforge/activities.py.html">activities.py</a>)가 처리합니다. 예산은 <code>budget=1</code>로 고정되며 다른 값은 비재시도 오류로 거부합니다.</p>
-<ol>
-<li><strong><code>apply_change</code> (<code>spec_draft_detail</code>, Neon medium)</strong>: 사용자가 확정한 <code>&lt;project&gt;/changes/CR-&lt;n&gt;.md</code>의 변경분만 관련 요구사항 섹션에 반영하고, CR 파일의 <code>## Delta</code>를 채우며 <code>status: applied</code>로 바꿉니다. 코드가 전후를 비교해 원래의 <code>Request</code>·<code>Lane</code>·다른 front matter를 건드렸거나 관련 없는 파일을 신고하면 오류로 막습니다.</li>
-<li><strong>커밋과 스냅숏</strong>: <code>commit_spec</code>으로 커밋한 뒤 <code>compute_spec_snapshot</code>으로 정확한 <code>spec_digest</code>를 계산합니다.</li>
-<li><strong><code>change_review</code> (<code>spec_issue_review</code>, Sonnet)</strong>: 적용된 변경분과 인접 섹션, <code>AC</code>/<code>Verify</code>, 방향 지시 반영 여부를 정확한 <code>digest</code> 기준으로 1회 독립 검토합니다. 검토 도중 <code>spec_digest</code>가 바뀌면 실패 처리합니다.</li>
-<li><strong><code>run_readiness_gate</code></strong>: 별도의 이슈 탐색 루프나 Opus 거시 검토 없이, <code>change_review</code>의 <code>pass</code> 판정과 <code>digest</code>를 거시 검토 기록 자리에 넣어 제출 조건 검사를 통과하면 <code>ready_for_pr</code>로 종료합니다.</li>
-</ol>
-<h3 id="경로-2-범위-제한-라운드와-집중-거시-검토focus">경로 2: 범위 제한 라운드와 집중 거시 검토(<code>focus</code>)<a class="anchor" href="#경로-2-범위-제한-라운드와-집중-거시-검토focus" aria-label="이 제목 링크">#</a></h3>
-<p>새 요구사항을 추가하는 Lane 2는 확인된 CR의 관련 요구사항 ID로 <code>SpecRoundInput.requirements</code>를 제한해 레벨 1~2 <code>spec_round</code>를 실행합니다(<code>productforge-spec</code> skill). 이어서 <code>SpecMacroReviewWorkflow</code>를 시작할 때 <code>focus</code> 필드에 변경된 요구사항 ID 목록(예: <code>[&quot;REQ-3&quot;]</code>)을 전달합니다.</p>
-<p><code>run_macro_review()</code>(<a class="repo" href="../source/src/productforge/activities.py.html">activities.py</a>)는 이 <code>focus</code> 목록을 Opus 프롬프트에 넣어 <strong>변경된 섹션과 인접 섹션의 일관성</strong>에 집중해 검토하게 하되, 마지막 <code>run_readiness_gate</code>는 전체 프로젝트 명세의 제출 조건을 그대로 검사합니다.</p>
-<h2 id="한국어-진행-알림">한국어 진행 알림<a class="anchor" href="#한국어-진행-알림" aria-label="이 제목 링크">#</a></h2>
-<p>모든 노드 시작·종료와 워크플로 종료는 결정적 식별자 <code>notice_id</code> (<code>&lt;workflow_id&gt;:&lt;node&gt;:&lt;round&gt;:&lt;phase&gt;</code>)를 붙여 독립 <code>notify</code> Activity로 전달됩니다(<a class="repo" href="../source/src/productforge/graph.py.html">graph.py</a>, <a class="repo" href="../source/src/productforge/notify.py.html">notify.py</a>). Discord 전송은 Host 전송 기능을 통해 <code>notice_id</code>를 중복 방지 키로 보내므로, 재시도해도 같은 메시지가 두 번 올라가지 않습니다.</p>
-<ul>
-<li><strong>정적 템플릿 기반 렌더링</strong>: 표시 문구는 모두 <a class="repo" href="../source/config/notice-templates.ko.json.html">알림 문구</a>가 소유하며, 코드는 프로젝트·라운드·단계·건수 같은 사실값만 넘깁니다(<a class="repo" href="../source/src/productforge/notice_templates.py.html">notice_templates.py</a>). 템플릿은 <code>&lt;node&gt;.&lt;phase&gt;.&lt;status&gt;</code> → <code>&lt;node&gt;.&lt;phase&gt;</code> → <code>default</code> 순서로 찾습니다.</li>
-<li><strong>진행 막대와 경과 시간</strong>: 워크플로가 계산한 단계 수(1라운드 4단계, 2라운드 이상 3단계, 거시 검토+게이트 2단계, 경로 1 변경+검토 2단계)로 진행 막대(<code>▰</code>/<code>▱</code>)를 채우고, Temporal 시각 기준 경과 시간을 <code>1분 미만</code>, <code>N분</code>, <code>N시간 M분</code>으로 표시합니다. 레벨이 있는 명세 라운드는 <code>골격 단계</code>·<code>동작 단계</code>·<code>수용 기준 단계</code> 표지도 함께 붙입니다.</li>
-<li><strong>노드가 직접 쓰는 한국어 요약</strong>: 별도 번역 모델을 두지 않고 기존 제공자 노드가 결과 JSON의 <code>summary</code>를 한국어 1~2문장(200자 이하, 해시·경로·ID 제외)으로 작성합니다. 종료 알림의 마지막 줄(<code>└ ${summary}</code>)에 이 요약이 들어가며, 원문 <code>detail</code>은 outbox에만 남깁니다.</li>
-<li><strong>시작 알림 음소거</strong>: 기본 설정(<code>muted</code>)에서 모든 노드 시작 알림(<code>*.start</code>)은 outbox에 <code>muted</code>로 기록만 하고 Discord로 발송하지 않습니다.</li>
-</ul>
-<h2 id="구현과-실제-관찰-구분">구현과 실제 관찰 구분<a class="anchor" href="#구현과-실제-관찰-구분" aria-label="이 제목 링크">#</a></h2>
-<ul>
-<li><strong>실제 관찰됨</strong>: Host Temporal 위에서 실제 모델 창(Neon·Codex·Sonnet)으로 <code>SpecRoundWorkflow</code> 1라운드 <code>ready</code> 완료, <code>revise</code> 중 Worker 강제 종료 후 실행 중인 창에 재접속해 중복 창·중복 알림 없이 완료, Opus <code>SpecMacroReviewWorkflow</code>와 <code>readiness_gate</code> 통과, 진행 막대·경과 시간·한국어 요약이 포함된 Discord 알림 발송(<a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>).</li>
-<li><strong>구현 완료(실제 운영 실행 기록 대기)</strong>: <code>budget_exhausted</code>·<code>needs_human</code> 종료의 실제 실행(워크플로 테스트로 검증), 레벨 0~2 단계 진행과 <code>levels/L&lt;n&gt;.md</code> 커밋, <code>steering_applied</code> 강제 검증, Lane 1 <code>SpecChangeWorkflow</code>, Lane 2 <code>focus</code> 거시 검토, <code>blacksmith</code>가 실제 명세 PR을 여는 흐름(<a class="wikilink" href="status.html">현재 상태</a>).</li>
-</ul>
+<h2 id="주기-기록과-결정">주기 기록과 결정<a class="anchor" href="#주기-기록과-결정" aria-label="이 제목 링크">#</a></h2>
+<p>주기가 기록 단계에 이르면 <code>cycles/C-&lt;n&gt;.md</code>를 남깁니다. 앞부분은 주기 번호, 워크플로 ID, 기준 커밋, 개요 승인, 결정과 멈춘 이유, 지문이고, 본문은 한국어 요약 표와 전체 기록(JSON)입니다. 기록에는 넘겨받은 지적과 조정, 바뀐 기능, 기능별 결과(<code>pass</code>, <code>budget_exhausted</code>, <code>needs_human</code>, <code>conflict</code>, <code>scope_violation</code>)와 검토 횟수·지적·브랜치, 병합한 기능, 통합 검토, 제출 조건 결과, 새 질문이 들어갑니다.</p>
+<p>JSON의 <code>final_commit</code>은 기능 병합을 마쳤을 때의 명세 커밋입니다. 상세 작성에서 멈췄다면 그때까지 작성한 명세 커밋을 담습니다. 다음 주기는 이 값을 파일 비교의 기준으로 삼습니다. <code>final_commit</code>이 없는 옛 주기 기록은 Git에서 그 기록 파일을 처음 추가한 커밋을 기준으로 씁니다.</p>
+<p>결정(계속·수렴·중단)의 규칙은 <a class="wikilink" href="flow.html">모드와 흐름</a>에 있습니다. 질문은 제출 조건 검사 전에 <code>questions/Q-&lt;n&gt;.md</code>로 기록합니다.</p>
+<h2 id="자동-생성-statusmd">자동 생성 <code>STATUS.md</code><a class="anchor" href="#자동-생성-statusmd" aria-label="이 제목 링크">#</a></h2>
+<p><code>STATUS.md</code>는 손으로 쓰지 않고 <a class="repo" href="../source/src/productforge/status.py.html">status.py</a>가 기록에서 같은 입력이면 같은 결과가 되도록 만듭니다. 현재 단계, 개요 승인, 기능 목록, 주기별 결과, 열린 질문, 대기 중인 조정, 결정 기록, 명세 PR, <strong>재개 지점</strong>이 들어갑니다. 개요·주기 워크플로가 끝날 때와 <code>blacksmith</code>가 기록을 쓸 때 다시 만듭니다. 워크플로는 PR 상태를 넘겨받지 않으므로 PR 줄은 <code>blacksmith</code>가 PR 정보를 주어 다시 만들 때 채워집니다. <code>STATUS.md</code>는 요약이며 판단의 근거가 아닙니다.</p>
+<p>기능 표의 ‘최근 검증 결과’는 마지막으로 기록된 기능 검증을 보여 줍니다. 후속 주기의 상세 작성에서 기능을 고치고 검증 전에 멈추면, 표에는 이전 통과 대신 <code>C-&lt;n&gt; 재검증 대기</code>가 표시되고 제출 조건에서도 이전 통과를 빼고 판단합니다(<a class="repo" href="../source/src/productforge/status.py.html">status.py</a>).</p>
+<p>검토의 지문은 <code>spec/</code>만으로 계산하므로, 기록이나 <code>STATUS.md</code>의 커밋은 검토 결과를 무효로 만들지 않습니다.</p>
+<h2 id="초안-pr과-승인">초안 PR과 승인<a class="anchor" href="#초안-pr과-승인" aria-label="이 제목 링크">#</a></h2>
+<p>첫 개요 뒤에 초안 PR을 열고, 개요 라운드와 주기마다 갱신합니다. 수렴한 지문이 지금 내용과 같고 올린 커밋과 PR이 일치할 때만 <code>blacksmith</code>가 검토 대기로 바꿉니다. 이후 수정이 생기면 먼저 초안으로 되돌립니다. 승인과 병합은 사람만 합니다(<code>spec-git</code> skill).</p>
 <h2 id="구현-근거">구현 근거<a class="anchor" href="#구현-근거" aria-label="이 제목 링크">#</a></h2>
 <ul>
-<li>그래프와 워크플로: <a class="repo" href="../source/src/productforge/graph.py.html">graph.py</a>, <a class="repo" href="../source/src/productforge/workflows.py.html">workflows.py</a>, <a class="repo" href="../source/src/productforge/models.py.html">models.py</a></li>
-<li>노드 Activity와 스키마: <a class="repo" href="../source/src/productforge/activities.py.html">activities.py</a>, <a class="repo" href="../source/src/productforge/schemas.py.html">schemas.py</a>, <a class="repo" href="../source/src/productforge/git_ops.py.html">git_ops.py</a></li>
-<li>제출 조건 검사: <a class="repo" href="../source/src/productforge/gate.py.html">gate.py</a></li>
-<li>한국어 알림: <a class="repo" href="../source/src/productforge/notice_templates.py.html">notice_templates.py</a>, <a class="repo" href="../source/src/productforge/notify.py.html">notify.py</a>, <a class="repo" href="../source/config/notice-templates.ko.json.html">알림 문구</a></li>
-<li>절차와 관찰 기록: <code>productforge-spec</code> skill, <a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a></li>
+<li>워크플로와 그래프: <a class="repo" href="../source/src/productforge/spec_v2_workflows.py.html">spec_v2_workflows.py</a>, <a class="repo" href="../source/src/productforge/spec_feature_graph.py.html">spec_feature_graph.py</a>, <a class="repo" href="../source/src/productforge/models.py.html">models.py</a></li>
+<li>모델 단계·커밋·병합: <a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">spec_v2_activities.py</a>, <a class="repo" href="../source/src/productforge/git_ops.py.html">git_ops.py</a>, <a class="repo" href="../source/src/productforge/schemas.py.html">schemas.py</a></li>
+<li>기록·검사·요약: <a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>, <a class="repo" href="../source/src/productforge/gate.py.html">gate.py</a>, <a class="repo" href="../source/src/productforge/status.py.html">status.py</a></li>
+<li>절차: <code>productforge-spec</code>·<code>productforge-interview</code> skill, 계약: <a class="repo" href="../source/SPEC.md.html">SPEC.md</a></li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="redesign.html">개편 계획</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>9d6ec6b572e6b327</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>a0ccf590b0ef4704</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
