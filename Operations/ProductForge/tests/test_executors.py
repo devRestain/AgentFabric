@@ -25,9 +25,11 @@ def test_owner_assignment_is_registered() -> None:
         "build_complex": ["antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
         "build_review_light": ["claude:sonnet-5.5:high"],
         "build_review_complex": ["claude:opus-5.5:high"],
-        "dialogue": ["claude:opus-5.5:high"],
     }
     assert {name: [e.ref for e in role.executors] for name, role in reg.roles.items()} == expected
+    assert "dialogue" not in reg.roles
+    assert not (reg.skills_root / "pf-dialogue").exists()
+    assert all("pf-dialogue" not in role.use and "pf-dialogue" not in role.deny for role in reg.roles.values())
     assert {name for name, role in reg.roles.items() if role.dispatch} == {
         "build_light", "build_standard", "build_complex"}
     system1 = ex.api_role("system1", reg)
@@ -52,9 +54,9 @@ def test_argv_per_harness(tmp_path: Path) -> None:
     assert ex.resolve("build_standard", "pi", root=tmp_path).executor == "pi:gpt-6.2-sol:high"
     assert ex.resolve("build_complex", "pi", root=tmp_path).argv[-3:] == (
         "openai-codex/gpt-6.2-sol", "--thinking", "xhigh")
-    claude = ex.resolve("dialogue", root=tmp_path)
+    claude = ex.resolve("spec_macro_review", root=tmp_path)
     assert claude.argv[:3] == ("claude", "--dangerously-skip-permissions", "--disable-slash-commands")
-    assert claude.argv[claude.argv.index("--append-system-prompt-file") + 1].endswith("briefs/dialogue.md")
+    assert claude.argv[claude.argv.index("--append-system-prompt-file") + 1].endswith("briefs/spec_macro_review.md")
     assert claude.argv[-4:] == ("--model", "claude-opus-5-5", "--effort", "high")
     with pytest.raises(KeyError, match="no 'claude' executor"):
         ex.resolve("build_standard", "claude", root=tmp_path)
@@ -75,6 +77,12 @@ def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
     for name in ("`branch-flow`", "`productforge-*`", "`herdr-core`", "`pf-build-review`", "`pf-spec-*`"):
         assert name in denied
     assert "pf-spec-author" not in ex.render_brief(reg, "build_light").split("## Prohibited")[0]
+    author_brief = ex.render_brief(reg, "spec_draft_full")
+    for token in ("outline", "detail", "fix", "REQ-<n>", "AC-<n>-<m>", "Verify:", "outline_proposals"):
+        assert token in author_brief
+    assert "pf-dialogue" not in author_brief
+    macro_brief = ex.render_brief(reg, "spec_macro_review")
+    assert "level" in macro_brief and "feature" in macro_brief and "pf-dialogue" not in macro_brief
 
 
 def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
@@ -170,6 +178,9 @@ def test_cli_check_reports_roles(capsys) -> None:
     code = ex.main(["check"])
     out = capsys.readouterr().out
     assert "build_standard: antigravity:neon:medium, pi:gpt-6.2-sol:high | use pf-worker, pf-build-implement" in out
+    assert "spec_draft_full: antigravity:neon:xhigh | use pf-worker, pf-spec-author" in out
+    assert "spec_macro_review: claude:opus-5.5:high | use pf-worker, pf-spec-macro-review" in out
+    assert "dialogue" not in out
     assert "system1: typesafe jev-1.14.0" in out
     assert code in (0, 1)  # 1 only reports drift of installed files on this host
 

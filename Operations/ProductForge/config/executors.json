@@ -125,7 +125,7 @@
   },
   "roles": {
     "spec_draft_full": {
-      "description": "Writes the whole-project draft of a level 0 or 1 spec round (no requirement subset assigned) and revises that draft.",
+      "description": "Writes and revises the L0 outline (index, ontology, feature skeletons, REQ bands, shared contracts) and writes or updates feature details across features.",
       "executors": [
         "antigravity:neon:xhigh"
       ],
@@ -140,13 +140,12 @@
           "pf-spec-issues",
           "pf-spec-review",
           "pf-spec-macro-review",
-          "pf-build-*",
-          "pf-dialogue"
+          "pf-build-*"
         ]
       }
     },
     "spec_draft_detail": {
-      "description": "Writes and revises level 2 and requirement-subset spec drafts, and applies lane 1 change deltas.",
+      "description": "Revises one feature file after issues and fixes it after failed reviews.",
       "executors": [
         "antigravity:neon:medium"
       ],
@@ -161,13 +160,12 @@
           "pf-spec-issues",
           "pf-spec-review",
           "pf-spec-macro-review",
-          "pf-build-*",
-          "pf-dialogue"
+          "pf-build-*"
         ]
       }
     },
     "spec_issue_finder": {
-      "description": "Finds contradictions, gaps and ambiguities in a spec round draft.",
+      "description": "Finds contradictions, gaps, ambiguity and unverifiable criteria in one feature file.",
       "executors": [
         "pi:gpt-6.2-sol:high"
       ],
@@ -182,13 +180,12 @@
           "pf-spec-author",
           "pf-spec-review",
           "pf-spec-macro-review",
-          "pf-build-*",
-          "pf-dialogue"
+          "pf-build-*"
         ]
       }
     },
     "spec_issue_review": {
-      "description": "Checks that a revision resolved the round's issues, and reviews lane 1 change deltas.",
+      "description": "Reviews one revised or fixed feature file and returns pass or fail with findings.",
       "executors": [
         "claude:sonnet-5.5:high"
       ],
@@ -203,13 +200,12 @@
           "pf-spec-author",
           "pf-spec-issues",
           "pf-spec-macro-review",
-          "pf-build-*",
-          "pf-dialogue"
+          "pf-build-*"
         ]
       }
     },
     "spec_macro_review": {
-      "description": "Reviews the integrated specification at its exact digest for submission readiness.",
+      "description": "Reviews the integrated specification at its exact digest for intent satisfaction and cross-feature conflicts.",
       "executors": [
         "claude:opus-5.5:high"
       ],
@@ -224,8 +220,7 @@
           "pf-spec-author",
           "pf-spec-issues",
           "pf-spec-review",
-          "pf-build-*",
-          "pf-dialogue"
+          "pf-build-*"
         ]
       }
     },
@@ -244,8 +239,7 @@
           "@manager",
           "@repository",
           "pf-build-review",
-          "pf-spec-*",
-          "pf-dialogue"
+          "pf-spec-*"
         ]
       }
     },
@@ -265,8 +259,7 @@
           "@manager",
           "@repository",
           "pf-build-review",
-          "pf-spec-*",
-          "pf-dialogue"
+          "pf-spec-*"
         ]
       }
     },
@@ -286,8 +279,7 @@
           "@manager",
           "@repository",
           "pf-build-review",
-          "pf-spec-*",
-          "pf-dialogue"
+          "pf-spec-*"
         ]
       }
     },
@@ -305,8 +297,7 @@
           "@manager",
           "@repository",
           "pf-build-implement",
-          "pf-spec-*",
-          "pf-dialogue"
+          "pf-spec-*"
         ]
       }
     },
@@ -324,31 +315,12 @@
           "@manager",
           "@repository",
           "pf-build-implement",
-          "pf-spec-*",
-          "pf-dialogue"
-        ]
-      }
-    },
-    "dialogue": {
-      "description": "Talks directly with the user in the Dialogue pane for intake, blocking-question interviews and level-boundary steering.",
-      "executors": [
-        "claude:opus-5.5:high"
-      ],
-      "skills": {
-        "use": [
-          "pf-dialogue"
-        ],
-        "deny": [
-          "@manager",
-          "@repository",
-          "pf-worker",
-          "pf-spec-*",
-          "pf-build-*"
+          "pf-spec-*"
         ]
       }
     },
     "system1": {
-      "description": "TypeSafe System 1 for change-lane intake proposals only.",
+      "description": "TypeSafe System 1 for approved-spec change-level intake proposals only.",
       "api": "typesafe",
       "model": "jev-1.14.0",
       "credential": "States/Operations/productforge/typesafe.json"

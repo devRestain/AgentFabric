@@ -1,4 +1,4 @@
-"""System 1 judgments for change lanes; the routing truth table stays in code."""
+"""Route System 1 judgments to proposed change levels."""
 
 from __future__ import annotations
 
@@ -57,17 +57,17 @@ QUESTIONS = {
 }
 
 
-class LaneError(RuntimeError):
-    """A classification failure; never substitute a guessed lane for an error."""
+class ChangeLevelError(RuntimeError):
+    """A failed change-level classification."""
 
 
 def route_answers(probabilities: dict[str, float]) -> dict:
-    """Route all combinations, using the larger possible lane for deciding uncertainty."""
+    """Propose the largest possible level when an answer can change the outcome."""
     answers = {}
     for question in QUESTIONS:
         value = probabilities[question]
         if type(value) not in {float, int} or not math.isfinite(value) or not 0 <= value <= 1:
-            raise LaneError("System 1 returned an invalid probability")
+            raise ChangeLevelError("System 1 returned an invalid probability")
         answers[question] = {
             "p": value,
             "reading": "yes" if value > YES_THRESHOLD else "no" if value < NO_THRESHOLD else "unsettled",
@@ -77,29 +77,24 @@ def route_answers(probabilities: dict[str, float]) -> dict:
         [True, False] if answer["reading"] == "unsettled" else [answer["reading"] == "yes"]
         for answer in answers.values()
     ]
+    levels = {
+        "none": "관찰 가능한 동작이 바뀌지 않거나 기존 수용 기준이 요청한 동작을 이미 정의합니다.",
+        "detail": "기능 동작이나 수용 기준을 추가하거나 바꿔야 합니다.",
+        "outline": "프로그램의 전체 목적이나 요구사항 대부분을 바꾸는 요청입니다.",
+    }
     for large, new, behavior, specified in product(*possibilities):
         if large:
-            lane = 3
-        elif new:
-            lane = 2
-        elif not behavior:
-            lane = 0
-        elif specified:
-            lane = 0
+            candidates.add("outline")
+        elif new or (behavior and not specified):
+            candidates.add("detail")
         else:
-            lane = 1
-        candidates.add(lane)
-    lane = max(candidates)
-    reasons = [{
-        0: "관찰 가능한 동작이 바뀌지 않거나 기존 수용 기준이 요청한 동작을 이미 정의합니다.",
-        1: "기존 요구사항 안에서 수용 기준을 추가하거나 바꿔야 합니다.",
-        2: "기존 요구사항이 다루지 않는 기능에 새 요구사항이 필요합니다.",
-        3: "프로그램의 전체 목적이나 요구사항 대부분을 바꾸는 요청입니다.",
-    }[lane]]
+            candidates.add("none")
+    level = next(level for level in reversed(levels) if level in candidates)
     uncertain = len(candidates) > 1
+    reason = levels[level]
     if uncertain:
-        reasons = [f"판정에 필요한 답변이 확정되지 않아 가능한 경로 중 더 큰 lane {lane}을 제안합니다."]
-    return {"lane": lane, "ask_user": uncertain, "answers": answers, "reasons_ko": reasons}
+        reason = f"판정에 필요한 답변이 확정되지 않아 가능한 경로 중 더 큰 변경 수준인 {level}을 제안합니다."
+    return {"change_level": level, "ask_user": uncertain, "answers": answers, "reasons_ko": [reason]}
 
 
 def _validated_state(state: dict) -> dict:
@@ -133,7 +128,7 @@ async def classify(state: dict, *, client: Any = None, log_dir: Path | None = No
     state = _validated_state(state)
     model = api_role("system1").model
     if not model:
-        raise LaneError("System 1 has no configured model")
+        raise ChangeLevelError("System 1 has no configured model")
     payload = {"model": model, "state": state, "questions": deepcopy(QUESTIONS)}
     directory = state_root() / "lanes" if log_dir is None else Path(log_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -150,7 +145,7 @@ async def classify(state: dict, *, client: Any = None, log_dir: Path | None = No
         return route_answers({name: response.nouls[name].noul for name in QUESTIONS})
     except Exception as error:
         # SDK exception messages/metadata may contain credentials; never relay them.
-        raise LaneError(f"System 1 classification failed ({type(error).__name__})") from None
+        raise ChangeLevelError(f"System 1 classification failed ({type(error).__name__})") from None
 
 
 def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
@@ -182,7 +177,6 @@ def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
 
 
 def _cli_state(args: argparse.Namespace) -> dict:
-    # T14 owns this module. Keep it optional for importing/testing the lane tool.
     from productforge.acceptance import load_spec_files, parse_acceptance
 
     validate_project_id(args.project)
@@ -223,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except Exception as error:
-        print(f"Lane classification failed ({type(error).__name__})", file=sys.stderr)
+        print(f"Change-level classification failed ({type(error).__name__})", file=sys.stderr)
         return 1
 
 
