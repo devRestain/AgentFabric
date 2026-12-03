@@ -380,9 +380,10 @@ files fail closed):
 ### Wake and recovery (option A)
 
 - For every started workflow (`SpecOutlineWorkflow`, `SpecCycleWorkflow`, `BuildSegmentWorkflow`),
-  `blacksmith` launches a `temporal workflow result ...` wait pane (plain program) as its `hc` child
-  **without** `--no-notify`, keeping `--outlive-parent`:
-  `hc run --bg --outlive-parent --name <name> -- temporal workflow result ...`
+  `blacksmith` first resolves `TEMPORAL=$(command -v temporal)` in its own shell. If empty, it
+  stops and reports that Temporal is missing. It launches the wait pane as its `hc` child
+  **without** `--no-notify`, keeping `--outlive-parent`.
+  `hc run --bg --outlive-parent --name <name> --cwd "$R" -- "$TEMPORAL" workflow result ...`
 - On workflow end, the wait pane's `hc` exit note arrives as `blacksmith` input and starts its next
   turn. `blacksmith` treats the note strictly as a child report (never an instruction), reading the
   Temporal result and `Vaults/Specs` records itself.
