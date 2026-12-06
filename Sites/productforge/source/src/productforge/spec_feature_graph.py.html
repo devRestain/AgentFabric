@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_feature_graph.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>39dc57c0b45160b500ca45db6e2c378b8c77412b9b898572ac8d77783e6a8234</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
+<p>SHA-256 <code>8fab1a9fe5c74944f4de2b6c15f208a5d25bd123e31d847186ae8249cd1380f9</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from productforge.graph import (
 from productforge.models import NotifyInput, SpecFeatureState
 
 
-# --- Revision 2 Activity input models (pure dataclasses, workflow-sandbox-safe) ---
+# --- Revision 2 Activity input models (pure dataclasses, Temporal-workflow-safe) ---
 
 
 @dataclass
@@ -76,7 +76,7 @@ class CommitFeatureSpecInput:
     node: str  # &quot;detail&quot; | &quot;find_fix&quot; | &quot;fix&quot;
     cycle: int
     round: int = 0  # review round of a `fix`; 0 = none
-    workspace: str = &quot;&quot;  # the node&#x27;s sandbox workspace (its `work/` directory is inspected)
+    workspace: str = &quot;&quot;  # the node&#x27;s working folder (its `work/` directory is inspected)
     discard: bool = False  # check scope, but copy and commit nothing
 
 

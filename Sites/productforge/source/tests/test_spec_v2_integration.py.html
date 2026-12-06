@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>tests/test_spec_v2_integration.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>d824fc9a4793fdc733e77f5321bf7dc383b0286f403f01e50bf9a85ee3eb7209</code></p><pre><code>&quot;&quot;&quot;Exercise Outline and Cycle parent Activities with FakeHc, Git, gate, STATUS and notices.&quot;&quot;&quot;
+<p>SHA-256 <code>c58e1ac7fe0a5870ef60a4d6e2468865717eadb710d57b3f26d2022a3f6a957d</code></p><pre><code>&quot;&quot;&quot;Exercise Outline and Cycle parent Activities with FakeHc, Git, gate, STATUS and notices.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class FakeProviders:
 
     async def run(self, role: str, node: str, prompt: str, result_path: Path, **kwargs: Any) -&gt; dict:
         self.calls.append({&quot;role&quot;: role, &quot;node&quot;: node, &quot;prompt&quot;: prompt, **kwargs})
-        assert kwargs[&quot;slot&quot;] is True and not kwargs.get(&quot;sandbox&quot;)
+        assert kwargs[&quot;slot&quot;] is True
         turn = 0
 
         def on_send(_hc: Any, _pane: str, message: str) -&gt; None:

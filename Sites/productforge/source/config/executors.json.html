@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>config/executors.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>258ff6aa92b4be559d69a6f1a8753818a9c6add058e47e9b5580ae1bb8b08d61</code></p><pre><code>{
+<p>SHA-256 <code>5a4e5f34d4bb7c7b69070887fbafba3fd67d895da930e813f98b83641f16e4e5</code></p><pre><code>{
   &quot;version&quot;: &quot;2.0.0&quot;,
   &quot;harnesses&quot;: {
     &quot;antigravity&quot;: {
@@ -30,45 +30,9 @@
         {
           &quot;path&quot;: &quot;~/.gemini/config/agents/{agent}.md&quot;,
           &quot;template&quot;: &quot;config/harness/antigravity-agent.md&quot;
-        },
-        {
-          &quot;path&quot;: &quot;~/.gemini/antigravity-cli/settings.json&quot;,
-          &quot;template&quot;: &quot;config/harness/antigravity-sandbox-settings.json&quot;,
-          &quot;merge&quot;: &quot;json&quot;,
-          &quot;sandbox_only&quot;: true
-        },
-        {
-          &quot;path&quot;: &quot;~/.gemini/antigravity-cli/jetski_state.pbtxt&quot;,
-          &quot;template&quot;: &quot;config/harness/antigravity-sandbox-state.pbtxt&quot;,
-          &quot;sandbox_only&quot;: true
-        },
-        {
-          &quot;path&quot;: &quot;~/.gemini/antigravity-cli/cache/onboarding.json&quot;,
-          &quot;template&quot;: &quot;config/harness/antigravity-sandbox-onboarding.json&quot;,
-          &quot;merge&quot;: &quot;json&quot;,
-          &quot;sandbox_only&quot;: true
         }
       ],
-      &quot;max_panes&quot;: 4,
-      &quot;sandbox&quot;: {
-        &quot;supported&quot;: true,
-        &quot;path&quot;: [
-          &quot;${HOME}/.local/bin&quot;
-        ],
-        &quot;binds&quot;: [
-          {
-            &quot;src&quot;: &quot;~/.local/bin/agy&quot;,
-            &quot;dst&quot;: &quot;${HOME}/.local/bin/agy&quot;
-          },
-          {
-            &quot;src&quot;: &quot;~/.gemini/antigravity-cli/antigravity-oauth-token&quot;,
-            &quot;dst&quot;: &quot;${HOME}/.gemini/antigravity-cli/antigravity-oauth-token&quot;,
-            &quot;rw&quot;: true,
-            &quot;why&quot;: &quot;credential file: the CLI refreshes the OAuth token in place and the refresh must persist to the one real file&quot;
-          }
-        ],
-        &quot;status&quot;: &quot;pty&quot;
-      }
+      &quot;max_panes&quot;: 4
     },
     &quot;pi&quot;: {
       &quot;home&quot;: &quot;Runtimes/productforge/harness/pi&quot;,
@@ -113,38 +77,7 @@
           &quot;target&quot;: &quot;~/.pi/agent/auth.json&quot;
         }
       ],
-      &quot;max_panes&quot;: 8,
-      &quot;sandbox&quot;: {
-        &quot;supported&quot;: true,
-        &quot;home&quot;: &quot;.pi/agent&quot;,
-        &quot;path&quot;: [
-          &quot;${HOME}/.pi/agent/bin&quot;,
-          &quot;~/.local/share/mise/installs/node/latest/bin&quot;
-        ],
-        &quot;binds&quot;: [
-          {
-            &quot;src&quot;: &quot;~/.pi/agent/bin&quot;,
-            &quot;dst&quot;: &quot;${HOME}/.pi/agent/bin&quot;
-          },
-          {
-            &quot;src&quot;: &quot;~/.pi/agent/install&quot;,
-            &quot;dst&quot;: &quot;${HOME}/.pi/agent/install&quot;
-          },
-          {
-            &quot;src&quot;: &quot;~/.local/share/mise/installs/node/latest&quot;
-          },
-          {
-            &quot;src&quot;: &quot;~/.pi/agent/auth.json&quot;,
-            &quot;dst&quot;: &quot;${HOME}/.pi/agent/auth.json&quot;,
-            &quot;rw&quot;: true,
-            &quot;why&quot;: &quot;pi credential file: an OAuth token refresh rotates the refresh token and must persist to the one real file, otherwise the owner&#x27;s own login breaks&quot;
-          }
-        ],
-        &quot;env&quot;: {
-          &quot;PI_SKIP_VERSION_CHECK&quot;: &quot;1&quot;
-        },
-        &quot;status&quot;: &quot;pty&quot;
-      }
+      &quot;max_panes&quot;: 8
     },
     &quot;claude&quot;: {
       &quot;argv&quot;: [
@@ -174,45 +107,7 @@
         &quot;xhigh&quot;,
         &quot;max&quot;
       ],
-      &quot;max_panes&quot;: 8,
-      &quot;files&quot;: [
-        {
-          &quot;path&quot;: &quot;~/.claude/settings.json&quot;,
-          &quot;template&quot;: &quot;config/harness/claude-sandbox-settings.json&quot;,
-          &quot;merge&quot;: &quot;json&quot;,
-          &quot;sandbox_only&quot;: true
-        },
-        {
-          &quot;path&quot;: &quot;~/.claude.json&quot;,
-          &quot;template&quot;: &quot;config/harness/claude-sandbox-state.json&quot;,
-          &quot;merge&quot;: &quot;json&quot;,
-          &quot;sandbox_only&quot;: true
-        }
-      ],
-      &quot;sandbox&quot;: {
-        &quot;supported&quot;: true,
-        &quot;path&quot;: [
-          &quot;${HOME}/.local/bin&quot;
-        ],
-        &quot;binds&quot;: [
-          {
-            &quot;src&quot;: &quot;~/.local/bin/claude&quot;,
-            &quot;dst&quot;: &quot;${HOME}/.local/bin/claude&quot;
-          },
-          {
-            &quot;src&quot;: &quot;~/.claude/.credentials.json&quot;,
-            &quot;dst&quot;: &quot;${HOME}/.claude/.credentials.json&quot;,
-            &quot;rw&quot;: true,
-            &quot;why&quot;: &quot;Claude credential file: a token refresh rotates the refresh token and must persist to the one real file, otherwise the owner&#x27;s own login breaks&quot;
-          }
-        ],
-        &quot;env&quot;: {
-          &quot;DISABLE_AUTOUPDATER&quot;: &quot;1&quot;,
-          &quot;DISABLE_TELEMETRY&quot;: &quot;1&quot;,
-          &quot;CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC&quot;: &quot;1&quot;
-        },
-        &quot;status&quot;: &quot;pty&quot;
-      }
+      &quot;max_panes&quot;: 8
     }
   },
   &quot;skills&quot;: {

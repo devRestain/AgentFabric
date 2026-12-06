@@ -1,0 +1,144 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/provider_slots.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/provider_slots.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>c44b6eeaa4f83c2ba2811934e1fae9407e637955265985e228fb4729ea43a955</code></p><pre><code>&quot;&quot;&quot;Per-harness provider slots: a host-level lease per spec provider pane.
+
+A lease is a file named after the pane under
+`States/Operations/productforge/provider-slots/&lt;harness&gt;/` and is free when its pane is not live
+(and not just being launched). `max_panes` 0 means the harness is not slot-limited.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import fcntl
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from productforge.config import state_root
+
+SLOT_GRACE_SECS = 180.0  # a lease whose pane does not exist yet is still launching for this long
+SLOT_POLL_SECS = 5.0
+
+
+def slots_dir(root: Path | None = None) -&gt; Path:
+    return state_root(root) / &quot;provider-slots&quot;
+
+
+@contextlib.asynccontextmanager
+async def _slot_lock(harness: str, root: Path | None, *, poll: float = 0.02, timeout: float = 30.0) -&gt; AsyncIterator[None]:
+    &quot;&quot;&quot;Exclusive host-level fcntl lock for one harness&#x27;s leases (never blocks the event loop).&quot;&quot;&quot;
+    base = slots_dir(root)
+    base.mkdir(parents=True, exist_ok=True)
+    fd = os.open(base / f&quot;{harness}.lock&quot;, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() &gt; deadline:
+                    raise TimeoutError(f&quot;provider slot lock for {harness} is held too long&quot;)
+                await asyncio.sleep(poll)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _lease_files(harness: str, root: Path | None) -&gt; list[Path]:
+    directory = slots_dir(root) / harness
+    return sorted(directory.glob(&quot;*.json&quot;)) if directory.is_dir() else []
+
+
+def _read_lease(path: Path) -&gt; dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding=&quot;utf-8&quot;))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_lease(harness: str, pane: str, root: Path | None, extra: dict[str, Any]) -&gt; Path:
+    directory = slots_dir(root) / harness
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f&quot;{pane}.json&quot;
+    tmp = path.with_name(f&quot;.{path.name}.{os.getpid()}.tmp&quot;)
+    tmp.write_text(json.dumps({&quot;pane&quot;: pane, &quot;harness&quot;: harness, &quot;acquired_at&quot;: time.time(), **extra}, sort_keys=True), encoding=&quot;utf-8&quot;)
+    os.replace(tmp, path)
+    return path
+
+
+async def _lease_live(hc: Any, lease: dict[str, Any], *, grace: float) -&gt; bool:
+    info = await hc.get(str(lease.get(&quot;pane&quot;)))
+    if info is not None:
+        return info.get(&quot;state&quot;) == &quot;live&quot;
+    return time.time() - float(lease.get(&quot;acquired_at&quot;) or 0) &lt; grace
+
+
+async def try_acquire_slot(
+    hc: Any,
+    harness: str,
+    max_panes: int,
+    pane: str,
+    *,
+    root: Path | None = None,
+    grace: float = SLOT_GRACE_SECS,
+    owner: dict[str, Any] | None = None,
+) -&gt; bool:
+    &quot;&quot;&quot;One non-blocking attempt to hold a slot for `pane`; reclaims leases of panes that are gone.
+
+    Returns True when `pane` holds a lease afterwards (already holding one counts). A harness
+    with `max_panes` 0 is not slot-limited and never leases.
+    &quot;&quot;&quot;
+    if max_panes &lt;= 0:
+        return True
+    async with _slot_lock(harness, root):
+        live = 0
+        mine = False
+        for path in _lease_files(harness, root):
+            lease = _read_lease(path)
+            if lease is None:
+                path.unlink(missing_ok=True)
+                continue
+            if lease.get(&quot;pane&quot;) == pane:
+                mine = True
+                continue
+            if await _lease_live(hc, lease, grace=grace):
+                live += 1
+            else:
+                path.unlink(missing_ok=True)
+        if mine:
+            return True
+        if live &gt;= max_panes:
+            return False
+        _write_lease(harness, pane, root, owner or {})
+        return True
+
+
+async def adopt_slot(harness: str, max_panes: int, pane: str, *, root: Path | None = None) -&gt; None:
+    &quot;&quot;&quot;Record a lease for an already-live pane found on reconcile (never waits, may exceed the cap).&quot;&quot;&quot;
+    if max_panes &lt;= 0:
+        return
+    async with _slot_lock(harness, root):
+        if not (slots_dir(root) / harness / f&quot;{pane}.json&quot;).exists():
+            _write_lease(harness, pane, root, {&quot;adopted&quot;: True})
+
+
+def release_slot(harness: str, pane: str, *, root: Path | None = None) -&gt; None:
+    (slots_dir(root) / harness / f&quot;{pane}.json&quot;).unlink(missing_ok=True)
+
+
+def slot_usage(harness: str, root: Path | None = None) -&gt; list[str]:
+    &quot;&quot;&quot;Panes currently holding a lease (liveness is not checked).&quot;&quot;&quot;
+    return [str(lease.get(&quot;pane&quot;)) for lease in (_read_lease(p) for p in _lease_files(harness, root)) if lease]</code></pre></main></body></html>
