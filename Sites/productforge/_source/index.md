@@ -7,7 +7,7 @@ ProductForge는 워크플로 실행, 별도 명세 저장소(`Vaults/Specs`), �
 > [!status] 구현된 것과 실제로 확인한 것
 > - **소스에 구현됨**: 지금의 명세 흐름(revision 2)인 개요(Outline) 워크플로, 주기(Cycle) 워크플로, 기능별 검토 루프, 명세 기록과 자동 생성 `STATUS.md`, 기능별 Discord 스레드, `blacksmith`의 절차, 구현 루프([[spec-loop]], [[runtime]]).
 > - **시험으로 확인함**: 단위 시험과 Temporal 시험 환경의 워크플로 시험이 있습니다. 시험 통과는 실제 운영에서 동작한다는 증거가 아닙니다.
-> - **아직 실제로 실행하지 않음**: revision 2의 개요·주기·기능 루프를 실제 모델 창으로 돌린 적, 실제 Discord 기능 스레드, SpecHub 명세 PR, 실제 프로젝트의 처음부터 끝까지.
+> - **새 격리 루프에서 아직 확인하지 않음**: 실제 호스트의 샌드박스·인증 점검과 주기 측정. 이전에 확인한 깨우기와 Discord 스레드 전송은 새 기능 루프에서 관찰한 결과가 아닙니다([PROJECT_STATE.md](PROJECT_STATE.md)).
 > - **이전 방식(revision 1) 때 실제로 확인함**: 구현 루프, 모델 창 재접속, Temporal 재시작 복구, 한국어 알림 발송 같은 바탕 기능([[status]]).
 
 ## 한눈에 보는 흐름
@@ -21,7 +21,8 @@ Outline        큰 그림 작성 → 형식 검사 → 초안 PR
 Outline 검토   사용자가 읽고 수정 지시(횟수 제한 없음) 또는 승인
    |  승인
    v
-Cycle 반복     상세 작성 → 기능별 검토·수정 → 통과분 병합 → 통합 검토 → 제출 조건 검사
+Cycle 반복     기능별 [상세 작성] → 찾기와 수정 → 읽기 전용 검토
+               검증한 커밋만 병합 → 통합 검토 → 제출 조건 검사
    |  수렴
    v
 명세 PR 검토   사람이 GitHub에서 승인·merge
@@ -33,8 +34,8 @@ BUILD          작업 나누기 → 구현 → 점검·검토·수용 기준 평
 글로 풀면 다음과 같습니다.
 
 1. **정리(선택)**: 아이디어에 근거나 참고 자료가 부족할 때만 `blacksmith`와 대화해 `brief.md`를 만듭니다. 설명이 충분한 GitHub 이슈가 있으면 건너뜁니다.
-2. **개요(Outline)**: 목표, 범위, 기능 지도, 기능 사이의 공통 약속을 담은 큰 그림을 만들고, 사용자가 직접 읽고 고치게 합니다. 의도와 설계는 여기서 확정합니다.
-3. **주기(Cycle)**: 개요를 승인하면 상세 동작과 수용 기준을 쓰고, 기능마다 따로 검토·수정한 뒤 통과한 것만 합쳐 전체를 검토합니다. 멈출 이유가 없으면 다음 주기를 스스로 시작합니다.
+2. **개요(Outline)**: 사용자가 목표·범위·기능 지도·설계 선택을 읽고 의도와 설계를 확정합니다. 새 프로젝트의 공통 약속은 별도 계약 파일에 둡니다.
+3. **주기(Cycle)**: 개요를 승인하면 기능마다 격리된 공간에서 필요한 상세를 쓰고, 문제를 찾아 바로 고친 뒤 독립 검토를 받습니다. 검증한 커밋만 합쳐 전체를 검토합니다. 멈출 이유가 없으면 다음 주기를 스스로 시작합니다.
 4. **승인**: 모든 조건을 통과하면(수렴) 초안 PR을 검토 대기로 바꿉니다. 승인과 병합은 사람만 합니다.
 5. **구현(BUILD)**: 병합된 명세 커밋을 지정해 사용자가 요청할 때만 시작합니다([[build-loop]]).
 
@@ -45,10 +46,9 @@ ProductForge는 한 모델에 모든 일을 맡기지 않고 역할을 고정해
 | 역할 | 실행기 | 맡은 일 |
 |---|---|---|
 | 관리자(`blacksmith`) | Hermes profile, GPT-6.2 Sol high | 사용자와의 모든 대화, 입력 분류, 워크플로 시작과 결과 보고. 사용자가 한 말의 기록만 쓰고 명세 본문·제품 코드·승인은 쓰지 않습니다. |
-| 개요·상세 작성(`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | 개요를 쓰고 고치며, 주기마다 기능의 상세 동작·수용 기준·검증 방법을 씁니다. |
-| 문제 찾기(`spec_issue_finder`) | `pi`, GPT-6.2 Sol high | 기능 루프 첫 단계에서 한 번 모순·빈틈·검증할 수 없는 기준을 찾습니다. |
-| 고치기(`spec_draft_detail`) | Antigravity, Gemini 4 Neon medium | 지적된 문제를 반영하고, 검토에 실패하면 검토 지적을 고칩니다. |
-| 기능 검토(`spec_issue_review`) | Claude Code, Sonnet 5.5 high | 기능 파일 하나를 검토해 통과·실패를 냅니다. |
+| 개요·상세 작성(`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | 개요를 쓰고 고칩니다. 주기에서는 상세 작성이 필요한 기능만 상세 동작·수용 기준·확인 방법을 씁니다. |
+| 문제 찾기·수정(`spec_feature_fixer`) | `pi`, GPT-6.2 Sol high | 처음 한 번 문제를 찾아 같은 호출에서 고칩니다. 검토 실패 뒤에는 열린 지적만 수정합니다. |
+| 기능 검토(`spec_issue_review`) | Claude Code, Sonnet 5.5 high | 기능 파일을 읽기 전용으로 검토해 통과·실패를 판정합니다. |
 | 통합 검토(`spec_macro_review`) | Claude Code, Opus 5.5 high | 합친 명세 전체가 사용자의 의도를 충족하고 기능끼리 충돌하지 않는지 봅니다. |
 | 구현(`build_light`, `build_standard`, `build_complex`) | 경량: Hydrogen high / 일반: Neon medium 또는 GPT-6.2 Sol high / 고도: Neon xhigh 또는 GPT-6.2 Sol xhigh | 배치 계획이 작업마다 난이도를 정하고, 각자의 작업 worktree에서 구현합니다. 일반 역할은 병합 충돌 해결도 맡습니다. |
 | 구현 검토(`build_review_light`, `build_review_complex`) | Claude Code, Sonnet 5.5 high / Opus 5.5 high | 작업별 검토, 통합 검토, 수용 기준 판정. |
