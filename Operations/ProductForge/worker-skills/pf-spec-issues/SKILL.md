@@ -1,6 +1,6 @@
 ---
 name: pf-spec-issues
-description: Find and fix issues in one isolated feature specification, then fix only open Sonnet findings. Use for find_fix and fix nodes.
+description: Find and fix issues in one feature specification, then fix only open Sonnet findings. Use for find_fix and fix nodes.
 ---
 # Fixing a feature specification
 
@@ -28,6 +28,6 @@ ambiguity blocks the task, return `needs_human` and a blocking question.
 Fix only the open reviewer findings, not new issues. Use a suggested
 `replacement` when correct. In `addressed`, list only what you addressed.
 
-For pinned target facts, use only the supplied read-only `source/` files.
-List used repo-relative paths in `sources`; list needed but unavailable paths
-in `evidence_requests`. A request does not widen access.
+For pinned target facts, read only the supplied `source/` files and leave them
+unchanged. List used repo-relative paths in `sources`; list needed but unavailable
+paths in `evidence_requests`. Requests do not add files to the working folder.

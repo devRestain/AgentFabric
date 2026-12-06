@@ -1,6 +1,6 @@
 ---
 name: pf-spec-review
-description: Independently review one read-only feature specification in full or diff mode. Use for feature review nodes.
+description: Independently review one feature specification in full or diff mode without editing it. Use for feature review nodes.
 ---
 # Reviewing a feature specification
 
@@ -25,4 +25,4 @@ and, when possible, replacement wording. Optional `kind`: `unresolved`, `regress
 
 Ground any current-behavior claim in supplied pinned evidence only. Report
 used repo-relative paths in `sources` and missing paths in `evidence_requests`;
-requests do not grant access.
+requests do not add files to the working folder.

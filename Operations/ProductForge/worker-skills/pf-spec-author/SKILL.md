@@ -1,6 +1,6 @@
 ---
 name: pf-spec-author
-description: Write or revise a ProductForge Outline, or detail one feature in an isolated workspace. Use for outline and detail nodes.
+description: Write or revise a ProductForge Outline, or detail one feature in its working folder. Use for outline and detail nodes.
 ---
 # Specification authoring
 
@@ -58,7 +58,7 @@ repository-relative paths in `sources`, grouped by feature.
 
 ## `detail` (`SpecFeatureWorkflow`)
 
-Edit only `work/<fid>.md` in the node's workspace. Read the supplied shared
+Edit only `work/<fid>.md` in the node's working folder. Read the supplied shared
 contract, ontology, feature metadata, mapped ADRs/questions/answers and
 applicable directions/findings in `ctx/`. Do not seek the whole index, other
 features or Git history. Return needed shared changes in `outline_proposals`.
@@ -68,7 +68,7 @@ features or Git history. Return needed shared changes in `outline_proposals`.
   Outline (paths, versions/pins, models, defaults, values and tests). If a
   source is pinned, use only the supplied `source/` evidence for these facts.
   Report used files in `sources` and missing files in `evidence_requests`;
-  requests do not grant access.
+  requests do not add files to the working folder.
 - **Improvement Detail:** first check each carried finding against the current
   file. Make the smallest changes for still-valid findings, mapped decisions
   and queued adjusts; fill listed AC/Verify gaps as secondary work. Do not
