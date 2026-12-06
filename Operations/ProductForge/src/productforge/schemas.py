@@ -207,6 +207,13 @@ NODE_SCHEMAS["outline"] = {
         "needs_human": {"type": "boolean"},
         "questions": {"type": "array", "items": _V2_QUESTION_SCHEMA},
         "directives_applied": _DIRECTIVES_APPLIED_SCHEMA,
+        "sources": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
+            "additionalProperties": {
+                "type": "array", "items": {"type": "string", "minLength": 1},
+            },
+        },
         "proposals": {
             "type": "array",
             "items": {"type": "string", "minLength": 1},

@@ -36,6 +36,7 @@ class OutlineActivityInput:
     directions: list[str] = field(default_factory=list)
     brief: str = ""
     prior_failures: list[str] = field(default_factory=list)
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -113,6 +114,7 @@ class PrepareCycleInput:
     outline_approval: str
     adjustments: list[str] = field(default_factory=list)
     features: list[str] = field(default_factory=list)
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -150,6 +152,10 @@ class MergePassedFeaturesInput:
     project: str
     cycle: int
     candidates: list[dict[str, str]] = field(default_factory=list)
+    base_commit: str = ""
+    decisions: dict[str, dict[str, str]] = field(default_factory=dict)
+    source_commit: str = ""
+    evidence: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -173,6 +179,8 @@ class IntegratedReviewActivityInput:
     commit: str
     feature_summary: dict[str, Any] = field(default_factory=dict)
     merged: list[str] = field(default_factory=list)
+    pins: dict[str, Any] = field(default_factory=dict)
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
