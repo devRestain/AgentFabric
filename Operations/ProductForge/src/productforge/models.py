@@ -180,16 +180,26 @@ class SpecCycleInput:
 
 @dataclass
 class SpecFeatureInput:
-    """Child workflow input for one feature's verification loop."""
+    """Child workflow input for one feature's isolated Detail -> find+fix -> review loop."""
 
     project: str
     feature: str
     cycle: int
-    worktree: str  # absolute feature task worktree
+    worktree: str  # absolute feature task worktree (the child's own)
     branch: str
     base_commit: str
     carried_findings: list[dict[str, Any]] = field(default_factory=list)
     review_budget: int = 5
+    issue_cap: int = 10
+    run_detail: bool = False  # run the Detail node before find_fix
+    detail_reasons: list[str] = field(default_factory=list)  # short Korean reasons for this Detail
+    first_detail: bool = False  # write-everything Detail instead of improvement mode
+    adjustments: list[str] = field(default_factory=list)  # queued `adjust` D-ids
+    decisions: list[str] = field(default_factory=list)  # mapped ADR/Q ids for this feature
+    review_baseline: str = ""  # last valid verified commit of this feature, or ""
+    outline_approval: str = ""
+    source: dict[str, Any] = field(default_factory=dict)  # validated {repo, commit, paths} or {}
+    evidence: list[str] = field(default_factory=list)  # allowed evidence paths under source
 
 
 class SpecFeatureState(TypedDict):
@@ -203,10 +213,33 @@ class SpecFeatureState(TypedDict):
     branch: str
     base_commit: str
     review_budget: int
+    issue_cap: int
     reviews: int
-    status: str  # running | ready | budget_exhausted | needs_human | scope_violation
+    status: str  # running | ready | budget_exhausted | needs_human | scope_violation | outline_proposal
     commit: str
-    files: list[str]
+    run_detail: bool
+    detail_reasons: list[str]
+    first_detail: bool
+    adjustments: list[str]
+    decisions: list[str]
+    review_baseline: str
+    outline_approval: str
+    source: dict[str, Any]
+    evidence: list[str]
+    workspace: str  # sandbox workspace of the last provider node (input of its commit step)
+    discard_edit: bool  # find_fix reported no high/medium issue: its edit is not committed
+    diff_base: str  # commit a diff-mode review judges against ("" = next review is full-file)
+    reviewed_commit: str  # HEAD the last review examined
+    verified_commit: str  # reviewed_commit of the passing review
+    review_modes: list[str]
+    detail_ran: bool
+    detail_summary: str
+    findings_status: list[dict[str, Any]]
+    outline_proposals: list[str]
+    adjustment_status: dict[str, str]
+    adjustment_reasons: dict[str, str]  # {D-n/D<k>: reason} of the Detail's directive reports
+    sources: list[str]
+    evidence_requests: list[str]
     issues: list[dict[str, Any]]
     addressed: list[str]
     findings: list[dict[str, Any]]
