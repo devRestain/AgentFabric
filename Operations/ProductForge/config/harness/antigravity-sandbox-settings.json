@@ -1,0 +1,8 @@
+{
+  "model": "Gemini 4 Neon (XHigh)",
+  "orchestrator": {
+    "planner": "Gemini 4 Neon (XHigh)",
+    "executor": "Gemini 4 Hydrogen (High)"
+  },
+  "trustedWorkspaces": []
+}

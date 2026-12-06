@@ -148,7 +148,7 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
         }
     )
     out = await run_interactive_node(
-        "spec_issue_finder",
+        "spec_feature_fixer",
         "feature_issues",
         "prompt body",
         res_path,
@@ -325,7 +325,7 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
     )
     with pytest.raises(RuntimeError, match="failed schema validation after corrective prompt"):
         await run_interactive_node(
-            "spec_issue_finder",
+            "spec_feature_fixer",
             "feature_issues",
             "prompt",
             res_path,
