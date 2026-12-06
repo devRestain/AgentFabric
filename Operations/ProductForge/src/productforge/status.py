@@ -113,6 +113,7 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
             if result is not None:
                 outcome = f"C-{cycle['cycle']} {specs.RESULT_LABELS[result['result']]}"
             elif outcome is not None and feature_id in cycle["detail"]["changed_features"]:
+                # Pre-cycle edits can invalidate verification even when Detail was skipped.
                 outcome = f"C-{cycle['cycle']} 재검증 대기"
         low, high = feature["band"]
         lines.append(f"| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or '아직 검증 전'} | "
@@ -168,14 +169,22 @@ def _question_lines(questions: list[dict]) -> list[str]:
             f"{specs._inline(item['text'])}" for item in opened]
 
 
-def _adjustment_lines(mode: dict, directions: list[dict]) -> list[str]:
+def _adjustment_lines(mode: dict, directions: list[dict], cycles: list[dict]) -> list[str]:
     queued = [item for item in directions if item["id"] in mode["queued_adjustments"]]
     if not queued:
         return ["대기 중인 조정이 없습니다."]
+    latest = {did: (cycle["cycle"], state) for cycle in cycles
+              for did, state in cycle.get("adjustments_status", {}).items()}
+    labels = {"applied": "반영됨", "not_needed": "반영 불필요", "not_applied": "미반영"}
     lines = []
     for item in queued:
         lines.append(f"- {item['id']} ({item['date']})")
         lines.extend(f"  - {specs._inline(directive)}" for directive in item["directives"])
+        number, state = latest.get(item["id"], (None, {}))
+        if state.get("status") == "queued" and state["features"]:
+            features = ", ".join(f"`{fid}` {specs._inline(labels.get(value, value))}"
+                                 for fid, value in sorted(state["features"].items()))
+            lines.append(f"  - C-{number} 기능별 반영 상태: {features}")
     return lines
 
 
@@ -243,7 +252,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
         ("기능 목록", _feature_lines(project_dir, cycles)),
         ("사이클 결과", _cycle_lines(cycles)),
         ("열린 질문", _question_lines(questions)),
-        ("대기 중인 조정", _adjustment_lines(mode, directions)),
+        ("대기 중인 조정", _adjustment_lines(mode, directions, cycles)),
         ("결정 기록", _decision_lines(decisions)),
         ("명세 PR", _pr_lines(state, url)),
         ("재개 지점", resume),
