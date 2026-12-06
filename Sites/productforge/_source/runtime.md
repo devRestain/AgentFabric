@@ -3,7 +3,7 @@
 ProductForge는 모델 호출, 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. **반복·재시도·대기 이력은 Host Temporal이, 모델 실행은 `hc`의 대화형 창이, 명세와 사용자의 말은 명세 저장소가, 실행 기록과 알림 대기열은 `States/Operations/productforge/`가 맡습니다.**
 
 > [!status] 구현·관찰 범위
-> 새 기능별 격리 루프는 소스와 모의 시험에 있습니다. 실제 호스트의 샌드박스 점검, 인증 점검, 새 주기의 성능 측정은 **아직 하지 않았습니다**([PROJECT_STATE.md](PROJECT_STATE.md)). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송을 따로 확인했지만, 새 루프 실행의 증거는 아닙니다([설치·깨우기 점검 기록](docs/evidence/2026-12-04-revision2-live-setup.md)).
+> 새 기능별 명세 루프는 소스와 모의 시험에 있습니다. 실제 모델 창으로 새 주기를 실행하거나 토큰 사용량과 처리 시간을 재는 일은 **아직 하지 않았습니다**([PROJECT_STATE.md](PROJECT_STATE.md)). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송을 따로 확인했지만, 새 루프 실행의 증거는 아닙니다([설치·깨우기 점검 기록](docs/evidence/2026-12-04-revision2-live-setup.md)).
 
 ## Host Temporal과 `temporalio-langgraph`
 
@@ -56,13 +56,13 @@ blacksmith  ──시작──>  Temporal 워크플로
 4. **대기**: `hc wait --timeout 20`을 반복하며 heartbeat를 보냅니다. 화면 글자를 긁어 상태를 추측하지 않습니다.
 5. **결과 검증**은 창을 닫기 전에 합니다. 결과 형식을 검사하고, 개요는 선언한 파일도 확인합니다. 오류가 나면 창이 살아 있는 동안 한 번 교정을 요청합니다. 기능 창에서 나온 명세는 신뢰된 Activity가 검사한 뒤 별도의 Git 작업 폴더에 반영합니다([결과 형식](src/productforge/schemas.py), [기능 단계](src/productforge/spec_feature_nodes.py)).
 
-## 기능 창의 OS 샌드박스와 동시 실행
+## 기능 창의 작업 폴더와 동시 실행
 
-**샌드박스**는 모델이 보는 파일과 쓸 수 있는 곳을 OS가 제한하는 경계입니다. Detail·GPT·Sonnet 창은 Linux의 사용자·마운트·프로세스 공간(namespace)을 나누고, 허용된 실행 파일·필수 인증 재료·해당 기능 입력만 연결한 별도 환경에서 실행합니다. 실제 Specs 작업 폴더와 `.git`, 다른 기능·세션, 공유 홈·다른 창의 State·`hc` 소켓은 보이지 않습니다. Detail·GPT는 자기 기능 파일만, Sonnet은 명세 본문을 쓰지 못합니다. 모든 창은 각자 결과를 쓸 수 있고 Git 커밋은 Activity만 만듭니다. 명세 전체를 읽는 Outline·Opus와 BUILD에는 이 샌드박스를 적용하지 않습니다([격리 설정과 검사](src/productforge/sandbox.py), [실행기](src/productforge/sandbox_launch.py)).
+Activity는 기능 루프의 단계마다 `workspace/<node>_r<n>/`를 준비해 그 폴더에서 모델 창을 시작합니다. 폴더에는 기능 파일(`work/<fid>.md`), 공유 계약·용어와 그 기능에 필요한 자료(`ctx/`), 지정한 경우 허용된 소스 근거(`source/`), 결과 폴더(`result/`)만 둡니다. 지시문은 이 폴더 안에서만 읽고 쓰며 다른 기능, 명세 저장소, Git 이력은 열지 말라고 정합니다. 다른 기능이 모델 입력에 섞이지 않게 해 토큰 낭비를 줄이려는 것이지 보안 경계는 아닙니다. 실행기는 평소 설정과 인증을 그대로 씁니다([기능 단계](src/productforge/spec_feature_nodes.py)).
 
-**실행 전 점검:** 소유자가 승인한 배포 경계에서 실행기마다 `python -m productforge.sandbox probe <harness>`로 격리와 시작을 확인합니다. 기본 점검은 실제 모델에 질문하지 않습니다. 현재 실행 설정과 일치하는 통과 기록이 없거나 격리를 사용할 수 없으면 기능 창을 띄우지 않고 재시도 없이 실패합니다. 격리 없는 실행으로 넘어가지 않습니다. `--auth`는 실제 모델을 한 번 호출하는 **소유자 전용** 점검입니다. 기본 점검만으로 인증이나 갱신 동작을 확인했다고 보지 않습니다(`productforge-runtime` skill).
+결과 파일 외에는 Detail·GPT가 `work/<fid>.md`만 편집하고 Sonnet은 편집하지 않도록 지시합니다. Activity는 `work/` 안에 기능 파일만 있는지, 검토 뒤에는 그 파일이 바뀌지 않았는지 확인합니다. 이 검사에 어긋나면 범위 위반(`scope_violation`)으로 처리합니다. `ctx/`와 `source/`는 고치지 말라는 지시가 있지만 편집 여부는 검사하지 않으며, 그 복사본을 명세 저장소에 반영하지 않습니다. Activity는 작성 단계에서 검사에 통과한 기능 파일만 기능 브랜치에 옮겨 커밋합니다.
 
-**동시 실행:** 한 주기에서 동시에 실행하는 기능 자식은 기본 8개(`max_parallel`)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(`max_panes`, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 두 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개이며 명세 슬롯을 쓰지 않습니다([실행 설정](config/executors.json), [창과 슬롯](src/productforge/hc_client.py)).
+**동시 실행:** 한 주기에서 동시에 실행하는 기능 자식은 기본 8개(`max_parallel`)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(`max_panes`, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 두 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개이며 명세 슬롯을 쓰지 않습니다([실행 설정](config/executors.json), [슬롯 관리](src/productforge/provider_slots.py)).
 
 ## 역할 배정과 skill 고정
 
@@ -71,7 +71,7 @@ blacksmith  ──시작──>  Temporal 워크플로
 - **harness**: CLI 하나를 띄우는 방법(`antigravity`, `pi`, `claude`)입니다.
 - **역할**: 실행자를 `<harness>:<모델 별칭>:<effort>`로 적고 쓰는 skill과 쓰지 않는 skill을 적습니다.
 - **skill 고정**: 역할의 skill(`worker-skills/`)을 금지 목록과 함께 system prompt에 넣고 harness의 skill 탐색은 끕니다. worker는 저장소의 관리용 skill을 읽지 않습니다.
-- **pi 지침 파일**: 명세·BUILD 모두 `--no-context-files`로 저장소 지침을 자동으로 읽지 않습니다. 작업자가 볼 수 있는 범위에서 작업 폴더 루트와 편집할 디렉터리의 `AGENTS.md`·`CLAUDE.md`를 직접 확인합니다(`pf-worker` skill).
+- **pi 지침 파일**: 명세·BUILD 모두 `--no-context-files`로 저장소 지침을 자동으로 읽지 않습니다. Git 작업 폴더에서 일할 때는 루트와 편집할 디렉터리의 `AGENTS.md`·`CLAUDE.md`를 직접 확인합니다. 기능별 창에는 지침 파일을 찾더라도 단계별 폴더 밖을 열지 말라고 지시합니다(`pf-worker` skill).
 - **Claude 모델은 Claude Code로만** 실행합니다. 요금 청구 방식 때문입니다.
 - **확인**: `python -m productforge.executors check`.
 
@@ -90,7 +90,7 @@ blacksmith  ──시작──>  Temporal 워크플로
 | `outbox.jsonl` | 모든 알림의 발송 의도와 결과 |
 | `notify.json` | 메인 채널 설정(`0600`) |
 | `notify-threads.json` | 프로젝트·기능별 스레드 ID(`0600`) |
-| `provider-slots/`, `sandbox-probes/` | 실행기별 슬롯과 격리 점검 기록 |
+| `provider-slots/` | 실행기별 슬롯 기록 |
 | `source-maps/<project>/<fid>.json` | 기능별 기준 소스 근거 지도 |
 | `typesafe.json` | System 1 API 키(`0600`) |
 | `worker.log` | Worker 로그 |
@@ -126,7 +126,7 @@ System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목으�
 - Temporal 서비스를 다시 켜면 저장된 이력에서 이어집니다.
 - 기록이 가리키는 작업 폴더와 브랜치는 지우지 않습니다.
 
-Worker 강제 종료와 Temporal 재시작 복구는 이전 방식의 워크플로로 관찰한 것이며([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)), 새 기능별 격리 주기의 복구를 확인한 것은 아닙니다.
+Worker 강제 종료와 Temporal 재시작 복구는 이전 방식의 워크플로로 관찰한 것이며([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)), 새 기능별 명세 루프의 복구를 확인한 것은 아닙니다.
 
 ## 구현 근거
 
