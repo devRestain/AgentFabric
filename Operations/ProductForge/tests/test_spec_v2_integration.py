@@ -14,6 +14,7 @@ from temporalio import activity
 from temporalio.client import WorkflowFailureError
 from temporalio.worker import Replayer, Worker
 
+import productforge.config as pf_config
 from productforge import gate, modes, source_pin, specs
 from productforge import spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
@@ -146,6 +147,8 @@ class ParentHarness:
 @pytest_asyncio.fixture(loop_scope="module")
 async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, caplog):
     providers = FakeProviders(fake_hc_cls)
+    # State (run dirs, results) must land in tmp_path too, or stale results from an earlier run are adopted.
+    monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(activities, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(activities, "run_interactive_node", providers.run)
     repo = tmp_path / "Specs"

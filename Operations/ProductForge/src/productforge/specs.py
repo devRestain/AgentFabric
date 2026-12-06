@@ -703,7 +703,9 @@ def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dic
     title = next((match[1] for line in lines[end + 1:]
                   if (match := re.fullmatch(r"# (\S.*?)\s*", line))), "")
     return {"id": f"ADR-{n}", "n": n, "status": status, "source_question": question[1][:-3],
-            "title": re.sub(rf"\AADR-{n}\s*[:—-]\s*", "", title)}
+            "title": re.sub(rf"\AADR-{n}\s*[:—-]\s*", "", title),
+            "context": values["context"], "decision": values["decision"],
+            "consequences": values["consequences"]}
 
 
 def parse_decisions(project_dir: Path) -> list[dict]:

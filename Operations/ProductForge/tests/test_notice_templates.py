@@ -79,7 +79,7 @@ OUTLINE_NODES = {
 }
 CYCLE_NODES = {
     "detail": ("running", "needs_human", "scope_violation"),
-    "feature_start": ("running",),
+    "feature_start": ("running", "skipped"),
     "merge": ("running", "conflict"),
     "integrated_review": ("running", "needs_human"),
     "readiness_gate": ("running", "ready"),
@@ -185,7 +185,8 @@ def test_every_revision_2_event_renders_its_own_korean_template(node, phase, sta
     assert "2/4단계 · 7분 경과" in text
     assert ("▰▱▱▱" if phase == "start" else "▰▰▱▱") in text
     assert ("사이클 2 ·" in text) == (node not in OUTLINE_NODES)
-    assert (lines[-1] == "└ " + notice.summary) == (phase == "end")
+    # The feature_start end notice announces the scope only; it has no result summary line.
+    assert (lines[-1] == "└ " + notice.summary) == (phase == "end" and node != "feature_start")
     assert "? " not in text and len(text) <= 2000
     assert notice.workflow_id not in text and notice.detail not in text
     assert not caplog.records

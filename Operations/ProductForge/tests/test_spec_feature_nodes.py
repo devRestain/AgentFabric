@@ -632,3 +632,131 @@ async def test_review_tampering_with_the_read_only_workspace_is_a_scope_violatio
 
     out = await nodes.run_feature_review(state, hc=fake_hc_cls(boot_status={"app": "claude", "state": "idle"}, on_send=on_send), root=root)
     assert out["status"] == "scope_violation" and out["verdict"] == "fail" and out["verified_commit"] == ""
+
+
+# --- combined fixes: review pinned to its SHA, ADR text inside the sandbox -----------------
+
+
+@pytest.mark.asyncio
+async def test_retried_review_adopts_a_result_only_for_the_same_head_and_inputs(
+    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+) -> None:
+    repo = make_repo(tmp_path)
+    root = tmp_path / "root"
+    old_head = git(repo, "rev-parse", "HEAD")
+    state = make_state(repo, issues=[issue(1, "medium", "fixed")])
+    first = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                        on_send=writer(root, state, "feature_review", 1, review_result(), None))
+    out = await nodes.run_feature_review(state, hc=first, root=root)
+    assert out["verified_commit"] == old_head and len(first.launched) == 1
+    ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
+    pin = json.loads(nodes.review_pin_path(ws).read_text(encoding="utf-8"))
+    assert pin["head"] == old_head and pin["digest"].startswith("sha256:")
+    assert not nodes.review_pin_path(ws).is_relative_to(ws.root)  # trusted record, not in the sandbox
+
+    # Same HEAD and inputs (an Activity retry): the earlier valid result is adopted, nothing launches.
+    same = fake_hc_cls(boot_status={"app": "claude", "state": "idle"})
+    assert (await nodes.run_feature_review(state, hc=same, root=root))["verified_commit"] == old_head
+    assert same.launched == [] and same.sent == []
+
+    # HEAD moves between attempts while the feature file stays byte-identical.
+    git(repo, "commit", "--allow-empty", "-m", "drift")
+    new_head = git(repo, "rev-parse", "HEAD")
+    assert new_head != old_head
+    retry = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                        on_send=writer(root, state, "feature_review", 1, review_result("fail", [
+                            {"severity": "medium", "requirement": "REQ-200", "text": "새 검토 지적"}]), None))
+    out = await nodes.run_feature_review(state, hc=retry, root=root)
+    assert len(retry.launched) == 1  # the old pass was discarded and the review relaunched
+    assert out["verdict"] == "fail" and out["verified_commit"] == "" and out["reviewed_commit"] == new_head
+    assert json.loads(nodes.review_pin_path(ws).read_text(encoding="utf-8"))["head"] == new_head
+
+    # A passing relaunch reports the pinned (new) SHA, never the older one.
+    state_b = make_state(repo, workflow_id="wf-pin-b", issues=[issue(1, "medium", "fixed")])
+    ok = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                     on_send=writer(root, state_b, "feature_review", 1, review_result(), None))
+    assert (await nodes.run_feature_review(state_b, hc=ok, root=root))["verified_commit"] == new_head
+
+
+@pytest.mark.asyncio
+async def test_changed_review_inputs_or_a_missing_pin_discard_the_old_result_and_live_pane(
+    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+) -> None:
+    repo = make_repo(tmp_path)
+    root = tmp_path / "root"
+    state = make_state(repo, issues=[issue(1, "medium", "fixed")])
+    first = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                        on_send=writer(root, state, "feature_review", 1, review_result(), None))
+    await nodes.run_feature_review(state, hc=first, root=root)
+    ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
+
+    # Different review input (same HEAD, other reported issue) is another digest: relaunch.
+    changed = {**state, "issues": [issue(2, "high", "open")]}
+    again = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                        on_send=writer(root, state, "feature_review", 1, review_result(), None))
+    await nodes.run_feature_review(changed, hc=again, root=root)  # type: ignore[arg-type]
+    assert len(again.launched) == 1
+
+    # A result with no pin record cannot be proven to match these inputs: relaunch as well.
+    nodes.review_pin_path(ws).unlink()
+    assert ws.result_path.is_file()
+    unpinned = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                           on_send=writer(root, state, "feature_review", 1, review_result(), None))
+    await nodes.run_feature_review(changed, hc=unpinned, root=root)  # type: ignore[arg-type]
+    assert len(unpinned.launched) == 1
+
+    # A live pane reviewing an older HEAD is killed, not reattached.
+    git(repo, "commit", "--allow-empty", "-m", "drift")
+    pane = ws.pane
+    live = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                       initial_pane={"name": pane, "address": "t1", "state": "live",
+                                     "status": {"app": "claude", "state": "working"}, "turn": 1},
+                       on_send=writer(root, state, "feature_review", 1, review_result(), None))
+    await nodes.run_feature_review(changed, hc=live, root=root)  # type: ignore[arg-type]
+    assert pane in live.killed and len(live.launched) == 1
+
+
+@pytest.mark.asyncio
+async def test_isolated_nodes_receive_the_accepted_adr_text_never_a_pointer_to_a_missing_file(
+    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+) -> None:
+    repo = make_repo(tmp_path)
+    root = tmp_path / "root"
+    project = repo / PROJECT
+    # ADR-2 is accepted but its question carries no recorded answer: the ADR text must carry it.
+    (project / "questions" / "Q-2.md").write_text(
+        "---\nblocking: true\nrequirement: REQ-220\nraised_by: spec_issue_review\nstatus: open\n"
+        "answer: null\n---\n검색 결과 정렬 기준은?\n", encoding="utf-8")
+    (project / "decisions" / "ADR-2.md").write_text(
+        "---\nstatus: accepted\ncontext: 정렬 기준 불명확\ndecision: 최신순으로 정렬한다\n"
+        "consequences: 인기순은 제공하지 않는다\nsource_question: ../questions/Q-2.md\n---\n# ADR-2: 정렬\n",
+        encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "adr")
+
+    text = nodes.format_decisions_context(project, ["ADR-1", "ADR-2"], (200, 299))
+    for expected in ("ADR-1 (answers Q-1, REQ-210)", "Owner answer: 로컬 저장소만 쓴다", "Decision context: 저장 위치",
+                     "Decision: 로컬", "Consequences: 없음",
+                     "ADR-2 (answers Q-2, REQ-220)", "Question: 검색 결과 정렬 기준은?",
+                     "Decision context: 정렬 기준 불명확", "Decision: 최신순으로 정렬한다",
+                     "Consequences: 인기순은 제공하지 않는다"):
+        assert expected in text, expected
+    assert "see the decision record" not in text and "decisions/ADR" not in text
+    assert text.count("Owner answer:") == 1  # an unanswered question shows no empty answer line
+
+    for node, run in (("detail", nodes.run_feature_detail), ("find_fix", nodes.run_feature_find_fix),
+                      ("feature_review", nodes.run_feature_review)):
+        extra = {"run_detail": True} if node == "detail" else {}
+        extra["issues"] = [issue(1, "medium", "fixed")] if node == "feature_review" else []
+        state = make_state(repo, workflow_id=f"wf-adr-{node}", decisions=["ADR-2"], **extra)
+        result = {"detail": detail_result(), "find_fix": {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False,
+                                                             "questions": []},
+                  "feature_review": review_result()}[node]
+        hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
+                         on_send=writer(root, state, node, 1, result, None))
+        await run(state, hc=hc, root=root)
+        ws = nodes.node_workspace(state["workflow_id"], node, 1, root=root)
+        ctx_text = (ws.root / "ctx" / "decisions.md").read_text(encoding="utf-8")
+        assert "Decision: 최신순으로 정렬한다" in ctx_text and "Consequences: 인기순은 제공하지 않는다" in ctx_text
+        assert "최신순으로 정렬한다" in prompt_of(root, state, node, 1)
+        assert not (ws.root / "decisions").exists()
