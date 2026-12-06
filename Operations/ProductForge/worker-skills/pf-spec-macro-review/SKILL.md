@@ -4,10 +4,12 @@ description: Review the integrated ProductForge specification at its exact diges
 ---
 # Integrated specification review
 
-This role is read-only: never modify any file. Review the complete integrated
-`<project>/spec/` (`index.md`, `ontology.md`, all `spec/features/*.md`) at the
-exact SHA-256 `digest` the prompt gives, against `brief.md`, `directions/` and
-accepted `decisions/ADR-*.md`.
+Write only the result. Review the merged `spec/` at the exact SHA-256 `digest`:
+`index.md` (including `## 설계 선택`), `contracts.md` (or the legacy index
+section), `ontology.md` and all feature files. Use the pinned `outline_approve`
+D ID, outline commit/digest and blob IDs of the brief, directions and accepted
+ADRs. Read those records, not Outline pane summaries or transcripts. If a
+source pin is given, use only its allowed snapshot paths for current behavior.
 
 ## Checks
 
@@ -15,7 +17,7 @@ accepted `decisions/ADR-*.md`.
   applied `outline_revise`/`adjust` directions and ADRs is realized across
   features, with nothing outside agreed scope.
 - **Cross-feature conflicts & coherence:** `ontology.md` terms/relations,
-  `## 공유 계약` interfaces/boundaries, state ownership and error handling agree
+  shared interfaces/boundaries, state ownership and error handling agree
   across feature files; no duplicate, conflicting or orphaned requirements.
 - **Readiness & implementability:** every `REQ-<n>` sits inside its feature's
   band with checkable `AC-<n>-<m>` and `Verify`; cross-feature dependencies are
@@ -26,8 +28,9 @@ accepted `decisions/ADR-*.md`.
 ## Findings and verdict
 
 - Every finding must include `level` (`"detail"` if fixable inside
-  `spec/features/*.md`, or `"outline"` if it requires changing `index.md`,
-  `ontology.md`, feature split, REQ bands or `## 공유 계약`), `feature` (the
+  `spec/features/*.md`, or `"outline"` if it requires changing the feature
+  split, REQ bands, `ontology.md` or shared contracts in `contracts.md` or the
+  legacy `## 공유 계약` section), `feature` (the
   affected feature ID, or target per prompt schema), `requirement`, `severity`
   (`high` | `medium` | `low`), and `text`.
 - `pass` only if intent is satisfied, no cross-feature conflicts or `high`

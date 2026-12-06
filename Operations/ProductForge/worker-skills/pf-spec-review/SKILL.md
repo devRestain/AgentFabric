@@ -1,34 +1,28 @@
 ---
 name: pf-spec-review
-description: Review one revised or fixed ProductForge feature file in context of index and ontology, and return pass or fail with findings. Use for review nodes. Never edits the spec.
+description: Independently review one read-only feature specification in full or diff mode. Use for feature review nodes.
 ---
 # Reviewing a feature specification
 
-This role is read-only: never modify any file.
+Read only `work/<fid>.md` and supplied context (shared-contract section,
+ontology, REQ band, mapped ADRs/questions and listed findings). Write only the
+result. Do not run Git or edit the spec. Follow the mode named by the prompt:
 
-## Scope and context
+- **Full:** judge the whole file against the shared inputs and intended
+  behavior. Confirm every listed issue at its cited location.
+- **Diff:** confirm the enumerated items at their cited locations, look for
+  regressions in `ctx/review.diff`, and check whole-file gate format (markers,
+  REQ band, and non-empty AC/Verify). Do not add new medium/low findings on
+  unchanged text. Report a pre-existing gate or shared-contract break as
+  `high` with `kind: preexisting_high`.
 
-- Review the single assigned feature file (`spec/features/<fid>.md`) in the
-  context of `spec/index.md` (REQ band, `## 공유 계약`), `spec/ontology.md`,
-  and any directions, ADRs or carried findings the prompt names.
+`pass` requires no remaining high or medium findings; low (including
+readability) never causes failure by itself. For actionable findings give the
+REQ/AC, evidence locations (a list of `path:line` strings), expected behavior
+and, when possible, replacement wording. Optional `kind`: `unresolved`, `regression`,
+`preexisting_high` or `gate`. If a decision truly blocks review, return
+`needs_human` with a blocking question instead of inventing a decision.
 
-## Checks
-
-- Verify every listed issue or previous review finding is genuinely resolved at
-  its cited location, quoting evidence from the current file.
-- Check that edits broke no other section of the feature file, kept every
-  `REQ-<n>` inside the feature's band, honored `## 공유 계약` and `ontology.md`
-  terms, and kept exact gate markers (`## REQ-<n>: <제목>`, `- AC-<n>-<m>: ...`,
-  `  - Verify: ...`) with checkable/observable expected results.
-- Plain, friendly Korean rule: report hard-to-read Korean text only as `low`
-  severity — readability is not a gate condition.
-
-## Verdict and discipline
-
-- `pass` only when material defects are resolved, no `high` issue remains, and
-  band, shared-contract and gate-format rules hold; otherwise `fail` with every
-  remaining or new finding (readability-only `low` findings do not force `fail`).
-- Judge against the sources, not taste. Uncertainty or missing evidence is a
-  finding, never a `pass`.
-- If resolution requires changing Outline-owned shared parts or missing human
-  intent, set `needs_human: true` with a blocking question.
+Ground any current-behavior claim in supplied pinned evidence only. Report
+used repo-relative paths in `sources` and missing paths in `evidence_requests`;
+requests do not grant access.

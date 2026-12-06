@@ -1,9 +1,8 @@
 # ProductForge specification (revision 2)
 
-**Revision 2 is implemented in source.** Unit tests, time-skipping Temporal workflow tests with
-simulated providers, and temporary Git repository integration tests cover the implementation.
-Live rollout and the owner's test scenario are pending. See §13 and `PROJECT_STATE.md` for the
-scope of the verification. Earlier live observations apply to revision 1.
+**Revision 2 is implemented in source.** See §13 and `PROJECT_STATE.md` for the scope and revision
+of observed checks. Earlier runs do not verify the split Outline and isolated feature loop
+(#38–#40); their live rollout and validation are separate owner-authorized work.
 
 ## 1. Purpose and scope
 
@@ -24,12 +23,11 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 | Role | Executor | Revision 2 responsibility |
 |---|---|---|
 | Manager | Hermes profile `blacksmith`, GPT-6.2 Sol high (unchanged model) | Owner's adapter and router. Holds every owner conversation (optional intake, outline review, adjustments, blocking-question interviews, park/resume). Classifies any input, proposes entering a round, starts registered workflows and reports. Writes only records of the owner's words (`brief.md`, directions, question answers/ADRs). Never writes spec text, product code or approvals; never runs loops. |
-| Outline writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes and revises the L0-level outline (`spec/index.md`, `spec/ontology.md`, feature skeletons, REQ bands, shared contracts). |
-| Detail writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh (one worker) | Writes behavior, acceptance criteria and verification methods for every feature; in later cycles applies carried findings and queued adjustments. Above 8 features, runs in sequential feature batches. |
-| Issue finder (`spec_issue_finder`) | pi, GPT-6.2 Sol high | Finds contradictions, gaps and unverifiable criteria; runs once per feature loop (first step). |
-| Fixer (`spec_draft_detail`) | Antigravity, Gemini 4 Neon medium | Revises a feature file after GPT issues; fixes it after each failed Sonnet review. |
-| Feature reviewer (`spec_issue_review`) | Claude Code, Sonnet 5.5 high | Verifies each feature file; `fail` routes to the fixer. |
-| Integrated reviewer (`spec_macro_review`) | Claude Code, Opus 5.5 high | After merging passed features, checks intent satisfaction (brief, outline, directions) and cross-feature conflicts at the exact `spec/` digest. |
+| Outline writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes the index, shared contracts, ontology, REQ bands and feature skeletons. |
+| Detail writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes detail in one isolated feature child. Later Detail addresses carried findings, answered questions/ADRs and queued adjustments; AC/Verify gaps are secondary. |
+| Feature fixer (`spec_feature_fixer`) | pi, GPT-6.2 Sol high | Finds issues once and fixes supported ones in the same call; later fixes only open review findings. |
+| Feature reviewer (`spec_issue_review`) | Claude Code, Sonnet 5.5 high | Independently judges a read-only feature snapshot; a failed review within budget routes to the fixer. |
+| Integrated reviewer (`spec_macro_review`) | Claude Code, Opus 5.5 high | Checks pinned owner intent and cross-feature conflicts at the exact merged `spec/` digest. |
 | Implementers (`build_light`, `build_standard`, `build_complex`) | light: Antigravity Gemini 4 Hydrogen high; standard: Antigravity Neon medium or pi GPT-6.2 Sol high; complex: Antigravity Neon xhigh or pi GPT-6.2 Sol xhigh | Unchanged: implement assigned tasks in their own worktrees; `build_standard` also resolves integration conflicts. |
 | Build reviewers (`build_review_light`, `build_review_complex`) | Claude Code, Sonnet 5.5 high; Claude Code, Opus 5.5 high | Unchanged: light reviews light/standard tasks and judges acceptance criteria from evidence; complex reviews complex tasks and the integrated multi-task segment. |
 | System 1 (`system1`) | TypeSafe System One model Jev (`jev-1.14.0`) via owner API key (`python -m productforge.lanes`) | Router assist only: answers typed questions to classify the change level of a request on an approved spec; code maps answers to a proposal the owner confirms. Never a graph node, generates no text, never decides a gate and never receives target program output. |
@@ -50,7 +48,8 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 `config/executors.json` is the sole provider role registry:
 
 - **Harnesses** declare CLI templates (`{model}`, `{effort}`, `{home}`, `{brief}`, `{agent}`),
-  model aliases, allowed efforts and pre-launch files/links. **Roles** declare
+  model aliases, allowed efforts, pre-launch files/links, a `sandbox` profile and `max_panes`
+  (§8). **Roles** declare
   `<harness>:<model>:<effort>` executors, `skills.use` (`worker-skills/`) and `skills.deny` (names,
   patterns or `@group`s); two-executor roles alternate across tasks unless a task pins `harness`.
 - **Skill binding:** a role's used skills and prohibited list render into one role brief injected
@@ -59,9 +58,18 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
   `--disable-slash-commands`, Antigravity `excludeDefaultComponents` with an explicit tool list).
 - **Provider isolation:** Claude models run only in Claude Code, never pi (Anthropic plan billing
   rule), with `--strict-mcp-config`, `--setting-sources user` and only
-  `Bash,Read,Edit,Write,Glob,Grep`. The Manager stays GPT. pi workers use
+  `Bash,Read,Edit,Write,Glob,Grep`. The Manager stays GPT. pi workers disable automatic context
+  files (`--no-context-files`, including in BUILD). Unsandboxed pi uses
   `Runtimes/productforge/harness/pi` (project trust never, built-in tools only, no extensions/MCP,
   prompt-cache warming only while streaming, credentials linked to the owner's pi login).
+- **Per-feature OS sandbox:** `detail`, `find_fix`, `review` and `fix` run in Linux user, mount and
+  PID namespaces with an allowlisted root. System and harness files, the prompt and the node's
+  read-only inputs are bound read-only. The private per-node HOME holds only harness-specific
+  setup and authentication; only the needed credential file is bound read-write to persist
+  in-place token rotation back to the actual login. The host checkout, Specs Git data, other
+  workspaces and State, shared harness homes and the hc socket are not exposed. §8's probe is
+  mandatory; failure blocks launch non-retryably, with no unsandboxed fallback. Outline and
+  integrated review need the entire spec and are unsandboxed; BUILD has no sandbox requirement.
 - `python -m productforge.executors check|install|argv <role>` validates the registry, writes
   generated files and prints a role's command; the Worker writes role files before every launch.
   The TypeSafe API key lives only in `States/Operations/productforge/typesafe.json` (`0600`).
@@ -79,8 +87,8 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
    `<project>`, opens/updates the draft PR and reports the summary and draft PR link.
 3. **Outline review (human, unlimited):** owner reads `spec/` directly and gives `outline_revise`
    (next Outline round) or `outline_approve` (fixes intent/design, starts Cycle 1) via `blacksmith`.
-4. **Cycle n & automatic continuation:** `SpecCycleWorkflow` runs Detail, parallel affected-feature
-   `SpecFeatureWorkflow` children, passed-only merge, Opus integrated review, readiness gate, cycle
+4. **Cycle n & automatic continuation:** `SpecCycleWorkflow` prepares parallel feature children
+   (Detail only where needed), merges exact verified commits, then runs Opus review, gate, cycle
    record and `STATUS.md` (§5). After each cycle `blacksmith` auto-starts the next cycle without
    asking unless a stop condition holds (§5); owner adjustments queue at any time for the next Detail.
 5. **Converged, PENDING & BUILD:** on convergence (§6), `blacksmith` marks the draft PR ready for
@@ -142,8 +150,8 @@ three levels the owner confirms in one line:
 | Level | When | Path |
 |---|---|---|
 | No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: BUILD from approved `Specs@<sha>` citing the ACs (usually a single-task `build_segment`). |
-| Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue an `adjust` direction and run `SpecCycleWorkflow` limited to affected features. |
-| Outline-level (former lane 3) | New features, structural redesign, shared-contract or ontology/REQ-band changes | Record `outline_revise` and run `SpecOutlineWorkflow`, human outline review, then cycles. |
+| Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run `SpecCycleWorkflow` with the affected feature IDs (§5). |
+| Outline-level (former lane 3) | New features, structural redesign, changes to `spec/contracts.md` (or the legacy section), ontology or REQ bands | Record `outline_revise` and run `SpecOutlineWorkflow`, human outline review, then cycles. |
 
 System 1 (`python -m productforge.lanes`, Jev `jev-1.14.0`) answers typed Noul questions over only
 the request, requirement titles and cited criteria (never target program output); code maps answers
@@ -162,7 +170,8 @@ match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` (`main`, `wt` and `_contract` reserved for
 Vaults/Specs/
   AGENTS.md                          layout, ID rules, Git via spec-git
   <project>/brief.md                 optional; Korean; written by blacksmith
-  <project>/spec/index.md            overview: goal, scope, main flows, feature map (links), shared contracts, REQ band table
+  <project>/spec/index.md            owner-facing outline: goal, scope, flows, feature map/REQ bands, design choices
+  <project>/spec/contracts.md        cross-feature rules (new projects)
   <project>/spec/ontology.md         one file: terms and relations (Korean definitions, original term in parentheses)
   <project>/spec/features/<fid>.md   one file per feature
   <project>/directions/D-<n>.md      owner directions, written by blacksmith
@@ -172,15 +181,16 @@ Vaults/Specs/
   <project>/STATUS.md                generated by code (never hand-written)
 ```
 
-- **Hierarchy & REQ bands:** `spec/index.md` is the top document linking to every feature file and
-  `spec/ontology.md`; wiki-style relative Markdown links express relations. Requirements use stable
-  `REQ-<n>`, `AC-<n>-<m>` and indented `  - Verify: <...>` without reusing retired IDs. The Outline
-  assigns each feature a disjoint REQ band (e.g. `REQ-100`–`REQ-199`) in `spec/index.md` so parallel
-  writers never collide.
-- **Shared-parts ownership:** conflict-sensitive shared parts are owned by the **Outline only**:
-  feature list/ownership, REQ band per feature, shared contracts (interfaces, data, state
-  boundaries, cross-feature invariants), and `spec/ontology.md`. Detail and Verify edit **only**
-  `spec/features/*.md`; any needed shared change returns as an outline proposal to the owner.
+- **Hierarchy & REQ bands:** `spec/index.md` links to every feature, `spec/ontology.md` and, in
+  the split layout, `spec/contracts.md`. It assigns disjoint REQ bands. Keep stable `REQ-<n>`,
+  `AC-<n>-<m>` and indented `  - Verify: <...>` markers without reusing retired IDs.
+- **Shared parts belong to Outline only:** feature list/ownership, REQ bands, `spec/ontology.md`
+  and shared contracts. In the split layout, `spec/contracts.md` starts with `# <제목>` and contains
+  non-empty `## 공유 계약`; no `## REQ-` headings there. The legacy layout has non-empty
+  `## 공유 계약` only in `spec/index.md`, with no `contracts.md`. Both or neither fail. Keep the
+  legacy layout by default; migrate only on a confirmed `outline_revise` that explicitly asks,
+  preserving section numbers and titles. Detail and GPT fixes edit only their own feature file;
+  Sonnet is read-only. Needed shared changes go to Outline.
 - **Retired for new runs:** `levels/`, `steering/` and `changes/` (existing records stay as history).
 
 ### Record formats and generated STATUS
@@ -198,13 +208,22 @@ Vaults/Specs/
   `applied` marks workflow-consumed directions (status-to-kind mapping is default; owner may change).
 - **`cycles/C-<n>.md`** (numeric `<n>` order, written by `SpecCycleWorkflow`): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
-  outline approval direction (`D-<n>`), inputs consumed (carried findings, queued
-  adjustments), features run, per-feature result (`pass`, `budget_exhausted`, `needs_human`,
-  `conflict`, `scope_violation`) with review count, last findings and kept task branch/commit,
-  features changed by Detail, merged features, integrated review verdict and `spec/` digest,
-  integrated findings (each with `level: detail|outline` and feature/REQ), readiness gate result,
-  and continuation decision (`continue`,
-  `converged`, or `stop` with reason). Findings are stored for the next Detail to reuse.
+  outline approval, carried inputs, per-feature results (`pass`, `budget_exhausted`, `needs_human`,
+  `conflict`, `scope_violation`, `outline_proposal`), review counts, findings, retained branches
+  and commits, changed/merged features, integrated verdict, digest and findings (`detail|outline`),
+  gate result and continuation decision (`continue`, `converged` or `stop` with reason).
+  New keys are optional so older records still validate and render:
+  - `inputs`: `carry_source_questions` (Q IDs), `excluded_findings` (count), `answered` (rows of
+    `question`, `requirement`, `feature`, `adr`) and `source` (`repo`, `commit`, `paths`).
+    `inputs.carried_from` may cross approvals; `inputs.adjustments` records first attempts for the
+    budget. `detail.commit` is the cycle base; `detail.changed_features` combines pre-cycle edits
+    and merged features whose Detail ran. Optional `detail.scope`, `reasons`, `skipped` and
+    `findings_status` (per-feature rows of `feature`, `requirement`, `status`, `note`) explain it.
+  - `features.<fid>.detail_ran`, `verified_commit`, `basis` (`sha256:…` or empty), `review_modes`
+    (`full|diff`), `adjustments` (D ID → `applied|not_needed|not_applied`) and `evidence_requests`.
+  - `integrated.pins` (`outline_approval`, `outline_commit`, `outline_digest`, `brief`,
+    `directions`, `decisions`); `adjustments_status` (D ID → `status: applied|queued`,
+    `features`: per-feature status map).
 - **`questions/Q-<n>.md` & `decisions/ADR-<n>.md`:** unchanged formats (`blocking`, `requirement`,
   `raised_by`, `status`, `answer`; `status`, `context`, `decision`, `consequences`,
   `source_question`). Answered questions become ADRs cited by the spec while keeping `Q-<n>.md`.
@@ -212,8 +231,7 @@ Vaults/Specs/
   (`brief.md`, directions, cycles, questions, decisions, feature files, PR link) with a static
   Korean template; never hand-written. Shows derived stage/mode, outline approval state, per-cycle
   results, open questions, queued adjustments and `재개 지점` (resume point). The feature list
-  shows `재검증 대기` when a later Detail edit invalidates the latest recorded verification and no
-  newer verification exists. STATUS is regenerated at the end of every workflow and whenever
+  shows `재검증 대기` when a later recorded change invalidates verification without a newer pass. STATUS is regenerated at the end of every workflow and whenever
   `blacksmith` writes a record. Review evidence pins the `spec/` digest, so record and `STATUS.md`
   commits outside `spec/` never invalidate a review.
 
@@ -225,19 +243,27 @@ durability, loops, child workflows, retries and budgets. Provider nodes run as A
 LangGraph uses only `InMemorySaver`. Graph composition is registered data; the Manager never
 generates executable code.
 
-Outline, Detail and feature nodes receive accepted owner decisions from `decisions/ADR-<n>.md`.
-Outline and Detail writer results with an invalid declared file list get the provider's corrective
-prompt. Outline, Detail, feature writer and feature reviewer results with `needs_human: true`
-must include at least one blocking question.
+Outline receives accepted owner decisions. Isolated feature nodes receive full text of their
+mapped accepted ADRs and the source questions/answers in workspace context. Outline results with
+an invalid declared file list get a corrective prompt. Outline and feature nodes returning
+`needs_human: true` must include at least one blocking question.
 
 ### SpecOutlineWorkflow
 
-1. `outline` (`spec_draft_full`, Neon xhigh): writes/revises `spec/index.md`, `spec/ontology.md`
-   and `spec/features/<fid>.md` skeletons (purpose, main flows, REQ titles and one-line intent
-   inside each band, shared contracts), applying confirmed `outline_revise` directions and reporting
-   per-directive application.
-2. `commit_spec` + `outline_check` (mechanical Activity only, no model review): verifies format,
-   relative links, feature IDs, REQ bands, single REQ ownership and shared-contract section presence.
+1. `outline` (Neon xhigh) writes/revises the §4 layout from the brief, pinned source when supplied,
+   and confirmed `outline_revise` directions; reports each directive's status. Writing criteria
+   (#39; editorial, not machine limits): **A** keep `index.md` owner-readable (goal, scope, flows,
+   feature map) and contracts, ontology and skeletons short. New or not-yet-detailed skeletons
+   use one intent line under each REQ, no bullets. Do not shrink, summarize or delete existing
+   AC/Verify or remove bullets from already detailed files. **B** leave implementation facts to
+   Detail with sources unless the owner chose the exact value. **C** give each cross-feature rule
+   one sentence, one owner feature and related features; state exceptions or defer them to the
+   owner feature. In a legacy layout, apply this only to new/revised rules and ontology definitions.
+   **D** record non-blocking, writer-made choices in `## 설계 선택` (choice, alternative, reason and
+   affected features; `없음` when none). **E** write readable Korean without burying conditions or
+   exceptions in dense prose. See `pf-spec-author` for writing targets and migration guidance.
+2. `commit_spec` + `outline_check` (mechanical, no model review): verify the split or legacy
+   structure (§4), links, feature IDs, REQ bands, and single REQ ownership.
    On check failure, the writer gets one corrective write with the failures and the check runs
    again; a second failure ends the workflow returning the failures for `blacksmith` to report
    (default; owner may change).
@@ -248,66 +274,97 @@ must include at least one blocking question.
 
 One workflow per cycle on `<project>`:
 
-1. **`detail`** (`spec_draft_full`, Neon xhigh, one worker): Cycle 1 writes behavior, `AC-<n>-<m>`
-   and `Verify` for every feature; later cycles apply carried `detail`-level integrated findings,
-   `budget_exhausted` findings and queued `adjust` directions. Edits only `spec/features/*.md`;
-   needed shared changes return as an outline proposal. Above **8 features**, Detail runs in
-   sequential feature batches (up to 8 per batch; default; owner may change). Commits Detail edits
-   and marks consumed `adjust` directions `applied` when Detail completes. If Detail halts on a
-   blocking question or outline proposal, the adjustments remain queued.
-2. **Affected features (deterministic):**
-   `affected = (changed features) ∪ (features in carried findings) ∪ (features not yet passed)`.
-   Changed features include committed edits since the previous cycle's `final_commit`, including
-   edits left by an interrupted cycle. For older records without `final_commit`, the comparison
-   starts at the Git commit that introduced the cycle record. An explicit feature restriction
-   narrows only the not-yet-passed set. A Detail edit voids any earlier pass until the feature is
-   verified again, including when Detail halts before verification starts.
-3. **Parallel verification:** launches one child `SpecFeatureWorkflow` per affected feature in
-   parallel, bounded by `max_parallel` (default `2`, matching `build_segment`; default; owner may
-   change), each in its own Specs task worktree (`wt/<project>/<fid>-c<n>`) owned by workflow
-   Activities. Returned questions are serialized to `questions/Q-<n>.md` by an Activity before
-   gating (default; owner may change).
-4. **Selective merge (`merge`):** merges **only passed features** (`pass`) into `<project>`.
-   `budget_exhausted`, `needs_human`, `scope_violation` and merge `conflict` features are not merged;
-   their task branches and worktrees are kept and recorded.
-5. **Integrated review (`integrated_review`, `spec_macro_review`, Opus 5.5 high):** reviews
-   integrated `spec/` at its exact SHA-256 digest for intent satisfaction (brief, outline,
-   directions) and cross-feature conflicts; each finding carries `level` (`detail|outline`) and
-   feature/REQ. (Skipped if Detail halted immediately on an outline proposal or blocking question;
-   default; owner may change.)
+1. **Prepare:** pin the clean project base, approval revision, owner records and optional source.
+   The carry source is the last project cycle with `integrated.verdict != "skipped"`, regardless of
+   outline approval. Carry its failed/non-pass feature findings and integrated `detail` findings;
+   exclude `outline` findings and retired features, counting exclusions. Budget, progress baseline
+   and prior passes are approval-local.
+2. **Separate Detail and verification scopes (index order):**
+   - **Detail:** if no cycle has completed Detail, include all features. Otherwise include
+     features named by carried findings, answered carry-source questions or their accepted ADRs
+     (map by REQ band; record unmappable answers), AC/Verify gaps (secondary), and every feature
+     when an `adjust` is queued. Intersect with explicit `features` if given. Empty scope means no
+     Detail pane; there is no Detail on the integration branch.
+   - **Verify:** union of Detail scope, changed features since the last `final_commit`, features
+     named by carried findings and features without a valid pass. `features` narrows only the last
+     set here. For a legacy cycle without `final_commit`, compare from the record's introduction
+     commit. Reuse a pass only if its SHA-256 basis matches: feature text, shared-contract section,
+     ontology, sorted mapped ADR IDs/blob IDs, source commit and ordered allowed evidence. A legacy
+     pass without a basis needs unchanged shared-contract and ontology text and no feature edits.
+3. **Feature children:** launch a `SpecFeatureWorkflow` per verify-scope feature with
+   `max_parallel=8` (default; owner may change), independent of provider slots (§8); BUILD stays
+   at default 2. Activities create worktrees serially. Each child works in its own sandbox and
+   trusted Specs task branch/worktree (`wt/<project>/<fid>-c<n>`).
+4. **Selective merge (`merge`):** in index order, merge only each passing child's exact
+   `verified_commit`, never its ref. If the branch tip differs, record `conflict` and refuse.
+   Failed/conflicted, out-of-scope, question-blocked and outline-proposal drafts are kept, not
+   merged; cycle records name their branches (worktree paths derive from them). Serialize returned
+   questions before gating. Mark `adjust` applied only if every recipient Detail reports
+   `applied` or `not_needed` with reasons and every recipient passes and merges. Record partial
+   results and leave the direction `queued`.
+5. **Integrated review (`integrated_review`, Opus 5.5 high):** review the merged `spec/` digest
+   against pinned approval `D-<n>`, its outline commit/digest and exact brief, direction and ADR
+   blobs. Check intent (`## 설계 선택` included) and cross-feature conflicts; tag each finding
+   `detail|outline` and give feature/REQ. No Outline pane transcripts or summaries are inputs.
 6. **Readiness gate (`readiness_gate`):** checks all 5 conditions (§6) on the exact `spec/` snapshot
    and integrated review digest.
 7. **Continuation decision (deterministic):**
-   - `converged`: all features passed in current state, integrated review passed at exact `spec/`
-     digest, readiness gate passed.
+   - `converged`: all features passed in current state, integrated review and gate passed at the
+     same `spec/` digest, all supplied adjustments applied, and no outline or question stop.
    - `stop` (with reason): (a) `outline`-level integrated finding or outline proposal →
      `OUTLINE_REVIEW`; (b) open blocking question → `INTERVIEW`; (c) **no progress** (no newly
      passed feature and no reduction in open findings compared with the last verified cycle in the
-     current sequence) → `HALTED`; (d) **cycle budget exhausted** (default `3`) → `HALTED`.
-     A cycle halted in Detail counts toward the budget. Carried findings and the progress baseline
-     come from the last cycle that reached integrated review. The budget starts again after
-     convergence, with a new outline approval, or at the cycle that consumes a queued `adjust`.
-     Record an owner-approved budget extension as a queued `adjust`.
+     current sequence) → `HALTED`; (d) **cycle budget exhausted** (`3`; default; owner may change)
+     → `HALTED`. The budget starts again after convergence, with a new outline approval or at the
+     first cycle attempting a queued `adjust` in that sequence. A partial adjust stays queued;
+     retrying it does not reset the budget. Record an owner-approved extension as a queued `adjust`.
    - `continue`: otherwise (auto-continues on wake without asking the owner).
 8. **Cycle record & STATUS:** writes `cycles/C-<n>.md`, regenerates `STATUS.md`, commits outside
    `spec/`, emits the cycle-end notice and ends; `blacksmith` wakes.
 
 ### SpecFeatureWorkflow and spec_feature
 
-Each child `SpecFeatureWorkflow` runs the registered `spec_feature` `StateGraph` (`InMemorySaver`)
-in the feature's dedicated Specs task worktree:
+`spec_feature` routes `[detail → commit_detail] → find_fix → commit_find_fix → review`.
+A passing review returns `verified_commit`; a failure routes to `fix → commit_fix → review`
+while `review_budget` remains (`5`; default; owner may change), else `budget_exhausted`.
+`needs_human`, scope violations and Detail outline proposals go to `finalize` without a pass.
 
-- **Nodes:** `find_issues` (`spec_issue_finder`, pi GPT-6.2 Sol high) → `revise`
-  (`spec_draft_detail`, Neon medium) → `commit_revise` (commit + scope check) → `review`
-  (`spec_issue_review`, Claude Code Sonnet 5.5 high) → `fix` (`spec_draft_detail`, Neon medium) →
-  `commit_fix` (commit + scope check) → `finalize`.
-- **Routes (conditional edges):** `START` → `find_issues` (**once**; never re-runs after a failed
-  review) → `revise` → `commit_revise` → `review`. After `review`: `pass` → `ready` (cycle result
-  `pass`); `fail` with reviews `< 5` → `fix` (Sonnet findings only) → `commit_fix` → `review`;
-  `fail` at the 5th review → `budget_exhausted`. Any node with `needs_human: true` → `needs_human`
-  (question returned in JSON).
-- **Scope enforcement:** any edit outside `<project>/spec/features/<fid>.md` fails the feature
-  immediately as a scope violation (not merged).
+- **Detail:** first project Detail writes behavior, AC and Verify for every REQ in scope. Later
+  Detail checks carried findings against current text, applies only still-valid findings, relevant
+  answers/ADRs and adjustments, and fills listed AC/Verify gaps. `findings_status` records
+  `applied|already_resolved|obsolete|deferred` with a note. Report every adjust directive with a
+  status and reason; return shared changes as `outline_proposals`.
+- **Find+fix (once):** keep every high even over `issue_cap` (10; default; owner may change), fill
+  remaining slots with mediums by impact and drop lows. Code enforces the cap and logs drops.
+  Report grounded issues as `fixed` or `open`, with `evidence` (`path:line` list) for
+  current-behavior claims.
+  If no high/medium is reported, discard edits and still run independent review. `fix` does not
+  search again; it handles only open Sonnet findings.
+- **Read-only review:** first review is full after Detail or without a usable prior baseline.
+  Otherwise use the Activity-computed diff (`ctx/review.diff`) from the valid prior review SHA
+  or the SHA examined by this loop's full review. Diff mode checks listed items at their cited
+  locations, regressions in changed hunks and whole-file gate format. No new medium/low in
+  unchanged text; report a pre-existing gate/shared-contract-breaking high as `preexisting_high`.
+  Findings can include `kind` (`unresolved|regression|preexisting_high|gate`), `evidence`
+  (`path:line` list), `expected` and `replacement`. Pass requires no remaining high/medium; low alone
+  does not fail. Accept results only for the exact SHA and inputs reviewed. On reconciliation,
+  discard a mismatched result and rerun review; only valid review results count against budget.
+- **Workspace:** trusted Activities provide `work/<fid>.md`, the shared-contract section (also
+  extracted for legacy), ontology, feature metadata, relevant directions/decisions/findings/diff,
+  and optional `source/` evidence. No full index, other feature, Git data or brief. Only writer
+  nodes can edit `work/<fid>.md`; all nodes write their own result. The trusted commit Activity
+  accepts only that one feature file in `work/`, otherwise `scope_violation`.
+
+### Pinned target source
+
+Outline and Cycle accept optional `source = {repo, commit, paths}`: absolute repository path,
+40-hex commit and non-empty repo-relative roots present at that commit. Invalid pins fail
+non-retryably. Outline and Opus read the admitted paths from a clean detached snapshot (read-only
+by contract); feature nodes get only read-only regular Git blobs at that commit, never symlinks.
+Select at most 30 files (default; owner may change) under the pin, prioritizing paths cited by the
+base feature, evidence in carried findings, then recent map entries. Accepted `sources` refresh
+map recency; a different repository or commit ignores the old map. `evidence_requests` are recorded for
+the next Outline and never grant access. Without `source` there is no source prompt section.
 
 ### build_segment
 
@@ -340,10 +397,11 @@ files fail closed):
 1. No open blocking question (`questions/Q-<n>.md` with `blocking: true`, `status: open`).
 2. Every `REQ-<n>` has `AC-<n>-<m>` criteria each with a command-checkable or observable `Verify`.
 3. Every feature passed its `spec_feature` loop in current state; no open high-severity finding.
-4. The integrated review (`spec_macro_review`) passed at the exact integrated `spec/` digest.
-5. Structure: no broken relative links, every spec file reachable from `spec/index.md`, each
-   `REQ-<n>` in exactly one feature file and inside its REQ band, and current outline has a
-   confirmed `outline_approve` direction.
+4. The integrated review (`spec_macro_review`) passed at the exact `spec/` digest checked by
+   the gate.
+5. Structure: `outline_check` accepts the split or legacy layout (§4); links resolve, every spec
+   file is reachable from `spec/index.md`, each `REQ-<n>` belongs to one feature inside its band,
+   and the current outline has a confirmed `outline_approve`.
 
 ## 7. Targets and Git
 
@@ -369,13 +427,25 @@ files fail closed):
 - **Temporal:** Host-provisioned shared service on loopback (`127.0.0.1:7233`), namespace
   `productforge`, `720h` retention; versions pinned in `config/runtime-binding.json`. LangGraph
   uses only `InMemorySaver`.
-- **Worker & provider panes (unchanged):** ProductForge Worker runs in its own `hc` terminal;
+- **Worker & provider panes:** ProductForge Worker runs in its own `hc` terminal;
   Activity provider panes run with `hc run --bg --no-notify --outlive-parent --name <name> -- <cmd>`
   (deterministic name ≤32 chars `[a-z0-9_-]`, hashed if longer). Activities reconcile before launch
   (adopt valid result, else reattach live pane, else launch), pass prompt file + one-line trigger,
   validate one JSON result (`summary` prose, hashes in named fields, one corrective prompt), and
-  wait via `hc wait --timeout 20` with `35s` heartbeats (`hc get` status `{app, state, kind, msg}`;
-  never sleep or screen-scrape).
+  heartbeat during `hc wait --timeout 20` (`hc get` status `{app, state, kind, msg}`; never
+  infer status from the screen). Added result fields are optional; reconciliation still requires
+  the matching review pin (§5).
+- **Spec provider slots and timeouts:** Outline, feature nodes and integrated review take a
+  host-local per-harness lease before launch. `max_panes`: Antigravity 4, pi 8, Claude Code 8
+  (default; owner may change). Reconcile leases by deterministic pane name; a live pane counts
+  until cleanup. Slot waiting heartbeats and costs no review. Spec provider Activities allow 3h
+  start-to-close, 35s heartbeat timeout and up to 5 attempts, backing off from 30s to 10min
+  (default; owner may change). BUILD keeps its existing policy and takes no slots.
+- **Sandbox gate:** before the first sandboxed node on each harness, require a passing
+  `python -m productforge.sandbox probe <harness>` on the runtime host. The probe checks namespace
+  isolation and harness startup/status without a model prompt. Its digest covers argv, profile,
+  templates and launcher; missing, failed or stale probes fail closed. `--auth` adds a model
+  call and is for the owner only. Deploy changed graph code only with no active workflows.
 
 ### Wake and recovery (option A)
 
@@ -406,7 +476,7 @@ files fail closed):
 
 ## 10. Notices
 
-Every workflow/node event and mode transition produces a notice with a stable `notice_id`
+Workflow progress and Manager PR, park and resume events produce notices with a stable `notice_id`
 (`<workflow>:<node>:<round>:<phase>`, scoped per feature by child workflow ID or node key; default;
 owner may change), recorded in `States/Operations/productforge/outbox.jsonl` by a standalone
 Activity and delivered via `Runtimes/Notify-runtime/notify.py` through `operationkit.notify`.
@@ -418,24 +488,30 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   park/resume.
 - **Persistent per-feature threads:** one public thread per `(project, feature)`, reused across
   cycles. Created once from a starter message in the main channel (`notify.py send` with idempotency
-  key, then Host notify `thread` on that message; retries return the existing thread). Feature-loop
-  notices (node end, Sonnet review `k/5`, `pass`/`budget_exhausted`) post to that thread
+  key, then Host notify `thread` on that message; host-wide locking serializes creation and
+  retries reuse the thread). Feature-loop notices (`feature_detail`, `find_fix`, `review`, `fix`,
+  `feature_done`, with review progress against its budget) post only to that thread
   (`notify.py send`; a thread ID is a channel ID). Mapping lives in
   `States/Operations/productforge/notify-threads.json`. Host owns the bot token
   (`States/System/Notify/bots/productforge.json`, `Host/provision.sh --component notify`); bot needs
   Discord permissions "Create Public Threads" and "Send Messages in Threads" (owner-configured).
 - **Templates & summaries:** short Korean from `config/notice-templates.ko.json` (lookup
-  `<node>.<phase>.<status>`, `<node>.<phase>`, `default`), reorganized for `outline`,
-  `outline_check`, `detail`, `find_issues`, `revise`, `review`, `fix`, `merge`, `integrated_review`,
-  `readiness_gate`, `cycle`, `park`, `resume` plus unchanged `build_segment` nodes. Workflow facts
-  supply progress/elapsed time; `muted` events (default: every node start) record `muted` and never
+  `<node>.<phase>[.<status>]`, with `feature.` or `cycle.` keys preferred when applicable,
+  then `default`). Spec nodes include `outline`,
+  `outline_check`, `outline_done`, `feature_start` (including Detail skipped), `merge`,
+  `integrated_review`, `readiness_gate`, `cycle_done`, feature-thread nodes, `pr`, `park`, `resume`
+  and unchanged `build_segment` nodes. Workflow facts supply progress/elapsed time; `muted`
+  events (node starts by default; owner may change) record `muted` and never
   send. Provider `summary` stays short Korean (1–2 sentences, ≤200 chars, no hashes/paths/IDs;
   validation ≤300 chars with Hangul); raw `detail` stays in the outbox.
 
 ## 11. State, effects, recovery and context preservation
 
-- Canonical run records, dispatch plans, notice routes (`notify.json`, `notify-threads.json`) and
-  outbox live in `States/Operations/productforge/`.
+- `States/Operations/productforge/` holds run records and node workspaces under `runs/`, plans,
+  notice routes/outbox, leases in `provider-slots/`, probe evidence in `sandbox-probes/<harness>.json`
+  and atomic evidence maps in `source-maps/<project>/<fid>.json`. The reconstructable source
+  snapshot is `Tmp/worktrees/pf-source/<project>-<sha12>/`; reuse only a clean detached worktree
+  at the pinned commit in the same repository.
 - All resume context lives in `Vaults/Specs` records (`brief.md`, `directions/`, `cycles/`,
   `questions/`, `decisions/`, generated `STATUS.md`) and ProductForge State — never only in
   conversation or Temporal history (`720h` retention). Every intended boundary leaves **no** running
@@ -457,14 +533,14 @@ account, and recovery from operator-error restarts.
 
 ## 13. Revision 2 rollout
 
-Verification to date uses source inspection and offline tests. Live verification is pending for
-every phase.
+`PROJECT_STATE.md` records which checks and rollout steps were observed. Earlier runs do not
+establish the behavior of the changes in #38–#40.
 
 | Phase | Scope | Status |
 |---|---|---|
-| **P1** | Wake option A: `blacksmith` launches `temporal workflow result` wait panes with `--outlive-parent` and without `--no-notify`, drops Manager `hc wait` polling loops, and reconciles on unavoidable restarts. | Procedures and profile are in source. Profile tests use a temporary fixture. Live wake and restart reconciliation are pending. |
-| **P1h** | Host and OperationKit thread transport (`dev/structure`): add idempotent per-message public Discord `thread` creation/lookup to Host `notify.py` and `operationkit.notify`. | Source and offline tests merged to `main`. Notify runtime update, bot thread permissions and live Discord verification are pending. |
-| **P2** | Specs contract, readiness gate and STATUS generator: adopt revision 2 `Vaults/Specs` layout (`brief.md`, `spec/index.md`, `spec/ontology.md`, `spec/features/<fid>.md`, `directions/`, `cycles/`, REQ bands, Korean rule), implement mechanical outline check, 5-condition readiness gate and deterministic `productforge.status render`. | Parsers, checks, gate and STATUS generator are implemented and tested. The Specs contract PR still needs owner merge. |
-| **P3** | Outline workflow and Manager router/conversation/park-resume: implement `SpecOutlineWorkflow`, draft PR from first outline, derived modes and BUILD admission, Manager router with 3-level approved-spec System 1 assist, direct `blacksmith` intake/outline-review/interview flows, and park/resume switching. | Outline, mode derivation and change-level routing are implemented and tested with simulated panes, PR state and System 1 responses. The Manager procedures are written. Live `blacksmith`, provider panes and GitHub draft PR verification are pending. |
-| **P4** | Feature Verify child, Cycle workflow and feature-thread notices: implement `spec_feature` graph and child `SpecFeatureWorkflow`, `SpecCycleWorkflow` (Detail with >8-feature batching, affected-feature fan-out, passed-only merge, Opus integrated review, auto-continue/stop), workflow-owned Specs worktree Activities, `notify-threads.json` and reorganized `config/notice-templates.ko.json`. | Implemented and tested with time-skipping Temporal, simulated providers, temporary Git worktrees and simulated notice delivery. Live Cycle, provider and Discord thread verification are pending. |
+| **P1** | Wake option A: `blacksmith` launches `temporal workflow result` wait panes with `--outlive-parent` and without `--no-notify`, drops Manager `hc wait` polling loops, and reconciles on unavoidable restarts. | Procedures and profile are in source. Profile tests use a temporary fixture. See the ledger for live wake and restart evidence. |
+| **P1h** | Host and OperationKit thread transport (`dev/structure`): add idempotent per-message public Discord `thread` creation/lookup to Host `notify.py` and `operationkit.notify`. | Transport source and offline tests merged to `main`; see the ledger for deployment and delivery evidence. |
+| **P2** | Specs contract, readiness gate and STATUS generator: implement §4 layouts, record parsing, `outline_check`, readiness gate and deterministic `productforge.status render`. | Split layout is supported in source; its separate Specs contract change needs owner approval and merge. |
+| **P3** | Outline workflow and Manager router/conversation/park-resume: implement `SpecOutlineWorkflow`, draft PR from first outline, derived modes and BUILD admission, Manager router with 3-level approved-spec System 1 assist, direct `blacksmith` intake/outline-review/interview flows, and park/resume switching. | Outline, mode derivation and change-level routing are implemented and tested with simulated panes, PR state and System 1 responses. The Manager procedures are in source; earlier runs do not verify the new outline layout. |
+| **P4** | `SpecCycleWorkflow`, isolated `spec_feature` children, verified-SHA merge, pinned Opus review and gate, feature-thread notices. | See `PROJECT_STATE.md` for checks by revision; live validation of the isolated loop is separate from earlier runs. |
 | **P5** | Retire revision-1 paths, update wiki and verify: retire `dialogue` / `pf-dialogue` / Dialogue pane, `SpecRoundWorkflow`, `SpecMacroReviewWorkflow`, `SpecChangeWorkflow` and `levels/`/`steering/`/`changes/` for new runs; update `Sites/productforge` wiki, run verification checks, then run the owner's test scenario. | Revision 1 retirement is complete in source. The Sites unit handles the wiki update and export checks. The owner's test scenario is pending. |
