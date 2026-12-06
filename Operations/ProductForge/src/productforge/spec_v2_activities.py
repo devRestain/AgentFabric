@@ -581,18 +581,30 @@ def _outline_layout_rule(project_dir: Path) -> str:
 
 
 def _last_evidence_requests(project_dir: Path) -> str:
+    """Evidence requests of every cycle under the latest outline approval.
+
+    The Outline round that follows those cycles is the first writer able to widen a feature's
+    source map, so requests from an earlier cycle of the same approval must not be hidden by a
+    later cycle. Cycles under an older approval were already shown to the Outline round that
+    produced the current approval.
+    """
     cycles = _load_specs_module().parse_cycles(project_dir)
     if not cycles:
         return ""
-    requests = {
-        fid: record["evidence_requests"]
-        for fid, record in cycles[-1]["features"].items()
-        if record.get("evidence_requests")
-    }
+    approval = cycles[-1].get("outline_approval", "")
+    requests: dict[str, list[str]] = {}
+    for record in cycles:
+        if record.get("outline_approval", "") != approval:
+            continue
+        for fid, feature in (record.get("features") or {}).items():
+            for item in feature.get("evidence_requests") or []:
+                bucket = requests.setdefault(fid, [])
+                if item not in bucket:
+                    bucket.append(item)
     if not requests:
         return ""
     return (
-        "\n## Feature evidence requests recorded in the last cycle\n"
+        "\n## Feature evidence requests recorded under the current outline approval\n"
         "These are requests, not access grants. Use only the pinned source paths, if supplied.\n"
         f"{json.dumps(requests, indent=2, ensure_ascii=False)}\n"
     )

@@ -198,6 +198,11 @@ async def test_legacy_outline_prompt_preserves_existing_ac_verify_and_shows_evid
         "result": "budget_exhausted", "reviews": 5, "findings": [], "branch": "wt/demo/auth-c1",
         "commit": "", "workflow_id": "pf-demo-c1-f-auth", "evidence_requests": ["src/handler.py"],
     }})
+    # A later cycle under the same approval must not hide the earlier request.
+    legacy_cycle(harness.repo, 2, "D-2", features={"auth": {
+        "result": "budget_exhausted", "reviews": 5, "findings": [], "branch": "wt/demo/auth-c2",
+        "commit": "", "workflow_id": "pf-demo-c2-f-auth",
+    }})
     feature = harness.project / "spec/features/auth.md"
     before = feature.read_bytes()
     async with harness.worker():
