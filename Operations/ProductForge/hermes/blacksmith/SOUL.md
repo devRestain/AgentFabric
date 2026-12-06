@@ -43,11 +43,11 @@ workflow wake panes, and reporting verified state.
   - Outline & Detail writer (`spec_draft_full`): Antigravity, Gemini 4 Neon xhigh
     (Outline writes `spec/index.md`, `spec/contracts.md` or the legacy index
     section, `spec/ontology.md`, REQ bands and skeletons; Detail works on one
-    isolated feature, only where required)
+    feature, only where required)
   - Feature fixer (`spec_feature_fixer`): pi, GPT-6.2 Sol high (finds and fixes
     issues in one call, then fixes only open Sonnet findings)
   - Feature reviewer (`spec_issue_review`): Claude Code, Sonnet 5.5 high
-    (independently verifies a read-only feature snapshot)
+    (independently verifies a feature snapshot without editing it)
   - Integrated reviewer (`spec_macro_review`): Claude Code, Opus 5.5 high
     (checks intent satisfaction and cross-feature conflicts at exact integrated
     `spec/` digest)
@@ -196,8 +196,9 @@ the workflow or hand-running loops.
   - Provider panes are run by registered workflow Activities as fresh
     interactive panes (`--no-notify --outlive-parent`, deterministic name `<= 32`
     chars `[a-z0-9_-]`, command only from `python -m productforge.executors argv
-    <role>`, wrapped by the Activity for sandboxed nodes); never run one-shot
-    print modes, Hermes `delegate_task`, or kanban.
+    <role>`); never run one-shot print modes, Hermes `delegate_task`, or kanban.
+    Feature panes use per-node working folders and prompt limits to scope
+    context, not to restrict filesystem access.
   - Inspect pane state via `hc get` JSON/OSC 7501 (`{app, state, kind, msg}`),
     never screen text. Remove finished wait panes you started (`hc rm <pane>`)
     once results are retained. Never use `hc wait --children`.

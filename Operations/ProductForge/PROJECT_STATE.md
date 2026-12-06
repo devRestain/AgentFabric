@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=6192f0f19db63f7841c71cc43fafaf6b82edc351 dirty=true updated=2026-12-06T17:00:14Z
+/checkpoint revision=fe5c203c41419d7a8389dbbd122f9e27d1517366 dirty=true updated=2026-12-06T17:36:30Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -142,13 +142,14 @@
 /scope id=S_LIVE state=out action="Change KnowledgeOS or live Vaults other than Specs from ProductForge work"
 /accept id=SPEC_REDESIGN.TOKEN_SCOPE state=pass action="Narrow Detail to carried findings answered questions accepted ADRs and AC gaps carry findings across outline approvals cap feature issues bound feature review to open items and diffs pin target source evidence and turn off pi context files" evidence=E_ISSUES_38_40_STATIC
 /accept id=SPEC_REDESIGN.OUTLINE_LAYOUT state=pass action="Add the Outline writing criteria the design choice section the separate contracts file with the legacy layout kept by default and the matching outline check" evidence=E_ISSUES_38_40_STATIC
-/accept id=SPEC_REDESIGN.ISOLATED_LOOP state=pass action="Run per-feature Detail GPT find-and-fix and read-only Sonnet review in OS sandboxes with provider slots exact-SHA merges pinned integrated review and up to 8 parallel features" evidence=E_ISSUES_38_40_STATIC
-/accept id=SPEC_REDESIGN.ISOLATED_LIVE state=not_run action="Probe the three harnesses in the sandbox on the live root run the owner auth probe and measure a full-write and a follow-up cycle at 8 parallel features" evidence=E_ISSUES_38_40_LIVE
-/evidence id=E_ISSUES_38_40_STATIC class=static result=pass source="SPEC.md;src/productforge/sandbox.py;src/productforge/spec_feature_nodes.py;src/productforge/spec_scope.py;src/productforge/source_pin.py;tests/test_spec_combined.py;make test" observed="Run the full ProductForge test suite with 1208 passing tests including offline sandbox escape checks and combined parent and child cycle scenarios"
-/evidence id=E_ISSUES_38_40_LIVE class=runtime result=not_run source="SPEC.md;.agents/skills/productforge-runtime/SKILL.md" observed="Leave sandbox probes on the live root the authenticated model call and cycle measurements to the owner"
-/decision id=D_ISOLATED_FEATURE_LOOP state=accepted action="Replace parent Detail and Neon revise and fix with an isolated per-feature loop and block any harness that cannot run sandboxed" source="https://github.com/devRestain/AgentFabric/issues/40;SPEC.md"
+/accept id=SPEC_REDESIGN.ISOLATED_LOOP state=pass action="Run per-feature Detail GPT find-and-fix and Sonnet review in per-node working folders with provider slots exact-SHA merges pinned integrated review and up to 8 parallel features" evidence=E_ISSUES_38_40_STATIC
+/accept id=SPEC_REDESIGN.ISOLATED_LIVE state=not_run action="Measure a full-write and a follow-up cycle at 8 parallel features on the live root" evidence=E_ISSUES_38_40_LIVE
+/evidence id=E_ISSUES_38_40_STATIC class=static result=pass source="SPEC.md;src/productforge/spec_feature_nodes.py;src/productforge/provider_slots.py;src/productforge/spec_scope.py;src/productforge/source_pin.py;tests/test_spec_combined.py;make test" observed="Run the full ProductForge test suite including combined parent and child cycle scenarios with fake providers"
+/evidence id=E_ISSUES_38_40_LIVE class=runtime result=not_run source="SPEC.md;.agents/skills/productforge-runtime/SKILL.md" observed="Leave the live cycle run and its token time and concurrency measurements to the owner"
+/decision id=D_ISOLATED_FEATURE_LOOP state=accepted action="Replace parent Detail and Neon revise and fix with a per-feature loop whose nodes work in a folder holding only their allowed files" source="https://github.com/devRestain/AgentFabric/issues/40;SPEC.md"
 /decision id=D_SPEC_TOKEN_SCOPE state=accepted action="Adopt Detail scope narrowing issue cap review scope pinned source and pi no-context-files while keeping fresh panes and Detail effort" source="https://github.com/devRestain/AgentFabric/issues/38;SPEC.md"
 /decision id=D_CONTRACTS_FILE state=accepted action="Write new projects with spec/contracts.md and keep the legacy index section for existing projects until a confirmed outline revision asks to move it" source="https://github.com/devRestain/AgentFabric/issues/39;SPEC.md"
 /decision id=D_ADJUST_BUDGET state=accepted action="Reset the cycle budget only at the first cycle that attempts an adjust and keep partially applied adjusts queued" source="user_request;SPEC.md"
-/decision id=D_SOURCE_SNAPSHOT state=accepted action="Place the pinned source snapshot as a detached worktree under Tmp/worktrees/pf-source and give sandboxed nodes only their allowed evidence files" source="https://github.com/devRestain/AgentFabric/issues/38;SPEC.md"
-/handoff state=incomplete action="Merge the ProductForge and Specs contract PRs then on a no-run boundary sync install executors run the sandbox probes and the owner auth probe restart pf-worker and measure the next cycle"
+/decision id=D_SOURCE_SNAPSHOT state=accepted action="Place the pinned source snapshot as a detached worktree under Tmp/worktrees/pf-source and give feature nodes only their allowed evidence files" source="https://github.com/devRestain/AgentFabric/issues/38;SPEC.md"
+/decision id=D_NO_OS_SANDBOX state=accepted action="Scope feature-loop context with a working folder and prompt rules only and use no sandbox or container isolation because the goal is saving tokens and avoiding context contamination" source=user_request
+/handoff state=incomplete action="Merge the ProductForge and Specs contract PRs then on a no-run boundary sync install executors restart pf-worker and measure the next cycle"

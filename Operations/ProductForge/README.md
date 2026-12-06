@@ -2,7 +2,7 @@
 
 ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 그 명세를 **검증·통합된 구현**으로 옮기는 기획·구현 에이전트 workflow Operation이다. 대상은 AgentFabric Operation일 수도, 외부 프로그램일 수도 있다. 동작의 기준은 [SPEC.md](SPEC.md) 2판(revision 2)이다.
 
-> **현재 상태:** 아래 흐름은 소스에 구현되어 있다. 이전 실행으로 새 아웃라인 구조와 기능별 격리 루프를 검증한 것은 아니다. 실제 확인 범위와 남은 일은 [PROJECT_STATE.md](PROJECT_STATE.md)를 참고한다.
+> **현재 상태:** 아래 흐름은 소스에 구현되어 있다. 이전 실행으로 새 아웃라인 구조와 기능별 루프를 검증한 것은 아니다. 실제 확인 범위와 남은 일은 [PROJECT_STATE.md](PROJECT_STATE.md)를 참고한다.
 
 ## 어떻게 일하는가
 
@@ -16,7 +16,7 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 2. **아웃라인** (`SpecOutlineWorkflow`): 검토용 개요와 설계 선택, 공유 계약, 용어, 기능 뼈대와 REQ 대역을 쓰고 형식을 점검한다. 첫 아웃라인부터 명세 저장소에 초안(draft) PR을 연다.
 3. **아웃라인 검토(사람, 횟수 제한 없음):** 사용자가 읽고 수정을 지시하거나 승인한다. 이 승인은 기록일 뿐 GitHub 승인이 아니다.
 4. **사이클** (`SpecCycleWorkflow`): 상세 작성 대상과 검증 대상을 따로 정해 기능별 작업을 병렬로 시작한다(기본 8개, 소유자가 변경 가능). 통과한 정확한 커밋만 병합한 뒤 Opus가 통합 검토하고, 제출 조건 검사 결과와 사이클 기록, `STATUS.md`를 남긴다.
-   - 기능별 루프(`SpecFeatureWorkflow`, `spec_feature`)는 격리된 작업 공간에서 실행한다. 필요한 기능만 Neon이 상세를 쓰고, GPT가 한 번 문제를 찾아 그 자리에서 고친다. Sonnet은 읽기 전용으로 검증한다. 실패하면 GPT가 열린 지적만 고치고 다시 검토한다(기본 5회, 소유자가 변경 가능).
+   - 기능별 루프(`SpecFeatureWorkflow`, `spec_feature`)의 각 작업은 필요한 파일만 담은 작업 폴더에서 실행한다. 필요한 기능만 Neon이 상세를 쓰고, GPT가 한 번 문제를 찾아 그 자리에서 고친다. Sonnet은 읽기 전용으로 검증한다. 실패하면 GPT가 열린 지적만 고치고 다시 검토한다(기본 5회, 소유자가 변경 가능).
    - 다음 사이클은 묻지 않고 자동으로 이어진다. 아웃라인 수준의 지적, 막는 질문, 진전 없음, 사이클 한도(기본 3, 소유자가 변경 가능), 실행 오류가 있으면 멈추고 사용자에게 알린다. 조정 요청은 언제든 다음 사이클에 예약할 수 있다.
 5. **수렴과 승인:** 제출 조건 다섯 가지를 모두 만족하면 초안 PR을 검토 대기로 바꾸고, 사람이 승인·병합할 때까지 기간 제한 없이 기다린다.
 6. **구현** (`BuildSegmentWorkflow`): 사용자가 승인된 명세의 정확한 commit(`Specs@<sha>`)에 대해 구현을 요청해야 시작한다. 작업별 구현자 창 → 통합 → 점검 → 작업별 검토 → 전체 검토(작업이 하나면 생략) → 인수 기준 평가(명령은 코드가 실행해 출력을 증거로 남기고, 충족 여부는 Sonnet 검토자가 판정) 순서다. 구현 중 명세 결함이 드러나면 질문으로 남기고 명세 수정과 새 승인으로 돌아간다.
@@ -74,7 +74,7 @@ System 1(Jev)의 판단을 코드 규칙으로 바꿔 아래 세 수준 중 하�
 - 새 모델은 harness의 별칭 한 줄, 새 harness는 항목 하나(필요하면 템플릿 파일 하나)를 더하면 된다.
 - 각 역할의 skill(`worker-skills/`)은 금지 목록과 함께 역할 안내문 하나로 묶여 system prompt에 들어가고, harness 자체의 skill 탐색은 꺼 둔다. 그래서 worker는 자기 역할의 skill만 갖는다.
 - Claude 모델(Sonnet·Opus)은 Claude Code로만 돌린다. pi로 Anthropic 구독을 쓰면 요금제 한도가 아니라 추가 사용량(토큰당 과금)으로 청구된다는 경고가 뜨기 때문이다.
-- 기능 노드에는 필요한 파일만 보이는 OS 샌드박스가 적용된다. 실행기별 격리 점검(probe)이 통과하지 않으면 실행하지 않는다. 격리 밖의 pi worker는 `Runtimes/productforge/harness/pi` 설정을 쓰며, 모든 pi worker는 저장소 지침을 자동으로 읽지 않는다.
+- 기능별 작업 지시문은 작업 폴더 밖의 다른 기능, 명세 저장소, Git 이력 등을 열지 말라고 한다. 다른 기능 내용이 섞이거나 토큰을 낭비하지 않기 위한 규칙이며, 접근을 막는 보안 장치가 아니다. 각 harness는 평소 설정과 인증을 쓴다. pi worker는 `Runtimes/productforge/harness/pi` 설정을 쓰며, 구현에서도 저장소 지침을 자동으로 읽지 않는다(`--no-context-files`).
 - System 1은 TypeSafe의 System One 모델 Jev(`jev-1.14.0`)이다. 승인된 명세의 변경 수준을 제안하는 도구로만 쓰고, 그래프 안에서 돌거나 통과 여부를 정하지 않는다. 키는 `States/Operations/productforge/typesafe.json`에만 두며 `python -m productforge.system_one set-key`로 입력하고 `check`로 확인한다.
 - 1판의 대화 창(`dialogue`) 역할, 수준별 명세 workflow, `levels/`·`steering/`·`changes/` 기록은 2판에서 폐기 대상이다. 새 실행에는 쓰지 않고 기존 기록은 이력으로 남긴다.
 
@@ -121,7 +121,7 @@ ProductForge 자체는 `dev/productforge` stream에서 개발한다. 대상이 A
 - 역할별 실행기와 skill 고정, `blacksmith` 설정 적용 — [실행기와 skill](docs/evidence/2026-12-02-executors-and-skills.md)
 - `blacksmith` 켜고 들어가기 — [접속 방식](docs/evidence/2026-12-02-blacksmith-access.md). 프로젝트 루트에서 `blacksmith`로 켜고 들어가고, 들어가기만은 `hc attach blacksmith`, 나오기는 `Ctrl+\`다.
 
-**새 기능별 루프를 라이브로 적용하기 전:** 소유자가 정한 무실행 경계에서 Worker와 `blacksmith` 설정, 명세 저장소 계약, Host 알림과 bot의 스레드 권한을 확인한다. 샌드박스를 쓸 harness마다 probe가 필요하다. 이전 실행 결과를 새 루프의 검증으로 보지 않는다.
+**새 기능별 루프를 라이브로 적용하기 전:** 소유자가 정한 무실행 경계에서 Worker와 `blacksmith` 설정, 명세 저장소 계약, Host 알림과 bot의 스레드 권한을 확인한다. 이전 실행 결과를 새 루프의 검증으로 보지 않는다.
 
 설계 전의 사전 실험(interactive 모델 창의 상태 보고, Temporal 위 반복의 장애 복구, Hermes·hc 알림 동작)은 [feasibility 기록](docs/evidence/2026-11-30-feasibility.md)에 있으며, 이것도 구현이 동작한다는 증거는 아니다.
 

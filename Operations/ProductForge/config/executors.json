@@ -24,45 +24,9 @@
         {
           "path": "~/.gemini/config/agents/{agent}.md",
           "template": "config/harness/antigravity-agent.md"
-        },
-        {
-          "path": "~/.gemini/antigravity-cli/settings.json",
-          "template": "config/harness/antigravity-sandbox-settings.json",
-          "merge": "json",
-          "sandbox_only": true
-        },
-        {
-          "path": "~/.gemini/antigravity-cli/jetski_state.pbtxt",
-          "template": "config/harness/antigravity-sandbox-state.pbtxt",
-          "sandbox_only": true
-        },
-        {
-          "path": "~/.gemini/antigravity-cli/cache/onboarding.json",
-          "template": "config/harness/antigravity-sandbox-onboarding.json",
-          "merge": "json",
-          "sandbox_only": true
         }
       ],
-      "max_panes": 4,
-      "sandbox": {
-        "supported": true,
-        "path": [
-          "${HOME}/.local/bin"
-        ],
-        "binds": [
-          {
-            "src": "~/.local/bin/agy",
-            "dst": "${HOME}/.local/bin/agy"
-          },
-          {
-            "src": "~/.gemini/antigravity-cli/antigravity-oauth-token",
-            "dst": "${HOME}/.gemini/antigravity-cli/antigravity-oauth-token",
-            "rw": true,
-            "why": "credential file: the CLI refreshes the OAuth token in place and the refresh must persist to the one real file"
-          }
-        ],
-        "status": "pty"
-      }
+      "max_panes": 4
     },
     "pi": {
       "home": "Runtimes/productforge/harness/pi",
@@ -107,38 +71,7 @@
           "target": "~/.pi/agent/auth.json"
         }
       ],
-      "max_panes": 8,
-      "sandbox": {
-        "supported": true,
-        "home": ".pi/agent",
-        "path": [
-          "${HOME}/.pi/agent/bin",
-          "~/.local/share/mise/installs/node/latest/bin"
-        ],
-        "binds": [
-          {
-            "src": "~/.pi/agent/bin",
-            "dst": "${HOME}/.pi/agent/bin"
-          },
-          {
-            "src": "~/.pi/agent/install",
-            "dst": "${HOME}/.pi/agent/install"
-          },
-          {
-            "src": "~/.local/share/mise/installs/node/latest"
-          },
-          {
-            "src": "~/.pi/agent/auth.json",
-            "dst": "${HOME}/.pi/agent/auth.json",
-            "rw": true,
-            "why": "pi credential file: an OAuth token refresh rotates the refresh token and must persist to the one real file, otherwise the owner's own login breaks"
-          }
-        ],
-        "env": {
-          "PI_SKIP_VERSION_CHECK": "1"
-        },
-        "status": "pty"
-      }
+      "max_panes": 8
     },
     "claude": {
       "argv": [
@@ -168,45 +101,7 @@
         "xhigh",
         "max"
       ],
-      "max_panes": 8,
-      "files": [
-        {
-          "path": "~/.claude/settings.json",
-          "template": "config/harness/claude-sandbox-settings.json",
-          "merge": "json",
-          "sandbox_only": true
-        },
-        {
-          "path": "~/.claude.json",
-          "template": "config/harness/claude-sandbox-state.json",
-          "merge": "json",
-          "sandbox_only": true
-        }
-      ],
-      "sandbox": {
-        "supported": true,
-        "path": [
-          "${HOME}/.local/bin"
-        ],
-        "binds": [
-          {
-            "src": "~/.local/bin/claude",
-            "dst": "${HOME}/.local/bin/claude"
-          },
-          {
-            "src": "~/.claude/.credentials.json",
-            "dst": "${HOME}/.claude/.credentials.json",
-            "rw": true,
-            "why": "Claude credential file: a token refresh rotates the refresh token and must persist to the one real file, otherwise the owner's own login breaks"
-          }
-        ],
-        "env": {
-          "DISABLE_AUTOUPDATER": "1",
-          "DISABLE_TELEMETRY": "1",
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
-        },
-        "status": "pty"
-      }
+      "max_panes": 8
     }
   },
   "skills": {

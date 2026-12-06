@@ -87,26 +87,10 @@ under `Runtimes/productforge/harness/briefs/`, the worker pi profile
 `~/.gemini/config/agents/pf-<role>.md`. The Worker also writes a role's files
 before each launch; running panes keep their session.
 
-### Spec sandbox probes and provider slots
+### Spec provider slots
 
-At an owner-authorized deployment boundary with no running workflows, run a
-probe from the primary checkout before the first isolated node on each
-harness. Repeat after changes to the sandbox profile, argv, templates or
-launcher that stale its digest:
-
-```sh
-PY="$R/Runtimes/productforge/.venv/bin/python"
-"$PY" -m productforge.sandbox probe antigravity &&
-  "$PY" -m productforge.sandbox probe pi &&
-  "$PY" -m productforge.sandbox probe claude
-```
-
-Stop and report on the first probe failure. The default probe boots a
-disposable pane and checks isolation without a model prompt.
-`python -m productforge.sandbox check <harness>` checks eligibility;
-missing, stale or failed probes block launch without fallback. `probe --auth`
-adds a model call; only the owner runs it. A boot check is not authentication
-or token-refresh evidence.
+Harnesses use their usual setup and authentication. Feature panes start in
+per-node working folders for context scoping, not access control (SPEC.md §5).
 
 All spec providers take per-harness leases in
 `States/Operations/productforge/provider-slots/` (`max_panes`: Antigravity 4,
@@ -168,7 +152,8 @@ temporal workflow describe --address 127.0.0.1:7233 \
 Start only the types listed above and report any unfinished revision 1 run to
 the owner. Verify the running worker registers the required type and graph.
 A local source update takes effect on the worker's next authorized restart.
-Missing registration stops dispatch.
+Deploy graph changes only when no workflows are running. Missing registration
+stops dispatch.
 
 Check type, run ID, input identity, status and pending or error details against
 the retained input and run records under
