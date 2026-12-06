@@ -28,6 +28,7 @@ from productforge.spec_feature_graph import (
     CommitV2SpecInput,
     DetailActivityInput,
     EnsureFeatureWorktreeInput,
+    FeatureSourceMapInput,
     IntegratedReviewActivityInput,
     MarkDirectionsInput,
     MergePassedFeaturesInput,
@@ -39,6 +40,7 @@ from productforge.spec_feature_graph import (
     WriteCycleRecordInput,
     WriteQuestionsInput,
     emit_v2_notify,
+    feature_notify,
 )
 
 SHORT_ACTIVITY_TIMEOUT = timedelta(seconds=30)
@@ -434,12 +436,17 @@ class SpecOutlineWorkflow:
 
 @workflow.defn
 class SpecFeatureWorkflow:
-    """Child workflow executing the registered `spec_feature` graph for one feature."""
+    """Child workflow executing the registered `spec_feature` graph for one feature.
+
+    Runs the isolated loop on the child's own feature branch: `[detail]` -> `find_fix` ->
+    `review` -> `fix` ... and returns the exact commit a passing review examined.
+    """
 
     @workflow.run
     async def run(self, params: SpecFeatureInput) -> dict[str, Any]:
         wf_id = workflow.info().workflow_id
         review_budget = params.review_budget if params.review_budget > 0 else 5
+        issue_cap = params.issue_cap if params.issue_cap > 0 else 10
 
         initial_state: SpecFeatureState = {
             "workflow_id": wf_id,
@@ -450,10 +457,37 @@ class SpecFeatureWorkflow:
             "branch": params.branch,
             "base_commit": params.base_commit,
             "review_budget": review_budget,
+            "issue_cap": issue_cap,
             "reviews": 0,
             "status": "running",
             "commit": params.base_commit,
-            "files": [],
+            "run_detail": bool(params.run_detail),
+            "detail_reasons": list(params.detail_reasons),
+            "first_detail": bool(params.first_detail),
+            "adjustments": list(params.adjustments),
+            "decisions": list(params.decisions),
+            "review_baseline": params.review_baseline,
+            "outline_approval": params.outline_approval,
+            "source": dict(params.source),
+            "evidence": list(params.evidence),
+            "workspace": "",
+            "discard_edit": False,
+            # A diff review needs a valid earlier verification; a Detail in this loop, or no
+            # baseline, makes the first review a full-file review.
+            "diff_base": (
+                params.review_baseline if params.review_baseline and not params.run_detail else ""
+            ),
+            "reviewed_commit": "",
+            "verified_commit": "",
+            "review_modes": [],
+            "detail_ran": False,
+            "detail_summary": "",
+            "findings_status": [],
+            "outline_proposals": [],
+            "adjustment_status": {},
+            "adjustment_reasons": {},
+            "sources": [],
+            "evidence_requests": [],
             "issues": [],
             "addressed": [],
             "findings": [],
@@ -466,23 +500,12 @@ class SpecFeatureWorkflow:
             "node_log": [],
         }
 
-        await emit_v2_notify(
-            workflow_id=wf_id,
-            project=params.project,
-            task=params.feature,
-            node="find_issues",
+        await feature_notify(
+            initial_state,
+            "feature_detail" if params.run_detail else "find_fix",
             round_num=1,
             phase="start",
-            step=1,
-            steps=4,
-            budget=review_budget,
-            thread=params.feature,
-            facts={
-                "cycle": params.cycle,
-                "feature": params.feature,
-                "review": 0,
-                "review_budget": review_budget,
-            },
+            review=0,
         )
 
         # LangGraph in-memory checkpointer only; Temporal owns durability.
@@ -499,27 +522,35 @@ class SpecFeatureWorkflow:
         questions = list(final_state.get("questions", []))
         commit = str(final_state.get("commit", ""))
         summary = str(final_state.get("summary", ""))
+        sources = list(final_state.get("sources", []))
+        verified_commit = (
+            str(final_state.get("verified_commit", "")) if result_status == "pass" else ""
+        )
 
-        await emit_v2_notify(
-            workflow_id=wf_id,
-            project=params.project,
-            task=params.feature,
-            node="feature_done",
+        if params.source and sources:
+            # One writer per feature (own map file): the files the nodes used refresh recency.
+            await workflow.execute_activity(
+                "v2_update_feature_source_map",
+                FeatureSourceMapInput(
+                    project=params.project,
+                    feature=params.feature,
+                    source=dict(params.source),
+                    used_paths=sources,
+                    updated_by=f"{wf_id}:feature",
+                ),
+                start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
+                retry_policy=SHORT_ACTIVITY_RETRY,
+            )
+
+        await feature_notify(
+            final_state,
+            "feature_done",
             round_num=reviews,
             phase="end",
-            step=4,
-            steps=4,
-            budget=review_budget,
-            thread=params.feature,
             status=result_status,
             verdict="pass" if result_status == "pass" else "fail",
             summary=summary,
-            detail=summary,
-            facts={
-                "cycle": params.cycle,
-                "feature": params.feature,
-                "review": reviews,
-                "review_budget": review_budget,
+            extra={
                 "findings": len(findings),
                 "questions": len(questions),
                 "commit": commit[:7],
@@ -539,6 +570,16 @@ class SpecFeatureWorkflow:
             "workflow_id": wf_id,
             "summary": summary,
             "results_dir": str(final_state.get("results_dir", "")),
+            "verified_commit": verified_commit,
+            "detail_ran": bool(final_state.get("detail_ran", False)),
+            "detail_summary": str(final_state.get("detail_summary", "")),
+            "findings_status": list(final_state.get("findings_status", [])),
+            "outline_proposals": list(final_state.get("outline_proposals", [])),
+            "adjustments": dict(final_state.get("adjustment_status", {})),
+            "adjustment_reasons": dict(final_state.get("adjustment_reasons", {})),
+            "review_modes": list(final_state.get("review_modes", [])),
+            "sources": sources,
+            "evidence_requests": list(final_state.get("evidence_requests", [])),
         }
 
 

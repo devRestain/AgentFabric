@@ -38,7 +38,6 @@ from productforge.spec_feature_graph import (
     build_spec_feature_graph,
 )
 from productforge.spec_v2_activities import (
-    commit_feature_spec_activity,
     commit_v2_records_activity,
     commit_v2_spec_activity,
     ensure_feature_worktree_activity,
@@ -937,7 +936,6 @@ async def test_cycle_three_features_pass_exhausted_needs_human_passed_only_merge
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -1111,7 +1109,6 @@ async def test_cycle_converged_commits_records_outside_spec_and_replays(
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -1240,7 +1237,6 @@ async def test_cycle_merge_conflict_aborts_cleanly_merges_others_and_records_con
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -1344,7 +1340,6 @@ async def test_cycle_integrated_outline_finding_and_detail_outline_proposal_stop
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -1407,7 +1402,6 @@ async def test_cycle_integrated_outline_finding_and_detail_outline_proposal_stop
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -1561,7 +1555,6 @@ async def test_cycle_no_progress_and_cycle_budget_stops(
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -1738,7 +1731,6 @@ async def test_cycle_budget_resets_from_last_cycle_consuming_adjust_direction(
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -1909,7 +1901,6 @@ async def test_cycle_approved_spec_detail_change_restricts_features_and_resets_b
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -2007,7 +1998,6 @@ async def test_cycle_detail_batches_sequentially_above_eight_features(
             commit_v2_spec_activity,
             mark_directions_applied_activity,
             ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
             merge_passed_features_activity,
             write_spec_questions_activity,
             compute_spec_snapshot_activity,
@@ -2041,122 +2031,3 @@ async def test_cycle_detail_batches_sequentially_above_eight_features(
     ]
     assert res["decision"] == "converged"
     assert len(res["merged"]) == 10
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("violate_in", ["revise", "fix"])
-async def test_cycle_feature_scope_violation_fails_immediately_without_merging(
-    temporal_env: WorkflowEnvironment,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    violate_in: str,
-) -> None:
-    features = ["auth", "search"]
-    specs_repo, wt = _init_specs_project(tmp_path, features=features)
-    _install_w1_doubles(monkeypatch, features)
-    notices: list[NotifyInput] = []
-    calls: dict[str, list[str]] = {fid: [] for fid in features}
-
-    @activity.defn(name="v2_detail")
-    async def mock_detail(params: DetailActivityInput) -> dict[str, Any]:
-        return {"files": [], "summary": "상세 작성.", "needs_human": False, "questions": [], "outline_proposals": []}
-
-    async def find_issues_fn(state: SpecFeatureState) -> dict[str, Any]:
-        calls[state["feature"]].append("find_issues")
-        return {"issues": [], "summary": "문제 없음.", "needs_human": False}
-
-    async def revise_fn(state: SpecFeatureState) -> dict[str, Any]:
-        fid = state["feature"]
-        calls[fid].append("revise")
-        if fid == "search" and violate_in == "revise":
-            # Tamper with index.md outside search's single-file scope!
-            (Path(state["worktree"]) / state["project"] / "spec" / "index.md").write_text(
-                "# illegal edit\n", encoding="utf-8"
-            )
-            return {"files": ["demo/spec/index.md"], "addressed": [], "summary": "수정.", "needs_human": False, "questions": []}
-        p = Path(state["worktree"]) / state["project"] / "spec" / "features" / f"{fid}.md"
-        p.write_text(p.read_text(encoding="utf-8") + "\n<!-- ok -->\n", encoding="utf-8")
-        return {"files": [f"demo/spec/features/{fid}.md"], "addressed": [], "summary": "수정.", "needs_human": False, "questions": []}
-
-    async def review_fn(state: SpecFeatureState) -> dict[str, Any]:
-        fid = state["feature"]
-        calls[fid].append("review")
-        if fid == "search" and violate_in == "fix":
-            return {
-                "verdict": "fail",
-                "findings": [{"severity": "high", "requirement": "REQ-200", "text": "fix needed"}],
-                "summary": "보완 필요.",
-                "needs_human": False,
-                "questions": [],
-            }
-        return {"verdict": "pass", "findings": [], "summary": "통과.", "needs_human": False, "questions": []}
-
-    async def fix_fn(state: SpecFeatureState) -> dict[str, Any]:
-        fid = state["feature"]
-        calls[fid].append("fix")
-        # Tamper with auth.md from search's worktree!
-        (Path(state["worktree"]) / state["project"] / "spec" / "features" / "auth.md").write_text(
-            "# illegal cross-feature edit\n", encoding="utf-8"
-        )
-        return {"files": ["demo/spec/features/search.md"], "addressed": [], "summary": "수정.", "needs_human": False, "questions": []}
-
-    @activity.defn(name="v2_integrated_review")
-    async def mock_integrated(params: IntegratedReviewActivityInput) -> dict[str, Any]:
-        return {"verdict": "fail", "digest": params.digest, "findings": [], "summary": "범위 위반 기능 미병합."}
-
-    g = build_spec_feature_graph(
-        find_issues_fn=find_issues_fn,
-        revise_fn=revise_fn,
-        review_fn=review_fn,
-        fix_fn=fix_fn,
-        activity_metadata=TEST_ACTIVITY_METADATA,
-    )
-    tq = f"tq-v2-scope-{violate_in}"
-    async with Worker(
-        temporal_env.client,
-        task_queue=tq,
-        workflows=[SpecCycleWorkflow, SpecFeatureWorkflow],
-        activities=[
-            _make_recording_notify(notices),
-            prepare_spec_cycle_activity,
-            mock_detail,
-            commit_v2_spec_activity,
-            mark_directions_applied_activity,
-            ensure_feature_worktree_activity,
-            commit_feature_spec_activity,
-            merge_passed_features_activity,
-            write_spec_questions_activity,
-            compute_spec_snapshot_activity,
-            mock_integrated,
-            readiness_gate_v2_activity,
-            write_cycle_record_activity,
-            render_status_activity,
-            commit_v2_records_activity,
-        ],
-        plugins=[LangGraphPlugin(graphs={SPEC_FEATURE_GRAPH_NAME: g})],
-    ):
-        res = await temporal_env.client.execute_workflow(
-            SpecCycleWorkflow.run,
-            SpecCycleInput(
-                project="demo",
-                worktree=str(wt),
-                specs_repo=str(specs_repo),
-                cycle=1,
-                outline_approval="D-2",
-            ),
-            id=f"pf-demo-scope-{violate_in}",
-            task_queue=tq,
-        )
-
-    assert res["features"]["auth"]["result"] == "pass"
-    assert res["features"]["search"]["result"] == "scope_violation"
-    assert res["merged"] == ["auth"]
-    if violate_in == "revise":
-        assert calls["search"] == ["find_issues", "revise"]  # never reached review!
-    else:
-        assert calls["search"] == ["find_issues", "revise", "review", "fix"]  # failed immediately after fix!
-
-    search_done = [n for n in notices if n.thread == "search" and n.node == "feature_done"][0]
-    assert search_done.status == "scope_violation"
-    assert "# illegal" not in (wt / "demo" / "spec" / "index.md").read_text(encoding="utf-8")
-    assert "# illegal" not in (wt / "demo" / "spec" / "features" / "auth.md").read_text(encoding="utf-8")
