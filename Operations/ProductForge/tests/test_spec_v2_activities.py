@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
-import sys
-import types
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -14,9 +11,9 @@ from typing import Any
 import pytest
 from temporalio.common import RetryPolicy
 
-import productforge
 from productforge.config import results_dir
 from productforge.executors import command_for
+from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
 from productforge.graph import NODE_ACTIVITY_METADATA
 from productforge.models import SpecFeatureState
@@ -113,112 +110,12 @@ def _init_v2_specs_repo(repo: Path, project: str = "demo", features: list[str] |
     return repo
 
 
-def _install_w1_specs_double(monkeypatch: pytest.MonkeyPatch, features: list[str] | None = None) -> types.ModuleType:
-    """Install a contract-faithful fake `productforge.specs` matching impl.md section 2."""
-    features = features or ["auth", "search"]
-    specs_mod = types.ModuleType("productforge.specs")
-
-    def parse_index(project_dir: Path) -> dict[str, Any]:
-        items = []
-        for idx, fid in enumerate(features, start=1):
-            lo = idx * 100
-            items.append(
-                {
-                    "id": fid,
-                    "file": f"features/{fid}.md",
-                    "band": [lo, lo + 99],
-                    "summary": f"{fid} 기능 설명",
-                }
-            )
-        return {"title": project_dir.name, "features": items}
-
-    def parse_directions(project_dir: Path) -> list[dict[str, Any]]:
-        d_dir = project_dir / "directions"
-        if not d_dir.is_dir():
-            return []
-        out: list[dict[str, Any]] = []
-        for path in sorted(d_dir.glob("D-*.md"), key=lambda p: int(p.stem.split("-")[1])):
-            text = path.read_text(encoding="utf-8")
-            parts = text.split("---", 2)
-            fields: dict[str, str] = {}
-            for line in parts[1].strip().splitlines():
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    fields[k.strip()] = v.strip()
-            body = parts[2]
-            user_words = ""
-            directives: list[str] = []
-            section = None
-            for line in body.splitlines():
-                if line.strip() == "## User words":
-                    section = "user"
-                elif line.strip() == "## Directives":
-                    section = "dir"
-                elif section == "user":
-                    user_words += line + "\n"
-                elif section == "dir" and line.strip().startswith("- "):
-                    directives.append(line.strip()[2:].strip())
-            out.append(
-                {
-                    "id": path.stem,
-                    "n": int(path.stem.split("-")[1]),
-                    "kind": fields["kind"],
-                    "status": fields["status"],
-                    "recorded_by": fields.get("recorded_by", "blacksmith"),
-                    "date": fields.get("date", ""),
-                    "user_words": user_words.strip(),
-                    "directives": directives,
-                }
-            )
-        return out
-
-    def next_number(project_dir: Path, kind: str) -> int:
-        folder = {"D": "directions", "Q": "questions", "ADR": "decisions", "C": "cycles"}[kind]
-        target = project_dir / folder
-        if not target.is_dir():
-            return 1
-        nums = [
-            int(p.stem.split("-")[1])
-            for p in target.glob(f"{kind}-*.md")
-            if p.stem.split("-")[1].isdigit()
-        ]
-        return (max(nums) + 1) if nums else 1
-
-    def write_question(project_dir: Path, question: dict[str, Any], n: int) -> Path:
-        q_dir = project_dir / "questions"
-        q_dir.mkdir(parents=True, exist_ok=True)
-        path = q_dir / f"Q-{n}.md"
-        blocking = "true" if question.get("blocking", True) else "false"
-        content = (
-            "---\n"
-            f"blocking: {blocking}\n"
-            f"requirement: {question['requirement']}\n"
-            f"raised_by: {question.get('raised_by', 'productforge')}\n"
-            "status: open\n"
-            "answer: null\n"
-            "---\n"
-            f"{question['text']}\n"
-        )
-        path.write_text(content, encoding="utf-8")
-        return path
-
-    specs_mod.parse_index = parse_index  # type: ignore[attr-defined]
-    specs_mod.parse_directions = parse_directions  # type: ignore[attr-defined]
-    specs_mod.next_number = next_number  # type: ignore[attr-defined]
-    specs_mod.write_question = write_question  # type: ignore[attr-defined]
-
-    monkeypatch.setitem(sys.modules, "productforge.specs", specs_mod)
-    monkeypatch.setattr(productforge, "specs", specs_mod, raising=False)
-    return specs_mod
-
-
 @pytest.mark.asyncio
 async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
-    tmp_path: Path, fake_hc_cls: type[Any], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     root = tmp_path / "repo"
     wt = _init_v2_specs_repo(tmp_path / "specs-wt")
-    _install_w1_specs_double(monkeypatch)
 
     # 1. outline -> spec_draft_full
     outline_res_dir = results_dir("wf-outline-1", root=root)
@@ -263,7 +160,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
     detail_res_dir = results_dir("wf-cycle-1", root=root)
 
     # 4. integrated_review -> spec_macro_review with exact digest echo enforcement
-    expected_digest = "sha256:" + hashlib.sha256(b"integrated-v2").hexdigest()
+    expected_digest = spec_digest(wt / "demo")
 
     def on_int(hc: Any, pane: str, text: str) -> None:
         digest_to_write = "sha256:" + "0" * 64 if len(hc.sent) == 1 else expected_digest
@@ -378,7 +275,6 @@ async def test_git_scope_enforcement_and_idempotent_retries(
     assert rec_ok["committed"] is True and rec_ok["files"] == ["demo/STATUS.md"]
 
     # 5. write_spec_questions_activity deduplicates on retry.
-    _install_w1_specs_double(monkeypatch)
     q = {"requirement": "REQ-100", "text": "세션 만료 시간은?", "blocking": True, "raised_by": "spec_issue_finder"}
     first_q = await write_spec_questions_activity(
         WriteQuestionsInput(worktree=str(specs_repo), project="demo", questions=[q])

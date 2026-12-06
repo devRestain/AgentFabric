@@ -39,7 +39,7 @@ from productforge import specs
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import head_commit
-from productforge.hc_client import HcClient, make_pane_name, run_interactive_node
+from productforge.hc_client import HcClient, cleanup_pane, make_pane_name, run_interactive_node
 from productforge.models import SpecFeatureState
 from productforge.schemas import load_and_validate_result, schema_json
 from productforge.spec_feature_graph import CommitFeatureSpecInput, FeatureSourceMapInput
@@ -299,11 +299,19 @@ def format_decisions_context(
             if decision is None or decision["status"] != "accepted":
                 continue
             question = questions[str(decision["source_question"])]
-            sections.append(
-                f"### {ref} (answers {question['id']}, {question['requirement']})\n"
-                f"Question: {question['text']}\n"
-                f"Owner answer: {question['answer'] or '(see the decision record)'}"
-            )
+            # The sandbox holds no decisions/ directory: carry the record's own text, never a pointer.
+            lines = [
+                f"### {ref} (answers {question['id']}, {question['requirement']})",
+                f"Question: {question['text']}",
+            ]
+            if question["answer"]:
+                lines.append(f"Owner answer: {question['answer']}")
+            lines += [
+                f"Decision context: {decision['context']}",
+                f"Decision: {decision['decision']}",
+                f"Consequences: {decision['consequences']}",
+            ]
+            sections.append("\n".join(lines))
         elif ref.startswith("Q-"):
             question = questions.get(ref)
             if question is None or question["status"] != "answered":
@@ -730,6 +738,54 @@ def _node_harness(role: str) -> str:
     return pf_executors.select(reg.roles[role]).harness
 
 
+
+# --- Review pin: a result is only adoptable for the exact inputs it was launched with ------
+
+
+def review_pin(ctx: FeatureContext, *, mode: str, diff_base: str, files: dict[str, str]) -> dict[str, str]:
+    """The reviewed HEAD and a digest of everything the reviewer is shown."""
+    blob = json.dumps(
+        {"feature": ctx.feature_text, "mode": mode, "diff_base": diff_base, "ctx": files},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return {"head": ctx.head, "digest": "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()}
+
+
+def review_pin_path(ws: NodeWorkspace) -> Path:
+    """Trusted record beside (never inside) the sandbox workspace."""
+    return ws.root.parent / f"{ws.node}_r{ws.round_num}.pin.json"
+
+
+def _read_pin(path: Path) -> dict[str, str] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def bind_review_pin(ws: NodeWorkspace, pin: dict[str, str], *, harness: str, hc: HcClient, root: Path | None) -> bool:
+    """Record `pin` before launch; drop any result, pane or workspace left by a different pin.
+
+    Returns True when stale leftovers were discarded so the node relaunches from scratch.
+    A leftover without a pin record cannot be proven to belong to these inputs and is dropped too.
+    """
+    path = review_pin_path(ws)
+    if _read_pin(path) == pin:
+        return False
+    stale = ws.root.exists() or ws.result_path.exists() or await hc.get(ws.pane) is not None
+    if stale:
+        await cleanup_pane(hc, ws.pane)
+        pf_sandbox.release_slot(harness, ws.pane, root=root)
+        await asyncio.to_thread(shutil.rmtree, ws.root, True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(pin, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+    return stale
+
+
 async def _run_node(
     state: SpecFeatureState,
     ctx: FeatureContext,
@@ -1037,6 +1093,8 @@ async def run_feature_review(
     }
     if mode == "diff":
         files["review.diff"] = diff_text
+    pin = review_pin(ctx, mode=mode, diff_base=diff_base, files=files)
+    await bind_review_pin(ws, pin, harness=_node_harness(NODE_ROLES["feature_review"]), hc=hc_client, root=root)
     evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     prompt = build_review_prompt(
         ctx=ctx,
@@ -1062,11 +1120,11 @@ async def run_feature_review(
         "summary": str(res["summary"]),
         "needs_human": bool(res["needs_human"]),
         "questions": questions,
-        "reviewed_commit": ctx.head,
+        "reviewed_commit": pin["head"],
         "review_modes": [*state.get("review_modes", []), mode],
         # The commit the loop's full review examined is the base of every later diff.
-        "diff_base": ctx.head if mode == "full" else diff_base,
-        "verified_commit": ctx.head if res["verdict"] == "pass" else "",
+        "diff_base": pin["head"] if mode == "full" else diff_base,
+        "verified_commit": pin["head"] if res["verdict"] == "pass" else "",
         "sources": merge_unique(list(state.get("sources", [])), _used_sources(res, evidence)),
         "evidence_requests": merge_unique(
             list(state.get("evidence_requests", [])), list(res.get("evidence_requests", []))
@@ -1082,7 +1140,7 @@ async def run_feature_review(
                 mode=mode,
                 verdict=str(res["verdict"]),
                 finding_count=len(res["findings"]),
-                reviewed_commit=ctx.head,
+                reviewed_commit=pin["head"],
                 needs_human=bool(res["needs_human"]),
             ),
         ],
