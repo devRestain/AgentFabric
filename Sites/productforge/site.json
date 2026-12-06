@@ -156,6 +156,12 @@
     "src/productforge/specs.py",
     "src/productforge/status.py",
     "hermes/blacksmith/SOUL.md",
-    "tests/test_spec_v2_integration.py"
+    "tests/test_spec_v2_integration.py",
+    "src/productforge/spec_feature_nodes.py",
+    "src/productforge/spec_scope.py",
+    "src/productforge/source_pin.py",
+    "src/productforge/sandbox.py",
+    "src/productforge/sandbox_launch.py",
+    "tests/test_spec_combined.py"
   ]
 }
