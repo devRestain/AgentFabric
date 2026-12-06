@@ -35,7 +35,7 @@ owns it: stop and report.
 | Writer | Writes and commits |
 |---|---|
 | blacksmith | owner records: `brief.md`, `directions/D-<n>.md`, answers in `questions/Q-<n>.md`, `decisions/ADR-<n>.md`; the regenerated `STATUS.md` |
-| `SpecOutlineWorkflow`, `SpecCycleWorkflow` and children | `spec/**`, feature branches and worktrees, merges of passed features, `cycles/C-<n>.md`, workflow questions, direction status, STATUS |
+| `SpecOutlineWorkflow`, `SpecCycleWorkflow` and children | `spec/**`, feature branches and worktrees, merges of exact verified commits, `cycles/C-<n>.md`, workflow questions, direction status, STATUS |
 
 `levels/`, `steering/` and `changes/` are history; add nothing to them.
 
@@ -162,8 +162,9 @@ Records and STATUS lie outside `spec/`, so they do not change the reviewed
 
 Workflow Activities create, commit and merge feature branches
 `wt/<project>/<fid>-c<n>` and their worktrees at
-`Tmp/worktrees/Vaults/Specs/wt/<project>/<fid>-c<n>`. blacksmith only reads
-them. Never delete, reset, rebase, commit in or merge a branch or worktree that
+`Tmp/worktrees/Vaults/Specs/wt/<project>/<fid>-c<n>`. Only the exact passing
+`verified_commit` is merged, never a moved tip. blacksmith only reads these
+branches and worktrees. Never delete, reset, rebase, commit in or merge a branch or worktree that
 a cycle record references, whether or not it was merged, or one belonging to a
 running, failed or unknown execution. A dirty checkout or unfinished merge
 after a workflow is evidence: report it, do not abort or clean it by hand.

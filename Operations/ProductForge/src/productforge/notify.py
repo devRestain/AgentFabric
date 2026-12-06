@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ from productforge.config import (
     notify_runtime_dir,
     notify_threads_path,
     outbox_path,
+    state_root,
     validate_project_id,
 )
 from productforge.models import OPERATION_ID, NotifyInput
@@ -47,6 +49,12 @@ NOTIFY_SUBPROCESS_TIMEOUT_SECS = 20.0
 # thread, notice) still returns inside the workflow's 30 s Activity timeout.
 NOTIFY_DELIVERY_BUDGET_SECS = 25.0
 NOTIFY_MIN_CALL_SECS = 1.0
+# Thread creation is serialized host-wide. A waiter stops waiting for the lock while this much
+# of the delivery budget remains, so a lock it finally wins can still run the starter and thread
+# calls; it then sends nothing and reports not_delivered (the Activity retry reuses the same ids).
+NOTIFY_LOCK_RESERVE_SECS = 5.0
+NOTIFY_LOCK_POLL_SECS = 0.05
+THREAD_LOCK_NAME = "notify-threads.lock"
 MANAGER_NODES = ("pr", "park", "resume")
 MANAGER_WORKFLOW_ID = "manager"
 # Outbox identities owned by feature thread creation; a Manager notice must not take them.
@@ -249,6 +257,46 @@ def _write_private_json(path: Path, data: dict[str, Any]) -> None:
         Path(temp_name).unlink(missing_ok=True)
 
 
+class _ThreadLockUnavailable(Exception):
+    """The host-wide thread creation lock could not be taken; nothing was sent."""
+
+
+def thread_lock_path(root: Path | None = None) -> Path:
+    """Return States/Operations/productforge/notify-threads.lock."""
+    return state_root(root) / THREAD_LOCK_NAME
+
+
+async def _acquire_thread_lock(path: Path, deadline: float) -> int:
+    """Take the exclusive host-wide thread lock without blocking the event loop.
+
+    Returns the open file descriptor that holds the flock; closing it releases the lock,
+    also when the process dies. Raises _ThreadLockUnavailable when the lock stays held until
+    the delivery budget (minus the reserve for the work that follows) is used up.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError as exc:
+        raise _ThreadLockUnavailable(f"feature thread lock unavailable: {exc}"[:240]) from exc
+    try:
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                pass
+            except OSError as exc:
+                raise _ThreadLockUnavailable(f"feature thread lock unavailable: {exc}"[:240]) from exc
+            remaining = deadline - loop.time() - NOTIFY_LOCK_RESERVE_SECS
+            if remaining <= 0:
+                raise _ThreadLockUnavailable("feature thread creation is busy; delivery time budget exhausted")
+            await asyncio.sleep(min(NOTIFY_LOCK_POLL_SECS, remaining))
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 async def _feature_thread(
     notice: NotifyInput,
     *,
@@ -276,6 +324,44 @@ async def _feature_thread(
         return None, "unconfigured", f"invalid feature id for thread routing: {feature!r}"
 
     key = f"{project}/{feature}"
+    threads_file = notify_threads_path(root)
+    threads, error = _load_threads(threads_file)
+    if threads is not None:
+        thread_id, error = _mapped_thread(threads, key)
+        if thread_id is not None:
+            return thread_id, "", ""
+    if error is not None:
+        return None, "unconfigured", error
+
+    # Only one thread creation runs host-wide (all workflows, the Manager CLI). Waiters
+    # re-read the map under the lock, so a feature whose thread appeared meanwhile is reused.
+    try:
+        lock_fd = await _acquire_thread_lock(thread_lock_path(root), deadline)
+    except _ThreadLockUnavailable as exc:
+        return None, "not_delivered", str(exc)
+    try:
+        return await _create_feature_thread(
+            notice, project=project, feature=feature, key=key, root=root, channel=channel,
+            python=python, deadline=deadline, timeout=timeout, attempt=attempt,
+        )
+    finally:
+        os.close(lock_fd)
+
+
+async def _create_feature_thread(
+    notice: NotifyInput,
+    *,
+    project: str,
+    feature: str,
+    key: str,
+    root: Path | None,
+    channel: str,
+    python: str,
+    deadline: float,
+    timeout: float,
+    attempt: int,
+) -> tuple[str | None, str, str]:
+    """Create the (project, feature) thread while holding the host-wide thread lock."""
     threads_file = notify_threads_path(root)
     threads, error = _load_threads(threads_file)
     if threads is not None:
@@ -336,7 +422,7 @@ async def _feature_thread(
     if thread_id is None:
         return None, "not_delivered", f"feature thread creation outcome: {created['outcome']}"
 
-    # Re-read and replace without awaiting, so concurrent features keep their entries.
+    # Re-read and replace under the lock, so features created by other processes keep their entries.
     threads, error = _load_threads(threads_file)
     if threads is None:
         return None, "unconfigured", str(error)

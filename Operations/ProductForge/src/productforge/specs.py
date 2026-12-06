@@ -19,7 +19,7 @@ from typing import Iterator, Literal
 from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
-from productforge.gate import _REQ, _check_question, _files, _text_scalar, spec_digest
+from productforge.gate import _REQ, _check_question, _check_specs, _files, _text_scalar, spec_digest
 
 _FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID}\Z")
@@ -40,7 +40,8 @@ DIRECTION_STATUSES = {
 _EMPTY_DIRECTIVES_ALLOWED = {"outline_approve", "park", "resume"}
 _DIRECTION_FIELDS = {"kind", "status", "recorded_by", "date"}
 
-FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope_violation")
+FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope_violation",
+                   "outline_proposal")
 INTEGRATED_VERDICTS = ("pass", "fail", "skipped")
 DECISIONS = ("continue", "converged", "stop")
 STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error")
@@ -48,6 +49,7 @@ STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error")
 RESULT_LABELS = {
     "pass": "통과", "budget_exhausted": "리뷰 횟수 소진", "needs_human": "답변 필요",
     "conflict": "병합 충돌", "scope_violation": "작업 범위 위반",
+    "outline_proposal": "아웃라인 변경 제안",
 }
 VERDICT_LABELS = {"pass": "통과", "fail": "실패", "skipped": "건너뜀"}
 DECISION_LABELS = {"continue": "다음 사이클 계속", "converged": "수렴", "stop": "중단"}
@@ -59,6 +61,7 @@ STOP_LABELS = {
 _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "inputs", "detail",
                "features", "merged", "integrated", "gate", "questions", "decision",
                "stop_reason", "summary")
+_CYCLE_OPTIONAL = ("final_commit", "adjustments_status")
 _CYCLE_FRONT = ("cycle", "workflow_id", "date", "base_commit", "outline_approval", "decision",
                 "stop_reason", "digest")
 _CYCLE_MARKER = "\n## 기록\n```json\n"
@@ -295,6 +298,53 @@ def parse_index(project_dir: Path) -> dict:
     return _parse_index_text(_spec_file(project_dir, "index.md"))
 
 
+def _contract_section(index_lines: list[str], contracts_lines: list[str] | None) -> tuple[str, list[tuple[int, int]]]:
+    """Select the sole layout, or report a missing, empty or duplicate placement."""
+    heading = "공유 계약"
+    legacy = _section_spans(index_lines, heading)
+    split = _section_spans(contracts_lines, heading) if contracts_lines is not None else []
+    if legacy and split:
+        raise ValueError("spec/: '## 공유 계약' appears in both spec/index.md and spec/contracts.md")
+    if not legacy and contracts_lines is None:
+        raise ValueError("spec/: neither spec/index.md nor spec/contracts.md has a '## 공유 계약' section")
+    if contracts_lines is not None:
+        path, lines, spans = "spec/contracts.md", contracts_lines, split
+    else:
+        path, lines, spans = "spec/index.md", index_lines, legacy
+    if not any(any(line.strip() for line in lines[start:end]) for start, end in spans):
+        raise ValueError(f"{path}: missing non-empty '## 공유 계약' section")
+    return path, spans
+
+
+def shared_contracts_from_texts(index_text: str, contracts_text: str | None) -> dict:
+    """Extract only the shared-contract section(s), preserving their text verbatim."""
+    path, spans = _contract_section(index_text.splitlines(),
+                                    None if contracts_text is None else contracts_text.splitlines())
+    layout, text = ("legacy", index_text) if path == "spec/index.md" else ("split", contracts_text)
+    lines = text.splitlines(keepends=True)
+    return {"layout": layout, "path": path,
+            "text": "".join(line for start, end in spans for line in lines[start - 1:end])}
+
+
+def shared_contracts(project_dir: Path) -> dict:
+    """Extract the shared-contract text from an ordinary split or legacy outline."""
+    index_text = _spec_file(project_dir, "index.md")
+    path = Path(project_dir) / "spec/contracts.md"
+    contracts_text = _spec_file(project_dir, "contracts.md") if path.exists() or path.is_symlink() else None
+    return shared_contracts_from_texts(index_text, contracts_text)
+
+
+def feature_text_has_ac_gap(text: str) -> bool:
+    """Check for missing ACs or Verify methods with the readiness gate's grammar."""
+    return _check_specs([("feature.md", text.encode("utf-8"))], [])
+
+
+def feature_ac_gaps(project_dir: Path) -> list[str]:
+    """List features with incomplete AC/Verify coverage in index order."""
+    return [feature["id"] for feature in parse_index(project_dir)["features"]
+            if feature_text_has_ac_gap(_spec_file(project_dir, feature["file"]))]
+
+
 def feature_requirements(project_dir: Path, fid: str) -> list[str]:
     """Return the REQ ids of spec/features/<fid>.md in file order."""
     if not isinstance(fid, str) or not FEATURE_ID_RE.fullmatch(fid):
@@ -374,8 +424,13 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
             index = _parse_index_text("\n".join(lines))
         except ValueError as error:
             failures.append(str(error))
-        if not _has_section(lines, "공유 계약"):
-            failures.append("spec/index.md: missing non-empty '## 공유 계약' section")
+        if "contracts.md" not in names or "contracts.md" in documents:
+            try:
+                _contract_section(lines, documents.get("contracts.md"))
+            except ValueError as error:
+                failures.append(str(error))
+    if "contracts.md" in documents and _title(documents["contracts.md"]) is None:
+        failures.append("spec/contracts.md: first line must be '# <title>'")
     if "ontology.md" not in names:
         failures.append("spec/ontology.md: missing")
     elif "ontology.md" in documents:
@@ -413,7 +468,7 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
                 failures.append(f"{location}: duplicate {requirement}, first defined at {owners[requirement]}")
             else:
                 owners[requirement] = location
-            if name in ("index.md", "ontology.md"):
+            if name in ("index.md", "ontology.md", "contracts.md"):
                 failures.append(f"{location}: {requirement} must live in a feature file")
             elif index is not None:
                 if name not in bands:
@@ -434,13 +489,18 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
             if destination is None:
                 continue
             if destination not in names:
-                failures.append(f"{location}: broken link: {target}")
+                if name == "index.md" and destination == "contracts.md":
+                    failures.append(f"spec/contracts.md: missing (linked from {location})")
+                else:
+                    failures.append(f"{location}: broken link: {target}")
                 continue
             graph[name].add(destination)
 
     if "index.md" in documents:
         if "ontology.md" in names and "ontology.md" not in graph["index.md"]:
             failures.append("spec/index.md: must link to ontology.md")
+        if "contracts.md" in names and "contracts.md" not in graph["index.md"]:
+            failures.append("spec/index.md: must link to contracts.md")
         reached = {"index.md"}
         pending = ["index.md"]
         while pending:
@@ -643,7 +703,9 @@ def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dic
     title = next((match[1] for line in lines[end + 1:]
                   if (match := re.fullmatch(r"# (\S.*?)\s*", line))), "")
     return {"id": f"ADR-{n}", "n": n, "status": status, "source_question": question[1][:-3],
-            "title": re.sub(rf"\AADR-{n}\s*[:—-]\s*", "", title)}
+            "title": re.sub(rf"\AADR-{n}\s*[:—-]\s*", "", title),
+            "context": values["context"], "decision": values["decision"],
+            "consequences": values["consequences"]}
 
 
 def parse_decisions(project_dir: Path) -> list[dict]:
@@ -671,10 +733,24 @@ def _require(condition: bool, message: str) -> None:
         raise ValueError(f"cycle record: {message}")
 
 
-def _mapping(value: object, keys: tuple[str, ...], where: str) -> dict:
-    _require(isinstance(value, dict) and set(value) == set(keys),
-             f"{where} must be an object with keys {', '.join(keys)}")
+def _mapping(value: object, keys: tuple[str, ...], where: str, *, optional: tuple[str, ...] = ()) -> dict:
+    message = f"{where} must be an object with keys {', '.join(keys)}"
+    if optional:
+        message += f" (optional: {', '.join(optional)})"
+    _require(isinstance(value, dict) and set(keys) <= value.keys() <= set(keys) | set(optional), message)
     return value
+
+
+def _keyed(value: object, where: str, pattern: str) -> dict:
+    _require(isinstance(value, dict) and all(isinstance(key, str) and re.fullmatch(pattern, key)
+                                             for key in value),
+             f"{where} must be an object with keys matching {pattern}")
+    return value
+
+
+def _string_fields(value: dict, keys: tuple[str, ...], where: str) -> None:
+    for key in keys:
+        _require(isinstance(value[key], str), f"{where}.{key} must be a string")
 
 
 def _strings(value: object, where: str, pattern: str | None = None) -> list:
@@ -702,9 +778,86 @@ def _digest_or_empty(value: object, where: str) -> None:
              f"{where} must be sha256:<64 hex> or empty")
 
 
+def _validate_input_extensions(inputs: dict) -> None:
+    if "carry_source_questions" in inputs:
+        _strings(inputs["carry_source_questions"], "inputs.carry_source_questions", rf"Q-{_ID}")
+    if "excluded_findings" in inputs:
+        count = inputs["excluded_findings"]
+        _require(type(count) is int and count >= 0, "inputs.excluded_findings must be a non-negative integer")
+    if "answered" in inputs:
+        where = "inputs.answered"
+        _require(isinstance(inputs["answered"], list), f"{where} must be a list")
+        patterns = {"question": rf"Q-{_ID}", "requirement": rf"REQ-{_ID}|none",
+                    "feature": rf"(?:{_FEATURE_ID})?", "adr": rf"(?:ADR-{_ID})?"}
+        for item in inputs["answered"]:
+            answer = _mapping(item, tuple(patterns), where + " entry")
+            _string_fields(answer, tuple(patterns), where + " entry")
+            for key, pattern in patterns.items():
+                _require(bool(re.fullmatch(pattern, answer[key])), f"{where}.{key} must match {pattern}")
+    if "source" in inputs:
+        source = _mapping(inputs["source"], ("repo", "commit", "paths"), "inputs.source")
+        _string_fields(source, ("repo", "commit"), "inputs.source")
+        _strings(source["paths"], "inputs.source.paths")
+
+
+def _validate_detail_extensions(detail: dict) -> None:
+    if "scope" in detail:
+        _strings(detail["scope"], "detail.scope", _FEATURE_ID)
+    if "reasons" in detail:
+        for fid, reasons in _keyed(detail["reasons"], "detail.reasons", _FEATURE_ID).items():
+            _strings(reasons, f"detail.reasons.{fid}")
+    if "skipped" in detail:
+        _require(type(detail["skipped"]) is bool, "detail.skipped must be a boolean")
+    if "findings_status" in detail:
+        for fid, items in _keyed(detail["findings_status"], "detail.findings_status", _FEATURE_ID).items():
+            where = f"detail.findings_status.{fid}"
+            _require(isinstance(items, list), f"{where} must be a list")
+            for item in items:
+                fields = ("feature", "requirement", "status", "note")
+                finding = _mapping(item, fields, where + " entry")
+                _string_fields(finding, fields, where + " entry")
+                _require(finding["status"] in ("applied", "already_resolved", "obsolete", "deferred"),
+                         f"{where}.status must be applied, already_resolved, obsolete or deferred")
+
+
+def _validate_feature_extensions(feature: dict, where: str) -> None:
+    if "detail_ran" in feature:
+        _require(type(feature["detail_ran"]) is bool, f"{where}.detail_ran must be a boolean")
+    if "verified_commit" in feature:
+        _string_fields(feature, ("verified_commit",), where)
+    if "basis" in feature:
+        _digest_or_empty(feature["basis"], f"{where}.basis")
+    if "review_modes" in feature:
+        _strings(feature["review_modes"], f"{where}.review_modes", r"full|diff")
+    if "adjustments" in feature:
+        for status in _keyed(feature["adjustments"], f"{where}.adjustments", rf"D-{_ID}").values():
+            _require(status in ("applied", "not_needed", "not_applied"),
+                     f"{where}.adjustments values must be applied, not_needed or not_applied")
+    if "evidence_requests" in feature:
+        _strings(feature["evidence_requests"], f"{where}.evidence_requests")
+
+
+def _validate_integrated_pins(value: object) -> None:
+    where = "integrated.pins"
+    scalars = ("outline_approval", "outline_commit", "outline_digest", "brief")
+    pins = _mapping(value, scalars + ("directions", "decisions"), where)
+    _string_fields(pins, scalars, where)
+    for key, prefix in (("directions", "D"), ("decisions", "ADR")):
+        blobs = _keyed(pins[key], f"{where}.{key}", rf"{prefix}-{_ID}")
+        _string_fields(blobs, tuple(blobs), f"{where}.{key}")
+
+
+def _validate_adjustments_status(value: object) -> None:
+    for did, item in _keyed(value, "adjustments_status", rf"D-{_ID}").items():
+        where = f"adjustments_status.{did}"
+        state = _mapping(item, ("status", "features"), where)
+        _require(state["status"] in ("applied", "queued"), f"{where}.status must be applied or queued")
+        features = _keyed(state["features"], f"{where}.features", _FEATURE_ID)
+        _string_fields(features, tuple(features), f"{where}.features")
+
+
 def _validate_cycle(record: object) -> dict:
-    optional_commit = ("final_commit",) if isinstance(record, dict) and "final_commit" in record else ()
-    record = _mapping(record, _CYCLE_KEYS + optional_commit, "record")
+    record = _mapping(record, _CYCLE_KEYS, "record", optional=_CYCLE_OPTIONAL)
     if "final_commit" in record:
         _require(isinstance(record["final_commit"], str)
                  and bool(re.fullmatch(r"[0-9a-f]{40}", record["final_commit"])),
@@ -717,34 +870,45 @@ def _validate_cycle(record: object) -> dict:
     _require(isinstance(record["outline_approval"], str)
              and bool(re.fullmatch(rf"D-{_ID}", record["outline_approval"])),
              "outline_approval must be D-<n>")
-    inputs = _mapping(record["inputs"], ("carried_from", "findings", "adjustments"), "inputs")
+    inputs = _mapping(record["inputs"], ("carried_from", "findings", "adjustments"), "inputs",
+                      optional=("carry_source_questions", "excluded_findings", "answered", "source"))
     _require(isinstance(inputs["carried_from"], str)
              and bool(re.fullmatch(rf"(C-{_ID})?", inputs["carried_from"])),
              "inputs.carried_from must be C-<n> or empty")
     _findings(inputs["findings"], "inputs.findings")
     _strings(inputs["adjustments"], "inputs.adjustments", rf"D-{_ID}")
-    detail = _mapping(record["detail"], ("commit", "changed_features", "outline_proposals"), "detail")
+    _validate_input_extensions(inputs)
+    detail = _mapping(record["detail"], ("commit", "changed_features", "outline_proposals"), "detail",
+                      optional=("scope", "reasons", "skipped", "findings_status"))
     _require(isinstance(detail["commit"], str), "detail.commit must be a string")
     _strings(detail["changed_features"], "detail.changed_features", _FEATURE_ID)
     _strings(detail["outline_proposals"], "detail.outline_proposals")
+    _validate_detail_extensions(detail)
     _require(isinstance(record["features"], dict), "features must be an object")
     for fid, feature in record["features"].items():
         _require(isinstance(fid, str) and bool(FEATURE_ID_RE.fullmatch(fid)), f"invalid feature id {fid!r}")
-        _mapping(feature, ("result", "reviews", "findings", "branch", "commit", "workflow_id"),
-                 f"features.{fid}")
+        where = f"features.{fid}"
+        _mapping(feature, ("result", "reviews", "findings", "branch", "commit", "workflow_id"), where,
+                 optional=("detail_ran", "verified_commit", "basis", "review_modes", "adjustments",
+                           "evidence_requests"))
         _require(feature["result"] in FEATURE_RESULTS,
                  f"features.{fid}.result must be one of {', '.join(FEATURE_RESULTS)}")
         _require(type(feature["reviews"]) is int and feature["reviews"] >= 0,
                  f"features.{fid}.reviews must be a non-negative integer")
         _findings(feature["findings"], f"features.{fid}.findings")
-        _require(all(isinstance(feature[key], str) for key in ("branch", "commit", "workflow_id")),
-                 f"features.{fid} branch, commit and workflow_id must be strings")
+        _string_fields(feature, ("branch", "commit", "workflow_id"), where)
+        _validate_feature_extensions(feature, where)
     _strings(record["merged"], "merged", _FEATURE_ID)
-    integrated = _mapping(record["integrated"], ("verdict", "digest", "findings"), "integrated")
+    integrated = _mapping(record["integrated"], ("verdict", "digest", "findings"), "integrated",
+                          optional=("pins",))
     _require(integrated["verdict"] in INTEGRATED_VERDICTS,
              f"integrated.verdict must be one of {', '.join(INTEGRATED_VERDICTS)}")
     _digest_or_empty(integrated["digest"], "integrated.digest")
     _findings(integrated["findings"], "integrated.findings", integrated=True)
+    if "pins" in integrated:
+        _validate_integrated_pins(integrated["pins"])
+    if "adjustments_status" in record:
+        _validate_adjustments_status(record["adjustments_status"])
     gate = _mapping(record["gate"], ("ready", "failures"), "gate")
     _require(type(gate["ready"]) is bool, "gate.ready must be a boolean")
     _strings(gate["failures"], "gate.failures")
@@ -799,7 +963,7 @@ def render_cycle_record(record: dict, *, date: str) -> str:
     header = "".join(
         f"{key}: {front[key] if key == 'cycle' else _scalar(front[key])}\n" for key in _CYCLE_FRONT)
     body = json.dumps(
-        {key: record[key] for key in (*_CYCLE_KEYS, "final_commit") if key in record},
+        {key: record[key] for key in (*_CYCLE_KEYS, *_CYCLE_OPTIONAL) if key in record},
         ensure_ascii=False, indent=2, allow_nan=False,
     )
     return f"---\n{header}---\n## 요약\n{_cycle_overview(record)}\n{_CYCLE_MARKER}{body}\n```\n"

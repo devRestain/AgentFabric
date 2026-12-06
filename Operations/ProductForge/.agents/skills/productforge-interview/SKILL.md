@@ -122,12 +122,14 @@ cycle stopped on an `outline`-level finding or outline proposal, or after
 confirming an outline-level change on an approved spec) and whenever recording
 a detail-level `adjust` direction.
 
-1. For `OUTLINE_REVIEW`, read `spec/index.md`, `spec/ontology.md`,
-   `spec/features/*.md`, latest `cycles/C-<n>.md` (if any), prior `directions/`,
-   and the draft PR URL (state explicitly if local-only). Present a concise
-   Korean summary of the feature map, REQ bands, shared contracts, per-directive
-   application from the last round, any outline-level findings/proposals, and
-   the draft PR link so the owner can review `spec/` directly.
+1. For `OUTLINE_REVIEW`, lead with a concise Korean summary of `spec/index.md`,
+   especially `## 설계 선택` (choices, alternatives, reasons, affected features).
+   Mention only changed rules from `spec/contracts.md` (or the legacy index
+   section). Read the ontology, feature files, latest cycle and directions as
+   needed to explain directive status and outline-level findings/proposals.
+   Share the draft PR link or say the result is local-only. Keep legacy layout
+   unless the owner explicitly directs migration; explain follow-on feature
+   reference edits and re-verification before recording that direction.
 2. Allocate `N` with `productforge.specs next "$PW/$PROJECT" D` and write
    `$PW/$PROJECT/directions/D-$N.md` with flat one-line `key: value` front
    matter:
@@ -152,7 +154,7 @@ Allowed `kind` / `status` pairs and `## Directives` rules:
 |---|---|---|---|
 | `outline_revise` | `draft` \| `confirmed` \| `applied` | Required (`- D<k>: ...`) | `draft` saves an ongoing outline-review conversation across turns/pauses; `confirmed` marks owner-confirmed edits ready for `SpecOutlineWorkflow`; `applied` is set by workflow only. |
 | `outline_approve` | `confirmed` | May be empty | Recorded only on explicit owner approval words for the current outline (direction record only, never a GitHub approval). |
-| `adjust` | `queued` \| `applied` | Required (`- D<k>: ...`) | Detail-level request inside `spec/features/*.md` (no shared-contract, feature-list, REQ-band, or `ontology.md` change), or an owner cycle-budget extension after `HALTED` (consuming an `adjust` resets `SpecCycleWorkflow`'s cycle-budget count and transitions `HALTED` → `CYCLE`; never raise `cycle_budget` instead). Queued for next Detail; `applied` is set by workflow only. |
+| `adjust` | `queued` \| `applied` | Required (`- D<k>: ...`) | Detail-level request inside `spec/features/*.md` (no shared-contract, feature-list, REQ-band, or `ontology.md` change), or an owner cycle-budget extension after `HALTED` (the first cycle attempting the `adjust` resets the budget; never raise `cycle_budget` instead). Queued for next Detail; only the workflow marks it `applied` after all recipients pass and merge. Partial results stay queued. |
 | `park` | `confirmed` | May be empty | Project parking (`productforge-mode` §4). |
 | `resume` | `confirmed` | May be empty | Resuming a parked project (`productforge-mode` §4). |
 

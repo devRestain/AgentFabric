@@ -21,8 +21,8 @@ Resolve the canonical live AgentFabric root (`R`) without a root override:
 PY="$R/Runtimes/productforge/.venv/bin/python"
 ```
 
-Inspect `<project>/` in `$PW`: `brief.md`, `spec/index.md`, `spec/ontology.md`,
-`spec/features/`, `directions/`, `cycles/`, `questions/`, `decisions/`, and
+Inspect `<project>/` in `$PW`: `brief.md`, `spec/index.md`, `spec/contracts.md`
+(if split), `spec/ontology.md`, `spec/features/`, `directions/`, `cycles/`, `questions/`, `decisions/`, and
 `STATUS.md` (generated summary only, never proof of approval or readiness).
 Through `spec-git`, verify the configured remote is `devRestain/SpecHub` and
 observe the current spec PR (including `isDraft`):
@@ -77,7 +77,7 @@ order (1–10):
 | 5 | `APPROVED` | `wait_for_build_request` | Merged spec PR matching `main`, no open spec PR or pending changes. Report verified `Specs@<sha>`; never auto-start `BUILD`. Wait for explicit build request or approved-spec change request (§3). |
 | 6 | `OUTLINE_REVIEW` | `outline_review` \| `outline_round` | `spec/index.md` lacks a confirmed `outline_approve`, a newer `outline_revise` exists, or the latest cycle stopped on an `outline`-level finding. `outline_review` → `productforge-interview`; `outline_round` (confirmed `outline_revise`) → propose `SpecOutlineWorkflow` (`productforge-spec`). |
 | 7 | `READY` | `mark_ready` | Latest cycle `converged` at current `spec/` digest, no queued `adjust`, PR still draft or not marked ready. Load `productforge-spec` & `spec-git` to push if needed and mark PR ready (`PENDING`). |
-| 8 | `HALTED` | `report_halt` | Outline approved and latest cycle stopped for `no_progress`, `cycle_budget`, or `error`, with no newer queued `adjust`. Report findings and kept task branches/worktrees; wait for owner direction (`adjust` — including a cycle-budget extension, which resets the cycle-budget count and leaves `HALTED` for `CYCLE` — `outline_revise`, or `park`). Never raise `cycle_budget` instead of recording an `adjust`. |
+| 8 | `HALTED` | `report_halt` | Outline approved and latest cycle stopped for `no_progress`, `cycle_budget`, or `error`, with no newer queued `adjust`. Report findings and kept task branches/worktrees; wait for owner direction (`adjust` — including a cycle-budget extension, which leaves `HALTED` for `CYCLE` and resets the budget on the first attempt only — `outline_revise`, or `park`). Never raise `cycle_budget` instead of recording an `adjust`. |
 | 9 | `CYCLE` | `cycle` | Outline approved with no cycle yet, latest cycle `continue`, or queued `adjust` exists. Load `productforge-spec` for `SpecCycleWorkflow` (auto-continues on wake after `continue`; requires confirmation when entering fresh or exiting `HALTED`). |
 | 10 | `INTAKE` | `intake_or_outline` | No `spec/index.md` yet. Load `productforge-interview` (intake) or, if a sufficient source/issue already exists, propose `SpecOutlineWorkflow` (`productforge-spec`). |
 
@@ -100,7 +100,7 @@ Classify every owner input with this table before acting:
 | Start outline | `brief.md` or sufficient source exists, no outline yet | Propose `SpecOutlineWorkflow` (`productforge-spec`) |
 | Outline revision | Outline unapproved, or outline-level change requested | Record `outline_revise` verbatim (`productforge-interview`) → propose Outline round (`productforge-spec`) |
 | Outline approval | Explicit owner approval words for current outline | Record `outline_approve` (`productforge-interview`) → start Cycle 1 (`productforge-spec`) |
-| Adjustment | Detail-level request during cycles, or owner cycle-budget extension after `HALTED` | Queue `adjust` direction (`productforge-interview`) for next Detail (resets cycle-budget count; do not raise `cycle_budget` instead) |
+| Adjustment | Detail-level request during cycles, or owner cycle-budget extension after `HALTED` | Queue `adjust` direction (`productforge-interview`) for next Detail (budget resets on its first attempt only; do not raise `cycle_budget` instead) |
 | Question answer | Open blocking question (`Q-<n>.md`) | Interview directly → record `Q-<n>.md` answer + `ADR-<n>.md` (`productforge-interview`) |
 | Status / explanation | Information request | Read records, `STATUS.md`, PR/Temporal state and answer concisely; run nothing |
 | Change on approved spec | Request after spec PR merge (`APPROVED`) | Three-level classification with System 1 assist (§3) |
@@ -151,7 +151,7 @@ Use the confirmed `change_level` to choose the next action.
 |---|---|---|
 | `none` | Existing ACs already define the wanted behavior (bug), or observable behavior is unchanged (refactor/deps) | No spec work. Load `productforge-build` from approved `Specs@<sha>` citing existing ACs (usually single-task `build_segment`). |
 | `detail` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecCycleWorkflow` restricted to affected `features` (`productforge-spec`). |
-| `outline` | New features, structural redesign, shared-contract, REQ-band, or `ontology.md` changes | Record `outline_revise` (`status: confirmed`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecOutlineWorkflow` → outline review → cycles (`productforge-spec`). |
+| `outline` | New features, structural redesign, changes to `spec/contracts.md` (or the legacy index section), REQ bands or `ontology.md` | Record `outline_revise` (`status: confirmed`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecOutlineWorkflow` → outline review → cycles (`productforge-spec`). |
 
 Confirmation is neither spec approval nor permission to merge. Any spec change
 requires fresh human GitHub approval before `BUILD` at the new pin.

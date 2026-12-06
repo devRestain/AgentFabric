@@ -38,6 +38,27 @@ NODE_ACTIVITY_METADATA: dict[str, Any] = {
     ),
 }
 
+# Spec provider nodes (Outline, per-feature Detail/find_fix/fix/review, integrated review) wait
+# for a per-harness provider slot inside the Activity, so their start-to-close bound is long;
+# heartbeats still detect a lost Worker. Retries are spaced for provider rate limits
+# (default; owner may change). BUILD keeps NODE_ACTIVITY_METADATA.
+SPEC_NODE_ACTIVITY_METADATA: dict[str, Any] = {
+    "execute_in": "activity",
+    "start_to_close_timeout": timedelta(hours=3),
+    "heartbeat_timeout": timedelta(seconds=35),
+    "retry_policy": RetryPolicy(
+        initial_interval=timedelta(seconds=30),
+        backoff_coefficient=2.0,
+        maximum_interval=timedelta(minutes=10),
+        maximum_attempts=5,
+    ),
+}
+
+# The same options for `workflow.execute_activity(...)` calls (no LangGraph `execute_in`).
+SPEC_PROVIDER_ACTIVITY_ARGS: dict[str, Any] = {
+    key: value for key, value in SPEC_NODE_ACTIVITY_METADATA.items() if key != "execute_in"
+}
+
 
 async def emit_notify(
     *,

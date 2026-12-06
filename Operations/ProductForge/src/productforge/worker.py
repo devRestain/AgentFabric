@@ -29,11 +29,13 @@ from productforge.models import (
 )
 from productforge.notify import notify_activity
 from productforge.spec_feature_graph import build_spec_feature_graph
-from productforge.spec_v2_activities import (
+from productforge.spec_feature_nodes import (
     commit_feature_spec_activity,
+    update_feature_source_map_activity,
+)
+from productforge.spec_v2_activities import (
     commit_v2_records_activity,
     commit_v2_spec_activity,
-    detail_activity,
     ensure_feature_worktree_activity,
     integrated_review_activity,
     mark_directions_applied_activity,
@@ -138,7 +140,7 @@ def create_worker(
         render_status_activity,
         commit_v2_records_activity,
         prepare_spec_cycle_activity,
-        detail_activity,
+        update_feature_source_map_activity,
         ensure_feature_worktree_activity,
         merge_passed_features_activity,
         write_spec_questions_activity,

@@ -49,12 +49,43 @@ class FileSpec:
     path: str
     template: str
     merge: str | None = None  # "json": own only the template's top-level keys
+    sandbox_only: bool = False  # written only for sandboxed launches (into the private home)
 
 
 @dataclass(frozen=True)
 class LinkSpec:
     path: str
     target: str
+
+
+@dataclass(frozen=True)
+class BindSpec:
+    """One host path made visible inside a sandbox (see `sandbox.py`).
+
+    `src` and `dst` start with `~` (the real home) or `/`; `dst` may also start with
+    `${HOME}` (the node's private home). `rw` needs a `why`: a writable bind is a deliberate,
+    documented exception (for example a credential file the harness refreshes in place).
+    """
+
+    src: str
+    dst: str | None = None
+    rw: bool = False
+    optional: bool = False
+    why: str = ""
+
+
+@dataclass(frozen=True)
+class SandboxProfile:
+    """Per-harness sandbox profile: what the OS boundary lets the harness see and use."""
+
+    supported: bool
+    reason: str = ""
+    home: str | None = None  # private-home-relative directory that replaces {home} in argv
+    path: tuple[str, ...] = ()
+    binds: tuple[BindSpec, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+    status: str = "pty"  # how hc learns agent status: "pty" (OSC 7501 on the pane pty; no hc socket)
+    devpts: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,6 +97,8 @@ class Harness:
     home: str | None = None
     files: tuple[FileSpec, ...] = ()
     links: tuple[LinkSpec, ...] = ()
+    max_panes: int = 0  # provider slots per harness for spec panes; 0 = not slot-limited
+    sandbox: SandboxProfile | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +151,10 @@ class Launch:
     argv: tuple[str, ...]
     files: tuple[tuple[Path, str, str | None], ...]
     links: tuple[tuple[Path, Path], ...]
+    harness: str = ""
+    max_panes: int = 0
+    sandbox: SandboxProfile | None = None
+    sandbox_home: Path | None = None  # set when resolved for a sandboxed node
 
 
 def _strings(value: Any) -> bool:
@@ -140,6 +177,96 @@ def _frontmatter_name(text: str) -> str | None:
         if line.startswith("name:"):
             return line.split(":", 1)[1].strip().strip("\"'")
     return None
+
+
+_ENV_NAME = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
+_PROFILE_KEYS = frozenset({"supported", "reason", "home", "path", "binds", "env", "status", "devpts"})
+_BIND_KEYS = frozenset({"src", "dst", "rw", "optional", "why"})
+_STATUS_CHANNELS = frozenset({"pty"})
+
+
+def _bind_path_ok(text: str, *, dst: bool) -> bool:
+    if text.startswith("${HOME}"):
+        rest = text[len("${HOME}"):]
+        return dst and (rest == "" or rest.startswith("/")) and ".." not in Path(rest).parts
+    if text == "~" or text.startswith("~/") or text.startswith("/"):
+        return ".." not in Path(text).parts
+    return False
+
+
+def _parse_sandbox(where: str, entry: Any, uses_home: bool, problems: list[str]) -> SandboxProfile | None:
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        problems.append(f"{where}: expected an object")
+        return None
+    unknown = set(entry) - _PROFILE_KEYS
+    if unknown:
+        problems.append(f"{where}: unknown key(s) {sorted(unknown)}")
+    supported = entry.get("supported")
+    if not isinstance(supported, bool):
+        problems.append(f"{where}.supported: expected a boolean")
+        supported = False
+    reason = entry.get("reason", "")
+    if not isinstance(reason, str):
+        problems.append(f"{where}.reason: expected text")
+        reason = ""
+    if not supported:
+        if not reason.strip():
+            problems.append(f"{where}.reason: an unsupported harness needs the reason it cannot be sandboxed")
+        return SandboxProfile(False, reason.strip())
+    home = entry.get("home")
+    if home is not None and (not isinstance(home, str) or Path(home).is_absolute() or ".." in Path(home).parts):
+        problems.append(f"{where}.home: expected a private-home-relative path")
+        home = None
+    if uses_home and home is None:
+        problems.append(f"{where}.home: required because the harness argv uses {{home}}")
+    path = entry.get("path", [])
+    if not _strings(path) and path != []:
+        problems.append(f"{where}.path: expected a list of directories")
+        path = []
+    for item in path:
+        if not _bind_path_ok(item, dst=True):
+            problems.append(f"{where}.path: {item!r} must start with ~, ${{HOME}} or /")
+    binds: list[BindSpec] = []
+    for i, spec in enumerate(entry.get("binds") or []):
+        here = f"{where}.binds[{i}]"
+        if not isinstance(spec, dict) or not isinstance(spec.get("src"), str):
+            problems.append(f"{here}: expected an object with src")
+            continue
+        extra = set(spec) - _BIND_KEYS
+        if extra:
+            problems.append(f"{here}: unknown key(s) {sorted(extra)}")
+        src, dst = spec["src"], spec.get("dst")
+        if not _bind_path_ok(src, dst=False):
+            problems.append(f"{here}.src: {src!r} must start with ~ or /")
+        if dst is not None and (not isinstance(dst, str) or not _bind_path_ok(dst, dst=True)):
+            problems.append(f"{here}.dst: {dst!r} must start with ~, ${{HOME}} or /")
+        rw, optional, why = spec.get("rw", False), spec.get("optional", False), spec.get("why", "")
+        if not isinstance(rw, bool) or not isinstance(optional, bool) or not isinstance(why, str):
+            problems.append(f"{here}: rw and optional are booleans, why is text")
+            continue
+        if rw and not why.strip():
+            problems.append(f"{here}: a writable bind needs a why (document why it cannot be read-only)")
+        binds.append(BindSpec(src, dst if isinstance(dst, str) else None, rw, optional, why.strip()))
+    env = entry.get("env", {})
+    if not isinstance(env, dict) or not all(
+        isinstance(k, str) and _ENV_NAME.fullmatch(k) and isinstance(v, str) for k, v in env.items()
+    ):
+        problems.append(f"{where}.env: expected a name -> text map")
+        env = {}
+    forbidden = [k for k in env if k.startswith("HC_") or k in ("SSH_AUTH_SOCK", "HOME") or k.startswith(("GH_", "GITHUB_"))]
+    if forbidden:
+        problems.append(f"{where}.env: {sorted(forbidden)} are scrubbed or set by the sandbox itself")
+    status = entry.get("status", "pty")
+    if status not in _STATUS_CHANNELS:
+        problems.append(f"{where}.status: expected one of {sorted(_STATUS_CHANNELS)}")
+        status = "pty"
+    devpts = entry.get("devpts", False)
+    if not isinstance(devpts, bool):
+        problems.append(f"{where}.devpts: expected a boolean")
+        devpts = False
+    return SandboxProfile(True, reason.strip(), home, tuple(path), tuple(binds), tuple(sorted(env.items())), status, devpts)
 
 
 def load_registry(path: Path | None = None, op_root: Path | None = None) -> Registry:
@@ -194,14 +321,25 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
             merge = spec.get("merge")
             if merge not in (None, "json"):
                 problems.append(f"{where}.files[{i}].merge: only \"json\" is supported")
-            files.append(FileSpec(spec["path"], spec["template"], merge))
+            only = spec.get("sandbox_only", False)
+            if not isinstance(only, bool):
+                problems.append(f"{where}.files[{i}].sandbox_only: expected a boolean")
+                only = False
+            files.append(FileSpec(spec["path"], spec["template"], merge, only))
         links = []
         for i, spec in enumerate(entry.get("links") or []):
             if not isinstance(spec, dict) or not isinstance(spec.get("path"), str) or not isinstance(spec.get("target"), str):
                 problems.append(f"{where}.links[{i}]: expected path and target")
                 continue
             links.append(LinkSpec(spec["path"], spec["target"]))
-        harnesses[name] = Harness(name, tuple(argv), dict(models), tuple(efforts), home, tuple(files), tuple(links))
+        max_panes = entry.get("max_panes", 0)
+        if not isinstance(max_panes, int) or isinstance(max_panes, bool) or not 0 <= max_panes <= 64:
+            problems.append(f"{where}.max_panes: expected an integer from 0 to 64")
+            max_panes = 0
+        profile = _parse_sandbox(f"{where}.sandbox", entry.get("sandbox"), any("{home}" in part for part in argv), problems)
+        harnesses[name] = Harness(
+            name, tuple(argv), dict(models), tuple(efforts), home, tuple(files), tuple(links), max_panes, profile
+        )
 
     skills_cfg = raw.get("skills") if isinstance(raw.get("skills"), dict) else {}
     skills_root = op / str(skills_cfg.get("root") or "worker-skills")
@@ -357,7 +495,10 @@ def _expand(text: str, values: dict[str, str]) -> str:
     return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), text)
 
 
-def _host_path(text: str) -> Path:
+def _host_path(text: str, tilde: Path | None = None) -> Path:
+    """Expand a leading `~`; with `tilde` set (sandboxed launch) it names the private home."""
+    if tilde is not None and (text == "~" or text.startswith("~/")):
+        return tilde / text[2:] if text != "~" else tilde
     return Path(os.path.expanduser(text))
 
 
@@ -367,8 +508,15 @@ def resolve(
     *,
     registry: Registry | None = None,
     root: Path | None = None,
+    sandbox_home: Path | None = None,
 ) -> Launch:
-    """Compute the launch for one role (pure: writes nothing)."""
+    """Compute the launch for one role (pure: writes nothing).
+
+    With `sandbox_home` (the node's private home) the launch is for a sandboxed node: the
+    role brief, `{home}` and every generated file live under that private home, the
+    harness's real-home links are not used (the sandbox profile binds credentials instead)
+    and the harness must have a supported sandbox profile.
+    """
     reg = load_registry() if registry is None else registry
     if role_name in reg.api_roles:
         raise RuntimeError(f"Role {role_name!r} uses an API and has no interactive command")
@@ -378,7 +526,16 @@ def resolve(
     executor = select(role, harness)
     spec = reg.harnesses[executor.harness]
     base = repo_root() if root is None else Path(root)
-    brief_path = base / BRIEF_DIR / f"{role.name}.md"
+    tilde: Path | None = None
+    if sandbox_home is not None:
+        profile = spec.sandbox
+        if profile is None or not profile.supported:
+            reason = profile.reason if profile is not None else "no sandbox profile"
+            raise RuntimeError(f"Harness {spec.name!r} cannot run sandboxed: {reason}")
+        tilde = Path(sandbox_home)
+        brief_path = tilde / ".productforge" / "briefs" / f"{role.name}.md"
+    else:
+        brief_path = base / BRIEF_DIR / f"{role.name}.md"
     brief_text = render_brief(reg, role.name)
     values = {
         "role": role.name,
@@ -387,18 +544,25 @@ def resolve(
         "effort": executor.effort,
         "brief": str(brief_path),
     }
-    if spec.home is not None:
+    if tilde is not None:
+        if spec.sandbox is not None and spec.sandbox.home is not None:
+            values["home"] = str(tilde / spec.sandbox.home)
+    elif spec.home is not None:
         values["home"] = str(base / spec.home)
     argv = tuple(_expand(part, values) for part in spec.argv)
     files: list[tuple[Path, str, str | None]] = [(brief_path, brief_text, None)]
     for file in spec.files:
+        if file.sandbox_only and tilde is None:
+            continue
         template = (reg.op_root / file.template).read_text(encoding="utf-8")
         content = _expand(template, {**values, "brief_text": brief_text.rstrip("\n")})
-        files.append((_host_path(_expand(file.path, values)), content, file.merge))
-    links = tuple(
+        files.append((_host_path(_expand(file.path, values), tilde), content, file.merge))
+    links = () if tilde is not None else tuple(
         (_host_path(_expand(link.path, values)), _host_path(link.target)) for link in spec.links
     )
-    return Launch(role.name, executor.ref, argv, tuple(files), links)
+    return Launch(
+        role.name, executor.ref, argv, tuple(files), links, spec.name, spec.max_panes, spec.sandbox, tilde
+    )
 
 
 def command_for(role_name: str, harness: str | None = None, *, root: Path | None = None) -> list[str]:

@@ -29,6 +29,11 @@ INDEX = """# 검색 서비스
 모든 기능은 같은 문서 식별자를 씁니다.
 """
 
+CONTRACT_SECTION = "## 공유 계약\n\n모든 기능은 같은 문서 식별자를 씁니다.\n"
+CONTRACT_LINK = "[공유 계약](contracts.md)"
+SPLIT_INDEX = INDEX.replace(CONTRACT_SECTION, "").replace("## 기능 지도", f"{CONTRACT_LINK}\n\n## 기능 지도")
+CONTRACTS = f"# 공통 규칙\n\n{CONTRACT_SECTION}"
+
 ONTOLOGY = """# 용어와 관계
 
 ## 용어
@@ -163,6 +168,54 @@ def test_valid_outline_passes_and_index_is_typed(project):
         ],
     }
     assert specs.feature_requirements(project, "search") == ["REQ-100", "REQ-101"]
+    assert specs.shared_contracts(project) == {
+        "layout": "legacy", "path": "spec/index.md", "text": CONTRACT_SECTION,
+    }
+
+
+def test_split_outline_and_contract_section(project):
+    index = SPLIT_INDEX + "\n```md\n## 공유 계약\n```\n"
+    exceptions = "### 예외\n다른 식별자가 필요할 때의 규칙입니다.\n\n"
+    contracts = CONTRACTS + exceptions + "## 메모\n다른 절입니다.\n"
+    write(project, "spec/index.md", index)
+    write(project, "spec/contracts.md", contracts)
+    assert specs.outline_check(project) == []
+    expected = {"layout": "split", "path": "spec/contracts.md", "text": CONTRACT_SECTION + exceptions}
+    assert specs.shared_contracts(project) == specs.shared_contracts_from_texts(index, contracts) == expected
+    legacy = "# 제목\r\n\r\n" + CONTRACT_SECTION.replace("\n", "\r\n") + "## 목적\r\n목적입니다.\r\n"
+    assert specs.shared_contracts_from_texts(legacy, None)["text"] == CONTRACT_SECTION.replace("\n", "\r\n")
+
+
+@pytest.mark.parametrize(("index", "contracts", "fragment"), [
+    (SPLIT_INDEX, None, "spec/contracts.md: missing (linked from"),
+    (SPLIT_INDEX, CONTRACTS.replace(CONTRACT_SECTION, "## 공유 계약\n\n"),
+     "spec/contracts.md: missing non-empty '## 공유 계약'"),
+    (SPLIT_INDEX, "", "spec/contracts.md: missing non-empty '## 공유 계약'"),
+    (SPLIT_INDEX.replace(CONTRACT_LINK, ""), CONTRACTS, "spec/index.md: must link to contracts.md"),
+    (INDEX + CONTRACT_LINK + "\n", CONTRACTS, "appears in both spec/index.md and spec/contracts.md"),
+    (INDEX.replace(CONTRACT_SECTION, ""), None, "neither spec/index.md nor spec/contracts.md"),
+    (SPLIT_INDEX, CONTRACTS + "\n## REQ-150: 허용되지 않는 요구\n", "REQ-150 must live in a feature file"),
+    (SPLIT_INDEX, CONTRACTS.removeprefix("# "), "spec/contracts.md: first line must be '# <title>'"),
+])
+def test_contract_layout_failures(project, index, contracts, fragment):
+    write(project, "spec/index.md", index)
+    if contracts is not None:
+        write(project, "spec/contracts.md", contracts)
+    assert_outline_failure(project, fragment)
+
+
+def test_contract_extraction_refuses_invalid_layouts():
+    with pytest.raises(ValueError, match="both"):
+        specs.shared_contracts_from_texts(INDEX, CONTRACTS)
+    with pytest.raises(ValueError, match="neither"):
+        specs.shared_contracts_from_texts(SPLIT_INDEX, None)
+
+
+def test_contracts_link_is_required_even_if_reachable(project):
+    write(project, "spec/index.md", SPLIT_INDEX.replace(CONTRACT_LINK, ""))
+    write(project, "spec/contracts.md", CONTRACTS)
+    write(project, "spec/ontology.md", ONTOLOGY + f"\n{CONTRACT_LINK}\n")
+    assert specs.outline_check(project) == ["spec/index.md: must link to contracts.md"]
 
 
 @pytest.mark.parametrize("band", ["REQ-100..REQ-199", "REQ-100–REQ-199", "REQ-100 — REQ-199",
@@ -297,6 +350,26 @@ def test_feature_requirements_fail_closed(project, damage):
     write(project, "spec/features/search.md", SEARCH + damage + "\n")
     with pytest.raises(ValueError):
         specs.feature_requirements(project, "search")
+
+
+@pytest.mark.parametrize(("text", "gap"), [
+    (SEARCH, False),
+    (SEARCH.replace("- AC-101-1: 없으면 빈 목록이 나옵니다.\n  - Verify: 목록 길이가 0입니다.\n", ""), True),
+    (SEARCH.replace("Verify: 목록 길이가 0입니다.", "Verify: ` `"), True),
+    (SEARCH.replace("  - Verify: 목록 길이가 0입니다.", "```\n  - Verify: 예시\n```"), True),
+    (SEARCH.replace("AC-101-1", "AC-100-2"), True),
+    (SEARCH + "\n```\n## REQ-900: 예시\n```\n", False),
+])
+def test_feature_text_has_ac_gap(text, gap):
+    assert specs.feature_text_has_ac_gap(text) is gap
+
+
+def test_feature_ac_gaps_in_index_order(project):
+    assert specs.feature_ac_gaps(project) == []
+    write(project, "spec/features/save-note.md", SAVE.split("- AC-")[0])
+    assert specs.feature_ac_gaps(project) == ["save-note"]
+    write(project, "spec/features/search.md", SEARCH.replace("Verify: 목록 길이가 0입니다.", "Verify: "))
+    assert specs.feature_ac_gaps(project) == ["search", "save-note"]
 
 
 def test_feature_requirements_rejects_unknown_ids(project):
@@ -446,9 +519,11 @@ def test_next_number(project):
     {"decision": "stop", "stop_reason": "outline"},
     {"results": {}},
 ])
-def test_cycle_record_round_trip(changes):
+@pytest.mark.parametrize("with_final_commit", [False, True])
+def test_cycle_record_round_trip(changes, with_final_commit):
     record = cycle_record(2, **changes)
-    record["final_commit"] = "e" * 40
+    if with_final_commit:
+        record["final_commit"] = "e" * 40
     record["integrated"]["findings"] = [
         {"level": "outline", "feature": "search", "requirement": "REQ-100", "severity": "high",
          "text": "```\n## 기록\n```json\n줄 바꿈 | 표"}]
@@ -461,6 +536,77 @@ def test_cycle_record_round_trip(changes):
     assert specs.render_cycle_record(parsed, date=parsed["date"]) == text
     assert text.startswith(f"---\ncycle: 2\nworkflow_id: pf-demo-cycle-2\ndate: {STAMP}\n")
     assert "## 요약\n" in text and "## 기록\n```json\n" in text
+
+
+def extended_cycle_record():
+    record = cycle_record(results={"search": "pass", "save-note": "outline_proposal"})
+    record["inputs"].update(carry_source_questions=["Q-1"], excluded_findings=2,
+                            answered=[{"question": "Q-1", "requirement": "REQ-100", "feature": "search",
+                                       "adr": "ADR-1"},
+                                      {"question": "Q-2", "requirement": "none", "feature": "", "adr": ""}],
+                            source={"repo": "/fixture/repo", "commit": BASE, "paths": ["src"]})
+    record["detail"].update(scope=["search", "save-note"], reasons={"search": ["ADR-1 반영"]}, skipped=False,
+                            findings_status={"search": [{"feature": "search", "requirement": "REQ-100",
+                                                         "status": "applied", "note": "찾기 규칙을 고쳤습니다."}]})
+    record["features"]["search"].update(detail_ran=True, verified_commit="c" * 40, basis="sha256:" + "d" * 64,
+                                        review_modes=["full", "diff"], adjustments={"D-2": "not_needed"},
+                                        evidence_requests=["src/search.py"])
+    record["features"]["save-note"].update(basis="")
+    record["integrated"]["pins"] = {"outline_approval": "D-1", "outline_commit": BASE,
+                                    "outline_digest": "sha256:" + "d" * 64, "brief": "",
+                                    "directions": {"D-1": BASE}, "decisions": {"ADR-1": BASE}}
+    record["adjustments_status"] = {"D-2": {"status": "queued", "features": {"search": "not_needed"}}}
+    return record
+
+
+def test_extended_cycle_record_round_trip():
+    record = extended_cycle_record()
+    text = specs.render_cycle_record(record, date=STAMP)
+    assert "| `save-note` | 아웃라인 변경 제안 |" in text
+    assert specs.parse_cycle_text(text) == {**record, "date": STAMP, "digest": ""}
+
+
+@pytest.mark.parametrize(("path", "key", "value"), [
+    ("inputs", "carry_source_questions", ["D-1"]),
+    ("inputs", "excluded_findings", False),
+    ("inputs", "excluded_findings", -1),
+    ("inputs", "answered", [{}]),
+    ("inputs.answered.0", "adr", None),
+    ("inputs", "source", []),
+    ("inputs.source", "repo", 1),
+    ("inputs.source", "commit", 1),
+    ("inputs.source", "paths", [42]),
+    ("inputs.source", "extra", "unexpected"),
+    ("inputs", "unknown", True),
+    ("detail", "scope", ["Bad Id"]),
+    ("detail", "reasons", {"search": "string"}),
+    ("detail", "skipped", 1),
+    ("detail", "findings_status", {"search": [], "Bad Id": []}),
+    ("detail.findings_status.search.0", "note", {}),
+    ("detail.findings_status.search.0", "status", "queued"),
+    ("features.search", "detail_ran", "yes"),
+    ("features.search", "verified_commit", None),
+    ("features.search", "basis", "sha256:abc"),
+    ("features.search", "review_modes", ["all"]),
+    ("features.search", "adjustments", {"D-2": "queued"}),
+    ("features.search", "evidence_requests", "src"),
+    ("features.search", "unknown", True),
+    ("integrated.pins", "directions", {"Q-1": BASE}),
+    ("integrated.pins", "decisions", {"ADR-1": False}),
+    ("integrated.pins", "outline_digest", None),
+    ("integrated.pins", "unknown", True),
+    ("adjustments_status.D-2", "status", "not_needed"),
+    ("adjustments_status.D-2", "features", {"search": 1}),
+    ("adjustments_status.D-2", "extra", "unexpected"),
+])
+def test_invalid_extended_cycle_records(path, key, value):
+    record = extended_cycle_record()
+    target = record
+    for part in path.split("."):
+        target = target[int(part)] if isinstance(target, list) else target[part]
+    target[key] = value
+    with pytest.raises(ValueError, match="cycle record:"):
+        specs.render_cycle_record(record, date=STAMP)
 
 
 def test_cycle_summary_is_korean():
