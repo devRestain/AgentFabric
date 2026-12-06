@@ -1,0 +1,191 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/spec_scope.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/spec_scope.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>c3a51476a2e0b4f0ae690e1adc6e74f3368124c61cb3974768670a6318f8acdb</code></p><pre><code>&quot;&quot;&quot;Pure cycle history, Detail scope and verification basis rules.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from hashlib import sha256
+import json
+import re
+
+
+def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], *, outline_approval: str,
+                           current_cycle: int, current_adjustments: Sequence[str] = ()) -&gt; dict:
+    &quot;&quot;&quot;Replay passes and progress in this approval; carry from the last integrated cycle globally.&quot;&quot;&quot;
+    feature_set = set(all_features)
+    prior = sorted((rec for rec in cycles if rec[&quot;cycle&quot;] &lt; current_cycle), key=lambda rec: rec[&quot;cycle&quot;])
+    same_outline = [rec for rec in prior if rec[&quot;outline_approval&quot;] == outline_approval]
+
+    prev_cycle = None
+    cycles_in_budget = 1
+    budget_open = not current_adjustments
+    for rec in reversed(same_outline):
+        if rec[&quot;decision&quot;] == &quot;converged&quot;:
+            break
+        if budget_open:
+            cycles_in_budget += 1
+            budget_open = not rec[&quot;inputs&quot;][&quot;adjustments&quot;]
+        if prev_cycle is None and rec[&quot;integrated&quot;][&quot;verdict&quot;] != &quot;skipped&quot;:
+            prev_cycle = rec
+
+    passes = {}
+    for rec in same_outline:
+        for fid in rec[&quot;detail&quot;][&quot;changed_features&quot;]:
+            passes.pop(fid, None)
+        merged = set(rec[&quot;merged&quot;])
+        for fid, state in rec[&quot;features&quot;].items():
+            if fid not in feature_set:
+                continue
+            if state[&quot;result&quot;] == &quot;pass&quot; and fid in merged:
+                passes[fid] = {&quot;cycle&quot;: rec[&quot;cycle&quot;], &quot;basis&quot;: state.get(&quot;basis&quot;, &quot;&quot;),
+                               &quot;final_commit&quot;: rec.get(&quot;final_commit&quot;, &quot;&quot;),
+                               &quot;verified_commit&quot;: state.get(&quot;verified_commit&quot;, &quot;&quot;)}
+            else:
+                passes.pop(fid, None)
+        for finding in rec[&quot;integrated&quot;][&quot;findings&quot;]:
+            if finding[&quot;level&quot;] == &quot;detail&quot;:
+                passes.pop(finding[&quot;feature&quot;], None)
+
+    prev_open_findings = 0
+    if prev_cycle is not None:
+        prev_open_findings = len(prev_cycle[&quot;integrated&quot;][&quot;findings&quot;]) + sum(
+            len(state[&quot;findings&quot;]) for fid, state in prev_cycle[&quot;features&quot;].items()
+            if fid in feature_set and state[&quot;result&quot;] != &quot;pass&quot;
+        )
+    integrated_cycles = [rec for rec in prior if rec[&quot;integrated&quot;][&quot;verdict&quot;] != &quot;skipped&quot;]
+    carry = integrated_cycles[-1] if integrated_cycles else None
+    carry_source = f&quot;C-{carry[&#x27;cycle&#x27;]}&quot; if carry is not None else &quot;&quot;
+    carried_findings = []
+    excluded_findings = 0
+    if carry is not None:
+        def carry_finding(fid: str, finding: dict) -&gt; None:
+            nonlocal excluded_findings
+            if finding.get(&quot;level&quot;) == &quot;outline&quot; or (fid and fid not in feature_set):
+                excluded_findings += 1
+            else:
+                # Preserve evidence and other review metadata needed by the next child.
+                carried_findings.append({**finding, &quot;feature&quot;: fid, &quot;level&quot;: &quot;detail&quot;})
+
+        features = carry[&quot;features&quot;]
+        for fid in [*all_features, *sorted(features.keys() - feature_set)]:
+            state = features.get(fid)
+            if state is not None and state[&quot;result&quot;] != &quot;pass&quot;:
+                for finding in state[&quot;findings&quot;]:
+                    carry_finding(fid, finding)
+        for finding in carry[&quot;integrated&quot;][&quot;findings&quot;]:
+            carry_finding(finding[&quot;feature&quot;], finding)
+
+    return {
+        &quot;prior_passed_features&quot;: [fid for fid in all_features if fid in passes],
+        &quot;prior_pass_records&quot;: {fid: passes[fid] for fid in all_features if fid in passes},
+        &quot;has_prev_cycle&quot;: prev_cycle is not None,
+        &quot;carry_source&quot;: carry_source,
+        &quot;carried_from&quot;: carry_source,
+        &quot;carried_findings&quot;: carried_findings,
+        &quot;excluded_findings&quot;: excluded_findings,
+        &quot;detail_done_before&quot;: any(not rec[&quot;detail&quot;].get(&quot;skipped&quot;, False) for rec in integrated_cycles),
+        &quot;prev_open_findings&quot;: prev_open_findings,
+        &quot;cycles_in_budget&quot;: cycles_in_budget,
+        &quot;carry_source_questions&quot;: list(carry[&quot;questions&quot;]) if carry is not None else [],
+    }
+
+
+def map_answered_questions(question_ids: Iterable[str], questions: Iterable[dict], decisions: Iterable[dict],
+                           bands: Mapping[str, Sequence[int]]) -&gt; tuple[dict[str, list[str]], list[dict]]:
+    &quot;&quot;&quot;Map answered carry-source questions via {feature_id: (low, high)} REQ bands.
+
+    The second result records every accepted answer, with an empty feature when
+    it cannot be mapped and an empty ADR when it has only a question answer.
+    &quot;&quot;&quot;
+    by_question = {item[&quot;id&quot;]: item for item in questions}
+    accepted = defaultdict(list)
+    for item in decisions:
+        if item[&quot;status&quot;] == &quot;accepted&quot;:
+            accepted[item[&quot;source_question&quot;]].append(item[&quot;id&quot;])
+
+    mapped: dict[str, list[str]] = {}
+    answers = []
+    for qid in dict.fromkeys(question_ids):
+        question = by_question.get(qid)
+        adrs = accepted[qid]
+        if question is None or (question[&quot;status&quot;] != &quot;answered&quot; and not adrs):
+            continue
+        requirement = question[&quot;requirement&quot;]
+        match = re.fullmatch(r&quot;REQ-([1-9][0-9]*)&quot;, requirement)
+        fid = &quot;&quot;
+        if match:
+            number = int(match[1])
+            fid = next((key for key, (low, high) in bands.items() if low &lt;= number &lt;= high), &quot;&quot;)
+        for adr in adrs or [&quot;&quot;]:
+            if fid:
+                mapped.setdefault(fid, []).append(f&quot;{adr} 반영&quot; if adr else f&quot;{qid} 답변 반영&quot;)
+            answers.append({&quot;question&quot;: qid, &quot;requirement&quot;: requirement, &quot;feature&quot;: fid, &quot;adr&quot;: adr})
+    return mapped, answers
+
+
+def compute_detail_scope(*, all_features: Iterable[str], requested: Iterable[str], detail_done_before: bool,
+                         carried_findings: Iterable[dict], answered_map: Mapping[str, Sequence[str]],
+                         ac_gap_features: Iterable[str], has_adjustments: bool) -&gt; tuple[list[str], dict[str, list[str]]]:
+    &quot;&quot;&quot;Select Detail work in index order, recording primary and secondary reasons.&quot;&quot;&quot;
+    requested_set = set(requested)
+    carried = {item.get(&quot;feature&quot;) for item in carried_findings}
+    gaps = set(ac_gap_features)
+    reasons = {}
+    for fid in all_features:
+        if requested_set and fid not in requested_set:
+            continue
+        if not detail_done_before:
+            reasons[fid] = [&quot;첫 상세 작성&quot;]
+            continue
+        why = []
+        if fid in carried:
+            why.append(&quot;이전 지적 반영&quot;)
+        why.extend(answered_map.get(fid, ()))
+        if has_adjustments:
+            why.append(&quot;대기 중인 조정 반영&quot;)
+        if fid in gaps:
+            why.append(&quot;AC/Verify 보완&quot;)
+        if why:
+            reasons[fid] = why
+    return list(reasons), reasons
+
+
+def basis_digest(*, feature_text: str, contracts_text: str, ontology_text: str,
+                 decisions: dict[str, str], source_commit: str, evidence: list[str]) -&gt; str:
+    &quot;&quot;&quot;Hash exact text, sorted ADR pins and the ordered allowed evidence list.&quot;&quot;&quot;
+    basis = [feature_text, contracts_text, ontology_text, sorted(decisions.items()), source_commit, evidence]
+    framed = json.dumps(basis, ensure_ascii=False, separators=(&quot;,&quot;, &quot;:&quot;)).encode(&quot;utf-8&quot;)
+    return &quot;sha256:&quot; + sha256(framed).hexdigest()
+
+
+def pass_is_valid(record: dict, *, current_basis: str,
+                  prior_shared: tuple[str, str] | None = None,
+                  current_shared: tuple[str, str] | None = None) -&gt; bool:
+    &quot;&quot;&quot;Test a recorded pass; legacy records need comparable (contracts, ontology) text.
+
+    Supply prior text from the pass&#x27;s final commit (or its recovered legacy
+    spec snapshot). Missing snapshots are not proof of an unchanged contract.
+    Feature edits are checked separately by history replay and verify scope.
+    &quot;&quot;&quot;
+    if record.get(&quot;basis&quot;):
+        return record[&quot;basis&quot;] == current_basis
+    return prior_shared is not None and prior_shared == current_shared
+
+
+def compute_verify_scope(*, all_features: Sequence[str], requested: Iterable[str], detail_scope: Iterable[str],
+                         changed_features: Iterable[str], carried_findings: Iterable[dict],
+                         valid_passed: Iterable[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Verify all required changes; a request narrows only the not-yet-passed set.&quot;&quot;&quot;
+    not_passed = set(all_features) - set(valid_passed)
+    requested_set = set(requested)
+    if requested_set:
+        not_passed &amp;= requested_set
+    carried = {item.get(&quot;feature&quot;) for item in carried_findings}
+    verify = not_passed | set(detail_scope) | set(changed_features) | carried
+    return [fid for fid in all_features if fid in verify]</code></pre></main></body></html>

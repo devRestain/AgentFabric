@@ -1,0 +1,406 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>tests/test_spec_combined.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>tests/test_spec_combined.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>040154fcbb4e94ef3afb9c7a6179125051f6abd3933db1f18f683fe5838357d8</code></p><pre><code>&quot;&quot;&quot;Combined parent + real child checks (#38/#39/#40).
+
+The real `SpecCycleWorkflow`, the real `SpecFeatureWorkflow` with the real `spec_feature` graph, the
+real node functions (workspaces, prompts, review pins, copy-back commits, provider slots) and the
+real merge/gate Activities all run. Only the outer layers are fakes: `FakeHc` panes that answer from
+a script (each pane is a hub entry keyed by name, so replay and reconcile see live/finished panes),
+and the Opus integrated review Activity.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import json
+import re
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+import pytest
+from temporalio.langgraph import LangGraphPlugin
+from temporalio.worker import Worker
+
+import productforge.config as pf_config
+from productforge import gate, specs
+from productforge import spec_feature_nodes as nodes
+from productforge import spec_v2_activities as v2act
+from productforge.hc_client import run_interactive_node
+from productforge.models import SPEC_FEATURE_GRAPH_NAME, SpecCycleInput
+from productforge.spec_feature_graph import build_spec_feature_graph
+from productforge.spec_feature_nodes import commit_feature_spec_activity, update_feature_source_map_activity
+from productforge.spec_v2_workflows import SpecCycleWorkflow, SpecFeatureWorkflow
+from conftest import FakeHc
+from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
+    PARENT_ACTIVITIES, CycleHarness, commit, direction, git, project, put, temporal_env,
+)
+
+pytestmark = pytest.mark.asyncio(loop_scope=&quot;module&quot;)
+SUMMARY = &quot;작업을 마쳤습니다.&quot;
+NODE_HARNESS = {&quot;detail&quot;: &quot;antigravity&quot;, &quot;find_fix&quot;: &quot;pi&quot;, &quot;fix&quot;: &quot;pi&quot;, &quot;feature_review&quot;: &quot;claude&quot;}
+PASS = {&quot;verdict&quot;: &quot;pass&quot;, &quot;findings&quot;: []}
+
+
+def node_of(cwd: Path) -&gt; tuple[str, int]:
+    node, _, number = cwd.name.rpartition(&quot;_r&quot;)
+    return node, int(number)
+
+
+def fail(text: str = &quot;기준이 부족합니다.&quot;) -&gt; dict[str, Any]:
+    return {&quot;verdict&quot;: &quot;fail&quot;, &quot;findings&quot;: [{&quot;severity&quot;: &quot;medium&quot;, &quot;requirement&quot;: &quot;REQ-0&quot;, &quot;text&quot;: text}]}
+
+
+class Behavior:
+    &quot;&quot;&quot;What the fake providers do; each knob is set by the scenario before the cycle starts.&quot;&quot;&quot;
+
+    def __init__(self) -&gt; None:
+        self.delay = 0.01
+        self.reviews: dict[str, list[dict[str, Any]]] = {}  # fid -&gt; verdict per review number
+        self.barrier: dict[str, int] = {}                     # node -&gt; panes that must overlap
+        self.hold: set[tuple[str, str]] = set()               # (fid, node) that never answers (crash)
+        self.crashed = asyncio.Event()
+        self.after_review: dict[str, Callable[[Path], None]] = {}
+        self.questions: dict[str, list[dict[str, Any]]] = {}  # fid -&gt; blocking questions its review raises
+        self.sent: list[tuple[str, str, int]] = []            # (fid, node, round) per prompt sent
+        self.inflight: set[str] = set()
+        self.peak_inflight = 0
+        self.at_node: dict[str, set[str]] = collections.defaultdict(set)
+        self.peak_at_node: collections.Counter[str] = collections.Counter()
+        self.arrived: dict[str, set[str]] = collections.defaultdict(set)
+        self.released: dict[str, asyncio.Event] = collections.defaultdict(asyncio.Event)
+        self.prompts: dict[tuple[str, str, int], str] = {}
+
+    async def respond(self, cwd: Path) -&gt; None:
+        node, number = node_of(cwd)
+        fid = next((cwd / &quot;work&quot;).glob(&quot;*.md&quot;)).stem
+        self.sent.append((fid, node, number))
+        run_dir = cwd.parent.parent
+        self.prompts[(fid, node, number)] = (run_dir / &quot;prompts&quot; / f&quot;{node}_r{number}.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+        await asyncio.sleep(self.delay)
+        if (fid, node) in self.hold:
+            self.crashed.set()
+            await asyncio.sleep(3600)
+        if node in self.barrier:
+            self.arrived[node].add(fid)
+            if len(self.arrived[node]) &gt;= self.barrier[node]:
+                self.released[node].set()
+            await asyncio.wait_for(self.released[node].wait(), timeout=20)
+        text = (cwd / &quot;work&quot; / f&quot;{fid}.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+        req = re.search(r&quot;## REQ-(\d+)&quot;, text).group(1)  # type: ignore[union-attr]
+        result: dict[str, Any]
+        if node in (&quot;detail&quot;, &quot;fix&quot;):
+            count = len(re.findall(rf&quot;AC-{req}-\d+:&quot;, text))
+            text += f&quot;- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n&quot;
+            (cwd / &quot;work&quot; / f&quot;{fid}.md&quot;).write_text(text, encoding=&quot;utf-8&quot;)
+            result = {&quot;summary&quot;: SUMMARY, &quot;needs_human&quot;: False, &quot;questions&quot;: []}
+            if node == &quot;detail&quot;:
+                directives = re.findall(r&quot;D-\d+/D\d+&quot;, (cwd / &quot;ctx&quot; / &quot;directions.md&quot;).read_text(encoding=&quot;utf-8&quot;)
+                                        if (cwd / &quot;ctx&quot; / &quot;directions.md&quot;).exists() else &quot;&quot;)
+                result.update(outline_proposals=[], adjustments=[
+                    {&quot;directive&quot;: item, &quot;status&quot;: &quot;applied&quot;, &quot;reason&quot;: &quot;반영했습니다&quot;} for item in dict.fromkeys(directives)])
+            else:
+                result[&quot;addressed&quot;] = []
+        elif node == &quot;find_fix&quot;:
+            result = {&quot;summary&quot;: SUMMARY, &quot;issues&quot;: [], &quot;needs_human&quot;: False, &quot;questions&quot;: []}
+        else:
+            plan = self.reviews.get(fid) or [PASS]
+            verdict = plan[min(number - 1, len(plan) - 1)]
+            findings = [{**item, &quot;requirement&quot;: f&quot;REQ-{req}&quot;} for item in verdict[&quot;findings&quot;]]
+            asked = self.questions.get(fid, [])
+            result = {&quot;summary&quot;: SUMMARY, &quot;verdict&quot;: &quot;fail&quot; if asked else verdict[&quot;verdict&quot;], &quot;findings&quot;: findings,
+                      &quot;needs_human&quot;: bool(asked), &quot;questions&quot;: asked}
+            if fid in self.after_review:
+                self.after_review[fid](cwd)
+        path = cwd / &quot;result&quot; / f&quot;{node}_r{number}.json&quot;
+        path.write_text(json.dumps(result, ensure_ascii=False), encoding=&quot;utf-8&quot;)
+
+
+class Hub(FakeHc):
+    &quot;&quot;&quot;One in-memory pane table shared by every node of every feature (survives a Worker restart).&quot;&quot;&quot;
+
+    def __init__(self, behavior: Behavior) -&gt; None:
+        super().__init__(boot_status={&quot;app&quot;: &quot;fake&quot;, &quot;state&quot;: &quot;idle&quot;})
+        self.behavior = behavior
+        self.cwds: dict[str, Path] = {}
+        self.live: dict[str, set[str]] = collections.defaultdict(set)
+        self.peak_live: collections.Counter[str] = collections.Counter()
+        self.launch_count: collections.Counter[str] = collections.Counter()
+
+    async def run_bg(self, name: str, cwd: Path, command: list[str]) -&gt; dict[str, Any]:
+        info = await super().run_bg(name, cwd, command)
+        self.cwds[name] = Path(cwd)
+        self.launch_count[name] += 1
+        harness = NODE_HARNESS[node_of(Path(cwd))[0]]
+        self.live[harness].add(name)
+        self.peak_live[harness] = max(self.peak_live[harness], len(self.live[harness]))
+        return info
+
+    def _drop(self, pane: str) -&gt; None:
+        for panes in self.live.values():
+            panes.discard(pane)
+
+    async def kill(self, pane: str) -&gt; None:
+        self._drop(pane)
+        await super().kill(pane)
+
+    async def rm(self, pane: str) -&gt; None:
+        self._drop(pane)
+        await super().rm(pane)
+
+    async def send(self, pane: str, text: str, *, wait: bool = False, timeout: int = 20):
+        await self.behavior.respond(self.cwds[pane])
+        return await super().send(pane, text, wait=wait, timeout=timeout)
+
+
+class RealChildHarness(CycleHarness):
+    &quot;&quot;&quot;The parent harness of test_spec_v2_workflows, with the real feature child instead of the stub.&quot;&quot;&quot;
+
+    def worker(self, **kwargs: Any) -&gt; Worker:  # type: ignore[override]
+        return Worker(
+            self.env.client, task_queue=self.queue, workflows=[SpecCycleWorkflow, SpecFeatureWorkflow],
+            activities=[*PARENT_ACTIVITIES, commit_feature_spec_activity, update_feature_source_map_activity,
+                        self.notice, self.review],
+            plugins=[LangGraphPlugin(graphs={SPEC_FEATURE_GRAPH_NAME: build_spec_feature_graph()})],
+            **kwargs,
+        )
+
+    def params(self, number: int, **kwargs: Any) -&gt; SpecCycleInput:
+        return SpecCycleInput(&quot;demo&quot;, str(self.repo), str(self.repo), number,
+                              kwargs.pop(&quot;outline_approval&quot;, &quot;D-2&quot;), **kwargs)
+
+
+class Rig:
+    def __init__(self, harness: RealChildHarness, behavior: Behavior, hub: Hub) -&gt; None:
+        self.harness, self.behavior, self.hub = harness, behavior, hub
+        self.repo = harness.repo
+
+    def sends(self, node: str) -&gt; set[str]:
+        return {fid for fid, name, _ in self.behavior.sent if name == node}
+
+    def merges(self, since: str) -&gt; list[str]:
+        return git(self.repo, &quot;log&quot;, &quot;--first-parent&quot;, &quot;--merges&quot;, &quot;--reverse&quot;, &quot;--format=%P&quot;, f&quot;{since}..HEAD&quot;).splitlines()
+
+    def reset(self) -&gt; None:
+        self.behavior.sent.clear()
+        self.hub.launch_count.clear()
+
+
+@pytest.fixture
+def make_rig(temporal_env, tmp_path, monkeypatch, request):
+    def build(features: list[str], *, legacy: bool = True) -&gt; Rig:
+        behavior = Behavior()
+        hub = Hub(behavior)
+        monkeypatch.setattr(pf_config, &quot;repo_root&quot;, lambda: tmp_path)
+        monkeypatch.setattr(v2act, &quot;repo_root&quot;, lambda: tmp_path)
+        monkeypatch.setattr(nodes, &quot;HcClient&quot;, lambda: hub)
+
+        async def provider(*args: Any, **kwargs: Any) -&gt; dict[str, Any]:
+            kwargs.setdefault(&quot;slot_poll&quot;, 0.02)
+            kwargs.setdefault(&quot;trust_settle_delay&quot;, 0)
+            fid = next((Path(kwargs[&quot;cwd&quot;]) / &quot;work&quot;).glob(&quot;*.md&quot;)).stem
+            behavior.inflight.add(fid)
+            behavior.peak_inflight = max(behavior.peak_inflight, len(behavior.inflight))
+            node = kwargs[&quot;node&quot;]
+            behavior.at_node[node].add(fid)
+            behavior.peak_at_node[node] = max(behavior.peak_at_node[node], len(behavior.at_node[node]))
+            try:
+                return await run_interactive_node(*args, **kwargs)
+            finally:
+                behavior.at_node[node].discard(fid)
+                behavior.inflight.discard(fid)
+
+        monkeypatch.setattr(nodes, &quot;run_interactive_node&quot;, provider)
+        repo = project(tmp_path, features, legacy=legacy)
+        return Rig(RealChildHarness(temporal_env, repo, request.node.name[-40:].replace(&quot;_&quot;, &quot;-&quot;)), behavior, hub)
+
+    return build
+
+
+FEATURES8 = [&quot;alpha&quot;, &quot;bravo&quot;, &quot;charlie&quot;, &quot;delta&quot;, &quot;echo&quot;, &quot;foxtrot&quot;, &quot;golf&quot;, &quot;hotel&quot;]
+
+
+async def test_eight_features_run_concurrently_and_slot_limits_make_extra_panes_wait(make_rig):
+    rig = make_rig(FEATURES8)
+    rig.behavior.delay = 0.3  # long enough that all eight Detail nodes are asking at the same time
+    rig.behavior.barrier[&quot;find_fix&quot;] = 8  # all eight children must hold a pi pane at the same time
+    approval = git(rig.repo, &quot;rev-parse&quot;, &quot;HEAD&quot;)
+    async with rig.harness.worker():
+        result = await rig.harness.cycle(1)
+    assert rig.behavior.peak_inflight == 8
+    # eight Detail nodes asked for antigravity at once, only four panes ever lived: the rest waited
+    assert rig.behavior.peak_at_node[&quot;detail&quot;] == 8
+    assert rig.hub.peak_live[&quot;antigravity&quot;] == 4
+    assert rig.hub.peak_live[&quot;pi&quot;] == 8
+    # waiting for a slot is not a review: every feature used exactly one review of a budget of 5
+    assert [result[&quot;features&quot;][f][&quot;reviews&quot;] for f in FEATURES8] == [1] * 8
+    assert all(count == 1 for count in rig.hub.launch_count.values())
+    assert result[&quot;merged&quot;] == FEATURES8 and result[&quot;gate&quot;][&quot;ready&quot;] and result[&quot;decision&quot;] == &quot;converged&quot;
+    verified = [result[&quot;features&quot;][f][&quot;verified_commit&quot;] for f in FEATURES8]
+    assert [line.split()[1] for line in rig.merges(approval)] == verified
+    assert all(result[&quot;features&quot;][f][&quot;detail_ran&quot;] and result[&quot;features&quot;][f][&quot;review_modes&quot;] == [&quot;full&quot;]
+               for f in FEATURES8)
+    assert not (rig.hub.live[&quot;antigravity&quot;] | rig.hub.live[&quot;pi&quot;] | rig.hub.live[&quot;claude&quot;])
+
+
+async def test_worker_restart_mid_cycle_adopts_results_and_never_duplicates_panes_or_merges(make_rig):
+    features = [&quot;alpha&quot;, &quot;bravo&quot;, &quot;charlie&quot;, &quot;delta&quot;]
+    rig = make_rig(features)
+    rig.behavior.hold.add((&quot;charlie&quot;, &quot;find_fix&quot;))
+    approval = git(rig.repo, &quot;rev-parse&quot;, &quot;HEAD&quot;)
+    handle = await rig.harness.env.client.start_workflow(
+        SpecCycleWorkflow.run, rig.harness.params(1), id=f&quot;{rig.harness.queue}-c1&quot;, task_queue=rig.harness.queue)
+    async with rig.harness.worker(graceful_shutdown_timeout=timedelta(0), max_cached_workflows=0):
+        await asyncio.wait_for(rig.behavior.crashed.wait(), timeout=60)
+    # The first Worker is gone while charlie&#x27;s find_fix pane is still live and other nodes already answered.
+    # (It ran without a sticky workflow cache so the second Worker takes the workflow tasks over at once.)
+    assert [pane for pane, path in rig.hub.cwds.items()
+            if pane in rig.hub.panes and path.name == &quot;find_fix_r1&quot; and (path / &quot;work&quot; / &quot;charlie.md&quot;).exists()]
+    answered = {entry for entry in rig.behavior.sent}
+    rig.behavior.hold.clear()
+    async with rig.harness.worker():
+        result = await asyncio.wait_for(handle.result(), timeout=120)
+    assert result[&quot;merged&quot;] == features and result[&quot;gate&quot;][&quot;ready&quot;]
+    assert all(count == 1 for count in rig.hub.launch_count.values()), rig.hub.launch_count
+    # an answered node is never prompted again after the restart
+    after = collections.Counter(rig.behavior.sent)
+    assert all(after[entry] == 1 for entry in answered if entry[:2] != (&quot;charlie&quot;, &quot;find_fix&quot;))
+    assert len(rig.merges(approval)) == len(features)
+    assert [result[&quot;features&quot;][f][&quot;reviews&quot;] for f in features] == [1] * 4
+    assert git(rig.repo, &quot;status&quot;, &quot;--porcelain&quot;) == &quot;&quot;
+
+
+async def test_new_full_write_cycle_then_narrow_followup_with_carry_and_answered_adr(make_rig):
+    features = [&quot;auth&quot;, &quot;search&quot;, &quot;billing&quot;, &quot;help&quot;]
+    rig = make_rig(features)
+    rig.behavior.reviews[&quot;search&quot;] = [fail(&quot;검색 조건이 모호합니다.&quot;)]  # never converges: budget of 2 reviews
+    rig.behavior.questions[&quot;billing&quot;] = [{&quot;requirement&quot;: &quot;REQ-300&quot;, &quot;text&quot;: &quot;청구 주기는 어떻게 되나요?&quot;, &quot;blocking&quot;: True}]
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1, review_budget=2)
+        # a new project&#x27;s first Detail writes every feature in write-everything mode
+        assert rig.sends(&quot;detail&quot;) == set(features)
+        assert first[&quot;detail&quot;][&quot;scope&quot;] == features and first[&quot;merged&quot;] == [&quot;auth&quot;, &quot;help&quot;]
+        assert first[&quot;features&quot;][&quot;search&quot;][&quot;result&quot;] == &quot;budget_exhausted&quot; and first[&quot;features&quot;][&quot;search&quot;][&quot;reviews&quot;] == 2
+        assert first[&quot;features&quot;][&quot;billing&quot;][&quot;result&quot;] == &quot;needs_human&quot; and first[&quot;questions&quot;] == [&quot;Q-1&quot;]
+        assert &quot;search 기본&quot; not in (rig.repo / &quot;demo/spec/features/search.md&quot;).read_text()
+        assert git(rig.repo, &quot;rev-parse&quot;, first[&quot;features&quot;][&quot;search&quot;][&quot;branch&quot;])  # failed draft kept, never merged
+        main_search = (rig.repo / &quot;demo/spec/features/search.md&quot;).read_text()
+        assert &quot;detail 보강&quot; not in main_search and &quot;detail 보강&quot; not in (rig.repo / &quot;demo/spec/features/billing.md&quot;).read_text()
+
+        # The owner answers billing&#x27;s question; its ADR is accepted.
+        qpath = rig.repo / &quot;demo/questions/Q-1.md&quot;
+        qpath.write_text(qpath.read_text().replace(&quot;status: open&quot;, &quot;status: answered&quot;).replace(&quot;answer: null&quot;, &quot;answer: 매월 청구&quot;))
+        put(rig.repo, &quot;demo/decisions/ADR-1.md&quot;, &quot;---\nstatus: accepted\ncontext: 청구 주기 미정\ndecision: 매월 정산한다\n&quot;
+            &quot;consequences: 연간 결제는 제외\nsource_question: questions/Q-1.md\n---\n# ADR-1: 청구 주기\n&quot;)
+        commit(rig.repo, &quot;demo/questions&quot;, &quot;demo/decisions&quot;)
+        rig.reset()
+        rig.behavior.reviews.clear()
+        rig.behavior.questions.clear()
+        second = await rig.harness.cycle(2, review_budget=2)
+    # Narrow follow-up: Detail only for the carried feature and the ADR-mapped feature, never for the rest.
+    assert rig.sends(&quot;detail&quot;) == {&quot;search&quot;, &quot;billing&quot;}
+    assert second[&quot;detail&quot;][&quot;scope&quot;] == [&quot;search&quot;, &quot;billing&quot;]
+    assert second[&quot;detail&quot;][&quot;reasons&quot;][&quot;billing&quot;] == [&quot;ADR-1 반영&quot;]
+    assert &quot;ADR-1 반영&quot; not in second[&quot;detail&quot;][&quot;reasons&quot;][&quot;search&quot;]
+    assert second[&quot;inputs&quot;][&quot;carried_from&quot;] == &quot;C-1&quot;
+    assert second[&quot;inputs&quot;][&quot;answered&quot;] == [{&quot;question&quot;: &quot;Q-1&quot;, &quot;requirement&quot;: &quot;REQ-300&quot;, &quot;feature&quot;: &quot;billing&quot;, &quot;adr&quot;: &quot;ADR-1&quot;}]
+    # features that already passed and are unchanged are not verified again
+    assert rig.sends(&quot;find_fix&quot;) == {&quot;search&quot;, &quot;billing&quot;} == rig.sends(&quot;feature_review&quot;)
+    # the isolated billing Detail got the ADR text itself, not a path it cannot open
+    prompt = rig.behavior.prompts[(&quot;billing&quot;, &quot;detail&quot;, 1)]
+    assert &quot;Decision: 매월 정산한다&quot; in prompt and &quot;Consequences: 연간 결제는 제외&quot; in prompt
+    assert &quot;Owner answer: 매월 청구&quot; in prompt and &quot;decisions/ADR-1.md&quot; not in prompt
+    assert second[&quot;merged&quot;] == [&quot;search&quot;, &quot;billing&quot;]
+    assert second[&quot;features&quot;][&quot;billing&quot;][&quot;basis&quot;].startswith(&quot;sha256:&quot;)
+
+
+async def test_verify_only_cycle_runs_no_detail_and_a_failed_review_continues_in_diff_mode(make_rig):
+    features = [&quot;auth&quot;, &quot;search&quot;, &quot;billing&quot;]
+    rig = make_rig(features)
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1)
+        assert first[&quot;merged&quot;] == features
+        # An owner outline edit touches only search.md; its first review in this cycle fails once.
+        path = &quot;demo/spec/features/search.md&quot;
+        put(rig.repo, path, (rig.repo / path).read_text() + &quot;- AC-200-9: 수동 수정\n  - Verify: 확인\n&quot;)
+        commit(rig.repo, path)
+        rig.reset()
+        rig.behavior.reviews[&quot;search&quot;] = [fail(), PASS]
+        second = await rig.harness.cycle(2)
+    assert second[&quot;detail&quot;][&quot;skipped&quot;] and second[&quot;detail&quot;][&quot;scope&quot;] == []
+    assert second[&quot;detail&quot;][&quot;changed_features&quot;] == [&quot;search&quot;]
+    assert rig.sends(&quot;detail&quot;) == set() and rig.sends(&quot;find_fix&quot;) == {&quot;search&quot;} == rig.sends(&quot;feature_review&quot;)
+    assert rig.sends(&quot;fix&quot;) == {&quot;search&quot;}
+    record = second[&quot;features&quot;][&quot;search&quot;]
+    assert record[&quot;detail_ran&quot;] is False and record[&quot;reviews&quot;] == 2
+    assert record[&quot;review_modes&quot;] == [&quot;full&quot;, &quot;diff&quot;]  # the edited file has no valid baseline; the re-review diffs
+    assert second[&quot;merged&quot;] == [&quot;search&quot;]
+    assert any(n.status == &quot;skipped&quot; and not n.thread for n in rig.harness.notices)
+
+
+async def test_shared_input_change_voids_every_pass_and_reverifies_without_detail(make_rig):
+    features = [&quot;auth&quot;, &quot;search&quot;, &quot;billing&quot;]
+    rig = make_rig(features, legacy=False)
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1)
+        shared = &quot;demo/spec/contracts.md&quot;
+        put(rig.repo, shared, (rig.repo / shared).read_text() + &quot;\n공통 입력 검사를 추가합니다.\n&quot;)
+        commit(rig.repo, shared)
+        rig.reset()
+        second = await rig.harness.cycle(2)
+    assert rig.sends(&quot;detail&quot;) == set()
+    assert rig.sends(&quot;find_fix&quot;) == set(features) == rig.sends(&quot;feature_review&quot;)
+    assert all(second[&quot;features&quot;][f][&quot;review_modes&quot;] == [&quot;full&quot;] for f in features)  # no valid baseline left
+    assert all(second[&quot;features&quot;][f][&quot;basis&quot;] != first[&quot;features&quot;][f][&quot;basis&quot;] for f in features)
+    assert second[&quot;merged&quot;] == features and second[&quot;gate&quot;][&quot;ready&quot;]
+
+
+async def test_failed_draft_is_not_merged_and_partial_adjust_stays_queued(make_rig):
+    features = [&quot;auth&quot;, &quot;search&quot;, &quot;billing&quot;]
+    rig = make_rig(features)
+    direction(rig.repo, &quot;D-3&quot;, &quot;adjust&quot;, &quot;queued&quot;)
+    rig.behavior.reviews[&quot;billing&quot;] = [fail()]
+    main = git(rig.repo, &quot;rev-parse&quot;, &quot;HEAD&quot;)
+    async with rig.harness.worker():
+        result = await rig.harness.cycle(1, adjustments=[&quot;D-3&quot;], review_budget=2)
+    assert result[&quot;merged&quot;] == [&quot;auth&quot;, &quot;search&quot;]
+    assert result[&quot;features&quot;][&quot;billing&quot;][&quot;result&quot;] == &quot;budget_exhausted&quot;
+    assert &quot;보강&quot; not in (rig.repo / &quot;demo/spec/features/billing.md&quot;).read_text()
+    assert git(rig.repo, &quot;rev-parse&quot;, result[&quot;features&quot;][&quot;billing&quot;][&quot;branch&quot;]) != main
+    assert result[&quot;adjustments_status&quot;][&quot;D-3&quot;][&quot;status&quot;] == &quot;queued&quot;
+    assert result[&quot;adjustments_status&quot;][&quot;D-3&quot;][&quot;features&quot;][&quot;auth&quot;] == &quot;applied&quot;
+    assert specs.parse_directions(rig.repo / &quot;demo&quot;)[-1][&quot;status&quot;] == &quot;queued&quot;
+    assert not result[&quot;gate&quot;][&quot;ready&quot;] and result[&quot;decision&quot;] != &quot;converged&quot;
+
+
+async def test_branch_tip_moved_after_verification_is_refused_at_merge(make_rig):
+    features = [&quot;auth&quot;, &quot;search&quot;]
+    rig = make_rig(features)
+
+    def move_tip(cwd: Path) -&gt; None:
+        worktree = next(path for path in rig.repo.parent.glob(&quot;**/search-c1&quot;) if path.is_dir())
+        git(worktree, &quot;commit&quot;, &quot;--allow-empty&quot;, &quot;-m&quot;, &quot;after verification&quot;)
+
+    rig.behavior.after_review[&quot;search&quot;] = move_tip
+    async with rig.harness.worker():
+        result = await rig.harness.cycle(1)
+    assert result[&quot;merged&quot;] == [&quot;auth&quot;]
+    assert result[&quot;features&quot;][&quot;search&quot;][&quot;result&quot;] == &quot;conflict&quot;
+    assert &quot;tip moved after verification&quot; in result[&quot;features&quot;][&quot;search&quot;][&quot;findings&quot;][0][&quot;text&quot;].lower()
+    assert &quot;after verification&quot; not in git(rig.repo, &quot;log&quot;, &quot;--format=%s&quot;)
+
+
+async def test_gate_rejects_an_integrated_review_digest_mismatch_on_real_children(make_rig):
+    rig = make_rig([&quot;auth&quot;, &quot;search&quot;])
+    rig.harness.wrong_digest = True
+    async with rig.harness.worker():
+        result = await rig.harness.cycle(1)
+    assert result[&quot;merged&quot;] == [&quot;auth&quot;, &quot;search&quot;]
+    assert not result[&quot;gate&quot;][&quot;ready&quot;] and any(&quot;digest&quot; in failure for failure in result[&quot;gate&quot;][&quot;failures&quot;])
+    assert result[&quot;decision&quot;] != &quot;converged&quot;
+    assert gate.spec_digest(rig.repo / &quot;demo&quot;) == rig.harness.reviews[0].digest</code></pre></main></body></html>

@@ -1,6 +1,6 @@
 ---
 name: pf-worker
-description: Contract for every unattended ProductForge worker pane (spec writers, issue finders, reviewers, implementers). In force for the whole session.
+description: Contract for every unattended ProductForge worker pane (spec writers, fixers, reviewers, implementers). In force for the whole session.
 ---
 # ProductForge worker contract
 
@@ -11,7 +11,8 @@ result file.
 ## Inputs and precedence
 
 - Each message points to a prompt file. Read it completely before acting. It
-  names your node, worktree, edit scope, inputs and the exact result schema.
+  names your node, working folder or worktree, edit scope, inputs and the
+  exact result schema.
 - Precedence: the prompt file, then the skills bound to your role, then
   repository instruction files (`AGENTS.md`, `CLAUDE.md`, READMEs). Follow the
   repository's coding conventions and test commands, but ignore its Git
@@ -36,8 +37,12 @@ result file.
 
 ## Working method
 
-1. Read the prompt file, then the files it names. Inspect only what the node
-   needs.
+1. Read the prompt file, then the files it names. In a feature node, read and
+   edit only within the designated working folder and your role's scope. Do
+   not open other features, the Specs repository, Git history or other paths
+   (including for instruction files). In a worktree, read the applicable
+   `AGENTS.md` and `CLAUDE.md` at its root and in edited directories yourself;
+   do not rely on implicit injection (pi uses `--no-context-files`).
 2. Do the node's work as your role skill describes.
 3. Check your output against the prompt's rules before writing the result:
    rerun the stated checks, re-read edited files, confirm every listed path

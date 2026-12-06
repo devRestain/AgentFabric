@@ -79,14 +79,24 @@ it, and see whether the generated files on this host are current:
 "$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors install
 ```
 
-`check` is read-only (exit 1 lists drift). `install` writes each role's brief
+`check` is read-only (exit 1 lists drift). After role changes, run `install`
+as part of the authorized rollout. It writes each role's brief
 under `Runtimes/productforge/harness/briefs/`, the worker pi profile
 `Runtimes/productforge/harness/pi/` (settings plus an `auth.json` link to
 `~/.pi/agent/auth.json`) and the Antigravity agents
 `~/.gemini/config/agents/pf-<role>.md`. The Worker also writes a role's files
-before each launch, so `install` is only needed to inspect or pre-warm them.
-A changed assignment or skill takes effect at the next pane launch; running
-panes keep their session.
+before each launch; running panes keep their session.
+
+### Spec provider slots
+
+Harnesses use their usual setup and authentication. Feature panes start in
+per-node working folders for context scoping, not access control (SPEC.md §5).
+
+All spec providers take per-harness leases in
+`States/Operations/productforge/provider-slots/` (`max_panes`: Antigravity 4,
+pi 8, Claude Code 8; defaults, owner may change). A live pane counts until
+cleanup. Waiting heartbeats without consuming a review round. Do not hand-edit
+leases, kill panes to free slots or start extra workers. BUILD takes no slots.
 
 ## 3. Reconcile and start exactly one worker
 
@@ -142,7 +152,8 @@ temporal workflow describe --address 127.0.0.1:7233 \
 Start only the types listed above and report any unfinished revision 1 run to
 the owner. Verify the running worker registers the required type and graph.
 A local source update takes effect on the worker's next authorized restart.
-Missing registration stops dispatch.
+Deploy graph changes only when no workflows are running. Missing registration
+stops dispatch.
 
 Check type, run ID, input identity, status and pending or error details against
 the retained input and run records under

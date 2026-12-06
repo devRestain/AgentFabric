@@ -30,7 +30,7 @@ def test_pane_name_determinism_length_and_collision_safety() -> None:
         "Mixed.Case/Workflow:ID!",
     ]
     for wf_id in samples:
-        for node in ("outline", "feature_issues", "feature_revise", "feature_review", "integrated_review"):
+        for node in ("outline", "find_fix", "fix", "feature_review", "integrated_review"):
             n1 = make_pane_name(wf_id, node, 1)
             n2 = make_pane_name(wf_id, node, 1)
             assert n1 == n2
@@ -129,12 +129,12 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     wf_id = "wf-adopt"
-    pane = make_pane_name(wf_id, "feature_issues", 1)
+    pane = make_pane_name(wf_id, "find_fix", 1)
     run_dir = tmp_path / "runs" / wf_id
-    res_path = run_dir / "results" / "feature_issues_r1.json"
+    res_path = run_dir / "results" / "find_fix_r1.json"
     res_path.parent.mkdir(parents=True)
     res_path.write_text(
-        json.dumps({"summary": "중단 전에 작업을 마쳤습니다.", "issues": []}),
+        json.dumps({"summary": "중단 전에 작업을 마쳤습니다.", "issues": [], "needs_human": False, "questions": []}),
         encoding="utf-8",
     )
 
@@ -148,8 +148,8 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
         }
     )
     out = await run_interactive_node(
-        "spec_issue_finder",
-        "feature_issues",
+        "spec_feature_fixer",
+        "find_fix",
         "prompt body",
         res_path,
         workflow_id=wf_id,
@@ -311,9 +311,9 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     wf_id = "wf-still-bad"
-    pane = make_pane_name(wf_id, "feature_issues", 1)
+    pane = make_pane_name(wf_id, "find_fix", 1)
     run_dir = tmp_path / "runs" / wf_id
-    res_path = run_dir / "results" / "feature_issues_r1.json"
+    res_path = run_dir / "results" / "find_fix_r1.json"
 
     def always_bad(hc_inst: Any, p: str, text: str) -> None:
         res_path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,8 +325,8 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
     )
     with pytest.raises(RuntimeError, match="failed schema validation after corrective prompt"):
         await run_interactive_node(
-            "spec_issue_finder",
-            "feature_issues",
+            "spec_feature_fixer",
+            "find_fix",
             "prompt",
             res_path,
             workflow_id=wf_id,

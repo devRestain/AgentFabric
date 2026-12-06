@@ -3,14 +3,14 @@
 ProductForge는 모델 호출, 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. **반복·재시도·대기 이력은 Host Temporal이, 모델 실행은 `hc`의 대화형 창이, 명세와 사용자의 말은 명세 저장소가, 실행 기록과 알림 대기열은 `States/Operations/productforge/`가 맡습니다.**
 
 > [!status] 구현·관찰 범위
-> revision 2의 워크플로 등록, 깨우기, 기능 스레드는 소스와 절차에 있고 단위·워크플로 시험이 있지만 **실제로는 실행하지 않았습니다**(깨우기 대기 창과 실제 Discord 스레드 포함). 바탕이 되는 기능, 즉 Host Temporal `productforge` 네임스페이스, `pf-worker`, 대화형 창과 재접속 복구, Temporal 재시작 복구, 한국어 Discord 발송은 이전 방식(revision 1)의 워크플로와 구현 루프로 실제 환경에서 관찰했습니다([기반 준비 결과](docs/evidence/2026-11-30-foundation.md), [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)).
+> 새 기능별 명세 루프는 소스와 모의 시험에 있습니다. 실제 모델 창으로 새 주기를 실행하거나 토큰 사용량과 처리 시간을 재는 일은 **아직 하지 않았습니다**([PROJECT_STATE.md](PROJECT_STATE.md)). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송을 따로 확인했지만, 새 루프 실행의 증거는 아닙니다([설치·깨우기 점검 기록](docs/evidence/2026-12-04-revision2-live-setup.md)).
 
 ## Host Temporal과 `temporalio-langgraph`
 
 ProductForge는 호스트가 제공하는 공유 Temporal 서비스(`127.0.0.1:7233`)의 전용 네임스페이스 `productforge`(이력 보존 720시간)와 작업 큐 `productforge`를 씁니다. 버전은 [실행 환경 고정값](config/runtime-binding.json)에 고정되어 있습니다. 서비스는 평소 꺼 두고 작업할 때 켭니다(`productforge-runtime` skill).
 
 - LangGraph `StateGraph`는 **메모리 체크포인터만** 쓰고, 영속 이력·반복·재시도·시간 제한은 Temporal이 맡습니다([config.py](src/productforge/config.py)).
-- 분기와 상태 계산은 Workflow 안에서 결정적으로 실행하고, 모델 창 실행·Git·검사·알림 같은 바깥 효과는 Activity가 맡습니다. 모델 Activity는 제한 시간 15분, heartbeat 35초, 최대 3회 시도입니다.
+- 분기와 상태 계산은 Workflow 안에서 결정적으로 실행하고, 모델 창 실행·Git·검사·알림 같은 바깥 효과는 Activity가 맡습니다. 명세 모델 Activity의 제한은 한 시도당 기본 3시간, heartbeat 35초, 최대 5회 시도입니다. BUILD는 기존 제한 시간 15분, heartbeat 35초, 최대 3회 시도를 유지합니다([SPEC.md](SPEC.md)).
 - 관리자는 등록된 워크플로를 고르고 입력 데이터를 쓸 뿐, 실행 코드를 만들지 않습니다.
 
 ## 등록된 워크플로
@@ -54,9 +54,15 @@ blacksmith  ──시작──>  Temporal 워크플로
 2. **지시문 파일**: `runs/<workflow_id>/prompts/`에 저장하고 창에는 한 줄만 보냅니다.
 3. **실행 전 대조**: 형식에 맞는 결과 파일이 이미 있으면 채택하고, 같은 이름의 창이 살아 있으면 다시 붙고, 아니면 새로 띄웁니다(`hc run --bg --no-notify --outlive-parent`).
 4. **대기**: `hc wait --timeout 20`을 반복하며 heartbeat를 보냅니다. 화면 글자를 긁어 상태를 추측하지 않습니다.
-5. **결과 검증**은 창을 닫기 전에 합니다. 결과의 형식을 검사하고, 개요·상세 작성은 결과에 적은 파일이 허용된 범위에 있고 비어 있지 않은지도 확인합니다. 다시 쓰는 개요와 나눠 쓰는 상세 작성에도 같은 검사를 적용합니다. 오류가 나면 창이 살아 있는 동안 한 번 교정을 요청합니다. [결과 검증 규칙](src/productforge/schemas.py), [창 실행과 교정](src/productforge/hc_client.py)
+5. **결과 검증**은 창을 닫기 전에 합니다. 결과 형식을 검사하고, 개요는 선언한 파일도 확인합니다. 오류가 나면 창이 살아 있는 동안 한 번 교정을 요청합니다. 기능 창에서 나온 명세는 신뢰된 Activity가 검사한 뒤 별도의 Git 작업 폴더에 반영합니다([결과 형식](src/productforge/schemas.py), [기능 단계](src/productforge/spec_feature_nodes.py)).
 
-기능 루프의 작업 폴더와 브랜치는 워크플로 Activity가 `Tmp/worktrees/Vaults/Specs/` 아래에 만들고 커밋·병합합니다([git_ops.py](src/productforge/git_ops.py)).
+## 기능 창의 작업 폴더와 동시 실행
+
+Activity는 기능 루프의 단계마다 `workspace/<node>_r<n>/`를 준비해 그 폴더에서 모델 창을 시작합니다. 폴더에는 기능 파일(`work/<fid>.md`), 공유 계약·용어와 그 기능에 필요한 자료(`ctx/`), 지정한 경우 허용된 소스 근거(`source/`), 결과 폴더(`result/`)만 둡니다. 지시문은 이 폴더 안에서만 읽고 쓰며 다른 기능, 명세 저장소, Git 이력은 열지 말라고 정합니다. 다른 기능이 모델 입력에 섞이지 않게 해 토큰 낭비를 줄이려는 것이지 보안 경계는 아닙니다. 실행기는 평소 설정과 인증을 그대로 씁니다([기능 단계](src/productforge/spec_feature_nodes.py)).
+
+결과 파일 외에는 Detail·GPT가 `work/<fid>.md`만 편집하고 Sonnet은 편집하지 않도록 지시합니다. Activity는 `work/` 안에 기능 파일만 있는지, 검토 뒤에는 그 파일이 바뀌지 않았는지 확인합니다. 이 검사에 어긋나면 범위 위반(`scope_violation`)으로 처리합니다. `ctx/`와 `source/`는 고치지 말라는 지시가 있지만 편집 여부는 검사하지 않으며, 그 복사본을 명세 저장소에 반영하지 않습니다. Activity는 작성 단계에서 검사에 통과한 기능 파일만 기능 브랜치에 옮겨 커밋합니다.
+
+**동시 실행:** 한 주기에서 동시에 실행하는 기능 자식은 기본 8개(`max_parallel`)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(`max_panes`, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 두 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개이며 명세 슬롯을 쓰지 않습니다([실행 설정](config/executors.json), [슬롯 관리](src/productforge/provider_slots.py)).
 
 ## 역할 배정과 skill 고정
 
@@ -65,6 +71,7 @@ blacksmith  ──시작──>  Temporal 워크플로
 - **harness**: CLI 하나를 띄우는 방법(`antigravity`, `pi`, `claude`)입니다.
 - **역할**: 실행자를 `<harness>:<모델 별칭>:<effort>`로 적고 쓰는 skill과 쓰지 않는 skill을 적습니다.
 - **skill 고정**: 역할의 skill(`worker-skills/`)을 금지 목록과 함께 system prompt에 넣고 harness의 skill 탐색은 끕니다. worker는 저장소의 관리용 skill을 읽지 않습니다.
+- **pi 지침 파일**: 명세·BUILD 모두 `--no-context-files`로 저장소 지침을 자동으로 읽지 않습니다. Git 작업 폴더에서 일할 때는 루트와 편집할 디렉터리의 `AGENTS.md`·`CLAUDE.md`를 직접 확인합니다. 기능별 창에는 지침 파일을 찾더라도 단계별 폴더 밖을 열지 말라고 지시합니다(`pf-worker` skill).
 - **Claude 모델은 Claude Code로만** 실행합니다. 요금 청구 방식 때문입니다.
 - **확인**: `python -m productforge.executors check`.
 
@@ -83,6 +90,8 @@ blacksmith  ──시작──>  Temporal 워크플로
 | `outbox.jsonl` | 모든 알림의 발송 의도와 결과 |
 | `notify.json` | 메인 채널 설정(`0600`) |
 | `notify-threads.json` | 프로젝트·기능별 스레드 ID(`0600`) |
+| `provider-slots/` | 실행기별 슬롯 기록 |
+| `source-maps/<project>/<fid>.json` | 기능별 기준 소스 근거 지도 |
 | `typesafe.json` | System 1 API 키(`0600`) |
 | `worker.log` | Worker 로그 |
 
@@ -94,10 +103,10 @@ blacksmith  ──시작──>  Temporal 워크플로
 
 | 위치 | 올라가는 내용 |
 |---|---|
-| 메인 채널 | 개요 작성, 주기의 상세 작성·기능 검증 착수·병합·통합 검토·제출 조건·종료와 멈춘 이유, 구현 구간 알림, PR 링크, 보류·재개 |
+| 메인 채널 | 개요 작성, 주기의 기능 작업 착수(상세 작성 생략 포함)·병합·통합 검토·제출 조건·종료와 멈춘 이유, 구현 구간 알림, PR 링크, 보류·재개 |
 | 기능 스레드 | 기능 루프의 단계 종료, 검토 `k/5`, 통과·한도 도달·질문·범위 위반 |
 
-- **스레드 만들기**: (프로젝트, 기능)마다 하나이고 주기를 넘어 다시 씁니다. 처음에는 메인 채널에 시작 메시지를 보내고 그 메시지에 스레드를 만든 뒤 ID를 `notify-threads.json`에 저장합니다.
+- **스레드 만들기**: (프로젝트, 기능)마다 하나이고 주기를 넘어 다시 씁니다. 처음에는 메인 채널의 시작 메시지에 스레드를 만듭니다. 같은 호스트에서 첫 발급이 겹치지 않도록 잠그고 ID를 `notify-threads.json`에 저장합니다.
 - **새지 않기**: 스레드를 확정하지 못하면 메인 채널로 대신 보내지 않고 실패를 `outbox.jsonl`에 남깁니다. 같은 식별자로 다시 시도합니다.
 - **중복 방지**: 알림마다 고정 ID가 있고, 이미 전달한 ID는 다시 보내지 않습니다.
 - **관리자 알림**: PR, 보류, 재개는 `python -m productforge.notify event`가 같은 대기열로 보냅니다.
@@ -117,7 +126,7 @@ System 1은 [역할별 실행기](config/executors.json)의 `system1` 항목으�
 - Temporal 서비스를 다시 켜면 저장된 이력에서 이어집니다.
 - 기록이 가리키는 작업 폴더와 브랜치는 지우지 않습니다.
 
-Worker 강제 종료와 Temporal 재시작 복구는 이전 방식의 워크플로로 관찰한 것이며([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)), revision 2의 개요·주기 워크플로로는 아직 실행하지 않았습니다.
+Worker 강제 종료와 Temporal 재시작 복구는 이전 방식의 워크플로로 관찰한 것이며([명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md), [경로 확장과 구현 루프 실행 기록](docs/evidence/2026-12-01-flow-and-build.md)), 새 기능별 명세 루프의 복구를 확인한 것은 아닙니다.
 
 ## 구현 근거
 

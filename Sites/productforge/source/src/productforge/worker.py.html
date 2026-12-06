@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/worker.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>8a8d87cc3d54b45cdd37a3b8aaa3397ed04667b3b27fdc690f83d00f6e993a1c</code></p><pre><code>&quot;&quot;&quot;Temporal Worker entrypoint for ProductForge (`python -m productforge.worker`).&quot;&quot;&quot;
+<p>SHA-256 <code>1d7d4aa4a4423d607e5d528b51cd5ce134a9625258070f126cf379957eb4bdcb</code></p><pre><code>&quot;&quot;&quot;Temporal Worker entrypoint for ProductForge (`python -m productforge.worker`).&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -35,11 +35,13 @@ from productforge.models import (
 )
 from productforge.notify import notify_activity
 from productforge.spec_feature_graph import build_spec_feature_graph
-from productforge.spec_v2_activities import (
+from productforge.spec_feature_nodes import (
     commit_feature_spec_activity,
+    update_feature_source_map_activity,
+)
+from productforge.spec_v2_activities import (
     commit_v2_records_activity,
     commit_v2_spec_activity,
-    detail_activity,
     ensure_feature_worktree_activity,
     integrated_review_activity,
     mark_directions_applied_activity,
@@ -144,7 +146,7 @@ def create_worker(
         render_status_activity,
         commit_v2_records_activity,
         prepare_spec_cycle_activity,
-        detail_activity,
+        update_feature_source_map_activity,
         ensure_feature_worktree_activity,
         merge_passed_features_activity,
         write_spec_questions_activity,

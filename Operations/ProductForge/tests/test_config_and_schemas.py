@@ -23,7 +23,7 @@ from productforge.config import (
     validate_project_id,
     validate_workflow_id,
 )
-from productforge.schemas import load_and_validate_result, schema_json, validate_node_result
+from productforge.schemas import NODE_SCHEMAS, load_and_validate_result, schema_json, validate_node_result
 from productforge.worker import parse_args
 
 
@@ -97,10 +97,9 @@ def test_id_validation() -> None:
 
 @pytest.mark.parametrize("node,extra", [
     ("outline", {"files": [], "needs_human": False, "questions": [], "directives_applied": [], "proposals": []}),
-    ("detail", {"files": [], "needs_human": False, "questions": [], "outline_proposals": []}),
-    ("feature_issues", {"issues": []}),
-    ("feature_revise", {"files": [], "addressed": [], "needs_human": False, "questions": []}),
-    ("fix", {"files": [], "addressed": [], "needs_human": False, "questions": []}),
+    ("detail", {"needs_human": False, "questions": [], "outline_proposals": []}),
+    ("find_fix", {"issues": [], "needs_human": False, "questions": []}),
+    ("fix", {"needs_human": False, "questions": []}),
     ("feature_review", {"verdict": "pass", "findings": [], "needs_human": False, "questions": []}),
     ("integrated_review", {"verdict": "pass", "findings": [], "digest": "sha256:" + "a" * 64}),
 ])
@@ -148,43 +147,50 @@ def test_v2_schema_validation_all_nodes() -> None:
     )["files"] == ["demo/spec/index.md"]
 
     assert validate_node_result(
-        "detail-b1",
+        "detail",
         {
             "summary": "검색 기능의 상세 기준을 작성했습니다.",
-            "files": ["demo/spec/features/search.md"],
             "needs_human": False,
             "questions": [],
             "outline_proposals": ["공유 에러 코드 표 확장 필요"],
+            "adjustments": [{"directive": "D-3/D1", "status": "not_needed", "reason": "이미 반영됨"}],
+            "findings_status": [
+                {"feature": "search", "requirement": "REQ-100", "status": "applied", "note": "수정"}
+            ],
+            "sources": ["src/a.py"],
+            "evidence_requests": ["src/b.py"],
         },
     )["outline_proposals"] == ["공유 에러 코드 표 확장 필요"]
 
-    assert validate_node_result(
-        "feature_issues",
+    fixed = validate_node_result(
+        "find_fix",
         {
-            "summary": "누락된 경계 조건을 찾았습니다.",
+            "summary": "누락된 경계 조건을 찾아 고쳤습니다.",
             "issues": [
                 {
                     "id": "ISS-1",
                     "severity": "high",
                     "requirement": "REQ-100",
                     "text": "빈 검색어 처리 기준이 없습니다.",
-                    "needs_human": False,
+                    "status": "fixed",
+                    "evidence": ["src/search.py:10"],
                 }
             ],
+            "needs_human": False,
+            "questions": [],
         },
-    )["issues"][0]["requirement"] == "REQ-100"
+    )
+    assert fixed["issues"][0]["requirement"] == "REQ-100"
 
-    for writer_node in ("feature_revise", "fix"):
-        assert validate_node_result(
-            writer_node,
-            {
-                "summary": "검색 기능 문서를 보완했습니다.",
-                "files": ["demo/spec/features/search.md"],
-                "addressed": ["ISS-1"],
-                "needs_human": False,
-                "questions": [],
-            },
-        )["addressed"] == ["ISS-1"]
+    assert validate_node_result(
+        "fix",
+        {
+            "summary": "검색 기능 문서를 보완했습니다.",
+            "addressed": ["REQ-100"],
+            "needs_human": False,
+            "questions": [],
+        },
+    )["addressed"] == ["REQ-100"]
 
     assert validate_node_result(
         "feature_review",
@@ -219,8 +225,7 @@ def test_v2_schema_validation_all_nodes() -> None:
     for node in (
         "outline",
         "detail",
-        "feature_issues",
-        "feature_revise",
+        "find_fix",
         "fix",
         "feature_review",
         "integrated_review",
@@ -256,9 +261,9 @@ def test_v2_schema_validation_all_nodes() -> None:
     # needs_human without questions rejected across v2 nodes.
     for node, payload in [
         ("outline", {"summary": "질문 필요.", "files": [], "needs_human": True, "questions": [], "directives_applied": [], "proposals": []}),
-        ("detail", {"summary": "질문 필요.", "files": [], "needs_human": True, "questions": [], "outline_proposals": []}),
-        ("feature_revise", {"summary": "질문 필요.", "files": [], "addressed": [], "needs_human": True, "questions": []}),
-        ("fix", {"summary": "질문 필요.", "files": [], "addressed": [], "needs_human": True, "questions": []}),
+        ("detail", {"summary": "질문 필요.", "needs_human": True, "questions": [], "outline_proposals": []}),
+        ("find_fix", {"summary": "질문 필요.", "issues": [], "needs_human": True, "questions": []}),
+        ("fix", {"summary": "질문 필요.", "needs_human": True, "questions": []}),
         ("feature_review", {"summary": "질문 필요.", "verdict": "fail", "findings": [], "needs_human": True, "questions": []}),
     ]:
         with pytest.raises(ValueError, match="at least one question"):
@@ -272,19 +277,21 @@ def test_v2_schema_validation_all_nodes() -> None:
             {"summary": "질문 있음.", "files": [], "needs_human": True, "questions": [q], "directives_applied": [], "proposals": []},
         )["questions"][0]["requirement"] == valid_req
         assert validate_node_result(
-            "feature_issues",
-            {"summary": "문제 있음.", "issues": [{"id": "ISS-1", "severity": "high", "requirement": valid_req, "text": "x", "needs_human": True}]},
+            "find_fix",
+            {"summary": "문제 있음.", "needs_human": False, "questions": [],
+             "issues": [{"id": "ISS-1", "severity": "high", "requirement": valid_req, "text": "x", "status": "open"}]},
         )["issues"][0]["requirement"] == valid_req
 
     for bad_req in ("REQ-0", "REQ-abc", "general", "shared", "NONE", ""):
         q = {"requirement": bad_req, "text": "확인 필요", "blocking": True}
         for node, payload in [
             ("outline", {"summary": "질문 있음.", "files": [], "needs_human": True, "questions": [q], "directives_applied": [], "proposals": []}),
-            ("detail", {"summary": "질문 있음.", "files": [], "needs_human": True, "questions": [q], "outline_proposals": []}),
-            ("feature_revise", {"summary": "질문 있음.", "files": [], "addressed": [], "needs_human": True, "questions": [q]}),
-            ("fix", {"summary": "질문 있음.", "files": [], "addressed": [], "needs_human": True, "questions": [q]}),
+            ("detail", {"summary": "질문 있음.", "needs_human": True, "questions": [q], "outline_proposals": []}),
+            ("find_fix", {"summary": "질문 있음.", "issues": [], "needs_human": True, "questions": [q]}),
+            ("fix", {"summary": "질문 있음.", "needs_human": True, "questions": [q]}),
             ("feature_review", {"summary": "질문 있음.", "verdict": "fail", "findings": [], "needs_human": True, "questions": [q]}),
-            ("feature_issues", {"summary": "문제 있음.", "issues": [{"id": "ISS-1", "severity": "high", "requirement": bad_req, "text": "x", "needs_human": True}]}),
+            ("find_fix", {"summary": "문제 있음.", "needs_human": False, "questions": [],
+                          "issues": [{"id": "ISS-1", "severity": "high", "requirement": bad_req, "text": "x", "status": "open"}]}),
         ]:
             with pytest.raises(ValueError, match="Schema validation failed"):
                 validate_node_result(node, payload)
@@ -325,46 +332,76 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
     data, err = load_and_validate_result("outline", res_file, worktree=wt, project="demo")
     assert data is None and err is not None and "outside allowed directory" in err
 
-    # detail may write spec/features/*.md only (never index.md or ontology.md).
-    res_file.write_text(json.dumps({
-        "summary": "기능 상세를 작성했습니다.",
-        "files": ["demo/spec/features/search.md", "demo/spec/features/auth.md"],
-        "needs_human": False,
-        "questions": [],
-        "outline_proposals": [],
-    }), encoding="utf-8")
-    data, err = load_and_validate_result("detail", res_file, worktree=wt, project="demo")
-    assert err is None and data is not None
-
-    for forbidden in ("demo/spec/index.md", "demo/spec/ontology.md", "demo/questions/Q-1.md"):
+    # Per-feature nodes run in their own working folder: they declare no files, the commit
+    # Activity decides what changed.
+    for node in ("detail", "find_fix", "fix"):
+        assert "files" not in NODE_SCHEMAS[node]["properties"]
         res_file.write_text(json.dumps({
-            "summary": "금지된 파일을 적었습니다.",
-            "files": [forbidden],
+            "summary": "범위를 선언했습니다.",
+            "files": ["demo/spec/features/search.md"],
+            "issues": [],
             "needs_human": False,
             "questions": [],
             "outline_proposals": [],
         }), encoding="utf-8")
-        data, err = load_and_validate_result("detail", res_file, worktree=wt, project="demo")
-        assert data is None and err is not None and "spec/features/*.md" in err
+        data, err = load_and_validate_result(node, res_file, worktree=wt, project="demo")
+        assert data is None and err is not None and "Schema validation failed" in err
 
-    # feature_revise and fix may write ONLY their own feature file.
-    for node in ("feature_revise", "fix"):
-        res_file.write_text(json.dumps({
-            "summary": "검색 기능을 수정했습니다.",
-            "files": ["demo/spec/features/search.md"],
-            "addressed": ["ISS-1"],
-            "needs_human": False,
-            "questions": [],
-        }), encoding="utf-8")
-        data, err = load_and_validate_result(node, res_file, worktree=wt, project="demo", feature="search")
-        assert err is None and data is not None
 
-        res_file.write_text(json.dumps({
-            "summary": "다른 기능을 수정했습니다.",
-            "files": ["demo/spec/features/auth.md"],
-            "addressed": ["ISS-1"],
-            "needs_human": False,
-            "questions": [],
-        }), encoding="utf-8")
-        data, err = load_and_validate_result(node, res_file, worktree=wt, project="demo", feature="search")
-        assert data is None and err is not None and "demo/spec/features/search.md" in err
+def _review(verdict: str, findings: list[dict], **extra: object) -> dict:
+    return {"summary": "검토 결과입니다.", "verdict": verdict, "findings": findings,
+            "needs_human": False, "questions": [], **extra}
+
+
+def test_feature_review_findings_carry_optional_judgment_aids_and_stay_consistent() -> None:
+    rich = {
+        "severity": "medium", "requirement": "REQ-100", "text": "빈 검색어 기준이 없다.",
+        "kind": "unresolved", "evidence": ["work/search.md:12"], "expected": "빈 목록을 돌려준다.",
+        "replacement": "빈 검색어는 빈 목록을 돌려준다.",
+    }
+    assert validate_node_result("feature_review", _review("fail", [rich]))["findings"][0]["kind"] == "unresolved"
+    # The build review finding schema is untouched.
+    from productforge.schemas import _FINDING_SCHEMA
+    assert set(_FINDING_SCHEMA["properties"]) == {"severity", "requirement", "text"}
+    with pytest.raises(ValueError, match="Schema validation failed"):
+        validate_node_result("feature_review", _review("fail", [{**rich, "kind": "style"}]))
+    # pass only without high/medium findings; low never fails a review.
+    low = {"severity": "low", "requirement": "REQ-100", "text": "문장이 길다."}
+    assert validate_node_result("feature_review", _review("pass", [low]))["verdict"] == "pass"
+    for severity in ("high", "medium"):
+        with pytest.raises(ValueError, match="verdict pass"):
+            validate_node_result("feature_review", _review("pass", [{**low, "severity": severity}]))
+    with pytest.raises(ValueError, match="at least one finding"):
+        validate_node_result("feature_review", _review("fail", []))
+    with pytest.raises(ValueError, match="preexisting_high"):
+        validate_node_result("feature_review", _review("fail", [{**low, "kind": "preexisting_high"}]))
+    high = {**low, "severity": "high", "kind": "preexisting_high"}
+    assert validate_node_result("feature_review", _review("fail", [high]))["findings"] == [high]
+
+
+def test_find_fix_issue_ids_are_unique_and_status_is_required() -> None:
+    issue = {"id": "ISS-1", "severity": "medium", "requirement": "none", "text": "x", "status": "open"}
+    base = {"summary": "점검했습니다.", "needs_human": False, "questions": []}
+    with pytest.raises(ValueError, match="unique"):
+        validate_node_result("find_fix", {**base, "issues": [issue, dict(issue)]})
+    with pytest.raises(ValueError, match="Schema validation failed"):
+        validate_node_result("find_fix", {**base, "issues": [{k: v for k, v in issue.items() if k != "status"}]})
+    with pytest.raises(ValueError, match="Schema validation failed"):
+        validate_node_result("find_fix", {**base, "issues": [{**issue, "status": "wontfix"}]})
+    for removed in ("feature_issues", "feature_revise"):
+        assert removed not in NODE_SCHEMAS
+
+
+def test_detail_adjustment_and_findings_status_enums() -> None:
+    base = {"summary": "작성했습니다.", "needs_human": False, "questions": [], "outline_proposals": []}
+    for status in ("applied", "not_needed", "not_applied"):
+        validate_node_result("detail", {**base, "adjustments": [{"directive": "D-3/D1", "status": status, "reason": "사유"}]})
+    for bad in ({"directive": "D-3", "status": "applied", "reason": "x"},
+                {"directive": "D-3/D1", "status": "done", "reason": "x"},
+                {"directive": "D-3/D1", "status": "applied", "reason": ""}):
+        with pytest.raises(ValueError, match="Schema validation failed"):
+            validate_node_result("detail", {**base, "adjustments": [bad]})
+    for status in ("applied", "already_resolved", "obsolete", "deferred"):
+        validate_node_result("detail", {**base, "findings_status": [{"requirement": "REQ-1", "status": status, "note": ""}]})
+    with pytest.raises(ValueError, match="Schema validation failed"):
+        validate_node_result("detail", {**base, "findings_status": [{"requirement": "REQ-1", "status": "fixed", "note": ""}]})

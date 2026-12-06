@@ -16,8 +16,7 @@ def test_owner_assignment_is_registered() -> None:
     reg = ex.load_registry()
     expected = {
         "spec_draft_full": ["antigravity:neon:xhigh"],
-        "spec_draft_detail": ["antigravity:neon:medium"],
-        "spec_issue_finder": ["pi:gpt-6.2-sol:high"],
+        "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
         "spec_issue_review": ["claude:sonnet-5.5:high"],
         "spec_macro_review": ["claude:opus-5.5:high"],
         "build_light": ["antigravity:hydrogen:high"],
@@ -28,6 +27,7 @@ def test_owner_assignment_is_registered() -> None:
     }
     assert {name: [e.ref for e in role.executors] for name, role in reg.roles.items()} == expected
     assert "dialogue" not in reg.roles
+    assert "spec_draft_detail" not in reg.roles and "spec_issue_finder" not in reg.roles
     assert not (reg.skills_root / "pf-dialogue").exists()
     assert all("pf-dialogue" not in role.use and "pf-dialogue" not in role.deny for role in reg.roles.values())
     assert {name for name, role in reg.roles.items() if role.dispatch} == {
@@ -38,11 +38,11 @@ def test_owner_assignment_is_registered() -> None:
 
 
 def test_argv_per_harness(tmp_path: Path) -> None:
-    pi = ex.resolve("spec_issue_finder", root=tmp_path)
+    pi = ex.resolve("spec_feature_fixer", root=tmp_path)
     assert pi.argv == (
         "pi", "--agent-dir", str(tmp_path / "Runtimes/productforge/harness/pi"), "--no-skills",
-        "--no-prompt-templates", "--no-extensions", "--append-system-prompt",
-        str(tmp_path / "Runtimes/productforge/harness/briefs/spec_issue_finder.md"),
+        "--no-prompt-templates", "--no-extensions", "--no-context-files", "--append-system-prompt",
+        str(tmp_path / "Runtimes/productforge/harness/briefs/spec_feature_fixer.md"),
         "--model", "openai-codex/gpt-6.2-sol", "--thinking", "high",
     )
     review = ex.resolve("build_review_light", root=tmp_path)
@@ -96,7 +96,7 @@ def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
     assert "excludeDefaultComponents: true" in agent_text
     assert "# ProductForge role `build_light`" in agent_text
 
-    pi = ex.resolve("spec_issue_finder", registry=reg, root=tmp_path)
+    pi = ex.resolve("spec_feature_fixer", registry=reg, root=tmp_path)
     target = tmp_path / "auth.json"
     target.write_text("{}")
     pi = ex.Launch(pi.role, pi.executor, pi.argv, pi.files, ((pi.links[0][0], target),))
@@ -192,3 +192,41 @@ def test_task_reviewer_follows_task_difficulty() -> None:
     for role in ("build_light", "build_standard"):
         assert task_reviewer({"executor": role}) == "build_review_light"
     assert {task_reviewer({"executor": r}) for r in reg.roles if reg.roles[r].dispatch} <= set(reg.roles)
+
+
+def test_provider_slots_are_registered() -> None:
+    reg = ex.load_registry()
+    assert {name: h.max_panes for name, h in reg.harnesses.items()} == {"antigravity": 4, "pi": 8, "claude": 8}
+    assert "--no-context-files" in reg.harnesses["pi"].argv
+    # the build roles are untouched by the spec role changes
+    assert reg.roles["build_standard"].executors[0].ref == "antigravity:neon:medium"
+    assert reg.roles["spec_feature_fixer"].use == ("pf-worker", "pf-spec-issues")
+    assert reg.roles["spec_draft_full"].executors[0].ref == "antigravity:neon:xhigh"
+
+
+def test_every_launch_uses_the_plain_harness_files_and_links(tmp_path: Path) -> None:
+    """Spec and BUILD roles resolve alike: usual home, brief under Runtimes, no extra files."""
+    plain = ex.resolve("spec_issue_review", root=tmp_path)
+    assert plain.harness == "claude" and plain.max_panes == 8
+    assert {path for path, _, _ in plain.files} == {tmp_path / "Runtimes/productforge/harness/briefs/spec_issue_review.md"}
+    assert plain.links == ()
+    pi = ex.resolve("spec_feature_fixer", root=tmp_path)
+    assert pi.argv[pi.argv.index("--agent-dir") + 1] == str(tmp_path / "Runtimes/productforge/harness/pi")
+    assert pi.links and pi.links[0][1] == Path.home() / ".pi/agent/auth.json"
+    agy = ex.resolve("spec_draft_full", root=tmp_path)
+    assert {path for path, _, _ in agy.files} == {
+        tmp_path / "Runtimes/productforge/harness/briefs/spec_draft_full.md",
+        Path.home() / ".gemini/config/agents/pf-spec-draft-full.md",
+    }
+
+
+@pytest.mark.parametrize("mutate,message", [
+    (lambda r: r["harnesses"]["pi"].update(max_panes=-1), "max_panes"),
+    (lambda r: r["harnesses"]["pi"].update(max_panes="8"), "max_panes"),
+])
+def test_invalid_slot_limits_are_refused(tmp_path: Path, mutate, message: str) -> None:
+    op, raw = _copy_registry(tmp_path)
+    mutate(raw)
+    _write(op, raw)
+    with pytest.raises(ex.RegistryError, match=message):
+        ex.load_registry(op_root=op)

@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_v2_activities.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>33dd3be7d09f53a751df2686ce820c702770c43d70f4d7874058d57b45a5f396</code></p><pre><code>&quot;&quot;&quot;Temporal Activity implementations for ProductForge revision 2 SPEC workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>f86f87698594c9ab9db64d9c2aa5da435ef440f826601a41aae6514c15a21d45</code></p><pre><code>&quot;&quot;&quot;Temporal Activity implementations for ProductForge revision 2 SPEC workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from typing import Any
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from productforge import source_pin, spec_scope
+from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
@@ -24,16 +26,15 @@ from productforge.git_ops import (
     abort_merge,
     ensure_task_worktree,
     head_commit,
+    merge_head,
     merge_task_branch,
+    resolve_commit,
 )
-from productforge.hc_client import HcClient, make_pane_name, run_interactive_node
-from productforge.models import SpecFeatureState
+from productforge.hc_client import HcClient, run_interactive_node
 from productforge.schemas import _validate_writer_files, schema_json
 from productforge.spec_feature_graph import (
-    CommitFeatureSpecInput,
     CommitV2RecordsInput,
     CommitV2SpecInput,
-    DetailActivityInput,
     EnsureFeatureWorktreeInput,
     IntegratedReviewActivityInput,
     MarkDirectionsInput,
@@ -55,7 +56,7 @@ _KOREAN_SUMMARY_RULE = (
 )
 
 _KOREAN_SPEC_RULE = (
-    &quot;Write all specification prose (`spec/index.md`, `spec/ontology.md`, `spec/features/*.md`) &quot;
+    &quot;Write all specification prose (`spec/index.md`, `spec/contracts.md`, `spec/ontology.md`, `spec/features/*.md`) &quot;
     &quot;in plain, friendly, easy-to-read Korean (한국어), keeping technical terms and proper nouns &quot;
     &quot;in their original form (with Korean definitions in `spec/ontology.md`). &quot;
     &quot;Keep gate markers in their exact form with Korean content: &quot;
@@ -182,6 +183,7 @@ def _format_directions_context(
     direction_ids: list[str],
     *,
     expected_kind: str,
+    expected_status: str | None = None,
 ) -&gt; str:
     if not direction_ids:
         return &quot;(none)&quot;
@@ -196,6 +198,8 @@ def _format_directions_context(
             raise ValueError(
                 f&quot;Direction {d_id!r} has kind {item.get(&#x27;kind&#x27;)!r}, expected {expected_kind!r}&quot;
             )
+        if expected_status is not None and item.get(&quot;status&quot;) != expected_status:
+            raise ValueError(f&quot;Direction {d_id!r} must be {expected_status!r}&quot;)
         directives = list(item.get(&quot;directives&quot;, []))
         lines = [
             f&quot;### {d_id} (status: {item.get(&#x27;status&#x27;)})&quot;,
@@ -386,100 +390,6 @@ async def commit_v2_spec_changes(
     }
 
 
-async def commit_feature_spec_changes(
-    worktree: str | Path,
-    project: str,
-    feature: str,
-    *,
-    node: str,
-    cycle: int,
-    round_num: int,
-    declared_files: list[str] | tuple[str, ...] = (),
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Commit `&lt;project&gt;/spec/features/&lt;fid&gt;.md` or report a scope violation without committing.&quot;&quot;&quot;
-    validate_project_id(project)
-    _validate_feature_id(feature)
-    wt = Path(worktree)
-    if not wt.is_dir():
-        raise RuntimeError(f&quot;Feature worktree does not exist: {wt}&quot;)
-
-    wt_resolved = wt.resolve()
-    allowed_path = f&quot;{project}/spec/features/{feature}.md&quot;
-
-    code, status_raw, err = await _run_git(wt, &quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;, &quot;-uall&quot;)
-    if code != 0:
-        raise RuntimeError(f&quot;git status failed in {wt}: {_decode(err)}&quot;)
-    changed_paths = _parse_porcelain_z(status_raw)
-
-    violations: set[str] = {p for p in changed_paths if p != allowed_path}
-    for raw_file in declared_files:
-        candidate = Path(raw_file)
-        resolved = (
-            candidate.resolve()
-            if candidate.is_absolute()
-            else (wt_resolved / candidate).resolve()
-        )
-        try:
-            rel = resolved.relative_to(wt_resolved).as_posix()
-        except ValueError:
-            violations.add(str(raw_file))
-            continue
-        if rel != allowed_path:
-            violations.add(rel)
-
-    if violations:
-        return {
-            &quot;committed&quot;: False,
-            &quot;scope_violation&quot;: True,
-            &quot;violating_files&quot;: sorted(violations),
-            &quot;commit&quot;: await head_commit(wt),
-            &quot;files&quot;: [],
-        }
-
-    if not changed_paths:
-        return {
-            &quot;committed&quot;: False,
-            &quot;scope_violation&quot;: False,
-            &quot;violating_files&quot;: [],
-            &quot;commit&quot;: await head_commit(wt),
-            &quot;files&quot;: [],
-        }
-
-    code, out, err = await _run_git(wt, &quot;add&quot;, &quot;--&quot;, allowed_path)
-    if code != 0:
-        raise RuntimeError(f&quot;git add failed in {wt}: {_decode(err) or _decode(out)}&quot;)
-    code, staged_raw, err = await _run_git(
-        wt, &quot;diff&quot;, &quot;--cached&quot;, &quot;--name-only&quot;, &quot;-z&quot;, &quot;--&quot;, allowed_path
-    )
-    if code != 0:
-        raise RuntimeError(f&quot;git diff --cached failed in {wt}: {_decode(err)}&quot;)
-    staged_files = sorted(
-        tok.decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
-        for tok in staged_raw.split(b&quot;\x00&quot;)
-        if tok
-    )
-    if not staged_files:
-        return {
-            &quot;committed&quot;: False,
-            &quot;scope_violation&quot;: False,
-            &quot;violating_files&quot;: [],
-            &quot;commit&quot;: await head_commit(wt),
-            &quot;files&quot;: [],
-        }
-
-    message = f&quot;spec({project}/{feature}): {node} c{cycle} r{round_num}&quot;
-    code, out, err = await _run_git(wt, &quot;commit&quot;, &quot;-m&quot;, message)
-    if code != 0:
-        raise RuntimeError(f&quot;git commit failed in {wt}: {_decode(err) or _decode(out)}&quot;)
-    return {
-        &quot;committed&quot;: True,
-        &quot;scope_violation&quot;: False,
-        &quot;violating_files&quot;: [],
-        &quot;commit&quot;: await head_commit(wt),
-        &quot;files&quot;: staged_files,
-    }
-
-
 def _is_allowed_record_path(project: str, rel_path: str) -&gt; bool:
     if rel_path == f&quot;{project}/STATUS.md&quot;:
         return True
@@ -606,118 +516,104 @@ def _existing_open_question_signatures(project_dir: Path) -&gt; dict[tuple[str, 
     return found
 
 
-def _summarize_prior_cycles(
-    all_features: list[str],
-    cycles: list[dict[str, Any]],
-    *,
-    outline_approval: str,
-    current_cycle: int,
-    current_adjustments: list[str] | tuple[str, ...] = (),
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Compute prior passed features, carried findings, and sequence budget state.
+async def _pinned_source(
+    source: dict[str, Any], *, project: str, root: Path,
+) -&gt; tuple[dict[str, Any], Path | None]:
+    try:
+        normalized = await asyncio.to_thread(source_pin.validate_source, source)
+        if not normalized:
+            return {}, None
+        snapshot = await asyncio.to_thread(
+            source_pin.ensure_source_snapshot, normalized, project=project, root=root,
+        )
+    except (ValueError, source_pin.SourceSnapshotError) as exc:
+        raise ApplicationError(str(exc), type=type(exc).__name__, non_retryable=True) from exc
+    return normalized, snapshot
 
-    Cycle budget counts cycles under the current outline approval since the last cycle
-    that consumed at least one `adjust` direction (that cycle included), bounded by any
-    prior converged cycle (impl.md section 9.2).
+
+def _source_context(source: dict[str, Any], snapshot: Path | None) -&gt; str:
+    if not snapshot:
+        return &quot;&quot;
+    return (
+        &quot;\n## Target source (pinned)\n&quot;
+        f&quot;- Read-only snapshot root: `{snapshot}`\n&quot;
+        f&quot;- Commit: `{source[&#x27;commit&#x27;]}`\n&quot;
+        f&quot;- Allowed repository-relative paths: {json.dumps(source[&#x27;paths&#x27;], ensure_ascii=False)}\n&quot;
+        &quot;- Read existing behavior only from the allowed paths within this snapshot. &quot;
+        &quot;Do not read the primary checkout, follow links outside the snapshot, or edit the snapshot. &quot;
+        &quot;Open the cited files first and look further only when necessary.\n&quot;
+    )
+
+
+_OUTLINE_AUTHORING_RULES = &quot;&quot;&quot;### A. Length targets by reading layer (editorial goals, not mechanical checks)
+- Must read — `spec/index.md`: at most 6–8k characters. Goal in 3–5 sentences; at most 7 items each in and out of scope; main flow at most 5 steps with one diagram. If there are many features, show 3–5 groups before the feature map or in scope. Use at most 7 design choices, and no identifiers other than proper names and feature IDs in the human prose.
+- Skim — `spec/contracts.md`: at most 10–15 rules and roughly 3–4k characters.
+- Skim — `spec/ontology.md`: only terms used by multiple features or liable to misreading (at most 20–25, one sentence each). Keep `## 관계` to at most 10 lines or one diagram; roughly 3k characters overall.
+- Read selectively — new or not-yet-detailed feature skeletons only: 1–2 sentences of purpose, 3–5 lines of main flow, one intent line under each REQ, no bullets under REQs, roughly 1k characters per feature and preferably at most 8 REQs. Aim for about 25k characters total for a new 16-feature project.
+- Never shrink, summarize or delete existing AC/Verify or remove bullets from an already detailed feature file. The skeleton targets do not apply to any file with existing AC or Verify.
+
+### B. Leave implementation details to Detail
+- In newly written text, apart from required document links, omit implementation file paths, versions and pins, model names, numeric defaults, exhaustive value lists, test names and existing implementation minutiae unless the owner chose the exact value in the brief, directions or an accepted ADR. Detail records these facts with sources.
+
+### C. Shared contracts
+- Keep only cross-feature rules here; put rules local to a feature in that feature&#x27;s file. Use one sentence, one owner feature and a list of related features per rule: `- **&lt;규칙 이름&gt;**: &lt;규칙 한 문장&gt;. 소유: &lt;fid&gt;. 관련: &lt;fid&gt;, &lt;fid&gt;.`
+- With absolute words such as “all”, “always”, “never” or “only”, state known exceptions or say the owning feature defines exceptions and detailed conditions. For legacy layouts apply this form to shared-contract sentences and ontology definitions written or revised in this round only. Do not rewrite untouched sentences in bulk.
+
+### D. Design choices (`## 설계 선택` in `spec/index.md`)
+- Record only non-blocking choices you made that the brief and directions did not settle: 0–7 items, each with the option chosen, the alternative, a one-line reason and the affected features. Write `없음` if there are none. Keep this rationale after approval. Return blocking ambiguities as `needs_human` with a blocking question instead.
+
+### E. Readable Korean
+- Keep tables and lists within the targets in A. Shorten by removing out-of-layer information, not by compressing conditions and exceptions into dense noun phrases.
+&quot;&quot;&quot;
+
+
+def _outline_layout_rule(project_dir: Path) -&gt; str:
+    index = _read_optional_file(project_dir / &quot;spec/index.md&quot;)
+    if re.search(r&quot;^## 공유 계약\s*$&quot;, index, re.MULTILINE) and not (project_dir / &quot;spec/contracts.md&quot;).exists():
+        return (
+            &quot;- This is a legacy outline. By default, keep `## 공유 계약` only in `spec/index.md`, &quot;
+            &quot;preserve its existing section numbers and titles, and do not create `spec/contracts.md`. &quot;
+            &quot;Migrate only when a confirmed `outline_revise` directive explicitly requests migration. &quot;
+            &quot;Then move the section with its existing numbers and titles to `spec/contracts.md`, give that &quot;
+            &quot;file a `# &lt;제목&gt;` first line, link it from `index.md`, and remove the section from `index.md`. &quot;
+            &quot;Leave old feature references to the following Detail cycle; flag in `proposals` that those &quot;
+            &quot;features will need edits and re-verification.\n&quot;
+        )
+    return (
+        &quot;- Use the split layout (also for all new projects): `spec/contracts.md` must begin with &quot;
+        &quot;`# &lt;제목&gt;` and contain a non-empty `## 공유 계약`. Link `contracts.md` from `spec/index.md`; &quot;
+        &quot;do not put a `## 공유 계약` section in `index.md`.\n&quot;
+    )
+
+
+def _last_evidence_requests(project_dir: Path) -&gt; str:
+    &quot;&quot;&quot;Evidence requests of every cycle under the latest outline approval.
+
+    The Outline round that follows those cycles is the first writer able to widen a feature&#x27;s
+    source map, so requests from an earlier cycle of the same approval must not be hidden by a
+    later cycle. Cycles under an older approval were already shown to the Outline round that
+    produced the current approval.
     &quot;&quot;&quot;
-    feature_set = set(all_features)
-    prior_same_outline = [
-        c
-        for c in sorted(cycles, key=lambda item: int(item.get(&quot;cycle&quot;, 0)))
-        if int(c.get(&quot;cycle&quot;, 0)) &lt; current_cycle
-        and str(c.get(&quot;outline_approval&quot;, &quot;&quot;)) == outline_approval
-    ]
-
-    # Active cycle sequence under this outline approval resets after a converged cycle.
-    sequence_cycles: list[dict[str, Any]] = []
-    for rec in reversed(prior_same_outline):
-        if rec.get(&quot;decision&quot;) == &quot;converged&quot;:
-            break
-        sequence_cycles.append(rec)
-    sequence_cycles.reverse()
-
-    if current_adjustments:
-        cycles_in_budget = 1
-    else:
-        budget_prior = 0
-        for rec in reversed(prior_same_outline):
-            if rec.get(&quot;decision&quot;) == &quot;converged&quot;:
-                break
-            budget_prior += 1
-            if (rec.get(&quot;inputs&quot;) or {}).get(&quot;adjustments&quot;):
-                break
-        cycles_in_budget = budget_prior + 1
-
-    # Replay per-feature pass state across prior cycles under this outline approval.
-    passed_clean: set[str] = set()
-    for rec in prior_same_outline:
-        # A Detail edit voids an earlier pass until this or a later cycle verifies it again.
-        passed_clean.difference_update((rec.get(&quot;detail&quot;) or {}).get(&quot;changed_features&quot;) or [])
-        merged_set = set(rec.get(&quot;merged&quot;) or [])
-        for fid, f_rec in (rec.get(&quot;features&quot;) or {}).items():
-            if fid not in feature_set:
-                continue
-            if f_rec.get(&quot;result&quot;) == &quot;pass&quot; and fid in merged_set:
-                passed_clean.add(fid)
-            else:
-                passed_clean.discard(fid)
-        for finding in (rec.get(&quot;integrated&quot;) or {}).get(&quot;findings&quot;) or []:
-            fid = str(finding.get(&quot;feature&quot;) or &quot;&quot;)
-            if finding.get(&quot;level&quot;) == &quot;detail&quot; and fid in feature_set:
-                passed_clean.discard(fid)
-
-    # A cycle halted in Detail verified nothing: carried findings and the progress baseline
-    # come from the last cycle that did.
-    verified_cycles = [
-        rec for rec in sequence_cycles
-        if (rec.get(&quot;integrated&quot;) or {}).get(&quot;verdict&quot;) != &quot;skipped&quot;
-    ]
-    prev_cycle = verified_cycles[-1] if verified_cycles else None
-    carried_from = f&quot;C-{prev_cycle[&#x27;cycle&#x27;]}&quot; if prev_cycle is not None else &quot;&quot;
-    carried_findings: list[dict[str, Any]] = []
-    prev_open_findings = 0
-
-    if prev_cycle is not None:
-        prev_features = prev_cycle.get(&quot;features&quot;) or {}
-        for fid in all_features:
-            f_rec = prev_features.get(fid)
-            if not isinstance(f_rec, dict):
-                continue
-            if f_rec.get(&quot;result&quot;) != &quot;pass&quot;:
-                f_findings = list(f_rec.get(&quot;findings&quot;) or [])
-                prev_open_findings += len(f_findings)
-                for item in f_findings:
-                    carried_findings.append(
-                        {
-                            &quot;level&quot;: &quot;detail&quot;,
-                            &quot;feature&quot;: fid,
-                            &quot;severity&quot;: str(item.get(&quot;severity&quot;, &quot;high&quot;)),
-                            &quot;requirement&quot;: str(item.get(&quot;requirement&quot;, fid)),
-                            &quot;text&quot;: str(item.get(&quot;text&quot;, &quot;&quot;)),
-                        }
-                    )
-        int_findings = list((prev_cycle.get(&quot;integrated&quot;) or {}).get(&quot;findings&quot;) or [])
-        prev_open_findings += len(int_findings)
-        for item in int_findings:
-            if item.get(&quot;level&quot;) == &quot;detail&quot;:
-                carried_findings.append(
-                    {
-                        &quot;level&quot;: &quot;detail&quot;,
-                        &quot;feature&quot;: str(item.get(&quot;feature&quot;, &quot;&quot;)),
-                        &quot;severity&quot;: str(item.get(&quot;severity&quot;, &quot;high&quot;)),
-                        &quot;requirement&quot;: str(item.get(&quot;requirement&quot;, &quot;&quot;)),
-                        &quot;text&quot;: str(item.get(&quot;text&quot;, &quot;&quot;)),
-                    }
-                )
-
-    return {
-        &quot;prior_passed_features&quot;: [fid for fid in all_features if fid in passed_clean],
-        &quot;has_prev_cycle&quot;: prev_cycle is not None,
-        &quot;carried_from&quot;: carried_from,
-        &quot;carried_findings&quot;: carried_findings,
-        &quot;prev_open_findings&quot;: prev_open_findings,
-        &quot;cycles_in_budget&quot;: cycles_in_budget,
-    }
+    cycles = _load_specs_module().parse_cycles(project_dir)
+    if not cycles:
+        return &quot;&quot;
+    approval = cycles[-1].get(&quot;outline_approval&quot;, &quot;&quot;)
+    requests: dict[str, list[str]] = {}
+    for record in cycles:
+        if record.get(&quot;outline_approval&quot;, &quot;&quot;) != approval:
+            continue
+        for fid, feature in (record.get(&quot;features&quot;) or {}).items():
+            for item in feature.get(&quot;evidence_requests&quot;) or []:
+                bucket = requests.setdefault(fid, [])
+                if item not in bucket:
+                    bucket.append(item)
+    if not requests:
+        return &quot;&quot;
+    return (
+        &quot;\n## Feature evidence requests recorded under the current outline approval\n&quot;
+        &quot;These are requests, not access grants. Use only the pinned source paths, if supplied.\n&quot;
+        f&quot;{json.dumps(requests, indent=2, ensure_ascii=False)}\n&quot;
+    )
 
 
 # --- Provider node implementations ---
@@ -733,9 +629,11 @@ async def run_outline(
     project = validate_project_id(params.project)
     worktree = Path(params.worktree)
     project_dir = worktree / project
+    resolved_root = repo_root() if root is None else root
+    source, snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
     brief_text = _resolve_brief_text(worktree, project, params.brief)
     directions_text = _format_directions_context(
-        project_dir, list(params.directions), expected_kind=&quot;outline_revise&quot;
+        project_dir, list(params.directions), expected_kind=&quot;outline_revise&quot;, expected_status=&quot;confirmed&quot;
     )
 
     node_name = &quot;outline&quot; if params.attempt &lt;= 1 else &quot;outline-fix&quot;
@@ -752,6 +650,10 @@ async def run_outline(
         )
 
     brief_section = brief_text if brief_text else &quot;(no brief.md; preserve and revise the existing outline)&quot;
+    sources_rule = (
+        &#x27;- In optional `&quot;sources&quot;`, report every pinned file used, grouped by feature ID, as repository-relative paths.\n&#x27;
+        if source else &quot;&quot;
+    )
 
     prompt = f&quot;&quot;&quot;# Task: Write or Revise Outline ({project}, Round {params.round}, Attempt {params.attempt})
 
@@ -761,7 +663,7 @@ You are acting as `spec_draft_full` in ProductForge&#x27;s revision 2 `SpecOutli
 - Worktree: `{worktree}`
 - Project: `{project}`
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
-- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/index.md`, `spec/ontology.md`, `spec/features/&lt;fid&gt;.md`).
+- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/index.md`, `spec/contracts.md` where applicable, `spec/ontology.md`, `spec/features/&lt;fid&gt;.md`).
 - NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
 - The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
 
@@ -772,13 +674,15 @@ You are acting as `spec_draft_full` in ProductForge&#x27;s revision 2 `SpecOutli
   - Required section `## 기능 지도` containing exactly one Markdown table with header columns `기능 | 파일 | REQ 대역 | 설명` in that exact order.
   - One row per feature: `` | `&lt;fid&gt;` | [features/&lt;fid&gt;.md](features/&lt;fid&gt;.md) | REQ-&lt;lo&gt;..REQ-&lt;hi&gt; | &lt;한 줄 설명&gt; | ``.
   - Feature IDs match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, unique; REQ bands pairwise disjoint (`1 &lt;= lo &lt;= hi`).
-  - Required section `## 공유 계약` (non-empty shared contracts: interfaces, data/state boundaries, cross-feature invariants).
-  - Link to `ontology.md` and every `features/&lt;fid&gt;.md` file with relative Markdown links. No `## REQ-` headings inside `index.md` or `ontology.md`.
-- `{project}/spec/ontology.md`:
+  - Link to `ontology.md` and every `features/&lt;fid&gt;.md` file with relative Markdown links.
+- No `## REQ-` headings inside `index.md`, `contracts.md` or `ontology.md`.
+{_outline_layout_rule(project_dir)}- `{project}/spec/ontology.md`:
   - Required non-empty sections `## 용어` and `## 관계`.
 - `{project}/spec/features/&lt;fid&gt;.md`:
-  - First line `# &lt;제목&gt;`, skeleton purpose, main flows, and AT LEAST ONE `## REQ-&lt;n&gt;: &lt;제목&gt;` heading strictly inside the feature&#x27;s assigned REQ band. (Full AC/Verify detail is written later by Detail.)
+  - First line `# &lt;제목&gt;` and AT LEAST ONE `## REQ-&lt;n&gt;: &lt;제목&gt;` heading strictly inside the feature&#x27;s assigned REQ band.
 - Cite ADRs (`ADR-&lt;n&gt;`) and questions (`Q-&lt;n&gt;`) by ID as plain text only; all relative Markdown links must stay strictly inside `spec/`.
+
+{_OUTLINE_AUTHORING_RULES}
 {failures_section}
 ## Confirmed Outline Revision Directions (report per-directive application)
 {directions_text}
@@ -788,9 +692,9 @@ You are acting as `spec_draft_full` in ProductForge&#x27;s revision 2 `SpecOutli
 
 ## Accepted Owner Decisions (binding; do not ask these again)
 {_format_decisions_context(project_dir)}
-
+{_source_context(source, snapshot)}{_last_evidence_requests(project_dir)}
 ## Deliverables
-1. Write or revise `{worktree}/{project}/spec/index.md`, `{worktree}/{project}/spec/ontology.md`, and every `{worktree}/{project}/spec/features/&lt;fid&gt;.md` skeleton cleanly.
+1. Write or revise the index, the shared contracts in the applicable layout, the ontology, and the affected feature files under `{worktree}/{project}/spec/`. Preserve existing detail.
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
 ```json
@@ -800,7 +704,7 @@ You are acting as `spec_draft_full` in ProductForge&#x27;s revision 2 `SpecOutli
 - List every written file in `&quot;files&quot;` relative to the worktree (e.g. `&quot;{project}/spec/index.md&quot;`).
 - Report each directive from the confirmed directions in `&quot;directives_applied&quot;` (`directive`, `applied`, `note`).
 - Put any non-blocking design proposals or follow-up ideas in `&quot;proposals&quot;` (empty list if none).
-- {_KOREAN_SUMMARY_RULE}
+{sources_rule}- {_KOREAN_SUMMARY_RULE}
 - Set `&quot;needs_human&quot;: false` and `&quot;questions&quot;: []` unless a genuine product ambiguity blocks outlining; if `&quot;needs_human&quot;: true`, include at least one question with `&quot;requirement&quot;` matching `REQ-&lt;n&gt;` or `&quot;none&quot;`, `&quot;blocking&quot;: true`, and `&quot;raised_by&quot;: &quot;spec_draft_full&quot;`.
 After writing the spec files and `{result_path}`, stop immediately and reply &quot;Done.&quot;.
 &quot;&quot;&quot;
@@ -816,10 +720,21 @@ After writing the spec files and `{result_path}`, stop immediately and reply &qu
         run_dir=r_dir,
         project=project,
         hc=hc,
+        slot=True,
+        slot_root=resolved_root,
     )
     _validate_writer_files(node_name, res, worktree, project)
+    sources = res.get(&quot;sources&quot;, {}) if source else {}
+    for fid, paths in sources.items():
+        _validate_feature_id(fid)
+        if (project_dir / &quot;spec/features&quot; / f&quot;{fid}.md&quot;).is_file():
+            await asyncio.to_thread(
+                source_pin.update_source_map, project, fid, source, paths,
+                updated_by=f&quot;{params.workflow_id}:{node_name}&quot;, root=resolved_root,
+            )
     return {
         &quot;files&quot;: list(res[&quot;files&quot;]),
+        &quot;sources&quot;: sources,
         &quot;summary&quot;: str(res[&quot;summary&quot;]),
         &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
         &quot;questions&quot;: _normalize_questions(res.get(&quot;questions&quot;, []), &quot;spec_draft_full&quot;),
@@ -832,543 +747,11 @@ After writing the spec files and `{result_path}`, stop immediately and reply &qu
 @activity.defn(name=&quot;v2_outline&quot;)
 async def outline_activity(params: OutlineActivityInput) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Temporal Activity entrypoint for the revision 2 outline writer.&quot;&quot;&quot;
-    return await run_outline(params)
-
-
-async def run_detail(
-    params: DetailActivityInput,
-    *,
-    hc: HcClient | None = None,
-    root: Path | None = None,
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Run one sequential batch of the Detail writer (`spec_draft_full`).&quot;&quot;&quot;
-    project = validate_project_id(params.project)
-    worktree = Path(params.worktree)
-    project_dir = worktree / project
-    specs = _load_specs_module()
-    index = specs.parse_index(project_dir)
-    features_by_id = {str(f[&quot;id&quot;]): f for f in index[&quot;features&quot;]}
-
-    batch_lines: list[str] = []
-    for fid in params.batch_features:
-        meta = features_by_id.get(fid)
-        if meta is None:
-            raise ValueError(f&quot;Unknown feature {fid!r} in index for project {project}&quot;)
-        lo, hi = meta[&quot;band&quot;]
-        batch_lines.append(
-            f&quot;- `{fid}` -&gt; `{project}/spec/features/{fid}.md` (REQ-{lo}..REQ-{hi}): {meta.get(&#x27;summary&#x27;, &#x27;&#x27;)}&quot;
-        )
-
-    adjustments_text = _format_directions_context(
-        project_dir, list(params.adjustments), expected_kind=&quot;adjust&quot;
-    )
-    carried_json = json.dumps(params.carried_findings, indent=2, ensure_ascii=False)
-    node_name = &quot;detail&quot; if params.total_batches &lt;= 1 else f&quot;detail-b{params.batch_index}&quot;
-    r_dir = state_run_dir(params.workflow_id, root=root)
-    res_dir = state_results_dir(params.workflow_id, root=root)
-    result_path = res_dir / f&quot;{node_name}_r{params.cycle}.json&quot;
-
-    brief_text = _read_optional_file(project_dir / &quot;brief.md&quot;)
-    index_text = _read_optional_file(project_dir / &quot;spec&quot; / &quot;index.md&quot;)
-    ontology_text = _read_optional_file(project_dir / &quot;spec&quot; / &quot;ontology.md&quot;)
-
-    prompt = f&quot;&quot;&quot;# Task: Write Feature Detail ({project}, Cycle {params.cycle}, Batch {params.batch_index}/{params.total_batches})
-
-You are acting as `spec_draft_full` (Detail writer) in ProductForge&#x27;s revision 2 `SpecCycleWorkflow`.
-
-## Scope and Constraints
-- Worktree: `{worktree}`
-- Project: `{project}`
-- Outline approval in force: `{params.outline_approval}`
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-- STRICT WRITE SCOPE: Edit ONLY feature files under `{worktree}/{project}/spec/features/*.md` for the assigned batch below.
-- NEVER edit `{project}/spec/index.md`, `{project}/spec/ontology.md`, `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, or `{project}/STATUS.md`.
-- If a change requires editing the feature list, REQ bands, shared contracts, `spec/index.md`, or `spec/ontology.md`, DO NOT edit those shared files — return the request in `&quot;outline_proposals&quot;`.
-- The ONLY file you may write outside `{worktree}/{project}/spec/features/*.md` is the JSON result file at `{result_path}`.
-
-## Language and Acceptance Format Rules (parsed by readiness gate)
-- {_KOREAN_SPEC_RULE}
-- Keep every requirement heading inside its feature&#x27;s REQ band as `## REQ-&lt;n&gt;: &lt;제목&gt;`.
-- Every requirement MUST have `- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;` bullets, each immediately followed by an indented `  - Verify: &lt;검증 방법&gt;` bullet (command in backticks with expected outcome, or observable behavior).
-- Never create question files; return blocking questions in JSON `&quot;questions&quot;` with `&quot;requirement&quot;` matching `REQ-&lt;n&gt;` or `&quot;none&quot;`.
-- Cite ADRs (`ADR-&lt;n&gt;`) and questions (`Q-&lt;n&gt;`) by ID as plain text only; all relative Markdown links must stay inside `spec/`.
-
-## Assigned Features in This Batch ({params.batch_index}/{params.total_batches})
-{chr(10).join(batch_lines)}
-
-## Carried Findings from Previous Cycle
-```json
-{carried_json}
-```
-
-## Queued Owner Adjustments (`adjust` directions)
-{adjustments_text}
-
-## Shared Reference (`spec/index.md`, READ-ONLY)
-{index_text}
-
-## Ontology (`spec/ontology.md`, READ-ONLY)
-{ontology_text}
-
-## Brief (READ-ONLY)
-{brief_text or &quot;(none)&quot;}
-
-## Accepted Owner Decisions (binding; do not ask these again)
-{_format_decisions_context(project_dir)}
-
-## Deliverables
-1. Detail behavior, edge cases, `AC-&lt;n&gt;-&lt;m&gt;`, and `Verify:` for the assigned feature files under `{worktree}/{project}/spec/features/*.md` (applying carried findings and queued adjustments when present).
-2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json(&quot;detail&quot;)}
-```
-
-- List every modified feature file in `&quot;files&quot;` relative to the worktree (must be `{project}/spec/features/&lt;fid&gt;.md`).
-- Put any required shared-contract/ontology/feature-map change into `&quot;outline_proposals&quot;` (empty list if none).
-- {_KOREAN_SUMMARY_RULE}
-- Set `&quot;needs_human&quot;: false` and `&quot;questions&quot;: []` unless a genuine product ambiguity blocks detailing; if `&quot;needs_human&quot;: true`, include at least one blocking question with `&quot;raised_by&quot;: &quot;spec_draft_full&quot;`.
-After writing the feature file(s) and `{result_path}`, stop immediately and reply &quot;Done.&quot;.
-&quot;&quot;&quot;
-
-    res = await run_interactive_node(
-        role=&quot;spec_draft_full&quot;,
-        node=node_name,
-        prompt=prompt,
-        result_path=result_path,
-        workflow_id=params.workflow_id,
-        round_num=params.cycle,
-        cwd=worktree,
-        run_dir=r_dir,
-        project=project,
-        hc=hc,
-    )
-    _validate_writer_files(node_name, res, worktree, project)
-    return {
-        &quot;files&quot;: list(res[&quot;files&quot;]),
-        &quot;summary&quot;: str(res[&quot;summary&quot;]),
-        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
-        &quot;questions&quot;: _normalize_questions(res.get(&quot;questions&quot;, []), &quot;spec_draft_full&quot;),
-        &quot;outline_proposals&quot;: list(res.get(&quot;outline_proposals&quot;, [])),
-        &quot;results_dir&quot;: str(res_dir),
-    }
-
-
-@activity.defn(name=&quot;v2_detail&quot;)
-async def detail_activity(params: DetailActivityInput) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Temporal Activity entrypoint for one sequential Detail batch.&quot;&quot;&quot;
-    return await run_detail(params)
-
-
-async def run_feature_issues(
-    state: SpecFeatureState,
-    *,
-    hc: HcClient | None = None,
-    root: Path | None = None,
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Inspect one feature file once via `spec_issue_finder` (pi GPT-6.2 Sol high).&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = validate_project_id(state[&quot;project&quot;])
-    feature = _validate_feature_id(state[&quot;feature&quot;])
-    worktree = Path(state[&quot;worktree&quot;])
-    r_dir = state_run_dir(wf_id, root=root)
-    res_dir = state_results_dir(wf_id, root=root)
-    result_path = res_dir / &quot;feature_issues_r1.json&quot;
-
-    carried_json = json.dumps(state.get(&quot;carried_findings&quot;, []), indent=2, ensure_ascii=False)
-    feature_rel = f&quot;{project}/spec/features/{feature}.md&quot;
-
-    prompt = f&quot;&quot;&quot;# Task: Find Feature Specification Issues ({project} / {feature}, Cycle {state[&quot;cycle&quot;]})
-
-You are acting as `spec_issue_finder` in ProductForge&#x27;s revision 2 `spec_feature` workflow.
-
-## Scope and Constraints
-- Feature worktree (READ-ONLY): `{worktree}`
-- Target feature file to inspect: `{worktree}/{feature_rel}`
-- Read-only context: `{worktree}/{project}/spec/index.md`, `{worktree}/{project}/spec/ontology.md`, `{worktree}/{project}/brief.md` (if present).
-- Do NOT edit any files in `{worktree}`. Do NOT write question files.
-- The ONLY file you may write is the JSON result file at `{result_path}`.
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-
-## Carried Findings from Previous Cycle
-```json
-{carried_json}
-```
-
-## What to Check
-- Contradictions, missing flows, ambiguous behavior, boundary/error gaps, or untestable/unverifiable `AC-&lt;n&gt;-&lt;m&gt;` / `Verify:` criteria in `{feature_rel}`.
-- Compliance with shared contracts in `spec/index.md`, terminology in `spec/ontology.md`, and this feature&#x27;s assigned REQ band.
-- {_KOREAN_SPEC_RULE} Report hard-to-read prose as low-severity findings.
-
-## Accepted Owner Decisions (binding; do not ask these again)
-{_format_decisions_context(worktree / project)}
-
-## Deliverables
-Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json(&quot;feature_issues&quot;)}
-```
-
-- Assign each issue an `&quot;id&quot;` (e.g. `&quot;ISS-1&quot;`), `&quot;severity&quot;` (`&quot;high&quot;`, `&quot;medium&quot;`, or `&quot;low&quot;`), `&quot;requirement&quot;` (`&quot;REQ-&lt;n&gt;&quot;` or `&quot;none&quot;`), `&quot;text&quot;`, and `&quot;needs_human&quot;`.
-- Set `&quot;needs_human&quot;: true` ONLY if a product decision genuinely requires human input.
-- {_KOREAN_SUMMARY_RULE}
-After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
-&quot;&quot;&quot;
-
-    res = await run_interactive_node(
-        role=&quot;spec_issue_finder&quot;,
-        node=&quot;feature_issues&quot;,
-        prompt=prompt,
-        result_path=result_path,
-        workflow_id=wf_id,
-        round_num=1,
-        cwd=worktree,
-        run_dir=r_dir,
-        project=project,
-        hc=hc,
-    )
-    issues = list(res[&quot;issues&quot;])
-    human_questions = [
-        {
-            &quot;requirement&quot;: str(item[&quot;requirement&quot;]),
-            &quot;text&quot;: str(item[&quot;text&quot;]),
-            &quot;blocking&quot;: True,
-            &quot;raised_by&quot;: &quot;spec_issue_finder&quot;,
-        }
-        for item in issues
-        if item.get(&quot;needs_human&quot;)
-    ]
-    needs_human = bool(human_questions)
-    entry = {
-        &quot;node&quot;: &quot;find_issues&quot;,
-        &quot;role&quot;: &quot;spec_issue_finder&quot;,
-        &quot;round&quot;: 1,
-        &quot;pane&quot;: make_pane_name(wf_id, &quot;feature_issues&quot;, 1),
-        &quot;attempt&quot;: _attempt(),
-        &quot;result_path&quot;: str(result_path),
-        &quot;issue_count&quot;: len(issues),
-        &quot;needs_human&quot;: needs_human,
-    }
-    return {
-        &quot;issues&quot;: issues,
-        &quot;summary&quot;: str(res[&quot;summary&quot;]),
-        &quot;needs_human&quot;: needs_human,
-        &quot;questions&quot;: [*state.get(&quot;questions&quot;, []), *human_questions],
-        &quot;results_dir&quot;: str(res_dir),
-        &quot;node_log&quot;: [*state.get(&quot;node_log&quot;, []), entry],
-    }
-
-
-async def feature_find_issues_node(state: SpecFeatureState) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `find_issues`.&quot;&quot;&quot;
-    return await run_feature_issues(state)
-
-
-async def run_feature_revise(
-    state: SpecFeatureState,
-    *,
-    hc: HcClient | None = None,
-    root: Path | None = None,
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Revise one feature file after `find_issues` using `spec_draft_detail` (Neon medium).&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = validate_project_id(state[&quot;project&quot;])
-    feature = _validate_feature_id(state[&quot;feature&quot;])
-    worktree = Path(state[&quot;worktree&quot;])
-    r_dir = state_run_dir(wf_id, root=root)
-    res_dir = state_results_dir(wf_id, root=root)
-    result_path = res_dir / &quot;feature_revise_r1.json&quot;
-
-    feature_rel = f&quot;{project}/spec/features/{feature}.md&quot;
-    issues_json = json.dumps(state.get(&quot;issues&quot;, []), indent=2, ensure_ascii=False)
-    carried_json = json.dumps(state.get(&quot;carried_findings&quot;, []), indent=2, ensure_ascii=False)
-
-    prompt = f&quot;&quot;&quot;# Task: Revise Feature Specification ({project} / {feature}, Cycle {state[&quot;cycle&quot;]})
-
-You are acting as `spec_draft_detail` revising `{worktree}/{feature_rel}` to resolve the issues found.
-
-## Scope and Constraints
-- Feature worktree: `{worktree}`
-- STRICT SINGLE-FILE WRITE SCOPE: Edit ONLY `{worktree}/{feature_rel}`.
-- Any edit to any other file in `{worktree}` (including `spec/index.md`, `spec/ontology.md`, other feature files, or `questions/`) immediately fails this feature as a scope violation!
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-- The ONLY file you may write outside `{worktree}/{feature_rel}` is the JSON result file at `{result_path}`.
-
-## Language and Acceptance Format Rules
-- {_KOREAN_SPEC_RULE}
-- Keep every `## REQ-&lt;n&gt;: &lt;제목&gt;` inside this feature&#x27;s assigned REQ band, with `- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;` and indented `  - Verify: &lt;검증 방법&gt;`.
-
-## Issues from Issue Finder
-```json
-{issues_json}
-```
-
-## Carried Findings from Previous Cycle
-```json
-{carried_json}
-```
-
-## Accepted Owner Decisions (binding; do not ask these again)
-{_format_decisions_context(worktree / project)}
-
-## Deliverables
-1. Update `{worktree}/{feature_rel}` to address all issues cleanly while staying strictly within this file.
-2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json(&quot;feature_revise&quot;)}
-```
-
-- List `[&quot;{feature_rel}&quot;]` in `&quot;files&quot;` when modified (or `[]` if no edits were needed), and list addressed issue IDs in `&quot;addressed&quot;`.
-- {_KOREAN_SUMMARY_RULE}
-- Set `&quot;needs_human&quot;: false` and `&quot;questions&quot;: []` unless human input is strictly required; if `&quot;needs_human&quot;: true`, include at least one blocking question with `&quot;raised_by&quot;: &quot;spec_draft_detail&quot;`.
-After writing `{feature_rel}` and `{result_path}`, stop immediately and reply &quot;Done.&quot;.
-&quot;&quot;&quot;
-
-    res = await run_interactive_node(
-        role=&quot;spec_draft_detail&quot;,
-        node=&quot;feature_revise&quot;,
-        prompt=prompt,
-        result_path=result_path,
-        workflow_id=wf_id,
-        round_num=1,
-        cwd=worktree,
-        run_dir=r_dir,
-        project=project,
-        hc=hc,
-    )
-    new_questions = _normalize_questions(res.get(&quot;questions&quot;, []), &quot;spec_draft_detail&quot;)
-    entry = {
-        &quot;node&quot;: &quot;revise&quot;,
-        &quot;role&quot;: &quot;spec_draft_detail&quot;,
-        &quot;round&quot;: 1,
-        &quot;pane&quot;: make_pane_name(wf_id, &quot;feature_revise&quot;, 1),
-        &quot;attempt&quot;: _attempt(),
-        &quot;result_path&quot;: str(result_path),
-        &quot;files&quot;: list(res[&quot;files&quot;]),
-        &quot;addressed&quot;: list(res[&quot;addressed&quot;]),
-        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
-    }
-    return {
-        &quot;files&quot;: list(res[&quot;files&quot;]),
-        &quot;addressed&quot;: list(res[&quot;addressed&quot;]),
-        &quot;summary&quot;: str(res[&quot;summary&quot;]),
-        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
-        &quot;questions&quot;: [*state.get(&quot;questions&quot;, []), *new_questions],
-        &quot;results_dir&quot;: str(res_dir),
-        &quot;node_log&quot;: [*state.get(&quot;node_log&quot;, []), entry],
-    }
-
-
-async def feature_revise_node(state: SpecFeatureState) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `revise`.&quot;&quot;&quot;
-    return await run_feature_revise(state)
-
-
-async def run_feature_review(
-    state: SpecFeatureState,
-    *,
-    hc: HcClient | None = None,
-    root: Path | None = None,
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Review one feature file via `spec_issue_review` (Claude Code Sonnet 5.5 high).&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = validate_project_id(state[&quot;project&quot;])
-    feature = _validate_feature_id(state[&quot;feature&quot;])
-    worktree = Path(state[&quot;worktree&quot;])
-    review_num = int(state[&quot;reviews&quot;]) + 1
-    budget = int(state[&quot;review_budget&quot;])
-    r_dir = state_run_dir(wf_id, root=root)
-    res_dir = state_results_dir(wf_id, root=root)
-    result_path = res_dir / f&quot;feature_review_r{review_num}.json&quot;
-
-    feature_rel = f&quot;{project}/spec/features/{feature}.md&quot;
-    prior_label = &quot;Issues Raised by Issue Finder&quot; if review_num == 1 else &quot;Findings from Prior Review&quot;
-    prior_items = state.get(&quot;issues&quot;, []) if review_num == 1 else state.get(&quot;findings&quot;, [])
-    prior_json = json.dumps(prior_items, indent=2, ensure_ascii=False)
-    addressed_json = json.dumps(state.get(&quot;addressed&quot;, []), indent=2, ensure_ascii=False)
-
-    prompt = f&quot;&quot;&quot;# Task: Feature Specification Review ({project} / {feature}, Review {review_num}/{budget})
-
-You are acting as `spec_issue_review` verifying `{worktree}/{feature_rel}` after edits.
-
-## Scope and Constraints
-- Feature worktree (READ-ONLY): `{worktree}`
-- Target feature file: `{worktree}/{feature_rel}`
-- Read-only context: `{worktree}/{project}/spec/index.md`, `{worktree}/{project}/spec/ontology.md`, `{worktree}/{project}/brief.md` (if present).
-- Do NOT edit any files in `{worktree}`. Do NOT write question files.
-- The ONLY file you may write is the JSON result file at `{result_path}`.
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-
-## {prior_label}
-```json
-{prior_json}
-```
-
-## Items Claimed Addressed
-```json
-{addressed_json}
-```
-
-## Review Criteria
-- Every `REQ-&lt;n&gt;` stays inside this feature&#x27;s REQ band, has complete behavior, exact `- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;`, and concrete `  - Verify: &lt;검증 방법&gt;` criteria.
-- Consistent with `spec/index.md` shared contracts and `spec/ontology.md` terms.
-- {_KOREAN_SPEC_RULE} Report hard-to-read Korean prose as `&quot;low&quot;` severity findings (do not fail review solely for readability unless meaning is ambiguous).
-
-## Accepted Owner Decisions (binding; do not ask these again)
-{_format_decisions_context(worktree / project)}
-
-## Deliverables
-Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json(&quot;feature_review&quot;)}
-```
-
-- Use `&quot;verdict&quot;: &quot;pass&quot;` ONLY when no high-severity issues remain and all requirements/AC/Verify criteria are complete and testable; otherwise use `&quot;verdict&quot;: &quot;fail&quot;` with concrete `&quot;findings&quot;`.
-- {_KOREAN_SUMMARY_RULE}
-- Set `&quot;needs_human&quot;: false` and `&quot;questions&quot;: []` unless a genuine ambiguity requires human input (if `&quot;needs_human&quot;: true`, include at least one blocking question with `&quot;raised_by&quot;: &quot;spec_issue_review&quot;`).
-After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
-&quot;&quot;&quot;
-
-    res = await run_interactive_node(
-        role=&quot;spec_issue_review&quot;,
-        node=&quot;feature_review&quot;,
-        prompt=prompt,
-        result_path=result_path,
-        workflow_id=wf_id,
-        round_num=review_num,
-        cwd=worktree,
-        run_dir=r_dir,
-        project=project,
-        hc=hc,
-    )
-    findings = list(res[&quot;findings&quot;])
-    needs_human = bool(res[&quot;needs_human&quot;])
-    new_questions = _normalize_questions(res.get(&quot;questions&quot;, []), &quot;spec_issue_review&quot;)
-    entry = {
-        &quot;node&quot;: &quot;review&quot;,
-        &quot;role&quot;: &quot;spec_issue_review&quot;,
-        &quot;round&quot;: review_num,
-        &quot;pane&quot;: make_pane_name(wf_id, &quot;feature_review&quot;, review_num),
-        &quot;attempt&quot;: _attempt(),
-        &quot;result_path&quot;: str(result_path),
-        &quot;verdict&quot;: str(res[&quot;verdict&quot;]),
-        &quot;finding_count&quot;: len(findings),
-        &quot;needs_human&quot;: needs_human,
-    }
-    return {
-        &quot;reviews&quot;: review_num,
-        &quot;verdict&quot;: str(res[&quot;verdict&quot;]),
-        &quot;findings&quot;: findings,
-        &quot;summary&quot;: str(res[&quot;summary&quot;]),
-        &quot;needs_human&quot;: needs_human,
-        &quot;questions&quot;: [*state.get(&quot;questions&quot;, []), *new_questions],
-        &quot;results_dir&quot;: str(res_dir),
-        &quot;node_log&quot;: [*state.get(&quot;node_log&quot;, []), entry],
-    }
-
-
-async def feature_review_node(state: SpecFeatureState) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `review`.&quot;&quot;&quot;
-    return await run_feature_review(state)
-
-
-async def run_feature_fix(
-    state: SpecFeatureState,
-    *,
-    hc: HcClient | None = None,
-    root: Path | None = None,
-) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Fix one feature file from Sonnet review findings only via `spec_draft_detail`.&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = validate_project_id(state[&quot;project&quot;])
-    feature = _validate_feature_id(state[&quot;feature&quot;])
-    worktree = Path(state[&quot;worktree&quot;])
-    fix_round = max(1, int(state[&quot;reviews&quot;]))
-    r_dir = state_run_dir(wf_id, root=root)
-    res_dir = state_results_dir(wf_id, root=root)
-    result_path = res_dir / f&quot;fix_r{fix_round}.json&quot;
-
-    feature_rel = f&quot;{project}/spec/features/{feature}.md&quot;
-    findings_json = json.dumps(state.get(&quot;findings&quot;, []), indent=2, ensure_ascii=False)
-
-    prompt = f&quot;&quot;&quot;# Task: Fix Feature Review Findings ({project} / {feature}, Fix {fix_round}/{state[&quot;review_budget&quot;]})
-
-You are acting as `spec_draft_detail` fixing `{worktree}/{feature_rel}` based strictly on the reviewer findings below.
-
-## Scope and Constraints
-- Feature worktree: `{worktree}`
-- STRICT SINGLE-FILE WRITE SCOPE: Edit ONLY `{worktree}/{feature_rel}`.
-- Any edit to any other file in `{worktree}` immediately fails this feature as a scope violation!
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-- The ONLY file you may write outside `{worktree}/{feature_rel}` is the JSON result file at `{result_path}`.
-
-## Language and Acceptance Format Rules
-- {_KOREAN_SPEC_RULE}
-- Keep every `## REQ-&lt;n&gt;: &lt;제목&gt;` inside this feature&#x27;s REQ band, with `- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;` and indented `  - Verify: &lt;검증 방법&gt;`.
-
-## Reviewer Findings to Fix (Sonnet findings only)
-```json
-{findings_json}
-```
-
-## Accepted Owner Decisions (binding; do not ask these again)
-{_format_decisions_context(worktree / project)}
-
-## Deliverables
-1. Update `{worktree}/{feature_rel}` to resolve every finding cleanly.
-2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json(&quot;fix&quot;)}
-```
-
-- List `[&quot;{feature_rel}&quot;]` in `&quot;files&quot;` when modified (or `[]` if no edits were needed), and list addressed requirement/finding summaries in `&quot;addressed&quot;`.
-- {_KOREAN_SUMMARY_RULE}
-- Set `&quot;needs_human&quot;: false` and `&quot;questions&quot;: []` unless human input is strictly required; if `&quot;needs_human&quot;: true`, include at least one blocking question with `&quot;raised_by&quot;: &quot;spec_draft_detail&quot;`.
-After writing `{feature_rel}` and `{result_path}`, stop immediately and reply &quot;Done.&quot;.
-&quot;&quot;&quot;
-
-    res = await run_interactive_node(
-        role=&quot;spec_draft_detail&quot;,
-        node=&quot;fix&quot;,
-        prompt=prompt,
-        result_path=result_path,
-        workflow_id=wf_id,
-        round_num=fix_round,
-        cwd=worktree,
-        run_dir=r_dir,
-        project=project,
-        hc=hc,
-    )
-    new_questions = _normalize_questions(res.get(&quot;questions&quot;, []), &quot;spec_draft_detail&quot;)
-    entry = {
-        &quot;node&quot;: &quot;fix&quot;,
-        &quot;role&quot;: &quot;spec_draft_detail&quot;,
-        &quot;round&quot;: fix_round,
-        &quot;pane&quot;: make_pane_name(wf_id, &quot;fix&quot;, fix_round),
-        &quot;attempt&quot;: _attempt(),
-        &quot;result_path&quot;: str(result_path),
-        &quot;files&quot;: list(res[&quot;files&quot;]),
-        &quot;addressed&quot;: list(res[&quot;addressed&quot;]),
-        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
-    }
-    return {
-        &quot;files&quot;: list(res[&quot;files&quot;]),
-        &quot;addressed&quot;: list(res[&quot;addressed&quot;]),
-        &quot;summary&quot;: str(res[&quot;summary&quot;]),
-        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
-        &quot;questions&quot;: [*state.get(&quot;questions&quot;, []), *new_questions],
-        &quot;results_dir&quot;: str(res_dir),
-        &quot;node_log&quot;: [*state.get(&quot;node_log&quot;, []), entry],
-    }
-
-
-async def feature_fix_node(state: SpecFeatureState) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `fix`.&quot;&quot;&quot;
-    return await run_feature_fix(state)
+    try:
+        return await run_outline(params)
+    except (ValueError, FileNotFoundError) as exc:
+        _fail_fast(exc)
+        raise  # pragma: no cover
 
 
 async def run_integrated_review(
@@ -1384,7 +767,14 @@ async def run_integrated_review(
     res_dir = state_results_dir(params.workflow_id, root=root)
     result_path = res_dir / f&quot;integrated_review_r{params.cycle}.json&quot;
 
+    resolved_root = repo_root() if root is None else root
+    source, source_snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
+    contracts_path = _load_specs_module().shared_contracts(worktree / project)[&quot;path&quot;]
+    contracts_label = (&quot;`spec/contracts.md`&quot; if contracts_path == &quot;spec/contracts.md&quot;
+                       else &quot;the legacy `## 공유 계약` section of `spec/index.md`&quot;)
+    await _assert_review_snapshot(worktree, project, params)
     feature_summary_json = json.dumps(params.feature_summary, indent=2, ensure_ascii=False)
+    pins_json = json.dumps(params.pins, indent=2, ensure_ascii=False)
     merged_text = &quot;, &quot;.join(params.merged) if params.merged else &quot;(none)&quot;
 
     prompt = f&quot;&quot;&quot;# Task: Integrated Specification Review ({project}, Cycle {params.cycle})
@@ -1393,7 +783,7 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
-- Project directory to inspect: `{worktree}/{project}/` (`brief.md`, `spec/`, `directions/`, `decisions/`, `questions/`)
+- Project directory to inspect: `{worktree}/{project}/` (`spec/` and only the brief, confirmed directions and accepted ADRs identified below)
 - Commit SHA: `{params.commit}`
 - Exact spec digest: `{params.digest}`
 - Features merged this cycle: {merged_text}
@@ -1401,17 +791,23 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 - The ONLY file you may write is the JSON result file at `{result_path}`.
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
 
+## Pinned Intent Records
+`outline_approval` identifies the owner&#x27;s approval. `outline_commit` and `outline_digest` pin the approved outline; `brief`, `directions` and `decisions` pin the exact brief, confirmed directions and accepted ADR blobs for this review. Read the corresponding files, not prior pane transcripts, summaries, or session history.
+```json
+{pins_json}
+```
+{_source_context(source, source_snapshot)}
 ## Cycle Feature Verification Summary
 ```json
 {feature_summary_json}
 ```
 
 ## What to Check
-- Intent satisfaction against `brief.md`, `spec/index.md`, `spec/ontology.md`, and confirmed directions (`directions/D-*.md`).
+- Intent satisfaction against the pinned `brief.md`, confirmed directions and accepted ADRs, `spec/index.md` (including `## 설계 선택`), {contracts_label}, and `spec/ontology.md`.
 - Cross-feature contradictions, shared-contract drift, missing cross-feature flows, and REQ/AC/Verify completeness.
 - Tag EVERY finding with `&quot;level&quot;`:
   - `&quot;detail&quot;`: fixable inside `spec/features/&lt;fid&gt;.md` in the next cycle without altering shared contracts, ontology, or feature list.
-  - `&quot;outline&quot;`: requires changing the feature list, REQ bands, shared contracts (`spec/index.md`), or `spec/ontology.md` (stops cycles for owner outline review).
+  - `&quot;outline&quot;`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or `spec/ontology.md` (stops cycles for owner outline review).
 - Tag `&quot;feature&quot;` with the affected feature ID (or `&quot;&quot;` for shared/cross-cutting outline findings).
 - {_KOREAN_SPEC_RULE} Report hard-to-read prose as `&quot;low&quot;` severity findings.
 
@@ -1428,7 +824,7 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result
 After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
 &quot;&quot;&quot;
 
-    return await run_interactive_node(
+    result = await run_interactive_node(
         role=&quot;spec_macro_review&quot;,
         node=&quot;integrated_review&quot;,
         prompt=prompt,
@@ -1440,7 +836,11 @@ After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
         project=project,
         expected_digest=params.digest,
         hc=hc,
+        slot=True,
+        slot_root=resolved_root,
     )
+    await _assert_review_snapshot(worktree, project, params)
+    return {**result, &quot;pins&quot;: params.pins}
 
 
 @activity.defn(name=&quot;v2_integrated_review&quot;)
@@ -1472,20 +872,6 @@ async def commit_v2_spec_activity(params: CommitV2SpecInput) -&gt; dict[str, Any
         round_num=params.round,
         base_commit=params.base_commit,
         previous_cycle_commit=params.previous_cycle_commit,
-    )
-
-
-@activity.defn(name=&quot;v2_commit_feature_spec&quot;)
-async def commit_feature_spec_activity(params: CommitFeatureSpecInput) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Commit one feature file in its task worktree, reporting scope violations cleanly.&quot;&quot;&quot;
-    return await commit_feature_spec_changes(
-        params.worktree,
-        params.project,
-        params.feature,
-        node=params.node,
-        cycle=params.cycle,
-        round_num=params.round,
-        declared_files=params.declared_files,
     )
 
 
@@ -1536,14 +922,104 @@ async def commit_v2_records_activity(params: CommitV2RecordsInput) -&gt; dict[st
     )
 
 
-async def prepare_spec_cycle(params: PrepareCycleInput) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Read index, prior cycles, directions, open blocking questions, and base commit.&quot;&quot;&quot;
+async def _require_clean(worktree: Path, *paths: str) -&gt; None:
+    code, raw, err = await _run_git(worktree, &quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;, &quot;-uall&quot;, &quot;--&quot;, *paths)
+    if code:
+        raise RuntimeError(f&quot;git status failed in {worktree}: {_decode(err)}&quot;)
+    if raw:
+        raise ValueError(f&quot;Pinned inputs have uncommitted changes: {_parse_porcelain_z(raw)}&quot;)
+
+
+async def _introduced_at(worktree: Path, base: str, path: str) -&gt; str:
+    code, out, err = await _run_git(worktree, &quot;log&quot;, &quot;-1&quot;, &quot;--format=%H&quot;, &quot;--diff-filter=A&quot;, base, &quot;--&quot;, path)
+    if code:
+        raise RuntimeError(f&quot;git log for {path} failed in {worktree}: {_decode(err)}&quot;)
+    return _decode(out)
+
+
+async def _git_blob(worktree: Path, commit: str, path: str) -&gt; bytes | None:
+    code, out, _ = await _run_git(worktree, &quot;cat-file&quot;, &quot;blob&quot;, f&quot;{commit}:{path}&quot;)
+    return None if code else out
+
+
+async def _blob_id(worktree: Path, commit: str, path: str) -&gt; str:
+    code, out, _ = await _run_git(worktree, &quot;rev-parse&quot;, &quot;--verify&quot;, f&quot;{commit}:{path}&quot;)
+    return &quot;&quot; if code else _decode(out)
+
+
+async def _spec_digest_at(worktree: Path, project: str, commit: str) -&gt; str:
+    prefix = f&quot;{project}/spec/&quot;
+    code, raw, err = await _run_git(worktree, &quot;ls-tree&quot;, &quot;-r&quot;, &quot;-z&quot;, commit, &quot;--&quot;, prefix)
+    if code:
+        raise RuntimeError(f&quot;git ls-tree {commit} failed in {worktree}: {_decode(err)}&quot;)
+    files = []
+    for entry in raw.split(b&quot;\x00&quot;):
+        if not entry:
+            continue
+        info, name = entry.split(b&quot;\t&quot;, 1)
+        path = name.decode(&quot;utf-8&quot;)
+        if info.split()[0] not in (b&quot;100644&quot;, b&quot;100755&quot;):
+            raise ValueError(f&quot;{path}: expected an ordinary file at outline approval&quot;)
+        data = await _git_blob(worktree, commit, path)
+        if data is None:
+            raise ValueError(f&quot;{path}: missing at outline approval&quot;)
+        files.append((path.removeprefix(prefix), data))
+    if not files:
+        raise ValueError(f&quot;No spec files at outline approval {commit}&quot;)
+    return _load_gate_module()._digest(sorted(files))
+
+
+async def _shared_at(worktree: Path, project: str, commit: str) -&gt; tuple[str, str] | None:
+    index = await _git_blob(worktree, commit, f&quot;{project}/spec/index.md&quot;)
+    contracts = await _git_blob(worktree, commit, f&quot;{project}/spec/contracts.md&quot;)
+    ontology = await _git_blob(worktree, commit, f&quot;{project}/spec/ontology.md&quot;)
+    if index is None or ontology is None:
+        return None
+    try:
+        shared = _load_specs_module().shared_contracts_from_texts(
+            index.decode(&quot;utf-8&quot;), contracts.decode(&quot;utf-8&quot;) if contracts is not None else None,
+        )
+        return shared[&quot;text&quot;], ontology.decode(&quot;utf-8&quot;)
+    except ValueError:
+        return None
+
+
+async def _assert_review_snapshot(worktree: Path, project: str, params: IntegratedReviewActivityInput) -&gt; None:
+    &quot;&quot;&quot;Check the review file view and recorded intent pins before launch and adoption.&quot;&quot;&quot;
+    try:
+        if await head_commit(worktree) != params.commit:
+            raise ValueError(&quot;Integration HEAD no longer matches the review commit&quot;)
+        actual_digest = _load_gate_module().spec_digest(worktree / project)
+        if actual_digest != params.digest:
+            raise ValueError(&quot;Integration spec digest no longer matches the review digest&quot;)
+        pins = params.pins
+        paths = {
+            f&quot;{project}/brief.md&quot;: pins[&quot;brief&quot;],
+            **{f&quot;{project}/directions/{did}.md&quot;: blob for did, blob in pins[&quot;directions&quot;].items()},
+            **{f&quot;{project}/decisions/{aid}.md&quot;: blob for aid, blob in pins[&quot;decisions&quot;].items()},
+        } if pins else {}
+        await _require_clean(worktree, f&quot;{project}/spec&quot;, *paths)
+        for path, expected in paths.items():
+            if await _blob_id(worktree, params.commit, path) != expected:
+                raise ValueError(f&quot;{path}: intent blob no longer matches the review pin&quot;)
+    except ValueError as exc:
+        _fail_fast(exc)
+
+
+async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = None) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Pin admitted inputs, carry project history, and compute ordered Detail and verify scopes.&quot;&quot;&quot;
     try:
         project = validate_project_id(params.project)
         wt = Path(params.worktree)
         if not wt.is_dir():
             raise FileNotFoundError(f&quot;Specs worktree does not exist: {wt}&quot;)
         project_dir = wt / project
+        resolved_root = repo_root() if root is None else root
+        source, _ = await _pinned_source(params.source, project=project, root=resolved_root)
+        await _require_clean(wt, *(f&quot;{project}/{name}&quot; for name in (
+            &quot;spec&quot;, &quot;brief.md&quot;, &quot;directions&quot;, &quot;decisions&quot;, &quot;questions&quot;, &quot;cycles&quot;,
+        )))
+        base_commit = await head_commit(wt)
         specs = _load_specs_module()
         index = specs.parse_index(project_dir)
         all_features = [str(f[&quot;id&quot;]) for f in index[&quot;features&quot;]]
@@ -1577,36 +1053,135 @@ async def prepare_spec_cycle(params: PrepareCycleInput) -&gt; dict[str, Any]:
             if newer_revise:
                 outline_approved = False
 
-        cycles = list(specs.parse_cycles(project_dir))
-        history_summary = _summarize_prior_cycles(
-            all_features,
-            cycles,
-            outline_approval=params.outline_approval,
-            current_cycle=params.cycle,
-            current_adjustments=list(params.adjustments),
+        queued = {d[&quot;id&quot;] for d in directions if d[&quot;kind&quot;] == &quot;adjust&quot; and d[&quot;status&quot;] == &quot;queued&quot;}
+        adjustments = list(dict.fromkeys(params.adjustments))
+        if any(did not in queued for did in adjustments):
+            raise ValueError(&quot;Cycle adjustments must name queued adjust directions&quot;)
+        cycles = [rec for rec in specs.parse_cycles(project_dir) if rec[&quot;cycle&quot;] &lt; params.cycle]
+        # A still-queued partial adjust is retried, not a new cycle-budget grant.
+        attempted = set()
+        for rec in reversed(cycles):
+            if rec[&quot;outline_approval&quot;] != params.outline_approval:
+                continue
+            if rec[&quot;decision&quot;] == &quot;converged&quot;:
+                break
+            attempted.update(rec[&quot;inputs&quot;][&quot;adjustments&quot;])
+        new_adjustments = [did for did in adjustments if did not in attempted]
+        history = spec_scope.summarize_prior_cycles(
+            all_features, cycles, outline_approval=params.outline_approval,
+            current_cycle=params.cycle, current_adjustments=new_adjustments,
         )
-        base_commit = await head_commit(wt)
-        previous = next((record for record in reversed(cycles) if record[&quot;cycle&quot;] &lt; params.cycle), None)
-        previous_cycle_commit = &quot;&quot;
-        if previous is not None:
-            previous_cycle_commit = previous.get(&quot;final_commit&quot;, &quot;&quot;)
-            if not previous_cycle_commit:
-                # Older records omit the post-merge pin. Their Git introduction contains that spec tree.
-                cycle_path = f&quot;{project}/cycles/C-{previous[&#x27;cycle&#x27;]}.md&quot;
-                code, out, err = await _run_git(
-                    wt, &quot;log&quot;, &quot;-1&quot;, &quot;--format=%H&quot;, &quot;--diff-filter=A&quot;, base_commit, &quot;--&quot;, cycle_path
-                )
-                if code != 0:
-                    raise RuntimeError(f&quot;git log for {cycle_path} failed in {wt}: {_decode(err)}&quot;)
-                previous_cycle_commit = _decode(out)
-        existing_blocking = _open_blocking_questions_on_disk(project_dir)
+
+        async def cycle_tip(record: dict[str, Any]) -&gt; str:
+            # Older records omit the post-merge pin. Their Git introduction contains that spec tree.
+            return record.get(&quot;final_commit&quot;, &quot;&quot;) or await _introduced_at(
+                wt, base_commit, f&quot;{project}/cycles/C-{record[&#x27;cycle&#x27;]}.md&quot;,
+            )
+
+        previous_tip = await cycle_tip(cycles[-1]) if cycles else &quot;&quot;
+        changed = set(await _diff_changed_features(wt, project, previous_tip, base_commit))
+        bands = {feature[&quot;id&quot;]: feature[&quot;band&quot;] for feature in index[&quot;features&quot;]}
+        questions = specs.parse_questions(project_dir)
+        decisions = [adr for adr in specs.parse_decisions(project_dir) if adr[&quot;status&quot;] == &quot;accepted&quot;]
+        answered_map, answered = spec_scope.map_answered_questions(
+            history[&quot;carry_source_questions&quot;], questions, decisions, bands,
+        )
+        detail_scope, detail_reasons = spec_scope.compute_detail_scope(
+            all_features=all_features, requested=requested_features,
+            detail_done_before=history[&quot;detail_done_before&quot;], carried_findings=history[&quot;carried_findings&quot;],
+            answered_map=answered_map, ac_gap_features=specs.feature_ac_gaps(project_dir),
+            has_adjustments=bool(adjustments),
+        )
+
+        outline_commit = await _introduced_at(wt, base_commit, f&quot;{project}/directions/{params.outline_approval}.md&quot;) if approve_rec else &quot;&quot;
+        if approve_rec and not outline_commit:
+            raise ValueError(f&quot;Cannot recover the approval commit of {params.outline_approval}&quot;)
+        pins = {
+            &quot;outline_approval&quot;: params.outline_approval,
+            &quot;outline_commit&quot;: outline_commit,
+            &quot;outline_digest&quot;: await _spec_digest_at(wt, project, outline_commit) if outline_commit else &quot;&quot;,
+            &quot;brief&quot;: await _blob_id(wt, base_commit, f&quot;{project}/brief.md&quot;),
+            &quot;directions&quot;: {
+                d[&quot;id&quot;]: await _blob_id(wt, base_commit, f&quot;{project}/directions/{d[&#x27;id&#x27;]}.md&quot;)
+                for d in directions if d[&quot;status&quot;] in (&quot;confirmed&quot;, &quot;applied&quot;) or d[&quot;id&quot;] in adjustments
+            },
+            &quot;decisions&quot;: {
+                adr[&quot;id&quot;]: await _blob_id(wt, base_commit, f&quot;{project}/decisions/{adr[&#x27;id&#x27;]}.md&quot;)
+                for adr in decisions
+            },
+        }
+        # All accepted mapped ADRs affect the basis, not just answers from the carry cycle.
+        _, mapped_adrs = spec_scope.map_answered_questions(
+            (adr[&quot;source_question&quot;] for adr in decisions), questions, decisions, bands,
+        )
+        feature_decisions: dict[str, list[str]] = {fid: [] for fid in all_features}
+        decision_blobs: dict[str, dict[str, str]] = {fid: {} for fid in all_features}
+        for answer in [*mapped_adrs, *answered]:
+            fid, adr = answer[&quot;feature&quot;], answer[&quot;adr&quot;]
+            if not fid:
+                continue
+            if adr:
+                decision_blobs[fid][adr] = pins[&quot;decisions&quot;][adr]
+            decision_id = adr or answer[&quot;question&quot;]
+            if decision_id not in feature_decisions[fid]:
+                feature_decisions[fid].append(decision_id)
+
+        current_shared = (
+            specs.shared_contracts(project_dir)[&quot;text&quot;],
+            (project_dir / &quot;spec/ontology.md&quot;).read_bytes().decode(&quot;utf-8&quot;),
+        )
+        evidence: dict[str, list[str]] = {}
+        valid_passed: list[str] = []
+        review_baselines: dict[str, str] = {}
+        shared_history: dict[str, tuple[str, str] | None] = {}
+        cycles_by_number = {rec[&quot;cycle&quot;]: rec for rec in cycles}
+        for fid in all_features:
+            text = (project_dir / &quot;spec/features&quot; / f&quot;{fid}.md&quot;).read_bytes().decode(&quot;utf-8&quot;)
+            evidence[fid] = await asyncio.to_thread(
+                source_pin.allowed_evidence, project, fid, source, feature_text=text,
+                carried_findings=history[&quot;carried_findings&quot;], root=resolved_root,
+            ) if source else []
+            prior = history[&quot;prior_pass_records&quot;].get(fid)
+            if not prior:
+                continue
+            prior_shared = None
+            if not prior[&quot;basis&quot;]:
+                tip = await cycle_tip(cycles_by_number[prior[&quot;cycle&quot;]])
+                if tip and tip not in shared_history:
+                    shared_history[tip] = await _shared_at(wt, project, tip)
+                prior_shared = shared_history.get(tip)
+            digest = spec_scope.basis_digest(
+                feature_text=text, contracts_text=current_shared[0], ontology_text=current_shared[1],
+                decisions=decision_blobs[fid], source_commit=source.get(&quot;commit&quot;, &quot;&quot;), evidence=evidence[fid],
+            )
+            if spec_scope.pass_is_valid(prior, current_basis=digest, prior_shared=prior_shared,
+                                        current_shared=current_shared):
+                valid_passed.append(fid)
+                review_baselines[fid] = prior[&quot;verified_commit&quot;]
+
         return {
+            **history,
             &quot;base_commit&quot;: base_commit,
-            &quot;previous_cycle_commit&quot;: previous_cycle_commit,
             &quot;all_features&quot;: all_features,
             &quot;outline_approved&quot;: outline_approved,
-            &quot;existing_open_blocking_questions&quot;: existing_blocking,
-            **history_summary,
+            &quot;existing_open_blocking_questions&quot;: _open_blocking_questions_on_disk(project_dir),
+            &quot;source&quot;: source,
+            &quot;pins&quot;: pins,
+            &quot;answered&quot;: answered,
+            &quot;adjustments&quot;: adjustments,
+            &quot;new_adjustments&quot;: new_adjustments,
+            &quot;changed_features&quot;: [fid for fid in all_features if fid in changed],
+            &quot;detail_scope&quot;: detail_scope,
+            &quot;detail_reasons&quot;: detail_reasons,
+            &quot;verify_scope&quot;: spec_scope.compute_verify_scope(
+                all_features=all_features, requested=requested_features, detail_scope=detail_scope,
+                changed_features=changed, carried_findings=history[&quot;carried_findings&quot;], valid_passed=valid_passed,
+            ),
+            &quot;valid_passed_features&quot;: valid_passed,
+            &quot;review_baselines&quot;: review_baselines,
+            &quot;feature_decisions&quot;: feature_decisions,
+            &quot;decision_blobs&quot;: decision_blobs,
+            &quot;evidence&quot;: evidence,
         }
     except (ValueError, KeyError, FileNotFoundError) as exc:
         _fail_fast(exc)
@@ -1639,32 +1214,55 @@ async def ensure_feature_worktree_activity(
 async def merge_passed_features_activity(
     params: MergePassedFeaturesInput,
 ) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Selectively merge passed feature branches into `&lt;project&gt;`; abort conflicts cleanly.&quot;&quot;&quot;
+    &quot;&quot;&quot;Merge exact verified SHAs in the parent&#x27;s index order; keep rejected drafts.&quot;&quot;&quot;
     project = validate_project_id(params.project)
     wt = Path(params.worktree)
     merged: list[str] = []
     conflicts: dict[str, list[str]] = {}
-
+    bases: dict[str, str] = {}
+    shared = None
     for idx, cand in enumerate(params.candidates, start=1):
-        fid = _validate_feature_id(str(cand[&quot;feature&quot;]))
-        branch = str(cand[&quot;branch&quot;])
-        _heartbeat(
-            {&quot;stage&quot;: &quot;merge&quot;, &quot;feature&quot;: fid, &quot;index&quot;: idx, &quot;total&quot;: len(params.candidates)}
-        )
+        fid = _validate_feature_id(cand[&quot;feature&quot;])
+        branch = cand[&quot;branch&quot;]
+        verified = cand.get(&quot;verified_commit&quot;, &quot;&quot;)
+        _heartbeat({&quot;stage&quot;: &quot;merge&quot;, &quot;feature&quot;: fid, &quot;index&quot;: idx, &quot;total&quot;: len(params.candidates)})
+        if not re.fullmatch(r&quot;[0-9a-f]{40}&quot;, verified):
+            conflicts[fid] = [&quot;Missing exact verified commit; refusing merge&quot;]
+            continue
+        tip = await resolve_commit(wt, f&quot;refs/heads/{branch}&quot;)
+        if tip != verified:
+            # A previous attempt may have left this candidate&#x27;s conflicted merge pending.
+            if await merge_head(wt) == verified:
+                await abort_merge(wt)
+            conflicts[fid] = [f&quot;Branch tip moved after verification: expected {verified}, found {tip or &#x27;missing&#x27;}&quot;]
+            continue
+        basis = &quot;&quot;
+        if params.base_commit:
+            if shared is None:
+                shared = await _shared_at(wt, project, params.base_commit)
+                if shared is None:
+                    raise ValueError(&quot;Unable to recover shared inputs at cycle base&quot;)
+            text = await _git_blob(wt, verified, f&quot;{project}/spec/features/{fid}.md&quot;)
+            if text is None:
+                conflicts[fid] = [&quot;Verified commit does not contain the feature file&quot;]
+                continue
+            basis = spec_scope.basis_digest(
+                feature_text=text.decode(&quot;utf-8&quot;), contracts_text=shared[0], ontology_text=shared[1],
+                decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
+                evidence=params.evidence.get(fid, []),
+            )
         msg = f&quot;spec({project}): merge {fid} c{params.cycle}&quot;
-        res = await merge_task_branch(wt, branch, message=msg)
+        # Never merge by branch name, even if its ref moves after the check above.
+        res = await merge_task_branch(wt, verified, message=msg)
         if res[&quot;merged&quot;]:
             merged.append(fid)
+            bases[fid] = basis
         else:
             conflicted_files = list(res.get(&quot;conflicted_files&quot;, []))
             await abort_merge(wt)
             conflicts[fid] = conflicted_files
 
-    return {
-        &quot;merged&quot;: merged,
-        &quot;conflicts&quot;: conflicts,
-        &quot;commit&quot;: await head_commit(wt),
-    }
+    return {&quot;merged&quot;: merged, &quot;conflicts&quot;: conflicts, &quot;bases&quot;: bases, &quot;commit&quot;: await head_commit(wt)}
 
 
 @activity.defn(name=&quot;v2_write_questions&quot;)

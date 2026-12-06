@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/schemas.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>f0ba33dbda69bb6cc92e98c4da523837b214404df8dcdaa8b596e89e8bb40d8f</code></p><pre><code>&quot;&quot;&quot;JSON schemas and validation helpers for ProductForge workflow node outputs.&quot;&quot;&quot;
+<p>SHA-256 <code>c686aa564f35b09f7430f32bda71e5d18325199a9058860da12f75f54ddcb620</code></p><pre><code>&quot;&quot;&quot;JSON schemas and validation helpers for ProductForge workflow node outputs.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -49,19 +49,6 @@ _V2_QUESTION_SCHEMA: dict[str, Any] = {
         &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
         &quot;blocking&quot;: {&quot;type&quot;: &quot;boolean&quot;},
         &quot;raised_by&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
-    },
-}
-
-_V2_ISSUE_SCHEMA: dict[str, Any] = {
-    &quot;type&quot;: &quot;object&quot;,
-    &quot;required&quot;: [&quot;id&quot;, &quot;severity&quot;, &quot;requirement&quot;, &quot;text&quot;, &quot;needs_human&quot;],
-    &quot;additionalProperties&quot;: False,
-    &quot;properties&quot;: {
-        &quot;id&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
-        &quot;severity&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;high&quot;, &quot;medium&quot;, &quot;low&quot;]},
-        &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: _V2_QUESTION_REQ_RE},
-        &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
-        &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
     },
 }
 
@@ -213,6 +200,13 @@ NODE_SCHEMAS[&quot;outline&quot;] = {
         &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
         &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
         &quot;directives_applied&quot;: _DIRECTIVES_APPLIED_SCHEMA,
+        &quot;sources&quot;: {
+            &quot;type&quot;: &quot;object&quot;,
+            &quot;propertyNames&quot;: {&quot;pattern&quot;: &quot;^[a-z][a-z0-9]*(-[a-z0-9]+)*$&quot;},
+            &quot;additionalProperties&quot;: {
+                &quot;type&quot;: &quot;array&quot;, &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+            },
+        },
         &quot;proposals&quot;: {
             &quot;type&quot;: &quot;array&quot;,
             &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
@@ -220,68 +214,132 @@ NODE_SCHEMAS[&quot;outline&quot;] = {
     },
 }
 
+# --- Per-feature loop nodes (`spec_feature` child; no `files`: the trusted
+# commit Activity decides what the node actually changed) ---
+
+_PATH_LIST_SCHEMA: dict[str, Any] = {
+    &quot;type&quot;: &quot;array&quot;,
+    &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+}
+
+# Optional on every feature node: target-source files used, and files wanted but not given.
+_SOURCE_PROPERTIES: dict[str, Any] = {
+    &quot;sources&quot;: _PATH_LIST_SCHEMA,
+    &quot;evidence_requests&quot;: _PATH_LIST_SCHEMA,
+}
+
 NODE_SCHEMAS[&quot;detail&quot;] = {
     &quot;type&quot;: &quot;object&quot;,
-    &quot;required&quot;: [
-        &quot;summary&quot;,
-        &quot;files&quot;,
-        &quot;needs_human&quot;,
-        &quot;questions&quot;,
-        &quot;outline_proposals&quot;,
-    ],
+    &quot;required&quot;: [&quot;summary&quot;, &quot;needs_human&quot;, &quot;questions&quot;, &quot;outline_proposals&quot;],
     &quot;additionalProperties&quot;: False,
     &quot;properties&quot;: {
         &quot;summary&quot;: _SUMMARY_SCHEMA,
-        &quot;files&quot;: {
-            &quot;type&quot;: &quot;array&quot;,
-            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
-        },
         &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
         &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
         &quot;outline_proposals&quot;: {
             &quot;type&quot;: &quot;array&quot;,
             &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
         },
-    },
-}
-
-NODE_SCHEMAS[&quot;feature_issues&quot;] = {
-    &quot;type&quot;: &quot;object&quot;,
-    &quot;required&quot;: [&quot;summary&quot;, &quot;issues&quot;],
-    &quot;additionalProperties&quot;: False,
-    &quot;properties&quot;: {
-        &quot;summary&quot;: _SUMMARY_SCHEMA,
-        &quot;issues&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_ISSUE_SCHEMA},
-    },
-}
-
-_FEATURE_WRITER_SCHEMA: dict[str, Any] = {
-    &quot;type&quot;: &quot;object&quot;,
-    &quot;required&quot;: [&quot;summary&quot;, &quot;files&quot;, &quot;addressed&quot;, &quot;needs_human&quot;, &quot;questions&quot;],
-    &quot;additionalProperties&quot;: False,
-    &quot;properties&quot;: {
-        &quot;summary&quot;: _SUMMARY_SCHEMA,
-        &quot;files&quot;: {
+        &quot;adjustments&quot;: {
             &quot;type&quot;: &quot;array&quot;,
-            &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+            &quot;items&quot;: {
+                &quot;type&quot;: &quot;object&quot;,
+                &quot;required&quot;: [&quot;directive&quot;, &quot;status&quot;, &quot;reason&quot;],
+                &quot;additionalProperties&quot;: False,
+                &quot;properties&quot;: {
+                    &quot;directive&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: r&quot;^D-[1-9][0-9]*/D[1-9][0-9]*$&quot;},
+                    &quot;status&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;applied&quot;, &quot;not_needed&quot;, &quot;not_applied&quot;]},
+                    &quot;reason&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: r&quot;\S&quot;},
+                },
+            },
         },
+        &quot;findings_status&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {
+                &quot;type&quot;: &quot;object&quot;,
+                &quot;required&quot;: [&quot;requirement&quot;, &quot;status&quot;, &quot;note&quot;],
+                &quot;additionalProperties&quot;: False,
+                &quot;properties&quot;: {
+                    &quot;feature&quot;: {&quot;type&quot;: &quot;string&quot;},
+                    &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;},
+                    &quot;status&quot;: {
+                        &quot;type&quot;: &quot;string&quot;,
+                        &quot;enum&quot;: [&quot;applied&quot;, &quot;already_resolved&quot;, &quot;obsolete&quot;, &quot;deferred&quot;],
+                    },
+                    &quot;note&quot;: {&quot;type&quot;: &quot;string&quot;},
+                },
+            },
+        },
+        **_SOURCE_PROPERTIES,
+    },
+}
+
+_EVIDENCE_ITEMS_SCHEMA: dict[str, Any] = {
+    &quot;type&quot;: &quot;array&quot;,
+    &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+    &quot;description&quot;: &quot;`path:line` locations, repo-relative to the pinned target source or workspace-relative.&quot;,
+}
+
+NODE_SCHEMAS[&quot;find_fix&quot;] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;summary&quot;, &quot;issues&quot;, &quot;needs_human&quot;, &quot;questions&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
+        &quot;issues&quot;: {
+            &quot;type&quot;: &quot;array&quot;,
+            &quot;items&quot;: {
+                &quot;type&quot;: &quot;object&quot;,
+                &quot;required&quot;: [&quot;id&quot;, &quot;severity&quot;, &quot;requirement&quot;, &quot;text&quot;, &quot;status&quot;],
+                &quot;additionalProperties&quot;: False,
+                &quot;properties&quot;: {
+                    &quot;id&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+                    &quot;severity&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;high&quot;, &quot;medium&quot;, &quot;low&quot;]},
+                    &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;pattern&quot;: _V2_QUESTION_REQ_RE},
+                    &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+                    &quot;status&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;fixed&quot;, &quot;open&quot;]},
+                    &quot;evidence&quot;: _EVIDENCE_ITEMS_SCHEMA,
+                },
+            },
+        },
+        &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
+        **_SOURCE_PROPERTIES,
+    },
+}
+
+NODE_SCHEMAS[&quot;fix&quot;] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;summary&quot;, &quot;needs_human&quot;, &quot;questions&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;summary&quot;: _SUMMARY_SCHEMA,
         &quot;addressed&quot;: {
             &quot;type&quot;: &quot;array&quot;,
             &quot;items&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
         },
         &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
         &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
+        **_SOURCE_PROPERTIES,
     },
 }
 
-NODE_SCHEMAS[&quot;feature_revise&quot;] = {
-    **_FEATURE_WRITER_SCHEMA,
-    &quot;properties&quot;: dict(_FEATURE_WRITER_SCHEMA[&quot;properties&quot;]),
-}
+# Feature review findings carry optional judgment aids; the build review keeps `_FINDING_SCHEMA`.
+FEATURE_FINDING_KINDS = (&quot;unresolved&quot;, &quot;regression&quot;, &quot;preexisting_high&quot;, &quot;gate&quot;)
 
-NODE_SCHEMAS[&quot;fix&quot;] = {
-    **_FEATURE_WRITER_SCHEMA,
-    &quot;properties&quot;: dict(_FEATURE_WRITER_SCHEMA[&quot;properties&quot;]),
+_FEATURE_FINDING_SCHEMA: dict[str, Any] = {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;required&quot;: [&quot;severity&quot;, &quot;requirement&quot;, &quot;text&quot;],
+    &quot;additionalProperties&quot;: False,
+    &quot;properties&quot;: {
+        &quot;severity&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;high&quot;, &quot;medium&quot;, &quot;low&quot;]},
+        &quot;requirement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        &quot;kind&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: list(FEATURE_FINDING_KINDS)},
+        &quot;evidence&quot;: _EVIDENCE_ITEMS_SCHEMA,
+        &quot;expected&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+        &quot;replacement&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;minLength&quot;: 1},
+    },
 }
 
 NODE_SCHEMAS[&quot;feature_review&quot;] = {
@@ -291,9 +349,10 @@ NODE_SCHEMAS[&quot;feature_review&quot;] = {
     &quot;properties&quot;: {
         &quot;summary&quot;: _SUMMARY_SCHEMA,
         &quot;verdict&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;enum&quot;: [&quot;pass&quot;, &quot;fail&quot;]},
-        &quot;findings&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _FINDING_SCHEMA},
+        &quot;findings&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _FEATURE_FINDING_SCHEMA},
         &quot;needs_human&quot;: {&quot;type&quot;: &quot;boolean&quot;},
         &quot;questions&quot;: {&quot;type&quot;: &quot;array&quot;, &quot;items&quot;: _V2_QUESTION_SCHEMA},
+        **_SOURCE_PROPERTIES,
     },
 }
 
@@ -365,7 +424,7 @@ def validate_node_result(
 
     # A revision 2 stop must leave an open blocking question, or the mode derived from the
     # records would start the next cycle instead of the owner interview.
-    if schema_name in (&quot;outline&quot;, &quot;detail&quot;, &quot;feature_revise&quot;, &quot;fix&quot;, &quot;feature_review&quot;) and data.get(&quot;needs_human&quot;):
+    if schema_name in (&quot;outline&quot;, &quot;detail&quot;, &quot;find_fix&quot;, &quot;fix&quot;, &quot;feature_review&quot;) and data.get(&quot;needs_human&quot;):
         questions = data[&quot;questions&quot;]
         if not questions:
             raise ValueError(
@@ -375,6 +434,24 @@ def validate_node_result(
             raise ValueError(
                 f&quot;{node}: needs_human is true, so at least one question must have blocking: true&quot;
             )
+
+    if schema_name == &quot;feature_review&quot;:
+        findings = data[&quot;findings&quot;]
+        blocking = [item for item in findings if item[&quot;severity&quot;] in (&quot;high&quot;, &quot;medium&quot;)]
+        if data[&quot;verdict&quot;] == &quot;pass&quot; and blocking:
+            raise ValueError(
+                f&quot;{node}: verdict pass is not allowed while high or medium findings remain&quot;
+            )
+        if data[&quot;verdict&quot;] == &quot;fail&quot; and not findings and not data.get(&quot;needs_human&quot;):
+            raise ValueError(f&quot;{node}: verdict fail must list at least one finding&quot;)
+        for item in findings:
+            if item.get(&quot;kind&quot;) == &quot;preexisting_high&quot; and item[&quot;severity&quot;] != &quot;high&quot;:
+                raise ValueError(f&quot;{node}: kind preexisting_high is only for high findings&quot;)
+
+    if schema_name == &quot;find_fix&quot;:
+        ids = [item[&quot;id&quot;] for item in data[&quot;issues&quot;]]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f&quot;{node}: issue ids must be unique&quot;)
 
     if schema_name in (&quot;worker&quot;, &quot;integrate&quot;, &quot;build_review&quot;, &quot;eval_review&quot;):
         if data.get(&quot;needs_spec&quot;) and not data.get(&quot;questions&quot;):
@@ -410,9 +487,7 @@ def validate_node_result(
     return data
 
 
-_WRITER_SCHEMAS = frozenset(
-    {&quot;outline&quot;, &quot;detail&quot;, &quot;feature_revise&quot;, &quot;fix&quot;}
-)
+_WRITER_SCHEMAS = frozenset({&quot;outline&quot;})
 
 
 def _validate_writer_files(
@@ -420,25 +495,20 @@ def _validate_writer_files(
     data: dict[str, Any],
     worktree: Path,
     project: str,
-    *,
-    feature: str | None = None,
 ) -&gt; None:
-    &quot;&quot;&quot;Ensure writer-declared files stay inside each node&#x27;s allowed spec scope and exist.&quot;&quot;&quot;
+    &quot;&quot;&quot;Ensure writer-declared files stay inside the outline&#x27;s allowed spec scope and exist.
+
+    Per-feature nodes run in their own working folder and declare no files: the trusted commit
+    Activity checks what they changed.
+    &quot;&quot;&quot;
     schema_name = resolve_schema_name(node)
     wt_resolved = worktree.resolve()
     spec_root = (wt_resolved / project / &quot;spec&quot;).resolve()
-    features_root = (spec_root / &quot;features&quot;).resolve()
     files = data.get(&quot;files&quot;, [])
     if schema_name == &quot;outline&quot; and not data.get(&quot;needs_human&quot;) and not files:
         raise ValueError(
             f&quot;{schema_name} must list at least one written spec file under {project}/spec/&quot;
         )
-
-    expected_feature_file: Path | None = None
-    if schema_name in (&quot;feature_revise&quot;, &quot;fix&quot;):
-        if not feature or not isinstance(feature, str):
-            raise ValueError(f&quot;{node}: feature id is required for writer scope validation&quot;)
-        expected_feature_file = (features_root / f&quot;{feature}.md&quot;).resolve()
 
     normalized: list[str] = []
     for raw_file in files:
@@ -447,24 +517,12 @@ def _validate_writer_files(
         if direct.is_symlink():
             raise ValueError(f&quot;Declared spec file must not be a symlink: {raw_file!r}&quot;)
         resolved = direct.resolve()
-        if schema_name == &quot;detail&quot;:
-            if resolved.parent != features_root or resolved.suffix != &quot;.md&quot; or resolved.name == &quot;.md&quot;:
-                raise ValueError(
-                    f&quot;Writer file {raw_file!r} is outside allowed directory {project}/spec/features/*.md&quot;
-                )
-        elif schema_name in (&quot;feature_revise&quot;, &quot;fix&quot;):
-            if resolved != expected_feature_file:
-                raise ValueError(
-                    f&quot;Writer file {raw_file!r} is outside allowed feature file &quot;
-                    f&quot;{project}/spec/features/{feature}.md&quot;
-                )
-        else:
-            try:
-                resolved.relative_to(spec_root)
-            except ValueError as exc:
-                raise ValueError(
-                    f&quot;Writer file {raw_file!r} is outside allowed directory {project}/spec/&quot;
-                ) from exc
+        try:
+            resolved.relative_to(spec_root)
+        except ValueError as exc:
+            raise ValueError(
+                f&quot;Writer file {raw_file!r} is outside allowed directory {project}/spec/&quot;
+            ) from exc
         if not resolved.is_file():
             raise ValueError(f&quot;Declared spec file does not exist: {raw_file!r}&quot;)
         if not resolved.read_text(encoding=&quot;utf-8&quot;).strip():
@@ -503,7 +561,7 @@ def load_and_validate_result(
         validated = validate_node_result(node, parsed, expected_digest=expected_digest)
         schema_name = resolve_schema_name(node)
         if schema_name in _WRITER_SCHEMAS and worktree is not None and project is not None:
-            _validate_writer_files(schema_name, validated, worktree, project, feature=feature)
+            _validate_writer_files(schema_name, validated, worktree, project)
     except ValueError as exc:
         return None, str(exc)
     return validated, None

@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/status.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>6c3f81fec896d0318731e39be32f1582a3115d40fb136f3a516f9f8d8d114bbf</code></p><pre><code>&quot;&quot;&quot;Render &lt;project&gt;/STATUS.md deterministically from Specs records (SPEC section 4).
+<p>SHA-256 <code>61249aaecb89a8ef18682a8c6c9599617a8735b1386991483bde44627d213ea0</code></p><pre><code>&quot;&quot;&quot;Render &lt;project&gt;/STATUS.md deterministically from Specs records (SPEC section 4).
 
 The output is a generated Korean summary. It depends only on the records, the
 spec/ files and the supplied source commit, observation time and PR state.
@@ -119,6 +119,7 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -&gt; list[str]:
             if result is not None:
                 outcome = f&quot;C-{cycle[&#x27;cycle&#x27;]} {specs.RESULT_LABELS[result[&#x27;result&#x27;]]}&quot;
             elif outcome is not None and feature_id in cycle[&quot;detail&quot;][&quot;changed_features&quot;]:
+                # Pre-cycle edits can invalidate verification even when Detail was skipped.
                 outcome = f&quot;C-{cycle[&#x27;cycle&#x27;]} 재검증 대기&quot;
         low, high = feature[&quot;band&quot;]
         lines.append(f&quot;| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or &#x27;아직 검증 전&#x27;} | &quot;
@@ -174,14 +175,22 @@ def _question_lines(questions: list[dict]) -&gt; list[str]:
             f&quot;{specs._inline(item[&#x27;text&#x27;])}&quot; for item in opened]
 
 
-def _adjustment_lines(mode: dict, directions: list[dict]) -&gt; list[str]:
+def _adjustment_lines(mode: dict, directions: list[dict], cycles: list[dict]) -&gt; list[str]:
     queued = [item for item in directions if item[&quot;id&quot;] in mode[&quot;queued_adjustments&quot;]]
     if not queued:
         return [&quot;대기 중인 조정이 없습니다.&quot;]
+    latest = {did: (cycle[&quot;cycle&quot;], state) for cycle in cycles
+              for did, state in cycle.get(&quot;adjustments_status&quot;, {}).items()}
+    labels = {&quot;applied&quot;: &quot;반영됨&quot;, &quot;not_needed&quot;: &quot;반영 불필요&quot;, &quot;not_applied&quot;: &quot;미반영&quot;}
     lines = []
     for item in queued:
         lines.append(f&quot;- {item[&#x27;id&#x27;]} ({item[&#x27;date&#x27;]})&quot;)
         lines.extend(f&quot;  - {specs._inline(directive)}&quot; for directive in item[&quot;directives&quot;])
+        number, state = latest.get(item[&quot;id&quot;], (None, {}))
+        if state.get(&quot;status&quot;) == &quot;queued&quot; and state[&quot;features&quot;]:
+            features = &quot;, &quot;.join(f&quot;`{fid}` {specs._inline(labels.get(value, value))}&quot;
+                                 for fid, value in sorted(state[&quot;features&quot;].items()))
+            lines.append(f&quot;  - C-{number} 기능별 반영 상태: {features}&quot;)
     return lines
 
 
@@ -249,7 +258,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
         (&quot;기능 목록&quot;, _feature_lines(project_dir, cycles)),
         (&quot;사이클 결과&quot;, _cycle_lines(cycles)),
         (&quot;열린 질문&quot;, _question_lines(questions)),
-        (&quot;대기 중인 조정&quot;, _adjustment_lines(mode, directions)),
+        (&quot;대기 중인 조정&quot;, _adjustment_lines(mode, directions, cycles)),
         (&quot;결정 기록&quot;, _decision_lines(decisions)),
         (&quot;명세 PR&quot;, _pr_lines(state, url)),
         (&quot;재개 지점&quot;, resume),

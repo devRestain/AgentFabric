@@ -1,0 +1,1406 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>src/productforge/spec_feature_nodes.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
+<h1>src/productforge/spec_feature_nodes.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>db865a978a9dbf7842a472bdbe0c8c6efa8d009f7c1ba8951f7a9b4c02d6fc52</code></p><pre><code>&quot;&quot;&quot;Provider nodes and trusted Activities of the per-feature spec loop (`spec_feature`).
+
+Every provider node (`detail`, `find_fix`, `review`, `fix`) runs through
+`run_interactive_node(..., check_files=False, slot=True)` with its own working folder
+`&lt;run_dir&gt;/workspace/&lt;node&gt;_r&lt;n&gt;/` as the pane&#x27;s cwd, which a trusted step builds from Git
+objects. The folder is a context scope (the node&#x27;s context window holds only this feature),
+not a security boundary: the prompt tells the node to stay inside it.
+
+```text
+work/&lt;fid&gt;.md     the feature file (writable for detail/find_fix/fix, read-only for review)
+ctx/              contracts.md, ontology.md, feature.json, directions.md, decisions.md,
+                  findings.json, review.diff (only what the node needs)
+source/&lt;path&gt;     the allowed evidence files at the pinned commit (only when `source` is given)
+result/           the node&#x27;s result JSON (the only other writable directory)
+```
+
+The folder holds no `index.md`, no other feature, no brief, no Git directory. After a writer node the trusted
+`v2_commit_feature_spec` Activity checks that the writable directory holds exactly
+`work/&lt;fid&gt;.md`, copies it into the child&#x27;s own feature worktree and commits it.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from temporalio import activity
+
+from productforge import executors as pf_executors
+from productforge import provider_slots as pf_slots
+from productforge import source_pin
+from productforge import specs
+from productforge.config import run_dir as state_run_dir
+from productforge.config import validate_project_id
+from productforge.git_ops import head_commit
+from productforge.hc_client import HcClient, cleanup_pane, make_pane_name, run_interactive_node
+from productforge.models import SpecFeatureState
+from productforge.schemas import load_and_validate_result, schema_json
+from productforge.spec_feature_graph import CommitFeatureSpecInput, FeatureSourceMapInput
+from productforge.spec_v2_activities import (
+    _KOREAN_SPEC_RULE,
+    _KOREAN_SUMMARY_RULE,
+    _attempt,
+    _decode,
+    _fail_fast,
+    _normalize_questions,
+    _parse_porcelain_z,
+    _run_git,
+    _validate_feature_id,
+)
+
+# Provider role of each node (names live in `config/executors.json`).
+NODE_ROLES = {
+    &quot;detail&quot;: &quot;spec_draft_full&quot;,
+    &quot;find_fix&quot;: &quot;spec_feature_fixer&quot;,
+    &quot;feature_review&quot;: &quot;spec_issue_review&quot;,
+    &quot;fix&quot;: &quot;spec_feature_fixer&quot;,
+}
+MAX_FEATURE_BYTES = 2_000_000
+DEFAULT_ISSUE_CAP = 10
+IMPROVEMENT_OPENING = &quot;이 cycle의 Detail은 과거 지적을 개선하기 위한 작업이다.&quot;
+AC_GAP_REASON = &quot;AC/Verify 보완&quot;
+_REQ_HEADING = re.compile(r&quot;^##\s+(REQ-[1-9][0-9]*)\b&quot;, re.MULTILINE)
+_DIRECTIVE_ID = re.compile(r&quot;^D-[1-9][0-9]*/D[1-9][0-9]*$&quot;)
+
+
+# --- Pure helpers -------------------------------------------------------------------------
+
+
+def apply_issue_cap(
+    issues: list[dict[str, Any]], cap: int
+) -&gt; tuple[list[dict[str, Any]], dict[str, int]]:
+    &quot;&quot;&quot;Keep every high, then mediums up to `cap` in reported order; drop lows.
+
+    A cap never hides or converts an unresolved high: highs are kept even beyond the cap.
+    Returns the kept issues (highs first, stable) and the dropped counts.
+    &quot;&quot;&quot;
+    limit = cap if isinstance(cap, int) and cap &gt; 0 else DEFAULT_ISSUE_CAP
+    highs = [item for item in issues if item.get(&quot;severity&quot;) == &quot;high&quot;]
+    mediums = [item for item in issues if item.get(&quot;severity&quot;) == &quot;medium&quot;]
+    lows = [item for item in issues if item.get(&quot;severity&quot;) == &quot;low&quot;]
+    room = max(0, limit - len(highs))
+    kept_mediums = mediums[:room]
+    dropped = {&quot;low&quot;: len(lows), &quot;medium&quot;: len(mediums) - len(kept_mediums)}
+    return [*highs, *kept_mediums], dropped
+
+
+def aggregate_adjustments(
+    directives: dict[str, list[str]],
+    reported: list[dict[str, Any]],
+) -&gt; tuple[dict[str, str], list[dict[str, str]]]:
+    &quot;&quot;&quot;Per-direction status from per-directive reports; an unreported directive is not applied.
+
+    `directives` maps each given `D-&lt;n&gt;` to its directive ids (`D-&lt;n&gt;/D&lt;k&gt;`). A direction is
+    `not_applied` when any directive is, else `applied` when any was applied, else `not_needed`.
+    &quot;&quot;&quot;
+    by_id = {str(item[&quot;directive&quot;]): item for item in reported}
+    entries: list[dict[str, str]] = []
+    statuses: dict[str, str] = {}
+    for d_id, ids in directives.items():
+        own: list[str] = []
+        for directive in ids or [f&quot;{d_id}/D1&quot;]:
+            item = by_id.get(directive)
+            if item is None:
+                entries.append(
+                    {&quot;directive&quot;: directive, &quot;status&quot;: &quot;not_applied&quot;, &quot;reason&quot;: &quot;보고하지 않았습니다.&quot;}
+                )
+                own.append(&quot;not_applied&quot;)
+            else:
+                entries.append(
+                    {
+                        &quot;directive&quot;: directive,
+                        &quot;status&quot;: str(item[&quot;status&quot;]),
+                        &quot;reason&quot;: str(item[&quot;reason&quot;]),
+                    }
+                )
+                own.append(str(item[&quot;status&quot;]))
+        if &quot;not_applied&quot; in own:
+            statuses[d_id] = &quot;not_applied&quot;
+        elif &quot;applied&quot; in own:
+            statuses[d_id] = &quot;applied&quot;
+        else:
+            statuses[d_id] = &quot;not_needed&quot;
+    return statuses, entries
+
+
+def feature_carried(findings: list[dict[str, Any]], fid: str) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;Carried findings that concern this feature (or are not tied to any feature).&quot;&quot;&quot;
+    return [
+        dict(item)
+        for item in findings
+        if not item.get(&quot;feature&quot;) or str(item.get(&quot;feature&quot;)) == fid
+    ]
+
+
+def merge_unique(*groups: list[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Concatenate string lists, dropping duplicates and empty values, keeping first order.&quot;&quot;&quot;
+    seen: dict[str, None] = {}
+    for group in groups:
+        for item in group:
+            if isinstance(item, str) and item.strip():
+                seen.setdefault(item.strip(), None)
+    return list(seen)
+
+
+def _json(value: Any) -&gt; str:
+    return json.dumps(value, indent=2, ensure_ascii=False)
+
+
+def _sha(data: bytes) -&gt; str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# --- Git object access (the workspace is built from objects, never from a working tree) --------
+
+
+async def _git_show(wt: Path, rev: str, path: str) -&gt; bytes | None:
+    code, out, _ = await _run_git(wt, &quot;show&quot;, f&quot;{rev}:{path}&quot;)
+    return out if code == 0 else None
+
+
+async def _commit_exists(wt: Path, rev: str) -&gt; bool:
+    if not rev:
+        return False
+    code, _, _ = await _run_git(wt, &quot;rev-parse&quot;, &quot;--verify&quot;, &quot;--quiet&quot;, f&quot;{rev}^{{commit}}&quot;)
+    return code == 0
+
+
+def _text(data: bytes | None) -&gt; str:
+    return &quot;&quot; if data is None else data.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;)
+
+
+@dataclass
+class FeatureContext:
+    &quot;&quot;&quot;Everything a node may see of the spec, read from Git objects.&quot;&quot;&quot;
+
+    project: str
+    fid: str
+    worktree: Path
+    head: str
+    band: tuple[int, int]
+    summary: str
+    feature_text: str
+    contracts_text: str
+    ontology_text: str
+    requirements: list[str]
+
+    @property
+    def rel(self) -&gt; str:
+        return f&quot;{self.project}/spec/features/{self.fid}.md&quot;
+
+    @property
+    def band_label(self) -&gt; str:
+        return f&quot;REQ-{self.band[0]}..REQ-{self.band[1]}&quot;
+
+
+async def load_context(state: SpecFeatureState) -&gt; FeatureContext:
+    &quot;&quot;&quot;Read the feature file at HEAD and the approved shared inputs at the base commit.&quot;&quot;&quot;
+    project = validate_project_id(state[&quot;project&quot;])
+    fid = _validate_feature_id(state[&quot;feature&quot;])
+    wt = Path(state[&quot;worktree&quot;])
+    if not wt.is_dir():
+        raise RuntimeError(f&quot;Feature worktree does not exist: {wt}&quot;)
+    base = str(state[&quot;base_commit&quot;])
+    head = await head_commit(wt)
+    index_bytes = await _git_show(wt, base, f&quot;{project}/spec/index.md&quot;)
+    if index_bytes is None:
+        raise ValueError(f&quot;{project}/spec/index.md does not exist at base commit {base[:12]}&quot;)
+    contracts_bytes = await _git_show(wt, base, f&quot;{project}/spec/contracts.md&quot;)
+    ontology_bytes = await _git_show(wt, base, f&quot;{project}/spec/ontology.md&quot;)
+    feature_bytes = await _git_show(wt, head, f&quot;{project}/spec/features/{fid}.md&quot;)
+    if feature_bytes is None:
+        raise ValueError(f&quot;{project}/spec/features/{fid}.md does not exist at {head[:12]}&quot;)
+    index_text = index_bytes.decode(&quot;utf-8&quot;)
+    parsed = specs._parse_index_text(index_text)
+    entry = next((item for item in parsed[&quot;features&quot;] if item[&quot;id&quot;] == fid), None)
+    if entry is None:
+        raise ValueError(f&quot;Feature {fid!r} is not in the feature map of {project}/spec/index.md&quot;)
+    shared = specs.shared_contracts_from_texts(
+        index_text, None if contracts_bytes is None else contracts_bytes.decode(&quot;utf-8&quot;)
+    )
+    feature_text = feature_bytes.decode(&quot;utf-8&quot;)
+    return FeatureContext(
+        project=project,
+        fid=fid,
+        worktree=wt,
+        head=head,
+        band=(int(entry[&quot;band&quot;][0]), int(entry[&quot;band&quot;][1])),
+        summary=str(entry[&quot;summary&quot;]),
+        feature_text=feature_text,
+        contracts_text=str(shared[&quot;text&quot;]),
+        ontology_text=_text(ontology_bytes),
+        requirements=list(dict.fromkeys(_REQ_HEADING.findall(feature_text))),
+    )
+
+
+def format_adjust_context(
+    project_dir: Path, direction_ids: list[str]
+) -&gt; tuple[str, dict[str, list[str]]]:
+    &quot;&quot;&quot;Adjust directions (full text) and the directive ids each must report on.&quot;&quot;&quot;
+    if not direction_ids:
+        return &quot;(none)&quot;, {}
+    all_dirs = {str(item[&quot;id&quot;]): item for item in specs.parse_directions(project_dir)}
+    sections: list[str] = []
+    directive_ids: dict[str, list[str]] = {}
+    for d_id in direction_ids:
+        item = all_dirs.get(d_id)
+        if item is None:
+            raise ValueError(f&quot;Direction {d_id!r} not found in {project_dir / &#x27;directions&#x27;}&quot;)
+        if item.get(&quot;kind&quot;) != &quot;adjust&quot;:
+            raise ValueError(f&quot;Direction {d_id!r} has kind {item.get(&#x27;kind&#x27;)!r}, expected &#x27;adjust&#x27;&quot;)
+        lines = [f&quot;### {d_id}&quot;, &quot;User words:&quot;, str(item.get(&quot;user_words&quot;, &quot;&quot;)).strip(), &quot;Directives:&quot;]
+        ids: list[str] = []
+        for idx, raw in enumerate(item.get(&quot;directives&quot;, []), start=1):
+            match = re.match(r&quot;^(D[1-9][0-9]*):\s*(.*)$&quot;, str(raw).strip())
+            label, body = (match.group(1), match.group(2).strip()) if match else (f&quot;D{idx}&quot;, str(raw))
+            ids.append(f&quot;{d_id}/{label}&quot;)
+            lines.append(f&quot;- {d_id}/{label}: {body}&quot;)
+        directive_ids[d_id] = ids
+        sections.append(&quot;\n&quot;.join(lines))
+    return &quot;\n\n&quot;.join(sections), directive_ids
+
+
+def format_decisions_context(
+    project_dir: Path, ids: list[str], band: tuple[int, int]
+) -&gt; str:
+    &quot;&quot;&quot;Mapped ADR/Q records plus accepted ADRs whose question lies in this feature&#x27;s band.&quot;&quot;&quot;
+    questions = {str(item[&quot;id&quot;]): item for item in specs.parse_questions(project_dir)}
+    decisions = {str(item[&quot;id&quot;]): item for item in specs.parse_decisions(project_dir)}
+
+    def in_band(requirement: str) -&gt; bool:
+        match = re.fullmatch(r&quot;REQ-([1-9][0-9]*)&quot;, requirement)
+        return bool(match) and band[0] &lt;= int(match.group(1)) &lt;= band[1]
+
+    wanted: list[str] = []
+    for item in ids:
+        if item not in wanted:
+            wanted.append(item)
+    for d_id, decision in decisions.items():
+        question = questions.get(str(decision[&quot;source_question&quot;]))
+        if (
+            decision[&quot;status&quot;] == &quot;accepted&quot;
+            and question is not None
+            and in_band(str(question[&quot;requirement&quot;]))
+            and d_id not in wanted
+        ):
+            wanted.append(d_id)
+    sections: list[str] = []
+    for ref in wanted:
+        if ref.startswith(&quot;ADR-&quot;):
+            decision = decisions.get(ref)
+            if decision is None or decision[&quot;status&quot;] != &quot;accepted&quot;:
+                continue
+            question = questions[str(decision[&quot;source_question&quot;])]
+            # The working folder holds no decisions/ directory: carry the record&#x27;s own text, never a pointer.
+            lines = [
+                f&quot;### {ref} (answers {question[&#x27;id&#x27;]}, {question[&#x27;requirement&#x27;]})&quot;,
+                f&quot;Question: {question[&#x27;text&#x27;]}&quot;,
+            ]
+            if question[&quot;answer&quot;]:
+                lines.append(f&quot;Owner answer: {question[&#x27;answer&#x27;]}&quot;)
+            lines += [
+                f&quot;Decision context: {decision[&#x27;context&#x27;]}&quot;,
+                f&quot;Decision: {decision[&#x27;decision&#x27;]}&quot;,
+                f&quot;Consequences: {decision[&#x27;consequences&#x27;]}&quot;,
+            ]
+            sections.append(&quot;\n&quot;.join(lines))
+        elif ref.startswith(&quot;Q-&quot;):
+            question = questions.get(ref)
+            if question is None or question[&quot;status&quot;] != &quot;answered&quot;:
+                continue
+            sections.append(
+                f&quot;### {ref} ({question[&#x27;requirement&#x27;]})\n&quot;
+                f&quot;Question: {question[&#x27;text&#x27;]}\nOwner answer: {question[&#x27;answer&#x27;]}&quot;
+            )
+    return &quot;\n\n&quot;.join(sections) or &quot;(none)&quot;
+
+
+# --- Node workspace -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NodeWorkspace:
+    &quot;&quot;&quot;Paths of one provider node&#x27;s working folder.&quot;&quot;&quot;
+
+    root: Path
+    node: str
+    round_num: int
+    pane: str
+
+    @property
+    def work_dir(self) -&gt; Path:
+        return self.root / &quot;work&quot;
+
+    @property
+    def result_path(self) -&gt; Path:
+        return self.root / &quot;result&quot; / f&quot;{self.node}_r{self.round_num}.json&quot;
+
+
+def node_workspace(
+    workflow_id: str, node: str, round_num: int, *, root: Path | None = None
+) -&gt; NodeWorkspace:
+    base = state_run_dir(workflow_id, root=root) / &quot;workspace&quot;
+    return NodeWorkspace(
+        root=base / f&quot;{node}_r{round_num}&quot;,
+        node=node,
+        round_num=round_num,
+        pane=make_pane_name(workflow_id, node, round_num),
+    )
+
+
+async def _needs_rebuild(ws: NodeWorkspace, hc: HcClient) -&gt; bool:
+    &quot;&quot;&quot;Rebuild unless a valid result is already adoptable or a live pane still uses the workspace.&quot;&quot;&quot;
+    data, _ = load_and_validate_result(ws.node, ws.result_path)
+    if data is not None:
+        return False
+    info = await hc.get(ws.pane)
+    return not (info is not None and info.get(&quot;state&quot;) == &quot;live&quot; and ws.root.is_dir())
+
+
+def _build_workspace(
+    ws: NodeWorkspace,
+    *,
+    feature_text: str,
+    fid: str,
+    files: dict[str, str],
+    with_source: bool,
+) -&gt; None:
+    if ws.root.exists():
+        shutil.rmtree(ws.root)
+    for name in (&quot;work&quot;, &quot;ctx&quot;, &quot;result&quot;):
+        (ws.root / name).mkdir(parents=True)
+    (ws.work_dir / f&quot;{fid}.md&quot;).write_text(feature_text, encoding=&quot;utf-8&quot;)
+    for rel, text in files.items():
+        (ws.root / &quot;ctx&quot; / rel).write_text(text, encoding=&quot;utf-8&quot;)
+    if with_source:
+        (ws.root / &quot;source&quot;).mkdir()
+
+
+def _source_files(ws: NodeWorkspace) -&gt; list[str]:
+    base = ws.root / &quot;source&quot;
+    if not base.is_dir():
+        return []
+    return sorted(
+        path.relative_to(base).as_posix() for path in base.rglob(&quot;*&quot;) if path.is_file()
+    )
+
+
+async def prepare_workspace(
+    ws: NodeWorkspace,
+    ctx: FeatureContext,
+    state: SpecFeatureState,
+    *,
+    files: dict[str, str],
+    hc: HcClient,
+) -&gt; list[str]:
+    &quot;&quot;&quot;Build (or keep) the node workspace and return the evidence files it holds.&quot;&quot;&quot;
+    source = dict(state.get(&quot;source&quot;) or {})
+    if await _needs_rebuild(ws, hc):
+        await asyncio.to_thread(
+            _build_workspace,
+            ws,
+            feature_text=ctx.feature_text,
+            fid=ctx.fid,
+            files=files,
+            with_source=bool(source),
+        )
+        if source:
+            try:
+                await asyncio.to_thread(
+                    source_pin.materialize_evidence,
+                    source,
+                    merge_unique(list(state.get(&quot;evidence&quot;) or [])),
+                    ws.root / &quot;source&quot;,
+                )
+            except (ValueError, source_pin.SourceSnapshotError) as exc:
+                _fail_fast(exc)
+    return await asyncio.to_thread(_source_files, ws) if source else []
+
+
+# --- Prompt building ----------------------------------------------------------------------
+
+
+def source_section(state: SpecFeatureState, ws: NodeWorkspace, evidence: list[str]) -&gt; str:
+    &quot;&quot;&quot;The &quot;Target source (pinned)&quot; prompt section; empty when no `source` is pinned.&quot;&quot;&quot;
+    source = state.get(&quot;source&quot;) or {}
+    if not source:
+        return &quot;&quot;
+    listing = &quot;\n&quot;.join(f&quot;- `{item}`&quot; for item in evidence) or &quot;(no evidence file was allowed)&quot;
+    roots = &quot;, &quot;.join(f&quot;`{item}`&quot; for item in source.get(&quot;paths&quot;, []))
+    return f&quot;&quot;&quot;## Target source (pinned)
+- Pinned commit: `{str(source.get(&#x27;commit&#x27;, &#x27;&#x27;))[:12]}`; source roots: {roots}.
+- The allowed evidence is copied read-only under `{ws.root}/source/&lt;repo-relative path&gt;`.
+- Known evidence files (read these first; no other target-source file exists for you):
+{listing}
+- Judge claims about the target&#x27;s current behavior only from these files, never from memory
+  and never from a path outside `{ws.root}/source/`. Cite `path:line` as `evidence`.
+- List every file you actually used in `&quot;sources&quot;` (repo-relative paths from the list above).
+- If the evidence is not enough, put the extra repo-relative paths you would need in
+  `&quot;evidence_requests&quot;`. A request never gives you access; keep going with what you have.
+&quot;&quot;&quot;
+
+
+def _overview(ws: NodeWorkspace, ctx: FeatureContext, *, writable: bool, ctx_files: list[str], has_source: bool) -&gt; str:
+    ctx_lines = &quot;\n&quot;.join(f&quot;- `{ws.root}/ctx/{name}`&quot; for name in ctx_files)
+    source_line = (
+        f&quot;\n- `{ws.root}/source/` target-source evidence (read-only)&quot; if has_source else &quot;&quot;
+    )
+    return f&quot;&quot;&quot;## Working folder
+Your working folder is `{ws.root}`. Read and edit only files inside this working folder. Do not
+open other features, the Specs repository, Git history or other paths; everything you need is
+here. Do not run git; do not launch subagents or extra terminals.
+- `{ws.root}/work/{ctx.fid}.md` the feature specification ({&quot;WRITABLE: the only file you may edit&quot; if writable else &quot;READ-ONLY&quot;})
+{ctx_lines}{source_line}
+- `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
+Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-&lt;n&gt;` heading of the
+file stays inside that band.&quot;&quot;&quot;
+
+
+def _language_rules() -&gt; str:
+    return f&quot;&quot;&quot;## Language and Acceptance Format Rules (parsed by the readiness gate)
+- {_KOREAN_SPEC_RULE}
+- Every requirement MUST have `- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;` bullets, each immediately followed by an
+  indented `  - Verify: &lt;검증 방법&gt;` bullet (command in backticks with expected outcome, or
+  observable behavior).
+- Cite ADRs (`ADR-&lt;n&gt;`) and questions (`Q-&lt;n&gt;`) by ID as plain text only.&quot;&quot;&quot;
+
+
+def _result_rules(ws: NodeWorkspace, node: str, summary_role: str) -&gt; str:
+    return f&quot;&quot;&quot;## Result
+Write ONLY ONE valid JSON object (no markdown fences, no commentary) to
+`{ws.result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(node)}
+```
+
+- {_KOREAN_SUMMARY_RULE}
+- Set `&quot;needs_human&quot;: false` and `&quot;questions&quot;: []` unless a genuine product ambiguity blocks
+  you; if `&quot;needs_human&quot;: true`, include at least one blocking question with
+  `&quot;raised_by&quot;: &quot;{summary_role}&quot;`.
+After writing the file(s), stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+
+
+def build_detail_prompt(
+    *,
+    ctx: FeatureContext,
+    ws: NodeWorkspace,
+    state: SpecFeatureState,
+    carried: list[dict[str, Any]],
+    adjust_text: str,
+    decisions_text: str,
+    ac_gap: bool,
+    evidence: list[str],
+    ctx_files: list[str],
+) -&gt; str:
+    reasons = [item for item in state.get(&quot;detail_reasons&quot;, []) if item]
+    reason_text = &quot;\n&quot;.join(f&quot;- {item}&quot; for item in reasons) or &quot;- (none given)&quot;
+    if state.get(&quot;first_detail&quot;):
+        task = f&quot;&quot;&quot;## Task: first Detail of this feature
+The file is an outline skeleton (REQ headings with one intent line each). Write the behavior,
+edge cases, boundary/error flows, `AC-&lt;n&gt;-&lt;m&gt;` and `Verify:` for every requirement of the
+feature, from `ctx/contracts.md`, `ctx/ontology.md`, the accepted decisions and the directions
+below. Facts about current implementation details (paths, versions, model names, default
+values, value lists, test names) belong HERE, in this feature file, with the source they come
+from — never in shared contracts, which you cannot edit anyway.&quot;&quot;&quot;
+    else:
+        primary = _json(carried) if carried else &quot;[]&quot;
+        secondary = (
+            &quot;Some `REQ-&lt;n&gt;` here lack an `AC-&lt;n&gt;-&lt;m&gt;` or a non-empty `  - Verify:`: complete them &quot;
+            &quot;(secondary work; do it without touching anything else).&quot;
+            if ac_gap
+            else &quot;(none)&quot;
+        )
+        task = f&quot;&quot;&quot;## Task: improve the file against past findings
+{IMPROVEMENT_OPENING}
+
+Why this feature is in scope:
+{reason_text}
+
+### Primary work: past findings (JSON) and decisions
+First check each finding against the CURRENT file: the outline or a merge may have changed the
+text since the finding was made. Fix only findings that are still valid, with the minimal
+change. Record every finding in `&quot;findings_status&quot;` (`applied`, `already_resolved`, `obsolete`
+or `deferred`, with a short note).
+```json
+{primary}
+```
+Accepted decisions of this feature (apply the ones the file does not yet reflect):
+{decisions_text}
+
+### Secondary work: AC/Verify gaps
+{secondary}
+
+Do NOT re-inspect, re-structure or rewrite anything that is not listed above.&quot;&quot;&quot;
+    adjust_block = (
+        f&quot;&quot;&quot;## Queued owner adjustments (`adjust` directions, apply to this feature if relevant)
+{adjust_text}
+
+Report EVERY directive above in `&quot;adjustments&quot;` with `status`: `applied` (you changed the file
+for it), `not_needed` (nothing to change here; say why) or `not_applied` (could not; say why).
+&quot;&quot;&quot;
+        if adjust_text != &quot;(none)&quot;
+        else &quot;&quot;
+    )
+    decisions_block = (
+        &quot;&quot;
+        if not state.get(&quot;first_detail&quot;)
+        else f&quot;&quot;&quot;## Accepted owner decisions (binding; do not ask these again)
+{decisions_text}
+&quot;&quot;&quot;
+    )
+    return f&quot;&quot;&quot;# Task: Feature Detail ({ctx.project} / {ctx.fid}, Cycle {state[&#x27;cycle&#x27;]})
+
+You are acting as `spec_draft_full` (Detail writer) for ONE feature in ProductForge&#x27;s
+isolated feature loop.
+
+{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get(&#x27;source&#x27;)))}
+- If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
+  write it: return it in `&quot;outline_proposals&quot;` (one sentence each).
+
+{task}
+
+{adjust_block}{decisions_block}{source_section(state, ws, evidence)}
+{_language_rules()}
+
+{_result_rules(ws, &quot;detail&quot;, &quot;spec_draft_full&quot;)}&quot;&quot;&quot;
+
+
+def build_find_fix_prompt(
+    *,
+    ctx: FeatureContext,
+    ws: NodeWorkspace,
+    state: SpecFeatureState,
+    carried: list[dict[str, Any]],
+    decisions_text: str,
+    evidence: list[str],
+    ctx_files: list[str],
+) -&gt; str:
+    cap = int(state.get(&quot;issue_cap&quot;) or DEFAULT_ISSUE_CAP)
+    return f&quot;&quot;&quot;# Task: Find and Fix Feature Issues ({ctx.project} / {ctx.fid}, Cycle {state[&#x27;cycle&#x27;]})
+
+You are acting as `spec_feature_fixer`. In this ONE call you inspect the feature file, report
+what you find, and FIX it. You are the only node that searches for new issues; later a separate
+reviewer judges your result.
+
+{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get(&#x27;source&#x27;)))}
+
+## What to check
+- Contradictions, missing flows, ambiguous behavior, boundary/error gaps, and untestable
+  `AC-&lt;n&gt;-&lt;m&gt;` / `Verify:` criteria in the feature file.
+- Compliance with `ctx/contracts.md`, the terms of `ctx/ontology.md` and this feature&#x27;s band.
+- Findings carried over from earlier cycles (JSON; check they are still valid first):
+```json
+{_json(carried)}
+```
+
+## Issue rules (the code enforces them again)
+- Report only `high` and `medium` issues. All highs are always reported; mediums fill the
+  remaining places by impact up to {cap} issues in total; lows and pure style or readability
+  remarks are dropped.
+- Do not raise again what an accepted decision already settles or what is already resolved.
+- Give each issue `id`, `severity`, `requirement` (`REQ-&lt;n&gt;` or `none`), `text`, `status` and,
+  for claims about current behavior, `evidence` (`path:line`).
+- Fix what you can with evidence IN THE SAME CALL, editing only `work/{ctx.fid}.md` with the
+  smallest change; report such an issue with `&quot;status&quot;: &quot;fixed&quot;`. Report an issue you cannot
+  or must not fix on your own as `&quot;status&quot;: &quot;open&quot;` and leave the text unchanged for it.
+- If you find NO high or medium issue, change nothing: an edit without a reported issue is
+  discarded.
+- A genuine product decision belongs to the owner: set `&quot;needs_human&quot;: true` with a blocking
+  question instead of guessing.
+
+## Accepted owner decisions (binding; do not ask these again)
+{decisions_text}
+
+{source_section(state, ws, evidence)}
+{_language_rules()}
+
+{_result_rules(ws, &quot;find_fix&quot;, &quot;spec_feature_fixer&quot;)}&quot;&quot;&quot;
+
+
+_REVIEW_FULL = &quot;&quot;&quot;## Review mode: FULL FILE
+Judge the whole file: every `REQ-&lt;n&gt;` stays in the band and has complete behavior, exact
+`- AC-&lt;n&gt;-&lt;m&gt;:` and concrete `  - Verify:` criteria, consistent with `ctx/contracts.md` and
+`ctx/ontology.md`. The listed items below are what the previous steps claim to have handled;
+verify them too.&quot;&quot;&quot;
+
+_REVIEW_DIFF = &quot;&quot;&quot;## Review mode: DIFF
+The file was already judged before. Judge ONLY:
+1. whether each enumerated item is really resolved at the place it cites;
+2. whether the changed hunks (`ctx/review.diff`, an exact `git diff` of the file; you cannot
+   run git) created new defects: a contradiction, damaged markers, a REQ outside the band, a
+   violation of `ctx/contracts.md`, or an AC that cannot be verified;
+3. the gate format of the WHOLE file, mechanically: markers, REQ band, every requirement has
+   AC and Verify;
+4. on UNCHANGED text report no new medium/low finding. The one exception is an existing defect
+   that breaks the readiness gate or a shared contract: report it as a `high` finding with
+   `&quot;kind&quot;: &quot;preexisting_high&quot;`.&quot;&quot;&quot;
+
+
+def build_review_prompt(
+    *,
+    ctx: FeatureContext,
+    ws: NodeWorkspace,
+    state: SpecFeatureState,
+    mode: str,
+    review_num: int,
+    items: list[dict[str, Any]],
+    items_label: str,
+    decisions_text: str,
+    diff_stat: str,
+    evidence: list[str],
+    ctx_files: list[str],
+) -&gt; str:
+    budget = int(state[&quot;review_budget&quot;])
+    diff_line = f&quot;\n`ctx/review.diff`: {diff_stat}\n&quot; if mode == &quot;diff&quot; else &quot;&quot;
+    return f&quot;&quot;&quot;# Task: Feature Specification Review ({ctx.project} / {ctx.fid}, Review {review_num}/{budget})
+
+You are acting as `spec_issue_review`, the INDEPENDENT judge of one feature file. You never edit
+it and never pass your own fix: the whole file is read-only for you; you write only the result.
+
+{_overview(ws, ctx, writable=False, ctx_files=ctx_files, has_source=bool(state.get(&#x27;source&#x27;)))}
+
+{_REVIEW_DIFF if mode == &quot;diff&quot; else _REVIEW_FULL}
+{diff_line}
+## {items_label}
+```json
+{_json(items)}
+```
+
+## Verdict rules
+- `&quot;verdict&quot;: &quot;pass&quot;` ONLY when no `high` and no `medium` finding remains. `low` findings
+  (readability, wording) never fail a review. Otherwise `&quot;verdict&quot;: &quot;fail&quot;` with findings.
+- Each finding: `severity`, `requirement` (`REQ-&lt;n&gt;`), `text`, and where possible `kind`
+  (`unresolved` | `regression` | `preexisting_high` | `gate`), `evidence` (`path:line` in
+  `work/{ctx.fid}.md` or the pinned source), `expected` (the behavior the spec should state) and
+  `replacement` (a replacement text a fixer may apply). Findings are the only thing the next
+  fix step sees.
+- Accepted decisions are binding; do not contradict or re-ask them:
+{decisions_text}
+
+{source_section(state, ws, evidence)}
+{_language_rules()}
+
+{_result_rules(ws, &quot;feature_review&quot;, &quot;spec_issue_review&quot;)}&quot;&quot;&quot;
+
+
+def build_fix_prompt(
+    *,
+    ctx: FeatureContext,
+    ws: NodeWorkspace,
+    state: SpecFeatureState,
+    findings: list[dict[str, Any]],
+    decisions_text: str,
+    evidence: list[str],
+    ctx_files: list[str],
+    fix_round: int,
+) -&gt; str:
+    return f&quot;&quot;&quot;# Task: Fix Review Findings ({ctx.project} / {ctx.fid}, Fix {fix_round}/{state[&#x27;review_budget&#x27;]})
+
+You are acting as `spec_feature_fixer`. Resolve ONLY the open reviewer findings below. Do not
+look for new issues, do not improve anything else, and keep every change minimal: each finding
+that carries a `replacement` may be applied as given when it is right.
+
+{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get(&#x27;source&#x27;)))}
+
+## Open reviewer findings (the only work)
+```json
+{_json(findings)}
+```
+
+## Accepted owner decisions (binding; do not ask these again)
+{decisions_text}
+
+{source_section(state, ws, evidence)}
+{_language_rules()}
+
+{_result_rules(ws, &quot;fix&quot;, &quot;spec_feature_fixer&quot;)}
+- List what you addressed in `&quot;addressed&quot;` (requirement or finding summaries).&quot;&quot;&quot;
+
+
+# --- Provider node runner -----------------------------------------------------------------
+
+
+def _node_harness(role: str) -&gt; str:
+    reg = pf_executors.load_registry()
+    return pf_executors.select(reg.roles[role]).harness
+
+
+
+# --- Review pin: a result is only adoptable for the exact inputs it was launched with ------
+
+
+def review_pin(ctx: FeatureContext, *, mode: str, diff_base: str, files: dict[str, str]) -&gt; dict[str, str]:
+    &quot;&quot;&quot;The reviewed HEAD and a digest of everything the reviewer is shown.&quot;&quot;&quot;
+    blob = json.dumps(
+        {&quot;feature&quot;: ctx.feature_text, &quot;mode&quot;: mode, &quot;diff_base&quot;: diff_base, &quot;ctx&quot;: files},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return {&quot;head&quot;: ctx.head, &quot;digest&quot;: &quot;sha256:&quot; + hashlib.sha256(blob.encode(&quot;utf-8&quot;)).hexdigest()}
+
+
+def review_pin_path(ws: NodeWorkspace) -&gt; Path:
+    &quot;&quot;&quot;Trusted record beside (never inside) the working folder.&quot;&quot;&quot;
+    return ws.root.parent / f&quot;{ws.node}_r{ws.round_num}.pin.json&quot;
+
+
+def _read_pin(path: Path) -&gt; dict[str, str] | None:
+    try:
+        data = json.loads(path.read_text(encoding=&quot;utf-8&quot;))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def bind_review_pin(ws: NodeWorkspace, pin: dict[str, str], *, harness: str, hc: HcClient, root: Path | None) -&gt; bool:
+    &quot;&quot;&quot;Record `pin` before launch; drop any result, pane or workspace left by a different pin.
+
+    Returns True when stale leftovers were discarded so the node relaunches from scratch.
+    A leftover without a pin record cannot be proven to belong to these inputs and is dropped too.
+    &quot;&quot;&quot;
+    path = review_pin_path(ws)
+    if _read_pin(path) == pin:
+        return False
+    stale = ws.root.exists() or ws.result_path.exists() or await hc.get(ws.pane) is not None
+    if stale:
+        await cleanup_pane(hc, ws.pane)
+        pf_slots.release_slot(harness, ws.pane, root=root)
+        await asyncio.to_thread(shutil.rmtree, ws.root, True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(&quot;.tmp&quot;)
+    tmp.write_text(json.dumps(pin, sort_keys=True), encoding=&quot;utf-8&quot;)
+    os.replace(tmp, path)
+    return stale
+
+
+async def _run_node(
+    state: SpecFeatureState,
+    ctx: FeatureContext,
+    ws: NodeWorkspace,
+    *,
+    node: str,
+    prompt: str,
+    hc: HcClient,
+    root: Path | None,
+) -&gt; dict[str, Any]:
+    role = NODE_ROLES[node]
+    return await run_interactive_node(
+        role=role,
+        node=node,
+        prompt=prompt,
+        result_path=ws.result_path,
+        workflow_id=state[&quot;workflow_id&quot;],
+        round_num=ws.round_num,
+        cwd=ws.root,
+        run_dir=state_run_dir(state[&quot;workflow_id&quot;], root=root),
+        project=ctx.project,
+        hc=hc,
+        check_files=False,
+        slot=True,
+        slot_root=root,
+    )
+
+
+def _log_entry(
+    state: SpecFeatureState, ws: NodeWorkspace, node: str, role: str, **extra: Any
+) -&gt; dict[str, Any]:
+    return {
+        &quot;node&quot;: node,
+        &quot;role&quot;: role,
+        &quot;round&quot;: ws.round_num,
+        &quot;pane&quot;: ws.pane,
+        &quot;attempt&quot;: _attempt(),
+        &quot;result_path&quot;: str(ws.result_path),
+        **extra,
+    }
+
+
+def _ctx_file_names(files: dict[str, str]) -&gt; list[str]:
+    return sorted(files)
+
+
+def _base_files(ctx: FeatureContext, state: SpecFeatureState) -&gt; dict[str, str]:
+    files = {
+        &quot;contracts.md&quot;: ctx.contracts_text,
+        &quot;feature.json&quot;: _json(
+            {
+                &quot;id&quot;: ctx.fid,
+                &quot;band&quot;: ctx.band_label,
+                &quot;summary&quot;: ctx.summary,
+                &quot;requirements&quot;: ctx.requirements,
+                &quot;reasons&quot;: list(state.get(&quot;detail_reasons&quot;, [])),
+            }
+        ),
+    }
+    if ctx.ontology_text.strip():
+        files[&quot;ontology.md&quot;] = ctx.ontology_text
+    return files
+
+
+def _questions_after(
+    state: SpecFeatureState, res: dict[str, Any], role: str
+) -&gt; list[dict[str, Any]]:
+    return [*state.get(&quot;questions&quot;, []), *_normalize_questions(res.get(&quot;questions&quot;, []), role)]
+
+
+def _used_sources(res: dict[str, Any], given: list[str]) -&gt; list[str]:
+    allowed = set(given)
+    return [item for item in merge_unique(list(res.get(&quot;sources&quot;, []))) if item in allowed]
+
+
+# --- The four nodes -----------------------------------------------------------------------
+
+
+async def run_feature_detail(
+    state: SpecFeatureState,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Detail one feature (`spec_draft_full`): first write-up or improvement mode.&quot;&quot;&quot;
+    try:
+        ctx = await load_context(state)
+        project_dir = ctx.worktree / ctx.project
+        adjust_text, directive_ids = format_adjust_context(project_dir, list(state.get(&quot;adjustments&quot;, [])))
+        decisions_text = format_decisions_context(project_dir, list(state.get(&quot;decisions&quot;, [])), ctx.band)
+    except ValueError as exc:
+        _fail_fast(exc)
+        raise
+    hc_client = hc or HcClient()
+    ws = node_workspace(state[&quot;workflow_id&quot;], &quot;detail&quot;, 1, root=root)
+    carried = feature_carried(list(state.get(&quot;carried_findings&quot;, [])), ctx.fid)
+    ac_gap = specs.feature_text_has_ac_gap(ctx.feature_text) or any(
+        AC_GAP_REASON in reason for reason in state.get(&quot;detail_reasons&quot;, [])
+    )
+    files = {
+        **_base_files(ctx, state),
+        &quot;directions.md&quot;: adjust_text,
+        &quot;decisions.md&quot;: decisions_text,
+        &quot;findings.json&quot;: _json(carried),
+    }
+    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    prompt = build_detail_prompt(
+        ctx=ctx,
+        ws=ws,
+        state=state,
+        carried=carried,
+        adjust_text=adjust_text,
+        decisions_text=decisions_text,
+        ac_gap=ac_gap,
+        evidence=evidence,
+        ctx_files=_ctx_file_names(files),
+    )
+    res = await _run_node(state, ctx, ws, node=&quot;detail&quot;, prompt=prompt, hc=hc_client, root=root)
+    adjustment_status, adjustment_entries = aggregate_adjustments(
+        directive_ids, list(res.get(&quot;adjustments&quot;, []))
+    )
+    findings_status = [
+        {
+            &quot;feature&quot;: ctx.fid,
+            &quot;requirement&quot;: str(item[&quot;requirement&quot;]),
+            &quot;status&quot;: str(item[&quot;status&quot;]),
+            &quot;note&quot;: str(item[&quot;note&quot;]),
+        }
+        for item in res.get(&quot;findings_status&quot;, [])
+    ]
+    proposals = merge_unique(list(res.get(&quot;outline_proposals&quot;, [])))
+    return {
+        &quot;workspace&quot;: str(ws.root),
+        &quot;discard_edit&quot;: False,
+        &quot;detail_ran&quot;: True,
+        &quot;detail_summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
+        &quot;questions&quot;: _questions_after(state, res, &quot;spec_draft_full&quot;),
+        &quot;outline_proposals&quot;: proposals,
+        &quot;findings_status&quot;: findings_status,
+        &quot;adjustment_status&quot;: adjustment_status,
+        &quot;adjustment_reasons&quot;: {item[&quot;directive&quot;]: item[&quot;reason&quot;] for item in adjustment_entries},
+        &quot;sources&quot;: merge_unique(list(state.get(&quot;sources&quot;, [])), _used_sources(res, evidence)),
+        &quot;evidence_requests&quot;: merge_unique(
+            list(state.get(&quot;evidence_requests&quot;, [])), list(res.get(&quot;evidence_requests&quot;, []))
+        ),
+        &quot;results_dir&quot;: str(ws.result_path.parent),
+        &quot;node_log&quot;: [
+            *state.get(&quot;node_log&quot;, []),
+            _log_entry(
+                state,
+                ws,
+                &quot;detail&quot;,
+                &quot;spec_draft_full&quot;,
+                needs_human=bool(res[&quot;needs_human&quot;]),
+                outline_proposals=len(proposals),
+                adjustments=adjustment_entries,
+            ),
+        ],
+    }
+
+
+async def feature_detail_node(state: SpecFeatureState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `detail`.&quot;&quot;&quot;
+    return await run_feature_detail(state)
+
+
+async def run_feature_find_fix(
+    state: SpecFeatureState,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Find issues once and fix them in the same call (`spec_feature_fixer`).&quot;&quot;&quot;
+    try:
+        ctx = await load_context(state)
+        decisions_text = format_decisions_context(
+            ctx.worktree / ctx.project, list(state.get(&quot;decisions&quot;, [])), ctx.band
+        )
+    except ValueError as exc:
+        _fail_fast(exc)
+        raise
+    hc_client = hc or HcClient()
+    ws = node_workspace(state[&quot;workflow_id&quot;], &quot;find_fix&quot;, 1, root=root)
+    carried = feature_carried(list(state.get(&quot;carried_findings&quot;, [])), ctx.fid)
+    files = {
+        **_base_files(ctx, state),
+        &quot;decisions.md&quot;: decisions_text,
+        &quot;findings.json&quot;: _json(carried),
+    }
+    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    prompt = build_find_fix_prompt(
+        ctx=ctx,
+        ws=ws,
+        state=state,
+        carried=carried,
+        decisions_text=decisions_text,
+        evidence=evidence,
+        ctx_files=_ctx_file_names(files),
+    )
+    res = await _run_node(state, ctx, ws, node=&quot;find_fix&quot;, prompt=prompt, hc=hc_client, root=root)
+    reported = list(res[&quot;issues&quot;])
+    issues, dropped = apply_issue_cap(reported, int(state.get(&quot;issue_cap&quot;) or DEFAULT_ISSUE_CAP))
+    return {
+        &quot;workspace&quot;: str(ws.root),
+        &quot;issues&quot;: issues,
+        # With no high/medium issue the node must not edit: the commit step discards an edit.
+        &quot;discard_edit&quot;: not issues,
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
+        &quot;questions&quot;: _questions_after(state, res, &quot;spec_feature_fixer&quot;),
+        &quot;sources&quot;: merge_unique(list(state.get(&quot;sources&quot;, [])), _used_sources(res, evidence)),
+        &quot;evidence_requests&quot;: merge_unique(
+            list(state.get(&quot;evidence_requests&quot;, [])), list(res.get(&quot;evidence_requests&quot;, []))
+        ),
+        &quot;results_dir&quot;: str(ws.result_path.parent),
+        &quot;node_log&quot;: [
+            *state.get(&quot;node_log&quot;, []),
+            _log_entry(
+                state,
+                ws,
+                &quot;find_fix&quot;,
+                &quot;spec_feature_fixer&quot;,
+                issue_count=len(issues),
+                reported=len(reported),
+                dropped=dropped,
+                needs_human=bool(res[&quot;needs_human&quot;]),
+            ),
+        ],
+    }
+
+
+async def feature_find_fix_node(state: SpecFeatureState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `find_fix`.&quot;&quot;&quot;
+    return await run_feature_find_fix(state)
+
+
+async def _build_review_diff(
+    ctx: FeatureContext, diff_base: str
+) -&gt; tuple[str, str] | None:
+    &quot;&quot;&quot;Return (diff text with workspace paths, short stat) or None when it cannot be computed.&quot;&quot;&quot;
+    if not await _commit_exists(ctx.worktree, diff_base):
+        return None
+    code, out, _ = await _run_git(
+        ctx.worktree, &quot;diff&quot;, &quot;--no-color&quot;, &quot;--no-ext-diff&quot;, diff_base, ctx.head, &quot;--&quot;, ctx.rel
+    )
+    if code != 0:
+        return None
+    text = _decode_diff(out).replace(ctx.rel, f&quot;work/{ctx.fid}.md&quot;)
+    added = sum(1 for line in text.splitlines() if line.startswith(&quot;+&quot;) and not line.startswith(&quot;+++&quot;))
+    removed = sum(1 for line in text.splitlines() if line.startswith(&quot;-&quot;) and not line.startswith(&quot;---&quot;))
+    stat_line = f&quot;+{added} -{removed} lines&quot; if text.strip() else &quot;no change (empty diff)&quot;
+    return text, stat_line
+
+
+def _decode_diff(data: bytes) -&gt; str:
+    return data.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;)
+
+
+async def run_feature_review(
+    state: SpecFeatureState,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Judge the committed HEAD in full-file or diff mode (`spec_issue_review`, read-only).&quot;&quot;&quot;
+    review_num = int(state[&quot;reviews&quot;]) + 1
+    try:
+        ctx = await load_context(state)
+        decisions_text = format_decisions_context(
+            ctx.worktree / ctx.project, list(state.get(&quot;decisions&quot;, [])), ctx.band
+        )
+    except ValueError as exc:
+        _fail_fast(exc)
+        raise
+    hc_client = hc or HcClient()
+    ws = node_workspace(state[&quot;workflow_id&quot;], &quot;feature_review&quot;, review_num, root=root)
+
+    mode = &quot;full&quot;
+    diff_text = &quot;&quot;
+    diff_stat = &quot;&quot;
+    diff_base = str(state.get(&quot;diff_base&quot;, &quot;&quot;))
+    if diff_base:
+        computed = await _build_review_diff(ctx, diff_base)
+        if computed is not None:
+            mode = &quot;diff&quot;
+            diff_text, diff_stat = computed
+    items = list(state.get(&quot;issues&quot;, [])) if review_num == 1 else list(state.get(&quot;findings&quot;, []))
+    items_label = (
+        &quot;Issues reported and handled by the find+fix step (verify each at its place)&quot;
+        if review_num == 1
+        else &quot;Open findings of your previous review (verify each at its place)&quot;
+    )
+    files = {
+        **_base_files(ctx, state),
+        &quot;decisions.md&quot;: decisions_text,
+        &quot;findings.json&quot;: _json(items),
+    }
+    if mode == &quot;diff&quot;:
+        files[&quot;review.diff&quot;] = diff_text
+    pin = review_pin(ctx, mode=mode, diff_base=diff_base, files=files)
+    await bind_review_pin(ws, pin, harness=_node_harness(NODE_ROLES[&quot;feature_review&quot;]), hc=hc_client, root=root)
+    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    prompt = build_review_prompt(
+        ctx=ctx,
+        ws=ws,
+        state=state,
+        mode=mode,
+        review_num=review_num,
+        items=items,
+        items_label=items_label,
+        decisions_text=decisions_text,
+        diff_stat=diff_stat,
+        evidence=evidence,
+        ctx_files=_ctx_file_names(files),
+    )
+    res = await _run_node(state, ctx, ws, node=&quot;feature_review&quot;, prompt=prompt, hc=hc_client, root=root)
+
+    questions = _questions_after(state, res, &quot;spec_issue_review&quot;)
+    update: dict[str, Any] = {
+        &quot;workspace&quot;: str(ws.root),
+        &quot;reviews&quot;: review_num,
+        &quot;verdict&quot;: str(res[&quot;verdict&quot;]),
+        &quot;findings&quot;: list(res[&quot;findings&quot;]),
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
+        &quot;questions&quot;: questions,
+        &quot;reviewed_commit&quot;: pin[&quot;head&quot;],
+        &quot;review_modes&quot;: [*state.get(&quot;review_modes&quot;, []), mode],
+        # The commit the loop&#x27;s full review examined is the base of every later diff.
+        &quot;diff_base&quot;: pin[&quot;head&quot;] if mode == &quot;full&quot; else diff_base,
+        &quot;verified_commit&quot;: pin[&quot;head&quot;] if res[&quot;verdict&quot;] == &quot;pass&quot; else &quot;&quot;,
+        &quot;sources&quot;: merge_unique(list(state.get(&quot;sources&quot;, [])), _used_sources(res, evidence)),
+        &quot;evidence_requests&quot;: merge_unique(
+            list(state.get(&quot;evidence_requests&quot;, [])), list(res.get(&quot;evidence_requests&quot;, []))
+        ),
+        &quot;results_dir&quot;: str(ws.result_path.parent),
+        &quot;node_log&quot;: [
+            *state.get(&quot;node_log&quot;, []),
+            _log_entry(
+                state,
+                ws,
+                &quot;review&quot;,
+                &quot;spec_issue_review&quot;,
+                mode=mode,
+                verdict=str(res[&quot;verdict&quot;]),
+                finding_count=len(res[&quot;findings&quot;]),
+                reviewed_commit=pin[&quot;head&quot;],
+                needs_human=bool(res[&quot;needs_human&quot;]),
+            ),
+        ],
+    }
+    # The review&#x27;s `work/` stays unchanged except `result/`; tampering is still a violation.
+    touched = _review_tampered(ws, ctx)
+    if touched:
+        update[&quot;status&quot;] = &quot;scope_violation&quot;
+        update[&quot;verdict&quot;] = &quot;fail&quot;
+        update[&quot;verified_commit&quot;] = &quot;&quot;
+        update[&quot;findings&quot;] = [
+            *update[&quot;findings&quot;],
+            {
+                &quot;severity&quot;: &quot;high&quot;,
+                &quot;requirement&quot;: &quot;none&quot;,
+                &quot;text&quot;: f&quot;Scope violation in review: the read-only workspace changed: {&#x27;, &#x27;.join(touched)}&quot;,
+            },
+        ]
+        update[&quot;summary&quot;] = &quot;검토 중 읽기 전용 작업 공간이 바뀌어 범위 위반으로 중단했습니다.&quot;
+    return update
+
+
+def _review_tampered(ws: NodeWorkspace, ctx: FeatureContext) -&gt; list[str]:
+    &quot;&quot;&quot;Names in the review `work/` directory that differ from the committed file.&quot;&quot;&quot;
+    names = sorted(entry.name for entry in os.scandir(ws.work_dir)) if ws.work_dir.is_dir() else []
+    bad = [name for name in names if name != f&quot;{ctx.fid}.md&quot;]
+    target = ws.work_dir / f&quot;{ctx.fid}.md&quot;
+    try:
+        same = target.read_bytes() == ctx.feature_text.encode(&quot;utf-8&quot;) and not target.is_symlink()
+    except OSError:
+        same = False
+    if not same:
+        bad.append(f&quot;{ctx.fid}.md&quot;)
+    return bad
+
+
+async def feature_review_node(state: SpecFeatureState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `review`.&quot;&quot;&quot;
+    return await run_feature_review(state)
+
+
+async def run_feature_fix(
+    state: SpecFeatureState,
+    *,
+    hc: HcClient | None = None,
+    root: Path | None = None,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Fix only the open reviewer findings (`spec_feature_fixer`).&quot;&quot;&quot;
+    fix_round = max(1, int(state[&quot;reviews&quot;]))
+    try:
+        ctx = await load_context(state)
+        decisions_text = format_decisions_context(
+            ctx.worktree / ctx.project, list(state.get(&quot;decisions&quot;, [])), ctx.band
+        )
+    except ValueError as exc:
+        _fail_fast(exc)
+        raise
+    hc_client = hc or HcClient()
+    ws = node_workspace(state[&quot;workflow_id&quot;], &quot;fix&quot;, fix_round, root=root)
+    findings = list(state.get(&quot;findings&quot;, []))
+    files = {
+        **_base_files(ctx, state),
+        &quot;decisions.md&quot;: decisions_text,
+        &quot;findings.json&quot;: _json(findings),
+    }
+    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    prompt = build_fix_prompt(
+        ctx=ctx,
+        ws=ws,
+        state=state,
+        findings=findings,
+        decisions_text=decisions_text,
+        evidence=evidence,
+        ctx_files=_ctx_file_names(files),
+        fix_round=fix_round,
+    )
+    res = await _run_node(state, ctx, ws, node=&quot;fix&quot;, prompt=prompt, hc=hc_client, root=root)
+    return {
+        &quot;workspace&quot;: str(ws.root),
+        &quot;discard_edit&quot;: False,
+        &quot;addressed&quot;: list(res.get(&quot;addressed&quot;, [])),
+        &quot;summary&quot;: str(res[&quot;summary&quot;]),
+        &quot;needs_human&quot;: bool(res[&quot;needs_human&quot;]),
+        &quot;questions&quot;: _questions_after(state, res, &quot;spec_feature_fixer&quot;),
+        &quot;sources&quot;: merge_unique(list(state.get(&quot;sources&quot;, [])), _used_sources(res, evidence)),
+        &quot;evidence_requests&quot;: merge_unique(
+            list(state.get(&quot;evidence_requests&quot;, [])), list(res.get(&quot;evidence_requests&quot;, []))
+        ),
+        &quot;results_dir&quot;: str(ws.result_path.parent),
+        &quot;node_log&quot;: [
+            *state.get(&quot;node_log&quot;, []),
+            _log_entry(
+                state,
+                ws,
+                &quot;fix&quot;,
+                &quot;spec_feature_fixer&quot;,
+                files=[f&quot;{ctx.rel}&quot;],
+                addressed=list(res.get(&quot;addressed&quot;, [])),
+                needs_human=bool(res[&quot;needs_human&quot;]),
+            ),
+        ],
+    }
+
+
+async def feature_fix_node(state: SpecFeatureState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;LangGraph activity node for `spec_feature` `fix`.&quot;&quot;&quot;
+    return await run_feature_fix(state)
+
+
+# --- Trusted copy-back and commit ---------------------------------------------------------
+
+
+def _inspect_work_dir(work: Path, fid: str) -&gt; tuple[bytes | None, list[str]]:
+    &quot;&quot;&quot;Return (content of work/&lt;fid&gt;.md or None, violations) without following symlinks.&quot;&quot;&quot;
+    violations: list[str] = []
+    expected = f&quot;{fid}.md&quot;
+    if work.is_symlink() or not work.is_dir():
+        return None, [str(work.name) + &quot;/&quot;]
+    names = sorted(entry.name for entry in os.scandir(work))
+    violations.extend(name for name in names if name != expected)
+    content: bytes | None = None
+    if expected not in names:
+        violations.append(f&quot;{expected} (missing)&quot;)
+        return None, violations
+    path = work / expected
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        violations.append(f&quot;{expected} (not a regular file)&quot;)
+    elif info.st_size &gt; MAX_FEATURE_BYTES:
+        violations.append(f&quot;{expected} (larger than {MAX_FEATURE_BYTES} bytes)&quot;)
+    else:
+        content = path.read_bytes()
+        try:
+            text = content.decode(&quot;utf-8&quot;)
+        except UnicodeDecodeError:
+            violations.append(f&quot;{expected} (not UTF-8)&quot;)
+            content = None
+        else:
+            if not text.strip():
+                violations.append(f&quot;{expected} (empty)&quot;)
+                content = None
+    return content, violations
+
+
+def _write_atomic(path: Path, content: bytes) -&gt; None:
+    tmp = path.with_name(f&quot;.{path.name}.{os.getpid()}.tmp&quot;)
+    tmp.write_bytes(content)
+    os.replace(tmp, path)
+
+
+async def commit_feature_spec_changes(
+    worktree: str | Path,
+    project: str,
+    feature: str,
+    *,
+    node: str,
+    cycle: int,
+    round_num: int = 0,
+    workspace: str | Path,
+    discard: bool = False,
+) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Verify the writable directory, copy `work/&lt;fid&gt;.md` into the feature worktree and commit.
+
+    `discard` checks scope but copies nothing (a find+fix edit without a reported issue). A
+    retry after a crash is idempotent: an identical file produces no second commit.
+    &quot;&quot;&quot;
+    validate_project_id(project)
+    _validate_feature_id(feature)
+    wt = Path(worktree)
+    if not wt.is_dir():
+        raise RuntimeError(f&quot;Feature worktree does not exist: {wt}&quot;)
+    rel = f&quot;{project}/spec/features/{feature}.md&quot;
+    head_before = await head_commit(wt)
+
+    content, violations = await asyncio.to_thread(_inspect_work_dir, Path(workspace) / &quot;work&quot;, feature)
+    if violations:
+        return {
+            &quot;committed&quot;: False,
+            &quot;scope_violation&quot;: True,
+            &quot;violating_files&quot;: violations,
+            &quot;commit&quot;: head_before,
+            &quot;changed&quot;: False,
+            &quot;discarded&quot;: False,
+        }
+
+    code, status_raw, err = await _run_git(wt, &quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;, &quot;-uall&quot;)
+    if code != 0:
+        raise RuntimeError(f&quot;git status failed in {wt}: {_decode(err)}&quot;)
+    stray = sorted(path for path in _parse_porcelain_z(status_raw) if path != rel)
+    if stray:
+        raise RuntimeError(f&quot;Feature worktree {wt} has unexpected changes: {&#x27;, &#x27;.join(stray)}&quot;)
+
+    assert content is not None
+    current = await _git_show(wt, &quot;HEAD&quot;, rel)
+    changed = current != content
+    if discard:
+        return {
+            &quot;committed&quot;: False,
+            &quot;scope_violation&quot;: False,
+            &quot;violating_files&quot;: [],
+            &quot;commit&quot;: head_before,
+            &quot;changed&quot;: changed,
+            &quot;discarded&quot;: changed,
+        }
+    if not changed:
+        # Nothing new; clean up an interrupted earlier copy of identical content.
+        return {
+            &quot;committed&quot;: False,
+            &quot;scope_violation&quot;: False,
+            &quot;violating_files&quot;: [],
+            &quot;commit&quot;: head_before,
+            &quot;changed&quot;: False,
+            &quot;discarded&quot;: False,
+        }
+
+    await asyncio.to_thread(_write_atomic, wt / rel, content)
+    code, out, err = await _run_git(wt, &quot;add&quot;, &quot;--&quot;, rel)
+    if code != 0:
+        raise RuntimeError(f&quot;git add failed in {wt}: {_decode(err) or _decode(out)}&quot;)
+    message = f&quot;spec({project}): {node} {feature} c{cycle}&quot; + (f&quot; r{round_num}&quot; if round_num else &quot;&quot;)
+    code, out, err = await _run_git(wt, &quot;commit&quot;, &quot;-m&quot;, message)
+    if code != 0:
+        raise RuntimeError(f&quot;git commit failed in {wt}: {_decode(err) or _decode(out)}&quot;)
+    return {
+        &quot;committed&quot;: True,
+        &quot;scope_violation&quot;: False,
+        &quot;violating_files&quot;: [],
+        &quot;commit&quot;: await head_commit(wt),
+        &quot;changed&quot;: True,
+        &quot;discarded&quot;: False,
+        &quot;sha256&quot;: _sha(content),
+    }
+
+
+@activity.defn(name=&quot;v2_commit_feature_spec&quot;)
+async def commit_feature_spec_activity(params: CommitFeatureSpecInput) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Temporal Activity: copy back one node&#x27;s feature file and commit it.&quot;&quot;&quot;
+    return await commit_feature_spec_changes(
+        params.worktree,
+        params.project,
+        params.feature,
+        node=params.node,
+        cycle=params.cycle,
+        round_num=params.round,
+        workspace=params.workspace,
+        discard=params.discard,
+    )
+
+
+@activity.defn(name=&quot;v2_update_feature_source_map&quot;)
+async def update_feature_source_map_activity(params: FeatureSourceMapInput) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Temporal Activity: refresh the feature&#x27;s source map with the files the nodes used.&quot;&quot;&quot;
+    try:
+        record = await asyncio.to_thread(
+            source_pin.update_source_map,
+            params.project,
+            params.feature,
+            params.source,
+            params.used_paths,
+            updated_by=params.updated_by,
+        )
+    except (ValueError, source_pin.SourceSnapshotError) as exc:
+        _fail_fast(exc)
+        raise
+    return {&quot;paths&quot;: len(record.get(&quot;paths&quot;, []))}</code></pre></main></body></html>

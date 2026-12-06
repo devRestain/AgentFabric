@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from productforge.gate import check_v2, spec_digest
-from test_specs import ONTOLOGY, make_project, question, replace, write
+from test_specs import CONTRACT_LINK, CONTRACTS, ONTOLOGY, make_project, question, replace, write
 
 
 VALID_SPEC = """# Example
@@ -75,6 +75,23 @@ Where should documents be saved?
 
     def test_ready_without_questions_directory(self):
         self.assertEqual(self.run_gate(), {"ready": True, "failures": [], "digest": spec_digest(self.project)})
+
+    def test_split_layout_uses_same_gate_conditions_as_legacy(self):
+        legacy = self.run_gate()
+        self.assertEqual(legacy, {"ready": True, "failures": [], "digest": spec_digest(self.project)})
+        legacy_failure = self.run_gate(high=1)
+        self.assertEqual(legacy_failure["failures"], ["1 open high-severity issue(s)"])
+
+        index = INDEX.split("## 공유 계약", 1)[0].replace("[용어와 관계](ontology.md)",
+                                                       f"[용어와 관계](ontology.md)\n{CONTRACT_LINK}")
+        self.write("spec/index.md", index)
+        self.write("spec/contracts.md", CONTRACTS)
+        split = self.run_gate()
+        self.assertEqual(split, {"ready": True, "failures": [], "digest": spec_digest(self.project)})
+        self.assertNotEqual(split["digest"], legacy["digest"])
+        self.assertEqual(self.run_gate(high=1)["failures"], legacy_failure["failures"])
+        self.write("spec/index.md", index.replace(CONTRACT_LINK, ""))
+        self.assert_failure("spec/index.md: must link to contracts.md")
 
     def test_digest_format_and_repeatability(self):
         digest = spec_digest(self.project)

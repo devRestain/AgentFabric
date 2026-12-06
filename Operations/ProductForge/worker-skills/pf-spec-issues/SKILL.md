@@ -1,37 +1,33 @@
 ---
 name: pf-spec-issues
-description: Find contradictions, gaps, ambiguity and unverifiable criteria in one ProductForge feature file against index and ontology. Use for find_issues nodes. Never edits the spec.
+description: Find and fix issues in one feature specification, then fix only open Sonnet findings. Use for find_fix and fix nodes.
 ---
-# Finding specification issues
+# Fixing a feature specification
 
-This role is read-only: never modify any file.
+Edit only `work/<fid>.md`. Read `ctx/` for the shared-contract section,
+ontology, REQ band, mapped ADRs and question answers, and listed findings. Do
+not inspect the full index, other features or repository history. Keep exact
+REQ/AC/Verify markers, the assigned band and plain Korean. If a product
+ambiguity blocks the task, return `needs_human` and a blocking question.
 
-## Scope and context
+## `find_fix` (one call)
 
-- Inspect the single assigned feature file (`spec/features/<fid>.md`) in the
-  context of `spec/index.md` (`## 기능 지도`, REQ band, `## 공유 계약`),
-  `spec/ontology.md`, and any brief, directions or ADRs the prompt names.
+- Check contradictions, behavior or error-flow gaps, ambiguity, shared-contract
+  drift, and unverifiable or malformed AC/Verify. Check carried findings
+  against current text first; do not reopen resolved items or settled ADRs.
+- Report all highs, then mediums by impact to fill the `issue_cap` (10;
+  default; owner may change). Never drop a high even above the cap. Do not
+  report low or style-only issues. Return an empty list if none qualify.
+- Use `id`, `severity`, `requirement`, `text`, `status`, and `evidence`
+  (list of `path:line` locations for current behavior). Fix what you can support
+  in the same call with the smallest edit (`fixed`); leave unsupported or
+  out-of-scope fixes `open`. If there are no high/medium issues, do not edit.
 
-## What to look for
+## `fix` (review follow-up)
 
-- Contradictions: within the feature file, or against `## 공유 계약`,
-  `ontology.md` terms/relations, brief, directions or ADRs.
-- Gaps: assigned intent lacking behavior or criteria, missing error or edge
-  flows, undefined terms, or `REQ-<n>` outside the feature's band.
-- Ambiguity: wording allowing two reasonable implementations ("fast",
-  "appropriate"), unclear actors or unspecified state transitions.
-- Verification & markers: missing or unverifiable `AC-<n>-<m>`, missing or
-  empty `Verify`, `Verify` lacking an expected result or per-command exit
-  status, or malformed `## REQ-<n>: <제목>` / `- AC-<n>-<m>: ...` / `  - Verify: ...`.
-- Readability: hard-to-read or needlessly jargon-heavy Korean prose is `low`
-  severity only (never `high` or `medium`).
+Fix only the open reviewer findings, not new issues. Use a suggested
+`replacement` when correct. In `addressed`, list only what you addressed.
 
-## Writing issues
-
-- One issue per defect; cite file, heading/`REQ`/`AC` ID, and quote briefly.
-- Severity: `high` blocks correct implementation, breaks gate format or
-  verifiability, or violates shared contracts/bands/sources; `medium` risks
-  misimplementation or misses edge behavior; `low` is clarity/readability only.
-- Give the smallest fix direction, not replacement text. If a fix requires
-  changing Outline-owned shared parts, note that explicitly.
-- A sound feature file gets an empty list. Never pad.
+For pinned target facts, read only the supplied `source/` files and leave them
+unchanged. List used repo-relative paths in `sources`; list needed but unavailable
+paths in `evidence_requests`. Requests do not add files to the working folder.

@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/executors.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>b21a14dc56f657db8302d2b68fbbefe2dccad1c377598ddc1283f33e179b3e44</code></p><pre><code>&quot;&quot;&quot;Executor registry: harnesses, role assignments and skill binding.
+<p>SHA-256 <code>80bdc7051990003337dbc2eca07be50a5b6248b7b656136a82e0029fa842dad7</code></p><pre><code>&quot;&quot;&quot;Executor registry: harnesses, role assignments and skill binding.
 
 `config/executors.json` declares three things:
 
@@ -72,6 +72,7 @@ class Harness:
     home: str | None = None
     files: tuple[FileSpec, ...] = ()
     links: tuple[LinkSpec, ...] = ()
+    max_panes: int = 0  # provider slots per harness for spec panes; 0 = not slot-limited
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,8 @@ class Launch:
     argv: tuple[str, ...]
     files: tuple[tuple[Path, str, str | None], ...]
     links: tuple[tuple[Path, Path], ...]
+    harness: str = &quot;&quot;
+    max_panes: int = 0
 
 
 def _strings(value: Any) -&gt; bool:
@@ -207,7 +210,13 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -&gt; R
                 problems.append(f&quot;{where}.links[{i}]: expected path and target&quot;)
                 continue
             links.append(LinkSpec(spec[&quot;path&quot;], spec[&quot;target&quot;]))
-        harnesses[name] = Harness(name, tuple(argv), dict(models), tuple(efforts), home, tuple(files), tuple(links))
+        max_panes = entry.get(&quot;max_panes&quot;, 0)
+        if not isinstance(max_panes, int) or isinstance(max_panes, bool) or not 0 &lt;= max_panes &lt;= 64:
+            problems.append(f&quot;{where}.max_panes: expected an integer from 0 to 64&quot;)
+            max_panes = 0
+        harnesses[name] = Harness(
+            name, tuple(argv), dict(models), tuple(efforts), home, tuple(files), tuple(links), max_panes
+        )
 
     skills_cfg = raw.get(&quot;skills&quot;) if isinstance(raw.get(&quot;skills&quot;), dict) else {}
     skills_root = op / str(skills_cfg.get(&quot;root&quot;) or &quot;worker-skills&quot;)
@@ -364,6 +373,7 @@ def _expand(text: str, values: dict[str, str]) -&gt; str:
 
 
 def _host_path(text: str) -&gt; Path:
+    &quot;&quot;&quot;Expand a leading `~` to the real home.&quot;&quot;&quot;
     return Path(os.path.expanduser(text))
 
 
@@ -401,10 +411,10 @@ def resolve(
         template = (reg.op_root / file.template).read_text(encoding=&quot;utf-8&quot;)
         content = _expand(template, {**values, &quot;brief_text&quot;: brief_text.rstrip(&quot;\n&quot;)})
         files.append((_host_path(_expand(file.path, values)), content, file.merge))
-    links = tuple(
-        (_host_path(_expand(link.path, values)), _host_path(link.target)) for link in spec.links
+    links = tuple((_host_path(_expand(link.path, values)), _host_path(link.target)) for link in spec.links)
+    return Launch(
+        role.name, executor.ref, argv, tuple(files), links, spec.name, spec.max_panes
     )
-    return Launch(role.name, executor.ref, argv, tuple(files), links)
 
 
 def command_for(role_name: str, harness: str | None = None, *, root: Path | None = None) -&gt; list[str]:

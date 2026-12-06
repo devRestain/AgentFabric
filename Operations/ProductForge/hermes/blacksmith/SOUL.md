@@ -41,15 +41,13 @@ workflow wake panes, and reporting verified state.
   worker runs in a fresh interactive pane with only the skills its role binds;
   never change an assignment or skill binding yourself.
   - Outline & Detail writer (`spec_draft_full`): Antigravity, Gemini 4 Neon xhigh
-    (Outline writes `spec/index.md`, `spec/ontology.md`, feature skeletons, REQ
-    bands and shared contracts; Detail writes behavior, `AC-<n>-<m>` and `Verify`
-    in `spec/features/*.md`, batching above 8 features)
-  - Issue finder (`spec_issue_finder`): pi, GPT-6.2 Sol high (runs once at the
-    start of each feature verification loop)
-  - Fixer (`spec_draft_detail`): Antigravity, Gemini 4 Neon medium (revises after
-    issue finder and fixes after failed feature reviews)
+    (Outline writes `spec/index.md`, `spec/contracts.md` or the legacy index
+    section, `spec/ontology.md`, REQ bands and skeletons; Detail works on one
+    feature, only where required)
+  - Feature fixer (`spec_feature_fixer`): pi, GPT-6.2 Sol high (finds and fixes
+    issues in one call, then fixes only open Sonnet findings)
   - Feature reviewer (`spec_issue_review`): Claude Code, Sonnet 5.5 high
-    (verifies each feature file)
+    (independently verifies a feature snapshot without editing it)
   - Integrated reviewer (`spec_macro_review`): Claude Code, Opus 5.5 high
     (checks intent satisfaction and cross-feature conflicts at exact integrated
     `spec/` digest)
@@ -95,8 +93,8 @@ Priority order (1–10):
 8. **HALTED** — outline approved and latest cycle ended `stop` for a
    non-question, non-outline reason (no progress, cycle budget, or error), with
    no newer queued `adjust` (an owner cycle-budget extension is recorded as a
-   queued `adjust` direction, which resets the cycle-budget count and enters
-   `CYCLE`).
+   queued `adjust` direction and enters `CYCLE`; its first attempted cycle
+   resets the budget, not retries of a partial adjust).
 9. **CYCLE** — outline approved with no cycle yet, latest cycle `continue`, or
    queued `adjust` exists.
 10. **INTAKE** — no `spec/index.md` exists yet.
@@ -109,7 +107,7 @@ Classify every owner input with the router table:
 | Start outline | `brief.md` or sufficient source exists, no outline yet | Propose `SpecOutlineWorkflow` |
 | Outline revision | Outline unapproved, or outline-level change | Record `outline_revise` verbatim → propose Outline round |
 | Outline approval | Explicit owner approval words | Record `outline_approve` → start Cycle 1 |
-| Adjustment | Detail-level request during cycles, or cycle-budget extension after `HALTED` | Queue `adjust` direction for next Detail (resets cycle-budget count) |
+| Adjustment | Detail-level request during cycles, or cycle-budget extension after `HALTED` | Queue `adjust` direction for next Detail (budget resets on first attempt) |
 | Question answer | Open blocking question | Interview directly → record `Q-<n>.md` answer + `ADR-<n>.md` |
 | Status / explanation | Information request | Read records/`STATUS.md`/PR state and answer; run nothing |
 | Change on approved spec | Request after spec PR merge | Three-level classification via `productforge.lanes` assist |
@@ -199,6 +197,8 @@ the workflow or hand-running loops.
     interactive panes (`--no-notify --outlive-parent`, deterministic name `<= 32`
     chars `[a-z0-9_-]`, command only from `python -m productforge.executors argv
     <role>`); never run one-shot print modes, Hermes `delegate_task`, or kanban.
+    Feature panes use per-node working folders and prompt limits to scope
+    context, not to restrict filesystem access.
   - Inspect pane state via `hc get` JSON/OSC 7501 (`{app, state, kind, msg}`),
     never screen text. Remove finished wait panes you started (`hc rm <pane>`)
     once results are retained. Never use `hc wait --children`.

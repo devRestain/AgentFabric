@@ -66,6 +66,7 @@ class Harness:
     home: str | None = None
     files: tuple[FileSpec, ...] = ()
     links: tuple[LinkSpec, ...] = ()
+    max_panes: int = 0  # provider slots per harness for spec panes; 0 = not slot-limited
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,8 @@ class Launch:
     argv: tuple[str, ...]
     files: tuple[tuple[Path, str, str | None], ...]
     links: tuple[tuple[Path, Path], ...]
+    harness: str = ""
+    max_panes: int = 0
 
 
 def _strings(value: Any) -> bool:
@@ -201,7 +204,13 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
                 problems.append(f"{where}.links[{i}]: expected path and target")
                 continue
             links.append(LinkSpec(spec["path"], spec["target"]))
-        harnesses[name] = Harness(name, tuple(argv), dict(models), tuple(efforts), home, tuple(files), tuple(links))
+        max_panes = entry.get("max_panes", 0)
+        if not isinstance(max_panes, int) or isinstance(max_panes, bool) or not 0 <= max_panes <= 64:
+            problems.append(f"{where}.max_panes: expected an integer from 0 to 64")
+            max_panes = 0
+        harnesses[name] = Harness(
+            name, tuple(argv), dict(models), tuple(efforts), home, tuple(files), tuple(links), max_panes
+        )
 
     skills_cfg = raw.get("skills") if isinstance(raw.get("skills"), dict) else {}
     skills_root = op / str(skills_cfg.get("root") or "worker-skills")
@@ -358,6 +367,7 @@ def _expand(text: str, values: dict[str, str]) -> str:
 
 
 def _host_path(text: str) -> Path:
+    """Expand a leading `~` to the real home."""
     return Path(os.path.expanduser(text))
 
 
@@ -395,10 +405,10 @@ def resolve(
         template = (reg.op_root / file.template).read_text(encoding="utf-8")
         content = _expand(template, {**values, "brief_text": brief_text.rstrip("\n")})
         files.append((_host_path(_expand(file.path, values)), content, file.merge))
-    links = tuple(
-        (_host_path(_expand(link.path, values)), _host_path(link.target)) for link in spec.links
+    links = tuple((_host_path(_expand(link.path, values)), _host_path(link.target)) for link in spec.links)
+    return Launch(
+        role.name, executor.ref, argv, tuple(files), links, spec.name, spec.max_panes
     )
-    return Launch(role.name, executor.ref, argv, tuple(files), links)
 
 
 def command_for(role_name: str, harness: str | None = None, *, root: Path | None = None) -> list[str]:

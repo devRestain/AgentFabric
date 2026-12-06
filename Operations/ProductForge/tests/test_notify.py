@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import fcntl
 import json
 import os
 import stat
@@ -523,3 +525,178 @@ def test_manager_event_rejects_invalid_arguments_without_effects(tmp_path, capsy
         pf_notify.main(argv, root=root)
     assert exc.value.code == 2
     assert _calls(root) == [] and not outbox_path(root).exists()
+
+
+# Slow fake Host: starter and thread calls sleep and log their start/end so overlaps show.
+SLOW_HOST = """
+import json, sys, time
+from pathlib import Path
+base = Path(BASE)
+action = sys.argv[1]
+args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+sys.stdin.read()
+if action == "thread":
+    kind = "thread"
+elif args["--idempotency-key"].startswith("thread-start:"):
+    kind = "starter"
+else:
+    kind = "notice"
+def log(event):
+    with (base / "timeline.jsonl").open("a") as fh:
+        fh.write(json.dumps({"kind": kind, "event": event, "key": args.get("--idempotency-key") or args.get("--name"),
+                             "t": time.monotonic()}) + "\\n")
+log("start")
+if kind != "notice":
+    time.sleep(0.15)
+log("end")
+receipt = {"success": True, "error": None, "status": 200, "retry_after": None}
+if kind == "thread":
+    receipt.update(thread_id="9" + args["--message"], existing=False)
+else:
+    receipt.update(message_id=str(sum(args["--idempotency-key"].encode())))
+print(json.dumps(receipt))
+"""
+
+
+def _slow_host(root: Path) -> Path:
+    root = _fake_host(root)
+    script = SLOW_HOST.replace("BASE", repr(str(root)))
+    (notify_runtime_dir(root) / "notify.py").write_text(script, encoding="utf-8")
+    return root
+
+
+def _timeline(root: Path) -> list[dict]:
+    path = root / "timeline.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
+
+
+def _creation_spans(root: Path) -> list[tuple[float, float]]:
+    """(start, end) of every starter/thread call, in start order."""
+    open_calls: dict[tuple[str, str], float] = {}
+    spans = []
+    for row in _timeline(root):
+        if row["kind"] == "notice":
+            continue
+        ident = (row["kind"], row["key"])
+        if row["event"] == "start":
+            open_calls[ident] = row["t"]
+        else:
+            spans.append((open_calls.pop(ident), row["t"]))
+    return sorted(spans)
+
+
+def _hold_thread_lock(root: Path) -> int:
+    path = pf_notify.thread_lock_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def _lock_is_free(root: Path) -> bool:
+    fd = os.open(pf_notify.thread_lock_path(root), os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _numbered(feature: str, number: int) -> NotifyInput:
+    notice = _feature_notice(feature=feature)
+    return dataclasses.replace(notice, notice_id=f"{notice.notice_id}-{number}")
+
+
+@pytest.mark.asyncio
+async def test_parallel_notices_of_one_feature_create_its_thread_once(tmp_path: Path) -> None:
+    root = _slow_host(tmp_path)
+    results = await asyncio.gather(*(_send_to_host(root, _numbered("search", n)) for n in range(8)))
+
+    assert [r["outcome"] for r in results] == ["delivered"] * 8
+    kinds = [row["kind"] for row in _timeline(root) if row["event"] == "start"]
+    assert kinds.count("starter") == 1 and kinds.count("thread") == 1 and kinds.count("notice") == 8
+    thread = _threads(root)["atlas/search"]["thread"]
+    assert {r["channel"] for r in results} == {thread}
+    assert len(_creation_spans(root)) == 2
+    assert [e["notice_id"] for e in _read_outbox(root) if e["kind"] == "intent"
+            and e["notice_id"].startswith("thread-")] == ["thread-start:atlas:search", "thread-create:atlas:search"]
+    assert _lock_is_free(root)
+    assert stat.S_IMODE(pf_notify.thread_lock_path(root).stat().st_mode) == 0o600
+
+
+@pytest.mark.asyncio
+async def test_parallel_first_notices_of_different_features_create_threads_one_at_a_time(tmp_path: Path) -> None:
+    root = _slow_host(tmp_path)
+    features = [f"feat{n}" for n in range(4)]
+    results = await asyncio.gather(*(_send_to_host(root, _numbered(f, 0)) for f in features))
+
+    assert [r["outcome"] for r in results] == ["delivered"] * 4
+    assert set(_threads(root)) == {f"atlas/{f}" for f in features}
+    assert len({entry["thread"] for entry in _threads(root).values()}) == 4
+    spans = _creation_spans(root)
+    assert len(spans) == 8
+    assert all(prev_end <= start for (_, prev_end), (start, _) in zip(spans, spans[1:]))
+    assert [(e["kind"], e["outcome"]) for e in _read_outbox(root) if e["notice_id"].startswith("thread-create:")
+            and e["kind"] == "outcome"] == [("outcome", "created")] * 4
+    assert _lock_is_free(root)
+
+
+@pytest.mark.asyncio
+async def test_thread_lock_wait_respects_the_delivery_budget(tmp_path: Path, monkeypatch) -> None:
+    root = _slow_host(tmp_path)
+    monkeypatch.setattr(pf_notify, "NOTIFY_DELIVERY_BUDGET_SECS", 5.5)
+    holder = _hold_thread_lock(root)
+    try:
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        result = await _send_to_host(root, _feature_notice())
+        waited = loop.time() - started
+    finally:
+        os.close(holder)
+
+    assert result["outcome"] == "not_delivered" and "busy" in result["reason"]
+    assert 0.3 <= waited < 3.0
+    assert _timeline(root) == [] and not notify_threads_path(root).exists()
+    assert [(e["kind"], e["notice_id"]) for e in _read_outbox(root) if e["kind"] == "outcome"] == [
+        ("outcome", _feature_notice().notice_id)]
+
+    # The retry after the lock is free sends the starter, thread and notice once each.
+    monkeypatch.undo()
+    retry = await _send_to_host(root, _feature_notice())
+    assert retry["outcome"] == "delivered"
+    assert [r["kind"] for r in _timeline(root) if r["event"] == "start"] == ["starter", "thread", "notice"]
+
+
+@pytest.mark.asyncio
+async def test_waiter_reuses_the_thread_created_while_it_waited(tmp_path: Path) -> None:
+    root = _slow_host(tmp_path)
+    holder = _hold_thread_lock(root)
+    pending = asyncio.ensure_future(_send_to_host(root, _feature_notice()))
+    await asyncio.sleep(0.3)
+    assert not pending.done() and _timeline(root) == []
+    # Another process finishes creating the thread, then releases the lock.
+    notify_threads_path(root).write_text(json.dumps({"atlas/search": {"thread": "777", "starter": "5"}}), encoding="utf-8")
+    os.close(holder)
+    result = await pending
+
+    assert result["outcome"] == "delivered" and result["channel"] == "777"
+    assert [r["kind"] for r in _timeline(root) if r["event"] == "start"] == ["notice"]
+
+
+@pytest.mark.asyncio
+async def test_thread_lock_is_released_after_a_failed_creation(tmp_path: Path) -> None:
+    root = _fake_host(tmp_path, thread=["refused"])
+    result = await _send_to_host(root, _feature_notice())
+    assert result["outcome"] == "not_delivered"
+    assert _lock_is_free(root)
+
+
+@pytest.mark.asyncio
+async def test_unusable_thread_lock_path_sends_nothing(tmp_path: Path) -> None:
+    root = _fake_host(tmp_path)
+    pf_notify.thread_lock_path(root).mkdir()
+    result = await _send_to_host(root, _feature_notice())
+    assert result["outcome"] == "not_delivered" and "lock unavailable" in result["reason"]
+    assert _calls(root) == []

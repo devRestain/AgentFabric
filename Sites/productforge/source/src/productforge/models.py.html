@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/models.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>2a48e4193818190fbd8f3bd4ef001afb327310628189561633174305a428f97e</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>0ad4691c5de3ece1f6fef6beee45c39393ff909ea0fb13a3ca305199630887a2</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -163,6 +163,7 @@ class SpecOutlineInput:
     round: int = 1  # outline round number, unique per project
     directions: list[str] = field(default_factory=list)  # confirmed outline_revise D-ids to apply
     brief: str = &quot;&quot;  # absolute brief source; &quot;&quot; means &lt;worktree&gt;/&lt;project&gt;/brief.md when present
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -177,23 +178,34 @@ class SpecCycleInput:
     adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
     features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
     review_budget: int = 5
-    max_parallel: int = 2
+    max_parallel: int = 8
     cycle_budget: int = 3
-    detail_batch: int = 8
+    issue_cap: int = 10
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class SpecFeatureInput:
-    &quot;&quot;&quot;Child workflow input for one feature&#x27;s verification loop.&quot;&quot;&quot;
+    &quot;&quot;&quot;Child workflow input for one feature&#x27;s isolated Detail -&gt; find+fix -&gt; review loop.&quot;&quot;&quot;
 
     project: str
     feature: str
     cycle: int
-    worktree: str  # absolute feature task worktree
+    worktree: str  # absolute feature task worktree (the child&#x27;s own)
     branch: str
     base_commit: str
     carried_findings: list[dict[str, Any]] = field(default_factory=list)
     review_budget: int = 5
+    issue_cap: int = 10
+    run_detail: bool = False  # run the Detail node before find_fix
+    detail_reasons: list[str] = field(default_factory=list)  # short Korean reasons for this Detail
+    first_detail: bool = False  # write-everything Detail instead of improvement mode
+    adjustments: list[str] = field(default_factory=list)  # queued `adjust` D-ids
+    decisions: list[str] = field(default_factory=list)  # mapped ADR/Q ids for this feature
+    review_baseline: str = &quot;&quot;  # last valid verified commit of this feature, or &quot;&quot;
+    outline_approval: str = &quot;&quot;
+    source: dict[str, Any] = field(default_factory=dict)  # validated {repo, commit, paths} or {}
+    evidence: list[str] = field(default_factory=list)  # allowed evidence paths under source
 
 
 class SpecFeatureState(TypedDict):
@@ -207,10 +219,33 @@ class SpecFeatureState(TypedDict):
     branch: str
     base_commit: str
     review_budget: int
+    issue_cap: int
     reviews: int
-    status: str  # running | ready | budget_exhausted | needs_human | scope_violation
+    status: str  # running | ready | budget_exhausted | needs_human | scope_violation | outline_proposal
     commit: str
-    files: list[str]
+    run_detail: bool
+    detail_reasons: list[str]
+    first_detail: bool
+    adjustments: list[str]
+    decisions: list[str]
+    review_baseline: str
+    outline_approval: str
+    source: dict[str, Any]
+    evidence: list[str]
+    workspace: str  # working folder of the last provider node (input of its commit step)
+    discard_edit: bool  # find_fix reported no high/medium issue: its edit is not committed
+    diff_base: str  # commit a diff-mode review judges against (&quot;&quot; = next review is full-file)
+    reviewed_commit: str  # HEAD the last review examined
+    verified_commit: str  # reviewed_commit of the passing review
+    review_modes: list[str]
+    detail_ran: bool
+    detail_summary: str
+    findings_status: list[dict[str, Any]]
+    outline_proposals: list[str]
+    adjustment_status: dict[str, str]
+    adjustment_reasons: dict[str, str]  # {D-n/D&lt;k&gt;: reason} of the Detail&#x27;s directive reports
+    sources: list[str]
+    evidence_requests: list[str]
     issues: list[dict[str, Any]]
     addressed: list[str]
     findings: list[dict[str, Any]]
