@@ -66,7 +66,8 @@ def spec_digest(project_dir: Path) -> str:
     return _digest(_files(project_dir / "spec"))
 
 
-def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -> None:
+def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -> bool:
+    """Check requirement grammar, returning whether any REQ or AC lacks coverage."""
     requirements: dict[str, list[str]] = {}
     criteria: dict[str, bool] = {}
     for name, content in files:
@@ -137,12 +138,16 @@ def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -> None:
             failures.append(f"spec/{name}: unclosed code fence")
     if not requirements:
         failures.append("spec/: no requirements found")
+    ac_gap = False
     for requirement, children in requirements.items():
         if not children:
+            ac_gap = True
             failures.append(f"{requirement}: no acceptance criteria")
     for criterion, verified in criteria.items():
         if not verified:
+            ac_gap = True
             failures.append(f"{criterion}: missing non-empty Verify")
+    return ac_gap
 
 
 def _text_scalar(value: str) -> str:

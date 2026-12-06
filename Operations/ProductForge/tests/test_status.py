@@ -4,7 +4,9 @@ import pytest
 
 from productforge import specs, status
 from productforge.gate import spec_digest
-from test_specs import STAMP, cycle_record, decision, direction, make_project, question, write, write_cycle
+from test_specs import (
+    STAMP, cycle_record, decision, direction, extended_cycle_record, make_project, question, write, write_cycle,
+)
 
 
 COMMIT = "e" * 40
@@ -86,6 +88,41 @@ def test_feature_edited_by_halted_detail_awaits_reverification(tmp_path):
 
     features = section(render(project), "기능 목록")
     assert "| `search` | REQ-100..REQ-199 | 2 | C-3 통과 |" in features
+
+
+def test_skipped_detail_still_reports_precycle_changes(tmp_path):
+    project = make_project(tmp_path)
+    direction(project, 1, "outline_approve")
+    digest = spec_digest(project)
+    write_cycle(project, 1, results={"search": "pass", "save-note": "pass"}, digest=digest)
+    record = cycle_record(2, results={"save-note": "pass"}, digest=digest)
+    record["detail"].update(scope=[], skipped=True, changed_features=["search"])
+    write(project, "cycles/C-2.md", specs.render_cycle_record(record, date=STAMP))
+    features = section(render(project), "기능 목록")
+    assert "| `search` | REQ-100..REQ-199 | 2 | C-2 재검증 대기 |" in features
+    assert "| `save-note` | REQ-200..REQ-299 | 1 | C-2 통과 |" in features
+
+
+def test_merged_detail_pass_and_queued_adjustment_progress(tmp_path):
+    project = make_project(tmp_path)
+    direction(project, 1, "outline_approve")
+    direction(project, 2, "adjust")
+    direction(project, 3, "adjust", "applied")
+    record = extended_cycle_record()
+    record["adjustments_status"]["D-2"]["features"]["save-note"] = "not_applied"
+    record["adjustments_status"]["D-3"] = {"status": "queued", "features": {"search": "not_applied"}}
+    write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
+    assert "| `search` | REQ-100..REQ-199 | 2 | C-1 통과 |" in section(render(project), "기능 목록")
+    write_cycle(project, 2, results={"save-note": "outline_proposal"})
+    latest = cycle_record(3, results={})
+    latest["detail"]["changed_features"] = []
+    write(project, "cycles/C-3.md", specs.render_cycle_record(latest, date=STAMP))
+    features = section(render(project), "기능 목록")
+    assert "C-2 재검증 대기" in features
+    assert "C-2 아웃라인 변경 제안" in features
+    adjustments = section(render(project), "대기 중인 조정")
+    assert "C-1 기능별 반영 상태: `save-note` 미반영, `search` 반영 불필요" in adjustments
+    assert "D-3" not in adjustments
 
 
 @pytest.mark.parametrize(("pr", "label", "mode"), [
