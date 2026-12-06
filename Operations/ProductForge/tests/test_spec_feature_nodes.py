@@ -1,4 +1,4 @@
-"""Feature-loop provider nodes: sandboxed workspaces, prompts, caps, review modes, copy-back commits."""
+"""Feature-loop provider nodes: working folders, prompts, caps, review modes, copy-back commits."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-import productforge.sandbox as pf_sandbox
+from productforge import executors as ex
 from productforge import spec_feature_nodes as nodes
 from productforge.models import SpecFeatureState
 
@@ -146,19 +146,17 @@ def make_state(repo: Path, **changes: Any) -> SpecFeatureState:
 
 
 @pytest.fixture
-def sandbox_fakes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """No real namespaces: record the sandbox request instead of wrapping the command."""
+def launches(fake_hc_cls: type[Any], monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Record each pane launch with the folder tree as it is at launch time."""
     seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(pf_sandbox, "check_available", lambda harness, **kw: None)
+    real = fake_hc_cls.run_bg
 
-    def fake_prepare(request, argv, *, node, round_num, run_dir, prompt_file, result_dir, registry=None):
-        seen.append({"request": request, "node": node, "round": round_num, "result_dir": Path(result_dir),
-                     "prompt_file": Path(prompt_file), "tree": sorted(
-                         p.relative_to(request.workspace).as_posix()
-                         for p in Path(request.workspace).rglob("*"))})
-        return list(argv)
+    async def run_bg(self, name, cwd, command):
+        seen.append({"name": name, "cwd": Path(cwd), "command": list(command),
+                     "tree": sorted(p.relative_to(cwd).as_posix() for p in Path(cwd).rglob("*"))})
+        return await real(self, name, cwd, command)
 
-    monkeypatch.setattr(pf_sandbox, "prepare_command", fake_prepare)
+    monkeypatch.setattr(fake_hc_cls, "run_bg", run_bg)
     return seen
 
 
@@ -225,8 +223,8 @@ def test_adjustment_status_aggregates_per_direction_and_missing_reports_are_not_
 
 
 @pytest.mark.asyncio
-async def test_first_detail_runs_sandboxed_in_an_isolated_workspace(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+async def test_first_detail_runs_in_its_own_working_folder(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     root = tmp_path / "root"
@@ -239,15 +237,13 @@ async def test_first_detail_runs_sandboxed_in_an_isolated_workspace(
                          findings_status=[], outline_proposals=["공유 용어 추가"]), FEATURE_DETAILED))
     out = await nodes.run_feature_detail(state, hc=hc, root=root)
 
-    request = sandbox_fakes[0]["request"]
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
-    assert request.workspace == ws.root and request.harness == "antigravity"
-    assert request.writable == (ws.work_dir,) and request.home == ws.home
-    assert sandbox_fakes[0]["result_dir"] == ws.result_path.parent
-    # Slot-limited and unsandboxed-fallback-free: the pane command is the sandbox-wrapped one.
-    assert hc.launched[0][1] == ws.root
+    assert ws.root.parent.name == "workspace"
+    # The pane starts in the working folder with the plain registry argv (no wrapper).
+    assert launches[0]["cwd"] == ws.root and hc.launched[0][1] == ws.root
+    assert launches[0]["command"] == list(ex.resolve("spec_draft_full").argv) and launches[0]["command"][0] == "agy"
 
-    tree = sandbox_fakes[0]["tree"]
+    tree = launches[0]["tree"]
     assert "work/search.md" in tree and "ctx/contracts.md" in tree and "ctx/ontology.md" in tree
     assert "ctx/feature.json" in tree and "ctx/directions.md" in tree and "ctx/decisions.md" in tree
     assert "source" not in tree
@@ -275,7 +271,7 @@ async def test_first_detail_runs_sandboxed_in_an_isolated_workspace(
 
 @pytest.mark.asyncio
 async def test_improvement_detail_prompt_lists_reasons_findings_adrs_and_secondary_work(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_GAP)
     root = tmp_path / "root"
@@ -307,7 +303,7 @@ async def test_improvement_detail_prompt_lists_reasons_findings_adrs_and_seconda
 
 @pytest.mark.asyncio
 async def test_legacy_and_split_layouts_give_only_the_shared_contract_section(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     for layout, expected, absent in (("legacy", "모든 오류는 공통 형식을 따른다.", "설계 선택"),
                                      ("split", "분리된 계약 문장.", "# 계약")):
@@ -324,7 +320,7 @@ async def test_legacy_and_split_layouts_give_only_the_shared_contract_section(
 
 @pytest.mark.asyncio
 async def test_source_section_and_evidence_only_when_source_is_pinned(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     src = tmp_path / "target"
     src.mkdir()
@@ -370,7 +366,7 @@ async def test_source_section_and_evidence_only_when_source_is_pinned(
 
 @pytest.mark.asyncio
 async def test_find_fix_enforces_the_issue_cap_in_code_and_flags_edits_without_issues(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -380,7 +376,7 @@ async def test_find_fix_enforces_the_issue_cap_in_code_and_flags_edits_without_i
     hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
                      on_send=writer(root, state, "find_fix", 1, result, FEATURE_DETAILED + "\n보완\n"))
     out = await nodes.run_feature_find_fix(state, hc=hc, root=root)
-    assert sandbox_fakes[0]["request"].harness == "pi"
+    assert launches[0]["command"][0] == "pi"
     assert [i["id"] for i in out["issues"]] == ["ISS-5", "ISS-10", "ISS-15", "ISS-1"]
     assert out["discard_edit"] is False
     entry = out["node_log"][-1]
@@ -404,7 +400,7 @@ def review_result(verdict: str = "pass", findings: list[dict[str, Any]] | None =
 
 @pytest.mark.asyncio
 async def test_review_is_full_without_a_baseline_and_diff_with_one_with_exact_reviewed_head(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_GAP)
     root = tmp_path / "root"
@@ -421,8 +417,7 @@ async def test_review_is_full_without_a_baseline_and_diff_with_one_with_exact_re
     assert out["review_modes"] == ["full"] and out["reviewed_commit"] == head
     assert out["verified_commit"] == head and out["diff_base"] == head and out["reviews"] == 1
     ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
-    assert sandbox_fakes[-1]["request"].writable == ()  # read-only workspace except result/
-    assert "ctx/review.diff" not in sandbox_fakes[-1]["tree"]
+    assert "ctx/review.diff" not in launches[-1]["tree"]
     assert (ws.work_dir / "search.md").read_text(encoding="utf-8") == FEATURE_DETAILED
     assert "Review mode: FULL FILE" in prompt_of(root, state, "feature_review", 1)
 
@@ -451,7 +446,7 @@ async def test_review_is_full_without_a_baseline_and_diff_with_one_with_exact_re
 
 @pytest.mark.asyncio
 async def test_later_reviews_keep_diffing_against_the_commit_the_full_review_examined(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -473,7 +468,7 @@ async def test_later_reviews_keep_diffing_against_the_commit_the_full_review_exa
 
 @pytest.mark.asyncio
 async def test_fix_gets_only_the_open_reviewer_findings(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -486,13 +481,13 @@ async def test_fix_gets_only_the_open_reviewer_findings(
     prompt = prompt_of(root, state, "fix", 2)
     assert "소넷 지적" in prompt and "교체 문구" in prompt and "ISS-7" not in prompt and "과거" not in prompt
     assert "Do not\nlook for new issues" in prompt
-    assert sandbox_fakes[0]["request"].writable and out["addressed"] == ["REQ-200"]
+    assert out["addressed"] == ["REQ-200"]
     assert nodes.node_workspace(state["workflow_id"], "fix", 2, root=root).pane in hc.panes or hc.removed
 
 
 @pytest.mark.asyncio
 async def test_rebuild_keeps_a_valid_result_and_replaces_stale_edits(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -605,7 +600,7 @@ async def test_copy_back_refuses_a_dirty_feature_worktree_and_recovers_from_a_cr
 
 @pytest.mark.asyncio
 async def test_verified_commit_is_the_exact_head_that_the_passing_review_examined(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -619,7 +614,7 @@ async def test_verified_commit_is_the_exact_head_that_the_passing_review_examine
 
 @pytest.mark.asyncio
 async def test_review_tampering_with_the_read_only_workspace_is_a_scope_violation(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -634,12 +629,12 @@ async def test_review_tampering_with_the_read_only_workspace_is_a_scope_violatio
     assert out["status"] == "scope_violation" and out["verdict"] == "fail" and out["verified_commit"] == ""
 
 
-# --- combined fixes: review pinned to its SHA, ADR text inside the sandbox -----------------
+# --- combined fixes: review pinned to its SHA, ADR text in the node context -----------------
 
 
 @pytest.mark.asyncio
 async def test_retried_review_adopts_a_result_only_for_the_same_head_and_inputs(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -652,7 +647,7 @@ async def test_retried_review_adopts_a_result_only_for_the_same_head_and_inputs(
     ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
     pin = json.loads(nodes.review_pin_path(ws).read_text(encoding="utf-8"))
     assert pin["head"] == old_head and pin["digest"].startswith("sha256:")
-    assert not nodes.review_pin_path(ws).is_relative_to(ws.root)  # trusted record, not in the sandbox
+    assert not nodes.review_pin_path(ws).is_relative_to(ws.root)  # trusted record, not in the working folder
 
     # Same HEAD and inputs (an Activity retry): the earlier valid result is adopted, nothing launches.
     same = fake_hc_cls(boot_status={"app": "claude", "state": "idle"})
@@ -680,7 +675,7 @@ async def test_retried_review_adopts_a_result_only_for_the_same_head_and_inputs(
 
 @pytest.mark.asyncio
 async def test_changed_review_inputs_or_a_missing_pin_discard_the_old_result_and_live_pane(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
@@ -718,7 +713,7 @@ async def test_changed_review_inputs_or_a_missing_pin_discard_the_old_result_and
 
 @pytest.mark.asyncio
 async def test_isolated_nodes_receive_the_accepted_adr_text_never_a_pointer_to_a_missing_file(
-    tmp_path: Path, fake_hc_cls: type[Any], sandbox_fakes: list[dict[str, Any]]
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"

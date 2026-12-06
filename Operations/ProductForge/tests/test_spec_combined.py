@@ -4,7 +4,7 @@ The real `SpecCycleWorkflow`, the real `SpecFeatureWorkflow` with the real `spec
 real node functions (workspaces, prompts, review pins, copy-back commits, provider slots) and the
 real merge/gate Activities all run. Only the outer layers are fakes: `FakeHc` panes that answer from
 a script (each pane is a hub entry keyed by name, so replay and reconcile see live/finished panes),
-a no-op sandbox launcher, and the Opus integrated review Activity.
+and the Opus integrated review Activity.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 import productforge.config as pf_config
-import productforge.sandbox as pf_sandbox
 from productforge import gate, specs
 from productforge import spec_feature_nodes as nodes
 from productforge import spec_v2_activities as v2act
@@ -193,8 +192,6 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
         hub = Hub(behavior)
         monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
         monkeypatch.setattr(v2act, "repo_root", lambda: tmp_path)
-        monkeypatch.setattr(pf_sandbox, "check_available", lambda harness, **kw: None)
-        monkeypatch.setattr(pf_sandbox, "prepare_command", lambda request, argv, **kw: list(argv))
         monkeypatch.setattr(nodes, "HcClient", lambda: hub)
 
         async def provider(*args: Any, **kwargs: Any) -> dict[str, Any]:

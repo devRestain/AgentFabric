@@ -194,13 +194,9 @@ def test_task_reviewer_follows_task_difficulty() -> None:
     assert {task_reviewer({"executor": r}) for r in reg.roles if reg.roles[r].dispatch} <= set(reg.roles)
 
 
-def test_provider_slots_and_sandbox_profiles_are_registered() -> None:
+def test_provider_slots_are_registered() -> None:
     reg = ex.load_registry()
     assert {name: h.max_panes for name, h in reg.harnesses.items()} == {"antigravity": 4, "pi": 8, "claude": 8}
-    for name, harness in reg.harnesses.items():
-        profile = harness.sandbox
-        assert profile is not None and profile.supported and profile.status == "pty", name
-        assert all(not bind.rw or bind.why for bind in profile.binds)
     assert "--no-context-files" in reg.harnesses["pi"].argv
     # the build roles are untouched by the spec role changes
     assert reg.roles["build_standard"].executors[0].ref == "antigravity:neon:medium"
@@ -208,61 +204,27 @@ def test_provider_slots_and_sandbox_profiles_are_registered() -> None:
     assert reg.roles["spec_draft_full"].executors[0].ref == "antigravity:neon:xhigh"
 
 
-def test_sandbox_launch_is_rooted_in_the_private_home(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    pi = ex.resolve("spec_feature_fixer", sandbox_home=home)
-    assert pi.sandbox_home == home and pi.harness == "pi" and pi.max_panes == 8
-    assert pi.argv[pi.argv.index("--agent-dir") + 1] == str(home / ".pi/agent")
-    assert pi.argv[pi.argv.index("--append-system-prompt") + 1] == str(home / ".productforge/briefs/spec_feature_fixer.md")
-    assert pi.links == ()  # credentials come from the sandbox profile, never a link to the real home
-    assert all(path.is_relative_to(home) for path, _, _ in pi.files)
-    assert (home / ".pi/agent/settings.json") in {path for path, _, _ in pi.files}
-    agy = ex.resolve("spec_draft_full", sandbox_home=home)
-    targets = {path for path, _, _ in agy.files}
-    assert home / ".gemini/config/agents/pf-spec-draft-full.md" in targets
-    assert home / ".gemini/antigravity-cli/cache/onboarding.json" in targets  # sandbox-only state
-    assert all(path.is_relative_to(home) for path in targets)
-    claude = ex.resolve("spec_issue_review", sandbox_home=home)
-    assert home / ".claude/settings.json" in {path for path, _, _ in claude.files}
-    # sandbox-only files are not written for ordinary launches
+def test_every_launch_uses_the_plain_harness_files_and_links(tmp_path: Path) -> None:
+    """Spec and BUILD roles resolve alike: usual home, brief under Runtimes, no extra files."""
     plain = ex.resolve("spec_issue_review", root=tmp_path)
+    assert plain.harness == "claude" and plain.max_panes == 8
     assert {path for path, _, _ in plain.files} == {tmp_path / "Runtimes/productforge/harness/briefs/spec_issue_review.md"}
-    ex.materialize(pi)
-    assert json.loads((home / ".pi/agent/settings.json").read_text())["defaultProjectTrust"] == "never"
-    assert ex.drift(pi) == []
-
-
-def test_unsupported_harness_cannot_resolve_for_a_sandbox(tmp_path: Path) -> None:
-    op, raw = _copy_registry(tmp_path)
-    raw["harnesses"]["claude"]["sandbox"] = {"supported": False, "reason": "needs a daemon socket"}
-    _write(op, raw)
-    reg = ex.load_registry(op_root=op)
-    with pytest.raises(RuntimeError, match="needs a daemon socket"):
-        ex.resolve("spec_issue_review", registry=reg, sandbox_home=tmp_path / "h")
-    raw["harnesses"]["claude"].pop("sandbox")
-    _write(op, raw)
-    with pytest.raises(RuntimeError, match="no sandbox profile"):
-        ex.resolve("spec_issue_review", registry=ex.load_registry(op_root=op), sandbox_home=tmp_path / "h")
+    assert plain.links == ()
+    pi = ex.resolve("spec_feature_fixer", root=tmp_path)
+    assert pi.argv[pi.argv.index("--agent-dir") + 1] == str(tmp_path / "Runtimes/productforge/harness/pi")
+    assert pi.links and pi.links[0][1] == Path.home() / ".pi/agent/auth.json"
+    agy = ex.resolve("spec_draft_full", root=tmp_path)
+    assert {path for path, _, _ in agy.files} == {
+        tmp_path / "Runtimes/productforge/harness/briefs/spec_draft_full.md",
+        Path.home() / ".gemini/config/agents/pf-spec-draft-full.md",
+    }
 
 
 @pytest.mark.parametrize("mutate,message", [
     (lambda r: r["harnesses"]["pi"].update(max_panes=-1), "max_panes"),
     (lambda r: r["harnesses"]["pi"].update(max_panes="8"), "max_panes"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"].update(supported="yes"), "supported: expected a boolean"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"].update(supported=False, reason=""), "needs the reason"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"].update(extra=1), "unknown key"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"]["binds"].append({"src": "~/x", "rw": True}), "needs a why"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"]["binds"].append({"src": "relative/path"}), "must start with ~ or /"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"]["binds"].append({"src": "/a", "dst": "/../b"}), "must start with"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"]["binds"].append({"src": "/a", "bogus": 1}), "unknown key"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"]["env"].update(HC_TERMINAL_ID="t1"), "scrubbed"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"]["env"].update(GITHUB_TOKEN="x"), "scrubbed"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"].update(status="socket"), "status"),
-    (lambda r: r["harnesses"]["claude"]["sandbox"].update(path=["bin"]), "must start with"),
-    (lambda r: r["harnesses"]["pi"]["sandbox"].pop("home"), "required because the harness argv uses"),
-    (lambda r: r["harnesses"]["claude"]["files"][0].update(sandbox_only="yes"), "sandbox_only"),
 ])
-def test_invalid_sandbox_profiles_are_refused(tmp_path: Path, mutate, message: str) -> None:
+def test_invalid_slot_limits_are_refused(tmp_path: Path, mutate, message: str) -> None:
     op, raw = _copy_registry(tmp_path)
     mutate(raw)
     _write(op, raw)

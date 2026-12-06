@@ -15,8 +15,7 @@ from typing import Any
 from temporalio import activity
 
 from productforge import executors as pf_executors
-from productforge import sandbox as pf_sandbox
-from productforge.sandbox import SandboxRequest, SandboxUnavailable
+from productforge import provider_slots as pf_slots
 from productforge.schemas import load_and_validate_result
 
 logger = logging.getLogger("productforge.hc_client")
@@ -323,7 +322,7 @@ async def acquire_provider_slot(
     pane: str,
     *,
     root: Path | None = None,
-    poll: float = pf_sandbox.SLOT_POLL_SECS,
+    poll: float = pf_slots.SLOT_POLL_SECS,
     owner: dict[str, Any] | None = None,
 ) -> None:
     """Wait (heartbeating) until `pane` holds a per-harness provider slot.
@@ -334,7 +333,7 @@ async def acquire_provider_slot(
     started = asyncio.get_running_loop().time()
     while True:
         _heartbeat({"pane": pane, "stage": "slot_wait", "harness": harness})
-        if await pf_sandbox.try_acquire_slot(hc, harness, max_panes, pane, root=root, owner=owner):
+        if await pf_slots.try_acquire_slot(hc, harness, max_panes, pane, root=root, owner=owner):
             logger.info("Provider slot acquired harness=%s pane=%s", harness, pane)
             return
         logger.info(
@@ -565,10 +564,10 @@ async def run_interactive_node(
     harness: str | None = None,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
-    sandbox: SandboxRequest | None = None,
+    check_files: bool | None = None,
     slot: bool = False,
     slot_root: Path | None = None,
-    slot_poll: float = pf_sandbox.SLOT_POLL_SECS,
+    slot_poll: float = pf_slots.SLOT_POLL_SECS,
 ) -> dict[str, Any]:
     """Run one interactive provider node via hc with reconcile-before-launch semantics.
 
@@ -583,28 +582,16 @@ async def run_interactive_node(
     5. Validate result JSON against node schema; send at most ONE corrective prompt on invalid output.
     6. `hc kill` + `hc rm` the pane after a valid result.
 
-    Optional isolation and capacity (callers without them behave exactly as before):
+    Optional capacity and scope (callers without them behave exactly as before):
 
-    - `sandbox`: the provider command is wrapped by the OS sandbox launcher (user + mount +
-      PID namespaces, allowlist root), the pane's cwd is `sandbox.workspace`, the prompt file
-      is bound read-only and the result file's directory writable. The harness must have a
-      supported profile and a passing probe, otherwise `SandboxUnavailable` (non-retryable) is
-      raised before anything is launched; there is no unsandboxed fallback. Agent status
-      reaches hc over the pane's pty (OSC 7501), so the hc socket is never exposed and the
-      wait loops are the same `hc wait --timeout` heartbeats as unsandboxed.
+    - `check_files`: validate a whole-spec writer's files against `cwd` while the pane can still
+      take a correction. Default: on for nodes named `outline*` / `detail*`; per-feature nodes
+      pass False because the trusted commit Activity decides their scope violations.
     - `slot`: hold one per-harness provider slot (`max_panes` from the registry) from before
       launch until the pane is cleaned up; a live pane holding a lease counts as occupied and
       is re-adopted on reconcile. Waiting for a slot heartbeats and is not a failure.
     """
-    sandbox_harness = sandbox.harness if sandbox is not None else None
-    if sandbox is not None and harness is not None and harness != sandbox.harness:
-        raise ValueError(f"sandbox harness {sandbox.harness!r} differs from harness {harness!r}")
-    if sandbox is not None:
-        pf_sandbox.check_available(sandbox.harness)
-    if sandbox is not None and command is None:
-        launch = pf_executors.resolve(role, sandbox_harness, sandbox_home=sandbox.home)
-    else:
-        launch = None if command is not None else pf_executors.resolve(role, harness)
+    launch = None if command is not None else pf_executors.resolve(role, harness)
     resolved_cmd = list(command) if command is not None else list(launch.argv)
     hc_client = hc or HcClient()
     attempt = _activity_attempt()
@@ -628,9 +615,9 @@ async def run_interactive_node(
     slot_harness: str | None = None
     slot_max = 0
     if slot:
-        slot_harness = sandbox_harness or harness or (launch.harness if launch is not None else None)
+        slot_harness = harness or (launch.harness if launch is not None else None)
         if not slot_harness:
-            raise ValueError("slot=True needs a harness (via sandbox, harness or a resolved role)")
+            raise ValueError("slot=True needs a harness (via harness or a resolved role)")
         slot_max = (
             launch.max_panes
             if launch is not None and launch.harness == slot_harness
@@ -639,18 +626,16 @@ async def run_interactive_node(
 
     def _release() -> None:
         if slot_harness is not None:
-            pf_sandbox.release_slot(slot_harness, pane, root=slot_root)
+            pf_slots.release_slot(slot_harness, pane, root=slot_root)
 
     async def _finish_pane() -> None:
         await cleanup_pane(hc_client, pane)
         _release()
 
-    launch_cwd = sandbox.workspace if sandbox is not None else cwd_p
-
     # Whole-spec writers are checked while the pane can still take a correction. Names may
     # carry a suffix (`outline-fix`, `detail-b2`). Single-file feature writers are not: their
     # scope violations are a feature outcome decided by the commit Activity.
-    checks_files = sandbox is None and node.split("-", 1)[0] in ("outline", "detail")
+    checks_files = node.split("-", 1)[0] in ("outline", "detail") if check_files is None else check_files
     validate_kwargs: dict[str, Any] = {
         "expected_digest": expected_digest,
         "worktree": cwd_p if checks_files else None,
@@ -686,7 +671,7 @@ async def run_interactive_node(
             attempt,
         )
         if slot_harness is not None:
-            await pf_sandbox.adopt_slot(slot_harness, slot_max, pane, root=slot_root)
+            await pf_slots.adopt_slot(slot_harness, slot_max, pane, root=slot_root)
     else:
         if slot_harness is not None:
             await acquire_provider_slot(
@@ -699,29 +684,18 @@ async def run_interactive_node(
                 owner={"workflow_id": workflow_id, "node": node, "round": round_num},
             )
         logger.info(
-            "Launching pane=%s role=%s cwd=%s attempt=%d sandbox=%s",
+            "Launching pane=%s role=%s cwd=%s attempt=%d",
             pane,
             role,
-            launch_cwd,
+            cwd_p,
             attempt,
-            sandbox is not None,
         )
         # Clear any stale invalid result file from an earlier failed attempt before fresh launch.
         result_p.unlink(missing_ok=True)
         try:
             if launch is not None:
                 await hc_client.prepare_launch(launch)
-            if sandbox is not None:
-                resolved_cmd = pf_sandbox.prepare_command(
-                    sandbox,
-                    resolved_cmd,
-                    node=node,
-                    round_num=round_num,
-                    run_dir=run_dir_p,
-                    prompt_file=prompt_file,
-                    result_dir=result_p.parent,
-                )
-            launch_res = await hc_client.run_bg(pane, launch_cwd, resolved_cmd)
+            launch_res = await hc_client.run_bg(pane, cwd_p, resolved_cmd)
         except BaseException:
             _release()
             raise
@@ -734,7 +708,7 @@ async def run_interactive_node(
             round_num=round_num,
             role=role,
             command=resolved_cmd,
-            cwd=launch_cwd,
+            cwd=cwd_p,
             address=launch_res.get("address"),
             executor=launch.executor if launch is not None else None,
         )

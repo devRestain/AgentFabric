@@ -5,12 +5,12 @@ Git commit. This module holds the trusted, synchronous building blocks that Acti
 
 - ``validate_source``: fail closed on a missing commit or path.
 - ``ensure_source_snapshot``: a detached Git worktree at the pinned commit for the
-  unsandboxed nodes (Outline, integrated review). It is read-only by contract; an existing
+  whole-repo nodes (Outline, integrated review). It is read-only by contract; an existing
   one is only reused when it is exactly that commit and clean, and is never forced or removed.
 - the per-feature source map under ProductForge State, ``cited_source_paths`` and
   ``allowed_evidence``: which pinned files a feature node may be given.
 - ``materialize_evidence``: copy those files out of Git objects (never the working tree) for a
-  sandboxed node; regular files only.
+  per-feature node's working folder; regular files only.
 
 Every function is pure Git/file I/O with no Temporal and no provider calls. All paths in
 ``source.paths`` and in evidence lists are repo-relative POSIX paths.
@@ -413,7 +413,7 @@ def allowed_evidence(
     root: Path | None = None,
     limit: int = SOURCE_MAP_LIMIT,
 ) -> list[str]:
-    """Return the pinned files a sandboxed node of feature ``fid`` may receive.
+    """Return the pinned files a per-feature node of feature ``fid`` may receive.
 
     Union of the files the feature text cites, the ``evidence`` of carried findings for the
     feature and the feature's source map (when it matches the pinned commit), each kept only

@@ -1,7 +1,7 @@
 """`spec_feature` child workflow: graph routing for every path, with stub provider nodes.
 
 The copy-back/commit step and the notices are the real ones; only the four provider nodes are
-stubs that write into a fake sandbox workspace (the node module has its own tests).
+stubs that write into a fake working folder (the node module has its own tests).
 """
 
 from __future__ import annotations

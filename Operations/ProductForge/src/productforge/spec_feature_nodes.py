@@ -1,8 +1,10 @@
-"""Provider nodes and trusted Activities of the isolated per-feature spec loop (`spec_feature`).
+"""Provider nodes and trusted Activities of the per-feature spec loop (`spec_feature`).
 
 Every provider node (`detail`, `find_fix`, `review`, `fix`) runs through
-`run_interactive_node(..., sandbox=SandboxRequest(...), slot=True)` in its own workspace
-`<run_dir>/sandbox/<node>_r<n>/`, which a trusted step builds from Git objects:
+`run_interactive_node(..., check_files=False, slot=True)` with its own working folder
+`<run_dir>/workspace/<node>_r<n>/` as the pane's cwd, which a trusted step builds from Git
+objects. The folder is a context scope (the node's context window holds only this feature),
+not a security boundary: the prompt tells the node to stay inside it.
 
 ```text
 work/<fid>.md     the feature file (writable for detail/find_fix/fix, read-only for review)
@@ -12,7 +14,7 @@ source/<path>     the allowed evidence files at the pinned commit (only when `so
 result/           the node's result JSON (the only other writable directory)
 ```
 
-No `index.md`, no other feature, no brief, no Git directory. After a writer node the trusted
+The folder holds no `index.md`, no other feature, no brief, no Git directory. After a writer node the trusted
 `v2_commit_feature_spec` Activity checks that the writable directory holds exactly
 `work/<fid>.md`, copies it into the child's own feature worktree and commits it.
 """
@@ -33,7 +35,7 @@ from typing import Any
 from temporalio import activity
 
 from productforge import executors as pf_executors
-from productforge import sandbox as pf_sandbox
+from productforge import provider_slots as pf_slots
 from productforge import source_pin
 from productforge import specs
 from productforge.config import run_dir as state_run_dir
@@ -62,7 +64,6 @@ NODE_ROLES = {
     "feature_review": "spec_issue_review",
     "fix": "spec_feature_fixer",
 }
-WRITER_NODES = frozenset({"detail", "find_fix", "fix"})
 MAX_FEATURE_BYTES = 2_000_000
 DEFAULT_ISSUE_CAP = 10
 IMPROVEMENT_OPENING = "이 cycle의 Detail은 과거 지적을 개선하기 위한 작업이다."
@@ -299,7 +300,7 @@ def format_decisions_context(
             if decision is None or decision["status"] != "accepted":
                 continue
             question = questions[str(decision["source_question"])]
-            # The sandbox holds no decisions/ directory: carry the record's own text, never a pointer.
+            # The working folder holds no decisions/ directory: carry the record's own text, never a pointer.
             lines = [
                 f"### {ref} (answers {question['id']}, {question['requirement']})",
                 f"Question: {question['text']}",
@@ -328,10 +329,9 @@ def format_decisions_context(
 
 @dataclass(frozen=True)
 class NodeWorkspace:
-    """Paths of one provider node's sandbox workspace and private home."""
+    """Paths of one provider node's working folder."""
 
     root: Path
-    home: Path
     node: str
     round_num: int
     pane: str
@@ -348,10 +348,9 @@ class NodeWorkspace:
 def node_workspace(
     workflow_id: str, node: str, round_num: int, *, root: Path | None = None
 ) -> NodeWorkspace:
-    base = state_run_dir(workflow_id, root=root) / "sandbox"
+    base = state_run_dir(workflow_id, root=root) / "workspace"
     return NodeWorkspace(
         root=base / f"{node}_r{round_num}",
-        home=base / f"{node}_r{round_num}.home",
         node=node,
         round_num=round_num,
         pane=make_pane_name(workflow_id, node, round_num),
@@ -379,7 +378,6 @@ def _build_workspace(
         shutil.rmtree(ws.root)
     for name in ("work", "ctx", "result"):
         (ws.root / name).mkdir(parents=True)
-    ws.home.mkdir(parents=True, exist_ok=True)
     (ws.work_dir / f"{fid}.md").write_text(feature_text, encoding="utf-8")
     for rel, text in files.items():
         (ws.root / "ctx" / rel).write_text(text, encoding="utf-8")
@@ -456,10 +454,10 @@ def _overview(ws: NodeWorkspace, ctx: FeatureContext, *, writable: bool, ctx_fil
     source_line = (
         f"\n- `{ws.root}/source/` target-source evidence (read-only)" if has_source else ""
     )
-    return f"""## Workspace
-Your whole world is `{ws.root}`. Nothing else exists for you: no other feature, no outline
-index, no repository history, no brief. Do not search outside it; do not run git; do not
-launch subagents or extra terminals.
+    return f"""## Working folder
+Your working folder is `{ws.root}`. Read and edit only files inside this working folder. Do not
+open other features, the Specs repository, Git history or other paths; everything you need is
+here. Do not run git; do not launch subagents or extra terminals.
 - `{ws.root}/work/{ctx.fid}.md` the feature specification ({"WRITABLE: the only file you may edit" if writable else "READ-ONLY"})
 {ctx_lines}{source_line}
 - `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
@@ -753,7 +751,7 @@ def review_pin(ctx: FeatureContext, *, mode: str, diff_base: str, files: dict[st
 
 
 def review_pin_path(ws: NodeWorkspace) -> Path:
-    """Trusted record beside (never inside) the sandbox workspace."""
+    """Trusted record beside (never inside) the working folder."""
     return ws.root.parent / f"{ws.node}_r{ws.round_num}.pin.json"
 
 
@@ -777,7 +775,7 @@ async def bind_review_pin(ws: NodeWorkspace, pin: dict[str, str], *, harness: st
     stale = ws.root.exists() or ws.result_path.exists() or await hc.get(ws.pane) is not None
     if stale:
         await cleanup_pane(hc, ws.pane)
-        pf_sandbox.release_slot(harness, ws.pane, root=root)
+        pf_slots.release_slot(harness, ws.pane, root=root)
         await asyncio.to_thread(shutil.rmtree, ws.root, True)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -797,12 +795,6 @@ async def _run_node(
     root: Path | None,
 ) -> dict[str, Any]:
     role = NODE_ROLES[node]
-    request = pf_sandbox.SandboxRequest(
-        workspace=ws.root,
-        harness=_node_harness(role),
-        home=ws.home,
-        writable=(ws.work_dir,) if node in WRITER_NODES else (),
-    )
     return await run_interactive_node(
         role=role,
         node=node,
@@ -814,7 +806,7 @@ async def _run_node(
         run_dir=state_run_dir(state["workflow_id"], root=root),
         project=ctx.project,
         hc=hc,
-        sandbox=request,
+        check_files=False,
         slot=True,
         slot_root=root,
     )
@@ -876,7 +868,7 @@ async def run_feature_detail(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Detail one feature (`spec_draft_full`, sandboxed): first write-up or improvement mode."""
+    """Detail one feature (`spec_draft_full`): first write-up or improvement mode."""
     try:
         ctx = await load_context(state)
         project_dir = ctx.worktree / ctx.project
@@ -966,7 +958,7 @@ async def run_feature_find_fix(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Find issues once and fix them in the same call (`spec_feature_fixer`, sandboxed)."""
+    """Find issues once and fix them in the same call (`spec_feature_fixer`)."""
     try:
         ctx = await load_context(state)
         decisions_text = format_decisions_context(
@@ -1145,7 +1137,7 @@ async def run_feature_review(
             ),
         ],
     }
-    # The review workspace is read-only except `result/`; tampering is still a violation.
+    # The review's `work/` stays unchanged except `result/`; tampering is still a violation.
     touched = _review_tampered(ws, ctx)
     if touched:
         update["status"] = "scope_violation"
@@ -1188,7 +1180,7 @@ async def run_feature_fix(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Fix only the open reviewer findings (`spec_feature_fixer`, sandboxed)."""
+    """Fix only the open reviewer findings (`spec_feature_fixer`)."""
     fix_round = max(1, int(state["reviews"]))
     try:
         ctx = await load_context(state)
