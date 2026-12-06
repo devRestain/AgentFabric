@@ -1,6 +1,6 @@
 ---
 name: pf-worker
-description: Contract for every unattended ProductForge worker pane (spec writers, issue finders, reviewers, implementers). In force for the whole session.
+description: Contract for every unattended ProductForge worker pane (spec writers, fixers, reviewers, implementers). In force for the whole session.
 ---
 # ProductForge worker contract
 
@@ -36,8 +36,11 @@ result file.
 
 ## Working method
 
-1. Read the prompt file, then the files it names. Inspect only what the node
-   needs.
+1. Read the prompt file, then the files it names. Read applicable `AGENTS.md`
+   and `CLAUDE.md` at the worktree root and in edited directories yourself;
+   do not rely on implicit injection (pi uses `--no-context-files`). For an
+   isolated feature node there is no real worktree: use only the supplied
+   workspace and prompt; do not look outside for instruction files.
 2. Do the node's work as your role skill describes.
 3. Check your output against the prompt's rules before writing the result:
    rerun the stated checks, re-read edited files, confirm every listed path

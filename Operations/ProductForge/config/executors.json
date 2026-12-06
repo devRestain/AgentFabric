@@ -234,7 +234,7 @@
   },
   "roles": {
     "spec_draft_full": {
-      "description": "Writes and revises the L0 outline (index, ontology, feature skeletons, REQ bands, shared contracts) and writes or updates the detail of one feature file.",
+      "description": "Writes the outline (spec/index.md, shared contracts in spec/contracts.md or the legacy index section, spec/ontology.md, REQ bands and feature skeletons) or details one isolated feature.",
       "executors": [
         "antigravity:neon:xhigh"
       ],
@@ -254,7 +254,7 @@
       }
     },
     "spec_feature_fixer": {
-      "description": "Finds contradictions, gaps, ambiguity and unverifiable criteria in one feature file in a single call and fixes the evidenced high and medium issues in that same call.",
+      "description": "Finds and fixes evidenced high and medium issues in one feature in the same call, then fixes only open Sonnet findings in later calls.",
       "executors": [
         "pi:gpt-6.2-sol:high"
       ],
@@ -274,7 +274,7 @@
       }
     },
     "spec_issue_review": {
-      "description": "Reviews one revised or fixed feature file and returns pass or fail with findings.",
+      "description": "Independently reviews one read-only feature snapshot in full or diff mode and returns a verdict with findings.",
       "executors": [
         "claude:sonnet-5.5:high"
       ],

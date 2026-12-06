@@ -86,7 +86,7 @@ paths and add no fields. The types are `SpecOutlineInput` and `SpecCycleInput`
 in `src/productforge/models.py`.
 
 ```json
-{"project":"atlas","worktree":"<$PW>","round":2,"directions":["D-4"],"brief":""}
+{"project":"atlas","worktree":"<$PW>","round":2,"directions":["D-4"],"brief":"","source":{}}
 ```
 
 - `directions`: every `outline_revise` with status `confirmed`, in numeric
@@ -95,18 +95,28 @@ in `src/productforge/models.py`.
   for another retained brief source.
 
 ```json
-{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":1,"outline_approval":"D-5","adjustments":[],"features":[],"review_budget":5,"max_parallel":2,"cycle_budget":3,"detail_batch":8}
+{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":1,"outline_approval":"D-5","adjustments":[],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":8,"cycle_budget":3,"source":{}}
 ```
 
 - `outline_approval`: `outline_approval` from the mode output.
 - `adjustments`: `queued_adjustments` from the mode output.
-- `features`: `[]` (all) normally. For a confirmed detail-level change on an
-  approved spec, list the feature IDs whose REQ bands in `spec/index.md` hold
-  the confirmed requirements, and keep that list for its continuations; if the
-  change cannot be mapped, use `[]`.
-- Budgets and batch size are the defaults shown. Change one only on the
-  owner's explicit words, retained in the run directory. A budget extension is
-  not such a change: record it as an `adjust` (section 7).
+- `features`: `[]` normally (no explicit restriction). For a confirmed
+  detail-level change, list the feature IDs mapped by REQ band and keep the
+  list for continuations. It narrows Detail and the unpassed subset of
+  verification, not mandatory verification of changed/carried features.
+- The budgets, issue cap and child concurrency shown are defaults; change
+  them only on the owner's explicit words retained in the run directory.
+  `issue_cap` never drops a high. Budget extensions use `adjust` (§7).
+- `source` (both workflows): if the brief specifies a source baseline,
+  confirm its repository, exact commit and allowed paths with the owner and
+  pass `{repo, commit, paths}`. Carry the confirmed pin into automatic
+  continuations. Without an agreed baseline omit `source` or pass `{}`;
+  do not substitute a mutable checkout or guess a new revision. Example from
+  #38 (`knowledgeos`, not a default):
+
+```json
+{"repo":"/home/devrestain/AgentFabric","commit":"809f9bf9f33cd817efe7263f294199f152ccb1e3","paths":["Operations/KnowledgeOS","OperationKit"]}
+```
 
 ## 4. Reconcile, then start
 
@@ -234,9 +244,10 @@ Per-directive application is in the outline node results under `results/`.
 ### SpecCycleWorkflow
 
 The record `$P/cycles/C-<n>.md` is the cycle's evidence; it must agree with the
-result and the dispatched cycle, workflow ID and outline approval. Report per
-feature result and review count, merged features, integrated verdict, gate
-failures, questions and kept task branches/commits.
+result and the dispatched cycle, workflow ID and outline approval. Report
+Detail/verification scope (including skipped Detail), per-feature results and
+review counts, merged verified commits, queued partial adjusts, integrated
+verdict, gate failures, questions and kept task branches.
 
 | decision / stop_reason | Action |
 |---|---|
@@ -251,8 +262,9 @@ A budget extension is the owner's explicit words: record them as a queued
 `adjust` direction whose directive states the extension, and commit it. The
 mode then leaves HALTED for CYCLE; confirm, and start the next cycle with that
 D-id in `adjustments`. Keep `cycle_budget` unchanged: the workflow counts
-cycles under the current outline approval from the last cycle that consumed an
-`adjust`, that cycle included.
+cycles under the current outline approval from the first cycle attempting a
+new `adjust`, that cycle included. Partial adjusts stay queued; retrying one
+does not reset the budget.
 
 The derived mode's priority wins over the recorded decision (for example a new
 blocking question or `park`). Any other disagreement is reported, not resolved
