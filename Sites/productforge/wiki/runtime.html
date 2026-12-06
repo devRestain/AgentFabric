@@ -20,7 +20,7 @@
 <p>ProductForge는 모델 호출, 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. <strong>반복·재시도·대기 이력은 Host Temporal이, 모델 실행은 <code>hc</code>의 대화형 창이, 명세와 사용자의 말은 명세 저장소가, 실행 기록과 알림 대기열은 <code>States/Operations/productforge/</code>가 맡습니다.</strong></p>
 <div class="callout callout-status">
 <p class="callout-title">구현·관찰 범위</p>
-<p>새 기능별 격리 루프는 소스와 모의 시험에 있습니다. 실제 호스트의 샌드박스 점검, 인증 점검, 새 주기의 성능 측정은 <strong>아직 하지 않았습니다</strong>(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송을 따로 확인했지만, 새 루프 실행의 증거는 아닙니다(<a class="repo" href="../source/docs/evidence/2026-12-04-revision2-live-setup.md.html">설치·깨우기 점검 기록</a>).</p>
+<p>새 기능별 명세 루프는 소스와 모의 시험에 있습니다. 실제 모델 창으로 새 주기를 실행하거나 토큰 사용량과 처리 시간을 재는 일은 <strong>아직 하지 않았습니다</strong>(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송을 따로 확인했지만, 새 루프 실행의 증거는 아닙니다(<a class="repo" href="../source/docs/evidence/2026-12-04-revision2-live-setup.md.html">설치·깨우기 점검 기록</a>).</p>
 </div>
 <h2 id="host-temporal과-temporalio-langgraph">Host Temporal과 <code>temporalio-langgraph</code><a class="anchor" href="#host-temporal과-temporalio-langgraph" aria-label="이 제목 링크">#</a></h2>
 <p>ProductForge는 호스트가 제공하는 공유 Temporal 서비스(<code>127.0.0.1:7233</code>)의 전용 네임스페이스 <code>productforge</code>(이력 보존 720시간)와 작업 큐 <code>productforge</code>를 씁니다. 버전은 <a class="repo" href="../source/config/runtime-binding.json.html">실행 환경 고정값</a>에 고정되어 있습니다. 서비스는 평소 꺼 두고 작업할 때 켭니다(<code>productforge-runtime</code> skill).</p>
@@ -68,17 +68,17 @@
 <li><strong>대기</strong>: <code>hc wait --timeout 20</code>을 반복하며 heartbeat를 보냅니다. 화면 글자를 긁어 상태를 추측하지 않습니다.</li>
 <li><strong>결과 검증</strong>은 창을 닫기 전에 합니다. 결과 형식을 검사하고, 개요는 선언한 파일도 확인합니다. 오류가 나면 창이 살아 있는 동안 한 번 교정을 요청합니다. 기능 창에서 나온 명세는 신뢰된 Activity가 검사한 뒤 별도의 Git 작업 폴더에 반영합니다(<a class="repo" href="../source/src/productforge/schemas.py.html">결과 형식</a>, <a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">기능 단계</a>).</li>
 </ol>
-<h2 id="기능-창의-os-샌드박스와-동시-실행">기능 창의 OS 샌드박스와 동시 실행<a class="anchor" href="#기능-창의-os-샌드박스와-동시-실행" aria-label="이 제목 링크">#</a></h2>
-<p><strong>샌드박스</strong>는 모델이 보는 파일과 쓸 수 있는 곳을 OS가 제한하는 경계입니다. Detail·GPT·Sonnet 창은 Linux의 사용자·마운트·프로세스 공간(namespace)을 나누고, 허용된 실행 파일·필수 인증 재료·해당 기능 입력만 연결한 별도 환경에서 실행합니다. 실제 Specs 작업 폴더와 <code>.git</code>, 다른 기능·세션, 공유 홈·다른 창의 State·<code>hc</code> 소켓은 보이지 않습니다. Detail·GPT는 자기 기능 파일만, Sonnet은 명세 본문을 쓰지 못합니다. 모든 창은 각자 결과를 쓸 수 있고 Git 커밋은 Activity만 만듭니다. 명세 전체를 읽는 Outline·Opus와 BUILD에는 이 샌드박스를 적용하지 않습니다(<a class="repo" href="../source/src/productforge/sandbox.py.html">격리 설정과 검사</a>, <a class="repo" href="../source/src/productforge/sandbox_launch.py.html">실행기</a>).</p>
-<p><strong>실행 전 점검:</strong> 소유자가 승인한 배포 경계에서 실행기마다 <code>python -m productforge.sandbox probe &lt;harness&gt;</code>로 격리와 시작을 확인합니다. 기본 점검은 실제 모델에 질문하지 않습니다. 현재 실행 설정과 일치하는 통과 기록이 없거나 격리를 사용할 수 없으면 기능 창을 띄우지 않고 재시도 없이 실패합니다. 격리 없는 실행으로 넘어가지 않습니다. <code>--auth</code>는 실제 모델을 한 번 호출하는 <strong>소유자 전용</strong> 점검입니다. 기본 점검만으로 인증이나 갱신 동작을 확인했다고 보지 않습니다(<code>productforge-runtime</code> skill).</p>
-<p><strong>동시 실행:</strong> 한 주기에서 동시에 실행하는 기능 자식은 기본 8개(<code>max_parallel</code>)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(<code>max_panes</code>, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 두 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개이며 명세 슬롯을 쓰지 않습니다(<a class="repo" href="../source/config/executors.json.html">실행 설정</a>, <a class="repo" href="../source/src/productforge/hc_client.py.html">창과 슬롯</a>).</p>
+<h2 id="기능-창의-작업-폴더와-동시-실행">기능 창의 작업 폴더와 동시 실행<a class="anchor" href="#기능-창의-작업-폴더와-동시-실행" aria-label="이 제목 링크">#</a></h2>
+<p>Activity는 기능 루프의 단계마다 <code>workspace/&lt;node&gt;_r&lt;n&gt;/</code>를 준비해 그 폴더에서 모델 창을 시작합니다. 폴더에는 기능 파일(<code>work/&lt;fid&gt;.md</code>), 공유 계약·용어와 그 기능에 필요한 자료(<code>ctx/</code>), 지정한 경우 허용된 소스 근거(<code>source/</code>), 결과 폴더(<code>result/</code>)만 둡니다. 지시문은 이 폴더 안에서만 읽고 쓰며 다른 기능, 명세 저장소, Git 이력은 열지 말라고 정합니다. 다른 기능이 모델 입력에 섞이지 않게 해 토큰 낭비를 줄이려는 것이지 보안 경계는 아닙니다. 실행기는 평소 설정과 인증을 그대로 씁니다(<a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">기능 단계</a>).</p>
+<p>결과 파일 외에는 Detail·GPT가 <code>work/&lt;fid&gt;.md</code>만 편집하고 Sonnet은 편집하지 않도록 지시합니다. Activity는 <code>work/</code> 안에 기능 파일만 있는지, 검토 뒤에는 그 파일이 바뀌지 않았는지 확인합니다. 이 검사에 어긋나면 범위 위반(<code>scope_violation</code>)으로 처리합니다. <code>ctx/</code>와 <code>source/</code>는 고치지 말라는 지시가 있지만 편집 여부는 검사하지 않으며, 그 복사본을 명세 저장소에 반영하지 않습니다. Activity는 작성 단계에서 검사에 통과한 기능 파일만 기능 브랜치에 옮겨 커밋합니다.</p>
+<p><strong>동시 실행:</strong> 한 주기에서 동시에 실행하는 기능 자식은 기본 8개(<code>max_parallel</code>)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(<code>max_panes</code>, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 두 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개이며 명세 슬롯을 쓰지 않습니다(<a class="repo" href="../source/config/executors.json.html">실행 설정</a>, <a class="repo" href="../source/src/productforge/provider_slots.py.html">슬롯 관리</a>).</p>
 <h2 id="역할-배정과-skill-고정">역할 배정과 skill 고정<a class="anchor" href="#역할-배정과-skill-고정" aria-label="이 제목 링크">#</a></h2>
 <p>어떤 역할을 어떤 harness·모델·effort가 맡고 어떤 skill을 쓰는지는 <a class="repo" href="../source/config/executors.json.html">config/executors.json</a> 한 곳에만 있습니다(<a class="repo" href="../source/src/productforge/executors.py.html">executors.py</a>).</p>
 <ul>
 <li><strong>harness</strong>: CLI 하나를 띄우는 방법(<code>antigravity</code>, <code>pi</code>, <code>claude</code>)입니다.</li>
 <li><strong>역할</strong>: 실행자를 <code>&lt;harness&gt;:&lt;모델 별칭&gt;:&lt;effort&gt;</code>로 적고 쓰는 skill과 쓰지 않는 skill을 적습니다.</li>
 <li><strong>skill 고정</strong>: 역할의 skill(<code>worker-skills/</code>)을 금지 목록과 함께 system prompt에 넣고 harness의 skill 탐색은 끕니다. worker는 저장소의 관리용 skill을 읽지 않습니다.</li>
-<li><strong>pi 지침 파일</strong>: 명세·BUILD 모두 <code>--no-context-files</code>로 저장소 지침을 자동으로 읽지 않습니다. 작업자가 볼 수 있는 범위에서 작업 폴더 루트와 편집할 디렉터리의 <code>AGENTS.md</code>·<code>CLAUDE.md</code>를 직접 확인합니다(<code>pf-worker</code> skill).</li>
+<li><strong>pi 지침 파일</strong>: 명세·BUILD 모두 <code>--no-context-files</code>로 저장소 지침을 자동으로 읽지 않습니다. Git 작업 폴더에서 일할 때는 루트와 편집할 디렉터리의 <code>AGENTS.md</code>·<code>CLAUDE.md</code>를 직접 확인합니다. 기능별 창에는 지침 파일을 찾더라도 단계별 폴더 밖을 열지 말라고 지시합니다(<code>pf-worker</code> skill).</li>
 <li><strong>Claude 모델은 Claude Code로만</strong> 실행합니다. 요금 청구 방식 때문입니다.</li>
 <li><strong>확인</strong>: <code>python -m productforge.executors check</code>.</li>
 </ul>
@@ -98,7 +98,7 @@
 <tr><td><code>outbox.jsonl</code></td><td>모든 알림의 발송 의도와 결과</td></tr>
 <tr><td><code>notify.json</code></td><td>메인 채널 설정(<code>0600</code>)</td></tr>
 <tr><td><code>notify-threads.json</code></td><td>프로젝트·기능별 스레드 ID(<code>0600</code>)</td></tr>
-<tr><td><code>provider-slots/</code>, <code>sandbox-probes/</code></td><td>실행기별 슬롯과 격리 점검 기록</td></tr>
+<tr><td><code>provider-slots/</code></td><td>실행기별 슬롯 기록</td></tr>
 <tr><td><code>source-maps/&lt;project&gt;/&lt;fid&gt;.json</code></td><td>기능별 기준 소스 근거 지도</td></tr>
 <tr><td><code>typesafe.json</code></td><td>System 1 API 키(<code>0600</code>)</td></tr>
 <tr><td><code>worker.log</code></td><td>Worker 로그</td></tr>
@@ -132,7 +132,7 @@
 <li>Temporal 서비스를 다시 켜면 저장된 이력에서 이어집니다.</li>
 <li>기록이 가리키는 작업 폴더와 브랜치는 지우지 않습니다.</li>
 </ul>
-<p>Worker 강제 종료와 Temporal 재시작 복구는 이전 방식의 워크플로로 관찰한 것이며(<a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>, <a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>), 새 기능별 격리 주기의 복구를 확인한 것은 아닙니다.</p>
+<p>Worker 강제 종료와 Temporal 재시작 복구는 이전 방식의 워크플로로 관찰한 것이며(<a class="repo" href="../source/docs/evidence/2026-11-30-spec-loop.md.html">명세 루프 첫 실행</a>, <a class="repo" href="../source/docs/evidence/2026-12-01-flow-and-build.md.html">경로 확장과 구현 루프 실행 기록</a>), 새 기능별 명세 루프의 복구를 확인한 것은 아닙니다.</p>
 <h2 id="구현-근거">구현 근거<a class="anchor" href="#구현-근거" aria-label="이 제목 링크">#</a></h2>
 <ul>
 <li><a class="repo" href="../source/src/productforge/worker.py.html">Worker</a>, <a class="repo" href="../source/config/runtime-binding.json.html">실행 환경 고정값</a>, <a class="repo" href="../source/src/productforge/config.py.html">설정 로더</a></li>
@@ -140,9 +140,9 @@
 <li><a class="repo" href="../source/src/productforge/notify.py.html">알림 발송</a>, <a class="repo" href="../source/src/productforge/notice_templates.py.html">문구 렌더러</a>, <a class="repo" href="../source/config/notice-templates.ko.json.html">알림 문구</a></li>
 <li>절차: <code>productforge-runtime</code>·<code>productforge-spec</code> skill, 관련 페이지: <a class="wikilink" href="spec-loop.html">명세 루프</a>, <a class="wikilink" href="build-loop.html">구현 루프</a>, <a class="wikilink" href="status.html">현재 상태</a></li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="status.html">현재 상태</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>c34ab47f4e7ab2fe</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>221c10f558d32975</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

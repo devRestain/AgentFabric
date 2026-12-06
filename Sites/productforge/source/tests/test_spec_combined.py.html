@@ -4,13 +4,13 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>tests/test_spec_combined.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>3fccb3574c8f010e7293c9f3c63c52041d95b39d0c987342a82b2fe8f4f005dc</code></p><pre><code>&quot;&quot;&quot;Combined parent + real child checks (#38/#39/#40).
+<p>SHA-256 <code>040154fcbb4e94ef3afb9c7a6179125051f6abd3933db1f18f683fe5838357d8</code></p><pre><code>&quot;&quot;&quot;Combined parent + real child checks (#38/#39/#40).
 
 The real `SpecCycleWorkflow`, the real `SpecFeatureWorkflow` with the real `spec_feature` graph, the
 real node functions (workspaces, prompts, review pins, copy-back commits, provider slots) and the
 real merge/gate Activities all run. Only the outer layers are fakes: `FakeHc` panes that answer from
 a script (each pane is a hub entry keyed by name, so replay and reconcile see live/finished panes),
-a no-op sandbox launcher, and the Opus integrated review Activity.
+and the Opus integrated review Activity.
 &quot;&quot;&quot;
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 import productforge.config as pf_config
-import productforge.sandbox as pf_sandbox
 from productforge import gate, specs
 from productforge import spec_feature_nodes as nodes
 from productforge import spec_v2_activities as v2act
@@ -199,8 +198,6 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
         hub = Hub(behavior)
         monkeypatch.setattr(pf_config, &quot;repo_root&quot;, lambda: tmp_path)
         monkeypatch.setattr(v2act, &quot;repo_root&quot;, lambda: tmp_path)
-        monkeypatch.setattr(pf_sandbox, &quot;check_available&quot;, lambda harness, **kw: None)
-        monkeypatch.setattr(pf_sandbox, &quot;prepare_command&quot;, lambda request, argv, **kw: list(argv))
         monkeypatch.setattr(nodes, &quot;HcClient&quot;, lambda: hub)
 
         async def provider(*args: Any, **kwargs: Any) -&gt; dict[str, Any]:

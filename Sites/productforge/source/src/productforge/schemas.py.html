@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/schemas.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>6241a37c0a9c0418f2e937b628a8e07ee984093052f8776084e8937252cab7ef</code></p><pre><code>&quot;&quot;&quot;JSON schemas and validation helpers for ProductForge workflow node outputs.&quot;&quot;&quot;
+<p>SHA-256 <code>c686aa564f35b09f7430f32bda71e5d18325199a9058860da12f75f54ddcb620</code></p><pre><code>&quot;&quot;&quot;JSON schemas and validation helpers for ProductForge workflow node outputs.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ NODE_SCHEMAS[&quot;outline&quot;] = {
     },
 }
 
-# --- Per-feature loop nodes (`spec_feature` child; sandboxed, so no `files`: the trusted
+# --- Per-feature loop nodes (`spec_feature` child; no `files`: the trusted
 # commit Activity decides what the node actually changed) ---
 
 _PATH_LIST_SCHEMA: dict[str, Any] = {
@@ -498,7 +498,7 @@ def _validate_writer_files(
 ) -&gt; None:
     &quot;&quot;&quot;Ensure writer-declared files stay inside the outline&#x27;s allowed spec scope and exist.
 
-    Per-feature nodes run in a sandbox workspace and declare no files: the trusted commit
+    Per-feature nodes run in their own working folder and declare no files: the trusted commit
     Activity checks what they changed.
     &quot;&quot;&quot;
     schema_name = resolve_schema_name(node)

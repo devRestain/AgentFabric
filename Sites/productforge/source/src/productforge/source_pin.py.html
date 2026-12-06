@@ -4,19 +4,19 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/source_pin.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>3c8af5f38321a065e7ff7989d73e8d482a43f521cbbb061364c543462bebed81</code></p><pre><code>&quot;&quot;&quot;Pinned target source for spec workflows (#38 change 4).
+<p>SHA-256 <code>03152eac1fb4715a49cd41981ae0114619f2d86689ae350481a461b453646758</code></p><pre><code>&quot;&quot;&quot;Pinned target source for spec workflows (#38 change 4).
 
 An optional ``source = {repo, commit, paths}`` pins the program a spec describes to one
 Git commit. This module holds the trusted, synchronous building blocks that Activities call:
 
 - ``validate_source``: fail closed on a missing commit or path.
 - ``ensure_source_snapshot``: a detached Git worktree at the pinned commit for the
-  unsandboxed nodes (Outline, integrated review). It is read-only by contract; an existing
+  whole-repo nodes (Outline, integrated review). It is read-only by contract; an existing
   one is only reused when it is exactly that commit and clean, and is never forced or removed.
 - the per-feature source map under ProductForge State, ``cited_source_paths`` and
   ``allowed_evidence``: which pinned files a feature node may be given.
 - ``materialize_evidence``: copy those files out of Git objects (never the working tree) for a
-  sandboxed node; regular files only.
+  per-feature node&#x27;s working folder; regular files only.
 
 Every function is pure Git/file I/O with no Temporal and no provider calls. All paths in
 ``source.paths`` and in evidence lists are repo-relative POSIX paths.
@@ -419,7 +419,7 @@ def allowed_evidence(
     root: Path | None = None,
     limit: int = SOURCE_MAP_LIMIT,
 ) -&gt; list[str]:
-    &quot;&quot;&quot;Return the pinned files a sandboxed node of feature ``fid`` may receive.
+    &quot;&quot;&quot;Return the pinned files a per-feature node of feature ``fid`` may receive.
 
     Union of the files the feature text cites, the ``evidence`` of carried findings for the
     feature and the feature&#x27;s source map (when it matches the pinned commit), each kept only
