@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/gate.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>750cfa3e5561d7cddf4dcf721b942e1e5433a3d1cb902dc454c14580642b5c9a</code></p><pre><code>&quot;&quot;&quot;Read-only specification readiness checks (ProductForge SPEC section 6).
+<p>SHA-256 <code>a0e87a90c325566fd9580269a034b745a925038fd6985098eeef267dc30a92b8</code></p><pre><code>&quot;&quot;&quot;Read-only specification readiness checks (ProductForge SPEC section 6).
 
 Only the documented Markdown and flat question
 front matter are accepted. A format that could conceal a requirement or blocking
@@ -72,7 +72,8 @@ def spec_digest(project_dir: Path) -&gt; str:
     return _digest(_files(project_dir / &quot;spec&quot;))
 
 
-def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -&gt; None:
+def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -&gt; bool:
+    &quot;&quot;&quot;Check requirement grammar, returning whether any REQ or AC lacks coverage.&quot;&quot;&quot;
     requirements: dict[str, list[str]] = {}
     criteria: dict[str, bool] = {}
     for name, content in files:
@@ -143,12 +144,16 @@ def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -&gt; None
             failures.append(f&quot;spec/{name}: unclosed code fence&quot;)
     if not requirements:
         failures.append(&quot;spec/: no requirements found&quot;)
+    ac_gap = False
     for requirement, children in requirements.items():
         if not children:
+            ac_gap = True
             failures.append(f&quot;{requirement}: no acceptance criteria&quot;)
     for criterion, verified in criteria.items():
         if not verified:
+            ac_gap = True
             failures.append(f&quot;{criterion}: missing non-empty Verify&quot;)
+    return ac_gap
 
 
 def _text_scalar(value: str) -&gt; str:

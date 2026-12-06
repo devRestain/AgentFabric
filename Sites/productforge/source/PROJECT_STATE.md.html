@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>aa8ea5967a938f3b0e3cd635a94ebeb27d66a2d95301bcd8f043228708611799</code></p><pre><code>/state version=1
+<p>SHA-256 <code>9b992fda5ea8cefebd2a35dc5866a20d3a7dd4e739882c7bc5f09b9102c4cf77</code></p><pre><code>/state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=b1535b58c1e7063309d95fdaa415d26f9b2aef3b dirty=true updated=2026-12-03T16:48:12Z
+/checkpoint revision=6192f0f19db63f7841c71cc43fafaf6b82edc351 dirty=true updated=2026-12-06T17:00:14Z
 /goal phase=history id=FOUNDATION state=complete action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
 /goal phase=history id=SPEC_LOOP state=complete action=&quot;Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal&quot;
 /goal phase=history id=BUILD_LOOP state=complete action=&quot;Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane&quot;
@@ -146,4 +146,15 @@
 /scope id=S_BACKGROUND_CYCLES state=out action=&quot;Run background cycles of another project while one project is active&quot;
 /scope id=S_CONTROLS state=out action=&quot;Offer Discord or Web controls or merge PRs on the user behalf&quot;
 /scope id=S_LIVE state=out action=&quot;Change KnowledgeOS or live Vaults other than Specs from ProductForge work&quot;
-/handoff state=incomplete action=&quot;Run the owner test scenario on revision 2 with the restarted pf-worker the applied blacksmith profile the updated Notify runtime and the merged Specs contract&quot;</code></pre></main></body></html>
+/accept id=SPEC_REDESIGN.TOKEN_SCOPE state=pass action=&quot;Narrow Detail to carried findings answered questions accepted ADRs and AC gaps carry findings across outline approvals cap feature issues bound feature review to open items and diffs pin target source evidence and turn off pi context files&quot; evidence=E_ISSUES_38_40_STATIC
+/accept id=SPEC_REDESIGN.OUTLINE_LAYOUT state=pass action=&quot;Add the Outline writing criteria the design choice section the separate contracts file with the legacy layout kept by default and the matching outline check&quot; evidence=E_ISSUES_38_40_STATIC
+/accept id=SPEC_REDESIGN.ISOLATED_LOOP state=pass action=&quot;Run per-feature Detail GPT find-and-fix and read-only Sonnet review in OS sandboxes with provider slots exact-SHA merges pinned integrated review and up to 8 parallel features&quot; evidence=E_ISSUES_38_40_STATIC
+/accept id=SPEC_REDESIGN.ISOLATED_LIVE state=not_run action=&quot;Probe the three harnesses in the sandbox on the live root run the owner auth probe and measure a full-write and a follow-up cycle at 8 parallel features&quot; evidence=E_ISSUES_38_40_LIVE
+/evidence id=E_ISSUES_38_40_STATIC class=static result=pass source=&quot;SPEC.md;src/productforge/sandbox.py;src/productforge/spec_feature_nodes.py;src/productforge/spec_scope.py;src/productforge/source_pin.py;tests/test_spec_combined.py;make test&quot; observed=&quot;Run the full ProductForge test suite with 1208 passing tests including offline sandbox escape checks and combined parent and child cycle scenarios&quot;
+/evidence id=E_ISSUES_38_40_LIVE class=runtime result=not_run source=&quot;SPEC.md;.agents/skills/productforge-runtime/SKILL.md&quot; observed=&quot;Leave sandbox probes on the live root the authenticated model call and cycle measurements to the owner&quot;
+/decision id=D_ISOLATED_FEATURE_LOOP state=accepted action=&quot;Replace parent Detail and Neon revise and fix with an isolated per-feature loop and block any harness that cannot run sandboxed&quot; source=&quot;https://github.com/devRestain/AgentFabric/issues/40;SPEC.md&quot;
+/decision id=D_SPEC_TOKEN_SCOPE state=accepted action=&quot;Adopt Detail scope narrowing issue cap review scope pinned source and pi no-context-files while keeping fresh panes and Detail effort&quot; source=&quot;https://github.com/devRestain/AgentFabric/issues/38;SPEC.md&quot;
+/decision id=D_CONTRACTS_FILE state=accepted action=&quot;Write new projects with spec/contracts.md and keep the legacy index section for existing projects until a confirmed outline revision asks to move it&quot; source=&quot;https://github.com/devRestain/AgentFabric/issues/39;SPEC.md&quot;
+/decision id=D_ADJUST_BUDGET state=accepted action=&quot;Reset the cycle budget only at the first cycle that attempts an adjust and keep partially applied adjusts queued&quot; source=&quot;user_request;SPEC.md&quot;
+/decision id=D_SOURCE_SNAPSHOT state=accepted action=&quot;Place the pinned source snapshot as a detached worktree under Tmp/worktrees/pf-source and give sandboxed nodes only their allowed evidence files&quot; source=&quot;https://github.com/devRestain/AgentFabric/issues/38;SPEC.md&quot;
+/handoff state=incomplete action=&quot;Merge the ProductForge and Specs contract PRs then on a no-run boundary sync install executors run the sandbox probes and the owner auth probe restart pf-worker and measure the next cycle&quot;</code></pre></main></body></html>

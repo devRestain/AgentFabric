@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_feature_graph.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>012f2efdffc732815c61dd1055b4a7d9f39e4d1575bd535a8d6ae509d4221654</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
+<p>SHA-256 <code>39dc57c0b45160b500ca45db6e2c378b8c77412b9b898572ac8d77783e6a8234</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ with workflow.unsafe.imports_passed_through():
 from productforge.graph import (
     COMMIT_RETRY,
     COMMIT_TIMEOUT,
-    NODE_ACTIVITY_METADATA,
     NOTIFY_RETRY,
     NOTIFY_TIMEOUT,
+    SPEC_NODE_ACTIVITY_METADATA,
 )
 from productforge.models import NotifyInput, SpecFeatureState
 
@@ -42,6 +42,7 @@ class OutlineActivityInput:
     directions: list[str] = field(default_factory=list)
     brief: str = &quot;&quot;
     prior_failures: list[str] = field(default_factory=list)
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -67,15 +68,27 @@ class CommitV2SpecInput:
 
 @dataclass
 class CommitFeatureSpecInput:
-    &quot;&quot;&quot;Activity input for committing one feature file with strict single-file scope enforcement.&quot;&quot;&quot;
+    &quot;&quot;&quot;Activity input for copying back and committing one feature node&#x27;s `work/&lt;fid&gt;.md`.&quot;&quot;&quot;
 
     worktree: str
     project: str
     feature: str
-    node: str  # &quot;revise&quot; | &quot;fix&quot;
+    node: str  # &quot;detail&quot; | &quot;find_fix&quot; | &quot;fix&quot;
     cycle: int
-    round: int
-    declared_files: list[str] = field(default_factory=list)
+    round: int = 0  # review round of a `fix`; 0 = none
+    workspace: str = &quot;&quot;  # the node&#x27;s sandbox workspace (its `work/` directory is inspected)
+    discard: bool = False  # check scope, but copy and commit nothing
+
+
+@dataclass
+class FeatureSourceMapInput:
+    &quot;&quot;&quot;Activity input for refreshing one feature&#x27;s source map with the files nodes used.&quot;&quot;&quot;
+
+    project: str
+    feature: str
+    source: dict[str, Any]
+    used_paths: list[str] = field(default_factory=list)
+    updated_by: str = &quot;&quot;
 
 
 @dataclass
@@ -119,6 +132,7 @@ class PrepareCycleInput:
     outline_approval: str
     adjustments: list[str] = field(default_factory=list)
     features: list[str] = field(default_factory=list)
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -156,6 +170,10 @@ class MergePassedFeaturesInput:
     project: str
     cycle: int
     candidates: list[dict[str, str]] = field(default_factory=list)
+    base_commit: str = &quot;&quot;
+    decisions: dict[str, dict[str, str]] = field(default_factory=dict)
+    source_commit: str = &quot;&quot;
+    evidence: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -179,6 +197,8 @@ class IntegratedReviewActivityInput:
     commit: str
     feature_summary: dict[str, Any] = field(default_factory=dict)
     merged: list[str] = field(default_factory=list)
+    pins: dict[str, Any] = field(default_factory=dict)
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -263,14 +283,76 @@ async def emit_v2_notify(
 
 
 # --- `spec_feature` workflow-side nodes and routing ---
+#
+# START -&gt; (run_detail ? detail -&gt; commit_detail) -&gt; find_fix -&gt; commit_find_fix -&gt; review
+#   -&gt; pass -&gt; finalize | fail &amp; reviews &lt; budget -&gt; fix -&gt; commit_fix -&gt; review
+#   | fail at budget -&gt; finalize.
+# `needs_human`, `scope_violation` and Detail outline proposals go straight to `finalize`.
+# Feature-thread notices number their steps 1..N with `detail` only when it runs.
+
+
+def _steps(state: SpecFeatureState) -&gt; int:
+    return 4 if state.get(&quot;run_detail&quot;) else 3
+
+
+def _step(state: SpecFeatureState, node: str) -&gt; int:
+    offset = 1 if state.get(&quot;run_detail&quot;) else 0
+    return {
+        &quot;feature_detail&quot;: 1,
+        &quot;find_fix&quot;: 1 + offset,
+        &quot;review&quot;: 2 + offset,
+        &quot;fix&quot;: 3 + offset,
+        &quot;feature_done&quot;: _steps(state),
+    }[node]
+
+
+async def feature_notify(
+    state: SpecFeatureState,
+    node: str,
+    *,
+    round_num: int,
+    phase: str,
+    status: str = &quot;running&quot;,
+    verdict: str = &quot;&quot;,
+    summary: str = &quot;&quot;,
+    review: int | None = None,
+    extra: dict[str, Any] | None = None,
+) -&gt; None:
+    &quot;&quot;&quot;Send one feature-thread notice with the step numbering of this child.&quot;&quot;&quot;
+    budget = int(state[&quot;review_budget&quot;])
+    await emit_v2_notify(
+        workflow_id=state[&quot;workflow_id&quot;],
+        project=state[&quot;project&quot;],
+        task=state[&quot;feature&quot;],
+        node=node,
+        round_num=round_num,
+        phase=phase,
+        step=_step(state, node),
+        steps=_steps(state),
+        budget=budget,
+        thread=state[&quot;feature&quot;],
+        status=status,
+        verdict=verdict,
+        summary=summary,
+        detail=summary,
+        facts={
+            &quot;cycle&quot;: int(state[&quot;cycle&quot;]),
+            &quot;feature&quot;: state[&quot;feature&quot;],
+            &quot;review&quot;: int(state[&quot;reviews&quot;]) if review is None else review,
+            &quot;review_budget&quot;: budget,
+            **dict(extra or {}),
+        },
+    )
 
 
 async def _commit_feature_after_writer(
     state: SpecFeatureState,
     node: str,
     round_num: int,
+    *,
+    discard: bool = False,
 ) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Workflow-side helper invoking `v2_commit_feature_spec` with single-file scope enforcement.&quot;&quot;&quot;
+    &quot;&quot;&quot;Workflow-side helper: copy the node&#x27;s feature file back and commit it (trusted Activity).&quot;&quot;&quot;
     res = await workflow.execute_activity(
         &quot;v2_commit_feature_spec&quot;,
         CommitFeatureSpecInput(
@@ -280,12 +362,18 @@ async def _commit_feature_after_writer(
             node=node,
             cycle=int(state[&quot;cycle&quot;]),
             round=round_num,
-            declared_files=list(state.get(&quot;files&quot;, [])),
+            workspace=str(state.get(&quot;workspace&quot;, &quot;&quot;)),
+            discard=discard,
         ),
         start_to_close_timeout=COMMIT_TIMEOUT,
         retry_policy=COMMIT_RETRY,
     )
     out: dict[str, Any] = {&quot;commit&quot;: str(res.get(&quot;commit&quot;, state.get(&quot;commit&quot;, &quot;&quot;)))}
+    if res.get(&quot;discarded&quot;):
+        out[&quot;node_log&quot;] = [
+            *state.get(&quot;node_log&quot;, []),
+            {&quot;node&quot;: node, &quot;discarded_edit&quot;: True, &quot;commit&quot;: out[&quot;commit&quot;]},
+        ]
     if res.get(&quot;scope_violation&quot;):
         violating = list(res.get(&quot;violating_files&quot;, []))
         out[&quot;status&quot;] = &quot;scope_violation&quot;
@@ -293,11 +381,10 @@ async def _commit_feature_after_writer(
             *state.get(&quot;findings&quot;, []),
             {
                 &quot;severity&quot;: &quot;high&quot;,
-                &quot;requirement&quot;: state[&quot;feature&quot;],
+                &quot;requirement&quot;: &quot;none&quot;,
                 &quot;text&quot;: (
-                    f&quot;Scope violation in {node}: modified outside &quot;
-                    f&quot;{state[&#x27;project&#x27;]}/spec/features/{state[&#x27;feature&#x27;]}.md: &quot;
-                    f&quot;{&#x27;, &#x27;.join(violating)}&quot;
+                    f&quot;Scope violation in {node}: the writable directory must hold exactly &quot;
+                    f&quot;work/{state[&#x27;feature&#x27;]}.md; found: {&#x27;, &#x27;.join(violating)}&quot;
                 ),
             },
         ]
@@ -305,150 +392,94 @@ async def _commit_feature_after_writer(
     return out
 
 
-async def commit_revise_node(state: SpecFeatureState) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Commit `&lt;project&gt;/spec/features/&lt;fid&gt;.md` after initial `revise`.&quot;&quot;&quot;
-    return await _commit_feature_after_writer(state, &quot;revise&quot;, 1)
+async def commit_detail_node(state: SpecFeatureState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Commit the Detail draft (kept even when the loop stops right after it).&quot;&quot;&quot;
+    return await _commit_feature_after_writer(state, &quot;detail&quot;, 0)
+
+
+async def commit_find_fix_node(state: SpecFeatureState) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Commit the find+fix edit; an edit without a reported high/medium issue is discarded.&quot;&quot;&quot;
+    return await _commit_feature_after_writer(
+        state, &quot;find_fix&quot;, 0, discard=bool(state.get(&quot;discard_edit&quot;))
+    )
 
 
 async def commit_fix_node(state: SpecFeatureState) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Commit `&lt;project&gt;/spec/features/&lt;fid&gt;.md` after review-driven `fix`.&quot;&quot;&quot;
+    &quot;&quot;&quot;Commit the review-driven `fix`.&quot;&quot;&quot;
     return await _commit_feature_after_writer(state, &quot;fix&quot;, max(1, int(state[&quot;reviews&quot;])))
 
 
-async def after_find_issues(state: SpecFeatureState) -&gt; str:
-    &quot;&quot;&quot;Deterministic workflow-side routing after `find_issues` (runs once per feature loop).&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = state[&quot;project&quot;]
-    feature = state[&quot;feature&quot;]
-    cycle = int(state[&quot;cycle&quot;])
-    budget = int(state[&quot;review_budget&quot;])
+def _stop_status(state: SpecFeatureState, *, proposals: bool = False) -&gt; str:
+    if state.get(&quot;status&quot;) == &quot;scope_violation&quot;:
+        return &quot;scope_violation&quot;
+    if state.get(&quot;needs_human&quot;):
+        return &quot;needs_human&quot;
+    if proposals and state.get(&quot;outline_proposals&quot;):
+        return &quot;outline_proposal&quot;
+    return &quot;running&quot;
+
+
+def route_start(state: SpecFeatureState) -&gt; str:
+    &quot;&quot;&quot;Detail runs only for features in the cycle&#x27;s Detail scope.&quot;&quot;&quot;
+    return &quot;detail&quot; if state.get(&quot;run_detail&quot;) else &quot;find_fix&quot;
+
+
+async def after_detail(state: SpecFeatureState) -&gt; str:
+    &quot;&quot;&quot;Routing after `detail` + `commit_detail`.&quot;&quot;&quot;
+    status = _stop_status(state, proposals=True)
+    await feature_notify(
+        state,
+        &quot;feature_detail&quot;,
+        round_num=1,
+        phase=&quot;end&quot;,
+        status=status,
+        summary=str(state.get(&quot;summary&quot;, &quot;&quot;)),
+        review=0,
+        extra={&quot;questions&quot;: len(state.get(&quot;questions&quot;, []))},
+    )
+    if status != &quot;running&quot;:
+        return &quot;finalize&quot;
+    await feature_notify(state, &quot;find_fix&quot;, round_num=1, phase=&quot;start&quot;, review=0)
+    return &quot;find_fix&quot;
+
+
+async def after_find_fix(state: SpecFeatureState) -&gt; str:
+    &quot;&quot;&quot;Routing after `find_fix` + `commit_find_fix` (runs once per feature loop).&quot;&quot;&quot;
     issues = list(state.get(&quot;issues&quot;, []))
-    high_count = sum(1 for item in issues if item.get(&quot;severity&quot;) == &quot;high&quot;)
-    needs_human = bool(state.get(&quot;needs_human&quot;))
-
-    await emit_v2_notify(
-        workflow_id=wf_id,
-        project=project,
-        task=feature,
-        node=&quot;find_issues&quot;,
+    status = _stop_status(state)
+    await feature_notify(
+        state,
+        &quot;find_fix&quot;,
         round_num=1,
         phase=&quot;end&quot;,
-        step=1,
-        steps=4,
-        budget=budget,
-        thread=feature,
-        status=&quot;needs_human&quot; if needs_human else &quot;running&quot;,
+        status=status,
         summary=str(state.get(&quot;summary&quot;, &quot;&quot;)),
-        detail=f&quot;issues={len(issues)} high={high_count}&quot;,
-        facts={
-            &quot;cycle&quot;: cycle,
-            &quot;feature&quot;: feature,
-            &quot;review&quot;: 0,
-            &quot;review_budget&quot;: budget,
+        review=0,
+        extra={
             &quot;findings&quot;: len(issues),
-            &quot;open_high_issues&quot;: high_count,
+            &quot;open_high_issues&quot;: sum(
+                1 for item in issues if item.get(&quot;severity&quot;) == &quot;high&quot; and item.get(&quot;status&quot;) == &quot;open&quot;
+            ),
         },
     )
-    if needs_human:
+    if status != &quot;running&quot;:
         return &quot;finalize&quot;
-
-    await emit_v2_notify(
-        workflow_id=wf_id,
-        project=project,
-        task=feature,
-        node=&quot;revise&quot;,
-        round_num=1,
-        phase=&quot;start&quot;,
-        step=2,
-        steps=4,
-        budget=budget,
-        thread=feature,
-        facts={
-            &quot;cycle&quot;: cycle,
-            &quot;feature&quot;: feature,
-            &quot;review&quot;: 0,
-            &quot;review_budget&quot;: budget,
-        },
-    )
-    return &quot;revise&quot;
-
-
-async def after_revise(state: SpecFeatureState) -&gt; str:
-    &quot;&quot;&quot;Deterministic workflow-side routing after `revise` + `commit_revise`.&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = state[&quot;project&quot;]
-    feature = state[&quot;feature&quot;]
-    cycle = int(state[&quot;cycle&quot;])
-    budget = int(state[&quot;review_budget&quot;])
-    scope_violation = state.get(&quot;status&quot;) == &quot;scope_violation&quot;
-    needs_human = bool(state.get(&quot;needs_human&quot;))
-    next_status = (
-        &quot;scope_violation&quot;
-        if scope_violation
-        else &quot;needs_human&quot;
-        if needs_human
-        else &quot;running&quot;
-    )
-
-    await emit_v2_notify(
-        workflow_id=wf_id,
-        project=project,
-        task=feature,
-        node=&quot;revise&quot;,
-        round_num=1,
-        phase=&quot;end&quot;,
-        step=2,
-        steps=4,
-        budget=budget,
-        thread=feature,
-        status=next_status,
-        summary=str(state.get(&quot;summary&quot;, &quot;&quot;)),
-        detail=str(state.get(&quot;summary&quot;, &quot;&quot;)),
-        facts={
-            &quot;cycle&quot;: cycle,
-            &quot;feature&quot;: feature,
-            &quot;review&quot;: 0,
-            &quot;review_budget&quot;: budget,
-        },
-    )
-    if scope_violation or needs_human:
-        return &quot;finalize&quot;
-
-    await emit_v2_notify(
-        workflow_id=wf_id,
-        project=project,
-        task=feature,
-        node=&quot;review&quot;,
-        round_num=1,
-        phase=&quot;start&quot;,
-        step=3,
-        steps=4,
-        budget=budget,
-        thread=feature,
-        facts={
-            &quot;cycle&quot;: cycle,
-            &quot;feature&quot;: feature,
-            &quot;review&quot;: 1,
-            &quot;review_budget&quot;: budget,
-        },
-    )
+    await feature_notify(state, &quot;review&quot;, round_num=1, phase=&quot;start&quot;, review=1)
     return &quot;review&quot;
 
 
 async def after_review(state: SpecFeatureState) -&gt; str:
     &quot;&quot;&quot;Deterministic workflow-side conditional edge after `review` (budget default 5).&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = state[&quot;project&quot;]
-    feature = state[&quot;feature&quot;]
-    cycle = int(state[&quot;cycle&quot;])
     reviews = int(state[&quot;reviews&quot;])
     budget = int(state[&quot;review_budget&quot;])
     verdict = str(state.get(&quot;verdict&quot;, &quot;&quot;))
-    needs_human = bool(state.get(&quot;needs_human&quot;))
     findings = list(state.get(&quot;findings&quot;, []))
     high_count = sum(1 for item in findings if item.get(&quot;severity&quot;) == &quot;high&quot;)
 
-    if needs_human:
+    if state.get(&quot;status&quot;) == &quot;scope_violation&quot;:
+        next_status = &quot;scope_violation&quot;
+        target = &quot;finalize&quot;
+    elif state.get(&quot;needs_human&quot;):
         next_status = &quot;needs_human&quot;
         target = &quot;finalize&quot;
     elif verdict == &quot;pass&quot;:
@@ -461,112 +492,36 @@ async def after_review(state: SpecFeatureState) -&gt; str:
         next_status = &quot;budget_exhausted&quot;
         target = &quot;finalize&quot;
 
-    await emit_v2_notify(
-        workflow_id=wf_id,
-        project=project,
-        task=feature,
-        node=&quot;review&quot;,
+    await feature_notify(
+        state,
+        &quot;review&quot;,
         round_num=reviews,
         phase=&quot;end&quot;,
-        step=3,
-        steps=4,
-        budget=budget,
-        thread=feature,
         status=next_status,
         verdict=verdict,
         summary=str(state.get(&quot;summary&quot;, &quot;&quot;)),
-        detail=str(state.get(&quot;summary&quot;, &quot;&quot;)),
-        facts={
-            &quot;cycle&quot;: cycle,
-            &quot;feature&quot;: feature,
-            &quot;review&quot;: reviews,
-            &quot;review_budget&quot;: budget,
-            &quot;findings&quot;: len(findings),
-            &quot;open_high_issues&quot;: high_count,
-        },
+        extra={&quot;findings&quot;: len(findings), &quot;open_high_issues&quot;: high_count},
     )
     if target == &quot;fix&quot;:
-        await emit_v2_notify(
-            workflow_id=wf_id,
-            project=project,
-            task=feature,
-            node=&quot;fix&quot;,
-            round_num=reviews,
-            phase=&quot;start&quot;,
-            step=4,
-            steps=4,
-            budget=budget,
-            thread=feature,
-            facts={
-                &quot;cycle&quot;: cycle,
-                &quot;feature&quot;: feature,
-                &quot;review&quot;: reviews,
-                &quot;review_budget&quot;: budget,
-            },
-        )
+        await feature_notify(state, &quot;fix&quot;, round_num=reviews, phase=&quot;start&quot;)
     return target
 
 
 async def after_fix(state: SpecFeatureState) -&gt; str:
     &quot;&quot;&quot;Deterministic workflow-side routing after `fix` + `commit_fix`.&quot;&quot;&quot;
-    wf_id = state[&quot;workflow_id&quot;]
-    project = state[&quot;project&quot;]
-    feature = state[&quot;feature&quot;]
-    cycle = int(state[&quot;cycle&quot;])
     reviews = int(state[&quot;reviews&quot;])
-    budget = int(state[&quot;review_budget&quot;])
-    scope_violation = state.get(&quot;status&quot;) == &quot;scope_violation&quot;
-    needs_human = bool(state.get(&quot;needs_human&quot;))
-    next_status = (
-        &quot;scope_violation&quot;
-        if scope_violation
-        else &quot;needs_human&quot;
-        if needs_human
-        else &quot;running&quot;
-    )
-
-    await emit_v2_notify(
-        workflow_id=wf_id,
-        project=project,
-        task=feature,
-        node=&quot;fix&quot;,
+    status = _stop_status(state)
+    await feature_notify(
+        state,
+        &quot;fix&quot;,
         round_num=reviews,
         phase=&quot;end&quot;,
-        step=4,
-        steps=4,
-        budget=budget,
-        thread=feature,
-        status=next_status,
+        status=status,
         summary=str(state.get(&quot;summary&quot;, &quot;&quot;)),
-        detail=str(state.get(&quot;summary&quot;, &quot;&quot;)),
-        facts={
-            &quot;cycle&quot;: cycle,
-            &quot;feature&quot;: feature,
-            &quot;review&quot;: reviews,
-            &quot;review_budget&quot;: budget,
-        },
     )
-    if scope_violation or needs_human:
+    if status != &quot;running&quot;:
         return &quot;finalize&quot;
-
-    await emit_v2_notify(
-        workflow_id=wf_id,
-        project=project,
-        task=feature,
-        node=&quot;review&quot;,
-        round_num=reviews + 1,
-        phase=&quot;start&quot;,
-        step=3,
-        steps=4,
-        budget=budget,
-        thread=feature,
-        facts={
-            &quot;cycle&quot;: cycle,
-            &quot;feature&quot;: feature,
-            &quot;review&quot;: reviews + 1,
-            &quot;review_budget&quot;: budget,
-        },
-    )
+    await feature_notify(state, &quot;review&quot;, round_num=reviews + 1, phase=&quot;start&quot;, review=reviews + 1)
     return &quot;review&quot;
 
 
@@ -576,6 +531,8 @@ async def route_finalize(state: SpecFeatureState) -&gt; dict[str, Any]:
         status = &quot;scope_violation&quot;
     elif state.get(&quot;needs_human&quot;):
         status = &quot;needs_human&quot;
+    elif state.get(&quot;outline_proposals&quot;):
+        status = &quot;outline_proposal&quot;
     elif state.get(&quot;verdict&quot;) == &quot;pass&quot;:
         status = &quot;ready&quot;
     else:
@@ -585,35 +542,32 @@ async def route_finalize(state: SpecFeatureState) -&gt; dict[str, Any]:
 
 def build_spec_feature_graph(
     *,
-    find_issues_fn: Callable[..., Any] | None = None,
-    revise_fn: Callable[..., Any] | None = None,
+    detail_fn: Callable[..., Any] | None = None,
+    find_fix_fn: Callable[..., Any] | None = None,
     review_fn: Callable[..., Any] | None = None,
     fix_fn: Callable[..., Any] | None = None,
     activity_metadata: dict[str, Any] | None = None,
 ) -&gt; StateGraph[SpecFeatureState, Any, Any, Any]:
-    &quot;&quot;&quot;Build the `spec_feature` LangGraph StateGraph (revision 2).
+    &quot;&quot;&quot;Build the `spec_feature` LangGraph StateGraph.
 
     Topology:
-    `START` -&gt; `find_issues` (once) -&gt; `revise` -&gt; `commit_revise` -&gt; `review`
+    `START` -&gt; [`detail` -&gt; `commit_detail`] -&gt; `find_fix` -&gt; `commit_find_fix` -&gt; `review`
     -&gt; (`pass` -&gt; `finalize` | `fail &amp; reviews &lt; budget` -&gt; `fix` -&gt; `commit_fix` -&gt; `review`
         | `fail at budget` -&gt; `finalize`) -&gt; `END`.
-    Any `needs_human` or `scope_violation` routes immediately to `finalize`.
+    `detail` is entered only when the input asks for it. `needs_human`, `scope_violation` and
+    Detail outline proposals route immediately to `finalize`. The review count rises only with
+    a valid review result, so Activity retries and provider-slot waits never count.
     &quot;&quot;&quot;
-    if (
-        find_issues_fn is None
-        or revise_fn is None
-        or review_fn is None
-        or fix_fn is None
-    ):
-        from productforge.spec_v2_activities import (
-            feature_find_issues_node,
+    if detail_fn is None or find_fix_fn is None or review_fn is None or fix_fn is None:
+        from productforge.spec_feature_nodes import (
+            feature_detail_node,
+            feature_find_fix_node,
             feature_fix_node,
             feature_review_node,
-            feature_revise_node,
         )
 
-        find_issues_fn = find_issues_fn or feature_find_issues_node
-        revise_fn = revise_fn or feature_revise_node
+        detail_fn = detail_fn or feature_detail_node
+        find_fix_fn = find_fix_fn or feature_find_fix_node
         review_fn = review_fn or feature_review_node
         fix_fn = fix_fn or feature_fix_node
 
@@ -625,28 +579,30 @@ def build_spec_feature_graph(
         out.setdefault(&quot;reviews&quot;, int(state[&quot;reviews&quot;]) + 1)
         return out
 
-    node_meta = dict(activity_metadata or NODE_ACTIVITY_METADATA)
+    node_meta = dict(activity_metadata or SPEC_NODE_ACTIVITY_METADATA)
     node_meta[&quot;execute_in&quot;] = &quot;activity&quot;
 
     g: StateGraph[SpecFeatureState, Any, Any, Any] = StateGraph(SpecFeatureState)
-    g.add_node(&quot;find_issues&quot;, find_issues_fn, metadata=dict(node_meta))
-    g.add_node(&quot;revise&quot;, revise_fn, metadata=dict(node_meta))
-    g.add_node(&quot;commit_revise&quot;, commit_revise_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+    g.add_node(&quot;detail&quot;, detail_fn, metadata=dict(node_meta))
+    g.add_node(&quot;commit_detail&quot;, commit_detail_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
+    g.add_node(&quot;find_fix&quot;, find_fix_fn, metadata=dict(node_meta))
+    g.add_node(&quot;commit_find_fix&quot;, commit_find_fix_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
     g.add_node(&quot;review&quot;, counted_review, metadata=dict(node_meta))
     g.add_node(&quot;fix&quot;, fix_fn, metadata=dict(node_meta))
     g.add_node(&quot;commit_fix&quot;, commit_fix_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
     g.add_node(&quot;finalize&quot;, route_finalize, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
 
-    g.add_edge(START, &quot;find_issues&quot;)
+    g.add_conditional_edges(START, route_start, {&quot;detail&quot;: &quot;detail&quot;, &quot;find_fix&quot;: &quot;find_fix&quot;})
+    g.add_edge(&quot;detail&quot;, &quot;commit_detail&quot;)
     g.add_conditional_edges(
-        &quot;find_issues&quot;,
-        after_find_issues,
-        {&quot;revise&quot;: &quot;revise&quot;, &quot;finalize&quot;: &quot;finalize&quot;},
+        &quot;commit_detail&quot;,
+        after_detail,
+        {&quot;find_fix&quot;: &quot;find_fix&quot;, &quot;finalize&quot;: &quot;finalize&quot;},
     )
-    g.add_edge(&quot;revise&quot;, &quot;commit_revise&quot;)
+    g.add_edge(&quot;find_fix&quot;, &quot;commit_find_fix&quot;)
     g.add_conditional_edges(
-        &quot;commit_revise&quot;,
-        after_revise,
+        &quot;commit_find_fix&quot;,
+        after_find_fix,
         {&quot;review&quot;: &quot;review&quot;, &quot;finalize&quot;: &quot;finalize&quot;},
     )
     g.add_conditional_edges(
