@@ -332,7 +332,7 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
     data, err = load_and_validate_result("outline", res_file, worktree=wt, project="demo")
     assert data is None and err is not None and "outside allowed directory" in err
 
-    # Per-feature nodes run in a sandbox workspace: they declare no files, the commit
+    # Per-feature nodes run in their own working folder: they declare no files, the commit
     # Activity decides what changed.
     for node in ("detail", "find_fix", "fix"):
         assert "files" not in NODE_SCHEMAS[node]["properties"]

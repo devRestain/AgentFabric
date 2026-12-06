@@ -208,7 +208,7 @@ NODE_SCHEMAS["outline"] = {
     },
 }
 
-# --- Per-feature loop nodes (`spec_feature` child; sandboxed, so no `files`: the trusted
+# --- Per-feature loop nodes (`spec_feature` child; no `files`: the trusted
 # commit Activity decides what the node actually changed) ---
 
 _PATH_LIST_SCHEMA: dict[str, Any] = {
@@ -492,7 +492,7 @@ def _validate_writer_files(
 ) -> None:
     """Ensure writer-declared files stay inside the outline's allowed spec scope and exist.
 
-    Per-feature nodes run in a sandbox workspace and declare no files: the trusted commit
+    Per-feature nodes run in their own working folder and declare no files: the trusted commit
     Activity checks what they changed.
     """
     schema_name = resolve_schema_name(node)

@@ -226,7 +226,7 @@ class SpecFeatureState(TypedDict):
     outline_approval: str
     source: dict[str, Any]
     evidence: list[str]
-    workspace: str  # sandbox workspace of the last provider node (input of its commit step)
+    workspace: str  # working folder of the last provider node (input of its commit step)
     discard_edit: bool  # find_fix reported no high/medium issue: its edit is not committed
     diff_base: str  # commit a diff-mode review judges against ("" = next review is full-file)
     reviewed_commit: str  # HEAD the last review examined

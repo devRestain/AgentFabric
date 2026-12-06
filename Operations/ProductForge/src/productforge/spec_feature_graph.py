@@ -21,7 +21,7 @@ from productforge.graph import (
 from productforge.models import NotifyInput, SpecFeatureState
 
 
-# --- Revision 2 Activity input models (pure dataclasses, workflow-sandbox-safe) ---
+# --- Revision 2 Activity input models (pure dataclasses, Temporal-workflow-safe) ---
 
 
 @dataclass
@@ -70,7 +70,7 @@ class CommitFeatureSpecInput:
     node: str  # "detail" | "find_fix" | "fix"
     cycle: int
     round: int = 0  # review round of a `fix`; 0 = none
-    workspace: str = ""  # the node's sandbox workspace (its `work/` directory is inspected)
+    workspace: str = ""  # the node's working folder (its `work/` directory is inspected)
     discard: bool = False  # check scope, but copy and commit nothing
 
 

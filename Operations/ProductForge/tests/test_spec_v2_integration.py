@@ -45,7 +45,7 @@ class FakeProviders:
 
     async def run(self, role: str, node: str, prompt: str, result_path: Path, **kwargs: Any) -> dict:
         self.calls.append({"role": role, "node": node, "prompt": prompt, **kwargs})
-        assert kwargs["slot"] is True and not kwargs.get("sandbox")
+        assert kwargs["slot"] is True
         turn = 0
 
         def on_send(_hc: Any, _pane: str, message: str) -> None:
