@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/graph.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>9d3d4293c61950d18b8c014954055b3107bc274a8c8d1bcb257ffa158ff2a0fa</code></p><pre><code>&quot;&quot;&quot;Shared workflow notice emission and graph activity options.&quot;&quot;&quot;
+<p>SHA-256 <code>a7b59f4d3a022b0bf36f0cf1c8d885f71e684aee78096c63101ceb90ba24a5fa</code></p><pre><code>&quot;&quot;&quot;Shared workflow notice emission and graph activity options.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -42,6 +42,27 @@ NODE_ACTIVITY_METADATA: dict[str, Any] = {
         maximum_interval=timedelta(seconds=30),
         maximum_attempts=3,
     ),
+}
+
+# Spec provider nodes (Outline, per-feature Detail/find_fix/fix/review, integrated review) wait
+# for a per-harness provider slot inside the Activity, so their start-to-close bound is long;
+# heartbeats still detect a lost Worker. Retries are spaced for provider rate limits
+# (default; owner may change). BUILD keeps NODE_ACTIVITY_METADATA.
+SPEC_NODE_ACTIVITY_METADATA: dict[str, Any] = {
+    &quot;execute_in&quot;: &quot;activity&quot;,
+    &quot;start_to_close_timeout&quot;: timedelta(hours=3),
+    &quot;heartbeat_timeout&quot;: timedelta(seconds=35),
+    &quot;retry_policy&quot;: RetryPolicy(
+        initial_interval=timedelta(seconds=30),
+        backoff_coefficient=2.0,
+        maximum_interval=timedelta(minutes=10),
+        maximum_attempts=5,
+    ),
+}
+
+# The same options for `workflow.execute_activity(...)` calls (no LangGraph `execute_in`).
+SPEC_PROVIDER_ACTIVITY_ARGS: dict[str, Any] = {
+    key: value for key, value in SPEC_NODE_ACTIVITY_METADATA.items() if key != &quot;execute_in&quot;
 }
 
 

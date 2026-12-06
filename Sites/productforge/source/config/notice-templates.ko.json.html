@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>config/notice-templates.ko.json</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>7dd0702cbb6437f3402a524059e383cd397145654e960d029b3525d73bf985d4</code></p><pre><code>{
+<p>SHA-256 <code>baedfe931f6f321378f04813150014ab83e9582effbf14c7c3e50573e9b22bff</code></p><pre><code>{
   &quot;version&quot;: 1,
   &quot;labels&quot;: {
     &quot;status&quot;: {
@@ -18,6 +18,7 @@
       &quot;outlined&quot;: &quot;개요 작성 완료&quot;,
       &quot;check_failed&quot;: &quot;형식 점검 실패&quot;,
       &quot;scope_violation&quot;: &quot;범위 위반&quot;,
+      &quot;outline_proposal&quot;: &quot;개요 수정 제안&quot;,
       &quot;conflict&quot;: &quot;병합 충돌&quot;,
       &quot;continue&quot;: &quot;다음 사이클 진행&quot;,
       &quot;converged&quot;: &quot;명세 수렴&quot;,
@@ -75,7 +76,8 @@
     &quot;detail.end.needs_human&quot;: &quot;❓ ${project} 상세 작성 중 사용자 답변 필요\n? 질문 ${questions}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;detail.end.scope_violation&quot;: &quot;🚫 ${project} 상세 작성 범위 위반\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;feature_start.start&quot;: &quot;🚀 ${project} 기능 검증 시작\n? 대상 기능 ${features_run}개\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
-    &quot;feature_start.end&quot;: &quot;🚀 ${project} 기능 검증 착수\n? 대상 기능 ${features_run}개\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature_start.end&quot;: &quot;🚀 ${project} 기능별 작성·검증 착수\n? 검증 대상 ${features_run}개\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;feature_start.end.skipped&quot;: &quot;🚀 ${project} 기능 검증 착수 · 상세 작성 생략\n? 검증 대상 ${features_run}개\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
     &quot;merge.start&quot;: &quot;🔀 ${project} 통과 기능 병합 시작\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
     &quot;merge.end&quot;: &quot;🔀 ${project} 통과 기능 병합 완료\n? 병합 ${merged}개\n? 충돌 ${conflicts}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;merge.end.conflict&quot;: &quot;⚠️ ${project} 기능 병합 충돌\n? 병합 ${merged}개\n? 충돌 ${conflicts}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
@@ -91,13 +93,15 @@
     &quot;cycle_done.end.converged&quot;: &quot;✅ ${project} 명세 수렴 · 승인 요청 준비 가능\n? 통과 ${features_passed}개 · 한도 도달 ${features_exhausted}개 · 병합 ${merged}개\n통합 검토: ${verdict}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;cycle_done.end.stop&quot;: &quot;⏸️ ${project} 사이클 중단\n? 중단 사유: ${stop_reason_label}\n? 통과 ${features_passed}개 · 한도 도달 ${features_exhausted}개 · 병합 ${merged}개\n통합 검토: ${verdict}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;cycle_done.end.needs_human&quot;: &quot;❓ ${project} 사이클 종료 · 사용자 답변 필요\n? 질문 ${questions}건\n? 통과 ${features_passed}개 · 한도 도달 ${features_exhausted}개 · 병합 ${merged}개\n통합 검토: ${verdict}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
-    &quot;feature.find_issues.start&quot;: &quot;🔎 ${project}/${feature} 문제 찾기 시작\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
-    &quot;feature.find_issues.end&quot;: &quot;🔎 ${project}/${feature} 문제 찾기 완료\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
-    &quot;feature.find_issues.end.needs_human&quot;: &quot;❓ ${project}/${feature} 문제 찾기 중 사용자 답변 필요\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
-    &quot;feature.revise.start&quot;: &quot;✍️ ${project}/${feature} 명세 보완 시작\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
-    &quot;feature.revise.end&quot;: &quot;✍️ ${project}/${feature} 명세 보완 완료\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
-    &quot;feature.revise.end.needs_human&quot;: &quot;❓ ${project}/${feature} 명세 보완 중 사용자 답변 필요\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
-    &quot;feature.revise.end.scope_violation&quot;: &quot;🚫 ${project}/${feature} 명세 보완 범위 위반\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature.feature_detail.start&quot;: &quot;✍️ ${project}/${feature} 상세 작성 시작\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;feature.feature_detail.end&quot;: &quot;✍️ ${project}/${feature} 상세 작성 완료\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature.feature_detail.end.needs_human&quot;: &quot;❓ ${project}/${feature} 상세 작성 중 사용자 답변 필요\n? 질문 ${questions}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature.feature_detail.end.scope_violation&quot;: &quot;🚫 ${project}/${feature} 상세 작성 범위 위반\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature.feature_detail.end.outline_proposal&quot;: &quot;📝 ${project}/${feature} 개요 수정 제안 · 병합하지 않음\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature.find_fix.start&quot;: &quot;🔎 ${project}/${feature} 문제 찾기·수정 시작\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
+    &quot;feature.find_fix.end&quot;: &quot;🔎 ${project}/${feature} 문제 찾기·수정 완료\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature.find_fix.end.needs_human&quot;: &quot;❓ ${project}/${feature} 문제 찾기 중 사용자 답변 필요\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature.find_fix.end.scope_violation&quot;: &quot;🚫 ${project}/${feature} 문제 수정 범위 위반\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;feature.review.start&quot;: &quot;🧐 ${project}/${feature} 검토 시작\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과&quot;,
     &quot;feature.review.end&quot;: &quot;🧐 ${project}/${feature} 검토 결과: ${verdict}\n? 검토 ${review}/${review_budget}\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;feature.review.end.pass&quot;: &quot;✅ ${project}/${feature} 검토 통과\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
@@ -115,6 +119,7 @@
     &quot;feature_done.end.budget_exhausted&quot;: &quot;⚠️ ${project}/${feature} 검토 한도 도달 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;feature_done.end.needs_human&quot;: &quot;❓ ${project}/${feature} 사용자 답변 필요 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;feature_done.end.scope_violation&quot;: &quot;🚫 ${project}/${feature} 범위 위반 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
+    &quot;feature_done.end.outline_proposal&quot;: &quot;📝 ${project}/${feature} 개요 수정 제안 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;feature_done.end.conflict&quot;: &quot;⚠️ ${project}/${feature} 병합 충돌 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}&quot;,
     &quot;pr.end&quot;: &quot;🔗 ${project} 병합 요청 알림\n└ ${summary}\n? ${link}&quot;,
     &quot;pr.end.draft&quot;: &quot;📝 ${project} 명세 초안 병합 요청 생성·갱신\n└ ${summary}\n? ${link}&quot;,
@@ -137,8 +142,8 @@
     &quot;hours&quot;: &quot;${hours}시간 ${minutes}분&quot;
   },
   &quot;muted&quot;: [
-    &quot;find_issues.start&quot;,
-    &quot;revise.start&quot;,
+    &quot;feature_detail.start&quot;,
+    &quot;find_fix.start&quot;,
     &quot;review.start&quot;,
     &quot;readiness_gate.start&quot;,
     &quot;worker.start&quot;,

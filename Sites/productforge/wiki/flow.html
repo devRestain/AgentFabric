@@ -23,7 +23,8 @@
                     ^             |  수정          |
                     |_____________|                |
                     ^______ 큰 그림 수준 지적 ______|</code></pre>
-<p>Intake는 아이디어가 덜 익었을 때만 거칩니다. Outline 검토에서 수정 지시를 하면 Outline으로 돌아가고, 승인하면 Cycle이 시작됩니다. Cycle은 수렴할 때까지 반복하되 큰 그림 수준의 문제가 나오면 Outline 검토로 되돌아갑니다. 수렴하면 PR이 검토 대기(<code>PENDING</code>)가 되고, 사람이 병합하면 <code>APPROVED</code>가 됩니다. <code>BUILD</code>는 사용자가 요청해야 시작합니다.</p>
+<p>Intake는 아이디어가 덜 익었을 때만 거칩니다. Outline 검토에서는 <code>spec/index.md</code>의 목표·범위·설계 선택을 중심으로 읽습니다. 공통 규칙은 새 프로젝트의 <code>spec/contracts.md</code>나 이전 프로젝트의 개요 속 공유 계약 절에서 봅니다. 수정 지시를 하면 Outline으로 돌아가고, 승인하면 Cycle이 시작됩니다.</p>
+<p>Cycle은 상세 작성과 검증 대상을 따로 정하고, 기능별로 작성·수정·읽기 전용 검토를 마친 뒤 검증된 커밋만 합칩니다(<a class="wikilink" href="spec-loop.html">명세 루프</a>). 수렴하면 PR이 검토 대기(<code>PENDING</code>)가 되고, 사람이 병합하면 <code>APPROVED</code>가 됩니다. <code>BUILD</code>는 사용자가 요청해야 시작합니다.</p>
 <h2 id="모드-파생-규칙">모드 파생 규칙<a class="anchor" href="#모드-파생-규칙" aria-label="이 제목 링크">#</a></h2>
 <p>모드 판정은 <code>python -m productforge.modes</code>가 읽기 전용으로 수행합니다(<a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <code>productforge-mode</code> skill). 위에서부터 순서대로 검사합니다. <code>STATUS.md</code>는 사람이 읽는 파생 요약이며 판정 입력이 아닙니다.</p>
 <div class="table-wrap"><table>
@@ -106,13 +107,13 @@
 <th>조건</th>
 <th>다음 모드</th>
 </tr></thead><tbody>
-<tr><td><code>converged</code></td><td>모든 기능 통과, 통합 검토가 지금의 명세 지문(<code>digest</code>)을 통과, 제출 조건 충족</td><td><code>READY</code></td></tr>
-<tr><td><code>stop</code> / <code>outline</code></td><td>상세 작성의 큰 그림 변경 제안이나 통합 검토의 큰 그림 수준 지적</td><td><code>OUTLINE_REVIEW</code></td></tr>
+<tr><td><code>converged</code></td><td>모든 기능 통과, 통합 검토와 제출 조건이 지금의 명세 지문(<code>digest</code>)에서 통과, 전달된 조정 모두 반영</td><td><code>READY</code></td></tr>
+<tr><td><code>stop</code> / <code>outline</code></td><td>기능별 상세 작성의 큰 그림 변경 제안이나 통합 검토의 큰 그림 수준 지적</td><td><code>OUTLINE_REVIEW</code></td></tr>
 <tr><td><code>stop</code> / <code>question</code></td><td>답이 필요한 차단 질문</td><td><code>INTERVIEW</code></td></tr>
-<tr><td><code>stop</code> / <code>no_progress</code></td><td>둘째 주기 이후, 이어지는 주기들 가운데 마지막으로 검증한 주기와 비교해 새로 통과한 기능이 없고 열린 지적도 줄지 않음</td><td><code>HALTED</code></td></tr>
-<tr><td><code>stop</code> / <code>cycle_budget</code></td><td>개요 승인 한 번 아래의 주기 수가 예산(기본 3)에 도달</td><td><code>HALTED</code></td></tr>
+<tr><td><code>stop</code> / <code>no_progress</code></td><td>현재 개요 승인 계열에서 마지막으로 통합 검토한 주기와 비교해 새로 통과한 기능이 없고 열린 지적도 줄지 않음</td><td><code>HALTED</code></td></tr>
+<tr><td><code>stop</code> / <code>cycle_budget</code></td><td>현재 계열의 주기 수가 예산(기본 3)에 도달</td><td><code>HALTED</code></td></tr>
 </tbody></table></div>
-<p>상세 작성에서 멈춘 주기도 주기 예산에 포함됩니다. 주기 예산을 늘리고 싶으면 사용자의 말을 조정 지시로 남깁니다. 조정을 반영한 주기부터 다시 셉니다.</p>
+<p>예산은 수렴 뒤, 새로운 개요 승인을 받은 뒤, 또는 대기 중인 <code>adjust</code>를 그 계열에서 <strong>처음 시도할 때</strong> 다시 셉니다. 사용자가 확인한 예산 연장도 조정으로 기록합니다. 일부만 반영된 조정은 대기 상태에 두고, 같은 조정을 다시 시도한다고 예산을 새로 주지는 않습니다. 지적을 넘겨받는 주기는 이 예산 규칙과 별도로 고릅니다(<a class="wikilink" href="spec-loop.html">명세 루프</a>).</p>
 <h2 id="보류와-재개">보류와 재개<a class="anchor" href="#보류와-재개" aria-label="이 제목 링크">#</a></h2>
 <ul>
 <li>프로젝트는 <strong>한 번에 하나</strong>만 진행합니다. 다른 프로젝트의 주기를 뒤에서 돌리지 않습니다.</li>
@@ -129,7 +130,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>475da5cc4c7cd927</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>c34ab47f4e7ab2fe</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
