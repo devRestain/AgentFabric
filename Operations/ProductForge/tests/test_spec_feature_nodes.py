@@ -755,3 +755,336 @@ async def test_isolated_nodes_receive_the_accepted_adr_text_never_a_pointer_to_a
         assert "Decision: 최신순으로 정렬한다" in ctx_text and "Consequences: 인기순은 제공하지 않는다" in ctx_text
         assert "최신순으로 정렬한다" in prompt_of(root, state, node, 1)
         assert not (ws.root / "decisions").exists()
+
+
+# --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------
+
+FEATURE_CRLF = (
+    "# 검색\r\n"
+    "\r\n"
+    "## REQ-200: 검색 기본\r\n"
+    "- AC-200-1: 결과를 돌려준다.\r\n"
+    "  - Verify: `true`\r\n"
+    "\r\n"
+    "## REQ-201: 정렬\r\n"
+    "- AC-201-1: 최신순으로 정렬한다.\r\n"
+    "  - Verify: `true`\r\n"
+).encode("utf-8")
+
+
+def _git_bytes(cwd: Path, *args: str) -> bytes:
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True).stdout
+
+
+def _make_crlf_repo(tmp_path: Path) -> tuple[Path, str]:
+    repo = make_repo(tmp_path)
+    (repo / PROJECT / "spec" / "features" / f"{FID}.md").write_bytes(FEATURE_CRLF)
+    git(repo, "add", f"{PROJECT}/spec/features/{FID}.md")
+    git(repo, "commit", "-m", "crlf base")
+    return repo, git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.asyncio
+async def test_scoped_detail_prompts_only_approved_relevant_issues_and_preserves_crlf(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo, base = _make_crlf_repo(tmp_path)
+    root = tmp_path / "root"
+    plan = {
+        "mode": "focused",
+        "base_commit": base,
+        "edits": [
+            {"path": f"spec/features/{FID}.md", "start": 4, "end": 5, "issue": "승인된 검색 검증 보완"},
+            {"path": "spec/features/auth.md", "start": 1, "end": 2, "issue": "다른 기능 비노출 이슈"},
+        ],
+        "verify": {FID: "검색 수정 검증", "auth": "인증 비노출 사유"},
+    }
+    state = make_state(
+        repo,
+        base_commit=base,
+        run_detail=True,
+        first_detail=True,
+        detail_reasons=[nodes.AC_GAP_REASON],
+        carried_findings=[
+            {"feature": FID, "severity": "high", "requirement": "REQ-201", "text": "비승인 과거 지적"}
+        ],
+        scope=plan,
+    )
+    hc = fake_hc_cls(
+        boot_status={"app": "antigravity", "state": "idle"},
+        on_send=writer(root, state, "detail", 1, detail_result(), None),
+    )
+    await nodes.run_feature_detail(state, hc=hc, root=root)
+    ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
+    assert (ws.work_dir / f"{FID}.md").read_bytes() == FEATURE_CRLF
+    assert not (ws.root / "ctx" / "findings.json").exists()
+    scope_ctx = json.loads((ws.root / "ctx" / "scope.json").read_text(encoding="utf-8"))
+    assert len(scope_ctx["edits"]) == 1 and scope_ctx["edits"][0]["issue"] == "승인된 검색 검증 보완"
+    assert scope_ctx["verify_reason"] == "검색 수정 검증"
+
+    prompt = prompt_of(root, state, "detail", 1)
+    assert "승인된 검색 검증 보완" in prompt
+    assert "다른 기능 비노출 이슈" not in prompt and "인증 비노출 사유" not in prompt
+    assert "비승인 과거 지적" not in prompt
+    assert "first Detail" not in prompt and "Secondary work: AC/Verify gaps" not in prompt
+    assert "CR`/`LF" in prompt and "scope_violation" in prompt
+
+    # Review-only scope (no edits for this feature) refuses Detail without launching a pane.
+    ro_state = make_state(
+        repo,
+        workflow_id="wf-ro-detail",
+        base_commit=base,
+        run_detail=True,
+        scope={"mode": "focused", "base_commit": base, "edits": [], "verify": {FID: "검토만"}},
+    )
+    hc_ro = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"})
+    with pytest.raises(ValueError, match="no admitted edits"):
+        await nodes.run_feature_detail(ro_state, hc=hc_ro, root=root)
+    assert hc_ro.launched == []
+
+
+@pytest.mark.asyncio
+async def test_scoped_find_fix_and_disallowed_fix_are_refused(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo, base = _make_crlf_repo(tmp_path)
+    root = tmp_path / "root"
+    for mode in ("focused", "micro"):
+        plan = {
+            "mode": mode,
+            "base_commit": base,
+            "edits": [{"path": f"spec/features/{FID}.md", "start": 4, "end": 5, "issue": "보완"}],
+            "verify": {FID: "확인"},
+        }
+        state = make_state(repo, workflow_id=f"wf-ff-{mode}", base_commit=base, scope=plan)
+        hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"})
+        with pytest.raises(ValueError, match="find_fix is not permitted"):
+            await nodes.run_feature_find_fix(state, hc=hc, root=root)
+        assert hc.launched == []
+
+    # Review-only focused and micro scopes refuse `fix` without launching a pane.
+    for label, plan in (
+        ("review-only", {"mode": "focused", "base_commit": base, "edits": [], "verify": {FID: "검토만"}}),
+        (
+            "micro",
+            {
+                "mode": "micro",
+                "base_commit": base,
+                "edits": [{"path": f"spec/features/{FID}.md", "start": 4, "end": 5, "issue": "보완"}],
+                "verify": {FID: "마이크로"},
+            },
+        ),
+    ):
+        state = make_state(
+            repo,
+            workflow_id=f"wf-fix-{label}",
+            base_commit=base,
+            reviews=1,
+            findings=[{"severity": "medium", "requirement": "REQ-200", "text": "지적"}],
+            scope=plan,
+        )
+        hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"})
+        with pytest.raises(ValueError, match="fix is not permitted"):
+            await nodes.run_feature_fix(state, hc=hc, root=root)
+        assert hc.launched == []
+
+    # Focused scope WITH edit allowance permits `fix` and prompts strict admitted boundary.
+    allowed_plan = {
+        "mode": "focused",
+        "base_commit": base,
+        "edits": [
+            {"path": f"spec/features/{FID}.md", "start": 4, "end": 5, "issue": "승인된 수정"},
+            {"path": "spec/features/auth.md", "start": 1, "end": 2, "issue": "타 기능 수정"},
+        ],
+        "verify": {FID: "확인"},
+    }
+    fix_state = make_state(
+        repo,
+        workflow_id="wf-fix-focused",
+        base_commit=base,
+        reviews=1,
+        findings=[{"severity": "medium", "requirement": "REQ-200", "text": "검증 보완"}],
+        scope=allowed_plan,
+    )
+    hc_ok = fake_hc_cls(
+        boot_status={"app": "pi", "state": "idle"},
+        on_send=writer(
+            root,
+            fix_state,
+            "fix",
+            1,
+            {"summary": HEAD_SUMMARY, "addressed": ["REQ-200"], "needs_human": False, "questions": []},
+            None,
+        ),
+    )
+    await nodes.run_feature_fix(fix_state, hc=hc_ok, root=root)
+    prompt = prompt_of(root, fix_state, "fix", 1)
+    assert "Admitted edit scope" in prompt and "승인된 수정" in prompt and "타 기능 수정" not in prompt
+    assert "outside-scope blockers" in prompt
+
+
+@pytest.mark.asyncio
+async def test_scoped_review_checks_empty_diff_shared_reason_and_pins_reviewed_sha(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo, base = _make_crlf_repo(tmp_path)
+    root = tmp_path / "root"
+
+    # Review-only child with empty diff (HEAD == scope.base_commit).
+    ro_plan = {
+        "mode": "focused",
+        "base_commit": base,
+        "edits": [],
+        "verify": {FID: "공유 계약 오류 형식 변경", "auth": "비노출 사유"},
+    }
+    ro_state = make_state(
+        repo,
+        workflow_id="wf-rev-ro",
+        base_commit=base,
+        review_budget=5,
+        issues=[issue(1, "high", "open")],
+        carried_findings=[{"feature": FID, "severity": "high", "requirement": "REQ-201", "text": "비승인 지적"}],
+        scope=ro_plan,
+    )
+    hc_ro = fake_hc_cls(
+        boot_status={"app": "claude", "state": "idle"},
+        on_send=writer(root, ro_state, "feature_review", 1, review_result(), None),
+    )
+    out = await nodes.run_feature_review(ro_state, hc=hc_ro, root=root)
+    assert out["review_modes"] == ["diff"] and out["diff_base"] == base
+    assert out["reviewed_commit"] == base and out["verified_commit"] == base
+    ws = nodes.node_workspace(ro_state["workflow_id"], "feature_review", 1, root=root)
+    assert (ws.root / "ctx" / "review.diff").read_text(encoding="utf-8") == ""
+    assert (ws.work_dir / f"{FID}.md").read_bytes() == FEATURE_CRLF
+    scope_ctx = json.loads((ws.root / "ctx" / "scope.json").read_text(encoding="utf-8"))
+    assert scope_ctx["review_only"] is True and scope_ctx["can_fix"] is False
+    assert scope_ctx["verify_reason"] == "공유 계약 오류 형식 변경"
+    prompt = prompt_of(root, ro_state, "feature_review", 1)
+    assert "Review mode: SCOPED DIFF" in prompt and "no change (empty diff)" in prompt
+    assert "공유 계약 오류 형식 변경" in prompt and "비노출 사유" not in prompt
+    assert "REVIEW-ONLY" in prompt and "REPORT IT ONLY" in prompt
+    assert "Review 1/1" in prompt
+    assert "ISS-1" not in prompt and "비승인 지적" not in prompt
+    pin = json.loads(nodes.review_pin_path(ws).read_text(encoding="utf-8"))
+    assert pin["head"] == base and pin["digest"].startswith("sha256:")
+
+    # Changing the verify reason invalidates the cached review pin and forces a relaunch.
+    changed_ro = {**ro_state, "scope": {**ro_plan, "verify": {FID: "다른 공유 계약 변경"}}}
+    hc_relaunch = fake_hc_cls(
+        boot_status={"app": "claude", "state": "idle"},
+        on_send=writer(root, ro_state, "feature_review", 1, review_result(), None),
+    )
+    await nodes.run_feature_review(changed_ro, hc=hc_relaunch, root=root)  # type: ignore[arg-type]
+    assert len(hc_relaunch.launched) == 1
+
+    # Focused edit child after Detail commit (diff_base="" in state still diffs against scope.base_commit).
+    edited_bytes = FEATURE_CRLF.replace(b"`true`\r\n\r\n## REQ-201", b"`pytest -k search`\r\n\r\n## REQ-201")
+    (repo / PROJECT / "spec" / "features" / f"{FID}.md").write_bytes(edited_bytes)
+    git(repo, "commit", "-am", "detail edit")
+    new_head = git(repo, "rev-parse", "HEAD")
+    focused_plan = {
+        "mode": "micro",
+        "base_commit": base,
+        "edits": [{"path": f"spec/features/{FID}.md", "start": 4, "end": 5, "issue": "검증 명령 구체화"}],
+        "verify": {FID: "마이크로 검증"},
+    }
+    ed_state = make_state(
+        repo, workflow_id="wf-rev-micro", base_commit=base, diff_base="", review_budget=5, scope=focused_plan
+    )
+    hc_ed = fake_hc_cls(
+        boot_status={"app": "claude", "state": "idle"},
+        on_send=writer(root, ed_state, "feature_review", 1, review_result(), None),
+    )
+    out2 = await nodes.run_feature_review(ed_state, hc=hc_ed, root=root)
+    assert out2["review_modes"] == ["diff"] and out2["diff_base"] == base
+    assert out2["reviewed_commit"] == new_head and out2["verified_commit"] == new_head
+    ws2 = nodes.node_workspace(ed_state["workflow_id"], "feature_review", 1, root=root)
+    diff_text = (ws2.root / "ctx" / "review.diff").read_text(encoding="utf-8")
+    assert "+  - Verify: `pytest -k search`" in diff_text
+    prompt2 = prompt_of(root, ed_state, "feature_review", 1)
+    assert "검증 명령 구체화" in prompt2 and "MICRO mode" in prompt2 and "Review 1/1" in prompt2
+
+    # Tampering with CR/LF bytes during read-only review is caught as scope_violation.
+    tamper_state = make_state(
+        repo, workflow_id="wf-rev-tamper", base_commit=base, scope=focused_plan
+    )
+    ws_t = nodes.node_workspace(tamper_state["workflow_id"], "feature_review", 1, root=root)
+
+    def flip_crlf(hc: Any, pane: str, text: str) -> None:
+        (ws_t.work_dir / f"{FID}.md").write_bytes(edited_bytes.replace(b"\r\n", b"\n"))
+        ws_t.result_path.write_text(json.dumps(review_result()), encoding="utf-8")
+
+    out_t = await nodes.run_feature_review(
+        tamper_state,
+        hc=fake_hc_cls(boot_status={"app": "claude", "state": "idle"}, on_send=flip_crlf),
+        root=root,
+    )
+    assert out_t["status"] == "scope_violation" and out_t["verdict"] == "fail" and out_t["verified_commit"] == ""
+
+
+@pytest.mark.asyncio
+async def test_scoped_commit_validates_cumulative_edits_against_base_blob_and_preserves_crlf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base = _make_crlf_repo(tmp_path)
+    plan = {
+        "mode": "focused",
+        "base_commit": base,
+        "edits": [{"path": f"spec/features/{FID}.md", "start": 4, "end": 5, "issue": "REQ-200 검증 보완"}],
+        "verify": {FID: "확인"},
+    }
+    calls: list[tuple[str, str, list[dict[str, Any]]]] = []
+    real_check = nodes._check_text_scope
+
+    def spy_check(before: str, after: str, edits: list[dict[str, Any]]) -> None:
+        calls.append((before, after, list(edits)))
+        real_check(before, after, edits)
+
+    monkeypatch.setattr(nodes, "_check_text_scope", spy_check)
+
+    # 1. Valid in-scope CRLF edit in detail commits exact raw CRLF bytes with no silent edits.
+    ws1 = tmp_path / "ws1"
+    (ws1 / "work").mkdir(parents=True)
+    detail_bytes = FEATURE_CRLF.replace(
+        "  - Verify: `true`\r\n\r\n## REQ-201".encode("utf-8"),
+        "  - Verify: `pytest -k search`\r\n  - 비고: 빈 입력\r\n\r\n## REQ-201".encode("utf-8"),
+    )
+    (ws1 / "work" / f"{FID}.md").write_bytes(detail_bytes)
+    res1 = await commit(repo, ws1, node="detail", scope=plan)
+    assert res1["committed"] and not res1["scope_violation"]
+    assert _git_bytes(repo, "show", f"HEAD:{PROJECT}/spec/features/{FID}.md") == detail_bytes
+    assert (repo / PROJECT / "spec" / "features" / f"{FID}.md").read_bytes() == detail_bytes
+    assert calls[-1][0] == FEATURE_CRLF.decode("utf-8") and calls[-1][1] == detail_bytes.decode("utf-8")
+    assert "\r\n" in calls[-1][0] and "\r\n" in calls[-1][1]
+
+    # 2. Cumulative valid edit in fix is checked against `scope.base_commit` (NOT HEAD after detail).
+    ws2 = tmp_path / "ws2"
+    (ws2 / "work").mkdir(parents=True)
+    fix_bytes = detail_bytes.replace("빈 입력".encode("utf-8"), "빈 목록".encode("utf-8"))
+    (ws2 / "work" / f"{FID}.md").write_bytes(fix_bytes)
+    res2 = await commit(repo, ws2, node="fix", round_num=1, scope=plan)
+    assert res2["committed"] and not res2["scope_violation"]
+    assert calls[-1][0] == FEATURE_CRLF.decode("utf-8")
+    assert _git_bytes(repo, "show", f"HEAD:{PROJECT}/spec/features/{FID}.md") == fix_bytes
+    head_after_fix = git(repo, "rev-parse", "HEAD")
+
+    # 3. Out-of-scope edit in fix is rejected BEFORE copying to feature worktree or committing.
+    ws3 = tmp_path / "ws3"
+    (ws3 / "work").mkdir(parents=True)
+    bad_bytes = fix_bytes.replace(
+        "최신순으로 정렬한다.".encode("utf-8"),
+        "무단 변경.".encode("utf-8"),
+    )
+    (ws3 / "work" / f"{FID}.md").write_bytes(bad_bytes)
+    res3 = await commit(repo, ws3, node="fix", round_num=2, scope=plan)
+    assert res3["scope_violation"] and not res3["committed"] and res3.get("violation_detail")
+    assert git(repo, "rev-parse", "HEAD") == head_after_fix
+    assert git(repo, "status", "--porcelain") == ""
+    assert (repo / PROJECT / "spec" / "features" / f"{FID}.md").read_bytes() == fix_bytes
+
+    # 4. Review-only scope (no edits for this feature) rejects any write without touching worktree.
+    ro_plan = {"mode": "focused", "base_commit": base, "edits": [], "verify": {FID: "검토만"}}
+    res_ro = await commit(repo, ws3, node="detail", scope=ro_plan)
+    assert res_ro["scope_violation"] and not res_ro["committed"]
+    assert git(repo, "rev-parse", "HEAD") == head_after_fix
+    assert git(repo, "status", "--porcelain") == ""
