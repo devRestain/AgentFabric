@@ -78,6 +78,14 @@ to `productforge-build`.
      call an integrated reviewer; other runs still report the mechanical gate
      and stay draft. Never widen or silently fall back.
 
+When an old ordered evidence fingerprint no longer matches, do not treat the
+current source map or `STATUS.md` as proof of its original inputs. Use retained
+`results/temporal-history.json` for the recorded cycle, or report missing proof
+and propose the next scoped action. If an owner-authorized recovery supplies a
+`results/legacy-evidence-order.json` for that run, the Activity still checks the
+old digest and current file set (§5); it never edits a cycle record. A later
+integrated Detail finding is not eligible for recovery by changing the order.
+
 One project, one workflow at a time. Reconcile running ProductForge workflows
 through `productforge-runtime` before admitting another, and ensure exactly one
 worker there.

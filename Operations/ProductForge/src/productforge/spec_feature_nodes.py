@@ -453,7 +453,7 @@ def _source_files(ws: NodeWorkspace) -> list[str]:
     if not base.is_dir():
         return []
     return sorted(
-        path.relative_to(base).as_posix() for path in base.rglob("*") if path.is_file()
+        path.relative_to(base).as_posix() for path in base.rglob("*") if path.is_file() and not path.is_symlink()
     )
 
 
@@ -467,6 +467,7 @@ async def prepare_workspace(
 ) -> list[str]:
     """Build (or keep) the node workspace and return the evidence files it holds."""
     source = dict(state.get("source") or {})
+    expected = frozenset(state.get("evidence") or [])
     if await _needs_rebuild(ws, hc):
         await asyncio.to_thread(
             _build_workspace,
@@ -482,12 +483,18 @@ async def prepare_workspace(
                 await asyncio.to_thread(
                     source_pin.materialize_evidence,
                     source,
-                    merge_unique(list(state.get("evidence") or [])),
+                    sorted(expected),
                     ws.root / "source",
                 )
             except (ValueError, source_pin.SourceSnapshotError) as exc:
                 _fail_fast(exc)
-    return await asyncio.to_thread(_source_files, ws) if source else []
+    if not source:
+        return []
+    actual = await asyncio.to_thread(_source_files, ws)
+    if frozenset(actual) != expected:
+        # Never attest to the selected set when staging/reconciliation gave the node a different one.
+        _fail_fast(ValueError("Workspace source evidence does not match the admitted file set"))
+    return actual
 
 
 # --- Prompt building ----------------------------------------------------------------------

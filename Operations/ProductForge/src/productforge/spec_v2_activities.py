@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Mapping
 import json
 import re
@@ -1553,6 +1554,47 @@ async def _assert_review_snapshot(worktree: Path, project: str, params: Integrat
         _fail_fast(exc)
 
 
+def _legacy_evidence_orders(record: dict, root: Path) -> dict[str, list[str]]:
+    """Recover candidate orders from retained prepare inputs, not the mutable source map."""
+    def orders(payload: object) -> dict[str, list[str]]:
+        if not isinstance(payload, dict) or payload.get("base_commit") != record["base_commit"]:
+            return {}
+        evidence = payload.get("evidence")
+        if not isinstance(evidence, dict):
+            return {}
+        return {fid: paths for fid, paths in evidence.items() if isinstance(paths, list)
+                and all(isinstance(path, str) and source_pin.clean_relpath(path) == path for path in paths)}
+
+    def read(name: str) -> dict:
+        try:
+            path = state_results_dir(record["workflow_id"], root=root) / name
+            data = json.loads(path.read_bytes()) if not path.is_symlink() else None
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    # An operator can preserve recovered inputs here if the original history is gone.
+    recovered = orders(read("legacy-evidence-order.json"))
+    events = read("temporal-history.json").get("events", [])
+    if not isinstance(events, list):
+        return recovered
+    prepare_ids = set()
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        try:
+            if event.get("activityTaskScheduledEventAttributes", {}).get("activityType", {}).get("name") == "v2_prepare_cycle":
+                prepare_ids.add(str(event["eventId"]))
+            completed = event.get("activityTaskCompletedEventAttributes", {})
+            if str(completed.get("scheduledEventId")) in prepare_ids:
+                data = completed["result"]["payloads"][0]["data"]
+                archived = orders(json.loads(base64.b64decode(data, validate=True)))
+                return {**recovered, **archived}
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            continue
+    return recovered
+
+
 async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = None) -> dict[str, Any]:
     """Pin admitted inputs, carry project history, and compute ordered Detail and verify scopes."""
     try:
@@ -1697,6 +1739,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         review_baselines: dict[str, str] = {}
         shared_history: dict[str, tuple[str, str] | None] = {}
         bands_history: dict[str, dict[str, tuple[int, int]] | None] = {}
+        legacy_orders: dict[int, dict[str, list[str]]] = {}
         cycles_by_number = {rec["cycle"]: rec for rec in cycles}
         evidence_carried = [] if scope else history["carried_findings"]
 
@@ -1726,18 +1769,45 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 return False
             return True
 
+        async def prior_matches(fid: str, prior: dict) -> bool:
+            number = prior["cycle"]
+            rec = cycles_by_number[number]
+            tip = await cycle_tip(rec)
+            if not tip:
+                return False
+            prior_bands = await get_bands(tip)
+            if prior_bands is None or prior_bands.get(fid) != bands[fid]:
+                return False
+            prior_shared = await get_shared(tip) if scope or not prior["basis"] else None
+            if scope and prior_shared is None:
+                return False
+            inputs = dict(feature_text=feature_texts[fid], current_shared=current_shared,
+                          decisions=decision_blobs[fid], source_commit=source.get("commit", ""),
+                          evidence=evidence[fid], prior_shared=prior_shared, allow_shared_change=bool(scope))
+            if spec_scope.pass_is_valid(prior, **inputs):
+                return True
+            if not prior["basis"] or not evidence[fid]:
+                return False
+            if number not in legacy_orders:
+                legacy_orders[number] = await asyncio.to_thread(_legacy_evidence_orders, rec, resolved_root)
+            prior_evidence = legacy_orders[number].get(fid)
+            return prior_evidence is not None and spec_scope.pass_is_valid(prior, **inputs, prior_evidence=prior_evidence)
+
+        feature_texts = {}
+        for fid in all_features:
+            text = (project_dir / "spec/features" / f"{fid}.md").read_bytes().decode("utf-8")
+            feature_texts[fid] = text
+            evidence[fid] = await asyncio.to_thread(
+                source_pin.allowed_evidence, project, fid, source, feature_text=text,
+                carried_findings=evidence_carried, root=resolved_root,
+            ) if source else []
+
         if scope:
             historical = spec_scope.replay_historical_passes(all_features, cycles)
             valid_candidates = historical["valid_candidates"]
             merged_baselines = historical["merged_baselines"]
 
             for fid in all_features:
-                text = (project_dir / "spec/features" / f"{fid}.md").read_bytes().decode("utf-8")
-                evidence[fid] = await asyncio.to_thread(
-                    source_pin.allowed_evidence, project, fid, source, feature_text=text,
-                    carried_findings=evidence_carried, root=resolved_root,
-                ) if source else []
-
                 baseline_rec = merged_baselines.get(fid)
                 if baseline_rec:
                     v_sha = str(baseline_rec.get("verified_commit", ""))
@@ -1752,38 +1822,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     continue
 
                 prior = valid_candidates.get(fid)
-                if not prior or not prior["basis"] or fid not in review_baselines:
-                    continue
-                tip = await cycle_tip(cycles_by_number[prior["cycle"]])
-                if not tip:
-                    continue
-                prior_shared = await get_shared(tip)
-                prior_bands = await get_bands(tip)
-                if prior_shared is None or prior_bands is None or fid not in prior_bands:
-                    continue
-                current_digest = spec_scope.basis_digest(
-                    feature_text=text, contracts_text=current_shared[0], ontology_text=current_shared[1],
-                    decisions=decision_blobs[fid], source_commit=source.get("commit", ""), evidence=evidence[fid],
-                )
-                prior_shared_digest = (
-                    spec_scope.basis_digest(
-                        feature_text=text, contracts_text=prior_shared[0], ontology_text=prior_shared[1],
-                        decisions=decision_blobs[fid], source_commit=source.get("commit", ""), evidence=evidence[fid],
-                    )
-                    if prior.get("basis")
-                    else ""
-                )
-                if spec_scope.pass_is_valid(
-                    prior,
-                    current_basis=current_digest,
-                    prior_shared=prior_shared,
-                    current_shared=current_shared,
-                    prior_shared_basis=prior_shared_digest,
-                    allow_shared_change=True,
-                    same_approval=(prior["outline_approval"] == params.outline_approval),
-                    prior_band=prior_bands[fid],
-                    current_band=bands[fid],
-                ):
+                if prior and prior["basis"] and fid in review_baselines and await prior_matches(fid, prior):
                     valid_passed.append(fid)
 
             scoped_plan = spec_scope.compute_scoped_cycle_plan(
@@ -1811,25 +1850,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 has_adjustments=bool(adjustments),
             )
             for fid in all_features:
-                text = (project_dir / "spec/features" / f"{fid}.md").read_bytes().decode("utf-8")
-                evidence[fid] = await asyncio.to_thread(
-                    source_pin.allowed_evidence, project, fid, source, feature_text=text,
-                    carried_findings=evidence_carried, root=resolved_root,
-                ) if source else []
                 prior = history["prior_pass_records"].get(fid)
-                if not prior:
-                    continue
-                prior_shared = None
-                if not prior["basis"]:
-                    tip = await cycle_tip(cycles_by_number[prior["cycle"]])
-                    if tip:
-                        prior_shared = await get_shared(tip)
-                digest = spec_scope.basis_digest(
-                    feature_text=text, contracts_text=current_shared[0], ontology_text=current_shared[1],
-                    decisions=decision_blobs[fid], source_commit=source.get("commit", ""), evidence=evidence[fid],
-                )
-                if spec_scope.pass_is_valid(prior, current_basis=digest, prior_shared=prior_shared,
-                                            current_shared=current_shared):
+                if prior and await prior_matches(fid, prior):
                     valid_passed.append(fid)
                     review_baselines[fid] = prior["verified_commit"]
             verify_scope = spec_scope.compute_verify_scope(

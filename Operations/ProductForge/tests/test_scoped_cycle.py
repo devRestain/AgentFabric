@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from productforge import spec_scope
+from productforge import source_pin, spec_scope
 from productforge.config import results_dir
 from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
@@ -81,6 +82,7 @@ def _write_cycle_record(
     features: dict[str, dict[str, Any]],
     merged: list[str],
     integrated_findings: list[dict[str, Any]] | None = None,
+    source: dict[str, Any] | None = None,
     decision: str = "continue",
     stop_reason: str = "",
 ) -> None:
@@ -96,6 +98,7 @@ def _write_cycle_record(
             "carried_from": "",
             "findings": [],
             "adjustments": [],
+            **({"source": source} if source else {}),
         },
         "detail": {
             "commit": base_commit,
@@ -128,7 +131,8 @@ def _write_cycle_record(
     _git(repo, "commit", "-m", f"record cycle {cycle}")
 
 
-def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit: str = "", evidence: list[str] | None = None) -> str:
+def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit: str = "",
+                           evidence: list[str] | None = None, legacy_ordered: bool = False) -> str:
     from productforge import specs
 
     project_dir = repo / project
@@ -142,6 +146,7 @@ def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit:
         decisions={},
         source_commit=source_commit,
         evidence=evidence or [],
+        legacy_ordered=legacy_ordered,
     )
 
 
@@ -572,6 +577,84 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
     )
     assert prep_band["valid_passed_features"] == []
     assert prep_band["scope_gaps"]["unpassed_features"] == ["billing"]
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+@pytest.mark.parametrize("format", ["set", "ordered-archive", "ordered-recovered"])
+@pytest.mark.asyncio
+async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_invalidations(
+    tmp_path: Path, scoped: bool, format: str,
+) -> None:
+    repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth", "search", "billing"])
+    root = tmp_path / "root"
+    upstream = tmp_path / "source"
+    upstream.mkdir()
+    _git(upstream, "init", "-b", "main")
+    _git(upstream, "config", "user.name", "test")
+    _git(upstream, "config", "user.email", "test@example.invalid")
+    (upstream / "src").mkdir()
+    a, b, c = "src/a.py", "src/b.py", "src/c.py"
+    for path in (a, b, c):
+        (upstream / path).write_text(f"# {path}\n", encoding="utf-8")
+    _git(upstream, "add", "--", a, b, c)
+    _git(upstream, "commit", "-m", "pin source")
+    source = {"repo": str(upstream), "commit": _git(upstream, "rev-parse", "HEAD"), "paths": ["src"]}
+    base = await head_commit(repo)
+    features = {}
+    for fid, number in (("auth", 100), ("search", 200), ("billing", 300)):
+        sha = _make_merged_feature_pass(
+            repo, fid=fid, message=f"pass {fid}",
+            content=f"# {fid}\n\n## REQ-{number}: 상세 동작\n- AC-{number}-1: 확인한다.\n  - Verify: `true`\n",
+        )
+        features[fid] = {"result": "pass", "reviews": 1, "findings": [], "branch": f"wt/demo/{fid}-pass",
+                         "commit": sha, "workflow_id": f"pf-demo-c1-f-{fid}", "verified_commit": sha,
+                         "basis": _compute_feature_basis(repo, "demo", fid, source_commit=source["commit"],
+                                                         evidence=[a, b], legacy_ordered=format != "set")}
+        source_pin.update_source_map("demo", fid, source, [a, b], updated_by="first", root=root)
+        source_pin.update_source_map("demo", fid, source, [b], updated_by="review", root=root)
+    _write_cycle_record(
+        repo, cycle=1, approval="D-2", base_commit=base, final_commit=await head_commit(repo),
+        features=features, merged=list(features), source=source,
+        integrated_findings=[{"level": "detail", "feature": "billing", "severity": "medium",
+                              "requirement": "REQ-300", "text": "결제 검증 기준을 보완한다."}],
+    )
+    scope = {"mode": "focused", "base_commit": await head_commit(repo), "edits": [], "verify": {"billing": "지적 확인"}}
+    params = PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="D-2",
+                               source=source, scope=scope if scoped else {})
+    prep = await prepare_spec_cycle(params, root=root)
+    assert prep["evidence"]["auth"] == [b, a]
+    assert prep["valid_passed_features"] == (["auth", "search"] if format == "set" else [])
+
+    if format != "set":
+        results = results_dir("pf-demo-c1", root=root)
+        results.mkdir(parents=True)
+        proof = {"base_commit": base, "evidence": {fid: [a, b] for fid in features}}
+        if format == "ordered-archive":
+            payload = base64.b64encode(json.dumps(proof).encode()).decode()
+            history = {"events": [
+                {"eventId": "4", "activityTaskScheduledEventAttributes": {"activityType": {"name": "v2_prepare_cycle"}}},
+                {"eventId": "6", "activityTaskCompletedEventAttributes": {"scheduledEventId": "4", "result": {
+                    "payloads": [{"data": payload}],
+                }}},
+            ]}
+            (results / "temporal-history.json").write_text(json.dumps(history), encoding="utf-8")
+        else:
+            path = results / "legacy-evidence-order.json"
+            path.write_text(json.dumps({**proof, "base_commit": "0" * 40}), encoding="utf-8")
+            assert (await prepare_spec_cycle(params, root=root))["valid_passed_features"] == []
+            path.write_text(json.dumps(proof), encoding="utf-8")
+        prep = await prepare_spec_cycle(params, root=root)
+        assert prep["valid_passed_features"] == ["auth", "search"]
+    assert prep["verify_scope"] == ["billing"]  # The integrated finding still defeats the historical pass.
+
+    source_pin.update_source_map("demo", "auth", source, [c], updated_by="new", root=root)
+    prep = await prepare_spec_cycle(params, root=root)
+    assert prep["valid_passed_features"] == ["search"]
+    if scoped:
+        assert prep["verify_scope"] == ["billing"]  # No unapproved child may be added.
+        assert prep["scope_gaps"]["unpassed_features"] == ["auth"]
+    else:
+        assert prep["verify_scope"] == ["auth", "billing"]
 
 
 @pytest.mark.asyncio

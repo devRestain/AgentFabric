@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=79988e7920f4d299e9624bbcab32807a624621ae dirty=true updated=2026-12-07T08:44:25Z
+/checkpoint revision=11f8f0c97e0963bca8c494832c0418a6e2258578 dirty=false updated=2026-12-07T11:54:12Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -160,4 +160,8 @@
 /evidence id=E_SCOPED_TESTS class=static result=pass source="tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_graph.py;tests/test_spec_v2_workflows.py;tests/test_plan.py" observed="Exercise pinned scope validation and workflow routing with fake providers and local Git fixtures"
 /evidence id=E_CYCLE_THREAD_TESTS class=static result=pass source="tests/test_notify.py;tests/test_notice_templates.py" observed="Exercise simulated notice delivery with same-cycle retries and a separate thread across cycles"
 /evidence id=E_SCOPED_LIVE class=runtime result=not_run source=none observed="Leave the live blacksmith worker and Discord route unchanged during PR development"
-/handoff state=incomplete action="Await owner merge and separately authorized deployment on a no-run boundary before measuring scoped cycles and per-cycle thread delivery"
+/accept id=SPEC_REDESIGN.EVIDENCE_SET state=pass action="Reuse verified passes across evidence reorderings while preserving membership and review invalidation checks" evidence=E_EVIDENCE_SET
+/evidence id=E_EVIDENCE_SET class=static result=pass source="tests/test_spec_scope.py;tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_nodes.py;make test" observed="Pass the ProductForge suite covering exact legacy proof set membership and fake-provider scoped reuse without launching unaffected features"
+/evidence id=E_EVIDENCE_SET_KNOWLEDGEOS class=artifact result=pass source="../../Vaults/Specs/knowledgeos/cycles/C-4.md::b50f5fd;../../Vaults/Specs/knowledgeos/cycles/C-6.md::b50f5fd;../../Vaults/Specs/knowledgeos/cycles/C-7.md::b50f5fd;src/productforge/spec_v2_activities.py" observed="Replay the pinned KnowledgeOS cycle records with isolated historical order proof and observe twelve reusable passes and four integrated-finding targets without model calls or live changes"
+/decision id=D_EVIDENCE_SET state=accepted action="Keep source evidence selection priority and compare only final file membership for reuse while preserving historical ordered records" source=user_request
+/handoff state=incomplete action="Await owner merge and separately authorized deployment at a no-run boundary before using recovered evidence in live scoped cycles or measuring cycle thread delivery"

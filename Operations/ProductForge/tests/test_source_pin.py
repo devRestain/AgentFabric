@@ -339,6 +339,11 @@ def test_update_source_map_orders_by_recency_and_caps(repo, tmp_path: Path) -> N
     # Newest first (this round's 16), then the previous round's survivors; the oldest 5 fall off.
     assert record["paths"] == [*many[20:], many[0], *many[1:15]]
     assert len(record["paths"]) == 30
+    selected = sp.allowed_evidence("knowledgeos", "gateway", source, feature_text="", root=root)
+    assert selected == record["paths"]
+    # A cited file outside the map displaces a low-priority file at the selection cap.
+    cited = sp.allowed_evidence("knowledgeos", "gateway", source, feature_text=f"`{many[19]}`", root=root)
+    assert cited == [many[19], *selected[:-1]]
     smaller = sp.update_source_map("knowledgeos", "gateway", source, many[:3], updated_by="c", root=root, limit=5)
     assert smaller["paths"][:3] == many[:3] and len(smaller["paths"]) == 5
 
