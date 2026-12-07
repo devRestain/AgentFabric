@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_feature_nodes.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>db865a978a9dbf7842a472bdbe0c8c6efa8d009f7c1ba8951f7a9b4c02d6fc52</code></p><pre><code>&quot;&quot;&quot;Provider nodes and trusted Activities of the per-feature spec loop (`spec_feature`).
+<p>SHA-256 <code>a06f2fd556b30cafe27421abe8232c1864454c757ae248daf979a6029c05ae94</code></p><pre><code>&quot;&quot;&quot;Provider nodes and trusted Activities of the per-feature spec loop (`spec_feature`).
 
 Every provider node (`detail`, `find_fix`, `review`, `fix`) runs through
 `run_interactive_node(..., check_files=False, slot=True)` with its own working folder
@@ -28,6 +28,7 @@ The folder holds no `index.md`, no other feature, no brief, no Git directory. Af
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import hashlib
 import json
 import os
@@ -50,7 +51,16 @@ from productforge.git_ops import head_commit
 from productforge.hc_client import HcClient, cleanup_pane, make_pane_name, run_interactive_node
 from productforge.models import SpecFeatureState
 from productforge.schemas import load_and_validate_result, schema_json
-from productforge.spec_feature_graph import CommitFeatureSpecInput, FeatureSourceMapInput
+from productforge.spec_feature_graph import (
+    CommitFeatureSpecInput,
+    FeatureSourceMapInput,
+    _effective_review_budget,
+    can_enter_fix,
+    feature_scope_edits,
+    feature_verify_reason,
+    is_scoped,
+    scope_mode,
+)
 from productforge.spec_v2_activities import (
     _KOREAN_SPEC_RULE,
     _KOREAN_SUMMARY_RULE,
@@ -76,6 +86,7 @@ IMPROVEMENT_OPENING = &quot;이 cycle의 Detail은 과거 지적을 개선하기
 AC_GAP_REASON = &quot;AC/Verify 보완&quot;
 _REQ_HEADING = re.compile(r&quot;^##\s+(REQ-[1-9][0-9]*)\b&quot;, re.MULTILINE)
 _DIRECTIVE_ID = re.compile(r&quot;^D-[1-9][0-9]*/D[1-9][0-9]*$&quot;)
+_FULL_SHA_RE = re.compile(r&quot;^[0-9a-fA-F]{40}$&quot;)
 
 
 # --- Pure helpers -------------------------------------------------------------------------
@@ -165,6 +176,54 @@ def _sha(data: bytes) -&gt; str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _validate_scope_plan(
+    scope: Mapping[str, Any], *, feature: str = &quot;&quot;, project: str = &quot;&quot;
+) -&gt; tuple[str, str]:
+    &quot;&quot;&quot;Validate an active scoped plan dict and return `(mode, base_commit)`.&quot;&quot;&quot;
+    mode = scope_mode({&quot;scope&quot;: scope})
+    if not mode:
+        raise ValueError(&quot;scope plan must specify mode &#x27;focused&#x27; or &#x27;micro&#x27;&quot;)
+    base_commit = scope.get(&quot;base_commit&quot;)
+    if not isinstance(base_commit, str) or not _FULL_SHA_RE.fullmatch(base_commit):
+        raise ValueError(f&quot;scope.base_commit must be a 40-hex commit SHA, got {base_commit!r}&quot;)
+    raw_edits = scope.get(&quot;edits&quot;, [])
+    if raw_edits is not None and not isinstance(raw_edits, list):
+        raise ValueError(f&quot;scope.edits must be a list, got {type(raw_edits).__name__}&quot;)
+    if feature:
+        for item in feature_scope_edits(scope, feature, project):
+            start = item.get(&quot;start&quot;)
+            end = item.get(&quot;end&quot;)
+            issue = item.get(&quot;issue&quot;)
+            if type(start) is not int or type(end) is not int or start &lt; 1 or end &lt; start:
+                raise ValueError(
+                    f&quot;Invalid scope edit line range for {feature!r}: start={start!r}, end={end!r}&quot;
+                )
+            if not isinstance(issue, str) or not issue.strip():
+                raise ValueError(f&quot;Scope edit for {feature!r} requires a non-empty issue description&quot;)
+    return mode, base_commit
+
+
+def _check_text_scope(before: str, after: str, edits: list[dict[str, Any]]) -&gt; None:
+    &quot;&quot;&quot;Invoke `spec_boundary.check_text_scope` on raw CR/LF-preserving text.&quot;&quot;&quot;
+    from productforge import spec_boundary
+
+    spec_boundary.check_text_scope(before, after, edits)
+
+
+def _scope_violation_commit_result(
+    head_before: str, feature: str, detail: str
+) -&gt; dict[str, Any]:
+    return {
+        &quot;committed&quot;: False,
+        &quot;scope_violation&quot;: True,
+        &quot;violating_files&quot;: [f&quot;{feature}.md&quot;],
+        &quot;violation_detail&quot;: detail,
+        &quot;commit&quot;: head_before,
+        &quot;changed&quot;: False,
+        &quot;discarded&quot;: False,
+    }
+
+
 # --- Git object access (the workspace is built from objects, never from a working tree) --------
 
 
@@ -194,6 +253,7 @@ class FeatureContext:
     head: str
     band: tuple[int, int]
     summary: str
+    feature_bytes: bytes
     feature_text: str
     contracts_text: str
     ontology_text: str
@@ -241,6 +301,7 @@ async def load_context(state: SpecFeatureState) -&gt; FeatureContext:
         head=head,
         band=(int(entry[&quot;band&quot;][0]), int(entry[&quot;band&quot;][1])),
         summary=str(entry[&quot;summary&quot;]),
+        feature_bytes=feature_bytes,
         feature_text=feature_text,
         contracts_text=str(shared[&quot;text&quot;]),
         ontology_text=_text(ontology_bytes),
@@ -379,12 +440,14 @@ def _build_workspace(
     fid: str,
     files: dict[str, str],
     with_source: bool,
+    feature_bytes: bytes | None = None,
 ) -&gt; None:
     if ws.root.exists():
         shutil.rmtree(ws.root)
     for name in (&quot;work&quot;, &quot;ctx&quot;, &quot;result&quot;):
         (ws.root / name).mkdir(parents=True)
-    (ws.work_dir / f&quot;{fid}.md&quot;).write_text(feature_text, encoding=&quot;utf-8&quot;)
+    raw = feature_bytes if feature_bytes is not None else feature_text.encode(&quot;utf-8&quot;)
+    (ws.work_dir / f&quot;{fid}.md&quot;).write_bytes(raw)
     for rel, text in files.items():
         (ws.root / &quot;ctx&quot; / rel).write_text(text, encoding=&quot;utf-8&quot;)
     if with_source:
@@ -418,6 +481,7 @@ async def prepare_workspace(
             fid=ctx.fid,
             files=files,
             with_source=bool(source),
+            feature_bytes=ctx.feature_bytes,
         )
         if source:
             try:
@@ -508,7 +572,69 @@ def build_detail_prompt(
     ac_gap: bool,
     evidence: list[str],
     ctx_files: list[str],
+    scoped_mode: str = &quot;&quot;,
+    scoped_edits: list[dict[str, Any]] | None = None,
+    verify_reason: str = &quot;&quot;,
 ) -&gt; str:
+    adjust_block = (
+        f&quot;&quot;&quot;## Queued owner adjustments (`adjust` directions, apply to this feature if relevant)
+{adjust_text}
+
+Report EVERY directive above in `&quot;adjustments&quot;` with `status`: `applied` (you changed the file
+for it), `not_needed` (nothing to change here; say why) or `not_applied` (could not; say why).
+&quot;&quot;&quot;
+        if adjust_text != &quot;(none)&quot;
+        else &quot;&quot;
+    )
+    if scoped_mode:
+        admitted = list(scoped_edits or [])
+        micro_note = (
+            &quot;\n- This is a single-shot `micro` edit followed by ONE independent review with no fix loop; &quot;
+            &quot;make the admitted edit exact and complete.&quot;
+            if scoped_mode == &quot;micro&quot;
+            else &quot;&quot;
+        )
+        verify_block = (
+            f&quot;\n### Shared dependency context (read-only)\n{verify_reason}\n&quot;
+            if verify_reason
+            else &quot;&quot;
+        )
+        task = f&quot;&quot;&quot;## Task: scoped `{scoped_mode}` edit (admitted plan items ONLY)
+Apply ONLY the approved edits listed below to `work/{ctx.fid}.md`.
+- Edit ONLY inside the admitted 1-based inclusive line ranges (`start`..`end`, measured against the
+  original base file at `scope.base_commit`). Code mechanically rejects any edit outside these
+  ranges as a `scope_violation` before commit.
+- Preserve existing `CR`/`LF` line endings byte-for-byte on untouched lines; make NO silent or
+  unrelated edits.
+- Do NOT hunt for new issues, do NOT rewrite untouched text, and do NOT fill unrelated AC/Verify
+  gaps outside the admitted ranges.{micro_note}
+- If fixing an admitted issue genuinely requires changes outside the admitted ranges or in shared
+  contracts/ontology/index/other features, do NOT edit outside scope: report shared changes in
+  `&quot;outline_proposals&quot;` (or set `&quot;needs_human&quot;: true` with a blocking question if a product
+  decision is required).
+
+### Approved admitted edits (JSON)
+```json
+{_json(admitted)}
+```
+{verify_block}
+Accepted decisions of this feature (binding; do not ask these again):
+{decisions_text}&quot;&quot;&quot;
+        return f&quot;&quot;&quot;# Task: Scoped Feature Detail ({ctx.project} / {ctx.fid}, Cycle {state[&#x27;cycle&#x27;]}, {scoped_mode})
+
+You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped `{scoped_mode}` run.
+
+{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get(&#x27;source&#x27;)))}
+- If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
+  write it: return it in `&quot;outline_proposals&quot;` (one sentence each).
+
+{task}
+
+{adjust_block}{source_section(state, ws, evidence)}
+{_language_rules()}
+
+{_result_rules(ws, &quot;detail&quot;, &quot;spec_draft_full&quot;)}&quot;&quot;&quot;
+
     reasons = [item for item in state.get(&quot;detail_reasons&quot;, []) if item]
     reason_text = &quot;\n&quot;.join(f&quot;- {item}&quot; for item in reasons) or &quot;- (none given)&quot;
     if state.get(&quot;first_detail&quot;):
@@ -548,16 +674,6 @@ Accepted decisions of this feature (apply the ones the file does not yet reflect
 {secondary}
 
 Do NOT re-inspect, re-structure or rewrite anything that is not listed above.&quot;&quot;&quot;
-    adjust_block = (
-        f&quot;&quot;&quot;## Queued owner adjustments (`adjust` directions, apply to this feature if relevant)
-{adjust_text}
-
-Report EVERY directive above in `&quot;adjustments&quot;` with `status`: `applied` (you changed the file
-for it), `not_needed` (nothing to change here; say why) or `not_applied` (could not; say why).
-&quot;&quot;&quot;
-        if adjust_text != &quot;(none)&quot;
-        else &quot;&quot;
-    )
     decisions_block = (
         &quot;&quot;
         if not state.get(&quot;first_detail&quot;)
@@ -652,6 +768,24 @@ The file was already judged before. Judge ONLY:
    that breaks the readiness gate or a shared contract: report it as a `high` finding with
    `&quot;kind&quot;: &quot;preexisting_high&quot;`.&quot;&quot;&quot;
 
+_REVIEW_SCOPED_DIFF = &quot;&quot;&quot;## Review mode: SCOPED DIFF
+This is a targeted independent review for a scoped run. Do NOT hunt for new issues on unchanged
+text. Judge ONLY:
+1. whether EVERY approved plan item below (and in `ctx/scope.json`) is satisfied in the current
+   file — check every item EVEN IF `ctx/review.diff` is empty (`no change (empty diff)`);
+2. whether the changed hunks (`ctx/review.diff`, an exact `git diff` from the prior verified
+   baseline; you cannot run git) introduced regressions: contradictions, damaged markers, a REQ outside the
+   band, violations of `ctx/contracts.md` or `ctx/ontology.md`, or unverifiable AC/Verify;
+3. whether the file remains consistent with any stated shared dependency / verification reason
+   below (and with `ctx/contracts.md` / `ctx/ontology.md`), even if the diff is empty;
+4. the readiness-gate format of the WHOLE file, mechanically: exact `REQ`/`AC`/`Verify` markers,
+   REQ band, and non-empty AC/Verify for every requirement;
+5. outside-scope blockers: on unchanged text outside the admitted edit ranges, do NOT add new
+   medium/low findings. If an outside-scope blocker breaks the readiness gate, a shared contract,
+   or blocks a plan item/shared dependency, REPORT IT ONLY (as `high` with `&quot;kind&quot;: &quot;preexisting_high&quot;`
+   or `&quot;gate&quot;`, or `&quot;needs_human&quot;: true` with a blocking question) — never expect edits outside the
+   admitted scope.&quot;&quot;&quot;
+
 
 def build_review_prompt(
     *,
@@ -666,9 +800,66 @@ def build_review_prompt(
     diff_stat: str,
     evidence: list[str],
     ctx_files: list[str],
+    scoped_mode: str = &quot;&quot;,
+    scoped_edits: list[dict[str, Any]] | None = None,
+    verify_reason: str = &quot;&quot;,
+    review_only: bool = False,
 ) -&gt; str:
-    budget = int(state[&quot;review_budget&quot;])
+    budget = _effective_review_budget(state)
     diff_line = f&quot;\n`ctx/review.diff`: {diff_stat}\n&quot; if mode == &quot;diff&quot; else &quot;&quot;
+    if scoped_mode:
+        mode_block = _REVIEW_SCOPED_DIFF
+        notes: list[str] = []
+        if review_only:
+            notes.append(
+                &quot;- REVIEW-ONLY child: this feature has NO edit allowance and cannot enter `fix`. &quot;
+                &quot;Report any failing check or outside-scope blocker as a finding without expecting edits.&quot;
+            )
+        if scoped_mode == &quot;micro&quot;:
+            notes.append(
+                &quot;- MICRO mode: single independent review with no fix loop; failures are reported &quot;
+                &quot;directly and never broaden scope.&quot;
+            )
+        scope_notes = (&quot;\n&quot;.join(notes) + &quot;\n&quot;) if notes else &quot;&quot;
+        verify_section = (
+            f&quot;\n## Shared dependency / verification reason\n{verify_reason}\n&quot;
+            if verify_reason
+            else &quot;&quot;
+        )
+        boundary_section = (
+            f&quot;\n## Approved plan items (admitted scope boundary)\n```json\n{_json(list(scoped_edits or []))}\n```\n&quot;
+            if review_num &gt; 1 and scoped_edits
+            else &quot;&quot;
+        )
+        heading = f&quot;# Task: Scoped Feature Specification Review ({ctx.project} / {ctx.fid}, Review {review_num}/{budget}, {scoped_mode})&quot;
+        return f&quot;&quot;&quot;{heading}
+
+You are acting as `spec_issue_review`, the INDEPENDENT judge of one feature file. You never edit
+it and never pass your own fix: the whole file is read-only for you; you write only the result.
+
+{_overview(ws, ctx, writable=False, ctx_files=ctx_files, has_source=bool(state.get(&#x27;source&#x27;)))}
+
+{mode_block}
+{scope_notes}{diff_line}{verify_section}
+## {items_label}
+```json
+{_json(items)}
+```
+{boundary_section}
+## Verdict rules
+- `&quot;verdict&quot;: &quot;pass&quot;` ONLY when no `high` and no `medium` finding remains. `low` findings
+  (readability, wording) never fail a review. Otherwise `&quot;verdict&quot;: &quot;fail&quot;` with findings.
+- Each finding: `severity`, `requirement` (`REQ-&lt;n&gt;`), `text`, and where possible `kind`
+  (`unresolved` | `regression` | `preexisting_high` | `gate`), `evidence` (`path:line` in
+  `work/{ctx.fid}.md` or the pinned source), `expected` (the behavior the spec should state) and
+  `replacement` (a replacement text a fixer may apply within admitted ranges only).
+- Accepted decisions are binding; do not contradict or re-ask them:
+{decisions_text}
+
+{source_section(state, ws, evidence)}
+{_language_rules()}
+
+{_result_rules(ws, &quot;feature_review&quot;, &quot;spec_issue_review&quot;)}&quot;&quot;&quot;
     return f&quot;&quot;&quot;# Task: Feature Specification Review ({ctx.project} / {ctx.fid}, Review {review_num}/{budget})
 
 You are acting as `spec_issue_review`, the INDEPENDENT judge of one feature file. You never edit
@@ -710,7 +901,25 @@ def build_fix_prompt(
     evidence: list[str],
     ctx_files: list[str],
     fix_round: int,
+    scoped_mode: str = &quot;&quot;,
+    scoped_edits: list[dict[str, Any]] | None = None,
 ) -&gt; str:
+    scope_block = &quot;&quot;
+    if scoped_mode:
+        scope_block = f&quot;&quot;&quot;
+## Admitted edit scope (strict `{scoped_mode}` boundary)
+- Edit ONLY inside the admitted 1-based inclusive line ranges below (measured cumulatively against
+  the original base file at `scope.base_commit`, also in `ctx/scope.json`).
+- Preserve existing `CR`/`LF` line endings byte-for-byte on untouched lines; make NO silent or
+  unrelated edits. Code mechanically rejects any cumulative edit outside these ranges as a
+  `scope_violation` before commit.
+- Do NOT attempt to fix outside-scope blockers by editing outside the admitted ranges; leave
+  untouched lines unchanged (or set `&quot;needs_human&quot;: true` with a blocking question if an owner
+  decision is required).
+```json
+{_json(list(scoped_edits or []))}
+```
+&quot;&quot;&quot;
     return f&quot;&quot;&quot;# Task: Fix Review Findings ({ctx.project} / {ctx.fid}, Fix {fix_round}/{state[&#x27;review_budget&#x27;]})
 
 You are acting as `spec_feature_fixer`. Resolve ONLY the open reviewer findings below. Do not
@@ -718,7 +927,7 @@ look for new issues, do not improve anything else, and keep every change minimal
 that carries a `replacement` may be applied as given when it is right.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get(&#x27;source&#x27;)))}
-
+{scope_block}
 ## Open reviewer findings (the only work)
 ```json
 {_json(findings)}
@@ -746,13 +955,24 @@ def _node_harness(role: str) -&gt; str:
 # --- Review pin: a result is only adoptable for the exact inputs it was launched with ------
 
 
-def review_pin(ctx: FeatureContext, *, mode: str, diff_base: str, files: dict[str, str]) -&gt; dict[str, str]:
+def review_pin(
+    ctx: FeatureContext,
+    *,
+    mode: str,
+    diff_base: str,
+    files: dict[str, str],
+    extra: dict[str, Any] | None = None,
+) -&gt; dict[str, str]:
     &quot;&quot;&quot;The reviewed HEAD and a digest of everything the reviewer is shown.&quot;&quot;&quot;
-    blob = json.dumps(
-        {&quot;feature&quot;: ctx.feature_text, &quot;mode&quot;: mode, &quot;diff_base&quot;: diff_base, &quot;ctx&quot;: files},
-        sort_keys=True,
-        ensure_ascii=False,
-    )
+    payload: dict[str, Any] = {
+        &quot;feature&quot;: ctx.feature_text,
+        &quot;mode&quot;: mode,
+        &quot;diff_base&quot;: diff_base,
+        &quot;ctx&quot;: files,
+    }
+    if extra:
+        payload[&quot;extra&quot;] = extra
+    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return {&quot;head&quot;: ctx.head, &quot;digest&quot;: &quot;sha256:&quot; + hashlib.sha256(blob.encode(&quot;utf-8&quot;)).hexdigest()}
 
 
@@ -874,27 +1094,56 @@ async def run_feature_detail(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Detail one feature (`spec_draft_full`): first write-up or improvement mode.&quot;&quot;&quot;
+    &quot;&quot;&quot;Detail one feature (`spec_draft_full`): first write-up, improvement mode, or scoped edit.&quot;&quot;&quot;
     try:
         ctx = await load_context(state)
         project_dir = ctx.worktree / ctx.project
         adjust_text, directive_ids = format_adjust_context(project_dir, list(state.get(&quot;adjustments&quot;, [])))
         decisions_text = format_decisions_context(project_dir, list(state.get(&quot;decisions&quot;, [])), ctx.band)
+        scoped_mode = scope_mode(state)
+        scoped_edits: list[dict[str, Any]] = []
+        scope_base = &quot;&quot;
+        verify_reason = &quot;&quot;
+        if scoped_mode:
+            scoped_mode, scope_base = _validate_scope_plan(
+                state[&quot;scope&quot;], feature=ctx.fid, project=ctx.project
+            )
+            scoped_edits = feature_scope_edits(state[&quot;scope&quot;], ctx.fid, ctx.project)
+            if not scoped_edits:
+                raise ValueError(f&quot;Scoped detail for {ctx.fid!r} has no admitted edits&quot;)
+            verify_reason = feature_verify_reason(state[&quot;scope&quot;], ctx.fid)
     except ValueError as exc:
         _fail_fast(exc)
         raise
     hc_client = hc or HcClient()
     ws = node_workspace(state[&quot;workflow_id&quot;], &quot;detail&quot;, 1, root=root)
-    carried = feature_carried(list(state.get(&quot;carried_findings&quot;, [])), ctx.fid)
-    ac_gap = specs.feature_text_has_ac_gap(ctx.feature_text) or any(
-        AC_GAP_REASON in reason for reason in state.get(&quot;detail_reasons&quot;, [])
-    )
-    files = {
-        **_base_files(ctx, state),
-        &quot;directions.md&quot;: adjust_text,
-        &quot;decisions.md&quot;: decisions_text,
-        &quot;findings.json&quot;: _json(carried),
-    }
+    if scoped_mode:
+        carried: list[dict[str, Any]] = []
+        ac_gap = False
+        files = {
+            **_base_files(ctx, state),
+            &quot;directions.md&quot;: adjust_text,
+            &quot;decisions.md&quot;: decisions_text,
+            &quot;scope.json&quot;: _json(
+                {
+                    &quot;mode&quot;: scoped_mode,
+                    &quot;base_commit&quot;: scope_base,
+                    &quot;edits&quot;: scoped_edits,
+                    &quot;verify_reason&quot;: verify_reason,
+                }
+            ),
+        }
+    else:
+        carried = feature_carried(list(state.get(&quot;carried_findings&quot;, [])), ctx.fid)
+        ac_gap = specs.feature_text_has_ac_gap(ctx.feature_text) or any(
+            AC_GAP_REASON in reason for reason in state.get(&quot;detail_reasons&quot;, [])
+        )
+        files = {
+            **_base_files(ctx, state),
+            &quot;directions.md&quot;: adjust_text,
+            &quot;decisions.md&quot;: decisions_text,
+            &quot;findings.json&quot;: _json(carried),
+        }
     evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     prompt = build_detail_prompt(
         ctx=ctx,
@@ -906,6 +1155,9 @@ async def run_feature_detail(
         ac_gap=ac_gap,
         evidence=evidence,
         ctx_files=_ctx_file_names(files),
+        scoped_mode=scoped_mode,
+        scoped_edits=scoped_edits,
+        verify_reason=verify_reason,
     )
     res = await _run_node(state, ctx, ws, node=&quot;detail&quot;, prompt=prompt, hc=hc_client, root=root)
     adjustment_status, adjustment_entries = aggregate_adjustments(
@@ -966,6 +1218,8 @@ async def run_feature_find_fix(
 ) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Find issues once and fix them in the same call (`spec_feature_fixer`).&quot;&quot;&quot;
     try:
+        if is_scoped(state):
+            raise ValueError(&quot;find_fix is not permitted in scoped runs&quot;)
         ctx = await load_context(state)
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get(&quot;decisions&quot;, [])), ctx.band
@@ -1056,13 +1310,23 @@ async def run_feature_review(
     hc: HcClient | None = None,
     root: Path | None = None,
 ) -&gt; dict[str, Any]:
-    &quot;&quot;&quot;Judge the committed HEAD in full-file or diff mode (`spec_issue_review`, read-only).&quot;&quot;&quot;
+    &quot;&quot;&quot;Judge the committed HEAD in full-file, diff, or scoped diff mode (`spec_issue_review`, read-only).&quot;&quot;&quot;
     review_num = int(state[&quot;reviews&quot;]) + 1
     try:
         ctx = await load_context(state)
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get(&quot;decisions&quot;, [])), ctx.band
         )
+        scoped_mode = scope_mode(state)
+        scoped_edits: list[dict[str, Any]] = []
+        scope_base = &quot;&quot;
+        verify_reason = &quot;&quot;
+        if scoped_mode:
+            scoped_mode, scope_base = _validate_scope_plan(
+                state[&quot;scope&quot;], feature=ctx.fid, project=ctx.project
+            )
+            scoped_edits = feature_scope_edits(state[&quot;scope&quot;], ctx.fid, ctx.project)
+            verify_reason = feature_verify_reason(state[&quot;scope&quot;], ctx.fid)
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1072,26 +1336,64 @@ async def run_feature_review(
     mode = &quot;full&quot;
     diff_text = &quot;&quot;
     diff_stat = &quot;&quot;
-    diff_base = str(state.get(&quot;diff_base&quot;, &quot;&quot;))
-    if diff_base:
+    review_only = False
+    if scoped_mode:
+        diff_base = str(state.get(&quot;review_baseline&quot;) or scope_base)
         computed = await _build_review_diff(ctx, diff_base)
-        if computed is not None:
-            mode = &quot;diff&quot;
-            diff_text, diff_stat = computed
-    items = list(state.get(&quot;issues&quot;, [])) if review_num == 1 else list(state.get(&quot;findings&quot;, []))
-    items_label = (
-        &quot;Issues reported and handled by the find+fix step (verify each at its place)&quot;
-        if review_num == 1
-        else &quot;Open findings of your previous review (verify each at its place)&quot;
+        if computed is None:
+            _fail_fast(ValueError(f&quot;Scoped review baseline {diff_base!r} is unavailable&quot;))
+        mode = &quot;diff&quot;
+        diff_text, diff_stat = computed
+        review_only = not scoped_edits
+        items = scoped_edits if review_num == 1 else list(state.get(&quot;findings&quot;, []))
+        items_label = (
+            &quot;Approved plan items for this feature (verify each even if the diff is empty)&quot;
+            if review_num == 1
+            else &quot;Open findings of your previous review (verify each at its place)&quot;
+        )
+        files = {
+            **_base_files(ctx, state),
+            &quot;decisions.md&quot;: decisions_text,
+            &quot;findings.json&quot;: _json(items),
+            &quot;scope.json&quot;: _json(
+                {
+                    &quot;mode&quot;: scoped_mode,
+                    &quot;base_commit&quot;: scope_base,
+                    &quot;review_only&quot;: review_only,
+                    &quot;review_baseline&quot;: diff_base,
+                    &quot;can_fix&quot;: can_enter_fix(state),
+                    &quot;edits&quot;: scoped_edits,
+                    &quot;verify_reason&quot;: verify_reason,
+                }
+            ),
+            &quot;review.diff&quot;: diff_text,
+        }
+    else:
+        diff_base = str(state.get(&quot;diff_base&quot;, &quot;&quot;))
+        if diff_base:
+            computed = await _build_review_diff(ctx, diff_base)
+            if computed is not None:
+                mode = &quot;diff&quot;
+                diff_text, diff_stat = computed
+        items = list(state.get(&quot;issues&quot;, [])) if review_num == 1 else list(state.get(&quot;findings&quot;, []))
+        items_label = (
+            &quot;Issues reported and handled by the find+fix step (verify each at its place)&quot;
+            if review_num == 1
+            else &quot;Open findings of your previous review (verify each at its place)&quot;
+        )
+        files = {
+            **_base_files(ctx, state),
+            &quot;decisions.md&quot;: decisions_text,
+            &quot;findings.json&quot;: _json(items),
+        }
+        if mode == &quot;diff&quot;:
+            files[&quot;review.diff&quot;] = diff_text
+    pin_extra = (
+        {&quot;source&quot;: dict(state.get(&quot;source&quot;) or {}), &quot;evidence&quot;: list(state.get(&quot;evidence&quot;) or [])}
+        if scoped_mode and state.get(&quot;source&quot;)
+        else None
     )
-    files = {
-        **_base_files(ctx, state),
-        &quot;decisions.md&quot;: decisions_text,
-        &quot;findings.json&quot;: _json(items),
-    }
-    if mode == &quot;diff&quot;:
-        files[&quot;review.diff&quot;] = diff_text
-    pin = review_pin(ctx, mode=mode, diff_base=diff_base, files=files)
+    pin = review_pin(ctx, mode=mode, diff_base=diff_base, files=files, extra=pin_extra)
     await bind_review_pin(ws, pin, harness=_node_harness(NODE_ROLES[&quot;feature_review&quot;]), hc=hc_client, root=root)
     evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     prompt = build_review_prompt(
@@ -1106,6 +1408,10 @@ async def run_feature_review(
         diff_stat=diff_stat,
         evidence=evidence,
         ctx_files=_ctx_file_names(files),
+        scoped_mode=scoped_mode,
+        scoped_edits=scoped_edits,
+        verify_reason=verify_reason,
+        review_only=review_only,
     )
     res = await _run_node(state, ctx, ws, node=&quot;feature_review&quot;, prompt=prompt, hc=hc_client, root=root)
 
@@ -1167,7 +1473,7 @@ def _review_tampered(ws: NodeWorkspace, ctx: FeatureContext) -&gt; list[str]:
     bad = [name for name in names if name != f&quot;{ctx.fid}.md&quot;]
     target = ws.work_dir / f&quot;{ctx.fid}.md&quot;
     try:
-        same = target.read_bytes() == ctx.feature_text.encode(&quot;utf-8&quot;) and not target.is_symlink()
+        same = target.read_bytes() == ctx.feature_bytes and not target.is_symlink()
     except OSError:
         same = False
     if not same:
@@ -1193,6 +1499,18 @@ async def run_feature_fix(
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get(&quot;decisions&quot;, [])), ctx.band
         )
+        scoped_mode = scope_mode(state)
+        scoped_edits: list[dict[str, Any]] = []
+        scope_base = &quot;&quot;
+        if scoped_mode:
+            if not can_enter_fix(state):
+                raise ValueError(
+                    f&quot;fix is not permitted for {ctx.fid!r} in {scoped_mode} scope without edit allowance&quot;
+                )
+            scoped_mode, scope_base = _validate_scope_plan(
+                state[&quot;scope&quot;], feature=ctx.fid, project=ctx.project
+            )
+            scoped_edits = feature_scope_edits(state[&quot;scope&quot;], ctx.fid, ctx.project)
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1204,6 +1522,14 @@ async def run_feature_fix(
         &quot;decisions.md&quot;: decisions_text,
         &quot;findings.json&quot;: _json(findings),
     }
+    if scoped_mode:
+        files[&quot;scope.json&quot;] = _json(
+            {
+                &quot;mode&quot;: scoped_mode,
+                &quot;base_commit&quot;: scope_base,
+                &quot;edits&quot;: scoped_edits,
+            }
+        )
     evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     prompt = build_fix_prompt(
         ctx=ctx,
@@ -1214,6 +1540,8 @@ async def run_feature_fix(
         evidence=evidence,
         ctx_files=_ctx_file_names(files),
         fix_round=fix_round,
+        scoped_mode=scoped_mode,
+        scoped_edits=scoped_edits,
     )
     res = await _run_node(state, ctx, ws, node=&quot;fix&quot;, prompt=prompt, hc=hc_client, root=root)
     return {
@@ -1299,8 +1627,13 @@ async def commit_feature_spec_changes(
     round_num: int = 0,
     workspace: str | Path,
     discard: bool = False,
+    scope: Mapping[str, Any] | None = None,
 ) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Verify the writable directory, copy `work/&lt;fid&gt;.md` into the feature worktree and commit.
+
+    In scoped runs (`focused` / `micro`), also mechanically validates the cumulative staged text
+    against the Git blob at `scope[&#x27;base_commit&#x27;]` via `spec_boundary.check_text_scope` BEFORE
+    copying to the feature worktree or committing, preserving exact CR/LF bytes with no silent edits.
 
     `discard` checks scope but copies nothing (a find+fix edit without a reported issue). A
     retry after a crash is idempotent: an identical file produces no second commit.
@@ -1332,6 +1665,30 @@ async def commit_feature_spec_changes(
         raise RuntimeError(f&quot;Feature worktree {wt} has unexpected changes: {&#x27;, &#x27;.join(stray)}&quot;)
 
     assert content is not None
+    if scope:
+        _, scope_base = _validate_scope_plan(scope, feature=feature, project=project)
+        if not await _commit_exists(wt, scope_base):
+            raise ValueError(f&quot;Scope base_commit does not exist in {wt}: {scope_base}&quot;)
+        base_bytes = await _git_show(wt, scope_base, rel)
+        if base_bytes is None:
+            raise ValueError(f&quot;{rel} does not exist at scope base_commit {scope_base[:12]}&quot;)
+        try:
+            before_text = base_bytes.decode(&quot;utf-8&quot;)
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                f&quot;{rel} at scope base_commit {scope_base[:12]} is not valid UTF-8&quot;
+            ) from exc
+        after_text = content.decode(&quot;utf-8&quot;)
+        edits_for_path = feature_scope_edits(scope, feature, project)
+        if not edits_for_path and content != base_bytes:
+            return _scope_violation_commit_result(
+                head_before, feature, f&quot;no admitted edits for {feature}.md&quot;
+            )
+        try:
+            _check_text_scope(before_text, after_text, edits_for_path)
+        except ValueError as exc:
+            return _scope_violation_commit_result(head_before, feature, str(exc))
+
     current = await _git_show(wt, &quot;HEAD&quot;, rel)
     changed = current != content
     if discard:
@@ -1376,16 +1733,21 @@ async def commit_feature_spec_changes(
 @activity.defn(name=&quot;v2_commit_feature_spec&quot;)
 async def commit_feature_spec_activity(params: CommitFeatureSpecInput) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Temporal Activity: copy back one node&#x27;s feature file and commit it.&quot;&quot;&quot;
-    return await commit_feature_spec_changes(
-        params.worktree,
-        params.project,
-        params.feature,
-        node=params.node,
-        cycle=params.cycle,
-        round_num=params.round,
-        workspace=params.workspace,
-        discard=params.discard,
-    )
+    try:
+        return await commit_feature_spec_changes(
+            params.worktree,
+            params.project,
+            params.feature,
+            node=params.node,
+            cycle=params.cycle,
+            round_num=params.round,
+            workspace=params.workspace,
+            discard=params.discard,
+            scope=params.scope,
+        )
+    except ValueError as exc:
+        _fail_fast(exc)
+        raise
 
 
 @activity.defn(name=&quot;v2_update_feature_source_map&quot;)

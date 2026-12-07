@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/notice_templates.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>a44734da6fafd884d0e915cc4445bb90e631be446bbf5eb31e2f7147b06e7f70</code></p><pre><code>&quot;&quot;&quot;Validate and render owner-editable Korean notice templates without delivery effects.&quot;&quot;&quot;
+<p>SHA-256 <code>fc5138dddbdd155b1e539b75c7a26d036d48040e0d236d5563dd3e90d37c3133</code></p><pre><code>&quot;&quot;&quot;Validate and render owner-editable Korean notice templates without delivery effects.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -30,14 +30,17 @@ FACT_FIELDS = frozenset({
     &quot;merged&quot;, &quot;review&quot;, &quot;review_budget&quot;, &quot;decision&quot;, &quot;stop_reason&quot;, &quot;failures&quot;, &quot;feature&quot;,
 })
 ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {&quot;bar&quot;, &quot;summary&quot;, &quot;elapsed&quot;, &quot;stop_reason_label&quot;, &quot;link&quot;}
-THREAD_FIELDS = frozenset({&quot;project&quot;, &quot;feature&quot;})
+THREAD_FIELDS = frozenset({&quot;project&quot;, &quot;cycle&quot;, &quot;feature&quot;})
 OPTIONAL_LABELS = frozenset({&quot;stop_reason&quot;})
 # A template line with this prefix is dropped when one of its values is absent or invalid.
 OPTIONAL_PREFIX = &quot;? &quot;
 ELAPSED_FORMS = {&quot;under_minute&quot;: frozenset(), &quot;minutes&quot;: frozenset({&quot;minutes&quot;}),
                  &quot;hours&quot;: frozenset({&quot;hours&quot;, &quot;minutes&quot;})}
 EMERGENCY_DEFAULT = &quot;📌 ${project}/${task} 라운드 ${round} · ${status}&quot;
-EMERGENCY_THREAD = {&quot;starter&quot;: &quot;📌 ${project}/${feature}&quot;, &quot;name&quot;: &quot;${project}/${feature}&quot;}
+EMERGENCY_THREAD = {
+    &quot;starter&quot;: &quot;📌 ${project}/${feature} 사이클 ${cycle}&quot;,
+    &quot;name&quot;: &quot;${project} · 사이클 ${cycle} · ${feature}&quot;,
+}
 logger = logging.getLogger(__name__)
 
 
@@ -96,7 +99,7 @@ def load_templates(path: Path | None = None) -&gt; dict[str, Any]:
             raise ValueError(&quot;thread texts must be non-empty strings&quot;)
         template = Template(value)
         if not template.is_valid() or not set(template.get_identifiers()) &lt;= THREAD_FIELDS:
-            raise ValueError(f&quot;thread {key} may use only project and feature&quot;)
+            raise ValueError(f&quot;thread {key} may use only project, cycle and feature&quot;)
     if len(thread[&quot;name&quot;].splitlines()) != 1:
         raise ValueError(&quot;thread name must be a single line&quot;)
     muted = data[&quot;muted&quot;]
@@ -231,21 +234,23 @@ def render(notice: NotifyInput) -&gt; str:
     return render_notice({&quot;title&quot;: text, &quot;links&quot;: links})
 
 
-def _thread_text(kind: str, project: str, feature: str) -&gt; str:
-    values = {&quot;project&quot;: project, &quot;feature&quot;: feature}
+def _thread_text(kind: str, project: str, cycle: int, feature: str) -&gt; str:
+    if type(cycle) is not int or cycle &lt; 1:
+        raise ValueError(f&quot;thread {kind} requires a positive integer cycle, got {cycle!r}&quot;)
+    values = {&quot;project&quot;: project, &quot;cycle&quot;: cycle, &quot;feature&quot;: feature}
     try:
         return Template(load_templates()[&quot;thread&quot;][kind]).substitute(values).strip()
     except Exception as exc:
-        logger.warning(&quot;Thread %s template fallback %s/%s: %s&quot;, kind, project, feature, exc)
+        logger.warning(&quot;Thread %s template fallback %s/%s/%s: %s&quot;, kind, project, cycle, feature, exc)
         return Template(EMERGENCY_THREAD[kind]).substitute(values)
 
 
-def render_thread_starter(project: str, feature: str) -&gt; str:
-    &quot;&quot;&quot;Render the main-channel message a feature thread is created from.&quot;&quot;&quot;
-    return render_notice({&quot;title&quot;: _thread_text(&quot;starter&quot;, project, feature)})
+def render_thread_starter(project: str, cycle: int, feature: str) -&gt; str:
+    &quot;&quot;&quot;Render the main-channel message a per-cycle feature thread is created from.&quot;&quot;&quot;
+    return render_notice({&quot;title&quot;: _thread_text(&quot;starter&quot;, project, cycle, feature)})
 
 
-def render_thread_name(project: str, feature: str) -&gt; str:
-    &quot;&quot;&quot;Render a feature thread name within the Discord thread name limit.&quot;&quot;&quot;
-    name = &quot; &quot;.join(_thread_text(&quot;name&quot;, project, feature).split())
+def render_thread_name(project: str, cycle: int, feature: str) -&gt; str:
+    &quot;&quot;&quot;Render a per-cycle feature thread name within the Discord thread name limit.&quot;&quot;&quot;
+    name = &quot; &quot;.join(_thread_text(&quot;name&quot;, project, cycle, feature).split())
     return name[:ok_notify.MAX_THREAD_NAME_CHARS].rstrip()</code></pre></main></body></html>

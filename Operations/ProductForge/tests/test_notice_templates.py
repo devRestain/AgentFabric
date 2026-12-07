@@ -244,23 +244,32 @@ def test_unusable_optional_values_drop_only_their_line(change, caplog) -> None:
 
 
 def test_thread_starter_and_name_come_from_owner_templates(tmp_path, monkeypatch, caplog) -> None:
-    starter = nt.render_thread_starter("시범", "검색")
-    assert starter.startswith("🧵 시범/검색 기능 스레드\n") and not re.search(r"[A-Za-z_]", starter)
-    assert nt.render_thread_name("시범", "검색") == "시범 · 검색"
-    long_name = nt.render_thread_name("a" * 90, "b" * 90)
+    starter = nt.render_thread_starter("시범", 2, "검색")
+    assert starter.startswith("🧵 시범/검색 사이클 2 기능 스레드\n")
+    assert "사이클 2" in starter and not re.search(r"[A-Za-z_]", starter)
+    assert nt.render_thread_name("시범", 2, "검색") == "시범 · 사이클 2 · 검색"
+    long_name = nt.render_thread_name("a" * 90, 2, "b" * 90)
     assert len(long_name) == 100
     assert not caplog.records
     data = nt.load_templates()
-    data["thread"] = {"starter": "시작 ${feature}", "name": "이름\t${project}"}
+    data["thread"] = {"starter": "시작 ${cycle} ${feature}", "name": "이름\t${project} ${cycle}"}
     path = tmp_path / "thread.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(nt, "TEMPLATE_PATH", path)
-    assert nt.render_thread_starter("시범", "검색") == "시작 검색"
-    assert nt.render_thread_name("시범", "검색") == "이름 시범"
+    assert nt.render_thread_starter("시범", 2, "검색") == "시작 2 검색"
+    assert nt.render_thread_name("시범", 2, "검색") == "이름 시범 2"
     path.write_text("{", encoding="utf-8")
-    assert nt.render_thread_starter("시범", "검색") == "📌 시범/검색"
-    assert nt.render_thread_name("시범", "검색") == "시범/검색"
+    assert nt.render_thread_starter("시범", 2, "검색") == "📌 시범/검색 사이클 2"
+    assert nt.render_thread_name("시범", 2, "검색") == "시범 · 사이클 2 · 검색"
     assert "fallback" in caplog.text
+
+
+@pytest.mark.parametrize("bad_cycle", [0, -1, True, "1", 1.5, None])
+def test_thread_render_rejects_invalid_cycle(bad_cycle) -> None:
+    with pytest.raises(ValueError):
+        nt.render_thread_starter("시범", bad_cycle, "검색")
+    with pytest.raises(ValueError):
+        nt.render_thread_name("시범", bad_cycle, "검색")
 
 
 @pytest.mark.parametrize("change", [

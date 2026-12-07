@@ -4,12 +4,12 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/models.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>0ad4691c5de3ece1f6fef6beee45c39393ff909ea0fb13a3ca305199630887a2</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>0394619532a045fc50b33f62b206187106c5ec9d0013ec1e687dc067111a0e7f</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 OPERATION_ID = &quot;productforge&quot;
 BUILD_SEGMENT_GRAPH_NAME = &quot;build_segment&quot;
@@ -164,6 +164,7 @@ class SpecOutlineInput:
     directions: list[str] = field(default_factory=list)  # confirmed outline_revise D-ids to apply
     brief: str = &quot;&quot;  # absolute brief source; &quot;&quot; means &lt;worktree&gt;/&lt;project&gt;/brief.md when present
     source: dict[str, Any] = field(default_factory=dict)
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -178,10 +179,11 @@ class SpecCycleInput:
     adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
     features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
     review_budget: int = 5
-    max_parallel: int = 8
+    max_parallel: int = 0  # omitted: workflow selects default 4 (legacy replay: 8)
     cycle_budget: int = 3
     issue_cap: int = 10
     source: dict[str, Any] = field(default_factory=dict)
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -206,6 +208,7 @@ class SpecFeatureInput:
     outline_approval: str = &quot;&quot;
     source: dict[str, Any] = field(default_factory=dict)  # validated {repo, commit, paths} or {}
     evidence: list[str] = field(default_factory=list)  # allowed evidence paths under source
+    scope: dict[str, Any] = field(default_factory=dict)  # projected child scope plan or {}
 
 
 class SpecFeatureState(TypedDict):
@@ -255,4 +258,5 @@ class SpecFeatureState(TypedDict):
     questions: list[dict[str, Any]]
     summary: str
     results_dir: str
-    node_log: list[dict[str, Any]]</code></pre></main></body></html>
+    node_log: list[dict[str, Any]]
+    scope: NotRequired[dict[str, Any]]</code></pre></main></body></html>

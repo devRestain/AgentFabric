@@ -160,16 +160,107 @@ def basis_digest(*, feature_text: str, contracts_text: str, ontology_text: str,
 
 def pass_is_valid(record: dict, *, current_basis: str,
                   prior_shared: tuple[str, str] | None = None,
-                  current_shared: tuple[str, str] | None = None) -> bool:
+                  current_shared: tuple[str, str] | None = None,
+                  prior_shared_basis: str = "",
+                  allow_shared_change: bool = False,
+                  same_approval: bool = True,
+                  prior_band: Sequence[int] | None = None,
+                  current_band: Sequence[int] | None = None) -> bool:
     """Test a recorded pass; legacy records need comparable (contracts, ontology) text.
 
     Supply prior text from the pass's final commit (or its recovered legacy
     spec snapshot). Missing snapshots are not proof of an unchanged contract.
-    Feature edits are checked separately by history replay and verify scope.
+    Under an explicit scoped impact plan (``allow_shared_change=True``), a
+    hashed pass may still be reused when shared contract/ontology text changed
+    if its ``basis`` matches ``prior_shared_basis`` (proving feature text,
+    decisions, source and evidence against the prior shared snapshot) and its
+    REQ band is unchanged. Legacy records without ``basis`` are never upgraded
+    when shared text changed or across outline approvals.
     """
+    if prior_band is not None or current_band is not None:
+        if prior_band is None or current_band is None or tuple(prior_band) != tuple(current_band):
+            return False
     if record.get("basis"):
-        return record["basis"] == current_basis
+        if record["basis"] == current_basis:
+            return True
+        if allow_shared_change and prior_shared is not None and current_shared is not None and prior_shared != current_shared:
+            return bool(prior_shared_basis) and record["basis"] == prior_shared_basis
+        return False
+    if not same_approval:
+        return False
+    if allow_shared_change and prior_shared != current_shared:
+        return False
     return prior_shared is not None and prior_shared == current_shared
+
+
+def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]) -> dict[str, dict[str, dict]]:
+    """Replay genuinely passing merged passes across all outline approvals.
+
+    Returns ``valid_candidates`` (invalidated by subsequent failures, unmerged
+    detail changes, or integrated detail-level findings) separately from
+    ``merged_baselines`` (latest passing merged commit record per feature,
+    retained as a historical diff baseline even if a later cycle flagged a
+    detail finding or failed to merge).
+    """
+    feature_set = set(all_features)
+    prior = sorted(cycles, key=lambda rec: rec["cycle"])
+    valid_candidates: dict[str, dict] = {}
+    merged_baselines: dict[str, dict] = {}
+    for rec in prior:
+        for fid in rec["detail"]["changed_features"]:
+            valid_candidates.pop(fid, None)
+        merged = set(rec["merged"])
+        for fid, state in rec["features"].items():
+            if fid not in feature_set:
+                continue
+            if state["result"] == "pass" and fid in merged:
+                entry = {
+                    "cycle": rec["cycle"],
+                    "outline_approval": rec.get("outline_approval", ""),
+                    "basis": state.get("basis", ""),
+                    "base_commit": rec.get("base_commit", ""),
+                    "final_commit": rec.get("final_commit", ""),
+                    "verified_commit": state.get("verified_commit", ""),
+                }
+                valid_candidates[fid] = entry
+                merged_baselines[fid] = entry
+            else:
+                valid_candidates.pop(fid, None)
+        for finding in rec["integrated"]["findings"]:
+            if finding["level"] == "detail":
+                valid_candidates.pop(finding["feature"], None)
+    return {
+        "valid_candidates": {fid: valid_candidates[fid] for fid in all_features if fid in valid_candidates},
+        "merged_baselines": {fid: merged_baselines[fid] for fid in all_features if fid in merged_baselines},
+    }
+
+
+def compute_scoped_cycle_plan(*, all_features: Sequence[str], verify_map: Mapping[str, str],
+                              edit_features: set[str], edit_issues_by_feature: Mapping[str, Sequence[str]],
+                              ac_gap_features: Sequence[str], carried_findings: Sequence[dict],
+                              changed_features: Iterable[str], answered_map: Mapping[str, Sequence[str]],
+                              valid_passed: Iterable[str]) -> dict:
+    """Compute bounded Detail/verify scopes and record out-of-scope gaps without launching unrelated features."""
+    verify_scope = [fid for fid in all_features if fid in verify_map]
+    verify_set = set(verify_scope)
+    detail_scope = [fid for fid in all_features if fid in edit_features]
+    detail_reasons = {fid: [str(issue) for issue in edit_issues_by_feature[fid]] for fid in detail_scope}
+    valid_set = set(valid_passed)
+    changed_set = set(changed_features)
+    carried_feature_set = {str(item.get("feature") or "") for item in carried_findings if item.get("feature")}
+    scope_gaps = {
+        "ac_gaps": [fid for fid in ac_gap_features if fid not in edit_features],
+        "carried_findings": [fid for fid in all_features if fid in carried_feature_set and fid not in verify_set],
+        "answered": [fid for fid in all_features if fid in answered_map and fid not in edit_features],
+        "changed_features": [fid for fid in all_features if fid in changed_set and fid not in verify_set],
+        "unpassed_features": [fid for fid in all_features if fid not in verify_set and fid not in valid_set],
+    }
+    return {
+        "detail_scope": detail_scope,
+        "detail_reasons": detail_reasons,
+        "verify_scope": verify_scope,
+        "scope_gaps": scope_gaps,
+    }
 
 
 def compute_verify_scope(*, all_features: Sequence[str], requested: Iterable[str], detail_scope: Iterable[str],
