@@ -977,19 +977,20 @@ async def test_scoped_review_checks_empty_diff_shared_reason_and_pins_reviewed_s
     await nodes.run_feature_review(changed_ro, hc=hc_relaunch, root=root)  # type: ignore[arg-type]
     assert len(hc_relaunch.launched) == 1
 
-    # Focused edit child after Detail commit (diff_base="" in state still diffs against scope.base_commit).
+    # Changes already present at scope admission are still reviewed against the prior pass.
     edited_bytes = FEATURE_CRLF.replace(b"`true`\r\n\r\n## REQ-201", b"`pytest -k search`\r\n\r\n## REQ-201")
     (repo / PROJECT / "spec" / "features" / f"{FID}.md").write_bytes(edited_bytes)
     git(repo, "commit", "-am", "detail edit")
     new_head = git(repo, "rev-parse", "HEAD")
     focused_plan = {
         "mode": "micro",
-        "base_commit": base,
+        "base_commit": new_head,
         "edits": [{"path": f"spec/features/{FID}.md", "start": 4, "end": 5, "issue": "검증 명령 구체화"}],
         "verify": {FID: "마이크로 검증"},
     }
     ed_state = make_state(
-        repo, workflow_id="wf-rev-micro", base_commit=base, diff_base="", review_budget=5, scope=focused_plan
+        repo, workflow_id="wf-rev-micro", base_commit=new_head, diff_base="", review_baseline=base,
+        review_budget=5, scope=focused_plan,
     )
     hc_ed = fake_hc_cls(
         boot_status={"app": "claude", "state": "idle"},

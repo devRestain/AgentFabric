@@ -767,8 +767,8 @@ This is a targeted independent review for a scoped run. Do NOT hunt for new issu
 text. Judge ONLY:
 1. whether EVERY approved plan item below (and in `ctx/scope.json`) is satisfied in the current
    file — check every item EVEN IF `ctx/review.diff` is empty (`no change (empty diff)`);
-2. whether the changed hunks (`ctx/review.diff`, an exact `git diff` from `scope.base_commit`;
-   you cannot run git) introduced regressions: contradictions, damaged markers, a REQ outside the
+2. whether the changed hunks (`ctx/review.diff`, an exact `git diff` from the prior verified
+   baseline; you cannot run git) introduced regressions: contradictions, damaged markers, a REQ outside the
    band, violations of `ctx/contracts.md` or `ctx/ontology.md`, or unverifiable AC/Verify;
 3. whether the file remains consistent with any stated shared dependency / verification reason
    below (and with `ctx/contracts.md` / `ctx/ontology.md`), even if the diff is empty;
@@ -1332,13 +1332,10 @@ async def run_feature_review(
     diff_stat = ""
     review_only = False
     if scoped_mode:
-        diff_base = scope_base
+        diff_base = str(state.get("review_baseline") or scope_base)
         computed = await _build_review_diff(ctx, diff_base)
         if computed is None:
-            _fail_fast(
-                ValueError(f"Scope base_commit {diff_base!r} is unavailable for diff review")
-            )
-            raise ValueError(f"Scope base_commit {diff_base!r} is unavailable for diff review")
+            _fail_fast(ValueError(f"Scoped review baseline {diff_base!r} is unavailable"))
         mode = "diff"
         diff_text, diff_stat = computed
         review_only = not scoped_edits
@@ -1357,6 +1354,7 @@ async def run_feature_review(
                     "mode": scoped_mode,
                     "base_commit": scope_base,
                     "review_only": review_only,
+                    "review_baseline": diff_base,
                     "can_fix": can_enter_fix(state),
                     "edits": scoped_edits,
                     "verify_reason": verify_reason,
@@ -1386,7 +1384,7 @@ async def run_feature_review(
             files["review.diff"] = diff_text
     pin_extra = (
         {"source": dict(state.get("source") or {}), "evidence": list(state.get("evidence") or [])}
-        if state.get("source")
+        if scoped_mode and state.get("source")
         else None
     )
     pin = review_pin(ctx, mode=mode, diff_base=diff_base, files=files, extra=pin_extra)
