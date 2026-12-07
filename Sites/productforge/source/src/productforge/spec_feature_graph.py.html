@@ -4,11 +4,12 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_feature_graph.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>8fab1a9fe5c74944f4de2b6c15f208a5d25bd123e31d847186ae8249cd1380f9</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
+<p>SHA-256 <code>7b0d41b6a59d908818eac4edecb47647260aff66efdbcfb1ddb8a994f5e27c34</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
 
 from __future__ import annotations
 
 import functools
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -43,6 +44,7 @@ class OutlineActivityInput:
     brief: str = &quot;&quot;
     prior_failures: list[str] = field(default_factory=list)
     source: dict[str, Any] = field(default_factory=dict)
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -64,6 +66,7 @@ class CommitV2SpecInput:
     round: int
     base_commit: str = &quot;&quot;
     previous_cycle_commit: str = &quot;&quot;
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -78,6 +81,7 @@ class CommitFeatureSpecInput:
     round: int = 0  # review round of a `fix`; 0 = none
     workspace: str = &quot;&quot;  # the node&#x27;s working folder (its `work/` directory is inspected)
     discard: bool = False  # check scope, but copy and commit nothing
+    scope: dict[str, Any] = field(default_factory=dict)  # optional focused/micro plan for cumulative edit check
 
 
 @dataclass
@@ -133,6 +137,7 @@ class PrepareCycleInput:
     adjustments: list[str] = field(default_factory=list)
     features: list[str] = field(default_factory=list)
     source: dict[str, Any] = field(default_factory=dict)
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -199,6 +204,7 @@ class IntegratedReviewActivityInput:
     merged: list[str] = field(default_factory=list)
     pins: dict[str, Any] = field(default_factory=dict)
     source: dict[str, Any] = field(default_factory=dict)
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -284,18 +290,123 @@ async def emit_v2_notify(
 
 # --- `spec_feature` workflow-side nodes and routing ---
 #
-# START -&gt; (run_detail ? detail -&gt; commit_detail) -&gt; find_fix -&gt; commit_find_fix -&gt; review
-#   -&gt; pass -&gt; finalize | fail &amp; reviews &lt; budget -&gt; fix -&gt; commit_fix -&gt; review
-#   | fail at budget -&gt; finalize.
+# Legacy (no scope):
+#   START -&gt; (run_detail ? detail -&gt; commit_detail) -&gt; find_fix -&gt; commit_find_fix -&gt; review
+#     -&gt; pass -&gt; finalize | fail &amp; reviews &lt; budget -&gt; fix -&gt; commit_fix -&gt; review
+#     | fail at budget -&gt; finalize.
+# Scoped (`scope.mode` in `{&quot;focused&quot;, &quot;micro&quot;}`):
+#   - No `find_fix` (no new issue hunt).
+#   - Admitted edits + `run_detail`: START -&gt; detail -&gt; commit_detail -&gt; review
+#       -&gt; (`focused` only &amp; fail &amp; reviews &lt; budget) -&gt; fix -&gt; commit_fix -&gt; review
+#       | pass / `micro` / budget exhausted -&gt; finalize.
+#   - Review-only (no admitted edits for this feature): START -&gt; review -&gt; finalize
+#     (never enters `detail`, `find_fix`, or `fix`).
 # `needs_human`, `scope_violation` and Detail outline proposals go straight to `finalize`.
 # Feature-thread notices number their steps 1..N with `detail` only when it runs.
 
+SCOPED_MODES = (&quot;focused&quot;, &quot;micro&quot;)
+
+
+def scope_mode(state: Mapping[str, Any]) -&gt; str:
+    &quot;&quot;&quot;Return `&#x27;focused&#x27;` or `&#x27;micro&#x27;` when `state` carries an active scope plan, else `&#x27;&#x27;`.&quot;&quot;&quot;
+    scope = state.get(&quot;scope&quot;)
+    if not scope:
+        return &quot;&quot;
+    if not isinstance(scope, Mapping):
+        raise ValueError(f&quot;scope must be a mapping, got {type(scope).__name__}&quot;)
+    mode = scope.get(&quot;mode&quot;)
+    if mode not in SCOPED_MODES:
+        raise ValueError(f&quot;Unsupported scope mode: {mode!r}&quot;)
+    return str(mode)
+
+
+def is_scoped(state: Mapping[str, Any]) -&gt; bool:
+    &quot;&quot;&quot;True when the child runs under an active `focused` or `micro` scope plan.&quot;&quot;&quot;
+    return bool(scope_mode(state))
+
+
+def feature_scope_edits(
+    scope: Mapping[str, Any] | None, feature: str, project: str = &quot;&quot;
+) -&gt; list[dict[str, Any]]:
+    &quot;&quot;&quot;Return only the admitted edit entries belonging to `feature`.&quot;&quot;&quot;
+    if not scope or not feature:
+        return []
+    raw_edits = scope.get(&quot;edits&quot;)
+    if not raw_edits:
+        return []
+    allowed = {f&quot;spec/features/{feature}.md&quot;}
+    if project:
+        allowed.add(f&quot;{project}/spec/features/{feature}.md&quot;)
+    return [
+        dict(item)
+        for item in raw_edits
+        if isinstance(item, Mapping) and str(item.get(&quot;path&quot;, &quot;&quot;)) in allowed
+    ]
+
+
+def feature_verify_reason(scope: Mapping[str, Any] | None, feature: str) -&gt; str:
+    &quot;&quot;&quot;Return this feature&#x27;s verification reason from `scope[&#x27;verify&#x27;]`, or `&#x27;&#x27;`.&quot;&quot;&quot;
+    if not scope or not feature:
+        return &quot;&quot;
+    verify = scope.get(&quot;verify&quot;)
+    if not isinstance(verify, Mapping):
+        return &quot;&quot;
+    reason = verify.get(feature)
+    return str(reason).strip() if isinstance(reason, str) else &quot;&quot;
+
+
+def has_feature_edits(state: Mapping[str, Any]) -&gt; bool:
+    &quot;&quot;&quot;True when `state[&#x27;scope&#x27;]` admits at least one edit for this feature.&quot;&quot;&quot;
+    return bool(
+        feature_scope_edits(
+            state.get(&quot;scope&quot;),
+            str(state.get(&quot;feature&quot;, &quot;&quot;)),
+            str(state.get(&quot;project&quot;, &quot;&quot;)),
+        )
+    )
+
+
+def can_enter_fix(state: Mapping[str, Any]) -&gt; bool:
+    &quot;&quot;&quot;True when a failed review may route to `fix`.&quot;&quot;&quot;
+    mode = scope_mode(state)
+    if not mode:
+        return True
+    if mode == &quot;micro&quot;:
+        return False
+    return has_feature_edits(state)
+
+
+def _effective_review_budget(state: Mapping[str, Any]) -&gt; int:
+    budget = int(state[&quot;review_budget&quot;])
+    mode = scope_mode(state)
+    if not mode:
+        return budget
+    if mode == &quot;micro&quot; or not has_feature_edits(state):
+        return 1
+    return budget
+
 
 def _steps(state: SpecFeatureState) -&gt; int:
+    if is_scoped(state):
+        return 3 if (state.get(&quot;run_detail&quot;) and has_feature_edits(state)) else 2
     return 4 if state.get(&quot;run_detail&quot;) else 3
 
 
 def _step(state: SpecFeatureState, node: str) -&gt; int:
+    if is_scoped(state):
+        steps = _steps(state)
+        if state.get(&quot;run_detail&quot;) and has_feature_edits(state):
+            return {
+                &quot;feature_detail&quot;: 1,
+                &quot;review&quot;: 2,
+                &quot;fix&quot;: 3,
+                &quot;feature_done&quot;: steps,
+            }.get(node, steps)
+        return {
+            &quot;review&quot;: 1,
+            &quot;fix&quot;: 2,
+            &quot;feature_done&quot;: steps,
+        }.get(node, steps)
     offset = 1 if state.get(&quot;run_detail&quot;) else 0
     return {
         &quot;feature_detail&quot;: 1,
@@ -319,7 +430,7 @@ async def feature_notify(
     extra: dict[str, Any] | None = None,
 ) -&gt; None:
     &quot;&quot;&quot;Send one feature-thread notice with the step numbering of this child.&quot;&quot;&quot;
-    budget = int(state[&quot;review_budget&quot;])
+    budget = _effective_review_budget(state)
     await emit_v2_notify(
         workflow_id=state[&quot;workflow_id&quot;],
         project=state[&quot;project&quot;],
@@ -364,6 +475,7 @@ async def _commit_feature_after_writer(
             round=round_num,
             workspace=str(state.get(&quot;workspace&quot;, &quot;&quot;)),
             discard=discard,
+            scope=dict(state.get(&quot;scope&quot;) or {}),
         ),
         start_to_close_timeout=COMMIT_TIMEOUT,
         retry_policy=COMMIT_RETRY,
@@ -376,19 +488,28 @@ async def _commit_feature_after_writer(
         ]
     if res.get(&quot;scope_violation&quot;):
         violating = list(res.get(&quot;violating_files&quot;, []))
+        detail_msg = str(res.get(&quot;violation_detail&quot;, &quot;&quot;)).strip()
         out[&quot;status&quot;] = &quot;scope_violation&quot;
+        if detail_msg:
+            finding_text = (
+                f&quot;Scope violation in {node} for work/{state[&#x27;feature&#x27;]}.md: {detail_msg}&quot;
+            )
+            summary_text = &quot;허용된 수정 범위 밖을 변경해 범위 위반으로 중단했습니다.&quot;
+        else:
+            finding_text = (
+                f&quot;Scope violation in {node}: the writable directory must hold exactly &quot;
+                f&quot;work/{state[&#x27;feature&#x27;]}.md; found: {&#x27;, &#x27;.join(violating)}&quot;
+            )
+            summary_text = &quot;허용된 기능 파일 밖을 수정해 범위 위반으로 중단했습니다.&quot;
         out[&quot;findings&quot;] = [
             *state.get(&quot;findings&quot;, []),
             {
                 &quot;severity&quot;: &quot;high&quot;,
                 &quot;requirement&quot;: &quot;none&quot;,
-                &quot;text&quot;: (
-                    f&quot;Scope violation in {node}: the writable directory must hold exactly &quot;
-                    f&quot;work/{state[&#x27;feature&#x27;]}.md; found: {&#x27;, &#x27;.join(violating)}&quot;
-                ),
+                &quot;text&quot;: finding_text,
             },
         ]
-        out[&quot;summary&quot;] = &quot;허용된 기능 파일 밖을 수정해 범위 위반으로 중단했습니다.&quot;
+        out[&quot;summary&quot;] = summary_text
     return out
 
 
@@ -420,8 +541,16 @@ def _stop_status(state: SpecFeatureState, *, proposals: bool = False) -&gt; str:
 
 
 def route_start(state: SpecFeatureState) -&gt; str:
-    &quot;&quot;&quot;Detail runs only for features in the cycle&#x27;s Detail scope.&quot;&quot;&quot;
+    &quot;&quot;&quot;Route from START: legacy uses detail/find_fix; scoped skips find_fix and review-only starts at review.&quot;&quot;&quot;
+    if is_scoped(state):
+        return &quot;detail&quot; if (state.get(&quot;run_detail&quot;) and has_feature_edits(state)) else &quot;review&quot;
     return &quot;detail&quot; if state.get(&quot;run_detail&quot;) else &quot;find_fix&quot;
+
+
+def feature_start_notice_node(state: SpecFeatureState) -&gt; str:
+    &quot;&quot;&quot;Notice node name corresponding to the graph&#x27;s start route.&quot;&quot;&quot;
+    target = route_start(state)
+    return &quot;feature_detail&quot; if target == &quot;detail&quot; else target
 
 
 async def after_detail(state: SpecFeatureState) -&gt; str:
@@ -439,6 +568,9 @@ async def after_detail(state: SpecFeatureState) -&gt; str:
     )
     if status != &quot;running&quot;:
         return &quot;finalize&quot;
+    if is_scoped(state):
+        await feature_notify(state, &quot;review&quot;, round_num=1, phase=&quot;start&quot;, review=1)
+        return &quot;review&quot;
     await feature_notify(state, &quot;find_fix&quot;, round_num=1, phase=&quot;start&quot;, review=0)
     return &quot;find_fix&quot;
 
@@ -471,7 +603,7 @@ async def after_find_fix(state: SpecFeatureState) -&gt; str:
 async def after_review(state: SpecFeatureState) -&gt; str:
     &quot;&quot;&quot;Deterministic workflow-side conditional edge after `review` (budget default 5).&quot;&quot;&quot;
     reviews = int(state[&quot;reviews&quot;])
-    budget = int(state[&quot;review_budget&quot;])
+    budget = _effective_review_budget(state)
     verdict = str(state.get(&quot;verdict&quot;, &quot;&quot;))
     findings = list(state.get(&quot;findings&quot;, []))
     high_count = sum(1 for item in findings if item.get(&quot;severity&quot;) == &quot;high&quot;)
@@ -485,7 +617,7 @@ async def after_review(state: SpecFeatureState) -&gt; str:
     elif verdict == &quot;pass&quot;:
         next_status = &quot;ready&quot;
         target = &quot;finalize&quot;
-    elif reviews &lt; budget:
+    elif reviews &lt; budget and can_enter_fix(state):
         next_status = &quot;running&quot;
         target = &quot;fix&quot;
     else:
@@ -550,13 +682,20 @@ def build_spec_feature_graph(
 ) -&gt; StateGraph[SpecFeatureState, Any, Any, Any]:
     &quot;&quot;&quot;Build the `spec_feature` LangGraph StateGraph.
 
-    Topology:
+    Legacy topology (no `scope`):
     `START` -&gt; [`detail` -&gt; `commit_detail`] -&gt; `find_fix` -&gt; `commit_find_fix` -&gt; `review`
     -&gt; (`pass` -&gt; `finalize` | `fail &amp; reviews &lt; budget` -&gt; `fix` -&gt; `commit_fix` -&gt; `review`
         | `fail at budget` -&gt; `finalize`) -&gt; `END`.
-    `detail` is entered only when the input asks for it. `needs_human`, `scope_violation` and
-    Detail outline proposals route immediately to `finalize`. The review count rises only with
-    a valid review result, so Activity retries and provider-slot waits never count.
+
+    Scoped topology (`scope.mode` in `{&quot;focused&quot;, &quot;micro&quot;}`):
+    - Admitted edits + `run_detail`: `START` -&gt; `detail` -&gt; `commit_detail` -&gt; `review`
+      -&gt; (`focused` only &amp; `fail &amp; reviews &lt; budget` -&gt; `fix` -&gt; `commit_fix` -&gt; `review`
+          | `pass` / `micro` / budget exhausted -&gt; `finalize`) -&gt; `END`.
+    - Review-only (no admitted edits for this feature): `START` -&gt; `review` -&gt; `finalize` -&gt; `END`.
+
+    `needs_human`, `scope_violation` and Detail outline proposals route immediately to `finalize`.
+    The review count rises only with a valid review result, so Activity retries and provider-slot
+    waits never count.
     &quot;&quot;&quot;
     if detail_fn is None or find_fix_fn is None or review_fn is None or fix_fn is None:
         from productforge.spec_feature_nodes import (
@@ -592,12 +731,16 @@ def build_spec_feature_graph(
     g.add_node(&quot;commit_fix&quot;, commit_fix_node, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
     g.add_node(&quot;finalize&quot;, route_finalize, metadata={&quot;execute_in&quot;: &quot;workflow&quot;})
 
-    g.add_conditional_edges(START, route_start, {&quot;detail&quot;: &quot;detail&quot;, &quot;find_fix&quot;: &quot;find_fix&quot;})
+    g.add_conditional_edges(
+        START,
+        route_start,
+        {&quot;detail&quot;: &quot;detail&quot;, &quot;find_fix&quot;: &quot;find_fix&quot;, &quot;review&quot;: &quot;review&quot;},
+    )
     g.add_edge(&quot;detail&quot;, &quot;commit_detail&quot;)
     g.add_conditional_edges(
         &quot;commit_detail&quot;,
         after_detail,
-        {&quot;find_fix&quot;: &quot;find_fix&quot;, &quot;finalize&quot;: &quot;finalize&quot;},
+        {&quot;find_fix&quot;: &quot;find_fix&quot;, &quot;review&quot;: &quot;review&quot;, &quot;finalize&quot;: &quot;finalize&quot;},
     )
     g.add_edge(&quot;find_fix&quot;, &quot;commit_find_fix&quot;)
     g.add_conditional_edges(

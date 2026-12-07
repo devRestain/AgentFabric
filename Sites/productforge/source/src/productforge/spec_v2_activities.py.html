@@ -4,20 +4,22 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_v2_activities.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>f86f87698594c9ab9db64d9c2aa5da435ef440f826601a41aae6514c15a21d45</code></p><pre><code>&quot;&quot;&quot;Temporal Activity implementations for ProductForge revision 2 SPEC workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>9271d8fae2da610403947e46e9fcb75639f1625cd47e42cf1ad32192e96ec40c</code></p><pre><code>&quot;&quot;&quot;Temporal Activity implementations for ProductForge revision 2 SPEC workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import json
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import source_pin, spec_scope
+from productforge import source_pin, spec_boundary, spec_scope
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
@@ -26,6 +28,7 @@ from productforge.git_ops import (
     abort_merge,
     ensure_task_worktree,
     head_commit,
+    is_ancestor,
     merge_head,
     merge_task_branch,
     resolve_commit,
@@ -300,6 +303,231 @@ def feature_worktree_path(
     return branch, wt_path
 
 
+# --- Scoped Git &amp; boundary validation helpers ---
+
+
+def _validate_raw_scope(raw_scope: Any) -&gt; dict[str, Any]:
+    &quot;&quot;&quot;Validate optional Scope payload; empty/None yields ``{}`` (legacy unscoped mode).&quot;&quot;&quot;
+    if not raw_scope:
+        return {}
+    return spec_boundary.validate_scope(raw_scope)
+
+
+def _group_scope_edits(
+    project: str, scope: Mapping[str, Any], *, features_only: bool = False
+) -&gt; tuple[dict[str, list[dict[str, Any]]], dict[str, list[str]]]:
+    &quot;&quot;&quot;Group normalized scope edits by repo-relative path and collect per-feature issues.&quot;&quot;&quot;
+    by_rel: dict[str, list[dict[str, Any]]] = {}
+    issues_by_feature: dict[str, list[str]] = {}
+    for edit in scope[&quot;edits&quot;]:
+        rel_path = f&quot;{project}/{edit[&#x27;path&#x27;]}&quot;
+        fid = _extract_feature_from_path(project, rel_path)
+        if features_only and fid is None:
+            raise ValueError(
+                f&quot;Scoped cycle edits must target feature files under spec/features/*.md, got {edit[&#x27;path&#x27;]!r}&quot;
+            )
+        by_rel.setdefault(rel_path, []).append(dict(edit))
+        if fid is not None:
+            issues_by_feature.setdefault(fid, []).append(str(edit[&quot;issue&quot;]))
+    return by_rel, issues_by_feature
+
+
+async def _ls_tree_entry(worktree: Path, commit: str, rel_path: str) -&gt; tuple[str, str, str] | None:
+    code, raw, err = await _run_git(worktree, &quot;ls-tree&quot;, &quot;-z&quot;, commit, &quot;--&quot;, rel_path)
+    if code != 0:
+        raise RuntimeError(f&quot;git ls-tree {commit} failed in {worktree}: {_decode(err)}&quot;)
+    for entry in raw.split(b&quot;\x00&quot;):
+        if not entry:
+            continue
+        info, name_b = entry.split(b&quot;\t&quot;, 1)
+        if name_b.decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;) == rel_path:
+            parts = info.decode(&quot;ascii&quot;, errors=&quot;replace&quot;).split()
+            return parts[0], parts[1], parts[2]
+    return None
+
+
+async def _check_regular_file_at_commit(
+    worktree: Path, commit: str, rel_path: str
+) -&gt; tuple[str, bytes]:
+    entry = await _ls_tree_entry(worktree, commit, rel_path)
+    if entry is None:
+        raise ValueError(f&quot;{rel_path}: does not exist at commit {commit[:12]}&quot;)
+    mode, obj_type, _ = entry
+    if obj_type != &quot;blob&quot; or mode not in (&quot;100644&quot;, &quot;100755&quot;):
+        raise ValueError(
+            f&quot;{rel_path}: expected committed regular file at {commit[:12]}, found mode {mode} ({obj_type})&quot;
+        )
+    blob = await _git_blob(worktree, commit, rel_path)
+    if blob is None:
+        raise ValueError(f&quot;{rel_path}: unreadable blob at {commit[:12]}&quot;)
+    return mode, blob
+
+
+def _check_regular_file_on_disk(
+    worktree: Path, rel_path: str, *, expected_mode: str | None = None
+) -&gt; bytes:
+    parts = Path(rel_path).parts
+    cur = worktree
+    for part in parts[:-1]:
+        cur = cur / part
+        try:
+            st = cur.lstat()
+        except FileNotFoundError as exc:
+            raise ValueError(f&quot;{rel_path}: parent directory missing on disk&quot;) from exc
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise ValueError(
+                f&quot;{rel_path}: parent path must be a regular directory, found symlink or special file&quot;
+            )
+    full = cur / parts[-1]
+    try:
+        st = full.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError(f&quot;{rel_path}: target file missing on disk&quot;) from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise ValueError(
+            f&quot;{rel_path}: expected regular file on disk, found symlink or special file&quot;
+        )
+    if expected_mode is not None:
+        is_exec = bool(st.st_mode &amp; 0o100)
+        if is_exec != (expected_mode == &quot;100755&quot;):
+            raise ValueError(
+                f&quot;{rel_path}: file mode changed on disk (expected {expected_mode})&quot;
+            )
+    return full.read_bytes()
+
+
+async def _verify_scope_base_and_ranges(
+    worktree: Path, project: str, scope: Mapping[str, Any]
+) -&gt; dict[str, tuple[str, str, list[dict[str, Any]]]]:
+    &quot;&quot;&quot;Verify scope.base_commit exists and every edit targets a valid committed regular file range.&quot;&quot;&quot;
+    base_commit = str(scope[&quot;base_commit&quot;])
+    if await resolve_commit(worktree, base_commit) != base_commit:
+        raise ValueError(f&quot;Scope base_commit does not exist in {worktree}: {base_commit}&quot;)
+    grouped, _ = _group_scope_edits(project, scope)
+    verified: dict[str, tuple[str, str, list[dict[str, Any]]]] = {}
+    for rel_path, edits_for_path in grouped.items():
+        mode_base, before_bytes = await _check_regular_file_at_commit(worktree, base_commit, rel_path)
+        try:
+            before_text = before_bytes.decode(&quot;utf-8&quot;)
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                f&quot;{rel_path} at {base_commit[:12]} is not valid UTF-8&quot;
+            ) from exc
+        _check_regular_file_on_disk(worktree, rel_path, expected_mode=mode_base)
+        spec_boundary.check_text_scope(before_text, before_text, edits_for_path)
+        verified[rel_path] = (mode_base, before_text, edits_for_path)
+    return verified
+
+
+async def _verify_own_attempt_ancestry(
+    worktree: Path,
+    *,
+    base_commit: str,
+    allowed_subjects: set[str],
+    allow_prior_attempts: bool,
+) -&gt; str:
+    head = await head_commit(worktree)
+    if head == base_commit:
+        return head
+    if not allow_prior_attempts:
+        raise ValueError(
+            f&quot;Worktree HEAD {head} does not match pinned scope.base_commit {base_commit}&quot;
+        )
+    if not await is_ancestor(worktree, base_commit, head):
+        raise ValueError(
+            f&quot;Worktree HEAD {head} does not descend from pinned scope.base_commit {base_commit}&quot;
+        )
+    code, raw, err = await _run_git(
+        worktree, &quot;log&quot;, &quot;-z&quot;, &quot;--format=%H%x09%P%x09%s&quot;, f&quot;{base_commit}..{head}&quot;
+    )
+    if code != 0:
+        raise RuntimeError(f&quot;git log {base_commit}..{head} failed in {worktree}: {_decode(err)}&quot;)
+    entries = [tok for tok in raw.split(b&quot;\x00&quot;) if tok]
+    if not entries:
+        raise ValueError(f&quot;Worktree HEAD {head} does not match pinned scope.base_commit {base_commit}&quot;)
+    for entry in entries:
+        line = entry.decode(&quot;utf-8&quot;, errors=&quot;replace&quot;)
+        parts = line.split(&quot;\t&quot;, 2)
+        if len(parts) != 3:
+            raise ValueError(f&quot;Unexpected commit metadata between {base_commit} and {head}&quot;)
+        sha, parents_str, subject = parts
+        if len(parents_str.split()) != 1 or subject not in allowed_subjects:
+            raise ValueError(
+                f&quot;Unexpected Git HEAD commit {sha[:12]} ({subject!r}) outside own prior attempt ancestry&quot;
+            )
+    return head
+
+
+async def _check_raw_diff_scope(
+    worktree: Path,
+    base_commit: str,
+    target_rev: str | None,
+    allowed_paths: set[str],
+) -&gt; None:
+    args = [&quot;diff&quot;, &quot;--raw&quot;, &quot;--no-renames&quot;, &quot;-z&quot;, base_commit]
+    if target_rev is not None:
+        args.append(target_rev)
+    code, raw, err = await _run_git(worktree, *args)
+    if code != 0:
+        raise RuntimeError(f&quot;git diff --raw failed in {worktree}: {_decode(err)}&quot;)
+    tokens = raw.split(b&quot;\x00&quot;)
+    idx = 0
+    while idx &lt; len(tokens):
+        entry = tokens[idx]
+        idx += 1
+        if not entry:
+            continue
+        meta = entry.decode(&quot;ascii&quot;, errors=&quot;replace&quot;)
+        if not meta.startswith(&quot;:&quot;):
+            continue
+        if idx &gt;= len(tokens):
+            break
+        rel = tokens[idx].decode(&quot;utf-8&quot;, errors=&quot;surrogateescape&quot;)
+        idx += 1
+        parts = meta[1:].split()
+        if len(parts) &lt; 5:
+            continue
+        old_mode, new_mode, _, _, status = parts[:5]
+        if rel not in allowed_paths:
+            raise ValueError(f&quot;Scope violation: changed path outside scope: {rel}&quot;)
+        if status != &quot;M&quot; or old_mode != new_mode or new_mode not in (&quot;100644&quot;, &quot;100755&quot;):
+            raise ValueError(
+                f&quot;Scope violation: disallowed file status/mode change on {rel} &quot;
+                f&quot;(status={status}, {old_mode}-&gt;{new_mode})&quot;
+            )
+
+
+async def _validate_cumulative_scope(
+    worktree: Path,
+    project: str,
+    scope: Mapping[str, Any],
+    *,
+    head: str,
+    working_tree_paths: list[str] | None = None,
+) -&gt; None:
+    &quot;&quot;&quot;Verify paths, symlinks, modes, and cumulative before/after text against scope.base_commit.&quot;&quot;&quot;
+    base_commit = str(scope[&quot;base_commit&quot;])
+    verified = await _verify_scope_base_and_ranges(worktree, project, scope)
+    allowed_paths = set(verified.keys())
+
+    if working_tree_paths is not None:
+        outside = sorted({p for p in working_tree_paths if p not in allowed_paths})
+        if outside:
+            raise ValueError(f&quot;Scope violation: changed paths outside scope: {outside}&quot;)
+
+    if head != base_commit:
+        await _check_raw_diff_scope(worktree, base_commit, head, allowed_paths)
+    await _check_raw_diff_scope(worktree, base_commit, None, allowed_paths)
+
+    for rel_path, (mode_base, before_text, edits_for_path) in verified.items():
+        after_bytes = _check_regular_file_on_disk(worktree, rel_path, expected_mode=mode_base)
+        try:
+            after_text = after_bytes.decode(&quot;utf-8&quot;)
+        except UnicodeDecodeError as exc:
+            raise ValueError(f&quot;{rel_path}: modified file is not valid UTF-8&quot;) from exc
+        spec_boundary.check_text_scope(before_text, after_text, edits_for_path)
+
+
 # --- Git commit &amp; worktree helpers (reconcile-before-retry) ---
 
 
@@ -312,6 +540,7 @@ async def commit_v2_spec_changes(
     round_num: int,
     base_commit: str = &quot;&quot;,
     previous_cycle_commit: str = &quot;&quot;,
+    scope: Mapping[str, Any] | None = None,
 ) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Verify v2 writer scope (`outline`: spec/**, `detail`: spec/features/*.md) and commit.&quot;&quot;&quot;
     validate_project_id(project)
@@ -330,18 +559,60 @@ async def commit_v2_spec_changes(
         raise RuntimeError(f&quot;git status failed in {wt}: {_decode(err)}&quot;)
 
     changed_paths = _parse_porcelain_z(status_raw)
-    if mode == &quot;outline&quot;:
-        allowed_desc = f&quot;{project}/spec/&quot;
-        out_of_scope = [p for p in changed_paths if not p.startswith(f&quot;{project}/spec/&quot;)]
-    else:
-        allowed_desc = f&quot;{project}/spec/features/*.md&quot;
-        out_of_scope = [
-            p for p in changed_paths if _extract_feature_from_path(project, p) is None
-        ]
-    if out_of_scope:
-        raise RuntimeError(
-            f&quot;Writer node {node} modified paths outside {allowed_desc}: {sorted(set(out_of_scope))}&quot;
+    norm_scope = _validate_raw_scope(scope)
+    scope_base = &quot;&quot;
+    if norm_scope:
+        if await merge_head(wt) is not None:
+            raise ValueError(f&quot;Merge in progress in specs worktree {wt}&quot;)
+        scope_base = str(norm_scope[&quot;base_commit&quot;])
+        if await resolve_commit(wt, scope_base) != scope_base:
+            raise ValueError(f&quot;Scope base_commit does not exist in {wt}: {scope_base}&quot;)
+        if mode == &quot;outline&quot;:
+            if norm_scope[&quot;mode&quot;] != &quot;focused&quot; or not norm_scope[&quot;edits&quot;]:
+                raise ValueError(&quot;Scoped outline commit requires mode=&#x27;focused&#x27; with at least one edit&quot;)
+            if node == &quot;outline&quot;:
+                allowed_subjects = {f&quot;spec({project}): outline r{round_num}&quot;}
+                allow_prior = not changed_paths
+            elif node == &quot;outline-fix&quot;:
+                allowed_subjects = {
+                    f&quot;spec({project}): outline r{round_num}&quot;,
+                    f&quot;spec({project}): outline-fix r{round_num}&quot;,
+                }
+                allow_prior = True
+            else:
+                allowed_subjects = {f&quot;spec({project}): {node} r{round_num}&quot;}
+                allow_prior = not changed_paths
+        else:
+            _group_scope_edits(project, norm_scope, features_only=True)
+            allowed_subjects = {f&quot;spec({project}): {node} c{round_num}&quot;}
+            allow_prior = not changed_paths
+
+        current_head = await _verify_own_attempt_ancestry(
+            wt,
+            base_commit=scope_base,
+            allowed_subjects=allowed_subjects,
+            allow_prior_attempts=allow_prior,
         )
+        await _validate_cumulative_scope(
+            wt,
+            project,
+            norm_scope,
+            head=current_head,
+            working_tree_paths=changed_paths,
+        )
+    else:
+        if mode == &quot;outline&quot;:
+            allowed_desc = f&quot;{project}/spec/&quot;
+            out_of_scope = [p for p in changed_paths if not p.startswith(f&quot;{project}/spec/&quot;)]
+        else:
+            allowed_desc = f&quot;{project}/spec/features/*.md&quot;
+            out_of_scope = [
+                p for p in changed_paths if _extract_feature_from_path(project, p) is None
+            ]
+        if out_of_scope:
+            raise RuntimeError(
+                f&quot;Writer node {node} modified paths outside {allowed_desc}: {sorted(set(out_of_scope))}&quot;
+            )
 
     spec_paths = sorted(set(changed_paths))
     committed = False
@@ -369,8 +640,9 @@ async def commit_v2_spec_changes(
             committed = True
 
     commit_sha = await head_commit(wt)
-    if base_commit:
-        changed_features = await _diff_changed_features(wt, project, base_commit, commit_sha)
+    effective_base = base_commit or scope_base
+    if effective_base:
+        changed_features = await _diff_changed_features(wt, project, effective_base, commit_sha)
     else:
         changed_features = sorted(
             {
@@ -379,7 +651,7 @@ async def commit_v2_spec_changes(
                 if (fid := _extract_feature_from_path(project, path)) is not None
             }
         )
-    if previous_cycle_commit and previous_cycle_commit != base_commit:
+    if previous_cycle_commit and previous_cycle_commit != effective_base:
         unrecorded_changes = await _diff_changed_features(wt, project, previous_cycle_commit, commit_sha)
         changed_features = sorted(set(changed_features) | set(unrecorded_changes))
     return {
@@ -619,6 +891,74 @@ def _last_evidence_requests(project_dir: Path) -&gt; str:
 # --- Provider node implementations ---
 
 
+def _scoped_outline_prompt(
+    *,
+    project: str,
+    worktree: Path,
+    round_num: int,
+    attempt: int,
+    result_path: Path,
+    scope: Mapping[str, Any],
+    directions_text: str,
+    brief_section: str,
+    decisions_text: str,
+    failures_section: str,
+    source_section: str,
+    sources_rule: str,
+    contracts_label: str,
+) -&gt; str:
+    &quot;&quot;&quot;Build a strictly bounded Outline prompt that only authorizes planned spans.&quot;&quot;&quot;
+    scope_json = json.dumps(dict(scope), indent=2, ensure_ascii=False)
+    return f&quot;&quot;&quot;# Task: Scoped Outline Revision ({project}, Round {round_num}, Attempt {attempt})
+
+You are acting as `spec_draft_full` in ProductForge&#x27;s revision 2 `SpecOutlineWorkflow` (`{scope[&#x27;mode&#x27;]}` scope).
+
+## Scope and Constraints
+- Worktree: `{worktree}`
+- Project: `{project}`
+- Do NOT run git commands, do NOT launch subagents or extra terminals.
+- In `{worktree}`, edit ONLY the exact paths and 1-based inclusive line ranges (`start`..`end`, relative to `scope.base_commit` `{scope[&#x27;base_commit&#x27;]}`) listed in the Scoped Edit Plan below.
+- Preserve EVERY unplanned file, section, untouched line, and existing CR/LF line ending verbatim. Do NOT migrate layout or touch unplanned files.
+- NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside the planned paths under `{project}/spec/`.
+- The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
+- Any edit outside the exact planned spans (or any symlink/mode change) is mechanically rejected before commit.
+
+## Scoped Edit Plan (ONLY these paths and 1-based inclusive line spans may change)
+```json
+{scope_json}
+```
+
+## Reference Format Rules (for edited spans only)
+- {_KOREAN_SPEC_RULE}
+- Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/&lt;fid&gt;.md`.
+- Cite ADRs (`ADR-&lt;n&gt;`) and questions (`Q-&lt;n&gt;`) by ID as plain text only; all relative Markdown links must stay strictly inside `spec/`.
+{failures_section}
+## Confirmed Outline Revision Directions (report per-directive application)
+{directions_text}
+
+## Brief Content
+{brief_section}
+
+## Accepted Owner Decisions (binding; do not ask these again)
+{decisions_text}
+{source_section}
+## Deliverables
+1. Apply ONLY the planned edits listed in the Scoped Edit Plan above within their exact 1-based inclusive line ranges under `{worktree}/{project}/spec/`. Preserve all unplanned files, sections, and lines verbatim.
+2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(&quot;outline&quot;)}
+```
+
+- List ONLY the planned file(s) you actually edited in `&quot;files&quot;` relative to the worktree (e.g. `&quot;{project}/spec/index.md&quot;`).
+- Report each directive from the confirmed directions in `&quot;directives_applied&quot;` (`directive`, `applied`, `note`).
+- Put any non-blocking design proposals or follow-up ideas (including changes needed outside the pinned spans) in `&quot;proposals&quot;` (empty list if none).
+{sources_rule}- {_KOREAN_SUMMARY_RULE}
+- Set `&quot;needs_human&quot;: false` and `&quot;questions&quot;: []` unless a genuine product ambiguity blocks the planned edit; if `&quot;needs_human&quot;: true`, include at least one question with `&quot;requirement&quot;` matching `REQ-&lt;n&gt;` or `&quot;none&quot;`, `&quot;blocking&quot;: true`, and `&quot;raised_by&quot;: &quot;spec_draft_full&quot;`.
+After writing the edited spec file(s) and `{result_path}`, stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+
+
 async def run_outline(
     params: OutlineActivityInput,
     *,
@@ -630,6 +970,31 @@ async def run_outline(
     worktree = Path(params.worktree)
     project_dir = worktree / project
     resolved_root = repo_root() if root is None else root
+    scope = _validate_raw_scope(getattr(params, &quot;scope&quot;, None))
+    expected_head = &quot;&quot;
+    if scope:
+        if scope[&quot;mode&quot;] != &quot;focused&quot; or not scope[&quot;edits&quot;]:
+            raise ValueError(&quot;Scoped outline requires mode=&#x27;focused&#x27; with at least one edit&quot;)
+        if await merge_head(worktree) is not None:
+            raise ValueError(f&quot;Merge in progress in specs worktree {worktree}&quot;)
+        await _require_clean(worktree)
+        expected_head = await _verify_own_attempt_ancestry(
+            worktree,
+            base_commit=scope[&quot;base_commit&quot;],
+            allowed_subjects={
+                f&quot;spec({project}): outline r{params.round}&quot;,
+                f&quot;spec({project}): outline-fix r{params.round}&quot;,
+            },
+            allow_prior_attempts=(params.attempt &gt; 1),
+        )
+        await _validate_cumulative_scope(
+            worktree,
+            project,
+            scope,
+            head=expected_head,
+            working_tree_paths=[],
+        )
+
     source, snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
     brief_text = _resolve_brief_text(worktree, project, params.brief)
     directions_text = _format_directions_context(
@@ -655,7 +1020,30 @@ async def run_outline(
         if source else &quot;&quot;
     )
 
-    prompt = f&quot;&quot;&quot;# Task: Write or Revise Outline ({project}, Round {params.round}, Attempt {params.attempt})
+    if scope:
+        contracts_path = _load_specs_module().shared_contracts(project_dir)[&quot;path&quot;]
+        contracts_label = (
+            &quot;`spec/contracts.md`&quot;
+            if contracts_path == &quot;spec/contracts.md&quot;
+            else &quot;the legacy `## 공유 계약` section of `spec/index.md`&quot;
+        )
+        prompt = _scoped_outline_prompt(
+            project=project,
+            worktree=worktree,
+            round_num=params.round,
+            attempt=params.attempt,
+            result_path=result_path,
+            scope=scope,
+            directions_text=directions_text,
+            brief_section=brief_section,
+            decisions_text=_format_decisions_context(project_dir),
+            failures_section=failures_section,
+            source_section=_source_context(source, snapshot),
+            sources_rule=sources_rule,
+            contracts_label=contracts_label,
+        )
+    else:
+        prompt = f&quot;&quot;&quot;# Task: Write or Revise Outline ({project}, Round {params.round}, Attempt {params.attempt})
 
 You are acting as `spec_draft_full` in ProductForge&#x27;s revision 2 `SpecOutlineWorkflow`.
 
@@ -723,7 +1111,20 @@ After writing the spec files and `{result_path}`, stop immediately and reply &qu
         slot=True,
         slot_root=resolved_root,
     )
+    if scope:
+        actual_head = await head_commit(worktree)
+        if actual_head != expected_head:
+            raise ValueError(
+                f&quot;Git HEAD changed unexpectedly during scoped outline run: expected {expected_head}, got {actual_head}&quot;
+            )
     _validate_writer_files(node_name, res, worktree, project)
+    if scope:
+        allowed_rel = {f&quot;{project}/{e[&#x27;path&#x27;]}&quot; for e in scope[&quot;edits&quot;]}
+        extra_declared = [f for f in res[&quot;files&quot;] if f not in allowed_rel]
+        if extra_declared:
+            raise ValueError(
+                f&quot;Scoped outline declared files outside scope.edits: {extra_declared}&quot;
+            )
     sources = res.get(&quot;sources&quot;, {}) if source else {}
     for fid, paths in sources.items():
         _validate_feature_id(fid)
@@ -754,6 +1155,51 @@ async def outline_activity(params: OutlineActivityInput) -&gt; dict[str, Any]:
         raise  # pragma: no cover
 
 
+def _selected_requirements_for_scope(
+    project_dir: Path, scope: Mapping[str, Any]
+) -&gt; dict[str, dict[str, Any]]:
+    &quot;&quot;&quot;Extract selected requirement IDs and verify reasons for scoped integrated review.&quot;&quot;&quot;
+    req_re = re.compile(r&quot;^##\s+(REQ-[1-9][0-9]*)\b&quot;)
+    edits_by_fid: dict[str, list[dict[str, Any]]] = {}
+    for edit in scope[&quot;edits&quot;]:
+        rel = str(edit[&quot;path&quot;])
+        if rel.startswith(&quot;spec/features/&quot;) and rel.endswith(&quot;.md&quot;):
+            fid = rel[len(&quot;spec/features/&quot;) : -3]
+            edits_by_fid.setdefault(fid, []).append(dict(edit))
+
+    selected: dict[str, dict[str, Any]] = {}
+    for fid, reason in scope[&quot;verify&quot;].items():
+        feat_path = project_dir / &quot;spec&quot; / &quot;features&quot; / f&quot;{fid}.md&quot;
+        all_reqs: list[str] = []
+        sections: list[tuple[str, int, int]] = []
+        if feat_path.is_file():
+            lines = feat_path.read_text(encoding=&quot;utf-8&quot;).splitlines()
+            starts: list[tuple[str, int]] = []
+            for lineno, line in enumerate(lines, start=1):
+                match = req_re.match(line)
+                if match:
+                    req_id = match.group(1)
+                    all_reqs.append(req_id)
+                    starts.append((req_id, lineno))
+            for idx, (req_id, start_ln) in enumerate(starts):
+                end_ln = starts[idx + 1][1] - 1 if idx + 1 &lt; len(starts) else len(lines)
+                sections.append((req_id, start_ln, end_ln))
+
+        edited_reqs: list[str] = []
+        for edit in edits_by_fid.get(fid, []):
+            e_start, e_end = int(edit[&quot;start&quot;]), int(edit[&quot;end&quot;])
+            for req_id, r_start, r_end in sections:
+                if r_start &lt;= e_end and e_start &lt;= r_end and req_id not in edited_reqs:
+                    edited_reqs.append(req_id)
+
+        selected[fid] = {
+            &quot;reason&quot;: reason,
+            &quot;selected_requirements&quot;: edited_reqs or all_reqs,
+            &quot;all_requirements&quot;: all_reqs,
+        }
+    return selected
+
+
 async def run_integrated_review(
     params: IntegratedReviewActivityInput,
     *,
@@ -768,16 +1214,107 @@ async def run_integrated_review(
     result_path = res_dir / f&quot;integrated_review_r{params.cycle}.json&quot;
 
     resolved_root = repo_root() if root is None else root
+    try:
+        scope = _validate_raw_scope(getattr(params, &quot;scope&quot;, None))
+        if scope:
+            scope_base = scope[&quot;base_commit&quot;]
+            if await resolve_commit(worktree, scope_base) != scope_base:
+                raise ValueError(f&quot;Scope base_commit does not exist in {worktree}: {scope_base}&quot;)
+            if not await is_ancestor(worktree, scope_base, params.commit):
+                raise ValueError(
+                    f&quot;Review commit {params.commit} does not descend from scope.base_commit {scope_base}&quot;
+                )
+    except ValueError as exc:
+        _fail_fast(exc)
+        raise  # pragma: no cover
+
     source, source_snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
     contracts_path = _load_specs_module().shared_contracts(worktree / project)[&quot;path&quot;]
     contracts_label = (&quot;`spec/contracts.md`&quot; if contracts_path == &quot;spec/contracts.md&quot;
                        else &quot;the legacy `## 공유 계약` section of `spec/index.md`&quot;)
     await _assert_review_snapshot(worktree, project, params)
-    feature_summary_json = json.dumps(params.feature_summary, indent=2, ensure_ascii=False)
     pins_json = json.dumps(params.pins, indent=2, ensure_ascii=False)
     merged_text = &quot;, &quot;.join(params.merged) if params.merged else &quot;(none)&quot;
 
-    prompt = f&quot;&quot;&quot;# Task: Integrated Specification Review ({project}, Cycle {params.cycle})
+    if scope:
+        scoped_summary = {
+            fid: summary
+            for fid, summary in params.feature_summary.items()
+            if fid in scope[&quot;verify&quot;]
+        }
+        feature_summary_json = json.dumps(scoped_summary, indent=2, ensure_ascii=False)
+        selected_reqs = _selected_requirements_for_scope(worktree / project, scope)
+        scoped_target_json = json.dumps(
+            {
+                &quot;mode&quot;: scope[&quot;mode&quot;],
+                &quot;base_commit&quot;: scope[&quot;base_commit&quot;],
+                &quot;edits&quot;: scope[&quot;edits&quot;],
+                &quot;verify&quot;: scope[&quot;verify&quot;],
+                &quot;selected_requirements&quot;: selected_reqs,
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        scoped_feature_paths = &quot;, &quot;.join(
+            f&quot;`{project}/spec/features/{fid}.md`&quot; for fid in scope[&quot;verify&quot;]
+        )
+        prompt = f&quot;&quot;&quot;# Task: Scoped Integrated Specification Review ({project}, Cycle {params.cycle}, {scope[&#x27;mode&#x27;]})
+
+You are acting as `spec_macro_review` performing a targeted integrated review for `{project}` at its exact SHA-256 digest.
+
+## Scope and Constraints
+- Integration worktree (READ-ONLY): `{worktree}`
+- Inspect ONLY: `spec/index.md`, {contracts_label}, `spec/ontology.md`, the scoped feature file(s) ({scoped_feature_paths}), and the pinned `brief.md`, confirmed directions, and accepted ADRs identified below.
+- Scoped mode (`{scope[&#x27;mode&#x27;]}`): do NOT conduct new unrelated exploration or raise unscheduled findings on unchanged out-of-scope features.
+- Commit SHA: `{params.commit}`
+- Exact spec digest: `{params.digest}`
+- Features merged this cycle: {merged_text}
+- Do NOT edit any files in `{worktree}`.
+- The ONLY file you may write is the JSON result file at `{result_path}`.
+- Do NOT run git commands, do NOT launch subagents or extra terminals.
+
+## Pinned Intent Records
+`outline_approval` identifies the owner&#x27;s approval. `outline_commit` and `outline_digest` pin the approved outline; `brief`, `directions` and `decisions` pin the exact brief, confirmed directions and accepted ADR blobs for this review. Read the corresponding files, not prior pane transcripts, summaries, or session history.
+```json
+{pins_json}
+```
+{_source_context(source, source_snapshot)}
+## Scoped Review Target (pinned edits, selected requirements, affected interfaces)
+```json
+{scoped_target_json}
+```
+
+## Cycle Feature Verification Summary (in-scope features)
+```json
+{feature_summary_json}
+```
+
+## What to Check
+- Pinned edits (`edits` above) against the pinned `brief.md`, confirmed directions, accepted ADRs, `spec/index.md` (including `## 설계 선택`), {contracts_label}, and `spec/ontology.md`.
+- Selected requirements (`selected_requirements` above) and affected interfaces (`verify` reasons, {contracts_label}, `spec/ontology.md`) for cross-feature contradictions and shared-contract drift.
+- Blocking regressions and structural readiness-gate integrity (`REQ-&lt;n&gt;` / `AC-&lt;n&gt;-&lt;m&gt;` / `Verify:` completeness) introduced by the scoped edits.
+- Do NOT explore unrelated out-of-scope features or invent unscheduled issues on unaffected text.
+- Tag EVERY finding with `&quot;level&quot;`:
+  - `&quot;detail&quot;`: fixable inside `spec/features/&lt;fid&gt;.md` in the next cycle without altering shared contracts, ontology, or feature list.
+  - `&quot;outline&quot;`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or `spec/ontology.md` (stops cycles for owner outline review).
+- Tag `&quot;feature&quot;` with the affected feature ID (or `&quot;&quot;` for shared/cross-cutting outline findings).
+- {_KOREAN_SPEC_RULE} Report hard-to-read prose in the scoped edits as `&quot;low&quot;` severity findings.
+
+## Deliverables
+Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema_json(&quot;integrated_review&quot;)}
+```
+
+- `&quot;digest&quot;` MUST echo this exact string: `&quot;{params.digest}&quot;`.
+- {_KOREAN_SUMMARY_RULE}
+- Use `&quot;verdict&quot;: &quot;pass&quot;` ONLY when the pinned edits, selected requirements, and affected interfaces satisfy intent with no blocking regressions, cross-feature conflicts, or open high-severity issues; otherwise `&quot;verdict&quot;: &quot;fail&quot;` with concrete `&quot;findings&quot;`.
+After writing `{result_path}`, stop immediately and reply &quot;Done.&quot;.
+&quot;&quot;&quot;
+    else:
+        feature_summary_json = json.dumps(params.feature_summary, indent=2, ensure_ascii=False)
+        prompt = f&quot;&quot;&quot;# Task: Integrated Specification Review ({project}, Cycle {params.cycle})
 
 You are acting as `spec_macro_review` reviewing the integrated specification for `{project}` at its exact SHA-256 digest.
 
@@ -864,15 +1401,20 @@ async def outline_check_activity(params: OutlineCheckInput) -&gt; dict[str, Any]
 @activity.defn(name=&quot;v2_commit_spec&quot;)
 async def commit_v2_spec_activity(params: CommitV2SpecInput) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Commit outline or detail spec changes with scope enforcement.&quot;&quot;&quot;
-    return await commit_v2_spec_changes(
-        params.worktree,
-        params.project,
-        mode=params.mode,
-        node=params.node,
-        round_num=params.round,
-        base_commit=params.base_commit,
-        previous_cycle_commit=params.previous_cycle_commit,
-    )
+    try:
+        return await commit_v2_spec_changes(
+            params.worktree,
+            params.project,
+            mode=params.mode,
+            node=params.node,
+            round_num=params.round,
+            base_commit=params.base_commit,
+            previous_cycle_commit=params.previous_cycle_commit,
+            scope=getattr(params, &quot;scope&quot;, None),
+        )
+    except ValueError as exc:
+        _fail_fast(exc)
+        raise  # pragma: no cover
 
 
 @activity.defn(name=&quot;v2_mark_directions_applied&quot;)
@@ -980,7 +1522,18 @@ async def _shared_at(worktree: Path, project: str, commit: str) -&gt; tuple[str,
             index.decode(&quot;utf-8&quot;), contracts.decode(&quot;utf-8&quot;) if contracts is not None else None,
         )
         return shared[&quot;text&quot;], ontology.decode(&quot;utf-8&quot;)
-    except ValueError:
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+async def _bands_at(worktree: Path, project: str, commit: str) -&gt; dict[str, tuple[int, int]] | None:
+    index = await _git_blob(worktree, commit, f&quot;{project}/spec/index.md&quot;)
+    if index is None:
+        return None
+    try:
+        parsed = _load_specs_module()._parse_index_text(index.decode(&quot;utf-8&quot;))
+        return {str(f[&quot;id&quot;]): (int(f[&quot;band&quot;][0]), int(f[&quot;band&quot;][1])) for f in parsed[&quot;features&quot;]}
+    except (ValueError, KeyError, UnicodeDecodeError):
         return None
 
 
@@ -1015,10 +1568,16 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             raise FileNotFoundError(f&quot;Specs worktree does not exist: {wt}&quot;)
         project_dir = wt / project
         resolved_root = repo_root() if root is None else root
+        scope = _validate_raw_scope(getattr(params, &quot;scope&quot;, None))
         source, _ = await _pinned_source(params.source, project=project, root=resolved_root)
-        await _require_clean(wt, *(f&quot;{project}/{name}&quot; for name in (
-            &quot;spec&quot;, &quot;brief.md&quot;, &quot;directions&quot;, &quot;decisions&quot;, &quot;questions&quot;, &quot;cycles&quot;,
-        )))
+        if scope:
+            if await merge_head(wt) is not None:
+                raise ValueError(f&quot;Merge in progress in specs worktree {wt}&quot;)
+            await _require_clean(wt, project)
+        else:
+            await _require_clean(wt, *(f&quot;{project}/{name}&quot; for name in (
+                &quot;spec&quot;, &quot;brief.md&quot;, &quot;directions&quot;, &quot;decisions&quot;, &quot;questions&quot;, &quot;cycles&quot;,
+            )))
         base_commit = await head_commit(wt)
         specs = _load_specs_module()
         index = specs.parse_index(project_dir)
@@ -1030,6 +1589,20 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         unknown = [fid for fid in requested_features if fid not in set(all_features)]
         if unknown:
             raise ValueError(f&quot;Requested unknown feature(s): {unknown}&quot;)
+
+        edit_issues_by_feature: dict[str, list[str]] = {}
+        if scope:
+            if requested_features:
+                raise ValueError(&quot;PrepareCycleInput.features must be empty when scope is supplied&quot;)
+            if base_commit != scope[&quot;base_commit&quot;]:
+                raise ValueError(
+                    f&quot;Worktree HEAD {base_commit} does not match pinned scope.base_commit {scope[&#x27;base_commit&#x27;]}&quot;
+                )
+            unknown_verify = [fid for fid in scope[&quot;verify&quot;] if fid not in set(all_features)]
+            if unknown_verify:
+                raise ValueError(f&quot;Scoped verify names unknown feature(s): {unknown_verify}&quot;)
+            _, edit_issues_by_feature = _group_scope_edits(project, scope, features_only=True)
+            await _verify_scope_base_and_ranges(wt, project, scope)
 
         directions = list(specs.parse_directions(project_dir))
         approve_rec = next(
@@ -1080,18 +1653,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         previous_tip = await cycle_tip(cycles[-1]) if cycles else &quot;&quot;
         changed = set(await _diff_changed_features(wt, project, previous_tip, base_commit))
-        bands = {feature[&quot;id&quot;]: feature[&quot;band&quot;] for feature in index[&quot;features&quot;]}
+        bands = {feature[&quot;id&quot;]: (int(feature[&quot;band&quot;][0]), int(feature[&quot;band&quot;][1])) for feature in index[&quot;features&quot;]}
         questions = specs.parse_questions(project_dir)
         decisions = [adr for adr in specs.parse_decisions(project_dir) if adr[&quot;status&quot;] == &quot;accepted&quot;]
         answered_map, answered = spec_scope.map_answered_questions(
             history[&quot;carry_source_questions&quot;], questions, decisions, bands,
         )
-        detail_scope, detail_reasons = spec_scope.compute_detail_scope(
-            all_features=all_features, requested=requested_features,
-            detail_done_before=history[&quot;detail_done_before&quot;], carried_findings=history[&quot;carried_findings&quot;],
-            answered_map=answered_map, ac_gap_features=specs.feature_ac_gaps(project_dir),
-            has_adjustments=bool(adjustments),
-        )
+        ac_gap_features = specs.feature_ac_gaps(project_dir)
 
         outline_commit = await _introduced_at(wt, base_commit, f&quot;{project}/directions/{params.outline_approval}.md&quot;) if approve_rec else &quot;&quot;
         if approve_rec and not outline_commit:
@@ -1134,38 +1702,161 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         valid_passed: list[str] = []
         review_baselines: dict[str, str] = {}
         shared_history: dict[str, tuple[str, str] | None] = {}
+        bands_history: dict[str, dict[str, tuple[int, int]] | None] = {}
         cycles_by_number = {rec[&quot;cycle&quot;]: rec for rec in cycles}
-        for fid in all_features:
-            text = (project_dir / &quot;spec/features&quot; / f&quot;{fid}.md&quot;).read_bytes().decode(&quot;utf-8&quot;)
-            evidence[fid] = await asyncio.to_thread(
-                source_pin.allowed_evidence, project, fid, source, feature_text=text,
-                carried_findings=history[&quot;carried_findings&quot;], root=resolved_root,
-            ) if source else []
-            prior = history[&quot;prior_pass_records&quot;].get(fid)
-            if not prior:
-                continue
-            prior_shared = None
-            if not prior[&quot;basis&quot;]:
+        evidence_carried = [] if scope else history[&quot;carried_findings&quot;]
+
+        async def get_shared(tip: str) -&gt; tuple[str, str] | None:
+            if tip not in shared_history:
+                shared_history[tip] = await _shared_at(wt, project, tip)
+            return shared_history[tip]
+
+        async def get_bands(tip: str) -&gt; dict[str, tuple[int, int]] | None:
+            if tip not in bands_history:
+                bands_history[tip] = await _bands_at(wt, project, tip)
+            return bands_history[tip]
+
+        async def is_trustworthy_merged_sha(fid: str, verified_sha: str) -&gt; bool:
+            if not re.fullmatch(r&quot;[0-9a-f]{40}&quot;, verified_sha):
+                return False
+            if await resolve_commit(wt, verified_sha) != verified_sha:
+                return False
+            if not await is_ancestor(wt, verified_sha, base_commit):
+                return False
+            try:
+                _, blob = await _check_regular_file_at_commit(
+                    wt, verified_sha, f&quot;{project}/spec/features/{fid}.md&quot;
+                )
+                blob.decode(&quot;utf-8&quot;)
+            except (ValueError, UnicodeDecodeError):
+                return False
+            return True
+
+        if scope:
+            historical = spec_scope.replay_historical_passes(all_features, cycles)
+            valid_candidates = historical[&quot;valid_candidates&quot;]
+            merged_baselines = historical[&quot;merged_baselines&quot;]
+
+            for fid in all_features:
+                text = (project_dir / &quot;spec/features&quot; / f&quot;{fid}.md&quot;).read_bytes().decode(&quot;utf-8&quot;)
+                evidence[fid] = await asyncio.to_thread(
+                    source_pin.allowed_evidence, project, fid, source, feature_text=text,
+                    carried_findings=evidence_carried, root=resolved_root,
+                ) if source else []
+
+                baseline_rec = merged_baselines.get(fid)
+                if baseline_rec:
+                    v_sha = str(baseline_rec.get(&quot;verified_commit&quot;, &quot;&quot;))
+                    if await is_trustworthy_merged_sha(fid, v_sha):
+                        review_baselines[fid] = v_sha
+
+                if fid in scope[&quot;verify&quot;]:
+                    if fid not in review_baselines:
+                        raise ValueError(
+                            f&quot;Scoped target {fid!r} requires a historical passing merged verified SHA baseline&quot;
+                        )
+                    continue
+
+                prior = valid_candidates.get(fid)
+                if not prior or not prior[&quot;basis&quot;] or fid not in review_baselines:
+                    continue
                 tip = await cycle_tip(cycles_by_number[prior[&quot;cycle&quot;]])
-                if tip and tip not in shared_history:
-                    shared_history[tip] = await _shared_at(wt, project, tip)
-                prior_shared = shared_history.get(tip)
-            digest = spec_scope.basis_digest(
-                feature_text=text, contracts_text=current_shared[0], ontology_text=current_shared[1],
-                decisions=decision_blobs[fid], source_commit=source.get(&quot;commit&quot;, &quot;&quot;), evidence=evidence[fid],
+                if not tip:
+                    continue
+                prior_shared = await get_shared(tip)
+                prior_bands = await get_bands(tip)
+                if prior_shared is None or prior_bands is None or fid not in prior_bands:
+                    continue
+                current_digest = spec_scope.basis_digest(
+                    feature_text=text, contracts_text=current_shared[0], ontology_text=current_shared[1],
+                    decisions=decision_blobs[fid], source_commit=source.get(&quot;commit&quot;, &quot;&quot;), evidence=evidence[fid],
+                )
+                prior_shared_digest = (
+                    spec_scope.basis_digest(
+                        feature_text=text, contracts_text=prior_shared[0], ontology_text=prior_shared[1],
+                        decisions=decision_blobs[fid], source_commit=source.get(&quot;commit&quot;, &quot;&quot;), evidence=evidence[fid],
+                    )
+                    if prior.get(&quot;basis&quot;)
+                    else &quot;&quot;
+                )
+                if spec_scope.pass_is_valid(
+                    prior,
+                    current_basis=current_digest,
+                    prior_shared=prior_shared,
+                    current_shared=current_shared,
+                    prior_shared_basis=prior_shared_digest,
+                    allow_shared_change=True,
+                    same_approval=(prior[&quot;outline_approval&quot;] == params.outline_approval),
+                    prior_band=prior_bands[fid],
+                    current_band=bands[fid],
+                ):
+                    valid_passed.append(fid)
+
+            scoped_plan = spec_scope.compute_scoped_cycle_plan(
+                all_features=all_features,
+                verify_map=scope[&quot;verify&quot;],
+                edit_features=set(edit_issues_by_feature),
+                edit_issues_by_feature=edit_issues_by_feature,
+                ac_gap_features=ac_gap_features,
+                carried_findings=history[&quot;carried_findings&quot;],
+                changed_features=changed,
+                answered_map=answered_map,
+                valid_passed=valid_passed,
             )
-            if spec_scope.pass_is_valid(prior, current_basis=digest, prior_shared=prior_shared,
-                                        current_shared=current_shared):
-                valid_passed.append(fid)
-                review_baselines[fid] = prior[&quot;verified_commit&quot;]
+            detail_scope = scoped_plan[&quot;detail_scope&quot;]
+            detail_reasons = scoped_plan[&quot;detail_reasons&quot;]
+            verify_scope = scoped_plan[&quot;verify_scope&quot;]
+            scope_gaps = scoped_plan[&quot;scope_gaps&quot;]
+            carried_findings = []
+            excluded_findings = history[&quot;excluded_findings&quot;] + len(history[&quot;carried_findings&quot;])
+        else:
+            detail_scope, detail_reasons = spec_scope.compute_detail_scope(
+                all_features=all_features, requested=requested_features,
+                detail_done_before=history[&quot;detail_done_before&quot;], carried_findings=history[&quot;carried_findings&quot;],
+                answered_map=answered_map, ac_gap_features=ac_gap_features,
+                has_adjustments=bool(adjustments),
+            )
+            for fid in all_features:
+                text = (project_dir / &quot;spec/features&quot; / f&quot;{fid}.md&quot;).read_bytes().decode(&quot;utf-8&quot;)
+                evidence[fid] = await asyncio.to_thread(
+                    source_pin.allowed_evidence, project, fid, source, feature_text=text,
+                    carried_findings=evidence_carried, root=resolved_root,
+                ) if source else []
+                prior = history[&quot;prior_pass_records&quot;].get(fid)
+                if not prior:
+                    continue
+                prior_shared = None
+                if not prior[&quot;basis&quot;]:
+                    tip = await cycle_tip(cycles_by_number[prior[&quot;cycle&quot;]])
+                    if tip:
+                        prior_shared = await get_shared(tip)
+                digest = spec_scope.basis_digest(
+                    feature_text=text, contracts_text=current_shared[0], ontology_text=current_shared[1],
+                    decisions=decision_blobs[fid], source_commit=source.get(&quot;commit&quot;, &quot;&quot;), evidence=evidence[fid],
+                )
+                if spec_scope.pass_is_valid(prior, current_basis=digest, prior_shared=prior_shared,
+                                            current_shared=current_shared):
+                    valid_passed.append(fid)
+                    review_baselines[fid] = prior[&quot;verified_commit&quot;]
+            verify_scope = spec_scope.compute_verify_scope(
+                all_features=all_features, requested=requested_features, detail_scope=detail_scope,
+                changed_features=changed, carried_findings=history[&quot;carried_findings&quot;], valid_passed=valid_passed,
+            )
+            scope_gaps = {}
+            carried_findings = history[&quot;carried_findings&quot;]
+            excluded_findings = history[&quot;excluded_findings&quot;]
 
         return {
             **history,
+            &quot;carried_findings&quot;: carried_findings,
+            &quot;excluded_findings&quot;: excluded_findings,
             &quot;base_commit&quot;: base_commit,
             &quot;all_features&quot;: all_features,
             &quot;outline_approved&quot;: outline_approved,
             &quot;existing_open_blocking_questions&quot;: _open_blocking_questions_on_disk(project_dir),
             &quot;source&quot;: source,
+            &quot;scope&quot;: scope,
+            &quot;scope_gaps&quot;: scope_gaps,
             &quot;pins&quot;: pins,
             &quot;answered&quot;: answered,
             &quot;adjustments&quot;: adjustments,
@@ -1173,10 +1864,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             &quot;changed_features&quot;: [fid for fid in all_features if fid in changed],
             &quot;detail_scope&quot;: detail_scope,
             &quot;detail_reasons&quot;: detail_reasons,
-            &quot;verify_scope&quot;: spec_scope.compute_verify_scope(
-                all_features=all_features, requested=requested_features, detail_scope=detail_scope,
-                changed_features=changed, carried_findings=history[&quot;carried_findings&quot;], valid_passed=valid_passed,
-            ),
+            &quot;verify_scope&quot;: verify_scope,
             &quot;valid_passed_features&quot;: valid_passed,
             &quot;review_baselines&quot;: review_baselines,
             &quot;feature_decisions&quot;: feature_decisions,

@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_scope.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>c3a51476a2e0b4f0ae690e1adc6e74f3368124c61cb3974768670a6318f8acdb</code></p><pre><code>&quot;&quot;&quot;Pure cycle history, Detail scope and verification basis rules.&quot;&quot;&quot;
+<p>SHA-256 <code>4a648086e6f0d476092c788fb2337f85f9e556545df1febfb6b7d7ac314b6656</code></p><pre><code>&quot;&quot;&quot;Pure cycle history, Detail scope and verification basis rules.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -166,16 +166,107 @@ def basis_digest(*, feature_text: str, contracts_text: str, ontology_text: str,
 
 def pass_is_valid(record: dict, *, current_basis: str,
                   prior_shared: tuple[str, str] | None = None,
-                  current_shared: tuple[str, str] | None = None) -&gt; bool:
+                  current_shared: tuple[str, str] | None = None,
+                  prior_shared_basis: str = &quot;&quot;,
+                  allow_shared_change: bool = False,
+                  same_approval: bool = True,
+                  prior_band: Sequence[int] | None = None,
+                  current_band: Sequence[int] | None = None) -&gt; bool:
     &quot;&quot;&quot;Test a recorded pass; legacy records need comparable (contracts, ontology) text.
 
     Supply prior text from the pass&#x27;s final commit (or its recovered legacy
     spec snapshot). Missing snapshots are not proof of an unchanged contract.
-    Feature edits are checked separately by history replay and verify scope.
+    Under an explicit scoped impact plan (``allow_shared_change=True``), a
+    hashed pass may still be reused when shared contract/ontology text changed
+    if its ``basis`` matches ``prior_shared_basis`` (proving feature text,
+    decisions, source and evidence against the prior shared snapshot) and its
+    REQ band is unchanged. Legacy records without ``basis`` are never upgraded
+    when shared text changed or across outline approvals.
     &quot;&quot;&quot;
+    if prior_band is not None or current_band is not None:
+        if prior_band is None or current_band is None or tuple(prior_band) != tuple(current_band):
+            return False
     if record.get(&quot;basis&quot;):
-        return record[&quot;basis&quot;] == current_basis
+        if record[&quot;basis&quot;] == current_basis:
+            return True
+        if allow_shared_change and prior_shared is not None and current_shared is not None and prior_shared != current_shared:
+            return bool(prior_shared_basis) and record[&quot;basis&quot;] == prior_shared_basis
+        return False
+    if not same_approval:
+        return False
+    if allow_shared_change and prior_shared != current_shared:
+        return False
     return prior_shared is not None and prior_shared == current_shared
+
+
+def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]) -&gt; dict[str, dict[str, dict]]:
+    &quot;&quot;&quot;Replay genuinely passing merged passes across all outline approvals.
+
+    Returns ``valid_candidates`` (invalidated by subsequent failures, unmerged
+    detail changes, or integrated detail-level findings) separately from
+    ``merged_baselines`` (latest passing merged commit record per feature,
+    retained as a historical diff baseline even if a later cycle flagged a
+    detail finding or failed to merge).
+    &quot;&quot;&quot;
+    feature_set = set(all_features)
+    prior = sorted(cycles, key=lambda rec: rec[&quot;cycle&quot;])
+    valid_candidates: dict[str, dict] = {}
+    merged_baselines: dict[str, dict] = {}
+    for rec in prior:
+        for fid in rec[&quot;detail&quot;][&quot;changed_features&quot;]:
+            valid_candidates.pop(fid, None)
+        merged = set(rec[&quot;merged&quot;])
+        for fid, state in rec[&quot;features&quot;].items():
+            if fid not in feature_set:
+                continue
+            if state[&quot;result&quot;] == &quot;pass&quot; and fid in merged:
+                entry = {
+                    &quot;cycle&quot;: rec[&quot;cycle&quot;],
+                    &quot;outline_approval&quot;: rec.get(&quot;outline_approval&quot;, &quot;&quot;),
+                    &quot;basis&quot;: state.get(&quot;basis&quot;, &quot;&quot;),
+                    &quot;base_commit&quot;: rec.get(&quot;base_commit&quot;, &quot;&quot;),
+                    &quot;final_commit&quot;: rec.get(&quot;final_commit&quot;, &quot;&quot;),
+                    &quot;verified_commit&quot;: state.get(&quot;verified_commit&quot;, &quot;&quot;),
+                }
+                valid_candidates[fid] = entry
+                merged_baselines[fid] = entry
+            else:
+                valid_candidates.pop(fid, None)
+        for finding in rec[&quot;integrated&quot;][&quot;findings&quot;]:
+            if finding[&quot;level&quot;] == &quot;detail&quot;:
+                valid_candidates.pop(finding[&quot;feature&quot;], None)
+    return {
+        &quot;valid_candidates&quot;: {fid: valid_candidates[fid] for fid in all_features if fid in valid_candidates},
+        &quot;merged_baselines&quot;: {fid: merged_baselines[fid] for fid in all_features if fid in merged_baselines},
+    }
+
+
+def compute_scoped_cycle_plan(*, all_features: Sequence[str], verify_map: Mapping[str, str],
+                              edit_features: set[str], edit_issues_by_feature: Mapping[str, Sequence[str]],
+                              ac_gap_features: Sequence[str], carried_findings: Sequence[dict],
+                              changed_features: Iterable[str], answered_map: Mapping[str, Sequence[str]],
+                              valid_passed: Iterable[str]) -&gt; dict:
+    &quot;&quot;&quot;Compute bounded Detail/verify scopes and record out-of-scope gaps without launching unrelated features.&quot;&quot;&quot;
+    verify_scope = [fid for fid in all_features if fid in verify_map]
+    verify_set = set(verify_scope)
+    detail_scope = [fid for fid in all_features if fid in edit_features]
+    detail_reasons = {fid: [str(issue) for issue in edit_issues_by_feature[fid]] for fid in detail_scope}
+    valid_set = set(valid_passed)
+    changed_set = set(changed_features)
+    carried_feature_set = {str(item.get(&quot;feature&quot;) or &quot;&quot;) for item in carried_findings if item.get(&quot;feature&quot;)}
+    scope_gaps = {
+        &quot;ac_gaps&quot;: [fid for fid in ac_gap_features if fid not in edit_features],
+        &quot;carried_findings&quot;: [fid for fid in all_features if fid in carried_feature_set and fid not in verify_set],
+        &quot;answered&quot;: [fid for fid in all_features if fid in answered_map and fid not in edit_features],
+        &quot;changed_features&quot;: [fid for fid in all_features if fid in changed_set and fid not in verify_set],
+        &quot;unpassed_features&quot;: [fid for fid in all_features if fid not in verify_set and fid not in valid_set],
+    }
+    return {
+        &quot;detail_scope&quot;: detail_scope,
+        &quot;detail_reasons&quot;: detail_reasons,
+        &quot;verify_scope&quot;: verify_scope,
+        &quot;scope_gaps&quot;: scope_gaps,
+    }
 
 
 def compute_verify_scope(*, all_features: Sequence[str], requested: Iterable[str], detail_scope: Iterable[str],

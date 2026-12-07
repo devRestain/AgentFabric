@@ -20,7 +20,7 @@
 <p>ProductForge의 <strong>명세를 만드는 쪽</strong>은 처음 방식(revision 1)에서 지금 방식(revision 2)으로 다시 짰습니다. 이 페이지는 무엇이 왜 바뀌었는지 남기는 이력입니다. 지금의 동작은 <a class="wikilink" href="flow.html">모드와 흐름</a>, <a class="wikilink" href="spec-loop.html">명세 루프</a>, <a class="wikilink" href="runtime.html">실행 구조</a>에 있습니다.</p>
 <div class="callout callout-status">
 <p class="callout-title">이력 페이지</p>
-<p>지금의 기능별 명세 루프는 소스에 구현되어 있습니다. 과거의 실행 기록은 새 흐름의 증거가 아닙니다(<a class="wikilink" href="status.html">현재 상태</a>).</p>
+<p>지금의 기능별 명세 루프와 범위 지정 실행(<code>focused</code>·<code>micro</code>), 주기별 Discord 스레드는 소스에 구현되어 있고 모의 시험으로 확인했습니다. 실제 모델 창이나 실시간 Discord 전달은 아직 실행하지 않았으며, 과거의 실행 기록은 새 흐름의 증거가 아닙니다(<a class="wikilink" href="status.html">현재 상태</a>).</p>
 </div>
 <h2 id="왜-바꿨나">왜 바꿨나<a class="anchor" href="#왜-바꿨나" aria-label="이 제목 링크">#</a></h2>
 <p>revision 1로 <code>knowledgeos</code> 명세를 만들면서 사용자가 지적한 문제가 출발점이었습니다.</p>
@@ -31,7 +31,7 @@
 </tr></thead><tbody>
 <tr><td>관리자(<code>blacksmith</code>)가 작업을 맡긴 뒤 멈춰 있어, 워크플로나 대화 창이 끝날 때마다 사용자가 &quot;끝났으니 이어 가&quot;라고 입력해야 했습니다.</td><td>워크플로 결과 대기 창의 종료 메모가 <code>blacksmith</code>를 깨웁니다.</td></tr>
 <tr><td>명세 하나가 1,603줄, 요구사항 19개짜리 파일이 되어 읽기 어렵고 모델에게 통째로 주기에도 컸습니다.</td><td>개요, 용어, 기능별 파일로 나눕니다. 새 프로젝트에서는 사람이 읽는 개요에서 공유 계약도 분리합니다.</td></tr>
-<tr><td>가장 어려운 단계를 작성자 한 명이 전체 문서를 놓고 썼습니다. 워크플로를 다섯 번 돌렸고 전체 검토는 두 번 실패했으며, 고칠 때마다 초안부터 다시 시작했습니다.</td><td>기능마다 필요한 상세를 쓰고, GPT가 문제를 찾아 고치면 Sonnet이 본문을 수정하지 않고 판정합니다. 각 단계에는 필요한 파일만 담은 작업 폴더를 주고 그 안에서 일하도록 지시합니다. 다른 기능의 내용이 모델 입력에 섞이지 않게 해 토큰 낭비를 줄이려는 것이지 보안 경계는 아닙니다. 기능 파일이 그대로여도 공유 입력이나 근거가 바뀌면 앞선 통과를 재사용할 수 있는지 다시 판단합니다.</td></tr>
+<tr><td>가장 어려운 단계를 작성자 한 명이 전체 문서를 놓고 썼습니다. 워크플로를 다섯 번 돌렸고 전체 검토는 두 번 실패했으며, 고칠 때마다 초안부터 다시 시작했습니다.</td><td>기능마다 필요한 상세를 쓰고, 범위가 지정된 주기(<code>focused</code>·<code>micro</code>)에서는 <code>blacksmith</code>가 승인된 편집·검증 범위를 고정해 지목된 기능만 최대 4개까지 동시에 돌립니다. 전체 문제 찾기는 생략하고(단일 기능 <code>micro</code>는 개요와 <code>find_fix</code>를 건너뜀), Sonnet이 본문을 수정하지 않고 판정합니다. 각 단계에는 필요한 파일만 담은 작업 폴더를 주고 그 안에서 일하도록 지시합니다. 기능 파일과 공유 입력·근거의 지문(<code>basis</code>)이 같으면 이전 승인에서 통과한 기록도 재사용할 수 있습니다.</td></tr>
 <tr><td>현황 문서를 만드는 코드가 없어 다른 에이전트에게 따로 물어야 했습니다.</td><td><code>STATUS.md</code>를 코드가 기록에서 만듭니다.</td></tr>
 <tr><td>사용자는 의도와 설계에 힘을 쓰고 나머지는 알아서 진행되기를 원했습니다.</td><td>사람의 검토를 개요 단계에 모으고, 이후는 정해진 조건 안에서 자동으로 진행합니다.</td></tr>
 </tbody></table></div>
@@ -49,13 +49,14 @@
 <tr><td>승인된 명세의 변경</td><td>네 가지 경로(0~3)</td><td>명세 변경 없음, 세부 수준, 큰 그림 수준</td></tr>
 <tr><td>명세 PR</td><td>제출 조건 통과 뒤에 엶</td><td>첫 개요부터 초안 PR, 수렴하면 검토 대기</td></tr>
 <tr><td>기다리는 방식</td><td>알림 없는 창을 띄우고 관리자가 거두어 옴</td><td>결과 대기 창의 종료 메모로 깨어남</td></tr>
-<tr><td>알림</td><td>메인 채널 한 곳</td><td>메인 채널과 기능별 스레드</td></tr>
+<tr><td>알림</td><td>메인 채널 한 곳</td><td>메인 채널과 <code>(프로젝트, 주기, 기능)</code>별 새 스레드</td></tr>
 </tbody></table></div>
 <h2 id="바뀌지-않은-것">바뀌지 않은 것<a class="anchor" href="#바뀌지-않은-것" aria-label="이 제목 링크">#</a></h2>
 <ul>
 <li>구현 루프(<code>build_segment</code>), 작업 계획, 구현 역할은 거의 그대로입니다. 깨우기 방식, 알림, 변경 분류가 바뀌었습니다(<a class="wikilink" href="build-loop.html">구현 루프</a>).</li>
 <li>반복과 재시도는 Temporal이 맡고, 모델은 <code>hc</code>의 대화형 새 창에서 일합니다.</li>
-<li>사람 GitHub 계정만 승인하고 병합합니다. 기계 계정은 승인·병합·강제 push를 하지 않습니다.</li>
+<li>제출 조건 검사(<code>gate</code>)와 사람 GitHub 계정의 승인·병합 규칙은 그대로 유지됩니다. 기계 계정은 승인·병합·강제 push를 하지 않습니다.</li>
+<li>명세 주기(<code>SpecCycleWorkflow</code>)와 구현(<code>build_segment</code>) 모두 최대 동시 실행 상한은 4개(<code>max_parallel=4</code>)입니다.</li>
 <li>Claude 모델은 Claude Code에서만 실행합니다.</li>
 </ul>
 <h2 id="지난-기록의-취급">지난 기록의 취급<a class="anchor" href="#지난-기록의-취급" aria-label="이 제목 링크">#</a></h2>
@@ -67,7 +68,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>221c10f558d32975</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>298202747f57959f</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

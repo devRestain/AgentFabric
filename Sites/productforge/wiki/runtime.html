@@ -20,7 +20,7 @@
 <p>ProductForge는 모델 호출, 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. <strong>반복·재시도·대기 이력은 Host Temporal이, 모델 실행은 <code>hc</code>의 대화형 창이, 명세와 사용자의 말은 명세 저장소가, 실행 기록과 알림 대기열은 <code>States/Operations/productforge/</code>가 맡습니다.</strong></p>
 <div class="callout callout-status">
 <p class="callout-title">구현·관찰 범위</p>
-<p>새 기능별 명세 루프는 소스와 모의 시험에 있습니다. 실제 모델 창으로 새 주기를 실행하거나 토큰 사용량과 처리 시간을 재는 일은 <strong>아직 하지 않았습니다</strong>(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송을 따로 확인했지만, 새 루프 실행의 증거는 아닙니다(<a class="repo" href="../source/docs/evidence/2026-12-04-revision2-live-setup.md.html">설치·깨우기 점검 기록</a>).</p>
+<p>새 기능별 명세 루프와 주기별 Discord 스레드는 소스와 모의 시험에 있습니다. 실제 모델 창으로 새 주기를 실행하거나, 새 주기별 스레드 규칙으로 실제 Discord에 알림을 보내고 토큰 사용량·처리 시간을 재는 일은 <strong>아직 하지 않았습니다</strong>(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송(시작 메시지에 스레드 생성·재조회)을 따로 확인했지만, 새 루프나 새 주기별 스레드 동작을 실제 환경에서 검증한 것은 아닙니다(<a class="repo" href="../source/docs/evidence/2026-12-04-revision2-live-setup.md.html">설치·깨우기 점검 기록</a>).</p>
 </div>
 <h2 id="host-temporal과-temporalio-langgraph">Host Temporal과 <code>temporalio-langgraph</code><a class="anchor" href="#host-temporal과-temporalio-langgraph" aria-label="이 제목 링크">#</a></h2>
 <p>ProductForge는 호스트가 제공하는 공유 Temporal 서비스(<code>127.0.0.1:7233</code>)의 전용 네임스페이스 <code>productforge</code>(이력 보존 720시간)와 작업 큐 <code>productforge</code>를 씁니다. 버전은 <a class="repo" href="../source/config/runtime-binding.json.html">실행 환경 고정값</a>에 고정되어 있습니다. 서비스는 평소 꺼 두고 작업할 때 켭니다(<code>productforge-runtime</code> skill).</p>
@@ -71,7 +71,7 @@
 <h2 id="기능-창의-작업-폴더와-동시-실행">기능 창의 작업 폴더와 동시 실행<a class="anchor" href="#기능-창의-작업-폴더와-동시-실행" aria-label="이 제목 링크">#</a></h2>
 <p>Activity는 기능 루프의 단계마다 <code>workspace/&lt;node&gt;_r&lt;n&gt;/</code>를 준비해 그 폴더에서 모델 창을 시작합니다. 폴더에는 기능 파일(<code>work/&lt;fid&gt;.md</code>), 공유 계약·용어와 그 기능에 필요한 자료(<code>ctx/</code>), 지정한 경우 허용된 소스 근거(<code>source/</code>), 결과 폴더(<code>result/</code>)만 둡니다. 지시문은 이 폴더 안에서만 읽고 쓰며 다른 기능, 명세 저장소, Git 이력은 열지 말라고 정합니다. 다른 기능이 모델 입력에 섞이지 않게 해 토큰 낭비를 줄이려는 것이지 보안 경계는 아닙니다. 실행기는 평소 설정과 인증을 그대로 씁니다(<a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">기능 단계</a>).</p>
 <p>결과 파일 외에는 Detail·GPT가 <code>work/&lt;fid&gt;.md</code>만 편집하고 Sonnet은 편집하지 않도록 지시합니다. Activity는 <code>work/</code> 안에 기능 파일만 있는지, 검토 뒤에는 그 파일이 바뀌지 않았는지 확인합니다. 이 검사에 어긋나면 범위 위반(<code>scope_violation</code>)으로 처리합니다. <code>ctx/</code>와 <code>source/</code>는 고치지 말라는 지시가 있지만 편집 여부는 검사하지 않으며, 그 복사본을 명세 저장소에 반영하지 않습니다. Activity는 작성 단계에서 검사에 통과한 기능 파일만 기능 브랜치에 옮겨 커밋합니다.</p>
-<p><strong>동시 실행:</strong> 한 주기에서 동시에 실행하는 기능 자식은 기본 8개(<code>max_parallel</code>)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(<code>max_panes</code>, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 두 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개이며 명세 슬롯을 쓰지 않습니다(<a class="repo" href="../source/config/executors.json.html">실행 설정</a>, <a class="repo" href="../source/src/productforge/provider_slots.py.html">슬롯 관리</a>).</p>
+<p><strong>동시 실행:</strong> 한 주기에서 동시에 실행하는 기능 자식은 기본 4개이자 최대 4개(<code>max_parallel</code>, 이전 이력 재생 시에만 8개 유지)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(<code>max_panes</code>, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 슬롯 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개(최대 4개)이며 명세 슬롯을 쓰지 않습니다(<a class="repo" href="../source/config/executors.json.html">실행 설정</a>, <a class="repo" href="../source/src/productforge/provider_slots.py.html">슬롯 관리</a>, <a class="repo" href="../source/SPEC.md.html">동작 명세</a>).</p>
 <h2 id="역할-배정과-skill-고정">역할 배정과 skill 고정<a class="anchor" href="#역할-배정과-skill-고정" aria-label="이 제목 링크">#</a></h2>
 <p>어떤 역할을 어떤 harness·모델·effort가 맡고 어떤 skill을 쓰는지는 <a class="repo" href="../source/config/executors.json.html">config/executors.json</a> 한 곳에만 있습니다(<a class="repo" href="../source/src/productforge/executors.py.html">executors.py</a>).</p>
 <ul>
@@ -97,7 +97,7 @@
 <tr><td><code>lanes/</code></td><td>System 1 요청 본문 기록</td></tr>
 <tr><td><code>outbox.jsonl</code></td><td>모든 알림의 발송 의도와 결과</td></tr>
 <tr><td><code>notify.json</code></td><td>메인 채널 설정(<code>0600</code>)</td></tr>
-<tr><td><code>notify-threads.json</code></td><td>프로젝트·기능별 스레드 ID(<code>0600</code>)</td></tr>
+<tr><td><code>notify-threads.json</code></td><td>프로젝트·주기·기능별 스레드 ID(<code>0600</code>)</td></tr>
 <tr><td><code>provider-slots/</code></td><td>실행기별 슬롯 기록</td></tr>
 <tr><td><code>source-maps/&lt;project&gt;/&lt;fid&gt;.json</code></td><td>기능별 기준 소스 근거 지도</td></tr>
 <tr><td><code>typesafe.json</code></td><td>System 1 API 키(<code>0600</code>)</td></tr>
@@ -112,17 +112,18 @@
 <th>올라가는 내용</th>
 </tr></thead><tbody>
 <tr><td>메인 채널</td><td>개요 작성, 주기의 기능 작업 착수(상세 작성 생략 포함)·병합·통합 검토·제출 조건·종료와 멈춘 이유, 구현 구간 알림, PR 링크, 보류·재개</td></tr>
-<tr><td>기능 스레드</td><td>기능 루프의 단계 종료, 검토 <code>k/5</code>, 통과·한도 도달·질문·범위 위반</td></tr>
+<tr><td>기능 스레드</td><td>기능 루프의 단계 종료, 검토 횟수와 한도(기본 5회, <code>micro</code>는 1회), 통과·질문·범위 위반</td></tr>
 </tbody></table></div>
 <ul>
-<li><strong>스레드 만들기</strong>: (프로젝트, 기능)마다 하나이고 주기를 넘어 다시 씁니다. 처음에는 메인 채널의 시작 메시지에 스레드를 만듭니다. 같은 호스트에서 첫 발급이 겹치지 않도록 잠그고 ID를 <code>notify-threads.json</code>에 저장합니다.</li>
-<li><strong>새지 않기</strong>: 스레드를 확정하지 못하면 메인 채널로 대신 보내지 않고 실패를 <code>outbox.jsonl</code>에 남깁니다. 같은 식별자로 다시 시도합니다.</li>
+<li><strong>스레드 만들기</strong>: (프로젝트, 주기, 기능)마다 공개 스레드를 하나 만듭니다. 그 주기의 첫 전달 가능한 기능 알림이 올 때 메인 채널에 시작 메시지를 보내고 그 메시지에 스레드를 만듭니다. 같은 호스트에서 첫 발급이 겹치지 않도록 잠그고 ID를 <code>notify-threads.json</code>에 저장합니다.</li>
+<li><strong>같은 주기 재사용·새 주기 분리</strong>: 같은 주기 안에서의 후속 알림과 재시도는 같은 시작 메시지·스레드 식별자로 이어받아 그 스레드를 다시 씁니다. 다음 주기가 시작되면 이전 주기 기록은 그대로 둔 채 새 시작 메시지와 새 스레드를 만듭니다.</li>
+<li><strong>대체 전송(fallback) 없음</strong>: 스레드를 확정하지 못하거나, 주기(<code>cycle</code>)가 없거나 유효하지 않거나, 스레드 매핑 파일을 읽을 수 없으면 메인 채널이나 주기 없는 옛 매핑으로 대신 보내지 않고 실패(<code>not_delivered</code> 또는 <code>unconfigured</code>)를 <code>outbox.jsonl</code>에 남깁니다.</li>
 <li><strong>중복 방지</strong>: 알림마다 고정 ID가 있고, 이미 전달한 ID는 다시 보내지 않습니다.</li>
 <li><strong>관리자 알림</strong>: PR, 보류, 재개는 <code>python -m productforge.notify event</code>가 같은 대기열로 보냅니다.</li>
 <li><strong>시작 알림</strong>: 단계 시작은 대부분 음소거(<code>muted</code>)로 기록만 합니다.</li>
 <li><strong>읽기 전용</strong>: 알림 수신 확인은 사람의 결정이 아니며, Discord로는 아무것도 조작할 수 없습니다.</li>
 </ul>
-<p>실제 스레드 발송에는 설치된 Host 알림 실행본이 스레드 기능을 갖추고, bot에 &quot;Create Public Threads&quot;와 &quot;Send Messages in Threads&quot; 권한이 있어야 합니다. 이 설정은 소유자가 합니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>).</p>
+<p>실제 스레드 발송에는 설치된 Host 알림 실행본이 스레드 기능을 갖추고, bot에 &quot;Create Public Threads&quot;와 &quot;Send Messages in Threads&quot; 권한이 있어야 합니다. 이 설정은 소유자가 합니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>). 이전 설치에서 Host 전송으로 스레드를 만들고 같은 스레드를 다시 찾는 동작을 확인한 적이 있지만, 위의 (프로젝트, 주기, 기능) 단위 스레드 생성·재시도·분리 동작은 <code>tests/test_notify.py</code>와 <code>tests/test_notice_templates.py</code>의 모의 시험까지만 확인했고 실제 Discord에서는 아직 실행하지 않았습니다(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>).</p>
 <h2 id="system-1typesafe-jev-키와-범위">System 1(TypeSafe Jev) 키와 범위<a class="anchor" href="#system-1typesafe-jev-키와-범위" aria-label="이 제목 링크">#</a></h2>
 <p>System 1은 <a class="repo" href="../source/config/executors.json.html">역할별 실행기</a>의 <code>system1</code> 항목으로 고정되어 있고, 승인된 명세의 변경 수준을 제안하는 도구(<a class="repo" href="../source/src/productforge/lanes.py.html">lanes.py</a>)에서만 씁니다. 그래프 안에서 돌지 않고, 게이트를 결정하지 않으며, 대상 프로그램의 출력을 받지 않습니다. 키는 <code>typesafe.json</code>(<code>0600</code>)에만 두고 소유자가 <code>python -m productforge.system_one set-key</code>의 숨김 입력으로 넣습니다(<a class="repo" href="../source/src/productforge/system_one.py.html">system_one.py</a>).</p>
 <h2 id="중단되면-무엇이-살아남는가">중단되면 무엇이 살아남는가<a class="anchor" href="#중단되면-무엇이-살아남는가" aria-label="이 제목 링크">#</a></h2>
@@ -142,7 +143,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="status.html">현재 상태</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>221c10f558d32975</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>298202747f57959f</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
