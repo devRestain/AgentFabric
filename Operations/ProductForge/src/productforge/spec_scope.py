@@ -151,46 +151,49 @@ def compute_detail_scope(*, all_features: Iterable[str], requested: Iterable[str
 
 
 def basis_digest(*, feature_text: str, contracts_text: str, ontology_text: str,
-                 decisions: dict[str, str], source_commit: str, evidence: list[str]) -> str:
-    """Hash exact text, sorted ADR pins and the ordered allowed evidence list."""
-    basis = [feature_text, contracts_text, ontology_text, sorted(decisions.items()), source_commit, evidence]
+                 decisions: Mapping[str, str], source_commit: str, evidence: Iterable[str],
+                 legacy_ordered: bool = False) -> str:
+    """Hash the selected evidence set; only legacy verification uses its old order."""
+    basis = [feature_text, contracts_text, ontology_text, sorted(decisions.items()), source_commit]
+    if legacy_ordered:
+        basis.append(list(evidence))
+    else:
+        # Sorting is only a canonical serialization *after* evidence selection.
+        basis = ["evidence-set-v1", *basis, sorted(frozenset(evidence))]
     framed = json.dumps(basis, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return "sha256:" + sha256(framed).hexdigest()
 
 
-def pass_is_valid(record: dict, *, current_basis: str,
+def pass_is_valid(record: dict, *, feature_text: str, current_shared: tuple[str, str],
+                  decisions: Mapping[str, str], source_commit: str, evidence: Sequence[str],
                   prior_shared: tuple[str, str] | None = None,
-                  current_shared: tuple[str, str] | None = None,
-                  prior_shared_basis: str = "",
-                  allow_shared_change: bool = False,
-                  same_approval: bool = True,
-                  prior_band: Sequence[int] | None = None,
-                  current_band: Sequence[int] | None = None) -> bool:
-    """Test a recorded pass; legacy records need comparable (contracts, ontology) text.
+                  prior_evidence: Sequence[str] | None = None,
+                  allow_shared_change: bool = False) -> bool:
+    """Check an eligible merged pass without treating recency as evidence identity.
 
-    Supply prior text from the pass's final commit (or its recovered legacy
-    spec snapshot). Missing snapshots are not proof of an unchanged contract.
-    Under an explicit scoped impact plan (``allow_shared_change=True``), a
-    hashed pass may still be reused when shared contract/ontology text changed
-    if its ``basis`` matches ``prior_shared_basis`` (proving feature text,
-    decisions, source and evidence against the prior shared snapshot) and its
-    REQ band is unchanged. Legacy records without ``basis`` are never upgraded
-    when shared text changed or across outline approvals.
+    The caller enforces history eligibility, the REQ band and the scoped impact plan. A
+    recovered order is only a candidate: it must describe the same file set
+    and reproduce the exact legacy hash with the other verification inputs.
     """
-    if prior_band is not None or current_band is not None:
-        if prior_band is None or current_band is None or tuple(prior_band) != tuple(current_band):
-            return False
-    if record.get("basis"):
-        if record["basis"] == current_basis:
+    basis = record.get("basis")
+    if not basis:
+        # Keep the pre-basis, no-source full-cycle rule. It cannot prove source evidence.
+        return not allow_shared_change and not source_commit and prior_shared == current_shared
+
+    shared_options = [current_shared]
+    if allow_shared_change and prior_shared is not None and prior_shared != current_shared:
+        shared_options.append(prior_shared)
+    evidence_orders = [evidence]
+    if prior_evidence is not None and prior_evidence != evidence and frozenset(prior_evidence) == frozenset(evidence):
+        evidence_orders.append(prior_evidence)
+    for contracts_text, ontology_text in shared_options:
+        inputs = dict(feature_text=feature_text, contracts_text=contracts_text, ontology_text=ontology_text,
+                      decisions=decisions, source_commit=source_commit)
+        if basis == basis_digest(**inputs, evidence=evidence):
             return True
-        if allow_shared_change and prior_shared is not None and current_shared is not None and prior_shared != current_shared:
-            return bool(prior_shared_basis) and record["basis"] == prior_shared_basis
-        return False
-    if not same_approval:
-        return False
-    if allow_shared_change and prior_shared != current_shared:
-        return False
-    return prior_shared is not None and prior_shared == current_shared
+        if any(basis == basis_digest(**inputs, evidence=order, legacy_ordered=True) for order in evidence_orders):
+            return True
+    return False
 
 
 def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]) -> dict[str, dict[str, dict]]:

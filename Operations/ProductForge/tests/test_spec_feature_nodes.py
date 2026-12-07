@@ -353,6 +353,15 @@ async def test_source_section_and_evidence_only_when_source_is_pinned(
     # `sources` is a subset of what the node was given; a request never widens access.
     assert out["sources"] == ["src/a.py"] and out["evidence_requests"] == ["src/b.py"]
 
+    (ws.root / "source/src/a.py").unlink()
+    # Retrying a completed node cannot adopt its result against a different staged file set.
+    with pytest.raises(ValueError, match="admitted file set"):
+        await nodes.run_feature_find_fix(state, hc=hc, root=root)
+
+    missing = make_state(repo, workflow_id="wf-missing-source", source=source, evidence=["src/missing.py"])
+    with pytest.raises(ValueError, match="admitted file set"):
+        await nodes.run_feature_find_fix(missing, hc=hc, root=root)
+
     plain = make_state(repo, workflow_id="wf-plain")
     hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
                      on_send=writer(root, plain, "find_fix", 1, {**review_issue_result, "sources": [], "evidence_requests": []}, None))
