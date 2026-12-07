@@ -24,14 +24,17 @@ FACT_FIELDS = frozenset({
     "merged", "review", "review_budget", "decision", "stop_reason", "failures", "feature",
 })
 ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed", "stop_reason_label", "link"}
-THREAD_FIELDS = frozenset({"project", "feature"})
+THREAD_FIELDS = frozenset({"project", "cycle", "feature"})
 OPTIONAL_LABELS = frozenset({"stop_reason"})
 # A template line with this prefix is dropped when one of its values is absent or invalid.
 OPTIONAL_PREFIX = "? "
 ELAPSED_FORMS = {"under_minute": frozenset(), "minutes": frozenset({"minutes"}),
                  "hours": frozenset({"hours", "minutes"})}
 EMERGENCY_DEFAULT = "📌 ${project}/${task} 라운드 ${round} · ${status}"
-EMERGENCY_THREAD = {"starter": "📌 ${project}/${feature}", "name": "${project}/${feature}"}
+EMERGENCY_THREAD = {
+    "starter": "📌 ${project}/${feature} 사이클 ${cycle}",
+    "name": "${project} · 사이클 ${cycle} · ${feature}",
+}
 logger = logging.getLogger(__name__)
 
 
@@ -90,7 +93,7 @@ def load_templates(path: Path | None = None) -> dict[str, Any]:
             raise ValueError("thread texts must be non-empty strings")
         template = Template(value)
         if not template.is_valid() or not set(template.get_identifiers()) <= THREAD_FIELDS:
-            raise ValueError(f"thread {key} may use only project and feature")
+            raise ValueError(f"thread {key} may use only project, cycle and feature")
     if len(thread["name"].splitlines()) != 1:
         raise ValueError("thread name must be a single line")
     muted = data["muted"]
@@ -225,21 +228,23 @@ def render(notice: NotifyInput) -> str:
     return render_notice({"title": text, "links": links})
 
 
-def _thread_text(kind: str, project: str, feature: str) -> str:
-    values = {"project": project, "feature": feature}
+def _thread_text(kind: str, project: str, cycle: int, feature: str) -> str:
+    if type(cycle) is not int or cycle < 1:
+        raise ValueError(f"thread {kind} requires a positive integer cycle, got {cycle!r}")
+    values = {"project": project, "cycle": cycle, "feature": feature}
     try:
         return Template(load_templates()["thread"][kind]).substitute(values).strip()
     except Exception as exc:
-        logger.warning("Thread %s template fallback %s/%s: %s", kind, project, feature, exc)
+        logger.warning("Thread %s template fallback %s/%s/%s: %s", kind, project, cycle, feature, exc)
         return Template(EMERGENCY_THREAD[kind]).substitute(values)
 
 
-def render_thread_starter(project: str, feature: str) -> str:
-    """Render the main-channel message a feature thread is created from."""
-    return render_notice({"title": _thread_text("starter", project, feature)})
+def render_thread_starter(project: str, cycle: int, feature: str) -> str:
+    """Render the main-channel message a per-cycle feature thread is created from."""
+    return render_notice({"title": _thread_text("starter", project, cycle, feature)})
 
 
-def render_thread_name(project: str, feature: str) -> str:
-    """Render a feature thread name within the Discord thread name limit."""
-    name = " ".join(_thread_text("name", project, feature).split())
+def render_thread_name(project: str, cycle: int, feature: str) -> str:
+    """Render a per-cycle feature thread name within the Discord thread name limit."""
+    name = " ".join(_thread_text("name", project, cycle, feature).split())
     return name[:ok_notify.MAX_THREAD_NAME_CHARS].rstrip()

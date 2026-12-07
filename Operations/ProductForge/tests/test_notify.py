@@ -286,14 +286,16 @@ def _calls(root: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
 
-def _feature_notice(node: str = "review", *, feature: str = "search", **changes) -> NotifyInput:
+def _feature_notice(node: str = "review", *, feature: str = "search", cycle: int = 1, **changes) -> NotifyInput:
     values = {"phase": "end", "project": "atlas", "thread": feature, "verdict": "pass", **changes}
+    facts = values.pop("facts", {"cycle": cycle, "review": 1, "review_budget": 5})
+    round_num = values.pop("round", 1)
     return NotifyInput(
-        notice_id=f"pf-atlas-cycle-1-f-{feature}:{node}:1:{values['phase']}",
-        workflow_id=f"pf-atlas-cycle-1-f-{feature}",
+        notice_id=f"pf-atlas-cycle-{cycle}-f-{feature}:{node}:{round_num}:{values['phase']}",
+        workflow_id=f"pf-atlas-cycle-{cycle}-f-{feature}",
         node=node,
-        round=1,
-        facts={"cycle": 1, "review": 1, "review_budget": 5},
+        round=round_num,
+        facts=facts,
         **values,
     )
 
@@ -315,26 +317,27 @@ async def test_first_feature_notice_creates_thread_persists_mapping_then_sends(t
     starter, thread, sent = _calls(root)
     assert starter["kind"] == "starter"
     assert starter["args"] == {"--operation": "productforge", "--channel": CHANNEL,
-                               "--idempotency-key": "thread-start:atlas:search"}
-    assert starter["stdin"] == render_thread_starter("atlas", "search")
-    message = str(sum(b"thread-start:atlas:search"))
+                               "--idempotency-key": "thread-start:atlas:1:search"}
+    assert starter["stdin"] == render_thread_starter("atlas", 1, "search")
+    assert "사이클 1" in starter["stdin"]
+    message = str(sum(b"thread-start:atlas:1:search"))
     assert thread["args"] == {"--operation": "productforge", "--channel": CHANNEL,
-                              "--message": message, "--name": "atlas · search"}
+                              "--message": message, "--name": "atlas · 사이클 1 · search"}
     entry = {"thread": "9" + message, "starter": message}
-    assert thread["mapping"] is None and sent["mapping"] == {"atlas/search": entry}
+    assert thread["mapping"] is None and sent["mapping"] == {"atlas/1/search": entry}
     assert sent["args"] == {"--operation": "productforge", "--channel": "9" + message,
                             "--idempotency-key": notice.notice_id}
     assert sent["stdin"] == format_notice_text(notice)
     assert result["outcome"] == "delivered" and result["channel"] == "9" + message
-    assert _threads(root) == {"atlas/search": entry}
+    assert _threads(root) == {"atlas/1/search": entry}
     assert stat.S_IMODE(notify_threads_path(root).stat().st_mode) == 0o600
     assert not list(notify_threads_path(root).parent.glob("*.tmp"))
     assert [(e["kind"], e["notice_id"], e.get("outcome")) for e in _read_outbox(root)] == [
         ("intent", notice.notice_id, None),
-        ("intent", "thread-start:atlas:search", None),
-        ("outcome", "thread-start:atlas:search", "delivered"),
-        ("intent", "thread-create:atlas:search", None),
-        ("outcome", "thread-create:atlas:search", "created"),
+        ("intent", "thread-start:atlas:1:search", None),
+        ("outcome", "thread-start:atlas:1:search", "delivered"),
+        ("intent", "thread-create:atlas:1:search", None),
+        ("outcome", "thread-create:atlas:1:search", "created"),
         ("outcome", notice.notice_id, "delivered"),
     ]
 
@@ -344,16 +347,73 @@ async def test_feature_thread_is_reused_and_features_keep_separate_entries(tmp_p
     root = _fake_host(tmp_path)
     await _send_to_host(root, _feature_notice())
     await _send_to_host(root, _feature_notice("fix"))
-    assert [c["kind"] for c in _calls(root)] == ["starter", "thread", "notice", "notice"]
-    assert _calls(root)[-1]["args"]["--channel"] == _threads(root)["atlas/search"]["thread"]
+    await _send_to_host(root, _feature_notice("review", round=2))
+    assert [c["kind"] for c in _calls(root)] == ["starter", "thread", "notice", "notice", "notice"]
+    assert _calls(root)[-1]["args"]["--channel"] == _threads(root)["atlas/1/search"]["thread"]
 
     results = await asyncio.gather(
         _send_to_host(root, _feature_notice(feature="billing")),
         _send_to_host(root, _feature_notice(feature="export")),
     )
     assert [r["outcome"] for r in results] == ["delivered", "delivered"]
-    assert set(_threads(root)) == {"atlas/search", "atlas/billing", "atlas/export"}
+    assert set(_threads(root)) == {"atlas/1/search", "atlas/1/billing", "atlas/1/export"}
     assert len({entry["thread"] for entry in _threads(root).values()}) == 3
+
+
+@pytest.mark.asyncio
+async def test_next_cycle_same_feature_creates_fresh_thread_and_retains_history(tmp_path: Path) -> None:
+    root = _fake_host(tmp_path)
+    r1 = await _send_to_host(root, _feature_notice(cycle=1))
+    r2 = await _send_to_host(root, _feature_notice(cycle=2))
+    r2_again = await _send_to_host(root, _feature_notice("fix", cycle=2, round=2))
+
+    assert [r["outcome"] for r in (r1, r2, r2_again)] == ["delivered", "delivered", "delivered"]
+    assert [c["kind"] for c in _calls(root)] == ["starter", "thread", "notice", "starter", "thread", "notice", "notice"]
+
+    mapping = _threads(root)
+    assert set(mapping) == {"atlas/1/search", "atlas/2/search"}
+    assert mapping["atlas/1/search"]["thread"] != mapping["atlas/2/search"]["thread"]
+    assert mapping["atlas/1/search"]["starter"] != mapping["atlas/2/search"]["starter"]
+    assert r1["channel"] == mapping["atlas/1/search"]["thread"]
+    assert r2["channel"] == r2_again["channel"] == mapping["atlas/2/search"]["thread"]
+
+    c2_starter, c2_thread = _calls(root)[3], _calls(root)[4]
+    assert c2_starter["args"]["--idempotency-key"] == "thread-start:atlas:2:search"
+    assert c2_starter["stdin"] == render_thread_starter("atlas", 2, "search")
+    assert c2_thread["args"]["--name"] == "atlas · 사이클 2 · search"
+
+    main_cycle = await _send_to_host(
+        root,
+        NotifyInput(
+            notice_id="pf-atlas-cycle-2:cycle_done:2:end",
+            workflow_id="pf-atlas-cycle-2",
+            project="atlas",
+            node="cycle_done",
+            round=2,
+            phase="end",
+            status="continue",
+            verdict="pass",
+            facts={"cycle": 2, "features_passed": 1, "features_exhausted": 0, "merged": 1},
+        ),
+    )
+    assert main_cycle["outcome"] == "delivered" and main_cycle["channel"] == CHANNEL
+    assert set(_threads(root)) == {"atlas/1/search", "atlas/2/search"}
+
+
+@pytest.mark.asyncio
+async def test_stale_unscoped_thread_map_entry_is_retained_and_never_selected(tmp_path: Path) -> None:
+    root = _fake_host(tmp_path)
+    stale = {"atlas/search": {"thread": "999", "starter": "5"}, "other/search": {"thread": "888", "starter": "6"}}
+    notify_threads_path(root).write_text(json.dumps(stale), encoding="utf-8")
+
+    result = await _send_to_host(root, _feature_notice(cycle=1))
+    assert result["outcome"] == "delivered"
+    assert result["channel"] != "999"
+    assert [c["kind"] for c in _calls(root)] == ["starter", "thread", "notice"]
+    mapping = _threads(root)
+    assert mapping["atlas/search"] == stale["atlas/search"]
+    assert mapping["other/search"] == stale["other/search"]
+    assert mapping["atlas/1/search"]["thread"] == result["channel"]
 
 
 @pytest.mark.asyncio
@@ -414,7 +474,7 @@ async def test_unpersisted_mapping_blocks_the_thread_notice(tmp_path: Path, monk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("contents", ["{", "[]", '{"atlas/search": {"starter": "1"}}', "symlink"])
+@pytest.mark.parametrize("contents", ["{", "[]", '{"atlas/1/search": {"starter": "1"}}', "symlink"])
 async def test_unreadable_thread_map_is_left_alone_and_nothing_is_sent(tmp_path: Path, contents) -> None:
     root = _fake_host(tmp_path)
     path = notify_threads_path(root)
@@ -435,6 +495,28 @@ async def test_invalid_thread_identity_sends_nothing(tmp_path: Path, changes) ->
     result = await _send_to_host(root, _feature_notice(**changes))
     assert result["outcome"] == "unconfigured"
     assert _calls(root) == [] and not notify_threads_path(root).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_facts", [
+    {},
+    {"cycle": None},
+    {"cycle": 0},
+    {"cycle": -1},
+    {"cycle": True},
+    {"cycle": "1"},
+    {"cycle": 1.5},
+])
+async def test_missing_or_invalid_cycle_fails_closed_without_fallback(tmp_path: Path, bad_facts) -> None:
+    root = _fake_host(tmp_path)
+    stale = {"atlas/search": {"thread": "999", "starter": "5"}}
+    notify_threads_path(root).write_text(json.dumps(stale), encoding="utf-8")
+
+    # round=2 must never substitute for facts['cycle'].
+    result = await _send_to_host(root, _feature_notice(round=2, facts=bad_facts))
+    assert result["outcome"] == "unconfigured" and "cycle" in result["reason"]
+    assert _calls(root) == []
+    assert _threads(root) == stale
 
 
 @pytest.mark.asyncio
@@ -604,8 +686,8 @@ def _lock_is_free(root: Path) -> bool:
         os.close(fd)
 
 
-def _numbered(feature: str, number: int) -> NotifyInput:
-    notice = _feature_notice(feature=feature)
+def _numbered(feature: str, number: int, cycle: int = 1) -> NotifyInput:
+    notice = _feature_notice(feature=feature, cycle=cycle)
     return dataclasses.replace(notice, notice_id=f"{notice.notice_id}-{number}")
 
 
@@ -617,11 +699,18 @@ async def test_parallel_notices_of_one_feature_create_its_thread_once(tmp_path: 
     assert [r["outcome"] for r in results] == ["delivered"] * 8
     kinds = [row["kind"] for row in _timeline(root) if row["event"] == "start"]
     assert kinds.count("starter") == 1 and kinds.count("thread") == 1 and kinds.count("notice") == 8
-    thread = _threads(root)["atlas/search"]["thread"]
+    thread = _threads(root)["atlas/1/search"]["thread"]
     assert {r["channel"] for r in results} == {thread}
     assert len(_creation_spans(root)) == 2
     assert [e["notice_id"] for e in _read_outbox(root) if e["kind"] == "intent"
-            and e["notice_id"].startswith("thread-")] == ["thread-start:atlas:search", "thread-create:atlas:search"]
+            and e["notice_id"].startswith("thread-")] == ["thread-start:atlas:1:search", "thread-create:atlas:1:search"]
+
+    c2_results = await asyncio.gather(*(_send_to_host(root, _numbered("search", n, cycle=2)) for n in range(4)))
+    assert [r["outcome"] for r in c2_results] == ["delivered"] * 4
+    c2_thread = _threads(root)["atlas/2/search"]["thread"]
+    assert c2_thread != thread and {r["channel"] for r in c2_results} == {c2_thread}
+    kinds = [row["kind"] for row in _timeline(root) if row["event"] == "start"]
+    assert kinds.count("starter") == 2 and kinds.count("thread") == 2 and kinds.count("notice") == 12
     assert _lock_is_free(root)
     assert stat.S_IMODE(pf_notify.thread_lock_path(root).stat().st_mode) == 0o600
 
@@ -633,7 +722,7 @@ async def test_parallel_first_notices_of_different_features_create_threads_one_a
     results = await asyncio.gather(*(_send_to_host(root, _numbered(f, 0)) for f in features))
 
     assert [r["outcome"] for r in results] == ["delivered"] * 4
-    assert set(_threads(root)) == {f"atlas/{f}" for f in features}
+    assert set(_threads(root)) == {f"atlas/1/{f}" for f in features}
     assert len({entry["thread"] for entry in _threads(root).values()}) == 4
     spans = _creation_spans(root)
     assert len(spans) == 8
@@ -677,7 +766,7 @@ async def test_waiter_reuses_the_thread_created_while_it_waited(tmp_path: Path) 
     await asyncio.sleep(0.3)
     assert not pending.done() and _timeline(root) == []
     # Another process finishes creating the thread, then releases the lock.
-    notify_threads_path(root).write_text(json.dumps({"atlas/search": {"thread": "777", "starter": "5"}}), encoding="utf-8")
+    notify_threads_path(root).write_text(json.dumps({"atlas/1/search": {"thread": "777", "starter": "5"}}), encoding="utf-8")
     os.close(holder)
     result = await pending
 
