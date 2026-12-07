@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>tests/test_spec_combined.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>120258a5bcdf96cd1eb87260a8c22f7f102c83034557b8a28257da9b99631350</code></p><pre><code>&quot;&quot;&quot;Combined parent + real child checks (#38/#39/#40).
+<p>SHA-256 <code>dc782044687eccd41575e8dbaf5beec5a281cefca148670cb71ba0341e0da596</code></p><pre><code>&quot;&quot;&quot;Combined parent + real child checks (#38/#39/#40).
 
 The real `SpecCycleWorkflow`, the real `SpecFeatureWorkflow` with the real `spec_feature` graph, the
 real node functions (workspaces, prompts, review pins, copy-back commits, provider slots) and the
@@ -28,7 +28,7 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 import productforge.config as pf_config
-from productforge import gate, specs
+from productforge import gate, source_pin, specs
 from productforge import spec_feature_nodes as nodes
 from productforge import spec_v2_activities as v2act
 from productforge.hc_client import run_interactive_node
@@ -409,12 +409,29 @@ async def test_gate_rejects_an_integrated_review_digest_mismatch_on_real_childre
     assert gate.spec_digest(rig.repo / &quot;demo&quot;) == rig.harness.reviews[0].digest
 
 
-async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_and_runs_one_child(make_rig):
+async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_and_runs_one_child(make_rig, tmp_path):
     features = [&quot;auth&quot;, &quot;search&quot;, &quot;billing&quot;]
     rig = make_rig(features, legacy=False)
+    upstream = tmp_path / &quot;target-source&quot;
+    upstream.mkdir()
+    git(upstream, &quot;init&quot;, &quot;-b&quot;, &quot;main&quot;)
+    git(upstream, &quot;config&quot;, &quot;user.name&quot;, &quot;test&quot;)
+    git(upstream, &quot;config&quot;, &quot;user.email&quot;, &quot;test@example.invalid&quot;)
+    (upstream / &quot;src&quot;).mkdir()
+    a, b = &quot;src/a.py&quot;, &quot;src/b.py&quot;
+    put(upstream, a, &quot;# a\n&quot;)
+    put(upstream, b, &quot;# b\n&quot;)
+    commit(upstream, a, b)
+    source = {&quot;repo&quot;: str(upstream), &quot;commit&quot;: git(upstream, &quot;rev-parse&quot;, &quot;HEAD&quot;), &quot;paths&quot;: [&quot;src&quot;]}
+    for fid in (&quot;search&quot;, &quot;billing&quot;):
+        source_pin.update_source_map(&quot;demo&quot;, fid, source, [a, b], updated_by=&quot;first&quot;, root=tmp_path)
+
     async with rig.harness.worker():
-        first = await rig.harness.cycle(1)
+        first = await rig.harness.cycle(1, source=source)
         assert first[&quot;merged&quot;] == features and first[&quot;decision&quot;] == &quot;converged&quot;
+        for fid in (&quot;search&quot;, &quot;billing&quot;):
+            reordered = source_pin.update_source_map(&quot;demo&quot;, fid, source, [b], updated_by=&quot;review&quot;, root=tmp_path)
+            assert reordered[&quot;paths&quot;] == [b, a]
 
         shared = &quot;demo/spec/contracts.md&quot;
         put(
@@ -447,7 +464,7 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
             ],
             &quot;verify&quot;: {&quot;auth&quot;: &quot;공유 계약 변경 반영 확인&quot;},
         }
-        second = await rig.harness.cycle(2, outline_approval=&quot;D-4&quot;, scope=scope)
+        second = await rig.harness.cycle(2, outline_approval=&quot;D-4&quot;, scope=scope, source=source)
 
     assert set(second[&quot;features&quot;]) == {&quot;auth&quot;}
     assert rig.sends(&quot;feature_review&quot;) == {&quot;auth&quot;}
