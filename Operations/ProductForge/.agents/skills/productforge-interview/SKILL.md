@@ -69,8 +69,10 @@ git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
 ```
 
 Omit `--pr-url` when `PR_STATE=none`. Commits outside `<project>/spec/` do not
-invalidate a `spec/` digest review. After step 5, re-derive mode with
-`python -m productforge.modes` (`productforge-mode` §1).
+invalidate a `spec/` digest review. Commit all owner records **before** pinning
+`base_commit` and verifying no intervening spec change for any workflow run.
+After step 5, re-derive mode with `python -m productforge.modes`
+(`productforge-mode` §1).
 
 ## 2. Intake conversation (`INTAKE` → `<project>/brief.md`)
 
@@ -175,17 +177,23 @@ Rules:
   the queued `adjust` `D-<n>.md` at the workflow boundary right before launching
   the next `SpecCycleWorkflow`.
 
-3. Run §1's validate → commit → STATUS → re-derive sequence, then route:
+3. Run §1's validate → commit → STATUS → re-derive sequence, prepare the
+   plan (`productforge-spec` §1: tiny proposal shown once, reporting excluded
+   unrelated findings without a parallel ledger; no repeat if that exact
+   execution was already explicitly approved), then route:
    - `outline_revise` (`draft`) → stay in `OUTLINE_REVIEW` and continue the
      conversation.
    - `outline_revise` (`confirmed`) → propose `SpecOutlineWorkflow`
-     (`productforge-spec`) and wait for one-line owner confirmation.
-   - `outline_approve` (`confirmed`) → hand off to `productforge-spec` to start
-     Cycle 1 (`SpecCycleWorkflow`; if the owner's approval message did not also
-     confirm starting Cycle 1, get one-line confirmation first).
-   - `adjust` (`queued`) → propose `SpecCycleWorkflow` (`productforge-spec`; for
-     a detail-level change on an approved spec, restrict to affected `features`)
-     or carry it into the next cycle.
+     (`productforge-spec`, scoped with ≥1 edit on existing files, or clearly
+     noticed full mode for first outline or structural additions/full changes).
+   - `outline_approve` (`confirmed`) → hand off to `productforge-spec`
+     (first Detail of a new/undetailed project may use explicitly authorized
+     full mode; outline-revision/scoped follow-ups use their own narrow cycle
+     scope, never assuming all). Get one-line confirmation if the approval did
+     not already explicitly approve that execution.
+   - `adjust` (`queued`) → propose bounded `SpecCycleWorkflow`
+     (`productforge-spec`: `micro` or `focused` with `features: []`, never
+     widening without owner approval).
 
 ## 4. Blocking-question interview (`INTERVIEW` → `questions/Q-<n>.md` + `decisions/ADR-<n>.md`)
 

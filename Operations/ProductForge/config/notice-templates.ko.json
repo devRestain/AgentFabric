@@ -123,8 +123,8 @@
     "resume.end": "▶️ ${project} 프로젝트 재개\n└ ${summary}"
   },
   "thread": {
-    "starter": "🧵 ${project}/${feature} 기능 스레드\n이 기능의 검증 진행 알림은 이 메시지의 스레드에 올라옵니다.",
-    "name": "${project} · ${feature}"
+    "starter": "🧵 ${project}/${feature} 사이클 ${cycle} 기능 스레드\n사이클 ${cycle}의 이 기능 검증 진행 알림은 이 메시지의 스레드에 올라옵니다.",
+    "name": "${project} · 사이클 ${cycle} · ${feature}"
   },
   "progress": {
     "done": "▰",

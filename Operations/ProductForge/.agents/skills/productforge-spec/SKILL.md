@@ -37,16 +37,46 @@ Derive the mode through `productforge-mode`; never infer it from chat.
 | INTAKE / `intake_or_outline`, with a committed `brief.md` (intake summary, or issue URL plus verbatim body) | Outline | required |
 | OUTLINE_REVIEW / `outline_round`: a confirmed, unapplied `outline_revise` | Outline | required |
 | CYCLE / `cycle`, right after the owner's `outline_approve` | Cycle | the approval words are the confirmation |
-| CYCLE / `cycle`, wake after a `continue` decision | Cycle | none (section 7) |
+| CYCLE / `cycle`, wake after a `continue` decision (legacy/full only) | Cycle | none (section 7) |
 | CYCLE / `cycle`, entered from a new proposal or from HALTED | Cycle | required |
 | READY / `mark_ready` | none; section 8 | none |
 
 Every other result runs nothing here. OUTLINE_REVIEW / `outline_review` and
 INTERVIEW are owner conversations (`productforge-interview`). HALTED reports
 and waits. On an approved spec, `productforge-mode` classifies the request
-first: detail-level becomes a queued `adjust` and a cycle, outline-level an
-`outline_revise` and an Outline round, no spec change goes to
-`productforge-build`.
+first: detail-level becomes a queued `adjust` and a scoped cycle (`micro` or
+`focused`), outline-level an `outline_revise` and a scoped Outline round (or
+explicitly authorized full workflow with clear notice), and no spec change goes
+to `productforge-build`.
+
+### Plan, propose once, and select mode
+
+1. Plan from latest recorded findings (`cycles/C-<n>.md`, `questions/`,
+   `decisions/`), the owner request, and exact spec state (`$P/spec/**`).
+2. Show a **tiny proposal once** listing `issue → exact edit hunk (existing
+   spec/...md, 1-based start–inclusive end) / REQ / AC`, dependent verify-only
+   features (`verify`) with reasons, and excluded unrelated findings (report
+   only, not a parallel ledger). Do not repeat if the owner already explicitly
+   approved that exact execution.
+3. Choose the execution mode (`SPEC.md` §5):
+   - **`micro`:** single existing feature; skips Outline and `find_fix`; runs
+     targeted edit + targeted independent review + structural checks; `verify`
+     contains that same single feature.
+   - **`focused`:** targeted edits on existing files (`edits`) and/or
+     read-only checks (`verify`, which includes edited targets for cycles plus
+     dependent features; `focused` verify-only is valid for cycles; Outline
+     requires ≥1 edit). Out-of-scope features run no feature loops, no
+     separate full issue hunt runs, and unchanged verified evidence is reused
+     where still valid. After `outline_approve` on an outline revision or scoped
+     outline, build a narrow cycle scope (never assume all).
+   - **Full (`scope` omitted):** permitted **only** with explicit owner
+     authorization and clear notice — for the **first** outline or **first**
+     Detail of a new/undetailed project (existing skeleton behavior), or for
+     structural additions (new files/features, REQ bands) and full redesigns.
+   - **Bounded scoped execution:** scoped runs (`micro`/`focused`) are bounded
+     within one run (no auto-continuation). Only runs eligible for readiness
+     call an integrated reviewer; other runs still report the mechanical gate
+     and stay draft. Never widen or silently fall back.
 
 One project, one workflow at a time. Reconcile running ProductForge workflows
 through `productforge-runtime` before admitting another, and ensure exactly one
@@ -59,9 +89,20 @@ worker there.
 2. If the project's PR is ready for review (not draft), return it to draft
    (`spec-git` step 4) before any new revision.
 3. Write any held directions (section 5), then validate, regenerate STATUS and
-   commit records (`spec-git` step 2).
+   commit records (`spec-git` step 2) **first**.
 4. Require `$PW` clean on branch `<project>`. Workflows start from committed
    state only.
+5. **Pin `base_commit` after owner record commits and verify no intervening spec
+   change:**
+
+```sh
+BASE_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
+```
+
+   Read the pinned Markdown at `BASE_COMMIT` to confirm every `edits` entry's
+   exact 1-based `start` and inclusive `end` lines, and verify that `$P/spec`
+   has not changed since the owner approved the proposal. If an intervening spec
+   change occurred, stop and re-plan/re-confirm instead of dispatching.
 
 ## 3. Prepare the input
 
@@ -80,37 +121,57 @@ owner's explicit authorization, kept verbatim in a failed or lost run's
 directory, releases it and permits the number above every retained run; never
 do this to evade a failure or a spent budget.
 
-Retain the exact JSON as `<run directory>/prompts/workflow-input.json` before
-dispatch and reuse it unchanged on resume. Serialize real JSON with absolute
-paths and add no fields. The types are `SpecOutlineInput` and `SpecCycleInput`
-in `src/productforge/models.py`.
+Retain the exact JSON as `<run directory>/prompts/workflow-input.json` for that
+run (reconcile/resume); distinct runs build fresh pinned inputs. Serialize real
+JSON with absolute paths and add no fields. The types are `SpecOutlineInput`
+and `SpecCycleInput` in `src/productforge/models.py`.
 
 ```json
-{"project":"atlas","worktree":"<$PW>","round":2,"directions":["D-4"],"brief":"","source":{}}
+{"project":"atlas","worktree":"<$PW>","round":2,"directions":["D-4"],"brief":"","source":{},"scope":{"mode":"focused","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/contracts.md","start":12,"end":20,"issue":"Clarify token expiry rule"}],"verify":{}}}
 ```
 
 - `directions`: every `outline_revise` with status `confirmed`, in numeric
   order; `[]` for a first outline without one. Never a `draft`.
 - `brief`: `""` uses `<worktree>/<project>/brief.md`. Set an absolute path only
   for another retained brief source.
+- `scope` (Outline): for `focused` Outline edits (requires ≥1 edit on existing
+  files), Outline touches only planned text. Omit `scope` only for an
+  explicitly authorized first outline of a new project or structural
+  additions/full changes (noticed clearly).
 
 ```json
-{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":1,"outline_approval":"D-5","adjustments":[],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":8,"cycle_budget":3,"source":{}}
+{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":2,"outline_approval":"D-5","adjustments":[],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":4,"cycle_budget":3,"source":{},"scope":{"mode":"focused","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/features/auth.md","start":15,"end":28,"issue":"Clarify token expiry rule"}],"verify":{"auth":"Edited target","session":"Read-only check against updated auth token contract"}}}
+```
+
+Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature as `edits`):
+
+```json
+{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":2,"outline_approval":"D-5","adjustments":["D-6"],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":1,"cycle_budget":3,"source":{},"scope":{"mode":"micro","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/features/auth.md","start":15,"end":28,"issue":"Fix AC-3-1 timeout wording"}],"verify":{"auth":"Verify single micro target"}}}
 ```
 
 - `outline_approval`: `outline_approval` from the mode output.
-- `adjustments`: `queued_adjustments` from the mode output.
-- `features`: `[]` normally (no explicit restriction). For a confirmed
-  detail-level change, list the feature IDs mapped by REQ band and keep the
-  list for continuations. It narrows Detail and the unpassed subset of
-  verification, not mandatory verification of changed/carried features.
+- `adjustments`: queued adjust IDs from the mode output. For scoped runs,
+  include only directions fully covered by the approved plan, not unrelated
+  queue entries. If a direction mixes unrelated changes, confirm a scope for
+  the entire direction or leave it queued.
+- `scope` (Cycle): required for `focused` and `micro` runs (`SPEC.md` §5):
+  `edits` use 1-based inclusive ranges on existing `spec/...md` files at
+  `base_commit`, and `verify` includes edited targets plus any read-only
+  dependent features (`focused` verify-only with `edits: []` is valid; `micro`
+  targets one feature with `verify` containing that same feature). Require a
+  prior passing merged SHA for each scoped target. Stop if it is missing;
+  do not switch to full mode without authorization. Omit `scope` only with
+  explicit authorization for initial verification or full structure changes.
+- `features`: leave `[]` whenever `scope` is supplied.
+- `max_parallel`: max **4** for spec cycles (lower, e.g., `1`, for single-feature
+  / `micro`), matching BUILD's existing admission upper bound of 4.
 - The budgets, issue cap and child concurrency shown are defaults; change
   them only on the owner's explicit words retained in the run directory.
   `issue_cap` never drops a high. Budget extensions use `adjust` (§7).
 - `source` (both workflows): if the brief specifies a source baseline,
   confirm its repository, exact commit and allowed paths with the owner and
-  pass `{repo, commit, paths}`. Carry the confirmed pin into automatic
-  continuations. Without an agreed baseline omit `source` or pass `{}`;
+  pass `{repo, commit, paths}`. Carry the confirmed pin into a follow-up run
+  when applicable. Without an agreed baseline omit `source` or pass `{}`;
   do not substitute a mutable checkout or guess a new revision. Example from
   #38 (`knowledgeos`, not a default):
 
@@ -218,8 +279,18 @@ returned commit in its history, and
 "$PY" -m productforge.specs check "$P"
 ```
 
-Missing, malformed or contradictory evidence is unknown: no push, no
-continuation. Never repair a record or a result by hand.
+Independently verify changed scope with Git against the pinned `BASE_COMMIT`
+(and check that out-of-scope and `verify`-only files were not edited):
+
+```sh
+FINAL_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
+git -C "$PW" diff --stat "$BASE_COMMIT".."$FINAL_COMMIT"
+git -C "$PW" diff -U0 "$BASE_COMMIT".."$FINAL_COMMIT" -- "$PROJECT/spec"
+```
+
+Missing, malformed, out-of-scope or contradictory evidence is unknown: no push,
+no continuation, and **never** widen scope or silently fall back to the full
+workflow. Never repair a record or a result by hand.
 
 ## 7. Act on the outcome
 
@@ -251,12 +322,13 @@ verdict, gate failures, questions and kept task branches.
 
 | decision / stop_reason | Action |
 |---|---|
-| `continue` | If the derived mode is CYCLE and the owner has not asked to stop or park, start cycle `n+1` now without asking (sections 2–5) and say so in one line. |
-| `converged` | If the derived mode is READY, section 8. If a newer queued `adjust` makes it CYCLE, leave the PR draft and propose the next cycle. |
-| `stop` / `outline` | OUTLINE_REVIEW: report outline-level findings and proposals; wait for the owner's directions or approval. |
+| `continue` | **Legacy/full runs only** (scoped runs never auto-continue): if derived mode is CYCLE and the owner has not asked to stop or park, start cycle `n+1` now without asking (sections 2–5) and say so in one line. |
+| `converged` | If derived mode is READY, section 8 for human PR approval. If a queued `adjust` makes it CYCLE, leave the PR draft and propose the next scoped cycle. |
+| `stop` / non-review-ready scoped run | Scoped results that are not review-ready stay draft and stop (no integrated model review, no auto-continuation). Report findings, excluded items, and kept branches; wait for owner direction without widening. |
+| `stop` / `outline` | OUTLINE_REVIEW: report outline-level findings and proposals; wait for owner directions or approval. Never widen scope on failure. |
 | `stop` / `question` | INTERVIEW: load `productforge-interview` with the recorded Q IDs. |
-| `stop` / `no_progress` or `cycle_budget` | HALTED: report findings and kept branches; wait for `adjust`, `outline_revise`, a budget extension or `park`. |
-| `stop` / `error` | HALTED: report the error evidence; no retry without owner direction. |
+| `stop` / `no_progress` or `cycle_budget` | HALTED: report findings and kept branches; wait for `adjust`, `outline_revise`, a budget extension or `park`. Never widen or silently fall back to the full workflow. |
+| `stop` / `error` | HALTED: report the error evidence; no retry and no widening without owner direction. |
 
 A budget extension is the owner's explicit words: record them as a queued
 `adjust` direction whose directive states the extension, and commit it. The

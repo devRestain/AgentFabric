@@ -15,6 +15,14 @@ result. Do not run Git or edit the spec. Follow the mode named by the prompt:
   REQ band, and non-empty AC/Verify). Do not add new medium/low findings on
   unchanged text. Report a pre-existing gate or shared-contract break as
   `high` with `kind: preexisting_high`.
+- **Scoped diff (`focused` / `micro`):** no new issue hunt on unchanged text.
+  Verify every approved plan item in `ctx/scope.json` even when `ctx/review.diff`
+  is empty, check changed hunks for regressions, verify any stated shared
+  dependency / verification reason against `ctx/contracts.md` and
+  `ctx/ontology.md`, and check whole-file gate format (markers, REQ band,
+  non-empty AC/Verify). Report outside-scope blockers only (never expect edits
+  outside admitted ranges); in review-only or `micro` runs, no follow-up `fix`
+  runs and failures never broaden scope.
 
 `pass` requires no remaining high or medium findings; low (including
 readability) never causes failure by itself. For actionable findings give the
