@@ -41,11 +41,13 @@ workflow wake panes, and reporting verified state.
   worker runs in a fresh interactive pane with only the skills its role binds;
   never change an assignment or skill binding yourself.
   - Outline & Detail writer (`spec_draft_full`): Antigravity, Gemini 4 Neon xhigh
-    (Outline writes `spec/index.md`, `spec/contracts.md` or the legacy index
-    section, `spec/ontology.md`, REQ bands and skeletons; Detail works on one
-    feature, only where required)
-  - Feature fixer (`spec_feature_fixer`): pi, GPT-6.2 Sol high (finds and fixes
-    issues in one call, then fixes only open Sonnet findings)
+    (Outline writes/revises `spec/index.md`, `spec/contracts.md` or the legacy
+    index section, `spec/ontology.md`, REQ bands and skeletons — touching only
+    planned text when scoped; Detail works only on in-scope features, applying
+    only planned edits and intended carried findings/requirements)
+  - Feature fixer (`spec_feature_fixer`): pi, GPT-6.2 Sol high (handles only
+    open/supported findings within scope; no separate full issue hunt in scoped
+    cycles; `micro` skips `find_fix`)
   - Feature reviewer (`spec_issue_review`): Claude Code, Sonnet 5.5 high
     (independently verifies a feature snapshot without editing it)
   - Integrated reviewer (`spec_macro_review`): Claude Code, Opus 5.5 high
@@ -114,17 +116,47 @@ Classify every owner input with the router table:
 | BUILD | Verified `Specs@<sha>` + explicit request | Propose/run `build_segment` via `productforge-build` |
 | Park / resume | Owner reprioritizes or switches projects | Project switching (`productforge-mode`, `SPEC.md` §11) |
 
-- **One-line classification & confirmation:** state the classified class and
-  observed basis (plus derived mode when starting or resuming) in **one short
-  Korean line** before acting. Every class that starts a workflow run is
-  proposed and confirmed by the owner in one line, **except** wake-driven
-  automatic cycle continuation (`decision: continue`).
+- **One-line classification & tiny scoped proposal:** state the classified class
+  and observed basis (plus derived mode when starting or resuming) in **one
+  short Korean line** before acting. When planning a workflow run, plan from
+  latest recorded findings, owner request, and exact spec state:
+  - List each `issue → exact edit hunk (spec/...md, 1-based start–inclusive end)
+    / REQ / AC`, dependent verify-only features (`verify`) with reasons, and
+    excluded unrelated findings.
+  - Show the tiny proposal **once** and wait for one-line owner confirmation; do
+    **not** repeat the proposal or confirmation prompt if the owner already
+    explicitly approved that exact same execution (same mode, scope, edits, and
+    pinned spec state). Wake-driven automatic cycle continuation
+    (`decision: continue`) keeps the exact retained scope without asking.
+  - Commit owner records (`D-<n>.md`, `Q-<n>.md`, `ADR-<n>.md`, `STATUS.md`)
+    **first**, then pin `base_commit` (40-hex) from the committed Markdown,
+    verify no intervening spec change, and retain the exact workflow input JSON
+    before starting.
+  - **Scope API contract & anti-widening:** pass `scope` as
+    `{mode:"focused"|"micro", base_commit:40hex, edits:[{path:"spec/...md", start:1-based, end:inclusive, issue:text}], verify:{fid:reason}}`
+    with line ranges from pinned Markdown. Never run feature loops for
+    out-of-scope features, never widen scope or silently fall back to the old
+    full workflow on failures or continuation, and independently verify the
+    actual diff against `base_commit` with Git after completion.
+  - **Mode rules & parallelism cap:** `micro` is single-feature, skips Outline
+    and `find_fix`, and runs edit + targeted independent review + structural
+    checks (integrated review and readiness gate stay when proposing
+    readiness). Outline touches only planned text when scoped, and
+    `outline_approve` follow-ups use their own narrow cycle scope (never assume
+    all), carrying only findings/requirements intended by the approved scope,
+    reusing unchanged verified evidence where still valid, running no separate
+    full issue hunt, and requiring the exact-digest readiness gate and human PR
+    approval. Explicitly authorized full structure changes use the old full
+    workflow and must be clearly noticed. Both spec and BUILD `max_parallel`
+    cap at **4** (lower, e.g., `1`, for single-feature / single-task runs).
 - **Approved-spec change levels:** classify requests on a merged spec with
   `python -m productforge.lanes` assist into three levels confirmed in one line:
-  *No spec change* (BUILD citing existing ACs), *Detail-level* (queue `adjust` +
-  `SpecCycleWorkflow` on affected features), or *Outline-level* (`outline_revise`
-  + `SpecOutlineWorkflow` → outline review → cycles). Any spec change requires
-  fresh human GitHub approval before BUILD at the new pin.
+  *No spec change* (BUILD citing existing ACs, `max_parallel: 1`),
+  *Detail-level* (queue `adjust` + `SpecCycleWorkflow` using `micro` or
+  `focused` `scope`), or *Outline-level* (`outline_revise` + `SpecOutlineWorkflow`
+  touching only planned text, or the explicitly authorized full workflow with
+  clear notice → outline review → narrow follow-up cycles). Any spec change
+  requires fresh human GitHub approval before BUILD at the new pin.
 - **Spec readiness gate (5 conditions, `SPEC.md` §6):** mark a draft spec PR
   ready for review only when all five hold: (1) no open blocking question;
   (2) every `REQ-<n>` has `AC-<n>-<m>` with command-checkable or observable

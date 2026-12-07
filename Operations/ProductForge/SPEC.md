@@ -22,10 +22,10 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 
 | Role | Executor | Revision 2 responsibility |
 |---|---|---|
-| Manager | Hermes profile `blacksmith`, GPT-6.2 Sol high (unchanged model) | Owner's adapter and router. Holds every owner conversation (optional intake, outline review, adjustments, blocking-question interviews, park/resume). Classifies any input, proposes entering a round, starts registered workflows and reports. Writes only records of the owner's words (`brief.md`, directions, question answers/ADRs). Never writes spec text, product code or approvals; never runs loops. |
-| Outline writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes the index, shared contracts, ontology, REQ bands and feature skeletons. |
-| Detail writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes detail for one feature in its child workflow. Later Detail addresses carried findings, answered questions/ADRs and queued adjustments; AC/Verify gaps are secondary. |
-| Feature fixer (`spec_feature_fixer`) | pi, GPT-6.2 Sol high | Finds issues once and fixes supported ones in the same call; later fixes only open review findings. |
+| Manager | Hermes profile `blacksmith`, GPT-6.2 Sol high (unchanged model) | Owner's adapter and router. Holds every owner conversation (optional intake, outline review, adjustments, blocking-question interviews, park/resume). Plans scoped runs from latest recorded findings, owner request and exact spec state (tiny proposal shown once, no repeat if same execution was already explicitly approved); commits owner records before pinning `base_commit` and checking no intervening spec change; retains exact workflow input; never widens or silently falls back; independently verifies scope with Git. Writes only records of the owner's words (`brief.md`, directions, question answers/ADRs). Never writes spec text, product code or approvals; never runs loops. |
+| Outline writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes or revises the index, shared contracts, ontology, REQ bands and feature skeletons. Under a scoped plan, touches only the planned text; full structure changes require explicit owner authorization and clear notice. |
+| Detail writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes detail for one feature in its child workflow. Under `focused` or outline-approval follow-up scope, applies only planned edits and carried findings/requirements intended by the approved scope; in `micro` mode, applies only the targeted single-feature edit. |
+| Feature fixer (`spec_feature_fixer`) | pi, GPT-6.2 Sol high | Fixes only supported/open findings within scope (no separate full issue hunt in scoped cycles; `micro` skips `find_fix`). In the explicitly authorized old full workflow, finds issues once and fixes supported ones, then handles open review findings. |
 | Feature reviewer (`spec_issue_review`) | Claude Code, Sonnet 5.5 high | Independently judges a feature snapshot without editing it; a failed review within budget routes to the fixer. |
 | Integrated reviewer (`spec_macro_review`) | Claude Code, Opus 5.5 high | Checks pinned owner intent and cross-feature conflicts at the exact merged `spec/` digest. |
 | Implementers (`build_light`, `build_standard`, `build_complex`) | light: Antigravity Gemini 4 Hydrogen high; standard: Antigravity Neon medium or pi GPT-6.2 Sol high; complex: Antigravity Neon xhigh or pi GPT-6.2 Sol xhigh | Unchanged: implement assigned tasks in their own worktrees; `build_standard` also resolves integration conflicts. |
@@ -75,14 +75,20 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 1. **Intake (optional):** only when the idea is immature or lacks a reference; `blacksmith` writes
    `<project>/brief.md`. A sufficient source (e.g. a clear GitHub issue) goes straight to Outline.
 2. **Outline:** `SpecOutlineWorkflow` writes/revises the L0-level skeleton and runs a mechanical
-   check only (no model review), reporting per-directive application. On wake, `blacksmith` pushes
-   `<project>`, opens/updates the draft PR and reports the summary and draft PR link.
+   check only (no model review), reporting per-directive application. Under a scoped plan, Outline
+   touches **only planned text**; full structure changes require explicit owner authorization and
+   clear notice via the old full workflow. On wake, `blacksmith` pushes `<project>`, opens/updates
+   the draft PR, independently checks scope with Git, and reports the summary and draft PR link.
 3. **Outline review (human, unlimited):** owner reads `spec/` directly and gives `outline_revise`
-   (next Outline round) or `outline_approve` (fixes intent/design, starts Cycle 1) via `blacksmith`.
+   (next Outline round) or `outline_approve` (fixes intent/design, starts Cycle 1 with its own
+   narrow cycle scope rather than assuming all features) via `blacksmith`.
 4. **Cycle n & automatic continuation:** `SpecCycleWorkflow` prepares parallel feature children
-   (Detail only where needed), merges exact verified commits, then runs Opus review, gate, cycle
-   record and `STATUS.md` (§5). After each cycle `blacksmith` auto-starts the next cycle without
-   asking unless a stop condition holds (§5); owner adjustments queue at any time for the next Detail.
+   (within approved `scope`, skipping out-of-scope features and reusing unchanged verified evidence
+   where still valid), merges exact verified commits, then runs Opus review, gate, cycle
+   record and `STATUS.md` (§5). After each cycle `blacksmith` verifies changed scope with Git and
+   auto-starts the next cycle with the same retained scope without asking unless a stop condition
+   holds (§5); never widen scope on failures or continuation. Owner adjustments queue at any time
+   for the next scoped run.
 5. **Converged, PENDING & BUILD:** on convergence (§6), `blacksmith` marks the draft PR ready for
    review and waits in `PENDING` until the human approves and merges (`APPROVED`). An explicit owner
    build request then runs `build_segment` against `Specs@<sha>`; a spec defect found in BUILD
@@ -129,10 +135,18 @@ Transitions happen at safe boundaries: running workflows finish before `INTERVIE
 | BUILD | Approved `Specs@<sha>` + explicit request | Existing `build_segment` flow |
 | Park / resume | Owner reprioritizes projects | Project switching (§11) |
 
-State the class and basis in one line. Every class that starts a run is proposed and confirmed by
-the owner, except wake-driven continuation already agreed to (automatic cycles). `blacksmith`'s
-growth area is classification accuracy, conversation quality and stop/propose judgment via
-tracked-skill PRs; workflows and the Outline own graph topology and parallel partition.
+State the class and basis in one line. Every class that starts a run is planned by `blacksmith`
+using the latest recorded findings, the owner request and exact spec state, shown as a **tiny
+proposal once** listing `issue → exact edit hunk / REQ / AC`, dependent verify-only features with
+reasons (`verify`), and excluded unrelated findings. Do not repeat the proposal if the owner has
+already explicitly approved that exact same execution. Retain the exact workflow input JSON, commit
+owner records first, then pin `base_commit` (40-hex) from the committed Markdown and verify no
+intervening spec change before starting. Never expand scope or silently fall back to the old full
+workflow, and independently verify the resulting changes with Git after completion. Wake-driven
+automatic cycle continuation (`decision: continue`) keeps the exact approved scope without asking
+or widening. `blacksmith`'s growth area is classification accuracy, conversation quality and
+stop/propose judgment via tracked-skill PRs; workflows and the Outline own graph topology and
+parallel partition.
 
 ### Approved-spec change levels
 
@@ -141,9 +155,9 @@ three levels the owner confirms in one line:
 
 | Level | When | Path |
 |---|---|---|
-| No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: BUILD from approved `Specs@<sha>` citing the ACs (usually a single-task `build_segment`). |
-| Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run `SpecCycleWorkflow` with the affected feature IDs (§5). |
-| Outline-level (former lane 3) | New features, structural redesign, changes to `spec/contracts.md` (or the legacy section), ontology or REQ bands | Record `outline_revise` and run `SpecOutlineWorkflow`, human outline review, then cycles. |
+| No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: BUILD from approved `Specs@<sha>` citing the ACs (single-task `build_segment`, `max_parallel: 1`). |
+| Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run `SpecCycleWorkflow` with `scope.mode`: `"micro"` (single feature, skips Outline and `find_fix`, edit + targeted independent review + structural checks; integrated review & gate stay when proposing readiness) or `"focused"` (`edits` + dependent `verify` features, no feature loops for out-of-scope, no separate full issue hunt) (§5). |
+| Outline-level (former lane 3) | New features, structural redesign, changes to `spec/contracts.md` (or the legacy section), ontology or REQ bands | Record `outline_revise` and run `SpecOutlineWorkflow` touching only planned text (or the old full workflow only for explicitly authorized full structure changes, noticed clearly), human outline review, then `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (never assume all). |
 
 System 1 (`python -m productforge.lanes`, Jev `jev-1.14.0`) answers typed Noul questions over only
 the request, requirement titles and cited criteria (never target program output); code maps answers
@@ -240,10 +254,51 @@ accepted ADRs and the source questions/answers in workspace context. Outline res
 an invalid declared file list get a corrective prompt. Outline and feature nodes returning
 `needs_human: true` must include at least one blocking question.
 
+### Scoped execution contract (`scope`)
+
+Both `SpecOutlineWorkflow` (when `focused`) and `SpecCycleWorkflow` accept an optional `scope`
+object controlling exact edit and verification boundaries:
+
+```json
+{
+  "mode": "focused" | "micro",
+  "base_commit": "<40-hex>",
+  "edits": [
+    {
+      "path": "spec/...md",
+      "start": 1,
+      "end": 10,
+      "issue": "<text>"
+    }
+  ],
+  "verify": {
+    "<fid>": "<reason>"
+  }
+}
+```
+
+- **`mode`:** `"focused"` (planned targeted edits across one or more spec files plus dependent
+  verify-only features) or `"micro"` (single feature; skips Outline and `find_fix`; targeted edit +
+  targeted independent review + structural checks; integrated review and readiness gate stay when
+  proposing readiness).
+- **`base_commit`:** 40-hex commit pinned **after** owner record commits (`D-<n>.md`, `Q-<n>.md`,
+  `ADR-<n>.md`, `STATUS.md`). Verify no intervening spec change before dispatch.
+- **`edits`:** non-empty list of planned hunks (`path` under `spec/...md`, 1-based `start` line,
+  inclusive `end` line, `issue` text) derived directly from the pinned Markdown at `base_commit`.
+- **`verify`:** `{fid: reason}` map of dependent verify-only features with reasons (no edits
+  allowed for `verify`-only features). Out-of-scope features run **no feature loops**.
+- **Anti-widening & Git check:** never expand scope or silently fall back to the full workflow on
+  failures or continuation. Independently verify actual changed paths and hunks with Git against
+  `base_commit`. Run the old full workflow (omitting `scope`) **only** for explicitly authorized
+  full structure changes, noticed clearly to the owner.
+
 ### SpecOutlineWorkflow
 
 1. `outline` (Neon xhigh) writes/revises the §4 layout from the brief, pinned source when supplied,
-   and confirmed `outline_revise` directions; reports each directive's status. Writing criteria
+   and confirmed `outline_revise` directions; reports each directive's status. Under a scoped plan,
+   Outline touches **only planned text** and preserves all unplanned sections and files verbatim.
+   Full structure changes via the old full workflow require explicit owner authorization and clear
+   notice. Writing criteria
    (#39; editorial, not machine limits): **A** keep `index.md` owner-readable (goal, scope, flows,
    feature map) and contracts, ontology and skeletons short. New or not-yet-detailed skeletons
    use one intent line under each REQ, no bullets. Do not shrink, summarize or delete existing
@@ -268,25 +323,36 @@ One workflow per cycle on `<project>`:
 
 1. **Prepare:** pin the clean project base, approval revision, owner records and optional source.
    The carry source is the last project cycle with `integrated.verdict != "skipped"`, regardless of
-   outline approval. Carry its failed/non-pass feature findings and integrated `detail` findings;
-   exclude `outline` findings and retired features, counting exclusions. Budget, progress baseline
-   and prior passes are approval-local.
+   outline approval. When `scope` is present (including an outline-approval follow-up), carry
+   **only** failed/non-pass feature findings and integrated `detail` findings intended by the
+   approved scope; explicitly exclude unrelated findings, `outline` findings and retired features,
+   counting exclusions. Budget, progress baseline and prior passes are approval-local, except that
+   unchanged verified evidence is reused where still valid.
 2. **Separate Detail and verification scopes (index order):**
-   - **Detail:** if no cycle has completed Detail, include all features. Otherwise include
-     features named by carried findings, answered carry-source questions or their accepted ADRs
-     (map by REQ band; record unmappable answers), AC/Verify gaps (secondary), and every feature
-     when an `adjust` is queued. Intersect with explicit `features` if given. Empty scope means no
-     Detail pane; there is no Detail on the integration branch.
-   - **Verify:** union of Detail scope, changed features since the last `final_commit`, features
-     named by carried findings and features without a valid pass. `features` narrows only the last
-     set here. For a legacy cycle without `final_commit`, compare from the record's introduction
-     commit. Reuse a pass only if its SHA-256 basis matches: feature text, shared-contract section,
-     ontology, sorted mapped ADR IDs/blob IDs, source commit and ordered allowed evidence. A legacy
-     pass without a basis needs unchanged shared-contract and ontology text and no feature edits.
-3. **Feature children:** launch a `SpecFeatureWorkflow` per verify-scope feature with
-   `max_parallel=8` (default; owner may change), independent of provider slots (§8); BUILD stays
-   at default 2. Activities create each child's Specs task branch/worktree serially
-   (`wt/<project>/<fid>-c<n>`); provider panes use per-node working folders instead.
+   - **Outline approval follow-up:** never assumes all features; starts with its own narrow cycle
+     scope (`scope`) covering the approved outline's edited features and dependent `verify`
+     features, reusing unchanged verified evidence where still valid, running no separate full
+     issue hunt, and keeping the same exact-digest readiness gate (§6) and human PR approval.
+   - **Scoped Detail / Micro (`scope` present):** include only features targeted by `scope.edits`
+     (in `micro`, one feature, edit + targeted independent review + structural checks, skipping
+     Outline and `find_fix`). Out-of-scope features run **no feature loops**.
+   - **Explicitly authorized full workflow (`scope` omitted):** only when explicitly authorized for
+     full structure changes and clearly noticed — if no cycle has completed Detail, include all
+     features; otherwise include features named by carried findings, answered carry-source
+     questions or their accepted ADRs (map by REQ band; record unmappable answers), AC/Verify gaps
+     (secondary), and every feature when an `adjust` is queued. Empty scope means no Detail pane;
+     there is no Detail on the integration branch.
+   - **Verify:** union of Detail/edit scope, `scope.verify` (verify-only with reasons), changed
+     features since the last `final_commit`, features named by carried findings inside scope, and
+     features inside scope without a valid pass. Out-of-scope features are never looped. Reuse a
+     pass only if its SHA-256 basis matches: feature text, shared-contract section, ontology, sorted
+     mapped ADR IDs/blob IDs, source commit and ordered allowed evidence. A legacy pass without a
+     basis needs unchanged shared-contract and ontology text and no feature edits.
+3. **Feature children:** launch a `SpecFeatureWorkflow` per in-scope feature with
+   `max_parallel=4` (max **4**; lower, e.g., `1`, for single-feature / `micro`; owner may adjust
+   up to 4), matching BUILD's existing upper bound of 4 (§5); independent of provider slots (§8).
+   Activities create each child's Specs task branch/worktree serially (`wt/<project>/<fid>-c<n>`);
+   provider panes use per-node working folders instead.
 4. **Selective merge (`merge`):** in index order, merge only each passing child's exact
    `verified_commit`, never its ref. If the branch tip differs, record `conflict` and refuse.
    Failed/conflicted, out-of-scope, question-blocked and outline-proposal drafts are kept, not
@@ -296,13 +362,16 @@ One workflow per cycle on `<project>`:
    results and leave the direction `queued`.
 5. **Integrated review (`integrated_review`, Opus 5.5 high):** review the merged `spec/` digest
    against pinned approval `D-<n>`, its outline commit/digest and exact brief, direction and ADR
-   blobs. Check intent (`## 설계 선택` included) and cross-feature conflicts; tag each finding
-   `detail|outline` and give feature/REQ. No Outline pane transcripts or summaries are inputs.
+   blobs. In `micro` and `focused` modes, integrated review stays when proposing readiness. Check
+   intent (`## 설계 선택` included) and cross-feature conflicts; tag each finding `detail|outline`
+   and give feature/REQ. No Outline pane transcripts or summaries are inputs.
 6. **Readiness gate (`readiness_gate`):** checks all 5 conditions (§6) on the exact `spec/` snapshot
-   and integrated review digest.
+   and integrated review digest (required in `micro`, `focused`, outline-approval follow-ups, and
+   full runs alike).
 7. **Continuation decision (deterministic):**
-   - `converged`: all features passed in current state, integrated review and gate passed at the
-     same `spec/` digest, all supplied adjustments applied, and no outline or question stop.
+   - `converged`: all in-scope and required features have valid passes in current state, integrated
+     review and gate passed at the same `spec/` digest, all supplied adjustments applied, and no
+     outline or question stop.
    - `stop` (with reason): (a) `outline`-level integrated finding or outline proposal →
      `OUTLINE_REVIEW`; (b) open blocking question → `INTERVIEW`; (c) **no progress** (no newly
      passed feature and no reduction in open findings compared with the last verified cycle in the
@@ -310,16 +379,26 @@ One workflow per cycle on `<project>`:
      → `HALTED`. The budget starts again after convergence, with a new outline approval or at the
      first cycle attempting a queued `adjust` in that sequence. A partial adjust stays queued;
      retrying it does not reset the budget. Record an owner-approved extension as a queued `adjust`.
-   - `continue`: otherwise (auto-continues on wake without asking the owner).
+   - `continue`: otherwise (auto-continues on wake without asking the owner, preserving the exact
+     retained scope; never widens scope on continuation or failure).
 8. **Cycle record & STATUS:** writes `cycles/C-<n>.md`, regenerates `STATUS.md`, commits outside
    `spec/`, emits the cycle-end notice and ends; `blacksmith` wakes.
 
 ### SpecFeatureWorkflow and spec_feature
 
-`spec_feature` routes `[detail → commit_detail] → find_fix → commit_find_fix → review`.
+- **Full mode (explicitly authorized full structure changes only):** `spec_feature` routes
+  `[detail → commit_detail] → find_fix → commit_find_fix → review`.
+- **`focused` / outline-approval follow-up mode:** runs targeted edit/Detail and independent review
+  with **no separate full issue hunt** (`find_fix` does not perform an un-scoped hunt across
+  unchanged text); `verify`-only features run read-only verification against their cited reasons
+  with no edits.
+- **`micro` mode:** single feature only; skips Outline and `find_fix`; runs targeted edit +
+  targeted independent review + structural checks (`outline_check` / gate structural checks);
+  integrated review and readiness gate stay when proposing readiness.
 A passing review returns `verified_commit`; a failure routes to `fix → commit_fix → review`
 while `review_budget` remains (`5`; default; owner may change), else `budget_exhausted`.
 `needs_human`, scope violations and Detail outline proposals go to `finalize` without a pass.
+Never widen scope on failure.
 
 - **Detail:** first project Detail writes behavior, AC and Verify for every REQ in scope. Later
   Detail checks carried findings against current text, applies only still-valid findings, relevant
@@ -378,7 +457,8 @@ The workflow takes an approved `Specs@<sha>`, target and Manager-written `Dispat
 ```
 
 Set `change_level` to `none`, `detail` or `outline` according to the confirmed request, or `new`
-for the first build of a newly approved spec.
+for the first build of a newly approved spec. `max_parallel` has an admission upper bound of `4`
+(lower, e.g., `1`, for single-task plans; default `2`).
 
 `prepare` → `run_workers` (panes bounded by `max_parallel` and `depends_on`) → `integrate`
 (conflicts go to `build_standard`) → `checks` → `review` (per task: `build_review_light`, or

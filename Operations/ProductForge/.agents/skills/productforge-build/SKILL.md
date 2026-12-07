@@ -24,14 +24,18 @@ verdict alone does not establish approval. Preserve this pin throughout the
 segment. Open blocking questions or pending PRs return to `productforge-mode`.
 
 A request on an approved spec arrives with its change level, classified in
-`productforge-mode` and confirmed by the owner. At **no spec change**, existing
-approved ACs already define the requested fix, or observable behavior stays
-unchanged (refactor, dependencies). Use one task, `max_parallel: 1`, and cite
-the existing REQ/ACs with checks and review; there are no spec edits and no
-spec approval cycle. A missing criterion or spec defect leaves this level
-through `needs_spec`, never by inventing acceptance. Detail-level and
-outline-level changes enter BUILD only after their spec changes have fresh
-human approval. For a larger build, partition into scoped tasks with explicit
+`productforge-mode` and confirmed by the owner. Present the tiny proposal once
+(do not repeat if the owner already explicitly approved that exact same
+execution), retain the exact `DispatchPlan` and `workflow-input.json`, and
+verify no intervening spec change against the pinned `Specs@<sha>`. At **no
+spec change**, existing approved ACs already define the requested fix, or
+observable behavior stays unchanged (refactor, dependencies). Use one task,
+`max_parallel: 1`, and cite the existing REQ/ACs with checks and review; there
+are no spec edits and no spec approval cycle. A missing criterion or spec defect
+leaves this level through `needs_spec`, never by inventing acceptance.
+Detail-level (`micro` or `focused`) and outline-level changes enter BUILD only
+after integrated review, exact-digest readiness, and fresh human PR approval on
+GitHub. For a larger build, partition into scoped tasks with explicit
 dependencies; avoid concurrent writers to the same file.
 
 Give each task a build role from `config/executors.json` by difficulty:
@@ -77,7 +81,9 @@ with segment 1. Example shape (replace placeholders before validation):
 
 Set `change_level` to `none` for no spec change, `detail` after a detail-level
 change, `outline` after an outline-level change, or `new` for the first build
-of a newly approved spec. Segment is positive and parallelism is 1–4. Task IDs are unique
+of a newly approved spec. Segment is positive and `max_parallel` keeps the
+existing admission upper bound of `4` (`1–4`, matching the spec max of `4`; use
+lower, e.g. `1`, for single-task plans). Task IDs are unique
 `T<n>`; dependencies name known tasks and form an acyclic graph. Each AC
 belongs to a listed REQ and exists at the pinned spec revision. Scope is
 nonempty relative paths (directories end in `/`); scope and optional PATH
