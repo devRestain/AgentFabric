@@ -59,10 +59,51 @@ PREPARE_ACTIVITY_RETRY = RetryPolicy(
 )
 
 MERGE_ACTIVITY_TIMEOUT = timedelta(minutes=2)
+SPEC_CYCLE_MAX_PARALLEL = 4
+
 
 def _workflow_utc_now() -> str:
     """Deterministic ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) from Temporal workflow time."""
     return workflow.now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _require_scope_dict(raw: Any) -> dict[str, Any]:
+    """Fail closed on non-mapping scope input so malformed scope never widens routing."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ApplicationError("scope must be a dict", non_retryable=True)
+    return dict(raw)
+
+
+def _project_child_scope(scope: dict[str, Any], feature: str) -> dict[str, Any]:
+    """Project a normalized cycle scope plan down to one feature child's edits and verify entry."""
+    if not scope:
+        return {}
+    feature_path = f"spec/features/{feature}.md"
+    verify = scope.get("verify") or {}
+    return {
+        "mode": scope["mode"],
+        "base_commit": scope["base_commit"],
+        "edits": [dict(item) for item in scope.get("edits", []) if item.get("path") == feature_path],
+        "verify": {feature: verify[feature]} if feature in verify else {},
+    }
+
+
+def _declared_scope_targets(scope: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """Return `(write_features, all_target_features)` declared by a normalized cycle scope."""
+    writes: set[str] = set()
+    for item in scope.get("edits", []):
+        path = item.get("path")
+        if (
+            isinstance(path, str)
+            and path.startswith("spec/features/")
+            and path.endswith(".md")
+            and "/" not in path[len("spec/features/"):]
+        ):
+            writes.add(path[len("spec/features/"):-3])
+    verify_keys = set((scope.get("verify") or {}).keys())
+    return writes, writes | verify_keys
 
 
 def _default_cycle_summary(
@@ -71,6 +112,7 @@ def _default_cycle_summary(
     stop_reason: str,
     merged_count: int,
     total_features: int,
+    scoped: bool = False,
 ) -> str:
     """Deterministic Korean fallback summary (<=200 chars, no hashes/paths/IDs)."""
     if decision == "converged":
@@ -82,6 +124,8 @@ def _default_cycle_summary(
     if stop_reason == "question":
         return "사용자 답변이 필요한 차단 질문이 있어 사이클을 멈췄습니다."
     if stop_reason == "no_progress":
+        if scoped:
+            return "지정 범위 작업을 마쳤지만 남은 승인 조건이 있어 자동 계속 없이 중단했습니다."
         return "이전 사이클 대비 진전이 없어 사이클을 중단했습니다."
     if stop_reason == "cycle_budget":
         return f"사이클 한도에 도달해 중단했습니다(전체 {total_features}개 기능 중 {merged_count}개 병합)."
@@ -96,6 +140,7 @@ class SpecOutlineWorkflow:
     async def run(self, params: SpecOutlineInput) -> dict[str, Any]:
         if type(params.round) is not int or params.round < 1:
             raise ApplicationError("round must be a positive integer", non_retryable=True)
+        scope = _require_scope_dict(params.scope)
 
         wf_id = workflow.info().workflow_id
         round_num = params.round
@@ -130,6 +175,7 @@ class SpecOutlineWorkflow:
                 brief=params.brief,
                 prior_failures=[],
                 source=params.source,
+                scope=dict(scope),
             ),
             **SPEC_PROVIDER_ACTIVITY_ARGS,
         )
@@ -149,6 +195,8 @@ class SpecOutlineWorkflow:
                 mode="outline",
                 node="outline",
                 round=round_num,
+                base_commit=str(scope.get("base_commit", "")) if scope else "",
+                scope=dict(scope),
             ),
             start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
             retry_policy=SHORT_ACTIVITY_RETRY,
@@ -229,6 +277,7 @@ class SpecOutlineWorkflow:
                         brief=params.brief,
                         prior_failures=list(failures),
                         source=params.source,
+                        scope=dict(scope),
                     ),
                     **SPEC_PROVIDER_ACTIVITY_ARGS,
                 )
@@ -249,6 +298,8 @@ class SpecOutlineWorkflow:
                         mode="outline",
                         node="outline-fix",
                         round=round_num,
+                        base_commit=str(scope.get("base_commit", "")) if scope else "",
+                        scope=dict(scope),
                     ),
                     start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
                     retry_policy=SHORT_ACTIVITY_RETRY,
@@ -410,9 +461,22 @@ class SpecFeatureWorkflow:
 
     @workflow.run
     async def run(self, params: SpecFeatureInput) -> dict[str, Any]:
+        scope = _require_scope_dict(params.scope)
         wf_id = workflow.info().workflow_id
         review_budget = params.review_budget if params.review_budget > 0 else 5
+        if scope and scope.get("mode") == "micro":
+            review_budget = 1
         issue_cap = params.issue_cap if params.issue_cap > 0 else 10
+        if scope:
+            # Scoped runs keep targeted diff against the prior reviewed SHA even when Detail ran,
+            # or fall back to scope.base_commit when the admitted pass exists only as historical.
+            diff_base = params.review_baseline or str(scope.get("base_commit", ""))
+        else:
+            # A diff review needs a valid earlier verification; a Detail in this loop, or no
+            # baseline, makes the first review a full-file review.
+            diff_base = (
+                params.review_baseline if params.review_baseline and not params.run_detail else ""
+            )
 
         initial_state: SpecFeatureState = {
             "workflow_id": wf_id,
@@ -438,11 +502,7 @@ class SpecFeatureWorkflow:
             "evidence": list(params.evidence),
             "workspace": "",
             "discard_edit": False,
-            # A diff review needs a valid earlier verification; a Detail in this loop, or no
-            # baseline, makes the first review a full-file review.
-            "diff_base": (
-                params.review_baseline if params.review_baseline and not params.run_detail else ""
-            ),
+            "diff_base": diff_base,
             "reviewed_commit": "",
             "verified_commit": "",
             "review_modes": [],
@@ -465,6 +525,8 @@ class SpecFeatureWorkflow:
             "results_dir": "",
             "node_log": [],
         }
+        if scope:
+            initial_state["scope"] = dict(scope)
 
         await feature_notify(
             initial_state,
@@ -557,11 +619,18 @@ class SpecCycleWorkflow:
     async def run(self, params: SpecCycleInput) -> dict[str, Any]:
         if type(params.cycle) is not int or params.cycle < 1:
             raise ApplicationError("cycle must be a positive integer", non_retryable=True)
+        input_scope = _require_scope_dict(params.scope)
 
         wf_id = workflow.info().workflow_id
         cycle = params.cycle
         review_budget = params.review_budget if params.review_budget > 0 else 5
-        max_parallel = params.max_parallel if params.max_parallel > 0 else 8
+        if workflow.patched("spec-cycle-max-parallel-4"):
+            requested_parallel = (
+                params.max_parallel if params.max_parallel > 0 else SPEC_CYCLE_MAX_PARALLEL
+            )
+            max_parallel = min(requested_parallel, SPEC_CYCLE_MAX_PARALLEL)
+        else:
+            max_parallel = params.max_parallel if params.max_parallel > 0 else 8
         cycle_budget = params.cycle_budget if params.cycle_budget > 0 else 3
         issue_cap = params.issue_cap if params.issue_cap > 0 else 10
 
@@ -576,6 +645,7 @@ class SpecCycleWorkflow:
                 adjustments=list(params.adjustments),
                 features=list(params.features),
                 source=params.source,
+                scope=dict(input_scope),
             ),
             start_to_close_timeout=MERGE_ACTIVITY_TIMEOUT,
             retry_policy=PREPARE_ACTIVITY_RETRY,
@@ -588,6 +658,25 @@ class SpecCycleWorkflow:
         detail_reasons = prep["detail_reasons"]
         affected_features: list[str] = prep["verify_scope"]
         source = prep["source"]
+        scope = _require_scope_dict(prep.get("scope"))
+        if input_scope and not scope:
+            raise ApplicationError(
+                "Scoped cycle preparation returned empty scope", non_retryable=True
+            )
+        scoped = bool(scope)
+        is_micro = scoped and scope.get("mode") == "micro"
+        if scoped:
+            declared_writes, declared_targets = _declared_scope_targets(scope)
+            if not declared_targets:
+                raise ApplicationError(
+                    "Scoped cycle declares no valid feature targets", non_retryable=True
+                )
+            if any(fid not in declared_targets for fid in affected_features) or any(
+                fid not in declared_writes for fid in detail_scope
+            ):
+                raise ApplicationError(
+                    "Prepared cycle targets widen beyond declared scope", non_retryable=True
+                )
         pins = prep["pins"]
         adjustments: list[str] = prep["adjustments"]
         carried_findings = prep["carried_findings"]
@@ -641,9 +730,15 @@ class SpecCycleWorkflow:
                 fid_carried = [
                     item
                     for item in carried_findings
-                    if not item.get("feature") or str(item.get("feature")) == fid
+                    if (
+                        str(item.get("feature")) == fid
+                        if scoped
+                        else (not item.get("feature") or str(item.get("feature")) == fid)
+                    )
                 ]
-                run_detail = fid in detail_reasons
+                run_detail = (fid in detail_scope) if scoped else (fid in detail_reasons)
+                child_scope = _project_child_scope(scope, fid) if scoped else {}
+                child_review_budget = 1 if is_micro else review_budget
                 handle = await workflow.start_child_workflow(
                     "SpecFeatureWorkflow",
                     SpecFeatureInput(
@@ -654,17 +749,18 @@ class SpecCycleWorkflow:
                         branch=str(wt_info["branch"]),
                         base_commit=base_commit,
                         carried_findings=fid_carried,
-                        review_budget=review_budget,
+                        review_budget=child_review_budget,
                         issue_cap=issue_cap,
                         run_detail=run_detail,
                         detail_reasons=detail_reasons.get(fid, []),
-                        first_detail=run_detail and not prep["detail_done_before"],
+                        first_detail=False if scoped else (run_detail and not prep["detail_done_before"]),
                         adjustments=adjustments if run_detail else [],
                         decisions=prep["feature_decisions"][fid],
                         review_baseline=prep["review_baselines"].get(fid, ""),
                         outline_approval=params.outline_approval,
                         source=source,
                         evidence=prep["evidence"][fid],
+                        scope=child_scope,
                     ),
                     id=child_id,
                     result_type=dict,
@@ -818,7 +914,63 @@ class SpecCycleWorkflow:
             written_question_ids = list(q_res.get("question_ids", []))
             new_blocking_written = bool(q_res.get("has_blocking"))
 
+        merged_set = set(merged_features)
+        all_targets_merged = all(
+            fid in merged_set and feature_records.get(fid, {}).get("result") == "pass"
+            for fid in affected_features
+        )
+        partial_detail_scope = scoped and set(detail_scope) != set(all_features)
+        adjustments_status: dict[str, dict[str, Any]] = {}
+        for did in adjustments:
+            statuses = {
+                fid: feature_records[fid]["adjustments"].get(did, "not_applied")
+                for fid in detail_scope
+            }
+            applied = bool(statuses) and all(
+                status in ("applied", "not_needed") and fid in merged_set and feature_records[fid]["detail_ran"]
+                for fid, status in statuses.items()
+            )
+            if scoped:
+                applied = applied and all_targets_merged
+                if partial_detail_scope:
+                    # Do not falsely mark an adjustment applied when a partial scope only reported not_needed.
+                    applied = applied and any(status == "applied" for status in statuses.values())
+            adjustments_status[did] = {"status": "applied" if applied else "queued", "features": statuses}
+        applied_adjustments = [did for did, state in adjustments_status.items() if state["status"] == "applied"]
+
+        # Effective per-feature results across the whole project for readiness gate.
+        effective_feature_results: dict[str, str] = {}
+        for fid in all_features:
+            if fid in feature_records:
+                effective_feature_results[fid] = str(feature_records[fid]["result"])
+            elif fid in prior_passed_set:
+                effective_feature_results[fid] = "pass"
+            else:
+                effective_feature_results[fid] = "not_run"
+
+        all_features_passed = bool(all_features) and all(
+            effective_feature_results.get(fid) == "pass" for fid in all_features
+        )
+        feature_has_outline_proposal = bool(outline_proposals) or any(
+            rec["result"] == "outline_proposal" for rec in feature_records.values()
+        )
+        has_blocking_question = (
+            bool(prep["existing_open_blocking_questions"])
+            or new_blocking_written
+            or any(q["blocking"] for q in all_questions)
+            or any(rec["result"] == "needs_human" for rec in feature_records.values())
+        )
+        feature_open_high_issues = sum(
+            1
+            for rec in feature_records.values()
+            if rec["result"] != "pass"
+            for f in rec.get("findings", [])
+            if f.get("severity") == "high"
+        )
+
         # Integrated review examines exactly the merged tree and the pinned owner records.
+        # In scoped runs, skip the provider when convergence is already impossible (missing pass,
+        # blocking question, outline proposal, unapproved outline, or unapplied adjustment).
         snapshot = await workflow.execute_activity(
             "compute_spec_snapshot",
             SpecSnapshotInput(worktree=params.worktree, project=params.project),
@@ -827,24 +979,42 @@ class SpecCycleWorkflow:
         )
         snapshot_digest = snapshot["digest"]
         post_merge_commit = snapshot["commit"]
-        review_res = await workflow.execute_activity(
-            "v2_integrated_review",
-            IntegratedReviewActivityInput(
-                workflow_id=wf_id,
-                project=params.project,
-                worktree=params.worktree,
-                cycle=cycle,
-                digest=snapshot_digest,
-                commit=post_merge_commit,
-                feature_summary=feature_records,
-                merged=merged_features,
-                pins=pins,
-                source=source,
-            ),
-            **SPEC_PROVIDER_ACTIVITY_ARGS,
+        skip_integrated = scoped and (
+            not all_features_passed
+            or feature_has_outline_proposal
+            or has_blocking_question
+            or not outline_approved
+            or feature_open_high_issues > 0
+            or len(applied_adjustments) != len(adjustments)
         )
-        integrated = {key: review_res[key] for key in ("verdict", "digest", "findings", "pins")}
-        integrated_summary = review_res["summary"]
+        if skip_integrated:
+            integrated = {
+                "verdict": "skipped",
+                "digest": snapshot_digest,
+                "findings": [],
+                "pins": pins,
+            }
+            integrated_summary = "필수 기능 통과가 부족하거나 중단 사유가 있어 통합 검토를 생략했습니다."
+        else:
+            review_res = await workflow.execute_activity(
+                "v2_integrated_review",
+                IntegratedReviewActivityInput(
+                    workflow_id=wf_id,
+                    project=params.project,
+                    worktree=params.worktree,
+                    cycle=cycle,
+                    digest=snapshot_digest,
+                    commit=post_merge_commit,
+                    feature_summary=feature_records,
+                    merged=merged_features,
+                    pins=pins,
+                    source=source,
+                    scope=dict(scope),
+                ),
+                **SPEC_PROVIDER_ACTIVITY_ARGS,
+            )
+            integrated = {key: review_res[key] for key in ("verdict", "digest", "findings", "pins")}
+            integrated_summary = review_res["summary"]
         await emit_v2_notify(
             workflow_id=wf_id,
             project=params.project,
@@ -862,36 +1032,7 @@ class SpecCycleWorkflow:
                    "digest": snapshot_digest.removeprefix("sha256:")[:12]},
         )
 
-        merged_set = set(merged_features)
-        adjustments_status: dict[str, dict[str, Any]] = {}
-        for did in adjustments:
-            statuses = {
-                fid: feature_records[fid]["adjustments"].get(did, "not_applied")
-                for fid in detail_scope
-            }
-            applied = bool(statuses) and all(
-                status in ("applied", "not_needed") and fid in merged_set and feature_records[fid]["detail_ran"]
-                for fid, status in statuses.items()
-            )
-            adjustments_status[did] = {"status": "applied" if applied else "queued", "features": statuses}
-
-        # Effective per-feature results across the whole project for readiness gate.
-        effective_feature_results: dict[str, str] = {}
-        for fid in all_features:
-            if fid in feature_records:
-                effective_feature_results[fid] = str(feature_records[fid]["result"])
-            elif fid in prior_passed_set:
-                effective_feature_results[fid] = "pass"
-            else:
-                effective_feature_results[fid] = "not_run"
-
-        open_high_issues = sum(
-            1
-            for rec in feature_records.values()
-            if rec["result"] != "pass"
-            for f in rec.get("findings", [])
-            if f.get("severity") == "high"
-        ) + sum(
+        open_high_issues = feature_open_high_issues + sum(
             1 for f in integrated["findings"] if f.get("severity") == "high"
         )
 
@@ -944,23 +1085,14 @@ class SpecCycleWorkflow:
         )
 
         # 7. Continuation decision (deterministic).
-        all_features_passed = bool(all_features) and all(
-            effective_feature_results.get(fid) == "pass" for fid in all_features
-        )
         integrated_passed = (
             integrated["verdict"] == "pass"
             and bool(integrated["digest"])
             and integrated["digest"] == snapshot_digest
             and integrated["digest"] == gate_digest
         )
-        has_outline_issue = bool(outline_proposals) or any(
-            rec["result"] == "outline_proposal" for rec in feature_records.values()
-        ) or any(item.get("level") == "outline" for item in integrated["findings"])
-        has_blocking_question = (
-            bool(prep["existing_open_blocking_questions"])
-            or new_blocking_written
-            or any(q["blocking"] for q in all_questions)
-            or any(rec["result"] == "needs_human" for rec in feature_records.values())
+        has_outline_issue = feature_has_outline_proposal or any(
+            item.get("level") == "outline" for item in integrated["findings"]
         )
 
         # Compute clean passed set & open findings symmetrically with prepare_spec_cycle.
@@ -991,7 +1123,6 @@ class SpecCycleWorkflow:
             and curr_open_findings >= prep["prev_open_findings"]
         )
 
-        applied_adjustments = [did for did, state in adjustments_status.items() if state["status"] == "applied"]
         converged = (
             len(applied_adjustments) == len(adjustments)
             and all_features_passed
@@ -1007,6 +1138,9 @@ class SpecCycleWorkflow:
             decision, stop_reason = "stop", "outline"
         elif has_blocking_question:
             decision, stop_reason = "stop", "question"
+        elif scoped:
+            # Bounded scopes (focused and micro) never auto-continue when unready.
+            decision, stop_reason = "stop", "no_progress"
         elif is_no_progress:
             decision, stop_reason = "stop", "no_progress"
         elif prep["cycles_in_budget"] >= cycle_budget:
@@ -1022,6 +1156,7 @@ class SpecCycleWorkflow:
                 stop_reason=stop_reason,
                 merged_count=len(merged_features),
                 total_features=len(all_features),
+                scoped=scoped,
             )
         )
 

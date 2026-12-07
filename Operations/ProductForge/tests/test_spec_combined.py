@@ -60,6 +60,7 @@ class Behavior:
         self.hold: set[tuple[str, str]] = set()               # (fid, node) that never answers (crash)
         self.crashed = asyncio.Event()
         self.after_review: dict[str, Callable[[Path], None]] = {}
+        self.edit_fn: dict[str, Callable[[str, str, int], str]] = {}
         self.questions: dict[str, list[dict[str, Any]]] = {}  # fid -> blocking questions its review raises
         self.sent: list[tuple[str, str, int]] = []            # (fid, node, round) per prompt sent
         self.inflight: set[str] = set()
@@ -89,8 +90,11 @@ class Behavior:
         req = re.search(r"## REQ-(\d+)", text).group(1)  # type: ignore[union-attr]
         result: dict[str, Any]
         if node in ("detail", "fix"):
-            count = len(re.findall(rf"AC-{req}-\d+:", text))
-            text += f"- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n"
+            if fid in self.edit_fn:
+                text = self.edit_fn[fid](text, node, number)
+            else:
+                count = len(re.findall(rf"AC-{req}-\d+:", text))
+                text += f"- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n"
             (cwd / "work" / f"{fid}.md").write_text(text, encoding="utf-8")
             result = {"summary": SUMMARY, "needs_human": False, "questions": []}
             if node == "detail":
@@ -219,19 +223,18 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
 FEATURES8 = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
 
 
-async def test_eight_features_run_concurrently_and_slot_limits_make_extra_panes_wait(make_rig):
+async def test_eight_features_cap_concurrency_at_four_even_with_explicit_large_limit(make_rig):
     rig = make_rig(FEATURES8)
-    rig.behavior.delay = 0.3  # long enough that all eight Detail nodes are asking at the same time
-    rig.behavior.barrier["find_fix"] = 8  # all eight children must hold a pi pane at the same time
+    rig.behavior.delay = 0.2  # long enough that concurrent children overlap at Detail and find_fix
+    rig.behavior.barrier["find_fix"] = 4  # four concurrent children overlap while explicit 8 is capped at 4
     approval = git(rig.repo, "rev-parse", "HEAD")
     async with rig.harness.worker():
-        result = await rig.harness.cycle(1)
-    assert rig.behavior.peak_inflight == 8
-    # eight Detail nodes asked for antigravity at once, only four panes ever lived: the rest waited
-    assert rig.behavior.peak_at_node["detail"] == 8
-    assert rig.hub.peak_live["antigravity"] == 4
-    assert rig.hub.peak_live["pi"] == 8
-    # waiting for a slot is not a review: every feature used exactly one review of a budget of 5
+        result = await rig.harness.cycle(1, max_parallel=8)
+    assert rig.behavior.peak_inflight == 4
+    assert rig.behavior.peak_at_node["detail"] <= 4
+    assert rig.hub.peak_live["antigravity"] <= 4
+    assert rig.hub.peak_live["pi"] == 4
+    # every feature used exactly one review of a budget of 5 and merged in exact index order
     assert [result["features"][f]["reviews"] for f in FEATURES8] == [1] * 8
     assert all(count == 1 for count in rig.hub.launch_count.values())
     assert result["merged"] == FEATURES8 and result["gate"]["ready"] and result["decision"] == "converged"
@@ -398,3 +401,87 @@ async def test_gate_rejects_an_integrated_review_digest_mismatch_on_real_childre
     assert not result["gate"]["ready"] and any("digest" in failure for failure in result["gate"]["failures"])
     assert result["decision"] != "converged"
     assert gate.spec_digest(rig.repo / "demo") == rig.harness.reviews[0].digest
+
+
+async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_and_runs_one_child(make_rig):
+    features = ["auth", "search", "billing"]
+    rig = make_rig(features, legacy=False)
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1)
+        assert first["merged"] == features and first["decision"] == "converged"
+
+        shared = "demo/spec/contracts.md"
+        put(
+            rig.repo,
+            shared,
+            (rig.repo / shared).read_text(encoding="utf-8")
+            + "\n- **인증 토큰 규칙**: 만료 토큰은 거부합니다. 소유: auth.\n",
+        )
+        commit(rig.repo, shared)
+        direction(rig.repo, "D-4", "outline_approve", "confirmed")
+        base = git(rig.repo, "rev-parse", "HEAD")
+
+        rig.reset()
+        rig.harness.reviews.clear()
+        rig.behavior.edit_fn["auth"] = lambda text, _node, _n: text.replace(
+            "- AC-100-1: 정상입니다.",
+            "- AC-100-1: 인증 토큰 규칙을 준수합니다.",
+            1,
+        )
+        scope = {
+            "mode": "focused",
+            "base_commit": base,
+            "edits": [
+                {
+                    "path": "spec/features/auth.md",
+                    "start": 4,
+                    "end": 5,
+                    "issue": "AC-100-1에 인증 토큰 규칙을 반영한다.",
+                }
+            ],
+            "verify": {"auth": "공유 계약 변경 반영 확인"},
+        }
+        second = await rig.harness.cycle(2, outline_approval="D-4", scope=scope)
+
+    assert set(second["features"]) == {"auth"}
+    assert rig.sends("feature_review") == {"auth"}
+    assert not (rig.sends("detail") - {"auth"})
+    assert not (rig.sends("find_fix") - {"auth"})
+    assert second["features"]["auth"]["review_modes"] == ["diff"]
+    assert second["merged"] == ["auth"]
+    assert len(rig.harness.reviews) == 1
+    assert rig.harness.reviews[0].scope == scope
+    assert second["gate"] == {"ready": True, "failures": []}
+    assert second["decision"] == "converged"
+
+
+async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pass_is_missing(make_rig):
+    features = ["auth", "search", "billing"]
+    rig = make_rig(features, legacy=False)
+    rig.behavior.reviews["billing"] = [fail("청구 기준이 부족합니다.")]
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1, review_budget=1)
+        assert first["merged"] == ["auth", "search"]
+        assert first["features"]["billing"]["result"] == "budget_exhausted"
+
+        base = git(rig.repo, "rev-parse", "HEAD")
+        rig.reset()
+        rig.harness.reviews.clear()
+        rig.behavior.reviews.clear()
+        scope = {
+            "mode": "micro",
+            "base_commit": base,
+            "edits": [],
+            "verify": {"auth": "단독 재검증"},
+        }
+        second = await rig.harness.cycle(2, review_budget=5, scope=scope)
+
+    assert set(second["features"]) == {"auth"}
+    assert rig.sends("detail") == set()
+    assert rig.sends("feature_review") == {"auth"}
+    assert second["merged"] == ["auth"]
+    assert rig.harness.reviews == []
+    assert second["integrated"]["verdict"] == "skipped"
+    assert not second["gate"]["ready"]
+    assert any("billing" in failure for failure in second["gate"]["failures"])
+    assert second["decision"] == "stop" and second["stop_reason"] == "no_progress"

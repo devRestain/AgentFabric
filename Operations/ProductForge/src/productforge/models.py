@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 OPERATION_ID = "productforge"
 BUILD_SEGMENT_GRAPH_NAME = "build_segment"
@@ -158,6 +158,7 @@ class SpecOutlineInput:
     directions: list[str] = field(default_factory=list)  # confirmed outline_revise D-ids to apply
     brief: str = ""  # absolute brief source; "" means <worktree>/<project>/brief.md when present
     source: dict[str, Any] = field(default_factory=dict)
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -172,10 +173,11 @@ class SpecCycleInput:
     adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
     features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
     review_budget: int = 5
-    max_parallel: int = 8
+    max_parallel: int = 4
     cycle_budget: int = 3
     issue_cap: int = 10
     source: dict[str, Any] = field(default_factory=dict)
+    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -200,6 +202,7 @@ class SpecFeatureInput:
     outline_approval: str = ""
     source: dict[str, Any] = field(default_factory=dict)  # validated {repo, commit, paths} or {}
     evidence: list[str] = field(default_factory=list)  # allowed evidence paths under source
+    scope: dict[str, Any] = field(default_factory=dict)  # projected child scope plan or {}
 
 
 class SpecFeatureState(TypedDict):
@@ -250,3 +253,4 @@ class SpecFeatureState(TypedDict):
     summary: str
     results_dir: str
     node_log: list[dict[str, Any]]
+    scope: NotRequired[dict[str, Any]]
