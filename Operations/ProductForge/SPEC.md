@@ -297,10 +297,13 @@ optional `scope` object controlling exact edit and verification boundaries (leav
   `SpecOutlineWorkflow` with `scope` requires at least one edit. Structural additions (new files or
   features, REQ bands, full redesign) require explicit **full mode** (not `scope`).
 - **`verify`:** `{fid: reason}` map. For cycles, `verify` includes the edited target feature(s)
-  plus any read-only dependent features. Out-of-scope features run **no feature loops**.
+  plus any read-only dependent features. Scoped cycle targets need a prior passing merged SHA
+  for diff review. If the baseline is missing, stop without widening. Out-of-scope features run
+  **no feature loops**.
 - **Bounded run, readiness & anti-widening:** scoped runs are **bounded within one run** (no
-  auto-continuation). Only **review-ready scope-eligible** runs call one integrated model review
-  (`spec_macro_review`) and readiness gate; other scoped results stay draft and stop. Never expand
+  auto-continuation). Only runs eligible for readiness call the integrated model review
+  (`spec_macro_review`). The mechanical gate still runs when review is skipped; those results
+  stay draft. Never expand
   scope or silently fall back to full mode on failures or continuation, and independently verify
   actual changed paths and hunks with Git against `base_commit`. Run the old full workflow
   (omitting `scope`) **only** for the first outline/first Detail of a new/undetailed project or
@@ -337,11 +340,9 @@ One workflow per cycle on `<project>`:
 
 1. **Prepare:** pin the clean project base, approval revision, owner records and optional source.
    The carry source is the last project cycle with `integrated.verdict != "skipped"`, regardless of
-   outline approval. When `scope` is present (including an outline-approval follow-up), carry
-   **only** failed/non-pass feature findings and integrated `detail` findings intended by the
-   approved scope; report excluded unrelated findings (not a parallel ledger), exclude `outline`
-   findings and retired features, and count exclusions. Budget, progress baseline and prior passes
-   are approval-local, except that unchanged verified evidence is reused where still valid.
+   outline approval. For scoped follow-ups blacksmith incorporates only selected findings into
+   the plan's `issue` text; raw findings do not become worker assignments. Report exclusions
+   without adding a ledger. Budget and progress remain approval-local.
 2. **Separate Detail and verification scopes (index order):**
    - **First Detail vs. outline-approval follow-up:** the first Detail for a new/undetailed project
      may use full mode with explicit owner authorization (existing skeleton behavior). An
@@ -360,12 +361,12 @@ One workflow per cycle on `<project>`:
      ADRs (map by REQ band; record unmappable answers), AC/Verify gaps (secondary), and every
      feature when an `adjust` is queued. Empty scope means no Detail pane; there is no Detail on
      the integration branch.
-   - **Verify:** union of Detail/edit scope, `scope.verify`, changed features since the last
-     `final_commit`, features named by carried findings inside scope, and features inside scope
-     without a valid pass. Out-of-scope features are never looped. Reuse a pass only if its SHA-256
-     basis matches: feature text, shared-contract section, ontology, sorted mapped ADR IDs/blob IDs,
-     source commit and ordered allowed evidence. A legacy pass without a basis needs unchanged
-     shared-contract and ontology text and no feature edits.
+   - **Verify:** in a scoped run use exactly `scope.verify`. For other features, reuse passing
+     merged evidence across approvals only if the REQ band and hash basis still match. If shared
+     text changed, the plan must identify impacted features; verify reuse against the prior shared
+     text and unchanged feature text, ADR blobs, source commit and ordered evidence. Missing basis
+     is not reusable in a scoped run. In full mode, verify the union of Detail, changed features,
+     carried findings and features without a valid pass, with the original approval-local rules.
 3. **Feature children:** launch a `SpecFeatureWorkflow` per in-scope feature with
    `max_parallel=4` (max **4**; lower, e.g., `1`, for single-feature / `micro`; owner may adjust
    up to 4), matching BUILD's existing upper bound of 4 (§5); independent of provider slots (§8).
@@ -415,10 +416,10 @@ One workflow per cycle on `<project>`:
   unchanged text); verify-only features in `scope.verify` without `edits` run read-only
   verification against their cited reasons with no edits.
 - **`micro` mode:** single feature only (`edits` + same single feature in `verify`); skips Outline
-  and `find_fix`; runs targeted edit + targeted independent review + structural checks; integrated
-  review and readiness gate run only if review-ready scope-eligible when proposing readiness.
-A passing review returns `verified_commit`; a failure routes to `fix → commit_fix → review`
-while `review_budget` remains (`5`; default; owner may change), else `budget_exhausted`.
+  and `find_fix`; runs one targeted edit and one independent review, followed by structural checks.
+A passing review returns `verified_commit`. Full and writable focused runs may route a failure to
+`fix → commit_fix → review` within `review_budget` (`5` by default). Micro and review-only runs do
+not route to `fix`.
 `needs_human`, scope violations and Detail outline proposals go to `finalize` without a pass.
 Never widen scope on failure.
 

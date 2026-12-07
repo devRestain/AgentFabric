@@ -445,8 +445,8 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
 
     assert set(second["features"]) == {"auth"}
     assert rig.sends("feature_review") == {"auth"}
-    assert not (rig.sends("detail") - {"auth"})
-    assert not (rig.sends("find_fix") - {"auth"})
+    assert rig.sends("detail") == {"auth"}
+    assert not rig.sends("find_fix")
     assert second["features"]["auth"]["review_modes"] == ["diff"]
     assert second["merged"] == ["auth"]
     assert len(rig.harness.reviews) == 1
@@ -468,17 +468,23 @@ async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pas
         rig.reset()
         rig.harness.reviews.clear()
         rig.behavior.reviews.clear()
+        rig.behavior.edit_fn["auth"] = lambda text, _node, _n: text.replace(
+            "- AC-100-1: 정상입니다.", "- AC-100-1: 만료된 토큰은 거부합니다.", 1
+        )
         scope = {
             "mode": "micro",
             "base_commit": base,
-            "edits": [],
-            "verify": {"auth": "단독 재검증"},
+            "edits": [{"path": "spec/features/auth.md", "start": 4, "end": 5,
+                       "issue": "AC-100-1에 만료 토큰 거부를 명시한다."}],
+            "verify": {"auth": "만료 토큰 거부 기준 확인"},
         }
         second = await rig.harness.cycle(2, review_budget=5, scope=scope)
 
     assert set(second["features"]) == {"auth"}
-    assert rig.sends("detail") == set()
+    assert rig.sends("detail") == {"auth"}
+    assert not rig.sends("find_fix")
     assert rig.sends("feature_review") == {"auth"}
+    assert second["features"]["auth"]["reviews"] == 1
     assert second["merged"] == ["auth"]
     assert rig.harness.reviews == []
     assert second["integrated"]["verdict"] == "skipped"

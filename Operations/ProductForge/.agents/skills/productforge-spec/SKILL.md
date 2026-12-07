@@ -74,9 +74,9 @@ to `productforge-build`.
      Detail of a new/undetailed project (existing skeleton behavior), or for
      structural additions (new files/features, REQ bands) and full redesigns.
    - **Bounded scoped execution:** scoped runs (`micro`/`focused`) are bounded
-     within one run (no auto-continuation); only review-ready scope-eligible
-     runs call one integrated model review and gate, while other scoped results
-     stay draft and stop. Never widen or silently fall back.
+     within one run (no auto-continuation). Only runs eligible for readiness
+     call an integrated reviewer; other runs still report the mechanical gate
+     and stay draft. Never widen or silently fall back.
 
 One project, one workflow at a time. Reconcile running ProductForge workflows
 through `productforge-runtime` before admitting another, and ensure exactly one
@@ -150,14 +150,18 @@ Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature 
 ```
 
 - `outline_approval`: `outline_approval` from the mode output.
-- `adjustments`: `queued_adjustments` from the mode output.
+- `adjustments`: queued adjust IDs from the mode output. For scoped runs,
+  include only directions fully covered by the approved plan, not unrelated
+  queue entries. If a direction mixes unrelated changes, confirm a scope for
+  the entire direction or leave it queued.
 - `scope` (Cycle): required for `focused` and `micro` runs (`SPEC.md` §5):
   `edits` use 1-based inclusive ranges on existing `spec/...md` files at
   `base_commit`, and `verify` includes edited targets plus any read-only
   dependent features (`focused` verify-only with `edits: []` is valid; `micro`
-  targets one feature with `verify` containing that same feature). Omit `scope`
-  **only** for explicitly authorized first Detail of a new/undetailed project,
-  structural additions, or full structure changes (noticed clearly).
+  targets one feature with `verify` containing that same feature). Require a
+  prior passing merged SHA for each scoped target. Stop if it is missing;
+  do not switch to full mode without authorization. Omit `scope` only with
+  explicit authorization for initial verification or full structure changes.
 - `features`: leave `[]` whenever `scope` is supplied.
 - `max_parallel`: max **4** for spec cycles (lower, e.g., `1`, for single-feature
   / `micro`), matching BUILD's existing admission upper bound of 4.
@@ -319,7 +323,7 @@ verdict, gate failures, questions and kept task branches.
 | decision / stop_reason | Action |
 |---|---|
 | `continue` | **Legacy/full runs only** (scoped runs never auto-continue): if derived mode is CYCLE and the owner has not asked to stop or park, start cycle `n+1` now without asking (sections 2–5) and say so in one line. |
-| `converged` | Only review-ready scope-eligible runs call integrated review and gate. If derived mode is READY (`micro`, `focused`, or full), section 8 for human PR approval. If a newer queued `adjust` makes it CYCLE, leave the PR draft and propose the next scoped cycle. |
+| `converged` | If derived mode is READY, section 8 for human PR approval. If a queued `adjust` makes it CYCLE, leave the PR draft and propose the next scoped cycle. |
 | `stop` / non-review-ready scoped run | Scoped results that are not review-ready stay draft and stop (no integrated model review, no auto-continuation). Report findings, excluded items, and kept branches; wait for owner direction without widening. |
 | `stop` / `outline` | OUTLINE_REVIEW: report outline-level findings and proposals; wait for owner directions or approval. Never widen scope on failure. |
 | `stop` / `question` | INTERVIEW: load `productforge-interview` with the recorded Q IDs. |
