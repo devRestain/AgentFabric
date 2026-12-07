@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=fe5c203c41419d7a8389dbbd122f9e27d1517366 dirty=true updated=2026-12-06T17:36:30Z
+/checkpoint revision=79988e7920f4d299e9624bbcab32807a624621ae dirty=true updated=2026-12-07T08:44:25Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -133,7 +133,7 @@
 /decision id=D_BRIEF_IN_SPECS state=accepted action="Keep the optional project brief in Vaults/Specs written by blacksmith during intake" source="user_request;SPEC.md"
 /decision id=D_KOREAN_SPECS state=accepted action="Write spec documents brief ontology and STATUS in plain easy Korean except technical terms and proper nouns while gate markers keep their exact form" source="user_request;SPEC.md"
 /decision id=D_DRAFT_PR state=accepted action="Open a draft Specs PR at the first Outline update it after every Outline round and cycle and mark it ready only on convergence with approval and merge left to the human" source="user_request;SPEC.md"
-/decision id=D_FEATURE_THREADS state=accepted action="Keep one persistent Discord thread per project and feature for feature loop notices and keep project and cycle notices in the main channel" source="user_request;SPEC.md"
+/decision id=D_FEATURE_THREADS state=rejected action="Supersede by D_CYCLE_THREADS the earlier rule of one persistent Discord thread per project and feature across cycles" source="user_request;SPEC.md"
 /decision id=D_CONTEXT_IN_FILES state=accepted action="Keep all resume context in Specs records and ProductForge State and never only in a conversation or Temporal history" source="user_request;SPEC.md"
 /scope id=S_WIKI_PUBLICATION state=in action="Publish the ProductForge landing and wiki with source and spec references actual and planned flows and accessible diagrams through the owner tailnet Sites"
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
@@ -152,4 +152,12 @@
 /decision id=D_ADJUST_BUDGET state=accepted action="Reset the cycle budget only at the first cycle that attempts an adjust and keep partially applied adjusts queued" source="user_request;SPEC.md"
 /decision id=D_SOURCE_SNAPSHOT state=accepted action="Place the pinned source snapshot as a detached worktree under Tmp/worktrees/pf-source and give feature nodes only their allowed evidence files" source="https://github.com/devRestain/AgentFabric/issues/38;SPEC.md"
 /decision id=D_NO_OS_SANDBOX state=accepted action="Scope feature-loop context with a working folder and prompt rules only and use no sandbox or container isolation because the goal is saving tokens and avoiding context contamination" source=user_request
-/handoff state=incomplete action="Merge the ProductForge and Specs contract PRs then on a no-run boundary sync install executors restart pf-worker and measure the next cycle"
+/decision id=D_SCOPED_FOLLOWUP state=accepted action="Have blacksmith propose a pinned edit and verification scope and prohibit automatic scope expansion on follow-up cycles" source="user_request;SPEC.md"
+/decision id=D_CYCLE_THREADS state=accepted action="Create a Discord feature thread per project cycle and feature and reuse it only for notices and retries in that cycle" source="user_request;SPEC.md"
+/accept id=SPEC_REDESIGN.SCOPED_FOLLOWUP state=pass action="Verify scoped review retries and pass reuse without reopening unrelated features and cap spec and build parallelism at four" evidence=E_SCOPED_TESTS
+/accept id=SPEC_REDESIGN.CYCLE_THREADS state=pass action="Verify a fresh Discord feature thread in the next cycle and preserve deduplication within one cycle" evidence=E_CYCLE_THREAD_TESTS
+/accept id=SPEC_REDESIGN.SCOPED_LIVE state=not_run action="Run an owner-confirmed micro and follow-up cycle on the deployed worker and observe per-cycle Discord delivery" evidence=E_SCOPED_LIVE
+/evidence id=E_SCOPED_TESTS class=static result=pass source="tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_graph.py;tests/test_spec_v2_workflows.py;tests/test_plan.py" observed="Exercise pinned scope validation and workflow routing with fake providers and local Git fixtures"
+/evidence id=E_CYCLE_THREAD_TESTS class=static result=pass source="tests/test_notify.py;tests/test_notice_templates.py" observed="Exercise simulated notice delivery with same-cycle retries and a separate thread across cycles"
+/evidence id=E_SCOPED_LIVE class=runtime result=not_run source=none observed="Leave the live blacksmith worker and Discord route unchanged during PR development"
+/handoff state=incomplete action="Await owner merge and separately authorized deployment on a no-run boundary before measuring scoped cycles and per-cycle thread delivery"
