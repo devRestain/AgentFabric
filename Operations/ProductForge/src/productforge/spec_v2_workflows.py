@@ -40,6 +40,7 @@ from productforge.spec_feature_graph import (
     WriteQuestionsInput,
     emit_v2_notify,
     feature_notify,
+    feature_start_notice_node,
 )
 
 SHORT_ACTIVITY_TIMEOUT = timedelta(seconds=30)
@@ -528,12 +529,13 @@ class SpecFeatureWorkflow:
         if scope:
             initial_state["scope"] = dict(scope)
 
+        start_node = feature_start_notice_node(initial_state)
         await feature_notify(
             initial_state,
-            "feature_detail" if params.run_detail else "find_fix",
+            start_node,
             round_num=1,
             phase="start",
-            review=0,
+            review=int(start_node == "review"),
         )
 
         # LangGraph in-memory checkpointer only; Temporal owns durability.

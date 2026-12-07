@@ -173,7 +173,7 @@ class SpecCycleInput:
     adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
     features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
     review_budget: int = 5
-    max_parallel: int = 4
+    max_parallel: int = 0  # omitted: workflow selects default 4 (legacy replay: 8)
     cycle_budget: int = 3
     issue_cap: int = 10
     source: dict[str, Any] = field(default_factory=dict)

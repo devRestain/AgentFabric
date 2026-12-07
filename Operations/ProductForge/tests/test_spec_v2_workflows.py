@@ -213,16 +213,16 @@ class CycleHarness:
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_first_detail_runs_eight_children_and_merges_verified_shas_in_index_order(temporal_env, tmp_path):
+async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_order(temporal_env, tmp_path):
     features = ["hotel", "golf", "fox", "echo", "delta", "charlie", "beta", "alpha"]
     repo = project(tmp_path, features, legacy=True)
     approval_commit = git(repo, "rev-parse", "HEAD")
     approval_digest = gate.spec_digest(repo / "demo")
     harness = CycleHarness(temporal_env, repo, "cycle-eight")
-    harness.child.required_overlap = 8
+    harness.child.required_overlap = 4
     async with harness.worker():
         result = await harness.cycle(1, issue_cap=7)
-    assert harness.child.peak == 8
+    assert harness.child.peak == 4
     assert all(p.first_detail and p.run_detail and p.issue_cap == 7 for p in harness.child.inputs)
     assert all(p.base_commit == result["base_commit"] and Path(p.worktree) != repo for p in harness.child.inputs)
     assert result["detail"]["scope"] == features

@@ -1752,7 +1752,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     continue
 
                 prior = valid_candidates.get(fid)
-                if not prior or fid not in review_baselines:
+                if not prior or not prior["basis"] or fid not in review_baselines:
                     continue
                 tip = await cycle_tip(cycles_by_number[prior["cycle"]])
                 if not tip:
