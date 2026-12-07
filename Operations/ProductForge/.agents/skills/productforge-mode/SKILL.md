@@ -47,15 +47,16 @@ Write the observed current spec PR state as JSON to a retained `PR_JSON` file
 under `States/Operations/productforge/runs/<run-id>/prompts/`:
 
 ```json
-{"state":"none|open|merged","draft":false,"approved":false}
+{"state":"none","draft":false,"approved":false}
 ```
 
-Choose the actual `state` and `draft` (`isDraft`), and set `approved` to the
-verified exact-revision human approval boolean. A closed unmerged PR is not
-approval; reconcile its closure before submitting again. When starting a new
-spec-change cycle after a prior merged PR, retain the prior approved pin as
-history and supply the new cycle's submission (`state: "none"` until a new
-draft PR opens) once the new `outline_revise` or queued `adjust` is recorded.
+Set `state` to `"none"`, `"open"`, or `"merged"`, set `draft` (`isDraft`), and
+set `approved` to the verified exact-revision human approval boolean. A closed
+unmerged PR is not approval; reconcile its closure before submitting again. When
+starting a new spec-change cycle after a prior merged PR, retain the prior
+approved pin as history and supply the new cycle's submission (`state: "none"`
+until a new draft PR opens) once the new `outline_revise` or queued `adjust` is
+recorded.
 
 Derive the mode (`PW` is the Specs checkout root containing `<project>/`, not
 `$PW/$PROJECT`):
@@ -110,8 +111,19 @@ Classify every owner input with this table before acting:
 Rules:
 - State the **class and observed basis** (plus derived mode when starting or
   resuming) in **one short Korean line** before taking action.
-- Propose every run and wait for **one-line owner confirmation**, **except**
-  wake-driven automatic cycle continuation (`decision: continue`).
+- Plan runs from latest recorded findings, owner request, and exact spec state
+  (`productforge-spec` §1): show a **tiny proposal once** (`issue → exact edit
+  hunk/REQ/AC` + `verify` features with reasons, reporting excluded unrelated
+  findings without a parallel ledger). Do not repeat if the owner already
+  explicitly approved that exact execution.
+- Commit owner records first, pin `base_commit` and verify no intervening spec
+  change before starting; never widen scope or silently fall back, and verify
+  scope with Git on wake. Scoped runs are bounded within one run (no
+  auto-continuation); only legacy/full runs auto-continue on `decision:
+  continue`.
+- Full mode (`scope` omitted) requires explicit owner authorization and clear
+  notice (first outline/first Detail of a new/undetailed project, or structural
+  additions/full redesigns).
 - Stop immediately if a required skill, module, or registered workflow is
   missing; never emulate loops or provider nodes.
 
@@ -140,18 +152,20 @@ probability is unsettled (`[0.3, 0.7]`), and logs the exact payload under
 guess a level or substitute manual classification. Keep credentials out of
 prompts and logs (`productforge-runtime` owns the TypeSafe key).
 
-3. Show the proposed level and returned Korean reasons (`reasons_ko`), then get
-   **one explicit owner confirmation line** before writing records or
-   dispatching (even when `ask_user` is false). Retain the proposal and actual
-   owner confirmation in the intake run record.
+3. Show the System 1 proposed level and returned Korean reasons (`reasons_ko`),
+   and get **one explicit owner confirmation line** before writing records or
+   dispatching (even when `ask_user` is false). The tiny scope proposal may
+   carry this System 1 level confirmation jointly so the owner confirms once;
+   never skip System 1 classification. Retain the proposal and actual owner
+   confirmation in the intake run record.
 
 Use the confirmed `change_level` to choose the next action.
 
 | Change level | When | Action after confirmation |
 |---|---|---|
-| `none` | Existing ACs already define the wanted behavior (bug), or observable behavior is unchanged (refactor/deps) | No spec work. Load `productforge-build` from approved `Specs@<sha>` citing existing ACs (usually single-task `build_segment`). |
-| `detail` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecCycleWorkflow` restricted to affected `features` (`productforge-spec`). |
-| `outline` | New features, structural redesign, changes to `spec/contracts.md` (or the legacy index section), REQ bands or `ontology.md` | Record `outline_revise` (`status: confirmed`) via `productforge-interview`, validate (`specs check`), commit, regenerate `STATUS.md`, then run `SpecOutlineWorkflow` → outline review → cycles (`productforge-spec`). |
+| `none` | Existing ACs already define the wanted behavior (bug), or observable behavior is unchanged (refactor/deps) | No spec work. Load `productforge-build` from approved `Specs@<sha>` citing existing ACs (single-task `build_segment`, `max_parallel: 1`). |
+| `detail` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`), commit records first, pin `base_commit`, and run one bounded `SpecCycleWorkflow` (`productforge-spec`) with `features: []` and `scope` (`micro` or `focused`, `max_parallel` ≤ 4, lower for single; only review-ready scope-eligible runs call one integrated model review, else stay draft and stop). |
+| `outline` | New features, structural additions/redesign, changes to `spec/contracts.md` (or the legacy index section), REQ bands or `ontology.md` | Record `outline_revise` (`status: confirmed`), commit records first, pin `base_commit`, and run `SpecOutlineWorkflow` touching planned text (≥1 edit on existing files) or explicitly authorized full mode for structural additions/full changes → `OUTLINE_REVIEW` → `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (`productforge-spec`). |
 
 Confirmation is neither spec approval nor permission to merge. Any spec change
 requires fresh human GitHub approval before `BUILD` at the new pin.
@@ -302,9 +316,11 @@ instruction**:
 2. Inspect actual `Vaults/Specs` records (`cycles/C-<n>.md`, `spec/`,
    `STATUS.md`) and commits (or target build evidence for `BUILD`).
 3. Remove the finished wait pane (`hc rm "$WF_PANE"`) once results are retained.
-4. Re-derive mode and follow `productforge-spec` or `productforge-build` (only
-   `SpecCycleWorkflow` with `decision: continue` auto-starts the next cycle
-   without asking).
+4. Re-derive mode and follow `productforge-spec` (independently verify changed
+   scope with Git against `base_commit`; never widen scope; scoped runs stay
+   bounded within one run without auto-continuation) or `productforge-build`
+   (only legacy/full `SpecCycleWorkflow` with `decision: continue` auto-starts
+   the next cycle without asking).
 
 ### Unavoidable-restart reconciliation
 
