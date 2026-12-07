@@ -23,20 +23,20 @@ reviewed commit, the owner-merged PR and that the requested full 40-hex
 verdict alone does not establish approval. Preserve this pin throughout the
 segment. Open blocking questions or pending PRs return to `productforge-mode`.
 
-A request on an approved spec arrives with its change level, classified in
-`productforge-mode` and confirmed by the owner. Present the tiny proposal once
-(do not repeat if the owner already explicitly approved that exact same
-execution), retain the exact `DispatchPlan` and `workflow-input.json`, and
-verify no intervening spec change against the pinned `Specs@<sha>`. At **no
-spec change**, existing approved ACs already define the requested fix, or
-observable behavior stays unchanged (refactor, dependencies). Use one task,
-`max_parallel: 1`, and cite the existing REQ/ACs with checks and review; there
-are no spec edits and no spec approval cycle. A missing criterion or spec defect
-leaves this level through `needs_spec`, never by inventing acceptance.
-Detail-level (`micro` or `focused`) and outline-level changes enter BUILD only
-after integrated review, exact-digest readiness, and fresh human PR approval on
-GitHub. For a larger build, partition into scoped tasks with explicit
-dependencies; avoid concurrent writers to the same file.
+A request on an approved spec arrives with its change level from System 1
+(`productforge-mode`), confirmed by the owner. Present the tiny proposal once
+(do not repeat if the owner already explicitly approved that exact execution),
+retain `DispatchPlan` and `workflow-input.json` for that run, and verify no
+intervening spec change against the pinned `Specs@<sha>`. At **no spec change**,
+existing approved ACs already define the requested fix, or observable behavior
+stays unchanged (refactor, dependencies). Use one task, `max_parallel: 1`, and
+cite the existing REQ/ACs with checks and review; there are no spec edits and
+no spec approval cycle. A missing criterion or spec defect leaves this level
+through `needs_spec`, never by inventing acceptance. Detail-level (`micro` or
+`focused`) and outline-level changes enter BUILD only after integrated review,
+exact-digest readiness, and fresh human PR approval on GitHub. For a larger
+build, partition into scoped tasks with explicit dependencies; avoid concurrent
+writers to the same file.
 
 Give each task a build role from `config/executors.json` by difficulty:
 `build_light` (small, well-bounded change), `build_standard` (ordinary task)
@@ -104,14 +104,14 @@ permission to emulate it. Retain one input JSON file under this workflow's
 
 ```json
 {"project":"atlas","plan":{},"specs_repo":"<absolute Vaults/Specs path>",
- "target":{"kind":"agentfabric|external","repo":"<absolute target repo>",
+ "target":{"kind":"agentfabric","repo":"<absolute target repo>",
  "integration_worktree":"<absolute prepared checkout>",
  "integration_branch":"<prepared branch>","task_branch_prefix":"<prefix>",
  "worktree_root":"<absolute root>"}}
 ```
 
-Replace `plan` with the validated full object and select one target kind.
-Save it as `prompts/workflow-input.json`, record the integration HEAD, and
+Replace `plan` with the validated full object and set `target.kind` to
+`"agentfabric"` or `"external"`. Save it as `prompts/workflow-input.json`, record the integration HEAD, and
 retain the run ID and wait-pane name in the run directory. Never interpolate
 user prose as shell code or silently overwrite an already dispatched plan or
 input.
