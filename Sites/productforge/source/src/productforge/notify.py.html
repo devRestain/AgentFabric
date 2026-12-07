@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/notify.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>fa273117cfda6d850d36fda64d916ac9db117e45b7a41a8ca91a8f31c8287450</code></p><pre><code>&quot;&quot;&quot;Standalone notice outbox and Host Discord notify delivery for ProductForge.
+<p>SHA-256 <code>8f32cf8af53a54d8cb0bedd58532d54f8c952e276fd02c0415199577e56f7690</code></p><pre><code>&quot;&quot;&quot;Standalone notice outbox and Host Discord notify delivery for ProductForge.
 
 Manager notices that no workflow emits (spec PR, park, resume) use the same path:
 `python -m productforge.notify event --project &lt;p&gt; --node pr|park|resume --status &lt;s&gt;
@@ -313,7 +313,7 @@ async def _feature_thread(
     timeout: float,
     attempt: int,
 ) -&gt; tuple[str | None, str, str]:
-    &quot;&quot;&quot;Resolve the (project, feature) thread, creating it once.
+    &quot;&quot;&quot;Resolve the (project, cycle, feature) thread, creating it once.
 
     Returns (thread_id, &quot;&quot;, &quot;&quot;) or (None, notice outcome, reason). Each call makes at
     most one starter send and one thread request. A later call reconciles through the
@@ -326,10 +326,13 @@ async def _feature_thread(
         project = validate_project_id(notice.project)
     except ValueError as exc:
         return None, &quot;unconfigured&quot;, str(exc)
-    if not PROJECT_ID_RE.fullmatch(feature):
+    if not isinstance(feature, str) or not PROJECT_ID_RE.fullmatch(feature):
         return None, &quot;unconfigured&quot;, f&quot;invalid feature id for thread routing: {feature!r}&quot;
+    cycle = notice.facts.get(&quot;cycle&quot;) if isinstance(notice.facts, dict) else None
+    if type(cycle) is not int or cycle &lt; 1:
+        return None, &quot;unconfigured&quot;, f&quot;invalid cycle for thread routing: {cycle!r}&quot;
 
-    key = f&quot;{project}/{feature}&quot;
+    key = f&quot;{project}/{cycle}/{feature}&quot;
     threads_file = notify_threads_path(root)
     threads, error = _load_threads(threads_file)
     if threads is not None:
@@ -347,7 +350,7 @@ async def _feature_thread(
         return None, &quot;not_delivered&quot;, str(exc)
     try:
         return await _create_feature_thread(
-            notice, project=project, feature=feature, key=key, root=root, channel=channel,
+            notice, project=project, cycle=cycle, feature=feature, key=key, root=root, channel=channel,
             python=python, deadline=deadline, timeout=timeout, attempt=attempt,
         )
     finally:
@@ -358,6 +361,7 @@ async def _create_feature_thread(
     notice: NotifyInput,
     *,
     project: str,
+    cycle: int,
     feature: str,
     key: str,
     root: Path | None,
@@ -367,7 +371,7 @@ async def _create_feature_thread(
     timeout: float,
     attempt: int,
 ) -&gt; tuple[str | None, str, str]:
-    &quot;&quot;&quot;Create the (project, feature) thread while holding the host-wide thread lock.&quot;&quot;&quot;
+    &quot;&quot;&quot;Create the (project, cycle, feature) thread while holding the host-wide thread lock.&quot;&quot;&quot;
     threads_file = notify_threads_path(root)
     threads, error = _load_threads(threads_file)
     if threads is not None:
@@ -386,6 +390,7 @@ async def _create_feature_thread(
             &quot;notice_id&quot;: op_id,
             &quot;workflow_id&quot;: notice.workflow_id,
             &quot;project&quot;: project,
+            &quot;cycle&quot;: cycle,
             &quot;thread&quot;: feature,
             &quot;channel&quot;: channel,
             **fields,
@@ -393,12 +398,12 @@ async def _create_feature_thread(
             &quot;ts&quot;: _utc_now(),
         })
 
-    starter_id = f&quot;thread-start:{project}:{feature}&quot;
+    starter_id = f&quot;thread-start:{project}:{cycle}:{feature}&quot;
     prior = _find_delivered_outcome(outbox, starter_id)
-    if prior is not None and prior.get(&quot;channel&quot;) == channel:
-        message_id = prior.get(&quot;message_id&quot;)
+    if prior is not None and prior.get(&quot;channel&quot;) == channel and isinstance(prior.get(&quot;message_id&quot;), str) and prior.get(&quot;message_id&quot;):
+        message_id = prior[&quot;message_id&quot;]
     else:
-        text = render_thread_starter(project, feature)
+        text = render_thread_starter(project, cycle, feature)
         try:
             argv = ok_notify.notice_argv(
                 runtime_dir=runtime_dir, operation=OPERATION_ID, channel=channel,
@@ -413,8 +418,8 @@ async def _create_feature_thread(
             return None, &quot;not_delivered&quot;, f&quot;feature thread starter outcome: {sent[&#x27;outcome&#x27;]}&quot;
         message_id = sent[&quot;message_id&quot;]
 
-    create_id = f&quot;thread-create:{project}:{feature}&quot;
-    name = render_thread_name(project, feature)
+    create_id = f&quot;thread-create:{project}:{cycle}:{feature}&quot;
+    name = render_thread_name(project, cycle, feature)
     try:
         argv = ok_notify.thread_argv(
             runtime_dir, OPERATION_ID, channel, message_id, name, python=python,
@@ -449,8 +454,8 @@ async def deliver_notice(
 ) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Append intent and outcome to outbox.jsonl and deliver via Host notify.py.
 
-    A notice with `thread` set goes to that (project, feature) Discord thread, which
-    is created on first use; it never falls back to the main channel. A missing route
+    A notice with `thread` set goes to that (project, cycle, feature) Discord thread,
+    which is created on first use; it never falls back to the main channel. A missing route
     file or Host notify runtime records `unconfigured` and never raises. A previously
     delivered notice_id is deduplicated without resending.
     &quot;&quot;&quot;

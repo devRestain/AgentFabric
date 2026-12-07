@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>tests/test_spec_combined.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>040154fcbb4e94ef3afb9c7a6179125051f6abd3933db1f18f683fe5838357d8</code></p><pre><code>&quot;&quot;&quot;Combined parent + real child checks (#38/#39/#40).
+<p>SHA-256 <code>120258a5bcdf96cd1eb87260a8c22f7f102c83034557b8a28257da9b99631350</code></p><pre><code>&quot;&quot;&quot;Combined parent + real child checks (#38/#39/#40).
 
 The real `SpecCycleWorkflow`, the real `SpecFeatureWorkflow` with the real `spec_feature` graph, the
 real node functions (workspaces, prompts, review pins, copy-back commits, provider slots) and the
@@ -66,6 +66,7 @@ class Behavior:
         self.hold: set[tuple[str, str]] = set()               # (fid, node) that never answers (crash)
         self.crashed = asyncio.Event()
         self.after_review: dict[str, Callable[[Path], None]] = {}
+        self.edit_fn: dict[str, Callable[[str, str, int], str]] = {}
         self.questions: dict[str, list[dict[str, Any]]] = {}  # fid -&gt; blocking questions its review raises
         self.sent: list[tuple[str, str, int]] = []            # (fid, node, round) per prompt sent
         self.inflight: set[str] = set()
@@ -95,8 +96,11 @@ class Behavior:
         req = re.search(r&quot;## REQ-(\d+)&quot;, text).group(1)  # type: ignore[union-attr]
         result: dict[str, Any]
         if node in (&quot;detail&quot;, &quot;fix&quot;):
-            count = len(re.findall(rf&quot;AC-{req}-\d+:&quot;, text))
-            text += f&quot;- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n&quot;
+            if fid in self.edit_fn:
+                text = self.edit_fn[fid](text, node, number)
+            else:
+                count = len(re.findall(rf&quot;AC-{req}-\d+:&quot;, text))
+                text += f&quot;- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n&quot;
             (cwd / &quot;work&quot; / f&quot;{fid}.md&quot;).write_text(text, encoding=&quot;utf-8&quot;)
             result = {&quot;summary&quot;: SUMMARY, &quot;needs_human&quot;: False, &quot;questions&quot;: []}
             if node == &quot;detail&quot;:
@@ -225,19 +229,18 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
 FEATURES8 = [&quot;alpha&quot;, &quot;bravo&quot;, &quot;charlie&quot;, &quot;delta&quot;, &quot;echo&quot;, &quot;foxtrot&quot;, &quot;golf&quot;, &quot;hotel&quot;]
 
 
-async def test_eight_features_run_concurrently_and_slot_limits_make_extra_panes_wait(make_rig):
+async def test_eight_features_cap_concurrency_at_four_even_with_explicit_large_limit(make_rig):
     rig = make_rig(FEATURES8)
-    rig.behavior.delay = 0.3  # long enough that all eight Detail nodes are asking at the same time
-    rig.behavior.barrier[&quot;find_fix&quot;] = 8  # all eight children must hold a pi pane at the same time
+    rig.behavior.delay = 0.2  # long enough that concurrent children overlap at Detail and find_fix
+    rig.behavior.barrier[&quot;find_fix&quot;] = 4  # four concurrent children overlap while explicit 8 is capped at 4
     approval = git(rig.repo, &quot;rev-parse&quot;, &quot;HEAD&quot;)
     async with rig.harness.worker():
-        result = await rig.harness.cycle(1)
-    assert rig.behavior.peak_inflight == 8
-    # eight Detail nodes asked for antigravity at once, only four panes ever lived: the rest waited
-    assert rig.behavior.peak_at_node[&quot;detail&quot;] == 8
-    assert rig.hub.peak_live[&quot;antigravity&quot;] == 4
-    assert rig.hub.peak_live[&quot;pi&quot;] == 8
-    # waiting for a slot is not a review: every feature used exactly one review of a budget of 5
+        result = await rig.harness.cycle(1, max_parallel=8)
+    assert rig.behavior.peak_inflight == 4
+    assert rig.behavior.peak_at_node[&quot;detail&quot;] &lt;= 4
+    assert rig.hub.peak_live[&quot;antigravity&quot;] &lt;= 4
+    assert rig.hub.peak_live[&quot;pi&quot;] == 4
+    # every feature used exactly one review of a budget of 5 and merged in exact index order
     assert [result[&quot;features&quot;][f][&quot;reviews&quot;] for f in FEATURES8] == [1] * 8
     assert all(count == 1 for count in rig.hub.launch_count.values())
     assert result[&quot;merged&quot;] == FEATURES8 and result[&quot;gate&quot;][&quot;ready&quot;] and result[&quot;decision&quot;] == &quot;converged&quot;
@@ -403,4 +406,94 @@ async def test_gate_rejects_an_integrated_review_digest_mismatch_on_real_childre
     assert result[&quot;merged&quot;] == [&quot;auth&quot;, &quot;search&quot;]
     assert not result[&quot;gate&quot;][&quot;ready&quot;] and any(&quot;digest&quot; in failure for failure in result[&quot;gate&quot;][&quot;failures&quot;])
     assert result[&quot;decision&quot;] != &quot;converged&quot;
-    assert gate.spec_digest(rig.repo / &quot;demo&quot;) == rig.harness.reviews[0].digest</code></pre></main></body></html>
+    assert gate.spec_digest(rig.repo / &quot;demo&quot;) == rig.harness.reviews[0].digest
+
+
+async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_and_runs_one_child(make_rig):
+    features = [&quot;auth&quot;, &quot;search&quot;, &quot;billing&quot;]
+    rig = make_rig(features, legacy=False)
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1)
+        assert first[&quot;merged&quot;] == features and first[&quot;decision&quot;] == &quot;converged&quot;
+
+        shared = &quot;demo/spec/contracts.md&quot;
+        put(
+            rig.repo,
+            shared,
+            (rig.repo / shared).read_text(encoding=&quot;utf-8&quot;)
+            + &quot;\n- **인증 토큰 규칙**: 만료 토큰은 거부합니다. 소유: auth.\n&quot;,
+        )
+        commit(rig.repo, shared)
+        direction(rig.repo, &quot;D-4&quot;, &quot;outline_approve&quot;, &quot;confirmed&quot;)
+        base = git(rig.repo, &quot;rev-parse&quot;, &quot;HEAD&quot;)
+
+        rig.reset()
+        rig.harness.reviews.clear()
+        rig.behavior.edit_fn[&quot;auth&quot;] = lambda text, _node, _n: text.replace(
+            &quot;- AC-100-1: 정상입니다.&quot;,
+            &quot;- AC-100-1: 인증 토큰 규칙을 준수합니다.&quot;,
+            1,
+        )
+        scope = {
+            &quot;mode&quot;: &quot;focused&quot;,
+            &quot;base_commit&quot;: base,
+            &quot;edits&quot;: [
+                {
+                    &quot;path&quot;: &quot;spec/features/auth.md&quot;,
+                    &quot;start&quot;: 4,
+                    &quot;end&quot;: 5,
+                    &quot;issue&quot;: &quot;AC-100-1에 인증 토큰 규칙을 반영한다.&quot;,
+                }
+            ],
+            &quot;verify&quot;: {&quot;auth&quot;: &quot;공유 계약 변경 반영 확인&quot;},
+        }
+        second = await rig.harness.cycle(2, outline_approval=&quot;D-4&quot;, scope=scope)
+
+    assert set(second[&quot;features&quot;]) == {&quot;auth&quot;}
+    assert rig.sends(&quot;feature_review&quot;) == {&quot;auth&quot;}
+    assert rig.sends(&quot;detail&quot;) == {&quot;auth&quot;}
+    assert not rig.sends(&quot;find_fix&quot;)
+    assert second[&quot;features&quot;][&quot;auth&quot;][&quot;review_modes&quot;] == [&quot;diff&quot;]
+    assert second[&quot;merged&quot;] == [&quot;auth&quot;]
+    assert len(rig.harness.reviews) == 1
+    assert rig.harness.reviews[0].scope == scope
+    assert second[&quot;gate&quot;] == {&quot;ready&quot;: True, &quot;failures&quot;: []}
+    assert second[&quot;decision&quot;] == &quot;converged&quot;
+
+
+async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pass_is_missing(make_rig):
+    features = [&quot;auth&quot;, &quot;search&quot;, &quot;billing&quot;]
+    rig = make_rig(features, legacy=False)
+    rig.behavior.reviews[&quot;billing&quot;] = [fail(&quot;청구 기준이 부족합니다.&quot;)]
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1, review_budget=1)
+        assert first[&quot;merged&quot;] == [&quot;auth&quot;, &quot;search&quot;]
+        assert first[&quot;features&quot;][&quot;billing&quot;][&quot;result&quot;] == &quot;budget_exhausted&quot;
+
+        base = git(rig.repo, &quot;rev-parse&quot;, &quot;HEAD&quot;)
+        rig.reset()
+        rig.harness.reviews.clear()
+        rig.behavior.reviews.clear()
+        rig.behavior.edit_fn[&quot;auth&quot;] = lambda text, _node, _n: text.replace(
+            &quot;- AC-100-1: 정상입니다.&quot;, &quot;- AC-100-1: 만료된 토큰은 거부합니다.&quot;, 1
+        )
+        scope = {
+            &quot;mode&quot;: &quot;micro&quot;,
+            &quot;base_commit&quot;: base,
+            &quot;edits&quot;: [{&quot;path&quot;: &quot;spec/features/auth.md&quot;, &quot;start&quot;: 4, &quot;end&quot;: 5,
+                       &quot;issue&quot;: &quot;AC-100-1에 만료 토큰 거부를 명시한다.&quot;}],
+            &quot;verify&quot;: {&quot;auth&quot;: &quot;만료 토큰 거부 기준 확인&quot;},
+        }
+        second = await rig.harness.cycle(2, review_budget=5, scope=scope)
+
+    assert set(second[&quot;features&quot;]) == {&quot;auth&quot;}
+    assert rig.sends(&quot;detail&quot;) == {&quot;auth&quot;}
+    assert not rig.sends(&quot;find_fix&quot;)
+    assert rig.sends(&quot;feature_review&quot;) == {&quot;auth&quot;}
+    assert second[&quot;features&quot;][&quot;auth&quot;][&quot;reviews&quot;] == 1
+    assert second[&quot;merged&quot;] == [&quot;auth&quot;]
+    assert rig.harness.reviews == []
+    assert second[&quot;integrated&quot;][&quot;verdict&quot;] == &quot;skipped&quot;
+    assert not second[&quot;gate&quot;][&quot;ready&quot;]
+    assert any(&quot;billing&quot; in failure for failure in second[&quot;gate&quot;][&quot;failures&quot;])
+    assert second[&quot;decision&quot;] == &quot;stop&quot; and second[&quot;stop_reason&quot;] == &quot;no_progress&quot;</code></pre></main></body></html>

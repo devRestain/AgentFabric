@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>7853265c75deffaf5bbd0dc7ed2b39eba85c8bf7b5bff5cfdd069e35a9abf7cd</code></p><pre><code>/state version=1
+<p>SHA-256 <code>3f2d34e86973605ef54c2a7e5a8b208666744da39cb47ff10e6a43246a150b8a</code></p><pre><code>/state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=fe5c203c41419d7a8389dbbd122f9e27d1517366 dirty=true updated=2026-12-06T17:36:30Z
+/checkpoint revision=79988e7920f4d299e9624bbcab32807a624621ae dirty=true updated=2026-12-07T08:44:25Z
 /goal phase=history id=FOUNDATION state=complete action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
 /goal phase=history id=SPEC_LOOP state=complete action=&quot;Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal&quot;
 /goal phase=history id=BUILD_LOOP state=complete action=&quot;Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane&quot;
@@ -139,7 +139,7 @@
 /decision id=D_BRIEF_IN_SPECS state=accepted action=&quot;Keep the optional project brief in Vaults/Specs written by blacksmith during intake&quot; source=&quot;user_request;SPEC.md&quot;
 /decision id=D_KOREAN_SPECS state=accepted action=&quot;Write spec documents brief ontology and STATUS in plain easy Korean except technical terms and proper nouns while gate markers keep their exact form&quot; source=&quot;user_request;SPEC.md&quot;
 /decision id=D_DRAFT_PR state=accepted action=&quot;Open a draft Specs PR at the first Outline update it after every Outline round and cycle and mark it ready only on convergence with approval and merge left to the human&quot; source=&quot;user_request;SPEC.md&quot;
-/decision id=D_FEATURE_THREADS state=accepted action=&quot;Keep one persistent Discord thread per project and feature for feature loop notices and keep project and cycle notices in the main channel&quot; source=&quot;user_request;SPEC.md&quot;
+/decision id=D_FEATURE_THREADS state=rejected action=&quot;Supersede by D_CYCLE_THREADS the earlier rule of one persistent Discord thread per project and feature across cycles&quot; source=&quot;user_request;SPEC.md&quot;
 /decision id=D_CONTEXT_IN_FILES state=accepted action=&quot;Keep all resume context in Specs records and ProductForge State and never only in a conversation or Temporal history&quot; source=&quot;user_request;SPEC.md&quot;
 /scope id=S_WIKI_PUBLICATION state=in action=&quot;Publish the ProductForge landing and wiki with source and spec references actual and planned flows and accessible diagrams through the owner tailnet Sites&quot;
 /scope id=S_CONCURRENT state=out action=&quot;Run several projects concurrently&quot;
@@ -158,4 +158,12 @@
 /decision id=D_ADJUST_BUDGET state=accepted action=&quot;Reset the cycle budget only at the first cycle that attempts an adjust and keep partially applied adjusts queued&quot; source=&quot;user_request;SPEC.md&quot;
 /decision id=D_SOURCE_SNAPSHOT state=accepted action=&quot;Place the pinned source snapshot as a detached worktree under Tmp/worktrees/pf-source and give feature nodes only their allowed evidence files&quot; source=&quot;https://github.com/devRestain/AgentFabric/issues/38;SPEC.md&quot;
 /decision id=D_NO_OS_SANDBOX state=accepted action=&quot;Scope feature-loop context with a working folder and prompt rules only and use no sandbox or container isolation because the goal is saving tokens and avoiding context contamination&quot; source=user_request
-/handoff state=incomplete action=&quot;Merge the ProductForge and Specs contract PRs then on a no-run boundary sync install executors restart pf-worker and measure the next cycle&quot;</code></pre></main></body></html>
+/decision id=D_SCOPED_FOLLOWUP state=accepted action=&quot;Have blacksmith propose a pinned edit and verification scope and prohibit automatic scope expansion on follow-up cycles&quot; source=&quot;user_request;SPEC.md&quot;
+/decision id=D_CYCLE_THREADS state=accepted action=&quot;Create a Discord feature thread per project cycle and feature and reuse it only for notices and retries in that cycle&quot; source=&quot;user_request;SPEC.md&quot;
+/accept id=SPEC_REDESIGN.SCOPED_FOLLOWUP state=pass action=&quot;Verify scoped review retries and pass reuse without reopening unrelated features and cap spec and build parallelism at four&quot; evidence=E_SCOPED_TESTS
+/accept id=SPEC_REDESIGN.CYCLE_THREADS state=pass action=&quot;Verify a fresh Discord feature thread in the next cycle and preserve deduplication within one cycle&quot; evidence=E_CYCLE_THREAD_TESTS
+/accept id=SPEC_REDESIGN.SCOPED_LIVE state=not_run action=&quot;Run an owner-confirmed micro and follow-up cycle on the deployed worker and observe per-cycle Discord delivery&quot; evidence=E_SCOPED_LIVE
+/evidence id=E_SCOPED_TESTS class=static result=pass source=&quot;tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_graph.py;tests/test_spec_v2_workflows.py;tests/test_plan.py&quot; observed=&quot;Exercise pinned scope validation and workflow routing with fake providers and local Git fixtures&quot;
+/evidence id=E_CYCLE_THREAD_TESTS class=static result=pass source=&quot;tests/test_notify.py;tests/test_notice_templates.py&quot; observed=&quot;Exercise simulated notice delivery with same-cycle retries and a separate thread across cycles&quot;
+/evidence id=E_SCOPED_LIVE class=runtime result=not_run source=none observed=&quot;Leave the live blacksmith worker and Discord route unchanged during PR development&quot;
+/handoff state=incomplete action=&quot;Await owner merge and separately authorized deployment on a no-run boundary before measuring scoped cycles and per-cycle thread delivery&quot;</code></pre></main></body></html>

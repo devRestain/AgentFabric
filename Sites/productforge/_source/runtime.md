@@ -3,7 +3,7 @@
 ProductForge는 모델 호출, 반복 제어, 상태 기록, 알림 발송을 한 셸 스크립트에 섞지 않습니다. **반복·재시도·대기 이력은 Host Temporal이, 모델 실행은 `hc`의 대화형 창이, 명세와 사용자의 말은 명세 저장소가, 실행 기록과 알림 대기열은 `States/Operations/productforge/`가 맡습니다.**
 
 > [!status] 구현·관찰 범위
-> 새 기능별 명세 루프는 소스와 모의 시험에 있습니다. 실제 모델 창으로 새 주기를 실행하거나 토큰 사용량과 처리 시간을 재는 일은 **아직 하지 않았습니다**([PROJECT_STATE.md](PROJECT_STATE.md)). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송을 따로 확인했지만, 새 루프 실행의 증거는 아닙니다([설치·깨우기 점검 기록](docs/evidence/2026-12-04-revision2-live-setup.md)).
+> 새 기능별 명세 루프와 주기별 Discord 스레드는 소스와 모의 시험에 있습니다. 실제 모델 창으로 새 주기를 실행하거나, 새 주기별 스레드 규칙으로 실제 Discord에 알림을 보내고 토큰 사용량·처리 시간을 재는 일은 **아직 하지 않았습니다**([PROJECT_STATE.md](PROJECT_STATE.md)). 이전 설치에서 깨우기 대기 창과 Host의 Discord 스레드 전송(시작 메시지에 스레드 생성·재조회)을 따로 확인했지만, 새 루프나 새 주기별 스레드 동작을 실제 환경에서 검증한 것은 아닙니다([설치·깨우기 점검 기록](docs/evidence/2026-12-04-revision2-live-setup.md)).
 
 ## Host Temporal과 `temporalio-langgraph`
 
@@ -62,7 +62,7 @@ Activity는 기능 루프의 단계마다 `workspace/<node>_r<n>/`를 준비해 
 
 결과 파일 외에는 Detail·GPT가 `work/<fid>.md`만 편집하고 Sonnet은 편집하지 않도록 지시합니다. Activity는 `work/` 안에 기능 파일만 있는지, 검토 뒤에는 그 파일이 바뀌지 않았는지 확인합니다. 이 검사에 어긋나면 범위 위반(`scope_violation`)으로 처리합니다. `ctx/`와 `source/`는 고치지 말라는 지시가 있지만 편집 여부는 검사하지 않으며, 그 복사본을 명세 저장소에 반영하지 않습니다. Activity는 작성 단계에서 검사에 통과한 기능 파일만 기능 브랜치에 옮겨 커밋합니다.
 
-**동시 실행:** 한 주기에서 동시에 실행하는 기능 자식은 기본 8개(`max_parallel`)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(`max_panes`, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 두 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개이며 명세 슬롯을 쓰지 않습니다([실행 설정](config/executors.json), [슬롯 관리](src/productforge/provider_slots.py)).
+**동시 실행:** 한 주기에서 동시에 실행하는 기능 자식은 기본 4개이자 최대 4개(`max_parallel`, 이전 이력 재생 시에만 8개 유지)까지입니다. 명세 모델 창은 별도로 실행기별 슬롯(`max_panes`, 기본 Antigravity 4·pi 8·Claude Code 8)을 빌립니다. 슬롯 기본값은 소유자가 바꿀 수 있습니다. 다시 붙는 살아 있는 창도 슬롯을 차지하며, 빈 슬롯을 기다리는 동안에는 heartbeat를 보낼 뿐 검토 횟수를 쓰지 않습니다. Git 작업 폴더 생성·병합과 공용 기록 쓰기는 차례대로 처리합니다. BUILD는 기본 동시 2개(최대 4개)이며 명세 슬롯을 쓰지 않습니다([실행 설정](config/executors.json), [슬롯 관리](src/productforge/provider_slots.py), [동작 명세](SPEC.md)).
 
 ## 역할 배정과 skill 고정
 
@@ -89,7 +89,7 @@ Activity는 기능 루프의 단계마다 `workspace/<node>_r<n>/`를 준비해 
 | `lanes/` | System 1 요청 본문 기록 |
 | `outbox.jsonl` | 모든 알림의 발송 의도와 결과 |
 | `notify.json` | 메인 채널 설정(`0600`) |
-| `notify-threads.json` | 프로젝트·기능별 스레드 ID(`0600`) |
+| `notify-threads.json` | 프로젝트·주기·기능별 스레드 ID(`0600`) |
 | `provider-slots/` | 실행기별 슬롯 기록 |
 | `source-maps/<project>/<fid>.json` | 기능별 기준 소스 근거 지도 |
 | `typesafe.json` | System 1 API 키(`0600`) |
@@ -104,16 +104,17 @@ Activity는 기능 루프의 단계마다 `workspace/<node>_r<n>/`를 준비해 
 | 위치 | 올라가는 내용 |
 |---|---|
 | 메인 채널 | 개요 작성, 주기의 기능 작업 착수(상세 작성 생략 포함)·병합·통합 검토·제출 조건·종료와 멈춘 이유, 구현 구간 알림, PR 링크, 보류·재개 |
-| 기능 스레드 | 기능 루프의 단계 종료, 검토 `k/5`, 통과·한도 도달·질문·범위 위반 |
+| 기능 스레드 | 기능 루프의 단계 종료, 검토 횟수와 한도(기본 5회, `micro`는 1회), 통과·질문·범위 위반 |
 
-- **스레드 만들기**: (프로젝트, 기능)마다 하나이고 주기를 넘어 다시 씁니다. 처음에는 메인 채널의 시작 메시지에 스레드를 만듭니다. 같은 호스트에서 첫 발급이 겹치지 않도록 잠그고 ID를 `notify-threads.json`에 저장합니다.
-- **새지 않기**: 스레드를 확정하지 못하면 메인 채널로 대신 보내지 않고 실패를 `outbox.jsonl`에 남깁니다. 같은 식별자로 다시 시도합니다.
+- **스레드 만들기**: (프로젝트, 주기, 기능)마다 공개 스레드를 하나 만듭니다. 그 주기의 첫 전달 가능한 기능 알림이 올 때 메인 채널에 시작 메시지를 보내고 그 메시지에 스레드를 만듭니다. 같은 호스트에서 첫 발급이 겹치지 않도록 잠그고 ID를 `notify-threads.json`에 저장합니다.
+- **같은 주기 재사용·새 주기 분리**: 같은 주기 안에서의 후속 알림과 재시도는 같은 시작 메시지·스레드 식별자로 이어받아 그 스레드를 다시 씁니다. 다음 주기가 시작되면 이전 주기 기록은 그대로 둔 채 새 시작 메시지와 새 스레드를 만듭니다.
+- **대체 전송(fallback) 없음**: 스레드를 확정하지 못하거나, 주기(`cycle`)가 없거나 유효하지 않거나, 스레드 매핑 파일을 읽을 수 없으면 메인 채널이나 주기 없는 옛 매핑으로 대신 보내지 않고 실패(`not_delivered` 또는 `unconfigured`)를 `outbox.jsonl`에 남깁니다.
 - **중복 방지**: 알림마다 고정 ID가 있고, 이미 전달한 ID는 다시 보내지 않습니다.
 - **관리자 알림**: PR, 보류, 재개는 `python -m productforge.notify event`가 같은 대기열로 보냅니다.
 - **시작 알림**: 단계 시작은 대부분 음소거(`muted`)로 기록만 합니다.
 - **읽기 전용**: 알림 수신 확인은 사람의 결정이 아니며, Discord로는 아무것도 조작할 수 없습니다.
 
-실제 스레드 발송에는 설치된 Host 알림 실행본이 스레드 기능을 갖추고, bot에 "Create Public Threads"와 "Send Messages in Threads" 권한이 있어야 합니다. 이 설정은 소유자가 합니다([SPEC.md](SPEC.md)).
+실제 스레드 발송에는 설치된 Host 알림 실행본이 스레드 기능을 갖추고, bot에 "Create Public Threads"와 "Send Messages in Threads" 권한이 있어야 합니다. 이 설정은 소유자가 합니다([SPEC.md](SPEC.md)). 이전 설치에서 Host 전송으로 스레드를 만들고 같은 스레드를 다시 찾는 동작을 확인한 적이 있지만, 위의 (프로젝트, 주기, 기능) 단위 스레드 생성·재시도·분리 동작은 `tests/test_notify.py`와 `tests/test_notice_templates.py`의 모의 시험까지만 확인했고 실제 Discord에서는 아직 실행하지 않았습니다([PROJECT_STATE.md](PROJECT_STATE.md)).
 
 ## System 1(TypeSafe Jev) 키와 범위
 
