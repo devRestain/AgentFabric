@@ -585,10 +585,10 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   project- and cycle-level notices only — outline written/revised, cycle start/end (passed,
   exhausted, merged counts; integrated verdict), stop reasons, PR link, build segment notices, and
   park/resume.
-- **Persistent per-feature threads:** one public thread per `(project, feature)`, reused across
-  cycles. Created once from a starter message in the main channel (`notify.py send` with idempotency
-  key, then Host notify `thread` on that message; host-wide locking serializes creation and
-  retries reuse the thread). Feature-loop notices (`feature_detail`, `find_fix`, `review`, `fix`,
+- **Cycle-specific feature threads:** one public thread per `(project, cycle, feature)`, created
+  on the first deliverable feature notice of that cycle. The starter and thread creation use the
+  same identity for retries within a cycle; host-wide locking serializes creation. Older mappings
+  do not route new notices. Feature-loop notices (`feature_detail`, `find_fix`, `review`, `fix`,
   `feature_done`, with review progress against its budget) post only to that thread
   (`notify.py send`; a thread ID is a channel ID). Mapping lives in
   `States/Operations/productforge/notify-threads.json`. Host owns the bot token
