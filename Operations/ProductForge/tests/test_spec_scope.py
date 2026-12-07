@@ -151,24 +151,53 @@ def test_basis_is_stable_across_adr_mapping_order():
     ("feature_text", "기능\n"), ("contracts_text", "고친 계약\n"), ("ontology_text", "새 개념\n"),
     ("decisions", {"ADR-2": "blob-2", "ADR-1": "new-blob"}),
     ("decisions", {"ADR-3": "blob-2", "ADR-1": "blob-1"}),
-    ("source_commit", "b" * 40), ("evidence", ["src/a.py"]), ("evidence", ["src/b.py", "src/a.py"]),
+    ("source_commit", "b" * 40), ("evidence", ["src/a.py"]),
+    ("evidence", ["src/a.py", "src/b.py", "src/c.py"]), ("evidence", ["src/a.py", "src/c.py"]),
 ])
 def test_basis_changes_with_each_input(key, value):
     assert spec_scope.basis_digest(**BASIS_INPUT) != spec_scope.basis_digest(**{**BASIS_INPUT, key: value})
 
 
-def test_pass_validity_checks_basis_or_legacy_shared_text():
-    current_basis = spec_scope.basis_digest(**BASIS_INPUT)
-    assert spec_scope.pass_is_valid({"basis": current_basis}, current_basis=current_basis)
-    assert not spec_scope.pass_is_valid({"basis": BASIS}, current_basis=current_basis,
-                                        prior_shared=("공유", "용어"), current_shared=("공유", "용어"))
-    for record in ({"final_commit": BASE}, {"basis": "", "final_commit": BASE}):
-        assert spec_scope.pass_is_valid(record, current_basis=current_basis,
-                                        prior_shared=("공유", "용어"), current_shared=("공유", "용어"))
-        for current in (("바꾼 계약", "용어"), ("공유", "바꾼 용어"), None):
-            assert not spec_scope.pass_is_valid(record, current_basis=current_basis,
-                                                prior_shared=("공유", "용어"), current_shared=current)
-        assert not spec_scope.pass_is_valid(record, current_basis=current_basis)
+def test_evidence_set_digest_ignores_order_and_duplicates_but_not_legacy_hash():
+    reordered = {**BASIS_INPUT, "evidence": ["src/b.py", "src/a.py", "src/a.py"]}
+    assert spec_scope.basis_digest(**BASIS_INPUT) == spec_scope.basis_digest(**reordered)
+    assert spec_scope.basis_digest(**BASIS_INPUT) != spec_scope.basis_digest(**BASIS_INPUT, legacy_ordered=True)
+    assert spec_scope.basis_digest(**BASIS_INPUT, legacy_ordered=True) != spec_scope.basis_digest(**reordered, legacy_ordered=True)
+
+
+def match(record, **overrides):
+    return spec_scope.pass_is_valid(record, **{
+        "feature_text": BASIS_INPUT["feature_text"],
+        "current_shared": (BASIS_INPUT["contracts_text"], BASIS_INPUT["ontology_text"]),
+        "decisions": BASIS_INPUT["decisions"], "source_commit": BASIS_INPUT["source_commit"],
+        "evidence": BASIS_INPUT["evidence"], **overrides,
+    })
+
+
+def test_existing_ordered_hash_needs_proof_to_ignore_order():
+    record = {"basis": spec_scope.basis_digest(**BASIS_INPUT, legacy_ordered=True)}
+    old_order = BASIS_INPUT["evidence"]
+    reverse = list(reversed(old_order))
+    assert match(record)  # Exact ordered hashes are still valid without an archive.
+    assert not match(record, evidence=reverse)
+    assert not match(record, evidence=reverse, prior_evidence=[*old_order, "src/extra.py"])
+    assert match(record, evidence=reverse, prior_evidence=old_order)
+    assert not match(record, evidence=["src/a.py"], prior_evidence=old_order)
+    assert not match(record, evidence=reverse, prior_evidence=old_order, source_commit="b" * 40)
+    assert not match(record, evidence=reverse, prior_evidence=old_order, feature_text="edited")
+    assert not match(record, evidence=reverse, prior_evidence=old_order, decisions={})
+    changed_shared = {"current_shared": ("new", "new"), "prior_shared": (BASIS_INPUT["contracts_text"], BASIS_INPUT["ontology_text"])}
+    assert not match(record, evidence=reverse, prior_evidence=old_order, **changed_shared)
+    assert match(record, evidence=reverse, prior_evidence=old_order, allow_shared_change=True, **changed_shared)
+
+
+def test_pass_without_basis_is_only_valid_for_unpinned_full_cycles_with_shared_text_proof():
+    shared = (BASIS_INPUT["contracts_text"], BASIS_INPUT["ontology_text"])
+    assert match({}, source_commit="", prior_shared=shared)
+    assert not match({}, prior_shared=shared)
+    assert not match({}, source_commit="", prior_shared=shared, allow_shared_change=True)
+    assert not match({}, source_commit="", prior_shared=("changed", "changed"))
+    assert not match({}, source_commit="")
 
 
 def test_verify_scope_is_not_limited_by_detail_or_the_requested_subset():
