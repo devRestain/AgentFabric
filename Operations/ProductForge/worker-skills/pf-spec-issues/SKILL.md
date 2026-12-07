@@ -10,8 +10,9 @@ not inspect the full index, other features or repository history. Keep exact
 REQ/AC/Verify markers, the assigned band and plain Korean. If a product
 ambiguity blocks the task, return `needs_human` and a blocking question.
 
-## `find_fix` (one call)
+## `find_fix` (one call; unscoped runs only)
 
+- Does not run in scoped (`focused` / `micro`) runs (no new issue hunt).
 - Check contradictions, behavior or error-flow gaps, ambiguity, shared-contract
   drift, and unverifiable or malformed AC/Verify. Check carried findings
   against current text first; do not reopen resolved items or settled ADRs.
@@ -27,6 +28,12 @@ ambiguity blocks the task, return `needs_human` and a blocking question.
 
 Fix only the open reviewer findings, not new issues. Use a suggested
 `replacement` when correct. In `addressed`, list only what you addressed.
+In scoped (`focused`) runs with admitted edits (`ctx/scope.json`), stay
+strictly within the admitted 1-based inclusive line ranges measured
+cumulatively from `scope.base_commit`, preserving `CR`/`LF` bytes on untouched
+lines and making no silent or out-of-scope edits; do not fix outside-scope
+blockers here (code rejects out-of-range edits before commit). Review-only and
+`micro` runs never enter `fix`.
 
 For pinned target facts, read only the supplied `source/` files and leave them
 unchanged. List used repo-relative paths in `sources`; list needed but unavailable

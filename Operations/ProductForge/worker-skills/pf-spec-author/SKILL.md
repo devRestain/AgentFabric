@@ -75,6 +75,16 @@ features or Git history. Return needed shared changes in `outline_proposals`.
   re-inspect or rewrite unrelated text. Report each finding in
   `findings_status` with a note: `applied`, `already_resolved`, `obsolete` or
   `deferred`.
+- **Scoped Detail (`focused` / `micro`):** apply only the admitted plan edits
+  in `ctx/scope.json` within their exact 1-based inclusive line ranges
+  (`start`..`end` from `scope.base_commit`). Preserve `CR`/`LF` bytes on
+  untouched lines and make no silent or unrelated edits; code mechanically
+  rejects out-of-range edits as `scope_violation` before commit. Do not hunt
+  for new issues or fill unrelated AC/Verify gaps. Return changes needed
+  outside the admitted ranges or in shared files as `outline_proposals` (or
+  `needs_human` with a blocking question when a product decision is needed).
+  In `micro` mode, one edit is followed by one independent review with no fix
+  loop.
 - Report every given adjust directive in `adjustments` with a reason and
   `applied`, `not_needed` or `not_applied`.
 - Every AC needs a command-checkable or observable Verify with an expected

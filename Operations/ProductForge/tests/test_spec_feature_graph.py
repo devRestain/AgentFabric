@@ -19,11 +19,31 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from productforge.models import SPEC_FEATURE_GRAPH_NAME, NotifyInput, SpecFeatureInput, SpecFeatureState
-from productforge.spec_feature_graph import build_spec_feature_graph
+from productforge.spec_feature_graph import (
+    _step,
+    _steps,
+    build_spec_feature_graph,
+    can_enter_fix,
+    is_scoped,
+    route_start,
+    scope_mode,
+)
 from productforge.spec_feature_nodes import commit_feature_spec_activity
 from productforge.spec_v2_workflows import SpecFeatureWorkflow
 
 from test_spec_feature_nodes import FEATURE_DETAILED, FEATURE_GAP, FID, PROJECT, git, make_repo
+
+FEATURE_SCOPED = (
+    "# 검색\n"
+    "\n"
+    "## REQ-200: 검색 기본\n"
+    "- AC-200-1: 결과를 돌려준다.\n"
+    "  - Verify: `true`\n"
+    "\n"
+    "## REQ-201: 정렬\n"
+    "- AC-201-1: 최신순으로 정렬한다.\n"
+    "  - Verify: `true`\n"
+)
 
 TEST_ACTIVITY_METADATA: dict[str, Any] = {
     "execute_in": "activity",
@@ -104,6 +124,9 @@ class Script:
         out = dict(self.reviews[min(int(state["reviews"]), len(self.reviews) - 1)])
         findings = out.get("findings", [])
         verdict = out.get("verdict", "pass")
+        scope = state.get("scope") or {}
+        diff_base = str(scope.get("base_commit") or state["diff_base"])
+        mode = "diff" if scope or state["diff_base"] else "full"
         update: dict[str, Any] = {
             "verdict": verdict,
             "findings": findings,
@@ -112,16 +135,21 @@ class Script:
             "questions": out.get("questions", []),
             "reviewed_commit": head,
             "verified_commit": head if verdict == "pass" else "",
-            "review_modes": [*state["review_modes"], "full" if not state["diff_base"] else "diff"],
-            "diff_base": state["diff_base"] or head,
+            "review_modes": [*state["review_modes"], mode],
+            "diff_base": diff_base or head,
         }
         return update
 
     async def fix_fn(self, state: SpecFeatureState) -> dict[str, Any]:
         self.note("fix", state)
         cfg = self.fix
+        texts = cfg.get("texts")
+        if isinstance(texts, list):
+            text = texts[min(max(0, int(state["reviews"]) - 1), len(texts) - 1)]
+        else:
+            text = cfg.get("text", f"{FEATURE_DETAILED}\n수정 {state['reviews']}\n")
         return {
-            "workspace": self.workspace(state, cfg.get("text", f"{FEATURE_DETAILED}\n수정 {state['reviews']}\n"), cfg.get("extra")),
+            "workspace": self.workspace(state, text, cfg.get("extra")),
             "addressed": ["REQ-200"],
             "summary": SUMMARY,
             "needs_human": False,
@@ -327,3 +355,192 @@ async def test_detail_outline_proposal_keeps_the_draft_but_never_goes_on(tempora
     assert result["verified_commit"] == "" and result["commit"] == git(repo, "rev-parse", "HEAD")
     assert git(repo, "log", "--format=%s", "-1") == f"spec({PROJECT}): detail {FID} c2"  # draft kept
     assert [n.status for n in notices if n.phase == "end"] == ["outline_proposal", "outline_proposal"]
+
+
+# --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------
+
+
+def _scoped_plan(
+    base: str,
+    *,
+    mode: str = "focused",
+    edits: list[dict[str, Any]] | None = None,
+    verify: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "mode": mode,
+        "base_commit": base,
+        "edits": (
+            [
+                {
+                    "path": f"spec/features/{FID}.md",
+                    "start": 4,
+                    "end": 5,
+                    "issue": "REQ-200 검증 기준 보완",
+                }
+            ]
+            if edits is None
+            else edits
+        ),
+        "verify": {FID: "요청 수정 확인"} if verify is None else verify,
+    }
+
+
+@pytest.mark.asyncio
+async def test_focused_scoped_detail_skips_find_fix_and_runs_targeted_diff_review_pass(
+    temporal_env, tmp_path: Path
+) -> None:
+    repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
+    base = git(repo, "rev-parse", "HEAD")
+    edited = FEATURE_SCOPED.replace("  - Verify: `true`\n\n## REQ-201", "  - Verify: `pytest -k search`\n\n## REQ-201")
+    script = Script(repo, reviews=[PASS])
+    script.detail = {"text": edited}
+    result, notices = await run_child(
+        temporal_env, repo, script, run_detail=True, scope=_scoped_plan(base, mode="focused")
+    )
+    assert [c[0] for c in script.calls] == ["detail", "review"]
+    assert "find_fix" not in [n.node for n in notices]
+    assert result["result"] == "pass" and result["reviews"] == 1 and result["detail_ran"] is True
+    assert result["review_modes"] == ["diff"]
+    assert result["verified_commit"] == git(repo, "rev-parse", "HEAD") != base
+    assert git(repo, "log", "--format=%s", "-1") == f"spec({PROJECT}): detail {FID} c2"
+    assert len({n.notice_id for n in notices}) == len(notices)
+
+
+@pytest.mark.asyncio
+async def test_focused_scoped_fix_validates_cumulative_edits_against_scope_base_commit(
+    temporal_env, tmp_path: Path
+) -> None:
+    repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
+    base = git(repo, "rev-parse", "HEAD")
+    # Detail replaces lines 4..5 with 3 lines (shifting later line numbers in HEAD), keeping lines 1..3 and 6..9 intact.
+    after_detail = (
+        "# 검색\n"
+        "\n"
+        "## REQ-200: 검색 기본\n"
+        "- AC-200-1: 결과를 돌려준다.\n"
+        "  - Verify: `pytest -k search`\n"
+        "  - 비고: 빈 입력 허용\n"
+        "\n"
+        "## REQ-201: 정렬\n"
+        "- AC-201-1: 최신순으로 정렬한다.\n"
+        "  - Verify: `true`\n"
+    )
+    # Fix updates only inside the same admitted region (cumulative against `base`).
+    after_fix = after_detail.replace("빈 입력 허용", "빈 입력 시 빈 목록 반환")
+    script = Script(repo, reviews=[fail("빈 입력 기준 구체화 필요"), PASS])
+    script.detail = {"text": after_detail}
+    script.fix = {"text": after_fix}
+    result, notices = await run_child(
+        temporal_env, repo, script, run_detail=True, review_budget=3, scope=_scoped_plan(base, mode="focused")
+    )
+    assert [c[0] for c in script.calls] == ["detail", "review", "fix", "review"]
+    assert "find_fix" not in [n.node for n in notices]
+    assert result["result"] == "pass" and result["reviews"] == 2
+    assert result["review_modes"] == ["diff", "diff"]
+    assert result["verified_commit"] == git(repo, "rev-parse", "HEAD")
+    assert git(repo, "log", "--format=%s", "-2").splitlines() == [
+        f"spec({PROJECT}): fix {FID} c2 r1",
+        f"spec({PROJECT}): detail {FID} c2",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["detail", "fix"])
+async def test_focused_scoped_unrelated_write_is_rejected_before_copy_and_commit(
+    temporal_env, tmp_path: Path, where: str
+) -> None:
+    repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
+    base = git(repo, "rev-parse", "HEAD")
+    in_scope = FEATURE_SCOPED.replace("  - Verify: `true`\n\n## REQ-201", "  - Verify: `pytest -k search`\n\n## REQ-201")
+    out_of_scope = in_scope.replace("최신순으로 정렬한다.", "무단으로 바꾼 정렬 규칙.")
+    script = Script(repo, reviews=[fail("추가 보완 필요"), PASS])
+    if where == "detail":
+        script.detail = {"text": out_of_scope}
+    else:
+        script.detail = {"text": in_scope}
+        script.fix = {"text": out_of_scope}
+    result, notices = await run_child(
+        temporal_env, repo, script, run_detail=True, review_budget=3, scope=_scoped_plan(base, mode="focused")
+    )
+    assert result["result"] == "scope_violation" and result["verified_commit"] == ""
+    assert "find_fix" not in [c[0] for c in script.calls]
+    assert git(repo, "status", "--porcelain") == ""
+    on_disk = (repo / PROJECT / "spec" / "features" / f"{FID}.md").read_text(encoding="utf-8")
+    assert "무단으로 바꾼 정렬 규칙." not in on_disk
+    if where == "detail":
+        assert [c[0] for c in script.calls] == ["detail"]
+        assert git(repo, "rev-parse", "HEAD") == base
+    else:
+        assert [c[0] for c in script.calls] == ["detail", "review", "fix"]
+        assert git(repo, "log", "--format=%s", "-1") == f"spec({PROJECT}): detail {FID} c2"
+    assert [n.status for n in notices if n.phase == "end"][-2:] == ["scope_violation", "scope_violation"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict,run_detail", [("pass", False), ("fail", False), ("fail", True)])
+async def test_review_only_scoped_child_starts_at_review_and_failure_writes_nothing(
+    temporal_env, tmp_path: Path, verdict: str, run_detail: bool
+) -> None:
+    repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
+    base = git(repo, "rev-parse", "HEAD")
+    plan = _scoped_plan(base, mode="focused", edits=[], verify={FID: "공유 계약 변경 영향 확인"})
+    script = Script(repo, reviews=[PASS if verdict == "pass" else fail("공유 계약 불일치")])
+    result, notices = await run_child(
+        temporal_env, repo, script, run_detail=run_detail, review_budget=5, scope=plan
+    )
+    assert [c[0] for c in script.calls] == ["review"]
+    assert "find_fix" not in [n.node for n in notices]
+    assert "fix" not in [n.node for n in notices]
+    assert result["detail_ran"] is False and result["reviews"] == 1
+    assert git(repo, "rev-parse", "HEAD") == base
+    assert git(repo, "status", "--porcelain") == ""
+    if verdict == "pass":
+        assert result["result"] == "pass" and result["verified_commit"] == base
+    else:
+        assert result["result"] == "budget_exhausted" and result["verified_commit"] == ""
+        assert result["findings"] and result["findings"][0]["text"] == "공유 계약 불일치"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("budget", [1, 5])
+async def test_micro_scoped_child_runs_one_edit_one_review_and_failure_does_not_broaden(
+    temporal_env, tmp_path: Path, budget: int
+) -> None:
+    repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
+    base = git(repo, "rev-parse", "HEAD")
+    edited = FEATURE_SCOPED.replace("  - Verify: `true`\n\n## REQ-201", "  - Verify: `pytest -k search`\n\n## REQ-201")
+    script = Script(repo, reviews=[fail("범위 밖 변경 필요")])
+    script.detail = {"text": edited}
+    result, notices = await run_child(
+        temporal_env,
+        repo,
+        script,
+        run_detail=True,
+        review_budget=budget,
+        scope=_scoped_plan(base, mode="micro"),
+    )
+    assert [c[0] for c in script.calls] == ["detail", "review"]
+    assert "find_fix" not in [n.node for n in notices]
+    assert "fix" not in [n.node for n in notices]
+    assert result["result"] == "budget_exhausted" and result["reviews"] == 1
+    assert result["verified_commit"] == "" and result["findings"]
+    assert git(repo, "log", "--format=%s", "-1") == f"spec({PROJECT}): detail {FID} c2"
+
+
+def test_legacy_route_helpers_preserve_behavior_without_scope_key() -> None:
+    legacy: dict[str, Any] = {
+        "project": PROJECT,
+        "feature": FID,
+        "run_detail": False,
+        "review_budget": 5,
+    }
+    assert "scope" not in legacy
+    assert scope_mode(legacy) == "" and is_scoped(legacy) is False
+    assert route_start(legacy) == "find_fix"  # type: ignore[arg-type]
+    assert can_enter_fix(legacy) is True
+    assert _steps(legacy) == 3 and _step(legacy, "find_fix") == 1  # type: ignore[arg-type]
+
+    legacy_detail = {**legacy, "run_detail": True}
+    assert route_start(legacy_detail) == "detail"  # type: ignore[arg-type]
+    assert _steps(legacy_detail) == 4 and _step(legacy_detail, "review") == 3  # type: ignore[arg-type]
