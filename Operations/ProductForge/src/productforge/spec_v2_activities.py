@@ -14,7 +14,7 @@ from typing import Any
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import source_pin, spec_boundary, spec_scope
+from productforge import source_pin, spec_boundary, spec_impact, spec_scope
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
@@ -965,17 +965,20 @@ its feature overviews and that "더 읽을거리" links the lower documents. The
 was lost: everything removed from an upper layer exists in a lower one.
 """
 
-_LAYERED_MIGRATION_RULES = """### Layout migration (owner-confirmed)
+_MIGRATION_PRESERVATION_RULE = """Until the migrated outline is approved or a cycle is recorded, ProductForge checks this mechanically:
+every `features/<fid>/requirements.md` must stay byte-identical to the migration commit, and every
+`toml spec-graph` block in `contracts/index.md` and `ontology.md` must stay unchanged under its
+`###` heading. Do not put `toml spec-graph` blocks anywhere else under `spec/`. If the migration
+baseline has any blocks, the new spec must still compile as a spec graph. When a direction also
+asks for a requirement change, report that directive as not applied."""
+
+_LAYERED_MIGRATION_RULES = f"""### Layout migration (owner-confirmed)
 ProductForge already moved the files mechanically: feature files are now
 `features/<fid>/requirements.md`, the feature map is in `map.md`, shared contracts in
 `contracts/index.md`, design choices in `choices.md`, and each feature has a placeholder
 `features/<fid>/index.md`. Do not undo or redo these moves and do not edit REQ/AC/Verify text
 or `toml spec-graph` blocks.
-In the migration round, ProductForge checks this mechanically: every
-`features/<fid>/requirements.md` must stay byte-identical, and every `toml spec-graph` block in
-`contracts/index.md` and `ontology.md` must stay unchanged under its `###` heading (with no
-`toml spec-graph` blocks in other `contracts/` files). Any difference fails the round. When a
-direction also asks for a requirement change, report that directive as not applied.
+{_MIGRATION_PRESERVATION_RULE}
 Your job:
 1. Rewrite `index.md` as L1 following rules A–B. The current index still holds the old
    overview prose; move every machine-level fact it contains (commits, record numbers,
@@ -1079,21 +1082,30 @@ async def _spec_names_at(worktree: Path, project: str, commit: str) -> list[str]
     ]
 
 
-async def _migration_unfinished(worktree: Path, project: str, base: str) -> bool:
-    """True while an overview still holds what the layout migration wrote into it."""
+def _history_range(base: str, after: str) -> tuple[str, ...]:
+    return ("--ancestry-path", f"{after}..{base}") if after else (base,)
+
+
+async def _latest_migration_commit(
+    worktree: Path, project: str, base: str, *, after: str = ""
+) -> str:
+    """Newest migration commit reachable from `base`, strictly descended from `after` if given."""
+    subject = _migration_subject(project)
     code, raw, err = await _run_git(
-        worktree, "log", "-z", "--format=%H%x09%s", base, "--", f"{project}/spec"
+        worktree, "log", "--topo-order", "--fixed-strings", f"--grep={subject}",
+        "--format=%H%x09%s", *_history_range(base, after), "--",
     )
     if code:
         raise RuntimeError(f"git log {base} failed in {worktree}: {_decode(err)}")
-    entries = (
-        token.decode("utf-8", errors="replace").partition("\t")
-        for token in raw.split(b"\x00") if token
-    )
-    subject = _migration_subject(project)
-    migrated = next((sha for sha, _, text in entries if text == subject), "")
-    if not migrated:
-        return False
+    for line in _decode(raw).splitlines():
+        sha, _, title = line.partition("\t")
+        if title == subject:
+            return sha
+    return ""
+
+
+async def _migration_unfinished(worktree: Path, project: str, base: str, migrated: str) -> bool:
+    """True while an overview still holds what the layout migration wrote into it."""
     for name in await _spec_names_at(worktree, project, migrated):
         if name == "index.md" or re.fullmatch(r"features/[^/]+/index\.md", name):
             path = f"{project}/spec/{name}"
@@ -1105,6 +1117,7 @@ async def _migration_unfinished(worktree: Path, project: str, base: str) -> bool
 _SG_FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _SG_OVERINDENTED_FENCE_RE = re.compile(r"(?: {4,}| *\t[ \t]*)(`{3,}|~{3,})(.*)")
 _SG_HEADING_RE = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*")
+_MIGRATION_REQUIREMENTS = re.compile(r"features/[^/]+/requirements\.md")
 
 
 def _extract_spec_graph_blocks(
@@ -1190,7 +1203,7 @@ def _read_regular_spec_bytes(spec_dir: Path, rel_name: str) -> bytes | None:
     return target.read_bytes()
 
 
-def _walk_regular_markdown(root: Path, rel_prefix: str) -> list[tuple[str, Path]]:
+def _walk_regular_markdown(root: Path) -> list[tuple[str, Path]]:
     """Return sorted `(spec-relative path, Path)` of regular `.md` files without following symlinks."""
     try:
         st = root.lstat()
@@ -1199,7 +1212,7 @@ def _walk_regular_markdown(root: Path, rel_prefix: str) -> list[tuple[str, Path]
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
         return []
     found: list[tuple[str, Path]] = []
-    stack = [(rel_prefix, root)]
+    stack = [("", root)]
     while stack:
         prefix, directory = stack.pop()
         for entry in sorted(directory.iterdir(), key=lambda p: p.name):
@@ -1231,21 +1244,28 @@ async def _migration_preservation_failures(
     *,
     backup_dir: Path,
 ) -> list[str]:
-    """Verify requirements.md bytes and contracts/ + ontology.md spec-graph blocks match `migration_base`."""
+    """Verify requirements.md bytes, spec-graph placement/blocks, and compile_graph against `migration_base`."""
     failures: list[str] = []
     short_sha = migration_base[:12]
     spec_dir = worktree / project / "spec"
     baseline_names = await _spec_names_at(worktree, project, migration_base)
+    baseline = {}
+    baseline_has_spec_graph = False
+    for name in baseline_names:
+        if not name.endswith(".md"):
+            continue
+        data = await _git_blob(worktree, migration_base, f"{project}/spec/{name}")
+        if data is None:
+            raise RuntimeError(f"cannot read {project}/spec/{name} at migration commit {migration_base}")
+        baseline[name] = data
+        if not baseline_has_spec_graph:
+            blocks, errors = _extract_spec_graph_blocks(data.decode("utf-8"), f"spec/{name}")
+            baseline_has_spec_graph = bool(blocks or errors)
 
     # 1. Every features/<fid>/requirements.md must stay byte-identical to the migration commit.
-    baseline_reqs = sorted(
-        name for name in baseline_names if re.fullmatch(r"features/[^/]+/requirements\.md", name)
-    )
-    baseline_req_set = set(baseline_reqs)
-    for name in baseline_reqs:
-        expected = await _git_blob(worktree, migration_base, f"{project}/spec/{name}")
-        if expected is None:
-            continue
+    baseline_reqs = {name for name in baseline if _MIGRATION_REQUIREMENTS.fullmatch(name)}
+    for name in sorted(baseline_reqs):
+        expected = baseline[name]
         actual = _read_regular_spec_bytes(spec_dir, name)
         if actual is None:
             copy_path = _write_baseline_copy(backup_dir, name, expected)
@@ -1278,7 +1298,7 @@ async def _migration_preservation_failures(
             req_path = entry / "requirements.md"
             if req_path.exists() or req_path.is_symlink():
                 rel_name = f"features/{entry.name}/requirements.md"
-                if rel_name not in baseline_req_set:
+                if rel_name not in baseline_reqs:
                     failures.append(
                         f"spec/{rel_name}: added during layout migration; "
                         f"feature requirements must stay identical to migration commit {short_sha}"
@@ -1289,7 +1309,7 @@ async def _migration_preservation_failures(
         ("contracts/index.md", "RULE"),
         ("ontology.md", "TERM"),
     ):
-        baseline_bytes = await _git_blob(worktree, migration_base, f"{project}/spec/{doc_name}")
+        baseline_bytes = baseline.get(doc_name)
         if baseline_bytes is None:
             continue
         expected_blocks, _ = _extract_spec_graph_blocks(
@@ -1328,13 +1348,14 @@ async def _migration_preservation_failures(
                     f"from migration commit {short_sha} (baseline copy at {copy_path})"
                 )
 
-    # 3. Other contracts/*.md detail files must not hold toml spec-graph blocks.
-    for rel_name, path in _walk_regular_markdown(spec_dir / "contracts", "contracts"):
-        if rel_name == "contracts/index.md":
+    # 3. Every other Markdown file under spec/ must not hold toml spec-graph blocks.
+    snapshot = [(name, path.read_bytes()) for name, path in _walk_regular_markdown(spec_dir)]
+    for rel_name, raw_bytes in snapshot:
+        if rel_name in ("contracts/index.md", "ontology.md") or _MIGRATION_REQUIREMENTS.fullmatch(rel_name):
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
             continue
         extra_blocks, parse_errors = _extract_spec_graph_blocks(text, f"spec/{rel_name}")
         for err in parse_errors:
@@ -1342,7 +1363,17 @@ async def _migration_preservation_failures(
         if extra_blocks:
             failures.append(
                 f"spec/{rel_name}: must not contain toml spec-graph blocks; "
-                "keep RULE ### headings and their toml spec-graph blocks unchanged in spec/contracts/index.md"
+                "keep spec-graph blocks only in spec/features/<fid>/requirements.md, "
+                "spec/contracts/index.md, or spec/ontology.md"
+            )
+
+    # 4. When the migration baseline contains any spec-graph block, verify the written snapshot compiles.
+    if baseline_has_spec_graph:
+        try:
+            spec_impact.compile_graph(snapshot)
+        except ValueError as exc:
+            failures.append(
+                f"spec/: spec-graph compilation failed after layout migration: {exc}"
             )
 
     return failures
@@ -1360,55 +1391,79 @@ async def _outline_base_commit(
     return base
 
 
-def _has_established_outline(project_dir: Path) -> bool:
-    """True once the project has a confirmed/applied `outline_approve` or any `cycles/C-<n>.md`."""
+def _is_establishing_record(name: str, number: int, data: bytes) -> bool:
     specs = _load_specs_module()
-    if any(
-        d.get("kind") == "outline_approve" and d.get("status") in ("confirmed", "applied")
-        for d in specs.parse_directions(project_dir)
-    ):
-        return True
-    return bool(specs.parse_cycles(project_dir))
+    try:
+        if name.startswith("C-"):
+            specs._parse_cycle_file(number, name, data)
+            return True
+        text = data.decode("utf-8")
+        fields, _ = specs._front_matter_text(name, text, specs._DIRECTION_FIELDS)
+        kind, status = (specs._text_scalar(fields[key]) for key in ("kind", "status"))
+        if kind != "outline_approve" or status not in ("confirmed", "applied"):
+            return False
+        if status == "applied":  # Also recognize historical approvals marked as consumed.
+            text = re.sub(r"^status:[^\r\n]*", "status: confirmed", text, count=1, flags=re.MULTILINE)
+        specs._parse_direction(name, number, text)
+    except ValueError:
+        return False
+    return True
 
 
-async def _migration_commit_for_workflow(
-    worktree: Path, project: str, base: str | None, workflow_id: str
+async def _latest_establishing_commit(
+    worktree: Path, project: str, base: str, *, after: str = ""
 ) -> str:
-    """Return `base` when it is the `v2_migrate_layout` commit made by this workflow run, else ''."""
-    if not base or not workflow_id:
-        return ""
-    code, message, err = await _run_git(worktree, "log", "-1", "--format=%B", base)
+    """Find a commit that added an approval or cycle, checking record bytes at addition, not HEAD."""
+    code, raw, err = await _run_git(
+        worktree, "log", "--full-history", "--topo-order", "--no-renames", "--diff-filter=A",
+        "--diff-merges=combined", "--raw", "--no-abbrev", "-z", "--format=%x00%H",
+        *_history_range(base, after), "--", f"{project}/directions/", f"{project}/cycles/",
+    )
     if code:
         raise RuntimeError(f"git log {base} failed in {worktree}: {_decode(err)}")
-    lines = _decode(message).splitlines()
-    if lines and lines[0] == _migration_subject(project) and f"Outline-Workflow: {workflow_id}" in lines:
-        return base
+    record_path = re.compile(rf"{re.escape(project)}/(?:directions/D|cycles/C)-([1-9][0-9]*)\.md")
+    entries = iter(raw.split(b"\x00"))
+    commit = ""
+    for entry in entries:
+        if not entry:
+            continue
+        if not entry.lstrip(b"\n").startswith(b":"):
+            commit = entry.decode("ascii")
+            continue
+        path = next(entries).decode("utf-8", errors="surrogateescape")
+        if (match := record_path.fullmatch(path)) is None:
+            continue
+        # Raw (possibly combined) diff ends in new mode, parent blob(s), new blob, status.
+        fields = entry.split()
+        parents = len(fields[-1])
+        if fields[-1] != b"A" * parents or fields[parents] not in (b"100644", b"100755"):
+            continue
+        oid = fields[-2].decode("ascii")
+        code, data, err = await _run_git(worktree, "cat-file", "blob", oid)
+        if code:
+            raise RuntimeError(f"git cat-file {oid} failed in {worktree}: {_decode(err)}")
+        if _is_establishing_record(path.rsplit("/", 1)[1], int(match[1]), data):
+            return commit
     return ""
 
 
-async def _outline_target(
-    worktree: Path, project: str, round_num: int, attempt: int
-) -> tuple[str, bool]:
-    """Layout an unscoped round writes, and whether a migration still needs its writer.
-
-    Read from the commit the round started from, so the corrective write gets the same answer
-    as the first one. A flat outline is established only if the project has a confirmed or applied
-    `outline_approve` direction or any `cycles/C-<n>.md` record; otherwise (no spec, or only an
-    unapproved flat draft) the target layout is layered.
-    """
-    base = await _outline_base_commit(worktree, project, round_num, attempt)
+async def _outline_target(worktree: Path, project: str, base: str | None) -> tuple[str, str]:
+    """Return the approved target layout and the still-pending migration SHA, if any."""
     if base is None:
-        return "layered", False
-    names = set(await _spec_names_at(worktree, project, base))
-    if "map.md" not in names and _has_established_outline(worktree / project):
-        index = await _git_blob(worktree, base, f"{project}/spec/index.md") or b""
-        if (
-            "contracts.md" in names
-            or any(re.fullmatch(r"features/[^/]+\.md", name) for name in names)
-            or re.search(r"^## 기능 지도\s*$", index.decode("utf-8", errors="replace"), re.MULTILINE)
-        ):
-            return _load_specs_module().spec_layout_from_names(names), False
-    return "layered", await _migration_unfinished(worktree, project, base)
+        return "layered", ""
+    established = await _latest_establishing_commit(worktree, project, base)
+    migrated = await _latest_migration_commit(worktree, project, base)
+    pending = migrated
+    if migrated and await _latest_establishing_commit(worktree, project, base, after=migrated):
+        pending = ""
+    if established:
+        names = await _spec_names_at(worktree, project, established)
+        layout = _load_specs_module().spec_layout_from_names(names) if names else "layered"
+        if layout != "layered" and not (migrated and await _latest_migration_commit(
+            worktree, project, base, after=established
+        )):
+            return layout, pending
+    return "layered", pending
 
 
 async def _restore_spec(worktree: Path, project: str) -> None:
@@ -1644,9 +1699,19 @@ async def run_outline(
     )
 
     specs = _load_specs_module()
-    migration_base = ""
+    round_base = (
+        scope["base_commit"]
+        if scope
+        else await _outline_base_commit(worktree, project, params.round, params.attempt)
+    )
+    target_layout, migration_base = await _outline_target(worktree, project, round_base)
+    migrating = False
     if scope:
-        layout, migrating = specs.spec_layout(project_dir), False
+        # Scoped instructions must refer to the pinned layout's existing files, even if the
+        # round cannot pass without restoring the established layout in a separate full round.
+        layout = specs.spec_layout(project_dir)
+        if migration_base:
+            failures_section = f"\n{_MIGRATION_PRESERVATION_RULE}\n" + failures_section
         contracts_label = _contracts_label(specs.shared_contracts(project_dir)["path"])
         prompt = _scoped_outline_prompt(
             project=project,
@@ -1665,20 +1730,18 @@ async def run_outline(
             layout=layout,
         )
     else:
-        round_base = await _outline_base_commit(worktree, project, params.round, params.attempt)
-        migration_base = await _migration_commit_for_workflow(
-            worktree, project, round_base, params.workflow_id
+        layout = target_layout
+        if round_base and migration_base:
+            migrating = await _migration_unfinished(worktree, project, round_base, migration_base)
+        preservation_rule = (
+            _LAYERED_MIGRATION_RULES if migrating else _MIGRATION_PRESERVATION_RULE if migration_base else ""
         )
-        layout, migrating = await _outline_target(worktree, project, params.round, params.attempt)
         if layout == "layered":
             allowed_files = (
                 "`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/ontology.md`, "
                 "`spec/contracts/`, `spec/background/`, `spec/features/<fid>/`"
             )
-            format_rules = (
-                f"{_layered_format_rules(project)}\n{_LAYERED_AUTHORING_RULES}"
-                + (f"\n{_LAYERED_MIGRATION_RULES}" if migrating else "")
-            )
+            format_rules = f"{_layered_format_rules(project)}\n{_LAYERED_AUTHORING_RULES}"
             deliverable = (
                 "Write or revise the owner overview, feature map, design choices, shared contracts, "
                 "ontology, background documents and the affected feature directories"
@@ -1721,6 +1784,7 @@ You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWor
 
 ## Language and Spec Format Rules
 {format_rules}
+{preservation_rule}
 {failures_section}
 ## Confirmed Outline Revision Directions (report per-directive application)
 {directions_text}
@@ -1776,10 +1840,11 @@ After writing the spec files and `{result_path}`, stop immediately and reply "Do
                 f"Scoped outline declared files outside scope.edits: {extra_declared}"
             )
     sources = res.get("sources", {}) if source else {}
-    written_layout = specs.spec_layout(project_dir) if sources else layout
+    actual_layout = specs.spec_layout(project_dir)
+    spec_dir = project_dir / "spec"
     for fid, paths in sources.items():
         _validate_feature_id(fid)
-        if (project_dir / "spec" / specs.feature_requirements_path(written_layout, fid)).is_file():
+        if (project_dir / "spec" / specs.feature_requirements_path(actual_layout, fid)).is_file():
             await asyncio.to_thread(
                 source_pin.update_source_map, project, fid, source, paths,
                 updated_by=f"{params.workflow_id}:{node_name}", root=resolved_root,
@@ -1794,6 +1859,8 @@ After writing the spec files and `{result_path}`, stop immediately and reply "Do
         )
     return {
         "layout": layout,
+        "target_layout": target_layout,
+        "written_layout": actual_layout if spec_dir.is_dir() and any(spec_dir.iterdir()) else "",
         "migrating": migrating,
         "migration_failures": migration_failures,
         "files": list(res["files"]),
