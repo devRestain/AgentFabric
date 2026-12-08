@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_feature_nodes.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>a06f2fd556b30cafe27421abe8232c1864454c757ae248daf979a6029c05ae94</code></p><pre><code>&quot;&quot;&quot;Provider nodes and trusted Activities of the per-feature spec loop (`spec_feature`).
+<p>SHA-256 <code>93e27134f5aeaeca3842f06b2611eed282043a2f87b009a43a22929b288d0b76</code></p><pre><code>&quot;&quot;&quot;Provider nodes and trusted Activities of the per-feature spec loop (`spec_feature`).
 
 Every provider node (`detail`, `find_fix`, `review`, `fix`) runs through
 `run_interactive_node(..., check_files=False, slot=True)` with its own working folder
@@ -459,7 +459,7 @@ def _source_files(ws: NodeWorkspace) -&gt; list[str]:
     if not base.is_dir():
         return []
     return sorted(
-        path.relative_to(base).as_posix() for path in base.rglob(&quot;*&quot;) if path.is_file()
+        path.relative_to(base).as_posix() for path in base.rglob(&quot;*&quot;) if path.is_file() and not path.is_symlink()
     )
 
 
@@ -473,6 +473,7 @@ async def prepare_workspace(
 ) -&gt; list[str]:
     &quot;&quot;&quot;Build (or keep) the node workspace and return the evidence files it holds.&quot;&quot;&quot;
     source = dict(state.get(&quot;source&quot;) or {})
+    expected = frozenset(state.get(&quot;evidence&quot;) or [])
     if await _needs_rebuild(ws, hc):
         await asyncio.to_thread(
             _build_workspace,
@@ -488,12 +489,18 @@ async def prepare_workspace(
                 await asyncio.to_thread(
                     source_pin.materialize_evidence,
                     source,
-                    merge_unique(list(state.get(&quot;evidence&quot;) or [])),
+                    sorted(expected),
                     ws.root / &quot;source&quot;,
                 )
             except (ValueError, source_pin.SourceSnapshotError) as exc:
                 _fail_fast(exc)
-    return await asyncio.to_thread(_source_files, ws) if source else []
+    if not source:
+        return []
+    actual = await asyncio.to_thread(_source_files, ws)
+    if frozenset(actual) != expected:
+        # Never attest to the selected set when staging/reconciliation gave the node a different one.
+        _fail_fast(ValueError(&quot;Workspace source evidence does not match the admitted file set&quot;))
+    return actual
 
 
 # --- Prompt building ----------------------------------------------------------------------

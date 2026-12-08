@@ -4,10 +4,10 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>3f2d34e86973605ef54c2a7e5a8b208666744da39cb47ff10e6a43246a150b8a</code></p><pre><code>/state version=1
+<p>SHA-256 <code>27ae0b577274246ce32b80cbb39d48eb3a70ed749dddcb9faee753ae75b90ab7</code></p><pre><code>/state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=79988e7920f4d299e9624bbcab32807a624621ae dirty=true updated=2026-12-07T08:44:25Z
+/checkpoint revision=11f8f0c97e0963bca8c494832c0418a6e2258578 dirty=false updated=2026-12-07T11:54:12Z
 /goal phase=history id=FOUNDATION state=complete action=&quot;Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop&quot;
 /goal phase=history id=SPEC_LOOP state=complete action=&quot;Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal&quot;
 /goal phase=history id=BUILD_LOOP state=complete action=&quot;Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane&quot;
@@ -166,4 +166,8 @@
 /evidence id=E_SCOPED_TESTS class=static result=pass source=&quot;tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_graph.py;tests/test_spec_v2_workflows.py;tests/test_plan.py&quot; observed=&quot;Exercise pinned scope validation and workflow routing with fake providers and local Git fixtures&quot;
 /evidence id=E_CYCLE_THREAD_TESTS class=static result=pass source=&quot;tests/test_notify.py;tests/test_notice_templates.py&quot; observed=&quot;Exercise simulated notice delivery with same-cycle retries and a separate thread across cycles&quot;
 /evidence id=E_SCOPED_LIVE class=runtime result=not_run source=none observed=&quot;Leave the live blacksmith worker and Discord route unchanged during PR development&quot;
-/handoff state=incomplete action=&quot;Await owner merge and separately authorized deployment on a no-run boundary before measuring scoped cycles and per-cycle thread delivery&quot;</code></pre></main></body></html>
+/accept id=SPEC_REDESIGN.EVIDENCE_SET state=pass action=&quot;Reuse verified passes across evidence reorderings while preserving membership and review invalidation checks&quot; evidence=E_EVIDENCE_SET
+/evidence id=E_EVIDENCE_SET class=static result=pass source=&quot;tests/test_spec_scope.py;tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_nodes.py;make test&quot; observed=&quot;Pass the ProductForge suite covering exact legacy proof set membership and fake-provider scoped reuse without launching unaffected features&quot;
+/evidence id=E_EVIDENCE_SET_KNOWLEDGEOS class=artifact result=pass source=&quot;../../Vaults/Specs/knowledgeos/cycles/C-4.md::b50f5fd;../../Vaults/Specs/knowledgeos/cycles/C-6.md::b50f5fd;../../Vaults/Specs/knowledgeos/cycles/C-7.md::b50f5fd;src/productforge/spec_v2_activities.py&quot; observed=&quot;Replay the pinned KnowledgeOS cycle records with isolated historical order proof and observe twelve reusable passes and four integrated-finding targets without model calls or live changes&quot;
+/decision id=D_EVIDENCE_SET state=accepted action=&quot;Keep source evidence selection priority and compare only final file membership for reuse while preserving historical ordered records&quot; source=user_request
+/handoff state=incomplete action=&quot;Await owner merge and separately authorized deployment at a no-run boundary before using recovered evidence in live scoped cycles or measuring cycle thread delivery&quot;</code></pre></main></body></html>

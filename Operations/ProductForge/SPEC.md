@@ -364,9 +364,11 @@ One workflow per cycle on `<project>`:
    - **Verify:** in a scoped run use exactly `scope.verify`. For other features, reuse passing
      merged evidence across approvals only if the REQ band and hash basis still match. If shared
      text changed, the plan must identify impacted features; verify reuse against the prior shared
-     text and unchanged feature text, ADR blobs, source commit and ordered evidence. Missing basis
-     is not reusable in a scoped run. In full mode, verify the union of Detail, changed features,
-     carried findings and features without a valid pass, with the original approval-local rules.
+     text and unchanged feature text, ADR blobs, source commit and selected evidence **set**.
+     Later Detail changes, failed or unmerged verification, or integrated Detail findings still
+     invalidate a pass. Missing basis is not reusable in a scoped or source-pinned run. In full mode,
+     reuse remains approval-local and requires the same REQ band; verify the union of Detail,
+     changed features, carried findings and features without a valid pass.
 3. **Feature children:** launch a `SpecFeatureWorkflow` per in-scope feature with
    `max_parallel=4` (max **4**; lower, e.g., `1`, for single-feature / `micro`; owner may adjust
    up to 4), matching BUILD's existing upper bound of 4 (§5); independent of provider slots (§8).
@@ -465,8 +467,22 @@ commit, never symlinks. Treat `source/` as read-only.
 Select at most 30 files (default; owner may change) under the pin, prioritizing paths cited by the
 base feature, evidence in carried findings, then recent map entries. Accepted `sources` refresh
 map recency; a different repository or commit ignores the old map. `evidence_requests` are recorded for
-the next Outline and never add files to the current workspace. Without `source` there is no source
+the next Outline and never add files to the current workspace. Reject a staged or retained workspace
+if its source file membership differs from the admitted set. Without `source` there is no source
 prompt section.
+
+The feature pass `basis` treats the selected repo-relative paths as a set **after** applying the cap.
+It serializes them in sorted order and versions the hash input (`evidence-set-v1`); the record still
+stores a `sha256:` digest. Adding, removing or replacing a file still changes the basis. The exact
+per-attempt review pin and the integrated `spec/` digest keep their separate roles.
+
+Older ordered hashes are accepted when reproduced exactly. To recover from a reorder, ProductForge
+reads the ordered prepare result from the historical run's `results/temporal-history.json` when
+retained. If no archive is available, an authorized operator can preserve independently recovered
+orders under that run's `results/legacy-evidence-order.json` with `base_commit` and `evidence`
+(a map from feature ID to its original ordered path list). In either case the original digest and
+current file membership must both match. Missing or unverifiable inputs do not restore a pass;
+existing cycle records are never rewritten.
 
 ### build_segment
 

@@ -22,7 +22,7 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 import productforge.config as pf_config
-from productforge import gate, specs
+from productforge import gate, source_pin, specs
 from productforge import spec_feature_nodes as nodes
 from productforge import spec_v2_activities as v2act
 from productforge.hc_client import run_interactive_node
@@ -403,12 +403,29 @@ async def test_gate_rejects_an_integrated_review_digest_mismatch_on_real_childre
     assert gate.spec_digest(rig.repo / "demo") == rig.harness.reviews[0].digest
 
 
-async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_and_runs_one_child(make_rig):
+async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_and_runs_one_child(make_rig, tmp_path):
     features = ["auth", "search", "billing"]
     rig = make_rig(features, legacy=False)
+    upstream = tmp_path / "target-source"
+    upstream.mkdir()
+    git(upstream, "init", "-b", "main")
+    git(upstream, "config", "user.name", "test")
+    git(upstream, "config", "user.email", "test@example.invalid")
+    (upstream / "src").mkdir()
+    a, b = "src/a.py", "src/b.py"
+    put(upstream, a, "# a\n")
+    put(upstream, b, "# b\n")
+    commit(upstream, a, b)
+    source = {"repo": str(upstream), "commit": git(upstream, "rev-parse", "HEAD"), "paths": ["src"]}
+    for fid in ("search", "billing"):
+        source_pin.update_source_map("demo", fid, source, [a, b], updated_by="first", root=tmp_path)
+
     async with rig.harness.worker():
-        first = await rig.harness.cycle(1)
+        first = await rig.harness.cycle(1, source=source)
         assert first["merged"] == features and first["decision"] == "converged"
+        for fid in ("search", "billing"):
+            reordered = source_pin.update_source_map("demo", fid, source, [b], updated_by="review", root=tmp_path)
+            assert reordered["paths"] == [b, a]
 
         shared = "demo/spec/contracts.md"
         put(
@@ -441,7 +458,7 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
             ],
             "verify": {"auth": "공유 계약 변경 반영 확인"},
         }
-        second = await rig.harness.cycle(2, outline_approval="D-4", scope=scope)
+        second = await rig.harness.cycle(2, outline_approval="D-4", scope=scope, source=source)
 
     assert set(second["features"]) == {"auth"}
     assert rig.sends("feature_review") == {"auth"}
