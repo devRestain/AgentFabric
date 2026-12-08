@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>SPEC.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>9c91babd21716eb6030e280f412e9cc812878754ad773575497ce433e13bf3e8</code></p><pre><code><span id="productforge-specification-revision-2"></span># ProductForge specification (revision 2)
+<p>SHA-256 <code>2c66198835daeb2571e6287a597a4992c297990d25fa87323b6b097933616c18</code></p><pre><code><span id="productforge-specification-revision-2"></span># ProductForge specification (revision 2)
 
 **Revision 2 is implemented in source.** See §13 and `PROJECT_STATE.md` for the scope and revision
 of observed checks. Earlier runs do not verify the split Outline and scoped feature loop
@@ -419,9 +419,10 @@ optional `scope` object controlling exact edit and verification boundaries (leav
   features, REQ bands, full redesign) and `layout_migration: &quot;layered&quot;` require explicit
   **full mode** (not `scope`).
 - **`verify`:** `{fid: reason}` map. For cycles, `verify` includes the edited target feature(s)
-  plus any read-only dependent features. Scoped cycle targets need a prior passing merged SHA
-  for diff review. If the baseline is missing, stop without widening. Out-of-scope features run
-  **no feature loops**.
+  plus any read-only dependent features. Scoped cycle targets need a prior passing merged SHA.
+  If the migration reuse rule below proves equivalence, use the equivalent layered commit as
+  the diff baseline, not as the original verified SHA. If the baseline is missing, stop without
+  widening. Out-of-scope features run **no feature loops**.
 - **Bounded run, readiness &amp; anti-widening:** scoped runs are **bounded within one run** (no
   auto-continuation). Only runs eligible for readiness call the integrated model review
   (`spec_macro_review`). The mechanical gate still runs when review is skipped; those results
@@ -457,10 +458,9 @@ optional `scope` object controlling exact edit and verification boundaries (leav
      moving machine facts into `background/&lt;name&gt;.md`, replacing placeholder feature overviews, and
      optionally splitting long contract prose without `spec-graph` blocks into
      `contracts/&lt;name&gt;.md` verbatim while keeping every `RULE` `###` heading and its
-     `toml spec-graph` block in `contracts/index.md`). Because every
-     feature&#x27;s verification basis changes, follow `outline_approve` with a full verification cycle:
-     the full-mode `SpecCycleWorkflow` verifies every feature and runs Detail only for its usual
-     Detail scope (carried findings, answered questions, AC gaps, queued `adjust`). Separating
+     `toml spec-graph` block in `contracts/index.md`). Follow `outline_approve` with a full-mode
+     `SpecCycleWorkflow`: it reuses eligible pre-migration passes as described below, runs Detail
+     only for its usual scope, and still runs integrated review and the readiness gate. Separating
      existing requirement text into `details/` is a later owner-confirmed `adjust`, run as an
      explicitly authorized unscoped `SpecCycleWorkflow` with `features: [&lt;named features&gt;]`
      (`scope` omitted), noticed clearly — never as `micro` or `focused`.
@@ -524,10 +524,22 @@ One workflow per cycle on `&lt;project&gt;`:
      text and unchanged feature text (covering all files of the feature directory in `layered`),
      ADR blobs, source commit and selected evidence **set**.
      Later Detail changes, failed or unmerged verification, or integrated Detail findings still
-     invalidate a pass. Missing basis (or a layout migration, which changes every feature&#x27;s basis)
-     is not reusable in a scoped or source-pinned run. In full mode,
-     reuse remains approval-local and requires the same REQ band; verify the union of Detail,
-     changed features, carried findings and features without a valid pass.
+     invalidate a pass. Missing basis is not reusable in a scoped or source-pinned run. In full
+     mode, ordinary reuse remains approval-local and requires the same REQ band; verify the union
+     of Detail, changed features, carried findings and features without a valid pass.
+   - **Verification reuse after layered migration (full or scoped):** the newest shape-validated
+     migration commit must exactly reproduce `migrate_to_layered` applied to its parent from Git.
+     A flat pass still eligible in project history must match the parent&#x27;s feature, shared
+     contracts and ontology using today&#x27;s decisions, source pin and selected evidence. Its
+     `verified_commit` must be included in the original cycle&#x27;s tip and contain the exact
+     flat feature bytes. Reuse it if the current feature&#x27;s contract files (all except its
+     `index.md`), REQ band, `contracts/**` and `ontology.md` still match the migration.
+     The checkout must match the pinned Git snapshot, including ignored files. Committed
+     overviews, `background/**`, `choices.md` and map descriptions do not themselves invalidate
+     the pass. File moves alone schedule neither
+     Detail nor feature verification; explicit scoped targets and ordinary Detail triggers still
+     apply. The cycle records reused passes with zero reviews, the original `verified_commit`,
+     and a fresh layered basis, without recording a merge.
 3. **Feature children:** launch a `SpecFeatureWorkflow` per in-scope feature with
    `max_parallel=4` (max **4**; lower, e.g., `1`, for single-feature / `micro`; owner may adjust
    up to 4), matching BUILD&#x27;s existing upper bound of 4 (§5); independent of provider slots (§8).
@@ -684,7 +696,7 @@ files fail closed):
 
 1. No open blocking question (`questions/Q-&lt;n&gt;.md` with `blocking: true`, `status: open`).
 2. Every `REQ-&lt;n&gt;` has `AC-&lt;n&gt;-&lt;m&gt;` criteria each with a command-checkable or observable `Verify`.
-3. Every feature passed its `spec_feature` loop in current state; no open high-severity finding.
+3. Every feature has a valid pass (new or reused) for the current state; no open high-severity finding.
 4. The integrated review (`spec_macro_review`) passed at the exact `spec/` digest checked by
    the gate.
 5. Structure: `outline_check` accepts the `layered`, `split` or `legacy` layout (§4); links resolve, every spec

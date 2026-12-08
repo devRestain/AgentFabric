@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_v2_workflows.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>1f104ec0f451fab47f0eb247fc4fd3bf8e1128dde398f57334058e4279d1a905</code></p><pre><code>&quot;&quot;&quot;Temporal Workflow definitions for ProductForge revision 2 SPEC workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>992435cec1e98046161288ced5e568d359fb840532bc7395f0a28a9df80d323c</code></p><pre><code>&quot;&quot;&quot;Temporal Workflow definitions for ProductForge revision 2 SPEC workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -1263,6 +1263,13 @@ class SpecCycleWorkflow:
         )
 
         # 8. Cycle record (cycles/C-&lt;n&gt;.md), STATUS.md, commit outside spec/, cycle_done notice.
+        carried_passes = {
+            fid: {
+                &quot;result&quot;: &quot;pass&quot;, &quot;reviews&quot;: 0, &quot;findings&quot;: [], &quot;branch&quot;: &quot;&quot;, &quot;workflow_id&quot;: &quot;&quot;,
+                &quot;commit&quot;: base_commit, &quot;detail_ran&quot;: False, &quot;review_modes&quot;: [], **carried,
+            }
+            for fid, carried in prep.get(&quot;migration_reused&quot;, {}).items()
+        }
         cycle_record: dict[str, Any] = {
             &quot;cycle&quot;: cycle,
             &quot;workflow_id&quot;: wf_id,
@@ -1291,7 +1298,7 @@ class SpecCycleWorkflow:
                 &quot;findings_status&quot;: findings_status,
             },
             &quot;adjustments_status&quot;: adjustments_status,
-            &quot;features&quot;: feature_records,
+            &quot;features&quot;: {**feature_records, **carried_passes},
             &quot;merged&quot;: merged_features,
             &quot;integrated&quot;: integrated,
             &quot;gate&quot;: {

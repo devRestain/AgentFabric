@@ -23,7 +23,7 @@
 <ul>
 <li><strong>소스에 구현됨</strong>: 계층형 경로 판별·구조 검사·결정적 이전(<a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>), 개요 보존 검사와 계층 지침(<a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">spec_v2_activities.py</a>, <a class="repo" href="../source/src/productforge/spec_v2_workflows.py.html">spec_v2_workflows.py</a>), 기능 폴더 작업 공간(<a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">spec_feature_nodes.py</a>), 구현 루프의 연결 세부 문서 읽기(<a class="repo" href="../source/src/productforge/acceptance.py.html">acceptance.py</a>).</li>
 <li><strong>시험으로 확인함</strong>: 모의 응답과 임시 Git 저장소를 쓴 단위·워크플로 시험(<a class="repo" href="../source/tests/test_specs_layered.py.html">test_specs_layered.py</a>, <a class="repo" href="../source/tests/test_spec_v2_integration.py.html">명세 통합 시험</a>, <a class="repo" href="../source/tests/test_spec_combined.py.html">부모·자식 통합 시험</a>)이 있습니다. 시험 통과는 실제 운영 실행의 증거가 아닙니다.</li>
-<li><strong>계획됨(아직 실행하지 않음)</strong>: 기존 <code>knowledgeos</code> 프로젝트를 계층형 구조로 옮기는 작업은 소유자가 이 이전 경로를 시험하려고 계획한 실행이며, 아직 실행하거나 관찰하지 않았습니다(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>, <a class="wikilink" href="status.html">현재 상태</a>).</li>
+<li><strong>관찰함</strong>: <code>knowledgeos</code>의 문서를 계층형으로 옮겨 초안 PR에 올렸습니다. 이전 함수는 직접 실행했고, 개요는 별도 세션에서 작성했습니다. 등록된 개요 워크플로와 새 검증 주기는 실행하지 않았습니다(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>, <a class="wikilink" href="status.html">현재 상태</a>).</li>
 </ul>
 </div>
 <h2 id="왜-네-층으로-나누나">왜 네 층으로 나누나<a class="anchor" href="#왜-네-층으로-나누나" aria-label="이 제목 링크">#</a></h2>
@@ -101,12 +101,12 @@
 <li><strong>소유자 지시와 전체 모드 승인:</strong> 소유자가 계층형 이전을 명시한 <code>outline_revise</code>를 확정하면, <code>blacksmith</code>가 전체 흐름(<code>scope</code> 생략, <code>layout_migration: &quot;layered&quot;</code>)의 <code>SpecOutlineWorkflow</code> 실행을 안내하고 소유자 동의를 받아 시작합니다(<a class="wikilink" href="flow.html">모드와 흐름</a>).</li>
 <li><strong>결정적 파일 이동 (<code>migrate_to_layered</code>):</strong> 작성자 창을 띄우기 전에 코드(<code>v2_migrate_layout</code> Activity)가 파일을 먼저 옮겨 <code>spec(&lt;project&gt;): migrate layout to layered</code> 커밋을 만듭니다. <code>features/&lt;fid&gt;.md</code>를 <code>features/&lt;fid&gt;/requirements.md</code>로 옮기고, <code>map.md</code>·<code>choices.md</code>·<code>contracts/index.md</code>·임시 <code>features/&lt;fid&gt;/index.md</code>를 생성하며, 상대 링크를 새 위치에 맞게 고칩니다. 이때 <code>REQ</code>/<code>AC</code>/<code>Verify</code> 본문과 <code>toml spec-graph</code> 블록의 바이트는 그대로 보존하며, 이전 전후의 <code>outline_check</code>를 모두 통과할 때만 디스크에 씁니다(<a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>).</li>
 <li><strong>개요 작성자의 L1/L2 재작성:</strong> 파일 이동이 끝나면 개요 작성자(<code>Outline</code>)가 옛 <code>index.md</code>를 L1 개요로 다시 쓰고, 기계적 세부 내용은 <code>background/&lt;name&gt;.md</code>로 내려 보냅니다. 임시 상태였던 <code>features/&lt;fid&gt;/index.md</code>를 L2 개요로 채우고, 필요하면 <code>spec-graph</code> 블록이 없는 긴 계약 설명만 <code>contracts/&lt;name&gt;.md</code>로 옮깁니다. 기존 <code>requirements.md</code> 내용과 <code>contracts/index.md</code>의 <code>RULE</code> 제목·<code>toml spec-graph</code> 블록이 바뀌지 않았는지 코드가 다시 확인합니다(<a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">spec_v2_activities.py</a>).</li>
-<li><strong>승인 뒤 전체 검증 주기:</strong> 레이아웃이 바뀌면 모든 기능의 검증 기준(<code>basis</code>)도 함께 달라집니다. 따라서 소유자가 <code>outline_approve</code>로 개요를 승인한 뒤에는 전체 검증 주기(<code>SpecCycleWorkflow</code> 전체 모드)를 실행해 모든 기능을 다시 검증합니다. 이 주기에서도 상세 작성은 이월 지적, 답변된 질문, 누락된 <code>AC</code>/<code>Verify</code>, 대기 중인 <code>adjust</code> 등 통상 대상에만 실행합니다.</li>
+<li><strong>승인 뒤 전체 모드 주기:</strong> 소유자가 개요를 승인하면 모든 기능의 검증 근거를 확인합니다. 파일이 정해진 방식대로 옮겨졌고 요구사항과 공유 규칙이 그대로라면, 같은 결정과 소스 근거로 얻은 기존 통과를 다시 쓸 수 있습니다. 근거가 맞지 않거나 해결할 상세 지적이 남은 기능은 다시 검증합니다. 통합 검토와 제출 조건 검사는 새 문서 묶음을 기준으로 다시 실행합니다.</li>
 <li><strong>기존 요구사항 본문의 <code>details/</code> 분리 (나중 단계, 선택):</strong> 이전 직후에 기존 <code>requirements.md</code> 안의 구체적 사실을 자동으로 <code>details/</code>로 쪼개지는 않습니다. 기존 요구사항 본문을 <code>details/</code>로 분리하려면, 이전이 끝난 뒤 소유자가 계층 분리를 요청하는 별도의 <code>adjust</code> 지시를 확정해야 합니다. 이 작업은 명시적으로 승인된 비범위 지정 주기(<code>scope</code> 생략, 대상 <code>features</code> 목록 지정)로만 실행하며, <code>micro</code>나 <code>focused</code>로는 실행하지 않습니다.</li>
 </ol>
 <div class="callout callout-note">
 <p class="callout-title"><code>knowledgeos</code> 이전의 현재 상태</p>
-<p>기존 <code>knowledgeos</code> 프로젝트를 계층형 구조로 옮기는 작업은 위 이전 경로를 확인하기 위해 소유자가 <strong>계획해 둔 시험 실행</strong>입니다. 아직 실제로 실행하지 않았으며, 완료된 관찰 기록이 아닙니다(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>).</p>
+<p>문서 전환과 구조 검사를 마쳤고, 새 개요는 소유자 승인 대기 중입니다. 이전 통과를 새 구조에서도 쓸 수 있는지는 기록을 복사한 환경에서 검증 계획만 계산해 확인했습니다. 새 검증 주기와 통합 검토를 실제로 실행한 결과는 아닙니다(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>).</p>
 </div>
 <h2 id="구현-근거">구현 근거<a class="anchor" href="#구현-근거" aria-label="이 제목 링크">#</a></h2>
 <ul>
@@ -119,7 +119,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="status.html">현재 상태</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>4b99a738bc09a3bf</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>522bfbb91fa616a6</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

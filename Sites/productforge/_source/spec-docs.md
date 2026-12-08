@@ -5,7 +5,7 @@ ProductForge는 새 프로젝트의 명세를 **네 가지 읽기 층(`layered`)
 > [!status] 구현과 관찰 범위
 > - **소스에 구현됨**: 계층형 경로 판별·구조 검사·결정적 이전([specs.py](src/productforge/specs.py)), 개요 보존 검사와 계층 지침([spec_v2_activities.py](src/productforge/spec_v2_activities.py), [spec_v2_workflows.py](src/productforge/spec_v2_workflows.py)), 기능 폴더 작업 공간([spec_feature_nodes.py](src/productforge/spec_feature_nodes.py)), 구현 루프의 연결 세부 문서 읽기([acceptance.py](src/productforge/acceptance.py)).
 > - **시험으로 확인함**: 모의 응답과 임시 Git 저장소를 쓴 단위·워크플로 시험([test_specs_layered.py](tests/test_specs_layered.py), [명세 통합 시험](tests/test_spec_v2_integration.py), [부모·자식 통합 시험](tests/test_spec_combined.py))이 있습니다. 시험 통과는 실제 운영 실행의 증거가 아닙니다.
-> - **계획됨(아직 실행하지 않음)**: 기존 `knowledgeos` 프로젝트를 계층형 구조로 옮기는 작업은 소유자가 이 이전 경로를 시험하려고 계획한 실행이며, 아직 실행하거나 관찰하지 않았습니다([PROJECT_STATE.md](PROJECT_STATE.md), [[status]]).
+> - **관찰함**: `knowledgeos`의 문서를 계층형으로 옮겨 초안 PR에 올렸습니다. 이전 함수는 직접 실행했고, 개요는 별도 세션에서 작성했습니다. 등록된 개요 워크플로와 새 검증 주기는 실행하지 않았습니다([PROJECT_STATE.md](PROJECT_STATE.md), [[status]]).
 
 ## 왜 네 층으로 나누나
 
@@ -91,11 +91,11 @@ L1의 약 2,000–4,000자, 기능 개요의 약 800–2,000자, 설계 선택 0
 1. **소유자 지시와 전체 모드 승인:** 소유자가 계층형 이전을 명시한 `outline_revise`를 확정하면, `blacksmith`가 전체 흐름(`scope` 생략, `layout_migration: "layered"`)의 `SpecOutlineWorkflow` 실행을 안내하고 소유자 동의를 받아 시작합니다([[flow]]).
 2. **결정적 파일 이동 (`migrate_to_layered`):** 작성자 창을 띄우기 전에 코드(`v2_migrate_layout` Activity)가 파일을 먼저 옮겨 `spec(<project>): migrate layout to layered` 커밋을 만듭니다. `features/<fid>.md`를 `features/<fid>/requirements.md`로 옮기고, `map.md`·`choices.md`·`contracts/index.md`·임시 `features/<fid>/index.md`를 생성하며, 상대 링크를 새 위치에 맞게 고칩니다. 이때 `REQ`/`AC`/`Verify` 본문과 `toml spec-graph` 블록의 바이트는 그대로 보존하며, 이전 전후의 `outline_check`를 모두 통과할 때만 디스크에 씁니다([specs.py](src/productforge/specs.py)).
 3. **개요 작성자의 L1/L2 재작성:** 파일 이동이 끝나면 개요 작성자(`Outline`)가 옛 `index.md`를 L1 개요로 다시 쓰고, 기계적 세부 내용은 `background/<name>.md`로 내려 보냅니다. 임시 상태였던 `features/<fid>/index.md`를 L2 개요로 채우고, 필요하면 `spec-graph` 블록이 없는 긴 계약 설명만 `contracts/<name>.md`로 옮깁니다. 기존 `requirements.md` 내용과 `contracts/index.md`의 `RULE` 제목·`toml spec-graph` 블록이 바뀌지 않았는지 코드가 다시 확인합니다([spec_v2_activities.py](src/productforge/spec_v2_activities.py)).
-4. **승인 뒤 전체 검증 주기:** 레이아웃이 바뀌면 모든 기능의 검증 기준(`basis`)도 함께 달라집니다. 따라서 소유자가 `outline_approve`로 개요를 승인한 뒤에는 전체 검증 주기(`SpecCycleWorkflow` 전체 모드)를 실행해 모든 기능을 다시 검증합니다. 이 주기에서도 상세 작성은 이월 지적, 답변된 질문, 누락된 `AC`/`Verify`, 대기 중인 `adjust` 등 통상 대상에만 실행합니다.
+4. **승인 뒤 전체 모드 주기:** 소유자가 개요를 승인하면 모든 기능의 검증 근거를 확인합니다. 파일이 정해진 방식대로 옮겨졌고 요구사항과 공유 규칙이 그대로라면, 같은 결정과 소스 근거로 얻은 기존 통과를 다시 쓸 수 있습니다. 근거가 맞지 않거나 해결할 상세 지적이 남은 기능은 다시 검증합니다. 통합 검토와 제출 조건 검사는 새 문서 묶음을 기준으로 다시 실행합니다.
 5. **기존 요구사항 본문의 `details/` 분리 (나중 단계, 선택):** 이전 직후에 기존 `requirements.md` 안의 구체적 사실을 자동으로 `details/`로 쪼개지는 않습니다. 기존 요구사항 본문을 `details/`로 분리하려면, 이전이 끝난 뒤 소유자가 계층 분리를 요청하는 별도의 `adjust` 지시를 확정해야 합니다. 이 작업은 명시적으로 승인된 비범위 지정 주기(`scope` 생략, 대상 `features` 목록 지정)로만 실행하며, `micro`나 `focused`로는 실행하지 않습니다.
 
 > [!note] `knowledgeos` 이전의 현재 상태
-> 기존 `knowledgeos` 프로젝트를 계층형 구조로 옮기는 작업은 위 이전 경로를 확인하기 위해 소유자가 **계획해 둔 시험 실행**입니다. 아직 실제로 실행하지 않았으며, 완료된 관찰 기록이 아닙니다([PROJECT_STATE.md](PROJECT_STATE.md)).
+> 문서 전환과 구조 검사를 마쳤고, 새 개요는 소유자 승인 대기 중입니다. 이전 통과를 새 구조에서도 쓸 수 있는지는 기록을 복사한 환경에서 검증 계획만 계산해 확인했습니다. 새 검증 주기와 통합 검토를 실제로 실행한 결과는 아닙니다([PROJECT_STATE.md](PROJECT_STATE.md)).
 
 ## 구현 근거
 
