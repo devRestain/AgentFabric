@@ -355,8 +355,11 @@ async def test_layout_migration_activity_retries_adopt_or_restore(
 ) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
     root = tmp_path / "repo"
-    start = await head_commit(repo)
     params = MigrateLayoutInput("wf-migrate", "demo", str(repo), directions=["D-1"])
+    # Even the same workflow ID cannot make a malformed HEAD a completed migration.
+    _git(repo, "commit", "--allow-empty", "-m", "spec(demo): migrate layout to layered",
+         "-m", "Outline-Workflow: wf-migrate")
+    start = await head_commit(repo)
     real = specs.migrate_to_layered
     marker = run_dir("wf-migrate", root=root) / "layout-migration.head"
 
@@ -467,6 +470,56 @@ async def test_outline_target_requires_established_flat_outline_and_check_report
         v2act.OutlineCheckInput(worktree=str(legacy_repo), project="demo")
     )
     assert broken_layered["passed"] is False and broken_layered["layout"] == "layered"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("defect", ["empty", "wrong-subject", "no-workflow-line", "outside-spec", "merge"])
+async def test_migration_commit_shape_is_required_to_authorize_layered(
+    tmp_path: Path, defect: str,
+) -> None:
+    repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth"])
+    subject = "spec(demo): migrate layout to layered"
+    body = "Outline-Workflow: wf-migrate"
+    parents = ["-p", "HEAD"]
+    if defect != "empty":
+        changed = specs.migrate_to_layered(repo / "demo")
+        _git(repo, "add", "--", *(f"demo/spec/{name}" for name in changed))
+    if defect == "wrong-subject":
+        subject += " (follow-up)"
+    if defect == "no-workflow-line":
+        body = "Expected Outline-Workflow: wf-migrate"
+    if defect == "outside-spec":
+        (repo / "demo/brief.md").write_text("# 다른 목표\n", encoding="utf-8")
+        _git(repo, "add", "--", "demo/brief.md")
+    if defect == "merge":
+        parents += ["-p", _git(repo, "commit-tree", "HEAD^{tree}", "-m", "other parent")]
+    candidate = _git(repo, "commit-tree", _git(repo, "write-tree"), *parents, "-m", subject, "-m", body)
+    assert await v2act._outline_target(repo, "demo", candidate) == ("legacy", "")
+
+
+@pytest.mark.asyncio
+async def test_empty_migration_lookalike_does_not_replace_pending_baseline(tmp_path: Path) -> None:
+    repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth"])
+    mig = await migrate_outline_layout(
+        MigrateLayoutInput("wf-real", "demo", str(repo), directions=["D-1"]), root=tmp_path / "repo",
+    )
+    req = "demo/spec/features/auth/requirements.md"
+    path = repo / req
+    path.write_text(path.read_text(encoding="utf-8").replace("정상 동작한다.", "다르게 동작한다."), encoding="utf-8")
+    _git(repo, "add", "--", req)
+    subject = "spec(demo): migrate layout to layered"
+    body = "Outline-Workflow: wf-lookalike"
+    # Both a nonempty edit on a layered parent and an empty commit are lookalikes.
+    _git(repo, "commit", "-m", subject, "-m", body)
+    _git(repo, "commit", "--allow-empty", "-m", subject, "-m", body)
+
+    layout, baseline = await v2act._outline_target(repo, "demo", await head_commit(repo))
+    assert (layout, baseline) == ("layered", mig["commit"])
+    assert specs.outline_check(repo / "demo") == []
+    failures = await v2act._migration_preservation_failures(
+        repo, "demo", baseline, backup_dir=tmp_path / "backup",
+    )
+    assert any("spec/features/auth/requirements.md" in f and "changed during layout migration" in f for f in failures)
 
 
 def test_extract_spec_graph_blocks_tracks_headings_and_catches_malformed_fences() -> None:

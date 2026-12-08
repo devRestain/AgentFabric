@@ -569,9 +569,14 @@ def test_outline_check_failures_enforces_bidirectional_layout_and_extra_failures
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_spec_outline_workflow_replays_old_and_pending_migration_histories(temporal_env):
-    """Pre-layered histories without layout/migration_failures keys and pending-migration runs replay cleanly."""
+    """Old payloads, upgraded corrective attempts and pending migrations replay cleanly."""
     mode = {"case": "old_pass"}
     attempts: list[int] = []
+    marked: list[str] = []
+    layout_drift = (
+        "spec/: this round keeps the legacy layout without layout_migration; "
+        "do not create spec/map.md or switch to the layered layout"
+    )
     sha = "a" * 40
 
     @activity.defn(name="notify")
@@ -599,6 +604,19 @@ async def test_spec_outline_workflow_replays_old_and_pending_migration_histories
                 "proposals": [],
                 "results_dir": "",
             }
+        if case.startswith("upgrade_"):
+            if params.attempt == 1:
+                # The old activity inferred its layout from an unauthorized layered tree.
+                return {"layout": "layered"}
+            result = {
+                "layout": "legacy",
+                "written_layout": "layered",
+                "migration_failures": [],
+                "needs_human": case == "upgrade_fix_needs_human",
+            }
+            if case != "upgrade_fix_no_target":
+                result["target_layout"] = "legacy"
+            return result
         # Pending migration continuation with layout_migration="" (no v2_migrate_layout activity).
         return {
             "layout": "layered",
@@ -633,7 +651,13 @@ async def test_spec_outline_workflow_replays_old_and_pending_migration_histories
                 "passed": not fail_first,
                 "failures": ["spec/ontology.md: missing"] if fail_first else [],
             }
-        return {"passed": True, "failures": [], "layout": "layered"}
+        fail_first = case.startswith("upgrade_") and mode["checks"] == 0
+        mode["checks"] += 1
+        return {
+            "passed": not fail_first,
+            "failures": ["spec/ontology.md: missing"] if fail_first else [],
+            "layout": "layered",
+        }
 
     @activity.defn(name="v2_write_questions")
     async def stub_questions(params: WriteQuestionsInput) -> dict[str, Any]:
@@ -641,6 +665,7 @@ async def test_spec_outline_workflow_replays_old_and_pending_migration_histories
 
     @activity.defn(name="v2_mark_directions_applied")
     async def stub_mark(params: MarkDirectionsInput) -> dict[str, Any]:
+        marked.extend(params.directions)
         return {"updated": list(params.directions)}
 
     @activity.defn(name="v2_render_status")
@@ -673,20 +698,26 @@ async def test_spec_outline_workflow_replays_old_and_pending_migration_histories
             ("old_fix_pass", "outlined", [], [1, 2]),
             ("old_fix_needs_human", "needs_human", ["spec/ontology.md: missing"], [1, 2]),
             ("pending_migration_r2", "outlined", [], [1, 2]),
+            ("upgrade_fix_check", "check_failed", [layout_drift], [1, 2]),
+            ("upgrade_fix_needs_human", "needs_human", [layout_drift], [1, 2]),
+            ("upgrade_fix_no_target", "outlined", [], [1, 2]),
         ):
             attempts.clear()
+            marked.clear()
             mode["case"] = case
             mode["checks"] = 0
             wf_id = f"outline-replay-{case}"
+            directions = ["D-3"] if case.startswith("upgrade_") else []
             res = await temporal_env.client.execute_workflow(
                 SpecOutlineWorkflow.run,
-                SpecOutlineInput("demo", "/tmp/unused", 2),
+                SpecOutlineInput("demo", "/tmp/unused", 2, directions=directions),
                 id=wf_id,
                 task_queue=queue,
             )
             assert res["status"] == expected_status
             assert res["failures"] == expected_failures
             assert attempts == expected_attempts
+            assert marked == (directions if expected_status == "outlined" else [])
             hist = await temporal_env.client.get_workflow_handle(wf_id).fetch_history()
             raw = json.loads(hist.to_json())
             if case.startswith("old_"):

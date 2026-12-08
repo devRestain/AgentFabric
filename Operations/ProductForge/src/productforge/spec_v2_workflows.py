@@ -363,6 +363,7 @@ class SpecOutlineWorkflow:
                     **SPEC_PROVIDER_ACTIVITY_ARGS,
                 )
                 summary = str(fix_res.get("summary", summary))
+                fix_target_layout = str(fix_res.get("target_layout", target_layout))
                 fix_migration_failures = list(fix_res.get("migration_failures", []))
                 all_questions.extend(list(fix_res.get("questions", [])))
                 all_proposals.extend(list(fix_res.get("proposals", [])))
@@ -404,10 +405,10 @@ class SpecOutlineWorkflow:
                 )
 
                 if needs_human:
-                    # Pre-migration histories with no field report the first check's failures here.
-                    if "migration_failures" in fix_res:
+                    # Old results without either field keep the first check's failures.
+                    if "migration_failures" in fix_res or "target_layout" in fix_res:
                         failures = _outline_check_failures(
-                            {"layout": fix_res.get("written_layout", "")}, target_layout, fix_migration_failures
+                            {"layout": fix_res.get("written_layout", "")}, fix_target_layout, fix_migration_failures
                         )
                     status = "needs_human"
                 else:
@@ -428,7 +429,7 @@ class SpecOutlineWorkflow:
                         start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
                         retry_policy=SHORT_ACTIVITY_RETRY,
                     )
-                    failures = _outline_round_failures(second_check, target_layout, fix_migration_failures)
+                    failures = _outline_round_failures(second_check, fix_target_layout, fix_migration_failures)
                     await emit_v2_notify(
                         workflow_id=wf_id,
                         project=params.project,
