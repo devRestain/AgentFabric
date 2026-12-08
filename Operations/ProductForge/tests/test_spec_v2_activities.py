@@ -158,6 +158,11 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
     ).read_text(encoding="utf-8")
     assert "- D-1/D1: 검색 기능을 기능 지도에 추가한다." in outline_prompt
     assert "D-1/D1: D1:" not in outline_prompt
+    # Established legacy project keeps legacy rules (not split) and no old split migration offer.
+    assert "This is a legacy outline." in outline_prompt
+    assert "Keep this layout. This run has no `layout_migration`" in outline_prompt
+    assert "Use the split layout" not in outline_prompt
+    assert "Migrate only when" not in outline_prompt
 
     base_sha = await head_commit(wt)
     detail_res_dir = results_dir("wf-cycle-1", root=root)
@@ -388,3 +393,241 @@ async def test_layout_migration_activity_retries_adopt_or_restore(
         await migrate_outline_layout(
             MigrateLayoutInput("wf-other", "demo", str(repo), directions=["D-1"]), root=root
         )
+
+
+def _write_minimal_cycle(repo: Path, project: str = "demo", cycle: int = 1) -> None:
+    base = _git(repo, "rev-parse", "HEAD")
+    record = {
+        "cycle": cycle,
+        "workflow_id": f"pf-{project}-c{cycle}",
+        "base_commit": base,
+        "outline_approval": "D-2",
+        "inputs": {"carried_from": "", "findings": [], "adjustments": []},
+        "detail": {"commit": base, "changed_features": [], "outline_proposals": []},
+        "features": {},
+        "merged": [],
+        "integrated": {"verdict": "pass", "digest": spec_digest(repo / project), "findings": []},
+        "gate": {"ready": False, "failures": ["pending"]},
+        "questions": [],
+        "decision": "continue",
+        "stop_reason": "",
+        "summary": "테스트 사이클 기록입니다.",
+    }
+    rel = f"{project}/cycles/C-{cycle}.md"
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(specs.render_cycle_record(record, date="2026-12-07T00:00:00Z"), encoding="utf-8")
+    _git(repo, "add", "--", rel)
+    _git(repo, "commit", "-m", f"record C-{cycle}")
+
+
+@pytest.mark.asyncio
+async def test_outline_target_requires_established_flat_outline_and_check_reports_layout(
+    tmp_path: Path,
+) -> None:
+    # 1. Unapproved flat draft (no outline_approve, no cycles/) targets layered.
+    repo = _init_v2_specs_repo(tmp_path / "unapproved")
+    _git(repo, "rm", "-q", "demo/directions/D-2.md")
+    _git(repo, "commit", "-m", "drop outline_approve")
+    assert await v2act._outline_target(repo, "demo", round_num=1, attempt=1) == ("layered", False)
+    assert await v2act._outline_target(repo, "demo", round_num=2, attempt=1) == ("layered", False)
+
+    # Split unapproved draft also targets layered.
+    idx = repo / "demo" / "spec" / "index.md"
+    idx.write_text(
+        idx.read_text(encoding="utf-8").replace(
+            "\n## 공유 계약\n\n공통 오류 형식을 따릅니다.\n", "\n[공유 계약](contracts.md)\n"
+        ),
+        encoding="utf-8",
+    )
+    (repo / "demo" / "spec" / "contracts.md").write_text(
+        "# 공통 계약\n\n## 공유 계약\n\n공통 오류 형식을 따릅니다.\n", encoding="utf-8"
+    )
+    _git(repo, "add", "--", "demo/spec/index.md", "demo/spec/contracts.md")
+    _git(repo, "commit", "-m", "split draft")
+    assert await v2act._outline_target(repo, "demo", round_num=2, attempt=1) == ("layered", False)
+
+    # 2. Adding a cycle record establishes the flat split outline even without outline_approve.
+    _write_minimal_cycle(repo)
+    assert await v2act._outline_target(repo, "demo", round_num=2, attempt=1) == ("split", False)
+
+    # 3. Confirmed outline_approve establishes a flat legacy outline with no cycles.
+    legacy_repo = _init_v2_specs_repo(tmp_path / "approved-legacy")
+    assert await v2act._outline_target(legacy_repo, "demo", round_num=1, attempt=1) == ("legacy", False)
+
+    # 4. outline_check_activity still reports layout even when mechanical checks fail.
+    (legacy_repo / "demo" / "spec" / "ontology.md").unlink()
+    broken_legacy = await v2act.outline_check_activity(
+        v2act.OutlineCheckInput(worktree=str(legacy_repo), project="demo")
+    )
+    assert broken_legacy["passed"] is False and broken_legacy["layout"] == "legacy"
+
+    (legacy_repo / "demo" / "spec" / "map.md").write_text("# 지도\n", encoding="utf-8")
+    broken_layered = await v2act.outline_check_activity(
+        v2act.OutlineCheckInput(worktree=str(legacy_repo), project="demo")
+    )
+    assert broken_layered["passed"] is False and broken_layered["layout"] == "layered"
+
+
+def test_extract_spec_graph_blocks_tracks_headings_and_catches_malformed_fences() -> None:
+    md = (
+        "# 계약\n\n"
+        "## 공유 계약\n\n"
+        "### 1. 오류 형식\n"
+        "인라인 ````toml spec-graph```` 예시는 무시합니다.\n"
+        "~~~~markdown\n"
+        "### 무시할 제목\n"
+        "```toml spec-graph\n"
+        'id = "RULE-ignored"\n'
+        "```\n"
+        "~~~~\n"
+        "```toml spec-graph\n"
+        'id = "RULE-error"\n'
+        'depends_on = ["TERM-error"]\n'
+        "```\n"
+    )
+    blocks, errors = v2act._extract_spec_graph_blocks(md, "spec/contracts/index.md")
+    assert errors == []
+    assert blocks == [
+        ("공유 계약", "1. 오류 형식", 'id = "RULE-error"\ndepends_on = ["TERM-error"]\n')
+    ]
+
+    bad_md = (
+        "# 계약\n\n## 공유 계약\n\n### 1. 오류 형식\n"
+        "```spec-graph\n"
+        'id = "RULE-error"\n'
+        "```\n"
+        "    ```toml spec-graph\n"
+        'id = "RULE-indent"\n'
+        "    ```\n"
+    )
+    bad_blocks, bad_errors = v2act._extract_spec_graph_blocks(bad_md, "spec/contracts/index.md")
+    assert bad_blocks == []
+    assert any("malformed spec-graph fence" in e for e in bad_errors)
+    assert any("at most 3 spaces" in e for e in bad_errors)
+
+
+@pytest.mark.asyncio
+async def test_migration_preservation_checks_requirements_contracts_and_ontology(
+    tmp_path: Path, fake_hc_cls: type[Any]
+) -> None:
+    repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth"])
+    root = tmp_path / "repo"
+    # Add spec-graph blocks in both legacy index.md (## 공유 계약) and ontology.md.
+    index_path = repo / "demo" / "spec" / "index.md"
+    index_path.write_text(
+        index_path.read_text(encoding="utf-8")
+        + "\n### 1. 오류 형식\n모든 오류는 공통 형식을 따른다.\n"
+        + "```toml spec-graph\n"
+        + 'id = "RULE-error"\n'
+        + 'depends_on = ["TERM-item"]\n'
+        + "```\n",
+        encoding="utf-8",
+    )
+    ontology_path = repo / "demo" / "spec" / "ontology.md"
+    ontology_path.write_text(
+        "# 용어집\n\n## 용어\n\n### 항목\n기본 단위입니다.\n"
+        "```toml spec-graph\n"
+        'id = "TERM-item"\n'
+        "```\n\n"
+        "## 관계\n- 기능은 항목을 다룹니다.\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "--", "demo/spec/index.md", "demo/spec/ontology.md")
+    _git(repo, "commit", "-m", "add spec-graph blocks")
+
+    wf_id = "wf-migrate-check"
+    mig = await migrate_outline_layout(
+        MigrateLayoutInput(wf_id, "demo", str(repo), directions=["D-1"]),
+        root=root,
+    )
+    mig_sha = mig["commit"]
+    spec_dir = repo / "demo" / "spec"
+    backup_dir = run_dir(wf_id, root=root) / "migration-baseline"
+
+    # 1. Valid migration edit: move prose body only to contracts/errors.md, keep RULE/TERM blocks verbatim.
+    (spec_dir / "contracts" / "errors.md").write_text(
+        "# 오류 형식 상세\n\n상태 코드와 메시지를 담습니다.\n", encoding="utf-8"
+    )
+    c_index = spec_dir / "contracts" / "index.md"
+    c_orig = c_index.read_bytes()
+    c_index.write_text(
+        c_orig.decode("utf-8").replace(
+            "모든 오류는 공통 형식을 따른다.",
+            "모든 오류는 [오류 형식 상세](errors.md)를 따른다.",
+        ),
+        encoding="utf-8",
+    )
+    o_path = spec_dir / "ontology.md"
+    o_orig = o_path.read_bytes()
+    o_path.write_text(
+        o_orig.decode("utf-8").replace("기본 단위입니다.", "핵심 기본 단위입니다."),
+        encoding="utf-8",
+    )
+    assert await v2act._migration_preservation_failures(
+        repo, "demo", mig_sha, backup_dir=backup_dir
+    ) == []
+
+    # 2. Mutating requirements.md fails and writes a byte-identical backup copy.
+    req_path = spec_dir / "features" / "auth" / "requirements.md"
+    req_orig = req_path.read_bytes()
+    req_path.write_text(req_orig.decode("utf-8") + "\n추가 줄\n", encoding="utf-8")
+    req_failures = await v2act._migration_preservation_failures(
+        repo, "demo", mig_sha, backup_dir=backup_dir
+    )
+    assert len(req_failures) == 1
+    assert "spec/features/auth/requirements.md" in req_failures[0]
+    assert "byte-identical" in req_failures[0]
+    assert (backup_dir / "features" / "auth" / "requirements.md").read_bytes() == req_orig
+    req_path.write_bytes(req_orig)
+
+    # 3. Moving the RULE spec-graph block into contracts/errors.md fails both files.
+    c_index.write_text("# 공유 계약\n\n## 공유 계약\n\n- [오류](errors.md)\n", encoding="utf-8")
+    (spec_dir / "contracts" / "errors.md").write_text(
+        "# 오류 형식\n\n### 1. 오류 형식\n```toml spec-graph\n"
+        'id = "RULE-error"\ndepends_on = ["TERM-item"]\n```\n',
+        encoding="utf-8",
+    )
+    c_failures = await v2act._migration_preservation_failures(
+        repo, "demo", mig_sha, backup_dir=backup_dir
+    )
+    assert any("spec/contracts/index.md" in f and "toml spec-graph" in f for f in c_failures)
+    assert any("spec/contracts/errors.md" in f and "must not contain toml spec-graph" in f for f in c_failures)
+    c_index.write_bytes(c_orig)
+    (spec_dir / "contracts" / "errors.md").unlink()
+
+    # 4. Mutating a TERM spec-graph block in ontology.md fails.
+    o_path.write_text(o_orig.decode("utf-8").replace("TERM-item", "TERM-changed"), encoding="utf-8")
+    o_failures = await v2act._migration_preservation_failures(
+        repo, "demo", mig_sha, backup_dir=backup_dir
+    )
+    assert len(o_failures) == 1
+    assert "spec/ontology.md" in o_failures[0] and "toml spec-graph" in o_failures[0]
+    assert (backup_dir / "ontology.md").read_bytes() == o_orig
+    o_path.write_bytes(o_orig)
+
+    # 5. Later round (different workflow_id, no layout_migration) does not run M5(b) mechanical check.
+    later_res_dir = results_dir("wf-later-round", root=root)
+
+    def on_later(hc: Any, pane: str, text: str) -> None:
+        req_path.write_text(req_orig.decode("utf-8") + "\n후속 라운드 수정\n", encoding="utf-8")
+        (later_res_dir / "outline_r2.json").write_text(
+            json.dumps(
+                {
+                    "summary": "후속 개요 수정",
+                    "files": ["demo/spec/features/auth/requirements.md"],
+                    "needs_human": False,
+                    "questions": [],
+                    "directives_applied": [],
+                    "proposals": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    later_out = await run_outline(
+        OutlineActivityInput("wf-later-round", "demo", str(repo), round=2, attempt=1),
+        hc=fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_later),
+        root=root,
+    )
+    assert later_out["migration_failures"] == []
