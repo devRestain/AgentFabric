@@ -8,6 +8,10 @@ import subprocess
 from typing import TypedDict
 
 from productforge.config import validate_project_id
+from productforge.specs import (
+    _INLINE_CODE, _DEFINITION, _definitions, _link_targets, _markdown, _resolve_link,
+    feature_requirements_path, parse_feature_map_text, spec_layout_from_names,
+)
 
 _ID = r"[1-9][0-9]*"
 _REQ = re.compile(rf"## (REQ-({_ID})): (\S.*)")
@@ -122,17 +126,73 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     return criteria
 
 
+def _section_targets(section: str, document: list[str]) -> list[str]:
+    """Link targets of a chunk, including the reference definitions it uses.
+
+    Definitions may sit anywhere in the document, so one counts only when the
+    chunk names its label, not merely because it falls inside the chunk.
+    """
+    visible = [item for item in _markdown(section.splitlines())[0] if not _DEFINITION.fullmatch(item[1])]
+    used = {label.lower() for _, line in visible
+            for label in re.findall(r"\[([^\[\]]+)\]", _INLINE_CODE.sub("code", line))}
+    definitions = [(0, line) for label, line in _definitions(document).items() if label in used]
+    return [target for _, target in _link_targets(visible + definitions)]
+
+
+def _with_details(contents: dict[str, bytes], source: str, fid: str, section: str,
+                  problems: list[str]) -> str:
+    """Append the feature's details/ documents the section reaches by links."""
+    prefix = f"features/{fid}/details/"
+    pending = [(source, section)]
+    details: dict[str, str] = {}
+    for name, text in pending:  # grows while details link further details
+        for target in _section_targets(text, contents[name].decode("utf-8").splitlines()):
+            try:
+                linked = _resolve_link(name, target)
+            except ValueError as error:
+                problems.append(f"spec/{name}: {error}: {target}")
+                continue
+            if linked is None or not linked.startswith(prefix) or linked in details:
+                continue
+            try:
+                details[linked] = contents[linked].decode("utf-8")
+            except KeyError:
+                problems.append(f"spec/{name}: broken link: {target}")
+                continue
+            except UnicodeDecodeError:
+                problems.append(f"spec/{linked}: Markdown must be UTF-8")
+                continue
+            if _markdown(details[linked].splitlines())[1]:
+                problems.append(f"spec/{linked}: unclosed code fence")
+            pending.append((linked, details[linked]))
+    for name, text in details.items():
+        section = section.rstrip("\r\n") + f"\n\n### spec/{name}\n\n{text}"
+    return section
+
+
 def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> dict[str, str]:
     """Select exact REQ Markdown, including line endings, in citation order.
 
     Like parse_acceptance, fenced examples do not define headings. A section
     ends at the next level-one/two heading outside a fence, or the file's end.
+
+    In a layered spec only the mapped features' requirements.md files define
+    sections, and each section is followed by the details/ documents of its
+    feature that it links, directly or through other details, under a path header.
     """
+    contents = dict(files)
+    features: dict[str, str] = {}  # layered requirements path -> feature id
+    layered = spec_layout_from_names(contents) == "layered"
+    if layered:
+        feature_map = parse_feature_map_text(contents["map.md"].decode("utf-8"), "layered")
+        features = {feature_requirements_path("layered", item["id"]): item["id"]
+                    for item in feature_map["features"]}
+    sources: dict[str, str] = {}
     sections: dict[str, str] = {}
     requested = dict.fromkeys(req_ids)
     problems: list[str] = []
     for name, content in files:
-        if not name.endswith(".md"):
+        if not name.endswith(".md") or (layered and name not in features):
             continue
         try:
             lines = content.decode("utf-8").splitlines(keepends=True)
@@ -160,6 +220,7 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
                 match = _REQ.fullmatch(line)
                 if match and match[1] in requested:
                     requirement, start = match[1], index
+                    sources[requirement] = name
                     if requirement in sections:
                         problems.append(f"spec/{name}:{index + 1}: duplicate {requirement}")
         if requirement is not None:
@@ -169,6 +230,9 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
     missing = [req for req in requested if req not in sections]
     if missing:
         problems.append("Missing cited requirements: " + ", ".join(missing))
+    if layered:
+        for req, section in sections.items():
+            sections[req] = _with_details(contents, sources[req], features[sources[req]], section, problems)
     if problems:
         raise ValueError("\n".join(problems))
     return {req: sections[req] for req in requested}

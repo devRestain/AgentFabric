@@ -14,14 +14,25 @@ source/<path>     the allowed evidence files at the pinned commit (only when `so
 result/           the node's result JSON (the only other writable directory)
 ```
 
-The folder holds no `index.md`, no other feature, no brief, no Git directory. After a writer node the trusted
-`v2_commit_feature_spec` Activity checks that the writable directory holds exactly
-`work/<fid>.md`, copies it into the child's own feature worktree and commits it.
+In the `layered` layout the feature is a directory, so `work/` is that whole tree
+(`index.md`, `requirements.md`, `details/<name>.md`) and `ctx/contracts/` additionally holds the
+shared-contract detail documents (`spec/contracts/*.md` other than `index.md`).
+
+The folder holds no spec-level `index.md` or `map.md`, no other feature, no background, no brief,
+no Git directory. After a writer node the trusted `v2_commit_feature_spec` Activity checks that
+the writable directory holds exactly `work/<fid>.md` (layered: only the allowed names of the
+feature tree), copies it into the child's own feature worktree and commits it.
+
+In the `layered` layout the node that follows a writer (`find_fix`, `review`) also runs the outline
+structure check on the base spec tree with this feature's committed directory in it. A failure the
+base tree does not have is a `high` finding of kind `gate`: `find_fix` and `fix` must resolve it and
+a review cannot pass while it remains.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 import hashlib
 import json
@@ -29,7 +40,7 @@ import os
 import re
 import shutil
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +92,14 @@ AC_GAP_REASON = "AC/Verify 보완"
 _REQ_HEADING = re.compile(r"^##\s+(REQ-[1-9][0-9]*)\b", re.MULTILINE)
 _DIRECTIVE_ID = re.compile(r"^D-[1-9][0-9]*/D[1-9][0-9]*$")
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+# Files every layered feature directory has; `details/<name>.md` is the only other allowed shape.
+_LAYERED_REQUIRED = ("index.md", "requirements.md")
+# Named in a layered refusal, so the graph words its finding for a directory and not for one file.
+_LAYERED_ALLOWED = (*_LAYERED_REQUIRED, "details/<name>.md")
+_REGULAR_GIT_MODES = ("100644", "100755")
+# Marks the findings that code, not a reviewer, raises and re-checks.
+_STRUCTURE_PREFIX = "Structure check: "
+_LINE_NUMBER = re.compile(r"(\.md):[0-9]+")
 
 
 # --- Pure helpers -------------------------------------------------------------------------
@@ -205,12 +224,12 @@ def _check_text_scope(before: str, after: str, edits: list[dict[str, Any]]) -> N
 
 
 def _scope_violation_commit_result(
-    head_before: str, feature: str, detail: str
+    head_before: str, feature: str, detail: str, files: list[str] | None = None
 ) -> dict[str, Any]:
     return {
         "committed": False,
         "scope_violation": True,
-        "violating_files": [f"{feature}.md"],
+        "violating_files": files or [f"{feature}.md"],
         "violation_detail": detail,
         "commit": head_before,
         "changed": False,
@@ -237,6 +256,83 @@ def _text(data: bytes | None) -> str:
     return "" if data is None else data.decode("utf-8", errors="replace")
 
 
+def _is_layered_feature_file(name: str) -> bool:
+    """True for a feature-relative path a layered feature directory may hold."""
+    if name in _LAYERED_REQUIRED:
+        return True
+    head, _, tail = name.partition("/")
+    return head == "details" and tail.endswith(".md") and bool(specs.FEATURE_ID_RE.fullmatch(tail[:-3]))
+
+
+async def _git_tree(wt: Path, rev: str, directory: str) -> list[tuple[str, str]]:
+    """(mode, path relative to `directory`) of every entry below `directory/` at `rev`."""
+    code, out, err = await _run_git(wt, "ls-tree", "-r", "-z", rev, "--", f"{directory}/")
+    if code != 0:
+        raise RuntimeError(f"git ls-tree {rev} failed in {wt}: {_decode(err)}")
+    entries: list[tuple[str, str]] = []
+    for raw in out.split(b"\x00"):
+        if raw:
+            info, name = raw.split(b"\t", 1)
+            path = name.decode("utf-8", errors="surrogateescape")
+            entries.append((info.split()[0].decode("ascii"), path[len(directory) + 1 :]))
+    return entries
+
+
+async def _layout_at(wt: Path, rev: str, project: str) -> str:
+    names = [
+        name
+        for name in ("map.md", "contracts.md")
+        if await _git_show(wt, rev, f"{project}/spec/{name}") is not None
+    ]
+    return specs.spec_layout_from_names(names)
+
+
+async def _feature_tree(wt: Path, rev: str, project: str, fid: str) -> dict[str, bytes]:
+    """The committed files of a layered feature directory, keyed by feature-relative path."""
+    directory = f"{project}/spec/features/{fid}"
+    files: dict[str, bytes] = {}
+    for mode, name in await _git_tree(wt, rev, directory):
+        if mode not in _REGULAR_GIT_MODES or not _is_layered_feature_file(name):
+            raise ValueError(f"{directory}/{name} is not an allowed feature file at {rev[:12]}")
+        content = await _git_show(wt, rev, f"{directory}/{name}")
+        if content is None:
+            raise RuntimeError(f"git show failed for {directory}/{name} at {rev[:12]}")
+        files[name] = content
+    missing = [name for name in _LAYERED_REQUIRED if name not in files]
+    if missing:
+        raise ValueError(f"{directory}/{missing[0]} does not exist at {rev[:12]}")
+    return dict(sorted(files.items()))
+
+
+async def _contract_details(wt: Path, rev: str, project: str) -> dict[str, str]:
+    """`spec/contracts/<name>.md` other than `index.md`, keyed by file name."""
+    directory = f"{project}/spec/contracts"
+    documents: dict[str, str] = {}
+    for mode, name in await _git_tree(wt, rev, directory):
+        if name == "index.md" or not name.endswith(".md") or not specs.FEATURE_ID_RE.fullmatch(name[:-3]):
+            continue
+        if mode not in _REGULAR_GIT_MODES:
+            raise ValueError(f"{directory}/{name} is not an ordinary file at {rev[:12]}")
+        content = await _git_show(wt, rev, f"{directory}/{name}")
+        if content is None:
+            raise RuntimeError(f"git show failed for {directory}/{name} at {rev[:12]}")
+        documents[name] = content.decode("utf-8")
+    return documents
+
+
+def _introduced_failures(before: list[str], after: list[str]) -> list[str]:
+    """Failures of `after` beyond those of `before`; an edit that only moves a line adds none."""
+    known = Counter(_LINE_NUMBER.sub(r"\1", failure) for failure in before)
+    introduced: list[str] = []
+    for failure in after:
+        key = _LINE_NUMBER.sub(r"\1", failure)
+        if known[key]:
+            known[key] -= 1
+        else:
+            introduced.append(failure)
+    return introduced
+
+
 @dataclass
 class FeatureContext:
     """Everything a node may see of the spec, read from Git objects."""
@@ -252,10 +348,25 @@ class FeatureContext:
     contracts_text: str
     ontology_text: str
     requirements: list[str]
+    layout: str = "legacy"
+    # Layered only: the whole feature directory and the shared-contract detail documents.
+    # `feature_bytes`/`feature_text` then hold `requirements.md`.
+    tree: dict[str, bytes] = field(default_factory=dict)
+    contract_details: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def layered(self) -> bool:
+        return self.layout == "layered"
 
     @property
     def rel(self) -> str:
-        return f"{self.project}/spec/features/{self.fid}.md"
+        """Repo-relative path of the feature: one file, or a directory ending in `/` when layered."""
+        return f"{self.project}/spec/{specs.feature_paths_prefix(self.layout, self.fid)}"
+
+    @property
+    def work_files(self) -> dict[str, bytes]:
+        """What `work/` holds, keyed by path relative to it."""
+        return self.tree if self.layered else {f"{self.fid}.md": self.feature_bytes}
 
     @property
     def band_label(self) -> str:
@@ -274,18 +385,38 @@ async def load_context(state: SpecFeatureState) -> FeatureContext:
     index_bytes = await _git_show(wt, base, f"{project}/spec/index.md")
     if index_bytes is None:
         raise ValueError(f"{project}/spec/index.md does not exist at base commit {base[:12]}")
-    contracts_bytes = await _git_show(wt, base, f"{project}/spec/contracts.md")
+    layout = await _layout_at(wt, base, project)
+    contracts_bytes = (
+        None
+        if layout == "legacy"
+        else await _git_show(wt, base, f"{project}/spec/{specs.contracts_path(layout)}")
+    )
     ontology_bytes = await _git_show(wt, base, f"{project}/spec/ontology.md")
-    feature_bytes = await _git_show(wt, head, f"{project}/spec/features/{fid}.md")
+    tree: dict[str, bytes] = {}
+    contract_details: dict[str, str] = {}
+    if layout == "layered":
+        tree = await _feature_tree(wt, head, project, fid)
+        for content in tree.values():
+            content.decode("utf-8")  # every file must be UTF-8 before a node may see it
+        contract_details = await _contract_details(wt, base, project)
+        feature_bytes: bytes | None = tree["requirements.md"]
+    else:
+        feature_bytes = await _git_show(wt, head, f"{project}/spec/features/{fid}.md")
     if feature_bytes is None:
         raise ValueError(f"{project}/spec/features/{fid}.md does not exist at {head[:12]}")
     index_text = index_bytes.decode("utf-8")
-    parsed = specs._parse_index_text(index_text)
+    map_path = specs.feature_map_path(layout)
+    map_text = index_text
+    if layout == "layered":
+        map_text = (await _git_show(wt, base, f"{project}/spec/{map_path}") or b"").decode("utf-8")
+    parsed = specs.parse_feature_map_text(map_text, layout)
     entry = next((item for item in parsed["features"] if item["id"] == fid), None)
     if entry is None:
-        raise ValueError(f"Feature {fid!r} is not in the feature map of {project}/spec/index.md")
+        raise ValueError(f"Feature {fid!r} is not in the feature map of {project}/spec/{map_path}")
     shared = specs.shared_contracts_from_texts(
-        index_text, None if contracts_bytes is None else contracts_bytes.decode("utf-8")
+        index_text,
+        None if contracts_bytes is None else contracts_bytes.decode("utf-8"),
+        layout="layered" if layout == "layered" else None,
     )
     feature_text = feature_bytes.decode("utf-8")
     return FeatureContext(
@@ -300,7 +431,59 @@ async def load_context(state: SpecFeatureState) -> FeatureContext:
         contracts_text=str(shared["text"]),
         ontology_text=_text(ontology_bytes),
         requirements=list(dict.fromkeys(_REQ_HEADING.findall(feature_text))),
+        layout=layout,
+        tree=tree,
+        contract_details=contract_details,
     )
+
+
+async def structure_findings(ctx: FeatureContext, base: str) -> list[dict[str, Any]]:
+    """Outline structure failures that the committed layered feature adds to the spec tree at `base`.
+
+    The whole tree is checked, so a broken link in a document outside the feature (which no
+    feature node sees) counts too. Flat layouts have no findings.
+    """
+    if not ctx.layered:
+        return []
+    directory = f"{ctx.project}/spec"
+    before: dict[str, bytes] = {}
+    for mode, name in await _git_tree(ctx.worktree, base, directory):
+        if mode not in _REGULAR_GIT_MODES:
+            continue
+        content = await _git_show(ctx.worktree, base, f"{directory}/{name}")
+        if content is None:
+            raise RuntimeError(f"git show failed for {directory}/{name} at {base[:12]}")
+        before[name] = content
+    prefix = specs.feature_paths_prefix(ctx.layout, ctx.fid)
+    after = {name: raw for name, raw in before.items() if not name.startswith(prefix)}
+    after.update({prefix + name: raw for name, raw in ctx.tree.items()})
+    if after == before:
+        return []
+    findings: list[dict[str, Any]] = []
+    for failure in _introduced_failures(
+        specs._outline_failures(sorted(before.items())), specs._outline_failures(sorted(after.items()))
+    ):
+        outside = not failure.startswith(f"spec/{prefix}")
+        note = (
+            " (that document is outside your feature and cannot be edited here: restore the file "
+            "name or the link in `work/` that it depends on)"
+            if outside
+            else ""
+        )
+        findings.append(
+            {
+                "severity": "high",
+                "requirement": "none",
+                "kind": "gate",
+                "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/") + note,
+            }
+        )
+    return findings
+
+
+def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Earlier findings a reviewer verifies; code re-runs the structure check itself."""
+    return [item for item in findings if not str(item.get("text", "")).startswith(_STRUCTURE_PREFIX)]
 
 
 def format_adjust_context(
@@ -430,20 +613,25 @@ async def _needs_rebuild(ws: NodeWorkspace, hc: HcClient) -> bool:
 def _build_workspace(
     ws: NodeWorkspace,
     *,
-    feature_text: str,
-    fid: str,
+    work_files: dict[str, bytes],
     files: dict[str, str],
     with_source: bool,
-    feature_bytes: bytes | None = None,
+    layered: bool = False,
 ) -> None:
     if ws.root.exists():
         shutil.rmtree(ws.root)
     for name in ("work", "ctx", "result"):
         (ws.root / name).mkdir(parents=True)
-    raw = feature_bytes if feature_bytes is not None else feature_text.encode("utf-8")
-    (ws.work_dir / f"{fid}.md").write_bytes(raw)
+    if layered:
+        (ws.work_dir / "details").mkdir()
+    for rel, raw in work_files.items():
+        (ws.work_dir / rel).write_bytes(raw)
     for rel, text in files.items():
-        (ws.root / "ctx" / rel).write_text(text, encoding="utf-8")
+        target = ws.root / "ctx" / rel
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        if target.parent.name == "contracts":
+            target.chmod(0o444)
     if with_source:
         (ws.root / "source").mkdir()
 
@@ -472,11 +660,10 @@ async def prepare_workspace(
         await asyncio.to_thread(
             _build_workspace,
             ws,
-            feature_text=ctx.feature_text,
-            fid=ctx.fid,
+            work_files=ctx.work_files,
             files=files,
             with_source=bool(source),
-            feature_bytes=ctx.feature_bytes,
+            layered=ctx.layered,
         )
         if source:
             try:
@@ -520,7 +707,19 @@ def source_section(state: SpecFeatureState, ws: NodeWorkspace, evidence: list[st
 """
 
 
-def _overview(ws: NodeWorkspace, ctx: FeatureContext, *, writable: bool, ctx_files: list[str], has_source: bool) -> str:
+def _overview(
+    ws: NodeWorkspace,
+    ctx: FeatureContext,
+    *,
+    writable: bool,
+    ctx_files: list[str],
+    has_source: bool,
+    scoped: bool = False,
+) -> str:
+    if ctx.layered:
+        return _layered_overview(
+            ws, ctx, writable=writable, ctx_files=ctx_files, has_source=has_source, scoped=scoped
+        )
     ctx_lines = "\n".join(f"- `{ws.root}/ctx/{name}`" for name in ctx_files)
     source_line = (
         f"\n- `{ws.root}/source/` target-source evidence (read-only)" if has_source else ""
@@ -534,6 +733,150 @@ here. Do not run git; do not launch subagents or extra terminals.
 - `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
 Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` heading of the
 file stays inside that band."""
+
+
+def _layered_overview(
+    ws: NodeWorkspace,
+    ctx: FeatureContext,
+    *,
+    writable: bool,
+    ctx_files: list[str],
+    has_source: bool,
+    scoped: bool,
+) -> str:
+    ctx_lines = "\n".join(f"- `{ws.root}/ctx/{name}`" for name in ctx_files)
+    source_line = (
+        f"\n- `{ws.root}/source/` target-source evidence (read-only)" if has_source else ""
+    )
+    listing = "\n".join(f"  - `{ws.root}/work/{name}`" for name in ctx.work_files)
+    if not writable:
+        access = "READ-ONLY"
+        rules = ""
+    elif scoped:
+        access = "WRITABLE only at the admitted lines: no other file may change"
+        rules = "\nCreate, rename and delete NO file in this scoped run."
+    else:
+        access = "WRITABLE: the only files you may edit"
+        rules = """
+You may create, rename or delete files ONLY as `work/details/<name>.md` (`<name>` is lowercase
+kebab-case such as `result-format`; no subfolders). Never delete or rename `work/index.md` or
+`work/requirements.md`. Leave no other file in `work/` (no notes, backups or temporary files):
+one disallowed or empty file rejects your WHOLE edit."""
+    return f"""## Working folder
+Your working folder is `{ws.root}`. Read and edit only files inside this working folder. Do not
+open other features, the Specs repository, Git history or other paths; everything you need is
+here. Do not run git; do not launch subagents or extra terminals.
+- `{ws.root}/work/` your feature directory ({access}):
+{listing}{rules}
+{ctx_lines}{source_line}
+- `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
+Links in `ctx/contracts.md` to `<name>.md` are the documents in `ctx/contracts/` (read-only).
+A link in your feature that points outside the feature directory cannot be opened here; keep it
+as it is.
+Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` heading lives in
+`work/requirements.md` and stays inside that band; no other file has a `## REQ-` heading."""
+
+
+_LAYER_RULES = """## Layers inside your feature
+Your feature is a directory: `index.md` (L2 overview for the owner), `requirements.md`
+(REQ/AC/Verify contract) and `details/<name>.md` (concrete facts). Keep each layer to its job:
+- `requirements.md`: each AC you write or rewrite states one observable behavior in one or two
+  sentences. Concrete values, formats, path lists, source citations, commits and long condition
+  tables that you newly add go into `details/<name>.md` (one topic per file), linked from the AC
+  or the REQ, also when you add them to an existing AC. Never drop a condition, exception or source.
+- `index.md`: keep it consistent with the requirements in friendly, unhurried Korean, following the
+  L2 rules (no IDs, paths, commits or numeric limits; one idea per sentence). Update it when the
+  feature's behavior changes; otherwise leave it alone. It keeps its link to `requirements.md`.
+- `details/`: precise and complete. Every `details/<name>.md` file must be linked from
+  `requirements.md` or another `details/` file of this feature (creating new
+  `details/<name>.md` files is allowed).
+Existing text (what `requirements.md` already holds when you start) stays where it is, even in an
+AC you rewrite. Move it into `details/` ONLY under an owner `adjust` directive applied in this run
+that asks to separate layers (L3/L4); then move it verbatim or more precise and link it from the
+AC or REQ it came from.
+"""
+
+_SCOPED_LAYER_RULES = """## Layers inside your feature
+Your feature is a directory: `index.md` (L2 overview for the owner), `requirements.md`
+(REQ/AC/Verify contract) and `details/<name>.md` (concrete facts). In this scoped run:
+- Text you write inside an admitted range follows its file's layer: an AC states one observable
+  behavior in one or two sentences; `index.md` is friendly, unhurried Korean without IDs, paths,
+  commits or numeric limits; `details/` files are precise and complete.
+- Move nothing between files and restructure nothing. Never drop a condition, exception or source.
+- If an admitted change makes `index.md` or another file outside the admitted ranges inconsistent,
+  leave that file unchanged and say so in `"summary"`.
+"""
+
+# Improvement Detail only: existing text changes layer when the owner asks, never on its own.
+_LAYER_SEPARATION_RULE = """
+
+### Separating layers (only when an owner adjustment asks)
+When a queued owner adjustment (`adjust` direction) that you apply asks to separate layers
+(L3/L4), moving text from `requirements.md` into `details/<name>.md` is allowed and is NOT a
+forbidden re-structure, within what that directive covers:
+- move the text verbatim or make it more precise; never drop a condition, exception or source;
+- link each `details/` file from the AC or REQ the text came from;
+- keep every `REQ-<n>` and `AC-<n>-<m>` with its `Verify:` in `requirements.md`.
+Without such a directive the rule above stands: move no existing text into `details/`; the layer
+rules apply only to the text you write or change for the listed work."""
+
+_LAYERED_REVIEW_LINE = (
+    "In layered features, check the layers. Two layer checks are advisory: \"one behavior per AC\" "
+    "and \"concrete facts in `details/`\". Look at them only in text added or changed in this run "
+    "(`ctx/run.diff`) and report them only as non-blocking `low` notes: never `medium` or `high`, "
+    "never a reason to fail. Whether `index.md` still matches the requirements is advisory too: "
+    "report a stale overview only as a non-blocking `low` note, never `medium` or `high`, never a "
+    "reason to fail, and do not count it as a contradiction. The other rules still fail a review "
+    "as before (unverifiable AC/Verify, contract or ontology violations, band errors, "
+    "contradictions and the like). Also, readability of L1/L2 is advisory: report it only as a "
+    "non-blocking note, never as a failing finding."
+)
+
+# find_fix fixes what it reports and drops lows, so the advisory layer checks are no issues there.
+_LAYERED_FIND_LINE = (
+    "In layered features, \"one behavior per AC\" and \"concrete facts in `details/`\" are "
+    "advisory, for old and new text alike: report no `high` or `medium` issue only because AC text "
+    "packs several behaviors or keeps concrete facts inline. Whether `index.md` still matches the "
+    "requirements is advisory too: a stale overview is no `high` or `medium` issue and not a "
+    "contradiction; mention it only as a non-blocking note in `\"summary\"`. Also, readability of "
+    "L1/L2 is advisory: never report it as a failing finding."
+)
+
+_LAYERED_REVIEW_SCOPE = f"""## Layered feature
+"The file" in this task means every file of the feature under `work/`: `index.md`,
+`requirements.md` and `details/<name>.md`. `ctx/review.diff`, when present, covers all of them,
+including added and removed files. The REQ/AC/Verify gate format applies to `requirements.md`.
+Text moved between these files must keep every condition, exception and source.
+{_LAYERED_REVIEW_LINE}
+"""
+
+
+_NO_SEPARATION_NOTE = (
+    "No owner `adjust` directive was applied in this run: move NO existing text into `details/`, "
+    "also when a finding or its `replacement` suggests it."
+)
+
+
+def separation_note(project_dir: Path, state: SpecFeatureState) -> str:
+    """Which applied adjust directives could let a node after Detail move existing text."""
+    applied = merge_unique(
+        [
+            str(item.get("directive", ""))
+            for entry in state.get("node_log", [])
+            if entry.get("node") == "detail"
+            for item in entry.get("adjustments", [])
+            if item.get("status") == "applied"
+        ]
+    )
+    if not applied:
+        return _NO_SEPARATION_NOTE
+    text, _ = format_adjust_context(project_dir, merge_unique([item.split("/")[0] for item in applied]))
+    return (
+        f"Detail applied these owner `adjust` directives in this run: {', '.join(applied)}. Only if "
+        "one of THOSE asks to separate layers (L3/L4) may you move existing text, within what it "
+        "covers. Otherwise move none, also when a finding or its `replacement` suggests it."
+        f"\n\n{text}"
+    )
 
 
 def _language_rules() -> str:
@@ -600,8 +943,14 @@ for it), `not_needed` (nothing to change here; say why) or `not_applied` (could 
             if verify_reason
             else ""
         )
+        target = (
+            "the files under `work/` that their `path` names\n"
+            f"(`spec/features/{ctx.fid}/<name>` is `work/<name>`)"
+            if ctx.layered
+            else f"`work/{ctx.fid}.md`"
+        )
         task = f"""## Task: scoped `{scoped_mode}` edit (admitted plan items ONLY)
-Apply ONLY the approved edits listed below to `work/{ctx.fid}.md`.
+Apply ONLY the approved edits listed below to {target}.
 - Edit ONLY inside the admitted 1-based inclusive line ranges (`start`..`end`, measured against the
   original base file at `scope.base_commit`). Code mechanically rejects any edit outside these
   ranges as a `scope_violation` before commit.
@@ -625,11 +974,11 @@ Accepted decisions of this feature (binding; do not ask these again):
 
 You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped `{scoped_mode}` run.
 
-{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
+{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')), scoped=True)}
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
 
-{task}
+{_SCOPED_LAYER_RULES + chr(10) if ctx.layered else ""}{task}
 
 {adjust_block}{source_section(state, ws, evidence)}
 {_language_rules()}
@@ -639,12 +988,18 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
     reasons = [item for item in state.get("detail_reasons", []) if item]
     reason_text = "\n".join(f"- {item}" for item in reasons) or "- (none given)"
     if state.get("first_detail"):
+        skeleton = "`requirements.md`" if ctx.layered else "The file"
+        facts_home = (
+            "in this feature's\n`details/<name>.md` files"
+            if ctx.layered
+            else "in this feature file"
+        )
         task = f"""## Task: first Detail of this feature
-The file is an outline skeleton (REQ headings with one intent line each). Write the behavior,
+{skeleton} is an outline skeleton (REQ headings with one intent line each). Write the behavior,
 edge cases, boundary/error flows, `AC-<n>-<m>` and `Verify:` for every requirement of the
 feature, from `ctx/contracts.md`, `ctx/ontology.md`, the accepted decisions and the directions
 below. Facts about current implementation details (paths, versions, model names, default
-values, value lists, test names) belong HERE, in this feature file, with the source they come
+values, value lists, test names) belong HERE, {facts_home}, with the source they come
 from — never in shared contracts, which you cannot edit anyway."""
     else:
         primary = _json(carried) if carried else "[]"
@@ -654,27 +1009,30 @@ from — never in shared contracts, which you cannot edit anyway."""
             if ac_gap
             else "(none)"
         )
-        task = f"""## Task: improve the file against past findings
+        current = "files" if ctx.layered else "file"
+        task = f"""## Task: improve the {current} against past findings
 {IMPROVEMENT_OPENING}
 
 Why this feature is in scope:
 {reason_text}
 
 ### Primary work: past findings (JSON) and decisions
-First check each finding against the CURRENT file: the outline or a merge may have changed the
+First check each finding against the CURRENT {current}: the outline or a merge may have changed the
 text since the finding was made. Fix only findings that are still valid, with the minimal
 change. Record every finding in `"findings_status"` (`applied`, `already_resolved`, `obsolete`
 or `deferred`, with a short note).
 ```json
 {primary}
 ```
-Accepted decisions of this feature (apply the ones the file does not yet reflect):
+Accepted decisions of this feature (apply the ones the {current} {"do" if ctx.layered else "does"} not yet reflect):
 {decisions_text}
 
 ### Secondary work: AC/Verify gaps
 {secondary}
 
 Do NOT re-inspect, re-structure or rewrite anything that is not listed above."""
+        if ctx.layered:
+            task += _LAYER_SEPARATION_RULE
     decisions_block = (
         ""
         if not state.get("first_detail")
@@ -691,7 +1049,7 @@ isolated feature loop.
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
 
-{task}
+{_LAYER_RULES + chr(10) if ctx.layered else ""}{task}
 
 {adjust_block}{decisions_block}{source_section(state, ws, evidence)}
 {_language_rules()}
@@ -708,19 +1066,39 @@ def build_find_fix_prompt(
     decisions_text: str,
     evidence: list[str],
     ctx_files: list[str],
+    move_note: str = _NO_SEPARATION_NOTE,
+    structure: list[dict[str, Any]] | None = None,
 ) -> str:
     cap = int(state.get("issue_cap") or DEFAULT_ISSUE_CAP)
+    subject = "feature files" if ctx.layered else "feature file"
+    editable = "the files under `work/`" if ctx.layered else f"`work/{ctx.fid}.md`"
+    layer_block = (
+        f"{_LAYER_RULES}\n### Moving existing text in this node\n{move_note}\n\n{_LAYERED_FIND_LINE}\n\n"
+        if ctx.layered
+        else ""
+    )
+    structure_block = (
+        f"""## Structure check failures (found by code in the current files; they block a pass)
+Fix every one and report each as a `high` issue.
+```json
+{_json(structure)}
+```
+
+"""
+        if structure
+        else ""
+    )
     return f"""# Task: Find and Fix Feature Issues ({ctx.project} / {ctx.fid}, Cycle {state['cycle']})
 
-You are acting as `spec_feature_fixer`. In this ONE call you inspect the feature file, report
+You are acting as `spec_feature_fixer`. In this ONE call you inspect the {subject}, report
 what you find, and FIX it. You are the only node that searches for new issues; later a separate
 reviewer judges your result.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
-## What to check
+{layer_block}{structure_block}## What to check
 - Contradictions, missing flows, ambiguous behavior, boundary/error gaps, and untestable
-  `AC-<n>-<m>` / `Verify:` criteria in the feature file.
+  `AC-<n>-<m>` / `Verify:` criteria in the {subject}.
 - Compliance with `ctx/contracts.md`, the terms of `ctx/ontology.md` and this feature's band.
 - Findings carried over from earlier cycles (JSON; check they are still valid first):
 ```json
@@ -734,7 +1112,7 @@ reviewer judges your result.
 - Do not raise again what an accepted decision already settles or what is already resolved.
 - Give each issue `id`, `severity`, `requirement` (`REQ-<n>` or `none`), `text`, `status` and,
   for claims about current behavior, `evidence` (`path:line`).
-- Fix what you can with evidence IN THE SAME CALL, editing only `work/{ctx.fid}.md` with the
+- Fix what you can with evidence IN THE SAME CALL, editing only {editable} with the
   smallest change; report such an issue with `"status": "fixed"`. Report an issue you cannot
   or must not fix on your own as `"status": "open"` and leave the text unchanged for it.
 - If you find NO high or medium issue, change nothing: an edit without a reported issue is
@@ -807,6 +1185,14 @@ def build_review_prompt(
     review_only: bool = False,
 ) -> str:
     budget = _effective_review_budget(state)
+    judged = "one feature" if ctx.layered else "one feature file"
+    read_only = (
+        "it and never pass your own fix: every file under `work/` is read-only for you; you write only the result."
+        if ctx.layered
+        else "it and never pass your own fix: the whole file is read-only for you; you write only the result."
+    )
+    location = "the files under `work/`" if ctx.layered else f"`work/{ctx.fid}.md`"
+    layer_block = f"{_LAYERED_REVIEW_SCOPE}\n" if ctx.layered else ""
     diff_line = f"\n`ctx/review.diff`: {diff_stat}\n" if mode == "diff" else ""
     if scoped_mode:
         mode_block = _REVIEW_SCOPED_DIFF
@@ -835,12 +1221,12 @@ def build_review_prompt(
         heading = f"# Task: Scoped Feature Specification Review ({ctx.project} / {ctx.fid}, Review {review_num}/{budget}, {scoped_mode})"
         return f"""{heading}
 
-You are acting as `spec_issue_review`, the INDEPENDENT judge of one feature file. You never edit
-it and never pass your own fix: the whole file is read-only for you; you write only the result.
+You are acting as `spec_issue_review`, the INDEPENDENT judge of {judged}. You never edit
+{read_only}
 
 {_overview(ws, ctx, writable=False, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
-{mode_block}
+{layer_block}{mode_block}
 {scope_notes}{diff_line}{verify_section}
 ## {items_label}
 ```json
@@ -852,7 +1238,7 @@ it and never pass your own fix: the whole file is read-only for you; you write o
   (readability, wording) never fail a review. Otherwise `"verdict": "fail"` with findings.
 - Each finding: `severity`, `requirement` (`REQ-<n>`), `text`, and where possible `kind`
   (`unresolved` | `regression` | `preexisting_high` | `gate`), `evidence` (`path:line` in
-  `work/{ctx.fid}.md` or the pinned source), `expected` (the behavior the spec should state) and
+  {location} or the pinned source), `expected` (the behavior the spec should state) and
   `replacement` (a replacement text a fixer may apply within admitted ranges only).
 - Accepted decisions are binding; do not contradict or re-ask them:
 {decisions_text}
@@ -863,12 +1249,12 @@ it and never pass your own fix: the whole file is read-only for you; you write o
 {_result_rules(ws, "feature_review", "spec_issue_review")}"""
     return f"""# Task: Feature Specification Review ({ctx.project} / {ctx.fid}, Review {review_num}/{budget})
 
-You are acting as `spec_issue_review`, the INDEPENDENT judge of one feature file. You never edit
-it and never pass your own fix: the whole file is read-only for you; you write only the result.
+You are acting as `spec_issue_review`, the INDEPENDENT judge of {judged}. You never edit
+{read_only}
 
 {_overview(ws, ctx, writable=False, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
-{_REVIEW_DIFF if mode == "diff" else _REVIEW_FULL}
+{layer_block}{_REVIEW_DIFF if mode == "diff" else _REVIEW_FULL}
 {diff_line}
 ## {items_label}
 ```json
@@ -880,7 +1266,7 @@ it and never pass your own fix: the whole file is read-only for you; you write o
   (readability, wording) never fail a review. Otherwise `"verdict": "fail"` with findings.
 - Each finding: `severity`, `requirement` (`REQ-<n>`), `text`, and where possible `kind`
   (`unresolved` | `regression` | `preexisting_high` | `gate`), `evidence` (`path:line` in
-  `work/{ctx.fid}.md` or the pinned source), `expected` (the behavior the spec should state) and
+  {location} or the pinned source), `expected` (the behavior the spec should state) and
   `replacement` (a replacement text a fixer may apply). Findings are the only thing the next
   fix step sees.
 - Accepted decisions are binding; do not contradict or re-ask them:
@@ -904,7 +1290,15 @@ def build_fix_prompt(
     fix_round: int,
     scoped_mode: str = "",
     scoped_edits: list[dict[str, Any]] | None = None,
+    move_note: str = _NO_SEPARATION_NOTE,
 ) -> str:
+    layer_block = ""
+    if ctx.layered:
+        layer_block = (
+            f"\n{_SCOPED_LAYER_RULES}"
+            if scoped_mode
+            else f"\n{_LAYER_RULES}\n### Moving existing text in this node\n{move_note}\n"
+        )
     scope_block = ""
     if scoped_mode:
         scope_block = f"""
@@ -927,8 +1321,8 @@ You are acting as `spec_feature_fixer`. Resolve ONLY the open reviewer findings 
 look for new issues, do not improve anything else, and keep every change minimal: each finding
 that carries a `replacement` may be applied as given when it is right.
 
-{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
-{scope_block}
+{_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')), scoped=bool(scoped_mode))}
+{layer_block}{scope_block}
 ## Open reviewer findings (the only work)
 ```json
 {_json(findings)}
@@ -966,7 +1360,11 @@ def review_pin(
 ) -> dict[str, str]:
     """The reviewed HEAD and a digest of everything the reviewer is shown."""
     payload: dict[str, Any] = {
-        "feature": ctx.feature_text,
+        "feature": (
+            {name: raw.decode("utf-8") for name, raw in ctx.tree.items()}
+            if ctx.layered
+            else ctx.feature_text
+        ),
         "mode": mode,
         "diff_base": diff_base,
         "ctx": files,
@@ -1072,6 +1470,8 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
     }
     if ctx.ontology_text.strip():
         files["ontology.md"] = ctx.ontology_text
+    for name, text in ctx.contract_details.items():
+        files[f"contracts/{name}"] = text
     return files
 
 
@@ -1225,16 +1625,18 @@ async def run_feature_find_fix(
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
         )
+        move_note = separation_note(ctx.worktree / ctx.project, state) if ctx.layered else ""
     except ValueError as exc:
         _fail_fast(exc)
         raise
+    structure = await structure_findings(ctx, str(state["base_commit"]))
     hc_client = hc or HcClient()
     ws = node_workspace(state["workflow_id"], "find_fix", 1, root=root)
     carried = feature_carried(list(state.get("carried_findings", [])), ctx.fid)
     files = {
         **_base_files(ctx, state),
         "decisions.md": decisions_text,
-        "findings.json": _json(carried),
+        "findings.json": _json([*structure, *carried]),
     }
     evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     prompt = build_find_fix_prompt(
@@ -1245,6 +1647,8 @@ async def run_feature_find_fix(
         decisions_text=decisions_text,
         evidence=evidence,
         ctx_files=_ctx_file_names(files),
+        move_note=move_note,
+        structure=structure,
     )
     res = await _run_node(state, ctx, ws, node="find_fix", prompt=prompt, hc=hc_client, root=root)
     reported = list(res["issues"])
@@ -1289,12 +1693,14 @@ async def _build_review_diff(
     """Return (diff text with workspace paths, short stat) or None when it cannot be computed."""
     if not await _commit_exists(ctx.worktree, diff_base):
         return None
+    # A layered feature is a directory: show added and removed files in full, whatever Git config says.
+    options = ["--no-renames"] if ctx.layered else []
     code, out, _ = await _run_git(
-        ctx.worktree, "diff", "--no-color", "--no-ext-diff", diff_base, ctx.head, "--", ctx.rel
+        ctx.worktree, "diff", "--no-color", "--no-ext-diff", *options, diff_base, ctx.head, "--", ctx.rel
     )
     if code != 0:
         return None
-    text = _decode_diff(out).replace(ctx.rel, f"work/{ctx.fid}.md")
+    text = _decode_diff(out).replace(ctx.rel, "work/" if ctx.layered else f"work/{ctx.fid}.md")
     added = sum(1 for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
     removed = sum(1 for line in text.splitlines() if line.startswith("-") and not line.startswith("---"))
     stat_line = f"+{added} -{removed} lines" if text.strip() else "no change (empty diff)"
@@ -1346,7 +1752,7 @@ async def run_feature_review(
         mode = "diff"
         diff_text, diff_stat = computed
         review_only = not scoped_edits
-        items = scoped_edits if review_num == 1 else list(state.get("findings", []))
+        items = scoped_edits if review_num == 1 else _reviewer_items(state.get("findings", []))
         items_label = (
             "Approved plan items for this feature (verify each even if the diff is empty)"
             if review_num == 1
@@ -1376,7 +1782,9 @@ async def run_feature_review(
             if computed is not None:
                 mode = "diff"
                 diff_text, diff_stat = computed
-        items = list(state.get("issues", [])) if review_num == 1 else list(state.get("findings", []))
+        items = (
+            list(state.get("issues", [])) if review_num == 1 else _reviewer_items(state.get("findings", []))
+        )
         items_label = (
             "Issues reported and handled by the find+fix step (verify each at its place)"
             if review_num == 1
@@ -1389,6 +1797,12 @@ async def run_feature_review(
         }
         if mode == "diff":
             files["review.diff"] = diff_text
+    if ctx.layered:
+        # The AC layer check covers only what this run added or changed, in every review mode.
+        this_run = await _build_review_diff(ctx, str(state["base_commit"]))
+        if this_run is None:
+            _fail_fast(ValueError(f"Run base commit {state['base_commit']!r} cannot be diffed"))
+        files["run.diff"] = this_run[0]
     pin_extra = (
         {"source": dict(state.get("source") or {}), "evidence": list(state.get("evidence") or [])}
         if scoped_mode and state.get("source")
@@ -1415,21 +1829,29 @@ async def run_feature_review(
         review_only=review_only,
     )
     res = await _run_node(state, ctx, ws, node="feature_review", prompt=prompt, hc=hc_client, root=root)
+    structure = await structure_findings(ctx, str(state["base_commit"]))
+    verdict = "fail" if structure else str(res["verdict"])
+    findings = [*res["findings"], *structure]
+    summary = (
+        f"문서 구조 검사에서 {len(structure)}건이 실패해 통과하지 않았습니다."
+        if structure
+        else str(res["summary"])
+    )
 
     questions = _questions_after(state, res, "spec_issue_review")
     update: dict[str, Any] = {
         "workspace": str(ws.root),
         "reviews": review_num,
-        "verdict": str(res["verdict"]),
-        "findings": list(res["findings"]),
-        "summary": str(res["summary"]),
+        "verdict": verdict,
+        "findings": findings,
+        "summary": summary,
         "needs_human": bool(res["needs_human"]),
         "questions": questions,
         "reviewed_commit": pin["head"],
         "review_modes": [*state.get("review_modes", []), mode],
         # The commit the loop's full review examined is the base of every later diff.
         "diff_base": pin["head"] if mode == "full" else diff_base,
-        "verified_commit": pin["head"] if res["verdict"] == "pass" else "",
+        "verified_commit": pin["head"] if verdict == "pass" else "",
         "sources": merge_unique(list(state.get("sources", [])), _used_sources(res, evidence)),
         "evidence_requests": merge_unique(
             list(state.get("evidence_requests", [])), list(res.get("evidence_requests", []))
@@ -1443,8 +1865,8 @@ async def run_feature_review(
                 "review",
                 "spec_issue_review",
                 mode=mode,
-                verdict=str(res["verdict"]),
-                finding_count=len(res["findings"]),
+                verdict=verdict,
+                finding_count=len(findings),
                 reviewed_commit=pin["head"],
                 needs_human=bool(res["needs_human"]),
             ),
@@ -1469,7 +1891,13 @@ async def run_feature_review(
 
 
 def _review_tampered(ws: NodeWorkspace, ctx: FeatureContext) -> list[str]:
-    """Names in the review `work/` directory that differ from the committed file."""
+    """Names in the review `work/` directory that differ from the committed file(s)."""
+    if ctx.layered:
+        found, violations = _inspect_work_tree(ws.work_dir)
+        changed = [
+            name for name in sorted({*found, *ctx.tree}) if found.get(name) != ctx.tree.get(name)
+        ]
+        return merge_unique(violations, changed)
     names = sorted(entry.name for entry in os.scandir(ws.work_dir)) if ws.work_dir.is_dir() else []
     bad = [name for name in names if name != f"{ctx.fid}.md"]
     target = ws.work_dir / f"{ctx.fid}.md"
@@ -1512,6 +1940,7 @@ async def run_feature_fix(
                 state["scope"], feature=ctx.fid, project=ctx.project
             )
             scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project)
+        move_note = separation_note(ctx.worktree / ctx.project, state) if ctx.layered else ""
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1543,6 +1972,7 @@ async def run_feature_fix(
         fix_round=fix_round,
         scoped_mode=scoped_mode,
         scoped_edits=scoped_edits,
+        move_note=move_note,
     )
     res = await _run_node(state, ctx, ws, node="fix", prompt=prompt, hc=hc_client, root=root)
     return {
@@ -1580,42 +2010,194 @@ async def feature_fix_node(state: SpecFeatureState) -> dict[str, Any]:
 # --- Trusted copy-back and commit ---------------------------------------------------------
 
 
+def _read_work_file(path: Path, name: str) -> tuple[bytes | None, str]:
+    """Return (content, "") for an acceptable Markdown file, else (None, violation)."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        return None, f"{name} (not a regular file)"
+    if info.st_size > MAX_FEATURE_BYTES:
+        return None, f"{name} (larger than {MAX_FEATURE_BYTES} bytes)"
+    content = path.read_bytes()
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, f"{name} (not UTF-8)"
+    if not text.strip():
+        return None, f"{name} (empty)"
+    return content, ""
+
+
 def _inspect_work_dir(work: Path, fid: str) -> tuple[bytes | None, list[str]]:
     """Return (content of work/<fid>.md or None, violations) without following symlinks."""
-    violations: list[str] = []
     expected = f"{fid}.md"
     if work.is_symlink() or not work.is_dir():
         return None, [str(work.name) + "/"]
     names = sorted(entry.name for entry in os.scandir(work))
-    violations.extend(name for name in names if name != expected)
-    content: bytes | None = None
+    violations = [name for name in names if name != expected]
     if expected not in names:
         violations.append(f"{expected} (missing)")
         return None, violations
-    path = work / expected
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        violations.append(f"{expected} (not a regular file)")
-    elif info.st_size > MAX_FEATURE_BYTES:
-        violations.append(f"{expected} (larger than {MAX_FEATURE_BYTES} bytes)")
-    else:
-        content = path.read_bytes()
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError:
-            violations.append(f"{expected} (not UTF-8)")
-            content = None
-        else:
-            if not text.strip():
-                violations.append(f"{expected} (empty)")
-                content = None
+    content, violation = _read_work_file(work / expected, expected)
+    if violation:
+        violations.append(violation)
     return content, violations
+
+
+def _inspect_work_tree(work: Path) -> tuple[dict[str, bytes], list[str]]:
+    """Layered `work/`: (allowed files by relative path, violations) without following symlinks."""
+    if work.is_symlink() or not work.is_dir():
+        return {}, [str(work.name) + "/"]
+    entries: list[tuple[str, Path]] = []
+    for entry in os.scandir(work):
+        if entry.name == "details" and entry.is_dir(follow_symlinks=False):
+            entries.extend((f"details/{child.name}", Path(child.path)) for child in os.scandir(entry.path))
+        else:
+            entries.append((entry.name, Path(entry.path)))
+    files: dict[str, bytes] = {}
+    violations: list[str] = []
+    for name, path in sorted(entries):
+        if not _is_layered_feature_file(name):
+            violations.append(name)
+            continue
+        content, violation = _read_work_file(path, name)
+        if violation:
+            violations.append(violation)
+        else:
+            assert content is not None
+            files[name] = content
+    seen = {name for name, _ in entries}
+    violations.extend(f"{name} (missing)" for name in _LAYERED_REQUIRED if name not in seen)
+    return files, violations
 
 
 def _write_atomic(path: Path, content: bytes) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_bytes(content)
     os.replace(tmp, path)
+
+
+def _apply_feature_tree(directory: Path, files: dict[str, bytes]) -> None:
+    """Make the worktree's feature directory hold exactly `files` (idempotent)."""
+    details = directory / "details"
+    for path in (directory.parent.parent, directory.parent, directory, details):
+        if path.is_symlink():
+            raise RuntimeError(f"Feature worktree path is a symbolic link: {path}")
+    existing = [path for path in directory.iterdir() if path != details]
+    if details.is_dir():
+        existing.extend(details.iterdir())
+    for path in existing:
+        # Git does not see an empty directory, so one may linger; it holds nothing to remove.
+        if path.is_dir() and not path.is_symlink():
+            continue
+        if path.relative_to(directory).as_posix() not in files:
+            path.unlink()
+    for name, content in files.items():
+        target = directory / name
+        target.parent.mkdir(exist_ok=True)
+        if target.is_symlink() or not target.is_file() or target.read_bytes() != content:
+            _write_atomic(target, content)
+
+
+async def _check_tree_scope(
+    wt: Path,
+    project: str,
+    feature: str,
+    scope: Mapping[str, Any],
+    files: dict[str, bytes],
+) -> tuple[list[str], str]:
+    """Layered scoped check against `scope.base_commit`: (violating files, detail)."""
+    _, scope_base = _validate_scope_plan(scope, feature=feature, project=project)
+    if not await _commit_exists(wt, scope_base):
+        raise ValueError(f"Scope base_commit does not exist in {wt}: {scope_base}")
+    base = await _feature_tree(wt, scope_base, project, feature)
+    prefix = f"spec/{specs.feature_paths_prefix('layered', feature)}"
+    edits: dict[str, list[dict[str, Any]]] = {}
+    for item in feature_scope_edits(scope, feature, project):
+        path = str(item["path"]).removeprefix(f"{project}/")
+        if not path.startswith(prefix) or path[len(prefix) :] not in base:
+            raise ValueError(f"{path} does not exist at scope base_commit {scope_base[:12]}")
+        edits.setdefault(path[len(prefix) :], []).append(item)
+    for name in sorted({*base, *files}):
+        before, after = base.get(name), files.get(name)
+        if before is None or after is None:
+            return [name], f"{name} was {'created' if before is None else 'removed'} in a scoped run"
+        if name not in edits:
+            if before != after:
+                return [name], f"no admitted edits for {name}"
+            continue
+        try:
+            _check_text_scope(before.decode("utf-8"), after.decode("utf-8"), edits[name])
+        except ValueError as exc:
+            return [name], f"{name}: {exc}"
+    return [], ""
+
+
+async def _commit_feature_tree(
+    wt: Path,
+    project: str,
+    feature: str,
+    *,
+    message: str,
+    workspace: Path,
+    discard: bool,
+    scope: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Layered copy-back: only `spec/features/<fid>/` may be written, added to or deleted from."""
+    directory = f"{project}/spec/features/{feature}"
+    head_before = await head_commit(wt)
+    unchanged: dict[str, Any] = {
+        "committed": False,
+        "scope_violation": False,
+        "violating_files": [],
+        "commit": head_before,
+        "changed": False,
+        "discarded": False,
+    }
+
+    files, violations = await asyncio.to_thread(_inspect_work_tree, workspace / "work")
+    allowed = {"allowed_paths": list(_LAYERED_ALLOWED)}
+    if violations:
+        return {**unchanged, **allowed, "scope_violation": True, "violating_files": violations}
+
+    code, status_raw, err = await _run_git(wt, "status", "--porcelain=v1", "-z", "-uall")
+    if code != 0:
+        raise RuntimeError(f"git status failed in {wt}: {_decode(err)}")
+    # Dirty allowed feature files are an interrupted earlier copy; anything else is foreign.
+    stray = sorted(
+        path
+        for path in _parse_porcelain_z(status_raw)
+        if not (path.startswith(f"{directory}/") and _is_layered_feature_file(path[len(directory) + 1 :]))
+    )
+    if stray:
+        raise RuntimeError(f"Feature worktree {wt} has unexpected changes: {', '.join(stray)}")
+
+    if scope:
+        violating, detail = await _check_tree_scope(wt, project, feature, scope, files)
+        if violating:
+            return {**_scope_violation_commit_result(head_before, feature, detail, violating), **allowed}
+
+    changed = await _feature_tree(wt, head_before, project, feature) != files
+    if discard or not changed:
+        return {**unchanged, "changed": changed, "discarded": discard and changed}
+
+    await asyncio.to_thread(_apply_feature_tree, wt / directory, files)
+    # `-A` stages deletions too; the status check above limits what the directory can contribute.
+    code, out, err = await _run_git(wt, "add", "-A", "--", directory)
+    if code != 0:
+        raise RuntimeError(f"git add failed in {wt}: {_decode(err) or _decode(out)}")
+    code, out, err = await _run_git(wt, "commit", "-m", message)
+    if code != 0:
+        raise RuntimeError(f"git commit failed in {wt}: {_decode(err) or _decode(out)}")
+    commit = await head_commit(wt)
+    if await _feature_tree(wt, commit, project, feature) != files:
+        raise RuntimeError(f"Committed {directory}/ differs from the node's work/ in {wt}")
+    return {
+        **unchanged,
+        "committed": True,
+        "commit": commit,
+        "changed": True,
+        "sha256": _sha(_json({name: _sha(raw) for name, raw in sorted(files.items())}).encode("utf-8")),
+    }
 
 
 async def commit_feature_spec_changes(
@@ -1632,6 +2214,9 @@ async def commit_feature_spec_changes(
 ) -> dict[str, Any]:
     """Verify the writable directory, copy `work/<fid>.md` into the feature worktree and commit.
 
+    When HEAD of the feature worktree is `layered`, `work/` is the whole feature directory and
+    files under `spec/features/<fid>/` are written, added and deleted to match it.
+
     In scoped runs (`focused` / `micro`), also mechanically validates the cumulative staged text
     against the Git blob at `scope['base_commit']` via `spec_boundary.check_text_scope` BEFORE
     copying to the feature worktree or committing, preserving exact CR/LF bytes with no silent edits.
@@ -1646,6 +2231,17 @@ async def commit_feature_spec_changes(
         raise RuntimeError(f"Feature worktree does not exist: {wt}")
     rel = f"{project}/spec/features/{feature}.md"
     head_before = await head_commit(wt)
+    message = f"spec({project}): {node} {feature} c{cycle}" + (f" r{round_num}" if round_num else "")
+    if await _layout_at(wt, head_before, project) == "layered":
+        return await _commit_feature_tree(
+            wt,
+            project,
+            feature,
+            message=message,
+            workspace=Path(workspace),
+            discard=discard,
+            scope=scope,
+        )
 
     content, violations = await asyncio.to_thread(_inspect_work_dir, Path(workspace) / "work", feature)
     if violations:
@@ -1716,7 +2312,6 @@ async def commit_feature_spec_changes(
     code, out, err = await _run_git(wt, "add", "--", rel)
     if code != 0:
         raise RuntimeError(f"git add failed in {wt}: {_decode(err) or _decode(out)}")
-    message = f"spec({project}): {node} {feature} c{cycle}" + (f" r{round_num}" if round_num else "")
     code, out, err = await _run_git(wt, "commit", "-m", message)
     if code != 0:
         raise RuntimeError(f"git commit failed in {wt}: {_decode(err) or _decode(out)}")
@@ -1733,7 +2328,7 @@ async def commit_feature_spec_changes(
 
 @activity.defn(name="v2_commit_feature_spec")
 async def commit_feature_spec_activity(params: CommitFeatureSpecInput) -> dict[str, Any]:
-    """Temporal Activity: copy back one node's feature file and commit it."""
+    """Temporal Activity: copy back one node's feature file(s) and commit."""
     try:
         return await commit_feature_spec_changes(
             params.worktree,

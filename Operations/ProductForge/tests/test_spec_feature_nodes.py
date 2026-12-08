@@ -12,6 +12,7 @@ import pytest
 
 from productforge import executors as ex
 from productforge import spec_feature_nodes as nodes
+from productforge import specs
 from productforge.models import SpecFeatureState
 
 PROJECT = "demo"
@@ -1098,3 +1099,568 @@ async def test_scoped_commit_validates_cumulative_edits_against_base_blob_and_pr
     assert res_ro["scope_violation"] and not res_ro["committed"]
     assert git(repo, "rev-parse", "HEAD") == head_after_fix
     assert git(repo, "status", "--porcelain") == ""
+
+
+# --- layered layout: the feature is a directory --------------------------------------------
+
+LAYERED_DOCS = {
+    "index.md": (
+        "# 데모\n\n비공개 개요.\n\n- [지도](map.md)\n- [선택](choices.md)\n- [용어](ontology.md)\n"
+        "- [계약](contracts/index.md)\n- [배경](background/history.md)\n"
+    ),
+    "map.md": (
+        "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
+        "| `auth` | [features/auth/index.md](features/auth/index.md) | REQ-100..REQ-199 | 인증 |\n"
+        "| `search` | [features/search/index.md](features/search/index.md) | REQ-200..REQ-299 | 검색 |\n"
+    ),
+    "choices.md": "# 설계 선택\n\n## 설계 선택\n\n비공개 설계 메모.\n",
+    "ontology.md": "# 용어\n\n## 용어\n- 항목: 단위\n\n## 관계\n- 항목은 목록에 속한다.\n",
+    "contracts/index.md": "# 계약\n\n## 공유 계약\n\n- **오류 형식**: [형식](errors.md)을 따른다.\n",
+    "contracts/errors.md": "# 오류\n\n오류 상세 규칙.\n",
+    "background/history.md": "# 배경\n\n비공개 배경.\n",
+    "features/auth/index.md": "# 인증 비밀\n\n- [요구사항](requirements.md)\n",
+    "features/auth/requirements.md": "# 인증 비밀\n\n## REQ-100: 인증\n",
+    "features/search/index.md": "# 검색\n\n검색 개요.\n\n- [요구사항](requirements.md)\n",
+    "features/search/requirements.md": FEATURE_DETAILED + "\n- [한도](details/limits.md)\n",
+    "features/search/details/limits.md": "# 한도\n\n최대 20개.\n",
+}
+TREE = {name.removeprefix("features/search/"): text for name, text in LAYERED_DOCS.items()
+        if name.startswith("features/search/")}
+
+
+def make_layered_repo(tmp_path: Path) -> Path:
+    repo = make_repo(tmp_path)
+    spec = repo / PROJECT / "spec"
+    for old in ("features/auth.md", "features/search.md"):
+        (spec / old).unlink()
+    for name, text in LAYERED_DOCS.items():
+        (spec / name).parent.mkdir(parents=True, exist_ok=True)
+        (spec / name).write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "layered")
+    assert specs.outline_check(repo / PROJECT) == []
+    return repo
+
+
+def read_tree(base: Path) -> dict[str, str]:
+    return {p.relative_to(base).as_posix(): p.read_text(encoding="utf-8") for p in base.rglob("*") if p.is_file()}
+
+
+def layered_workspace(tmp_path: Path, files: dict[str, str]) -> Path:
+    ws = tmp_path / "lws"
+    (ws / "work" / "details").mkdir(parents=True)
+    for name, text in files.items():
+        (ws / "work" / name).parent.mkdir(parents=True, exist_ok=True)
+        (ws / "work" / name).write_text(text, encoding="utf-8")
+    return ws
+
+
+def responder(root: Path, state: SpecFeatureState, node: str, result: dict[str, Any], edit=None, round_num: int = 1):
+    ws = nodes.node_workspace(state["workflow_id"], node, round_num, root=root)
+
+    def on_send(hc: Any, pane: str, text: str) -> None:
+        if edit is not None:
+            edit(ws.work_dir)
+        ws.result_path.write_text(json.dumps(result), encoding="utf-8")
+
+    return on_send
+
+
+FIND_RESULT = {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False, "questions": []}
+FIX_RESULT = {"summary": HEAD_SUMMARY, "addressed": [], "needs_human": False, "questions": []}
+ADVISORY = "readability of L1/L2 is advisory"
+LAYERS = "## Layers inside your feature"
+
+
+@pytest.mark.asyncio
+async def test_layered_workspace_holds_the_feature_tree_and_contract_details(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    state = make_state(repo, run_detail=True, first_detail=True)
+    hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
+                     on_send=responder(root, state, "detail", detail_result()))
+    await nodes.run_feature_detail(state, hc=hc, root=root)
+    ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
+    assert read_tree(ws.work_dir) == TREE
+    contracts = (ws.root / "ctx" / "contracts.md").read_text(encoding="utf-8")
+    assert contracts.startswith("## 공유 계약") and "[형식](errors.md)" in contracts
+    assert read_tree(ws.root / "ctx" / "contracts") == {"errors.md": LAYERED_DOCS["contracts/errors.md"]}
+    assert not (ws.root / "ctx" / "contracts" / "errors.md").stat().st_mode & 0o222
+    assert not (ws.root / "ctx" / "background").exists()
+    everything = "\n".join(read_tree(ws.root).values())
+    assert "비공개" not in everything and "인증 비밀" not in everything
+    feature = json.loads((ws.root / "ctx" / "feature.json").read_text(encoding="utf-8"))
+    assert feature["band"] == "REQ-200..REQ-299" and feature["requirements"] == ["REQ-200"]
+
+    prompt = prompt_of(root, state, "detail", 1)
+    for expected in (LAYERS, "`requirements.md` is an outline skeleton", "`details/<name>.md` files, with the source",
+                     "ONLY as `work/details/<name>.md`", "Never delete or rename `work/index.md`",
+                     f"{ws.root}/work/details/limits.md", f"{ws.root}/ctx/contracts/errors.md",
+                     "Never drop a condition, exception or source"):
+        assert expected in prompt, expected
+    assert f"work/{FID}.md" not in prompt and ADVISORY not in prompt
+
+
+@pytest.mark.asyncio
+async def test_layer_prompt_sections_appear_only_for_layered_features(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    runs = (
+        ("detail", nodes.run_feature_detail, detail_result(), {"run_detail": True}, "antigravity"),
+        ("find_fix", nodes.run_feature_find_fix, FIND_RESULT, {}, "pi"),
+        ("feature_review", nodes.run_feature_review, review_result(), {}, "claude"),
+        ("fix", nodes.run_feature_fix, FIX_RESULT,
+         {"reviews": 1, "findings": [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]}, "pi"),
+    )
+    expected = {"detail": (True, False), "find_fix": (True, True), "feature_review": (False, True), "fix": (True, False)}
+    layered_repo, flat_repo = make_layered_repo(tmp_path / "l"), make_repo(tmp_path / "f")
+    root = tmp_path / "root"
+    for node, run, result, extra, app in runs:
+        for repo, layered in ((layered_repo, True), (flat_repo, False)):
+            state = make_state(repo, workflow_id=f"wf-{node}-{int(layered)}", **extra)
+            hc = fake_hc_cls(boot_status={"app": app, "state": "idle"},
+                             on_send=responder(root, state, node, result))
+            await run(state, hc=hc, root=root)
+            prompt = prompt_of(root, state, node, 1)
+            found = (LAYERS in prompt, ADVISORY in prompt)
+            assert found == (expected[node] if layered else (False, False)), (node, layered, found)
+            assert (f"work/{FID}.md" in prompt) is (not layered), (node, layered)
+            assert ("work/requirements.md" in prompt) is layered, (node, layered)
+
+
+@pytest.mark.asyncio
+async def test_only_layered_improvement_detail_lets_an_adjust_directive_separate_layers(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    layered_repo, flat_repo = make_layered_repo(tmp_path / "l"), make_repo(tmp_path / "f")
+    root = tmp_path / "root"
+    heading = "### Separating layers (only when an owner adjustment asks)"
+    for label, repo, first, present in (
+        ("improve", layered_repo, False, True),
+        ("first", layered_repo, True, False),
+        ("flat", flat_repo, False, False),
+    ):
+        state = make_state(repo, workflow_id=f"wf-sep-{label}", run_detail=True, first_detail=first,
+                           adjustments=["D-3"])
+        hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
+                         on_send=responder(root, state, "detail", detail_result()))
+        await nodes.run_feature_detail(state, hc=hc, root=root)
+        prompt = prompt_of(root, state, "detail", 1)
+        assert (heading in prompt) is present, label
+        if present:
+            # The general ban stays; the exception follows it and is conditional on the directive.
+            assert prompt.index("Do NOT re-inspect, re-structure") < prompt.index(heading)
+            for expected in ("is NOT a\nforbidden re-structure", "verbatim or make it more precise",
+                             "never drop a condition, exception or source", "from the AC or REQ",
+                             "Without such a directive the rule above stands"):
+                assert expected in prompt, expected
+
+
+@pytest.mark.asyncio
+async def test_layered_writers_place_new_facts_in_details_and_move_existing_text_only_when_directed(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    findings = [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]
+
+    def detail_log(status: str) -> list[dict[str, Any]]:
+        return [{"node": "detail", "adjustments": [
+            {"directive": "D-3/D1", "status": status, "reason": "r"},
+            {"directive": "D-3/D2", "status": "not_needed", "reason": "r"},
+        ]}]
+
+    runs = (("find_fix", nodes.run_feature_find_fix, FIND_RESULT, {}),
+            ("fix", nodes.run_feature_fix, FIX_RESULT, {"reviews": 1, "findings": findings}))
+    for node, run, result, extra in runs:
+        for label, log in (("none", []), ("unapplied", detail_log("not_applied")), ("applied", detail_log("applied"))):
+            state = make_state(repo, workflow_id=f"wf-move-{node}-{label}", adjustments=["D-3"] if log else [],
+                               node_log=log, **extra)
+            hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
+                             on_send=responder(root, state, node, result))
+            await run(state, hc=hc, root=root)
+            prompt = prompt_of(root, state, node, 1)
+            for expected in ("that you newly add go into `details/<name>.md`",
+                             "Existing text (what `requirements.md` already holds when you start) stays",
+                             "### Moving existing text in this node"):
+                assert expected in prompt, (node, label, expected)
+            assert "Move concrete" not in prompt
+            if label == "applied":
+                assert "applied these owner `adjust` directives in this run: D-3/D1." in prompt
+                assert "D-3/D1: 빈 검색어 입력 시 빈 목록을 돌려준다." in prompt
+                assert "No owner `adjust` directive was applied" not in prompt
+            else:
+                assert "No owner `adjust` directive was applied in this run: move NO existing text" in prompt
+                assert "빈 검색어 입력" not in prompt
+            if node == "find_fix":
+                assert "are advisory, for old and new text alike" in prompt
+                assert "report no `high` or `medium` issue only because AC text packs several behaviors" in prompt
+
+
+@pytest.mark.asyncio
+async def test_layered_review_limits_the_advisory_layer_check_to_text_of_this_run(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    base = git(repo, "rev-parse", "HEAD")
+    requirements = repo / PROJECT / "spec" / "features" / FID / "requirements.md"
+    requirements.write_text(TREE["requirements.md"] + "\n이번 실행의 문장.\n", encoding="utf-8")
+    git(repo, "commit", "-am", "detail")
+    state = make_state(repo, base_commit=base)  # no earlier baseline: a full review
+    hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                     on_send=responder(root, state, "feature_review", review_result()))
+    out = await nodes.run_feature_review(state, hc=hc, root=root)
+    assert out["review_modes"] == ["full"]
+    ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
+    run_diff = (ws.root / "ctx" / "run.diff").read_text(encoding="utf-8")
+    assert "+이번 실행의 문장." in run_diff and "+- AC-200-1" not in run_diff
+    prompt = prompt_of(root, state, "feature_review", 1)
+    for expected in ('Two layer checks are advisory: "one behavior per AC" and "concrete facts in `details/`"',
+                     "only in text added or changed in this run (`ctx/run.diff`)",
+                     "non-blocking `low` notes: never `medium` or `high`, never a reason to fail",
+                     "unverifiable AC/Verify, contract or ontology violations, band errors"):
+        assert expected in prompt, expected
+    # Neither layer check is also stated as something the review requires.
+    assert "check that AC text stays one behavior per AC" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_layered_review_diff_pin_and_tamper_check_cover_every_feature_file(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    baseline = git(repo, "rev-parse", "HEAD")
+    directory = repo / PROJECT / "spec" / "features" / FID
+    (directory / "details" / "limits.md").unlink()
+    (directory / "details" / "format.md").write_text("# 형식\n\n목록 형식.\n", encoding="utf-8")
+    (directory / "index.md").write_text(TREE["index.md"] + "\n새 설명.\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "edit")
+
+    state = make_state(repo, diff_base=baseline)
+    hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                     on_send=responder(root, state, "feature_review", review_result()))
+    out = await nodes.run_feature_review(state, hc=hc, root=root)
+    assert out["review_modes"] == ["diff"] and out["verdict"] == "pass" and "status" not in out
+    ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
+    diff = (ws.root / "ctx" / "review.diff").read_text(encoding="utf-8")
+    for expected in ("a/work/details/limits.md", "-최대 20개.", "b/work/details/format.md", "+목록 형식.",
+                     "b/work/index.md", "+새 설명."):
+        assert expected in diff, expected
+    assert f"{PROJECT}/spec" not in diff
+
+    ctx = await nodes.load_context(state)
+    before = nodes.review_pin(ctx, mode="full", diff_base="", files={})
+    ctx.tree["details/format.md"] += b"x"
+    assert nodes.review_pin(ctx, mode="full", diff_base="", files={})["digest"] != before["digest"]
+
+    for label, tamper in (
+        ("edit", lambda work: (work / "details" / "format.md").write_text("바뀜", encoding="utf-8")),
+        ("add", lambda work: (work / "notes.txt").write_text("x", encoding="utf-8")),
+        ("delete", lambda work: (work / "index.md").unlink()),
+    ):
+        bad = make_state(repo, workflow_id=f"wf-tamper-{label}")
+        hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                         on_send=responder(root, bad, "feature_review", review_result(), tamper))
+        out = await nodes.run_feature_review(bad, hc=hc, root=root)
+        assert out["status"] == "scope_violation" and out["verified_commit"] == "", label
+
+
+@pytest.mark.asyncio
+async def test_layered_copy_back_creates_edits_renames_and_deletes_only_feature_files(tmp_path: Path) -> None:
+    repo = make_layered_repo(tmp_path)
+    prefix = f"{PROJECT}/spec/features/{FID}"
+    files = {
+        "index.md": TREE["index.md"],
+        "requirements.md": TREE["requirements.md"] + "\n수정\n",
+        "details/max-results.md": TREE["details/limits.md"],  # rename
+        "details/format.md": "# 형식\n\n목록.\n",
+    }
+    ws = layered_workspace(tmp_path, files)
+    # Files outside work/ are never copied anywhere.
+    (ws / "stray.md").write_text("밖", encoding="utf-8")
+    res = await commit(repo, ws, node="detail")
+    assert res["committed"] and not res["scope_violation"] and res["commit"] == git(repo, "rev-parse", "HEAD")
+    assert git(repo, "log", "-1", "--format=%s") == "spec(demo): detail search c2"
+    assert sorted(git(repo, "diff", "--no-renames", "--name-only", "HEAD~1", "HEAD").splitlines()) == [
+        f"{prefix}/details/format.md", f"{prefix}/details/limits.md",
+        f"{prefix}/details/max-results.md", f"{prefix}/requirements.md",
+    ]
+    assert read_tree(repo / prefix) == files and git(repo, "status", "--porcelain") == ""
+    again = await commit(repo, ws)
+    assert not again["committed"] and again["commit"] == res["commit"]
+
+    # Deleting every details file, including the directory itself, is allowed.
+    ws2 = layered_workspace(tmp_path / "2", {k: v for k, v in files.items() if not k.startswith("details/")})
+    (ws2 / "work" / "details").rmdir()
+    discarded = await commit(repo, ws2, discard=True)
+    assert discarded["discarded"] and git(repo, "rev-parse", "HEAD") == res["commit"]
+    assert (await commit(repo, ws2))["committed"]
+    assert sorted(read_tree(repo / prefix)) == ["index.md", "requirements.md"]
+    assert git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
+async def test_layered_copy_back_recovers_an_interrupted_copy_and_refuses_foreign_changes(tmp_path: Path) -> None:
+    repo = make_layered_repo(tmp_path)
+    directory = repo / PROJECT / "spec" / "features" / FID
+    files = {"index.md": TREE["index.md"], "requirements.md": TREE["requirements.md"] + "\n수정\n",
+             "details/format.md": "# 형식\n"}
+    ws = layered_workspace(tmp_path, files)
+    other = repo / PROJECT / "spec" / "features" / "auth" / "index.md"
+    other.write_text("침범", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="unexpected changes"):
+        await commit(repo, ws)
+    git(repo, "checkout", "--", str(other))
+    # Crash after a staged deletion and a partial copy, before the commit.
+    git(repo, "rm", "-q", str(directory / "details" / "limits.md"))
+    (directory / "details").mkdir(exist_ok=True)
+    (directory / "details" / "half.md").write_text("# 반\n", encoding="utf-8")
+    assert (await commit(repo, ws))["committed"]
+    assert read_tree(directory) == files and git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", [
+    "no_index", "no_requirements", "extra_file", "non_markdown", "bad_name", "nested", "other_dir",
+    "symlink_file", "symlink_details", "symlink_work", "fifo", "empty", "binary", "too_large", "details_file",
+])
+async def test_layered_copy_back_rejects_anything_outside_the_allowlist(tmp_path: Path, case: str) -> None:
+    repo = make_layered_repo(tmp_path)
+    head = git(repo, "rev-parse", "HEAD")
+    ws = layered_workspace(tmp_path, {**TREE, "requirements.md": TREE["requirements.md"] + "\n수정\n"})
+    work = ws / "work"
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    (secret / "limits.md").write_text("비밀", encoding="utf-8")
+    if case == "no_index":
+        (work / "index.md").unlink()
+    elif case == "no_requirements":
+        (work / "requirements.md").rename(work / "details" / "requirements.md")
+    elif case == "extra_file":
+        (work / "map.md").write_text("침범", encoding="utf-8")
+    elif case == "non_markdown":
+        (work / "details" / "data.json").write_text("{}", encoding="utf-8")
+    elif case == "bad_name":
+        (work / "details" / "Bad_Name.md").write_text("x", encoding="utf-8")
+    elif case == "nested":
+        (work / "details" / "deeper").mkdir()
+    elif case == "other_dir":
+        (work / "contracts").mkdir()
+    elif case == "symlink_file":
+        (work / "details" / "limits.md").unlink()
+        os.symlink(secret / "limits.md", work / "details" / "limits.md")
+    elif case == "symlink_details":
+        (work / "details" / "limits.md").unlink()
+        (work / "details").rmdir()
+        os.symlink(secret, work / "details")
+    elif case == "symlink_work":
+        work.rename(ws / "real")
+        os.symlink(ws / "real", work)
+    elif case == "fifo":
+        os.mkfifo(work / "details" / "pipe.md")
+    elif case == "empty":
+        (work / "details" / "limits.md").write_text(" \n", encoding="utf-8")
+    elif case == "binary":
+        (work / "index.md").write_bytes(b"\xff\xfe")
+    elif case == "too_large":
+        (work / "details" / "limits.md").write_bytes(b"x" * (nodes.MAX_FEATURE_BYTES + 1))
+    else:
+        (work / "details" / "limits.md").unlink()
+        (work / "details").rmdir()
+        (work / "details").write_text("x", encoding="utf-8")
+    for discard in (False, True):
+        res = await commit(repo, ws, discard=discard)
+        assert res["scope_violation"] and not res["committed"] and res["violating_files"]
+    assert git(repo, "rev-parse", "HEAD") == head and git(repo, "status", "--porcelain") == ""
+
+
+def admit_layered_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for layered path admission, which `spec_feature_graph`/`spec_boundary` own."""
+    from productforge import spec_boundary, spec_feature_graph
+
+    def edits(scope: Any, feature: str, project: str = "") -> list[dict[str, Any]]:
+        return [dict(item) for item in (scope or {}).get("edits", [])
+                if item["path"].startswith(f"spec/features/{feature}/")]
+
+    monkeypatch.setattr(nodes, "feature_scope_edits", edits)
+    monkeypatch.setattr(spec_feature_graph, "feature_scope_edits", edits)
+    monkeypatch.setattr(spec_boundary, "_parse_spec_path", lambda value: (value, FID))
+
+
+@pytest.mark.asyncio
+async def test_layered_scoped_run_changes_only_admitted_lines_of_existing_files(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admit_layered_scope(monkeypatch)
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    base = git(repo, "rev-parse", "HEAD")
+    plan = {
+        "mode": "focused",
+        "base_commit": base,
+        "edits": [{"path": f"spec/features/{FID}/details/limits.md", "start": 3, "end": 3, "issue": "한도 변경"}],
+        "verify": {FID: "확인"},
+    }
+    state = make_state(repo, run_detail=True, scope=plan)
+    hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
+                     on_send=responder(root, state, "detail", detail_result()))
+    await nodes.run_feature_detail(state, hc=hc, root=root)
+    prompt = prompt_of(root, state, "detail", 1)
+    assert f"`spec/features/{FID}/<name>` is `work/<name>`" in prompt
+    assert "Create, rename and delete NO file" in prompt and "Move nothing between files" in prompt
+    assert "ONLY as `work/details/<name>.md`" not in prompt and "Move concrete" not in prompt
+    assert "Separating layers" not in prompt
+
+    admitted = {**TREE, "details/limits.md": "# 한도\n\n최대 30개.\n"}
+    rejected = {
+        "new": {**admitted, "details/extra.md": "# 추가\n"},
+        "removed": {k: v for k, v in TREE.items() if k != "details/limits.md"},
+        "unadmitted": {**admitted, "index.md": TREE["index.md"] + "x\n"},
+        "outside_range": {**TREE, "details/limits.md": "# 바뀐 제목\n\n최대 20개.\n"},
+    }
+    for label, files in rejected.items():
+        res = await commit(repo, layered_workspace(tmp_path / label, files), node="detail", scope=plan)
+        assert res["scope_violation"] and not res["committed"] and res["violation_detail"], label
+    assert git(repo, "rev-parse", "HEAD") == base and git(repo, "status", "--porcelain") == ""
+    res = await commit(repo, layered_workspace(tmp_path / "ok", admitted), node="detail", scope=plan)
+    assert res["committed"] and git(repo, "diff", "--name-only", base, "HEAD").endswith("details/limits.md")
+
+
+# --- layered structure check after a writer (code-raised `gate` findings) --------------------
+
+OUTSIDE_LINK = "\n[한도](../features/search/details/limits.md)\n"
+
+
+async def structure_review(
+    tmp_path: Path, fake_hc_cls: type[Any], repo: Path, base: str, label: str, **extra: Any
+) -> tuple[dict[str, Any], str]:
+    """A review of the committed HEAD whose model verdict is `pass`."""
+    root = tmp_path / "root"
+    state = make_state(repo, workflow_id=f"wf-structure-{label}", base_commit=base, **extra)
+    round_num = int(state["reviews"]) + 1
+    hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                     on_send=responder(root, state, "feature_review", review_result(), round_num=round_num))
+    out = await nodes.run_feature_review(state, hc=hc, root=root)
+    return out, prompt_of(root, state, "feature_review", round_num)
+
+
+@pytest.mark.asyncio
+async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    base = git(repo, "rev-parse", "HEAD")
+    broken = {**TREE, "details/extra.md": "# 추가\n"}
+    assert (await commit(repo, layered_workspace(tmp_path, broken), node="detail"))["committed"]
+
+    state = make_state(repo, base_commit=base)
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
+                     on_send=responder(root, state, "find_fix", FIND_RESULT))
+    await nodes.run_feature_find_fix(state, hc=hc, root=root)
+    prompt = prompt_of(root, state, "find_fix", 1)
+    expected = "Structure check: work/details/extra.md: not reachable from spec/index.md"
+    assert "## Structure check failures" in prompt and expected in prompt
+    assert "report each as a `high` issue" in prompt
+    ws = nodes.node_workspace(state["workflow_id"], "find_fix", 1, root=root)
+    assert expected in (ws.root / "ctx" / "findings.json").read_text(encoding="utf-8")
+
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "first")
+    assert out["verdict"] == "fail" and out["verified_commit"] == ""
+    assert out["findings"] == [{"severity": "high", "requirement": "none", "kind": "gate", "text": expected}]
+    assert out["node_log"][-1]["verdict"] == "fail" and "구조 검사" in out["summary"]
+
+    # A later review does not ask the model to verify what code checks itself.
+    again, prompt = await structure_review(
+        tmp_path, fake_hc_cls, repo, base, "again", reviews=1, findings=out["findings"])
+    assert expected not in prompt and again["verdict"] == "fail" and again["findings"] == out["findings"]
+
+    linked = {**broken, "requirements.md": TREE["requirements.md"] + "\n[추가](details/extra.md)\n"}
+    assert (await commit(repo, layered_workspace(tmp_path / "2", linked), node="fix"))["committed"]
+    fixed, _ = await structure_review(
+        tmp_path, fake_hc_cls, repo, base, "fixed", reviews=1, findings=out["findings"])
+    assert fixed["verdict"] == "pass" and fixed["findings"] == []
+    assert fixed["verified_commit"] == git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.asyncio
+async def test_renamed_linked_details_file_is_reported_inside_and_outside_the_feature(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    history = repo / PROJECT / "spec" / "background" / "history.md"
+    history.write_text(LAYERED_DOCS["background/history.md"] + OUTSIDE_LINK, encoding="utf-8")
+    git(repo, "commit", "-am", "outline link")
+    base = git(repo, "rev-parse", "HEAD")
+    renamed = {name: text for name, text in TREE.items() if name != "details/limits.md"}
+    renamed["details/max.md"] = TREE["details/limits.md"]
+
+    # The feature's own link still names the old file.
+    assert (await commit(repo, layered_workspace(tmp_path, renamed), node="detail"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "stale-link")
+    texts = [item["text"] for item in out["findings"]]
+    assert out["verdict"] == "fail" and {item["kind"] for item in out["findings"]} == {"gate"}
+    assert any(text.startswith("Structure check: work/requirements.md:") and "broken link: details/limits.md" in text
+               for text in texts), texts
+    assert any("work/details/max.md: not reachable" in text for text in texts), texts
+
+    # Relinked inside the feature, the Outline-owned link alone stays broken and still counts.
+    renamed["requirements.md"] = TREE["requirements.md"].replace("details/limits.md", "details/max.md")
+    assert (await commit(repo, layered_workspace(tmp_path / "2", renamed), node="fix"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "outside-link")
+    [finding] = out["findings"]
+    assert out["verdict"] == "fail" and out["verified_commit"] == ""
+    assert "spec/background/history.md:" in finding["text"] and "details/limits.md" in finding["text"]
+    assert "outside your feature" in finding["text"]
+
+
+@pytest.mark.asyncio
+async def test_structure_failures_the_base_tree_already_has_are_not_the_features(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    requirements = repo / PROJECT / "spec" / "features" / FID / "requirements.md"
+    old = TREE["requirements.md"] + "\n[없음](details/gone.md)\n"
+    requirements.write_text(old, encoding="utf-8")
+    git(repo, "commit", "-am", "already broken")
+    base = git(repo, "rev-parse", "HEAD")
+    assert specs.outline_check(repo / PROJECT)
+
+    shifted = {**TREE, "requirements.md": old.replace("\n", "\n\n새 줄.\n", 1)}  # moves the broken link down
+    assert (await commit(repo, layered_workspace(tmp_path, shifted), node="detail"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "shifted")
+    assert out["verdict"] == "pass" and out["findings"] == []
+
+    # A second copy of the same broken link is new.
+    doubled = {**shifted, "requirements.md": shifted["requirements.md"] + "\n[또](details/gone.md)\n"}
+    assert (await commit(repo, layered_workspace(tmp_path / "2", doubled), node="fix"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "doubled")
+    assert out["verdict"] == "fail" and len(out["findings"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stale_overview_is_advisory_in_feature_review_and_find_fix_prompts(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    _, review = await structure_review(
+        tmp_path, fake_hc_cls, repo, git(repo, "rev-parse", "HEAD"), "advisory")
+    state = make_state(repo)
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
+                     on_send=responder(root, state, "find_fix", FIND_RESULT))
+    await nodes.run_feature_find_fix(state, hc=hc, root=root)
+    find = prompt_of(root, state, "find_fix", 1)
+
+    for prompt in (review, find):
+        assert "Whether `index.md` still matches the requirements is advisory too" in prompt
+        assert "check that `index.md` matches the requirements" not in prompt
+    assert "report a stale overview only as a non-blocking `low` note" in review
+    assert "do not count it as a contradiction" in review
+    assert "a stale overview is no `high` or `medium` issue and not a contradiction" in find
+    assert "## Structure check failures" not in find

@@ -7,6 +7,7 @@ from productforge.gate import spec_digest
 from test_specs import (
     STAMP, cycle_record, decision, direction, extended_cycle_record, make_project, question, write, write_cycle,
 )
+from test_specs_layered import make_layered
 
 
 COMMIT = "e" * 40
@@ -208,3 +209,17 @@ def test_cli_errors(tmp_path, capsys):
     for extra in (["--pr-url", "https://example.invalid"], ["--pr-state", "open"]):
         with pytest.raises(SystemExit):
             status.main([*base, "--project", "demo", *extra])
+
+
+def test_layered_feature_list_uses_the_map_and_overview_title(tmp_path):
+    project = make_layered(tmp_path)
+    direction(project, 1, "outline_approve")
+    write_cycle(project, 1)
+
+    features = section(render(project), "기능 목록")
+    assert "제목: 검색 서비스" in features
+    assert "| `search` | REQ-100..REQ-199 | 2 | C-1 통과 | 문서를 찾습니다. |" in features
+    assert "| `save-note` | REQ-200..REQ-299 | 1 | C-1 리뷰 횟수 소진 |" in features
+
+    (project / "spec/features/save-note/requirements.md").unlink()
+    assert "| `save-note` | REQ-200..REQ-299 | 읽을 수 없음 |" in section(render(project), "기능 목록")
