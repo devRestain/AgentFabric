@@ -19,6 +19,8 @@ _REQ = re.compile(rf"## (REQ-({_ID})): (\S.*)")
 _AC = re.compile(rf"- (AC-({_ID})-({_ID})): (\S.*)")
 _VERIFY = re.compile(r" {2,}- Verify: (.*)")
 _REF_LABEL = re.compile(r"\[([^\[\]]+)\]")
+# A backslash escape or a code span, whichever starts first (no escapes inside code).
+_LITERAL = re.compile(r"\\[!-/:-@\[-`{-~]|" + _INLINE_CODE.pattern)
 
 
 class Criterion(TypedDict):
@@ -128,16 +130,37 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     return criteria
 
 
-def _reference_labels(line: str, defined: Collection[str]) -> set[str]:
-    """Reference link labels used by one Markdown line outside inline code."""
-    masked = _INLINE_CODE.sub(lambda code: "c" * len(code[0]), line)
+def _label(text: str) -> str:
+    """Matching form of a reference label: case folded, Markdown whitespace collapsed."""
+    return re.sub(r"[ \t\r\n]+", " ", text).strip(" ").casefold()
+
+
+def _paragraphs(visible: list[tuple[int, str]]) -> list[str]:
+    """Join adjacent non-blank lines, since a link label may wrap."""
+    blocks: list[str] = []
+    previous = None
+    for number, line in visible:
+        if not line.strip():
+            continue
+        if previous == number - 1:
+            blocks[-1] += "\n" + line
+        else:
+            blocks.append(line)
+        previous = number
+    return blocks
+
+
+def _reference_labels(text: str, defined: Collection[str]) -> set[str]:
+    """Reference link labels used by one Markdown paragraph outside inline code."""
+    masked = _LITERAL.sub(lambda literal: "c" * len(literal[0]), text)
     used: set[str] = set()
     stack: list[tuple[int, bool, bool]] = []  # (open_index, is_image, active)
 
     def deactivate_links() -> None:
         stack[:] = [(pos, img, act and img) for pos, img, act in stack]
 
-    def record(label: str, is_image: bool) -> bool:
+    def record(name: str, is_image: bool) -> bool:
+        label = _label(name)
         if label not in defined:
             return False
         used.add(label)
@@ -169,17 +192,17 @@ def _reference_labels(line: str, defined: Collection[str]) -> set[str]:
             index += 1
             continue
         if masked.startswith("[]", index + 1):
-            record(line[open_pos + 1:index].lower(), is_image)
+            record(text[open_pos + 1:index], is_image)
             index += 3
             continue
         following = _REF_LABEL.match(masked, index + 1)
         if following:
-            if record(line[following.start(1):following.end(1)].lower(), is_image):
+            if record(text[following.start(1):following.end(1)], is_image):
                 index = following.end()
             else:
                 index += 1
             continue
-        record(line[open_pos + 1:index].lower(), is_image)
+        record(text[open_pos + 1:index], is_image)
         index += 1
     return used
 
@@ -192,8 +215,10 @@ def _section_targets(section: str, document: list[str]) -> list[str]:
     """
     visible = [item for item in _markdown(section.splitlines())[0]
                if not _DEFINITION.fullmatch(_INLINE_CODE.sub("code", item[1]))]
-    defined = _definitions(document)
-    used = ({label for _, line in visible for label in _reference_labels(line, defined)}
+    defined: dict[str, str] = {}
+    for label, line in _definitions(document).items():
+        defined.setdefault(_label(label), line)  # the first definition wins
+    used = ({label for block in _paragraphs(visible) for label in _reference_labels(block, defined)}
             if defined else set())
     definitions = [(0, line) for label, line in defined.items() if label in used]
     return [target for _, target in _link_targets(visible + definitions)]
