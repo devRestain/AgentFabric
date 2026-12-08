@@ -163,7 +163,7 @@ confirmation (which the tiny scope proposal may carry jointly; never bypass Syst
 |---|---|---|
 | No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: BUILD from approved `Specs@<sha>` citing the ACs (single-task `build_segment`, `max_parallel: 1`). |
 | Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run one bounded `SpecCycleWorkflow` (`§5`): `"micro"` (single feature, skips Outline and `find_fix`, edit + targeted independent review + structural checks) or `"focused"` (`edits` + `verify`, including verify-only, no out-of-scope loops, no separate full issue hunt). |
-| Outline-level (former lane 3) | New features, structural additions/redesign, layered layout migration, changes to shared contracts (`spec/contracts/**`, split `spec/contracts.md`, or the legacy index section), `spec/map.md`, `spec/choices.md`, `spec/background/**`, ontology or REQ bands | Record `outline_revise` and run `SpecOutlineWorkflow` touching only planned text (or explicitly authorized full mode for structural additions/full changes/migration, noticed clearly), human outline review, then `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (except first Detail of a new/undetailed project or post-migration full Detail, which use full mode if explicitly authorized). |
+| Outline-level (former lane 3) | New features, structural additions/redesign, layered layout migration, changes to shared contracts (`spec/contracts/**`, split `spec/contracts.md`, or the legacy index section), `spec/map.md`, `spec/choices.md`, `spec/background/**`, ontology or REQ bands | Record `outline_revise` and run `SpecOutlineWorkflow` touching only planned text (or explicitly authorized full mode for structural additions/full changes/migration, noticed clearly), human outline review, then `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (except first Detail of a new/undetailed project or post-migration full verification cycle, which use full mode if explicitly authorized). |
 
 System 1 (`python -m productforge.lanes`, Jev `jev-1.14.0`) answers typed Noul questions over only
 the request, requirement titles and cited criteria (never target program output); code maps answers
@@ -442,7 +442,10 @@ optional `scope` object controlling exact edit and verification boundaries (leav
      before writing. The writer then receives the migration prompt (rewriting `index.md` to L1,
      moving machine facts into `background/<name>.md`, replacing placeholder feature overviews, and
      optionally splitting long contract rules into `contracts/<name>.md` verbatim). Because every
-     feature's verification basis changes, follow `outline_approve` with a full Detail cycle.
+     feature's verification basis changes, follow `outline_approve` with a full verification cycle:
+     the full-mode `SpecCycleWorkflow` verifies every feature and runs Detail only for its usual
+     Detail scope (carried findings, answered questions, AC gaps, queued `adjust`). Separating
+     existing requirement text into `details/` is a later owner-confirmed `adjust`.
    - **Layered writing criteria (editorial, not machine limits):** place each fact in the lowest
      layer (L1–L4) that needs it, summarize and link down, and never duplicate facts across layers.
      Write L1 (`index.md`, last, ~2,000–4,000 Korean chars) and L2 (`features/<fid>/index.md`,

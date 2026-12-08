@@ -139,7 +139,7 @@ a detail-level `adjust` direction.
    `outline_revise`, explain and get explicit owner authorization for the full
    route — full-mode `SpecOutlineWorkflow` with `layout_migration: "layered"`
    (mechanical move followed by writer L1/L2 rewrite) and, after
-   `outline_approve`, a **full Detail cycle** because every feature's
+   `outline_approve`, a **full verification cycle** because every feature's
    verification basis changes. Splitting existing requirement text into
    `details/` is a later, separate `adjust` direction that the owner confirms.
    (The `knowledgeos` project migration is the owner's planned test run of this
@@ -200,7 +200,7 @@ Rules:
      noticed full mode for first outline, structural additions/full changes, or
      explicit layered migration with `layout_migration: "layered"`).
    - `outline_approve` (`confirmed`) → hand off to `productforge-spec`
-     (first Detail of a new/undetailed project and post-migration full Detail
+     (first Detail of a new/undetailed project and post-migration full verification cycle
      use explicitly authorized full mode; outline-revision/scoped follow-ups
      use their own narrow cycle scope, never assuming all). Get one-line
      confirmation if the approval did not already explicitly approve that

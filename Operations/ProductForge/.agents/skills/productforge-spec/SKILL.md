@@ -76,7 +76,7 @@ to `productforge-build`.
      for **layered layout migration** (`layout_migration: "layered"` on an
      existing `legacy`/`split` project backed by an owner-confirmed
      `outline_revise` explicitly asking for layered migration, followed after
-     `outline_approve` by a **full Detail cycle** because every feature's
+     `outline_approve` by a **full verification cycle** because every feature's
      verification basis changes). Moving existing concrete facts from
      `requirements.md` into `details/` is never automatic: after the migration
      converges, propose a queued `adjust` asking for layer separation in the
@@ -158,7 +158,7 @@ and `SpecCycleInput` in `src/productforge/models.py`.
   migration (explicit owner authorization and clear notice required; refused
   otherwise). A deterministic activity runs `migrate_to_layered` and commits
   `spec(<project>): migrate layout to layered` before the Outline writer pane
-  runs. Follow `outline_approve` with a full Detail cycle because every
+  runs. Follow `outline_approve` with a full verification cycle because every
   feature's basis changes.
 - `scope` (Outline): for `focused` Outline edits (requires ≥1 edit on existing
   files), Outline touches only planned text. Omit `scope` only for an
@@ -188,7 +188,7 @@ Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature 
   prior passing merged SHA for each scoped target. Stop if it is missing;
   do not switch to full mode without authorization. Omit `scope` only with
   explicit authorization for initial verification, full structure changes, or
-  the post-migration full Detail cycle (where every feature basis changed).
+  the post-migration full verification cycle (where every feature basis changed).
 - `features`: leave `[]` whenever `scope` is supplied.
 - `max_parallel`: max **4** for spec cycles (lower, e.g., `1`, for single-feature
   / `micro`), matching BUILD's existing admission upper bound of 4.
