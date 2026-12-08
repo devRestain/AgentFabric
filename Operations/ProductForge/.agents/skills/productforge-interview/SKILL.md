@@ -140,8 +140,10 @@ a detail-level `adjust` direction.
    route — full-mode `SpecOutlineWorkflow` with `layout_migration: "layered"`
    (mechanical move followed by writer L1/L2 rewrite) and, after
    `outline_approve`, a **full Detail cycle** because every feature's
-   verification basis changes. (The `knowledgeos` project migration is the
-   owner's planned test run of this route; never claim it has run.)
+   verification basis changes. Splitting existing requirement text into
+   `details/` is a later, separate `adjust` direction that the owner confirms.
+   (The `knowledgeos` project migration is the owner's planned test run of this
+   route; never claim it has run.)
 2. Allocate `N` with `productforge.specs next "$PW/$PROJECT" D` and write
    `$PW/$PROJECT/directions/D-$N.md` with flat one-line `key: value` front
    matter:

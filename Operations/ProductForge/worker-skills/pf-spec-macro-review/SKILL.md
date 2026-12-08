@@ -26,10 +26,11 @@ source pin is given, use only its allowed snapshot paths for current behavior.
 - **Readiness & implementability:** every `REQ-<n>` sits inside its feature's
   band with checkable `AC-<n>-<m>` and `Verify`; cross-feature dependencies are
   explicit.
-- **Korean readability:** In layered features, check that AC text stays one
-  behavior per AC with concrete facts in `details/`, and that `index.md`
-  matches the requirements; readability of L1/L2 is advisory: report it only
-  as a non-blocking note, never as a failing finding.
+- **Korean readability and layers (advisory):** in layered projects, note
+  L1/L2 readability problems, ACs that pack several behaviors, concrete facts
+  outside `details/` and feature overviews that no longer match their
+  requirements. Report these only as non-blocking notes, never as failing
+  findings.
 
 ## Findings and verdict
 

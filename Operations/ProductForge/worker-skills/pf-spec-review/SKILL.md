@@ -26,10 +26,13 @@ result. Do not run Git or edit the spec. Follow the mode named by the prompt:
   blockers only (never expect edits outside admitted ranges); in review-only or
   `micro` runs, no follow-up `fix` runs and failures never broaden scope.
 
-In layered features, check that AC text stays one behavior per AC with concrete
-facts in `details/`, and that `index.md` matches the requirements; readability
-of L1/L2 is advisory: report it only as a non-blocking note, never as a failing
-finding.
+In layered features, note when text added or changed in this run packs more
+than one behavior into an AC or keeps concrete facts outside `details/`, and
+when `index.md` no longer matches the requirements. These layer and L1/L2
+readability notes are advisory: report them only as non-blocking notes, never
+as failing findings, and never for untouched existing text. The existing
+failing rules (unverifiable AC/Verify, contract or ontology violations, band
+errors) are unchanged.
 
 `pass` requires no remaining high or medium findings; low (including
 readability) never causes failure by itself. For actionable findings give the

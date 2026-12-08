@@ -221,10 +221,14 @@ Your feature is a directory: `index.md` (L2 overview for the owner),
 facts). Keep each layer to its job:
 
 - **`requirements.md`:** each AC states one observable behavior in one or two
-  sentences. Move concrete values, formats, path lists, source citations,
-  commits and long condition tables into `details/<name>.md` (one topic per
-  file) and link them from the AC or the REQ. Moving keeps the text exact or
-  more precise; never drop a condition, exception or source.
+  sentences. Text you write or rewrite in this run puts concrete values,
+  formats, path lists, source citations, commits and long condition tables in
+  `details/<name>.md` (one topic per file), linked from the AC or the REQ.
+- **Moving existing text** out of `requirements.md` into `details/` happens
+  only when an applied `adjust` directive asks to separate the layers; then it
+  is not a forbidden restructure. Moving keeps the text exact or more precise
+  and never drops a condition, exception or source. Without such a directive,
+  leave existing text where it is.
 - **`index.md`:** keep it consistent with the requirements in friendly,
   unhurried Korean, following the L2 rules (no IDs, paths, commits or numeric
   limits; one idea per sentence). Update it when the feature's behavior changes;

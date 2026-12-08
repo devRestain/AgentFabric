@@ -77,8 +77,12 @@ to `productforge-build`.
      existing `legacy`/`split` project backed by an owner-confirmed
      `outline_revise` explicitly asking for layered migration, followed after
      `outline_approve` by a **full Detail cycle** because every feature's
-     verification basis changes). The `knowledgeos` project migration is the
-     owner's planned test run of this route (do not claim it has run).
+     verification basis changes). Moving existing concrete facts from
+     `requirements.md` into `details/` is never automatic: after the migration
+     converges, propose a queued `adjust` asking for layer separation in the
+     named features and run it only on the owner's confirmation. The
+     `knowledgeos` project migration is the owner's planned test run of this
+     route (do not claim it has run).
    - **Bounded scoped execution:** scoped runs (`micro`/`focused`) are bounded
      within one run (no auto-continuation). Only runs eligible for readiness
      call an integrated reviewer; other runs still report the mechanical gate

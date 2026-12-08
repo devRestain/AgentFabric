@@ -233,8 +233,12 @@ Vaults/Specs/
     existing files.
   - **Feature (`spec/features/<fid>/` in `layered`, `spec/features/<fid>.md` in `legacy`/`split`):**
     Detail and `find_fix`/GPT writers may create (including `details/<name>.md`), edit, rename, or
-    delete files only inside their assigned feature directory/file. Reviewers stay read-only; needed
-    shared changes go to Outline (`outline_proposals`).
+    delete files only inside their assigned feature directory/file. New or rewritten text puts
+    concrete facts in `details/`; existing text moves from `requirements.md` into `details/` only
+    under an applied `adjust` directive asking for layer separation (never automatically, also not
+    after a migration). Reviewers stay read-only and report layer and L1/L2 readability issues only
+    as non-blocking notes on text changed in the run; needed shared changes go to Outline
+    (`outline_proposals`).
 - **Outline check rules (`layered`):** allowed paths are strictly the `layered` patterns above
   (`<name>` matching feature-ID grammar, `.md`; `details/` and `background/` stay flat, no deeper
   nesting). Every `.md` file has `# <제목>` on line 1, is reachable from `index.md`, and keeps
