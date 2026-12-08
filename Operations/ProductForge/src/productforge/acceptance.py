@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 import re
 import subprocess
@@ -9,7 +10,7 @@ from typing import TypedDict
 
 from productforge.config import validate_project_id
 from productforge.specs import (
-    _INLINE_CODE, _DEFINITION, _definitions, _link_targets, _markdown, _resolve_link,
+    _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
     feature_requirements_path, parse_feature_map_text, spec_layout_from_names,
 )
 
@@ -17,6 +18,7 @@ _ID = r"[1-9][0-9]*"
 _REQ = re.compile(rf"## (REQ-({_ID})): (\S.*)")
 _AC = re.compile(rf"- (AC-({_ID})-({_ID})): (\S.*)")
 _VERIFY = re.compile(r" {2,}- Verify: (.*)")
+_REF_LABEL = re.compile(r"\[([^\[\]]+)\]")
 
 
 class Criterion(TypedDict):
@@ -126,16 +128,74 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     return criteria
 
 
+def _reference_labels(line: str, defined: Collection[str]) -> set[str]:
+    """Reference link labels used by one Markdown line outside inline code."""
+    masked = _INLINE_CODE.sub(lambda code: "c" * len(code[0]), line)
+    used: set[str] = set()
+    stack: list[tuple[int, bool, bool]] = []  # (open_index, is_image, active)
+
+    def deactivate_links() -> None:
+        stack[:] = [(pos, img, act and img) for pos, img, act in stack]
+
+    def record(label: str, is_image: bool) -> bool:
+        if label not in defined:
+            return False
+        used.add(label)
+        if not is_image:
+            deactivate_links()
+        return True
+
+    index = 0
+    while index < len(masked):
+        char = masked[index]
+        if char == "[":
+            stack.append((index, index > 0 and masked[index - 1] == "!", True))
+            index += 1
+            continue
+        if char != "]":
+            index += 1
+            continue
+        inline = _INLINE_LINK.match(masked, index)
+        if not stack:
+            index = inline.end() if inline else index + 1
+            continue
+        open_pos, is_image, active = stack.pop()
+        if inline:
+            if active and not is_image:
+                deactivate_links()
+            index = inline.end()
+            continue
+        if not active:
+            index += 1
+            continue
+        if masked.startswith("[]", index + 1):
+            record(line[open_pos + 1:index].lower(), is_image)
+            index += 3
+            continue
+        following = _REF_LABEL.match(masked, index + 1)
+        if following:
+            if record(line[following.start(1):following.end(1)].lower(), is_image):
+                index = following.end()
+            else:
+                index += 1
+            continue
+        record(line[open_pos + 1:index].lower(), is_image)
+        index += 1
+    return used
+
+
 def _section_targets(section: str, document: list[str]) -> list[str]:
     """Link targets of a chunk, including the reference definitions it uses.
 
     Definitions may sit anywhere in the document, so one counts only when the
     chunk names its label, not merely because it falls inside the chunk.
     """
-    visible = [item for item in _markdown(section.splitlines())[0] if not _DEFINITION.fullmatch(item[1])]
-    used = {label.lower() for _, line in visible
-            for label in re.findall(r"\[([^\[\]]+)\]", _INLINE_CODE.sub("code", line))}
-    definitions = [(0, line) for label, line in _definitions(document).items() if label in used]
+    visible = [item for item in _markdown(section.splitlines())[0]
+               if not _DEFINITION.fullmatch(_INLINE_CODE.sub("code", item[1]))]
+    defined = _definitions(document)
+    used = ({label for _, line in visible for label in _reference_labels(line, defined)}
+            if defined else set())
+    definitions = [(0, line) for label, line in defined.items() if label in used]
     return [target for _, target in _link_targets(visible + definitions)]
 
 
