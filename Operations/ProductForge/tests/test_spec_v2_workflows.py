@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import shutil
 import subprocess
 from datetime import timedelta
@@ -17,7 +16,7 @@ from temporalio.client import WorkflowFailureError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from productforge import gate, spec_boundary, spec_scope, specs
+from productforge import gate, specs
 from productforge.activities import compute_spec_snapshot_activity
 from productforge.models import NotifyInput, SpecCycleInput, SpecFeatureInput
 from productforge.spec_feature_graph import (
@@ -90,41 +89,6 @@ def project(root: Path, features: list[str], *, legacy: bool = False, approval: 
     commit(repo, "demo/spec", "demo/brief.md")
     direction(repo, approval, "outline_approve", "confirmed")
     return repo
-
-
-def _stand_in_feature_basis(layout: str, files: list[tuple[str, bytes]]) -> str:
-    if layout != "layered":
-        return files[0][1].decode("utf-8")
-    pairs = sorted([path, data.decode("utf-8")] for path, data in files)
-    return "layered-feature-v1\n" + json.dumps(pairs, ensure_ascii=False, separators=(",", ":"))
-
-
-def _stand_in_contracts_basis(layout: str, shared_text: str, files: list[tuple[str, bytes]]) -> str:
-    if layout != "layered":
-        return shared_text
-    pairs = sorted([path, data.decode("utf-8")] for path, data in files if path != "contracts/index.md")
-    return "layered-contracts-v1\n" + json.dumps([shared_text, pairs], ensure_ascii=False, separators=(",", ":"))
-
-
-@pytest.fixture
-def layered_helpers(monkeypatch):
-    """Layered helpers of `spec_scope`/`spec_boundary`; stand-ins apply only while they are absent."""
-    for name, stand_in in (("feature_basis_text", _stand_in_feature_basis),
-                           ("contracts_basis_text", _stand_in_contracts_basis)):
-        if not hasattr(spec_scope, name):
-            monkeypatch.setattr(spec_scope, name, stand_in, raising=False)
-    try:
-        spec_boundary.validate_scope({"mode": "focused", "base_commit": "0" * 40, "verify": {"a": "확인"},
-                                      "edits": [{"path": "spec/features/a/requirements.md", "start": 1,
-                                                 "end": 1, "issue": "확인"}]})
-    except ValueError:
-        original = spec_boundary._parse_spec_path
-
-        def parse(value):
-            fid = specs.feature_of_spec_path(value.removeprefix("spec/")) if isinstance(value, str) else None
-            return (value, fid) if fid else original(value)
-
-        monkeypatch.setattr(spec_boundary, "_parse_spec_path", parse)
 
 
 @workflow.defn(name="SpecFeatureWorkflow")
@@ -487,7 +451,7 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_layered_cycle_records_directory_basis_and_reverifies_changed_documents(
-        temporal_env, tmp_path, layered_helpers):
+        temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"], layered=True)
     requirements = "demo/spec/features/auth/requirements.md"
     token = "demo/spec/features/auth/details/token.md"

@@ -88,6 +88,8 @@ _DIRECTIVE_ID = re.compile(r"^D-[1-9][0-9]*/D[1-9][0-9]*$")
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 # Files every layered feature directory has; `details/<name>.md` is the only other allowed shape.
 _LAYERED_REQUIRED = ("index.md", "requirements.md")
+# Named in a layered refusal, so the graph words its finding for a directory and not for one file.
+_LAYERED_ALLOWED = (*_LAYERED_REQUIRED, "details/<name>.md")
 _REGULAR_GIT_MODES = ("100644", "100755")
 
 
@@ -2054,8 +2056,9 @@ async def _commit_feature_tree(
     }
 
     files, violations = await asyncio.to_thread(_inspect_work_tree, workspace / "work")
+    allowed = {"allowed_paths": list(_LAYERED_ALLOWED)}
     if violations:
-        return {**unchanged, "scope_violation": True, "violating_files": violations}
+        return {**unchanged, **allowed, "scope_violation": True, "violating_files": violations}
 
     code, status_raw, err = await _run_git(wt, "status", "--porcelain=v1", "-z", "-uall")
     if code != 0:
@@ -2072,7 +2075,7 @@ async def _commit_feature_tree(
     if scope:
         violating, detail = await _check_tree_scope(wt, project, feature, scope, files)
         if violating:
-            return _scope_violation_commit_result(head_before, feature, detail, violating)
+            return {**_scope_violation_commit_result(head_before, feature, detail, violating), **allowed}
 
     changed = await _feature_tree(wt, head_before, project, feature) != files
     if discard or not changed:
