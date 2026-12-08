@@ -1529,3 +1529,138 @@ async def test_layered_scoped_run_changes_only_admitted_lines_of_existing_files(
     assert git(repo, "rev-parse", "HEAD") == base and git(repo, "status", "--porcelain") == ""
     res = await commit(repo, layered_workspace(tmp_path / "ok", admitted), node="detail", scope=plan)
     assert res["committed"] and git(repo, "diff", "--name-only", base, "HEAD").endswith("details/limits.md")
+
+
+# --- layered structure check after a writer (code-raised `gate` findings) --------------------
+
+OUTSIDE_LINK = "\n[한도](../features/search/details/limits.md)\n"
+
+
+async def structure_review(
+    tmp_path: Path, fake_hc_cls: type[Any], repo: Path, base: str, label: str, **extra: Any
+) -> tuple[dict[str, Any], str]:
+    """A review of the committed HEAD whose model verdict is `pass`."""
+    root = tmp_path / "root"
+    state = make_state(repo, workflow_id=f"wf-structure-{label}", base_commit=base, **extra)
+    round_num = int(state["reviews"]) + 1
+    hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                     on_send=responder(root, state, "feature_review", review_result(), round_num=round_num))
+    out = await nodes.run_feature_review(state, hc=hc, root=root)
+    return out, prompt_of(root, state, "feature_review", round_num)
+
+
+@pytest.mark.asyncio
+async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    base = git(repo, "rev-parse", "HEAD")
+    broken = {**TREE, "details/extra.md": "# 추가\n"}
+    assert (await commit(repo, layered_workspace(tmp_path, broken), node="detail"))["committed"]
+
+    state = make_state(repo, base_commit=base)
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
+                     on_send=responder(root, state, "find_fix", FIND_RESULT))
+    await nodes.run_feature_find_fix(state, hc=hc, root=root)
+    prompt = prompt_of(root, state, "find_fix", 1)
+    expected = "Structure check: work/details/extra.md: not reachable from spec/index.md"
+    assert "## Structure check failures" in prompt and expected in prompt
+    assert "report each as a `high` issue" in prompt
+    ws = nodes.node_workspace(state["workflow_id"], "find_fix", 1, root=root)
+    assert expected in (ws.root / "ctx" / "findings.json").read_text(encoding="utf-8")
+
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "first")
+    assert out["verdict"] == "fail" and out["verified_commit"] == ""
+    assert out["findings"] == [{"severity": "high", "requirement": "none", "kind": "gate", "text": expected}]
+    assert out["node_log"][-1]["verdict"] == "fail" and "구조 검사" in out["summary"]
+
+    # A later review does not ask the model to verify what code checks itself.
+    again, prompt = await structure_review(
+        tmp_path, fake_hc_cls, repo, base, "again", reviews=1, findings=out["findings"])
+    assert expected not in prompt and again["verdict"] == "fail" and again["findings"] == out["findings"]
+
+    linked = {**broken, "requirements.md": TREE["requirements.md"] + "\n[추가](details/extra.md)\n"}
+    assert (await commit(repo, layered_workspace(tmp_path / "2", linked), node="fix"))["committed"]
+    fixed, _ = await structure_review(
+        tmp_path, fake_hc_cls, repo, base, "fixed", reviews=1, findings=out["findings"])
+    assert fixed["verdict"] == "pass" and fixed["findings"] == []
+    assert fixed["verified_commit"] == git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.asyncio
+async def test_renamed_linked_details_file_is_reported_inside_and_outside_the_feature(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    history = repo / PROJECT / "spec" / "background" / "history.md"
+    history.write_text(LAYERED_DOCS["background/history.md"] + OUTSIDE_LINK, encoding="utf-8")
+    git(repo, "commit", "-am", "outline link")
+    base = git(repo, "rev-parse", "HEAD")
+    renamed = {name: text for name, text in TREE.items() if name != "details/limits.md"}
+    renamed["details/max.md"] = TREE["details/limits.md"]
+
+    # The feature's own link still names the old file.
+    assert (await commit(repo, layered_workspace(tmp_path, renamed), node="detail"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "stale-link")
+    texts = [item["text"] for item in out["findings"]]
+    assert out["verdict"] == "fail" and {item["kind"] for item in out["findings"]} == {"gate"}
+    assert any(text.startswith("Structure check: work/requirements.md:") and "broken link: details/limits.md" in text
+               for text in texts), texts
+    assert any("work/details/max.md: not reachable" in text for text in texts), texts
+
+    # Relinked inside the feature, the Outline-owned link alone stays broken and still counts.
+    renamed["requirements.md"] = TREE["requirements.md"].replace("details/limits.md", "details/max.md")
+    assert (await commit(repo, layered_workspace(tmp_path / "2", renamed), node="fix"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "outside-link")
+    [finding] = out["findings"]
+    assert out["verdict"] == "fail" and out["verified_commit"] == ""
+    assert "spec/background/history.md:" in finding["text"] and "details/limits.md" in finding["text"]
+    assert "outside your feature" in finding["text"]
+
+
+@pytest.mark.asyncio
+async def test_structure_failures_the_base_tree_already_has_are_not_the_features(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    requirements = repo / PROJECT / "spec" / "features" / FID / "requirements.md"
+    old = TREE["requirements.md"] + "\n[없음](details/gone.md)\n"
+    requirements.write_text(old, encoding="utf-8")
+    git(repo, "commit", "-am", "already broken")
+    base = git(repo, "rev-parse", "HEAD")
+    assert specs.outline_check(repo / PROJECT)
+
+    shifted = {**TREE, "requirements.md": old.replace("\n", "\n\n새 줄.\n", 1)}  # moves the broken link down
+    assert (await commit(repo, layered_workspace(tmp_path, shifted), node="detail"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "shifted")
+    assert out["verdict"] == "pass" and out["findings"] == []
+
+    # A second copy of the same broken link is new.
+    doubled = {**shifted, "requirements.md": shifted["requirements.md"] + "\n[또](details/gone.md)\n"}
+    assert (await commit(repo, layered_workspace(tmp_path / "2", doubled), node="fix"))["committed"]
+    out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "doubled")
+    assert out["verdict"] == "fail" and len(out["findings"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stale_overview_is_advisory_in_feature_review_and_find_fix_prompts(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    _, review = await structure_review(
+        tmp_path, fake_hc_cls, repo, git(repo, "rev-parse", "HEAD"), "advisory")
+    state = make_state(repo)
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
+                     on_send=responder(root, state, "find_fix", FIND_RESULT))
+    await nodes.run_feature_find_fix(state, hc=hc, root=root)
+    find = prompt_of(root, state, "find_fix", 1)
+
+    for prompt in (review, find):
+        assert "Whether `index.md` still matches the requirements is advisory too" in prompt
+        assert "check that `index.md` matches the requirements" not in prompt
+    assert "report a stale overview only as a non-blocking `low` note" in review
+    assert "do not count it as a contradiction" in review
+    assert "a stale overview is no `high` or `medium` issue and not a contradiction" in find
+    assert "## Structure check failures" not in find
