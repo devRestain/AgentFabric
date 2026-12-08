@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import pytest
 
-from productforge.spec_boundary import check_text_scope, validate_scope
+from productforge.spec_boundary import _parse_spec_path, check_text_scope, validate_scope
 
 BASE = "a1b2c3d4e5f6" * 3 + "1234"
 
@@ -440,3 +440,108 @@ def test_check_text_scope_rejects_malformed_or_mixed_path_edits() -> None:
         )
     with pytest.raises(ValueError):
         check_text_scope(b"a\n", "a\n", [])  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- layered layout
+
+
+@pytest.mark.parametrize(
+    "shared_path",
+    [
+        "spec/index.md",
+        "spec/map.md",
+        "spec/choices.md",
+        "spec/ontology.md",
+        "spec/contracts/index.md",
+        "spec/contracts/auth-rules.md",
+        "spec/background/sources.md",
+        "spec/background/flow-v2.md",
+    ],
+)
+def test_validate_scope_accepts_layered_shared_paths_in_focused_and_rejects_in_micro(
+    shared_path: str,
+) -> None:
+    assert _parse_spec_path(shared_path) == (shared_path, None)
+    focused = validate_scope(_scope(mode="focused", edits=[_edit(path=shared_path)], verify={}))
+    assert focused["edits"][0]["path"] == shared_path
+    with pytest.raises(ValueError, match="micro scope cannot edit shared"):
+        validate_scope(_scope(mode="micro", edits=[_edit(path=shared_path)], verify={"auth": "recheck"}))
+
+
+@pytest.mark.parametrize(
+    ("feature_path", "expected_fid"),
+    [
+        ("spec/features/auth/index.md", "auth"),
+        ("spec/features/auth/requirements.md", "auth"),
+        ("spec/features/auth/details/limits.md", "auth"),
+        ("spec/features/save-note/details/edge-cases.md", "save-note"),
+    ],
+)
+def test_validate_scope_accepts_layered_feature_paths_and_maps_fid(
+    feature_path: str, expected_fid: str
+) -> None:
+    assert _parse_spec_path(feature_path) == (feature_path, expected_fid)
+    res = validate_scope(
+        _scope(
+            mode="micro",
+            edits=[_edit(path=feature_path, start=1, end=2)],
+            verify={expected_fid: "check layered"},
+        )
+    )
+    assert res["edits"][0]["path"] == feature_path
+    assert res["verify"] == {expected_fid: "check layered"}
+
+
+def test_validate_scope_layered_multi_file_same_feature_in_micro_and_unverified_rejected() -> None:
+    edits = [
+        _edit(path="spec/features/auth/index.md", start=1, end=2, issue="update overview"),
+        _edit(path="spec/features/auth/requirements.md", start=3, end=4, issue="fix ac"),
+        _edit(path="spec/features/auth/details/limits.md", start=2, end=3, issue="fix limit"),
+    ]
+    res = validate_scope(_scope(mode="micro", edits=edits, verify={"auth": "all auth files"}))
+    assert [e["path"] for e in res["edits"]] == [e["path"] for e in edits]
+
+    with pytest.raises(ValueError, match="missing auth"):
+        validate_scope(_scope(mode="focused", edits=[edits[2]], verify={}))
+
+    with pytest.raises(ValueError, match="exactly one feature"):
+        validate_scope(
+            _scope(
+                mode="micro",
+                edits=[
+                    _edit(path="spec/features/auth/details/limits.md"),
+                    _edit(path="spec/features/export/requirements.md"),
+                ],
+                verify={"auth": "a", "export": "b"},
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_layered_path",
+    [
+        "spec/features/auth/",
+        "spec/features/auth/other.md",
+        "spec/features/auth/details/.md",
+        "spec/features/auth/details/Bad.md",
+        "spec/features/auth/details/sub/file.md",
+        "spec/contracts/.md",
+        "spec/contracts/Bad.md",
+        "spec/contracts/sub/rule.md",
+        "spec/background/.md",
+        "spec/background/sub/note.md",
+        "spec/map.md\n",
+        "spec/choices.md/",
+    ],
+)
+def test_validate_scope_rejects_disallowed_layered_paths(bad_layered_path: str) -> None:
+    with pytest.raises(ValueError):
+        validate_scope(_scope(edits=[_edit(path=bad_layered_path)], verify={"auth": "r"}))
+
+
+def test_check_text_scope_works_on_layered_paths() -> None:
+    before = "# 한도\n\n최대 10개\n"
+    edits = [_edit(path="spec/features/auth/details/limits.md", start=3, end=3)]
+    check_text_scope(before, "# 한도\n\n최대 20개\n", edits)
+    with pytest.raises(ValueError):
+        check_text_scope(before, "# 바뀜\n\n최대 20개\n", edits)

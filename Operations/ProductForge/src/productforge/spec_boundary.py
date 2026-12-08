@@ -6,12 +6,20 @@ from collections.abc import Mapping
 import re
 from typing import Any
 
+from productforge import specs
+
 ALLOWED_MODES = frozenset({"focused", "micro"})
 SHARED_SPEC_PATHS = frozenset({"spec/index.md", "spec/contracts.md", "spec/ontology.md"})
 FEATURE_PATH_PREFIX = "spec/features/"
 FEATURE_PATH_SUFFIX = ".md"
 
-FEATURE_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
+_FEATURE_ID_PATTERN = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID_PATTERN}\Z")
+_ALLOWED_SPEC_REL_RE = re.compile(
+    rf"(?:index|contracts|ontology|map|choices)\.md|"
+    rf"(?:contracts|background)/{_FEATURE_ID_PATTERN}\.md|"
+    rf"features/{_FEATURE_ID_PATTERN}(?:\.md|/(?:index|requirements|details/{_FEATURE_ID_PATTERN})\.md)"
+)
 COMMIT_RE = re.compile(r"\A[0-9a-fA-F]{40}\Z")
 
 _SCOPE_KEYS = frozenset({"mode", "base_commit", "edits", "verify"})
@@ -56,15 +64,16 @@ def _parse_spec_path(value: Any) -> tuple[str, str | None]:
     """Validate an exact project-relative spec Markdown path and extract feature id if any."""
     if not isinstance(value, str):
         raise ValueError(f"edit.path must be a string: {value!r}")
-    if value in SHARED_SPEC_PATHS:
-        return value, None
-    if value.startswith(FEATURE_PATH_PREFIX) and value.endswith(FEATURE_PATH_SUFFIX):
-        fid = value[len(FEATURE_PATH_PREFIX) : -len(FEATURE_PATH_SUFFIX)]
-        if FEATURE_ID_RE.fullmatch(fid):
-            return value, fid
+    if value.startswith("spec/"):
+        rel = value[len("spec/") :]
+        if _ALLOWED_SPEC_REL_RE.fullmatch(rel):
+            return value, specs.feature_of_spec_path(rel)
     raise ValueError(
         "edit.path must be spec/index.md, spec/contracts.md, spec/ontology.md, "
-        f"or spec/features/<fid>.md: {value!r}"
+        "spec/features/<fid>.md, or a layered spec path "
+        "(spec/map.md, spec/choices.md, spec/contracts/<name>.md, "
+        "spec/background/<name>.md, spec/features/<fid>/index.md, "
+        f"spec/features/<fid>/requirements.md, spec/features/<fid>/details/<name>.md): {value!r}"
     )
 
 

@@ -20,10 +20,14 @@ from temporalio.worker import Worker
 
 from productforge.models import SPEC_FEATURE_GRAPH_NAME, NotifyInput, SpecFeatureInput, SpecFeatureState
 from productforge.spec_feature_graph import (
+    _commit_feature_after_writer,
+    _effective_review_budget,
     _step,
     _steps,
     build_spec_feature_graph,
     can_enter_fix,
+    feature_scope_edits,
+    has_feature_edits,
     is_scoped,
     route_start,
     scope_mode,
@@ -544,3 +548,121 @@ def test_legacy_route_helpers_preserve_behavior_without_scope_key() -> None:
     legacy_detail = {**legacy, "run_detail": True}
     assert route_start(legacy_detail) == "detail"  # type: ignore[arg-type]
     assert _steps(legacy_detail) == 4 and _step(legacy_detail, "review") == 3  # type: ignore[arg-type]
+
+
+def test_feature_scope_edits_layered_directory_allowlist() -> None:
+    edits = [
+        {"path": f"spec/features/{FID}/index.md", "start": 1, "end": 2, "issue": "overview"},
+        {"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "req"},
+        {"path": f"spec/features/{FID}/details/limits.md", "start": 2, "end": 3, "issue": "detail"},
+        {"path": f"{PROJECT}/spec/features/{FID}/details/new-topic.md", "start": 1, "end": 1, "issue": "new"},
+        {"path": f"spec/features/{FID}-extra/index.md", "start": 1, "end": 1, "issue": "sibling"},
+        {"path": f"spec/features/{FID}.md", "start": 1, "end": 1, "issue": "flat"},
+        {"path": "spec/features/other/requirements.md", "start": 1, "end": 1, "issue": "other"},
+        {"path": f"other/spec/features/{FID}/index.md", "start": 1, "end": 1, "issue": "wrong proj"},
+        {"path": "spec/contracts/index.md", "start": 1, "end": 1, "issue": "shared"},
+        {"path": f"spec/features/{FID}/", "start": 1, "end": 1, "issue": "dir only"},
+        {"path": f"spec/features/{FID}/../other/index.md", "start": 1, "end": 1, "issue": "traversal"},
+    ]
+    scope = {"mode": "focused", "base_commit": "a" * 40, "edits": edits, "verify": {FID: "check"}}
+
+    # Layout-agnostic: accepts both layered directory edits and flat legacy/split edits,
+    # with and without the <project>/ prefix.
+    assert [e["issue"] for e in feature_scope_edits(scope, FID, PROJECT)] == [
+        "overview", "req", "detail", "new", "flat",
+    ]
+    assert [e["issue"] for e in feature_scope_edits(scope, FID)] == [
+        "overview", "req", "detail", "flat",
+    ]
+
+
+def test_layered_route_helpers_work_without_layout_plumbing() -> None:
+    detail_edit = {"path": f"spec/features/{FID}/details/limits.md", "start": 1, "end": 2, "issue": "fix"}
+    shared_edit = {"path": "spec/contracts/rules.md", "start": 1, "end": 2, "issue": "shared"}
+
+    state_layered: dict[str, Any] = {
+        "project": PROJECT,
+        "feature": FID,
+        "run_detail": True,
+        "review_budget": 4,
+        "scope": {
+            "mode": "focused",
+            "base_commit": "a" * 40,
+            "edits": [detail_edit],
+            "verify": {FID: "recheck"},
+        },
+    }
+    assert has_feature_edits(state_layered) is True
+    assert can_enter_fix(state_layered) is True
+    assert route_start(state_layered) == "detail"  # type: ignore[arg-type]
+    assert _steps(state_layered) == 3 and _step(state_layered, "feature_detail") == 1  # type: ignore[arg-type]
+    assert _effective_review_budget(state_layered) == 4
+
+    # Micro scope still disallows fix and caps budget at 1 even with layered feature edits.
+    state_micro = {**state_layered, "scope": {**state_layered["scope"], "mode": "micro"}}
+    assert has_feature_edits(state_micro) is True
+    assert can_enter_fix(state_micro) is False
+    assert _effective_review_budget(state_micro) == 1
+
+    # Shared-only edit in layered focused scope routes straight to review.
+    state_review_only = {
+        **state_layered,
+        "scope": {"mode": "focused", "base_commit": "a" * 40, "edits": [shared_edit], "verify": {FID: "impact"}},
+    }
+    assert has_feature_edits(state_review_only) is False
+    assert can_enter_fix(state_review_only) is False
+    assert route_start(state_review_only) == "review"  # type: ignore[arg-type]
+    assert _steps(state_review_only) == 2 and _effective_review_budget(state_review_only) == 1  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_commit_feature_after_writer_layered_scope_violation_message(monkeypatch) -> None:
+    from productforge import spec_feature_graph as sfg
+
+    async def fake_execute_activity(name, arg, **kwargs):
+        return {
+            "scope_violation": True,
+            "violating_files": ["other.md"],
+            "allowed_paths": ["index.md", "requirements.md", "details/<name>.md"],
+        }
+
+    monkeypatch.setattr(sfg.workflow, "execute_activity", fake_execute_activity)
+    base_state: dict[str, Any] = {
+        "worktree": "/tmp/wt",
+        "project": PROJECT,
+        "feature": FID,
+        "cycle": 1,
+        "reviews": 0,
+        "workspace": "/tmp/ws",
+        "findings": [],
+        "commit": "a" * 40,
+    }
+    out = await _commit_feature_after_writer(base_state, "detail", 0)  # type: ignore[arg-type]
+    assert out["status"] == "scope_violation"
+    msg = out["findings"][-1]["text"]
+    assert "index.md, requirements.md, details/<name>.md" in msg
+    assert f"work/{FID}.md" not in msg
+
+    async def fake_detail_violation(name, arg, **kwargs):
+        return {
+            "scope_violation": True,
+            "violating_files": ["index.md"],
+            "violation_detail": "out of span",
+        }
+
+    monkeypatch.setattr(sfg.workflow, "execute_activity", fake_detail_violation)
+    scoped_layered_state = {
+        **base_state,
+        "scope": {
+            "mode": "focused",
+            "base_commit": "a" * 40,
+            "edits": [{"path": f"spec/features/{FID}/index.md", "start": 1, "end": 2, "issue": "edit"}],
+            "verify": {FID: "check"},
+        },
+    }
+    out_detail = await _commit_feature_after_writer(scoped_layered_state, "fix", 1)  # type: ignore[arg-type]
+    assert "index.md, requirements.md, details/<name>.md" in out_detail["findings"][-1]["text"]
+    assert "out of span" in out_detail["findings"][-1]["text"]
+
+    out_legacy = await _commit_feature_after_writer(base_state, "fix", 1)  # type: ignore[arg-type]
+    assert f"work/{FID}.md" in out_legacy["findings"][-1]["text"]
