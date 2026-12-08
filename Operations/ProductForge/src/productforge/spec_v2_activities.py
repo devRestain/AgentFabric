@@ -1065,6 +1065,8 @@ def _last_evidence_requests(project_dir: Path) -> str:
 
 # --- Outline layout target and the deterministic migration ---
 
+_MIGRATION_WORKFLOW_PREFIX = "Outline-Workflow: "
+
 
 def _migration_subject(project: str) -> str:
     return f"spec({project}): migrate layout to layered"
@@ -1086,6 +1088,43 @@ def _history_range(base: str, after: str) -> tuple[str, ...]:
     return ("--ancestry-path", f"{after}..{base}") if after else (base,)
 
 
+async def _migration_commit_files(
+    worktree: Path, project: str, commit: str, *, owner_line: str = "",
+) -> list[str]:
+    """Return changed paths only for a commit shaped like the deterministic migration."""
+    code, raw, err = await _run_git(worktree, "log", "-1", "--format=%P%x00%s%x00%b", commit, "--")
+    if code:
+        raise RuntimeError(f"git log {commit} failed in {worktree}: {_decode(err)}")
+    parents, title, body = raw.decode("utf-8", errors="replace").split("\x00", 2)
+    if title != _migration_subject(project) or len(parents.split()) != 1:
+        return []
+    if not any(
+        line.startswith(_MIGRATION_WORKFLOW_PREFIX)
+        and line.removeprefix(_MIGRATION_WORKFLOW_PREFIX).strip()
+        and (not owner_line or line == owner_line)
+        for line in body.split("\n")
+    ):
+        return []
+
+    code, raw, err = await _run_git(
+        worktree, "diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--ignore-submodules=none",
+        "--name-only", parents, commit, "--",
+    )
+    if code:
+        raise RuntimeError(f"git diff-tree {commit} failed in {worktree}: {_decode(err)}")
+    files = [path.decode("utf-8", errors="surrogateescape") for path in raw.split(b"\x00") if path]
+    if not files or not all(path.startswith(f"{project}/spec/") for path in files):
+        return []
+
+    layout = _load_specs_module().spec_layout_from_names
+    before = await _spec_names_at(worktree, project, parents)
+    if "index.md" not in before or layout(before) not in ("legacy", "split"):
+        return []
+    if layout(await _spec_names_at(worktree, project, commit)) != "layered":
+        return []
+    return sorted(files)
+
+
 async def _latest_migration_commit(
     worktree: Path, project: str, base: str, *, after: str = ""
 ) -> str:
@@ -1093,13 +1132,12 @@ async def _latest_migration_commit(
     subject = _migration_subject(project)
     code, raw, err = await _run_git(
         worktree, "log", "--topo-order", "--fixed-strings", f"--grep={subject}",
-        "--format=%H%x09%s", *_history_range(base, after), "--",
+        "--format=%H", *_history_range(base, after), "--",
     )
     if code:
         raise RuntimeError(f"git log {base} failed in {worktree}: {_decode(err)}")
-    for line in _decode(raw).splitlines():
-        sha, _, title = line.partition("\t")
-        if title == subject:
+    for sha in _decode(raw).splitlines():
+        if await _migration_commit_files(worktree, project, sha):
             return sha
     return ""
 
@@ -1489,20 +1527,10 @@ async def migrate_outline_layout(
     resolved_root = repo_root() if root is None else root
     specs = _load_specs_module()
     subject = _migration_subject(project)
-    owner_line = f"Outline-Workflow: {params.workflow_id}"
+    owner_line = f"{_MIGRATION_WORKFLOW_PREFIX}{params.workflow_id}"
 
     head = await head_commit(worktree)
-    code, message, err = await _run_git(worktree, "log", "-1", "--format=%B", head)
-    if code:
-        raise RuntimeError(f"git log {head} failed in {worktree}: {_decode(err)}")
-    lines = _decode(message).splitlines()
-    if lines and lines[0] == subject and owner_line in lines:
-        code, raw, err = await _run_git(
-            worktree, "diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--name-only", head
-        )
-        if code:
-            raise RuntimeError(f"git diff-tree {head} failed in {worktree}: {_decode(err)}")
-        files = sorted(token.decode("utf-8") for token in raw.split(b"\x00") if token)
+    if files := await _migration_commit_files(worktree, project, head, owner_line=owner_line):
         return {"commit": head, "files": files}
 
     if await merge_head(worktree) is not None:
