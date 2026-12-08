@@ -21,8 +21,11 @@ Resolve the canonical live AgentFabric root (`R`) without a root override:
 PY="$R/Runtimes/productforge/.venv/bin/python"
 ```
 
-Inspect `<project>/` in `$PW`: `brief.md`, `spec/index.md`, `spec/contracts.md`
-(if split), `spec/ontology.md`, `spec/features/`, `directions/`, `cycles/`, `questions/`, `decisions/`, and
+Inspect `<project>/` in `$PW`: `brief.md`, `spec/index.md`, layered files if
+`spec/map.md` exists (`spec/map.md`, `spec/choices.md`, `spec/contracts/`,
+`spec/background/`), else `spec/contracts.md` (if split), `spec/ontology.md`,
+`spec/features/` (`features/<fid>/` in layered; `features/<fid>.md` in
+legacy/split), `directions/`, `cycles/`, `questions/`, `decisions/`, and
 `STATUS.md` (generated summary only, never proof of approval or readiness).
 Through `spec-git`, verify the configured remote is `devRestain/SpecHub` and
 observe the current spec PR (including `isDraft`):
@@ -122,8 +125,9 @@ Rules:
   auto-continuation); only legacy/full runs auto-continue on `decision:
   continue`.
 - Full mode (`scope` omitted) requires explicit owner authorization and clear
-  notice (first outline/first Detail of a new/undetailed project, or structural
-  additions/full redesigns).
+  notice (first outline/first Detail of a new/undetailed project, structural
+  additions/full redesigns, or layered layout migration via
+  `layout_migration: "layered"` and its post-migration full Detail cycle).
 - Stop immediately if a required skill, module, or registered workflow is
   missing; never emulate loops or provider nodes.
 
@@ -165,7 +169,7 @@ Use the confirmed `change_level` to choose the next action.
 |---|---|---|
 | `none` | Existing ACs already define the wanted behavior (bug), or observable behavior is unchanged (refactor/deps) | No spec work. Load `productforge-build` from approved `Specs@<sha>` citing existing ACs (single-task `build_segment`, `max_parallel: 1`). |
 | `detail` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`), commit records first, pin `base_commit`, and run one bounded `SpecCycleWorkflow` (`productforge-spec`) with `features: []` and `scope` (`micro` or `focused`, `max_parallel` ≤ 4, lower for single; only review-ready scope-eligible runs call one integrated model review, else stay draft and stop). |
-| `outline` | New features, structural additions/redesign, changes to `spec/contracts.md` (or the legacy index section), REQ bands or `ontology.md` | Record `outline_revise` (`status: confirmed`), commit records first, pin `base_commit`, and run `SpecOutlineWorkflow` touching planned text (≥1 edit on existing files) or explicitly authorized full mode for structural additions/full changes → `OUTLINE_REVIEW` → `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (`productforge-spec`). |
+| `outline` | New features, structural additions/redesign, layered layout migration, changes to shared contracts (`spec/contracts/**`, split `spec/contracts.md`, or the legacy index section), `spec/map.md`, `spec/choices.md`, `spec/background/**`, REQ bands or `spec/ontology.md` | Record `outline_revise` (`status: confirmed`), commit records first, pin `base_commit`, and run `SpecOutlineWorkflow` touching planned text (≥1 edit on existing files) or explicitly authorized full mode (structural additions/full changes, or `layout_migration: "layered"` when explicitly requested) → `OUTLINE_REVIEW` → `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (or full Detail cycle after layered migration) (`productforge-spec`). |
 
 Confirmation is neither spec approval nor permission to merge. Any spec change
 requires fresh human GitHub approval before `BUILD` at the new pin.

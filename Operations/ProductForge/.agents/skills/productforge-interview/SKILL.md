@@ -125,13 +125,23 @@ confirming an outline-level change on an approved spec) and whenever recording
 a detail-level `adjust` direction.
 
 1. For `OUTLINE_REVIEW`, lead with a concise Korean summary of `spec/index.md`,
-   especially `## 설계 선택` (choices, alternatives, reasons, affected features).
-   Mention only changed rules from `spec/contracts.md` (or the legacy index
-   section). Read the ontology, feature files, latest cycle and directions as
-   needed to explain directive status and outline-level findings/proposals.
-   Share the draft PR link or say the result is local-only. Keep legacy layout
-   unless the owner explicitly directs migration; explain follow-on feature
-   reference edits and re-verification before recording that direction.
+   especially `spec/choices.md` (in layered; or `## 설계 선택` in `index.md` for
+   legacy/split: choices, alternatives, reasons, affected features) and
+   `spec/map.md` (when layered). Mention only changed rules from
+   `spec/contracts/index.md` / `spec/contracts/<name>.md` (or split
+   `spec/contracts.md` / the legacy index section). Read the ontology,
+   `background/` (when present), feature files (`features/<fid>/index.md`,
+   `requirements.md`, `details/` in layered; `features/<fid>.md` in
+   legacy/split), latest cycle and directions as needed to explain directive
+   status and outline-level findings/proposals. Share the draft PR link or say
+   the result is local-only. Keep existing `legacy` or `split` layout unless the
+   owner explicitly directs **layered layout migration**: before recording that
+   `outline_revise`, explain and get explicit owner authorization for the full
+   route — full-mode `SpecOutlineWorkflow` with `layout_migration: "layered"`
+   (mechanical move followed by writer L1/L2 rewrite) and, after
+   `outline_approve`, a **full Detail cycle** because every feature's
+   verification basis changes. (The `knowledgeos` project migration is the
+   owner's planned test run of this route; never claim it has run.)
 2. Allocate `N` with `productforge.specs next "$PW/$PROJECT" D` and write
    `$PW/$PROJECT/directions/D-$N.md` with flat one-line `key: value` front
    matter:
@@ -156,7 +166,7 @@ Allowed `kind` / `status` pairs and `## Directives` rules:
 |---|---|---|---|
 | `outline_revise` | `draft` \| `confirmed` \| `applied` | Required (`- D<k>: ...`) | `draft` saves an ongoing outline-review conversation across turns/pauses; `confirmed` marks owner-confirmed edits ready for `SpecOutlineWorkflow`; `applied` is set by workflow only. |
 | `outline_approve` | `confirmed` | May be empty | Recorded only on explicit owner approval words for the current outline (direction record only, never a GitHub approval). |
-| `adjust` | `queued` \| `applied` | Required (`- D<k>: ...`) | Detail-level request inside `spec/features/*.md` (no shared-contract, feature-list, REQ-band, or `ontology.md` change), or an owner cycle-budget extension after `HALTED` (the first cycle attempting the `adjust` resets the budget; never raise `cycle_budget` instead). Queued for next Detail; only the workflow marks it `applied` after all recipients pass and merge. Partial results stay queued. |
+| `adjust` | `queued` \| `applied` | Required (`- D<k>: ...`) | Detail-level request inside `spec/features/<fid>/` (layered) or `spec/features/<fid>.md` (legacy/split) (no shared-contract, feature-list, REQ-band, or `ontology.md` change), or an owner cycle-budget extension after `HALTED` (the first cycle attempting the `adjust` resets the budget; never raise `cycle_budget` instead). Queued for next Detail; only the workflow marks it `applied` after all recipients pass and merge. Partial results stay queued. |
 | `park` | `confirmed` | May be empty | Project parking (`productforge-mode` §4). |
 | `resume` | `confirmed` | May be empty | Resuming a parked project (`productforge-mode` §4). |
 
@@ -185,12 +195,14 @@ Rules:
      conversation.
    - `outline_revise` (`confirmed`) → propose `SpecOutlineWorkflow`
      (`productforge-spec`, scoped with ≥1 edit on existing files, or clearly
-     noticed full mode for first outline or structural additions/full changes).
+     noticed full mode for first outline, structural additions/full changes, or
+     explicit layered migration with `layout_migration: "layered"`).
    - `outline_approve` (`confirmed`) → hand off to `productforge-spec`
-     (first Detail of a new/undetailed project may use explicitly authorized
-     full mode; outline-revision/scoped follow-ups use their own narrow cycle
-     scope, never assuming all). Get one-line confirmation if the approval did
-     not already explicitly approve that execution.
+     (first Detail of a new/undetailed project and post-migration full Detail
+     use explicitly authorized full mode; outline-revision/scoped follow-ups
+     use their own narrow cycle scope, never assuming all). Get one-line
+     confirmation if the approval did not already explicitly approve that
+     execution.
    - `adjust` (`queued`) → propose bounded `SpecCycleWorkflow`
      (`productforge-spec`: `micro` or `focused` with `features: []`, never
      widening without owner approval).
