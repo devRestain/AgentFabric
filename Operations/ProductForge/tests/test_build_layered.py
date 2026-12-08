@@ -136,15 +136,17 @@ async def test_prepare_handles_inline_code_reference_labels_and_inline_link_coll
 
 ## REQ-101: 속도
 
-- AC-101-1: 요청 한도는 [비율]을 따른다.
+- AC-101-1: 요청 한도는 [비율]을 따르고 [result  limit]도 따른다. \\[`limits`]는 글자다.
   - Verify: 연속 요청의 비율 제한을 확인한다.
 
 [`limits`]: details/limits.md
 [비율]: details/rate.md
+[result limit]: details/result.md
 """,
     )
     write(project, "spec/features/search/details/limits.md", "# 한도\n\n최대 결과 수는 25개다.\n")
     write(project, "spec/features/search/details/rate.md", "# 비율\n\n분당 10회다.\n")
+    write(project, "spec/features/search/details/result.md", "# 결과\n\n결과 상한이다.\n")
     write(project, "spec/features/save-note/requirements.md", SAVE)
     assert specs.outline_check(project) == []
     _git(specs_repo, "init", "-q")
@@ -184,3 +186,5 @@ async def test_prepare_handles_inline_code_reference_labels_and_inline_link_coll
     assert "분당 10회" in sections["REQ-101"]
     assert "### spec/features/search/details/limits.md" not in sections["REQ-101"]
     assert "25개" not in sections["REQ-101"]
+    assert "### spec/features/search/details/result.md" in sections["REQ-101"]
+    assert "### spec/features/search/details/result.md" not in sections["REQ-100"]

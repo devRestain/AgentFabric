@@ -372,3 +372,49 @@ def test_layered_sections_ignore_inline_link_text_and_full_ref_text_as_labels():
         "### spec/features/search/details/img.md",
         "### spec/features/search/details/order.md",
     ]
+
+
+def test_layered_sections_normalize_reference_labels_like_markdown():
+    requirements = (
+        "# Search\n"
+        "## REQ-100: Spacing and case\n"
+        "- AC-100-1: [result  limit], [설명][ Sort\tORDER ], [STRASSE][] 및 [wrapped\n"
+        "  label] 참고.\n"
+        "## REQ-101: Definitions\n"
+        "Body\n\n"
+        "[result limit]: details/limit.md\n"
+        "[sort  order]: details/order.md\n"
+        "[Straße]: details/street.md\n"
+        "[Wrapped   Label]: details/wrapped.md\n"
+        "[RESULT\tLIMIT]: details/shadowed.md\n"
+    )
+    files = layered(requirements, limit="# Limit\n", order="# Order\n", street="# Street\n",
+                    wrapped="# Wrapped\n", shadowed="# Shadowed\n")
+    sections = requirement_sections(files, ["REQ-100"])
+    assert detail_headers(sections["REQ-100"]) == [
+        f"### spec/features/search/details/{name}.md"
+        for name in ("limit", "order", "street", "wrapped")
+    ]
+
+
+@pytest.mark.parametrize(("body", "linked"), [
+    (r"\[unrelated]", False),
+    (r"\[unrelated\]", False),
+    (r"[unrelated\]", False),
+    (r"\[unrelated][]", False),
+    (r"\\\[unrelated]", False),
+    (r"`code\` [unrelated]", True),
+    (r"\\[unrelated]", True),
+    (r"\![unrelated]", True),
+    (r"\[text][unrelated]", True),
+    (r"\`[unrelated]\`", True),
+])
+def test_layered_sections_honor_backslash_escapes(body, linked):
+    requirements = (
+        f"# Search\n## REQ-100: Cited\n{body}\n## REQ-101: Owner\n[unrelated]\n\n"
+        "[unrelated]: details/unrelated.md\n"
+    )
+    files = layered(requirements, unrelated="# Unrelated\n")
+    sections = requirement_sections(files, ["REQ-100"])
+    expected = ["### spec/features/search/details/unrelated.md"] if linked else []
+    assert detail_headers(sections["REQ-100"]) == expected
