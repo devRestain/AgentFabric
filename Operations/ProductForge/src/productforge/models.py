@@ -159,6 +159,23 @@ class SpecOutlineInput:
     brief: str = ""  # absolute brief source; "" means <worktree>/<project>/brief.md when present
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
+    # "layered" moves a legacy/split spec/ to the layered layout before the writer (full mode only).
+    layout_migration: str = ""
+
+
+@dataclass
+class MigrateLayoutInput:
+    """Activity input for the deterministic layout migration that precedes an Outline writer.
+
+    The writer's own inputs are included so that a bad one is refused before spec/ changes.
+    """
+
+    workflow_id: str
+    project: str
+    worktree: str
+    directions: list[str] = field(default_factory=list)
+    brief: str = ""
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

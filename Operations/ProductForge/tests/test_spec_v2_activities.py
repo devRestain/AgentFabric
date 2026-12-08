@@ -11,12 +11,14 @@ from typing import Any
 import pytest
 from temporalio.common import RetryPolicy
 
-from productforge.config import results_dir
+from productforge import spec_v2_activities as v2act
+from productforge import specs
+from productforge.config import results_dir, run_dir
 from productforge.executors import command_for
 from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
 from productforge.graph import NODE_ACTIVITY_METADATA
-from productforge.models import SpecFeatureState
+from productforge.models import MigrateLayoutInput, SpecFeatureState
 from productforge.spec_feature_graph import (
     EnsureFeatureWorktreeInput,
     IntegratedReviewActivityInput,
@@ -28,6 +30,7 @@ from productforge.spec_v2_activities import (
     commit_v2_spec_changes,
     ensure_feature_worktree_activity,
     feature_worktree_path,
+    migrate_outline_layout,
     run_integrated_review,
     run_outline,
     write_spec_questions_activity,
@@ -285,3 +288,103 @@ async def test_git_scope_enforcement_and_idempotent_retries(
     assert first_q == {"question_ids": ["Q-1"], "has_blocking": True}
     assert second_q == {"question_ids": ["Q-1"], "has_blocking": True}
     assert list((specs_repo / "demo" / "questions").glob("Q-*.md")) == [specs_repo / "demo" / "questions" / "Q-1.md"]
+
+
+def _migrate_and_commit(repo: Path) -> None:
+    specs.migrate_to_layered(repo / "demo")
+    _git(repo, "add", "-A", "--", "demo/spec")
+    _git(repo, "commit", "-m", "layered fixture")
+
+
+@pytest.mark.asyncio
+async def test_layered_detail_commit_scope_is_the_feature_directory(tmp_path: Path) -> None:
+    repo = _init_v2_specs_repo(tmp_path / "specs")
+    _migrate_and_commit(repo)
+    base = await head_commit(repo)
+    auth = repo / "demo" / "spec" / "features" / "auth"
+
+    async def commit_detail(number: int) -> dict[str, Any]:
+        return await commit_v2_spec_changes(
+            repo, "demo", mode="detail", node="detail", round_num=number, base_commit=base
+        )
+
+    (auth / "details").mkdir()
+    (auth / "details" / "token-rules.md").write_text("# 토큰\n", encoding="utf-8")
+    for name in ("index.md", "requirements.md"):
+        path = auth / name
+        path.write_text(path.read_text(encoding="utf-8") + "\n[토큰](details/token-rules.md)\n", encoding="utf-8")
+    created = await commit_detail(1)
+    assert created["committed"] is True and created["changed_features"] == ["auth"]
+    assert created["files"] == [
+        f"demo/spec/features/auth/{name}" for name in ("details/token-rules.md", "index.md", "requirements.md")
+    ]
+    (auth / "details" / "token-rules.md").rename(auth / "details" / "token.md")
+    renamed = await commit_detail(2)
+    assert renamed["committed"] is True
+    assert _git(repo, "status", "--porcelain") == ""
+
+    for rel in (
+        "spec/index.md", "spec/map.md", "spec/choices.md", "spec/contracts/index.md",
+        "spec/features/auth.md", "spec/features/auth/notes.md", "spec/features/auth/details/deep/x.md",
+        "spec/features/auth/details/Bad_Name.md",
+    ):
+        path = repo / "demo" / rel
+        original = path.read_bytes() if path.exists() else None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# 범위 밖\n", encoding="utf-8")
+        with pytest.raises(RuntimeError, match="features/<fid>/"):
+            await commit_detail(3)
+        if original is None:
+            path.unlink()
+        else:
+            path.write_bytes(original)
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
+async def test_layout_migration_activity_retries_adopt_or_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_v2_specs_repo(tmp_path / "specs")
+    root = tmp_path / "repo"
+    start = await head_commit(repo)
+    params = MigrateLayoutInput("wf-migrate", "demo", str(repo), directions=["D-1"])
+    real = specs.migrate_to_layered
+    marker = run_dir("wf-migrate", root=root) / "layout-migration.head"
+
+    def partial(project_dir: Path) -> list[str]:
+        (project_dir / "spec" / "map.md").write_text("# 절반\n", encoding="utf-8")
+        (project_dir / "spec" / "features" / "auth.md").unlink()
+        (project_dir / "spec" / "features" / "auth").mkdir()
+        (project_dir / "spec" / "features" / "auth" / "requirements.md").write_text("# 절반\n", encoding="utf-8")
+        raise OSError("disk full")
+
+    # 1. A write that fails inside one try leaves HEAD's spec/ behind.
+    monkeypatch.setattr(specs, "migrate_to_layered", partial)
+    with pytest.raises(OSError, match="disk full"):
+        await migrate_outline_layout(params, root=root)
+    assert await head_commit(repo) == start and _git(repo, "status", "--porcelain") == ""
+    monkeypatch.setattr(specs, "migrate_to_layered", real)
+
+    # 2. A worker that died mid-write: only a later try of the same run may discard the leftovers.
+    (repo / "demo" / "spec" / "map.md").write_text("# 절반\n", encoding="utf-8")
+    (repo / "demo" / "spec" / "index.md").write_text("# 절반\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="uncommitted changes"):
+        await migrate_outline_layout(params, root=root)
+    monkeypatch.setattr(v2act, "_attempt", lambda: 2)
+    with pytest.raises(ValueError, match="uncommitted changes"):
+        await migrate_outline_layout(params, root=root)  # no marker: not this run's leftovers
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(start, encoding="utf-8")
+    first = await migrate_outline_layout(params, root=root)
+    assert first["commit"] == await head_commit(repo) != start and not marker.exists()
+    assert specs.spec_layout(repo / "demo") == "layered" and specs.outline_check(repo / "demo") == []
+    assert _git(repo, "log", "-1", "--format=%s") == "spec(demo): migrate layout to layered"
+    assert _git(repo, "status", "--porcelain") == ""
+
+    # 3. A retry after the commit adopts it instead of refusing the now-layered project.
+    assert await migrate_outline_layout(params, root=root) == first
+    with pytest.raises(ValueError, match="already layered"):
+        await migrate_outline_layout(
+            MigrateLayoutInput("wf-other", "demo", str(repo), directions=["D-1"]), root=root
+        )
