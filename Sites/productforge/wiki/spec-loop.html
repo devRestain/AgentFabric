@@ -99,9 +99,18 @@ micro:     단일 기능 편집(1회)      → 읽기 전용 검토(1회) + 구�
 <h2 id="기록-다음-주기-승인">기록, 다음 주기, 승인<a class="anchor" href="#기록-다음-주기-승인" aria-label="이 제목 링크">#</a></h2>
 <p><code>cycles/C-&lt;n&gt;.md</code>에는 범위와 이유, 넘어온 지적, 기능별 판정·검토 모드·커밋, 병합 결과, 통합 검토와 제출 조건, 계속·수렴·중단 결정을 남깁니다. <code>final_commit</code>은 기능 병합을 마친 커밋이며, 이 값이 없는 옛 기록은 기록 파일을 처음 추가한 Git 커밋을 비교 기준으로 씁니다. 차단 질문은 제출 조건 검사 전에 질문 파일로 남깁니다. 계속하거나 멈추는 규칙은 <a class="wikilink" href="flow.html">모드와 흐름</a>에 있습니다.</p>
 <p><a class="repo" href="../source/src/productforge/status.py.html">자동 생성 <code>STATUS.md</code></a>는 단계, 승인, 기능별 검증, 열린 질문, 조정, PR, 재개 지점을 보여 주는 요약이며 판단 근거가 아닙니다. 명세 지문은 <code>spec/</code>만으로 계산하므로 기록이나 <code>STATUS.md</code>만 새로 커밋해도 무효가 되지 않습니다. 첫 개요 때 초안 PR을 열고 매 라운드와 주기마다 갱신합니다. 수렴한 명세 지문과 현재 내용이 같고 브랜치와 PR이 일치할 때만 검토 대기로 바꾸며, 승인·병합은 사람만 합니다(<code>spec-git</code> skill).</p>
+<h2 id="선택적-읽기-전용-영향-보고서-specs-impact">선택적 읽기 전용 영향 보고서 (<code>specs impact</code>)<a class="anchor" href="#선택적-읽기-전용-영향-보고서-specs-impact" aria-label="이 제목 링크">#</a></h2>
+<p>두 시점의 명세 사이에서 어떤 수용 기준(<code>AC</code>)이 영향을 받았는지 읽기 전용으로 살펴보는 <code>python -m productforge.specs impact</code> 도구가 소스에 구현되어 있습니다(<a class="repo" href="../source/SPEC.md.html#optional-read-only-impact-graph">영향 그래프 계약</a>, <a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>). 기존 명세 마크다운과 주석이 없는 옛 프로젝트는 그대로 유효하며, 별도 그래프 파일을 관리하거나 명세를 고칠 때마다 다시 만들지 않습니다.</p>
+<ul>
+<li><strong>기존 온톨로지·계약·AC 옆의 선택 선언:</strong> 기존의 <code>REQ</code>·<code>AC</code>·<code>Verify</code> 문법으로 알 수 없는 관계만 소유 본문 바로 옆에 작은 <code>toml spec-graph</code> 코드 블록으로 덧붙입니다. <code>ontology.md</code>의 <code>## 용어</code>·<code>## 관계</code> 아래 <code>###</code> 절에는 <code>TERM-...</code> ID와 도메인 관계(<code>is_a</code>, <code>distinct_from</code>, <code>derived_from</code>)를, <code>## 공유 계약</code> 아래 <code>###</code> 절에는 <code>RULE-...</code> ID를 선언합니다(온톨로지와 공유 계약의 소유권은 그대로 개요에 있습니다). <code>AC</code>의 <code>Verify</code> 아래에는 <code>depends_on</code>, <code>source_files</code>, <code>source_symbols</code>, <code>inputs_complete = true</code>로 검증 입력을 적을 수 있습니다.</li>
+<li><strong>가벼운 일상 수정:</strong> 보통의 <code>AC</code>나 <code>Verify</code> 문구를 고칠 때는 선언을 손댈 필요가 없습니다. 입력을 빠뜨리거나 확인하지 않은 상태도 허용되며, <code>inputs_complete = true</code>는 나열한 입력과 그 의존성이 해당 기준을 모두 덮는다는 작성자의 명시적 주장일 뿐 통과 표시가 아니므로 <code>unknown</code>을 피하려고 억지로 적지 않습니다.</li>
+<li><strong>정확한 Git 커밋 비교:</strong> <code>python -m productforge.specs impact &lt;specs-repo&gt; &lt;project&gt; &lt;old-spec-sha&gt; &lt;new-spec-sha&gt;</code>처럼 작업 폴더가 아니라 정확한 40자리 커밋 ID 두 개를 비교합니다. 소스 입력을 선언했다면 <code>--source-repo</code>, <code>--source-base</code>, <code>--source-head</code>도 정확한 커밋으로 함께 넘깁니다.</li>
+<li><strong>판정 구분:</strong> 보고서는 이전·이후 관계를 함께 비교해 <code>reverify</code>(영향 경로가 확인된 변경 대상), <code>reuse_candidate</code>(두 버전 모두 입력과 범위 선언이 그대로인 재사용 후보), <code>unknown</code>(해석할 수 없는 소스, 불완전한 입력 범위, <code>spec/</code> 안의 비구조 파일 변경 등 판단 불가), <code>removed</code>(제거됨)로 나눕니다. <code>unknown</code>은 절대 통과로 보지 않습니다.</li>
+<li><strong>게이트·자동 검증 변경 없음:</strong> 이 도구는 읽기 전용 보고서만 출력합니다. 기존 <code>specs check</code>나 제출 조건 검사를 바꾸지 않고, 이전 통과 기록을 읽거나 승격하지 않으며, 작업을 승인하거나 검증 워크플로를 자동으로 실행하지 않습니다.</li>
+</ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>bd039d93f760bd54</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>cb4c0c46aa5950cc</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>
