@@ -29,6 +29,7 @@ from productforge.git_ops import (
     resolve_commit,
 )
 from productforge.hc_client import HcClient, run_interactive_node
+from productforge.models import MigrateLayoutInput
 from productforge.schemas import _validate_writer_files, schema_json
 from productforge.spec_feature_graph import (
     CommitV2RecordsInput,
@@ -53,12 +54,23 @@ _KOREAN_SUMMARY_RULE = (
     "for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs."
 )
 
+# Layout-neutral: Outline, integrated review and the feature nodes of every layout share it, and
+# each of those prompts names its own layout's paths.
 _KOREAN_SPEC_RULE = (
-    "Write all specification prose (`spec/index.md`, `spec/contracts.md`, `spec/ontology.md`, `spec/features/*.md`) "
+    "Write all specification prose (every Markdown document of `spec/`, or your working copy of it) "
     "in plain, friendly, easy-to-read Korean (한국어), keeping technical terms and proper nouns "
-    "in their original form (with Korean definitions in `spec/ontology.md`). "
+    "in their original form (with Korean definitions in the ontology). "
     "Keep gate markers in their exact form with Korean content: "
     "`## REQ-<n>: <제목>`, `- AC-<n>-<m>: <기준>`, `  - Verify: <검증 방법>`."
+)
+
+# The first sentence is the shared reviewer line of the layered layout; the rest says where a
+# note can go, because every integrated finding stops or reopens the cycle.
+_LAYERED_REVIEW_RULE = (
+    "In layered features, check that AC text stays one behavior per AC with concrete facts in "
+    "details/, and that index.md matches the requirements; readability of L1/L2 is advisory: "
+    "report it only as a non-blocking note, never as a failing finding. Put that note in "
+    '`"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.'
 )
 
 
@@ -240,14 +252,24 @@ def _format_decisions_context(project_dir: Path) -> str:
 
 
 def _extract_feature_from_path(project: str, rel_path: str) -> str | None:
-    prefix = f"{project}/spec/features/"
-    if not rel_path.startswith(prefix) or not rel_path.endswith(".md"):
+    """Feature that owns a repo-relative path in any layout, else None."""
+    prefix = f"{project}/spec/"
+    if not rel_path.startswith(prefix):
         return None
-    rest = rel_path[len(prefix):]
-    if "/" in rest:
-        return None
-    fid = rest[:-3]
-    return fid if _FEATURE_ID_RE.fullmatch(fid) else None
+    return _load_specs_module().feature_of_spec_path(rel_path[len(prefix):])
+
+
+def _is_detail_edit_path(project: str, rel_path: str, layout: str) -> bool:
+    """Whether a Detail writer may create, edit or delete this repo-relative path."""
+    fid = _extract_feature_from_path(project, rel_path)
+    if fid is None:
+        return False
+    specs = _load_specs_module()
+    name = rel_path[len(f"{project}/spec/"):]
+    if name in (specs.feature_doc_path(layout, fid), specs.feature_requirements_path(layout, fid)):
+        return True
+    detail = rf"features/{fid}/details/[a-z][a-z0-9]*(-[a-z0-9]+)*\.md"
+    return layout == "layered" and re.fullmatch(detail, name) is not None
 
 
 async def _diff_changed_features(
@@ -319,7 +341,8 @@ def _group_scope_edits(
         fid = _extract_feature_from_path(project, rel_path)
         if features_only and fid is None:
             raise ValueError(
-                f"Scoped cycle edits must target feature files under spec/features/*.md, got {edit['path']!r}"
+                "Scoped cycle edits must target feature files under spec/features/*.md "
+                f"(layered: spec/features/<fid>/), got {edit['path']!r}"
             )
         by_rel.setdefault(rel_path, []).append(dict(edit))
         if fid is not None:
@@ -537,7 +560,11 @@ async def commit_v2_spec_changes(
     previous_cycle_commit: str = "",
     scope: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Verify v2 writer scope (`outline`: spec/**, `detail`: spec/features/*.md) and commit."""
+    """Verify v2 writer scope and commit.
+
+    `outline`: spec/**. `detail`: spec/features/<fid>.md, or the files of spec/features/<fid>/
+    in the layered layout.
+    """
     validate_project_id(project)
     if mode not in ("outline", "detail"):
         raise ValueError(f"Unsupported v2 spec commit mode: {mode!r}")
@@ -600,9 +627,13 @@ async def commit_v2_spec_changes(
             allowed_desc = f"{project}/spec/"
             out_of_scope = [p for p in changed_paths if not p.startswith(f"{project}/spec/")]
         else:
-            allowed_desc = f"{project}/spec/features/*.md"
+            layout = _load_specs_module().spec_layout(wt / project)
+            allowed_desc = (
+                f"{project}/spec/features/<fid>/ (index.md, requirements.md, details/<name>.md)"
+                if layout == "layered" else f"{project}/spec/features/*.md"
+            )
             out_of_scope = [
-                p for p in changed_paths if _extract_feature_from_path(project, p) is None
+                p for p in changed_paths if not _is_detail_edit_path(project, p, layout)
             ]
         if out_of_scope:
             raise RuntimeError(
@@ -831,6 +862,122 @@ _OUTLINE_AUTHORING_RULES = """### A. Length targets by reading layer (editorial 
 
 ### E. Readable Korean
 - Keep tables and lists within the targets in A. Shorten by removing out-of-layer information, not by compressing conditions and exceptions into dense noun phrases.
+- In prose you write or revise this round, use friendly full sentences with one idea each, not noun-phrase chains, slash-joined alternatives or stacked modifiers.
+"""
+
+_LAYERED_AUTHORING_RULES = """### A. Write for two readers, in layers
+The owner reads from the top and stops as soon as they understand enough; machines read
+everything by following links. Every document has one layer and one job:
+- L1 `spec/index.md` — the owner's overview. Must be readable in about three minutes.
+- L2 `spec/features/<fid>/index.md`, `spec/choices.md`, `spec/ontology.md`,
+  `spec/contracts/index.md`, `spec/background/<name>.md` — one topic each, still friendly prose.
+- L3 `spec/map.md`, `spec/features/<fid>/requirements.md` — machine contract: feature map,
+  REQ bands, REQ/AC/Verify.
+- L4 `spec/features/<fid>/details/<name>.md`, `spec/contracts/<name>.md`,
+  deeper `spec/background/<name>.md` — concrete facts: values, formats, paths, commits,
+  source evidence.
+A fact lives in the lowest layer that needs it; upper layers summarize it in plain words and
+link down. Never copy the same fact into two layers.
+
+### B. L1 `spec/index.md` (the most important document; write it last, rewrite it freely)
+- Purpose: let the owner judge the whole product at a glance and decide whether the direction
+  is right. Everything else is one click away.
+- Content, in this order, as short sections with plain Korean headings:
+  1. 한두 문단: 무엇을 만드는지, 누구를 위해, 왜 필요한지.
+  2. 무엇을 하고 무엇을 하지 않는지: 각 3–6개의 짧은 항목.
+  3. 쓰는 사람의 입장에서 본 주요 흐름: 3–5단계, 단계마다 한 문장.
+  4. 기능 묶음: 기능을 3–6개 묶음으로 나누고, 묶음마다 한두 문장과 각 기능 개요(L2)로 가는
+     링크. 기능 ID 대신 사람이 읽는 이름을 링크 글자로 쓴다.
+  5. 더 읽을거리: 설계 선택, 용어, 공유 규칙, 기계용 기능 지도로 가는 링크를 각각 한 줄 설명과 함께.
+- Target length: about 2,000–4,000 Korean characters. This is an editorial goal: when it grows,
+  move detail down a layer; never squeeze it into denser sentences.
+- FORBIDDEN in L1 (move to L3/L4 and link instead): commit hashes and versions, REQ/AC IDs and
+  REQ bands, ADR/D/Q/C record numbers, contract or section numbers, file paths and code
+  identifiers, model or tool names that are not the product's own proper nouns, numeric defaults
+  and limits, exhaustive lists, tables wider than three columns, test names, `[목표 동작]`-style
+  status markers. Proper nouns of the product and its domain are allowed.
+- Style: friendly, concrete, and abstract enough to stay true when details change. One idea per
+  sentence. Prefer full sentences with a subject and a verb over noun-phrase chains. Avoid
+  parenthetical asides, slash-joined alternatives and stacked modifiers. If a sentence needs
+  more than one comma-separated condition, split it or move the conditions down a layer.
+  Explain an unfamiliar term in a few words on first use or link to the ontology.
+
+### C. L2 overviews
+- `features/<fid>/index.md`: 3–8 short paragraphs or bullets: what the feature does for the
+  user, when it runs, what it receives and produces in plain words, what it deliberately does
+  not do, and which other features it relies on (linked by their overview). End with a link to
+  `requirements.md` and, when present, the main details documents with one line each.
+  Target 800–2,000 characters. The same FORBIDDEN list as L1 applies, except that it may name
+  other features by their readable names.
+- `choices.md`: 0–7 non-blocking writer-made choices: the choice, the alternative, a one-line
+  reason and the affected features (readable names linking to their overviews). `없음` when none.
+- `contracts/index.md`, section `## 공유 계약`: cross-feature rules only, one sentence per rule:
+  `- **<규칙 이름>**: <규칙 한 문장>. 소유: <fid>. 관련: <fid>, <fid>.` With absolute words
+  ("모든", "항상", "절대", "만"), state the exception or say the owner feature defines it. Put a
+  rule's concrete conditions, formats and examples in `contracts/<name>.md` and link it.
+- `ontology.md`: only terms used by several features or liable to misreading, one sentence each.
+- `background/<name>.md`: source documents, baseline commits, evidence priorities, detailed flows
+  and other shared context that the owner does not need for the first read. Link from L1's
+  "더 읽을거리" or from another background document.
+
+### D. L3 machine contract
+- `map.md`: the feature map table only, plus at most one sentence of explanation.
+- `features/<fid>/requirements.md`: `## REQ-<n>: <제목>` with `- AC-<n>-<m>:` and
+  `  - Verify:` lines. Each AC states one observable behavior. When an AC needs a value, format,
+  path, list or source citation, keep the AC short and link the `details/` document that holds it.
+- New or not-yet-detailed features: one intent line under each REQ, no AC bullets yet, preferably
+  at most 8 REQs.
+- Never shrink, summarize or delete existing AC/Verify. Moving text between layers keeps it
+  byte-identical or strictly more precise; it never drops a condition or exception.
+
+### E. L4 details (written by Detail; Outline creates them only when moving existing text)
+- One topic per document, named by topic (`details/<name>.md`): concrete values, formats,
+  file paths, commits, source evidence and their provenance. Precise and complete beats short here.
+
+### F. Leave implementation facts to Detail
+- Apart from required links, Outline writes no implementation paths, versions, pins, model names,
+  numeric defaults, exhaustive lists or test names unless the owner chose the exact value in the
+  brief, directions or an accepted ADR; then place the value in L3/L4, not L1/L2.
+
+### G. Final self-check before reporting (do it; it is cheap)
+Re-read L1 from top to bottom as the owner would. Remove or move down every FORBIDDEN item.
+Split every sentence that carries more than one idea. Check that every feature group links to
+its feature overviews and that "더 읽을거리" links the lower documents. Then check that no fact
+was lost: everything removed from an upper layer exists in a lower one.
+"""
+
+_LAYERED_MIGRATION_RULES = """### Layout migration (owner-confirmed)
+ProductForge already moved the files mechanically: feature files are now
+`features/<fid>/requirements.md`, the feature map is in `map.md`, shared contracts in
+`contracts/index.md`, design choices in `choices.md`, and each feature has a placeholder
+`features/<fid>/index.md`. Do not undo or redo these moves and do not edit REQ/AC/Verify text
+or `toml spec-graph` blocks.
+Your job:
+1. Rewrite `index.md` as L1 following rules A–B. The current index still holds the old
+   overview prose; move every machine-level fact it contains (commits, record numbers,
+   source priorities, status markers, detailed flows, exhaustive scope lists) into
+   `background/<name>.md` documents with friendly titles, and link them from L1. Drop nothing.
+2. Replace every placeholder `features/<fid>/index.md` with a real L2 overview (rule C),
+   written from that feature's requirements.md. Do not move text out of requirements.md;
+   splitting it into details/ is Detail's job in later cycles.
+3. Keep `contracts/index.md` sections, numbers and titles. You may move long rule bodies into
+   `contracts/<name>.md` (verbatim) and leave the one-sentence rule plus a link in place.
+4. Report every created background/contract detail file in "files".
+"""
+
+
+def _layered_format_rules(project: str) -> str:
+    """Mechanical rules of the layered layout, as `specs.outline_check` enforces them."""
+    return f"""- {_KOREAN_SPEC_RULE}
+- This project uses the `layered` layout. The only paths allowed under `{project}/spec/` are `index.md`, `map.md`, `choices.md`, `ontology.md`, `contracts/index.md`, `contracts/<name>.md`, `background/<name>.md`, `features/<fid>/index.md`, `features/<fid>/requirements.md` and `features/<fid>/details/<name>.md`. `<name>` is kebab-case like a feature ID; `contracts/`, `background/` and `details/` have no subdirectories. Never create `spec/contracts.md` or a flat `spec/features/<fid>.md`.
+- Every Markdown file starts with a `# <제목>` line, is reachable from `index.md` through relative links, and links only inside `spec/`.
+- `index.md`: link `map.md`, `choices.md`, `ontology.md`, `contracts/index.md` and every `features/<fid>/index.md`. It has no `## 기능 지도`, `## 공유 계약` or `## REQ-` heading.
+- `map.md`: exactly one `## 기능 지도` section with exactly one Markdown table with header columns `기능 | 파일 | REQ 대역 | 설명` in that exact order, one row per feature: `` | `<fid>` | [features/<fid>/index.md](features/<fid>/index.md) | REQ-<lo>..REQ-<hi> | <한 줄 설명> | ``.
+- Feature IDs match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and are unique; REQ bands are pairwise disjoint (`1 <= lo <= hi`).
+- `choices.md`: a non-empty `## 설계 선택` section. `ontology.md`: non-empty `## 용어` and `## 관계`. `contracts/index.md`: a non-empty `## 공유 계약`.
+- Every feature in the map has `features/<fid>/index.md`, which links `requirements.md`, and `features/<fid>/requirements.md`. Every `features/<fid>/` directory is in the map.
+- Each `requirements.md` has AT LEAST ONE `## REQ-<n>: <제목>` heading strictly inside the feature's REQ band; `## REQ-` headings appear in no other file.
+- Cite ADRs (`ADR-<n>`) and questions (`Q-<n>`) by ID as plain text only, and only in L3/L4 documents.
 """
 
 
@@ -847,7 +994,7 @@ def _outline_layout_rule(project_dir: Path) -> str:
             "features will need edits and re-verification.\n"
         )
     return (
-        "- Use the split layout (also for all new projects): `spec/contracts.md` must begin with "
+        "- Use the split layout: `spec/contracts.md` must begin with "
         "`# <제목>` and contain a non-empty `## 공유 계약`. Link `contracts.md` from `spec/index.md`; "
         "do not put a `## 공유 계약` section in `index.md`.\n"
     )
@@ -883,6 +1030,168 @@ def _last_evidence_requests(project_dir: Path) -> str:
     )
 
 
+# --- Outline layout target and the deterministic migration ---
+
+
+def _migration_subject(project: str) -> str:
+    return f"spec({project}): migrate layout to layered"
+
+
+async def _spec_names_at(worktree: Path, project: str, commit: str) -> list[str]:
+    """spec/-relative paths committed at `commit`."""
+    prefix = f"{project}/spec/"
+    code, raw, err = await _run_git(worktree, "ls-tree", "-r", "-z", "--name-only", commit, "--", prefix)
+    if code:
+        raise RuntimeError(f"git ls-tree {commit} failed in {worktree}: {_decode(err)}")
+    return [
+        token.decode("utf-8", errors="surrogateescape").removeprefix(prefix)
+        for token in raw.split(b"\x00") if token
+    ]
+
+
+async def _migration_unfinished(worktree: Path, project: str, base: str) -> bool:
+    """True while an overview still holds what the layout migration wrote into it."""
+    code, raw, err = await _run_git(
+        worktree, "log", "-z", "--format=%H%x09%s", base, "--", f"{project}/spec"
+    )
+    if code:
+        raise RuntimeError(f"git log {base} failed in {worktree}: {_decode(err)}")
+    entries = (
+        token.decode("utf-8", errors="replace").partition("\t")
+        for token in raw.split(b"\x00") if token
+    )
+    subject = _migration_subject(project)
+    migrated = next((sha for sha, _, text in entries if text == subject), "")
+    if not migrated:
+        return False
+    for name in await _spec_names_at(worktree, project, migrated):
+        if name == "index.md" or re.fullmatch(r"features/[^/]+/index\.md", name):
+            path = f"{project}/spec/{name}"
+            if await _blob_id(worktree, base, path) == await _blob_id(worktree, migrated, path):
+                return True
+    return False
+
+
+async def _outline_target(
+    worktree: Path, project: str, round_num: int, attempt: int
+) -> tuple[str, bool]:
+    """Layout an unscoped round writes, and whether a migration still needs its writer.
+
+    Read from the commit the round started from, so the corrective write gets the same answer
+    as the first one. A project without an established flat outline is written layered.
+    """
+    base = await resolve_commit(worktree, "HEAD")
+    if base is not None and attempt > 1:
+        _, subject, _ = await _run_git(worktree, "log", "-1", "--format=%s", base)
+        if _decode(subject) == f"spec({project}): outline r{round_num}":
+            base = await resolve_commit(worktree, f"{base}^")
+    if base is None:
+        return "layered", False
+    names = set(await _spec_names_at(worktree, project, base))
+    if "map.md" not in names:
+        index = await _git_blob(worktree, base, f"{project}/spec/index.md") or b""
+        if (
+            "contracts.md" in names
+            or any(re.fullmatch(r"features/[^/]+\.md", name) for name in names)
+            or re.search(r"^## 기능 지도\s*$", index.decode("utf-8", errors="replace"), re.MULTILINE)
+        ):
+            return _load_specs_module().spec_layout_from_names(names), False
+    return "layered", await _migration_unfinished(worktree, project, base)
+
+
+async def _restore_spec(worktree: Path, project: str) -> None:
+    """Put `<project>/spec` back to HEAD, dropping a partially written migration."""
+    spec = f"{project}/spec"
+    for args in (("reset", "-q", "HEAD"), ("checkout", "-q", "HEAD"), ("clean", "-fdq")):
+        code, out, err = await _run_git(worktree, *args, "--", spec)
+        if code:
+            raise RuntimeError(f"git {args[0]} failed in {worktree}: {_decode(err) or _decode(out)}")
+
+
+async def migrate_outline_layout(
+    params: MigrateLayoutInput, *, root: Path | None = None
+) -> dict[str, Any]:
+    """Run `specs.migrate_to_layered` in the outline worktree and commit it.
+
+    Every refusal happens before spec/ changes. A retry adopts its own commit, or restores
+    spec/ from HEAD when the earlier try stopped between writing and committing.
+    """
+    project = validate_project_id(params.project)
+    worktree = Path(params.worktree)
+    project_dir = worktree / project
+    resolved_root = repo_root() if root is None else root
+    specs = _load_specs_module()
+    subject = _migration_subject(project)
+    owner_line = f"Outline-Workflow: {params.workflow_id}"
+
+    head = await head_commit(worktree)
+    code, message, err = await _run_git(worktree, "log", "-1", "--format=%B", head)
+    if code:
+        raise RuntimeError(f"git log {head} failed in {worktree}: {_decode(err)}")
+    lines = _decode(message).splitlines()
+    if lines and lines[0] == subject and owner_line in lines:
+        code, raw, err = await _run_git(
+            worktree, "diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--name-only", head
+        )
+        if code:
+            raise RuntimeError(f"git diff-tree {head} failed in {worktree}: {_decode(err)}")
+        files = sorted(token.decode("utf-8") for token in raw.split(b"\x00") if token)
+        return {"commit": head, "files": files}
+
+    if await merge_head(worktree) is not None:
+        raise ValueError(f"Merge in progress in specs worktree {worktree}")
+    marker = state_run_dir(params.workflow_id, root=root) / "layout-migration.head"
+    if _attempt() > 1 and marker.is_file() and marker.read_text(encoding="utf-8") == head:
+        await _restore_spec(worktree, project)
+    await _require_clean(worktree)
+
+    if specs.spec_layout(project_dir) == "layered":
+        raise ValueError(
+            f"layout_migration='layered' is only for legacy or split projects: {project}/spec/ is "
+            "already layered. Run the full Outline without layout_migration."
+        )
+    if not (project_dir / "spec/index.md").is_file():
+        raise ValueError(
+            f"layout_migration='layered' needs an existing legacy or split outline, and "
+            f"{project}/spec/ has none. A new project is written layered without it."
+        )
+    if not params.directions:
+        raise ValueError(
+            "layout_migration='layered' needs the confirmed outline_revise direction that asks for it"
+        )
+    _format_directions_context(
+        project_dir, list(params.directions), expected_kind="outline_revise", expected_status="confirmed"
+    )
+    _resolve_brief_text(worktree, project, params.brief)
+    await _pinned_source(params.source, project=project, root=resolved_root)
+
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(head, encoding="utf-8")
+    try:
+        changed = await asyncio.to_thread(specs.migrate_to_layered, project_dir)
+        files = [f"{project}/spec/{name}" for name in changed]
+        for args in (("add", "-A", "--", *files), ("commit", "-m", subject, "-m", owner_line)):
+            code, out, err = await _run_git(worktree, *args)
+            if code:
+                raise RuntimeError(f"git {args[0]} failed in {worktree}: {_decode(err) or _decode(out)}")
+    except BaseException:
+        await _restore_spec(worktree, project)
+        marker.unlink(missing_ok=True)
+        raise
+    marker.unlink(missing_ok=True)
+    return {"commit": await head_commit(worktree), "files": files}
+
+
+@activity.defn(name="v2_migrate_layout")
+async def migrate_outline_layout_activity(params: MigrateLayoutInput) -> dict[str, Any]:
+    """Temporal Activity entrypoint for the pre-writer layout migration."""
+    try:
+        return await migrate_outline_layout(params)
+    except (ValueError, FileNotFoundError) as exc:
+        _fail_fast(exc)
+        raise  # pragma: no cover
+
+
 # --- Provider node implementations ---
 
 
@@ -901,9 +1210,17 @@ def _scoped_outline_prompt(
     source_section: str,
     sources_rule: str,
     contracts_label: str,
+    layout: str,
 ) -> str:
     """Build a strictly bounded Outline prompt that only authorizes planned spans."""
     scope_json = json.dumps(dict(scope), indent=2, ensure_ascii=False)
+    if layout == "layered":
+        format_rules = f"""- {_KOREAN_SPEC_RULE}
+- This is a `layered` spec: the feature map is `spec/map.md`. Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>/requirements.md`.
+- Keep each document to its layer: `spec/index.md` and `spec/features/<fid>/index.md` stay friendly overviews with no REQ/AC or record IDs, paths, commits or numeric limits; concrete facts belong in `requirements.md`, `details/`, `spec/contracts/<name>.md` or `spec/background/<name>.md`."""
+    else:
+        format_rules = f"""- {_KOREAN_SPEC_RULE}
+- Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>.md`."""
     return f"""# Task: Scoped Outline Revision ({project}, Round {round_num}, Attempt {attempt})
 
 You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWorkflow` (`{scope['mode']}` scope).
@@ -924,8 +1241,7 @@ You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWor
 ```
 
 ## Reference Format Rules (for edited spans only)
-- {_KOREAN_SPEC_RULE}
-- Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>.md`.
+{format_rules}
 - Cite ADRs (`ADR-<n>`) and questions (`Q-<n>`) by ID as plain text only; all relative Markdown links must stay strictly inside `spec/`.
 {failures_section}
 ## Confirmed Outline Revision Directions (report per-directive application)
@@ -1015,13 +1331,10 @@ async def run_outline(
         if source else ""
     )
 
+    specs = _load_specs_module()
     if scope:
-        contracts_path = _load_specs_module().shared_contracts(project_dir)["path"]
-        contracts_label = (
-            "`spec/contracts.md`"
-            if contracts_path == "spec/contracts.md"
-            else "the legacy `## 공유 계약` section of `spec/index.md`"
-        )
+        layout, migrating = specs.spec_layout(project_dir), False
+        contracts_label = _contracts_label(specs.shared_contracts(project_dir)["path"])
         prompt = _scoped_outline_prompt(
             project=project,
             worktree=worktree,
@@ -1036,22 +1349,29 @@ async def run_outline(
             source_section=_source_context(source, snapshot),
             sources_rule=sources_rule,
             contracts_label=contracts_label,
+            layout=layout,
         )
     else:
-        prompt = f"""# Task: Write or Revise Outline ({project}, Round {params.round}, Attempt {params.attempt})
-
-You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWorkflow`.
-
-## Scope and Constraints
-- Worktree: `{worktree}`
-- Project: `{project}`
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/index.md`, `spec/contracts.md` where applicable, `spec/ontology.md`, `spec/features/<fid>.md`).
-- NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
-- The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
-
-## Language and Spec Format Rules
-- {_KOREAN_SPEC_RULE}
+        layout, migrating = await _outline_target(worktree, project, params.round, params.attempt)
+        if layout == "layered":
+            allowed_files = (
+                "`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/ontology.md`, "
+                "`spec/contracts/`, `spec/background/`, `spec/features/<fid>/`"
+            )
+            format_rules = (
+                f"{_layered_format_rules(project)}\n{_LAYERED_AUTHORING_RULES}"
+                + (f"\n{_LAYERED_MIGRATION_RULES}" if migrating else "")
+            )
+            deliverable = (
+                "Write or revise the owner overview, feature map, design choices, shared contracts, "
+                "ontology, background documents and the affected feature directories"
+            )
+        else:
+            allowed_files = (
+                "`spec/index.md`, `spec/contracts.md` where applicable, `spec/ontology.md`, "
+                "`spec/features/<fid>.md`"
+            )
+            format_rules = f"""- {_KOREAN_SPEC_RULE}
 - `{project}/spec/index.md`:
   - First line `# <제목>`.
   - Required section `## 기능 지도` containing exactly one Markdown table with header columns `기능 | 파일 | REQ 대역 | 설명` in that exact order.
@@ -1065,7 +1385,25 @@ You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWor
   - First line `# <제목>` and AT LEAST ONE `## REQ-<n>: <제목>` heading strictly inside the feature's assigned REQ band.
 - Cite ADRs (`ADR-<n>`) and questions (`Q-<n>`) by ID as plain text only; all relative Markdown links must stay strictly inside `spec/`.
 
-{_OUTLINE_AUTHORING_RULES}
+{_OUTLINE_AUTHORING_RULES}"""
+            deliverable = (
+                "Write or revise the index, the shared contracts in the applicable layout, the ontology, "
+                "and the affected feature files"
+            )
+        prompt = f"""# Task: Write or Revise Outline ({project}, Round {params.round}, Attempt {params.attempt})
+
+You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWorkflow`.
+
+## Scope and Constraints
+- Worktree: `{worktree}`
+- Project: `{project}`
+- Do NOT run git commands, do NOT launch subagents or extra terminals.
+- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` ({allowed_files}).
+- NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
+- The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
+
+## Language and Spec Format Rules
+{format_rules}
 {failures_section}
 ## Confirmed Outline Revision Directions (report per-directive application)
 {directions_text}
@@ -1077,7 +1415,7 @@ You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWor
 {_format_decisions_context(project_dir)}
 {_source_context(source, snapshot)}{_last_evidence_requests(project_dir)}
 ## Deliverables
-1. Write or revise the index, the shared contracts in the applicable layout, the ontology, and the affected feature files under `{worktree}/{project}/spec/`. Preserve existing detail.
+1. {deliverable} under `{worktree}/{project}/spec/`. Preserve existing detail.
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
 ```json
@@ -1121,14 +1459,17 @@ After writing the spec files and `{result_path}`, stop immediately and reply "Do
                 f"Scoped outline declared files outside scope.edits: {extra_declared}"
             )
     sources = res.get("sources", {}) if source else {}
+    written_layout = specs.spec_layout(project_dir) if sources else layout
     for fid, paths in sources.items():
         _validate_feature_id(fid)
-        if (project_dir / "spec/features" / f"{fid}.md").is_file():
+        if (project_dir / "spec" / specs.feature_requirements_path(written_layout, fid)).is_file():
             await asyncio.to_thread(
                 source_pin.update_source_map, project, fid, source, paths,
                 updated_by=f"{params.workflow_id}:{node_name}", root=resolved_root,
             )
     return {
+        "layout": layout,
+        "migrating": migrating,
         "files": list(res["files"]),
         "sources": sources,
         "summary": str(res["summary"]),
@@ -1150,21 +1491,38 @@ async def outline_activity(params: OutlineActivityInput) -> dict[str, Any]:
         raise  # pragma: no cover
 
 
+def _contracts_label(path: str) -> str:
+    """How a prompt names the document holding `## 공유 계약` (`specs.shared_contracts` path)."""
+    if path == "spec/contracts/index.md":
+        return "`spec/contracts/index.md` (with its `spec/contracts/<name>.md` details)"
+    if path == "spec/contracts.md":
+        return "`spec/contracts.md`"
+    return "the legacy `## 공유 계약` section of `spec/index.md`"
+
+
 def _selected_requirements_for_scope(
     project_dir: Path, scope: Mapping[str, Any]
 ) -> dict[str, dict[str, Any]]:
     """Extract selected requirement IDs and verify reasons for scoped integrated review."""
     req_re = re.compile(r"^##\s+(REQ-[1-9][0-9]*)\b")
+    specs = _load_specs_module()
+    layout = specs.spec_layout(project_dir)
     edits_by_fid: dict[str, list[dict[str, Any]]] = {}
+    # A layered overview or details edit cannot be placed in one REQ, so all of them stay selected.
+    unplaced: set[str] = set()
     for edit in scope["edits"]:
-        rel = str(edit["path"])
-        if rel.startswith("spec/features/") and rel.endswith(".md"):
-            fid = rel[len("spec/features/") : -3]
+        rel = str(edit["path"]).removeprefix("spec/")
+        fid = specs.feature_of_spec_path(rel)
+        if fid is None:
+            continue
+        if rel == specs.feature_requirements_path(layout, fid):
             edits_by_fid.setdefault(fid, []).append(dict(edit))
+        else:
+            unplaced.add(fid)
 
     selected: dict[str, dict[str, Any]] = {}
     for fid, reason in scope["verify"].items():
-        feat_path = project_dir / "spec" / "features" / f"{fid}.md"
+        feat_path = project_dir / "spec" / specs.feature_requirements_path(layout, fid)
         all_reqs: list[str] = []
         sections: list[tuple[str, int, int]] = []
         if feat_path.is_file():
@@ -1189,7 +1547,7 @@ def _selected_requirements_for_scope(
 
         selected[fid] = {
             "reason": reason,
-            "selected_requirements": edited_reqs or all_reqs,
+            "selected_requirements": all_reqs if fid in unplaced else edited_reqs or all_reqs,
             "all_requirements": all_reqs,
         }
     return selected
@@ -1224,9 +1582,31 @@ async def run_integrated_review(
         raise  # pragma: no cover
 
     source, source_snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
-    contracts_path = _load_specs_module().shared_contracts(worktree / project)["path"]
-    contracts_label = ("`spec/contracts.md`" if contracts_path == "spec/contracts.md"
-                       else "the legacy `## 공유 계약` section of `spec/index.md`")
+    shared_path = _load_specs_module().shared_contracts(worktree / project)["path"]
+    contracts_label = _contracts_label(shared_path)
+    layered = shared_path == "spec/contracts/index.md"
+    if layered:
+        shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`"
+        intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`)"
+        feature_target = "`spec/features/<fid>/`"
+        ontology_target = "`spec/ontology.md`, `spec/index.md`, `spec/map.md`, `spec/choices.md`, or `spec/background/`"
+        layout_line = (
+            "- Layout `layered`: each feature is `spec/features/<fid>/` (`index.md` overview, "
+            "`requirements.md` contract, `details/<name>.md` facts); shared documents also include "
+            "`spec/contracts/` and `spec/background/`.\n"
+        )
+        prose_rule = f"- {_KOREAN_SPEC_RULE}\n- {_LAYERED_REVIEW_RULE}"
+        scoped_prose_rule = prose_rule
+    else:
+        shared_docs = "`spec/index.md`"
+        intent_docs = "`spec/index.md` (including `## 설계 선택`)"
+        feature_target = "`spec/features/<fid>.md`"
+        ontology_target = "`spec/ontology.md`"
+        layout_line = ""
+        prose_rule = f'- {_KOREAN_SPEC_RULE} Report hard-to-read prose as `"low"` severity findings.'
+        scoped_prose_rule = (
+            f'- {_KOREAN_SPEC_RULE} Report hard-to-read prose in the scoped edits as `"low"` severity findings.'
+        )
     await _assert_review_snapshot(worktree, project, params)
     pins_json = json.dumps(params.pins, indent=2, ensure_ascii=False)
     merged_text = ", ".join(params.merged) if params.merged else "(none)"
@@ -1251,7 +1631,8 @@ async def run_integrated_review(
             ensure_ascii=False,
         )
         scoped_feature_paths = ", ".join(
-            f"`{project}/spec/features/{fid}.md`" for fid in scope["verify"]
+            f"`{project}/spec/features/{fid}/`" if layered else f"`{project}/spec/features/{fid}.md`"
+            for fid in scope["verify"]
         )
         prompt = f"""# Task: Scoped Integrated Specification Review ({project}, Cycle {params.cycle}, {scope['mode']})
 
@@ -1259,8 +1640,8 @@ You are acting as `spec_macro_review` performing a targeted integrated review fo
 
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
-- Inspect ONLY: `spec/index.md`, {contracts_label}, `spec/ontology.md`, the scoped feature file(s) ({scoped_feature_paths}), and the pinned `brief.md`, confirmed directions, and accepted ADRs identified below.
-- Scoped mode (`{scope['mode']}`): do NOT conduct new unrelated exploration or raise unscheduled findings on unchanged out-of-scope features.
+- Inspect ONLY: {shared_docs}, {contracts_label}, `spec/ontology.md`, the scoped feature file(s) ({scoped_feature_paths}), and the pinned `brief.md`, confirmed directions, and accepted ADRs identified below.
+{layout_line}- Scoped mode (`{scope['mode']}`): do NOT conduct new unrelated exploration or raise unscheduled findings on unchanged out-of-scope features.
 - Commit SHA: `{params.commit}`
 - Exact spec digest: `{params.digest}`
 - Features merged this cycle: {merged_text}
@@ -1285,15 +1666,15 @@ You are acting as `spec_macro_review` performing a targeted integrated review fo
 ```
 
 ## What to Check
-- Pinned edits (`edits` above) against the pinned `brief.md`, confirmed directions, accepted ADRs, `spec/index.md` (including `## 설계 선택`), {contracts_label}, and `spec/ontology.md`.
+- Pinned edits (`edits` above) against the pinned `brief.md`, confirmed directions, accepted ADRs, {intent_docs}, {contracts_label}, and `spec/ontology.md`.
 - Selected requirements (`selected_requirements` above) and affected interfaces (`verify` reasons, {contracts_label}, `spec/ontology.md`) for cross-feature contradictions and shared-contract drift.
 - Blocking regressions and structural readiness-gate integrity (`REQ-<n>` / `AC-<n>-<m>` / `Verify:` completeness) introduced by the scoped edits.
 - Do NOT explore unrelated out-of-scope features or invent unscheduled issues on unaffected text.
 - Tag EVERY finding with `"level"`:
-  - `"detail"`: fixable inside `spec/features/<fid>.md` in the next cycle without altering shared contracts, ontology, or feature list.
-  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or `spec/ontology.md` (stops cycles for owner outline review).
+  - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
+  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or {ontology_target} (stops cycles for owner outline review).
 - Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
-- {_KOREAN_SPEC_RULE} Report hard-to-read prose in the scoped edits as `"low"` severity findings.
+{scoped_prose_rule}
 
 ## Deliverables
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
@@ -1316,7 +1697,7 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
 - Project directory to inspect: `{worktree}/{project}/` (`spec/` and only the brief, confirmed directions and accepted ADRs identified below)
-- Commit SHA: `{params.commit}`
+{layout_line}- Commit SHA: `{params.commit}`
 - Exact spec digest: `{params.digest}`
 - Features merged this cycle: {merged_text}
 - Do NOT edit any files in `{worktree}`.
@@ -1335,13 +1716,13 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 ```
 
 ## What to Check
-- Intent satisfaction against the pinned `brief.md`, confirmed directions and accepted ADRs, `spec/index.md` (including `## 설계 선택`), {contracts_label}, and `spec/ontology.md`.
+- Intent satisfaction against the pinned `brief.md`, confirmed directions and accepted ADRs, {intent_docs}, {contracts_label}, and `spec/ontology.md`.
 - Cross-feature contradictions, shared-contract drift, missing cross-feature flows, and REQ/AC/Verify completeness.
 - Tag EVERY finding with `"level"`:
-  - `"detail"`: fixable inside `spec/features/<fid>.md` in the next cycle without altering shared contracts, ontology, or feature list.
-  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or `spec/ontology.md` (stops cycles for owner outline review).
+  - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
+  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or {ontology_target} (stops cycles for owner outline review).
 - Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
-- {_KOREAN_SPEC_RULE} Report hard-to-read prose as `"low"` severity findings.
+{prose_rule}
 
 ## Deliverables
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
@@ -1389,8 +1770,10 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
     """Run mechanical `specs.outline_check` against `<worktree>/<project>`."""
     project = validate_project_id(params.project)
     specs = _load_specs_module()
-    failures = list(specs.outline_check(Path(params.worktree) / project))
-    return {"passed": not failures, "failures": failures}
+    project_dir = Path(params.worktree) / project
+    failures = list(specs.outline_check(project_dir))
+    layout = "" if failures else specs.spec_layout(project_dir)
+    return {"passed": not failures, "failures": failures, "layout": layout}
 
 
 @activity.defn(name="v2_commit_spec")
@@ -1506,27 +1889,90 @@ async def _spec_digest_at(worktree: Path, project: str, commit: str) -> str:
     return _load_gate_module()._digest(sorted(files))
 
 
+async def _layout_at(worktree: Path, project: str, commit: str) -> str:
+    names = await _spec_names_at(worktree, project, commit)
+    return _load_specs_module().spec_layout_from_names(names)
+
+
+def _feature_basis(layout: str, files: list[tuple[str, bytes]]) -> str:
+    """Verification text of one feature; legacy/split keep the single file's text unchanged."""
+    if layout != "layered":
+        return files[0][1].decode("utf-8")
+    return spec_scope.feature_basis_text(layout, files)
+
+
+def _contracts_basis(layout: str, shared_text: str, files: list[tuple[str, bytes]]) -> str:
+    """Verification text of the shared contracts; legacy/split keep the section text unchanged."""
+    if layout != "layered":
+        return shared_text
+    return spec_scope.contracts_basis_text(layout, shared_text, files)
+
+
+def _citation_text(files: list[tuple[str, bytes]]) -> str:
+    """Text searched for source citations; requirements first so they win the evidence cap."""
+    ordered = sorted(files, key=lambda item: (not item[0].endswith("/requirements.md"), item[0]))
+    return "\n".join(data.decode("utf-8") for _, data in ordered)
+
+
+def _is_contract_detail(name: str) -> bool:
+    return name != "contracts/index.md" and re.fullmatch(r"contracts/[^/]+\.md", name) is not None
+
+
+async def _feature_files_at(
+    worktree: Path, project: str, commit: str, layout: str, fid: str
+) -> list[tuple[str, bytes]] | None:
+    """`specs.feature_files` for a commit; None when the requirements document is missing."""
+    specs = _load_specs_module()
+    requirements = specs.feature_requirements_path(layout, fid)
+    names = [requirements]
+    if layout == "layered":
+        prefix = specs.feature_paths_prefix(layout, fid)
+        names = sorted(
+            name for name in await _spec_names_at(worktree, project, commit) if name.startswith(prefix)
+        )
+    files: list[tuple[str, bytes]] = []
+    for name in names:
+        data = await _git_blob(worktree, commit, f"{project}/spec/{name}")
+        if data is not None:
+            files.append((name, data))
+    return files if any(name == requirements for name, _ in files) else None
+
+
 async def _shared_at(worktree: Path, project: str, commit: str) -> tuple[str, str] | None:
+    specs = _load_specs_module()
+    names = await _spec_names_at(worktree, project, commit)
+    layout = specs.spec_layout_from_names(names)
+    # Legacy has no contracts document of its own: its section lives in index.md.
+    contracts_name = "contracts/index.md" if layout == "layered" else "contracts.md"
     index = await _git_blob(worktree, commit, f"{project}/spec/index.md")
-    contracts = await _git_blob(worktree, commit, f"{project}/spec/contracts.md")
+    contracts = await _git_blob(worktree, commit, f"{project}/spec/{contracts_name}")
     ontology = await _git_blob(worktree, commit, f"{project}/spec/ontology.md")
     if index is None or ontology is None:
         return None
+    details: list[tuple[str, bytes]] = []
+    if layout == "layered":
+        for name in sorted(filter(_is_contract_detail, names)):
+            data = await _git_blob(worktree, commit, f"{project}/spec/{name}")
+            if data is not None:
+                details.append((name, data))
     try:
-        shared = _load_specs_module().shared_contracts_from_texts(
+        shared = specs.shared_contracts_from_texts(
             index.decode("utf-8"), contracts.decode("utf-8") if contracts is not None else None,
+            layout="layered" if layout == "layered" else None,
         )
-        return shared["text"], ontology.decode("utf-8")
+        return _contracts_basis(layout, shared["text"], details), ontology.decode("utf-8")
     except (ValueError, UnicodeDecodeError):
         return None
 
 
 async def _bands_at(worktree: Path, project: str, commit: str) -> dict[str, tuple[int, int]] | None:
-    index = await _git_blob(worktree, commit, f"{project}/spec/index.md")
+    specs = _load_specs_module()
+    layout = await _layout_at(worktree, project, commit)
+    index = await _git_blob(worktree, commit, f"{project}/spec/{specs.feature_map_path(layout)}")
     if index is None:
         return None
     try:
-        parsed = _load_specs_module()._parse_index_text(index.decode("utf-8"))
+        parsed = specs.parse_feature_map_text(index.decode("utf-8"), layout)
         return {str(f["id"]): (int(f["band"][0]), int(f["band"][1])) for f in parsed["features"]}
     except (ValueError, KeyError, UnicodeDecodeError):
         return None
@@ -1616,10 +2062,11 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             )))
         base_commit = await head_commit(wt)
         specs = _load_specs_module()
+        layout = specs.spec_layout(project_dir)
         index = specs.parse_index(project_dir)
         all_features = [str(f["id"]) for f in index["features"]]
         if not all_features:
-            raise ValueError(f"Project {project!r} spec/index.md lists no features")
+            raise ValueError(f"Project {project!r} spec/{specs.feature_map_path(layout)} lists no features")
 
         requested_features = list(params.features)
         unknown = [fid for fid in requested_features if fid not in set(all_features)]
@@ -1730,8 +2177,14 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             if decision_id not in feature_decisions[fid]:
                 feature_decisions[fid].append(decision_id)
 
+        shared_text = specs.shared_contracts(project_dir)["text"]
+        contract_details = [
+            (f"contracts/{path.name}", path.read_bytes())
+            for path in sorted((project_dir / "spec/contracts").glob("*.md"))
+            if path.name != "index.md"
+        ] if layout == "layered" else []
         current_shared = (
-            specs.shared_contracts(project_dir)["text"],
+            _contracts_basis(layout, shared_text, contract_details),
             (project_dir / "spec/ontology.md").read_bytes().decode("utf-8"),
         )
         evidence: dict[str, list[str]] = {}
@@ -1761,8 +2214,9 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             if not await is_ancestor(wt, verified_sha, base_commit):
                 return False
             try:
+                # A baseline from before a layout migration has no such file and is not reused.
                 _, blob = await _check_regular_file_at_commit(
-                    wt, verified_sha, f"{project}/spec/features/{fid}.md"
+                    wt, verified_sha, f"{project}/spec/{specs.feature_requirements_path(layout, fid)}"
                 )
                 blob.decode("utf-8")
             except (ValueError, UnicodeDecodeError):
@@ -1795,10 +2249,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         feature_texts = {}
         for fid in all_features:
-            text = (project_dir / "spec/features" / f"{fid}.md").read_bytes().decode("utf-8")
-            feature_texts[fid] = text
+            files = specs.feature_files(project_dir, fid)
+            feature_texts[fid] = _feature_basis(layout, files)
             evidence[fid] = await asyncio.to_thread(
-                source_pin.allowed_evidence, project, fid, source, feature_text=text,
+                source_pin.allowed_evidence, project, fid, source, feature_text=_citation_text(files),
                 carried_findings=evidence_carried, root=resolved_root,
             ) if source else []
 
@@ -1925,6 +2379,7 @@ async def merge_passed_features_activity(
     conflicts: dict[str, list[str]] = {}
     bases: dict[str, str] = {}
     shared = None
+    layout = ""
     for idx, cand in enumerate(params.candidates, start=1):
         fid = _validate_feature_id(cand["feature"])
         branch = cand["branch"]
@@ -1946,12 +2401,13 @@ async def merge_passed_features_activity(
                 shared = await _shared_at(wt, project, params.base_commit)
                 if shared is None:
                     raise ValueError("Unable to recover shared inputs at cycle base")
-            text = await _git_blob(wt, verified, f"{project}/spec/features/{fid}.md")
-            if text is None:
+                layout = await _layout_at(wt, project, params.base_commit)
+            files = await _feature_files_at(wt, project, verified, layout, fid)
+            if files is None:
                 conflicts[fid] = ["Verified commit does not contain the feature file"]
                 continue
             basis = spec_scope.basis_digest(
-                feature_text=text.decode("utf-8"), contracts_text=shared[0], ontology_text=shared[1],
+                feature_text=_feature_basis(layout, files), contracts_text=shared[0], ontology_text=shared[1],
                 decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
                 evidence=params.evidence.get(fid, []),
             )
