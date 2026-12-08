@@ -13,7 +13,7 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html" aria-current="page">바뀐 점</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="spec-docs.html">명세 문서 구조</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html" aria-current="page">바뀐 점</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>이력</span> › <span aria-current="page">바뀐 점</span></nav>
 <article class="page">
 <h1 id="top">revision 1에서 바뀐 점</h1>
@@ -30,7 +30,7 @@
 <th>바꾼 것</th>
 </tr></thead><tbody>
 <tr><td>관리자(<code>blacksmith</code>)가 작업을 맡긴 뒤 멈춰 있어, 워크플로나 대화 창이 끝날 때마다 사용자가 &quot;끝났으니 이어 가&quot;라고 입력해야 했습니다.</td><td>워크플로 결과 대기 창의 종료 메모가 <code>blacksmith</code>를 깨웁니다.</td></tr>
-<tr><td>명세 하나가 1,603줄, 요구사항 19개짜리 파일이 되어 읽기 어렵고 모델에게 통째로 주기에도 컸습니다.</td><td>개요, 용어, 기능별 파일로 나눕니다. 새 프로젝트에서는 사람이 읽는 개요에서 공유 계약도 분리합니다.</td></tr>
+<tr><td>명세 하나가 1,603줄, 요구사항 19개짜리 파일이 되어 읽기 어렵고 모델에게 통째로 주기에도 컸습니다.</td><td>읽는 층을 넷으로 나누어 전체 개요, 기능별 개요·선택·용어·공유 계약, 기능 지도·요구사항, 세부 사실을 분리합니다(<a class="wikilink" href="spec-docs.html">명세 문서 구조</a>).</td></tr>
 <tr><td>가장 어려운 단계를 작성자 한 명이 전체 문서를 놓고 썼습니다. 워크플로를 다섯 번 돌렸고 전체 검토는 두 번 실패했으며, 고칠 때마다 초안부터 다시 시작했습니다.</td><td>기능마다 필요한 상세를 쓰고, 범위가 지정된 주기(<code>focused</code>·<code>micro</code>)에서는 <code>blacksmith</code>가 승인된 편집·검증 범위를 고정해 지목된 기능만 최대 4개까지 동시에 돌립니다. 전체 문제 찾기는 생략하고(단일 기능 <code>micro</code>는 개요와 <code>find_fix</code>를 건너뜀), Sonnet이 본문을 수정하지 않고 판정합니다. 각 단계에는 필요한 파일만 담은 작업 폴더를 주고 그 안에서 일하도록 지시합니다. 기능 파일과 공유 입력·근거의 지문(<code>basis</code>)이 같으면 이전 승인에서 통과한 기록도 재사용할 수 있습니다.</td></tr>
 <tr><td>현황 문서를 만드는 코드가 없어 다른 에이전트에게 따로 물어야 했습니다.</td><td><code>STATUS.md</code>를 코드가 기록에서 만듭니다.</td></tr>
 <tr><td>사용자는 의도와 설계에 힘을 쓰고 나머지는 알아서 진행되기를 원했습니다.</td><td>사람의 검토를 개요 단계에 모으고, 이후는 정해진 조건 안에서 자동으로 진행합니다.</td></tr>
@@ -44,7 +44,7 @@
 </tr></thead><tbody>
 <tr><td>사용자와의 대화</td><td>별도의 대화 창이 인터뷰와 방향 지시를 맡음</td><td><code>blacksmith</code>가 모든 대화를 직접 함</td></tr>
 <tr><td>명세를 키우는 방식</td><td>전체 문서 하나를 세 단계(골격 → 동작 → 수용 기준)로</td><td>개요를 확정한 뒤 자동 주기를 반복</td></tr>
-<tr><td>명세 파일과 기록</td><td><code>spec/</code> 문서와 <code>levels/</code>·<code>steering/</code>·<code>changes/</code></td><td>개요·공유 계약·용어·기능별 파일과 <code>directions/</code>·<code>cycles/</code> (이전 레이아웃은 개요 속 계약 절 유지)</td></tr>
+<tr><td>명세 파일과 기록</td><td><code>spec/</code> 문서와 <code>levels/</code>·<code>steering/</code>·<code>changes/</code></td><td>네 층의 명세 문서(<code>index.md</code>·<code>map.md</code>·<code>choices.md</code>·<code>contracts/</code>·<code>ontology.md</code>·<code>features/&lt;fid&gt;/</code>)와 <code>directions/</code>·<code>cycles/</code> (기존 <code>legacy</code>·<code>split</code> 구조는 유지, <a class="wikilink" href="spec-docs.html">명세 문서 구조</a>)</td></tr>
 <tr><td>검토 단위</td><td>라운드마다 맡은 범위 전체, 이후 전체 검토</td><td>기능별로 판정한 정확한 커밋만 합쳐 Opus가 통합 검토</td></tr>
 <tr><td>승인된 명세의 변경</td><td>네 가지 경로(0~3)</td><td>명세 변경 없음, 세부 수준, 큰 그림 수준</td></tr>
 <tr><td>명세 PR</td><td>제출 조건 통과 뒤에 엶</td><td>첫 개요부터 초안 PR, 수렴하면 검토 대기</td></tr>
@@ -68,7 +68,7 @@
 </ul>
 <section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>cb4c0c46aa5950cc</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>4b99a738bc09a3bf</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

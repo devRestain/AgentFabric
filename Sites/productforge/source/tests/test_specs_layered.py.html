@@ -1,0 +1,457 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>tests/test_specs_layered.py · ProductForge 근거</title>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css"></head><body class="wiki">
+<a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
+<nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">ProductForge</a> › <a href="../../wiki/index.html">위키</a></nav>
+<h1>tests/test_specs_layered.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
+<p>SHA-256 <code>f6e6da00dc00ea1e7724d1afd9172a20e1a2e9fa808c2abb80a97a6e8f4b21be</code></p><pre><code>&quot;&quot;&quot;Layered layout: shared path API, outline rules and deterministic migration.&quot;&quot;&quot;
+
+import json
+
+import pytest
+
+from productforge import specs
+from test_specs import CONTRACT_SECTION, ONTOLOGY, SAVE, SEARCH, make_project, replace, write
+
+
+INDEX = &quot;&quot;&quot;# 검색 서비스
+
+저장한 글을 다시 찾는 서비스입니다.
+
+- [기능 지도](map.md)
+- [설계 선택](choices.md)
+- [공유 규칙](contracts/index.md)
+- [용어](ontology.md)
+- [배경](background/sources.md)
+&quot;&quot;&quot;
+
+MAP = &quot;&quot;&quot;# 기능 지도
+
+## 기능 지도
+
+| 기능 | 파일 | REQ 대역 | 설명 |
+|---|---|---|---|
+| `search` | [features/search/index.md](features/search/index.md) | REQ-100..REQ-199 | 문서를 찾습니다. |
+| `save-note` | [features/save-note/index.md](features/save-note/index.md) | REQ-200..REQ-299 | 메모를 저장합니다. |
+&quot;&quot;&quot;
+
+CHOICES = &quot;# 설계 선택\n\n## 설계 선택\n\n없음\n&quot;
+CONTRACTS = f&quot;# 공유 계약\n\n{CONTRACT_SECTION}\n[식별자 형식](identifiers.md)\n&quot;
+SEARCH_REQUIREMENTS = SEARCH.replace(&quot;(save-note.md)&quot;, &quot;(../save-note/index.md)&quot;) + &quot;\n[값](details/limits.md)\n&quot;
+
+LAYERED = {
+    &quot;index.md&quot;: INDEX,
+    &quot;map.md&quot;: MAP,
+    &quot;choices.md&quot;: CHOICES,
+    &quot;ontology.md&quot;: ONTOLOGY.replace(&quot;index.md#목표&quot;, &quot;index.md&quot;),
+    &quot;contracts/index.md&quot;: CONTRACTS,
+    &quot;contracts/identifiers.md&quot;: &quot;# 식별자 형식\n\n소문자만 씁니다.\n&quot;,
+    &quot;background/sources.md&quot;: &quot;# 출처\n\n[흐름](flow.md)\n&quot;,
+    &quot;background/flow.md&quot;: &quot;# 흐름\n\n저장한 뒤 찾습니다.\n&quot;,
+    &quot;features/search/index.md&quot;: &quot;# 검색\n\n글을 찾습니다. [요구사항](requirements.md)\n&quot;,
+    &quot;features/search/requirements.md&quot;: SEARCH_REQUIREMENTS,
+    &quot;features/search/details/limits.md&quot;: &quot;# 한도\n\n[순서](order.md)\n&quot;,
+    &quot;features/search/details/order.md&quot;: &quot;# 순서\n\n최신 글이 먼저입니다.\n&quot;,
+    &quot;features/save-note/index.md&quot;: &quot;# 메모 저장\n\n메모를 남깁니다. [요구사항](requirements.md)\n&quot;,
+    &quot;features/save-note/requirements.md&quot;: SAVE,
+}
+
+
+def make_layered(root, name=&quot;demo&quot;):
+    project = root / name
+    for path, text in LAYERED.items():
+        write(project, f&quot;spec/{path}&quot;, text)
+    return project
+
+
+@pytest.fixture
+def project(tmp_path):
+    return make_layered(tmp_path)
+
+
+def snapshot(project):
+    return {path.relative_to(project / &quot;spec&quot;).as_posix(): path.read_bytes()
+            for path in (project / &quot;spec&quot;).rglob(&quot;*&quot;) if path.is_file()}
+
+
+def assert_failure(project, fragment):
+    failures = specs.outline_check(project)
+    assert any(fragment in failure for failure in failures), failures
+
+
+# --- shared API -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize((&quot;names&quot;, &quot;layout&quot;), [
+    ([&quot;index.md&quot;], &quot;legacy&quot;), ([&quot;index.md&quot;, &quot;contracts.md&quot;], &quot;split&quot;),
+    ([&quot;index.md&quot;, &quot;map.md&quot;], &quot;layered&quot;), ([&quot;map.md&quot;, &quot;contracts.md&quot;], &quot;layered&quot;),
+    ([&quot;features/map.md&quot;, &quot;contracts/index.md&quot;], &quot;legacy&quot;),
+])
+def test_layout_from_names(names, layout):
+    assert specs.spec_layout_from_names(iter(names)) == layout
+
+
+@pytest.mark.parametrize((&quot;layout&quot;, &quot;map_path&quot;, &quot;doc&quot;, &quot;requirements&quot;, &quot;prefix&quot;, &quot;contracts&quot;), [
+    (&quot;legacy&quot;, &quot;index.md&quot;, &quot;features/a.md&quot;, &quot;features/a.md&quot;, &quot;features/a.md&quot;, &quot;index.md&quot;),
+    (&quot;split&quot;, &quot;index.md&quot;, &quot;features/a.md&quot;, &quot;features/a.md&quot;, &quot;features/a.md&quot;, &quot;contracts.md&quot;),
+    (&quot;layered&quot;, &quot;map.md&quot;, &quot;features/a/index.md&quot;, &quot;features/a/requirements.md&quot;, &quot;features/a/&quot;,
+     &quot;contracts/index.md&quot;),
+])
+def test_layout_paths(layout, map_path, doc, requirements, prefix, contracts):
+    assert specs.feature_map_path(layout) == map_path
+    assert specs.feature_doc_path(layout, &quot;a&quot;) == doc
+    assert specs.feature_requirements_path(layout, &quot;a&quot;) == requirements
+    assert specs.feature_paths_prefix(layout, &quot;a&quot;) == prefix
+    assert specs.contracts_path(layout) == contracts
+
+
+@pytest.mark.parametrize((&quot;name&quot;, &quot;fid&quot;), [
+    (&quot;features/x.md&quot;, &quot;x&quot;), (&quot;features/save-note/index.md&quot;, &quot;save-note&quot;), (&quot;features/x/details/a.md&quot;, &quot;x&quot;),
+    (&quot;features/x/&quot;, None), (&quot;features/X.md&quot;, None), (&quot;features/x.txt&quot;, None), (&quot;contracts/index.md&quot;, None),
+    (&quot;index.md&quot;, None), (&quot;spec/features/x.md&quot;, None),
+])
+def test_feature_of_spec_path(name, fid):
+    assert specs.feature_of_spec_path(name) == fid
+
+
+def test_valid_layered_tree_reads_through_the_api(project):
+    assert specs.outline_check(project) == []
+    assert specs.check_project(project) == []
+    assert specs.spec_layout(project) == &quot;layered&quot;
+    index = specs.parse_index(project)
+    assert index == specs.parse_feature_map_text(MAP, &quot;layered&quot;)
+    assert index[&quot;title&quot;] == &quot;기능 지도&quot;
+    assert index[&quot;features&quot;][0] == {&quot;id&quot;: &quot;search&quot;, &quot;file&quot;: &quot;features/search/index.md&quot;, &quot;band&quot;: [100, 199],
+                                    &quot;summary&quot;: &quot;문서를 찾습니다.&quot;}
+    assert specs.feature_requirements(project, &quot;search&quot;) == [&quot;REQ-100&quot;, &quot;REQ-101&quot;]
+    assert specs.feature_ac_gaps(project) == []
+    write(project, &quot;spec/features/save-note/requirements.md&quot;, SAVE.split(&quot;- AC-&quot;)[0])
+    assert specs.feature_ac_gaps(project) == [&quot;save-note&quot;]
+    expected = {&quot;layout&quot;: &quot;layered&quot;, &quot;path&quot;: &quot;spec/contracts/index.md&quot;,
+                &quot;text&quot;: CONTRACT_SECTION + &quot;\n[식별자 형식](identifiers.md)\n&quot;}
+    assert specs.shared_contracts(project) == expected
+    assert specs.shared_contracts_from_texts(INDEX, CONTRACTS, layout=&quot;layered&quot;) == expected
+
+
+@pytest.mark.parametrize((&quot;index&quot;, &quot;contracts&quot;, &quot;fragment&quot;), [
+    (INDEX, None, &quot;missing non-empty&quot;),
+    (INDEX, &quot;# 공유 계약\n\n## 공유 계약\n&quot;, &quot;missing non-empty&quot;),
+    (INDEX + CONTRACT_SECTION, CONTRACTS, &quot;appears in both&quot;),
+])
+def test_layered_contract_extraction_refuses_invalid_texts(index, contracts, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        specs.shared_contracts_from_texts(index, contracts, layout=&quot;layered&quot;)
+
+
+def test_layered_map_requires_overview_links():
+    with pytest.raises(ValueError, match=&quot;spec/map.md: file cell of search must link to features/search/index.md&quot;):
+        specs.parse_feature_map_text(MAP.replace(&quot;](features/search/index.md)&quot;, &quot;](features/search.md)&quot;), &quot;layered&quot;)
+
+
+def test_feature_files(project, tmp_path):
+    files = specs.feature_files(project, &quot;search&quot;)
+    assert [name for name, _ in files] == [
+        &quot;features/search/details/limits.md&quot;, &quot;features/search/details/order.md&quot;,
+        &quot;features/search/index.md&quot;, &quot;features/search/requirements.md&quot;]
+    assert files[-1][1] == SEARCH_REQUIREMENTS.encode()
+    flat = make_project(tmp_path / &quot;flat&quot;)
+    assert specs.feature_files(flat, &quot;search&quot;) == [(&quot;features/search.md&quot;, SEARCH.encode())]
+    for target in (project, flat):
+        for fid in (&quot;missing&quot;, &quot;../search&quot;, &quot;Search&quot;):
+            with pytest.raises(ValueError):
+                specs.feature_files(target, fid)
+
+
+def test_layered_reads_reject_symlinked_directories(project, tmp_path):
+    outside = tmp_path / &quot;outside&quot;
+    (project / &quot;spec/features/search&quot;).rename(outside)
+    (project / &quot;spec/features/search&quot;).symlink_to(outside)
+    with pytest.raises(ValueError, match=&quot;symbolic link&quot;):
+        specs.feature_requirements(project, &quot;search&quot;)
+    with pytest.raises(ValueError):
+        specs.feature_files(project, &quot;search&quot;)
+    assert_failure(project, &quot;found link or special file&quot;)
+
+
+# --- outline rules --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(&quot;path&quot;, [
+    &quot;notes.md&quot;, &quot;contracts/Bad.md&quot;, &quot;contracts/deep/a.md&quot;, &quot;background/deep/a.md&quot;, &quot;background/a.png&quot;,
+    &quot;features/search/notes.md&quot;, &quot;features/search/details/deep/a.md&quot;, &quot;features/search/details/a.txt&quot;,
+    &quot;features/Search/index.md&quot;,
+])
+def test_only_listed_paths_are_allowed(project, path):
+    write(project, f&quot;spec/{path}&quot;, &quot;# 참고\n&quot;)
+    assert_failure(project, f&quot;spec/{path}: not an allowed path in the layered layout&quot;)
+
+
+@pytest.mark.parametrize((&quot;path&quot;, &quot;text&quot;, &quot;fragment&quot;), [
+    (&quot;contracts.md&quot;, f&quot;# 공통\n\n{CONTRACT_SECTION}&quot;, &quot;spec/contracts.md: mixed layout&quot;),
+    (&quot;features/search.md&quot;, SEARCH, &quot;spec/features/search.md: mixed layout&quot;),
+    (&quot;index.md&quot;, INDEX + &quot;\n## 공유 계약\n\n규칙\n&quot;, &quot;spec/index.md: mixed layout; &#x27;## 공유 계약&#x27;&quot;),
+    (&quot;index.md&quot;, INDEX + &quot;\n## 기능 지도\n&quot;, &quot;spec/index.md: mixed layout; &#x27;## 기능 지도&#x27;&quot;),
+])
+def test_mixed_layouts_fail(project, path, text, fragment):
+    write(project, f&quot;spec/{path}&quot;, text)
+    assert_failure(project, fragment)
+
+
+@pytest.mark.parametrize(&quot;path&quot;, [
+    &quot;index.md&quot;, &quot;choices.md&quot;, &quot;ontology.md&quot;, &quot;contracts/index.md&quot;,
+    &quot;features/search/index.md&quot;, &quot;features/search/requirements.md&quot;,
+])
+def test_required_documents(project, path):
+    (project / &quot;spec&quot; / path).unlink()
+    assert_failure(project, f&quot;spec/{path}: &quot;)
+    assert any(&quot;missing&quot; in failure for failure in specs.outline_check(project))
+
+
+@pytest.mark.parametrize(&quot;target&quot;, [&quot;map.md&quot;, &quot;choices.md&quot;, &quot;ontology.md&quot;, &quot;contracts/index.md&quot;])
+def test_index_must_link_even_when_reachable(project, target):
+    replace(project, &quot;spec/index.md&quot;, f&quot;({target})&quot;, &quot;(background/flow.md)&quot;)
+    write(project, &quot;spec/background/flow.md&quot;, &quot;# 흐름\n\n&quot; + &quot;&quot;.join(
+        f&quot;[x](../{name})\n&quot; for name in (&quot;map.md&quot;, &quot;choices.md&quot;, &quot;ontology.md&quot;, &quot;contracts/index.md&quot;)))
+    assert specs.outline_check(project) == [f&quot;spec/index.md: must link to {target}&quot;]
+
+
+def test_overview_must_link_requirements(project):
+    replace(project, &quot;spec/features/save-note/index.md&quot;, &quot;[요구사항](requirements.md)&quot;, &quot;&quot;)
+    replace(project, &quot;spec/features/search/requirements.md&quot;, &quot;# 검색&quot;, &quot;# 검색\n[저장](../save-note/requirements.md)&quot;)
+    assert specs.outline_check(project) == [&quot;spec/features/save-note/index.md: must link to requirements.md&quot;]
+
+
+@pytest.mark.parametrize((&quot;path&quot;, &quot;old&quot;, &quot;new&quot;, &quot;fragment&quot;), [
+    (&quot;features/search/index.md&quot;, &quot;# 검색&quot;, &quot;# 검색\n## REQ-150: x&quot;, &quot;REQ-150 must live in a feature&#x27;s requirements.md&quot;),
+    (&quot;features/search/details/order.md&quot;, &quot;# 순서&quot;, &quot;# 순서\n## REQ-150: x&quot;, &quot;must live in a feature&#x27;s requirements.md&quot;),
+    (&quot;index.md&quot;, &quot;# 검색 서비스&quot;, &quot;# 검색 서비스\n## REQ-150: x&quot;, &quot;must live in a feature&#x27;s requirements.md&quot;),
+    (&quot;map.md&quot;, &quot;## 기능 지도&quot;, &quot;## REQ-150: x\n## 기능 지도&quot;, &quot;must live in a feature&#x27;s requirements.md&quot;),
+    (&quot;contracts/index.md&quot;, &quot;# 공유 계약&quot;, &quot;# 공유 계약\n## REQ-150: x&quot;, &quot;must live in a feature&#x27;s requirements.md&quot;),
+    (&quot;features/search/requirements.md&quot;, &quot;## REQ-100:&quot;, &quot;## REQ-300:&quot;, &quot;outside the band REQ-100..REQ-199&quot;),
+    (&quot;features/save-note/requirements.md&quot;, &quot;## REQ-200:&quot;, &quot;## REQ-100:&quot;, &quot;duplicate REQ-100&quot;),
+    (&quot;features/search/requirements.md&quot;, &quot;## REQ-100:&quot;, &quot;### REQ-100:&quot;, &quot;malformed REQ heading&quot;),
+    (&quot;features/save-note/requirements.md&quot;, &quot;## REQ-200:&quot;, &quot;## 저장&quot;, &quot;needs at least one&quot;),
+    (&quot;choices.md&quot;, &quot;## 설계 선택\n\n없음&quot;, &quot;없음&quot;, &quot;spec/choices.md: missing non-empty &#x27;## 설계 선택&#x27;&quot;),
+    (&quot;choices.md&quot;, &quot;없음\n&quot;, &quot;&quot;, &quot;spec/choices.md: missing non-empty &#x27;## 설계 선택&#x27;&quot;),
+    (&quot;contracts/index.md&quot;, &quot;## 공유 계약&quot;, &quot;## 계약&quot;, &quot;spec/contracts/index.md: missing non-empty &#x27;## 공유 계약&#x27;&quot;),
+    (&quot;ontology.md&quot;, &quot;## 관계&quot;, &quot;## 연결&quot;, &quot;&#x27;## 관계&#x27;&quot;),
+    (&quot;map.md&quot;, &quot;## 기능 지도&quot;, &quot;## 지도&quot;, &quot;spec/map.md: expected exactly one &#x27;## 기능 지도&#x27;&quot;),
+    (&quot;map.md&quot;, &quot;# 기능 지도\n&quot;, &quot;기능 지도\n&quot;, &quot;spec/map.md: first line&quot;),
+    (&quot;features/search/details/order.md&quot;, &quot;# 순서&quot;, &quot;순서&quot;, &quot;details/order.md: first line&quot;),
+    (&quot;background/flow.md&quot;, &quot;# 흐름&quot;, &quot;흐름&quot;, &quot;spec/background/flow.md: first line&quot;),
+    (&quot;features/search/details/limits.md&quot;, &quot;(order.md)&quot;, &quot;(gone.md)&quot;, &quot;broken link&quot;),
+    (&quot;features/search/details/limits.md&quot;, &quot;(order.md)&quot;, &quot;(../../../../brief.md)&quot;, &quot;leaves spec/&quot;),
+    (&quot;features/search/details/limits.md&quot;, &quot;[순서](order.md)&quot;, &quot;&quot;, &quot;details/order.md: not reachable&quot;),
+    (&quot;background/sources.md&quot;, &quot;[흐름](flow.md)&quot;, &quot;```&quot;, &quot;unclosed code fence&quot;),
+])
+def test_layered_outline_failures(project, path, old, new, fragment):
+    replace(project, f&quot;spec/{path}&quot;, old, new)
+    assert_failure(project, fragment)
+
+
+def test_every_feature_directory_is_listed(project):
+    write(project, &quot;spec/features/extra/details/a.md&quot;, &quot;# 남는 글\n&quot;)
+    assert_failure(project, &quot;spec/features/extra/: not listed in the feature map&quot;)
+    assert_failure(project, &quot;spec/features/extra/details/a.md: not reachable&quot;)
+
+
+# --- migration ------------------------------------------------------------------
+
+
+GRAPH = &#x27;```toml spec-graph\nid = &quot;RULE-ID&quot;\n# [예시](features/search.md)\n```\n&#x27;
+
+OLD_INDEX = f&quot;&quot;&quot;# 검색 서비스
+
+## 목표
+
+[용어와 관계](ontology.md)를 읽고 [검색](features/search.md#req-100-제목으로-찾기)을 봅니다.
+[규칙](#공유-계약)과 [선택](index.md#설계-선택)도 있습니다. `[코드](features/search.md)`
+
+## 기능 지도
+
+| 기능 | 파일 | REQ 대역 | 설명 |
+|---|---|---|---|
+| `search` | [검색](features/search.md) | REQ-100..REQ-199 | [저장](features/save-note.md)한 글을 찾습니다. |
+| `save-note` | [features/save-note.md](features/save-note.md) | REQ-200 – REQ-299 | 메모를 저장합니다. |
+
+## 공유 계약
+
+[목표](#목표)를 따르며 [용어][terms]를 씁니다.
+
+### 식별자
+
+모든 기능은 같은 문서 식별자를 씁니다. [검색](features/search.md)
+
+{GRAPH}
+## 설계 선택
+
+- 로컬 저장을 골랐습니다. [규칙](#식별자)
+
+## 범위 밖
+
+[바깥](https://example.invalid/a.md) 동기화는 하지 않습니다.
+
+[terms]: ontology.md &quot;용어&quot;
+&quot;&quot;&quot;
+
+OLD_ONTOLOGY = ONTOLOGY.replace(&quot;[개요](index.md#목표)&quot;, &quot;[개요](index.md#목표) [규칙](index.md#식별자)&quot;)
+REQUIREMENT_BLOCK = &#x27;## REQ-100: 제목으로 찾기\n- AC-100-1: 제목이 같은 문서가 나옵니다.\n  - Verify: `search title` 결과에 문서가 있습니다.\n&#x27;
+OLD_SEARCH = SEARCH.replace(
+    &quot;[저장](save-note.md)한 문서를 찾습니다.&quot;,
+    &quot;[저장](save-note.md)한 문서를 [개요](../index.md#목표)와 [규칙](../index.md#공유-계약)대로 찾습니다. &quot;
+    &quot;[아래](#req-101-빈-결과) [자기](search.md)&quot;)
+
+
+def legacy_project(root):
+    project = make_project(root)
+    write(project, &quot;spec/index.md&quot;, OLD_INDEX)
+    write(project, &quot;spec/ontology.md&quot;, OLD_ONTOLOGY)
+    write(project, &quot;spec/features/search.md&quot;, OLD_SEARCH)
+    return project
+
+
+def test_migrate_legacy(tmp_path):
+    project = legacy_project(tmp_path)
+    assert specs.outline_check(project) == []
+    changed = specs.migrate_to_layered(project)
+    assert changed == [
+        &quot;choices.md&quot;, &quot;contracts/index.md&quot;, &quot;features/save-note.md&quot;, &quot;features/save-note/index.md&quot;,
+        &quot;features/save-note/requirements.md&quot;, &quot;features/search.md&quot;, &quot;features/search/index.md&quot;,
+        &quot;features/search/requirements.md&quot;, &quot;index.md&quot;, &quot;map.md&quot;, &quot;ontology.md&quot;]
+    assert specs.outline_check(project) == []
+    assert specs.spec_layout(project) == &quot;layered&quot;
+    files = {name: content.decode() for name, content in snapshot(project).items()}
+    assert sorted(files) == [name for name in changed if name not in (&quot;features/search.md&quot;, &quot;features/save-note.md&quot;)]
+
+    assert files[&quot;features/save-note/requirements.md&quot;] == SAVE
+    assert files[&quot;features/search/requirements.md&quot;] == OLD_SEARCH.replace(
+        &quot;(save-note.md)&quot;, &quot;(../save-note/requirements.md)&quot;).replace(
+        &quot;(../index.md#목표)&quot;, &quot;(../../index.md#목표)&quot;).replace(
+        &quot;(../index.md#공유-계약)&quot;, &quot;(../../contracts/index.md#공유-계약-1)&quot;).replace(
+        &quot;(search.md)&quot;, &quot;(requirements.md)&quot;)
+    assert REQUIREMENT_BLOCK in files[&quot;features/search/requirements.md&quot;]
+    assert files[&quot;map.md&quot;] == &quot;&quot;&quot;# 기능 지도
+
+## 기능 지도
+
+| 기능 | 파일 | REQ 대역 | 설명 |
+|---|---|---|---|
+| `search` | [features/search/index.md](features/search/index.md) | REQ-100..REQ-199 | [저장](features/save-note/requirements.md)한 글을 찾습니다. |
+| `save-note` | [features/save-note/index.md](features/save-note/index.md) | REQ-200 – REQ-299 | 메모를 저장합니다. |
+&quot;&quot;&quot;
+    assert files[&quot;contracts/index.md&quot;] == f&quot;&quot;&quot;# 공유 계약
+
+## 공유 계약
+
+[목표](../index.md#목표)를 따르며 [용어][terms]를 씁니다.
+
+### 식별자
+
+모든 기능은 같은 문서 식별자를 씁니다. [검색](../features/search/requirements.md)
+
+{GRAPH}
+[terms]: ../ontology.md &quot;용어&quot;
+&quot;&quot;&quot;
+    assert files[&quot;choices.md&quot;] == &quot;# 설계 선택\n\n## 설계 선택\n\n- 로컬 저장을 골랐습니다. [규칙](contracts/index.md#식별자)\n&quot;
+    assert files[&quot;index.md&quot;] == &quot;&quot;&quot;# 검색 서비스
+
+## 목표
+
+[용어와 관계](ontology.md)를 읽고 [검색](features/search/requirements.md#req-100-제목으로-찾기)을 봅니다.
+[규칙](contracts/index.md#공유-계약-1)과 [선택](choices.md#설계-선택-1)도 있습니다. `[코드](features/search.md)`
+
+## 범위 밖
+
+[바깥](https://example.invalid/a.md) 동기화는 하지 않습니다.
+
+[terms]: ontology.md &quot;용어&quot;
+
+## 문서 안내
+
+- [기능 지도](map.md)
+- [설계 선택](choices.md)
+- [공유 계약](contracts/index.md)
+- [용어와 관계](ontology.md)
+- [검색](features/search/index.md)
+- [메모 저장](features/save-note/index.md)
+&quot;&quot;&quot;
+    assert files[&quot;features/search/index.md&quot;] == (
+        &quot;# 검색\n\n[저장](../save-note/requirements.md)한 글을 찾습니다.\n\n- [요구사항과 인수 기준](requirements.md)\n&quot;)
+    assert files[&quot;features/save-note/index.md&quot;] == (
+        &quot;# 메모 저장\n\n메모를 저장합니다.\n\n- [요구사항과 인수 기준](requirements.md)\n&quot;)
+    assert files[&quot;ontology.md&quot;] == OLD_ONTOLOGY.replace(&quot;(index.md#식별자)&quot;, &quot;(contracts/index.md#식별자)&quot;)
+
+
+def test_migrate_split_keeps_contracts_and_crlf_requirements(tmp_path):
+    project = make_project(tmp_path)
+    crlf = SAVE.replace(&quot;\n&quot;, &quot;\r\n&quot;).encode()
+    contracts = (&quot;# 공통 규칙\n\n&quot; + CONTRACT_SECTION + &quot;\n[용어](ontology.md) [개요](index.md#목표) &quot;
+                 &quot;[검색](features/search.md) [여기](contracts.md#공유-계약) [위](#공유-계약)\n\n&quot; + GRAPH)
+    index = (project / &quot;spec/index.md&quot;).read_text().replace(CONTRACT_SECTION, &quot;[계약](contracts.md#공유-계약)\n&quot;)
+    write(project, &quot;spec/index.md&quot;, index)
+    write(project, &quot;spec/contracts.md&quot;, contracts)
+    write(project, &quot;spec/features/save-note.md&quot;, crlf)
+    assert specs.outline_check(project) == []
+    changed = specs.migrate_to_layered(project)
+    assert {&quot;contracts.md&quot;, &quot;contracts/index.md&quot;} &lt;= set(changed) and &quot;ontology.md&quot; not in changed
+    assert specs.outline_check(project) == []
+    files = snapshot(project)
+    assert &quot;contracts.md&quot; not in files
+    assert files[&quot;features/save-note/requirements.md&quot;] == crlf
+    # The fenced spec-graph block keeps its bytes, including the link-like comment.
+    assert files[&quot;contracts/index.md&quot;].decode() == contracts.removesuffix(GRAPH).replace(
+        &quot;(ontology.md)&quot;, &quot;(../ontology.md)&quot;).replace(&quot;(index.md#목표)&quot;, &quot;(../index.md#목표)&quot;).replace(
+        &quot;(features/search.md)&quot;, &quot;(../features/search/requirements.md)&quot;).replace(
+        &quot;(contracts.md#공유-계약)&quot;, &quot;(index.md#공유-계약)&quot;) + GRAPH
+    # The link sat inside &#x27;## 기능 지도&#x27;, so it moved with that section.
+    assert &quot;[계약](contracts/index.md#공유-계약)&quot; in files[&quot;map.md&quot;].decode()
+    assert files[&quot;choices.md&quot;].decode() == &quot;# 설계 선택\n\n## 설계 선택\n\n없음\n&quot;
+
+
+def test_migrate_leaves_fenced_rows_in_the_map_section(tmp_path):
+    project = make_project(tmp_path)
+    example = &quot;```\n| `search`\n| `save-note` | features/save-note.md |\n```\n&quot;
+    replace(project, &quot;spec/index.md&quot;, &quot;## 공유 계약&quot;, f&quot;{example}\n## 공유 계약&quot;)
+    specs.migrate_to_layered(project)
+    assert example in (project / &quot;spec/map.md&quot;).read_text()
+
+
+def test_migrate_refuses_layered_and_invalid_outlines(tmp_path):
+    layered = make_layered(tmp_path / &quot;a&quot;)
+    before = snapshot(layered)
+    with pytest.raises(ValueError, match=&quot;already layered&quot;):
+        specs.migrate_to_layered(layered)
+    assert snapshot(layered) == before
+
+    broken = make_project(tmp_path / &quot;b&quot;)
+    replace(broken, &quot;spec/features/search.md&quot;, &quot;save-note.md&quot;, &quot;gone.md&quot;)
+    before = snapshot(broken)
+    with pytest.raises(ValueError, match=&quot;before migration(.|\n)*gone.md&quot;):
+        specs.migrate_to_layered(broken)
+    assert snapshot(broken) == before
+
+
+@pytest.mark.parametrize((&quot;name&quot;, &quot;fragment&quot;), [
+    (&quot;notes.md&quot;, &quot;nothing was written(.|\n)*spec/notes.md: not an allowed path&quot;),
+    (&quot;choices.md&quot;, &quot;would overwrite existing files: spec/choices.md&quot;),
+])
+def test_migrate_writes_nothing_when_the_result_would_be_invalid(tmp_path, name, fragment):
+    project = make_project(tmp_path)
+    write(project, f&quot;spec/{name}&quot;, &quot;# 참고\n&quot;)
+    replace(project, &quot;spec/features/search.md&quot;, &quot;# 검색&quot;, f&quot;# 검색\n[참고](../{name})&quot;)
+    assert specs.outline_check(project) == []
+    before = snapshot(project)
+    with pytest.raises(ValueError, match=fragment):
+        specs.migrate_to_layered(project)
+    assert snapshot(project) == before
+
+
+def test_cli_migrate_layered(tmp_path, capsys):
+    project = make_project(tmp_path)
+    assert specs.main([&quot;migrate-layered&quot;, str(tmp_path), &quot;demo&quot;]) == 0
+    changed = json.loads(capsys.readouterr().out)
+    assert &quot;map.md&quot; in changed and &quot;features/search.md&quot; in changed
+    assert specs.outline_check(project) == []
+    assert specs.main([&quot;migrate-layered&quot;, str(tmp_path), &quot;demo&quot;]) == 1
+    assert &quot;specs migrate-layered failed: spec/ is already layered&quot; in capsys.readouterr().err
+    assert specs.main([&quot;migrate-layered&quot;, str(tmp_path), &quot;../demo&quot;]) == 1</code></pre></main></body></html>

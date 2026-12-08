@@ -5,12 +5,12 @@ ProductForge의 지금 명세 흐름(개요 → 기능별 작성·검증 주기)
 세 가지를 구분해서 읽어 주세요.
 
 - **구현**: 소스에 있음
-- **시험**에는 모델·외부 서비스 응답을 대신 만든 단위 시험과 Temporal 시험 환경의 워크플로 시험이 있습니다. 모델 창과 Discord 전송은 시험용으로 대체합니다. [명세 통합 시험](tests/test_spec_v2_integration.py)과 [새 부모·자식 통합 시험](tests/test_spec_combined.py)은 임시 명세 저장소에서 동작을 확인하고, `tests/test_notify.py`와 `tests/test_notice_templates.py`는 모의 Host 응답으로 주기별 스레드 생성·재시도·대체 전송 차단을 확인합니다.
+- **시험**에는 모델·외부 서비스 응답을 대신 만든 단위 시험과 Temporal 시험 환경의 워크플로 시험이 있습니다. 모델 창과 Discord 전송은 시험용으로 대체합니다. [계층형 명세 단위 시험](tests/test_specs_layered.py), [명세 통합 시험](tests/test_spec_v2_integration.py), [새 부모·자식 통합 시험](tests/test_spec_combined.py)은 임시 명세 저장소에서 계층형 검사·이전과 워크플로 동작을 확인하고, `tests/test_notify.py`와 `tests/test_notice_templates.py`는 모의 Host 응답으로 주기별 스레드 생성·재시도·대체 전송 차단을 확인합니다.
 - **관찰**: 실제 환경에서 실행해 본 기록. [PROJECT_STATE.md](PROJECT_STATE.md)의 증거가 기준입니다.
 
 | 항목 | 구현·시험 | 실제 관찰 |
 |---|---|---|
-| 개요 워크플로와 형식 검사 | 있음 | 새 작성 규칙과 계약 파일 구조의 실제 검증은 아직 없음 |
+| 개요 워크플로, 계층형 문서 구조 검사·이전(`migrate_to_layered`) | 있음 | 계층형 작성·검사와 `knowledgeos` 계층형 이전(계획된 시험 실행)의 실제 실행은 아직 없음([[spec-docs]]) |
 | 주기 워크플로, 기능 루프, 선택 병합, 통합 검토, 제출 조건(기능 동시 실행 최대 4개) | 있음 | 새 기능 루프의 실제 실행과 측정은 아직 없음 |
 | 단계별 작업 폴더와 지시문으로 기능별 입력 범위 제한 | 있음. 보안 경계는 아님([[runtime]]) | 실제 모델 창으로는 아직 확인하지 않음 |
 | 명세 기록 형식, 모드 파생, `STATUS.md` 생성 | 있음 | 새 주기에서 나온 실제 기록은 아직 없음 |

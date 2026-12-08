@@ -16,7 +16,7 @@ import re
 import subprocess
 import tomllib
 
-from productforge import acceptance, gate
+from productforge import acceptance, gate, specs
 from productforge.config import validate_project_id
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
@@ -145,12 +145,36 @@ def _bind(node: Node, data: dict, location: str) -> None:
     node.complete = complete
 
 
-def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str]) -> None:
+def _feature_owner(name: str, layout: specs.Layout) -> str | None:
+    if layout == "layered":
+        return specs.feature_of_spec_path(name)
+    if _FEATURE_FILE.fullmatch(name):
+        return specs.feature_of_spec_path(name) or f"path:{name}"
+    return None
+
+
+def _feature_owner_key(spec_path: str) -> str:
+    rel = spec_path.removeprefix("spec/")
+    return specs.feature_of_spec_path(rel) or spec_path
+
+
+def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str],
+                   *, layout: specs.Layout) -> None:
+    feature_owner = _feature_owner(name, layout)
     if not name.endswith(".md"):
-        graph.unstructured_shared[name] = "sha256:" + sha256(raw).hexdigest()
+        digest = "sha256:" + sha256(raw).hexdigest()
+        if feature_owner is not None:
+            graph.unstructured_features[f"spec/{name}"] = digest
+        else:
+            graph.unstructured_shared[name] = digest
         return
-    is_feature = bool(_FEATURE_FILE.fullmatch(name))
-    is_shared = not is_feature
+    is_requirements = (
+        feature_owner is not None
+        and (layout != "layered" or name == specs.feature_requirements_path("layered", feature_owner))
+    )
+    is_shared = feature_owner is None
+    contract_docs = {specs.contracts_path("layered")} if layout == "layered" else {"index.md", "contracts.md"}
+    req_target_msg = "a feature's requirements.md" if layout == "layered" else "a feature file"
     rows = raw.decode("utf-8").splitlines(keepends=True)
     remaining: list[str] = []
     req: Node | None = None
@@ -176,7 +200,7 @@ def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str]
         heading_line, heading_title, section, declared = None, "", [], None
 
     def keep(lines: list[str]) -> None:
-        if is_feature:
+        if is_requirements:
             node = ac or req
             if node is not None:
                 node.text.extend(lines)
@@ -202,11 +226,11 @@ def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str]
                 raise ValueError(f"{location}: unclosed Markdown fence")
             tokens = tuple(info.split())
             if tokens == _MARKER_TOKENS:
-                if is_feature and ac is not None and ac.verify:
+                if is_requirements and ac is not None and ac.verify:
                     _bind(ac, _declaration(rows[i + 1:end], location, "ac"), location)
                 elif (heading_line is not None and heading_title and is_shared
                       and (name == "ontology.md" and shared_section in {"용어", "관계"}
-                           or name in {"index.md", "contracts.md"} and shared_section == "공유 계약")):
+                           or name in contract_docs and shared_section == "공유 계약")):
                     if declared is not None:
                         raise ValueError(f"{location}: duplicate declaration in shared subsection")
                     kind = "term" if name == "ontology.md" else "rule"
@@ -230,8 +254,8 @@ def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str]
                 raise ValueError(f"{location}: spec-graph fence must be indented by at most 3 spaces")
         i += 1
         if item := acceptance._REQ.fullmatch(text):
-            if not is_feature:
-                raise ValueError(f"{location}: {item[1]} must live in a feature file")
+            if not is_requirements:
+                raise ValueError(f"{location}: {item[1]} must live in {req_target_msg}")
             req_id = item[1]
             req = graph.add(req_id, "req", location)
             ac = None
@@ -241,8 +265,8 @@ def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str]
         if _MALFORMED_REQ.match(text):
             raise ValueError(f"{location}: malformed REQ heading; use '## REQ-<n>: <title>'")
         if item := acceptance._AC.fullmatch(text):
-            if not is_feature:
-                raise ValueError(f"{location}: {item[1]} must live in a feature file")
+            if not is_requirements:
+                raise ValueError(f"{location}: {item[1]} must live in {req_target_msg}")
             if req is None or req_id != f"REQ-{item[2]}":
                 raise ValueError(f"{location}: {item[1]} has no matching parent REQ")
             ac_id = item[1]
@@ -253,7 +277,7 @@ def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str]
         if _MALFORMED_AC.match(text):
             raise ValueError(f"{location}: malformed AC; use '- AC-<n>-<m>: <criterion>'")
         if item := acceptance._VERIFY.fullmatch(text):
-            if not is_feature or ac is None:
+            if not is_requirements or ac is None:
                 raise ValueError(f"{location}: Verify has no matching AC")
             if ac.verify:
                 raise ValueError(f"{location}: duplicate Verify for {ac_id}")
@@ -267,20 +291,23 @@ def _read_document(graph: Graph, name: str, raw: bytes, contract_files: set[str]
         if head := _HEADING.fullmatch(text):
             level = len(head[1])
             title = (head[2] or "").strip()
-            if is_feature and level <= 2:
+            if is_requirements and level <= 2:
                 req = ac = None
                 req_id = ac_id = ""
             elif is_shared and level <= 3:
                 finish_section()
                 if level <= 2:
+                    if layout == "layered" and name == "index.md" and level == 2 and title in {"기능 지도", "공유 계약"}:
+                        home = specs.feature_map_path("layered") if title == "기능 지도" else specs.contracts_path("layered")
+                        raise ValueError(f"spec/index.md: mixed layout; '## {title}' belongs in spec/{home}")
                     shared_section = title if level == 2 else ""
-                    if level == 2 and title == "공유 계약" and name in {"index.md", "contracts.md"}:
+                    if level == 2 and title == "공유 계약" and name in contract_docs:
                         contract_files.add(name)
                 else:
                     heading_line = line
                     heading_title = title
                     continue
-        if is_feature and ac is not None and text and not text[0].isspace():
+        if is_requirements and ac is not None and text and not text[0].isspace():
             ac = None
             ac_id = ""
         keep([line])
@@ -295,16 +322,30 @@ def compile_graph(files: list[tuple[str, bytes]]) -> Graph:
     """Compile declarations without rewriting their Markdown or filling missing relations."""
     graph = Graph()
     seen: set[str] = set()
-    contract_files: set[str] = set()
-    for name, raw in sorted(files):
+    ordered = sorted(files)
+    for name, _ in ordered:
         if name in seen:
             raise ValueError(f"spec/{name}: duplicate file entry")
         seen.add(name)
+    layout = specs.spec_layout_from_names(seen)
+    if layout == "layered":
+        for name in sorted(seen):
+            if name == "contracts.md":
+                raise ValueError(
+                    "spec/contracts.md: mixed layout; a layered spec/ keeps shared contracts "
+                    "in spec/contracts/index.md"
+                )
+            if _FEATURE_FILE.fullmatch(name):
+                raise ValueError(
+                    f"spec/{name}: mixed layout; a layered feature is a directory spec/features/<fid>/"
+                )
+    contract_files: set[str] = set()
+    for name, raw in ordered:
         try:
-            _read_document(graph, name, raw, contract_files)
+            _read_document(graph, name, raw, contract_files, layout=layout)
         except UnicodeDecodeError as exc:
             raise ValueError(f"spec/{name}: Markdown must be UTF-8") from exc
-    if {"index.md", "contracts.md"} <= contract_files:
+    if layout != "layered" and {"index.md", "contracts.md"} <= contract_files:
         raise ValueError("spec/: '## 공유 계약' appears in both spec/index.md and spec/contracts.md")
     for name, node in graph.nodes.items():
         for target in sorted(node.dependencies):
@@ -612,7 +653,13 @@ def _walk(start: str, edges: dict[str, set[str]]) -> dict[str, tuple[str, ...]]:
 
 def compare(base: Graph, current: Graph, *, base_source: FileIdentity | None = None,
             current_source: FileIdentity | None = None) -> dict[str, list[dict]]:
-    """Find affected criteria using both edge sets; no coverage claim means unknown."""
+    """Find affected criteria using both edge sets; no coverage claim means unknown.
+
+    Nodes are matched by ID across layouts so unchanged criteria in moved files
+    are not misreported as removed/added, while any file-location change or
+    unstructured shared/feature change leaves results unknown rather than
+    silently reusable unless a declared dependency also requires reverify.
+    """
     if (base_source is None) != (current_source is None):
         raise ValueError("provide both source snapshots or neither")
     report: dict[str, list[dict]] = {k: [] for k in ("reverify", "reuse_candidate", "unknown", "removed")}
@@ -622,6 +669,10 @@ def compare(base: Graph, current: Graph, *, base_source: FileIdentity | None = N
     missing: set[str] = set()
     shared_unknown = sorted(k for k in base.unstructured_shared.keys() | current.unstructured_shared.keys()
                             if base.unstructured_shared.get(k) != current.unstructured_shared.get(k))
+    feature_unknown_by_owner: dict[str, list[str]] = {}
+    for feat_path in sorted(base.unstructured_features.keys() | current.unstructured_features.keys()):
+        if base.unstructured_features.get(feat_path) != current.unstructured_features.get(feat_path):
+            feature_unknown_by_owner.setdefault(_feature_owner_key(feat_path), []).append(feat_path)
     source_identity: dict[str, tuple[str | None, str | None]] = {}
     for name in sorted(nodes):
         old, new = base.nodes.get(name), current.nodes.get(name)
@@ -664,9 +715,13 @@ def compare(base: Graph, current: Graph, *, base_source: FileIdentity | None = N
         old_path = old.location.rsplit(":", 1)[0] if old is not None else new_path
         if old_path != new_path:
             unresolved.append(f"feature_file_changed:{old_path}->{new_path}")
-        for feat_path in sorted({old_path, new_path}):
-            if base.unstructured_features.get(feat_path) != current.unstructured_features.get(feat_path):
-                unresolved.append(f"unstructured_feature_change:{feat_path}")
+        owners = dict.fromkeys((_feature_owner_key(old_path), _feature_owner_key(new_path)))
+        changed_feat_paths = sorted({
+            feat_path
+            for owner in owners
+            for feat_path in feature_unknown_by_owner.get(owner, ())
+        })
+        unresolved.extend(f"unstructured_feature_change:{feat_path}" for feat_path in changed_feat_paths)
         status = "reverify" if reasons else "unknown" if unresolved else "reuse_candidate"
         report[status].append({"ac": name, "location": new.location, "reasons": reasons, "unresolved": unresolved})
     return report

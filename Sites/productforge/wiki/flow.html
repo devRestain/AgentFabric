@@ -13,7 +13,7 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html" aria-current="page">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="spec-docs.html">명세 문서 구조</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>시작하기</span> › <span aria-current="page">모드와 흐름</span></nav>
 <article class="page">
 <h1 id="top">모드와 흐름</h1>
@@ -23,7 +23,7 @@
                     ^             |  수정          |
                     |_____________|                |
                     ^______ 큰 그림 수준 지적 ______|</code></pre>
-<p>Intake는 아이디어가 덜 익었을 때만 거칩니다. Outline 검토에서는 <code>spec/index.md</code>의 목표·범위·설계 선택을 중심으로 읽습니다. 공통 규칙은 새 프로젝트의 <code>spec/contracts.md</code>나 이전 프로젝트의 개요 속 공유 계약 절에서 봅니다. 수정 지시를 하면 Outline으로 돌아가고, 승인하면 Cycle이 시작됩니다.</p>
+<p>Intake는 아이디어가 덜 익었을 때만 거칩니다. Outline 검토에서는 <code>spec/index.md</code>의 전체 개요를 출발점으로, <code>spec/choices.md</code>의 설계 선택과 <code>spec/contracts/index.md</code>의 공유 규칙, <code>spec/map.md</code>와 기능별 개요를 확인합니다(기존 <code>legacy</code>·<code>split</code> 구조는 각 레이아웃의 위치에서 읽습니다. 자세한 구조는 <a class="wikilink" href="spec-docs.html">명세 문서 구조</a>). 수정 지시를 하면 Outline으로 돌아가고, 승인하면 Cycle이 시작됩니다.</p>
 <p>Cycle은 상세 작성과 검증 대상을 따로 정하고, 기능별로 작성·수정·읽기 전용 검토를 마친 뒤 검증된 커밋만 합칩니다(<a class="wikilink" href="spec-loop.html">명세 루프</a>). 수렴하면 PR이 검토 대기(<code>PENDING</code>)가 되고, 사람이 병합하면 <code>APPROVED</code>가 됩니다. <code>BUILD</code>는 사용자가 요청해야 시작합니다.</p>
 <h2 id="모드-파생-규칙">모드 파생 규칙<a class="anchor" href="#모드-파생-규칙" aria-label="이 제목 링크">#</a></h2>
 <p>모드 판정은 <code>python -m productforge.modes</code>가 읽기 전용으로 수행합니다(<a class="repo" href="../source/src/productforge/modes.py.html">modes.py</a>, <code>productforge-mode</code> skill). 위에서부터 순서대로 검사합니다. <code>STATUS.md</code>는 사람이 읽는 파생 요약이며 판정 입력이 아닙니다.</p>
@@ -92,8 +92,8 @@
 <th>진행</th>
 </tr></thead><tbody>
 <tr><td>명세 변경 없음 (<code>none</code>)</td><td>기존 수용 기준이 이미 원하는 동작을 정의(버그)하거나, 관찰 가능한 동작이 그대로(리팩터링·의존성)</td><td>승인된 <code>Specs@&lt;sha&gt;</code>와 기존 기준을 인용해 바로 구현</td></tr>
-<tr><td>세부 수준 (<code>detail</code>)</td><td>기능 안의 동작·수용 기준이 바뀌고, 공통 약속·기능 목록·번호 구간·용어는 그대로</td><td>조정 지시를 남기고 수정·검토 범위를 확정해 주기 한 번 실행. 작은 단일 기능 결정은 <a class="wikilink" href="spec-loop.html">명세 루프</a>의 <code>micro</code> 경로 사용</td></tr>
-<tr><td>큰 그림 수준 (<code>outline</code>)</td><td>새 기능, 구조 재설계, 공통 약속·용어·번호 구간 변경</td><td>개요 수정 → 사용자 검토 → 주기</td></tr>
+<tr><td>세부 수준 (<code>detail</code>)</td><td>기능 안의 동작·수용 기준이 바뀌고, 공통 약속·기능 목록·번호 구간·용어는 그대로</td><td>조정 지시를 남기고 수정·검토 범위를 확정해 주기 한 번 실행. 작은 단일 기능 결정은 <a class="wikilink" href="spec-loop.html">명세 루프</a>의 <code>micro</code> 경로 사용(단, 기존 요구사항을 <code>details/</code>로 분리하는 <code>adjust</code>는 예외적으로 비범위 지정 주기 실행, <a class="wikilink" href="spec-docs.html">명세 문서 구조</a>)</td></tr>
+<tr><td>큰 그림 수준 (<code>outline</code>)</td><td>새 기능, 구조 재설계, 계층형 레이아웃 이전, 공통 약속·용어·설계 선택·배경·기능 지도·번호 구간 변경</td><td>개요 수정 → 사용자 검토 → 주기</td></tr>
 </tbody></table></div>
 <h3 id="system-1의-도움과-사용자-확인">System 1의 도움과 사용자 확인<a class="anchor" href="#system-1의-도움과-사용자-확인" aria-label="이 제목 링크">#</a></h3>
 <p>분류 제안은 <code>python -m productforge.lanes classify</code>가 만듭니다. TypeSafe System One 모델 Jev(<code>jev-1.14.0</code>)에 &quot;프로그램의 목적이나 요구사항 대부분을 바꾸는가&quot;, &quot;새 요구사항이 필요한가&quot;, &quot;관찰 가능한 동작이 바뀌는가&quot;, &quot;기존 기준이 이미 정의하는가&quot;를 묻고, 모델은 확률로 답합니다. 보내는 내용은 요청 문장, 요구사항 제목, 인용한 수용 기준입니다. 호출이 실패하면 오류를 보고하고 멈춥니다. <a class="repo" href="../source/src/productforge/lanes.py.html">변경 수준 계산</a>, <a class="repo" href="../source/src/productforge/system_one.py.html">System 1 연결</a></p>
@@ -128,9 +128,9 @@
 <li>관리자 규칙: <a class="repo" href="../source/hermes/blacksmith/SOUL.md.html">hermes/blacksmith/SOUL.md</a>, <code>productforge-mode</code>·<code>productforge-interview</code>·<code>productforge-spec</code> skill, <code>spec-git</code> skill</li>
 <li>계약: <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>. 실제 실행 여부는 <a class="wikilink" href="status.html">현재 상태</a></li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="spec-docs.html">명세 문서 구조</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>cb4c0c46aa5950cc</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>4b99a738bc09a3bf</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

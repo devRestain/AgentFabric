@@ -225,3 +225,196 @@ def test_requirement_sections_reject_missing_duplicate_or_invalid_sources():
         requirement_sections([("a.md", (SPEC + "```\n").encode())], ["REQ-3"])
     with pytest.raises(ValueError, match="Missing cited requirements"):
         requirement_sections([("a.md", SPEC.replace("## REQ-3", "### REQ-3").encode())], ["REQ-3"])
+
+
+LAYERED_MAP = """# Map
+## 기능 지도
+| 기능 | 파일 | REQ 대역 | 설명 |
+|---|---|---|---|
+| `search` | [features/search/index.md](features/search/index.md) | REQ-100..REQ-199 | Find. |
+| `save` | [features/save/index.md](features/save/index.md) | REQ-200..REQ-299 | Save. |
+"""
+
+
+def layered(requirements, **details):
+    files = {"map.md": LAYERED_MAP, "features/search/requirements.md": requirements,
+             "features/save/requirements.md": "# Save\n## REQ-200: Save\nBody\n",
+             "features/save/details/other.md": "# Other feature\n"}
+    files.update({f"features/search/details/{name}.md": text for name, text in details.items()})
+    return [(name, text.encode()) for name, text in sorted(files.items())]
+
+
+def detail(name, text):
+    return f"\n\n### spec/features/search/details/{name}.md\n\n{text}"
+
+
+def test_layered_sections_append_transitively_linked_details_once():
+    section = ("## REQ-100: Search\n- AC-100-1: Obey [limits](details/limits.md#max) and "
+               "[again](./details/limits.md).\n")
+    limits = "# Limits\n25개. [order](order.md) [back](../requirements.md)\n"
+    order = "# Order\nNewest first. [limits](limits.md)\n"
+    files = layered("# Search\n" + section, limits=limits, order=order, unused="# Unused\n")
+    assert requirement_sections(files, ["REQ-100"]) == {
+        "REQ-100": section.rstrip("\n") + detail("limits", limits.rstrip("\n")) + detail("order", order),
+    }
+
+
+def test_layered_sections_follow_only_their_own_links():
+    requirements = (
+        "# Search\n"
+        "## REQ-100: First\n[mine][a] [other feature](../save/details/other.md) [overview](index.md)\n"
+        "`[code](details/code.md)` https://example.invalid/details/x.md\n"
+        "```\n[fenced](details/fenced.md)\n```\n"
+        "## REQ-101: Second\n[theirs](details/second.md)\n"
+        "## REQ-102: Last\nNo links.\n\n"
+        "[a]: details/first.md\n[b]: details/second.md\n"
+    )
+    files = layered(requirements, first="# First\n", second="# Second\n", code="# C\n", fenced="# F\n")
+    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102", "REQ-200"])
+    assert [line for line in sections["REQ-100"].splitlines() if line.startswith("### ")] == [
+        "### spec/features/search/details/first.md"]
+    assert sections["REQ-101"].endswith(detail("second", "# Second\n"))
+    assert "details/first.md\n\n#" not in sections["REQ-101"]
+    assert sections["REQ-102"] == "## REQ-102: Last\nNo links.\n\n[a]: details/first.md\n[b]: details/second.md\n"
+    assert sections["REQ-200"] == "## REQ-200: Save\nBody\n"
+
+
+def test_layered_sections_come_only_from_mapped_requirements_files():
+    files = layered("# Search\n## REQ-100: Search\n", example="# E\n## REQ-100: Copy\n## REQ-103: Stray\n")
+    assert requirement_sections(files, ["REQ-100"]) == {"REQ-100": "## REQ-100: Search\n"}
+    with pytest.raises(ValueError, match="Missing cited requirements: REQ-103"):
+        requirement_sections(files, ["REQ-103"])
+
+
+@pytest.mark.parametrize("details,fragment", [
+    ({}, "broken link: details/limits.md"),
+    ({"limits": "# L\n[gone](gone.md)\n"}, "broken link: gone.md"),
+    ({"limits": "# L\n```\n"}, "details/limits.md: unclosed code fence"),
+])
+def test_layered_sections_never_drop_a_linked_detail_silently(details, fragment):
+    files = layered("## REQ-100: Search\n[v](details/limits.md)\n", **details)
+    with pytest.raises(ValueError, match=fragment):
+        requirement_sections(files, ["REQ-100"])
+
+
+@pytest.mark.parametrize("extra", [[], [("contracts.md", b"# Contracts\n")]])
+def test_flat_layouts_never_append_linked_documents(extra):
+    section = "## REQ-1: Search\n[v](search/details/limits.md) [w](details/gone.md)"
+    files = [("features/search.md", section.encode()),
+             ("features/search/details/limits.md", b"# L\n"), *extra]
+    assert requirement_sections(files, ["REQ-1"]) == {"REQ-1": section}
+
+
+def detail_headers(text):
+    return [line for line in text.splitlines() if line.startswith("### ")]
+
+
+def test_layered_sections_match_inline_code_reference_labels():
+    requirements = (
+        "# Search\n"
+        "## REQ-100: Shortcut\n"
+        "- AC-100-1: 결과 수는 [`limits`]를 따른다.\n"
+        "## REQ-101: Other code label\n"
+        "- AC-101-1: 정렬은 [`ORDER`][]를 따르고 `[limits]`와 ``[`limits`]``는 예시다.\n"
+        "## REQ-102: Full ref with code label\n"
+        "- AC-102-1: [설명][`limits`] 참고.\n"
+        "## REQ-103: Plain label\n"
+        "- AC-103-1: [limits] 참고.\n\n"
+        "[`limits`]: details/limits.md\n"
+        "[`order`]: details/order.md\n"
+        "[limits]: details/plain.md\n"
+    )
+    limits = "# Limits\n25개. [`extra`] 참고.\n\n[`extra`]: extra.md\n"
+    files = layered(requirements, limits=limits, order="# Order\n", plain="# Plain\n", extra="# Extra\n")
+    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102", "REQ-103"])
+    assert detail_headers(sections["REQ-100"]) == [
+        "### spec/features/search/details/limits.md",
+        "### spec/features/search/details/extra.md",
+    ]
+    assert "25개" in sections["REQ-100"]
+    assert detail_headers(sections["REQ-101"]) == ["### spec/features/search/details/order.md"]
+    assert detail_headers(sections["REQ-102"]) == [
+        "### spec/features/search/details/limits.md",
+        "### spec/features/search/details/extra.md",
+    ]
+    assert detail_headers(sections["REQ-103"]) == ["### spec/features/search/details/plain.md"]
+
+
+def test_layered_sections_ignore_inline_link_text_and_full_ref_text_as_labels():
+    requirements = (
+        "# Search\n"
+        "## REQ-100: Inline collision\n"
+        "- AC-100-1: 결과 수는 [한도](details/limits.md)와 [`code`](details/limits.md \"[한도]\")를 따른다.\n"
+        "## REQ-101: Reference user\n"
+        "- AC-101-1: 비율은 [한도]와 [`code`]를 따른다.\n"
+        "## REQ-102: Adjacent and full ref\n"
+        "- AC-102-1: [0, 10) 범위에서 [한도](details/limits.md)[순서] 및 [한도][순서] 및 [![한도](details/img.md)][순서].\n\n"
+        "[한도]: details/rate.md\n"
+        "[`code`]: details/code.md\n"
+        "[순서]: details/order.md\n"
+    )
+    files = layered(
+        requirements,
+        limits="# Limits\n",
+        rate="# Rate\n",
+        code="# Code\n",
+        order="# Order\n",
+        img="# Img\n",
+    )
+    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102"])
+    assert detail_headers(sections["REQ-100"]) == ["### spec/features/search/details/limits.md"]
+    assert detail_headers(sections["REQ-101"]) == [
+        "### spec/features/search/details/rate.md",
+        "### spec/features/search/details/code.md",
+    ]
+    assert detail_headers(sections["REQ-102"]) == [
+        "### spec/features/search/details/limits.md",
+        "### spec/features/search/details/img.md",
+        "### spec/features/search/details/order.md",
+    ]
+
+
+def test_layered_sections_normalize_reference_labels_like_markdown():
+    requirements = (
+        "# Search\n"
+        "## REQ-100: Spacing and case\n"
+        "- AC-100-1: [result  limit], [설명][ Sort\tORDER ], [STRASSE][] 및 [wrapped\n"
+        "  label] 참고.\n"
+        "## REQ-101: Definitions\n"
+        "Body\n\n"
+        "[result limit]: details/limit.md\n"
+        "[sort  order]: details/order.md\n"
+        "[Straße]: details/street.md\n"
+        "[Wrapped   Label]: details/wrapped.md\n"
+        "[RESULT\tLIMIT]: details/shadowed.md\n"
+    )
+    files = layered(requirements, limit="# Limit\n", order="# Order\n", street="# Street\n",
+                    wrapped="# Wrapped\n", shadowed="# Shadowed\n")
+    sections = requirement_sections(files, ["REQ-100"])
+    assert detail_headers(sections["REQ-100"]) == [
+        f"### spec/features/search/details/{name}.md"
+        for name in ("limit", "order", "street", "wrapped")
+    ]
+
+
+@pytest.mark.parametrize(("body", "linked"), [
+    (r"\[unrelated]", False),
+    (r"\[unrelated\]", False),
+    (r"[unrelated\]", False),
+    (r"\[unrelated][]", False),
+    (r"\\\[unrelated]", False),
+    (r"`code\` [unrelated]", True),
+    (r"\\[unrelated]", True),
+    (r"\![unrelated]", True),
+    (r"\[text][unrelated]", True),
+    (r"\`[unrelated]\`", True),
+])
+def test_layered_sections_honor_backslash_escapes(body, linked):
+    requirements = (
+        f"# Search\n## REQ-100: Cited\n{body}\n## REQ-101: Owner\n[unrelated]\n\n"
+        "[unrelated]: details/unrelated.md\n"
+    )
+    files = layered(requirements, unrelated="# Unrelated\n")
+    sections = requirement_sections(files, ["REQ-100"])
+    expected = ["### spec/features/search/details/unrelated.md"] if linked else []
+    assert detail_headers(sections["REQ-100"]) == expected

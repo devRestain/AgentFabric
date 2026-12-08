@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 import re
 import subprocess
 from typing import TypedDict
 
 from productforge.config import validate_project_id
+from productforge.specs import (
+    _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
+    feature_requirements_path, parse_feature_map_text, spec_layout_from_names,
+)
 
 _ID = r"[1-9][0-9]*"
 _REQ = re.compile(rf"## (REQ-({_ID})): (\S.*)")
 _AC = re.compile(rf"- (AC-({_ID})-({_ID})): (\S.*)")
 _VERIFY = re.compile(r" {2,}- Verify: (.*)")
+_REF_LABEL = re.compile(r"\[([^\[\]]+)\]")
+# A backslash escape or a code span, whichever starts first (no escapes inside code).
+_LITERAL = re.compile(r"\\[!-/:-@\[-`{-~]|" + _INLINE_CODE.pattern)
 
 
 class Criterion(TypedDict):
@@ -122,17 +130,154 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     return criteria
 
 
+def _label(text: str) -> str:
+    """Matching form of a reference label: case folded, Markdown whitespace collapsed."""
+    return re.sub(r"[ \t\r\n]+", " ", text).strip(" ").casefold()
+
+
+def _paragraphs(visible: list[tuple[int, str]]) -> list[str]:
+    """Join adjacent non-blank lines, since a link label may wrap."""
+    blocks: list[str] = []
+    previous = None
+    for number, line in visible:
+        if not line.strip():
+            continue
+        if previous == number - 1:
+            blocks[-1] += "\n" + line
+        else:
+            blocks.append(line)
+        previous = number
+    return blocks
+
+
+def _reference_labels(text: str, defined: Collection[str]) -> set[str]:
+    """Reference link labels used by one Markdown paragraph outside inline code."""
+    masked = _LITERAL.sub(lambda literal: "c" * len(literal[0]), text)
+    used: set[str] = set()
+    stack: list[tuple[int, bool, bool]] = []  # (open_index, is_image, active)
+
+    def deactivate_links() -> None:
+        stack[:] = [(pos, img, act and img) for pos, img, act in stack]
+
+    def record(name: str, is_image: bool) -> bool:
+        label = _label(name)
+        if label not in defined:
+            return False
+        used.add(label)
+        if not is_image:
+            deactivate_links()
+        return True
+
+    index = 0
+    while index < len(masked):
+        char = masked[index]
+        if char == "[":
+            stack.append((index, index > 0 and masked[index - 1] == "!", True))
+            index += 1
+            continue
+        if char != "]":
+            index += 1
+            continue
+        inline = _INLINE_LINK.match(masked, index)
+        if not stack:
+            index = inline.end() if inline else index + 1
+            continue
+        open_pos, is_image, active = stack.pop()
+        if inline:
+            if active and not is_image:
+                deactivate_links()
+            index = inline.end()
+            continue
+        if not active:
+            index += 1
+            continue
+        if masked.startswith("[]", index + 1):
+            record(text[open_pos + 1:index], is_image)
+            index += 3
+            continue
+        following = _REF_LABEL.match(masked, index + 1)
+        if following:
+            if record(text[following.start(1):following.end(1)], is_image):
+                index = following.end()
+            else:
+                index += 1
+            continue
+        record(text[open_pos + 1:index], is_image)
+        index += 1
+    return used
+
+
+def _section_targets(section: str, document: list[str]) -> list[str]:
+    """Link targets of a chunk, including the reference definitions it uses.
+
+    Definitions may sit anywhere in the document, so one counts only when the
+    chunk names its label, not merely because it falls inside the chunk.
+    """
+    visible = [item for item in _markdown(section.splitlines())[0]
+               if not _DEFINITION.fullmatch(_INLINE_CODE.sub("code", item[1]))]
+    defined: dict[str, str] = {}
+    for label, line in _definitions(document).items():
+        defined.setdefault(_label(label), line)  # the first definition wins
+    used = ({label for block in _paragraphs(visible) for label in _reference_labels(block, defined)}
+            if defined else set())
+    definitions = [(0, line) for label, line in defined.items() if label in used]
+    return [target for _, target in _link_targets(visible + definitions)]
+
+
+def _with_details(contents: dict[str, bytes], source: str, fid: str, section: str,
+                  problems: list[str]) -> str:
+    """Append the feature's details/ documents the section reaches by links."""
+    prefix = f"features/{fid}/details/"
+    pending = [(source, section)]
+    details: dict[str, str] = {}
+    for name, text in pending:  # grows while details link further details
+        for target in _section_targets(text, contents[name].decode("utf-8").splitlines()):
+            try:
+                linked = _resolve_link(name, target)
+            except ValueError as error:
+                problems.append(f"spec/{name}: {error}: {target}")
+                continue
+            if linked is None or not linked.startswith(prefix) or linked in details:
+                continue
+            try:
+                details[linked] = contents[linked].decode("utf-8")
+            except KeyError:
+                problems.append(f"spec/{name}: broken link: {target}")
+                continue
+            except UnicodeDecodeError:
+                problems.append(f"spec/{linked}: Markdown must be UTF-8")
+                continue
+            if _markdown(details[linked].splitlines())[1]:
+                problems.append(f"spec/{linked}: unclosed code fence")
+            pending.append((linked, details[linked]))
+    for name, text in details.items():
+        section = section.rstrip("\r\n") + f"\n\n### spec/{name}\n\n{text}"
+    return section
+
+
 def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> dict[str, str]:
     """Select exact REQ Markdown, including line endings, in citation order.
 
     Like parse_acceptance, fenced examples do not define headings. A section
     ends at the next level-one/two heading outside a fence, or the file's end.
+
+    In a layered spec only the mapped features' requirements.md files define
+    sections, and each section is followed by the details/ documents of its
+    feature that it links, directly or through other details, under a path header.
     """
+    contents = dict(files)
+    features: dict[str, str] = {}  # layered requirements path -> feature id
+    layered = spec_layout_from_names(contents) == "layered"
+    if layered:
+        feature_map = parse_feature_map_text(contents["map.md"].decode("utf-8"), "layered")
+        features = {feature_requirements_path("layered", item["id"]): item["id"]
+                    for item in feature_map["features"]}
+    sources: dict[str, str] = {}
     sections: dict[str, str] = {}
     requested = dict.fromkeys(req_ids)
     problems: list[str] = []
     for name, content in files:
-        if not name.endswith(".md"):
+        if not name.endswith(".md") or (layered and name not in features):
             continue
         try:
             lines = content.decode("utf-8").splitlines(keepends=True)
@@ -160,6 +305,7 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
                 match = _REQ.fullmatch(line)
                 if match and match[1] in requested:
                     requirement, start = match[1], index
+                    sources[requirement] = name
                     if requirement in sections:
                         problems.append(f"spec/{name}:{index + 1}: duplicate {requirement}")
         if requirement is not None:
@@ -169,6 +315,9 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
     missing = [req for req in requested if req not in sections]
     if missing:
         problems.append("Missing cited requirements: " + ", ".join(missing))
+    if layered:
+        for req, section in sections.items():
+            sections[req] = _with_details(contents, sources[req], features[sources[req]], section, problems)
     if problems:
         raise ValueError("\n".join(problems))
     return {req: sections[req] for req in requested}

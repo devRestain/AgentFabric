@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/modes.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>f731e46ef669f6ddd027ad22c3fc4217f373aa12e3d0319c0a7416701e840b9d</code></p><pre><code>&quot;&quot;&quot;Derive the revision 2 mode from read-only Specs records and supplied PR state.
+<p>SHA-256 <code>456d5dba36b86f91032be753529ad93c5cc3f831960274188492a72d6cd6d086</code></p><pre><code>&quot;&quot;&quot;Derive the revision 2 mode from read-only Specs records and supplied PR state.
 
 BUILD is never derived: implementation needs an explicit owner request.
 &quot;&quot;&quot;
@@ -20,7 +20,7 @@ import sys
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.specs import (
-    _utc, parse_cycles, parse_directions, parse_questions,
+    _utc, feature_map_path, parse_cycles, parse_directions, parse_questions, spec_layout,
 )
 
 
@@ -65,8 +65,10 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     questions = parse_questions(project_dir)
     spec = project_dir / &quot;spec&quot;
     index = spec / &quot;index.md&quot;
-    if spec.is_symlink() or index.is_symlink():
-        raise ValueError(&quot;spec/ and spec/index.md must not be symbolic links&quot;)
+    # Every layout keeps its overview in index.md; the feature map may be a second file.
+    feature_map = spec / feature_map_path(spec_layout(project_dir))
+    if spec.is_symlink() or index.is_symlink() or feature_map.is_symlink():
+        raise ValueError(&quot;spec/, spec/index.md and the feature map must not be symbolic links&quot;)
 
     approvals = [item for item in directions if item[&quot;kind&quot;] == &quot;outline_approve&quot;]
     last_approval = approvals[-1] if approvals else None

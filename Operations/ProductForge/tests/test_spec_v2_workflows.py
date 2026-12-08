@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import shutil
 import subprocess
 from datetime import timedelta
@@ -12,15 +14,25 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from temporalio import activity, workflow
-from temporalio.client import WorkflowFailureError
+from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
 from productforge import gate, specs
 from productforge.activities import compute_spec_snapshot_activity
-from productforge.models import NotifyInput, SpecCycleInput, SpecFeatureInput
+from productforge.models import NotifyInput, SpecCycleInput, SpecFeatureInput, SpecOutlineInput
 from productforge.spec_feature_graph import (
-    EnsureFeatureWorktreeInput, IntegratedReviewActivityInput, MergePassedFeaturesInput, PrepareCycleInput,
+    CommitV2RecordsInput,
+    CommitV2SpecInput,
+    EnsureFeatureWorktreeInput,
+    IntegratedReviewActivityInput,
+    MarkDirectionsInput,
+    MergePassedFeaturesInput,
+    OutlineActivityInput,
+    OutlineCheckInput,
+    PrepareCycleInput,
+    RenderStatusInput,
+    WriteQuestionsInput,
 )
 from productforge.spec_v2_activities import (
     commit_v2_records_activity,
@@ -34,7 +46,13 @@ from productforge.spec_v2_activities import (
     write_cycle_record_activity,
     write_spec_questions_activity,
 )
-from productforge.spec_v2_workflows import SpecCycleWorkflow
+from productforge.spec_v2_workflows import (
+    SpecCycleWorkflow,
+    SpecOutlineWorkflow,
+    _declared_scope_targets,
+    _outline_check_failures,
+    _project_child_scope,
+)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -62,7 +80,8 @@ def direction(directory: Path, did: str, kind: str, status: str) -> None:
     commit(directory, path)
 
 
-def project(root: Path, features: list[str], *, legacy: bool = False, approval: str = "D-2") -> Path:
+def project(root: Path, features: list[str], *, legacy: bool = False, approval: str = "D-2",
+            layered: bool = False) -> Path:
     repo = root / "Specs"
     repo.mkdir()
     git(repo, "init", "-b", "demo")
@@ -83,8 +102,11 @@ def project(root: Path, features: list[str], *, legacy: bool = False, approval: 
         put(repo, "demo/spec/contracts.md", "# 공통 규칙\n" + contracts)
     put(repo, "demo/spec/ontology.md", "# 용어집\n\n## 용어\n기능: 한 가지 일\n\n## 관계\n기능을 조합합니다.\n")
     put(repo, "demo/brief.md", "# 목표\n\n간단한 데모입니다.\n")
+    if layered:
+        specs.migrate_to_layered(repo / "demo")
     commit(repo, "demo/spec", "demo/brief.md")
-    direction(repo, approval, "outline_approve", "confirmed")
+    if approval:
+        direction(repo, approval, "outline_approve", "confirmed")
     return repo
 
 
@@ -119,7 +141,8 @@ class StubFeatures:
                 await asyncio.wait_for(self.release.wait(), timeout=5)
             fid = params.feature
             worktree = Path(params.worktree)
-            text_path = f"{params.project}/spec/features/{fid}.md"
+            layout = specs.spec_layout(worktree / params.project)
+            text_path = f"{params.project}/spec/{specs.feature_requirements_path(layout, fid)}"
             findings = []
             questions = []
             proposals = []
@@ -443,3 +466,266 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
     assert first["conflicts"]["search"] == ["demo/spec/features/search.md"]
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "rev-parse", "HEAD^2") == candidates[0]["verified_commit"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_layered_cycle_records_directory_basis_and_reverifies_changed_documents(
+        temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth", "search"], layered=True)
+    requirements = "demo/spec/features/auth/requirements.md"
+    token = "demo/spec/features/auth/details/token.md"
+    errors = "demo/spec/contracts/errors.md"
+    put(repo, token, "# 토큰\n\n만료 시간은 한 시간입니다.\n")
+    put(repo, requirements, (repo / requirements).read_text() + "\n[토큰](details/token.md)\n")
+    put(repo, errors, "# 오류\n\n오류에는 이유를 담습니다.\n")
+    shared = "demo/spec/contracts/index.md"
+    put(repo, shared, (repo / shared).read_text() + "\n[오류](errors.md)\n")
+    commit(repo, "demo/spec")
+    direction(repo, "D-3", "outline_approve", "confirmed")
+    assert specs.outline_check(repo / "demo") == []
+    harness = CycleHarness(temporal_env, repo, "cycle-layered")
+    harness.child.skip_edits.add("search")
+    async with harness.worker():
+        first = await harness.cycle(1, outline_approval="D-3")
+        assert first["merged"] == ["auth", "search"] and first["decision"] == "converged"
+        # The basis the merge recorded is the basis preparation computes: nothing to run again.
+        harness.child.inputs.clear()
+        harness.child.skip_edits.add("auth")
+        second = await harness.cycle(2, outline_approval="D-3")
+        assert not harness.child.inputs and second["decision"] == "converged"
+
+        put(repo, token, "# 토큰\n\n만료 시간은 두 시간입니다.\n")
+        commit(repo, token)
+        prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 3, "D-3"))
+        assert prep["changed_features"] == ["auth"] and prep["valid_passed_features"] == ["search"]
+        third = await harness.cycle(3, outline_approval="D-3")
+        assert [p.feature for p in harness.child.inputs] == ["auth"] and third["merged"] == ["auth"]
+
+        harness.child.inputs.clear()
+        put(repo, errors, "# 오류\n\n오류에는 이유와 다음 행동을 담습니다.\n")
+        commit(repo, errors)
+        fourth = await harness.cycle(4, outline_approval="D-3")
+    assert {p.feature for p in harness.child.inputs} == {"auth", "search"}
+    assert fourth["detail"]["changed_features"] == [] and fourth["merged"] == ["auth", "search"]
+
+
+def test_scope_edits_reach_their_feature_in_either_path_form():
+    def edit(path: str) -> dict:
+        return {"path": path, "start": 1, "end": 1, "issue": "수정"}
+
+    paths = ["spec/features/auth.md", "spec/features/search/requirements.md",
+             "spec/features/search/details/rank.md", "spec/features/search-more/index.md", "spec/index.md"]
+    scope = {"mode": "focused", "base_commit": "0" * 40, "edits": [edit(path) for path in paths],
+             "verify": {"auth": "확인", "billing": "확인"}}
+    assert [e["path"] for e in _project_child_scope(scope, "auth")["edits"]] == paths[:1]
+    assert [e["path"] for e in _project_child_scope(scope, "search")["edits"]] == paths[1:3]
+    assert _declared_scope_targets(scope) == (
+        {"auth", "search", "search-more"}, {"auth", "search", "search-more", "billing"})
+
+
+def test_outline_check_failures_enforces_bidirectional_layout_and_extra_failures():
+    assert _outline_check_failures({"failures": [], "layout": "layered"}, "layered") == []
+    assert _outline_check_failures({"failures": [], "layout": "legacy"}, "legacy") == []
+    assert _outline_check_failures({"failures": [], "layout": "split"}, "split") == []
+
+    # Layered round ending flat fails even when mechanical check had other failures.
+    flat_from_layered = _outline_check_failures(
+        {"failures": ["spec/ontology.md: missing"], "layout": "legacy"}, "layered"
+    )
+    assert len(flat_from_layered) == 2
+    assert any("writes the layered layout" in f for f in flat_from_layered)
+
+    # Established flat round ending in any OTHER layout without layout_migration fails (N5).
+    for flat in ("legacy", "split"):
+        layered_from_flat = _outline_check_failures(
+            {"failures": ["spec/choices.md: missing"], "layout": "layered"}, flat
+        )
+        assert len(layered_from_flat) == 2
+        assert any(f"keeps the {flat} layout without layout_migration" in f for f in layered_from_flat)
+
+    legacy_to_split = _outline_check_failures({"failures": [], "layout": "split"}, "legacy")
+    assert len(legacy_to_split) == 1
+    assert "keeps the legacy layout without layout_migration" in legacy_to_split[0]
+    assert "spec/contracts.md" in legacy_to_split[0]
+
+    split_to_legacy = _outline_check_failures({"failures": [], "layout": "legacy"}, "split")
+    assert len(split_to_legacy) == 1
+    assert "keeps the split layout without layout_migration" in split_to_legacy[0]
+    assert "spec/contracts.md" in split_to_legacy[0]
+
+    # Pre-layered histories omit layout keys and preserve the prior failure list verbatim.
+    assert _outline_check_failures({"failures": ["spec/ontology.md: missing"]}, "") == [
+        "spec/ontology.md: missing"
+    ]
+    assert _outline_check_failures({"failures": []}, "") == []
+    assert _outline_check_failures({"failures": []}, "legacy") == []
+
+    # Extra migration-preservation failures are appended deterministically.
+    with_extra = _outline_check_failures(
+        {"failures": [], "layout": "layered"}, "layered", ["spec/ontology.md: changed"]
+    )
+    assert with_extra == ["spec/ontology.md: changed"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_spec_outline_workflow_replays_old_and_pending_migration_histories(temporal_env):
+    """Old payloads, upgraded corrective attempts and pending migrations replay cleanly."""
+    mode = {"case": "old_pass"}
+    attempts: list[int] = []
+    marked: list[str] = []
+    layout_drift = (
+        "spec/: this round keeps the legacy layout without layout_migration; "
+        "do not create spec/map.md or switch to the layered layout"
+    )
+    sha = "a" * 40
+
+    @activity.defn(name="notify")
+    async def stub_notify(params: NotifyInput) -> dict[str, str]:
+        return {"outcome": "delivered"}
+
+    @activity.defn(name="v2_outline")
+    async def stub_outline(params: OutlineActivityInput) -> dict[str, Any]:
+        attempts.append(params.attempt)
+        case = mode["case"]
+        if case.startswith("old_"):
+            # Pre-layered activity payload: no "layout", "migrating", or "migration_failures" keys.
+            needs_human = case == "old_fix_needs_human" and params.attempt == 2
+            return {
+                "files": ["demo/spec/index.md"],
+                "sources": {},
+                "summary": "개요를 작성했습니다.",
+                "needs_human": needs_human,
+                "questions": (
+                    [{"requirement": "none", "text": "확인 필요", "blocking": True, "raised_by": "spec_draft_full"}]
+                    if needs_human
+                    else []
+                ),
+                "directives_applied": [],
+                "proposals": [],
+                "results_dir": "",
+            }
+        if case.startswith("upgrade_"):
+            if params.attempt == 1:
+                # The old activity inferred its layout from an unauthorized layered tree.
+                return {"layout": "layered"}
+            result = {
+                "layout": "legacy",
+                "written_layout": "layered",
+                "migration_failures": [],
+                "needs_human": case == "upgrade_fix_needs_human",
+            }
+            if case != "upgrade_fix_no_target":
+                result["target_layout"] = "legacy"
+            return result
+        # Pending migration continuation with layout_migration="" (no v2_migrate_layout activity).
+        return {
+            "layout": "layered",
+            "migrating": False,
+            "migration_failures": (
+                ["spec/features/auth/requirements.md: changed during layout migration"]
+                if params.attempt == 1
+                else []
+            ),
+            "files": ["demo/spec/index.md"],
+            "sources": {},
+            "summary": "이관 후속 개요를 정리했습니다.",
+            "needs_human": False,
+            "questions": [],
+            "directives_applied": [],
+            "proposals": [],
+            "results_dir": "",
+        }
+
+    @activity.defn(name="v2_commit_spec")
+    async def stub_commit_spec(params: CommitV2SpecInput) -> dict[str, Any]:
+        return {"commit": sha, "committed": True, "files": [], "changed_features": []}
+
+    @activity.defn(name="v2_outline_check")
+    async def stub_check(params: OutlineCheckInput) -> dict[str, Any]:
+        case = mode["case"]
+        if case.startswith("old_"):
+            # Pre-layered check payload: no "layout" key.
+            fail_first = case in ("old_fix_pass", "old_fix_needs_human") and mode["checks"] == 0
+            mode["checks"] += 1
+            return {
+                "passed": not fail_first,
+                "failures": ["spec/ontology.md: missing"] if fail_first else [],
+            }
+        fail_first = case.startswith("upgrade_") and mode["checks"] == 0
+        mode["checks"] += 1
+        return {
+            "passed": not fail_first,
+            "failures": ["spec/ontology.md: missing"] if fail_first else [],
+            "layout": "layered",
+        }
+
+    @activity.defn(name="v2_write_questions")
+    async def stub_questions(params: WriteQuestionsInput) -> dict[str, Any]:
+        return {"question_ids": ["Q-1"], "has_blocking": True}
+
+    @activity.defn(name="v2_mark_directions_applied")
+    async def stub_mark(params: MarkDirectionsInput) -> dict[str, Any]:
+        marked.extend(params.directions)
+        return {"updated": list(params.directions)}
+
+    @activity.defn(name="v2_render_status")
+    async def stub_status(params: RenderStatusInput) -> dict[str, Any]:
+        return {"path": "demo/STATUS.md", "bytes": 10}
+
+    @activity.defn(name="v2_commit_records")
+    async def stub_commit_records(params: CommitV2RecordsInput) -> dict[str, Any]:
+        return {"commit": sha, "committed": True, "files": []}
+
+    queue = "outline-replay-compat"
+    worker = Worker(
+        temporal_env.client,
+        task_queue=queue,
+        workflows=[SpecOutlineWorkflow],
+        activities=[
+            stub_notify,
+            stub_outline,
+            stub_commit_spec,
+            stub_check,
+            stub_questions,
+            stub_mark,
+            stub_status,
+            stub_commit_records,
+        ],
+    )
+    async with worker:
+        for case, expected_status, expected_failures, expected_attempts in (
+            ("old_pass", "outlined", [], [1]),
+            ("old_fix_pass", "outlined", [], [1, 2]),
+            ("old_fix_needs_human", "needs_human", ["spec/ontology.md: missing"], [1, 2]),
+            ("pending_migration_r2", "outlined", [], [1, 2]),
+            ("upgrade_fix_check", "check_failed", [layout_drift], [1, 2]),
+            ("upgrade_fix_needs_human", "needs_human", [layout_drift], [1, 2]),
+            ("upgrade_fix_no_target", "outlined", [], [1, 2]),
+        ):
+            attempts.clear()
+            marked.clear()
+            mode["case"] = case
+            mode["checks"] = 0
+            wf_id = f"outline-replay-{case}"
+            directions = ["D-3"] if case.startswith("upgrade_") else []
+            res = await temporal_env.client.execute_workflow(
+                SpecOutlineWorkflow.run,
+                SpecOutlineInput("demo", "/tmp/unused", 2, directions=directions),
+                id=wf_id,
+                task_queue=queue,
+            )
+            assert res["status"] == expected_status
+            assert res["failures"] == expected_failures
+            assert attempts == expected_attempts
+            assert marked == (directions if expected_status == "outlined" else [])
+            hist = await temporal_env.client.get_workflow_handle(wf_id).fetch_history()
+            raw = json.loads(hist.to_json())
+            if case.startswith("old_"):
+                # Strip layout_migration from the WorkflowExecutionStarted payload to match pre-layered histories.
+                started = raw["events"][0]["workflowExecutionStartedEventAttributes"]
+                payload = started["input"]["payloads"][0]
+                arg = json.loads(base64.b64decode(payload["data"]).decode("utf-8"))
+                arg.pop("layout_migration", None)
+                payload["data"] = base64.b64encode(json.dumps(arg).encode("utf-8")).decode("ascii")
+            reloaded = WorkflowHistory.from_json(wf_id, json.dumps(raw))
+            await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(reloaded)

@@ -13,7 +13,7 @@
 <header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
 <div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
 <div class="layout">
-<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html" aria-current="page">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html" aria-current="page">명세 루프</a></li><li><a href="spec-docs.html">명세 문서 구조</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
 <main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>동작</span> › <span aria-current="page">명세 루프</span></nav>
 <article class="page">
 <h1 id="top">명세 루프</h1>
@@ -24,27 +24,31 @@
 </div>
 <h2 id="명세-파일과-기록">명세 파일과 기록<a class="anchor" href="#명세-파일과-기록" aria-label="이 제목 링크">#</a></h2>
 <pre><code class="language-text">Vaults/Specs/&lt;project&gt;/
-  brief.md               처음 대화의 정리 (선택)
-  spec/
-    index.md             검토용 개요, 설계 선택, 기능 지도
-    contracts.md         여러 기능이 지켜야 할 공유 계약 (새 프로젝트)
-    ontology.md          용어와 관계
-    features/&lt;fid&gt;.md    기능마다 한 파일 (개요에서 뼈대 → 주기에서 상세)
-  directions/D-&lt;n&gt;.md    사용자 지시
-  cycles/C-&lt;n&gt;.md        주기 기록
-  questions/Q-&lt;n&gt;.md     질문
-  decisions/ADR-&lt;n&gt;.md   결정 기록
-  STATUS.md              코드가 생성하는 요약</code></pre>
-<p><code>index.md</code>는 <code>contracts.md</code>, <code>ontology.md</code>, 각 기능 파일로 안내합니다. <code>## 기능 지도</code>는 기능 ID, 파일 링크, 기능 설명과 겹치지 않는 요구사항 번호 구간(<code>REQ</code> 대역)을 담습니다. 기능 목록·번호 구간·공유 계약·용어는 <strong>개요 단계만</strong> 고칩니다. 주기 중에 이 부분을 바꿔야 하면 제안으로 돌려줍니다.</p>
-<p>새 프로젝트는 제목과 비어 있지 않은 <code>## 공유 계약</code>을 <code>contracts.md</code>에 둡니다. 이전 프로젝트는 <code>contracts.md</code> 없이 <code>index.md</code>의 <code>## 공유 계약</code>을 유지해도 검사에 통과합니다. 두 곳에 모두 있거나 둘 다 없으면 실패합니다. 소유자가 <code>outline_revise</code>로 이전을 명시할 때만 절 번호와 제목을 유지한 채 옮깁니다(<a class="repo" href="../source/src/productforge/specs.py.html">기록과 개요 검사</a>).</p>
+  brief.md                         처음 대화의 정리 (선택)
+  spec/                            새 프로젝트 기준 계층형(layered) 구조
+    index.md                       L1 검토용 전체 개요
+    map.md                         L3 기능 지도와 REQ 대역
+    choices.md                     L2 작성자의 설계 선택
+    ontology.md                    L2 용어와 관계
+    contracts/index.md             L2/L3 공유 계약 요약 (&lt;name&gt;.md 선택)
+    background/&lt;name&gt;.md           L2–L4 공유 배경과 근거 (선택)
+    features/&lt;fid&gt;/index.md        L2 기능별 개요
+    features/&lt;fid&gt;/requirements.md L3 요구사항·수용 기준·확인 방법
+    features/&lt;fid&gt;/details/&lt;name&gt;.md L4 구체적 사실과 근거 (선택)
+  directions/D-&lt;n&gt;.md              사용자 지시
+  cycles/C-&lt;n&gt;.md                  주기 기록
+  questions/Q-&lt;n&gt;.md               질문
+  decisions/ADR-&lt;n&gt;.md             결정 기록
+  STATUS.md                        코드가 생성하는 요약</code></pre>
+<p>새 프로젝트는 읽는 순서와 역할에 따라 네 층으로 문서를 나눕니다. 기존 <code>legacy</code>·<code>split</code> 프로젝트는 별도 이전 요청이 없으면 기존 폴더 구조를 그대로 유지합니다. 층별 역할, 쓰기 권한, 계층형 이전 절차는 <a class="wikilink" href="spec-docs.html">명세 문서 구조</a>에 정리되어 있습니다(<a class="repo" href="../source/src/productforge/specs.py.html">기록과 개요 검사</a>).</p>
 <h2 id="개요-워크플로-specoutlineworkflow">개요 워크플로 (<code>SpecOutlineWorkflow</code>)<a class="anchor" href="#개요-워크플로-specoutlineworkflow" aria-label="이 제목 링크">#</a></h2>
-<p>새 프로젝트를 시작하거나 소유자가 개요 수정 지시를 확정하면, Neon xhigh가 <code>brief.md</code>, 확정 지시와 수락된 결정, 지정된 기준 소스를 바탕으로 <code>spec/</code>을 씁니다. 범위 지정(<code>scope</code>)으로 기존 개요를 고칠 때는 계획된 본문만 수정하고 나머지 절과 파일은 그대로 둡니다. 새 프로젝트의 첫 개요나 구조 추가·전면 개편처럼 <code>scope</code>를 생략하는 전체 흐름은 소유자의 명시적 승인과 안내가 있을 때만 사용합니다. 검토의 출발점은 사람이 읽는 <code>index.md</code>입니다. 작성 안내는 다음과 같습니다(<a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">개요 지시문</a>, <code>pf-spec-author</code> skill).</p>
+<p>새 프로젝트를 시작하거나 소유자가 개요 수정 지시를 확정하면, Neon xhigh가 <code>brief.md</code>, 확정 지시와 수락된 결정, 지정된 기준 소스를 바탕으로 <code>spec/</code>을 씁니다. 범위 지정(<code>scope</code>)으로 기존 개요를 고칠 때는 계획된 본문만 수정하고 나머지 절과 파일은 그대로 둡니다. 새 프로젝트의 첫 개요나 구조 추가·전면 개편·계층형 이전처럼 <code>scope</code>를 생략하는 전체 흐름은 소유자의 명시적 승인과 안내가 있을 때만 사용합니다. 검토의 출발점은 사람이 읽는 <code>index.md</code>이며, 계층별 구성과 쓰기 기준은 <a class="wikilink" href="spec-docs.html">명세 문서 구조</a>를 따릅니다(<a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">개요 지시문</a>, <a class="repo" href="../source/worker-skills/pf-spec-author/SKILL.md.html">pf-spec-author 지침</a>).</p>
 <ul>
-<li><strong>분량 목표:</strong> <code>index.md</code>는 6–8천 자 이내를 목표로 하고, 공유 계약과 용어는 짧게 유지합니다. 새 기능 뼈대나 아직 상세를 쓰지 않은 파일은 <code>REQ</code>마다 의도 한 줄만 쓰고 목록을 붙이지 않습니다. 기존 수용 기준(<code>AC</code>)과 확인 방법(<code>Verify</code>)은 줄이거나 지우지 않습니다.</li>
-<li><strong>세부 사실과 공유 규칙:</strong> 경로·버전·기본값 등은 소유자가 그 값을 정한 경우가 아니면 근거와 함께 상세 작성에 둡니다. 여러 기능에 걸친 규칙은 한 문장으로 쓰고, 책임지는 기능·관련 기능·예외를 밝힙니다. 이전 레이아웃의 손대지 않는 계약과 용어를 일괄 수정하지 않습니다.</li>
-<li><strong>설계 선택과 쉬운 글:</strong> <code>## 설계 선택</code>에는 사용자가 정하지 않아 작성자가 고른 안, 대안, 한 줄 이유, 영향받는 기능을 최대 7개 항목으로 적습니다. 없다면 <code>없음</code>으로 표시하고, 진행을 막는 판단은 차단 질문으로 돌려줍니다. 쉬운 한국어로 쓰되 조건과 예외를 빼거나 뭉개지 않습니다.</li>
+<li><strong>분량과 스타일 목표:</strong> <code>index.md</code>(L1)는 2–4천 자, 기능 개요(L2)는 800–2,000자 이내를 목표로 합니다. 새 기능 뼈대나 아직 상세를 쓰지 않은 기능의 <code>requirements.md</code>는 <code>REQ</code>마다 의도 한 줄만 쓰고 목록을 붙이지 않습니다. 기존 수용 기준(<code>AC</code>)과 확인 방법(<code>Verify</code>)은 줄이거나 지우지 않습니다.</li>
+<li><strong>세부 사실과 공유 규칙:</strong> 경로·버전·기본값 같은 구체적 사실은 소유자가 그 값을 정한 경우가 아니면 상세 작성(<code>details/</code>)에 둡니다. 여러 기능에 걸친 규칙은 <code>contracts/index.md</code>(기존 구조는 <code>contracts.md</code> 또는 <code>index.md</code>의 계약 절)에 한 문장으로 쓰고, 책임지는 기능·관련 기능·예외를 밝힙니다. 이전 레이아웃의 손대지 않는 계약과 용어를 일괄 수정하지 않습니다.</li>
+<li><strong>설계 선택과 쉬운 글:</strong> <code>choices.md</code>(기존 구조는 <code>index.md</code>의 <code>## 설계 선택</code>)에는 사용자가 정하지 않아 작성자가 고른 안, 대안, 한 줄 이유, 영향받는 기능을 최대 7개 항목으로 적습니다. 없다면 <code>없음</code>으로 표시하고, 진행을 막는 판단은 차단 질문으로 돌려줍니다. 쉬운 한국어로 한 문장에 한 생각씩 쓰되 조건과 예외를 빼거나 뭉개지 않습니다.</li>
 </ul>
-<p>분량 목표와 설계 선택은 <strong>작성 기준</strong>이지 자동 검사 항목이 아닙니다. 코드가 확인하는 것은 공유 계약의 위치·제목(계약 파일에 <code>REQ</code> 금지), 용어·관계 절, 기능 지도와 파일의 일치, 기능별 <code>REQ</code>의 존재·대역·중복, 링크와 도달 가능성입니다.</p>
+<p>분량 목표와 가독성 기준은 <strong>편집 목표</strong>이지 자동 검사 항목이 아닙니다(<a class="wikilink" href="spec-docs.html">명세 문서 구조</a>). 코드가 확인하는 것은 허용 경로와 레이아웃 혼합 금지, 공유 계약·용어·관계·설계 선택의 위치와 제목(계약 파일에 <code>REQ</code> 금지), 기능 지도와 기능 폴더·파일의 일치, 기능별 <code>REQ</code>의 존재·대역·중복, 필수 링크와 도달 가능성입니다.</p>
 <pre><code class="language-text">개요 작성 → 커밋 → 구조 검사 → 기록·STATUS.md → 종료 알림
                  └ 실패: 실패 목록을 주고 한 번 고친 뒤 다시 검사</code></pre>
 <p>검사를 통과하면 <code>outlined</code>, 다시 써도 실패하면 <code>check_failed</code>를 기록합니다. 차단 질문이 나오면 검사를 건너뛰고 질문을 남깁니다(<code>needs_human</code>). 종료 후 <code>blacksmith</code>가 브랜치를 올리고 초안 PR을 열거나 갱신합니다. 개요 내용은 사용자가 읽고 수정 또는 승인합니다(<a class="wikilink" href="flow.html">모드와 흐름</a>).</p>
@@ -74,12 +78,12 @@
 focused:   [계획된 Detail/편집]     → 읽기 전용 검토 ⇄ fix (별도 전체 문제 찾기 없음)
 micro:     단일 기능 편집(1회)      → 읽기 전용 검토(1회) + 구조 검사 (fix·자동 후속 없음)</code></pre>
 <ul>
-<li><strong>Detail / 계획된 편집:</strong> 전체 흐름의 첫 작성에서는 요구사항(<code>## REQ-&lt;n&gt;: &lt;제목&gt;</code>)마다 상세 동작, 수용 기준(<code>- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;</code>), 그 아래 들여쓴 <code>  - Verify: &lt;확인 방법&gt;</code>을 씁니다. 이후나 <code>focused</code>에서는 계획된 편집과 현재도 유효한 이월 지적, 관련 답변·ADR·조정, 누락된 <code>AC</code>/<code>Verify</code>만 고치고 나머지를 다시 쓰지 않습니다.</li>
+<li><strong>Detail / 계획된 편집:</strong> 전체 흐름의 첫 작성에서는 요구사항(<code>## REQ-&lt;n&gt;: &lt;제목&gt;</code>)마다 상세 동작, 수용 기준(<code>- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;</code>), 그 아래 들여쓴 <code>  - Verify: &lt;확인 방법&gt;</code>을 씁니다. 계층형 명세에서는 구체적인 값·형식·경로·근거를 같은 기능의 <code>details/&lt;name&gt;.md</code>에 나누어 적습니다(<a class="wikilink" href="spec-docs.html">명세 문서 구조</a>). 이후나 <code>focused</code>에서는 계획된 편집과 현재도 유효한 이월 지적, 관련 답변·ADR·조정, 누락된 <code>AC</code>/<code>Verify</code>만 고치고 나머지를 다시 쓰지 않습니다.</li>
 <li><strong>찾기와 수정(<code>find_fix</code>):</strong> 명시적으로 승인된 <strong>전체 흐름에서만</strong> GPT가 처음 한 번 문제를 찾아 같은 호출에서 고칩니다. <code>focused</code>와 <code>micro</code>는 이 단계 자체를 건너뜁니다. 높은 지적(<code>high</code>)은 기본 상한 10건을 넘어도 모두 남기고, 남은 자리만 <code>medium</code>으로 채웁니다. <code>low</code>는 빼고 코드가 버린 수를 기록합니다. 재수정(<code>fix</code>)에서는 새 문제를 찾지 않습니다.</li>
-<li><strong>읽기 전용 검토:</strong> 범위 지정 실행에서는 이전에 통과해 병합한 커밋부터 변경분(<code>diff</code>)을 검토합니다. 이 기준점이 없으면 자동으로 전체 검토하지 않고 멈춥니다. 편집 없이 <code>scope.verify</code>에만 오른 기능은 지정된 이유에 맞춰 읽기 전용으로 검증합니다. 전체 흐름에서는 Detail을 막 거쳤거나 기준점이 없는 경우 파일 전체를 봅니다. 열린 지적의 해결 여부와 바뀐 부분의 회귀를 확인하고, 형식·번호 구간·<code>AC</code>/<code>Verify</code>는 파일 전체를 검사합니다. 안 바뀐 본문에 새 <code>medium</code>/<code>low</code>는 내지 않지만, 공유 계약이나 제출 조건을 깨는 기존 <code>high</code>는 보고합니다. 지적은 <code>path:line</code> 근거와 기대 동작·교체 문구를 덧붙일 수 있습니다. <code>high</code>나 해결되지 않은 <code>medium</code>이 없어야 통과합니다. <code>micro</code>와 검증 전용 기능은 실패 시 <code>fix</code>로 돌리지 않고 그대로 끝납니다.</li>
+<li><strong>읽기 전용 검토:</strong> 범위 지정 실행에서는 이전에 통과해 병합한 커밋부터 변경분(<code>diff</code>)을 검토합니다. 이 기준점이 없으면 자동으로 전체 검토하지 않고 멈춥니다. 편집 없이 <code>scope.verify</code>에만 오른 기능은 지정된 이유에 맞춰 읽기 전용으로 검증합니다. 전체 흐름에서는 Detail을 막 거쳤거나 기준점이 없는 경우 파일 전체를 봅니다. 열린 지적의 해결 여부와 바뀐 부분의 회귀를 확인하고, 형식·번호 구간·<code>AC</code>/<code>Verify</code>는 기능 문서 전체를 검사합니다. 계층형에서는 <code>find_fix</code>와 <code>review</code>가 새로 생긴 개요 구조 오류도 함께 확인하며, 가독성·계층 분리 지적은 비차단 참고 메모로만 남깁니다. 안 바뀐 본문에 새 <code>medium</code>/<code>low</code>는 내지 않지만, 공유 계약이나 제출 조건을 깨는 기존 <code>high</code>는 보고합니다. 지적은 <code>path:line</code> 근거와 기대 동작·교체 문구를 덧붙일 수 있습니다. <code>high</code>나 해결되지 않은 <code>medium</code>이 없어야 통과합니다. <code>micro</code>와 검증 전용 기능은 실패 시 <code>fix</code>로 돌리지 않고 그대로 끝납니다.</li>
 </ul>
-<p>각 단계의 작업 폴더에는 자기 기능 파일과 승인된 공유 계약·용어, 관련 지시·결정·지적 등 필요한 자료만 둡니다. 이전 레이아웃에서는 <code>index.md</code> 전체 대신 공유 계약 절만 받습니다. 지시문은 폴더 밖의 다른 기능이나 명세 저장소, Git 이력을 읽거나 편집하지 말라고 정합니다. 다른 기능이 모델 입력에 섞이지 않게 해 토큰 낭비를 줄이려는 방식이며, OS 접근을 막는 보안 경계는 아닙니다(<a class="wikilink" href="runtime.html">실행 구조</a>).</p>
-<p>결과 파일 외에 Detail과 GPT는 <code>work/&lt;fid&gt;.md</code>만 편집하고, Sonnet은 명세를 편집하지 않습니다. 신뢰된 코드는 <code>work/</code>를 검사해 작성 단계의 다른 파일이나 검토 단계의 변경을 범위 위반으로 처리합니다. 기능 브랜치에 옮겨 커밋하는 것은 검사에 통과한 작성 단계의 기능 파일뿐입니다. 범위 위반·차단 질문·개요 변경 제안·검토 한도 소진은 통과가 아닙니다(<a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">기능 단계</a>, <a class="repo" href="../source/src/productforge/spec_feature_graph.py.html">그래프</a>).</p>
+<p>각 단계의 작업 폴더에는 자기 기능(계층형에서는 기능 폴더 전체, 기존 구조에서는 기능 파일)과 승인된 공유 계약·세부 계약·용어, 관련 지시·결정·지적 등 필요한 자료만 둡니다(<code>background/</code>는 넣지 않습니다). 이전 레이아웃에서는 <code>index.md</code> 전체 대신 공유 계약 절만 받습니다. 지시문은 폴더 밖의 다른 기능이나 명세 저장소, Git 이력을 읽거나 편집하지 말라고 정합니다. 다른 기능이 모델 입력에 섞이지 않게 해 토큰 낭비를 줄이려는 방식이며, OS 접근을 막는 보안 경계는 아닙니다(<a class="wikilink" href="runtime.html">실행 구조</a>).</p>
+<p>결과 파일 외에 Detail과 GPT는 <code>work/</code> 안의 자기 기능 문서(계층형에서는 <code>index.md</code>·<code>requirements.md</code>·<code>details/&lt;name&gt;.md</code>, 기존 구조에서는 <code>work/&lt;fid&gt;.md</code>)만 편집하고, Sonnet은 명세를 편집하지 않습니다. 신뢰된 코드는 <code>work/</code>를 검사해 작성 단계의 허용 범위 밖 파일이나 검토 단계의 변경을 범위 위반으로 처리합니다. 기능 브랜치에 옮겨 커밋하는 것은 검사에 통과한 작성 단계의 기능 파일뿐입니다. 범위 위반·차단 질문·개요 변경 제안·검토 한도 소진은 통과가 아닙니다(<a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">기능 단계</a>, <a class="repo" href="../source/src/productforge/spec_feature_graph.py.html">그래프</a>).</p>
 <h2 id="기준-소스와-기능별-근거">기준 소스와 기능별 근거<a class="anchor" href="#기준-소스와-기능별-근거" aria-label="이 제목 링크">#</a></h2>
 <p>현행 동작을 근거로 명세를 쓸 때는 개요와 주기에 <code>source = {repo, commit, paths}</code>를 선택해서 넘깁니다. 저장소, 전체 커밋 ID, 그 커밋에 있는 경로를 검증하며 잘못된 지정은 재시도 없이 실패합니다. 개요와 Opus는 해당 커밋의 별도 Git 작업 폴더에서 지정 경로만 읽습니다. 기능 창에는 허용 경로 안의 <strong>고정 커밋에서 꺼낸 일반 파일</strong>만 복사하며, 지시문은 근거 파일을 읽기만 하도록 정합니다. 심볼릭 링크는 제외합니다(<a class="repo" href="../source/src/productforge/source_pin.py.html">source_pin.py</a>).</p>
 <p>근거 파일은 기본 30개까지, 기존 기능 본문의 인용 → 이월 지적의 근거 → 기능별 소스 지도에서 최근에 쓴 파일 순으로 고릅니다. 사용한 근거는 지도에 반영하며 커밋이 바뀌면 옛 지도는 쓰지 않습니다.</p>
@@ -102,15 +106,15 @@ micro:     단일 기능 편집(1회)      → 읽기 전용 검토(1회) + 구�
 <h2 id="선택적-읽기-전용-영향-보고서-specs-impact">선택적 읽기 전용 영향 보고서 (<code>specs impact</code>)<a class="anchor" href="#선택적-읽기-전용-영향-보고서-specs-impact" aria-label="이 제목 링크">#</a></h2>
 <p>두 시점의 명세 사이에서 어떤 수용 기준(<code>AC</code>)이 영향을 받았는지 읽기 전용으로 살펴보는 <code>python -m productforge.specs impact</code> 도구가 소스에 구현되어 있습니다(<a class="repo" href="../source/SPEC.md.html#optional-read-only-impact-graph">영향 그래프 계약</a>, <a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>). 기존 명세 마크다운과 주석이 없는 옛 프로젝트는 그대로 유효하며, 별도 그래프 파일을 관리하거나 명세를 고칠 때마다 다시 만들지 않습니다.</p>
 <ul>
-<li><strong>기존 온톨로지·계약·AC 옆의 선택 선언:</strong> 기존의 <code>REQ</code>·<code>AC</code>·<code>Verify</code> 문법으로 알 수 없는 관계만 소유 본문 바로 옆에 작은 <code>toml spec-graph</code> 코드 블록으로 덧붙입니다. <code>ontology.md</code>의 <code>## 용어</code>·<code>## 관계</code> 아래 <code>###</code> 절에는 <code>TERM-...</code> ID와 도메인 관계(<code>is_a</code>, <code>distinct_from</code>, <code>derived_from</code>)를, <code>## 공유 계약</code> 아래 <code>###</code> 절에는 <code>RULE-...</code> ID를 선언합니다(온톨로지와 공유 계약의 소유권은 그대로 개요에 있습니다). <code>AC</code>의 <code>Verify</code> 아래에는 <code>depends_on</code>, <code>source_files</code>, <code>source_symbols</code>, <code>inputs_complete = true</code>로 검증 입력을 적을 수 있습니다.</li>
+<li><strong>기존 온톨로지·계약·AC 옆의 선택 선언:</strong> 기존의 <code>REQ</code>·<code>AC</code>·<code>Verify</code> 문법으로 알 수 없는 관계만 소유 본문 바로 옆에 작은 <code>toml spec-graph</code> 코드 블록으로 덧붙입니다. <code>ontology.md</code>의 <code>## 용어</code>·<code>## 관계</code> 아래 <code>###</code> 절에는 <code>TERM-...</code> ID와 도메인 관계(<code>is_a</code>, <code>distinct_from</code>, <code>derived_from</code>)를, <code>## 공유 계약</code> 아래 <code>###</code> 절(계층형은 <code>contracts/index.md</code>)에는 <code>RULE-...</code> ID를 선언합니다(온톨로지와 공유 계약의 소유권은 그대로 개요에 있습니다). <code>AC</code>의 <code>Verify</code> 아래에는 <code>depends_on</code>, <code>source_files</code>, <code>source_symbols</code>, <code>inputs_complete = true</code>로 검증 입력을 적을 수 있습니다.</li>
 <li><strong>가벼운 일상 수정:</strong> 보통의 <code>AC</code>나 <code>Verify</code> 문구를 고칠 때는 선언을 손댈 필요가 없습니다. 입력을 빠뜨리거나 확인하지 않은 상태도 허용되며, <code>inputs_complete = true</code>는 나열한 입력과 그 의존성이 해당 기준을 모두 덮는다는 작성자의 명시적 주장일 뿐 통과 표시가 아니므로 <code>unknown</code>을 피하려고 억지로 적지 않습니다.</li>
 <li><strong>정확한 Git 커밋 비교:</strong> <code>python -m productforge.specs impact &lt;specs-repo&gt; &lt;project&gt; &lt;old-spec-sha&gt; &lt;new-spec-sha&gt;</code>처럼 작업 폴더가 아니라 정확한 40자리 커밋 ID 두 개를 비교합니다. 소스 입력을 선언했다면 <code>--source-repo</code>, <code>--source-base</code>, <code>--source-head</code>도 정확한 커밋으로 함께 넘깁니다.</li>
 <li><strong>판정 구분:</strong> 보고서는 이전·이후 관계를 함께 비교해 <code>reverify</code>(영향 경로가 확인된 변경 대상), <code>reuse_candidate</code>(두 버전 모두 입력과 범위 선언이 그대로인 재사용 후보), <code>unknown</code>(해석할 수 없는 소스, 불완전한 입력 범위, <code>spec/</code> 안의 비구조 파일 변경 등 판단 불가), <code>removed</code>(제거됨)로 나눕니다. <code>unknown</code>은 절대 통과로 보지 않습니다.</li>
 <li><strong>게이트·자동 검증 변경 없음:</strong> 이 도구는 읽기 전용 보고서만 출력합니다. 기존 <code>specs check</code>나 제출 조건 검사를 바꾸지 않고, 이전 통과 기록을 읽거나 승격하지 않으며, 작업을 승인하거나 검증 워크플로를 자동으로 실행하지 않습니다.</li>
 </ul>
-<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="spec-docs.html">명세 문서 구조</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
 </article>
-<footer class="meta">정적 원본 digest <code>cb4c0c46aa5950cc</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<footer class="meta">정적 원본 digest <code>4b99a738bc09a3bf</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
 <script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
 </body>
 </html>

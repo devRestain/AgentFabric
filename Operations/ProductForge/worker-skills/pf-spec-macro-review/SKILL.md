@@ -5,8 +5,12 @@ description: Review the integrated ProductForge specification at its exact diges
 # Integrated specification review
 
 Write only the result. Review the merged `spec/` at the exact SHA-256 `digest`:
-`index.md` (including `## 설계 선택`), `contracts.md` (or the legacy index
-section), `ontology.md` and all feature files. Use the pinned `outline_approve`
+`index.md`, `map.md` and `choices.md` (in layered; or `index.md` including
+`## 기능 지도` and `## 설계 선택` in split/legacy), `contracts/index.md` and
+`contracts/<name>.md` (or split `contracts.md` / the legacy index section),
+`background/<name>.md` (when present), `ontology.md` and all feature files
+(`features/<fid>/index.md`, `requirements.md` and `details/<name>.md` in
+layered; `features/<fid>.md` in legacy/split). Use the pinned `outline_approve`
 D ID, outline commit/digest and blob IDs of the brief, directions and accepted
 ADRs. Read those records, not Outline pane summaries or transcripts. If a
 source pin is given, use only its allowed snapshot paths for current behavior.
@@ -22,15 +26,20 @@ source pin is given, use only its allowed snapshot paths for current behavior.
 - **Readiness & implementability:** every `REQ-<n>` sits inside its feature's
   band with checkable `AC-<n>-<m>` and `Verify`; cross-feature dependencies are
   explicit.
-- **Korean readability:** report hard-to-read Korean prose as `low` severity
-  (not a gate condition).
+- **Korean readability and layers (advisory):** in layered projects, note
+  L1/L2 readability problems, ACs that pack several behaviors, concrete facts
+  outside `details/` and feature overviews that no longer match their
+  requirements. Report these only as non-blocking notes, never as failing
+  findings.
 
 ## Findings and verdict
 
 - Every finding must include `level` (`"detail"` if fixable inside
-  `spec/features/*.md`, or `"outline"` if it requires changing the feature
-  split, REQ bands, `ontology.md` or shared contracts in `contracts.md` or the
-  legacy `## 공유 계약` section), `feature` (the
+  `spec/features/<fid>/` in layered or `spec/features/<fid>.md` in legacy/split,
+  or `"outline"` if it requires changing `index.md`, `map.md`, `choices.md`,
+  `background/*.md`, the feature split, REQ bands, `ontology.md` or shared
+  contracts in `contracts/**`, split `contracts.md` or the legacy
+  `## 공유 계약` section), `feature` (the
   affected feature ID, or target per prompt schema), `requirement`, `severity`
   (`high` | `medium` | `low`), and `text`.
 - `pass` only if intent is satisfied, no cross-feature conflicts or `high`

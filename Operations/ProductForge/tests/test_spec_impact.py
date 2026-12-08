@@ -581,3 +581,385 @@ def test_dynamic_and_ambiguous_source_inputs_report_unknown_not_reuse(tmp_path):
     id2 = spec_impact.at_source(source, s2)("impl.py::entry")
     id3 = spec_impact.at_source(source, s3)("impl.py::entry")
     assert id1 is not None and id1 == id2 and id1 != id3
+
+
+def layered_documents(*, map_extra="", choices_body="없음", index_extra="",
+                      contract="공통 규칙입니다.", contract_heading="분류 계약",
+                      contract_intro="", contract_extra="", contract_detail="소문자만 씁니다.",
+                      background="배경 설명입니다.", flow_intro="기능 개요입니다.",
+                      flow_detail="한도 값입니다.", ac1="첫 번째 검증", verify1="출력 확인",
+                      first_dep="RULE-class", other_ac="독립 기준", ac3=False):
+    index = (
+        "# 데모\n\n서비스 개요입니다.\n\n"
+        "- [기능 지도](map.md)\n"
+        "- [설계 선택](choices.md)\n"
+        "- [공유 계약](contracts/index.md)\n"
+        "- [용어](ontology.md)\n"
+        "- [배경](background/sources.md)\n"
+        "- [흐름](features/flow/index.md)\n"
+        "- [다른 기능](features/other/index.md)\n"
+        + index_extra
+    )
+    feature_map = (
+        "# 기능 지도\n\n## 기능 지도\n\n"
+        "| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
+        "| `flow` | [features/flow/index.md](features/flow/index.md) | REQ-1..REQ-10 | 흐름입니다. |\n"
+        "| `other` | [features/other/index.md](features/other/index.md) | REQ-11..REQ-20 | 다른 기능입니다. |\n"
+        + map_extra
+    )
+    choices = f"# 설계 선택\n\n## 설계 선택\n\n{choices_body}\n"
+    ontology = (
+        "# 온톨로지\n\n## 용어\n\n### 분류\n규격의 한 부분입니다.\n"
+        + declare('id = "TERM-class"')
+        + "\n## 관계\n두 용어를 구분합니다.\n"
+    )
+    contracts_index = (
+        f"# 공유 계약\n\n## 공유 계약\n\n{contract_intro}"
+        f"### {contract_heading}\n{contract}\n"
+        + declare(f'id = "RULE-class"\ndepends_on = ["TERM-class"]\n{contract_extra}'.strip())
+        + "\n[식별자](identifiers.md)\n"
+    )
+    contracts_detail = f"# 식별자\n\n{contract_detail}\n"
+    background_doc = f"# 출처\n\n{background}\n"
+    flow_index = f"# 흐름\n\n{flow_intro}\n\n- [요구사항](requirements.md)\n"
+    flow_req = (
+        "# 흐름\n\n## REQ-1: 목적\n두 동작을 확인합니다.\n"
+        f"- AC-1-1: {ac1}\n  - Verify: {verify1}\n"
+        + declare(f'inputs_complete = true\ndepends_on = ["{first_dep}"]'.strip())
+        + "- AC-1-2: 두 번째 검증\n  - Verify: 다른 출력 확인\n"
+        + declare("inputs_complete = true")
+    )
+    if ac3:
+        flow_req += "- AC-1-3: 구조화하지 않은 검증\n  - Verify: 출력 확인\n"
+    flow_req += "\n[세부 한도](details/limits.md)\n"
+    flow_detail_doc = f"# 세부 한도\n\n{flow_detail}\n"
+    other_index = "# 다른 기능\n\n다른 기능 개요입니다.\n\n- [요구사항](requirements.md)\n"
+    other_req = (
+        "# 다른 기능\n\n## REQ-11: 독립\n"
+        f"- AC-11-1: {other_ac}\n  - Verify: 확인\n"
+        + declare("inputs_complete = true")
+    )
+    return {
+        "index.md": index,
+        "map.md": feature_map,
+        "choices.md": choices,
+        "ontology.md": ontology,
+        "contracts/index.md": contracts_index,
+        "contracts/identifiers.md": contracts_detail,
+        "background/sources.md": background_doc,
+        "features/flow/index.md": flow_index,
+        "features/flow/requirements.md": flow_req,
+        "features/flow/details/limits.md": flow_detail_doc,
+        "features/other/index.md": other_index,
+        "features/other/requirements.md": other_req,
+    }
+
+
+def test_layered_contracts_feature_ownership_and_unstructured_changes(tmp_path, capsys):
+    base_docs = layered_documents()
+    project = tmp_path / "demo"
+    for rel, text in base_docs.items():
+        path = project / "spec" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    assert specs.outline_check(project) == []
+    assert specs.check_project(project) == []
+
+    old = compile_files(base_docs)
+    assert ids(spec_impact.compare(old, old), "reuse_candidate") == ["AC-1-1", "AC-1-2", "AC-11-1"]
+
+    # Heading label rename on RULE in contracts/index.md does not invalidate dependents.
+    renamed = compile_files(layered_documents(contract_heading="바뀐 계약 제목"))
+    assert ids(spec_impact.compare(old, renamed), "reuse_candidate") == ["AC-1-1", "AC-1-2", "AC-11-1"]
+
+    # RULE body change in contracts/index.md propagates only to dependent ACs.
+    rule_edited = compile_files(layered_documents(contract="바뀐 공통 규칙입니다."))
+    rule_report = spec_impact.compare(old, rule_edited)
+    assert ids(rule_report, "reverify") == ["AC-1-1"]
+    assert ids(rule_report, "reuse_candidate") == ["AC-1-2", "AC-11-1"]
+    assert rule_report["reverify"][0]["reasons"] == [{"reason": "text_or_inputs_changed",
+                                                       "path": ["RULE-class", "AC-1-1"]}]
+
+    # TERM body edit in ontology.md propagates transitively through RULE in contracts/index.md.
+    term_docs = layered_documents()
+    term_docs["ontology.md"] = term_docs["ontology.md"].replace("규격의 한 부분입니다.", "바뀐 용어 정의입니다.")
+    term_report = spec_impact.compare(old, compile_files(term_docs))
+    assert ids(term_report, "reverify") == ["AC-1-1"]
+    assert term_report["reverify"][0]["reasons"] == [{"reason": "text_or_inputs_changed",
+                                                       "path": ["TERM-class", "RULE-class", "AC-1-1"]}]
+
+    # Localized AC edit or removal in requirements.md leaves siblings and other features reusable.
+    ac_report = spec_impact.compare(old, compile_files(layered_documents(ac1="첫 번째 검증 수정")))
+    assert ids(ac_report, "reverify") == ["AC-1-1"]
+    assert ids(ac_report, "reuse_candidate") == ["AC-1-2", "AC-11-1"]
+
+    ac_removed_docs = layered_documents()
+    ac_removed_docs["features/flow/requirements.md"] = ac_removed_docs["features/flow/requirements.md"].replace(
+        "- AC-1-2: 두 번째 검증\n  - Verify: 다른 출력 확인\n" + declare("inputs_complete = true"), "",
+    )
+    ac_removed_report = spec_impact.compare(old, compile_files(ac_removed_docs))
+    assert ids(ac_removed_report, "removed") == ["AC-1-2"]
+    assert ids(ac_removed_report, "reuse_candidate") == ["AC-1-1", "AC-11-1"]
+
+    # Feature-directory files (index.md, details/*.md, unstructured requirements.md) turn only that feature unknown.
+    for key, patch in (
+        ("features/flow/index.md", {"flow_intro": "바뀐 흐름 개요입니다."}),
+        ("features/flow/details/limits.md", {"flow_detail": "바뀐 한도 값입니다."}),
+    ):
+        scoped = spec_impact.compare(old, compile_files(layered_documents(**patch)))
+        assert ids(scoped, "unknown") == ["AC-1-1", "AC-1-2"]
+        assert ids(scoped, "reuse_candidate") == ["AC-11-1"]
+        assert scoped["unknown"][0]["unresolved"] == [f"unstructured_feature_change:spec/{key}"]
+
+    req_intro_docs = layered_documents()
+    req_intro_docs["features/flow/requirements.md"] = req_intro_docs["features/flow/requirements.md"].replace(
+        "# 흐름\n\n", "# 흐름\n\n공통 전제 추가\n\n", 1,
+    )
+    req_intro_report = spec_impact.compare(old, compile_files(req_intro_docs))
+    assert ids(req_intro_report, "unknown") == ["AC-1-1", "AC-1-2"]
+    assert ids(req_intro_report, "reuse_candidate") == ["AC-11-1"]
+    assert req_intro_report["unknown"][0]["unresolved"] == [
+        "unstructured_feature_change:spec/features/flow/requirements.md",
+    ]
+
+    added_detail = layered_documents()
+    added_detail["features/flow/details/extra.md"] = "# 추가\n\n새 세부 사항\n"
+    added_report = spec_impact.compare(old, compile_files(added_detail))
+    assert ids(added_report, "unknown") == ["AC-1-1", "AC-1-2"]
+    assert ids(added_report, "reuse_candidate") == ["AC-11-1"]
+    assert added_report["unknown"][0]["unresolved"] == [
+        "unstructured_feature_change:spec/features/flow/details/extra.md",
+    ]
+
+    removed_detail = layered_documents()
+    del removed_detail["features/flow/details/limits.md"]
+    removed_report = spec_impact.compare(old, compile_files(removed_detail))
+    assert ids(removed_report, "unknown") == ["AC-1-1", "AC-1-2"]
+    assert ids(removed_report, "reuse_candidate") == ["AC-11-1"]
+    assert removed_report["unknown"][0]["unresolved"] == [
+        "unstructured_feature_change:spec/features/flow/details/limits.md",
+    ]
+
+    # Shared/auxiliary layered changes turn all dependents unknown, never reuse_candidate.
+    for key, patch in (
+        ("index.md", {"index_extra": "\n문서 설명 추가\n"}),
+        ("map.md", {"map_extra": "<!-- 지도 메모 -->\n"}),
+        ("choices.md", {"choices_body": "- 새 선택을 추가했습니다."}),
+        ("background/sources.md", {"background": "바뀐 배경 설명입니다."}),
+        ("contracts/identifiers.md", {"contract_detail": "영숫자만 씁니다."}),
+        ("contracts/index.md", {"contract_intro": "계약 공통 전제입니다.\n\n"}),
+    ):
+        shared_report = spec_impact.compare(old, compile_files(layered_documents(**patch)))
+        assert ids(shared_report, "unknown") == ["AC-1-1", "AC-1-2", "AC-11-1"]
+        assert not shared_report["reverify"] and not shared_report["reuse_candidate"]
+        assert shared_report["unknown"][0]["unresolved"] == [f"unstructured_shared_change:spec/{key}"]
+
+    # Moving an AC across layered feature directories cannot silently reuse.
+    same_req_a = {
+        "map.md": base_docs["map.md"],
+        "features/flow/requirements.md": "# 흐름\n\n## REQ-1: 이동\n- AC-1-1: 기준\n  - Verify: 확인\n" + declare("inputs_complete = true"),
+        "features/other/requirements.md": "# 다른\n",
+    }
+    same_req_b = {
+        "map.md": base_docs["map.md"],
+        "features/flow/requirements.md": "# 흐름\n",
+        "features/other/requirements.md": "# 다른\n\n## REQ-1: 이동\n- AC-1-1: 기준\n  - Verify: 확인\n" + declare("inputs_complete = true"),
+    }
+    same_req_moved = spec_impact.compare(compile_files(same_req_a), compile_files(same_req_b))
+    assert ids(same_req_moved, "unknown") == ["AC-1-1"]
+    assert "feature_file_changed:spec/features/flow/requirements.md->spec/features/other/requirements.md" in (
+        same_req_moved["unknown"][0]["unresolved"]
+    )
+
+    # CLI, --graph, and --source-repo work on a layered Git repository snapshot.
+    specs_repo = repo_at(tmp_path / "Specs")
+    source_docs = layered_documents(contract_extra='source_files = ["src/rule.py"]')
+    source_docs["features/flow/requirements.md"] = source_docs["features/flow/requirements.md"].replace(
+        'depends_on = ["RULE-class"]',
+        'depends_on = ["RULE-class"]\nsource_symbols = ["src/flow.py::entry"]',
+    )
+    for rel, text in source_docs.items():
+        put(specs_repo, f"demo/spec/{rel}", text)
+    sha = commit(specs_repo)
+
+    source_repo = repo_at(tmp_path / "source")
+    put(source_repo, "src/rule.py", "LIMIT = 1\n")
+    put(source_repo, "src/flow.py", "def entry():\n    return 1\n")
+    src_old = commit(source_repo)
+    put(source_repo, "src/rule.py", "LIMIT = 2\n")
+    src_rule = commit(source_repo)
+
+    assert specs.main(["impact", str(specs_repo), "demo", sha, sha, "--graph",
+                       "--source-repo", str(source_repo), "--source-base", src_old, "--source-head", src_old]) == 0
+    cli_report = json.loads(capsys.readouterr().out)
+    assert ids(cli_report, "reuse_candidate") == ["AC-1-1", "AC-1-2", "AC-11-1"]
+    assert cli_report["graph"]["nodes"]["RULE-class"]["location"].startswith("spec/contracts/index.md:")
+    assert cli_report["graph"]["nodes"]["AC-1-1"]["location"].startswith("spec/features/flow/requirements.md:")
+
+    assert specs.main(["impact", str(specs_repo), "demo", sha, sha,
+                       "--source-repo", str(source_repo), "--source-base", src_old, "--source-head", src_rule]) == 0
+    rule_src_report = json.loads(capsys.readouterr().out)
+    assert ids(rule_src_report, "reverify") == ["AC-1-1"]
+    assert rule_src_report["reverify"][0]["reasons"] == [
+        {"reason": "source_content_changed", "path": ["source:src/rule.py", "RULE-class", "AC-1-1"]},
+    ]
+    assert ids(rule_src_report, "reuse_candidate") == ["AC-1-2", "AC-11-1"]
+
+
+def test_layered_mixed_layout_and_location_refusals():
+    # Mixed layouts fail consistently with outline_check.
+    mixed_cases = [
+        ("contracts.md", "# 계약\n\n## 공유 계약\n중복입니다.\n", "spec/contracts.md: mixed layout"),
+        ("features/flow.md", "# 흐름\n", "spec/features/flow.md: mixed layout"),
+        ("index.md", layered_documents()["index.md"] + "\n## 기능 지도\n",
+         "spec/index.md: mixed layout; '## 기능 지도' belongs in spec/map.md"),
+        ("index.md", layered_documents()["index.md"] + "\n## 공유 계약\n규칙\n",
+         "spec/index.md: mixed layout; '## 공유 계약' belongs in spec/contracts/index.md"),
+    ]
+    for path, content, error in mixed_cases:
+        mutated = layered_documents()
+        mutated[path] = content
+        with pytest.raises(ValueError, match=error):
+            compile_files(mutated)
+
+    # Fenced ## 공유 계약 or ## 기능 지도 in layered index.md is an example, not a mixed layout.
+    fenced_example = layered_documents(index_extra="\n```md\n## 기능 지도\n## 공유 계약\n```\n")
+    assert compile_files(fenced_example).nodes["AC-1-1"].complete is True
+
+    # REQ/AC/Verify and spec-graph declarations are restricted to requirements.md and contracts/index.md.
+    bad_locations = [
+        ("features/flow/index.md", "개요입니다.\n", "개요입니다.\n## REQ-9: 금지\n", "requirements.md"),
+        ("features/flow/details/limits.md", "한도 값입니다.\n", "한도 값입니다.\n## REQ-9: 금지\n", "requirements.md"),
+        ("features/flow/index.md", "개요입니다.\n", "개요입니다.\n- AC-1-9: 금지\n", "requirements.md"),
+        ("features/flow/index.md", "개요입니다.\n", "개요입니다.\n  - Verify: 금지\n", "Verify has no matching AC"),
+        ("features/flow/index.md", "개요입니다.\n",
+         "개요입니다.\n" + declare('inputs_complete = true'), "shared level-three subsection"),
+        ("contracts/identifiers.md", "소문자만 씁니다.\n",
+         "소문자만 씁니다.\n\n### 세부\n규칙\n" + declare('id = "RULE-sub"'), "shared level-three subsection"),
+        ("background/sources.md", "배경 설명입니다.\n",
+         "배경 설명입니다.\n\n### 배경\n내용\n" + declare('id = "RULE-bg"'), "shared level-three subsection"),
+        ("contracts/index.md", "[식별자](identifiers.md)\n",
+         "[식별자](identifiers.md)\n\n## 참고\n\n### 비계약\n본문\n" + declare('id = "RULE-extra"'),
+         "shared level-three subsection"),
+    ]
+    for target_file, old_text, new_text, error in bad_locations:
+        mutated = layered_documents()
+        mutated[target_file] = mutated[target_file].replace(old_text, new_text, 1)
+        with pytest.raises(ValueError, match=error):
+            compile_files(mutated)
+
+
+def test_legacy_and_split_to_layered_migration_with_migrate_to_layered(tmp_path):
+    specs_repo = repo_at(tmp_path / "Specs")
+    project = specs_repo / "demo"
+    legacy_files = {
+        "index.md": (
+            "# 검색 서비스\n\n## 목표\n\n[용어](ontology.md)와 [검색](features/search.md)입니다.\n\n"
+            "## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
+            "| `search` | [features/search.md](features/search.md) | REQ-100..REQ-199 | 문서를 찾습니다. |\n"
+            "| `save-note` | [features/save-note.md](features/save-note.md) | REQ-200..REQ-299 | 메모를 저장합니다. |\n\n"
+            "## 공유 계약\n\n"
+            "### 검색 대상 링크 계약\n모든 검색은 [검색 기능](features/search.md)을 따릅니다.\n"
+            + declare('id = "RULE-linked"')
+            + "\n### 고정 식별자 계약\n모든 문서는 소문자 식별자를 씁니다.\n"
+            + declare('id = "RULE-stable"')
+            + "\n## 설계 선택\n\n- 로컬 저장을 사용합니다.\n"
+        ),
+        "ontology.md": (
+            "# 온톨로지\n\n## 용어\n\n### 문서\n저장하는 글입니다.\n"
+            + declare('id = "TERM-doc"')
+            + "\n## 관계\n- 메모는 문서의 한 종류입니다.\n"
+        ),
+        "features/search.md": (
+            "# 검색\n\n## REQ-100: 문서 검색\n"
+            "- AC-100-1: [저장](save-note.md)한 문서를 찾습니다.\n  - Verify: 검색 결과 확인\n"
+            + declare("inputs_complete = true")
+            + "- AC-100-2: 연결된 규칙을 지킵니다.\n  - Verify: 규칙 확인\n"
+            + declare('inputs_complete = true\ndepends_on = ["RULE-linked"]')
+        ),
+        "features/save-note.md": (
+            "# 메모 저장\n\n## REQ-200: 메모 기록\n"
+            "- AC-200-1: 메모를 저장합니다.\n  - Verify: 저장 확인\n"
+            + declare('inputs_complete = true\ndepends_on = ["RULE-stable", "TERM-doc"]')
+            + "- AC-200-2: 구조화되지 않은 메모 기준입니다.\n  - Verify: 목록 확인\n"
+        ),
+    }
+    for rel, text in legacy_files.items():
+        put(specs_repo, f"demo/spec/{rel}", text)
+    assert specs.outline_check(project) == []
+    legacy_sha = commit(specs_repo)
+
+    changed = specs.migrate_to_layered(project)
+    assert specs.outline_check(project) == []
+    assert specs.spec_layout(project) == "layered"
+    git(specs_repo, "add", "--", *(f"demo/spec/{rel}" for rel in changed))
+    migrated_sha = commit(specs_repo)
+
+    migration_report = spec_impact.compare_revisions(specs_repo, "demo", legacy_sha, migrated_sha)
+    # Rewritten relative links in AC-100-1 and RULE-linked trigger reverify with exact paths.
+    assert ids(migration_report, "reverify") == ["AC-100-1", "AC-100-2"]
+    by_reverify = {entry["ac"]: entry for entry in migration_report["reverify"]}
+    assert by_reverify["AC-100-1"]["reasons"] == [{"reason": "text_or_inputs_changed", "path": ["AC-100-1"]}]
+    assert by_reverify["AC-100-2"]["reasons"] == [{"reason": "text_or_inputs_changed",
+                                                   "path": ["RULE-linked", "AC-100-2"]}]
+
+    # Unchanged criteria in moved files keep ID identity (not removed/added) and fail closed to unknown.
+    assert not migration_report["removed"]
+    assert not migration_report["reuse_candidate"]
+    assert ids(migration_report, "unknown") == ["AC-200-1", "AC-200-2"]
+    by_unknown = {entry["ac"]: entry for entry in migration_report["unknown"]}
+    assert by_unknown["AC-200-1"]["location"].startswith("spec/features/save-note/requirements.md:")
+    assert by_unknown["AC-200-1"]["reasons"] == []
+    assert "feature_file_changed:spec/features/save-note.md->spec/features/save-note/requirements.md" in (
+        by_unknown["AC-200-1"]["unresolved"]
+    )
+    assert "unstructured_shared_change:spec/map.md" in by_unknown["AC-200-1"]["unresolved"]
+    assert "unstructured_feature_change:spec/features/save-note/index.md" in by_unknown["AC-200-1"]["unresolved"]
+    assert "inputs_not_declared_complete_in_both_versions" in by_unknown["AC-200-2"]["unresolved"]
+
+    # Subsequent layered -> layered edit can reuse unchanged migrated criteria while scoping new changes.
+    put(
+        specs_repo,
+        "demo/spec/features/search/requirements.md",
+        (project / "spec/features/search/requirements.md").read_text(encoding="utf-8").replace(
+            "규칙 확인", "새 규칙 확인",
+        ),
+    )
+    post_sha = commit(specs_repo)
+    post_report = spec_impact.compare_revisions(specs_repo, "demo", migrated_sha, post_sha)
+    assert ids(post_report, "reverify") == ["AC-100-2"]
+    assert ids(post_report, "reuse_candidate") == ["AC-100-1", "AC-200-1"]
+    assert ids(post_report, "unknown") == ["AC-200-2"]
+
+    # Split -> layered migration via migrate_to_layered also preserves IDs and turns moved unchanged ACs unknown.
+    split_repo = repo_at(tmp_path / "SplitSpecs")
+    split_project = split_repo / "demo"
+    split_files = {
+        "index.md": (
+            "# 검색 서비스\n\n[공유 계약](contracts.md)\n[용어](ontology.md)\n\n"
+            "## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
+            "| `save-note` | [features/save-note.md](features/save-note.md) | REQ-200..REQ-299 | 메모 저장 |\n"
+        ),
+        "contracts.md": (
+            "# 공유 계약\n\n## 공유 계약\n\n### 고정 식별자 계약\n소문자 식별자를 씁니다.\n"
+            + declare('id = "RULE-stable"')
+        ),
+        "ontology.md": legacy_files["ontology.md"],
+        "features/save-note.md": legacy_files["features/save-note.md"],
+    }
+    for rel, text in split_files.items():
+        put(split_repo, f"demo/spec/{rel}", text)
+    assert specs.outline_check(split_project) == []
+    split_sha = commit(split_repo)
+
+    split_changed = specs.migrate_to_layered(split_project)
+    assert specs.outline_check(split_project) == []
+    git(split_repo, "add", "--", *(f"demo/spec/{rel}" for rel in split_changed))
+    split_migrated_sha = commit(split_repo)
+
+    split_report = spec_impact.compare_revisions(split_repo, "demo", split_sha, split_migrated_sha)
+    assert not split_report["reverify"] and not split_report["reuse_candidate"] and not split_report["removed"]
+    assert ids(split_report, "unknown") == ["AC-200-1", "AC-200-2"]
+    assert "feature_file_changed:spec/features/save-note.md->spec/features/save-note/requirements.md" in (
+        split_report["unknown"][0]["unresolved"]
+    )

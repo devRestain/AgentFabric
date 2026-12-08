@@ -13,10 +13,13 @@ from temporalio.exceptions import ApplicationError
 with workflow.unsafe.imports_passed_through():
     from langgraph.checkpoint.memory import InMemorySaver
     from temporalio.langgraph import graph
+    # Only the pure path helper is used here; workflow code reads no files.
+    from productforge.specs import feature_of_spec_path
 
 from productforge.graph import SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.models import (
     SPEC_FEATURE_GRAPH_NAME,
+    MigrateLayoutInput,
     SpecCycleInput,
     SpecFeatureInput,
     SpecFeatureState,
@@ -77,32 +80,33 @@ def _require_scope_dict(raw: Any) -> dict[str, Any]:
     return dict(raw)
 
 
+def _edit_feature(path: Any) -> str | None:
+    """Feature owning a scope edit path: its flat file or anything under its directory."""
+    if not isinstance(path, str) or not path.startswith("spec/"):
+        return None
+    return feature_of_spec_path(path.removeprefix("spec/"))
+
+
 def _project_child_scope(scope: dict[str, Any], feature: str) -> dict[str, Any]:
     """Project a normalized cycle scope plan down to one feature child's edits and verify entry."""
     if not scope:
         return {}
-    feature_path = f"spec/features/{feature}.md"
     verify = scope.get("verify") or {}
     return {
         "mode": scope["mode"],
         "base_commit": scope["base_commit"],
-        "edits": [dict(item) for item in scope.get("edits", []) if item.get("path") == feature_path],
+        "edits": [
+            dict(item) for item in scope.get("edits", []) if _edit_feature(item.get("path")) == feature
+        ],
         "verify": {feature: verify[feature]} if feature in verify else {},
     }
 
 
 def _declared_scope_targets(scope: dict[str, Any]) -> tuple[set[str], set[str]]:
     """Return `(write_features, all_target_features)` declared by a normalized cycle scope."""
-    writes: set[str] = set()
-    for item in scope.get("edits", []):
-        path = item.get("path")
-        if (
-            isinstance(path, str)
-            and path.startswith("spec/features/")
-            and path.endswith(".md")
-            and "/" not in path[len("spec/features/"):]
-        ):
-            writes.add(path[len("spec/features/"):-3])
+    writes = {
+        fid for item in scope.get("edits", []) if (fid := _edit_feature(item.get("path"))) is not None
+    }
     verify_keys = set((scope.get("verify") or {}).keys())
     return writes, writes | verify_keys
 
@@ -133,6 +137,50 @@ def _default_cycle_summary(
     return "사이클 실행을 중단했습니다."
 
 
+def _outline_check_failures(
+    check: dict[str, Any],
+    target_layout: str,
+    extra_failures: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Mechanical failures, plus layout drift and migration-preservation failures."""
+    failures = list(check.get("failures", []))
+    actual = check.get("layout", "")
+    if target_layout == "layered" and actual in ("legacy", "split"):
+        failures.append(
+            "spec/: this round writes the layered layout; keep spec/map.md and the layered paths "
+            "instead of a legacy or split outline"
+        )
+    elif (
+        target_layout in ("legacy", "split")
+        and actual in ("legacy", "split", "layered")
+        and actual != target_layout
+    ):
+        if actual == "layered":
+            detail = "do not create spec/map.md or switch to the layered layout"
+        elif actual == "split":
+            detail = "do not create spec/contracts.md or switch to the split layout"
+        else:
+            detail = "keep spec/contracts.md and do not switch to the legacy layout"
+        failures.append(
+            f"spec/: this round keeps the {target_layout} layout without layout_migration; {detail}"
+        )
+    failures.extend(extra_failures)
+    return failures
+
+
+def _outline_round_failures(
+    check: dict[str, Any], target_layout: str, migration_failures: list[str]
+) -> list[str]:
+    actual = check.get("layout", "")
+    if (
+        target_layout in ("legacy", "split") and actual in ("legacy", "split")
+        and actual != target_layout and not workflow.patched("outline-reject-flat-layout-drift")
+    ):
+        # An already-recorded check may have accepted this transition before the new guard.
+        target_layout = actual
+    return _outline_check_failures(check, target_layout, migration_failures)
+
+
 @workflow.defn
 class SpecOutlineWorkflow:
     """Writes or revises the revision 2 L0 outline with one mechanical-check corrective retry."""
@@ -142,6 +190,16 @@ class SpecOutlineWorkflow:
         if type(params.round) is not int or params.round < 1:
             raise ApplicationError("round must be a positive integer", non_retryable=True)
         scope = _require_scope_dict(params.scope)
+        if params.layout_migration not in ("", "layered"):
+            raise ApplicationError(
+                f"layout_migration must be '' or 'layered', got {params.layout_migration!r}",
+                non_retryable=True,
+            )
+        if params.layout_migration and scope:
+            raise ApplicationError(
+                "layout_migration is only allowed for a full Outline; remove scope",
+                non_retryable=True,
+            )
 
         wf_id = workflow.info().workflow_id
         round_num = params.round
@@ -152,6 +210,23 @@ class SpecOutlineWorkflow:
         summary = ""
         commit = ""
         status = "outlined"
+
+        # Layout migration is deterministic and committed before any writer pane starts.
+        migration: dict[str, Any] = {}
+        if params.layout_migration:
+            migration = await workflow.execute_activity(
+                "v2_migrate_layout",
+                MigrateLayoutInput(
+                    workflow_id=wf_id,
+                    project=params.project,
+                    worktree=params.worktree,
+                    directions=list(params.directions),
+                    brief=params.brief,
+                    source=params.source,
+                ),
+                start_to_close_timeout=MERGE_ACTIVITY_TIMEOUT,
+                retry_policy=PREPARE_ACTIVITY_RETRY,
+            )
 
         # Attempt 1: initial outline write + commit + mechanical check.
         await emit_v2_notify(
@@ -181,6 +256,8 @@ class SpecOutlineWorkflow:
             **SPEC_PROVIDER_ACTIVITY_ARGS,
         )
         summary = str(outline_res.get("summary", ""))
+        target_layout = str(outline_res.get("target_layout", outline_res.get("layout", "")))
+        migration_failures = list(outline_res.get("migration_failures", []))
         all_questions.extend(list(outline_res.get("questions", [])))
         all_proposals.extend(list(outline_res.get("proposals", [])))
         directives_applied = list(outline_res.get("directives_applied", []))
@@ -219,6 +296,9 @@ class SpecOutlineWorkflow:
         )
 
         if needs_human:
+            failures = _outline_check_failures(
+                {"layout": outline_res.get("written_layout", "")}, target_layout, migration_failures
+            )
             status = "needs_human"
         else:
             await emit_v2_notify(
@@ -237,7 +317,7 @@ class SpecOutlineWorkflow:
                 start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
                 retry_policy=SHORT_ACTIVITY_RETRY,
             )
-            failures = list(check_res.get("failures", []))
+            failures = _outline_round_failures(check_res, target_layout, migration_failures)
             await emit_v2_notify(
                 workflow_id=wf_id,
                 project=params.project,
@@ -283,6 +363,8 @@ class SpecOutlineWorkflow:
                     **SPEC_PROVIDER_ACTIVITY_ARGS,
                 )
                 summary = str(fix_res.get("summary", summary))
+                fix_target_layout = str(fix_res.get("target_layout", target_layout))
+                fix_migration_failures = list(fix_res.get("migration_failures", []))
                 all_questions.extend(list(fix_res.get("questions", [])))
                 all_proposals.extend(list(fix_res.get("proposals", [])))
                 if fix_res.get("directives_applied"):
@@ -323,6 +405,11 @@ class SpecOutlineWorkflow:
                 )
 
                 if needs_human:
+                    # Old results without either field keep the first check's failures.
+                    if "migration_failures" in fix_res or "target_layout" in fix_res:
+                        failures = _outline_check_failures(
+                            {"layout": fix_res.get("written_layout", "")}, fix_target_layout, fix_migration_failures
+                        )
                     status = "needs_human"
                 else:
                     await emit_v2_notify(
@@ -342,7 +429,7 @@ class SpecOutlineWorkflow:
                         start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
                         retry_policy=SHORT_ACTIVITY_RETRY,
                     )
-                    failures = list(second_check.get("failures", []))
+                    failures = _outline_round_failures(second_check, fix_target_layout, fix_migration_failures)
                     await emit_v2_notify(
                         workflow_id=wf_id,
                         project=params.project,
@@ -442,7 +529,7 @@ class SpecOutlineWorkflow:
             },
         )
 
-        return {
+        result = {
             "status": status,
             "commit": final_commit,
             "failures": failures,
@@ -450,6 +537,13 @@ class SpecOutlineWorkflow:
             "summary": summary,
             "proposals": list(dict.fromkeys(all_proposals)),
         }
+        if migration:
+            result["layout_migration"] = {
+                "layout": params.layout_migration,
+                "commit": migration["commit"],
+                "files": migration["files"],
+            }
+        return result
 
 
 @workflow.defn
