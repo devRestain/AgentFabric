@@ -27,6 +27,7 @@
         "동작",
         [
           "spec-loop",
+          "spec-docs",
           "build-loop",
           "runtime"
         ]
@@ -48,6 +49,7 @@
       "index": "개요",
       "flow": "모드와 흐름",
       "spec-loop": "명세 루프",
+      "spec-docs": "명세 문서 구조",
       "build-loop": "구현 루프",
       "runtime": "실행 구조",
       "status": "현재 상태",
@@ -161,6 +163,8 @@
     "src/productforge/spec_scope.py",
     "src/productforge/source_pin.py",
     "tests/test_spec_combined.py",
-    "src/productforge/provider_slots.py"
+    "src/productforge/provider_slots.py",
+    "worker-skills/pf-spec-author/SKILL.md",
+    "tests/test_specs_layered.py"
   ]
 }

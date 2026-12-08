@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/models.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>0394619532a045fc50b33f62b206187106c5ec9d0013ec1e687dc067111a0e7f</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge workflows.&quot;&quot;&quot;
+<p>SHA-256 <code>ffba1e299887ea87e9d77f71e89472787ae47519d8bc0ea6bc6a4e9b8b2463d5</code></p><pre><code>&quot;&quot;&quot;Pure data models and constants for ProductForge workflows.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -165,6 +165,23 @@ class SpecOutlineInput:
     brief: str = &quot;&quot;  # absolute brief source; &quot;&quot; means &lt;worktree&gt;/&lt;project&gt;/brief.md when present
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
+    # &quot;layered&quot; moves a legacy/split spec/ to the layered layout before the writer (full mode only).
+    layout_migration: str = &quot;&quot;
+
+
+@dataclass
+class MigrateLayoutInput:
+    &quot;&quot;&quot;Activity input for the deterministic layout migration that precedes an Outline writer.
+
+    The writer&#x27;s own inputs are included so that a bad one is refused before spec/ changes.
+    &quot;&quot;&quot;
+
+    workflow_id: str
+    project: str
+    worktree: str
+    directions: list[str] = field(default_factory=list)
+    brief: str = &quot;&quot;
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

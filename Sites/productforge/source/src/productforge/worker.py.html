@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/worker.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>1d7d4aa4a4423d607e5d528b51cd5ce134a9625258070f126cf379957eb4bdcb</code></p><pre><code>&quot;&quot;&quot;Temporal Worker entrypoint for ProductForge (`python -m productforge.worker`).&quot;&quot;&quot;
+<p>SHA-256 <code>143533ff284117c1af33dce455fdfafd982baf6fb4b608ecc0265e20b9d18d57</code></p><pre><code>&quot;&quot;&quot;Temporal Worker entrypoint for ProductForge (`python -m productforge.worker`).&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -46,6 +46,7 @@ from productforge.spec_v2_activities import (
     integrated_review_activity,
     mark_directions_applied_activity,
     merge_passed_features_activity,
+    migrate_outline_layout_activity,
     outline_activity,
     outline_check_activity,
     prepare_spec_cycle_activity,
@@ -138,6 +139,7 @@ def create_worker(
         run_task_review_activity,
         run_eval_review_activity,
         evaluate_acceptance_fn or evaluate_acceptance,
+        migrate_outline_layout_activity,
         outline_activity,
         outline_check_activity,
         commit_v2_spec_activity,

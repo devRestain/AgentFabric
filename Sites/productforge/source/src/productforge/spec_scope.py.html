@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_scope.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>38a3047678809324c0a19b57581f69c689b58a4454d1c4b7209787afca73c920</code></p><pre><code>&quot;&quot;&quot;Pure cycle history, Detail scope and verification basis rules.&quot;&quot;&quot;
+<p>SHA-256 <code>0877ffc987173a824ebde542beb1becc7c3f271ac0b0926c3cd9b202a9721ca4</code></p><pre><code>&quot;&quot;&quot;Pure cycle history, Detail scope and verification basis rules.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -154,6 +154,35 @@ def compute_detail_scope(*, all_features: Iterable[str], requested: Iterable[str
         if why:
             reasons[fid] = why
     return list(reasons), reasons
+
+
+def feature_basis_text(layout: str, files: Iterable[tuple[str, bytes]]) -&gt; str:
+    &quot;&quot;&quot;Build the canonical `feature_text` input for `basis_digest` from feature files.&quot;&quot;&quot;
+    if layout not in (&quot;legacy&quot;, &quot;split&quot;, &quot;layered&quot;):
+        raise ValueError(f&quot;unknown spec layout: {layout!r}&quot;)
+    file_list = list(files)
+    if layout != &quot;layered&quot;:
+        if len(file_list) != 1:
+            raise ValueError(f&quot;{layout} feature basis requires exactly 1 file, got {len(file_list)}&quot;)
+        return file_list[0][1].decode(&quot;utf-8&quot;)
+    entries = sorted([path, content.decode(&quot;utf-8&quot;)] for path, content in file_list)
+    return &quot;layered-feature-v1\n&quot; + json.dumps(entries, ensure_ascii=False, separators=(&quot;,&quot;, &quot;:&quot;))
+
+
+def contracts_basis_text(layout: str, shared_text: str, files: Iterable[tuple[str, bytes]]) -&gt; str:
+    &quot;&quot;&quot;Build the canonical `contracts_text` input for `basis_digest` from shared contracts.&quot;&quot;&quot;
+    if layout not in (&quot;legacy&quot;, &quot;split&quot;, &quot;layered&quot;):
+        raise ValueError(f&quot;unknown spec layout: {layout!r}&quot;)
+    if layout != &quot;layered&quot;:
+        return shared_text
+    entries = sorted(
+        [path, content.decode(&quot;utf-8&quot;)]
+        for path, content in files
+        if path not in {&quot;index.md&quot;, &quot;contracts/index.md&quot;, &quot;spec/contracts/index.md&quot;}
+    )
+    return &quot;layered-contracts-v1\n&quot; + json.dumps(
+        [shared_text, entries], ensure_ascii=False, separators=(&quot;,&quot;, &quot;:&quot;)
+    )
 
 
 def basis_digest(*, feature_text: str, contracts_text: str, ontology_text: str,

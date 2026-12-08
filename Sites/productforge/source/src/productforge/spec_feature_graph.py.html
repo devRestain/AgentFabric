@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_feature_graph.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>7b0d41b6a59d908818eac4edecb47647260aff66efdbcfb1ddb8a994f5e27c34</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
+<p>SHA-256 <code>238c7ab3938c759d9d4579689a20bf1742b2e24eaa01b83714e820b3bafc51d7</code></p><pre><code>&quot;&quot;&quot;LangGraph StateGraph topology, v2 activity models, and workflow-side routing for `spec_feature`.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -325,6 +325,18 @@ def is_scoped(state: Mapping[str, Any]) -&gt; bool:
     return bool(scope_mode(state))
 
 
+def _matches_layered_feature_path(path: str, feature: str, project: str) -&gt; bool:
+    prefixes = [f&quot;spec/features/{feature}/&quot;]
+    if project:
+        prefixes.append(f&quot;{project}/spec/features/{feature}/&quot;)
+    for prefix in prefixes:
+        if path.startswith(prefix):
+            rel = path[len(prefix) :]
+            if rel and &quot;\\&quot; not in rel and all(part and part not in {&quot;.&quot;, &quot;..&quot;} for part in rel.split(&quot;/&quot;)):
+                return True
+    return False
+
+
 def feature_scope_edits(
     scope: Mapping[str, Any] | None, feature: str, project: str = &quot;&quot;
 ) -&gt; list[dict[str, Any]]:
@@ -334,14 +346,17 @@ def feature_scope_edits(
     raw_edits = scope.get(&quot;edits&quot;)
     if not raw_edits:
         return []
-    allowed = {f&quot;spec/features/{feature}.md&quot;}
+    flat_allowed = {f&quot;spec/features/{feature}.md&quot;}
     if project:
-        allowed.add(f&quot;{project}/spec/features/{feature}.md&quot;)
-    return [
-        dict(item)
-        for item in raw_edits
-        if isinstance(item, Mapping) and str(item.get(&quot;path&quot;, &quot;&quot;)) in allowed
-    ]
+        flat_allowed.add(f&quot;{project}/spec/features/{feature}.md&quot;)
+    matched: list[dict[str, Any]] = []
+    for item in raw_edits:
+        if not isinstance(item, Mapping):
+            continue
+        path = str(item.get(&quot;path&quot;, &quot;&quot;))
+        if path in flat_allowed or _matches_layered_feature_path(path, feature, project):
+            matched.append(dict(item))
+    return matched
 
 
 def feature_verify_reason(scope: Mapping[str, Any] | None, feature: str) -&gt; str:
@@ -490,16 +505,39 @@ async def _commit_feature_after_writer(
         violating = list(res.get(&quot;violating_files&quot;, []))
         detail_msg = str(res.get(&quot;violation_detail&quot;, &quot;&quot;)).strip()
         out[&quot;status&quot;] = &quot;scope_violation&quot;
-        if detail_msg:
-            finding_text = (
-                f&quot;Scope violation in {node} for work/{state[&#x27;feature&#x27;]}.md: {detail_msg}&quot;
+        declared_edits = feature_scope_edits(
+            state.get(&quot;scope&quot;), str(state.get(&quot;feature&quot;, &quot;&quot;)), str(state.get(&quot;project&quot;, &quot;&quot;))
+        )
+        allowed_paths = [str(p) for p in (res.get(&quot;allowed_paths&quot;) or [])]
+        is_layered = any(
+            _matches_layered_feature_path(
+                str(item.get(&quot;path&quot;, &quot;&quot;)), str(state.get(&quot;feature&quot;, &quot;&quot;)), str(state.get(&quot;project&quot;, &quot;&quot;))
             )
+            for item in declared_edits
+        ) or any(
+            p.endswith(&quot;/&quot;) or &quot;/&quot; in p or p in {&quot;index.md&quot;, &quot;requirements.md&quot;}
+            for p in allowed_paths
+        )
+        if detail_msg:
+            target = (
+                &quot;the feature&#x27;s work/ files (index.md, requirements.md, details/&lt;name&gt;.md)&quot;
+                if is_layered
+                else f&quot;work/{state[&#x27;feature&#x27;]}.md&quot;
+            )
+            finding_text = f&quot;Scope violation in {node} for {target}: {detail_msg}&quot;
             summary_text = &quot;허용된 수정 범위 밖을 변경해 범위 위반으로 중단했습니다.&quot;
         else:
-            finding_text = (
-                f&quot;Scope violation in {node}: the writable directory must hold exactly &quot;
-                f&quot;work/{state[&#x27;feature&#x27;]}.md; found: {&#x27;, &#x27;.join(violating)}&quot;
-            )
+            if is_layered:
+                finding_text = (
+                    f&quot;Scope violation in {node}: the writable directory must hold only &quot;
+                    &quot;the feature&#x27;s work/ files (index.md, requirements.md, details/&lt;name&gt;.md); &quot;
+                    f&quot;found: {&#x27;, &#x27;.join(violating)}&quot;
+                )
+            else:
+                finding_text = (
+                    f&quot;Scope violation in {node}: the writable directory must hold exactly &quot;
+                    f&quot;work/{state[&#x27;feature&#x27;]}.md; found: {&#x27;, &#x27;.join(violating)}&quot;
+                )
             summary_text = &quot;허용된 기능 파일 밖을 수정해 범위 위반으로 중단했습니다.&quot;
         out[&quot;findings&quot;] = [
             *state.get(&quot;findings&quot;, []),

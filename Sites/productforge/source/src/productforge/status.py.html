@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/status.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>61249aaecb89a8ef18682a8c6c9599617a8735b1386991483bde44627d213ea0</code></p><pre><code>&quot;&quot;&quot;Render &lt;project&gt;/STATUS.md deterministically from Specs records (SPEC section 4).
+<p>SHA-256 <code>449ef44ae4984566a6769e5a1633293975e2dd973d6ad67463e72bb5b6a8b1ca</code></p><pre><code>&quot;&quot;&quot;Render &lt;project&gt;/STATUS.md deterministically from Specs records (SPEC section 4).
 
 The output is a generated Korean summary. It depends only on the records, the
 spec/ files and the supplied source commit, observation time and PR state.
@@ -103,9 +103,13 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -&gt; list[str]:
         return [&quot;아직 아웃라인이 없습니다.&quot;]
     try:
         index = specs.parse_index(project_dir)
+        title = index[&quot;title&quot;]
+        if specs.spec_layout(project_dir) == &quot;layered&quot;:
+            # The product title is the overview&#x27;s; map.md is titled as a map.
+            title = specs._title(specs._spec_file(project_dir, &quot;index.md&quot;).splitlines()) or title
     except ValueError as error:
         return [&quot;기능 지도를 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.&quot;, &quot;&quot;, f&quot;- {specs._inline(str(error))}&quot;]
-    lines = [f&quot;제목: {specs._inline(index[&#x27;title&#x27;])}&quot;, &quot;&quot;,
+    lines = [f&quot;제목: {specs._inline(title)}&quot;, &quot;&quot;,
              &quot;| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |&quot;, &quot;|---|---|---|---|---|&quot;]
     for feature in index[&quot;features&quot;]:
         feature_id = feature[&quot;id&quot;]
