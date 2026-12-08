@@ -657,6 +657,11 @@ Set `change_level` to `none`, `detail` or `outline` according to the confirmed r
 for the first build of a newly approved spec. `max_parallel` has an admission upper bound of `4`
 (lower, e.g., `1`, for single-task plans; default `2`).
 
+Every task, review and evaluation prompt receives the cited `## REQ-<n>` sections as the normative
+requirement text. In a `layered` spec they come from `features/<fid>/requirements.md`, each followed
+by the same feature's `details/` documents that the section links directly or through other details
+files; a missing or unreadable linked detail fails `prepare`.
+
 `prepare` → `run_workers` (panes bounded by `max_parallel` and `depends_on`) → `integrate`
 (conflicts go to `build_standard`) → `checks` → `review` (per task: `build_review_light`, or
 `build_review_complex` for complex tasks) → `macro_review` (`build_review_complex`, integrated) →
