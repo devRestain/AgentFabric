@@ -204,6 +204,59 @@ Vaults/Specs/
   Sonnet is read-only. Needed shared changes go to Outline.
 - **Retired for new runs:** `levels/`, `steering/` and `changes/` (existing records stay as history).
 
+### Optional read-only impact graph
+
+Existing Markdown, including unannotated legacy projects, stays valid. The impact report builds a
+new graph from two exact Git commits; there is no graph file to edit or regenerate during a Spec
+edit. The existing `REQ`/`AC`/`Verify` syntax defines the criterion and its parent. Declare only
+relationships that cannot be derived from that syntax, next to the text that owns them.
+
+In `ontology.md`, add a small fenced `toml spec-graph` block inside a `###` subsection of
+`## 용어` or `## 관계`. `id = "TERM-…"` names that subsection's definition. The `###` title is
+its display label, not part of the definition. `is_a`, `distinct_from` and `derived_from` list
+other `TERM-…` IDs as descriptive domain edges; they do not assert a verification dependency.
+For a shared rule, the same kind of block in a `###` under `## 공유 계약` (split or legacy)
+declares `id = "RULE-…"`. Put normative prose in the subsection body. Keep the old surrounding
+text and add IDs only as needed; Ontology and shared contract ownership remain with Outline.
+
+After an existing AC's `Verify`, an optional block can record that AC's verification inputs:
+
+```toml spec-graph
+inputs_complete = true
+depends_on = ["RULE-submission-key"]
+source_files = ["tests/test_gateway.py"]
+source_symbols = ["src/gateway.py::accept_submission"]
+```
+
+The example is illustrative. `depends_on` lists declared term or rule IDs; terms and rules may
+also declare `depends_on`, `source_files` or `source_symbols`. `inputs_complete = true` is an
+explicit author claim that the listed inputs and their dependencies cover this criterion, including
+external dependencies relevant to a selected symbol; it is not a pass. Do not set it merely to
+avoid an unknown. Missing or unconfirmed coverage is allowed. No change to a declaration is
+needed for an ordinary edit to an AC or its Verify text.
+
+Use `python -m productforge.specs impact <specs-repo> <project> <old-spec-sha> <new-spec-sha>`.
+Both `<specs-repo>` and any optional `--source-repo` must be Git repository roots pinned to exact
+40-hex commit SHAs (never reading the working tree); when declaring source inputs, pass
+`--source-repo`, `--source-base` and `--source-head` together. The report records the resolved
+repositories, commit SHAs and exact `spec/` digests (`spec_base_digest`, `spec_head_digest`).
+`--graph` also includes the current typed node and edge view without copying spec or source prose.
+Source paths use exact Git blob and mode identity; Python top-level function selectors use the
+function's AST, directly named local function dependencies and shared module context, never
+execute source, and remain unresolved for dynamic or opaque cases (such as reflection, star
+imports, decorators on other functions, or ambiguous redefinitions). Use a whole-file input when
+that local approximation cannot bound the input, and declare dependencies in other files separately.
+
+The report compares old and new relations, so removing an edge cannot hide an old dependency.
+It distinguishes `reverify` (positive impact with a path to the AC), `reuse_candidate` (unchanged
+inputs and stated coverage in both versions), `unknown` (gaps such as unresolved source, incomplete
+coverage, or changed unstructured shared/feature/auxiliary files under `spec/`) and `removed`.
+`unknown` is never a pass. Fenced `toml spec-graph` blocks must follow CommonMark fence indentation
+(at most 3 spaces); malformed REQ/AC/Verify markers or annotation errors refuse the report, while
+existing `specs check` and readiness behavior are unchanged. This tool neither reads nor upgrades
+old passes, admits no work and never starts a workflow. It is not an authority on unrecorded
+dependencies or semantic equivalence of free prose.
+
 ### Record formats and generated STATUS
 
 - **`brief.md`** (moved from `States/Operations/productforge/briefs/` into Specs): Korean, updated
