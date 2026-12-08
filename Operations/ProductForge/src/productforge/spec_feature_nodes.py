@@ -707,16 +707,20 @@ Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` 
 _LAYER_RULES = """## Layers inside your feature
 Your feature is a directory: `index.md` (L2 overview for the owner), `requirements.md`
 (REQ/AC/Verify contract) and `details/<name>.md` (concrete facts). Keep each layer to its job:
-- `requirements.md`: each AC states one observable behavior in one or two sentences. Move concrete
-  values, formats, path lists, source citations, commits and long condition tables into
-  `details/<name>.md` (one topic per file) and link them from the AC or the REQ. Moving keeps the
-  text exact or more precise; never drop a condition, exception or source.
+- `requirements.md`: each AC you write or rewrite states one observable behavior in one or two
+  sentences. Concrete values, formats, path lists, source citations, commits and long condition
+  tables that you newly add go into `details/<name>.md` (one topic per file), linked from the AC
+  or the REQ, also when you add them to an existing AC. Never drop a condition, exception or source.
 - `index.md`: keep it consistent with the requirements in friendly, unhurried Korean, following the
   L2 rules (no IDs, paths, commits or numeric limits; one idea per sentence). Update it when the
   feature's behavior changes; otherwise leave it alone. It keeps its link to `requirements.md`.
 - `details/`: precise and complete. Every `details/<name>.md` file must be linked from
   `requirements.md` or another `details/` file of this feature (creating new
   `details/<name>.md` files is allowed).
+Existing text (what `requirements.md` already holds when you start) stays where it is, even in an
+AC you rewrite. Move it into `details/` ONLY under an owner `adjust` directive applied in this run
+that asks to separate layers (L3/L4); then move it verbatim or more precise and link it from the
+AC or REQ it came from.
 """
 
 _SCOPED_LAYER_RULES = """## Layers inside your feature
@@ -745,8 +749,20 @@ rules apply only to the text you write or change for the listed work."""
 
 _LAYERED_REVIEW_LINE = (
     "In layered features, check that AC text stays one behavior per AC with concrete facts in "
-    "`details/`, and that `index.md` matches the requirements; readability of L1/L2 is advisory: "
-    "report it only as a non-blocking note, never as a failing finding."
+    "`details/`, and that `index.md` matches the requirements. Apply the AC check only to text "
+    "added or changed in this run (`ctx/run.diff`). \"Concrete facts in `details/`\" is advisory: "
+    "report it only as a non-blocking `low` note, never as a failing finding. Untouched existing AC "
+    "text is never a failing finding for keeping facts inline or packing several behaviors. Also, "
+    "readability of L1/L2 is advisory: report it only as a non-blocking note, never as a failing "
+    "finding."
+)
+
+# find_fix fixes what it reports and drops lows, so layer placement must not become an issue there.
+_LAYERED_FIND_LINE = (
+    "In layered features, check that `index.md` matches the requirements. Where facts sit is not an "
+    "issue: report no `high` or `medium` issue only because existing AC text keeps concrete facts "
+    "inline or packs several behaviors. Also, readability of L1/L2 is advisory: never report it as "
+    "a failing finding."
 )
 
 _LAYERED_REVIEW_SCOPE = f"""## Layered feature
@@ -756,6 +772,34 @@ including added and removed files. The REQ/AC/Verify gate format applies to `req
 Text moved between these files must keep every condition, exception and source.
 {_LAYERED_REVIEW_LINE}
 """
+
+
+_NO_SEPARATION_NOTE = (
+    "No owner `adjust` directive was applied in this run: move NO existing text into `details/`, "
+    "also when a finding or its `replacement` suggests it."
+)
+
+
+def separation_note(project_dir: Path, state: SpecFeatureState) -> str:
+    """Which applied adjust directives could let a node after Detail move existing text."""
+    applied = merge_unique(
+        [
+            str(item.get("directive", ""))
+            for entry in state.get("node_log", [])
+            if entry.get("node") == "detail"
+            for item in entry.get("adjustments", [])
+            if item.get("status") == "applied"
+        ]
+    )
+    if not applied:
+        return _NO_SEPARATION_NOTE
+    text, _ = format_adjust_context(project_dir, merge_unique([item.split("/")[0] for item in applied]))
+    return (
+        f"Detail applied these owner `adjust` directives in this run: {', '.join(applied)}. Only if "
+        "one of THOSE asks to separate layers (L3/L4) may you move existing text, within what it "
+        "covers. Otherwise move none, also when a finding or its `replacement` suggests it."
+        f"\n\n{text}"
+    )
 
 
 def _language_rules() -> str:
@@ -945,11 +989,16 @@ def build_find_fix_prompt(
     decisions_text: str,
     evidence: list[str],
     ctx_files: list[str],
+    move_note: str = _NO_SEPARATION_NOTE,
 ) -> str:
     cap = int(state.get("issue_cap") or DEFAULT_ISSUE_CAP)
     subject = "feature files" if ctx.layered else "feature file"
     editable = "the files under `work/`" if ctx.layered else f"`work/{ctx.fid}.md`"
-    layer_block = f"{_LAYER_RULES}{_LAYERED_REVIEW_LINE}\n\n" if ctx.layered else ""
+    layer_block = (
+        f"{_LAYER_RULES}\n### Moving existing text in this node\n{move_note}\n\n{_LAYERED_FIND_LINE}\n\n"
+        if ctx.layered
+        else ""
+    )
     return f"""# Task: Find and Fix Feature Issues ({ctx.project} / {ctx.fid}, Cycle {state['cycle']})
 
 You are acting as `spec_feature_fixer`. In this ONE call you inspect the {subject}, report
@@ -1152,7 +1201,15 @@ def build_fix_prompt(
     fix_round: int,
     scoped_mode: str = "",
     scoped_edits: list[dict[str, Any]] | None = None,
+    move_note: str = _NO_SEPARATION_NOTE,
 ) -> str:
+    layer_block = ""
+    if ctx.layered:
+        layer_block = (
+            f"\n{_SCOPED_LAYER_RULES}"
+            if scoped_mode
+            else f"\n{_LAYER_RULES}\n### Moving existing text in this node\n{move_note}\n"
+        )
     scope_block = ""
     if scoped_mode:
         scope_block = f"""
@@ -1176,7 +1233,7 @@ look for new issues, do not improve anything else, and keep every change minimal
 that carries a `replacement` may be applied as given when it is right.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')), scoped=bool(scoped_mode))}
-{scope_block}
+{layer_block}{scope_block}
 ## Open reviewer findings (the only work)
 ```json
 {_json(findings)}
@@ -1479,6 +1536,7 @@ async def run_feature_find_fix(
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
         )
+        move_note = separation_note(ctx.worktree / ctx.project, state) if ctx.layered else ""
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1499,6 +1557,7 @@ async def run_feature_find_fix(
         decisions_text=decisions_text,
         evidence=evidence,
         ctx_files=_ctx_file_names(files),
+        move_note=move_note,
     )
     res = await _run_node(state, ctx, ws, node="find_fix", prompt=prompt, hc=hc_client, root=root)
     reported = list(res["issues"])
@@ -1645,6 +1704,12 @@ async def run_feature_review(
         }
         if mode == "diff":
             files["review.diff"] = diff_text
+    if ctx.layered:
+        # The AC layer check covers only what this run added or changed, in every review mode.
+        this_run = await _build_review_diff(ctx, str(state["base_commit"]))
+        if this_run is None:
+            _fail_fast(ValueError(f"Run base commit {state['base_commit']!r} cannot be diffed"))
+        files["run.diff"] = this_run[0]
     pin_extra = (
         {"source": dict(state.get("source") or {}), "evidence": list(state.get("evidence") or [])}
         if scoped_mode and state.get("source")
@@ -1774,6 +1839,7 @@ async def run_feature_fix(
                 state["scope"], feature=ctx.fid, project=ctx.project
             )
             scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project)
+        move_note = separation_note(ctx.worktree / ctx.project, state) if ctx.layered else ""
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1805,6 +1871,7 @@ async def run_feature_fix(
         fix_round=fix_round,
         scoped_mode=scoped_mode,
         scoped_edits=scoped_edits,
+        move_note=move_note,
     )
     res = await _run_node(state, ctx, ws, node="fix", prompt=prompt, hc=hc_client, root=root)
     return {

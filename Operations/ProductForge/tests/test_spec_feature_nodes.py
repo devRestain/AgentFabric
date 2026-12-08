@@ -1198,7 +1198,7 @@ async def test_layered_workspace_holds_the_feature_tree_and_contract_details(
     for expected in (LAYERS, "`requirements.md` is an outline skeleton", "`details/<name>.md` files, with the source",
                      "ONLY as `work/details/<name>.md`", "Never delete or rename `work/index.md`",
                      f"{ws.root}/work/details/limits.md", f"{ws.root}/ctx/contracts/errors.md",
-                     "never drop a condition, exception or source"):
+                     "Never drop a condition, exception or source"):
         assert expected in prompt, expected
     assert f"work/{FID}.md" not in prompt and ADVISORY not in prompt
 
@@ -1214,7 +1214,7 @@ async def test_layer_prompt_sections_appear_only_for_layered_features(
         ("fix", nodes.run_feature_fix, FIX_RESULT,
          {"reviews": 1, "findings": [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]}, "pi"),
     )
-    expected = {"detail": (True, False), "find_fix": (True, True), "feature_review": (False, True), "fix": (False, False)}
+    expected = {"detail": (True, False), "find_fix": (True, True), "feature_review": (False, True), "fix": (True, False)}
     layered_repo, flat_repo = make_layered_repo(tmp_path / "l"), make_repo(tmp_path / "f")
     root = tmp_path / "root"
     for node, run, result, extra, app in runs:
@@ -1256,6 +1256,71 @@ async def test_only_layered_improvement_detail_lets_an_adjust_directive_separate
                              "never drop a condition, exception or source", "from the AC or REQ",
                              "Without such a directive the rule above stands"):
                 assert expected in prompt, expected
+
+
+@pytest.mark.asyncio
+async def test_layered_writers_place_new_facts_in_details_and_move_existing_text_only_when_directed(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    findings = [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]
+
+    def detail_log(status: str) -> list[dict[str, Any]]:
+        return [{"node": "detail", "adjustments": [
+            {"directive": "D-3/D1", "status": status, "reason": "r"},
+            {"directive": "D-3/D2", "status": "not_needed", "reason": "r"},
+        ]}]
+
+    runs = (("find_fix", nodes.run_feature_find_fix, FIND_RESULT, {}),
+            ("fix", nodes.run_feature_fix, FIX_RESULT, {"reviews": 1, "findings": findings}))
+    for node, run, result, extra in runs:
+        for label, log in (("none", []), ("unapplied", detail_log("not_applied")), ("applied", detail_log("applied"))):
+            state = make_state(repo, workflow_id=f"wf-move-{node}-{label}", adjustments=["D-3"] if log else [],
+                               node_log=log, **extra)
+            hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
+                             on_send=responder(root, state, node, result))
+            await run(state, hc=hc, root=root)
+            prompt = prompt_of(root, state, node, 1)
+            for expected in ("that you newly add go into `details/<name>.md`",
+                             "Existing text (what `requirements.md` already holds when you start) stays",
+                             "### Moving existing text in this node"):
+                assert expected in prompt, (node, label, expected)
+            assert "Move concrete" not in prompt
+            if label == "applied":
+                assert "applied these owner `adjust` directives in this run: D-3/D1." in prompt
+                assert "D-3/D1: 빈 검색어 입력 시 빈 목록을 돌려준다." in prompt
+                assert "No owner `adjust` directive was applied" not in prompt
+            else:
+                assert "No owner `adjust` directive was applied in this run: move NO existing text" in prompt
+                assert "빈 검색어 입력" not in prompt
+            if node == "find_fix":
+                assert "report no `high` or `medium` issue only because existing AC text" in prompt
+
+
+@pytest.mark.asyncio
+async def test_layered_review_limits_the_advisory_layer_check_to_text_of_this_run(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    repo = make_layered_repo(tmp_path)
+    root = tmp_path / "root"
+    base = git(repo, "rev-parse", "HEAD")
+    requirements = repo / PROJECT / "spec" / "features" / FID / "requirements.md"
+    requirements.write_text(TREE["requirements.md"] + "\n이번 실행의 문장.\n", encoding="utf-8")
+    git(repo, "commit", "-am", "detail")
+    state = make_state(repo, base_commit=base)  # no earlier baseline: a full review
+    hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                     on_send=responder(root, state, "feature_review", review_result()))
+    out = await nodes.run_feature_review(state, hc=hc, root=root)
+    assert out["review_modes"] == ["full"]
+    ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
+    run_diff = (ws.root / "ctx" / "run.diff").read_text(encoding="utf-8")
+    assert "+이번 실행의 문장." in run_diff and "+- AC-200-1" not in run_diff
+    prompt = prompt_of(root, state, "feature_review", 1)
+    for expected in ("only to text added or changed in this run (`ctx/run.diff`)",
+                     "report it only as a non-blocking `low` note, never as a failing finding",
+                     "Untouched existing AC text is never a failing finding"):
+        assert expected in prompt, expected
 
 
 @pytest.mark.asyncio
