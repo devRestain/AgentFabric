@@ -34,7 +34,12 @@ from productforge.spec_v2_activities import (
     write_cycle_record_activity,
     write_spec_questions_activity,
 )
-from productforge.spec_v2_workflows import SpecCycleWorkflow, _declared_scope_targets, _project_child_scope
+from productforge.spec_v2_workflows import (
+    SpecCycleWorkflow,
+    _declared_scope_targets,
+    _outline_check_failures,
+    _project_child_scope,
+)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -502,3 +507,30 @@ def test_scope_edits_reach_their_feature_in_either_path_form():
     assert [e["path"] for e in _project_child_scope(scope, "search")["edits"]] == paths[1:3]
     assert _declared_scope_targets(scope) == (
         {"auth", "search", "search-more"}, {"auth", "search", "search-more", "billing"})
+
+
+def test_outline_check_failures_enforces_bidirectional_layout_and_extra_failures():
+    assert _outline_check_failures({"failures": [], "layout": "layered"}, "layered") == []
+    assert _outline_check_failures({"failures": [], "layout": "legacy"}, "legacy") == []
+    assert _outline_check_failures({"failures": [], "layout": "split"}, "split") == []
+
+    # Layered round ending flat fails even when mechanical check had other failures.
+    flat_from_layered = _outline_check_failures(
+        {"failures": ["spec/ontology.md: missing"], "layout": "legacy"}, "layered"
+    )
+    assert len(flat_from_layered) == 2
+    assert any("writes the layered layout" in f for f in flat_from_layered)
+
+    # Established flat round ending layered without layout_migration fails.
+    for flat in ("legacy", "split"):
+        layered_from_flat = _outline_check_failures(
+            {"failures": ["spec/choices.md: missing"], "layout": "layered"}, flat
+        )
+        assert len(layered_from_flat) == 2
+        assert any(f"keeps the {flat} layout without layout_migration" in f for f in layered_from_flat)
+
+    # Extra migration-preservation failures are appended deterministically.
+    with_extra = _outline_check_failures(
+        {"failures": [], "layout": "layered"}, "layered", ["spec/ontology.md: changed"]
+    )
+    assert with_extra == ["spec/ontology.md: changed"]

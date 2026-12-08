@@ -46,7 +46,9 @@ class FakeProviders:
         self.wrong_digest_echo = False
         self.sources: dict = {}
         self.flat_despite_layered = False
+        self.layered_despite_flat = False
         self.migration_index_only = False
+        self.outline_hook: Any = None
 
     async def run(self, role: str, node: str, prompt: str, result_path: Path, **kwargs: Any) -> dict:
         self.calls.append({"role": role, "node": node, "prompt": prompt, **kwargs})
@@ -83,7 +85,12 @@ class FakeProviders:
             if not self.outline_question:
                 self.migrate(cwd)
             return
-        if not (spec / "index.md").is_file():
+        if not (spec / "map.md").is_file():
+            if (spec / "contracts.md").is_file():
+                (spec / "contracts.md").unlink()
+            if (spec / "features").is_dir():
+                for flat in (spec / "features").glob("*.md"):
+                    flat.unlink()
             put(spec, "index.md", "# 데모\n\n[지도](map.md) [선택](choices.md) [용어](ontology.md) "
                 "[규칙](contracts/index.md)\n\n- [인증](features/auth/index.md)\n")
             put(spec, "map.md", "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
@@ -109,7 +116,7 @@ class FakeProviders:
 
     def outline(self, cwd: Path, node: str, prompt: str, turn: int) -> dict:
         prefix = "demo/spec/"
-        layered = LAYERED in prompt and not self.flat_despite_layered
+        layered = (LAYERED in prompt and not self.flat_despite_layered) or self.layered_despite_flat
         if layered:
             self.layered_outline(cwd, node, prompt)
         elif not (cwd / (prefix + "index.md")).is_file():
@@ -121,6 +128,8 @@ class FakeProviders:
         if (not layered and ("Use the split layout" in prompt or self.flat_despite_layered)
                 and not (cwd / (prefix + "contracts.md")).is_file()):
             put(cwd, prefix + "contracts.md", "# 공통 규칙\n\n## 공유 계약\n오류 형식을 통일합니다.\n")
+        if self.outline_hook is not None:
+            self.outline_hook(cwd, node, prompt)
         files = [str(path.relative_to(cwd)) for path in (cwd / prefix).rglob("*.md")]
         directives = re.findall(r"^- (D-\d+/D\d+):", prompt, re.MULTILINE)
         return {
@@ -233,14 +242,25 @@ async def test_new_outline_prompts_for_layered_layout_and_fixes_mechanical_failu
                 "never meet the length target by packing sentences.") in call["prompt"]
     for call in calls:  # the corrective write keeps the layout of the round, not of the half-written tree
         prompt = call["prompt"]
+        flowed = " ".join(prompt.split())
         for token in [LAYERED, "[features/<fid>/index.md](features/<fid>/index.md)", "`contracts/<name>.md`",
                       "features/<fid>/details/<name>.md", "easy-to-read Korean",
                       "### A. Write for two readers, in layers", "### B. L1 `spec/index.md`", "FORBIDDEN in L1",
-                      "### C. L2 overviews", "### D. L3 machine contract", "### E. L4 details",
+                      "### C. L2 overviews", "### D. L3 machine contract",
+                      "### E. L4 details (written by Detail only; Outline never creates them)",
                       "### F. Leave implementation facts to Detail", "### G. Final self-check",
                       "2,000–4,000 Korean characters"]:
             assert token in prompt, token
-        for token in [MIGRATION, "6–8k", "Use the split layout", "legacy outline"]:
+        for phrase in [
+            "Never move text out of `requirements.md`",
+            "Never create `details/` or any file in it.",
+            "Moving existing text is allowed only among `index.md` documents, `contracts/` and `background/`",
+            "A `RULE-` declaration never moves: its `###` heading and `toml spec-graph` block stay in `contracts/index.md`. Only prose bodies without spec-graph blocks may move to `contracts/<name>.md`.",
+        ]:
+            assert phrase in flowed, phrase
+        for token in [MIGRATION, "6–8k", "Use the split layout", "legacy outline",
+                      "Outline creates them only when moving existing text",
+                      "link the `details/` document that holds it"]:
             assert token not in prompt, token
     assert "D-1/D1: 사용자 지시 반영" in calls[0]["prompt"]
     assert specs.parse_directions(harness.project)[0]["status"] == "applied"
@@ -270,11 +290,15 @@ async def test_legacy_outline_prompt_preserves_existing_ac_verify_and_shows_evid
     prompt = harness.providers.calls[0]["prompt"]
     for token in ["### A.", "### B.", "### C.", "### D.", "### E.", "10–15", "20–25", "6–8k", "## 설계 선택",
                   "Never shrink, summarize or delete existing AC/Verify", "one intent line under each REQ, no bullets",
-                  "preserve its existing section numbers and titles", "only when a confirmed `outline_revise`",
+                  "This is a legacy outline.", "preserve its existing section numbers and titles",
+                  "Keep this layout. This run has no `layout_migration`",
+                  '`"needs_human": true` with a blocking question',
                   "Do not rewrite untouched sentences in bulk", "src/handler.py", "easy-to-read Korean",
                   "one idea each"]:
-        assert token in prompt
-    assert LAYERED not in prompt and "map.md" not in prompt and "### A. Write for two readers" not in prompt
+        assert token in prompt, token
+    for forbidden in [LAYERED, "map.md", "### A. Write for two readers", "Use the split layout",
+                      "Migrate only when", "only when a confirmed `outline_revise`"]:
+        assert forbidden not in prompt, forbidden
     assert "Target source (pinned)" not in prompt
     assert feature.read_bytes() == before
     assert not (harness.project / "spec/contracts.md").exists()
@@ -323,8 +347,7 @@ async def test_outline_blocking_question_and_owner_adr_reach_next_outline(harnes
 @pytest.mark.parametrize("layout", ["split", "layered"])
 async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_ready(harness, layout):
     contracts = "`spec/contracts.md`" if layout == "split" else "`spec/contracts/index.md`"
-    harness.providers.flat_despite_layered = layout == "split"
-    if layout == "split":  # an existing split project keeps its layout; a new one is written layered
+    if layout == "split":  # an established split project keeps its layout; a new one is written layered
         put(harness.repo, "demo/spec/index.md", "# 데모\n\n[용어](ontology.md)와 [공유 계약](contracts.md)\n\n"
             "## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
             "| `auth` | [인증](features/auth.md) | REQ-100..REQ-199 | 인증 |\n\n## 설계 선택\n없음\n")
@@ -332,8 +355,14 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
         put(harness.repo, "demo/spec/ontology.md", "# 용어집\n\n## 용어\n사용자: 운영자\n\n## 관계\n사용자가 로그인합니다.\n")
         put(harness.repo, "demo/spec/features/auth.md", "# 인증\n\n## REQ-100: 인증\n사용자가 로그인합니다.\n")
         commit(harness.repo, "demo/spec")
+        direction(harness.repo, "D-1", "outline_approve", "confirmed")
     async with harness.worker():
         assert (await harness.outline())["status"] == "outlined"
+        if layout == "split":
+            outline_prompt = harness.providers.calls[0]["prompt"]
+            assert "Use the split layout" in outline_prompt
+            assert "Keep this layout. This run has no `layout_migration`" in outline_prompt
+            assert "This is a legacy outline" not in outline_prompt
         # The child stub exercises the parent, not the provider Feature graph. Supply AC now.
         name = "demo/spec/" + specs.feature_requirements_path(layout, "auth")
         feature = harness.repo / name
@@ -353,8 +382,13 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
     pins = recorded["integrated"]["pins"]
     assert json.dumps(pins, indent=2, ensure_ascii=False) in prompt
     assert "Intent satisfaction" in prompt and prompt.count(contracts) >= 2
-    layered_tokens = ["`spec/map.md`", "`spec/choices.md`", "fixable inside `spec/features/<fid>/`",
-                      "readability of L1/L2 is advisory", "never as a failing finding"]
+    layered_tokens = [
+        "`spec/map.md`", "`spec/choices.md`", "fixable inside `spec/features/<fid>/`",
+        "each AC states one behavior", "concrete facts sit in details/",
+        "each overview (index.md) matches its requirements", "All four are advisory",
+        "readability of L1/L2 is advisory", "never as a failing finding",
+        'Put that note in `"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.',
+    ]
     if layout == "layered":
         assert all(token in prompt for token in layered_tokens)
         assert 'severity findings' not in prompt and "`spec/contracts.md`" not in prompt
@@ -447,7 +481,10 @@ async def test_layout_migration_commits_before_the_writer_and_drives_a_layered_c
             assert token in prompt, token
         flowed = " ".join(prompt.split())
         assert ("Do not move text out of requirements.md; splitting existing requirement text into details/ "
-                "happens only later, under an owner-confirmed adjust direction.") in flowed
+                "happens only later, under an owner-confirmed adjust direction. Create no `details/` files.") in flowed
+        assert ("RULE `###` headings with their `toml spec-graph` blocks stay in `contracts/index.md`. "
+                "Only prose bodies without spec-graph blocks may move into `contracts/<name>.md` (verbatim)") in flowed
+        assert "contracts/index.md` and `ontology.md`" in flowed
         assert "Detail's job" not in prompt and "6–8k" not in prompt
         history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
         await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)
@@ -532,3 +569,166 @@ async def test_layered_round_that_returns_to_a_flat_outline_fails_the_check(harn
     assert result["status"] == "check_failed"
     assert any("writes the layered layout" in failure for failure in result["failures"])
     assert [LAYERED in call["prompt"] for call in harness.providers.calls] == [True, True]
+
+
+async def test_new_project_round1_flat_result_keeps_round2_layered(harness):
+    # Round 1 writes a flat draft and fails; Round 2 must still target layered, not legacy/split.
+    harness.providers.flat_despite_layered = True
+    async with harness.worker():
+        first = await harness.outline(1)
+        assert first["status"] == "check_failed"
+        assert specs.spec_layout(harness.project) == "split"
+        # Round 2 still rejects a flat outline, then succeeds when writing layered.
+        second = await harness.outline(2)
+        assert second["status"] == "check_failed"
+        assert any("writes the layered layout" in failure for failure in second["failures"])
+        harness.providers.flat_despite_layered = False
+        third = await harness.outline(3)
+    assert third["status"] == "outlined"
+    assert specs.spec_layout(harness.project) == "layered"
+    assert specs.outline_check(harness.project) == []
+    assert all(LAYERED in call["prompt"] for call in harness.providers.calls)
+
+
+async def test_new_project_round1_flat_needs_human_keeps_round2_layered_and_allows_migration(harness, tmp_path):
+    # Round 1 writes a flat draft and stops on needs_human (skipping outline_check).
+    harness.providers.flat_despite_layered = True
+    harness.providers.outline_question = True
+    async with harness.worker():
+        first = await harness.outline(1)
+        assert first["status"] == "needs_human"
+        assert specs.spec_layout(harness.project) == "split"
+        direction(harness.repo, "D-1", "outline_revise", "confirmed")
+        harness.providers.flat_despite_layered = False
+        harness.providers.outline_question = False
+        # Without layout_migration, Round 2 still targets layered (unestablished flat draft).
+        second = await harness.outline(2, directions=["D-1"])
+    assert second["status"] == "outlined"
+    assert specs.spec_layout(harness.project) == "layered"
+    assert [LAYERED in call["prompt"] for call in harness.providers.calls] == [True, True]
+
+    # Existing migration refusal rules stay unchanged: an unestablished valid flat draft can still
+    # run layout_migration="layered" when confirmed outline_revise is supplied.
+    unest = tmp_path / "unestablished-migrate"
+    unest.mkdir()
+    harness.repo = project(unest, ["auth"], legacy=True)
+    harness.project = harness.repo / "demo"
+    git(harness.repo, "rm", "-q", "demo/directions/D-2.md")
+    git(harness.repo, "commit", "-m", "drop outline_approve")
+    direction(harness.repo, "D-1", "outline_revise", "confirmed")
+    async with harness.worker():
+        migrated = await harness.outline(3, directions=["D-1"], layout_migration="layered")
+    assert migrated["status"] == "outlined"
+    assert migrated["layout_migration"]["layout"] == "layered"
+    assert specs.spec_layout(harness.project) == "layered"
+
+
+@pytest.mark.parametrize("established_by", ["approve", "cycle"])
+async def test_established_flat_round_without_migration_ending_layered_fails_m5a(
+    harness, tmp_path, established_by
+):
+    root = tmp_path / f"flat-{established_by}"
+    root.mkdir()
+    harness.repo = project(root, ["auth"], legacy=(established_by == "approve"))
+    harness.project = harness.repo / "demo"
+    if established_by == "cycle":
+        legacy_cycle(harness.repo, 1, "D-2")
+        git(harness.repo, "rm", "-q", "demo/directions/D-2.md")
+        git(harness.repo, "commit", "-m", "cycle-only established flat")
+    direction(harness.repo, "D-3", "outline_revise", "confirmed")
+    harness.providers.layered_despite_flat = True
+    expected_layout = "legacy" if established_by == "approve" else "split"
+    async with harness.worker():
+        result = await harness.outline(directions=["D-3"])
+    assert result["status"] == "check_failed"
+    assert any(
+        f"keeps the {expected_layout} layout without layout_migration" in failure
+        for failure in result["failures"]
+    )
+    # Both attempt 1 and outline-fix must receive the flat prompt, never layered.
+    assert len(harness.providers.calls) == 2
+    assert [LAYERED in call["prompt"] for call in harness.providers.calls] == [False, False]
+    assert f"keeps the {expected_layout} layout without layout_migration" in harness.providers.calls[1]["prompt"]
+    assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
+
+
+async def test_migration_round_fails_on_requirements_edit_and_recovers_from_baseline_copy(harness, tmp_path):
+    legacy_with_revision(harness, tmp_path / "mig-recover", ["auth"])
+    before_req = (harness.project / "spec/features/auth.md").read_bytes()
+
+    def hook(cwd: Path, node: str, prompt: str) -> None:
+        req = cwd / "demo/spec/features/auth/requirements.md"
+        if node == "outline":
+            req.write_text(req.read_text(encoding="utf-8") + "\n임의로 수정한 줄\n", encoding="utf-8")
+        else:
+            match = re.search(r"\(restore exact bytes from ([^)]+)\)", prompt)
+            assert match is not None, prompt
+            req.write_bytes(Path(match.group(1)).read_bytes())
+
+    harness.providers.outline_hook = hook
+    async with harness.worker():
+        result = await harness.outline(directions=["D-3"], layout_migration="layered")
+    assert result["status"] == "outlined", result
+    assert [c["node"] for c in harness.providers.calls] == ["outline", "outline-fix"]
+    assert MIGRATION in harness.providers.calls[1]["prompt"]
+    assert "spec/features/auth/requirements.md: changed during layout migration" in harness.providers.calls[1]["prompt"]
+    assert (harness.project / "spec/features/auth/requirements.md").read_bytes() == before_req
+    assert specs.parse_directions(harness.project)[-1]["status"] == "applied"
+
+
+async def test_migration_round_rejects_moved_contract_and_changed_ontology_spec_graph_blocks(harness, tmp_path):
+    legacy_with_revision(harness, tmp_path / "mig-graph", ["auth"])
+    index_path = harness.project / "spec/index.md"
+    index_path.write_text(
+        index_path.read_text(encoding="utf-8")
+        + "\n### 1. 오류 규칙\n공통 오류 규칙입니다.\n"
+        + "```toml spec-graph\n"
+        + 'id = "RULE-err"\n'
+        + 'depends_on = ["TERM-feat"]\n'
+        + "```\n",
+        encoding="utf-8",
+    )
+    ontology_path = harness.project / "spec/ontology.md"
+    ontology_path.write_text(
+        "# 용어집\n\n## 용어\n\n### 기능\n한 가지 일입니다.\n"
+        "```toml spec-graph\n"
+        'id = "TERM-feat"\n'
+        "```\n\n## 관계\n기능을 조합합니다.\n",
+        encoding="utf-8",
+    )
+    commit(harness.repo, "demo/spec/index.md", "demo/spec/ontology.md")
+
+    def hook(cwd: Path, node: str, prompt: str) -> None:
+        spec = cwd / "demo/spec"
+        put(spec, "contracts/index.md", "# 공유 계약\n\n## 공유 계약\n\n- [오류 규칙](errors.md)\n")
+        put(spec, "contracts/errors.md",
+            "# 오류 규칙\n\n### 1. 오류 규칙\n공통 오류 규칙입니다.\n"
+            "```toml spec-graph\n"
+            'id = "RULE-err"\ndepends_on = ["TERM-feat"]\n```\n')
+        ont = spec / "ontology.md"
+        ont.write_text(ont.read_text(encoding="utf-8").replace("TERM-feat", "TERM-edited"), encoding="utf-8")
+
+    harness.providers.outline_hook = hook
+    async with harness.worker():
+        result = await harness.outline(directions=["D-3"], layout_migration="layered")
+    assert result["status"] == "check_failed"
+    assert any("spec/contracts/index.md: toml spec-graph blocks changed" in f for f in result["failures"])
+    assert any("spec/contracts/errors.md: must not contain toml spec-graph" in f for f in result["failures"])
+    assert any("spec/ontology.md: toml spec-graph blocks changed" in f for f in result["failures"])
+    assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
+
+
+async def test_migration_round_surfaces_preservation_failure_on_needs_human(harness, tmp_path):
+    legacy_with_revision(harness, tmp_path / "mig-human", ["auth"])
+    harness.providers.outline_question = True
+
+    def hook(cwd: Path, node: str, prompt: str) -> None:
+        req = cwd / "demo/spec/features/auth/requirements.md"
+        req.write_text(req.read_text(encoding="utf-8") + "\n손상된 줄\n", encoding="utf-8")
+
+    harness.providers.outline_hook = hook
+    async with harness.worker():
+        result = await harness.outline(directions=["D-3"], layout_migration="layered")
+    assert result["status"] == "needs_human"
+    assert any("spec/features/auth/requirements.md: changed during layout migration" in f for f in result["failures"])
+    assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"

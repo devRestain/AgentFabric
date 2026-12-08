@@ -962,7 +962,11 @@ async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
         / "integrated_review_r2.md"
     ).read_text(encoding="utf-8")
     for token in ("`demo/spec/features/auth/`", "`spec/map.md`", "`spec/contracts/index.md`",
-                  "readability of L1/L2 is advisory", '"REQ-100"', '"REQ-101"'):
+                  "each AC states one behavior", "concrete facts sit in details/",
+                  "each overview (index.md) matches its requirements", "All four are advisory",
+                  "readability of L1/L2 is advisory", "never as a failing finding",
+                  'Put that note in `"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.',
+                  '"REQ-100"', '"REQ-101"'):
         assert token in prompt, token
     assert "demo/spec/features/auth.md" not in prompt and "severity findings" not in prompt
 
