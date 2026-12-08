@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/gate.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>a0e87a90c325566fd9580269a034b745a925038fd6985098eeef267dc30a92b8</code></p><pre><code>&quot;&quot;&quot;Read-only specification readiness checks (ProductForge SPEC section 6).
+<p>SHA-256 <code>a43e3e8e84f2b4cd91eb852c1102650ba18421854266cffb41c5c8219d2f6a42</code></p><pre><code>&quot;&quot;&quot;Read-only specification readiness checks (ProductForge SPEC section 6).
 
 Only the documented Markdown and flat question
 front matter are accepted. A format that could conceal a requirement or blocking
@@ -249,7 +249,10 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             _check_specs(files, failures)
             failures.extend(specs._outline_failures(files))
             try:
-                index = specs._parse_index_text(dict(files)[&quot;index.md&quot;].decode(&quot;utf-8&quot;))
+                contents = dict(files)
+                layout = specs.spec_layout_from_names(contents)
+                index = specs.parse_feature_map_text(
+                    contents[specs.feature_map_path(layout)].decode(&quot;utf-8&quot;), layout)
                 features = [feature[&quot;id&quot;] for feature in index[&quot;features&quot;]]
             except (KeyError, ValueError):
                 pass  # already reported by the structure checks

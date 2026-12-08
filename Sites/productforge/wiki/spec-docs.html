@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f6f3">
+<title>명세 문서 구조 · ProductForge 위키</title>
+<link rel="stylesheet" href="assets/wiki.css">
+</head>
+<body class="wiki" data-slug="spec-docs">
+<a class="skip" href="#content">본문으로</a>
+<header class="topbar"><button class="nav-toggle" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html">ProductForge 위키</a>
+<div class="search"><input id="wiki-search" name="wiki-search" type="search" placeholder="위키 검색… (/)" aria-label="위키 검색" autocomplete="off"><ol id="search-results" hidden></ol></div></header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="위키 목차"><div class="nav-group"><h2>시작하기</h2><ul><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li></ul></div><div class="nav-group"><h2>동작</h2><ul><li><a href="spec-loop.html">명세 루프</a></li><li><a href="spec-docs.html" aria-current="page">명세 문서 구조</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li></ul></div><div class="nav-group"><h2>현황</h2><ul><li><a href="status.html">현재 상태</a></li></ul></div><div class="nav-group"><h2>이력</h2><ul><li><a href="redesign.html">바뀐 점</a></li></ul></div></nav>
+<main id="content" class="content"><nav class="breadcrumb" aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="index.html">위키</a> › <span>동작</span> › <span aria-current="page">명세 문서 구조</span></nav>
+<article class="page">
+<h1 id="top">명세 문서 구조</h1>
+<p>ProductForge는 새 프로젝트의 명세를 <strong>네 가지 읽기 층(<code>layered</code>)</strong>으로 나누어 저장합니다. 사람은 맨 위층의 쉬운 글만 읽고 방향이 맞는지 판단할 수 있고, 기계와 구현 도구는 아래층으로 내려가 정확한 계약과 세부 값을 읽습니다(<a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/worker-skills/pf-spec-author/SKILL.md.html">pf-spec-author 지침</a>).</p>
+<div class="callout callout-status">
+<p class="callout-title">구현과 관찰 범위</p>
+<ul>
+<li><strong>소스에 구현됨</strong>: 계층형 경로 판별·구조 검사·결정적 이전(<a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>), 개요 보존 검사와 계층 지침(<a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">spec_v2_activities.py</a>, <a class="repo" href="../source/src/productforge/spec_v2_workflows.py.html">spec_v2_workflows.py</a>), 기능 폴더 작업 공간(<a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">spec_feature_nodes.py</a>), 구현 루프의 연결 세부 문서 읽기(<a class="repo" href="../source/src/productforge/acceptance.py.html">acceptance.py</a>).</li>
+<li><strong>시험으로 확인함</strong>: 모의 응답과 임시 Git 저장소를 쓴 단위·워크플로 시험(<a class="repo" href="../source/tests/test_specs_layered.py.html">test_specs_layered.py</a>, <a class="repo" href="../source/tests/test_spec_v2_integration.py.html">명세 통합 시험</a>, <a class="repo" href="../source/tests/test_spec_combined.py.html">부모·자식 통합 시험</a>)이 있습니다. 시험 통과는 실제 운영 실행의 증거가 아닙니다.</li>
+<li><strong>계획됨(아직 실행하지 않음)</strong>: 기존 <code>knowledgeos</code> 프로젝트를 계층형 구조로 옮기는 작업은 소유자가 이 이전 경로를 시험하려고 계획한 실행이며, 아직 실행하거나 관찰하지 않았습니다(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>, <a class="wikilink" href="status.html">현재 상태</a>).</li>
+</ul>
+</div>
+<h2 id="왜-네-층으로-나누나">왜 네 층으로 나누나<a class="anchor" href="#왜-네-층으로-나누나" aria-label="이 제목 링크">#</a></h2>
+<p>예전에는 명세 개요나 기능 파일 하나에 배경 설명, 설계 선택, 요구사항, 파일 경로, 기본값까지 한꺼번에 담았습니다. 그래서 사람이 전체 방향을 빠르게 검토하기 어려웠고, 모델에 들어가는 문서 크기와 토큰 소모도 커졌습니다.</p>
+<p>계층형 구조는 <strong>읽는 사람</strong>과 <strong>읽는 도구</strong>를 나누어 문제를 풉니다. 소유자는 위층에서 시작해 내용을 충분히 이해한 시점에서 읽기를 멈출 수 있습니다. 기계와 검증자는 링크를 따라 아래층의 요구사항과 세부 사실까지 빠짐없이 읽습니다.</p>
+<p>핵심 원칙은 단순합니다. <strong>하나의 사실은 그 사실을 필요로 하는 가장 아래층에만 적습니다.</strong> 위층은 그 내용을 쉬운 한국어로 요약해 아래층으로 연결하고, 같은 사실을 두 층에 겹쳐 적지 않습니다.</p>
+<h2 id="네-가지-읽기-층과-폴더-구조">네 가지 읽기 층과 폴더 구조<a class="anchor" href="#네-가지-읽기-층과-폴더-구조" aria-label="이 제목 링크">#</a></h2>
+<pre><code class="language-text">Vaults/Specs/&lt;project&gt;/spec/
+  index.md                          L1 전체 개요 (사람용, 3분 요약)
+  map.md                            L3 기계용 기능 지도와 REQ 대역
+  choices.md                        L2 작성자의 설계 선택 (0–7개 또는 없음)
+  ontology.md                       L2 공통 용어와 관계
+  contracts/
+    index.md                        L2/L3 여러 기능에 걸친 공유 계약 요약
+    &lt;name&gt;.md                       L4 한 공유 규칙의 긴 설명 (선택)
+  background/&lt;name&gt;.md              L2–L4 공유 배경과 출처 근거 (선택)
+  features/&lt;fid&gt;/
+    index.md                        L2 기능별 쉬운 개요
+    requirements.md                 L3 기능별 REQ · AC · Verify 계약
+    details/&lt;name&gt;.md               L4 구체적 값, 형식, 경로, 소스 근거 (선택)</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>층</th>
+<th>파일</th>
+<th>독자</th>
+<th>담는 내용과 규칙</th>
+</tr></thead><tbody>
+<tr><td>L1</td><td><code>spec/index.md</code></td><td>사람(소유자)</td><td>무엇을 누구를 위해 만드는지, 하지 않는 일, 주요 흐름, 기능 묶음(기능 개요 링크), 더 읽을거리 링크를 담습니다. 요구사항 번호, 커밋, 경로, 기본값 같은 기계용 정보는 적지 않습니다.</td></tr>
+<tr><td>L2</td><td><code>features/&lt;fid&gt;/index.md</code>, <code>choices.md</code>, <code>ontology.md</code>, <code>contracts/index.md</code>, <code>background/&lt;name&gt;.md</code></td><td>사람</td><td>한 문서에 한 주제만 쉬운 한국어로 씁니다. 기능 개요는 역할·입출력·예외·관련 기능을 풀고, <code>choices.md</code>는 비차단 설계 선택을 0–7개 적으며, <code>ontology.md</code>는 용어·관계를, <code>contracts/index.md</code>는 공유 규칙을 한 문장씩 정리합니다.</td></tr>
+<tr><td>L3</td><td><code>spec/map.md</code>, <code>features/&lt;fid&gt;/requirements.md</code></td><td>기계와 검토자</td><td><code>map.md</code>는 <code>## 기능 지도</code> 표에 기능 ID, <code>features/&lt;fid&gt;/index.md</code> 링크, 겹치지 않는 <code>REQ</code> 구간, 한 줄 설명을 둡니다. <code>requirements.md</code>는 <code>## REQ-&lt;n&gt;: &lt;제목&gt;</code>, <code>- AC-&lt;n&gt;-&lt;m&gt;: &lt;기준&gt;</code>, <code>  - Verify: &lt;확인 방법&gt;</code>을 담습니다.</td></tr>
+<tr><td>L4</td><td><code>features/&lt;fid&gt;/details/&lt;name&gt;.md</code>, <code>contracts/&lt;name&gt;.md</code>, 깊은 <code>background/&lt;name&gt;.md</code></td><td>구현자·세부 검토자</td><td>구체적인 수치, 형식, 파일 경로, 커밋 ID, 코드 근거, 긴 조건 표를 주제별 파일로 둡니다. <code>details/</code> 파일 안에는 <code>## REQ-</code> 제목을 두지 않습니다.</td></tr>
+</tbody></table></div>
+<h3 id="작성-목표와-기계적-검사의-차이">작성 목표와 기계적 검사의 차이<a class="anchor" href="#작성-목표와-기계적-검사의-차이" aria-label="이 제목 링크">#</a></h3>
+<p>L1의 약 2,000–4,000자, 기능 개요의 약 800–2,000자, 설계 선택 0–7개, &quot;한 문장에 한 생각&quot; 같은 문장 기준은 <strong>편집 목표</strong>입니다. 분량이 넘치면 문장을 억지로 줄여 압축하지 말고, 세부 사실을 아래층으로 내려 보냅니다.</p>
+<p>코드(<code>outline_check</code>)가 기계적으로 확인하는 항목은 정해져 있습니다(<a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>).</p>
+<ul>
+<li>계층형에서 허용된 경로만 썼는지(<code>details/</code>와 <code>background/</code>는 하위 폴더를 두지 않음)</li>
+<li>이전 레이아웃 파일(<code>contracts.md</code>, 평면 <code>features/&lt;fid&gt;.md</code>)이나 <code>index.md</code> 안의 <code>## 기능 지도</code>·<code>## 공유 계약</code>을 섞지 않았는지</li>
+<li>모든 <code>.md</code> 파일이 <code># &lt;제목&gt;</code>으로 시작하고, <code>index.md</code>에서 링크를 따라 닿을 수 있는지</li>
+<li>필수 링크(<code>index.md</code> → <code>map.md</code>·<code>choices.md</code>·<code>ontology.md</code>·<code>contracts/index.md</code>, <code>map.md</code> → 각 <code>features/&lt;fid&gt;/index.md</code>, <code>features/&lt;fid&gt;/index.md</code> → <code>requirements.md</code>)가 빠지지 않았는지</li>
+<li><code>map.md</code>와 <code>features/&lt;fid&gt;/</code> 폴더가 일대일로 맞고, <code>## REQ-</code>가 <code>requirements.md</code> 안에만 있으며 할당된 번호 구간에 속하는지</li>
+</ul>
+<p>편집 목표나 문장 가독성, 계층 분리 상태는 자동 통과 조건이 아닙니다. 검토자도 가독성과 계층 분리에 관한 의견은 비차단 참고 메모로만 남기며, 그것만으로 검토를 실패시키지 않습니다.</p>
+<h2 id="누가-어떤-파일을-쓰나">누가 어떤 파일을 쓰나<a class="anchor" href="#누가-어떤-파일을-쓰나" aria-label="이 제목 링크">#</a></h2>
+<p>개요 단계와 주기 단계의 파일 쓰기 권한은 코드와 지침으로 나뉩니다(<a class="wikilink" href="spec-loop.html">명세 루프</a>).</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>역할</th>
+<th>고칠 수 있는 파일</th>
+<th>하지 않는 일</th>
+</tr></thead><tbody>
+<tr><td>개요 작성자(<code>Outline</code>)</td><td><code>index.md</code>, <code>map.md</code>, <code>choices.md</code>, <code>ontology.md</code>, <code>contracts/**</code>, <code>background/**</code>, 기능 뼈대(<code>features/&lt;fid&gt;/index.md</code> · <code>requirements.md</code>)</td><td><code>requirements.md</code> 본문을 밖으로 옮기지 않으며, <code>details/</code> 폴더나 파일을 직접 만들지 않습니다. 범위 지정(<code>scope</code>) 실행에서는 계획된 기존 파일의 지정 범위만 고칩니다.</td></tr>
+<tr><td>기능 작성·수정자(<code>Detail</code>, <code>find_fix</code> / <code>fix</code>)</td><td>배정된 한 기능 폴더(<code>spec/features/&lt;fid&gt;/</code>) 안의 <code>index.md</code>, <code>requirements.md</code>, <code>details/&lt;name&gt;.md</code></td><td>다른 기능이나 공유 문서를 열거나 고치지 않습니다. 공유 규칙 변경이 필요하면 <code>outline_proposals</code>로 제안합니다.</td></tr>
+<tr><td>검토자(<code>review</code>, <code>integrated_review</code>)</td><td>없음(읽기 전용)</td><td>명세 본문을 수정하지 않습니다.</td></tr>
+</tbody></table></div>
+<p>기능 상세 작성(<code>Detail</code>)이나 수정(<code>find_fix</code> · <code>fix</code>)에서 새로 쓰거나 고쳐 쓰는 구체적 사실은 <code>details/&lt;name&gt;.md</code>에 넣습니다. 기능 동작이 바뀌면 같은 폴더의 <code>index.md</code>도 쉬운 말로 맞춥니다. <code>details/</code> 파일은 반드시 그 기능의 <code>requirements.md</code>나 다른 <code>details/</code> 문서에서 링크로 연결되어야 합니다.</p>
+<h2 id="구현-루프build가-명세를-읽는-방식">구현 루프(BUILD)가 명세를 읽는 방식<a class="anchor" href="#구현-루프build가-명세를-읽는-방식" aria-label="이 제목 링크">#</a></h2>
+<p>구현 루프(<code>BuildSegmentWorkflow</code>)의 <code>prepare</code> 단계는 사람이 승인해 병합한 불변 명세 커밋(<code>Specs@&lt;sha&gt;</code>)에서 작업 계획(<code>DispatchPlan</code>)이 인용한 요구사항과 인수 기준을 직접 읽습니다(<a class="repo" href="../source/src/productforge/acceptance.py.html">acceptance.py</a>, <a class="repo" href="../source/src/productforge/build_activities.py.html">build_activities.py</a>).</p>
+<ol>
+<li>계층형 명세라면 <code>map.md</code>에 등록된 기능의 <code>features/&lt;fid&gt;/requirements.md</code>에서만 인용된 <code>## REQ-&lt;n&gt;</code> 절을 찾습니다.</li>
+<li>그 <code>REQ</code> 절 안에 같은 기능의 <code>details/&lt;name&gt;.md</code>로 가는 링크가 있으면 해당 문서도 함께 읽습니다.</li>
+<li>읽어 들인 <code>details/</code> 문서가 같은 기능의 다른 <code>details/</code> 문서를 연결하면 연쇄로 따라가 모두 모읍니다.</li>
+<li>각 <code>REQ</code> 절 뒤에 연결된 <code>details/</code> 본문을 붙여 구현·검토·인수 기준 평가 프롬프트에 그대로 전달합니다(<a class="wikilink" href="build-loop.html">구현 루프</a>).</li>
+</ol>
+<p>인용한 요구사항이 빠졌거나, 연결된 <code>details/</code> 파일이 없거나 읽을 수 없으면 <code>prepare</code> 단계가 즉시 실패로 멈춥니다.</p>
+<h2 id="기존-프로젝트-유지와-계층형-이전">기존 프로젝트 유지와 계층형 이전<a class="anchor" href="#기존-프로젝트-유지와-계층형-이전" aria-label="이 제목 링크">#</a></h2>
+<p>이미 <code>legacy</code> 또는 <code>split</code> 구조로 만든 프로젝트는 <strong>기본적으로 기존 구조를 그대로 유지</strong>합니다.</p>
+<ul>
+<li><strong><code>legacy</code>:</strong> <code>index.md</code> 안에 <code>## 공유 계약</code>과 <code>## 기능 지도</code>가 있고, 기능은 평면 <code>features/&lt;fid&gt;.md</code> 파일입니다.</li>
+<li><strong><code>split</code>:</strong> <code>contracts.md</code>만 따로 두고, <code>index.md</code>에 <code>## 기능 지도</code>가 있으며, 기능은 평면 <code>features/&lt;fid&gt;.md</code> 파일입니다.</li>
+</ul>
+<p>예전에 쓰던 <code>spec/contracts.md</code>로만 옮기는 이전 경로는 폐기했습니다. 명시적인 계층형 이전 지정 없이 레이아웃 이전을 요구하는 지시가 들어오면 <code>needs_human</code>으로 멈춥니다.</p>
+<p>소유자가 계층형 이전을 분명히 요청하고 승인하면 다음 순서로 진행합니다.</p>
+<ol>
+<li><strong>소유자 지시와 전체 모드 승인:</strong> 소유자가 계층형 이전을 명시한 <code>outline_revise</code>를 확정하면, <code>blacksmith</code>가 전체 흐름(<code>scope</code> 생략, <code>layout_migration: &quot;layered&quot;</code>)의 <code>SpecOutlineWorkflow</code> 실행을 안내하고 소유자 동의를 받아 시작합니다(<a class="wikilink" href="flow.html">모드와 흐름</a>).</li>
+<li><strong>결정적 파일 이동 (<code>migrate_to_layered</code>):</strong> 작성자 창을 띄우기 전에 코드(<code>v2_migrate_layout</code> Activity)가 파일을 먼저 옮겨 <code>spec(&lt;project&gt;): migrate layout to layered</code> 커밋을 만듭니다. <code>features/&lt;fid&gt;.md</code>를 <code>features/&lt;fid&gt;/requirements.md</code>로 옮기고, <code>map.md</code>·<code>choices.md</code>·<code>contracts/index.md</code>·임시 <code>features/&lt;fid&gt;/index.md</code>를 생성하며, 상대 링크를 새 위치에 맞게 고칩니다. 이때 <code>REQ</code>/<code>AC</code>/<code>Verify</code> 본문과 <code>toml spec-graph</code> 블록의 바이트는 그대로 보존하며, 이전 전후의 <code>outline_check</code>를 모두 통과할 때만 디스크에 씁니다(<a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a>).</li>
+<li><strong>개요 작성자의 L1/L2 재작성:</strong> 파일 이동이 끝나면 개요 작성자(<code>Outline</code>)가 옛 <code>index.md</code>를 L1 개요로 다시 쓰고, 기계적 세부 내용은 <code>background/&lt;name&gt;.md</code>로 내려 보냅니다. 임시 상태였던 <code>features/&lt;fid&gt;/index.md</code>를 L2 개요로 채우고, 필요하면 <code>spec-graph</code> 블록이 없는 긴 계약 설명만 <code>contracts/&lt;name&gt;.md</code>로 옮깁니다. 기존 <code>requirements.md</code> 내용과 <code>contracts/index.md</code>의 <code>RULE</code> 제목·<code>toml spec-graph</code> 블록이 바뀌지 않았는지 코드가 다시 확인합니다(<a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">spec_v2_activities.py</a>).</li>
+<li><strong>승인 뒤 전체 검증 주기:</strong> 레이아웃이 바뀌면 모든 기능의 검증 기준(<code>basis</code>)도 함께 달라집니다. 따라서 소유자가 <code>outline_approve</code>로 개요를 승인한 뒤에는 전체 검증 주기(<code>SpecCycleWorkflow</code> 전체 모드)를 실행해 모든 기능을 다시 검증합니다. 이 주기에서도 상세 작성은 이월 지적, 답변된 질문, 누락된 <code>AC</code>/<code>Verify</code>, 대기 중인 <code>adjust</code> 등 통상 대상에만 실행합니다.</li>
+<li><strong>기존 요구사항 본문의 <code>details/</code> 분리 (나중 단계, 선택):</strong> 이전 직후에 기존 <code>requirements.md</code> 안의 구체적 사실을 자동으로 <code>details/</code>로 쪼개지는 않습니다. 기존 요구사항 본문을 <code>details/</code>로 분리하려면, 이전이 끝난 뒤 소유자가 계층 분리를 요청하는 별도의 <code>adjust</code> 지시를 확정해야 합니다. 이 작업은 명시적으로 승인된 비범위 지정 주기(<code>scope</code> 생략, 대상 <code>features</code> 목록 지정)로만 실행하며, <code>micro</code>나 <code>focused</code>로는 실행하지 않습니다.</li>
+</ol>
+<div class="callout callout-note">
+<p class="callout-title"><code>knowledgeos</code> 이전의 현재 상태</p>
+<p>기존 <code>knowledgeos</code> 프로젝트를 계층형 구조로 옮기는 작업은 위 이전 경로를 확인하기 위해 소유자가 <strong>계획해 둔 시험 실행</strong>입니다. 아직 실제로 실행하지 않았으며, 완료된 관찰 기록이 아닙니다(<a class="repo" href="../source/PROJECT_STATE.md.html">PROJECT_STATE.md</a>).</p>
+</div>
+<h2 id="구현-근거">구현 근거<a class="anchor" href="#구현-근거" aria-label="이 제목 링크">#</a></h2>
+<ul>
+<li>계층 구조 정의, 검사, 결정적 이전: <a class="repo" href="../source/src/productforge/specs.py.html">specs.py</a></li>
+<li>개요·이전 Activity와 보존 검증: <a class="repo" href="../source/src/productforge/spec_v2_activities.py.html">spec_v2_activities.py</a>, <a class="repo" href="../source/src/productforge/spec_v2_workflows.py.html">spec_v2_workflows.py</a></li>
+<li>기능 폴더 작업 공간과 구조 추가 검사: <a class="repo" href="../source/src/productforge/spec_feature_nodes.py.html">spec_feature_nodes.py</a></li>
+<li>BUILD의 요구사항·연결 세부 문서 읽기: <a class="repo" href="../source/src/productforge/acceptance.py.html">acceptance.py</a>, <a class="repo" href="../source/src/productforge/gate.py.html">gate.py</a></li>
+<li>작성 기준과 모의 시험: <a class="repo" href="../source/worker-skills/pf-spec-author/SKILL.md.html">pf-spec-author 지침</a>, <a class="repo" href="../source/tests/test_specs_layered.py.html">test_specs_layered.py</a>, <a class="repo" href="../source/SPEC.md.html">SPEC.md</a>, <a class="repo" href="../source/README.md.html">README.md</a></li>
+<li>관련 페이지: <a class="wikilink" href="spec-loop.html">명세 루프</a>, <a class="wikilink" href="flow.html">모드와 흐름</a>, <a class="wikilink" href="build-loop.html">구현 루프</a>, <a class="wikilink" href="runtime.html">실행 구조</a>, <a class="wikilink" href="status.html">현재 상태</a></li>
+</ul>
+<section class="related"><h2 id="backlinks">이 페이지를 가리키는 문서</h2><ul class="chips"><li><a href="index.html">개요</a></li><li><a href="scenario.html">사용 시나리오</a></li><li><a href="flow.html">모드와 흐름</a></li><li><a href="spec-loop.html">명세 루프</a></li><li><a href="build-loop.html">구현 루프</a></li><li><a href="runtime.html">실행 구조</a></li><li><a href="status.html">현재 상태</a></li><li><a href="redesign.html">바뀐 점</a></li></ul></section>
+</article>
+<footer class="meta">정적 원본 digest <code>4b99a738bc09a3bf</code> · 런타임 관찰 시각: 이 페이지는 수집하지 않음</footer></main></div>
+<script src="assets/search-index.js"></script><script src="assets/wiki.js"></script>
+</body>
+</html>

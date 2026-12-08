@@ -4,11 +4,15 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/specs.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>74d99051d76bce4e05216ed3fcee759ba883aec8d19a38c43e808a0575d09276</code></p><pre><code>&quot;&quot;&quot;Strict readers and writers for revision 2 Specs documents and records (SPEC section 4).
+<p>SHA-256 <code>ebe6b2a331db2a6982ec36dd6e93a2b8dfa2d4425c7478b1b7c3a5bdc45b64b7</code></p><pre><code>&quot;&quot;&quot;Strict readers and writers for revision 2 Specs documents and records (SPEC section 4).
 
 Documents live under &lt;project&gt;/spec/; records are brief.md, directions/,
 cycles/, questions/ and decisions/. Malformed input raises ValueError (or is
 reported as a failure string by the check functions), never silently skipped.
+
+spec/ has one of three layouts: &#x27;legacy&#x27; (shared contracts in index.md), &#x27;split&#x27;
+(contracts.md) or &#x27;layered&#x27; (map.md marks the four-level document tree). Callers
+get layout-dependent paths from the functions below instead of spelling them.
 &quot;&quot;&quot;
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from pathlib import Path
 import posixpath
 import re
 import sys
-from typing import Iterator, Literal
+from typing import Callable, Iterable, Iterator, Literal
 from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
@@ -35,6 +39,16 @@ _TABLE_HEADER = [&quot;기능&quot;, &quot;파일&quot;, &quot;REQ 대역&quot;,
 _BAND = re.compile(rf&quot;REQ-({_ID})\s*(?:\.\.|–|—|-|~)\s*REQ-({_ID})&quot;)
 _DIGEST = re.compile(r&quot;sha256:[0-9a-f]{64}&quot;)
 _MALFORMED_REQ = re.compile(r&quot;\s*#{1,6}\s*REQ-&quot;)
+_INLINE_CODE = re.compile(r&quot;(?&lt;!`)(`+)(?!`)(.+?)(?&lt;!`)\1(?!`)&quot;)
+_INLINE_LINK = re.compile(
+    r&quot;&quot;&quot;\]\(\s*(&lt;[^&lt;&gt;]*&gt;|(?:[^()\s]|\([^()\s]*\))*)(?:\s+(?:&quot;[^&quot;]*&quot;|&#x27;[^&#x27;]*&#x27;|\([^()]*\)))?\s*\)&quot;&quot;&quot;)
+_DEFINITION = re.compile(
+    r&quot;&quot;&quot; {0,3}\[(?!\^)[^\]]+\]:\s*(&lt;[^&lt;&gt;]*&gt;|\S+)(?:\s+(?:&quot;[^&quot;]*&quot;|&#x27;[^&#x27;]*&#x27;|\([^()]*\)))?\s*&quot;&quot;&quot;)
+_LAYERED_PATH = re.compile(
+    rf&quot;(?:index|map|choices|ontology)\.md|(?:contracts|background)/{_FEATURE_ID}\.md|&quot;
+    rf&quot;features/{_FEATURE_ID}/(?:index|requirements|details/{_FEATURE_ID})\.md&quot;)
+
+Layout = Literal[&quot;legacy&quot;, &quot;split&quot;, &quot;layered&quot;]
 
 DIRECTION_STATUSES = {
     &quot;outline_revise&quot;: (&quot;draft&quot;, &quot;confirmed&quot;, &quot;applied&quot;),
@@ -186,6 +200,53 @@ def next_number(project_dir: Path, kind: Literal[&quot;D&quot;, &quot;Q&quot;, &
     return max(numbers) + 1
 
 
+# --- Spec layouts ---------------------------------------------------------------
+
+
+def spec_layout_from_names(names: Iterable[str]) -&gt; Layout:
+    &quot;&quot;&quot;Choose the layout from spec/-relative paths; mixing is reported by the outline check.&quot;&quot;&quot;
+    names = set(names)
+    if &quot;map.md&quot; in names:
+        return &quot;layered&quot;
+    return &quot;split&quot; if &quot;contracts.md&quot; in names else &quot;legacy&quot;
+
+
+def spec_layout(project_dir: Path) -&gt; Layout:
+    &quot;&quot;&quot;Layout of &lt;project&gt;/spec/; a project without spec/ files reads as &#x27;legacy&#x27;.&quot;&quot;&quot;
+    spec = _project_dir(project_dir) / &quot;spec&quot;
+    return spec_layout_from_names(name for name in (&quot;map.md&quot;, &quot;contracts.md&quot;)
+                                  if (spec / name).is_file() or (spec / name).is_symlink())
+
+
+def feature_map_path(layout: Layout) -&gt; str:
+    return &quot;map.md&quot; if layout == &quot;layered&quot; else &quot;index.md&quot;
+
+
+def feature_doc_path(layout: Layout, fid: str) -&gt; str:
+    &quot;&quot;&quot;The document the feature map links: the overview when layered.&quot;&quot;&quot;
+    return f&quot;features/{fid}/index.md&quot; if layout == &quot;layered&quot; else f&quot;features/{fid}.md&quot;
+
+
+def feature_requirements_path(layout: Layout, fid: str) -&gt; str:
+    return f&quot;features/{fid}/requirements.md&quot; if layout == &quot;layered&quot; else f&quot;features/{fid}.md&quot;
+
+
+def feature_paths_prefix(layout: Layout, fid: str) -&gt; str:
+    &quot;&quot;&quot;A directory prefix ending in &#x27;/&#x27; when layered, else the one exact file path.&quot;&quot;&quot;
+    return f&quot;features/{fid}/&quot; if layout == &quot;layered&quot; else f&quot;features/{fid}.md&quot;
+
+
+def feature_of_spec_path(name: str) -&gt; str | None:
+    &quot;&quot;&quot;Return the feature that owns a spec/-relative path of any layout, else None.&quot;&quot;&quot;
+    match = re.fullmatch(rf&quot;features/({_FEATURE_ID})(?:\.md|/.+)&quot;, name)
+    return match[1] if match else None
+
+
+def contracts_path(layout: Layout) -&gt; str:
+    &quot;&quot;&quot;The document holding &#x27;## 공유 계약&#x27;.&quot;&quot;&quot;
+    return {&quot;legacy&quot;: &quot;index.md&quot;, &quot;split&quot;: &quot;contracts.md&quot;, &quot;layered&quot;: &quot;contracts/index.md&quot;}[layout]
+
+
 # --- Markdown documents ---------------------------------------------------------
 
 
@@ -229,21 +290,23 @@ def _title(lines: list[str]) -&gt; str | None:
     return match[1] if match else None
 
 
-def _cells(line: str) -&gt; list[str]:
+def _cells(line: str, source: str) -&gt; list[str]:
     line = line.strip()
     if len(line) &lt; 2 or not line.endswith(&quot;|&quot;) or line.endswith(&quot;\\|&quot;):
-        raise ValueError(f&quot;spec/index.md: table row must start and end with &#x27;|&#x27;: {line}&quot;)
+        raise ValueError(f&quot;{source}: table row must start and end with &#x27;|&#x27;: {line}&quot;)
     return [cell.strip() for cell in re.split(r&quot;(?&lt;!\\)\|&quot;, line[1:-1])]
 
 
-def _parse_index_text(text: str) -&gt; dict:
+def parse_feature_map_text(text: str, layout: Layout) -&gt; dict:
+    &quot;&quot;&quot;Read the title and feature map of the layout&#x27;s map document (feature_map_path).&quot;&quot;&quot;
+    source = f&quot;spec/{feature_map_path(layout)}&quot;
     lines = text.splitlines()
     title = _title(lines)
     if title is None:
-        raise ValueError(&quot;spec/index.md: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
+        raise ValueError(f&quot;{source}: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
     spans = _section_spans(lines, &quot;기능 지도&quot;)
     if len(spans) != 1:
-        raise ValueError(&quot;spec/index.md: expected exactly one &#x27;## 기능 지도&#x27; section&quot;)
+        raise ValueError(f&quot;{source}: expected exactly one &#x27;## 기능 지도&#x27; section&quot;)
     start, end = spans[0]
     tables: list[list[str]] = []
     previous = None
@@ -254,45 +317,52 @@ def _parse_index_text(text: str) -&gt; dict:
             tables[-1].append(line)
             previous = number
     if len(tables) != 1:
-        raise ValueError(&quot;spec/index.md: &#x27;## 기능 지도&#x27; must contain exactly one table&quot;)
-    rows = [_cells(line) for line in tables[0]]
+        raise ValueError(f&quot;{source}: &#x27;## 기능 지도&#x27; must contain exactly one table&quot;)
+    rows = [_cells(line, source) for line in tables[0]]
     if rows[0] != _TABLE_HEADER:
-        raise ValueError(f&quot;spec/index.md: table header must be &#x27;| {&#x27; | &#x27;.join(_TABLE_HEADER)} |&#x27;&quot;)
+        raise ValueError(f&quot;{source}: table header must be &#x27;| {&#x27; | &#x27;.join(_TABLE_HEADER)} |&#x27;&quot;)
     if (len(rows) &lt; 2 or len(rows[1]) != 4
             or not all(re.fullmatch(r&quot;:?-+:?&quot;, cell) for cell in rows[1])):
-        raise ValueError(&quot;spec/index.md: table header needs a four-column separator row&quot;)
+        raise ValueError(f&quot;{source}: table header needs a four-column separator row&quot;)
     features: list[dict] = []
     for row in rows[2:]:
         if len(row) != 4:
-            raise ValueError(f&quot;spec/index.md: feature row must have four cells: {&#x27; | &#x27;.join(row)}&quot;)
+            raise ValueError(f&quot;{source}: feature row must have four cells: {&#x27; | &#x27;.join(row)}&quot;)
         identifier = re.fullmatch(r&quot;`([^`]+)`&quot;, row[0])
         if not identifier or not FEATURE_ID_RE.fullmatch(identifier[1]):
-            raise ValueError(f&quot;spec/index.md: feature id must be a kebab-case id in backticks: {row[0]}&quot;)
+            raise ValueError(f&quot;{source}: feature id must be a kebab-case id in backticks: {row[0]}&quot;)
         fid = identifier[1]
         if any(feature[&quot;id&quot;] == fid for feature in features):
-            raise ValueError(f&quot;spec/index.md: duplicate feature id {fid}&quot;)
+            raise ValueError(f&quot;{source}: duplicate feature id {fid}&quot;)
         link = re.fullmatch(r&quot;\[[^\]]*\]\(([^()\s]+)\)&quot;, row[1])
-        if not link or link[1] != f&quot;features/{fid}.md&quot;:
-            raise ValueError(f&quot;spec/index.md: file cell of {fid} must link to features/{fid}.md&quot;)
+        expected = feature_doc_path(layout, fid)
+        if not link or link[1] != expected:
+            raise ValueError(f&quot;{source}: file cell of {fid} must link to {expected}&quot;)
         band = _BAND.fullmatch(row[2])
         if not band or int(band[1]) &gt; int(band[2]):
-            raise ValueError(f&quot;spec/index.md: REQ band of {fid} must be REQ-&lt;lo&gt;..REQ-&lt;hi&gt; with lo &lt;= hi&quot;)
+            raise ValueError(f&quot;{source}: REQ band of {fid} must be REQ-&lt;lo&gt;..REQ-&lt;hi&gt; with lo &lt;= hi&quot;)
         low, high = int(band[1]), int(band[2])
         for other in features:
             if low &lt;= other[&quot;band&quot;][1] and other[&quot;band&quot;][0] &lt;= high:
-                raise ValueError(f&quot;spec/index.md: REQ bands of {other[&#x27;id&#x27;]} and {fid} overlap&quot;)
+                raise ValueError(f&quot;{source}: REQ bands of {other[&#x27;id&#x27;]} and {fid} overlap&quot;)
         if not row[3]:
-            raise ValueError(f&quot;spec/index.md: feature {fid} needs a one-line description&quot;)
+            raise ValueError(f&quot;{source}: feature {fid} needs a one-line description&quot;)
         features.append({&quot;id&quot;: fid, &quot;file&quot;: link[1], &quot;band&quot;: [low, high], &quot;summary&quot;: row[3]})
     if not features:
-        raise ValueError(&quot;spec/index.md: feature table lists no feature&quot;)
+        raise ValueError(f&quot;{source}: feature table lists no feature&quot;)
     return {&quot;title&quot;: title, &quot;features&quot;: features}
+
+
+def _parse_index_text(text: str) -&gt; dict:
+    &quot;&quot;&quot;Feature map of a legacy or split spec/index.md.&quot;&quot;&quot;
+    return parse_feature_map_text(text, &quot;legacy&quot;)
 
 
 def _spec_file(project_dir: Path, name: str) -&gt; str:
     spec = _project_dir(project_dir) / &quot;spec&quot;
     path = spec / name
-    if spec.is_symlink() or path.parent.is_symlink():
+    parents = list(path.parents)
+    if any(parent.is_symlink() for parent in parents[:parents.index(spec) + 1]):
         raise ValueError(f&quot;spec/{name}: parent directory must not be a symbolic link&quot;)
     if path.is_symlink() or not path.is_file():
         raise ValueError(f&quot;spec/{name}: missing ordinary file&quot;)
@@ -300,8 +370,9 @@ def _spec_file(project_dir: Path, name: str) -&gt; str:
 
 
 def parse_index(project_dir: Path) -&gt; dict:
-    &quot;&quot;&quot;Read spec/index.md&#x27;s title and feature map.&quot;&quot;&quot;
-    return _parse_index_text(_spec_file(project_dir, &quot;index.md&quot;))
+    &quot;&quot;&quot;Read the title and feature map from the layout&#x27;s map document.&quot;&quot;&quot;
+    layout = spec_layout(project_dir)
+    return parse_feature_map_text(_spec_file(project_dir, feature_map_path(layout)), layout)
 
 
 def _contract_section(index_lines: list[str], contracts_lines: list[str] | None) -&gt; tuple[str, list[tuple[int, int]]]:
@@ -322,19 +393,37 @@ def _contract_section(index_lines: list[str], contracts_lines: list[str] | None)
     return path, spans
 
 
-def shared_contracts_from_texts(index_text: str, contracts_text: str | None) -&gt; dict:
-    &quot;&quot;&quot;Extract only the shared-contract section(s), preserving their text verbatim.&quot;&quot;&quot;
-    path, spans = _contract_section(index_text.splitlines(),
-                                    None if contracts_text is None else contracts_text.splitlines())
-    layout, text = (&quot;legacy&quot;, index_text) if path == &quot;spec/index.md&quot; else (&quot;split&quot;, contracts_text)
+def shared_contracts_from_texts(index_text: str, contracts_text: str | None, *,
+                                layout: Layout | None = None) -&gt; dict:
+    &quot;&quot;&quot;Extract only the shared-contract section(s), preserving their text verbatim.
+
+    contracts_text is spec/contracts.md, or spec/contracts/index.md with
+    layout=&quot;layered&quot;. Without that argument the texts choose legacy or split.
+    &quot;&quot;&quot;
+    contracts_lines = None if contracts_text is None else contracts_text.splitlines()
+    if layout == &quot;layered&quot;:
+        path = f&quot;spec/{contracts_path(layout)}&quot;
+        if _section_spans(index_text.splitlines(), &quot;공유 계약&quot;):
+            raise ValueError(f&quot;spec/: &#x27;## 공유 계약&#x27; appears in both spec/index.md and {path}&quot;)
+        spans = _section_spans(contracts_lines or [], &quot;공유 계약&quot;)
+        if not _has_section(contracts_lines or [], &quot;공유 계약&quot;):
+            raise ValueError(f&quot;{path}: missing non-empty &#x27;## 공유 계약&#x27; section&quot;)
+        text = contracts_text
+    else:
+        path, spans = _contract_section(index_text.splitlines(), contracts_lines)
+        layout, text = (&quot;legacy&quot;, index_text) if path == &quot;spec/index.md&quot; else (&quot;split&quot;, contracts_text)
     lines = text.splitlines(keepends=True)
     return {&quot;layout&quot;: layout, &quot;path&quot;: path,
             &quot;text&quot;: &quot;&quot;.join(line for start, end in spans for line in lines[start - 1:end])}
 
 
 def shared_contracts(project_dir: Path) -&gt; dict:
-    &quot;&quot;&quot;Extract the shared-contract text from an ordinary split or legacy outline.&quot;&quot;&quot;
+    &quot;&quot;&quot;Extract the shared-contract text of the project&#x27;s layout.&quot;&quot;&quot;
+    layout = spec_layout(project_dir)
     index_text = _spec_file(project_dir, &quot;index.md&quot;)
+    if layout == &quot;layered&quot;:
+        return shared_contracts_from_texts(
+            index_text, _spec_file(project_dir, contracts_path(layout)), layout=layout)
     path = Path(project_dir) / &quot;spec/contracts.md&quot;
     contracts_text = _spec_file(project_dir, &quot;contracts.md&quot;) if path.exists() or path.is_symlink() else None
     return shared_contracts_from_texts(index_text, contracts_text)
@@ -346,16 +435,40 @@ def feature_text_has_ac_gap(text: str) -&gt; bool:
 
 
 def feature_ac_gaps(project_dir: Path) -&gt; list[str]:
-    &quot;&quot;&quot;List features with incomplete AC/Verify coverage in index order.&quot;&quot;&quot;
+    &quot;&quot;&quot;List features with incomplete AC/Verify coverage in feature map order.&quot;&quot;&quot;
+    layout = spec_layout(project_dir)
     return [feature[&quot;id&quot;] for feature in parse_index(project_dir)[&quot;features&quot;]
-            if feature_text_has_ac_gap(_spec_file(project_dir, feature[&quot;file&quot;]))]
+            if feature_text_has_ac_gap(
+                _spec_file(project_dir, feature_requirements_path(layout, feature[&quot;id&quot;])))]
+
+
+def _check_feature_id(fid: str) -&gt; None:
+    if not isinstance(fid, str) or not FEATURE_ID_RE.fullmatch(fid):
+        raise ValueError(f&quot;invalid feature id {fid!r}&quot;)
+
+
+def feature_files(project_dir: Path, fid: str) -&gt; list[tuple[str, bytes]]:
+    &quot;&quot;&quot;Return every file of one feature as sorted (spec/-relative path, bytes).
+
+    A missing feature file or directory raises ValueError.
+    &quot;&quot;&quot;
+    _check_feature_id(fid)
+    layout = spec_layout(project_dir)
+    prefix = feature_paths_prefix(layout, fid)
+    spec = Path(project_dir) / &quot;spec&quot;
+    if layout != &quot;layered&quot;:
+        _spec_file(project_dir, prefix)
+        return [(prefix, (spec / prefix).read_bytes())]
+    directory = spec / &quot;features&quot; / fid
+    if any(path.is_symlink() for path in (spec, spec / &quot;features&quot;, directory)) or not directory.is_dir():
+        raise ValueError(f&quot;spec/{prefix}: missing ordinary directory&quot;)
+    return [(prefix + name, content) for name, content in _files(directory)]
 
 
 def feature_requirements(project_dir: Path, fid: str) -&gt; list[str]:
-    &quot;&quot;&quot;Return the REQ ids of spec/features/&lt;fid&gt;.md in file order.&quot;&quot;&quot;
-    if not isinstance(fid, str) or not FEATURE_ID_RE.fullmatch(fid):
-        raise ValueError(f&quot;invalid feature id {fid!r}&quot;)
-    name = f&quot;features/{fid}.md&quot;
+    &quot;&quot;&quot;Return the REQ ids of the feature&#x27;s requirements document in file order.&quot;&quot;&quot;
+    _check_feature_id(fid)
+    name = feature_requirements_path(spec_layout(project_dir), fid)
     visible, unclosed = _markdown(_spec_file(project_dir, name).splitlines())
     if unclosed:
         raise ValueError(f&quot;spec/{name}: unclosed code fence&quot;)
@@ -374,13 +487,10 @@ def feature_requirements(project_dir: Path, fid: str) -&gt; list[str]:
 def _link_targets(visible: list[tuple[int, str]]) -&gt; Iterator[tuple[int, str]]:
     for number, line in visible:
         # Links quoted as inline code are examples, not relations.
-        line = re.sub(r&quot;(?&lt;!`)(`+)(?!`)(.+?)(?&lt;!`)\1(?!`)&quot;, &quot;code&quot;, line)
-        for match in re.finditer(
-                r&quot;&quot;&quot;\]\(\s*(&lt;[^&lt;&gt;]*&gt;|(?:[^()\s]|\([^()\s]*\))*)(?:\s+(?:&quot;[^&quot;]*&quot;|&#x27;[^&#x27;]*&#x27;|\([^()]*\)))?\s*\)&quot;&quot;&quot;,
-                line):
+        line = _INLINE_CODE.sub(&quot;code&quot;, line)
+        for match in _INLINE_LINK.finditer(line):
             yield number, match[1]
-        definition = re.fullmatch(
-            r&quot;&quot;&quot; {0,3}\[(?!\^)[^\]]+\]:\s*(&lt;[^&lt;&gt;]*&gt;|\S+)(?:\s+(?:&quot;[^&quot;]*&quot;|&#x27;[^&#x27;]*&#x27;|\([^()]*\)))?\s*&quot;&quot;&quot;, line)
+        definition = _DEFINITION.fullmatch(line)
         if definition:
             yield number, definition[1]
 
@@ -409,53 +519,10 @@ def _snapshot(project_dir: Path) -&gt; list[tuple[str, bytes]]:
     return _files(_project_dir(project_dir) / &quot;spec&quot;)
 
 
-def _outline_failures(files: list[tuple[str, bytes]]) -&gt; list[str]:
-    &quot;&quot;&quot;Mechanical structure checks over one in-memory spec/ snapshot.&quot;&quot;&quot;
-    failures: list[str] = []
-    names = {name for name, _ in files}
-    documents: dict[str, list[str]] = {}
-    for name, content in files:
-        if name.endswith(&quot;.md&quot;):
-            try:
-                documents[name] = content.decode(&quot;utf-8&quot;).splitlines()
-            except UnicodeDecodeError:
-                failures.append(f&quot;spec/{name}: Markdown must be UTF-8&quot;)
-
-    index = None
-    if &quot;index.md&quot; not in names:
-        failures.append(&quot;spec/index.md: missing&quot;)
-    elif &quot;index.md&quot; in documents:
-        lines = documents[&quot;index.md&quot;]
-        try:
-            index = _parse_index_text(&quot;\n&quot;.join(lines))
-        except ValueError as error:
-            failures.append(str(error))
-        if &quot;contracts.md&quot; not in names or &quot;contracts.md&quot; in documents:
-            try:
-                _contract_section(lines, documents.get(&quot;contracts.md&quot;))
-            except ValueError as error:
-                failures.append(str(error))
-    if &quot;contracts.md&quot; in documents and _title(documents[&quot;contracts.md&quot;]) is None:
-        failures.append(&quot;spec/contracts.md: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
-    if &quot;ontology.md&quot; not in names:
-        failures.append(&quot;spec/ontology.md: missing&quot;)
-    elif &quot;ontology.md&quot; in documents:
-        for heading in (&quot;용어&quot;, &quot;관계&quot;):
-            if not _has_section(documents[&quot;ontology.md&quot;], heading):
-                failures.append(f&quot;spec/ontology.md: missing non-empty &#x27;## {heading}&#x27; section&quot;)
-
-    bands = {}
-    if index is not None:
-        bands = {feature[&quot;file&quot;]: feature[&quot;band&quot;] for feature in index[&quot;features&quot;]}
-        for name in bands:
-            if name not in names:
-                failures.append(f&quot;spec/{name}: listed in the feature map but missing&quot;)
-            elif name in documents and _title(documents[name]) is None:
-                failures.append(f&quot;spec/{name}: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
-        for name in sorted(documents):
-            if re.fullmatch(r&quot;features/[^/]+\.md&quot;, name) and name not in bands:
-                failures.append(f&quot;spec/{name}: not listed in the feature map&quot;)
-
+def _scan_documents(documents: dict[str, list[str]], names: set[str], failures: list[str], *,
+                    misplaced: Callable[[str, str, int], str | None],
+                    needs_requirement: re.Pattern, expected_link: str | None = None) -&gt; dict[str, set[str]]:
+    &quot;&quot;&quot;Check fences, REQ headings and links of every document; return the link graph.&quot;&quot;&quot;
     owners: dict[str, str] = {}
     graph: dict[str, set[str]] = {}
     for name, lines in sorted(documents.items()):
@@ -474,15 +541,10 @@ def _outline_failures(files: list[tuple[str, bytes]]) -&gt; list[str]:
                 failures.append(f&quot;{location}: duplicate {requirement}, first defined at {owners[requirement]}&quot;)
             else:
                 owners[requirement] = location
-            if name in (&quot;index.md&quot;, &quot;ontology.md&quot;, &quot;contracts.md&quot;):
-                failures.append(f&quot;{location}: {requirement} must live in a feature file&quot;)
-            elif index is not None:
-                if name not in bands:
-                    failures.append(f&quot;{location}: {requirement} is outside the listed feature files&quot;)
-                elif not bands[name][0] &lt;= n &lt;= bands[name][1]:
-                    low, high = bands[name]
-                    failures.append(f&quot;{location}: {requirement} is outside the band REQ-{low}..REQ-{high}&quot;)
-        if re.fullmatch(r&quot;features/[^/]+\.md&quot;, name) and not any(_REQ.fullmatch(line) for _, line in visible):
+            problem = misplaced(name, requirement, n)
+            if problem:
+                failures.append(f&quot;{location}: {problem}&quot;)
+        if needs_requirement.fullmatch(name) and not any(_REQ.fullmatch(line) for _, line in visible):
             failures.append(f&quot;spec/{name}: needs at least one &#x27;## REQ-&lt;n&gt;: &lt;title&gt;&#x27; heading&quot;)
         graph[name] = set()
         for number, target in _link_targets(visible):
@@ -495,27 +557,177 @@ def _outline_failures(files: list[tuple[str, bytes]]) -&gt; list[str]:
             if destination is None:
                 continue
             if destination not in names:
-                if name == &quot;index.md&quot; and destination == &quot;contracts.md&quot;:
-                    failures.append(f&quot;spec/contracts.md: missing (linked from {location})&quot;)
+                if name == &quot;index.md&quot; and destination == expected_link:
+                    failures.append(f&quot;spec/{destination}: missing (linked from {location})&quot;)
                 else:
                     failures.append(f&quot;{location}: broken link: {target}&quot;)
                 continue
             graph[name].add(destination)
+    return graph
+
+
+def _unreachable(documents: dict[str, list[str]], graph: dict[str, set[str]]) -&gt; list[str]:
+    reached = {&quot;index.md&quot;}
+    pending = [&quot;index.md&quot;]
+    while pending:
+        for destination in graph.get(pending.pop(), ()):
+            if destination not in reached:
+                reached.add(destination)
+                pending.append(destination)
+    return [f&quot;spec/{name}: not reachable from spec/index.md&quot; for name in sorted(documents.keys() - reached)]
+
+
+def _band_problem(name: str, requirement: str, n: int, bands: dict[str, list[int]]) -&gt; str | None:
+    if name not in bands:
+        return f&quot;{requirement} is outside the listed feature files&quot;
+    low, high = bands[name]
+    return None if low &lt;= n &lt;= high else f&quot;{requirement} is outside the band REQ-{low}..REQ-{high}&quot;
+
+
+def _ontology_failures(documents: dict[str, list[str]], names: set[str]) -&gt; list[str]:
+    if &quot;ontology.md&quot; not in names:
+        return [&quot;spec/ontology.md: missing&quot;]
+    if &quot;ontology.md&quot; not in documents:
+        return []
+    return [f&quot;spec/ontology.md: missing non-empty &#x27;## {heading}&#x27; section&quot;
+            for heading in (&quot;용어&quot;, &quot;관계&quot;) if not _has_section(documents[&quot;ontology.md&quot;], heading)]
+
+
+def _outline_failures(files: list[tuple[str, bytes]]) -&gt; list[str]:
+    &quot;&quot;&quot;Mechanical structure checks over one in-memory spec/ snapshot.&quot;&quot;&quot;
+    failures: list[str] = []
+    names = {name for name, _ in files}
+    documents: dict[str, list[str]] = {}
+    for name, content in files:
+        if name.endswith(&quot;.md&quot;):
+            try:
+                documents[name] = content.decode(&quot;utf-8&quot;).splitlines()
+            except UnicodeDecodeError:
+                failures.append(f&quot;spec/{name}: Markdown must be UTF-8&quot;)
+    check = _layered_failures if spec_layout_from_names(names) == &quot;layered&quot; else _flat_failures
+    return failures + check(documents, names)
+
+
+def _flat_failures(documents: dict[str, list[str]], names: set[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Rules of the legacy and split layouts.&quot;&quot;&quot;
+    failures: list[str] = []
+    index = None
+    if &quot;index.md&quot; not in names:
+        failures.append(&quot;spec/index.md: missing&quot;)
+    elif &quot;index.md&quot; in documents:
+        lines = documents[&quot;index.md&quot;]
+        try:
+            index = _parse_index_text(&quot;\n&quot;.join(lines))
+        except ValueError as error:
+            failures.append(str(error))
+        if &quot;contracts.md&quot; not in names or &quot;contracts.md&quot; in documents:
+            try:
+                _contract_section(lines, documents.get(&quot;contracts.md&quot;))
+            except ValueError as error:
+                failures.append(str(error))
+    if &quot;contracts.md&quot; in documents and _title(documents[&quot;contracts.md&quot;]) is None:
+        failures.append(&quot;spec/contracts.md: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
+    failures += _ontology_failures(documents, names)
+
+    bands = {}
+    if index is not None:
+        bands = {feature[&quot;file&quot;]: feature[&quot;band&quot;] for feature in index[&quot;features&quot;]}
+        for name in bands:
+            if name not in names:
+                failures.append(f&quot;spec/{name}: listed in the feature map but missing&quot;)
+            elif name in documents and _title(documents[name]) is None:
+                failures.append(f&quot;spec/{name}: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
+        for name in sorted(documents):
+            if re.fullmatch(r&quot;features/[^/]+\.md&quot;, name) and name not in bands:
+                failures.append(f&quot;spec/{name}: not listed in the feature map&quot;)
+
+    def misplaced(name: str, requirement: str, n: int) -&gt; str | None:
+        if name in (&quot;index.md&quot;, &quot;ontology.md&quot;, &quot;contracts.md&quot;):
+            return f&quot;{requirement} must live in a feature file&quot;
+        return None if index is None else _band_problem(name, requirement, n, bands)
+
+    graph = _scan_documents(documents, names, failures, misplaced=misplaced,
+                            needs_requirement=re.compile(r&quot;features/[^/]+\.md&quot;), expected_link=&quot;contracts.md&quot;)
 
     if &quot;index.md&quot; in documents:
         if &quot;ontology.md&quot; in names and &quot;ontology.md&quot; not in graph[&quot;index.md&quot;]:
             failures.append(&quot;spec/index.md: must link to ontology.md&quot;)
         if &quot;contracts.md&quot; in names and &quot;contracts.md&quot; not in graph[&quot;index.md&quot;]:
             failures.append(&quot;spec/index.md: must link to contracts.md&quot;)
-        reached = {&quot;index.md&quot;}
-        pending = [&quot;index.md&quot;]
-        while pending:
-            for destination in graph.get(pending.pop(), ()):
-                if destination not in reached:
-                    reached.add(destination)
-                    pending.append(destination)
-        for name in sorted(documents.keys() - reached):
-            failures.append(f&quot;spec/{name}: not reachable from spec/index.md&quot;)
+        failures += _unreachable(documents, graph)
+    return failures
+
+
+def _layered_failures(documents: dict[str, list[str]], names: set[str]) -&gt; list[str]:
+    &quot;&quot;&quot;Rules of the layered layout (map.md present).&quot;&quot;&quot;
+    failures: list[str] = []
+    for name in sorted(names):
+        if name == &quot;contracts.md&quot;:
+            failures.append(&quot;spec/contracts.md: mixed layout; a layered spec/ keeps shared contracts &quot;
+                            &quot;in spec/contracts/index.md&quot;)
+        elif re.fullmatch(r&quot;features/[^/]+\.md&quot;, name):
+            failures.append(f&quot;spec/{name}: mixed layout; a layered feature is a directory &quot;
+                            &quot;spec/features/&lt;fid&gt;/&quot;)
+        elif not _LAYERED_PATH.fullmatch(name):
+            failures.append(f&quot;spec/{name}: not an allowed path in the layered layout&quot;)
+    for name in (&quot;index.md&quot;, &quot;choices.md&quot;, &quot;contracts/index.md&quot;):
+        if name not in names:
+            failures.append(f&quot;spec/{name}: missing&quot;)
+    failures += _ontology_failures(documents, names)
+
+    for name, lines in sorted(documents.items()):
+        # The feature map reader reports map.md&#x27;s own title.
+        if name != &quot;map.md&quot; and _title(lines) is None:
+            failures.append(f&quot;spec/{name}: first line must be &#x27;# &lt;title&gt;&#x27;&quot;)
+    for heading, home in ((&quot;기능 지도&quot;, &quot;map.md&quot;), (&quot;공유 계약&quot;, &quot;contracts/index.md&quot;)):
+        if _section_spans(documents.get(&quot;index.md&quot;, []), heading):
+            failures.append(f&quot;spec/index.md: mixed layout; &#x27;## {heading}&#x27; belongs in spec/{home}&quot;)
+    for name, heading in ((&quot;choices.md&quot;, &quot;설계 선택&quot;), (&quot;contracts/index.md&quot;, &quot;공유 계약&quot;)):
+        if name in documents and not _has_section(documents[name], heading):
+            failures.append(f&quot;spec/{name}: missing non-empty &#x27;## {heading}&#x27; section&quot;)
+
+    index = None
+    if &quot;map.md&quot; in documents:
+        try:
+            index = parse_feature_map_text(&quot;\n&quot;.join(documents[&quot;map.md&quot;]), &quot;layered&quot;)
+        except ValueError as error:
+            failures.append(str(error))
+    bands = {}
+    if index is not None:
+        listed = set()
+        for feature in index[&quot;features&quot;]:
+            fid = feature[&quot;id&quot;]
+            listed.add(fid)
+            bands[feature_requirements_path(&quot;layered&quot;, fid)] = feature[&quot;band&quot;]
+            for name in (feature_doc_path(&quot;layered&quot;, fid), feature_requirements_path(&quot;layered&quot;, fid)):
+                if name not in names:
+                    failures.append(f&quot;spec/{name}: listed in the feature map but missing&quot;)
+        directories = {name.split(&quot;/&quot;)[1] for name in names
+                       if name.startswith(&quot;features/&quot;) and name.count(&quot;/&quot;) &gt; 1}
+        for fid in sorted(directories - listed):
+            failures.append(f&quot;spec/features/{fid}/: not listed in the feature map&quot;)
+
+    requirements_files = re.compile(r&quot;features/[^/]+/requirements\.md&quot;)
+
+    def misplaced(name: str, requirement: str, n: int) -&gt; str | None:
+        if not requirements_files.fullmatch(name):
+            return f&quot;{requirement} must live in a feature&#x27;s requirements.md&quot;
+        return None if index is None else _band_problem(name, requirement, n, bands)
+
+    graph = _scan_documents(documents, names, failures, misplaced=misplaced,
+                            needs_requirement=requirements_files)
+
+    for name in sorted(documents):
+        overview = re.fullmatch(r&quot;features/([^/]+)/index\.md&quot;, name)
+        if overview:
+            target = feature_requirements_path(&quot;layered&quot;, overview[1])
+            if target not in graph[name]:
+                failures.append(f&quot;spec/{name}: must link to requirements.md&quot;)
+    if &quot;index.md&quot; in documents:
+        for target in (&quot;map.md&quot;, &quot;choices.md&quot;, &quot;ontology.md&quot;, &quot;contracts/index.md&quot;):
+            if target in names and target not in graph[&quot;index.md&quot;]:
+                failures.append(f&quot;spec/index.md: must link to {target}&quot;)
+        failures += _unreachable(documents, graph)
     return failures
 
 
@@ -526,6 +738,224 @@ def outline_check(project_dir: Path) -&gt; list[str]:
     except (OSError, ValueError) as error:
         return [str(error)]
     return _outline_failures(files)
+
+
+# --- Migration to the layered layout --------------------------------------------
+
+
+def _bare(line: str) -&gt; str:
+    return line.splitlines()[0] if line else &quot;&quot;
+
+
+def _terminated(line: str) -&gt; str:
+    return line if _bare(line) != line else line + &quot;\n&quot;
+
+
+def _anchors(lines: list[str]) -&gt; dict[int, str]:
+    &quot;&quot;&quot;Map the line index of each heading to its GitHub-style anchor.&quot;&quot;&quot;
+    anchors: dict[int, str] = {}
+    seen: dict[str, int] = {}
+    for number, line in _markdown(lines)[0]:
+        heading = re.match(r&quot; {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$&quot;, line)
+        if heading:
+            text = re.sub(r&quot;\[([^\]]*)\]\([^)]*\)&quot;, r&quot;\1&quot;, heading[1]).lower()
+            slug = re.sub(r&quot;[^\w\- ]&quot;, &quot;&quot;, text).replace(&quot; &quot;, &quot;-&quot;)
+            count = seen.get(slug, 0)
+            seen[slug] = count + 1
+            anchors[number - 1] = f&quot;{slug}-{count}&quot; if count else slug
+    return anchors
+
+
+def _retarget(target: str, old_source: str, new_source: str, moved: dict[str, str],
+              sections: dict[str, tuple[str, str]]) -&gt; str:
+    &quot;&quot;&quot;Return the link target that reaches the same content after the move.&quot;&quot;&quot;
+    bracketed = target.startswith(&quot;&lt;&quot;)
+    inner = target[1:-1] if bracketed else target
+    if not inner or re.match(r&quot;(?i)(https?|mailto):&quot;, inner):
+        return target
+    path, mark, fragment = inner.partition(&quot;#&quot;)
+    destination = _resolve_link(old_source, target) if path else old_source
+    anchor = fragment
+    wanted = unquote(fragment).lower()
+    if destination == &quot;index.md&quot; and wanted in sections:
+        # A heading of the old index.md may now live in another document.
+        destination, slug = sections[wanted]
+        if slug != wanted:
+            anchor = slug
+    else:
+        destination = moved.get(destination, destination)
+    if anchor == fragment:
+        reached = (posixpath.normpath(posixpath.join(posixpath.dirname(new_source), unquote(path)))
+                   if path else new_source)
+        if reached == destination:
+            return target
+    relative = (&quot;&quot; if not path and destination == new_source
+                else posixpath.relpath(destination, posixpath.dirname(new_source) or &quot;.&quot;))
+    result = relative + (f&quot;#{anchor}&quot; if mark else &quot;&quot;)
+    return f&quot;&lt;{result}&gt;&quot; if bracketed else result
+
+
+def _relink(lines: list[str], old_source: str, new_source: str, moved: dict[str, str],
+            sections: dict[str, tuple[str, str]]) -&gt; str:
+    &quot;&quot;&quot;Join lines, retargeting links outside fenced blocks and inline code only.&quot;&quot;&quot;
+    visible = {number for number, _ in _markdown([_bare(line) for line in lines])[0]}
+    result = []
+    for number, line in enumerate(lines, 1):
+        if number in visible:
+            masked = _INLINE_CODE.sub(lambda code: &quot;c&quot; * len(code[0]), _bare(line))
+            spans = {match.span(1) for match in _INLINE_LINK.finditer(masked)}
+            definition = _DEFINITION.fullmatch(masked)
+            if definition:
+                spans.add(definition.span(1))
+            for start, end in sorted(spans, reverse=True):
+                target = _retarget(line[start:end], old_source, new_source, moved, sections)
+                line = line[:start] + target + line[end:]
+        result.append(line)
+    return &quot;&quot;.join(result)
+
+
+def _definitions(lines: list[str]) -&gt; dict[str, str]:
+    &quot;&quot;&quot;Reference link definitions outside fences, by lowercase label.&quot;&quot;&quot;
+    found: dict[str, str] = {}
+    for number, line in _markdown([_bare(line) for line in lines])[0]:
+        if _DEFINITION.fullmatch(line):
+            found.setdefault(line.split(&quot;]:&quot;, 1)[0].strip()[1:].lower(), _terminated(lines[number - 1]))
+    return found
+
+
+def _borrowed_definitions(lines: list[str], available: dict[str, str]) -&gt; list[str]:
+    &quot;&quot;&quot;Definitions these lines refer to but left behind in the old index.md.&quot;&quot;&quot;
+    used = {label.lower() for _, line in _markdown([_bare(line) for line in lines])[0]
+            for label in re.findall(r&quot;\[([^\[\]]+)\]&quot;, _INLINE_CODE.sub(&quot;code&quot;, line))}
+    missing = [line for label, line in available.items()
+               if label in used and label not in _definitions(lines)]
+    return [&quot;\n&quot;, *missing] if missing else []
+
+
+def _layered_tree(files: dict[str, bytes]) -&gt; dict[str, bytes]:
+    &quot;&quot;&quot;Build the layered spec/ of a valid legacy or split snapshot in memory.&quot;&quot;&quot;
+    layout = spec_layout_from_names(files)
+    index_lines = files[&quot;index.md&quot;].decode(&quot;utf-8&quot;).splitlines(keepends=True)
+    plain = [_bare(line) for line in index_lines]
+    features = parse_feature_map_text(&quot;\n&quot;.join(plain), layout)[&quot;features&quot;]
+    moved = {feature[&quot;file&quot;]: feature_requirements_path(&quot;layered&quot;, feature[&quot;id&quot;]) for feature in features}
+    if layout == &quot;split&quot;:
+        moved[&quot;contracts.md&quot;] = contracts_path(&quot;layered&quot;)
+    created = {&quot;map.md&quot;, &quot;choices.md&quot;, contracts_path(&quot;layered&quot;), *moved.values(),
+               *(feature_doc_path(&quot;layered&quot;, feature[&quot;id&quot;]) for feature in features)}
+    collisions = sorted(created &amp; files.keys())
+    if collisions:
+        raise ValueError(&quot;migration would overwrite existing files: &quot;
+                         + &quot;, &quot;.join(f&quot;spec/{name}&quot; for name in collisions))
+
+    def trimmed(numbers: list[int]) -&gt; list[int]:
+        while numbers and not plain[numbers[-1]].strip():
+            numbers = numbers[:-1]
+        return numbers
+
+    def section(heading: str) -&gt; list[int]:
+        return [index for start, end in _section_spans(plain, heading) for index in range(start - 1, end)]
+
+    parts = {&quot;map.md&quot;: (&quot;기능 지도&quot;, section(&quot;기능 지도&quot;)), &quot;choices.md&quot;: (&quot;설계 선택&quot;, section(&quot;설계 선택&quot;))}
+    if layout == &quot;legacy&quot;:
+        parts[contracts_path(&quot;layered&quot;)] = (&quot;공유 계약&quot;, section(&quot;공유 계약&quot;))
+    taken = {index for _, numbers in parts.values() for index in numbers}
+
+    # Each document is a list of (old index.md line index or None, line).
+    def copied(numbers: list[int]) -&gt; list[tuple[int | None, str]]:
+        return [(index, _terminated(index_lines[index])) for index in trimmed(numbers)]
+
+    def written(*lines: str) -&gt; list[tuple[int | None, str]]:
+        return [(None, line + &quot;\n&quot;) for line in lines]
+
+    outputs = {name: written(f&quot;# {heading}&quot;, &quot;&quot;) + copied(numbers)
+               for name, (heading, numbers) in parts.items()}
+    if not any(plain[index].strip() and not re.fullmatch(r&quot;## 설계 선택\s*&quot;, plain[index])
+               for index in parts[&quot;choices.md&quot;][1]):
+        outputs[&quot;choices.md&quot;] = written(&quot;# 설계 선택&quot;, &quot;&quot;, &quot;## 설계 선택&quot;, &quot;&quot;, &quot;없음&quot;)
+
+    # Only the file cells of the map&#x27;s one table change; fenced examples stay.
+    for number, row in _markdown([_bare(line) for _, line in outputs[&quot;map.md&quot;]])[0]:
+        if not row.lstrip().startswith(&quot;|&quot;):
+            continue
+        index, line = outputs[&quot;map.md&quot;][number - 1]
+        cells = re.split(r&quot;(?&lt;!\\)\|&quot;, line)
+        for feature in features:
+            if cells[1].strip() == f&quot;`{feature[&#x27;id&#x27;]}`&quot;:
+                overview = feature_doc_path(&quot;layered&quot;, feature[&quot;id&quot;])
+                cells[2] = cells[2].replace(cells[2].strip(), f&quot;[{overview}]({overview})&quot;)
+                outputs[&quot;map.md&quot;][number - 1] = (index, &quot;|&quot;.join(cells))
+
+    titles = {feature[&quot;id&quot;]: _title(files[feature[&quot;file&quot;]].decode(&quot;utf-8&quot;).splitlines()) for feature in features}
+    guide = [&quot;- [기능 지도](map.md)&quot;, &quot;- [설계 선택](choices.md)&quot;, &quot;- [공유 계약](contracts/index.md)&quot;,
+             &quot;- [용어와 관계](ontology.md)&quot;]
+    for fid, title in titles.items():
+        label = re.sub(r&quot;\[([^\]]*)\]\([^)]*\)&quot;, r&quot;\1&quot;, title).replace(&quot;[&quot;, &quot;&quot;).replace(&quot;]&quot;, &quot;&quot;)
+        guide.append(f&quot;- [{label}]({feature_doc_path(&#x27;layered&#x27;, fid)})&quot;)
+    kept = copied([index for index in range(len(plain)) if index not in taken])
+    outputs[&quot;index.md&quot;] = kept + written(&quot;&quot;, &quot;## 문서 안내&quot;, &quot;&quot;, *guide)
+
+    # Where each heading anchor of the old index.md went.
+    old_anchors = _anchors(plain)
+    sections: dict[str, tuple[str, str]] = {}
+    for name, document in outputs.items():
+        for position, slug in _anchors([_bare(line) for _, line in document]).items():
+            index = document[position][0]
+            if index in old_anchors:
+                sections[old_anchors[index]] = (name, slug)
+
+    available = _definitions(index_lines)
+    tree = dict(files)
+    for name, content in files.items():
+        if name != &quot;index.md&quot; and name.endswith(&quot;.md&quot;):
+            destination = moved.get(name, name)
+            del tree[name]
+            tree[destination] = _relink(content.decode(&quot;utf-8&quot;).splitlines(keepends=True),
+                                        name, destination, moved, sections).encode(&quot;utf-8&quot;)
+    for name, document in outputs.items():
+        lines = [line for _, line in document]
+        lines += _borrowed_definitions(lines, available)
+        tree[name] = _relink(lines, &quot;index.md&quot;, name, moved, sections).encode(&quot;utf-8&quot;)
+    for feature in features:
+        fid = feature[&quot;id&quot;]
+        overview = feature_doc_path(&quot;layered&quot;, fid)
+        summary = [feature[&quot;summary&quot;] + &quot;\n&quot;]
+        summary += _borrowed_definitions(summary, available)
+        tree[overview] = (_relink([f&quot;# {titles[fid]}\n&quot;], feature[&quot;file&quot;], overview, moved, sections) + &quot;\n&quot;
+                          + _relink(summary, &quot;index.md&quot;, overview, moved, sections)
+                          + &quot;\n- [요구사항과 인수 기준](requirements.md)\n&quot;).encode(&quot;utf-8&quot;)
+    return tree
+
+
+def migrate_to_layered(project_dir: Path) -&gt; list[str]:
+    &quot;&quot;&quot;Move a legacy or split spec/ to the layered layout without a writer.
+
+    Requirement text and spec-graph blocks keep their bytes; only relative link
+    targets change so they still reach the same content. Returns the sorted
+    spec/-relative paths created, rewritten or removed. ValueError (already
+    layered, or an outline check failing before or after) leaves spec/ untouched.
+    &quot;&quot;&quot;
+    files = dict(_snapshot(project_dir))
+    if spec_layout_from_names(files) == &quot;layered&quot;:
+        raise ValueError(&quot;spec/ is already layered&quot;)
+    failures = _outline_failures(sorted(files.items()))
+    if failures:
+        raise ValueError(&quot;outline check fails before migration:\n&quot; + &quot;\n&quot;.join(failures))
+    tree = _layered_tree(files)
+    failures = _outline_failures(sorted(tree.items()))
+    if failures:
+        raise ValueError(&quot;layered outline check fails after migration; nothing was written:\n&quot;
+                         + &quot;\n&quot;.join(failures))
+    changed = sorted(name for name in files.keys() | tree.keys() if files.get(name) != tree.get(name))
+    spec = Path(project_dir) / &quot;spec&quot;
+    for name in changed:
+        if name in tree:
+            (spec / name).parent.mkdir(parents=True, exist_ok=True)
+            _write_atomic(spec / name, tree[name])
+    for name in changed:
+        if name not in tree:
+            (spec / name).unlink()
+    return changed
 
 
 # --- Directions -----------------------------------------------------------------
@@ -1022,7 +1452,7 @@ def parse_cycles(project_dir: Path) -&gt; list[dict]:
 
 
 def check_project(project_dir: Path) -&gt; list[str]:
-    &quot;&quot;&quot;Return every malformed record and, once spec/index.md exists, outline failures.&quot;&quot;&quot;
+    &quot;&quot;&quot;Return every malformed record and, once an outline exists, its failures.&quot;&quot;&quot;
     project_dir = Path(project_dir)
     if project_dir.is_symlink() or not project_dir.is_dir():
         return [f&quot;{project_dir}: expected an ordinary project directory&quot;]
@@ -1051,7 +1481,8 @@ def check_project(project_dir: Path) -&gt; list[str]:
         except (OSError, ValueError) as error:
             errors.append(str(error))
     spec = project_dir / &quot;spec&quot;
-    if spec.is_symlink() or (spec / &quot;index.md&quot;).exists() or (spec / &quot;index.md&quot;).is_symlink():
+    if spec.is_symlink() or any((spec / name).exists() or (spec / name).is_symlink()
+                                for name in (&quot;index.md&quot;, &quot;map.md&quot;)):
         errors.extend(outline_check(project_dir))
     return errors
 
@@ -1075,6 +1506,9 @@ def main(argv: list[str] | None = None) -&gt; int:
     impact.add_argument(&quot;--source-base&quot;)
     impact.add_argument(&quot;--source-head&quot;)
     impact.add_argument(&quot;--graph&quot;, action=&quot;store_true&quot;, help=&quot;include the current typed graph in the report&quot;)
+    migrate = commands.add_parser(&quot;migrate-layered&quot;, help=&quot;move one project&#x27;s spec/ to the layered layout&quot;)
+    migrate.add_argument(&quot;specs_repo&quot;, type=Path)
+    migrate.add_argument(&quot;project&quot;)
     args = parser.parse_args(argv)
     try:
         if args.command == &quot;check&quot;:
@@ -1086,6 +1520,9 @@ def main(argv: list[str] | None = None) -&gt; int:
             print(&quot;OK&quot;)
         elif args.command == &quot;digest&quot;:
             print(spec_digest(args.project_dir))
+        elif args.command == &quot;migrate-layered&quot;:
+            project_dir = args.specs_repo / validate_project_id(args.project)
+            print(json.dumps(migrate_to_layered(project_dir), ensure_ascii=False))
         elif args.command == &quot;impact&quot;:
             from productforge.spec_impact import compare_revisions
 
