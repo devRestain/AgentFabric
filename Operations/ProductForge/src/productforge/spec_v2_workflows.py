@@ -139,24 +139,46 @@ def _default_cycle_summary(
 
 def _outline_check_failures(
     check: dict[str, Any],
-    written_layout: str,
+    target_layout: str,
     extra_failures: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
-    """Mechanical failures, plus flat/layered layout drift and migration-preservation failures."""
+    """Mechanical failures, plus layout drift and migration-preservation failures."""
     failures = list(check.get("failures", []))
     actual = check.get("layout", "")
-    if written_layout == "layered" and actual in ("legacy", "split"):
+    if target_layout == "layered" and actual in ("legacy", "split"):
         failures.append(
             "spec/: this round writes the layered layout; keep spec/map.md and the layered paths "
             "instead of a legacy or split outline"
         )
-    elif written_layout in ("legacy", "split") and actual == "layered":
+    elif (
+        target_layout in ("legacy", "split")
+        and actual in ("legacy", "split", "layered")
+        and actual != target_layout
+    ):
+        if actual == "layered":
+            detail = "do not create spec/map.md or switch to the layered layout"
+        elif actual == "split":
+            detail = "do not create spec/contracts.md or switch to the split layout"
+        else:
+            detail = "keep spec/contracts.md and do not switch to the legacy layout"
         failures.append(
-            f"spec/: this round keeps the {written_layout} layout without layout_migration; "
-            "do not create spec/map.md or switch to the layered layout"
+            f"spec/: this round keeps the {target_layout} layout without layout_migration; {detail}"
         )
     failures.extend(extra_failures)
     return failures
+
+
+def _outline_round_failures(
+    check: dict[str, Any], target_layout: str, migration_failures: list[str]
+) -> list[str]:
+    actual = check.get("layout", "")
+    if (
+        target_layout in ("legacy", "split") and actual in ("legacy", "split")
+        and actual != target_layout and not workflow.patched("outline-reject-flat-layout-drift")
+    ):
+        # An already-recorded check may have accepted this transition before the new guard.
+        target_layout = actual
+    return _outline_check_failures(check, target_layout, migration_failures)
 
 
 @workflow.defn
@@ -234,8 +256,8 @@ class SpecOutlineWorkflow:
             **SPEC_PROVIDER_ACTIVITY_ARGS,
         )
         summary = str(outline_res.get("summary", ""))
-        written_layout = str(outline_res.get("layout", ""))
-        migration_failures = list(outline_res.get("migration_failures", [])) if migration else []
+        target_layout = str(outline_res.get("target_layout", outline_res.get("layout", "")))
+        migration_failures = list(outline_res.get("migration_failures", []))
         all_questions.extend(list(outline_res.get("questions", [])))
         all_proposals.extend(list(outline_res.get("proposals", [])))
         directives_applied = list(outline_res.get("directives_applied", []))
@@ -274,7 +296,9 @@ class SpecOutlineWorkflow:
         )
 
         if needs_human:
-            failures = list(migration_failures)
+            failures = _outline_check_failures(
+                {"layout": outline_res.get("written_layout", "")}, target_layout, migration_failures
+            )
             status = "needs_human"
         else:
             await emit_v2_notify(
@@ -293,7 +317,7 @@ class SpecOutlineWorkflow:
                 start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
                 retry_policy=SHORT_ACTIVITY_RETRY,
             )
-            failures = _outline_check_failures(check_res, written_layout, migration_failures)
+            failures = _outline_round_failures(check_res, target_layout, migration_failures)
             await emit_v2_notify(
                 workflow_id=wf_id,
                 project=params.project,
@@ -339,9 +363,8 @@ class SpecOutlineWorkflow:
                     **SPEC_PROVIDER_ACTIVITY_ARGS,
                 )
                 summary = str(fix_res.get("summary", summary))
-                fix_migration_failures = (
-                    list(fix_res.get("migration_failures", [])) if migration else []
-                )
+                fix_target_layout = str(fix_res.get("target_layout", target_layout))
+                fix_migration_failures = list(fix_res.get("migration_failures", []))
                 all_questions.extend(list(fix_res.get("questions", [])))
                 all_proposals.extend(list(fix_res.get("proposals", [])))
                 if fix_res.get("directives_applied"):
@@ -382,7 +405,11 @@ class SpecOutlineWorkflow:
                 )
 
                 if needs_human:
-                    failures = list(fix_migration_failures)
+                    # Old results without either field keep the first check's failures.
+                    if "migration_failures" in fix_res or "target_layout" in fix_res:
+                        failures = _outline_check_failures(
+                            {"layout": fix_res.get("written_layout", "")}, fix_target_layout, fix_migration_failures
+                        )
                     status = "needs_human"
                 else:
                     await emit_v2_notify(
@@ -402,9 +429,7 @@ class SpecOutlineWorkflow:
                         start_to_close_timeout=SHORT_ACTIVITY_TIMEOUT,
                         retry_policy=SHORT_ACTIVITY_RETRY,
                     )
-                    failures = _outline_check_failures(
-                        second_check, written_layout, fix_migration_failures
-                    )
+                    failures = _outline_round_failures(second_check, fix_target_layout, fix_migration_failures)
                     await emit_v2_notify(
                         workflow_id=wf_id,
                         project=params.project,

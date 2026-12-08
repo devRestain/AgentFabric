@@ -611,10 +611,8 @@ async def test_new_project_round1_flat_needs_human_keeps_round2_layered_and_allo
     # run layout_migration="layered" when confirmed outline_revise is supplied.
     unest = tmp_path / "unestablished-migrate"
     unest.mkdir()
-    harness.repo = project(unest, ["auth"], legacy=True)
+    harness.repo = project(unest, ["auth"], legacy=True, approval="")
     harness.project = harness.repo / "demo"
-    git(harness.repo, "rm", "-q", "demo/directions/D-2.md")
-    git(harness.repo, "commit", "-m", "drop outline_approve")
     direction(harness.repo, "D-1", "outline_revise", "confirmed")
     async with harness.worker():
         migrated = await harness.outline(3, directions=["D-1"], layout_migration="layered")
@@ -623,33 +621,78 @@ async def test_new_project_round1_flat_needs_human_keeps_round2_layered_and_allo
     assert specs.spec_layout(harness.project) == "layered"
 
 
+@pytest.mark.parametrize("first_needs_human", [False, True])
 @pytest.mark.parametrize("established_by", ["approve", "cycle"])
-async def test_established_flat_round_without_migration_ending_layered_fails_m5a(
-    harness, tmp_path, established_by
+async def test_established_flat_round_without_migration_keeps_target_on_followup(
+    harness, tmp_path, established_by, first_needs_human
 ):
     root = tmp_path / f"flat-{established_by}"
     root.mkdir()
-    harness.repo = project(root, ["auth"], legacy=(established_by == "approve"))
+    harness.repo = project(root, ["auth"], legacy=(established_by == "approve"),
+                           approval="D-2" if established_by == "approve" else "")
     harness.project = harness.repo / "demo"
     if established_by == "cycle":
         legacy_cycle(harness.repo, 1, "D-2")
-        git(harness.repo, "rm", "-q", "demo/directions/D-2.md")
-        git(harness.repo, "commit", "-m", "cycle-only established flat")
     direction(harness.repo, "D-3", "outline_revise", "confirmed")
     harness.providers.layered_despite_flat = True
+    harness.providers.outline_question = first_needs_human
     expected_layout = "legacy" if established_by == "approve" else "split"
+    drift = f"keeps the {expected_layout} layout without layout_migration"
+    async with harness.worker():
+        first = await harness.outline(directions=["D-3"])
+        assert first["status"] == ("needs_human" if first_needs_human else "check_failed")
+        assert any(drift in failure for failure in first["failures"])
+        assert specs.spec_layout(harness.project) == "layered"
+        assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
+        harness.providers.outline_question = False
+        # Leave the unauthorized (committed) spec tree in place for both Round 2 writes.
+        second = await harness.outline(2, directions=["D-3"])
+    assert second["status"] == "check_failed"
+    assert any(drift in failure for failure in second["failures"])
+    assert [call["node"] for call in harness.providers.calls] == (
+        ["outline", "outline", "outline-fix"] if first_needs_human
+        else ["outline", "outline-fix", "outline", "outline-fix"]
+    )
+    for call in harness.providers.calls:
+        assert LAYERED not in call["prompt"]
+        if call["node"] == "outline-fix":
+            assert drift in call["prompt"]
+    assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("layout", ["legacy", "split"])
+async def test_outline_rejects_valid_flat_layout_transition(harness, tmp_path, layout):
+    legacy = layout == "legacy"
+    root = tmp_path / "flat-transition"
+    root.mkdir()
+    harness.repo = project(root, ["auth"], legacy=legacy)
+    harness.project = harness.repo / "demo"
+    direction(harness.repo, "D-3", "outline_revise", "confirmed")
+    original = (harness.project / "spec/index.md").read_text(encoding="utf-8")
+
+    def hook(cwd: Path, node: str, prompt: str) -> None:
+        spec = cwd / "demo/spec"
+        if legacy:
+            intro, _, contract = original.partition("\n## 공유 계약")
+            put(spec, "index.md", intro + "\n[공유 계약](contracts.md)\n")
+            put(spec, "contracts.md", "# 공통 규칙\n\n## 공유 계약" + contract)
+        else:
+            (spec / "contracts.md").unlink(missing_ok=True)
+            put(spec, "index.md", original.replace("[공유 계약](contracts.md)\n", "")
+                + "\n## 공유 계약\n\n오류 형식을 통일합니다.\n")
+
+    harness.providers.outline_hook = hook
     async with harness.worker():
         result = await harness.outline(directions=["D-3"])
+        history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
+    assert specs.outline_check(harness.project) == []
+    assert specs.spec_layout(harness.project) == ("split" if legacy else "legacy")
     assert result["status"] == "check_failed"
-    assert any(
-        f"keeps the {expected_layout} layout without layout_migration" in failure
-        for failure in result["failures"]
-    )
-    # Both attempt 1 and outline-fix must receive the flat prompt, never layered.
-    assert len(harness.providers.calls) == 2
-    assert [LAYERED in call["prompt"] for call in harness.providers.calls] == [False, False]
-    assert f"keeps the {expected_layout} layout without layout_migration" in harness.providers.calls[1]["prompt"]
+    assert len(result["failures"]) == 1
+    assert f"keeps the {layout} layout without layout_migration" in result["failures"][0]
+    assert [call["node"] for call in harness.providers.calls] == ["outline", "outline-fix"]
     assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
+    await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)
 
 
 async def test_migration_round_fails_on_requirements_edit_and_recovers_from_baseline_copy(harness, tmp_path):
@@ -732,3 +775,49 @@ async def test_migration_round_surfaces_preservation_failure_on_needs_human(harn
     assert result["status"] == "needs_human"
     assert any("spec/features/auth/requirements.md: changed during layout migration" in f for f in result["failures"])
     assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("first_status,corrupt_first", [
+    ("needs_human", False), ("check_failed", True), ("needs_human", True),
+])
+async def test_migration_preservation_survives_failed_and_blocked_rounds(
+    harness, tmp_path, first_status, corrupt_first
+):
+    legacy_with_revision(harness, tmp_path / "migration-followup", ["auth"])
+    harness.providers.outline_question = first_status == "needs_human"
+    req = harness.project / "spec/features/auth/requirements.md"
+    original = (harness.project / "spec/features/auth.md").read_bytes()
+    damage = original + "\n손상된 요구사항\n".encode()
+    drift = "spec/features/auth/requirements.md: changed during layout migration"
+    rule = '\n### 1. 오류 규칙\n공통 오류 규칙입니다.\n```toml spec-graph\nid = "RULE-err"\n```\n'
+    index = harness.project / "spec/index.md"
+    index.write_text(index.read_text(encoding="utf-8") + rule, encoding="utf-8")
+    commit(harness.repo, "demo/spec/index.md")
+
+    def corrupt(cwd: Path, node: str, prompt: str) -> None:
+        req.write_bytes(damage)
+
+    def corrupt_in_followup(cwd: Path, node: str, prompt: str) -> None:
+        corrupt(cwd, node, prompt)
+        put(harness.project, "spec/contracts/index.md", "# 공유 계약\n\n## 공유 계약\n\n[오류 규칙](errors.md)\n")
+        put(harness.project, "spec/contracts/errors.md", "# 오류 규칙\n" + rule)
+
+    harness.providers.outline_hook = corrupt if corrupt_first else None
+    async with harness.worker():
+        first = await harness.outline(directions=["D-3"], layout_migration="layered")
+        assert first["status"] == first_status
+        assert any(drift in failure for failure in first["failures"]) == corrupt_first
+        assert req.read_bytes() == (damage if corrupt_first else original)
+        harness.providers.outline_question = False
+        harness.providers.outline_hook = None if corrupt_first else corrupt_in_followup
+        second = await harness.outline(2, directions=["D-3"])
+        history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-2").fetch_history()
+    assert second["status"] == "check_failed" and "layout_migration" not in second
+    assert any(drift in failure for failure in second["failures"])
+    assert drift in harness.providers.calls[-1]["prompt"]
+    assert first["layout_migration"]["commit"][:12] in harness.providers.calls[-1]["prompt"]
+    if not corrupt_first:
+        assert any("spec/contracts/index.md: toml spec-graph blocks changed" in f for f in second["failures"])
+        assert any("spec/contracts/errors.md: must not contain toml spec-graph" in f for f in second["failures"])
+    assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
+    await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)

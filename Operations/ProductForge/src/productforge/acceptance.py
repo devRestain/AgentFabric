@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 import re
 import subprocess
@@ -9,7 +10,7 @@ from typing import TypedDict
 
 from productforge.config import validate_project_id
 from productforge.specs import (
-    _INLINE_CODE, _DEFINITION, _definitions, _link_targets, _markdown, _resolve_link,
+    _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
     feature_requirements_path, parse_feature_map_text, spec_layout_from_names,
 )
 
@@ -17,6 +18,9 @@ _ID = r"[1-9][0-9]*"
 _REQ = re.compile(rf"## (REQ-({_ID})): (\S.*)")
 _AC = re.compile(rf"- (AC-({_ID})-({_ID})): (\S.*)")
 _VERIFY = re.compile(r" {2,}- Verify: (.*)")
+_REF_LABEL = re.compile(r"\[([^\[\]]+)\]")
+# A backslash escape or a code span, whichever starts first (no escapes inside code).
+_LITERAL = re.compile(r"\\[!-/:-@\[-`{-~]|" + _INLINE_CODE.pattern)
 
 
 class Criterion(TypedDict):
@@ -126,16 +130,97 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     return criteria
 
 
+def _label(text: str) -> str:
+    """Matching form of a reference label: case folded, Markdown whitespace collapsed."""
+    return re.sub(r"[ \t\r\n]+", " ", text).strip(" ").casefold()
+
+
+def _paragraphs(visible: list[tuple[int, str]]) -> list[str]:
+    """Join adjacent non-blank lines, since a link label may wrap."""
+    blocks: list[str] = []
+    previous = None
+    for number, line in visible:
+        if not line.strip():
+            continue
+        if previous == number - 1:
+            blocks[-1] += "\n" + line
+        else:
+            blocks.append(line)
+        previous = number
+    return blocks
+
+
+def _reference_labels(text: str, defined: Collection[str]) -> set[str]:
+    """Reference link labels used by one Markdown paragraph outside inline code."""
+    masked = _LITERAL.sub(lambda literal: "c" * len(literal[0]), text)
+    used: set[str] = set()
+    stack: list[tuple[int, bool, bool]] = []  # (open_index, is_image, active)
+
+    def deactivate_links() -> None:
+        stack[:] = [(pos, img, act and img) for pos, img, act in stack]
+
+    def record(name: str, is_image: bool) -> bool:
+        label = _label(name)
+        if label not in defined:
+            return False
+        used.add(label)
+        if not is_image:
+            deactivate_links()
+        return True
+
+    index = 0
+    while index < len(masked):
+        char = masked[index]
+        if char == "[":
+            stack.append((index, index > 0 and masked[index - 1] == "!", True))
+            index += 1
+            continue
+        if char != "]":
+            index += 1
+            continue
+        inline = _INLINE_LINK.match(masked, index)
+        if not stack:
+            index = inline.end() if inline else index + 1
+            continue
+        open_pos, is_image, active = stack.pop()
+        if inline:
+            if active and not is_image:
+                deactivate_links()
+            index = inline.end()
+            continue
+        if not active:
+            index += 1
+            continue
+        if masked.startswith("[]", index + 1):
+            record(text[open_pos + 1:index], is_image)
+            index += 3
+            continue
+        following = _REF_LABEL.match(masked, index + 1)
+        if following:
+            if record(text[following.start(1):following.end(1)], is_image):
+                index = following.end()
+            else:
+                index += 1
+            continue
+        record(text[open_pos + 1:index], is_image)
+        index += 1
+    return used
+
+
 def _section_targets(section: str, document: list[str]) -> list[str]:
     """Link targets of a chunk, including the reference definitions it uses.
 
     Definitions may sit anywhere in the document, so one counts only when the
     chunk names its label, not merely because it falls inside the chunk.
     """
-    visible = [item for item in _markdown(section.splitlines())[0] if not _DEFINITION.fullmatch(item[1])]
-    used = {label.lower() for _, line in visible
-            for label in re.findall(r"\[([^\[\]]+)\]", _INLINE_CODE.sub("code", line))}
-    definitions = [(0, line) for label, line in _definitions(document).items() if label in used]
+    visible = [item for item in _markdown(section.splitlines())[0]
+               if not _DEFINITION.fullmatch(_INLINE_CODE.sub("code", item[1]))]
+    defined: dict[str, str] = {}
+    for label, line in _definitions(document).items():
+        defined.setdefault(_label(label), line)  # the first definition wins
+    used = ({label for block in _paragraphs(visible) for label in _reference_labels(block, defined)}
+            if defined else set())
+    definitions = [(0, line) for label, line in defined.items() if label in used]
     return [target for _, target in _link_targets(visible + definitions)]
 
 
