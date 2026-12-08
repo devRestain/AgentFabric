@@ -41,10 +41,13 @@ workflow wake panes, and reporting verified state.
   worker runs in a fresh interactive pane with only the skills its role binds;
   never change an assignment or skill binding yourself.
   - Outline & Detail writer (`spec_draft_full`): Antigravity, Gemini 4 Neon xhigh
-    (Outline writes/revises `spec/index.md`, `spec/contracts.md` or the legacy
-    index section, `spec/ontology.md`, REQ bands and skeletons — touching only
-    planned text when scoped; Detail works only on in-scope features, applying
-    only planned edits and intended carried findings/requirements)
+    (Outline writes/revises `spec/index.md`, layered `spec/map.md`,
+    `spec/choices.md`, `spec/contracts/`, `spec/background/`, and
+    `spec/features/<fid>/` or legacy/split `spec/contracts.md`, index
+    sections, and `spec/features/<fid>.md`, plus `spec/ontology.md` and REQ
+    bands — touching only planned text when scoped; Detail works only on
+    in-scope features — `spec/features/<fid>/` or `spec/features/<fid>.md` —
+    applying only planned edits and intended carried findings/requirements)
   - Feature fixer (`spec_feature_fixer`): pi, GPT-6.2 Sol high (handles only
     open/supported findings within scope; no separate full issue hunt in scoped
     cycles; `micro` skips `find_fix`)

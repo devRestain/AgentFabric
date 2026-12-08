@@ -127,8 +127,10 @@ plain words and link down. **Never copy the same fact into two layers.**
   one sentence per rule:
   `- **<규칙 이름>**: <규칙 한 문장>. 소유: <fid>. 관련: <fid>, <fid>.`
   With absolute words ("모든", "항상", "절대", "만"), state the exception or say
-  the owner feature defines it. Put a rule's concrete conditions, formats and
-  examples in `contracts/<name>.md` and link it.
+  the owner feature defines it. Keep every `RULE` `###` heading together with
+  its `toml spec-graph` block in `contracts/index.md`; only prose without
+  `spec-graph` blocks may move into `contracts/<name>.md` and be linked from
+  `contracts/index.md`.
 - **`ontology.md`:** only terms used by several features or liable to misreading,
   one sentence each.
 - **`background/<name>.md`:** source documents, baseline commits, evidence
@@ -141,20 +143,28 @@ plain words and link down. **Never copy the same fact into two layers.**
 - **`map.md`:** the feature map table only, plus at most one sentence of
   explanation.
 - **`features/<fid>/requirements.md`:** `## REQ-<n>: <제목>` with `- AC-<n>-<m>:`
-  and `  - Verify:` lines. Each AC states one observable behavior. When an AC
-  needs a value, format, path, list or source citation, keep the AC short and
-  link the `details/` document that holds it.
+  and `  - Verify:` lines. Each AC states one observable behavior; Detail keeps
+  an AC short and links `details/` when concrete facts are needed. Outline
+  **never** moves text out of `requirements.md` and **never** creates
+  `details/`.
 - New or not-yet-detailed features: one intent line under each REQ, no AC
   bullets yet, preferably at most 8 REQs.
-- Never shrink, summarize or delete existing AC/Verify. Moving text between
-  layers keeps it byte-identical or strictly more precise; it never drops a
-  condition or exception.
+- Never shrink, summarize or delete existing AC/Verify. Outline's "moving
+  existing text" covers **only** `index.md`, `contracts/` and `background/`,
+  keeping moved text byte-identical or strictly more precise and never dropping
+  a condition or exception.
 
-### E. L4 details (written by Detail; Outline creates them only when moving existing text)
+### E. L4 details (written by Detail; Outline never creates `details/`)
 
-- One topic per document, named by topic (`details/<name>.md`): concrete values,
-  formats, file paths, commits, source evidence and their provenance. Precise
-  and complete beats short here.
+- Outline never creates `features/<fid>/details/<name>.md` and never moves text
+  out of `requirements.md` (splitting existing requirement text into `details/`
+  is Detail's job under an owner-confirmed `adjust`). Outline's "moving
+  existing text" creates only `background/<name>.md` or `contracts/<name>.md`
+  from `index.md` or `contracts/`.
+- One topic per document, named by topic (`details/<name>.md` for Detail, or
+  `contracts/<name>.md` / deeper `background/<name>.md` for Outline): concrete
+  values, formats, file paths, commits, source evidence and their provenance.
+  Precise and complete beats short here.
 
 ### F. Leave implementation facts to Detail
 
@@ -185,12 +195,16 @@ moves and do not edit REQ/AC/Verify text or `toml spec-graph` blocks. Your job:
    scope lists) into `background/<name>.md` documents with friendly titles, and
    link them from L1. Drop nothing.
 2. Replace every placeholder `features/<fid>/index.md` with a real L2 overview
-   (rule C), written from that feature's `requirements.md`. Do not move text out
-   of `requirements.md`; splitting existing requirement text into `details/`
-   happens only later, under an owner-confirmed `adjust` direction.
-3. Keep `contracts/index.md` sections, numbers and titles. You may move long
-   rule bodies into `contracts/<name>.md` (verbatim) and leave the one-sentence
-   rule plus a link in place.
+   (rule C), written from that feature's `requirements.md`. Outline never moves
+   text out of `requirements.md` and never creates `details/`; splitting
+   existing requirement text into `details/` happens only later, under an
+   owner-confirmed `adjust` direction.
+3. Keep `contracts/index.md` sections, numbers, titles, and every `RULE` `###`
+   heading together with its `toml spec-graph` block (do not move `RULE-…`
+   headings or `toml spec-graph` blocks out of `contracts/index.md`). You may
+   move only long rule prose without `spec-graph` blocks into
+   `contracts/<name>.md` (verbatim) and leave the one-sentence summary plus a
+   link in place.
 4. Report every created `background/` and `contracts/` detail file in `files`.
 
 ### Legacy and split layouts (when not migrated)
@@ -198,9 +212,16 @@ moves and do not edit REQ/AC/Verify text or `toml spec-graph` blocks. Your job:
 Existing `legacy` (single `index.md` with `## 공유 계약`, `## 기능 지도` and
 `## 설계 선택`; flat `features/<fid>.md`) and `split` (`contracts.md` with
 `## 공유 계약`; `index.md` with `## 기능 지도` and `## 설계 선택`; flat
-`features/<fid>.md`) keep their layout unless `layout_migration` ran. Keep
-rules B–F for new or revised text, preserve untouched legacy sections, and
-never shrink or delete existing AC/Verify.
+`features/<fid>.md`) keep their layout unless `layout_migration` ran. The old
+route of moving `## 공유 계약` to `spec/contracts.md` is retired: never create
+`spec/contracts.md` in a `legacy` project and never hand-migrate a flat project
+to `layered`. If a directive asks for layout migration when `layout_migration`
+did not run, return `needs_human` with a blocking question.
+
+Flat layouts follow the task prompt's existing flat rules plus **only** the
+sentence-style guidance of rule B for new or revised overview prose (do not
+apply rule B's L1 structure, forbidden list or length target). Preserve
+untouched legacy sections, and never shrink or delete existing AC/Verify.
 
 Read target behavior only from the pinned paths if supplied and report used
 repository-relative paths in `sources`, grouped by feature.

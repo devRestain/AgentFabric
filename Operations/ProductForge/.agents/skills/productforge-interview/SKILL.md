@@ -141,7 +141,10 @@ a detail-level `adjust` direction.
    (mechanical move followed by writer L1/L2 rewrite) and, after
    `outline_approve`, a **full verification cycle** because every feature's
    verification basis changes. Splitting existing requirement text into
-   `details/` is a later, separate `adjust` direction that the owner confirms.
+   `details/` is a later, separate `adjust` direction that the owner confirms,
+   run as an explicitly authorized unscoped `SpecCycleWorkflow` with
+   `features: [<named features>]` (`scope` omitted), noticed clearly — never
+   as `micro` or `focused`.
    (The `knowledgeos` project migration is the owner's planned test run of this
    route; never claim it has run.)
 2. Allocate `N` with `productforge.specs next "$PW/$PROJECT" D` and write
@@ -207,7 +210,10 @@ Rules:
      execution.
    - `adjust` (`queued`) → propose bounded `SpecCycleWorkflow`
      (`productforge-spec`: `micro` or `focused` with `features: []`, never
-     widening without owner approval).
+     widening without owner approval), or — for a layer-separation `adjust`
+     moving existing requirement text into `details/` — propose an explicitly
+     authorized unscoped `SpecCycleWorkflow` with `features: [<named features>]`
+     (`scope` omitted), noticed clearly (never `micro` or `focused`).
 
 ## 4. Blocking-question interview (`INTERVIEW` → `questions/Q-<n>.md` + `decisions/ADR-<n>.md`)
 

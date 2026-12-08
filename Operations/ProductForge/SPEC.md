@@ -23,7 +23,7 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 | Role | Executor | Revision 2 responsibility |
 |---|---|---|
 | Manager | Hermes profile `blacksmith`, GPT-6.2 Sol high (unchanged model) | Owner's adapter and router. Holds every owner conversation (optional intake, outline review, adjustments, blocking-question interviews, park/resume). Plans runs from latest recorded findings, owner request and exact spec state (tiny proposal shown once, no repeat if the owner already explicitly approved that exact execution; carries System 1 level confirmation jointly when on an approved spec; reports excluded unrelated findings without a parallel ledger). Commits owner records before pinning `base_commit` and verifying no intervening spec change; retains `workflow-input.json` for that run; never widens or silently falls back; independently verifies scope with Git. Writes only records of the owner's words (`brief.md`, directions, question answers/ADRs). Never writes spec text, product code or approvals; never runs loops. |
-| Outline writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes or revises the shared outline documents (`index.md`, `map.md`, `choices.md`, `contracts/**`, `background/**`, `ontology.md`) and feature overviews/skeletons (plus `details/`/`contracts/<name>.md` only when moving existing text). Under a scoped plan, touches only the planned text; full structure changes and `layout_migration: "layered"` require explicit owner authorization and clear notice. |
+| Outline writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes or revises the shared outline documents (`index.md`, `map.md`, `choices.md`, `contracts/**`, `background/**`, `ontology.md`) and feature overviews/skeletons (plus `contracts/<name>.md` or `background/<name>.md` only when moving existing shared text; Outline never moves text out of `requirements.md` and never creates `details/`). Under a scoped plan, touches only the planned text; full structure changes and `layout_migration: "layered"` require explicit owner authorization and clear notice. |
 | Detail writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes detail for one feature in its child workflow. Under `focused` or outline-approval follow-up scope, applies only planned edits and carried findings/requirements intended by the approved scope; in `micro` mode, applies only the targeted single-feature edit. |
 | Feature fixer (`spec_feature_fixer`) | pi, GPT-6.2 Sol high | Fixes only supported/open findings within scope (no separate full issue hunt in scoped cycles; `micro` skips `find_fix`). In the explicitly authorized old full workflow, finds issues once and fixes supported ones, then handles open review findings. |
 | Feature reviewer (`spec_issue_review`) | Claude Code, Sonnet 5.5 high | Independently judges a feature snapshot without editing it; a failed review within budget routes to the fixer. |
@@ -162,7 +162,7 @@ confirmation (which the tiny scope proposal may carry jointly; never bypass Syst
 | Level | When | Path |
 |---|---|---|
 | No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: BUILD from approved `Specs@<sha>` citing the ACs (single-task `build_segment`, `max_parallel: 1`). |
-| Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run one bounded `SpecCycleWorkflow` (`§5`): `"micro"` (single feature, skips Outline and `find_fix`, edit + targeted independent review + structural checks) or `"focused"` (`edits` + `verify`, including verify-only, no out-of-scope loops, no separate full issue hunt). |
+| Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run one bounded `SpecCycleWorkflow` (`§5`): `"micro"` (single feature, skips Outline and `find_fix`, edit + targeted independent review + structural checks) or `"focused"` (`edits` + `verify`, including verify-only, no out-of-scope loops, no separate full issue hunt); except a layer-separation `adjust` (moving existing requirement text into `details/`), which never runs as `micro` or `focused` and instead runs as an explicitly authorized unscoped `SpecCycleWorkflow` with `features: [<named features>]` (`scope` omitted), noticed clearly. |
 | Outline-level (former lane 3) | New features, structural additions/redesign, layered layout migration, changes to shared contracts (`spec/contracts/**`, split `spec/contracts.md`, or the legacy index section), `spec/map.md`, `spec/choices.md`, `spec/background/**`, ontology or REQ bands | Record `outline_revise` and run `SpecOutlineWorkflow` touching only planned text (or explicitly authorized full mode for structural additions/full changes/migration, noticed clearly), human outline review, then `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (except first Detail of a new/undetailed project or post-migration full verification cycle, which use full mode if explicitly authorized). |
 
 System 1 (`python -m productforge.lanes`, Jev `jev-1.14.0`) answers typed Noul questions over only
@@ -208,7 +208,8 @@ Vaults/Specs/
   flat `features/<fid>.md`, or `## 기능 지도`/`## 공유 계약` left in `index.md`). Keep existing
   `legacy`/`split` projects as-is by default; migrate only on an owner-confirmed `outline_revise`
   that explicitly asks for layered layout migration (full-mode Outline with
-  `layout_migration: "layered"`).
+  `layout_migration: "layered"`). The old move-to-`spec/contracts.md` migration route is retired;
+  a directive asking for migration without `layout_migration` returns `needs_human`.
 - **4 reading layers & editorial targets (never mechanical gates):**
   - **L1 (`spec/index.md`, ~2,000–4,000 Korean chars):** owner's ~3-minute overview linking to
     `map.md`, `choices.md`, `ontology.md`, `contracts/index.md`, every `features/<fid>/index.md`,
@@ -228,15 +229,18 @@ Vaults/Specs/
   - **Shared (Outline-owned):** `index.md`, `map.md`, `choices.md`, `ontology.md`, `contracts/**`,
     and `background/**` in `layered` (or feature map, REQ bands, `ontology.md`, and shared
     contracts in `legacy`/`split`). Outline also writes/revises feature skeletons
-    (`features/<fid>/index.md`, `requirements.md`) and creates L4 `details/`/`contracts/<name>.md`/
-    `background/<name>.md` only when moving existing text. Under `scope`, Outline edits only planned
+    (`features/<fid>/index.md`, `requirements.md`) and creates `contracts/<name>.md` or
+    `background/<name>.md` only when moving existing shared text (Outline never moves text out of
+    `requirements.md` and never creates `details/`). Under `scope`, Outline edits only planned
     existing files.
   - **Feature (`spec/features/<fid>/` in `layered`, `spec/features/<fid>.md` in `legacy`/`split`):**
     Detail and `find_fix`/GPT writers may create (including `details/<name>.md`), edit, rename, or
     delete files only inside their assigned feature directory/file. New or rewritten text puts
     concrete facts in `details/`; existing text moves from `requirements.md` into `details/` only
     under an applied `adjust` directive asking for layer separation (never automatically, also not
-    after a migration). Reviewers stay read-only and report layer and L1/L2 readability issues only
+    after a migration), dispatched as an explicitly authorized unscoped `SpecCycleWorkflow` with
+    `features: [<named features>]` (`scope` omitted), noticed clearly — never as `micro` or
+    `focused`. Reviewers stay read-only and report layer and L1/L2 readability issues only
     as non-blocking notes on text changed in the run; needed shared changes go to Outline
     (`outline_proposals`).
 - **Outline check rules (`layered`):** allowed paths are strictly the `layered` patterns above
@@ -265,7 +269,9 @@ its display label, not part of the definition. `is_a`, `distinct_from` and `deri
 other `TERM-…` IDs as descriptive domain edges; they do not assert a verification dependency.
 For a shared rule, the same kind of block in a `###` under `## 공유 계약` (`contracts/index.md`
 in `layered`, `contracts.md` in `split`, or `index.md` in `legacy`) declares `id = "RULE-…"`. Put
-normative prose in the subsection body. Keep the old surrounding text and add IDs only as needed;
+normative prose in the subsection body; in `layered`, keep every `RULE` `###` heading together
+with its `toml spec-graph` block in `contracts/index.md` (only prose without `spec-graph` blocks
+may move to `contracts/<name>.md`). Keep the old surrounding text and add IDs only as needed;
 Ontology and shared contract ownership remain with Outline. In `layered`, changes to
 `contracts/<name>.md`, `background/*.md`, `map.md`, or `choices.md` count as shared/auxiliary
 changes that make dependent results `unknown` (just as unstructured shared files do), while any
@@ -415,9 +421,11 @@ optional `scope` object controlling exact edit and verification boundaries (leav
   (`spec_macro_review`). The mechanical gate still runs when review is skipped; those results
   stay draft. Never expand
   scope or silently fall back to full mode on failures or continuation, and independently verify
-  actual changed paths and hunks with Git against `base_commit`. Run the old full workflow
-  (omitting `scope`) **only** for the first outline/first Detail of a new/undetailed project or
-  structural additions/full structure changes with explicit owner authorization and clear notice.
+  actual changed paths and hunks with Git against `base_commit`. Run the unscoped workflow
+  (omitting `scope`) **only** with explicit owner authorization and clear notice: for the first
+  outline/first Detail of a new/undetailed project, structural additions/full structure changes,
+  `layout_migration: "layered"` and its post-migration full verification cycle, or a
+  layer-separation `adjust` with `features: [<named features>]` (never as `micro` or `focused`).
 
 ### SpecOutlineWorkflow
 
@@ -441,11 +449,15 @@ optional `scope` object controlling exact edit and verification boundaries (leav
      `toml spec-graph` blocks byte-identical, and validates the layered `outline_check` in memory
      before writing. The writer then receives the migration prompt (rewriting `index.md` to L1,
      moving machine facts into `background/<name>.md`, replacing placeholder feature overviews, and
-     optionally splitting long contract rules into `contracts/<name>.md` verbatim). Because every
+     optionally splitting long contract prose without `spec-graph` blocks into
+     `contracts/<name>.md` verbatim while keeping every `RULE` `###` heading and its
+     `toml spec-graph` block in `contracts/index.md`). Because every
      feature's verification basis changes, follow `outline_approve` with a full verification cycle:
      the full-mode `SpecCycleWorkflow` verifies every feature and runs Detail only for its usual
      Detail scope (carried findings, answered questions, AC gaps, queued `adjust`). Separating
-     existing requirement text into `details/` is a later owner-confirmed `adjust`.
+     existing requirement text into `details/` is a later owner-confirmed `adjust`, run as an
+     explicitly authorized unscoped `SpecCycleWorkflow` with `features: [<named features>]`
+     (`scope` omitted), noticed clearly — never as `micro` or `focused`.
    - **Layered writing criteria (editorial, not machine limits):** place each fact in the lowest
      layer (L1–L4) that needs it, summarize and link down, and never duplicate facts across layers.
      Write L1 (`index.md`, last, ~2,000–4,000 Korean chars) and L2 (`features/<fid>/index.md`,
@@ -455,11 +467,14 @@ optional `scope` object controlling exact edit and verification boundaries (leav
      (L3) as the machine contract (new/undetailed REQs use one intent line without bullets; never
      shrink, summarize or delete existing `AC`/`Verify`), write each shared rule in one sentence with
      owner and related features (stating exceptions or deferring to the owner), leave implementation
-     facts and L4 `details/` creation to Detail (Outline creates `details/`, `contracts/<name>.md`,
-     or `background/<name>.md` only when moving existing text), and self-check L1–L4 before
+     facts and L4 `details/` creation to Detail (Outline never moves text out of `requirements.md`
+     and never creates `details/`; Outline's moving of existing text covers only `index.md`,
+     `contracts/`, and `background/`), and self-check L1–L4 before
      reporting. See `pf-spec-author` for the full rules, targets, Korean examples, and migration
      instructions. Existing `legacy`/`split` projects without `layout_migration` keep their layout
-     and existing prompts (plus layer-aware readability rules on new/revised text).
+     and existing flat rules plus sentence-style readability guidance on new/revised text (the old
+     move-to-`spec/contracts.md` route is retired; a directive asking for migration without
+     `layout_migration` returns `needs_human`).
 2. `commit_spec` + `outline_check` (mechanical, no model review): verify the `layered`, `split`, or
    `legacy` structure (§4), links, feature IDs, REQ bands, and single REQ ownership.
    On check failure, the writer gets one corrective write with the failures and the check runs
@@ -488,13 +503,15 @@ One workflow per cycle on `<project>`:
      `scope.edits` (in `micro`, single existing feature, skipping Outline and `find_fix`).
      `scope.verify` includes edited targets plus read-only dependent features (`focused` verify-only
      with `edits: []` is valid). Out-of-scope features run **no feature loops**.
-   - **Explicitly authorized full/legacy workflow (`scope` omitted):** only when explicitly
-     authorized (first Detail of a new/undetailed project, structural additions, or full structure
-     changes, noticed clearly) — if no cycle has completed Detail, include all features; otherwise
-     include features named by carried findings, answered carry-source questions or their accepted
-     ADRs (map by REQ band; record unmappable answers), AC/Verify gaps (secondary), and every
-     feature when an `adjust` is queued. Empty scope means no Detail pane; there is no Detail on
-     the integration branch.
+   - **Explicitly authorized unscoped/full workflow (`scope` omitted):** only when explicitly
+     authorized and noticed clearly (first Detail of a new/undetailed project, structural additions,
+     full structure changes, post-migration full verification cycle, or a layer-separation `adjust`
+     with `features: [<named features>]` — never as `micro` or `focused`) — if no cycle has
+     completed Detail, include all features; otherwise include features named by carried findings,
+     answered carry-source questions or their accepted ADRs (map by REQ band; record unmappable
+     answers), AC/Verify gaps (secondary), and every feature when an `adjust` is queued (or only
+     the named `features` when `features: [<named features>]` is passed for layer separation).
+     Empty scope means no Detail pane; there is no Detail on the integration branch.
    - **Verify:** in a scoped run use exactly `scope.verify`. For other features, reuse passing
      merged evidence across approvals only if the REQ band and hash basis still match. If shared
      text changed, the plan must identify impacted features; verify reuse against the prior shared

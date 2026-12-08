@@ -129,7 +129,7 @@
   },
   "roles": {
     "spec_draft_full": {
-      "description": "Writes the outline (spec/index.md, shared contracts in spec/contracts.md or the legacy index section, spec/ontology.md, REQ bands and feature skeletons) or details one isolated feature.",
+      "description": "Writes the outline (spec/index.md, layered spec/map.md, spec/choices.md, spec/contracts/, spec/background/, and spec/features/<fid>/ or legacy/split spec/contracts.md, index sections, and spec/features/<fid>.md, plus spec/ontology.md and REQ bands) or details one isolated feature.",
       "executors": [
         "antigravity:neon:xhigh"
       ],
