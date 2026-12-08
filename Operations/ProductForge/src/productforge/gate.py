@@ -243,7 +243,10 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             _check_specs(files, failures)
             failures.extend(specs._outline_failures(files))
             try:
-                index = specs._parse_index_text(dict(files)["index.md"].decode("utf-8"))
+                contents = dict(files)
+                layout = specs.spec_layout_from_names(contents)
+                index = specs.parse_feature_map_text(
+                    contents[specs.feature_map_path(layout)].decode("utf-8"), layout)
                 features = [feature["id"] for feature in index["features"]]
             except (KeyError, ValueError):
                 pass  # already reported by the structure checks

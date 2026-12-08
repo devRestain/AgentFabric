@@ -8,6 +8,7 @@ import unittest
 
 from productforge.gate import check_v2, spec_digest
 from test_specs import CONTRACT_LINK, CONTRACTS, ONTOLOGY, make_project, question, replace, write
+from test_specs_layered import make_layered
 
 
 VALID_SPEC = """# Example
@@ -429,6 +430,30 @@ class GateV2Tests(unittest.TestCase):
         result = check_v2(self.root / "linked", integrated=None, feature_results={},
                           open_high_issues=0, outline_approved=True)
         self.assertTrue(any("symbolic link" in failure for failure in result["failures"]))
+
+
+class GateLayeredTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.project = make_layered(Path(self.temporary.name))
+
+    def run_gate(self, **results):
+        return check_v2(self.project, open_high_issues=0, outline_approved=True,
+                        integrated={"verdict": "pass", "digest": spec_digest(self.project)},
+                        feature_results={"search": "pass", "save-note": "pass", **results})
+
+    def test_features_come_from_the_map(self):
+        self.assertEqual(self.run_gate(), {"ready": True, "failures": [], "digest": spec_digest(self.project)})
+        self.assertEqual(self.run_gate(search="conflict")["failures"], ["feature search: not passed (conflict)"])
+
+    def test_digest_covers_every_spec_file_and_grammar_applies_to_details(self):
+        before = spec_digest(self.project)
+        write(self.project, "spec/features/search/details/order.md", "# 순서\n\n- AC-100-9: 숨은 기준\n")
+        self.assertNotEqual(spec_digest(self.project), before)
+        failures = self.run_gate()["failures"]
+        self.assertTrue(any("details/order.md:3: AC-100-9 has no matching parent REQ" in item
+                            for item in failures), failures)
 
 
 if __name__ == "__main__":
