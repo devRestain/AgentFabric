@@ -1231,6 +1231,34 @@ async def test_layer_prompt_sections_appear_only_for_layered_features(
 
 
 @pytest.mark.asyncio
+async def test_only_layered_improvement_detail_lets_an_adjust_directive_separate_layers(
+    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
+) -> None:
+    layered_repo, flat_repo = make_layered_repo(tmp_path / "l"), make_repo(tmp_path / "f")
+    root = tmp_path / "root"
+    heading = "### Separating layers (only when an owner adjustment asks)"
+    for label, repo, first, present in (
+        ("improve", layered_repo, False, True),
+        ("first", layered_repo, True, False),
+        ("flat", flat_repo, False, False),
+    ):
+        state = make_state(repo, workflow_id=f"wf-sep-{label}", run_detail=True, first_detail=first,
+                           adjustments=["D-3"])
+        hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
+                         on_send=responder(root, state, "detail", detail_result()))
+        await nodes.run_feature_detail(state, hc=hc, root=root)
+        prompt = prompt_of(root, state, "detail", 1)
+        assert (heading in prompt) is present, label
+        if present:
+            # The general ban stays; the exception follows it and is conditional on the directive.
+            assert prompt.index("Do NOT re-inspect, re-structure") < prompt.index(heading)
+            for expected in ("is NOT a\nforbidden re-structure", "verbatim or make it more precise",
+                             "never drop a condition, exception or source", "from the AC or REQ",
+                             "Without such a directive the rule above stands"):
+                assert expected in prompt, expected
+
+
+@pytest.mark.asyncio
 async def test_layered_review_diff_pin_and_tamper_check_cover_every_feature_file(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
@@ -1417,6 +1445,7 @@ async def test_layered_scoped_run_changes_only_admitted_lines_of_existing_files(
     assert f"`spec/features/{FID}/<name>` is `work/<name>`" in prompt
     assert "Create, rename and delete NO file" in prompt and "Move nothing between files" in prompt
     assert "ONLY as `work/details/<name>.md`" not in prompt and "Move concrete" not in prompt
+    assert "Separating layers" not in prompt
 
     admitted = {**TREE, "details/limits.md": "# 한도\n\n최대 30개.\n"}
     rejected = {

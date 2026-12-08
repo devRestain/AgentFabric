@@ -730,6 +730,19 @@ Your feature is a directory: `index.md` (L2 overview for the owner), `requiremen
   leave that file unchanged and say so in `"summary"`.
 """
 
+# Improvement Detail only: existing text changes layer when the owner asks, never on its own.
+_LAYER_SEPARATION_RULE = """
+
+### Separating layers (only when an owner adjustment asks)
+When a queued owner adjustment (`adjust` direction) that you apply asks to separate layers
+(L3/L4), moving text from `requirements.md` into `details/<name>.md` is allowed and is NOT a
+forbidden re-structure, within what that directive covers:
+- move the text verbatim or make it more precise; never drop a condition, exception or source;
+- link each `details/` file from the AC or REQ the text came from;
+- keep every `REQ-<n>` and `AC-<n>-<m>` with its `Verify:` in `requirements.md`.
+Without such a directive the rule above stands: move no existing text into `details/`; the layer
+rules apply only to the text you write or change for the listed work."""
+
 _LAYERED_REVIEW_LINE = (
     "In layered features, check that AC text stays one behavior per AC with concrete facts in "
     "`details/`, and that `index.md` matches the requirements; readability of L1/L2 is advisory: "
@@ -897,6 +910,8 @@ Accepted decisions of this feature (apply the ones the {current} {"do" if ctx.la
 {secondary}
 
 Do NOT re-inspect, re-structure or rewrite anything that is not listed above."""
+        if ctx.layered:
+            task += _LAYER_SEPARATION_RULE
     decisions_block = (
         ""
         if not state.get("first_detail")
