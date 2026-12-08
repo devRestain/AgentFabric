@@ -9,6 +9,7 @@ import json
 import re
 import stat
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from temporalio import activity
@@ -1140,6 +1141,65 @@ async def _latest_migration_commit(
         if await _migration_commit_files(worktree, project, sha):
             return sha
     return ""
+
+
+async def _spec_tree_at(worktree: Path, project: str, commit: str) -> dict[str, tuple[str, str]]:
+    """Spec-relative paths mapped to Git mode and object ID, including directories."""
+    prefix = f"{project}/spec/"
+    code, raw, err = await _run_git(worktree, "ls-tree", "-r", "-t", "-z", commit, "--", prefix)
+    if code:
+        raise RuntimeError(f"git ls-tree {commit} failed in {worktree}: {_decode(err)}")
+    tree = {}
+    for entry in filter(None, raw.split(b"\0")):
+        info, name = entry.split(b"\t", 1)
+        path = name.decode("utf-8", errors="surrogateescape")
+        if path.startswith(prefix):
+            mode, _, oid = info.decode("ascii").split()
+            tree[path[len(prefix):]] = mode, oid
+    return tree
+
+
+async def _migration_reproduces_tree(
+    worktree: Path, project: str, parent: str, migrated: str, migrated_tree: dict[str, tuple[str, str]],
+) -> bool:
+    """Re-run the migration on Git blobs, not the checkout or an attributed archive."""
+    before = await _spec_tree_at(worktree, project, parent)
+    regular_modes = {"100644", "100755"}
+    with TemporaryDirectory(prefix="pf-migration-") as tmp:
+        project_dir = Path(tmp)
+        spec_dir = project_dir / "spec"
+        for name, (mode, _) in before.items():
+            if any(part in ("", ".", "..") for part in name.split("/")):
+                return False
+            path = spec_dir / name
+            if mode == "040000":
+                continue
+            if mode not in regular_modes:
+                return False
+            data = await _git_blob(worktree, parent, f"{project}/spec/{name}")
+            if data is None:
+                return False
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            path.chmod(0o755 if mode == "100755" else 0o644)
+        try:
+            await asyncio.to_thread(_load_specs_module().migrate_to_layered, project_dir)
+        except ValueError:
+            return False
+
+        actual = {path.relative_to(spec_dir).as_posix(): path for path in spec_dir.rglob("*")
+                  if not path.is_dir() or any(path.iterdir())}
+        if actual.keys() != migrated_tree.keys():
+            return False
+        for name, path in actual.items():
+            mode, _ = migrated_tree[name]
+            if path.is_dir():
+                if mode != "040000":
+                    return False
+            elif (mode != ("100755" if path.stat().st_mode & stat.S_IXUSR else "100644")
+                  or path.read_bytes() != await _git_blob(worktree, migrated, f"{project}/spec/{name}")):
+                return False
+    return True
 
 
 async def _migration_unfinished(worktree: Path, project: str, base: str, migrated: str) -> bool:
@@ -2408,6 +2468,42 @@ async def _bands_at(worktree: Path, project: str, commit: str) -> dict[str, tupl
         return None
 
 
+async def _verified_migration(
+    worktree: Path, project: str, base: str, bands: dict[str, tuple[int, int]],
+) -> tuple[str, set[str]]:
+    """Return the migration's parent and features whose layered contracts still match it."""
+    migrated = await _latest_migration_commit(worktree, project, base)
+    if not migrated:
+        return "", set()
+    parent = await resolve_commit(worktree, f"{migrated}^")
+    if parent is None:
+        return "", set()
+    baseline = await _spec_tree_at(worktree, project, migrated)
+    current = await _spec_tree_at(worktree, project, base)
+
+    def relevant(tree: dict[str, tuple[str, str]], path: str, skip: str = "") -> dict:
+        # Use blob identity for bytes; don't confuse a symlink or gitlink with an ordinary file.
+        return {
+            name: (mode in ("100644", "100755"), oid) for name, (mode, oid) in tree.items()
+            if (name.startswith(path) if path.endswith("/") else name == path)
+            and name != skip and mode != "040000"
+        }
+
+    if relevant(baseline, "contracts/") != relevant(current, "contracts/") or (
+        relevant(baseline, "ontology.md") != relevant(current, "ontology.md")
+    ):
+        return "", set()
+    migrated_bands = await _bands_at(worktree, project, migrated) or {}
+    unchanged = {
+        fid for fid, band in bands.items() if migrated_bands.get(fid) == band
+        and relevant(baseline, f"features/{fid}/", f"features/{fid}/index.md")
+        == relevant(current, f"features/{fid}/", f"features/{fid}/index.md")
+    }
+    if not unchanged or not await _migration_reproduces_tree(worktree, project, parent, migrated, baseline):
+        return "", set()
+    return parent, unchanged
+
+
 async def _assert_review_snapshot(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> None:
     """Check the review file view and recorded intent pins before launch and adoption."""
     try:
@@ -2620,11 +2716,18 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         evidence: dict[str, list[str]] = {}
         valid_passed: list[str] = []
         review_baselines: dict[str, str] = {}
+        migration_reused: dict[str, dict[str, str]] = {}
         shared_history: dict[str, tuple[str, str] | None] = {}
         bands_history: dict[str, dict[str, tuple[int, int]] | None] = {}
         legacy_orders: dict[int, dict[str, list[str]]] = {}
         cycles_by_number = {rec["cycle"]: rec for rec in cycles}
         evidence_carried = [] if scope else history["carried_findings"]
+        historical = spec_scope.replay_historical_passes(all_features, cycles) if scope or layout == "layered" else {}
+        valid_candidates = historical.get("valid_candidates", {})
+        migration_checked = False
+        migration_parent = ""
+        unchanged: set[str] = set()
+        flat_cycle_tips: dict[int, str] = {}
 
         async def get_shared(tip: str) -> tuple[str, str] | None:
             if tip not in shared_history:
@@ -2636,27 +2739,39 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 bands_history[tip] = await _bands_at(wt, project, tip)
             return bands_history[tip]
 
-        async def is_trustworthy_merged_sha(fid: str, verified_sha: str) -> bool:
+        async def is_trustworthy_merged_sha(
+            fid: str, verified_sha: str, *, tip: str = base_commit, spec_layout: str = layout,
+        ) -> bool:
             if not re.fullmatch(r"[0-9a-f]{40}", verified_sha):
                 return False
             if await resolve_commit(wt, verified_sha) != verified_sha:
                 return False
-            if not await is_ancestor(wt, verified_sha, base_commit):
+            if not await is_ancestor(wt, verified_sha, tip):
                 return False
             try:
-                # A baseline from before a layout migration has no such file and is not reused.
                 _, blob = await _check_regular_file_at_commit(
-                    wt, verified_sha, f"{project}/spec/{specs.feature_requirements_path(layout, fid)}"
+                    wt, verified_sha, f"{project}/spec/{specs.feature_requirements_path(spec_layout, fid)}"
                 )
                 blob.decode("utf-8")
             except (ValueError, UnicodeDecodeError):
                 return False
             return True
 
-        async def prior_matches(fid: str, prior: dict) -> bool:
+        async def matches_basis(fid: str, prior: dict, **inputs: Any) -> bool:
+            inputs.update(decisions=decision_blobs[fid], source_commit=source.get("commit", ""),
+                          evidence=evidence[fid])
+            if spec_scope.pass_is_valid(prior, **inputs):
+                return True
+            if not prior.get("basis") or not evidence[fid]:
+                return False
             number = prior["cycle"]
-            rec = cycles_by_number[number]
-            tip = await cycle_tip(rec)
+            if number not in legacy_orders:
+                legacy_orders[number] = await asyncio.to_thread(_legacy_evidence_orders, cycles_by_number[number], resolved_root)
+            prior_evidence = legacy_orders[number].get(fid)
+            return prior_evidence is not None and spec_scope.pass_is_valid(prior, **inputs, prior_evidence=prior_evidence)
+
+        async def prior_matches(fid: str, prior: dict) -> bool:
+            tip = await cycle_tip(cycles_by_number[prior["cycle"]])
             if not tip:
                 return False
             prior_bands = await get_bands(tip)
@@ -2665,17 +2780,58 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             prior_shared = await get_shared(tip) if scope or not prior["basis"] else None
             if scope and prior_shared is None:
                 return False
-            inputs = dict(feature_text=feature_texts[fid], current_shared=current_shared,
-                          decisions=decision_blobs[fid], source_commit=source.get("commit", ""),
-                          evidence=evidence[fid], prior_shared=prior_shared, allow_shared_change=bool(scope))
-            if spec_scope.pass_is_valid(prior, **inputs):
-                return True
-            if not prior["basis"] or not evidence[fid]:
+            return await matches_basis(fid, prior, feature_text=feature_texts[fid], current_shared=current_shared,
+                                       prior_shared=prior_shared, allow_shared_change=bool(scope))
+
+        async def migration_pass(fid: str) -> dict[str, str] | None:
+            nonlocal migration_checked, migration_parent
+            candidate = valid_candidates.get(fid)
+            if layout != "layered" or not candidate or not candidate["basis"]:
+                return None
+            if not migration_checked:
+                migration_checked = True
+                migration_parent, unchanged_features = await _verified_migration(wt, project, base_commit, bands)
+                unchanged.update(unchanged_features)
+            if fid not in unchanged:
+                return None
+
+            number = candidate.get("from_cycle", candidate["cycle"])
+            rec = cycles_by_number[number]
+            if number not in flat_cycle_tips:
+                # The original pass record must already have been present on the flat layout.
+                path = f"{project}/cycles/C-{number}.md"
+                recorded = await _blob_id(wt, migration_parent, path)
+                tip = await cycle_tip(rec) if recorded and recorded == await _blob_id(wt, base_commit, path) else ""
+                flat_cycle_tips[number] = tip if tip and await is_ancestor(wt, tip, migration_parent) else ""
+            tip = flat_cycle_tips[number]
+            if not tip or (await get_bands(tip) or {}).get(fid) != bands[fid]:
+                return None
+
+            flat_sha = candidate["verified_commit"]
+            if scope and not await is_trustworthy_merged_sha(fid, flat_sha, tip=migration_parent, spec_layout="legacy"):
+                return None
+            flat_shared = await get_shared(migration_parent)
+            flat_feature = await _git_blob(wt, migration_parent, f"{project}/spec/features/{fid}.md")
+            prior = {"cycle": number, "basis": rec["features"][fid].get("basis", "")}
+            if (not prior["basis"] or flat_shared is None or flat_feature is None
+                    or not await matches_basis(fid, prior, feature_text=flat_feature.decode("utf-8"), current_shared=flat_shared)):
+                return None
+            return {
+                "verified_commit": flat_sha,
+                "basis": spec_scope.basis_digest(
+                    feature_text=feature_texts[fid], contracts_text=current_shared[0], ontology_text=current_shared[1],
+                    decisions=decision_blobs[fid], source_commit=source.get("commit", ""), evidence=evidence[fid],
+                ),
+            }
+
+        async def reuse_migration(fid: str) -> bool:
+            carried = await migration_pass(fid)
+            if carried is None:
                 return False
-            if number not in legacy_orders:
-                legacy_orders[number] = await asyncio.to_thread(_legacy_evidence_orders, rec, resolved_root)
-            prior_evidence = legacy_orders[number].get(fid)
-            return prior_evidence is not None and spec_scope.pass_is_valid(prior, **inputs, prior_evidence=prior_evidence)
+            migration_reused[fid] = carried
+            review_baselines[fid] = base_commit  # Equivalent layered diff base, not the original reviewed SHA.
+            changed.discard(fid)
+            return True
 
         feature_texts = {}
         for fid in all_features:
@@ -2687,26 +2843,31 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             ) if source else []
 
         if scope:
-            historical = spec_scope.replay_historical_passes(all_features, cycles)
-            valid_candidates = historical["valid_candidates"]
             merged_baselines = historical["merged_baselines"]
-
             for fid in all_features:
                 baseline_rec = merged_baselines.get(fid)
                 if baseline_rec:
-                    v_sha = str(baseline_rec.get("verified_commit", ""))
-                    if await is_trustworthy_merged_sha(fid, v_sha):
-                        review_baselines[fid] = v_sha
+                    original = baseline_rec["verified_commit"]
+                    layered_base = baseline_rec.get("review_baseline")
+                    if ((not layered_base or await is_trustworthy_merged_sha(fid, original, spec_layout="legacy"))
+                            and await is_trustworthy_merged_sha(fid, layered_base or original)):
+                        review_baselines[fid] = layered_base or original
 
                 if fid in scope["verify"]:
                     if fid not in review_baselines:
-                        raise ValueError(
-                            f"Scoped target {fid!r} requires a historical passing merged verified SHA baseline"
-                        )
+                        if await migration_pass(fid) is None:
+                            raise ValueError(
+                                f"Scoped target {fid!r} requires a historical passing merged verified SHA baseline"
+                            )
+                        review_baselines[fid] = base_commit
+                        changed.discard(fid)
                     continue
 
                 prior = valid_candidates.get(fid)
-                if prior and prior["basis"] and fid in review_baselines and await prior_matches(fid, prior):
+                matched = bool(prior and prior["basis"] and fid in review_baselines and await prior_matches(fid, prior))
+                if (not matched or fid in changed) and await reuse_migration(fid):
+                    matched = True
+                if matched:
                     valid_passed.append(fid)
 
             scoped_plan = spec_scope.compute_scoped_cycle_plan(
@@ -2735,9 +2896,18 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             )
             for fid in all_features:
                 prior = history["prior_pass_records"].get(fid)
-                if prior and await prior_matches(fid, prior):
+                matched = False
+                if prior:
+                    baseline = prior.get("review_baseline")
+                    # A carried flat pass must still be eligible in project-wide history.
+                    if not baseline or valid_candidates.get(fid, {}).get("cycle") == prior["cycle"]:
+                        matched = await prior_matches(fid, prior)
+                        if matched:
+                            review_baselines[fid] = baseline or prior["verified_commit"]
+                if (not matched or fid in changed) and await reuse_migration(fid):
+                    matched = True
+                if matched:
                     valid_passed.append(fid)
-                    review_baselines[fid] = prior["verified_commit"]
             verify_scope = spec_scope.compute_verify_scope(
                 all_features=all_features, requested=requested_features, detail_scope=detail_scope,
                 changed_features=changed, carried_findings=history["carried_findings"], valid_passed=valid_passed,
@@ -2766,6 +2936,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "detail_reasons": detail_reasons,
             "verify_scope": verify_scope,
             "valid_passed_features": valid_passed,
+            "migration_reused": {fid: entry for fid, entry in migration_reused.items() if fid not in verify_scope},
             "review_baselines": review_baselines,
             "feature_decisions": feature_decisions,
             "decision_blobs": decision_blobs,

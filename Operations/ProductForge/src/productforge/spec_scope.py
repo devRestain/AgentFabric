@@ -40,6 +40,8 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
                 passes[fid] = {"cycle": rec["cycle"], "basis": state.get("basis", ""),
                                "final_commit": rec.get("final_commit", ""),
                                "verified_commit": state.get("verified_commit", "")}
+            elif carried := _migration_pass_entry(rec, state):
+                passes[fid] = carried
             else:
                 passes.pop(fid, None)
         for finding in rec["integrated"]["findings"]:
@@ -225,8 +227,24 @@ def pass_is_valid(record: dict, *, feature_text: str, current_shared: tuple[str,
     return False
 
 
+def _migration_pass_entry(record: dict, state: dict) -> dict | None:
+    # No child ran and nothing was merged. `commit` pins the equivalent layered
+    # files, while `verified_commit` still identifies the original verification.
+    if not (state["result"] == "pass" and state.get("basis") and state.get("reviews") == 0
+            and state.get("review_modes") == [] and state.get("detail_ran") is False
+            and state.get("branch") == state.get("workflow_id") == ""
+            and record.get("base_commit") and state.get("commit") == record["base_commit"]
+            and not state.get("findings")):
+        return None
+    return {
+        "cycle": record["cycle"], "basis": state["basis"],
+        "final_commit": record.get("final_commit", ""), "verified_commit": state.get("verified_commit", ""),
+        "review_baseline": state["commit"],
+    }
+
+
 def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]) -> dict[str, dict[str, dict]]:
-    """Replay genuinely passing merged passes across all outline approvals.
+    """Replay passing merged and migration-reused passes across all outline approvals.
 
     Returns ``valid_candidates`` (invalidated by subsequent failures, unmerged
     detail changes, or integrated detail-level findings) separately from
@@ -256,6 +274,14 @@ def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]
                 }
                 valid_candidates[fid] = entry
                 merged_baselines[fid] = entry
+                continue
+            prior = valid_candidates.get(fid)
+            carried = _migration_pass_entry(rec, state)
+            if (carried and prior and prior["basis"]
+                    and prior["verified_commit"] == carried["verified_commit"]):
+                carried["from_cycle"] = prior.get("from_cycle", prior["cycle"])
+                valid_candidates[fid] = carried
+                merged_baselines[fid] = carried
             else:
                 valid_candidates.pop(fid, None)
         for finding in rec["integrated"]["findings"]:

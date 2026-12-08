@@ -451,10 +451,9 @@ optional `scope` object controlling exact edit and verification boundaries (leav
      moving machine facts into `background/<name>.md`, replacing placeholder feature overviews, and
      optionally splitting long contract prose without `spec-graph` blocks into
      `contracts/<name>.md` verbatim while keeping every `RULE` `###` heading and its
-     `toml spec-graph` block in `contracts/index.md`). Because every
-     feature's verification basis changes, follow `outline_approve` with a full verification cycle:
-     the full-mode `SpecCycleWorkflow` verifies every feature and runs Detail only for its usual
-     Detail scope (carried findings, answered questions, AC gaps, queued `adjust`). Separating
+     `toml spec-graph` block in `contracts/index.md`). Follow `outline_approve` with a full-mode
+     `SpecCycleWorkflow`: it reuses eligible pre-migration passes as described below, runs Detail
+     only for its usual scope, and still runs integrated review and the readiness gate. Separating
      existing requirement text into `details/` is a later owner-confirmed `adjust`, run as an
      explicitly authorized unscoped `SpecCycleWorkflow` with `features: [<named features>]`
      (`scope` omitted), noticed clearly — never as `micro` or `focused`.
@@ -518,10 +517,19 @@ One workflow per cycle on `<project>`:
      text and unchanged feature text (covering all files of the feature directory in `layered`),
      ADR blobs, source commit and selected evidence **set**.
      Later Detail changes, failed or unmerged verification, or integrated Detail findings still
-     invalidate a pass. Missing basis (or a layout migration, which changes every feature's basis)
-     is not reusable in a scoped or source-pinned run. In full mode,
-     reuse remains approval-local and requires the same REQ band; verify the union of Detail,
-     changed features, carried findings and features without a valid pass.
+     invalidate a pass. Missing basis is not reusable in a scoped or source-pinned run. In full
+     mode, ordinary reuse remains approval-local and requires the same REQ band; verify the union
+     of Detail, changed features, carried findings and features without a valid pass.
+   - **Verification reuse after layered migration (full or scoped):** the newest shape-validated
+     migration commit must exactly reproduce `migrate_to_layered` applied to its parent from Git.
+     A flat pass still eligible in project history must match the parent's feature, shared
+     contracts and ontology using today's decisions, source pin and selected evidence. Reuse it
+     if the current feature's contract files (all except its `index.md`), REQ band, `contracts/**`
+     and `ontology.md` still match the migration. Overviews, `background/**`, `choices.md` and
+     map descriptions do not themselves invalidate the pass. File moves alone schedule neither
+     Detail nor feature verification; explicit scoped targets and ordinary Detail triggers still
+     apply. The cycle records reused passes with zero reviews, the original `verified_commit`,
+     and a fresh layered basis, without recording a merge.
 3. **Feature children:** launch a `SpecFeatureWorkflow` per in-scope feature with
    `max_parallel=4` (max **4**; lower, e.g., `1`, for single-feature / `micro`; owner may adjust
    up to 4), matching BUILD's existing upper bound of 4 (§5); independent of provider slots (§8).
@@ -678,7 +686,7 @@ files fail closed):
 
 1. No open blocking question (`questions/Q-<n>.md` with `blocking: true`, `status: open`).
 2. Every `REQ-<n>` has `AC-<n>-<m>` criteria each with a command-checkable or observable `Verify`.
-3. Every feature passed its `spec_feature` loop in current state; no open high-severity finding.
+3. Every feature has a valid pass (new or reused) for the current state; no open high-severity finding.
 4. The integrated review (`spec_macro_review`) passed at the exact `spec/` digest checked by
    the gate.
 5. Structure: `outline_check` accepts the `layered`, `split` or `legacy` layout (§4); links resolve, every spec

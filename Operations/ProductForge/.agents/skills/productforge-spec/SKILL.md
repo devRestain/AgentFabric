@@ -78,8 +78,12 @@ to `productforge-build`.
      for **layered layout migration** (`layout_migration: "layered"` on an
      existing `legacy`/`split` project backed by an owner-confirmed
      `outline_revise` explicitly asking for layered migration, followed after
-     `outline_approve` by a **full verification cycle** because every feature's
-     verification basis changes). Moving existing concrete facts from
+     `outline_approve` by a **full-mode cycle**). The cycle skips feature loops
+     for still-valid passes at an exact deterministic migration when contracts,
+     REQ bands, decisions and source evidence still match (SPEC.md §5). Overview,
+     background, choice and map description edits alone do not force feature
+     loops. Ordinary Detail triggers still apply, and integrated review and the
+     readiness gate still run. Moving existing concrete facts from
      `requirements.md` into `details/` is never automatic: after the migration
      converges, propose a queued `adjust` asking for layer separation in the
      named features and run it only on the owner's explicit confirmation as an
@@ -163,8 +167,8 @@ and `SpecCycleInput` in `src/productforge/models.py`.
   migration (explicit owner authorization and clear notice required; refused
   otherwise). A deterministic activity runs `migrate_to_layered` and commits
   `spec(<project>): migrate layout to layered` before the Outline writer pane
-  runs. Follow `outline_approve` with a full verification cycle because every
-  feature's basis changes.
+  runs. Follow `outline_approve` with a full-mode cycle that reuses eligible
+  passes and records their refreshed layered bases.
 - `scope` (Outline): for `focused` Outline edits (requires ≥1 edit on existing
   files), Outline touches only planned text. Omit `scope` only for an
   explicitly authorized first outline of a new project, structural
@@ -193,8 +197,8 @@ Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature 
   prior passing merged SHA for each scoped target. Stop if it is missing;
   do not switch to full mode without authorization. Omit `scope` only with
   explicit authorization (noticed clearly) for initial verification, full
-  structure changes, the post-migration full verification cycle (where every
-  feature basis changed), or a layer-separation `adjust` moving existing
+  structure changes, the post-migration full-mode cycle, or a layer-separation
+  `adjust` moving existing
   requirement text into `details/` (with `features: [<named features>]`; never
   run layer separation as `micro` or `focused`).
 - `features`: leave `[]` whenever `scope` is supplied; set
