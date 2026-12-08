@@ -139,14 +139,13 @@ a detail-level `adjust` direction.
    `outline_revise`, explain and get explicit owner authorization for the full
    route — full-mode `SpecOutlineWorkflow` with `layout_migration: "layered"`
    (mechanical move followed by writer L1/L2 rewrite) and, after
-   `outline_approve`, a **full verification cycle** because every feature's
-   verification basis changes. Splitting existing requirement text into
+   `outline_approve`, a **full-mode verification cycle** that reuses eligible
+   prior passes and still reviews the integrated spec at the new digest.
+   Splitting existing requirement text into
    `details/` is a later, separate `adjust` direction that the owner confirms,
    run as an explicitly authorized unscoped `SpecCycleWorkflow` with
    `features: [<named features>]` (`scope` omitted), noticed clearly — never
    as `micro` or `focused`.
-   (The `knowledgeos` project migration is the owner's planned test run of this
-   route; never claim it has run.)
 2. Allocate `N` with `productforge.specs next "$PW/$PROJECT" D` and write
    `$PW/$PROJECT/directions/D-$N.md` with flat one-line `key: value` front
    matter:

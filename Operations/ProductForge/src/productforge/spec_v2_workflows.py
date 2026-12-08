@@ -1257,6 +1257,13 @@ class SpecCycleWorkflow:
         )
 
         # 8. Cycle record (cycles/C-<n>.md), STATUS.md, commit outside spec/, cycle_done notice.
+        carried_passes = {
+            fid: {
+                "result": "pass", "reviews": 0, "findings": [], "branch": "", "workflow_id": "",
+                "commit": base_commit, "detail_ran": False, "review_modes": [], **carried,
+            }
+            for fid, carried in prep.get("migration_reused", {}).items()
+        }
         cycle_record: dict[str, Any] = {
             "cycle": cycle,
             "workflow_id": wf_id,
@@ -1285,7 +1292,7 @@ class SpecCycleWorkflow:
                 "findings_status": findings_status,
             },
             "adjustments_status": adjustments_status,
-            "features": feature_records,
+            "features": {**feature_records, **carried_passes},
             "merged": merged_features,
             "integrated": integrated,
             "gate": {
