@@ -2501,6 +2501,11 @@ async def _verified_migration(
     }
     if not unchanged or not await _migration_reproduces_tree(worktree, project, parent, migrated, baseline):
         return "", set()
+    # The new basis and the gate read the checkout. Git status alone misses ignored
+    # files and byte differences hidden by checkout filters.
+    committed_digest = await _spec_digest_at(worktree, project, base)
+    if _load_gate_module().spec_digest(worktree / project) != committed_digest:
+        raise ValueError("Cannot reuse migration evidence: checkout spec/ differs from the committed snapshot")
     return parent, unchanged
 
 
@@ -2739,23 +2744,23 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 bands_history[tip] = await _bands_at(wt, project, tip)
             return bands_history[tip]
 
-        async def is_trustworthy_merged_sha(
+        async def verified_feature_blob(
             fid: str, verified_sha: str, *, tip: str = base_commit, spec_layout: str = layout,
-        ) -> bool:
+        ) -> bytes | None:
             if not re.fullmatch(r"[0-9a-f]{40}", verified_sha):
-                return False
+                return None
             if await resolve_commit(wt, verified_sha) != verified_sha:
-                return False
+                return None
             if not await is_ancestor(wt, verified_sha, tip):
-                return False
+                return None
             try:
                 _, blob = await _check_regular_file_at_commit(
                     wt, verified_sha, f"{project}/spec/{specs.feature_requirements_path(spec_layout, fid)}"
                 )
                 blob.decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
-                return False
-            return True
+            except ValueError:
+                return None
+            return blob
 
         async def matches_basis(fid: str, prior: dict, **inputs: Any) -> bool:
             inputs.update(decisions=decision_blobs[fid], source_commit=source.get("commit", ""),
@@ -2808,13 +2813,15 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 return None
 
             flat_sha = candidate["verified_commit"]
-            if scope and not await is_trustworthy_merged_sha(fid, flat_sha, tip=migration_parent, spec_layout="legacy"):
+            reviewed_feature = await verified_feature_blob(fid, flat_sha, tip=tip, spec_layout="legacy")
+            flat_feature = await _git_blob(wt, migration_parent, f"{project}/spec/features/{fid}.md")
+            if reviewed_feature is None or reviewed_feature != flat_feature:
                 return None
             flat_shared = await get_shared(migration_parent)
-            flat_feature = await _git_blob(wt, migration_parent, f"{project}/spec/features/{fid}.md")
             prior = {"cycle": number, "basis": rec["features"][fid].get("basis", "")}
-            if (not prior["basis"] or flat_shared is None or flat_feature is None
-                    or not await matches_basis(fid, prior, feature_text=flat_feature.decode("utf-8"), current_shared=flat_shared)):
+            if (not prior["basis"] or flat_shared is None or not await matches_basis(
+                fid, prior, feature_text=reviewed_feature.decode("utf-8"), current_shared=flat_shared,
+            )):
                 return None
             return {
                 "verified_commit": flat_sha,
@@ -2849,8 +2856,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 if baseline_rec:
                     original = baseline_rec["verified_commit"]
                     layered_base = baseline_rec.get("review_baseline")
-                    if ((not layered_base or await is_trustworthy_merged_sha(fid, original, spec_layout="legacy"))
-                            and await is_trustworthy_merged_sha(fid, layered_base or original)):
+                    if (await verified_feature_blob(fid, layered_base or original) is not None
+                            and (not layered_base or await verified_feature_blob(fid, original, spec_layout="legacy") is not None)):
                         review_baselines[fid] = layered_base or original
 
                 if fid in scope["verify"]:

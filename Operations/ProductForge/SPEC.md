@@ -413,9 +413,10 @@ optional `scope` object controlling exact edit and verification boundaries (leav
   features, REQ bands, full redesign) and `layout_migration: "layered"` require explicit
   **full mode** (not `scope`).
 - **`verify`:** `{fid: reason}` map. For cycles, `verify` includes the edited target feature(s)
-  plus any read-only dependent features. Scoped cycle targets need a prior passing merged SHA
-  for diff review. If the baseline is missing, stop without widening. Out-of-scope features run
-  **no feature loops**.
+  plus any read-only dependent features. Scoped cycle targets need a prior passing merged SHA.
+  If the migration reuse rule below proves equivalence, use the equivalent layered commit as
+  the diff baseline, not as the original verified SHA. If the baseline is missing, stop without
+  widening. Out-of-scope features run **no feature loops**.
 - **Bounded run, readiness & anti-widening:** scoped runs are **bounded within one run** (no
   auto-continuation). Only runs eligible for readiness call the integrated model review
   (`spec_macro_review`). The mechanical gate still runs when review is skipped; those results
@@ -523,10 +524,13 @@ One workflow per cycle on `<project>`:
    - **Verification reuse after layered migration (full or scoped):** the newest shape-validated
      migration commit must exactly reproduce `migrate_to_layered` applied to its parent from Git.
      A flat pass still eligible in project history must match the parent's feature, shared
-     contracts and ontology using today's decisions, source pin and selected evidence. Reuse it
-     if the current feature's contract files (all except its `index.md`), REQ band, `contracts/**`
-     and `ontology.md` still match the migration. Overviews, `background/**`, `choices.md` and
-     map descriptions do not themselves invalidate the pass. File moves alone schedule neither
+     contracts and ontology using today's decisions, source pin and selected evidence. Its
+     `verified_commit` must be included in the original cycle's tip and contain the exact
+     flat feature bytes. Reuse it if the current feature's contract files (all except its
+     `index.md`), REQ band, `contracts/**` and `ontology.md` still match the migration.
+     The checkout must match the pinned Git snapshot, including ignored files. Committed
+     overviews, `background/**`, `choices.md` and map descriptions do not themselves invalidate
+     the pass. File moves alone schedule neither
      Detail nor feature verification; explicit scoped targets and ordinary Detail triggers still
      apply. The cycle records reused passes with zero reviews, the original `verified_commit`,
      and a fresh layered basis, without recording a merge.

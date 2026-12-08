@@ -89,9 +89,7 @@ to `productforge-build`.
      named features and run it only on the owner's explicit confirmation as an
      unscoped `SpecCycleWorkflow` with `features: [<named features>]` (`scope`
      omitted), noticed clearly — never as `micro` or `focused` (scoped runs
-     forbid creating `details/` files and moving text between files). The
-     `knowledgeos` project migration is the owner's planned test run of this
-     route (do not claim it has run).
+     forbid creating `details/` files and moving text between files).
    - **Bounded scoped execution:** scoped runs (`micro`/`focused`) are bounded
      within one run (no auto-continuation). Only runs eligible for readiness
      call an integrated reviewer; other runs still report the mechanical gate
@@ -194,8 +192,10 @@ Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature 
   `base_commit`, and `verify` includes edited targets plus any read-only
   dependent features (`focused` verify-only with `edits: []` is valid; `micro`
   targets one feature with `verify` containing that same feature). Require a
-  prior passing merged SHA for each scoped target. Stop if it is missing;
-  do not switch to full mode without authorization. Omit `scope` only with
+  prior passing merged SHA for each scoped target. When migration reuse proves
+  equivalence, the layered snapshot is the diff baseline; the original verified
+  SHA still identifies the pass. Stop if a usable baseline is missing; do not
+  switch to full mode without authorization. Omit `scope` only with
   explicit authorization (noticed clearly) for initial verification, full
   structure changes, the post-migration full-mode cycle, or a layer-separation
   `adjust` moving existing

@@ -155,6 +155,44 @@ async def test_pass_must_match_migration_parent(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("bad_sha", ["missing", "wrong-bytes", "after-cycle-tip"])
+async def test_original_verified_sha_must_pin_the_flat_pass(tmp_path, bad_sha):
+    repo = _flat_project(tmp_path)
+    p = repo / "demo"
+    record = specs.parse_cycles(p)[0]
+    record["features"]["auth"]["verified_commit"] = {
+        "missing": "", "wrong-bytes": record["base_commit"], "after-cycle-tip": git(repo, "rev-parse", "HEAD"),
+    }[bad_sha]
+    put(p, "cycles/C-8.md", specs.render_cycle_record(record, date=DATE))
+    commit(repo, "demo/cycles/C-8.md")
+    await _migrate(repo)
+    _approve_layered(repo)
+    full = await _prepare(repo)
+    assert full["verify_scope"] == ["auth"] and list(full["migration_reused"]) == ["search"]
+    scope = {"mode": "focused", "base_commit": full["base_commit"], "edits": [], "verify": {"search": "explicit"}}
+    scoped = await _prepare(repo, scope=scope)
+    assert scoped["verify_scope"] == ["search"] and scoped["migration_reused"] == {}
+    assert scoped["scope_gaps"]["unpassed_features"] == ["auth"]
+
+
+@pytest.mark.asyncio
+async def test_ignored_contract_detail_cannot_enter_the_refreshed_basis(tmp_path):
+    repo = _flat_project(tmp_path)
+    await _migrate(repo)
+    _approve_layered(repo)
+    overview = "demo/spec/features/auth/index.md"
+    ignored = "demo/spec/features/auth/details/new.md"
+    put(repo, overview, (repo / overview).read_text() + "\n[구체 규칙](details/new.md)\n")
+    put(repo, ".gitignore", f"/{ignored}\n")
+    commit(repo, ".gitignore", overview)
+    put(repo, ignored, "# 규칙\n\n새로 들어간 계약입니다.\n")
+    assert git(repo, "status", "--porcelain") == ""
+    assert specs.outline_check(repo / "demo") == []
+    with pytest.raises(ValueError, match="checkout spec/ differs from the committed snapshot"):
+        await _prepare(repo)
+
+
+@pytest.mark.asyncio
 async def test_migration_checks_current_source_and_evidence_membership(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
