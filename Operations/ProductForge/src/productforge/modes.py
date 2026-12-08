@@ -14,7 +14,7 @@ import sys
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.specs import (
-    _utc, parse_cycles, parse_directions, parse_questions,
+    _utc, feature_map_path, parse_cycles, parse_directions, parse_questions, spec_layout,
 )
 
 
@@ -59,8 +59,10 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     questions = parse_questions(project_dir)
     spec = project_dir / "spec"
     index = spec / "index.md"
-    if spec.is_symlink() or index.is_symlink():
-        raise ValueError("spec/ and spec/index.md must not be symbolic links")
+    # Every layout keeps its overview in index.md; the feature map may be a second file.
+    feature_map = spec / feature_map_path(spec_layout(project_dir))
+    if spec.is_symlink() or index.is_symlink() or feature_map.is_symlink():
+        raise ValueError("spec/, spec/index.md and the feature map must not be symbolic links")
 
     approvals = [item for item in directions if item["kind"] == "outline_approve"]
     last_approval = approvals[-1] if approvals else None
