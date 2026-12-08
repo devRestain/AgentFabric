@@ -83,7 +83,8 @@ plain words and link down. **Never copy the same fact into two layers.**
      `background/<name>.md`로 가는 링크를 각각 한 줄 설명과 함께.
 - **Target length:** about 2,000–4,000 Korean characters. This is an editorial
   goal: when it grows, move detail down a layer; never squeeze it into denser
-  sentences.
+  sentences. A longer, clearer L1 is better than a shorter, denser one: never
+  meet the length target by packing sentences.
 - **FORBIDDEN in L1 (move to L3/L4 and link instead):** commit hashes and
   versions, REQ/AC IDs and REQ bands, ADR/D/Q/C record numbers, contract or
   section numbers, file paths and code identifiers, model or tool names that are
@@ -185,8 +186,8 @@ moves and do not edit REQ/AC/Verify text or `toml spec-graph` blocks. Your job:
    link them from L1. Drop nothing.
 2. Replace every placeholder `features/<fid>/index.md` with a real L2 overview
    (rule C), written from that feature's `requirements.md`. Do not move text out
-   of `requirements.md`; splitting it into `details/` is Detail's job in later
-   cycles.
+   of `requirements.md`; splitting existing requirement text into `details/`
+   happens only later, under an owner-confirmed `adjust` direction.
 3. Keep `contracts/index.md` sections, numbers and titles. You may move long
    rule bodies into `contracts/<name>.md` (verbatim) and leave the one-sentence
    rule plus a link in place.
