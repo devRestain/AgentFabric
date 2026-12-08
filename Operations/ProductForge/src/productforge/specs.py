@@ -1060,6 +1060,15 @@ def main(argv: list[str] | None = None) -> int:
     following = commands.add_parser("next", help="print the next free record number")
     following.add_argument("project_dir", type=Path)
     following.add_argument("kind", choices=["D", "Q", "ADR"])
+    impact = commands.add_parser("impact", help="compare two pinned Specs revisions without dispatching verification")
+    impact.add_argument("specs_repo", type=Path)
+    impact.add_argument("project")
+    impact.add_argument("base", help="full old Specs commit SHA")
+    impact.add_argument("head", help="full current Specs commit SHA")
+    impact.add_argument("--source-repo")
+    impact.add_argument("--source-base")
+    impact.add_argument("--source-head")
+    impact.add_argument("--graph", action="store_true", help="include the current typed graph in the report")
     args = parser.parse_args(argv)
     try:
         if args.command == "check":
@@ -1071,6 +1080,18 @@ def main(argv: list[str] | None = None) -> int:
             print("OK")
         elif args.command == "digest":
             print(spec_digest(args.project_dir))
+        elif args.command == "impact":
+            from productforge.spec_impact import compare_revisions
+
+            source_repo = None
+            if args.source_repo is not None:
+                if not args.source_repo.strip():
+                    raise ValueError("--source-repo must be a non-empty path")
+                source_repo = Path(args.source_repo)
+            report = compare_revisions(args.specs_repo, args.project, args.base, args.head,
+                                       source_repo=source_repo, source_base=args.source_base,
+                                       source_head=args.source_head, include_graph=args.graph)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             if not args.project_dir.is_dir():
                 raise ValueError(f"{args.project_dir}: expected a project directory")
