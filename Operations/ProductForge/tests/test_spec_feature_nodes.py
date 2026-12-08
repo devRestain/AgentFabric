@@ -1295,7 +1295,8 @@ async def test_layered_writers_place_new_facts_in_details_and_move_existing_text
                 assert "No owner `adjust` directive was applied in this run: move NO existing text" in prompt
                 assert "빈 검색어 입력" not in prompt
             if node == "find_fix":
-                assert "report no `high` or `medium` issue only because existing AC text" in prompt
+                assert "are advisory, for old and new text alike" in prompt
+                assert "report no `high` or `medium` issue only because AC text packs several behaviors" in prompt
 
 
 @pytest.mark.asyncio
@@ -1317,10 +1318,13 @@ async def test_layered_review_limits_the_advisory_layer_check_to_text_of_this_ru
     run_diff = (ws.root / "ctx" / "run.diff").read_text(encoding="utf-8")
     assert "+이번 실행의 문장." in run_diff and "+- AC-200-1" not in run_diff
     prompt = prompt_of(root, state, "feature_review", 1)
-    for expected in ("only to text added or changed in this run (`ctx/run.diff`)",
-                     "report it only as a non-blocking `low` note, never as a failing finding",
-                     "Untouched existing AC text is never a failing finding"):
+    for expected in ('Two layer checks are advisory: "one behavior per AC" and "concrete facts in `details/`"',
+                     "only in text added or changed in this run (`ctx/run.diff`)",
+                     "non-blocking `low` notes: never `medium` or `high`, never a reason to fail",
+                     "unverifiable AC/Verify, contract or ontology violations, band errors"):
         assert expected in prompt, expected
+    # Neither layer check is also stated as something the review requires.
+    assert "check that AC text stays one behavior per AC" not in prompt
 
 
 @pytest.mark.asyncio

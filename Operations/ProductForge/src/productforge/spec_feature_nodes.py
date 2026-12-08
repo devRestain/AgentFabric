@@ -748,21 +748,21 @@ Without such a directive the rule above stands: move no existing text into `deta
 rules apply only to the text you write or change for the listed work."""
 
 _LAYERED_REVIEW_LINE = (
-    "In layered features, check that AC text stays one behavior per AC with concrete facts in "
-    "`details/`, and that `index.md` matches the requirements. Apply the AC check only to text "
-    "added or changed in this run (`ctx/run.diff`). \"Concrete facts in `details/`\" is advisory: "
-    "report it only as a non-blocking `low` note, never as a failing finding. Untouched existing AC "
-    "text is never a failing finding for keeping facts inline or packing several behaviors. Also, "
-    "readability of L1/L2 is advisory: report it only as a non-blocking note, never as a failing "
-    "finding."
+    "In layered features, check that `index.md` matches the requirements. Two layer checks are "
+    "advisory: \"one behavior per AC\" and \"concrete facts in `details/`\". Look at them only in "
+    "text added or changed in this run (`ctx/run.diff`) and report them only as non-blocking `low` "
+    "notes: never `medium` or `high`, never a reason to fail. The other rules still fail a review "
+    "as before (unverifiable AC/Verify, contract or ontology violations, band errors, "
+    "contradictions and the like). Also, readability of L1/L2 is advisory: report it only as a "
+    "non-blocking note, never as a failing finding."
 )
 
-# find_fix fixes what it reports and drops lows, so layer placement must not become an issue there.
+# find_fix fixes what it reports and drops lows, so the advisory layer checks are no issues there.
 _LAYERED_FIND_LINE = (
-    "In layered features, check that `index.md` matches the requirements. Where facts sit is not an "
-    "issue: report no `high` or `medium` issue only because existing AC text keeps concrete facts "
-    "inline or packs several behaviors. Also, readability of L1/L2 is advisory: never report it as "
-    "a failing finding."
+    "In layered features, check that `index.md` matches the requirements. \"One behavior per AC\" "
+    "and \"concrete facts in `details/`\" are advisory, for old and new text alike: report no "
+    "`high` or `medium` issue only because AC text packs several behaviors or keeps concrete facts "
+    "inline. Also, readability of L1/L2 is advisory: never report it as a failing finding."
 )
 
 _LAYERED_REVIEW_SCOPE = f"""## Layered feature
