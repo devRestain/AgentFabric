@@ -319,8 +319,38 @@ def is_scoped(state: Mapping[str, Any]) -> bool:
     return bool(scope_mode(state))
 
 
+def _effective_layout(
+    *,
+    layout: str = "",
+    state: Mapping[str, Any] | None = None,
+    scope: Mapping[str, Any] | None = None,
+) -> str:
+    if layout:
+        return layout
+    if isinstance(state, Mapping) and state.get("layout"):
+        return str(state["layout"])
+    if isinstance(scope, Mapping) and scope.get("layout"):
+        return str(scope["layout"])
+    return ""
+
+
+def _matches_layered_feature_path(path: str, feature: str, project: str) -> bool:
+    prefixes = [f"spec/features/{feature}/"]
+    if project:
+        prefixes.append(f"{project}/spec/features/{feature}/")
+    for prefix in prefixes:
+        if path.startswith(prefix):
+            rel = path[len(prefix) :]
+            if rel and "\\" not in rel and all(part and part not in {".", ".."} for part in rel.split("/")):
+                return True
+    return False
+
+
 def feature_scope_edits(
-    scope: Mapping[str, Any] | None, feature: str, project: str = ""
+    scope: Mapping[str, Any] | None,
+    feature: str,
+    project: str = "",
+    layout: str = "",
 ) -> list[dict[str, Any]]:
     """Return only the admitted edit entries belonging to `feature`."""
     if not scope or not feature:
@@ -328,6 +358,13 @@ def feature_scope_edits(
     raw_edits = scope.get("edits")
     if not raw_edits:
         return []
+    if _effective_layout(layout=layout, scope=scope) == "layered":
+        return [
+            dict(item)
+            for item in raw_edits
+            if isinstance(item, Mapping)
+            and _matches_layered_feature_path(str(item.get("path", "")), feature, project)
+        ]
     allowed = {f"spec/features/{feature}.md"}
     if project:
         allowed.add(f"{project}/spec/features/{feature}.md")
@@ -349,25 +386,32 @@ def feature_verify_reason(scope: Mapping[str, Any] | None, feature: str) -> str:
     return str(reason).strip() if isinstance(reason, str) else ""
 
 
-def has_feature_edits(state: Mapping[str, Any]) -> bool:
+def has_feature_edits(state: Mapping[str, Any], layout: str = "") -> bool:
     """True when `state['scope']` admits at least one edit for this feature."""
+    scope = state.get("scope")
+    effective_layout = _effective_layout(
+        layout=layout,
+        state=state,
+        scope=scope if isinstance(scope, Mapping) else None,
+    )
     return bool(
         feature_scope_edits(
-            state.get("scope"),
+            scope,
             str(state.get("feature", "")),
             str(state.get("project", "")),
+            layout=effective_layout,
         )
     )
 
 
-def can_enter_fix(state: Mapping[str, Any]) -> bool:
+def can_enter_fix(state: Mapping[str, Any], layout: str = "") -> bool:
     """True when a failed review may route to `fix`."""
     mode = scope_mode(state)
     if not mode:
         return True
     if mode == "micro":
         return False
-    return has_feature_edits(state)
+    return has_feature_edits(state, layout=layout)
 
 
 def _effective_review_budget(state: Mapping[str, Any]) -> int:
@@ -484,16 +528,30 @@ async def _commit_feature_after_writer(
         violating = list(res.get("violating_files", []))
         detail_msg = str(res.get("violation_detail", "")).strip()
         out["status"] = "scope_violation"
-        if detail_msg:
-            finding_text = (
-                f"Scope violation in {node} for work/{state['feature']}.md: {detail_msg}"
+        scope_val = state.get("scope")
+        is_layered = (
+            _effective_layout(
+                state=state,
+                scope=scope_val if isinstance(scope_val, Mapping) else None,
             )
+            == "layered"
+            or res.get("layout") == "layered"
+        )
+        if detail_msg:
+            target = "work/" if is_layered else f"work/{state['feature']}.md"
+            finding_text = f"Scope violation in {node} for {target}: {detail_msg}"
             summary_text = "허용된 수정 범위 밖을 변경해 범위 위반으로 중단했습니다."
         else:
-            finding_text = (
-                f"Scope violation in {node}: the writable directory must hold exactly "
-                f"work/{state['feature']}.md; found: {', '.join(violating)}"
-            )
+            if is_layered:
+                finding_text = (
+                    f"Scope violation in {node}: the writable directory must hold only "
+                    f"allowed files under work/; found: {', '.join(violating)}"
+                )
+            else:
+                finding_text = (
+                    f"Scope violation in {node}: the writable directory must hold exactly "
+                    f"work/{state['feature']}.md; found: {', '.join(violating)}"
+                )
             summary_text = "허용된 기능 파일 밖을 수정해 범위 위반으로 중단했습니다."
         out["findings"] = [
             *state.get("findings", []),

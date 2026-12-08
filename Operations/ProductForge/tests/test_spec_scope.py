@@ -209,3 +209,128 @@ def test_verify_scope_is_not_limited_by_detail_or_the_requested_subset():
     assert spec_scope.compute_verify_scope(**{
         **args, "requested": [], "detail_scope": [], "changed_features": [], "carried_findings": [],
     }) == ["sync", "import"]
+
+
+def test_feature_basis_text_preserves_legacy_split_and_frames_layered() -> None:
+    assert spec_scope.feature_basis_text("legacy", [("features/search.md", b"a\r\nb\n")]) == "a\r\nb\n"
+    assert spec_scope.feature_basis_text("split", [("features/search.md", b"a\r\nb\n")]) == "a\r\nb\n"
+    with pytest.raises(ValueError):
+        spec_scope.feature_basis_text("legacy", [])
+    with pytest.raises(ValueError):
+        spec_scope.feature_basis_text("split", [("a.md", b"1"), ("b.md", b"2")])
+    with pytest.raises(ValueError):
+        spec_scope.feature_basis_text("unknown", [("a.md", b"1")])
+
+    f_a = ("features/search/index.md", b"# \xea\xb2\x80\xec\x83\x89\n")
+    f_b = ("features/search/requirements.md", b"## REQ-100: \xec\xa1\xb0\xed\x9a\x8c\n")
+    f_c = ("features/search/details/limits.md", b"# \xed\x95\x9c\xeb\x8f\x84\n10\n")
+
+    basis1 = spec_scope.feature_basis_text("layered", [f_c, f_a, f_b])
+    basis2 = spec_scope.feature_basis_text("layered", [f_a, f_b, f_c])
+    assert basis1 == basis2
+    assert basis1 == (
+        'layered-feature-v1\n'
+        '[["features/search/details/limits.md","# 한도\\n10\\n"],'
+        '["features/search/index.md","# 검색\\n"],'
+        '["features/search/requirements.md","## REQ-100: 조회\\n"]]'
+    )
+    # Adding, removing, renaming, or editing a detail file changes the basis text.
+    assert basis1 != spec_scope.feature_basis_text("layered", [f_a, f_b])
+    assert basis1 != spec_scope.feature_basis_text(
+        "layered", [f_a, f_b, ("features/search/details/limits.md", b"# \xed\x95\x9c\xeb\x8f\x84\n20\n")]
+    )
+    assert basis1 != spec_scope.feature_basis_text(
+        "layered", [f_a, f_b, ("features/search/details/other.md", f_c[1])]
+    )
+
+
+def test_contracts_basis_text_preserves_legacy_split_and_frames_layered() -> None:
+    shared = "- **규칙**: 항상 소문자.\n"
+    extra = [("contracts/identifiers.md", b"# \xec\x8b\x9d\xeb\xb3\x84\xec\x9e\x90\n")]
+    assert spec_scope.contracts_basis_text("legacy", shared, extra) == shared
+    assert spec_scope.contracts_basis_text("split", shared, extra) == shared
+    with pytest.raises(ValueError):
+        spec_scope.contracts_basis_text("unknown", shared, extra)
+
+    c1 = ("contracts/b.md", b"B\n")
+    c2 = ("contracts/a.md", b"A\n")
+    idx = ("contracts/index.md", b"# \xea\xb3\xb5\xec\x9c\xa0 \xea\xb3\x84\xec\x95\xbd\n")
+
+    cb1 = spec_scope.contracts_basis_text("layered", shared, [c1, c2, idx])
+    cb2 = spec_scope.contracts_basis_text("layered", shared, [c2, c1])
+    assert cb1 == cb2
+    assert cb1 == (
+        'layered-contracts-v1\n'
+        '["- **규칙**: 항상 소문자.\\n",[["contracts/a.md","A\\n"],["contracts/b.md","B\\n"]]]'
+    )
+    assert cb1 != spec_scope.contracts_basis_text("layered", shared, [c2])
+    assert cb1 != spec_scope.contracts_basis_text("layered", shared + "추가\n", [c1, c2])
+    empty_details = spec_scope.contracts_basis_text("layered", shared, [])
+    assert empty_details != shared
+    assert empty_details == 'layered-contracts-v1\n["- **규칙**: 항상 소문자.\\n",[]]'
+
+
+def test_layered_basis_texts_drive_basis_digest_and_pass_is_valid(tmp_path) -> None:
+    from test_specs_layered import make_layered
+
+    project = make_layered(tmp_path)
+    feat_files = specs.feature_files(project, "search")
+    shared = specs.shared_contracts(project)["text"]
+    contract_files = [
+        (p.relative_to(project / "spec").as_posix(), p.read_bytes())
+        for p in sorted((project / "spec" / "contracts").glob("*.md"))
+        if p.name != "index.md"
+    ]
+    ontology_text = (project / "spec" / "ontology.md").read_text(encoding="utf-8")
+    ft = spec_scope.feature_basis_text("layered", feat_files)
+    ct = spec_scope.contracts_basis_text("layered", shared, contract_files)
+    digest = spec_scope.basis_digest(
+        feature_text=ft,
+        contracts_text=ct,
+        ontology_text=ontology_text,
+        decisions={"ADR-1": "blob"},
+        source_commit="a" * 40,
+        evidence=["src/a.py"],
+    )
+    assert spec_scope.pass_is_valid(
+        {"basis": digest},
+        feature_text=ft,
+        current_shared=(ct, ontology_text),
+        decisions={"ADR-1": "blob"},
+        source_commit="a" * 40,
+        evidence=["src/a.py"],
+    )
+
+    # Editing a feature details file invalidates pass_is_valid.
+    (project / "spec" / "features" / "search" / "details" / "limits.md").write_text(
+        "# 한도\n\n변경됨\n", encoding="utf-8"
+    )
+    ft_changed = spec_scope.feature_basis_text("layered", specs.feature_files(project, "search"))
+    assert not spec_scope.pass_is_valid(
+        {"basis": digest},
+        feature_text=ft_changed,
+        current_shared=(ct, ontology_text),
+        decisions={"ADR-1": "blob"},
+        source_commit="a" * 40,
+        evidence=["src/a.py"],
+    )
+
+    # Editing a contracts detail file invalidates pass_is_valid.
+    (project / "spec" / "contracts" / "identifiers.md").write_text("# 식별자\n\n변경됨\n", encoding="utf-8")
+    ct_changed = spec_scope.contracts_basis_text(
+        "layered",
+        shared,
+        [
+            (p.relative_to(project / "spec").as_posix(), p.read_bytes())
+            for p in sorted((project / "spec" / "contracts").glob("*.md"))
+            if p.name != "index.md"
+        ],
+    )
+    assert not spec_scope.pass_is_valid(
+        {"basis": digest},
+        feature_text=ft,
+        current_shared=(ct_changed, ontology_text),
+        decisions={"ADR-1": "blob"},
+        source_commit="a" * 40,
+        evidence=["src/a.py"],
+    )
