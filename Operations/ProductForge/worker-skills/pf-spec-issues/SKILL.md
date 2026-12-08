@@ -4,11 +4,14 @@ description: Find and fix issues in one feature specification, then fix only ope
 ---
 # Fixing a feature specification
 
-Edit only `work/<fid>.md`. Read `ctx/` for the shared-contract section,
-ontology, REQ band, mapped ADRs and question answers, and listed findings. Do
-not inspect the full index, other features or repository history. Keep exact
-REQ/AC/Verify markers, the assigned band and plain Korean. If a product
-ambiguity blocks the task, return `needs_human` and a blocking question.
+Edit only your feature's files under `work/` (`index.md`, `requirements.md`, and
+`details/<name>.md` in layered; `work/<fid>.md` in legacy/split). Read `ctx/`
+for the shared-contract section (`ctx/contracts.md`, plus `ctx/contracts/*.md`
+when present in layered), ontology, REQ band, mapped ADRs and question answers,
+and listed findings. Do not inspect the full index, other features,
+`background/`, or repository history. Keep exact REQ/AC/Verify markers, the
+assigned band and plain Korean. If a product ambiguity blocks the task, return
+`needs_human` and a blocking question.
 
 ## `find_fix` (one call; unscoped runs only)
 
@@ -29,11 +32,11 @@ ambiguity blocks the task, return `needs_human` and a blocking question.
 Fix only the open reviewer findings, not new issues. Use a suggested
 `replacement` when correct. In `addressed`, list only what you addressed.
 In scoped (`focused`) runs with admitted edits (`ctx/scope.json`), stay
-strictly within the admitted 1-based inclusive line ranges measured
-cumulatively from `scope.base_commit`, preserving `CR`/`LF` bytes on untouched
-lines and making no silent or out-of-scope edits; do not fix outside-scope
-blockers here (code rejects out-of-range edits before commit). Review-only and
-`micro` runs never enter `fix`.
+strictly within the admitted 1-based inclusive line ranges on the target file(s)
+under `work/` measured cumulatively from `scope.base_commit`, preserving `CR`/`LF`
+bytes on untouched lines and making no silent or out-of-scope edits; do not fix
+outside-scope blockers here (code rejects out-of-range edits before commit).
+Review-only and `micro` runs never enter `fix`.
 
 For pinned target facts, read only the supplied `source/` files and leave them
 unchanged. List used repo-relative paths in `sources`; list needed but unavailable

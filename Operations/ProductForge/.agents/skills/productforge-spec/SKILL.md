@@ -71,8 +71,14 @@ to `productforge-build`.
      outline, build a narrow cycle scope (never assume all).
    - **Full (`scope` omitted):** permitted **only** with explicit owner
      authorization and clear notice — for the **first** outline or **first**
-     Detail of a new/undetailed project (existing skeleton behavior), or for
-     structural additions (new files/features, REQ bands) and full redesigns.
+     Detail of a new/undetailed project (new outlines use `layered`), for
+     structural additions (new files/features, REQ bands) and full redesigns, or
+     for **layered layout migration** (`layout_migration: "layered"` on an
+     existing `legacy`/`split` project backed by an owner-confirmed
+     `outline_revise` explicitly asking for layered migration, followed after
+     `outline_approve` by a **full Detail cycle** because every feature's
+     verification basis changes). The `knowledgeos` project migration is the
+     owner's planned test run of this route (do not claim it has run).
    - **Bounded scoped execution:** scoped runs (`micro`/`focused`) are bounded
      within one run (no auto-continuation). Only runs eligible for readiness
      call an integrated reviewer; other runs still report the mechanical gate
@@ -135,26 +141,34 @@ JSON with absolute paths and add no fields. The types are `SpecOutlineInput`
 and `SpecCycleInput` in `src/productforge/models.py`.
 
 ```json
-{"project":"atlas","worktree":"<$PW>","round":2,"directions":["D-4"],"brief":"","source":{},"scope":{"mode":"focused","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/contracts.md","start":12,"end":20,"issue":"Clarify token expiry rule"}],"verify":{}}}
+{"project":"atlas","worktree":"<$PW>","round":2,"directions":["D-4"],"brief":"","source":{},"layout_migration":"","scope":{"mode":"focused","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/contracts/index.md","start":12,"end":20,"issue":"Clarify token expiry rule"}],"verify":{}}}
 ```
 
 - `directions`: every `outline_revise` with status `confirmed`, in numeric
   order; `[]` for a first outline without one. Never a `draft`.
 - `brief`: `""` uses `<worktree>/<project>/brief.md`. Set an absolute path only
   for another retained brief source.
+- `layout_migration`: `""` (default) or `"layered"`. Allowed **only** in full
+  mode (`scope` omitted) on an existing `legacy` or `split` project with an
+  owner-confirmed `outline_revise` explicitly requesting layered layout
+  migration (explicit owner authorization and clear notice required; refused
+  otherwise). A deterministic activity runs `migrate_to_layered` and commits
+  `spec(<project>): migrate layout to layered` before the Outline writer pane
+  runs. Follow `outline_approve` with a full Detail cycle because every
+  feature's basis changes.
 - `scope` (Outline): for `focused` Outline edits (requires ≥1 edit on existing
   files), Outline touches only planned text. Omit `scope` only for an
-  explicitly authorized first outline of a new project or structural
-  additions/full changes (noticed clearly).
+  explicitly authorized first outline of a new project, structural
+  additions/full changes, or `layout_migration: "layered"` (noticed clearly).
 
 ```json
-{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":2,"outline_approval":"D-5","adjustments":[],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":4,"cycle_budget":3,"source":{},"scope":{"mode":"focused","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/features/auth.md","start":15,"end":28,"issue":"Clarify token expiry rule"}],"verify":{"auth":"Edited target","session":"Read-only check against updated auth token contract"}}}
+{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":2,"outline_approval":"D-5","adjustments":[],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":4,"cycle_budget":3,"source":{},"scope":{"mode":"focused","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/features/auth/requirements.md","start":15,"end":28,"issue":"Clarify token expiry rule"}],"verify":{"auth":"Edited target","session":"Read-only check against updated auth token contract"}}}
 ```
 
 Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature as `edits`):
 
 ```json
-{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":2,"outline_approval":"D-5","adjustments":["D-6"],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":1,"cycle_budget":3,"source":{},"scope":{"mode":"micro","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/features/auth.md","start":15,"end":28,"issue":"Fix AC-3-1 timeout wording"}],"verify":{"auth":"Verify single micro target"}}}
+{"project":"atlas","worktree":"<$PW>","specs_repo":"<$SPECS>","cycle":2,"outline_approval":"D-5","adjustments":["D-6"],"features":[],"review_budget":5,"issue_cap":10,"max_parallel":1,"cycle_budget":3,"source":{},"scope":{"mode":"micro","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/features/auth/requirements.md","start":15,"end":28,"issue":"Fix AC-3-1 timeout wording"}],"verify":{"auth":"Verify single micro target"}}}
 ```
 
 - `outline_approval`: `outline_approval` from the mode output.
@@ -169,7 +183,8 @@ Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature 
   targets one feature with `verify` containing that same feature). Require a
   prior passing merged SHA for each scoped target. Stop if it is missing;
   do not switch to full mode without authorization. Omit `scope` only with
-  explicit authorization for initial verification or full structure changes.
+  explicit authorization for initial verification, full structure changes, or
+  the post-migration full Detail cycle (where every feature basis changed).
 - `features`: leave `[]` whenever `scope` is supplied.
 - `max_parallel`: max **4** for spec cycles (lower, e.g., `1`, for single-feature
   / `micro`), matching BUILD's existing admission upper bound of 4.

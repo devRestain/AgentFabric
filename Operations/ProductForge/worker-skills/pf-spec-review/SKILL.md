@@ -4,7 +4,9 @@ description: Independently review one feature specification in full or diff mode
 ---
 # Reviewing a feature specification
 
-Read only `work/<fid>.md` and supplied context (shared-contract section,
+Read only your feature's files under `work/` (`index.md`, `requirements.md`, and
+`details/<name>.md` in layered; `work/<fid>.md` in legacy/split) and supplied
+context (`ctx/contracts.md`, plus `ctx/contracts/*.md` when present in layered,
 ontology, REQ band, mapped ADRs/questions and listed findings). Write only the
 result. Do not run Git or edit the spec. Follow the mode named by the prompt:
 
@@ -18,11 +20,16 @@ result. Do not run Git or edit the spec. Follow the mode named by the prompt:
 - **Scoped diff (`focused` / `micro`):** no new issue hunt on unchanged text.
   Verify every approved plan item in `ctx/scope.json` even when `ctx/review.diff`
   is empty, check changed hunks for regressions, verify any stated shared
-  dependency / verification reason against `ctx/contracts.md` and
-  `ctx/ontology.md`, and check whole-file gate format (markers, REQ band,
-  non-empty AC/Verify). Report outside-scope blockers only (never expect edits
-  outside admitted ranges); in review-only or `micro` runs, no follow-up `fix`
-  runs and failures never broaden scope.
+  dependency / verification reason against `ctx/contracts.md` (and
+  `ctx/contracts/*.md` when present) and `ctx/ontology.md`, and check whole-file
+  gate format (markers, REQ band, non-empty AC/Verify). Report outside-scope
+  blockers only (never expect edits outside admitted ranges); in review-only or
+  `micro` runs, no follow-up `fix` runs and failures never broaden scope.
+
+In layered features, check that AC text stays one behavior per AC with concrete
+facts in `details/`, and that `index.md` matches the requirements; readability
+of L1/L2 is advisory: report it only as a non-blocking note, never as a failing
+finding.
 
 `pass` requires no remaining high or medium findings; low (including
 readability) never causes failure by itself. For actionable findings give the

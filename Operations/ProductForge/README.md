@@ -95,19 +95,24 @@ System 1(Jev)의 판단을 코드 규칙으로 바꿔 아래 세 수준 중 하�
 
 ```text
 <project>/
-  brief.md              아이디어 정리(선택)
-  spec/index.md         검토용 개요, 설계 선택, 기능 지도와 REQ 대역
-  spec/contracts.md     여러 기능에 걸친 공유 계약(새 프로젝트)
-  spec/ontology.md      용어와 관계
-  spec/features/        기능마다 파일 하나
-  directions/D-<n>.md   사용자 지시
-  cycles/C-<n>.md       사이클 기록
-  questions/Q-<n>.md    질문
-  decisions/ADR-<n>.md  결정
-  STATUS.md             코드가 기록에서 생성(손으로 쓰지 않음)
+  brief.md                         아이디어 정리(선택)
+  spec/index.md                    사람이 읽는 전체 개요(L1, 새 프로젝트 기준)
+  spec/map.md                      기계용 기능 지도와 REQ 대역(L3)
+  spec/choices.md                  설계 선택(L2)
+  spec/ontology.md                 용어와 관계(L2)
+  spec/contracts/                  공유 규칙 요약(`index.md`)과 세부 규칙(`<name>.md`)
+  spec/background/                 배경·근거 문서(선택)
+  spec/features/<fid>/             기능 폴더: 개요(`index.md`), 요구사항(`requirements.md`), 세부 사실(`details/<name>.md`)
+  directions/D-<n>.md              사용자 지시
+  cycles/C-<n>.md                  사이클 기록
+  questions/Q-<n>.md               질문
+  decisions/ADR-<n>.md             결정
+  STATUS.md                        코드가 기록에서 생성(손으로 쓰지 않음)
 ```
 
-명세 문서, `brief.md`, `STATUS.md`는 기술 용어와 고유명사를 빼고 쉬운 한국어로 쓴다. 예전 프로젝트는 `spec/index.md`의 `## 공유 계약`을 그대로 둔다. 소유자가 `outline_revise`로 이전을 명시한 경우에만 번호와 제목을 유지해 `spec/contracts.md`로 옮긴다. 기능 목록, REQ 대역, 공유 계약, 용어는 아웃라인만 고친다. 상세 작성과 GPT 수정은 자기 기능 파일만 고치고, 검토자는 본문을 고치지 않는다.
+새 프로젝트의 명세는 읽는 순서에 따라 네 층으로 나눈다. `spec/index.md`는 사람이 전체 방향을 빠르게 파악하는 개요(L1)이고, 기능별 `index.md`·`choices.md`·`ontology.md`·`contracts/index.md`·`background/`는 한 주제씩 쉬운 말로 풀어 쓴 설명(L2)이다. `spec/map.md`와 기능별 `requirements.md`는 기계용 계약(L3)을 담고, 구체적인 값·형식·경로·근거는 `details/<name>.md`와 `contracts/<name>.md`(L4)로 내려 보낸다.
+
+명세 문서, `brief.md`, `STATUS.md`는 기술 용어와 고유명사를 빼고 쉬운 한국어로 쓴다. 기존 `legacy`(`index.md`에 `## 공유 계약`·`## 기능 지도`, `features/<fid>.md`)와 `split`(`contracts.md`, `features/<fid>.md`) 구조는 그대로 유효하며, 소유자가 `outline_revise`로 계층형 이전을 명시하고 승인한 경우에만 전체 모드 아웃라인(`layout_migration: "layered"`)으로 옮긴 뒤 전체 상세 사이클을 실행한다. 기능 지도·설계 선택·공유 계약·배경·용어는 아웃라인만 고치고, 상세 작성과 GPT 수정은 자기 기능 폴더(`spec/features/<fid>/`, 기존 구조는 `spec/features/<fid>.md`)만 고치며, 검토자는 본문을 고치지 않는다.
 
 ProductForge 자체는 `dev/productforge` stream에서 개발한다. 대상이 AgentFabric Operation이면 그 Operation의 stream과 `branch-flow`를, 외부 프로그램이면 그 저장소의 규칙을 따른다.
 
