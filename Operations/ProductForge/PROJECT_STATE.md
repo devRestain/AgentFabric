@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=11f8f0c97e0963bca8c494832c0418a6e2258578 dirty=false updated=2026-12-07T11:54:12Z
+/checkpoint revision=52e117ca5975da38f9610fbf09590569fb26b9b1 dirty=false updated=2026-12-08T00:52:12Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -164,4 +164,8 @@
 /evidence id=E_EVIDENCE_SET class=static result=pass source="tests/test_spec_scope.py;tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_nodes.py;make test" observed="Pass the ProductForge suite covering exact legacy proof set membership and fake-provider scoped reuse without launching unaffected features"
 /evidence id=E_EVIDENCE_SET_KNOWLEDGEOS class=artifact result=pass source="../../Vaults/Specs/knowledgeos/cycles/C-4.md::b50f5fd;../../Vaults/Specs/knowledgeos/cycles/C-6.md::b50f5fd;../../Vaults/Specs/knowledgeos/cycles/C-7.md::b50f5fd;src/productforge/spec_v2_activities.py" observed="Replay the pinned KnowledgeOS cycle records with isolated historical order proof and observe twelve reusable passes and four integrated-finding targets without model calls or live changes"
 /decision id=D_EVIDENCE_SET state=accepted action="Keep source evidence selection priority and compare only final file membership for reuse while preserving historical ordered records" source=user_request
-/handoff state=incomplete action="Await owner merge and separately authorized deployment at a no-run boundary before using recovered evidence in live scoped cycles or measuring cycle thread delivery"
+/accept id=SPEC_REDESIGN.SPEC_IMPACT_REPORT state=pass action="Compare pinned Specs and optional source revisions and explain criterion impact without changing readiness or dispatch" evidence=E_SPEC_IMPACT_REPORT
+/evidence id=E_SPEC_IMPACT_REPORT class=static result=pass source="tests/test_spec_impact.py;src/productforge/spec_impact.py;make test" observed="Exercise small local criterion edits ontology dependencies removed edges unannotated records and bounded source selectors against disposable Git snapshots"
+/evidence id=E_SPEC_IMPACT_KNOWLEDGEOS class=artifact result=pass source="../../Vaults/Specs/knowledgeos/cycles/C-6.md::dd000a5;../../Vaults/Specs/knowledgeos/cycles/C-7.md::b50f5fd;src/productforge/spec_impact.py" observed="Compare two existing pinned KnowledgeOS revisions and report nine criteria with positive impact and 370 with unknown impact without starting a workflow"
+/decision id=D_SPEC_IMPACT_REPORT state=accepted action="Build an optional local ontology and criterion graph with standard library parsing and keep its impact report advisory" source=user_request
+/handoff state=incomplete action="Review the read-only impact report before wiring it into verification and obtain separate authorization before live scoped rollout or cycle thread delivery"
