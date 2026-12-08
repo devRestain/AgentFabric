@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">ProductForge</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>SPEC.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e6e90e8ede88f3caead18907fc9e9413995d77ac04fb098c4f4bb0b771bbde2c</code></p><pre><code><span id="productforge-specification-revision-2"></span># ProductForge specification (revision 2)
+<p>SHA-256 <code>e164ae32e8de074d265aca0c5de23f52738e1a6d942520e3ce419b2a8714d3a9</code></p><pre><code><span id="productforge-specification-revision-2"></span># ProductForge specification (revision 2)
 
 **Revision 2 is implemented in source.** See §13 and `PROJECT_STATE.md` for the scope and revision
 of observed checks. Earlier runs do not verify the split Outline and scoped feature loop
@@ -210,7 +210,60 @@ Vaults/Specs/
   Sonnet is read-only. Needed shared changes go to Outline.
 - **Retired for new runs:** `levels/`, `steering/` and `changes/` (existing records stay as history).
 
-<span id="record-formats-and-generated-status"></span>### Record formats and generated STATUS
+<span id="optional-read-only-impact-graph"></span>### Optional read-only impact graph
+
+Existing Markdown, including unannotated legacy projects, stays valid. The impact report builds a
+new graph from two exact Git commits; there is no graph file to edit or regenerate during a Spec
+edit. The existing `REQ`/`AC`/`Verify` syntax defines the criterion and its parent. Declare only
+relationships that cannot be derived from that syntax, next to the text that owns them.
+
+In `ontology.md`, add a small fenced `toml spec-graph` block inside a `###` subsection of
+`## 용어` or `## 관계`. `id = &quot;TERM-…&quot;` names that subsection&#x27;s definition. The `###` title is
+its display label, not part of the definition. `is_a`, `distinct_from` and `derived_from` list
+other `TERM-…` IDs as descriptive domain edges; they do not assert a verification dependency.
+For a shared rule, the same kind of block in a `###` under `## 공유 계약` (split or legacy)
+declares `id = &quot;RULE-…&quot;`. Put normative prose in the subsection body. Keep the old surrounding
+text and add IDs only as needed; Ontology and shared contract ownership remain with Outline.
+
+After an existing AC&#x27;s `Verify`, an optional block can record that AC&#x27;s verification inputs:
+
+```toml spec-graph
+inputs_complete = true
+depends_on = [&quot;RULE-submission-key&quot;]
+source_files = [&quot;tests/test_gateway.py&quot;]
+source_symbols = [&quot;src/gateway.py::accept_submission&quot;]
+```
+
+The example is illustrative. `depends_on` lists declared term or rule IDs; terms and rules may
+also declare `depends_on`, `source_files` or `source_symbols`. `inputs_complete = true` is an
+explicit author claim that the listed inputs and their dependencies cover this criterion, including
+external dependencies relevant to a selected symbol; it is not a pass. Do not set it merely to
+avoid an unknown. Missing or unconfirmed coverage is allowed. No change to a declaration is
+needed for an ordinary edit to an AC or its Verify text.
+
+Use `python -m productforge.specs impact &lt;specs-repo&gt; &lt;project&gt; &lt;old-spec-sha&gt; &lt;new-spec-sha&gt;`.
+Both `&lt;specs-repo&gt;` and any optional `--source-repo` must be Git repository roots pinned to exact
+40-hex commit SHAs (never reading the working tree); when declaring source inputs, pass
+`--source-repo`, `--source-base` and `--source-head` together. The report records the resolved
+repositories, commit SHAs and exact `spec/` digests (`spec_base_digest`, `spec_head_digest`).
+`--graph` also includes the current typed node and edge view without copying spec or source prose.
+Source paths use exact Git blob and mode identity; Python top-level function selectors use the
+function&#x27;s AST, directly named local function dependencies and shared module context, never
+execute source, and remain unresolved for dynamic or opaque cases (such as reflection, star
+imports, decorators on other functions, or ambiguous redefinitions). Use a whole-file input when
+that local approximation cannot bound the input, and declare dependencies in other files separately.
+
+The report compares old and new relations, so removing an edge cannot hide an old dependency.
+It distinguishes `reverify` (positive impact with a path to the AC), `reuse_candidate` (unchanged
+inputs and stated coverage in both versions), `unknown` (gaps such as unresolved source, incomplete
+coverage, or changed unstructured shared/feature/auxiliary files under `spec/`) and `removed`.
+`unknown` is never a pass. Fenced `toml spec-graph` blocks must follow CommonMark fence indentation
+(at most 3 spaces); malformed REQ/AC/Verify markers or annotation errors refuse the report, while
+existing `specs check` and readiness behavior are unchanged. This tool neither reads nor upgrades
+old passes, admits no work and never starts a workflow. It is not an authority on unrecorded
+dependencies or semantic equivalence of free prose.
+
+### Record formats and generated STATUS
 
 - **`brief.md`** (moved from `States/Operations/productforge/briefs/` into Specs): Korean, updated
   during intake so pauses lose nothing. Sections: `## 사용자 원문`, `## 합의된 요약`,
@@ -252,7 +305,7 @@ Vaults/Specs/
   `blacksmith` writes a record. Review evidence pins the `spec/` digest, so record and `STATUS.md`
   commits outside `spec/` never invalidate a review.
 
-<span id="5-graphs-and-workflows"></span>## 5. Graphs and workflows
+## 5. Graphs and workflows
 
 Graphs are LangGraph `StateGraph` topologies registered with `temporalio-langgraph`; Temporal owns
 durability, loops, child workflows, retries and budgets. Provider nodes run as Activities
@@ -265,7 +318,7 @@ accepted ADRs and the source questions/answers in workspace context. Outline res
 an invalid declared file list get a corrective prompt. Outline and feature nodes returning
 `needs_human: true` must include at least one blocking question.
 
-<span id="scoped-execution-contract-scope"></span>### Scoped execution contract (`scope`)
+### Scoped execution contract (`scope`)
 
 Both `SpecOutlineWorkflow` (`focused`) and `SpecCycleWorkflow` (`focused` or `micro`) accept an
 optional `scope` object controlling exact edit and verification boundaries (leave `features: []` in
@@ -315,7 +368,7 @@ optional `scope` object controlling exact edit and verification boundaries (leav
   (omitting `scope`) **only** for the first outline/first Detail of a new/undetailed project or
   structural additions/full structure changes with explicit owner authorization and clear notice.
 
-<span id="specoutlineworkflow"></span>### SpecOutlineWorkflow
+### SpecOutlineWorkflow
 
 1. `outline` (Neon xhigh) writes/revises the §4 layout from the brief, pinned source when supplied,
    and confirmed `outline_revise` directions; reports each directive&#x27;s status. Under `scope`
@@ -340,7 +393,7 @@ optional `scope` object controlling exact edit and verification boundaries (leav
 3. Marks applied `outline_revise` directions `applied`, regenerates `STATUS.md`, commits and ends;
    `blacksmith` wakes.
 
-<span id="speccycleworkflow"></span>### SpecCycleWorkflow
+### SpecCycleWorkflow
 
 One workflow per cycle on `&lt;project&gt;`:
 
@@ -415,7 +468,7 @@ One workflow per cycle on `&lt;project&gt;`:
 8. **Cycle record &amp; STATUS:** writes `cycles/C-&lt;n&gt;.md`, regenerates `STATUS.md`, commits outside
    `spec/`, emits the cycle-end notice and ends; `blacksmith` wakes.
 
-<span id="specfeatureworkflow-and-spec_feature"></span>### SpecFeatureWorkflow and spec_feature
+### SpecFeatureWorkflow and spec_feature
 
 - **Legacy/full mode (explicitly authorized first Detail, structural additions, or full changes):**
   `spec_feature` routes `[detail → commit_detail] → find_fix → commit_find_fix → review`.
@@ -463,7 +516,7 @@ Never widen scope on failure.
   out-of-scope changes or extra files as `scope_violation`, and copy back and commit only the
   writer&#x27;s feature file.
 
-<span id="pinned-target-source"></span>### Pinned target source
+### Pinned target source
 
 Outline and Cycle accept optional `source = {repo, commit, paths}`: absolute repository path,
 40-hex commit and non-empty repo-relative roots present at that commit. Invalid pins fail
@@ -490,7 +543,7 @@ orders under that run&#x27;s `results/legacy-evidence-order.json` with `base_com
 current file membership must both match. Missing or unverifiable inputs do not restore a pass;
 existing cycle records are never rewritten.
 
-<span id="build_segment"></span>### build_segment
+### build_segment
 
 The workflow takes an approved `Specs@&lt;sha&gt;`, target and Manager-written `DispatchPlan`:
 
@@ -514,7 +567,7 @@ cited AC from that evidence and may re-run a Verify command) → `route`: `pass`
 a build role (`build_light`, `build_standard`, `build_complex`) and optionally a `harness`. A
 single-task segment skips `macro_review` and `eval` maps only the cited acceptance criteria.
 
-<span id="6-spec-readiness-gate"></span>## 6. Spec readiness gate
+## 6. Spec readiness gate
 
 A spec converges and may be marked ready for review only when all five hold (missing/malformed
 files fail closed):
@@ -528,7 +581,7 @@ files fail closed):
    file is reachable from `spec/index.md`, each `REQ-&lt;n&gt;` belongs to one feature inside its band,
    and the current outline has a confirmed `outline_approve`.
 
-<span id="7-targets-and-git"></span>## 7. Targets and Git
+## 7. Targets and Git
 
 - **Specifications repository (`Vaults/Specs`):**
   - Persistent branch `&lt;project&gt;` from `main`; feature task branches `wt/&lt;project&gt;/&lt;fid&gt;-c&lt;n&gt;`,
@@ -547,7 +600,7 @@ files fail closed):
   at `Tmp/worktrees/External/&lt;repo&gt;/&lt;branch&gt;`, PRs under that repository&#x27;s rules. Implementation
   PRs cite `Specs@&lt;sha&gt;` and requirement IDs; implemented status uses a separate Specs PR.
 
-<span id="8-runtime-binding"></span>## 8. Runtime binding
+## 8. Runtime binding
 
 - **Temporal:** Host-provisioned shared service on loopback (`127.0.0.1:7233`), namespace
   `productforge`, `720h` retention; versions pinned in `config/runtime-binding.json`. LangGraph
@@ -569,7 +622,7 @@ files fail closed):
   takes no slots.
 - **Deployment:** deploy changed graph code only with no active workflows.
 
-<span id="wake-and-recovery-option-a"></span>### Wake and recovery (option A)
+### Wake and recovery (option A)
 
 - For every started workflow (`SpecOutlineWorkflow`, `SpecCycleWorkflow`, `BuildSegmentWorkflow`),
   `blacksmith` first resolves `TEMPORAL=$(command -v temporal)` in its own shell. If empty, it
@@ -586,7 +639,7 @@ files fail closed):
   startup `blacksmith` reconciles the active project — running workflows get a new wait pane under
   the new terminal, completed ones are collected once, and mode is re-derived.
 
-<span id="9-manager-operating-rules"></span>## 9. Manager operating rules
+## 9. Manager operating rules
 
 - Run `blacksmith` with `display.busy_input_mode: steer` and wake option A (§8); never poll.
 - Hold every owner conversation directly and write only records of owner words (`brief.md`,
@@ -596,7 +649,7 @@ files fail closed):
   via PRs; mode rules, gates, approval rules, graph shapes and the no-code/no-spec-text boundary
   change only on owner decision.
 
-<span id="10-notices"></span>## 10. Notices
+## 10. Notices
 
 Workflow progress and Manager PR, park and resume events produce notices with a stable `notice_id`
 (`&lt;workflow&gt;:&lt;node&gt;:&lt;round&gt;:&lt;phase&gt;`, scoped per feature by child workflow ID or node key; default;
@@ -627,7 +680,7 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   send. Provider `summary` stays short Korean (1–2 sentences, ≤200 chars, no hashes/paths/IDs;
   validation ≤300 chars with Hangul); raw `detail` stays in the outbox.
 
-<span id="11-state-effects-recovery-and-context-preservation"></span>## 11. State, effects, recovery and context preservation
+## 11. State, effects, recovery and context preservation
 
 - `States/Operations/productforge/` holds run records and node workspaces under `runs/`, plans,
   notice routes/outbox, leases in `provider-slots/` and atomic evidence maps in
@@ -647,13 +700,13 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   Hermes session (`/new` or `/clear`), deriving everything from files. `resume` writes a `resume`
   direction, reads `STATUS.md`&#x27;s resume point and proposes the next action.
 
-<span id="12-not-in-scope"></span>## 12. Not in scope
+## 12. Not in scope
 
 Running several projects concurrently (including background cycles for another project), a Web
 console, Discord controls, merging PRs on the user&#x27;s behalf, approving anything as the machine
 account, and recovery from operator-error restarts.
 
-<span id="13-revision-2-rollout"></span>## 13. Revision 2 rollout
+## 13. Revision 2 rollout
 
 `PROJECT_STATE.md` records which checks and rollout steps were observed. Earlier runs do not
 establish the behavior of the changes in #38–#40.
