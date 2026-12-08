@@ -31,7 +31,6 @@ from productforge.spec_v2_activities import (
     run_outline,
 )
 from test_spec_v2_activities import _init_v2_specs_repo, _migrate_and_commit
-from test_spec_v2_workflows import layered_helpers  # noqa: F401  (fixture)
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -896,7 +895,7 @@ def _layered_basis(repo: Path, fid: str) -> str:
 
 @pytest.mark.asyncio
 async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
-    tmp_path: Path, fake_hc_cls: type[Any], layered_helpers: None
+    tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
     _migrate_and_commit(repo)
@@ -980,9 +979,7 @@ async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
 
 
 @pytest.mark.asyncio
-async def test_pre_migration_pass_is_not_a_layered_review_baseline(
-    tmp_path: Path, layered_helpers: None
-) -> None:
+async def test_pre_migration_pass_is_not_a_layered_review_baseline(tmp_path: Path) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth"])
     root = tmp_path / "repo"
     base = await head_commit(repo)

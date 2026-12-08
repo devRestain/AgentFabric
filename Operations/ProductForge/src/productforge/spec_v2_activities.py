@@ -901,6 +901,19 @@ link down. Never copy the same fact into two layers.
   parenthetical asides, slash-joined alternatives and stacked modifiers. If a sentence needs
   more than one comma-separated condition, split it or move the conditions down a layer.
   Explain an unfamiliar term in a few words on first use or link to the ontology.
+  A longer, clearer L1 is better than a shorter, denser one: never meet the length target by packing sentences.
+- **Korean examples for L1 (over-condensed vs friendly):**
+  - *Bad (packed noun phrases, slashes, parentheticals, forbidden IDs/limits):*
+    "ProductForge는 Temporal/LangGraph 기반 SPEC v2(`REQ-101..120`, `ADR-4`)
+    파이프라인으로, 미승인·검증 실패 시 `SpecOutlineWorkflow`(Neon xhigh) 및
+    `SpecCycleWorkflow`(최대 4병렬, `review_budget=5`)에서 범위 확대 없이
+    (`no widening`) `spec/features/*.md`를 검증·병합한다."
+  - *Good (friendly, one idea per sentence, machine facts moved down):*
+    "ProductForge는 사용자의 아이디어를 실제 코드로 옮기기 전에 먼저 탄탄한
+    설계서로 다듬어 줍니다. 초안 작성과 검증은 도우미들이 나누어 맡고,
+    사용자는 핵심 방향과 최종 승인만 결정하면 됩니다. 검증이 통과하지 못해도
+    처음 정한 범위를 임의로 넓히지 않고, 고쳐야 할 부분을 알려 준 뒤
+    기다립니다."
 
 ### C. L2 overviews
 - `features/<fid>/index.md`: 3–8 short paragraphs or bullets: what the feature does for the
@@ -959,7 +972,8 @@ Your job:
    `background/<name>.md` documents with friendly titles, and link them from L1. Drop nothing.
 2. Replace every placeholder `features/<fid>/index.md` with a real L2 overview (rule C),
    written from that feature's requirements.md. Do not move text out of requirements.md;
-   splitting it into details/ is Detail's job in later cycles.
+   splitting existing requirement text into details/ happens only later, under an
+   owner-confirmed adjust direction.
 3. Keep `contracts/index.md` sections, numbers and titles. You may move long rule bodies into
    `contracts/<name>.md` (verbatim) and leave the one-sentence rule plus a link in place.
 4. Report every created background/contract detail file in "files".

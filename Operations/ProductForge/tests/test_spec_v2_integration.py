@@ -23,14 +23,15 @@ from productforge.notice_templates import is_muted, load_templates, render, temp
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, PrepareCycleInput
 from productforge.spec_v2_workflows import SpecCycleWorkflow, SpecOutlineWorkflow
 from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
-    PARENT_ACTIVITIES, StubFeatureWorkflow, StubFeatures, commit, direction, git, layered_helpers, legacy_cycle,
-    project, put, temporal_env,
+    PARENT_ACTIVITIES, StubFeatureWorkflow, StubFeatures, commit, direction, git, legacy_cycle, project, put,
+    temporal_env,
 )
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 DRAFT_PR = {"state": "open", "draft": True, "approved": False}
 LAYERED = "This project uses the `layered` layout"
 MIGRATION = "### Layout migration (owner-confirmed)"
+AUTHOR_SKILL = Path(__file__).parents[1] / "worker-skills/pf-spec-author/SKILL.md"
 
 
 class FakeProviders:
@@ -222,6 +223,14 @@ async def test_new_outline_prompts_for_layered_layout_and_fixes_mechanical_failu
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
+    # The L1 examples stay word for word those of the author skill.
+    skill = AUTHOR_SKILL.read_text(encoding="utf-8")
+    examples = skill[skill.index("- **Korean examples for L1"):skill.index("### C. L2 overviews")].strip()
+    assert "*Bad (" in examples and "*Good (" in examples
+    for call in calls:
+        assert examples in call["prompt"]
+        assert ("A longer, clearer L1 is better than a shorter, denser one: "
+                "never meet the length target by packing sentences.") in call["prompt"]
     for call in calls:  # the corrective write keeps the layout of the round, not of the half-written tree
         prompt = call["prompt"]
         for token in [LAYERED, "[features/<fid>/index.md](features/<fid>/index.md)", "`contracts/<name>.md`",
@@ -312,7 +321,7 @@ async def test_outline_blocking_question_and_owner_adr_reach_next_outline(harnes
 
 
 @pytest.mark.parametrize("layout", ["split", "layered"])
-async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_ready(harness, layout, layered_helpers):
+async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_ready(harness, layout):
     contracts = "`spec/contracts.md`" if layout == "split" else "`spec/contracts/index.md`"
     harness.providers.flat_despite_layered = layout == "split"
     if layout == "split":  # an existing split project keeps its layout; a new one is written layered
@@ -410,8 +419,7 @@ def legacy_with_revision(harness: ParentHarness, root: Path, features: list[str]
     direction(harness.repo, "D-3", "outline_revise", "confirmed")
 
 
-async def test_layout_migration_commits_before_the_writer_and_drives_a_layered_cycle(
-        harness, tmp_path, layered_helpers):
+async def test_layout_migration_commits_before_the_writer_and_drives_a_layered_cycle(harness, tmp_path):
     legacy_with_revision(harness, tmp_path / "migrate", ["auth", "search"])
     before = {fid: (harness.project / f"spec/features/{fid}.md").read_bytes() for fid in ("auth", "search")}
     start = git(harness.repo, "rev-parse", "HEAD")
@@ -437,7 +445,10 @@ async def test_layout_migration_commits_before_the_writer_and_drives_a_layered_c
         for token in [LAYERED, MIGRATION, "Do not undo or redo these moves", "Drop nothing",
                       "`toml spec-graph` blocks", "### A. Write for two readers, in layers"]:
             assert token in prompt, token
-        assert "6–8k" not in prompt
+        flowed = " ".join(prompt.split())
+        assert ("Do not move text out of requirements.md; splitting existing requirement text into details/ "
+                "happens only later, under an owner-confirmed adjust direction.") in flowed
+        assert "Detail's job" not in prompt and "6–8k" not in prompt
         history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
         await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)
 

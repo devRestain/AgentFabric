@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pytest
+from temporalio.client import WorkflowFailureError
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
@@ -46,6 +47,18 @@ def node_of(cwd: Path) -> tuple[str, int]:
     return node, int(number)
 
 
+def feature_of(cwd: Path) -> str:
+    """The feature a node workspace belongs to; a layered `work/` is the feature directory itself."""
+    if (cwd / "work" / "requirements.md").is_file():
+        return cwd.parent.parent.name.rpartition("-f-")[2]  # the run directory is the child workflow id
+    return next((cwd / "work").glob("*.md")).stem
+
+
+def requirements_of(cwd: Path, fid: str) -> Path:
+    layered = cwd / "work" / "requirements.md"
+    return layered if layered.is_file() else cwd / "work" / f"{fid}.md"
+
+
 def fail(text: str = "기준이 부족합니다.") -> dict[str, Any]:
     return {"verdict": "fail", "findings": [{"severity": "medium", "requirement": "REQ-0", "text": text}]}
 
@@ -61,6 +74,7 @@ class Behavior:
         self.crashed = asyncio.Event()
         self.after_review: dict[str, Callable[[Path], None]] = {}
         self.edit_fn: dict[str, Callable[[str, str, int], str]] = {}
+        self.extra_files: dict[tuple[str, str], dict[str, str]] = {}  # (fid, node) -> work/-relative writes
         self.questions: dict[str, list[dict[str, Any]]] = {}  # fid -> blocking questions its review raises
         self.sent: list[tuple[str, str, int]] = []            # (fid, node, round) per prompt sent
         self.inflight: set[str] = set()
@@ -73,7 +87,7 @@ class Behavior:
 
     async def respond(self, cwd: Path) -> None:
         node, number = node_of(cwd)
-        fid = next((cwd / "work").glob("*.md")).stem
+        fid = feature_of(cwd)
         self.sent.append((fid, node, number))
         run_dir = cwd.parent.parent
         self.prompts[(fid, node, number)] = (run_dir / "prompts" / f"{node}_r{number}.md").read_text(encoding="utf-8")
@@ -86,7 +100,7 @@ class Behavior:
             if len(self.arrived[node]) >= self.barrier[node]:
                 self.released[node].set()
             await asyncio.wait_for(self.released[node].wait(), timeout=20)
-        text = (cwd / "work" / f"{fid}.md").read_text(encoding="utf-8")
+        text = requirements_of(cwd, fid).read_text(encoding="utf-8")
         req = re.search(r"## REQ-(\d+)", text).group(1)  # type: ignore[union-attr]
         result: dict[str, Any]
         if node in ("detail", "fix"):
@@ -95,7 +109,9 @@ class Behavior:
             else:
                 count = len(re.findall(rf"AC-{req}-\d+:", text))
                 text += f"- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n"
-            (cwd / "work" / f"{fid}.md").write_text(text, encoding="utf-8")
+            requirements_of(cwd, fid).write_text(text, encoding="utf-8")
+            for name, content in self.extra_files.get((fid, node), {}).items():
+                (cwd / "work" / name).write_text(content, encoding="utf-8")
             result = {"summary": SUMMARY, "needs_human": False, "questions": []}
             if node == "detail":
                 directives = re.findall(r"D-\d+/D\d+", (cwd / "ctx" / "directions.md").read_text(encoding="utf-8")
@@ -191,7 +207,7 @@ class Rig:
 
 @pytest.fixture
 def make_rig(temporal_env, tmp_path, monkeypatch, request):
-    def build(features: list[str], *, legacy: bool = True) -> Rig:
+    def build(features: list[str], *, legacy: bool = True, layered: bool = False) -> Rig:
         behavior = Behavior()
         hub = Hub(behavior)
         monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
@@ -201,7 +217,7 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
         async def provider(*args: Any, **kwargs: Any) -> dict[str, Any]:
             kwargs.setdefault("slot_poll", 0.02)
             kwargs.setdefault("trust_settle_delay", 0)
-            fid = next((Path(kwargs["cwd"]) / "work").glob("*.md")).stem
+            fid = feature_of(Path(kwargs["cwd"]))
             behavior.inflight.add(fid)
             behavior.peak_inflight = max(behavior.peak_inflight, len(behavior.inflight))
             node = kwargs["node"]
@@ -214,7 +230,7 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
                 behavior.inflight.discard(fid)
 
         monkeypatch.setattr(nodes, "run_interactive_node", provider)
-        repo = project(tmp_path, features, legacy=legacy)
+        repo = project(tmp_path, features, legacy=legacy, layered=layered)
         return Rig(RealChildHarness(temporal_env, repo, request.node.name[-40:].replace("_", "-")), behavior, hub)
 
     return build
@@ -508,3 +524,89 @@ async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pas
     assert not second["gate"]["ready"]
     assert any("billing" in failure for failure in second["gate"]["failures"])
     assert second["decision"] == "stop" and second["stop_reason"] == "no_progress"
+
+
+TOKEN = "details/token-rules.md"
+TOKEN_V1 = "# 토큰 규칙\n\n만료 시간은 한 시간입니다.\n"
+TOKEN_V2 = "# 토큰 규칙\n\n만료 시간은 두 시간입니다.\n"
+
+
+def add_token_rule(text: str, _node: str, _number: int) -> str:
+    return text + f"- AC-100-2: 만료된 토큰은 거부합니다. [토큰 규칙]({TOKEN})\n  - Verify: 테스트\n"
+
+
+async def test_layered_real_children_commit_the_feature_directory_and_refuse_other_files(make_rig):
+    rig = make_rig(["auth", "search"], layered=True)
+    rig.behavior.edit_fn["auth"] = add_token_rule
+    rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V1}
+    rig.behavior.extra_files[("search", "detail")] = {"map.md": "# 바꾼 지도\n"}  # a shared document
+    spec = rig.repo / "demo/spec"
+    before = {name: (spec / name).read_bytes() for name in ("map.md", "features/search/requirements.md")}
+    base = git(rig.repo, "rev-parse", "HEAD")
+    async with rig.harness.worker():
+        first = await rig.harness.cycle(1)
+        assert first["merged"] == ["auth"] and not first["gate"]["ready"]
+        assert (spec / "features/auth" / TOKEN).read_text(encoding="utf-8") == TOKEN_V1
+        assert "AC-100-2" in (spec / "features/auth/requirements.md").read_text(encoding="utf-8")
+        assert set(git(rig.repo, "diff", "--name-only", base, first["features"]["auth"]["verified_commit"],
+                       "--", "demo/spec").splitlines()) == {
+            f"demo/spec/features/auth/{TOKEN}", "demo/spec/features/auth/requirements.md"}
+        refused = first["features"]["search"]
+        assert refused["result"] == "scope_violation"
+        finding = refused["findings"][-1]["text"]
+        assert "map.md" in finding and "requirements.md, details/<name>.md" in finding
+        assert "work/search.md" not in finding  # the next Detail reads this finding
+        assert {name: (spec / name).read_bytes() for name in before} == before
+        prompt = rig.behavior.prompts[("auth", "detail", 1)]
+        assert "work/requirements.md" in prompt and "work/auth.md" not in prompt
+        assert "## Layered feature" in rig.behavior.prompts[("auth", "feature_review", 1)]
+
+        rig.reset()
+        rig.behavior.edit_fn.clear()
+        rig.behavior.extra_files.clear()
+        second = await rig.harness.cycle(2)
+    # The basis recorded at merge is the one preparation computes, so the passed feature is not run again.
+    assert {fid for fid, _, _ in rig.behavior.sent} == {"search"}
+    assert second["merged"] == ["search"] and second["gate"] == {"ready": True, "failures": []}
+    assert second["decision"] == "converged"
+    assert specs.outline_check(rig.repo / "demo") == []
+
+
+async def test_layered_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_lines(make_rig):
+    rig = make_rig(["auth", "search"], layered=True)
+    rig.behavior.edit_fn["auth"] = add_token_rule
+    rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V1}
+    document = rig.repo / "demo/spec/features/auth" / TOKEN
+
+    def plan(path: str) -> dict[str, Any]:
+        return {"mode": "focused", "base_commit": git(rig.repo, "rev-parse", "HEAD"),
+                "edits": [{"path": path, "start": 3, "end": 3, "issue": "만료 시간을 두 시간으로 바꾼다."}],
+                "verify": {"auth": "만료 시간 확인"}}
+
+    async with rig.harness.worker():
+        assert (await rig.harness.cycle(1))["decision"] == "converged"
+
+        with pytest.raises(WorkflowFailureError) as refused:
+            await rig.harness.cycle(2, scope=plan("spec/features/auth/notes.md"))
+        assert "layered spec path" in str(refused.value.cause.cause)
+
+        # The writer also touches requirements.md, which the plan does not name.
+        rig.reset()
+        rig.harness.reviews.clear()
+        rig.behavior.edit_fn["auth"] = lambda text, _node, _number: text + "\n계획에 없는 줄입니다.\n"
+        rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V2}
+        outside = await rig.harness.cycle(3, scope=plan(f"spec/features/auth/{TOKEN}"))
+        assert outside["features"]["auth"]["result"] == "scope_violation" and outside["merged"] == []
+        assert "no admitted edits for requirements.md" in outside["features"]["auth"]["findings"][-1]["text"]
+        assert document.read_text(encoding="utf-8") == TOKEN_V1
+
+        rig.reset()
+        rig.harness.reviews.clear()
+        rig.behavior.edit_fn["auth"] = lambda text, _node, _number: text
+        scope = plan(f"spec/features/auth/{TOKEN}")
+        done = await rig.harness.cycle(4, scope=scope)
+    assert set(done["features"]) == {"auth"} and done["merged"] == ["auth"]
+    assert rig.sends("detail") == {"auth"} == rig.sends("feature_review") and not rig.sends("find_fix")
+    assert document.read_text(encoding="utf-8") == TOKEN_V2
+    assert len(rig.harness.reviews) == 1 and rig.harness.reviews[0].scope == scope
+    assert done["gate"] == {"ready": True, "failures": []} and done["decision"] == "converged"
