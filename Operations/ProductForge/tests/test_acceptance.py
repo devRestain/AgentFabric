@@ -303,3 +303,72 @@ def test_flat_layouts_never_append_linked_documents(extra):
     files = [("features/search.md", section.encode()),
              ("features/search/details/limits.md", b"# L\n"), *extra]
     assert requirement_sections(files, ["REQ-1"]) == {"REQ-1": section}
+
+
+def detail_headers(text):
+    return [line for line in text.splitlines() if line.startswith("### ")]
+
+
+def test_layered_sections_match_inline_code_reference_labels():
+    requirements = (
+        "# Search\n"
+        "## REQ-100: Shortcut\n"
+        "- AC-100-1: 결과 수는 [`limits`]를 따른다.\n"
+        "## REQ-101: Other code label\n"
+        "- AC-101-1: 정렬은 [`ORDER`][]를 따르고 `[limits]`와 ``[`limits`]``는 예시다.\n"
+        "## REQ-102: Full ref with code label\n"
+        "- AC-102-1: [설명][`limits`] 참고.\n"
+        "## REQ-103: Plain label\n"
+        "- AC-103-1: [limits] 참고.\n\n"
+        "[`limits`]: details/limits.md\n"
+        "[`order`]: details/order.md\n"
+        "[limits]: details/plain.md\n"
+    )
+    limits = "# Limits\n25개. [`extra`] 참고.\n\n[`extra`]: extra.md\n"
+    files = layered(requirements, limits=limits, order="# Order\n", plain="# Plain\n", extra="# Extra\n")
+    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102", "REQ-103"])
+    assert detail_headers(sections["REQ-100"]) == [
+        "### spec/features/search/details/limits.md",
+        "### spec/features/search/details/extra.md",
+    ]
+    assert "25개" in sections["REQ-100"]
+    assert detail_headers(sections["REQ-101"]) == ["### spec/features/search/details/order.md"]
+    assert detail_headers(sections["REQ-102"]) == [
+        "### spec/features/search/details/limits.md",
+        "### spec/features/search/details/extra.md",
+    ]
+    assert detail_headers(sections["REQ-103"]) == ["### spec/features/search/details/plain.md"]
+
+
+def test_layered_sections_ignore_inline_link_text_and_full_ref_text_as_labels():
+    requirements = (
+        "# Search\n"
+        "## REQ-100: Inline collision\n"
+        "- AC-100-1: 결과 수는 [한도](details/limits.md)와 [`code`](details/limits.md \"[한도]\")를 따른다.\n"
+        "## REQ-101: Reference user\n"
+        "- AC-101-1: 비율은 [한도]와 [`code`]를 따른다.\n"
+        "## REQ-102: Adjacent and full ref\n"
+        "- AC-102-1: [0, 10) 범위에서 [한도](details/limits.md)[순서] 및 [한도][순서] 및 [![한도](details/img.md)][순서].\n\n"
+        "[한도]: details/rate.md\n"
+        "[`code`]: details/code.md\n"
+        "[순서]: details/order.md\n"
+    )
+    files = layered(
+        requirements,
+        limits="# Limits\n",
+        rate="# Rate\n",
+        code="# Code\n",
+        order="# Order\n",
+        img="# Img\n",
+    )
+    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102"])
+    assert detail_headers(sections["REQ-100"]) == ["### spec/features/search/details/limits.md"]
+    assert detail_headers(sections["REQ-101"]) == [
+        "### spec/features/search/details/rate.md",
+        "### spec/features/search/details/code.md",
+    ]
+    assert detail_headers(sections["REQ-102"]) == [
+        "### spec/features/search/details/limits.md",
+        "### spec/features/search/details/img.md",
+        "### spec/features/search/details/order.md",
+    ]
