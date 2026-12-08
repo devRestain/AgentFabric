@@ -126,8 +126,10 @@ Rules:
   continue`.
 - Full mode (`scope` omitted) requires explicit owner authorization and clear
   notice (first outline/first Detail of a new/undetailed project, structural
-  additions/full redesigns, or layered layout migration via
-  `layout_migration: "layered"` and its post-migration full verification cycle).
+  additions/full redesigns, layered layout migration via
+  `layout_migration: "layered"` and its post-migration full verification cycle,
+  or an unscoped `SpecCycleWorkflow` with `features: [<named features>]` for a
+  layer-separation `adjust`, never as `micro` or `focused`).
 - Stop immediately if a required skill, module, or registered workflow is
   missing; never emulate loops or provider nodes.
 
@@ -168,7 +170,7 @@ Use the confirmed `change_level` to choose the next action.
 | Change level | When | Action after confirmation |
 |---|---|---|
 | `none` | Existing ACs already define the wanted behavior (bug), or observable behavior is unchanged (refactor/deps) | No spec work. Load `productforge-build` from approved `Specs@<sha>` citing existing ACs (single-task `build_segment`, `max_parallel: 1`). |
-| `detail` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`), commit records first, pin `base_commit`, and run one bounded `SpecCycleWorkflow` (`productforge-spec`) with `features: []` and `scope` (`micro` or `focused`, `max_parallel` ≤ 4, lower for single; only review-ready scope-eligible runs call one integrated model review, else stay draft and stop). |
+| `detail` | ACs or feature behavior change without altering shared contracts, feature list, REQ bands, or `ontology.md` | Record `adjust` (`status: queued`), commit records first, pin `base_commit`, and run one bounded `SpecCycleWorkflow` (`productforge-spec`) with `features: []` and `scope` (`micro` or `focused`, `max_parallel` ≤ 4, lower for single; only review-ready scope-eligible runs call one integrated model review, else stay draft and stop) — except a layer-separation `adjust` (moving existing requirement text into `details/`), which never runs as `micro` or `focused` and instead runs as an explicitly authorized unscoped `SpecCycleWorkflow` with `features: [<named features>]` (`scope` omitted), noticed clearly. |
 | `outline` | New features, structural additions/redesign, layered layout migration, changes to shared contracts (`spec/contracts/**`, split `spec/contracts.md`, or the legacy index section), `spec/map.md`, `spec/choices.md`, `spec/background/**`, REQ bands or `spec/ontology.md` | Record `outline_revise` (`status: confirmed`), commit records first, pin `base_commit`, and run `SpecOutlineWorkflow` touching planned text (≥1 edit on existing files) or explicitly authorized full mode (structural additions/full changes, or `layout_migration: "layered"` when explicitly requested) → `OUTLINE_REVIEW` → `outline_approve` follow-up `SpecCycleWorkflow` with its own narrow cycle scope (or full verification cycle after layered migration) (`productforge-spec`). |
 
 Confirmation is neither spec approval nor permission to merge. Any spec change

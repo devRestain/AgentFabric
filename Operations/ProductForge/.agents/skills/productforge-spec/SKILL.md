@@ -45,7 +45,9 @@ Every other result runs nothing here. OUTLINE_REVIEW / `outline_review` and
 INTERVIEW are owner conversations (`productforge-interview`). HALTED reports
 and waits. On an approved spec, `productforge-mode` classifies the request
 first: detail-level becomes a queued `adjust` and a scoped cycle (`micro` or
-`focused`), outline-level an `outline_revise` and a scoped Outline round (or
+`focused`, except a layer-separation `adjust`, which runs as an explicitly
+authorized unscoped cycle with `features: [<named features>]`, noticed clearly),
+outline-level an `outline_revise` and a scoped Outline round (or
 explicitly authorized full workflow with clear notice), and no spec change goes
 to `productforge-build`.
 
@@ -80,7 +82,10 @@ to `productforge-build`.
      verification basis changes). Moving existing concrete facts from
      `requirements.md` into `details/` is never automatic: after the migration
      converges, propose a queued `adjust` asking for layer separation in the
-     named features and run it only on the owner's confirmation. The
+     named features and run it only on the owner's explicit confirmation as an
+     unscoped `SpecCycleWorkflow` with `features: [<named features>]` (`scope`
+     omitted), noticed clearly — never as `micro` or `focused` (scoped runs
+     forbid creating `details/` files and moving text between files). The
      `knowledgeos` project migration is the owner's planned test run of this
      route (do not claim it has run).
    - **Bounded scoped execution:** scoped runs (`micro`/`focused`) are bounded
@@ -187,9 +192,14 @@ Micro cycle example (`max_parallel: 1`, `verify` naming the same single feature 
   targets one feature with `verify` containing that same feature). Require a
   prior passing merged SHA for each scoped target. Stop if it is missing;
   do not switch to full mode without authorization. Omit `scope` only with
-  explicit authorization for initial verification, full structure changes, or
-  the post-migration full verification cycle (where every feature basis changed).
-- `features`: leave `[]` whenever `scope` is supplied.
+  explicit authorization (noticed clearly) for initial verification, full
+  structure changes, the post-migration full verification cycle (where every
+  feature basis changed), or a layer-separation `adjust` moving existing
+  requirement text into `details/` (with `features: [<named features>]`; never
+  run layer separation as `micro` or `focused`).
+- `features`: leave `[]` whenever `scope` is supplied; set
+  `features: [<named features>]` (with `scope` omitted) for an explicitly
+  authorized layer-separation `adjust`.
 - `max_parallel`: max **4** for spec cycles (lower, e.g., `1`, for single-feature
   / `micro`), matching BUILD's existing admission upper bound of 4.
 - The budgets, issue cap and child concurrency shown are defaults; change
