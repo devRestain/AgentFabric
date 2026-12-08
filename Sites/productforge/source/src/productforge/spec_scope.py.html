@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">ProductForge</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/productforge/spec_scope.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>0877ffc987173a824ebde542beb1becc7c3f271ac0b0926c3cd9b202a9721ca4</code></p><pre><code>&quot;&quot;&quot;Pure cycle history, Detail scope and verification basis rules.&quot;&quot;&quot;
+<p>SHA-256 <code>e96190c3ba175c94dd45dfbb5941b8fd17c19a16b59be8ae0b868ec2fcac7867</code></p><pre><code>&quot;&quot;&quot;Pure cycle history, Detail scope and verification basis rules.&quot;&quot;&quot;
 
 from __future__ import annotations
 
@@ -46,6 +46,8 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
                 passes[fid] = {&quot;cycle&quot;: rec[&quot;cycle&quot;], &quot;basis&quot;: state.get(&quot;basis&quot;, &quot;&quot;),
                                &quot;final_commit&quot;: rec.get(&quot;final_commit&quot;, &quot;&quot;),
                                &quot;verified_commit&quot;: state.get(&quot;verified_commit&quot;, &quot;&quot;)}
+            elif carried := _migration_pass_entry(rec, state):
+                passes[fid] = carried
             else:
                 passes.pop(fid, None)
         for finding in rec[&quot;integrated&quot;][&quot;findings&quot;]:
@@ -231,8 +233,24 @@ def pass_is_valid(record: dict, *, feature_text: str, current_shared: tuple[str,
     return False
 
 
+def _migration_pass_entry(record: dict, state: dict) -&gt; dict | None:
+    # No child ran and nothing was merged. `commit` pins the equivalent layered
+    # files, while `verified_commit` still identifies the original verification.
+    if not (state[&quot;result&quot;] == &quot;pass&quot; and state.get(&quot;basis&quot;) and state.get(&quot;reviews&quot;) == 0
+            and state.get(&quot;review_modes&quot;) == [] and state.get(&quot;detail_ran&quot;) is False
+            and state.get(&quot;branch&quot;) == state.get(&quot;workflow_id&quot;) == &quot;&quot;
+            and record.get(&quot;base_commit&quot;) and state.get(&quot;commit&quot;) == record[&quot;base_commit&quot;]
+            and not state.get(&quot;findings&quot;)):
+        return None
+    return {
+        &quot;cycle&quot;: record[&quot;cycle&quot;], &quot;basis&quot;: state[&quot;basis&quot;],
+        &quot;final_commit&quot;: record.get(&quot;final_commit&quot;, &quot;&quot;), &quot;verified_commit&quot;: state.get(&quot;verified_commit&quot;, &quot;&quot;),
+        &quot;review_baseline&quot;: state[&quot;commit&quot;],
+    }
+
+
 def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]) -&gt; dict[str, dict[str, dict]]:
-    &quot;&quot;&quot;Replay genuinely passing merged passes across all outline approvals.
+    &quot;&quot;&quot;Replay passing merged and migration-reused passes across all outline approvals.
 
     Returns ``valid_candidates`` (invalidated by subsequent failures, unmerged
     detail changes, or integrated detail-level findings) separately from
@@ -262,6 +280,14 @@ def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]
                 }
                 valid_candidates[fid] = entry
                 merged_baselines[fid] = entry
+                continue
+            prior = valid_candidates.get(fid)
+            carried = _migration_pass_entry(rec, state)
+            if (carried and prior and prior[&quot;basis&quot;]
+                    and prior[&quot;verified_commit&quot;] == carried[&quot;verified_commit&quot;]):
+                carried[&quot;from_cycle&quot;] = prior.get(&quot;from_cycle&quot;, prior[&quot;cycle&quot;])
+                valid_candidates[fid] = carried
+                merged_baselines[fid] = carried
             else:
                 valid_candidates.pop(fid, None)
         for finding in rec[&quot;integrated&quot;][&quot;findings&quot;]:
