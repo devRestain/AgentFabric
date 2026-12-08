@@ -22,11 +22,17 @@ The folder holds no spec-level `index.md` or `map.md`, no other feature, no back
 no Git directory. After a writer node the trusted `v2_commit_feature_spec` Activity checks that
 the writable directory holds exactly `work/<fid>.md` (layered: only the allowed names of the
 feature tree), copies it into the child's own feature worktree and commits it.
+
+In the `layered` layout the node that follows a writer (`find_fix`, `review`) also runs the outline
+structure check on the base spec tree with this feature's committed directory in it. A failure the
+base tree does not have is a `high` finding of kind `gate`: `find_fix` and `fix` must resolve it and
+a review cannot pass while it remains.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 import hashlib
 import json
@@ -91,6 +97,9 @@ _LAYERED_REQUIRED = ("index.md", "requirements.md")
 # Named in a layered refusal, so the graph words its finding for a directory and not for one file.
 _LAYERED_ALLOWED = (*_LAYERED_REQUIRED, "details/<name>.md")
 _REGULAR_GIT_MODES = ("100644", "100755")
+# Marks the findings that code, not a reviewer, raises and re-checks.
+_STRUCTURE_PREFIX = "Structure check: "
+_LINE_NUMBER = re.compile(r"(\.md):[0-9]+")
 
 
 # --- Pure helpers -------------------------------------------------------------------------
@@ -311,6 +320,19 @@ async def _contract_details(wt: Path, rev: str, project: str) -> dict[str, str]:
     return documents
 
 
+def _introduced_failures(before: list[str], after: list[str]) -> list[str]:
+    """Failures of `after` beyond those of `before`; an edit that only moves a line adds none."""
+    known = Counter(_LINE_NUMBER.sub(r"\1", failure) for failure in before)
+    introduced: list[str] = []
+    for failure in after:
+        key = _LINE_NUMBER.sub(r"\1", failure)
+        if known[key]:
+            known[key] -= 1
+        else:
+            introduced.append(failure)
+    return introduced
+
+
 @dataclass
 class FeatureContext:
     """Everything a node may see of the spec, read from Git objects."""
@@ -413,6 +435,55 @@ async def load_context(state: SpecFeatureState) -> FeatureContext:
         tree=tree,
         contract_details=contract_details,
     )
+
+
+async def structure_findings(ctx: FeatureContext, base: str) -> list[dict[str, Any]]:
+    """Outline structure failures that the committed layered feature adds to the spec tree at `base`.
+
+    The whole tree is checked, so a broken link in a document outside the feature (which no
+    feature node sees) counts too. Flat layouts have no findings.
+    """
+    if not ctx.layered:
+        return []
+    directory = f"{ctx.project}/spec"
+    before: dict[str, bytes] = {}
+    for mode, name in await _git_tree(ctx.worktree, base, directory):
+        if mode not in _REGULAR_GIT_MODES:
+            continue
+        content = await _git_show(ctx.worktree, base, f"{directory}/{name}")
+        if content is None:
+            raise RuntimeError(f"git show failed for {directory}/{name} at {base[:12]}")
+        before[name] = content
+    prefix = specs.feature_paths_prefix(ctx.layout, ctx.fid)
+    after = {name: raw for name, raw in before.items() if not name.startswith(prefix)}
+    after.update({prefix + name: raw for name, raw in ctx.tree.items()})
+    if after == before:
+        return []
+    findings: list[dict[str, Any]] = []
+    for failure in _introduced_failures(
+        specs._outline_failures(sorted(before.items())), specs._outline_failures(sorted(after.items()))
+    ):
+        outside = not failure.startswith(f"spec/{prefix}")
+        note = (
+            " (that document is outside your feature and cannot be edited here: restore the file "
+            "name or the link in `work/` that it depends on)"
+            if outside
+            else ""
+        )
+        findings.append(
+            {
+                "severity": "high",
+                "requirement": "none",
+                "kind": "gate",
+                "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/") + note,
+            }
+        )
+    return findings
+
+
+def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Earlier findings a reviewer verifies; code re-runs the structure check itself."""
+    return [item for item in findings if not str(item.get("text", "")).startswith(_STRUCTURE_PREFIX)]
 
 
 def format_adjust_context(
@@ -750,10 +821,12 @@ Without such a directive the rule above stands: move no existing text into `deta
 rules apply only to the text you write or change for the listed work."""
 
 _LAYERED_REVIEW_LINE = (
-    "In layered features, check that `index.md` matches the requirements. Two layer checks are "
-    "advisory: \"one behavior per AC\" and \"concrete facts in `details/`\". Look at them only in "
-    "text added or changed in this run (`ctx/run.diff`) and report them only as non-blocking `low` "
-    "notes: never `medium` or `high`, never a reason to fail. The other rules still fail a review "
+    "In layered features, check the layers. Two layer checks are advisory: \"one behavior per AC\" "
+    "and \"concrete facts in `details/`\". Look at them only in text added or changed in this run "
+    "(`ctx/run.diff`) and report them only as non-blocking `low` notes: never `medium` or `high`, "
+    "never a reason to fail. Whether `index.md` still matches the requirements is advisory too: "
+    "report a stale overview only as a non-blocking `low` note, never `medium` or `high`, never a "
+    "reason to fail, and do not count it as a contradiction. The other rules still fail a review "
     "as before (unverifiable AC/Verify, contract or ontology violations, band errors, "
     "contradictions and the like). Also, readability of L1/L2 is advisory: report it only as a "
     "non-blocking note, never as a failing finding."
@@ -761,10 +834,12 @@ _LAYERED_REVIEW_LINE = (
 
 # find_fix fixes what it reports and drops lows, so the advisory layer checks are no issues there.
 _LAYERED_FIND_LINE = (
-    "In layered features, check that `index.md` matches the requirements. \"One behavior per AC\" "
-    "and \"concrete facts in `details/`\" are advisory, for old and new text alike: report no "
-    "`high` or `medium` issue only because AC text packs several behaviors or keeps concrete facts "
-    "inline. Also, readability of L1/L2 is advisory: never report it as a failing finding."
+    "In layered features, \"one behavior per AC\" and \"concrete facts in `details/`\" are "
+    "advisory, for old and new text alike: report no `high` or `medium` issue only because AC text "
+    "packs several behaviors or keeps concrete facts inline. Whether `index.md` still matches the "
+    "requirements is advisory too: a stale overview is no `high` or `medium` issue and not a "
+    "contradiction; mention it only as a non-blocking note in `\"summary\"`. Also, readability of "
+    "L1/L2 is advisory: never report it as a failing finding."
 )
 
 _LAYERED_REVIEW_SCOPE = f"""## Layered feature
@@ -992,6 +1067,7 @@ def build_find_fix_prompt(
     evidence: list[str],
     ctx_files: list[str],
     move_note: str = _NO_SEPARATION_NOTE,
+    structure: list[dict[str, Any]] | None = None,
 ) -> str:
     cap = int(state.get("issue_cap") or DEFAULT_ISSUE_CAP)
     subject = "feature files" if ctx.layered else "feature file"
@@ -999,6 +1075,17 @@ def build_find_fix_prompt(
     layer_block = (
         f"{_LAYER_RULES}\n### Moving existing text in this node\n{move_note}\n\n{_LAYERED_FIND_LINE}\n\n"
         if ctx.layered
+        else ""
+    )
+    structure_block = (
+        f"""## Structure check failures (found by code in the current files; they block a pass)
+Fix every one and report each as a `high` issue.
+```json
+{_json(structure)}
+```
+
+"""
+        if structure
         else ""
     )
     return f"""# Task: Find and Fix Feature Issues ({ctx.project} / {ctx.fid}, Cycle {state['cycle']})
@@ -1009,7 +1096,7 @@ reviewer judges your result.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
-{layer_block}## What to check
+{layer_block}{structure_block}## What to check
 - Contradictions, missing flows, ambiguous behavior, boundary/error gaps, and untestable
   `AC-<n>-<m>` / `Verify:` criteria in the {subject}.
 - Compliance with `ctx/contracts.md`, the terms of `ctx/ontology.md` and this feature's band.
@@ -1542,13 +1629,14 @@ async def run_feature_find_fix(
     except ValueError as exc:
         _fail_fast(exc)
         raise
+    structure = await structure_findings(ctx, str(state["base_commit"]))
     hc_client = hc or HcClient()
     ws = node_workspace(state["workflow_id"], "find_fix", 1, root=root)
     carried = feature_carried(list(state.get("carried_findings", [])), ctx.fid)
     files = {
         **_base_files(ctx, state),
         "decisions.md": decisions_text,
-        "findings.json": _json(carried),
+        "findings.json": _json([*structure, *carried]),
     }
     evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     prompt = build_find_fix_prompt(
@@ -1560,6 +1648,7 @@ async def run_feature_find_fix(
         evidence=evidence,
         ctx_files=_ctx_file_names(files),
         move_note=move_note,
+        structure=structure,
     )
     res = await _run_node(state, ctx, ws, node="find_fix", prompt=prompt, hc=hc_client, root=root)
     reported = list(res["issues"])
@@ -1663,7 +1752,7 @@ async def run_feature_review(
         mode = "diff"
         diff_text, diff_stat = computed
         review_only = not scoped_edits
-        items = scoped_edits if review_num == 1 else list(state.get("findings", []))
+        items = scoped_edits if review_num == 1 else _reviewer_items(state.get("findings", []))
         items_label = (
             "Approved plan items for this feature (verify each even if the diff is empty)"
             if review_num == 1
@@ -1693,7 +1782,9 @@ async def run_feature_review(
             if computed is not None:
                 mode = "diff"
                 diff_text, diff_stat = computed
-        items = list(state.get("issues", [])) if review_num == 1 else list(state.get("findings", []))
+        items = (
+            list(state.get("issues", [])) if review_num == 1 else _reviewer_items(state.get("findings", []))
+        )
         items_label = (
             "Issues reported and handled by the find+fix step (verify each at its place)"
             if review_num == 1
@@ -1738,21 +1829,29 @@ async def run_feature_review(
         review_only=review_only,
     )
     res = await _run_node(state, ctx, ws, node="feature_review", prompt=prompt, hc=hc_client, root=root)
+    structure = await structure_findings(ctx, str(state["base_commit"]))
+    verdict = "fail" if structure else str(res["verdict"])
+    findings = [*res["findings"], *structure]
+    summary = (
+        f"문서 구조 검사에서 {len(structure)}건이 실패해 통과하지 않았습니다."
+        if structure
+        else str(res["summary"])
+    )
 
     questions = _questions_after(state, res, "spec_issue_review")
     update: dict[str, Any] = {
         "workspace": str(ws.root),
         "reviews": review_num,
-        "verdict": str(res["verdict"]),
-        "findings": list(res["findings"]),
-        "summary": str(res["summary"]),
+        "verdict": verdict,
+        "findings": findings,
+        "summary": summary,
         "needs_human": bool(res["needs_human"]),
         "questions": questions,
         "reviewed_commit": pin["head"],
         "review_modes": [*state.get("review_modes", []), mode],
         # The commit the loop's full review examined is the base of every later diff.
         "diff_base": pin["head"] if mode == "full" else diff_base,
-        "verified_commit": pin["head"] if res["verdict"] == "pass" else "",
+        "verified_commit": pin["head"] if verdict == "pass" else "",
         "sources": merge_unique(list(state.get("sources", [])), _used_sources(res, evidence)),
         "evidence_requests": merge_unique(
             list(state.get("evidence_requests", [])), list(res.get("evidence_requests", []))
@@ -1766,8 +1865,8 @@ async def run_feature_review(
                 "review",
                 "spec_issue_review",
                 mode=mode,
-                verdict=str(res["verdict"]),
-                finding_count=len(res["findings"]),
+                verdict=verdict,
+                finding_count=len(findings),
                 reviewed_commit=pin["head"],
                 needs_human=bool(res["needs_human"]),
             ),

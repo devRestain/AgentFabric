@@ -610,3 +610,21 @@ async def test_layered_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_
     assert document.read_text(encoding="utf-8") == TOKEN_V2
     assert len(rig.harness.reviews) == 1 and rig.harness.reviews[0].scope == scope
     assert done["gate"] == {"ready": True, "failures": []} and done["decision"] == "converged"
+
+
+async def test_layered_structure_failures_send_real_children_to_fix_and_block_the_merge(make_rig):
+    rig = make_rig(["auth", "search"], layered=True)
+    unlinked = {"details/extra.md": "# 추가\n\n연결 전 문서입니다.\n"}
+    rig.behavior.extra_files[("auth", "detail")] = unlinked
+    rig.behavior.extra_files[("search", "detail")] = unlinked
+    rig.behavior.edit_fn["auth"] = lambda text, node, _number: (
+        text + "\n[추가](details/extra.md)\n" if node == "fix" else text)  # only `auth` repairs it
+    async with rig.harness.worker():
+        result = await rig.harness.cycle(1)
+    assert result["merged"] == ["auth"]
+    assert result["features"]["auth"]["result"] == "pass" and result["features"]["auth"]["reviews"] == 2
+    assert "Structure check: work/details/extra.md" in rig.behavior.prompts[("auth", "fix", 1)]
+    blocked = result["features"]["search"]
+    assert blocked["result"] == "budget_exhausted" and not blocked["verified_commit"]
+    assert [item["kind"] for item in blocked["findings"]] == ["gate"]
+    assert specs.outline_check(rig.repo / "demo") == []
