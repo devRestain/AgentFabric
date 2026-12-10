@@ -22,7 +22,7 @@
 ## Change the contract
 
 - Edit `catalog.json` first and regenerate with `tools/release.py generate`; never hand-edit generated files.
-- Additions are a profile minor, draft changes a patch, and breaking changes to stable content a major. Widen by listing the old major in `previous_majors`, migrate each Operation, then narrow by removing the old major once no Operation declares it. This is range acceptance, not validation with historical schemas. `release.py compat` (Git required) checks the bump against the last frozen contract; meaning changes are marked by the author because no tool detects them.
+- Additions are a profile minor, draft changes a patch, and breaking changes to stable content a major. Widen by listing the old major in `previous_majors`, migrate each Operation, then narrow by removing the old major once no Operation declares it. This is range acceptance, not validation with historical schemas. `release.py compat` checks bumps against the last manifest-changing commit reachable from `origin/main` (or `main` if `origin/main` is absent), falling back to the repository's last such commit; `--base` overrides it. Mark meaning changes explicitly because the tool cannot detect them.
 - Freeze with `release.py bump <profile> <level>` then `release.py freeze`. Operations change only when they adopt a new major.
 
 ## Keep the seed small

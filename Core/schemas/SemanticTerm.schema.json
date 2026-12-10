@@ -152,6 +152,7 @@
     },
     "term_kind": {
       "enum": [
+        "capability",
         "contract",
         "evaluation",
         "evidence",

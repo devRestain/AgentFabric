@@ -67,8 +67,9 @@ python3 Core/tools/release.py
 Core display version by a patch for a profile patch or by a minor for a
 profile minor or major. The display version does not decide adoption. In a
 Git work tree, `freeze` runs `compat` with the same base rule (or `--base`) and
-refuses on failure. Outside Git it prints a skip notice. It still rejects a
-changed profile digest without a version increase over the local manifest.
+refuses on failure. Outside Git or in a repository with no commits it prints a
+skip notice. It still rejects a changed profile digest without a version
+increase over the local manifest.
 `release.py` with no subcommand verifies the generated files and manifest and
 prints release and semantic bundle digests. Check affected records, consumers
 and test expectations too. Record the profiles, reasons for each bump,
@@ -79,7 +80,9 @@ release identity, check results and any unrun checks.
 1. **Widen:** `bump <profile> major` adds the old major to `previous_majors`,
    keeping its adoption ranges satisfied. Define how receiving boundaries
    handle old records; retrieve that major's schemas from Git history for
-   local validation. The checkout generates only current schemas.
+   local validation. The checkout generates only current schemas. If the new
+   major drops a role, keep it in the profile's `roles` list until narrow:
+   declarations for previous majors are validated against the current role list.
 2. **Migrate:** after the new major is frozen, each affected Operation migrates
    its implementation and fixtures on its own integration stream, verifies the
    contracts it consumes and produces, then records the new range with
@@ -97,8 +100,9 @@ release identity, check results and any unrun checks.
 3. **Narrow:** only after confirming that every affected Operation has migrated
    and retained old data has a handling policy, run
    `release.py narrow <profile> <major>`. It removes that major from
-   `previous_majors` and applies a minor bump. `compat` assumes migration is
-   complete; it cannot check all adopters. Freeze and verify the retirement.
+   `previous_majors` and applies a minor bump. `narrow` refuses if a checked-out
+   Operation still declares the retiring major; confirm migration outside the
+   checkout separately. Freeze and verify the retirement.
 
 Never hand-edit generated files or the manifest, manually change profile
 versions in place of `bump`, delete a manifest to bypass a refusal, or freeze

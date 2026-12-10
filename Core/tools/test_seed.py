@@ -18,6 +18,16 @@ RESOURCE = dict(availability="unknown", classification="internal", logical_id="d
                 owner_operation_id="demo", resource_kind="artifact")
 
 
+def semantic_records(bundle):
+    canonical = json.dumps({k: v for k, v in bundle.items() if k != "digest"}, sort_keys=True,
+                           separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    digest = "sha256:" + hashlib.sha256(canonical).hexdigest()
+    for term in bundle["terms"]:
+        yield dict(term_id=term["id"], label=term["id"], namespace=bundle["namespace"],
+                   definition=term["definition"], term_kind=term["kind"], relation_ids=term["relations"],
+                   package_id=bundle["package_id"], package_version=bundle["version"], package_digest=digest)
+
+
 class SeedTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -264,8 +274,9 @@ class SeedTest(unittest.TestCase):
         self.tool("release", "bump", "exops", "major")
         catalog_path = self.core / "contracts/catalog.json"
         catalog = json.loads(catalog_path.read_bytes())
-        for name in ("kernel", "exops"):
-            catalog["profiles"][name]["previous_majors"] = []  # Simulate an unavailable old major.
+        # An absent previous_majors is equivalent to an empty list.
+        del catalog["profiles"]["kernel"]["previous_majors"]
+        catalog["profiles"]["exops"]["previous_majors"] = []
         self.write_json(catalog_path, catalog)
         self.tool("release", "freeze")
 
@@ -333,6 +344,16 @@ class SeedTest(unittest.TestCase):
         self.assertIn("OK records/ResourceReference.example.json", result.stdout)
         self.assertIn("validated 2 records", result.stdout)
 
+    def test_every_core_bundle_term_validates(self):
+        bundle = json.loads((self.core / "ontology/common.generated.json").read_bytes())
+        files = []
+        for record in semantic_records(bundle):
+            path = self.root / f"{record['term_id']}.json"
+            self.write_json(path, record)
+            files.append(path.name)
+        result = self.seed("validate", "SemanticTerm", *files)
+        self.assertEqual(result.stdout.splitlines(), [f"OK {name}" for name in files])
+
     def test_semantic_term_checks_local_bundle_membership_and_pins(self):
         self.demo()
         folder = self.root / "records"
@@ -340,20 +361,14 @@ class SeedTest(unittest.TestCase):
         catalog_path = self.core / "contracts/catalog.json"
         catalog = json.loads(catalog_path.read_bytes())
         bundle = catalog["semantic_bundle"]
-        term = next(term for term in bundle["terms"] if term["relations"])
-        canonical = json.dumps({k: v for k, v in bundle.items() if k != "digest"}, sort_keys=True,
-                               separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-        record = dict(term_id=term["id"], label="Test term", namespace=bundle["namespace"],
-                      definition=term["definition"], term_kind=term["kind"], relation_ids=term["relations"],
-                      package_id=bundle["package_id"], package_version=bundle["version"],
-                      package_digest="sha256:" + hashlib.sha256(canonical).hexdigest())
+        record = next(record for record in semantic_records(bundle) if record["relation_ids"])
         good = "records/SemanticTerm.good.json"
         self.write_json(self.root / good, record)
         self.seed("validate", "SemanticTerm", good)
         self.assertIn("validated 1 record\n", self.seed("check", "Demo", "--records", "records").stdout)
         wrong_digest = "sha256:" + "0" * 64
         bad_fields = dict(term_id="agentfabric.core.invented_authority", definition="Changed definition",
-                          term_kind="policy" if term["kind"] != "policy" else "identity", relation_ids=[],
+                          term_kind="policy" if record["term_kind"] != "policy" else "identity", relation_ids=[],
                           package_id="demo.terms", package_version="9.9.9", package_digest=wrong_digest)
         files = []
         for field, value in bad_fields.items():

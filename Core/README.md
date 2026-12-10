@@ -35,7 +35,7 @@ make check
 
 호환되는 추가나 `stable` 승격은 해당 프로필의 minor, `draft` 변경은 patch, `stable`의 파괴적 변경은 major다. major 전환 때는 이전 major를 `previous_majors`에 넣고, 각 Operation을 이전한 뒤 더 이상 이를 선언한 Operation이 없으면 목록에서 뺀다. `check`는 목록을 통해서만 충족하는 범위에 이전 안내를 출력하고, 충족하지 못하는 범위는 실패로 처리한다. `adopt`는 변경하는 항목만 유효해야 하며, 나머지 유효하지 않거나 충족되지 않은 항목에는 경고를 출력한다. 이전 major의 선언을 허용해도 기록을 과거 스키마로 검사하지는 않는다. 안내·도구·템플릿 변경에 계약 릴리스는 필요 없다.
 
-계약을 바꿀 때는 [catalog](contracts/catalog.json)를 먼저 편집하고 `release.py generate`로 파생 파일을 만든다. `release.py compat`는 동결 manifest를 마지막으로 바꾼 Git 커밋과 비교한다. `release.py bump <profile> <patch|minor|major>`로 버전을 올리고 `release.py freeze`로 고정한다. 하위 명령 없이 `python3 Core/tools/release.py`를 실행해 계약 지문과 생성 파일을 검증한다.
+계약을 바꿀 때는 [catalog](contracts/catalog.json)를 먼저 편집하고 `release.py generate`로 파생 파일을 만든다. `release.py compat`는 `origin/main`(없으면 `main`)의 이력에서 `release/manifest.json`을 마지막으로 바꾼 Git 커밋과 비교한다. 그 이력에 해당 커밋이 없으면 저장소 전체에서 찾으며, `--base <git-rev>`로 비교 기준을 지정할 수 있다. `release.py bump <profile> <patch|minor|major>`로 버전을 올리고 `release.py freeze`로 고정한다. 하위 명령 없이 `python3 Core/tools/release.py`를 실행해 계약 지문과 생성 파일을 검증한다.
 
 ## 다음에 읽을 자료
 

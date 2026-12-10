@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from release import assertions, schema_changes
+from release import assertions, schema_changes, value_changes
 from schema import generate, schema_paths, value_at
 
 CORE = Path(__file__).resolve().parents[1]
@@ -164,6 +164,16 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual(second["release_digest"], third["release_digest"])
         self.release()
 
+    def test_freeze_in_unborn_repository(self):
+        self.git("init", "-q")
+        (self.core / MANIFEST).unlink()
+        self.assertIn("compat skipped: git repository has no commits", self.release("freeze").stdout)
+        self.release()
+        self.release("freeze", "--base", "HEAD", code=1)
+        self.git("-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "no manifest")
+        self.assertIn("provide --base", self.release("freeze", code=1).stderr)
+
     def test_freeze_upgrades_v1_and_refuses_digest_change_until_bump(self):
         legacy = self.manifest()
         legacy["manifest_version"] = 1
@@ -218,6 +228,9 @@ class ReleaseTest(unittest.TestCase):
         result = self.release("compat").stdout
         self.assertIn("kernel 1.0.0 -> 1.1.0: requires minor ok", result)
         self.assertIn("added optional field optional_extra", result)
+        self.assertEqual([line for line in result.splitlines()
+                          if "/schemas/ResourceReference/properties/optional_extra" in line],
+                         ["  /schemas/ResourceReference/properties/optional_extra: added property"])
         self.assertEqual(result, self.release("compat", "--base", base).stdout)
         self.assertIn("kernel 1.1.0 -> 1.1.0: requires none ok", self.release("compat", "--base", later).stdout)
         field["type"] = "integer"
@@ -286,8 +299,12 @@ class ReleaseTest(unittest.TestCase):
             ("kernel", "major", "/limits/max_payload_bytes: decreased limit",
              lambda c: c["limits"].update(max_payload_bytes=1)),
             ("kernel", "major", "/limits/max_payload_bytes: removed key", lambda c: c["limits"].pop("max_payload_bytes")),
-            ("interop", "major", "/digest_policy/effective_request_fields: removed list item",
+            ("interop", "major", "/digest_policy/effective_request_fields: changed digest field list",
              lambda c: c["digest_policy"]["effective_request_fields"].remove("hop_count")),
+            ("interop", "major", "/digest_policy/effective_request_fields: changed digest field list",
+             lambda c: c["digest_policy"]["effective_request_fields"].append("extra")),
+            ("interop", "major", "/digest_policy/idempotency_scope_fields: changed digest field list",
+             lambda c: c["digest_policy"]["idempotency_scope_fields"].reverse()),
             ("interop", "minor", "/limits/max_hop_count: changed value; review meaning",
              lambda c: c["limits"].update(max_hop_count=42)),
             ("work", "minor", "/previous_majors: added 0", lambda c: c["profiles"]["work"]["previous_majors"].append(0)),
@@ -302,6 +319,44 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn(f"requires {level} FAIL", next(line for line in result.splitlines()
                                                              if line.startswith(profile + " ")))
                 self.assertIn(reason, result)
+
+    def test_compat_editing_catalog_list_entries_requires_minor(self):
+        self.history()
+        cases = (
+            ("/semantic_bundle/terms/0/definition: changed value; review meaning",
+             lambda c: c["semantic_bundle"]["terms"][0].update(
+                 definition=self.catalog["semantic_bundle"]["terms"][0]["definition"] + ".")),
+            ("/semantic_bundle/terms/0/relations/1: added list item",
+             lambda c: c["semantic_bundle"]["terms"][0]["relations"].append("ownedBy")),
+            ("/capsule_functions/0/contracts/3: added list item",
+             lambda c: c["capsule_functions"][0]["contracts"].append("ErrorRecord")),
+            ("/capsule_lifecycle_operations/0/extra: added key",
+             lambda c: c["capsule_lifecycle_operations"][0].update(extra=True)),
+        )
+        for reason, mutate in cases:
+            with self.subTest(reason=reason):
+                catalog = json.loads(json.dumps(self.catalog))
+                mutate(catalog)
+                catalog["profiles"]["kernel"]["version"] = "1.1.0"
+                self.save(catalog)
+                result = self.release("compat").stdout
+                self.assertIn("kernel 1.0.0 -> 1.1.0: requires minor ok", result)
+                self.assertIn(reason, result)
+
+    def test_list_matching_prefers_id_then_name_and_keeps_multiplicity(self):
+        cases = (
+            ([{"id": "a", "name": "old"}], [{"id": "a", "name": "new"}], [("minor", (0, "name"))]),
+            ([{"name": "same", "v": 1}], [{"name": "same", "v": 2}], [("minor", (0, "v"))]),
+            ([{"id": "old", "name": "same"}], [{"id": "new", "name": "same"}],
+             [("minor", (0,)), ("major", (0,))]),
+            ([{"id": "a", "v": 1}], [{"id": "a"}, {"id": "a", "v": 1}], [("minor", (0,))]),
+            (["a", "b", "a"], ["b", "a", "c"], [("minor", (2,)), ("major", (2,))]),
+        )
+        for old, new, expected in cases:
+            with self.subTest(old=old, new=new):
+                changes = []
+                value_changes((), old, new, lambda level, path, _rule: changes.append((level, path)))
+                self.assertEqual(changes, expected)
 
     def test_compat_legacy_removal_requires_no_capsule_or_adoption_requirements(self):
         base = self.history()
@@ -339,6 +394,27 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("work 2.0.0 -> 2.1.0: requires minor ok", result)
         work = json.loads((self.core / CATALOG).read_bytes())["profiles"]["work"]
         self.assertEqual(work["previous_majors"], [])
+
+    def test_narrow_blocks_operations_still_declaring_the_retiring_major(self):
+        for profile in ("kernel", "exops"):
+            self.release("bump", profile, "major")
+        declarations = (("Alpha", "^1.99", "^1.2"), ("Beta", "^2.0", "^1.0"), ("Gamma", "^2.0", "^2.0"))
+        for operation, kernel, optional in declarations:
+            path = self.core.parent / "Operations" / operation / "config/core-adoption.json"
+            path.parent.mkdir(parents=True)
+            data = {"format": 2, "kernel": kernel, "profiles": {"exops": {"range": optional}}}
+            path.write_text(json.dumps(data), "utf-8")
+        before = (self.core / CATALOG).read_bytes()
+        for profile, names in (("kernel", "Alpha"), ("exops", "Alpha, Beta")):
+            with self.subTest(profile=profile):
+                error = self.release("narrow", profile, "1", code=1).stderr
+                self.assertIn(f"profile {profile}: major 1 is still declared by Operations: {names}\n", error)
+                self.assertEqual((self.core / CATALOG).read_bytes(), before)
+        for operation in ("Alpha", "Beta"):
+            (self.core.parent / "Operations" / operation / "config/core-adoption.json").write_text(
+                '{"format": 2, "kernel": "^2.0", "profiles": {}}', "utf-8")
+        for profile in ("kernel", "exops"):
+            self.release("narrow", profile, "1")
 
     def test_main_base_preference_and_freeze_refusal(self):
         stable = self.history()
