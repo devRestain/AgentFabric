@@ -19,6 +19,7 @@ import re
 import sys
 import tempfile
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -68,10 +69,12 @@ def render(template: str, values: dict[str, str]) -> bytes:
 
 
 def init(root: Path) -> int:
+    if (root / "Core").resolve() != CORE.resolve():
+        print(f"seed: {root / 'Core'} must resolve to this Core directory ({CORE})", file=sys.stderr)
+        return 2
     catalog = release.load_catalog()
     layout = catalog["host_layout"]
     structure = catalog["seed_profile"]["operation_structure"]
-    root.mkdir(parents=True, exist_ok=True)
 
     def create_file(relative: Path, template: str | None = None) -> None:
         path = root / relative
@@ -91,10 +94,13 @@ def init(root: Path) -> int:
         try:
             directory.mkdir()
         except FileExistsError:
+            if not directory.is_dir():
+                print(f"seed: {directory} exists but is not a directory", file=sys.stderr)
+                return 2
             print(f"kept {name}")
         else:
             print(f"created {name}")
-        if name in layout["machine_owned_directories"] and not directory.is_symlink() and directory.is_dir():
+        if name in layout["machine_owned_directories"] and not directory.is_symlink():
             create_file(Path(name) / ".gitkeep")
     for item in structure["environment_files"]:
         create_file(Path(item["path"]), item["template"])
@@ -241,32 +247,51 @@ def optional_profile(name: str, profiles: dict) -> dict:
     return profile
 
 
-def check_range(name: str, wanted, profile: dict) -> None:
+def check_range(name: str, wanted, profile: dict) -> str | None:
     match = RANGE_RE.fullmatch(wanted) if isinstance(wanted, str) else None
     if not match:
         raise ValueError(f"{name} range {wanted!r} must be ^MAJOR.MINOR without leading zeros")
     wanted_major, wanted_minor = match.groups()
     major, minor, _ = profile["version"].split(".")
     # Compare canonical digit strings without a conversion limit on input ranges.
-    if wanted_major != major or (len(wanted_minor), wanted_minor) > (len(minor), minor):
-        raise ValueError(f"{name} range {wanted!r} is not satisfied by {profile['version']}")
+    if wanted_major == major:
+        if (len(wanted_minor), wanted_minor) <= (len(minor), minor):
+            return None
+    elif wanted_major in map(str, profile["previous_majors"]):
+        return f"{name} range {wanted!r} uses a previous major; migrate to {default_range(profile)}"
+    raise ValueError(f"{name} range {wanted!r} is not satisfied by {profile['version']}")
 
 
-def validate_adoption(data: dict, profiles: dict) -> None:
-    check_range("kernel", data["kernel"], profiles["kernel"])
-    for name, entry in data["profiles"].items():
-        profile = optional_profile(name, profiles)
-        if not isinstance(entry, dict) or "range" not in entry or entry.keys() - {"range", "roles"}:
-            raise ValueError(f"profile {name!r} must have range and optionally roles")
-        check_range(name, entry["range"], profile)
-        roles = entry.get("roles", [])
-        if not isinstance(roles, list) or not all(isinstance(role, str) for role in roles):
-            raise ValueError(f"profile {name!r} roles must be a list of strings")
-        if len(roles) != len(set(roles)):
-            raise ValueError(f"profile {name!r} roles must not contain duplicates")
-        for role in roles:
-            if role not in profile["roles"]:
-                raise ValueError(f"unknown role {role!r} for profile {name!r}")
+def check_adoption_entry(name: str | None, entry, profiles: dict) -> str | None:
+    # None denotes the required entry; a stray "kernel" key in profiles is invalid.
+    if name is None:
+        return check_range("kernel", entry, profiles["kernel"])
+    profile = optional_profile(name, profiles)
+    if not isinstance(entry, dict) or "range" not in entry or entry.keys() - {"range", "roles"}:
+        raise ValueError(f"profile {name!r} must have range and optionally roles")
+    notice = check_range(name, entry["range"], profile)
+    roles = entry.get("roles", [])
+    if not isinstance(roles, list) or not all(isinstance(role, str) for role in roles):
+        raise ValueError(f"profile {name!r} roles must be a list of strings")
+    if len(roles) != len(set(roles)):
+        raise ValueError(f"profile {name!r} roles must not contain duplicates")
+    for role in roles:
+        if role not in profile["roles"]:
+            raise ValueError(f"unknown role {role!r} for profile {name!r}")
+    return notice
+
+
+def adoption_diagnostics(data: dict, profiles: dict, skip=()) -> tuple[list[str], list[str]]:
+    failures, notices = [], []
+    for name, entry in ((None, data["kernel"]), *data["profiles"].items()):
+        if name in skip:
+            continue
+        try:
+            if notice := check_adoption_entry(name, entry, profiles):
+                notices.append(notice)
+        except ValueError as error:
+            failures.append(str(error))
+    return failures, notices
 
 
 def check_site(name: str, operation_id: str, structure: dict, registered: list[str]) -> list[str]:
@@ -322,7 +347,10 @@ def check_operation(name: str, catalog: dict, registered: list[str] | None,
                 raise ValueError("adoption format 1 is retired; run: "
                                  f"python3 Core/tools/seed.py adopt {name} kernel")
             adoption_shape(data, policy["format"])
-            validate_adoption(data, catalog["profiles"])
+            invalid, notices = adoption_diagnostics(data, catalog["profiles"])
+            failures.extend(f"{policy['path']}: {error}" for error in invalid)
+            for notice in notices:
+                print(f"notice: {name}: {policy['path']}: {notice}", file=sys.stderr)
         except (OSError, ValueError, RecursionError) as error:
             failures.append(f"{policy['path']}: {error}")
 
@@ -362,7 +390,7 @@ def check(name: str | None, records: Path | None) -> int:
                         if operation_id not in ids.values())
     if failures:
         print("\n".join(failures), file=sys.stderr)
-    bad_records = records is not None and check_record_directory(records, catalog["types"])
+    bad_records = records is not None and check_record_directory(records, catalog)
     if failures or bad_records:
         return 1
     profiles = ", ".join(f"{key} {profile['version']}" for key, profile in catalog["profiles"].items())
@@ -406,26 +434,55 @@ def adopt(name: str, profile: str, wanted: str | None, roles: list[str], remove:
         data = {"format": policy["format"], "kernel": default_range(profiles["kernel"]), "profiles": {}}
     else:
         adoption_shape(data, policy["format"])
-    wanted = default_range(definition) if wanted is None else wanted
-    if profile == "kernel":
-        data["kernel"] = wanted
-    elif remove:
-        data["profiles"].pop(profile, None)
+    key = None if profile == "kernel" else profile
+    if remove:
+        if profile not in data["profiles"]:
+            print(f"seed: profile {profile!r} is not declared", file=sys.stderr)
+            return 1
+        del data["profiles"][profile]
     else:
-        entry = {"range": wanted}
-        if roles:
-            entry["roles"] = roles
-        data["profiles"][profile] = entry
-    validate_adoption(data, profiles)
+        wanted = default_range(definition) if wanted is None else wanted
+        if key is None:
+            check_adoption_entry(key, wanted, profiles)
+            data["kernel"] = wanted
+        else:
+            entry = {"range": wanted}
+            if roles:
+                entry["roles"] = roles
+            check_adoption_entry(key, entry, profiles)
+            data["profiles"][profile] = entry
     data["profiles"] = dict(sorted(data["profiles"].items()))
+    warnings, _ = adoption_diagnostics(data, profiles, skip=(key,))
     path.parent.mkdir(parents=True, exist_ok=True)
-    replace_file(path, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    replace_file(path, (format_adoption(data) + "\n").encode("utf-8", "backslashreplace"))
     print(f"updated {path.relative_to(REPO_ROOT)}")
+    for warning in warnings:
+        print(f"warning: {path.relative_to(REPO_ROOT)}: {warning}", file=sys.stderr)
     return 0
 
 
+def format_adoption(value, depth: int = 0) -> str:
+    """Indent JSON without rounding numbers in untouched, invalid entries."""
+    if isinstance(value, dict):
+        start, end = "{", "}"
+        parts = [f"{json.dumps(key, ensure_ascii=False)}: {format_adoption(item, depth + 1)}"
+                 for key, item in value.items()]
+    elif isinstance(value, list):
+        start, end = "[", "]"
+        parts = [format_adoption(item, depth + 1) for item in value]
+    elif isinstance(value, Decimal):
+        # Keep an integral Decimal a JSON decimal (adoption format checks distinguish these).
+        text = str(value)
+        return text if "." in text or "E" in text else text + ".0"
+    else:
+        return json.dumps(value, ensure_ascii=False)
+    if not parts:
+        return start + end
+    indent = "  " * depth
+    return start + "\n" + ",\n".join(indent + "  " + part for part in parts) + "\n" + indent + end
+
+
 def read_strict_json(path: Path):
-    from decimal import Decimal, InvalidOperation
     from math import isfinite
 
     def object_from_pairs(pairs):
@@ -452,43 +509,69 @@ def read_strict_json(path: Path):
                       parse_constant=reject_number, parse_float=parse_decimal)
 
 
-def validate_records(type_name: str, files: list[str]) -> int:
+def check_core_term(record: dict, pins: dict, terms: dict) -> list[str]:
+    errors = []
+    expected = pins.copy()
+    term_id = record["term_id"]
+    if term_id not in terms:
+        errors.append(f"/term_id: {term_id!r} is not in the local semantic bundle")
+    else:
+        term = terms[term_id]
+        expected.update(definition=term["definition"], term_kind=term["kind"], relation_ids=term["relations"])
+    errors.extend(f"/{key}: must equal {value!r} in the local semantic bundle"
+                  for key, value in expected.items() if record[key] != value)
+    return errors
+
+
+def validate_record_files(type_name: str, files: list[str], catalog: dict | None = None) -> int | None:
     from validator import validate
 
     path = CORE / "schemas" / f"{type_name}.schema.json"
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", type_name) or not path.is_file():
         print(f"seed: unknown Type {type_name!r}", file=sys.stderr)
-        return 2
+        return None
     schema = read_strict_json(path)
-    failed = False
+    if type_name == "SemanticTerm":
+        bundle = (release.load_catalog() if catalog is None else catalog)["semantic_bundle"]
+        pins = dict(package_id=bundle["package_id"], package_version=bundle["version"],
+                    package_digest=release.digest({k: v for k, v in bundle.items() if k != "digest"}))
+        terms = {term["id"]: term for term in bundle["terms"]}
+    valid = 0
     for name in files:
         try:
-            errors = validate(schema, read_strict_json(Path(name)))
+            record = read_strict_json(Path(name))
+            errors = validate(schema, record)
+            if not errors and type_name == "SemanticTerm" and record["namespace"] == "agentfabric.core":
+                errors = check_core_term(record, pins, terms)
         except (OSError, ValueError, RecursionError) as error:
             errors = [str(error)]
         if errors:
-            failed = True
             for error in errors:
                 print(f"{name}: {error}", file=sys.stderr)
         else:
             print(f"OK {name}")
-    return int(failed)
+            valid += 1
+    return valid
 
 
-def check_record_directory(directory: Path, types: dict) -> bool:
+def check_record_directory(directory: Path, catalog: dict) -> bool:
     groups: dict[str, list[str]] = {}
     failed = False
     for path in sorted(directory.iterdir()):
         if path.is_dir():
             continue
         type_name = path.name.partition(".")[0]
-        if not path.is_file() or path.suffix != ".json" or type_name not in types:
+        if not path.is_file() or path.suffix != ".json" or type_name not in catalog["types"]:
             print(f"{path}: expected a catalog record named <Type>.json or <Type>.<name>.json", file=sys.stderr)
             failed = True
         else:
             groups.setdefault(type_name, []).append(str(path))
+    valid = 0
     for type_name, files in groups.items():
-        failed |= validate_records(type_name, files) != 0
+        count = validate_record_files(type_name, files, catalog)
+        failed |= count != len(files)
+        valid += count or 0
+    print(f"validated {valid} record{'s' if valid != 1 else ''}")
     return failed
 
 
@@ -522,7 +605,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "check":
             return check(args.name, args.records)
         if args.command == "validate":
-            return validate_records(args.type, args.files)
+            valid = validate_record_files(args.type, args.files)
+            return 2 if valid is None else int(valid != len(args.files))
         return adopt(args.name, args.profile, args.range, args.role, args.remove)
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         sys.exit(f"seed: {type(error).__name__}: {error}")

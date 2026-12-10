@@ -19,9 +19,11 @@ make check
 ```
 
 `init` creates missing directories and placeholders plus root `AGENTS.md`,
-`.gitignore` and `Makefile`, keeping existing paths. It defaults to Core's parent.
-Portable `make check` verifies the frozen contract and all Operations, even if
-none exist yet. No service, credentials or optional component is needed.
+`.gitignore`, `.gitattributes` and `Makefile`, keeping existing paths. It defaults
+to Core's parent; the chosen root must contain this `Core/` after resolving
+paths. A file in a directory slot is an error. Portable `make check` verifies
+the frozen contract and all Operations, even if none exist yet. No service,
+credentials or optional component is needed.
 
 ## Create and adapt an Operation
 
@@ -57,11 +59,13 @@ For example, if `Demo` implements the `exops` notification role:
 python3 Core/tools/seed.py adopt Demo exops '^1.0' --role notify
 ```
 
-A `^MAJOR.MINOR` range requires the same major and at least the given minor;
-omitting the range uses the installed profile's major and minor. Repeat `--role`
+A `^MAJOR.MINOR` range is satisfied by the current major and at least the given
+minor, or by a major listed in that profile's `previous_majors` (any minor).
+Omitting the range uses the current profile's major and minor. Repeat `--role`
 for each implemented role: `adopt` replaces that profile entry, including its
-role list. `kernel` takes only a range. To drop an optional profile no longer
-implemented, use `--remove` without a range or role flags:
+role list. `kernel` takes only a range. To drop a declared optional profile no
+longer implemented, use `--remove` without a range or role flags. Removing an
+undeclared profile fails.
 
 ```sh
 python3 Core/tools/seed.py adopt Demo exops --remove
@@ -76,9 +80,20 @@ python3 Core/tools/seed.py adopt Demo kernel
 
 This starts format 2 from the current kernel range, discarding old pins and
 optional entries. Then declare each implemented optional profile and its roles.
-`adopt` verifies frozen Core and the whole resulting declaration and writes only
-`config/core-adoption.json`. It neither activates anything nor migrates State.
-See `contract-change` for a profile major rollout.
+`adopt` verifies frozen Core, requires a valid changed entry and warns about
+each other invalid or unsatisfied entry without blocking the write to
+`config/core-adoption.json`. `check` still fails on those entries. `adopt`
+neither activates anything nor migrates State.
+
+### Adopt a new major
+
+In the widened state, the frozen profile lists the old major in
+`previous_majors`. `check` accepts its range with a `migrate to ^MAJOR.MINOR`
+notice. Once the Operation has migrated and verified its implementation and
+fixtures, run `seed.py adopt <Name> <profile> ^<new>` (for example, `^2.0`),
+pass all implemented roles again for an optional profile, then run `check`.
+Only remove the old major from `previous_majors` once no Operation declares it.
+Range acceptance does not select historical schemas or migrate records.
 
 ## Check structure and local JSON
 
@@ -106,9 +121,12 @@ python3 Core/tools/seed.py check Demo --records records
 ```
 
 `validate` checks named JSON files against the specified local schema and
-supported constraints. `check --records` checks direct files named `<Type>.json`
-or `<Type>.<name>.json`, skipping subdirectories. Report results and unrun checks;
-neither command proves runtime behavior, semantic acceptance or authority.
+supported constraints. For `SemanticTerm` in `agentfabric.core`, it also checks
+the term ID, definition, kind, relation IDs and package pin against the local
+semantic bundle. `check --records` applies the same checks to direct files
+named `<Type>.json` or `<Type>.<name>.json`, skips subdirectories and reports the
+number that passed (zero is allowed). Report results and unrun checks; neither
+command proves runtime behavior, runtime semantic acceptance or authority.
 
 ## Opt into ontology authoring
 
