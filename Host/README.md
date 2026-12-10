@@ -50,7 +50,18 @@ frontend에는 인증이 없으므로 **같은 호스트의 프로세스가 접�
 - `start`는 PostgreSQL 준비를 기다린 뒤 없는 공유 데이터베이스만 생성하고, 실제 `schema_version` 테이블을 검사해 미적용 스키마를 적용한 다음 Server 헬스를 기다립니다. `start`를 반복 실행해도 기존 데이터베이스는 보존됩니다.
 - `stop`은 현재 저장소 루트의 컨테이너와 네트워크만 제거하며 private 데이터베이스 파일은 그대로 유지합니다.
 - `sync-clock`은 macOS에서만 동작합니다. macOS의 Docker는 항상 VM 안에서 돌고, 이 VM은 호스트가 잠들면 함께 멈췄다가 깨어난 뒤 최대 30여 분 늦은 시계로 다시 움직입니다. 이 상태에서 Temporal이 시각을 기록하면 VM의 NTP가 나중에 시계를 한 번에 당길 때 Activity timeout이 실제 실행 시간과 무관하게 발동합니다. `sync-clock`은 실행 중인 PostgreSQL 컨테이너로 VM 시계를 세 번 읽고, 0.5초 넘게 차이 나면 고정된 PostgreSQL 이미지로 만든 일회용 컨테이너(`CAP_SYS_TIME`만 부여, 네트워크 없음, pull 없음)에서 VM 시계를 호스트 시각으로 맞춘 뒤 다시 확인합니다. 다른 플랫폼에서는 Docker가 호스트 커널 시계를 그대로 쓰므로 아무것도 바꾸지 않습니다. KnowledgeOS Owner는 호스트가 잠들었다 깨어난 뒤 첫 Work를 시작하기 전에 이 명령을 호출합니다.
-- 어떤 서비스에도 재시작/자동 시작 정책을 두지 않습니다.
+- 컨테이너에는 재시작 정책을 두지 않습니다. 프로비저닝도 자동 시작을 등록하지 않습니다. 소유자가 선택한 Linux 부팅 자동 기동은 아래 사용자 systemd 서비스로만 별도 등록합니다.
+
+## Linux 부팅 자동 기동 — 선택 사항
+
+`temporal/agentfabric-temporal.service.in`은 기존 컨트롤러로 PostgreSQL과 Temporal을 함께 시작하는 **사용자 systemd** 서비스 템플릿입니다. 명시적으로 등록한 경우에만 동작하며, Operation 워커나 Hermes는 시작하지 않습니다. 등록·해제 절차는 `Host/.agents/skills/host-provision/SKILL.md`의 systemd 절을 따릅니다.
+
+- `Linger=yes`인 계정에서는 로그인 없이 사용자 서비스가 시작됩니다. Docker가 아직 준비되지 않았으면 15초 간격으로 기동을 재시도합니다.
+- PostgreSQL 준비, 기존 스키마 확인·미적용 마이그레이션, Temporal 준비 확인이 끝나면 `active (exited)`가 됩니다. 이는 컨트롤러가 성공했다는 뜻이며, 컨테이너 상태 감시는 아닙니다. 이후 Docker/컨테이너 장애 시에는 상태를 확인한 뒤 서비스를 명시적으로 재시작합니다.
+- 서비스가 관리하는 동안에는 `systemctl --user start|stop|restart agentfabric-temporal.service`를 사용합니다. `stop`은 해당 스택의 컨테이너·네트워크를 제거하지만 DB 데이터는 유지합니다.
+- WSL에서는 **배포판 기동 시** 자동 시작됩니다. Windows 재부팅만으로 배포판이 자동 실행된다고 보장하지 않으며, Windows 측 자동 실행은 별도 설정·검증 대상입니다.
+
+현재 PostgreSQL은 **Temporal 전용 저장소**입니다. AgentFabric 사용 경험을 개선하는 후속 Operation이 DB를 필요로 하더라도 Temporal의 superuser 자격증명이나 내부 테이블을 재사용하지 않습니다. 해당 Operation의 DB·role·접근 권한·백업 범위를 별도로 설계·승인하고, 애플리케이션용 PostgreSQL 서비스도 분리하는 것을 기본 방향으로 삼습니다. 워크플로 관측은 Temporal API를 사용합니다. 이 자동 기동 설정은 새 DB·계정·포트를 만들지 않습니다.
 
 ## 설치 소유권 및 핀
 
