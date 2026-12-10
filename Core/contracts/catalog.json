@@ -2108,7 +2108,7 @@
     "SemanticTerm": {
       "owner": "CoreOrOperationPublisher",
       "unknown_fields": "reject",
-      "description": "A stable namespaced term with an identified publisher and exact package pin",
+      "description": "A stable namespaced term with an identified publisher and exact package pin. Core-namespace terms are checked against the recipient's local semantic bundle (semantic_bundle.recipient_requirements); the schema reserves the namespace only.",
       "fields": [
         {
           "name": "term_id",
@@ -2224,6 +2224,50 @@
           "term": "agentfabric.core.semantic_term",
           "unique_items": true,
           "items_max_length": 96
+        }
+      ],
+      "constraints": [
+        {
+          "if": {
+            "properties": {
+              "namespace": {
+                "pattern": "^agentfabric\\.core(?:\\.|(?![\\s\\S]))"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "publisher_operation_id"
+              ]
+            },
+            "properties": {
+              "namespace": {
+                "const": "agentfabric.core"
+              },
+              "package_id": {
+                "const": "agentfabric.core.common"
+              }
+            }
+          },
+          "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+        },
+        {
+          "if": {
+            "properties": {
+              "package_id": {
+                "const": "agentfabric.core.common"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "namespace": {
+                "const": "agentfabric.core"
+              }
+            }
+          },
+          "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
         }
       ]
     },
