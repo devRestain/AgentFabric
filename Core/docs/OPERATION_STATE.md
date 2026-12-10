@@ -45,12 +45,12 @@ A next goal is `planned`. Historical goals are only `complete` or `cancelled`; k
 A ledger in this repository must not cite scratch space, and must not cite files that do not exist in the checkout. `Core/tools/project_state.py` applies this to every `source` field:
 
 - A value is a `;`-separated list. An entry names a file when it has no whitespace and either contains `/` or ends in a common source or document suffix (`.md`, `.py`, `.json`, `.log` and similar). A `::selector` or `#anchor` suffix is ignored.
-- Commands such as `"make test"`, URLs, absolute paths and labels such as `user_request` or `none` are not checked.
+- Commands such as `"make test"`, URLs, absolute and `~`-prefixed paths, and labels such as `user_request` or `none` are not checked.
 - File entries are relative to the ledger's directory. Entries under the repository's `Tmp/` are rejected in any letter case, including paths that reach it through a symlink.
 - An entry under machine-owned `States/`, `Vaults/` or `Runtimes/` is allowed without an existence check. Every other entry inside the repository must exist.
 - A ledger outside the repository, and an entry leaving it, are not checked.
 
-Passing this rule shows only that the cited files exist; it does not verify what they say.
+Passing this rule confirms existence only for file references subject to the check; it does not verify what they say.
 
 ## Example
 

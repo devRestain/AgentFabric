@@ -4,13 +4,14 @@ Core는 AgentFabric의 **이식 가능한 계약 seed**다. 공통 계약과 의
 
 ## Core만으로 시작하기
 
-Git과 Python 3.12+ 표준 라이브러리를 사용한다. `Core/`만 복사한 디렉터리에서 다음을 실행한다.
+Git, Make, Python 3.12+ 표준 라이브러리를 사용한다. `Core/`만 복사한 디렉터리에서 다음을 실행한다.
 
 ```sh
 git init
 python3 Core/tools/seed.py init .
 python3 Core/tools/seed.py new Demo
 python3 Core/tools/seed.py check Demo
+make check
 ```
 
 `init`은 catalog의 `host_layout.init_directories`와 `seed_profile.operation_structure.environment_files`에 따라 빠진 디렉터리와 환경 파일을 만들고, 기존 파일은 덮어쓰지 않는다. `new`는 Operation 문서와 채택 선언만 만든다. `Host/`, `OperationKit/`, `Sites/`는 선택적인 모노레포 구성 요소다. 호스트 프로비저닝은 Core 밖에서 관리한다. `Sites/`는 갱신이 중단된 레거시이며 seed에서 만들지 않고 새로 채택하지 않는다.
@@ -18,8 +19,8 @@ python3 Core/tools/seed.py check Demo
 | 명령 | 하는 일 |
 |---|---|
 | `seed.py check [<OperationName>]` | 구조, 상태 원장, 채택 범위를 읽기 전용으로 검사한다. 이름을 생략하면 모든 Operation을 검사한다. |
-| `seed.py check <OperationName> --records <dir>` | 같은 검사에 더해 `<Type>.json` 또는 `<Type>.<anything>.json` 파일을 검증한다. |
-| `seed.py adopt` | Operation 하나의 채택 범위와 역할을 기록한다. 실행 환경이나 운영 상태를 바꾸지 않는다. |
+| `seed.py check [<OperationName>] --records <dir>` | 같은 검사에 더해 디렉터리 바로 아래의 `<Type>.json` 또는 `<Type>.<name>.json` 파일을 검증한다. |
+| `seed.py adopt <OperationName> <profile> [<range>]` | 채택 범위를 기록하거나 형식 1의 선언을 형식 2로 바꾼다. 선택 프로필은 `--role <role>`을 반복해 역할을 지정하고, 채택을 철회할 때는 범위나 역할 없이 `--remove`를 사용한다. 실행 환경이나 운영 상태를 바꾸지 않는다. |
 | `seed.py validate <Type> <file…>` | 지정한 타입으로 로컬 JSON 기록을 검증한다. |
 
 ## 계약과 채택
@@ -34,7 +35,7 @@ python3 Core/tools/seed.py check Demo
 
 호환되는 추가나 `stable` 승격은 해당 프로필의 minor, `draft` 변경은 patch, `stable`의 파괴적 변경은 major다. major 전환은 이전 major도 지원하면서 넓히기 → 해당 Operation별 이전 → 좁히기 순으로 진행한다. 안내·도구·템플릿 변경에 계약 릴리스는 필요 없다.
 
-계약을 바꿀 때는 [catalog](contracts/catalog.json)를 먼저 편집하고 `release.py generate`로 파생 파일을 만든다. `release.py compat`는 Git의 마지막 동결본과 비교한다. `release.py bump <profile> <patch|minor|major>`로 버전을 올리고 `release.py freeze`로 고정한다. `python3 Core/tools/release.py`(또는 `verify`)로 계약 지문과 생성 파일을 검증한다.
+계약을 바꿀 때는 [catalog](contracts/catalog.json)를 먼저 편집하고 `release.py generate`로 파생 파일을 만든다. `release.py compat`는 동결 manifest를 마지막으로 바꾼 Git 커밋과 비교한다. `release.py bump <profile> <patch|minor|major>`로 버전을 올리고 `release.py freeze`로 고정한다. 하위 명령 없이 `python3 Core/tools/release.py`를 실행해 계약 지문과 생성 파일을 검증한다.
 
 ## 다음에 읽을 자료
 
