@@ -5,6 +5,7 @@ Usage:
   python3 Core/tools/seed.py new <OperationName> [--id <operation_id>]
   python3 Core/tools/seed.py check [<OperationName>]
   python3 Core/tools/seed.py pin <OperationName>
+  python3 Core/tools/seed.py validate <Type> <file> [<file> ...]
 
 The structure is Core/contracts/catalog.json:seed_profile.operation_structure.
 """
@@ -310,6 +311,57 @@ def pin(name: str) -> int:
     return 0
 
 
+def read_record_json(path: Path):
+    from decimal import Decimal, InvalidOperation
+    from math import isfinite
+
+    def object_from_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate object key {key!r}")
+            result[key] = value
+        return result
+
+    def reject_number(token):
+        raise ValueError(f"non-finite JSON number {token!r}")
+
+    def parse_decimal(token):
+        if not isfinite(float(token)):
+            reject_number(token)
+        # Preserve the decimal value for integer checks, bounds and JSON equality.
+        try:
+            return Decimal(token)
+        except InvalidOperation as error:
+            raise ValueError(f"JSON number out of range {token!r}") from error
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=object_from_pairs,
+                      parse_constant=reject_number, parse_float=parse_decimal)
+
+
+def validate_records(type_name: str, files: list[str]) -> int:
+    from validator import validate
+
+    path = CORE / "schemas" / f"{type_name}.schema.json"
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", type_name) or not path.is_file():
+        print(f"seed: unknown Type {type_name!r}", file=sys.stderr)
+        return 2
+    schema = read_record_json(path)
+    failed = False
+    for name in files:
+        try:
+            errors = validate(schema, read_record_json(Path(name)))
+        except (OSError, ValueError, RecursionError) as error:
+            errors = [str(error)]
+        if errors:
+            failed = True
+            for error in errors:
+                print(f"{name}: {error}", file=sys.stderr)
+        else:
+            print(f"OK {name}")
+    return int(failed)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -321,12 +373,17 @@ def main(argv: list[str] | None = None) -> int:
     check_parser.add_argument("name", metavar="OperationName", nargs="?")
     pin_parser = commands.add_parser("pin", help="re-adopt the current Core release")
     pin_parser.add_argument("name", metavar="OperationName")
+    validate_parser = commands.add_parser("validate", help="validate JSON files against a Core schema")
+    validate_parser.add_argument("type", metavar="Type")
+    validate_parser.add_argument("files", metavar="file", nargs="+")
     args = parser.parse_args(argv)
     try:
         if args.command == "new":
             return new(args.name, args.id)
         if args.command == "check":
             return check(args.name)
+        if args.command == "validate":
+            return validate_records(args.type, args.files)
         return pin(args.name)
     except (OSError, ValueError, KeyError) as error:
         sys.exit(f"seed: {type(error).__name__}: {error}")
