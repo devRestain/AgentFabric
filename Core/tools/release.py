@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Verify, freeze or re-version the Core release.
+"""Verify, generate, freeze or re-version the Core release.
 
 Usage:
-  python3 Core/tools/release.py                  verify release/manifest.json
+  python3 Core/tools/release.py                  verify the manifest and generated files
+  python3 Core/tools/release.py generate         regenerate schemas, ontology and ownership
   python3 Core/tools/release.py --write          freeze the manifest
   python3 Core/tools/release.py bump <version>   rewrite the release version pins
 
@@ -16,6 +17,8 @@ import re
 import sys
 from fnmatch import fnmatchcase
 from pathlib import Path
+
+from schema import generate
 
 CORE = Path(__file__).resolve().parents[1]
 VERSION_RE = re.compile(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}")
@@ -32,8 +35,13 @@ def payload_files(directory, excluded):
                         for part in p.relative_to(CORE).parts for pattern in excluded)]
 
 
-def build_manifest():
-    catalog = json.loads((CORE / "contracts/catalog.json").read_text("utf-8"))
+def load_catalog():
+    return json.loads((CORE / "contracts/catalog.json").read_text("utf-8"))
+
+
+def build_manifest(catalog=None):
+    if catalog is None:
+        catalog = load_catalog()
     policy = catalog["digest_policy"]
     paths = set()
     for name in policy["release_payload_paths"]:
@@ -128,18 +136,54 @@ def bump(version):
     print("next: python3 Core/tools/release.py --write")
 
 
+def changed_outputs(outputs):
+    for name, content in outputs.items():
+        path = CORE / name
+        if not path.resolve().is_relative_to(CORE):
+            raise ValueError(f"generated path is outside Core: {name}")
+        if not path.is_file() or path.read_bytes() != content:
+            yield name, content
+
+
+def regenerate():
+    changes = dict(changed_outputs(generate(load_catalog())))
+    for name, content in changes.items():
+        path = CORE / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    print(f"rewrote {len(changes)} generated files")
+
+
+def generated_mismatch(catalog):
+    outputs = generate(catalog)
+    changed = {name for name, _ in changed_outputs(outputs)}
+    installed = {p.relative_to(CORE).as_posix() for p in (CORE / "schemas").glob("*.schema.json")
+                 if p.is_file() or p.is_symlink()}
+    changed.update(installed - outputs.keys())
+    return f"generated files differ: {', '.join(sorted(changed))}" if changed else None
+
+
 def freeze(write):
-    path, manifest = build_manifest()
-    version = manifest["core_release_version"]
-    expected = encode(manifest)
-    actual = path.read_bytes() if path.is_file() else None
-    if actual != expected:
-        if not write:
-            sys.exit(mismatch(actual, manifest))
-        if actual is not None and parse(actual)["core_release_version"] == version:
-            sys.exit(f"{version} is already frozen with different bytes; "
-                     "run: python3 Core/tools/release.py bump <version>")
-        path.write_bytes(expected)
+    catalog = load_catalog()
+    generated_error = None if write else generated_mismatch(catalog)
+    try:
+        path, manifest = build_manifest(catalog)
+        version = manifest["core_release_version"]
+        expected = encode(manifest)
+        actual = path.read_bytes() if path.is_file() else None
+        if actual != expected:
+            if not write:
+                sys.exit(mismatch(actual, manifest))
+            if actual is not None and parse(actual)["core_release_version"] == version:
+                sys.exit(f"{version} is already frozen with different bytes; "
+                         "run: python3 Core/tools/release.py bump <version>")
+            path.write_bytes(expected)
+    except SystemExit as error:
+        if generated_error:
+            sys.exit(f"{error}\n{generated_error}")
+        raise
+    if generated_error:
+        sys.exit(generated_error)
     print(f"core_release_version {version}")
     print(f"files {len(manifest['files'])}")
     print(f"release_digest {manifest['release_digest']}")
@@ -154,12 +198,15 @@ def main():
     commands = parser.add_subparsers(dest="command")
     bump_parser = commands.add_parser("bump", help="rewrite the release version pins")
     bump_parser.add_argument("version")
+    commands.add_parser("generate", help="regenerate schemas, ontology and ownership")
     args = parser.parse_args()
-    if args.command == "bump" and args.write:
-        parser.error("run --write as its own command after bump")
+    if args.command and args.write:
+        parser.error(f"run --write as its own command after {args.command}")
     try:
         if args.command == "bump":
             bump(args.version)
+        elif args.command == "generate":
+            regenerate()
         else:
             freeze(args.write)
     except (OSError, ValueError, KeyError) as error:

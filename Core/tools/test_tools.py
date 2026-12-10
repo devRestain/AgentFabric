@@ -14,6 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from release import encode
+from schema import generate
 from validator import validate
 
 CORE = Path(__file__).resolve().parents[1]
@@ -43,7 +45,8 @@ class ToolsTest(unittest.TestCase):
         (self.root / "Sites").mkdir()
         (self.root / "Sites/sites.json").write_text(
             '{\n  "schema_version": 1,\n  "operations": []\n}\n', encoding="utf-8")
-        # Freeze the copy so these tests do not depend on the checkout's manifest.
+        # Regenerate and freeze the copy independently of the checkout's release.
+        self.assert_passes(self.tool("release.py", "generate"))
         (self.root / "Core/release/manifest.json").unlink()
         self.assert_passes(self.tool("release.py", "--write"))
 
@@ -229,6 +232,59 @@ class ToolsTest(unittest.TestCase):
         result = self.tool("seed.py", "check")
         self.assert_fails(result, "Operations/ is missing")
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_generator_matches_committed_outputs(self):
+        catalog = json.loads((CORE / "contracts/catalog.json").read_bytes())
+        outputs = generate(catalog)
+        paths = {path.relative_to(CORE).as_posix() for path in (CORE / "schemas").glob("*.schema.json")}
+        paths.update(("ontology/common.generated.json", "contracts/source_ownership.json"))
+        self.assertEqual(set(outputs), paths)
+        for name, content in outputs.items():
+            with self.subTest(path=name):
+                committed = (CORE / name).read_bytes()
+                # The legacy SemanticTerm rules are not declared in the catalog.
+                if (name == "schemas/SemanticTerm.schema.json"
+                        and "constraints" not in catalog["types"]["SemanticTerm"]):
+                    schema = json.loads(committed)
+                    self.assertEqual(committed, encode(schema))
+                    schema.pop("allOf", None)
+                    committed = encode(schema)
+                self.assertEqual(content, committed)
+
+    def test_verify_reports_generated_drift_and_stale_schemas(self):
+        core = self.root / "Core"
+        changed = "schemas/ResourceReference.schema.json"
+        stale = "schemas/Retired.schema.json"
+        original = (core / changed).read_bytes()
+        (core / changed).write_bytes(original + b"\n")
+        (core / stale).write_bytes(original)
+        diagnosis = f"generated files differ: {changed}, {stale}"
+        result = self.tool("release.py")
+        self.assert_fails(result, "manifest mismatch")
+        self.assert_fails(result, diagnosis)
+
+        # Catalog drift must still be detected when the manifest matches the files.
+        (core / "release/manifest.json").unlink()
+        self.assert_passes(self.tool("release.py", "--write"))
+        result = self.tool("release.py")
+        self.assert_fails(result, diagnosis)
+        self.assertNotIn("manifest mismatch", result.stderr)
+
+    def test_generate_only_rewrites_different_outputs(self):
+        core = self.root / "Core"
+        before = self.files()
+        changed = core / "ontology/common.generated.json"
+        changed.write_bytes(changed.read_bytes() + b"\n")
+        (core / "contracts/source_ownership.json").unlink()
+        untouched = core / "schemas/ResourceReference.schema.json"
+        os.utime(untouched, (1, 1))
+        mtime = untouched.stat().st_mtime_ns
+        result = self.tool("release.py", "generate")
+        self.assert_passes(result)
+        self.assertIn("rewrote 2 generated files", result.stdout)
+        self.assertEqual(untouched.stat().st_mtime_ns, mtime)
+        self.assertEqual(self.files(), before)
+        self.assert_passes(self.tool("release.py"))
 
     def test_hidden_files_and_caches_do_not_change_the_release(self):
         core = self.root / "Core"
