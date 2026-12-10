@@ -108,13 +108,12 @@ root:
 - `OperationKit` merges into `dev/structure` before any `Sites/_shared` unit
   that adapts to it (stream order: `Core` → `OperationKit` → `Host` →
   `Sites/_shared`). Operation streams adapt only after the structure PR is
-  merged into `main` and their stream is synced; a breaking interface instead
-  carries the consumer `Operations/*` and `Sites/<id>` units in
-  `dev/structure` (`branch-flow` lockstep exception).
+  merged into `main` and their stream is synced. Change an interface by
+  widening first (old and new side by side), migrating each consumer on its
+  own stream, then narrowing; carrying consumer units in `dev/structure` needs
+  the owner's approval (`branch-flow` lockstep exception).
 - Consumer edits to Operations or Sites are not made on the `OperationKit`
   branch; leave them for their own units.
-- An Operation or Sites output change that results is followed by the
-  corresponding `Sites/<id>` unit (`operation-wiki`).
 
 ## Never
 
