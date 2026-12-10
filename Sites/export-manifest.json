@@ -12,7 +12,7 @@
     },
     "assets/arch-graph-data.js": {
       "owner": "agentfabric",
-      "sha256": "25b44ad44b910f6740b8f75c5fd83acfba742d8f9870fc472e43c6dd95379101"
+      "sha256": "1c4d36f72ecfc18a0dad234f2f5a22cde71e5717c1943357a5ba76f6322e626c"
     },
     "assets/arch-graph.css": {
       "owner": "agentfabric",
@@ -32,7 +32,7 @@
     },
     "index.html": {
       "owner": "agentfabric",
-      "sha256": "6a2bb531c19c574795ead2c05795c431bc201535fbff69bb09e8b767e6597408"
+      "sha256": "dc41ccdedc1f3abd835c06cb2cd9e187d9c593a9eae0fdbe1a3e699b90ef9b0c"
     }
   }
 }

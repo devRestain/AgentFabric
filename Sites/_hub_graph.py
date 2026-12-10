@@ -48,6 +48,16 @@ def _python(root: Path, relative: str, *, recursive: bool = False) -> list[str]:
     return found
 
 
+def _adoption_label(adoption: dict) -> str:
+    if adoption.get("format", 1) == 1:
+        return adoption.get("core_release_version", "unknown")
+    if adoption["format"] == 2:
+        profiles = adoption["profiles"]
+        return " · ".join([f"kernel {adoption['kernel']}",
+                           *(f"{name} {profiles[name]['range']}" for name in sorted(profiles))])
+    return "unknown"
+
+
 def build_hub_graph(repo_root: Path, manifest: dict, entries: list[dict]):
     b = ArchGraphBuilder("agentfabric-hub", "AgentFabric 구조 지도", "정적 소스 구조 · 실행 상태 아님")
     for order, (lane, label) in enumerate((("core", "Core 계약"), ("kit", "공유 구현"), ("ops", "Operation"))):
@@ -84,9 +94,14 @@ def build_hub_graph(repo_root: Path, manifest: dict, entries: list[dict]):
     release = read("Core/release/manifest.json")
     for record in release.get("files", []):
         _path(repo_root, "Core/" + record["path"])
+    profiles = release.get("profiles") or {
+        name: {"version": record["version"], "status": record["status"]}
+        for name, record in catalog.get("profiles", {}).items()
+    }
     b.add_node(id="core:catalog", label="Core catalog", lane="core", kind="summary", status="contract",
-               metrics={"version": release.get("core_release_version", "unknown"), "files": len(release.get("files", []))},
-               detail={"digest": release.get("release_digest", ""), "catalog_version": catalog.get("catalog_version", "unknown")})
+               metrics={"version": release.get("core_release_version", catalog.get("core_release_version", "unknown")),
+                        "files": len(release.get("files", []))},
+               detail={"digest": release.get("release_digest", ""), "profiles": profiles})
     types = catalog.get("types") or {}
     semantic = catalog.get("semantic_bundle") or {}
     for section in ("types", "semantic_bundle", "generated_sources"):
@@ -151,7 +166,7 @@ def build_hub_graph(repo_root: Path, manifest: dict, entries: list[dict]):
                    metrics={"modules": len(sources.modules), "public_sources": len(entry["public_sources"])},
                    links={"page": f"{op}/index.html", "wiki": f"{op}/wiki/index.html"})
         if adoption:
-            edge(node, "core:catalog", "adopts_core", f"{source}/config/core-adoption.json", adoption.get("core_release_version", "unknown"))
+            edge(node, "core:catalog", "adopts_core", f"{source}/config/core-adoption.json", _adoption_label(adoption))
         references = {}
         for ref in sources.external_imports:
             name = ref.module
