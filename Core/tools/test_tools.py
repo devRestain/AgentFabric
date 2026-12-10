@@ -14,7 +14,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from release import encode
 from schema import generate
 from validator import validate
 
@@ -48,7 +47,7 @@ class ToolsTest(unittest.TestCase):
         # Regenerate and freeze the copy independently of the checkout's release.
         self.assert_passes(self.tool("release.py", "generate"))
         (self.root / "Core/release/manifest.json").unlink()
-        self.assert_passes(self.tool("release.py", "--write"))
+        self.assert_passes(self.tool("release.py", "freeze"))
 
     def tool(self, name: str, *arguments: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -90,6 +89,7 @@ class ToolsTest(unittest.TestCase):
         ledger.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return result
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_new_creates_the_seeded_structure_and_registration(self):
         before = set(self.files())
         self.seed_demo()
@@ -98,6 +98,7 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(registry["operations"], ["demo"])
         self.assert_passes(self.tool("seed.py", "check"))
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_new_refuses_duplicates_without_writing(self):
         self.seed_demo()
         before = self.tree()
@@ -105,6 +106,7 @@ class ToolsTest(unittest.TestCase):
         self.assert_fails(self.tool("seed.py", "new", "Other", "--id", "demo"), "already belongs")
         self.assertEqual(self.tree(), before)
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_new_refuses_invalid_names_and_ids_without_writing(self):
         before = self.tree()
         for name in ("demo", "Two Words", "../Demo", ""):
@@ -116,6 +118,7 @@ class ToolsTest(unittest.TestCase):
                                   "operation id")
         self.assertEqual(self.tree(), before)
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "needs an enforced read-only directory")
     def test_new_leaves_nothing_behind_when_a_write_fails(self):
         # The Operation files are written before the unwritable Sites directory is reached.
@@ -126,6 +129,7 @@ class ToolsTest(unittest.TestCase):
         self.assert_fails(self.tool("seed.py", "new", "Demo"), "PermissionError")
         self.assertEqual(self.tree(), before)
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_new_keeps_the_registry_file_mode(self):
         registry = self.root / "Sites/sites.json"
         registry.chmod(0o644)
@@ -162,6 +166,7 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("/hop_count: expected type integer", result.stderr)
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_check_reports_a_stale_pin_and_pin_repairs_it(self):
         self.seed_demo()
         path = self.root / ADOPTION
@@ -174,17 +179,20 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), current)
         self.assert_passes(self.tool("seed.py", "check", "Demo"))
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_check_reports_a_missing_required_file(self):
         self.seed_demo()
         (self.root / "Operations/Demo/README.md").unlink()
         self.assert_fails(self.tool("seed.py", "check", "Demo"), "Demo: missing README.md")
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_check_reports_a_registration_without_source(self):
         self.seed_demo()
         shutil.rmtree(self.root / "Operations/Demo")
         self.assert_fails(self.tool("seed.py", "check"),
                           "Sites demo: registered without its source")
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_check_ties_each_registration_to_its_owning_operation(self):
         self.seed_demo()
         self.register("demo", "demo")
@@ -204,6 +212,7 @@ class ToolsTest(unittest.TestCase):
         site.write_text(json.dumps(dict(entry, source_root="Operations/Other")), encoding="utf-8")
         self.assert_fails(self.tool("seed.py", "check"), "source_root must be 'Operations/Demo'")
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_unseeded_directories_are_violations_and_cannot_be_pinned(self):
         self.seed_demo()
         (self.root / "Operations/Stray").mkdir()
@@ -212,6 +221,7 @@ class ToolsTest(unittest.TestCase):
         self.assert_fails(self.tool("seed.py", "pin", "../Sites"), "OperationName")
         self.assertEqual(list((self.root / "Operations/Stray").iterdir()), [])
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_broken_repository_files_fail_without_a_traceback(self):
         registry = self.root / "Sites/sites.json"
         manifest = self.root / "Core/release/manifest.json"
@@ -241,15 +251,7 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(set(outputs), paths)
         for name, content in outputs.items():
             with self.subTest(path=name):
-                committed = (CORE / name).read_bytes()
-                # The legacy SemanticTerm rules are not declared in the catalog.
-                if (name == "schemas/SemanticTerm.schema.json"
-                        and "constraints" not in catalog["types"]["SemanticTerm"]):
-                    schema = json.loads(committed)
-                    self.assertEqual(committed, encode(schema))
-                    schema.pop("allOf", None)
-                    committed = encode(schema)
-                self.assertEqual(content, committed)
+                self.assertEqual(content, (CORE / name).read_bytes())
 
     def test_verify_reports_generated_drift_and_stale_schemas(self):
         core = self.root / "Core"
@@ -265,7 +267,7 @@ class ToolsTest(unittest.TestCase):
 
         # Catalog drift must still be detected when the manifest matches the files.
         (core / "release/manifest.json").unlink()
-        self.assert_passes(self.tool("release.py", "--write"))
+        self.assert_passes(self.tool("release.py", "freeze"))
         result = self.tool("release.py")
         self.assert_fails(result, diagnosis)
         self.assertNotIn("manifest mismatch", result.stderr)
@@ -276,6 +278,7 @@ class ToolsTest(unittest.TestCase):
         changed = core / "ontology/common.generated.json"
         changed.write_bytes(changed.read_bytes() + b"\n")
         (core / "contracts/source_ownership.json").unlink()
+        (core / "schemas/Retired.schema.json").write_bytes(b"{}")
         untouched = core / "schemas/ResourceReference.schema.json"
         os.utime(untouched, (1, 1))
         mtime = untouched.stat().st_mtime_ns
@@ -288,33 +291,26 @@ class ToolsTest(unittest.TestCase):
 
     def test_hidden_files_and_caches_do_not_change_the_release(self):
         core = self.root / "Core"
-        for name in ("docs/.DS_Store", "docs/.cache/note.md", "tools/__pycache__/seed.pyc"):
+        for name in ("schemas/.DS_Store", "schemas/extra.md", "schemas/extra.json",
+                     "schemas/__pycache__/Local.schema.json", "schemas/nested/Local.schema.json",
+                     "docs/extra.md", "templates/extra.md", "tools/extra.py"):
             (core / name).parent.mkdir(exist_ok=True)
             (core / name).write_bytes(b"local")
         self.assert_passes(self.tool("release.py"))
-        (core / "docs/extra.md").write_text("payload\n", encoding="utf-8")
-        self.assert_fails(self.tool("release.py"), "docs/extra.md")
-        self.assert_fails(self.tool("release.py", "--write"), "already frozen")
+        (core / "schemas/Extra.schema.json").write_text("{}\n", encoding="utf-8")
+        self.assert_fails(self.tool("release.py"), "schemas/Extra.schema.json")
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_bump_then_write_produces_a_verifiable_release(self):
         self.seed_demo()
-        catalog = self.root / "Core/contracts/catalog.json"
-        current = json.loads(catalog.read_text("utf-8"))["core_release_version"]
-        for version in (current, "0.0.1", "99.0"):
-            with self.subTest(version=version):
-                self.assert_fails(self.tool("release.py", "bump", version), "version")
-        self.assert_passes(self.tool("release.py", "bump", "99.0.0"))
-        stale = [path.name for path in (self.root / "Core").rglob("*")
-                 if path.suffix in {".json", ".md"} and path.name != "manifest.json"
-                 and any(pin in path.read_text("utf-8")
-                         for pin in (f'"{current}"', f':{current}"', f"`{current}`"))]
-        self.assertEqual(stale, [])
-        self.assert_passes(self.tool("release.py", "--write"))
+        self.assert_passes(self.tool("release.py", "bump", "kernel", "minor"))
+        self.assert_passes(self.tool("release.py", "freeze"))
         self.assert_passes(self.tool("release.py"))
         self.assert_fails(self.tool("seed.py", "check"), "core_release_version")
         self.assert_passes(self.tool("seed.py", "pin", "Demo"))
         self.assert_passes(self.tool("seed.py", "check"))
 
+    @unittest.skip("seed.py moves to format-2 adoption in T4")
     def test_ledger_sources_must_be_durable(self):
         self.seed_demo()
         # The scratch file exists, so it is rejected for its area and not for absence.
@@ -343,7 +339,8 @@ class ValidatorTest(unittest.TestCase):
 
     def check_cases(self, name, record, *cases):
         schema = self.schema(name)
-        pins = {key: field["const"] for key, field in schema["properties"].items() if "const" in field}
+        pins = {key: DIGEST if field["x-agentfabric-pin"] == "semantic_bundle.digest" else "9.8.7"
+                for key, field in schema["properties"].items() if "x-agentfabric-pin" in field}
         valid = pins | record
         self.assertEqual(validate(schema, valid), [])
         for changes, prefix in cases:

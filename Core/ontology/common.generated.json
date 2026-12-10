@@ -290,6 +290,7 @@
       "id": "agentfabric.core.fabric_identity",
       "kind": "identity",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "instanceOf"
       ]
@@ -300,6 +301,7 @@
       "id": "agentfabric.core.operation_identity",
       "kind": "identity",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy",
         "instanceOf"
@@ -311,6 +313,7 @@
       "id": "agentfabric.core.instance_identity",
       "kind": "identity",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy",
         "instanceOf"
@@ -322,6 +325,7 @@
       "id": "agentfabric.core.authenticated_principal",
       "kind": "identity",
       "owner": "HostBinding",
+      "profile": "kernel",
       "relations": [
         "ownedBy"
       ]
@@ -332,6 +336,7 @@
       "id": "agentfabric.core.operation_manifest",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy",
         "uses"
@@ -343,6 +348,7 @@
       "id": "agentfabric.core.semantic_term",
       "kind": "meaning",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "defines"
       ]
@@ -353,6 +359,7 @@
       "id": "agentfabric.core.semantic_package_pin",
       "kind": "meaning",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "uses"
       ]
@@ -363,6 +370,7 @@
       "id": "agentfabric.core.logical_resource",
       "kind": "resource",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy"
       ]
@@ -373,6 +381,7 @@
       "id": "agentfabric.core.evidence_availability",
       "kind": "evidence",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "derivedFrom"
       ]
@@ -383,6 +392,7 @@
       "id": "agentfabric.core.policy_action",
       "kind": "policy",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy"
       ]
@@ -393,6 +403,7 @@
       "id": "agentfabric.core.work_objective",
       "kind": "work",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy"
       ]
@@ -403,6 +414,7 @@
       "id": "agentfabric.core.run_outcome",
       "kind": "outcome",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy"
       ]
@@ -413,6 +425,7 @@
       "id": "agentfabric.core.run_evaluation",
       "kind": "evaluation",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "evaluates"
       ]
@@ -423,6 +436,7 @@
       "id": "agentfabric.core.semantic_assertion",
       "kind": "observation",
       "owner": "Operation",
+      "profile": "experience",
       "relations": [
         "ownedBy",
         "derivedFrom"
@@ -434,6 +448,7 @@
       "id": "agentfabric.core.assertion_review",
       "kind": "evaluation",
       "owner": "Operation",
+      "profile": "experience",
       "relations": [
         "ownedBy",
         "evaluates"
@@ -445,6 +460,7 @@
       "id": "agentfabric.core.release_pin",
       "kind": "version",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "uses",
         "adoptedBy"
@@ -456,6 +472,7 @@
       "id": "agentfabric.core.capability_release",
       "kind": "capability",
       "owner": "CapabilityPublisher",
+      "profile": "experience",
       "relations": [
         "publishedFrom",
         "adoptedBy"
@@ -467,6 +484,7 @@
       "id": "agentfabric.core.capability_adoption",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "experience",
       "relations": [
         "uses"
       ]
@@ -477,6 +495,7 @@
       "id": "agentfabric.core.human_request",
       "kind": "human_control",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "targets"
       ]
@@ -487,6 +506,7 @@
       "id": "agentfabric.core.human_response",
       "kind": "human_control",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "respondsTo",
         "targets"
@@ -498,6 +518,7 @@
       "id": "agentfabric.core.alert_event",
       "kind": "observation",
       "owner": "Operation",
+      "profile": "exops",
       "relations": [
         "ownedBy"
       ]
@@ -508,6 +529,7 @@
       "id": "agentfabric.core.artifact_reference",
       "kind": "resource",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy",
         "derivedFrom"
@@ -519,6 +541,7 @@
       "id": "agentfabric.core.interop_message",
       "kind": "exchange",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "respondsTo",
         "uses"
@@ -530,6 +553,7 @@
       "id": "agentfabric.core.health_report",
       "kind": "status",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "ownedBy"
       ]
@@ -540,6 +564,7 @@
       "id": "agentfabric.core.snapshot_freshness",
       "kind": "projection",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": [
         "projectionOf"
       ]
@@ -550,6 +575,7 @@
       "id": "agentfabric.core.experience_candidate",
       "kind": "observation",
       "owner": "Operation",
+      "profile": "experience",
       "relations": [
         "ownedBy",
         "derivedFrom"
@@ -561,6 +587,7 @@
       "id": "agentfabric.core.graph_spec",
       "kind": "contract",
       "owner": "Core",
+      "profile": "work",
       "relations": []
     },
     {
@@ -569,6 +596,7 @@
       "id": "agentfabric.core.graph_assignment",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "work",
       "relations": []
     },
     {
@@ -577,6 +605,7 @@
       "id": "agentfabric.core.execution_plan",
       "kind": "contract",
       "owner": "Core",
+      "profile": "work",
       "relations": []
     },
     {
@@ -585,6 +614,7 @@
       "id": "agentfabric.core.graph_checkpoint",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "work",
       "relations": []
     },
     {
@@ -593,6 +623,7 @@
       "id": "agentfabric.core.execution_intent",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "work",
       "relations": []
     },
     {
@@ -601,6 +632,7 @@
       "id": "agentfabric.core.execution_receipt",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "work",
       "relations": []
     },
     {
@@ -609,6 +641,7 @@
       "id": "agentfabric.core.process_observation",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "kernel",
       "relations": []
     },
     {
@@ -617,6 +650,7 @@
       "id": "agentfabric.core.recovery_marker",
       "kind": "contract",
       "owner": "Operation",
+      "profile": "work",
       "relations": []
     },
     {
@@ -625,6 +659,7 @@
       "id": "agentfabric.core.work_spec",
       "kind": "contract",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "ownedBy",
         "uses"
@@ -636,6 +671,7 @@
       "id": "agentfabric.core.work_run",
       "kind": "work",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "ownedBy",
         "continues"
@@ -647,6 +683,7 @@
       "id": "agentfabric.core.graph_segment",
       "kind": "contract",
       "owner": "Core",
+      "profile": "work",
       "relations": [
         "continues"
       ]
@@ -657,6 +694,7 @@
       "id": "agentfabric.core.completion_assessment",
       "kind": "evaluation",
       "owner": "Core",
+      "profile": "work",
       "relations": [
         "ownedBy",
         "evaluates"
@@ -668,6 +706,7 @@
       "id": "agentfabric.core.remaining_work",
       "kind": "work",
       "owner": "Core",
+      "profile": "work",
       "relations": [
         "ownedBy"
       ]
@@ -678,6 +717,7 @@
       "id": "agentfabric.core.steering_directive",
       "kind": "human_control",
       "owner": "Core",
+      "profile": "kernel",
       "relations": [
         "ownedBy",
         "targets",
@@ -690,6 +730,7 @@
       "id": "agentfabric.core.manager_delegation",
       "kind": "policy",
       "owner": "Core",
+      "profile": "work",
       "relations": [
         "ownedBy"
       ]
@@ -700,6 +741,7 @@
       "id": "agentfabric.core.acceptance_criterion",
       "kind": "work",
       "owner": "Core",
+      "profile": "work",
       "relations": [
         "ownedBy",
         "evaluates"
@@ -711,10 +753,11 @@
       "id": "agentfabric.core.director_admission",
       "kind": "policy",
       "owner": "Core",
+      "profile": "work",
       "relations": [
         "ownedBy"
       ]
     }
   ],
-  "version": "0.7.1"
+  "version": "1.0.0"
 }

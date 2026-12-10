@@ -1,6 +1,6 @@
 """Project the Core catalog into schemas, the common ontology and the ownership index."""
-import hashlib
 import json
+import re
 
 CATALOG = "contracts/catalog.json"
 FIELD_METADATA = {"owner": "owner", "privacy": "privacy", "requiredness": "requiredness",
@@ -10,26 +10,90 @@ KEYWORDS = {"max_length": "maxLength", "min_length": "minLength", "pattern": "pa
             "max_items": "maxItems", "min_items": "minItems", "unique_items": "uniqueItems"}
 
 
+SEMVER = r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?![\s\S])"
+SHA256 = r"^sha256:[0-9a-f]{64}(?![\s\S])"
+PIN_PATTERNS = {source: SEMVER for source in
+                ("core_release_version", "profile_version", "semantic_bundle.version")}
+PIN_PATTERNS["semantic_bundle.digest"] = SHA256
+
+
+def version_parts(version):
+    if not isinstance(version, str) or not re.fullmatch(SEMVER, version):
+        raise ValueError(f"version {version!r} must be MAJOR.MINOR.PATCH")
+    return tuple(map(int, version.split(".")))
+
+
+def pointer(path):
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in path)
+
+
+def _pointer_parts(text):
+    if text == "":
+        return ()  # The empty JSON pointer names the document root.
+    if not text.startswith("/") or re.search(r"~(?![01])", text):
+        raise ValueError(f"invalid ownership pointer: {text!r}")
+    return tuple(part.replace("~1", "/").replace("~0", "~") for part in text[1:].split("/"))
+
+
+def value_at(value, path):
+    for part in path:
+        if isinstance(value, dict):
+            value = value[part]
+        elif isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", part):
+            value = value[int(part)]
+        else:
+            raise KeyError(part)
+    return value
+
+
+def ownership(catalog):
+    """Return validated prefix claims; None denotes an unowned meta subtree."""
+    if version_parts(catalog["core_release_version"])[0] != 1:
+        raise ValueError("core_release_version major must be 1")
+    meta = {_pointer_parts(key) for key in catalog["profile_policy"]["meta_keys"]}
+    claims = dict.fromkeys(meta)
+
+    def claim(path, profile):
+        if any(path[:len(key)] == key for key in meta):
+            raise ValueError(f"meta pointer cannot be owned: {pointer(path)}")
+        if path in claims:
+            raise ValueError(f"pointer owned twice: {pointer(path)} ({claims[path]}, {profile})")
+        try:
+            value_at(catalog, path)
+        except (KeyError, IndexError):
+            raise ValueError(f"ownership pointer does not resolve: {pointer(path)} ({profile})") from None
+        claims[path] = profile
+
+    listed = set()
+    for name, profile in catalog["profiles"].items():
+        try:
+            version_parts(profile["version"])
+        except ValueError as error:
+            raise ValueError(f"profile {name}: {error}") from error
+        if profile["status"] not in ("required", "optional", "legacy"):
+            raise ValueError(f"profile {name}: unknown status {profile['status']!r}")
+        for type_name, stability in profile["types"].items():
+            if stability not in ("stable", "draft", "legacy"):
+                raise ValueError(f"/types/{type_name}: unknown stability {stability!r}")
+            claim(("types", type_name), name)
+            listed.add(type_name)
+        for text in profile["owns"]:
+            claim(_pointer_parts(text), name)
+    for type_name in sorted(catalog["types"].keys() - listed):
+        raise ValueError(f"type has no profile: {pointer(('types', type_name))}")
+    for key in catalog:
+        if key != "types" and () not in claims and (key,) not in claims:
+            raise ValueError(f"unowned catalog key: {pointer((key,))}")
+    return claims
+
+
 def _encode(value):
     return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False,
                        allow_nan=False) + "\n").encode("utf-8")
 
 
-def _schemas(catalog):
+def _schemas(catalog, claims):
     types = catalog["types"]
-    bundle = {k: v for k, v in catalog["semantic_bundle"].items() if k != "digest"}
-    canonical = json.dumps(bundle, sort_keys=True, separators=(",", ":"),
-                           ensure_ascii=False, allow_nan=False).encode("utf-8")
-    algorithm = bundle["digest_algorithm"]
-    digest = f"{algorithm}:{hashlib.new(algorithm, canonical).hexdigest()}"
-
-    def pin(source):
-        if source == "semantic_bundle.digest":
-            return digest
-        value = catalog
-        for key in source.split("."):
-            value = value[key]
-        return value
 
     def object_schema(fields, unknown_fields="reject"):
         return {"type": "object", "additionalProperties": unknown_fields != "reject",
@@ -57,26 +121,31 @@ def _schemas(catalog):
             if items:
                 schema["items"] = items
         if "pin_source" in field:
-            schema["const"] = pin(field["pin_source"])
+            source = field["pin_source"]
+            schema.setdefault("pattern", PIN_PATTERNS[source])
+            schema["x-agentfabric-pin"] = source
             schema["x-agentfabric-error"] = field["pin_error"]
         schema["x-agentfabric-field"] = {key: field[name] for name, key in FIELD_METADATA.items()}
         return schema
 
-    version = catalog["core_release_version"]
     for name, record in sorted(types.items()):
+        profile = claims["types", name]
+        definition = catalog["profiles"][profile]
+        version = definition["version"]
         unknown = record["unknown_fields"]
         schema = object_schema(record["fields"], unknown)
         schema.update({
-            "$id": f"urn:agentfabric:core:schema:{name}:{version}",
+            "$id": f"urn:agentfabric:core:schema:{profile}:{name}:{version}",
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": name, "description": record["description"],
             "x-agentfabric-contract": {
-                "catalog_id": catalog["catalog_id"], "catalog_version": catalog["catalog_version"],
-                "owner": record["owner"], "release_version": version, "source_of_truth": CATALOG,
-                "unknown_field_policy": unknown,
+                "catalog_id": catalog["catalog_id"], "owner": record["owner"],
+                "profile": profile, "profile_version": version, "stability": definition["types"][name],
+                "source_of_truth": CATALOG, "unknown_field_policy": unknown,
             },
         })
-        # Serialization byte limits remain in the catalog, outside JSON Schema.
+        if "max_bytes" in record:
+            schema["x-agentfabric-contract"]["max_bytes"] = record["max_bytes"]
         if "constraints" in record:
             schema["allOf"] = record["constraints"]
         yield name, schema
@@ -109,8 +178,10 @@ def _ownership(types, inventory):
             "catalog_constraints": constraints, "catalog_field_constraints": field_constraints}
 
 
-def generate(catalog: dict) -> dict[str, bytes]:
+def generate(catalog: dict, claims=None) -> dict[str, bytes]:
     """Return the generated Core-relative paths and their exact JSON bytes."""
+    if claims is None:
+        claims = ownership(catalog)
     outputs, inventory = {}, []
     ownership_source = f"{CATALOG}:generated_sources"
     sources = {entry["generated_from"]: entry for entry in catalog["generated_sources"]}
@@ -119,7 +190,7 @@ def generate(catalog: dict) -> dict[str, bytes]:
         if source == ownership_source:
             continue  # The index describes the other projections, not itself.
         if source == f"{CATALOG}:types":
-            derived = {path.replace("<type>", name): schema for name, schema in _schemas(catalog)}
+            derived = {path.replace("<type>", name): schema for name, schema in _schemas(catalog, claims)}
         elif source == f"{CATALOG}:semantic_bundle":
             derived = {path: catalog["semantic_bundle"]}
         else:
