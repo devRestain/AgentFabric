@@ -1,0 +1,22 @@
+# AgentFabric Environment
+
+## Layout
+
+- `Core/`: contracts, schemas, guidance and the tools that create and verify Operations. Read `Core/AGENTS.md` first.
+- `Operations/<OperationName>/`: one Operation each, created with `python3 Core/tools/seed.py new <OperationName>`.
+- `States/`, `Vaults/`, `Runtimes/`, `Tmp/`: machine-owned; never track their contents.
+
+## Rules
+
+- Keep each Operation's State, credentials and effects with that Operation; follow `Core/docs/OPERATION_RULES.md`.
+- Keep README files as Korean human orientation and AGENTS files as concise English instructions.
+- Run `make check` before handoff and report unrun checks.
+
+## Harness roles
+
+- Default harness: development and everyday sessions from the repository root.
+- Orchestrator harness: holds owner conversations, starts registered workflows, never runs work loops itself.
+- Worker harness: started by a workflow with an isolated configuration directory and only its role's skills.
+- No harness runs autonomous self-improvement or memory extensions.
+- Every harness discovers skills from `.agents/skills`; harness-specific root files only register paths.
+- Current assignment: (owner fills in).

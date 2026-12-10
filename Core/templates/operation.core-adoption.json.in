@@ -1,9 +1,5 @@
 {
-  "core_release_version": "@CORE_RELEASE_VERSION@",
-  "core_digest": "@CORE_DIGEST@",
-  "core_manifest_sha256": "@CORE_MANIFEST_SHA256@",
-  "schema_version": "@SCHEMA_VERSION@",
-  "semantic_package_id": "@SEMANTIC_PACKAGE_ID@",
-  "semantic_version": "@SEMANTIC_VERSION@",
-  "semantic_digest": "@SEMANTIC_DIGEST@"
+  "format": 2,
+  "kernel": "@KERNEL_RANGE@",
+  "profiles": {}
 }
