@@ -31,9 +31,9 @@ make check
 | 도구·seed | `tools/`, `templates/`. 별도 버전 없이 최신본을 사용하며 변경은 테스트로 검증한다. |
 | 안내 | `AGENTS.md`, `README.md`, `docs/`, `.agents/skills/`. 별도 버전이나 재채택 없이 일반 검토로 바꾼다. |
 
-`kernel`은 필수다. Operation은 실제 구현한 기능에 따라 `interop`(Operation 간 요청), `experience`(경험 교환), `work`(지속 실행), `exops`(외부 접점)만 선택해 추가한다. `config/core-adoption.json`의 형식은 `2`이며, 구현한 프로필과 역할에만 `^MAJOR.MINOR` 범위(같은 major, 지정 minor 이상)를 선언한다. 예정된 기능은 `PROJECT_STATE.md`의 목표로 남긴다. Core 전체 번호는 표시용이며 채택 판정에 쓰지 않는다.
+`kernel`은 필수다. Operation은 실제 구현한 기능에 따라 `interop`(Operation 간 요청), `experience`(경험 교환), `work`(지속 실행), `exops`(외부 접점)만 선택해 추가한다. `config/core-adoption.json`의 형식은 `2`이며, 구현한 프로필과 역할에만 `^MAJOR.MINOR` 범위를 선언한다. 현재 major가 같고 지정한 minor 이상이거나, 선언한 major가 해당 프로필의 `previous_majors`에 있으면(이때 minor는 무관) 범위를 충족한다. 예정된 기능은 `PROJECT_STATE.md`의 목표로 남긴다. Core 전체 번호는 표시용이며 채택 판정에 쓰지 않는다.
 
-호환되는 추가나 `stable` 승격은 해당 프로필의 minor, `draft` 변경은 patch, `stable`의 파괴적 변경은 major다. major 전환은 이전 major도 지원하면서 넓히기 → 해당 Operation별 이전 → 좁히기 순으로 진행한다. 안내·도구·템플릿 변경에 계약 릴리스는 필요 없다.
+호환되는 추가나 `stable` 승격은 해당 프로필의 minor, `draft` 변경은 patch, `stable`의 파괴적 변경은 major다. major 전환 때는 이전 major를 `previous_majors`에 넣고, 각 Operation을 이전한 뒤 더 이상 이를 선언한 Operation이 없으면 목록에서 뺀다. `check`는 목록을 통해서만 충족하는 범위에 이전 안내를 출력하고, 충족하지 못하는 범위는 실패로 처리한다. `adopt`는 변경하는 항목만 유효해야 하며, 나머지 유효하지 않거나 충족되지 않은 항목에는 경고를 출력한다. 이전 major의 선언을 허용해도 기록을 과거 스키마로 검사하지는 않는다. 안내·도구·템플릿 변경에 계약 릴리스는 필요 없다.
 
 계약을 바꿀 때는 [catalog](contracts/catalog.json)를 먼저 편집하고 `release.py generate`로 파생 파일을 만든다. `release.py compat`는 동결 manifest를 마지막으로 바꾼 Git 커밋과 비교한다. `release.py bump <profile> <patch|minor|major>`로 버전을 올리고 `release.py freeze`로 고정한다. 하위 명령 없이 `python3 Core/tools/release.py`를 실행해 계약 지문과 생성 파일을 검증한다.
 

@@ -1,4 +1,5 @@
 """Offline seed CLI checks starting from an unmodified standalone Core copy."""
+import hashlib
 import json
 import os
 import shutil
@@ -88,31 +89,53 @@ class SeedTest(unittest.TestCase):
         self.seed("check")
 
     def test_init_keeps_existing_paths_and_is_idempotent(self):
-        target = self.root / "separate root"
-        (target / "States").mkdir(parents=True)
+        target = self.root
+        (target / "States").mkdir()
         (target / "States/.gitkeep").write_bytes(b"custom placeholder")
         (target / "AGENTS.md").write_bytes(b"owner instructions")
         (target / "Makefile").mkdir()  # A directory in a file slot is also kept.
-        result = self.seed("init", target, path=self.root)
+        result = self.seed("init", "Core/..", path=self.root)
         self.assertIn("kept AGENTS.md", result.stdout)
         self.assertIn("kept Makefile", result.stdout)
         self.assertIn("created Operations", result.stdout)
+        self.assertIn("created .gitattributes", result.stdout)
         self.assertIn("  git init\n", result.stdout)
         self.assertIn("seed.py new <OperationName>", result.stdout)
         self.assertIn("  make check\n", result.stdout)
-        before = self.tree(target)
+        def environment():
+            return {name: content for name, content in self.tree(target).items()
+                    if name != "Core" and not name.startswith("Core/")}
+
+        before = environment()
         self.assertEqual(before, {"Operations": None, "States": None, "States/.gitkeep": b"custom placeholder",
                                   "Runtimes": None, "Runtimes/.gitkeep": b"", "Tmp": None, "Tmp/.gitkeep": b"",
                                   "Vaults": None, "Vaults/.gitkeep": b"", "AGENTS.md": b"owner instructions",
                                   ".gitignore": (self.core / "templates/root.gitignore.in").read_bytes(),
-                                  "Makefile": None})
+                                  ".gitattributes": b"* text=auto eol=lf\n", "Makefile": None})
         mtime = (target / ".gitignore").stat().st_mtime_ns
         result = self.seed("init", target)
         self.assertNotIn("created ", result.stdout)
         self.assertEqual({line[5:] for line in result.stdout.splitlines() if line.startswith("kept ")}, before.keys())
-        self.assertEqual(self.tree(target), before)
+        self.assertEqual(environment(), before)
         self.assertEqual((target / ".gitignore").stat().st_mtime_ns, mtime)
-        self.assertFalse((self.root / "Operations").exists())
+
+    def test_init_refuses_a_different_root_without_creating_it(self):
+        target = self.root / "other root"
+        result = self.seed("init", target, code=2)
+        self.assertIn("must resolve to this Core directory", result.stderr)
+        self.assertFalse(target.exists())
+        (target / "Core").mkdir(parents=True)
+        result = self.seed("init", target, code=2)
+        self.assertIn("must resolve to this Core directory", result.stderr)
+        self.assertEqual(list(target.iterdir()), [target / "Core"])
+
+    def test_init_refuses_a_file_in_a_directory_slot(self):
+        path = self.root / "Operations"
+        path.write_bytes(b"keep this")
+        result = self.seed("init", code=2)
+        self.assertIn("Operations exists but is not a directory", result.stderr)
+        self.assertNotIn("kept Operations", result.stdout)
+        self.assertEqual(path.read_bytes(), b"keep this")
 
     def test_new_refusals_leave_tree_unchanged(self):
         self.seed_fails("run: python3 Core/tools/seed.py init", "new", "Demo")
@@ -227,23 +250,128 @@ class SeedTest(unittest.TestCase):
                 self.assertEqual(self.adoption.read_bytes(), before)
         self.seed("adopt", "Demo", "exops", "--remove")
         self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"], {"work": {"range": "^1.0"}})
+        before = self.adoption.read_bytes()
+        self.seed_fails("profile 'exops' is not declared", "adopt", "Demo", "exops", "--remove")
+        self.assertEqual(self.adoption.read_bytes(), before)
         self.seed("adopt", "Demo", "exops")
         self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"]["exops"], {"range": "^1.1"})
         self.seed("check")
 
+    def test_two_unsatisfied_majors_can_be_adopted_one_at_a_time(self):
+        self.demo()
+        self.seed("adopt", "Demo", "exops", "--role", "notify")
+        self.tool("release", "bump", "kernel", "major")
+        self.tool("release", "bump", "exops", "major")
+        catalog_path = self.core / "contracts/catalog.json"
+        catalog = json.loads(catalog_path.read_bytes())
+        for name in ("kernel", "exops"):
+            catalog["profiles"][name]["previous_majors"] = []  # Simulate an unavailable old major.
+        self.write_json(catalog_path, catalog)
+        self.tool("release", "freeze")
+
+        result = self.seed("check", "Demo", code=1)
+        for profile in ("kernel", "exops"):
+            self.assertIn(f"{profile} range '^1.0' is not satisfied by 2.0.0", result.stderr)
+        result = self.seed("adopt", "Demo", "kernel", "^2.0")
+        self.assertIn("warning:", result.stderr)
+        self.assertIn("exops range '^1.0' is not satisfied by 2.0.0", result.stderr)
+        self.assertNotIn("kernel range", result.stderr)
+        self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"],
+                         {"exops": {"range": "^1.0", "roles": ["notify"]}})
+        self.seed_fails("exops range '^1.0' is not satisfied", "check", "Demo")
+        result = self.seed("adopt", "Demo", "exops", "^2.0", "--role", "notify")
+        self.assertEqual(result.stderr, "")
+        self.seed("check", "Demo")
+
+    def test_widened_majors_accept_any_minor_but_print_migration_notices(self):
+        self.demo()
+        self.tool("release", "bump", "kernel", "major")
+        self.tool("release", "bump", "exops", "major")
+        catalog_path = self.core / "contracts/catalog.json"
+        catalog = json.loads(catalog_path.read_bytes())
+        for name in ("kernel", "exops"):
+            catalog["profiles"][name]["previous_majors"] = [1]
+        self.write_json(catalog_path, catalog)
+        self.tool("release", "freeze")
+
+        self.seed("adopt", "Demo", "kernel", "^1.99")
+        self.seed("adopt", "Demo", "exops", "^1.99", "--role", "notify")
+        result = self.seed("check", "Demo")
+        for profile in ("kernel", "exops"):
+            self.assertIn(f"{profile} range '^1.99' uses a previous major; migrate to ^2.0", result.stderr)
+        self.assertEqual(result.stderr.count("notice:"), 2)
+        self.seed_fails("kernel range '^2.1' is not satisfied", "adopt", "Demo", "kernel", "^2.1")
+        self.seed_fails("unknown role 'bogus'", "adopt", "Demo", "exops", "^1.99", "--role", "bogus")
+
+    def test_adopt_warns_for_each_other_invalid_entry_and_preserves_it(self):
+        self.demo()
+        number = "1.000000000000000001"
+        self.adoption.write_text(f'{{"format":2,"kernel":"^1.0","profiles":'
+                                 f'{{"work":{number},"bogus":{{"range":"^1.0"}}}}}}', "utf-8")
+        result = self.seed("adopt", "Demo", "kernel")
+        self.assertEqual(result.stderr.count("warning:"), 2)
+        self.assertIn("profile 'work' must have range", result.stderr)
+        self.assertIn("unknown profile 'bogus'", result.stderr)
+        self.assertIn(f'"work": {number}', self.adoption.read_text("utf-8"))
+        self.seed_fails("profile 'work' must have range", "check", "Demo")
+
     def test_record_check_only_validates_direct_catalog_json_files(self):
         self.demo()
         folder = self.root / "records"
-        (folder / "nested").mkdir(parents=True)
+        folder.mkdir()
+        self.assertIn("0 records", self.seed("check", "--records", "records").stdout)
+        (folder / "nested").mkdir()
         self.write_json(folder / "nested/ResourceReference.json", {})
         self.write_json(folder / "ResourceReference.example.json", RESOURCE)
-        self.seed("check", "--records", "records")
+        self.write_json(folder / "ResourceReference.json", RESOURCE)
+        self.assertIn("validated 2 records", self.seed("check", "--records", "records").stdout)
         self.write_json(folder / "Unknown.json", RESOURCE)
         self.write_json(folder / "ResourceReference.txt", RESOURCE)
         result = self.seed("check", "--records", "records", code=1)
         for name in ("Unknown.json", "ResourceReference.txt"):
             self.assertIn(f"records/{name}: expected a catalog record", result.stderr)
         self.assertIn("OK records/ResourceReference.example.json", result.stdout)
+        self.assertIn("validated 2 records", result.stdout)
+
+    def test_semantic_term_checks_local_bundle_membership_and_pins(self):
+        self.demo()
+        folder = self.root / "records"
+        folder.mkdir()
+        catalog_path = self.core / "contracts/catalog.json"
+        catalog = json.loads(catalog_path.read_bytes())
+        bundle = catalog["semantic_bundle"]
+        term = next(term for term in bundle["terms"] if term["relations"])
+        canonical = json.dumps({k: v for k, v in bundle.items() if k != "digest"}, sort_keys=True,
+                               separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        record = dict(term_id=term["id"], label="Test term", namespace=bundle["namespace"],
+                      definition=term["definition"], term_kind=term["kind"], relation_ids=term["relations"],
+                      package_id=bundle["package_id"], package_version=bundle["version"],
+                      package_digest="sha256:" + hashlib.sha256(canonical).hexdigest())
+        good = "records/SemanticTerm.good.json"
+        self.write_json(self.root / good, record)
+        self.seed("validate", "SemanticTerm", good)
+        self.assertIn("validated 1 record\n", self.seed("check", "Demo", "--records", "records").stdout)
+        wrong_digest = "sha256:" + "0" * 64
+        bad_fields = dict(term_id="agentfabric.core.invented_authority", definition="Changed definition",
+                          term_kind="policy" if term["kind"] != "policy" else "identity", relation_ids=[],
+                          package_id="demo.terms", package_version="9.9.9", package_digest=wrong_digest)
+        files = []
+        for field, value in bad_fields.items():
+            name = f"records/SemanticTerm.{field}.json"
+            self.write_json(self.root / name, record | {field: value})
+            files.append(name)
+        for args in (("validate", "SemanticTerm", *files), ("check", "Demo", "--records", "records")):
+            result = self.seed(*args, code=1)
+            for field, name in zip(bad_fields, files):
+                self.assertIn(f"{name}: /{field}:", result.stderr)
+        self.assertIn("validated 1 record\n", result.stdout)
+
+        # Pin digests exclude any digest field, and non-Core terms need only local shape validation.
+        bundle["digest"] = wrong_digest
+        self.write_json(catalog_path, catalog)
+        external = "records/SemanticTerm.external.json"
+        self.write_json(self.root / external, record | bad_fields | {"namespace": "demo", "term_id": "demo.term"})
+        self.seed("validate", "SemanticTerm", good, external)
 
     def test_legacy_sites_are_checked_without_seeding_or_rewriting_them(self):
         self.seed("init")

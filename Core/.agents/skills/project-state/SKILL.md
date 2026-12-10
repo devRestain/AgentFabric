@@ -23,11 +23,10 @@ make check                                         # every Operation, at the roo
 
 `project_state.py` prints `VALID: <path>` or `INVALID: <reasons>` (exit 1);
 `seed.py check` and `make check` run the same ledger check. An Operation may wrap
-it: KnowledgeOS runs `make -C Operations/KnowledgeOS state-check`. Validate at
-admission, goal completion and handoff, and whenever the Operation's own
-`AGENTS.md` asks (KnowledgeOS: after every write). Core adds no per-edit
-parsing or freshness gate. Syntax success proves neither that cited sources say
-what is claimed nor that any effect happened.
+it. Validate at admission, goal completion and handoff, and whenever the
+Operation's own `AGENTS.md` asks. Core adds no per-edit parsing or freshness
+gate. Syntax success proves neither that cited sources say what is claimed nor
+that any effect happened.
 
 ## Document model
 
