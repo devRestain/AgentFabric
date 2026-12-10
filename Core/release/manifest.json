@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "7acf27d9be24ed1e0ae4127635cebe93cf7d206d6175d0aace7bc3370b2d68f0"
+      "sha256": "23e088c2c418f69d0684b186224ac253faeb163458ca9ebc7b79e6061d510b95"
     },
     {
       "path": "contracts/source_ownership.json",
@@ -209,7 +209,7 @@
   "manifest_version": 2,
   "profiles": {
     "exops": {
-      "digest": "sha256:478099845a39577a95c9674da0686d4924dd35dba0dc675947f40a659b7bea13",
+      "digest": "sha256:13fb91d8b74a3cb2161d58e915e8d528c9ef2d12875fbbb9209149b27dae32ea",
       "status": "optional",
       "version": "1.0.0"
     },
@@ -224,20 +224,20 @@
       "version": "1.0.0"
     },
     "kernel": {
-      "digest": "sha256:a64fc3a80e38a6c3b9582b4171ab0e4d1dca15ed6dca229059148a64ff597e96",
+      "digest": "sha256:42d406be96a2e4004b948e46a07c441906ca4bc03806010c299350af8d51fb26",
       "status": "required",
       "version": "1.0.0"
     },
     "sites": {
-      "digest": "sha256:89ba8c0e90b4b18c4c03314750033d827c1e32aa65514c6ce2c4fdeb66c32902",
+      "digest": "sha256:509e103cb3a9c71f672cf4b6022b79e33c80e1585db7ae5675cfa16934175b16",
       "status": "legacy",
       "version": "1.0.0"
     },
     "work": {
-      "digest": "sha256:b72f237fa6c1e9b1fe8cf116e34c246d823372e81c2229833539bd4b4419aba0",
+      "digest": "sha256:6c54a7e50bbc9e6e7fdc654853677c9e012bf37aaf31f96f8b3f26492939a98c",
       "status": "optional",
       "version": "1.0.0"
     }
   },
-  "release_digest": "sha256:14cc13108bdaa88385aad2c85c222c5c913ccd91a34c7c20a6c5594981cef6cf"
+  "release_digest": "sha256:ca5af8fff282071fb03f7d2b9e456bbd6dacafd6b5ca2ade0279463832ef1e23"
 }

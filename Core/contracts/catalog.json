@@ -11611,7 +11611,6 @@
         "WorkRun_logical_identity",
         "Graph_segment_lineage",
         "Workflow_and_Worker",
-        "Sites_content_and_presentation",
         "optional_frontend_HTML_and_JavaScript",
         "command_and_effect_journals"
       ],
@@ -11727,8 +11726,8 @@
         "other_document_roles": {
           "specification": "defines_adopted_behavior_not_progress",
           "AGENTS.md": "instructions_ownership_and_verification_duties_not_progress",
-          "README_and_wiki": "human_explanation_not_coordination_authority",
-          "durable_runtime_State": "separate_domain_execution_decision_receipt_and_effect_authority"
+          "durable_runtime_State": "separate_domain_execution_decision_receipt_and_effect_authority",
+          "README": "human_explanation_not_coordination_authority"
         },
         "additional_required_ledgers": [],
         "existing_directive_roles": {
@@ -11959,11 +11958,12 @@
         }
       },
       "sites": {
+        "status": "legacy_frozen_existing_namespaces_only_never_newly_seeded_or_required",
         "location": "single_HTML_Sites_directory_of_the_AgentFabric_monorepo",
         "global_landing": "/",
         "global_landing_purpose": "AgentFabric_hub_links_registered_Operations",
         "operation_landing": "/<operation_id>/",
-        "mandatory_wiki": "/<operation_id>/wiki/",
+        "wiki": "/<operation_id>/wiki/",
         "wiki_audience": "beginners_and_technical_readers",
         "wiki_content": [
           "purpose",
@@ -12143,7 +12143,7 @@
       "primary": "owner_selected_Web_CLI_or_native_surfaces_through_ExOps",
       "ingress": "owner_selected_exposure_with_safe_local_defaults_no_silent_public_bind",
       "identity": "owner_selected_authentication_never_substitutes_current_authorization",
-      "frontend": "Operation_owned_Sites_content_mandatory_wiki_optional_usage_status_console",
+      "frontend": "Operation_selected_surfaces_using_owner_ExOps_admission",
       "web_actions": "applicable_owner_admitted_work_and_administration_controls",
       "status": "progress_pending_human_actions_and_outcomes_distinguish_received_applied_and_unknown",
       "freshness": "observed_time_and_stale_or_unavailable_runtime_health",
@@ -12234,7 +12234,6 @@
       "accepted_origins": "owner_selected_CLI_Web_native_or_authenticated_external_clients",
       "identity": "owner_selected_trusted_authentication_never_untrusted_proxy_headers_or_authorization_substitute",
       "web_boundary": "explicit_owner_bind_exposure_and_authentication_safe_local_defaults_no_silent_public_bind_automatic_mode_appropriate_Host_Origin_JSON_mutation_and_CSRF_checks_no_implicit_CORS",
-      "selected_Sites_profile": "Tailscale_Serve_on_server_to_private_tailnet_with_local_upstream_no_extra_login_or_token_framework_required_no_Funnel_or_automatic_external_activation",
       "new_work": "Director_admits_exact_WorkSpec_revision_before_WorkRun_start",
       "control": "target_existing_HumanActionRequest_or_SteeringDirective_with_exact_owner_run_action_revision_generation_and_expiry",
       "unknown_or_foreign_owner": "deny",
@@ -12264,8 +12263,7 @@
       "query": "read_only_runtime_observation_not_canonical_owner_state"
     },
     "surfaces": {
-      "web": "optional_Operation_owned_Sites_usage_status_or_console_using_owner_ExOps_admission",
-      "wiki": "mandatory_beginner_friendly_Operation_wiki_in_monorepo_Sites_via_owner_ExOps_exports",
+      "web": "optional_Operation_owned_web_surface_using_owner_ExOps_admission",
       "kanban": "GET_only_passive_owner_export;no_write_dispatch_or_approval_endpoint",
       "discord": "distinct_per_Operation_outbound_bot_attention_and_existing_admitted_Web_or_native_link_no_inbound_decision_or_request_authority",
       "staleness": "expose_observed_time_and_runtime_unavailable_separately_from_domain_progress"
