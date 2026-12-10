@@ -11375,7 +11375,7 @@
       "name_pattern": "^[A-Z][A-Za-z0-9]*$",
       "id_pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
       "default_id": "lowercase_operation_name",
-      "template_placeholders": "@OPERATION_ID@_@OPERATION_NAME@_@CREATED_AT@_uppercased_adoption_pin_names_and_hand_substituted_@ONTOLOGY_SOURCE@_in_optional_templates",
+      "template_placeholders": "@OPERATION_ID@_@OPERATION_NAME@_@CREATED_AT@_@KERNEL_RANGE@_and_hand_substituted_@ONTOLOGY_SOURCE@_in_optional_templates",
       "operation_files": [
         {
           "path": "README.md",
@@ -11396,16 +11396,13 @@
       ],
       "site_files": [
         {
-          "path": "site.json",
-          "template": "site.json.in"
+          "path": "site.json"
         },
         {
-          "path": "_source/index.md",
-          "template": "site.index.md.in"
+          "path": "_source/index.md"
         },
         {
-          "path": "_source/status.md",
-          "template": "site.status.md.in"
+          "path": "_source/status.md"
         }
       ],
       "registration": {
@@ -11436,22 +11433,37 @@
         "ontology.README.md.in",
         "ontology.AGENTS.md.in"
       ],
-      "sites": "optional_legacy_only_when_Sites/sites.json_exists_and_the_Operation_is_registered"
+      "sites": "optional_legacy_only_when_Sites/sites.json_exists_and_the_Operation_is_registered",
+      "environment_files": [
+        {
+          "path": "AGENTS.md",
+          "template": "root.AGENTS.md.in"
+        },
+        {
+          "path": ".gitignore",
+          "template": "root.gitignore.in"
+        },
+        {
+          "path": "Makefile",
+          "template": "root.Makefile.in"
+        }
+      ],
+      "environment_rule": "seed.py_init_creates_missing_environment_files_and_directories_and_never_overwrites_existing_ones"
     }
   },
   "host_layout": {
     "version": "2.2.0",
-    "provided_by": "AgentFabric_monorepo_checkout",
+    "provided_by": "seed.py_init_or_an_existing_AgentFabric_checkout",
     "core_location": "Core",
     "directories": [
-      "Host",
-      "OperationKit",
       "Operations",
-      "Runtimes",
-      "Sites",
       "States",
       "Vaults",
-      "Tmp"
+      "Runtimes",
+      "Tmp",
+      "Host",
+      "OperationKit",
+      "Sites"
     ],
     "machine_owned_directories": [
       "States",
@@ -11473,7 +11485,19 @@
       "runtime": "Runtimes/<Subsystem>-runtime",
       "state": "States/System/<Subsystem>"
     },
-    "public_path_policy": "keep_physical_paths_in_owner_trusted_configuration_only"
+    "public_path_policy": "keep_physical_paths_in_owner_trusted_configuration_only",
+    "init_directories": [
+      "Operations",
+      "States",
+      "Vaults",
+      "Runtimes",
+      "Tmp"
+    ],
+    "optional_directories": [
+      "Host",
+      "OperationKit",
+      "Sites"
+    ]
   },
   "retention_policy": {
     "version": "1.0.0",
