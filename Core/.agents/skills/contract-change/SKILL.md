@@ -33,10 +33,12 @@ frozen output, follow the contract procedure for that part.
    python3 Core/tools/release.py compat
    ```
 
-3. `compat` uses Git to compare with the latest commit that changed the frozen
-   manifest, or an explicit baseline (`compat --base <git-rev>`). It reports the
-   minimum bump per profile and why; `FAIL` and exit 1 are expected when a bump
-   is still owed. Apply the highest level needed per profile:
+3. `compat` compares owned catalog values, profile metadata and schemas with
+   the last manifest-changing commit reachable from `origin/main` (or `main`
+   if there is no `origin/main`). If that history has no freeze, it uses the
+   last manifest-changing commit in the repository. Use `--base <git-rev>` to
+   override. `FAIL` and exit 1 mean a bump is still owed. Apply the highest
+   level needed per profile:
 
    | Level | Use for |
    |---|---|
@@ -63,19 +65,21 @@ python3 Core/tools/release.py
 
 `bump` rewrites the catalog and regenerates contract views. It advances the
 Core display version by a patch for a profile patch or by a minor for a
-profile minor or major. The display version does not decide adoption. Check
-`compat` before `freeze`: freezing rejects a changed profile digest without a
-version increase, but it does not check that the bump level is sufficient.
-Running `release.py` with no subcommand verifies generated files and the frozen
-manifest. Check affected records and consumers too; review test expectations
-that assume the previous versions. Record the profiles, reasons for each bump,
+profile minor or major. The display version does not decide adoption. In a
+Git work tree, `freeze` runs `compat` with the same base rule (or `--base`) and
+refuses on failure. Outside Git it prints a skip notice. It still rejects a
+changed profile digest without a version increase over the local manifest.
+`release.py` with no subcommand verifies the generated files and manifest and
+prints release and semantic bundle digests. Check affected records, consumers
+and test expectations too. Record the profiles, reasons for each bump,
 release identity, check results and any unrun checks.
 
 ## Transition a profile major
 
-1. **Widen:** prepare owners to accept both versions while the new interface is
-   introduced. Keep the previous major supported throughout the transition;
-   define how old records are recognized and handled at receiving boundaries.
+1. **Widen:** `bump <profile> major` adds the old major to `previous_majors`,
+   keeping its adoption ranges satisfied. Define how receiving boundaries
+   handle old records; retrieve that major's schemas from Git history for
+   local validation. The checkout generates only current schemas.
 2. **Migrate:** after the new major is frozen, each affected Operation migrates
    its implementation and fixtures on its own integration stream, verifies the
    contracts it consumes and produces, then records the new range with
@@ -90,14 +94,11 @@ release identity, check results and any unrun checks.
    flags. Run the Operation's own checks as well. See `operation-seed` for details.
    Compatible patch or minor releases do not require re-adoption when the
    existing range is still satisfied.
-3. **Narrow:** retire the old contract only after affected producers and
-   consumers have migrated and any retained old data has an explicit handling
-   policy. Verify that retirement separately.
-
-The compatibility window is a rollout responsibility, not a dual-version mode
-in these tools. The checkout has one current version per profile; `adopt`
-validates the whole declaration against it, and does not migrate runtime State
-or records. Keep other declared ranges satisfiable when migrating a profile.
+3. **Narrow:** only after confirming that every affected Operation has migrated
+   and retained old data has a handling policy, run
+   `release.py narrow <profile> <major>`. It removes that major from
+   `previous_majors` and applies a minor bump. `compat` assumes migration is
+   complete; it cannot check all adopters. Freeze and verify the retirement.
 
 Never hand-edit generated files or the manifest, manually change profile
 versions in place of `bump`, delete a manifest to bypass a refusal, or freeze
