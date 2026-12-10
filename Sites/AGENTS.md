@@ -20,8 +20,8 @@
 
 - Follow the root Git workflow: `Sites/_shared` integrates through `dev/structure`, an authorized `Sites/<operation_id>` change through its Operation stream.
 - Build, check, test and serve with host Python 3.12+ standard library and `OperationKit/src` without Docker. `build_sites.py` resolves components from the repository root.
-- Full builds regenerate the hub and unfrozen namespaces. Scoped builds leave frozen output unchanged. Use `build_sites.py --operation <id> --refreeze` only for an explicit owner-approved one-time regeneration; keep the ID frozen afterward.
-- Checks verify published manifests, digests, links and local assets for all selected namespaces. Compare generated output and run source-dependent adapter checks only where not frozen; the hub's structure map remains a view of current source.
+- Explicit full builds regenerate the hub (including its structure map) and unfrozen namespaces. Scoped builds leave frozen output unchanged. Use `build_sites.py --operation <id> --refreeze` only for an explicit owner-approved one-time regeneration of one frozen ID; add the legacy mark to its landing page and keep the ID frozen afterward.
+- Checks verify published manifests, digests, links and local assets for the hub and selected namespaces (only the selected namespace in a scoped check). Compare regenerated output and run source-dependent adapter checks only for unfrozen namespaces. The published hub and map are snapshots; checks do not compare them with live repository topology.
 - Allow a new surface only for an explicitly scoped, real implementation; never publish or advertise speculative placeholders.
 
 ## Serving, External Actions, and Reporting
