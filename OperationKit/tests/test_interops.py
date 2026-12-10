@@ -44,7 +44,7 @@ class InterOpsTest(unittest.TestCase):
         grant = {"query": True, "purposes": ["consultation"]}
         grants = {"research": grant}
         self.assertEqual(sender_grant(grants, "research", "query", "consultation"), (grant, None))
-        self.assertEqual(sender_grant(grants, "hermestrace", "query", "consultation"), (None, "FORBIDDEN"))
+        self.assertEqual(sender_grant(grants, "lemnosisland", "query", "consultation"), (None, "FORBIDDEN"))
         self.assertEqual(sender_grant(grants, "research", "intake", "consultation"), (None, "FORBIDDEN"))
         self.assertEqual(sender_grant(grants, "research", "query", "domain_task"), (None, "SCOPE_DENIED"))
         self.assertEqual(
