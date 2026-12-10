@@ -92,7 +92,8 @@ ancestor and no control characters.
    - `stop` removes only this root's containers/network and keeps the database
      under `States/System/Temporal/`.
    - The frontend is unauthenticated: reachable by any local host process.
-   - Never add restart policies or auto-start.
+   - Never add container restart policies. Provisioning never registers auto-start;
+     an owner may explicitly opt into the Linux user-systemd service below.
    - `sync-clock` (needs a running stack) samples the VM clock three times
      through `postgres`, does nothing within 0.5 s, otherwise steps the VM
      clock to the host and fails unless the residual is within 0.5 s. It is a
@@ -130,9 +131,83 @@ ancestor and no control characters.
    - Do not send live Discord messages or create live threads during provisioning
      verification unless explicitly authorized by the owner.
 
+## Opt-in Linux user-systemd startup
+
+Only on an explicit owner request, register `temporal/agentfabric-temporal.service.in`
+for an already installed stack. This is a user service, not a system service:
+no privileged install or Docker dependency in the user manager. Startup failures
+(including Docker not ready) retry every 15 seconds. It runs only the existing
+controller, keeping PostgreSQL private and Operation workers stopped. Container
+restart policies stay off.
+
+1. From the canonical live root, run `sh Host/provision.sh --plan --component temporal`
+   and `python3 -B Runtimes/Temporal-runtime/service.py status`. Inspect
+   `systemctl --user show agentfabric-temporal.service -p LoadState -p FragmentPath`,
+   the target file and `loginctl show-user "$USER" -p Linger` before writing.
+   Refuse an existing unit/file or another stack manager instead of overwriting it.
+   Require `Linger=yes` for login-independent startup; enabling linger if absent
+   is a separate owner-authorized host change. Check no other controller is running.
+2. Render the approved template into the user's unit directory (not into the
+   provisioned recipe). This example reads the template from the live sources;
+   when rolling out an approved work-branch template, read that exact file instead,
+   but continue deriving the runtime root from the canonical live cwd. Never
+   point a live unit at a development worktree. No credentials go into the unit:
+
+   ```sh
+   python3 -B - <<'PY'
+   from pathlib import Path
+   root = Path.cwd()
+   if root != root.resolve() or any(ord(c) < 32 or ord(c) == 127 for c in str(root)):
+       raise SystemExit('Refuse non-canonical root or control characters')
+   if not (root / 'Runtimes/Temporal-runtime/service.py').is_file():
+       raise SystemExit('Temporal controller is not installed in this root')
+   template = (root / 'Host/temporal/agentfabric-temporal.service.in').read_text()
+   escaped = str(root).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%')
+   unit = Path.home() / '.config/systemd/user/agentfabric-temporal.service'
+   unit.parent.mkdir(parents=True, exist_ok=True)
+   with unit.open('x') as output:
+       output.write(template.replace('@REPO_ROOT@', escaped))
+   print(unit)
+   PY
+   systemd-analyze --user verify "$HOME/.config/systemd/user/agentfabric-temporal.service"
+   systemctl --user daemon-reload
+   systemctl --user enable --now agentfabric-temporal.service
+   ```
+
+   `enable --now` waits for readiness; use an hc background terminal for it.
+   If it times out, inspect the existing unit/job and journal; don't launch a
+   second controller. A failure may leave PostgreSQL running for the next retry.
+3. Observe independently:
+
+   ```sh
+   systemctl --user is-enabled agentfabric-temporal.service
+   systemctl --user status agentfabric-temporal.service --no-pager
+   python3 -B Runtimes/Temporal-runtime/service.py status
+   temporal operator cluster health --address 127.0.0.1:7233
+   temporal operator namespace describe --address 127.0.0.1:7233 --namespace productforge
+   ```
+
+   Verify both containers healthy, only `127.0.0.1:7233` published, and namespaces
+   preserved. `active (exited)` means startup completed, not continuous health.
+   Check Operation workers remain in their prior state. Do not start workflows
+   or read Temporal's application tables to test the DB.
+4. While enabled, use `systemctl --user start|stop|restart agentfabric-temporal.service`,
+   not parallel direct controller commands. After a Docker/container outage,
+   inspect first, then restart this unit on request; it has no ongoing watchdog.
+   To roll back **on request**: `systemctl --user disable --now agentfabric-temporal.service`,
+   verify stopped, remove only this installed unit, and `systemctl --user daemon-reload`.
+   Controller stop preserves database bytes.
+
+WSL caveat: this starts with the distribution, not necessarily with Windows.
+Windows scheduled startup of WSL, DNS changes and a reboot test need separate
+owner authorization. Report lingering, enablement, real readiness and reboot
+verification separately. Future Operation storage requires its own database/role
+and credentials, preferably a separate application PostgreSQL service; this step
+neither shares Temporal's credentials nor creates application databases.
+
 ## Verifying a real install
 
-Never verify installs or services in the live checkout. Use a disposable
+For development verification, never test installs or services in the live checkout. Use a disposable
 worktree or clone (for example under `Tmp/worktrees/`, see `branch-flow`);
 the Temporal Compose project name hashes the canonical root, so each checkout
 is isolated from the live stack. In that checkout run steps 1–6 with owner
