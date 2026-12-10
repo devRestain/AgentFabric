@@ -44,9 +44,9 @@ main                                   ← owner merges each stream's PR (merge 
   and step 0 has synced its own stream.
 - Lockstep exception (owner-approved only): contract changes reach Operations
   through widen, migrate, narrow transitions on each Operation's own stream
-  (`contract-change`). Only when that is impossible and the owner approves it,
-  or for a breaking OperationKit interface (`operationkit-change`), a
-  `dev/structure` change carries the affected `Operations/<OperationName>` and
+  (`contract-change`), and OperationKit interfaces change the same way
+  (`operationkit-change`). Only when that is impossible and the owner approves
+  it, a `dev/structure` change carries the affected `Operations/<OperationName>` and
   `Sites/<operation_id>` units. Start it only when every affected Operation
   stream equals `main` and its work branches are ancestors of `main`;
   otherwise stop and report. Those Operation streams resume after the owner
@@ -126,9 +126,8 @@ before `git -C "$SC" stash drop`.
 ## 1. Plan
 
 Map the request to streams, units and tasks. Give each task disjoint files.
-Keep files every task would touch (`PROJECT_STATE.md`, `Sites/<id>/site.json`,
-navigation, registries) for the orchestrator after integration. Wiki tasks own
-distinct `_source/*.md` pages.
+Keep files every task would touch (`PROJECT_STATE.md`, registries) for the
+orchestrator after integration.
 
 ## 2. Open the work branch
 
@@ -218,8 +217,8 @@ git -C "$R/Tmp/worktrees/$W" merge --ff-only "$D"  # the work branch now equals 
 Work branches never carry commits that their stream lacks; units merged
 earlier in the cycle lag behind later merges until the next step 0
 fast-forwards them. Then open the next unit from the updated stream (step 2).
-A stream may fail `make check` between units (for example Operation sources
-ahead of their Sites output); it stays local until step 6.
+A stream may fail `make check` between units (for example a lockstep Core
+unit ahead of its Operation units); it stays local until step 6.
 
 ## 6. Verify, push, PR — always, before the final answer (stream checkout)
 

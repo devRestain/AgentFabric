@@ -1,6 +1,6 @@
 ---
 name: operation-wiki
-description: DEPRECATED (Sites frozen; owner-approved regeneration only). Author and publish the mandatory technical wiki of any AgentFabric Operation (Sites/<operation_id>/) — when to update it, how to write beginner-readable pages that separate implemented, planned and observed behavior, how to fan page work out to worker worktrees on the Sites/<operation_id> work branch, then generate, verify, commit and report once. Use for any wiki or Sites publication change, including the wiki update that follows every Operation change.
+description: Deprecated with the Sites freeze — use only for an owner-approved one-time regeneration of a frozen Sites/<operation_id>/ namespace (build_sites.py --refreeze), never as a follow-up to Operation changes. Covers page authoring, worker fan-out on the Sites/<operation_id> work branch, generation, verification and reporting for that regeneration.
 ---
 
 > **Deprecated.** Sites are frozen legacy (Core 1.0.0). Use this skill only for an owner-approved one-time regeneration of a frozen `Sites/<operation_id>/` namespace with `build_sites.py --refreeze`; no Operation change requires a wiki update.
