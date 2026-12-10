@@ -7,7 +7,7 @@ Every Operation follows these rules. An Operation's own `AGENTS.md` references t
 - Own one coherent domain: its decisions, canonical and durable control State, evaluation, recovery and effects. Keep State under `States/Operations/<operation_id>/` as detachable owner storage; Runtime is rebuildable and host-specific resources are rebound through private owner configuration.
 - Keep secrets, endpoints and physical paths in private owner configuration, never in public records. A reference grants no filesystem access.
 - Keep one Operation-root `PROJECT_STATE.md` as the sole authored coordination ledger (`project_state_v1`, see [OPERATION_STATE.md](OPERATION_STATE.md)). Specifications define behavior, `AGENTS.md` gives instructions, README explains, durable runtime State stays a separate authority. Add no parallel PLAN/TASKS/STATUS ledgers.
-- Declare in `config/core-adoption.json` only the profiles and roles the Operation implements now; planned adoption stays a `PROJECT_STATE.md` goal. `python3 Core/tools/seed.py check` verifies the ranges.
+- In format-2 `config/core-adoption.json`, declare `^MAJOR.MINOR` ranges only for profiles and roles the Operation implements now; planned adoption stays a `PROJECT_STATE.md` goal. `python3 Core/tools/seed.py check` verifies the ranges.
 - Start with a direct human request and a bounded domain result. Keep absence as unknown, task completion distinct from evaluated acceptance, and claims bounded to observed evidence (static, runtime, deployment, device), marking unrun checks.
 - Put checks at actual trust and effect boundaries, not at unrelated full-tree readiness gates. Preserve owner data, active pins and unresolved outcomes when retiring material.
 - Use `Tmp/` freely for drafts and intermediate checks; never cite it from tracked files.
@@ -21,7 +21,7 @@ Every Operation follows these rules. An Operation's own `AGENTS.md` references t
 ## When adopting `experience`
 
 - A producer commits an `ExperienceSourceEvent` with an exact `ExperienceSourceReference` before extracting a bounded candidate (no raw logs or free text) and keeps an outbox with retry and unknown-outcome handling.
-- The receiver (LemnosIsland) commits the candidate and receipt before acknowledging; delivery is not learning or adoption. Review and promotion belong to LemnosIsland; each consumer owns its own adoption.
+- The receiver commits the candidate and receipt before acknowledging; delivery is not learning or adoption. Review and promotion belong to the Experience authority, the planned Operation LemnosIsland (`lemnosisland`); each consumer owns its own adoption.
 
 ## When adopting `work`
 

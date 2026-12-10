@@ -1,23 +1,8 @@
 # Generated Record Schemas
 
-## Definition and contents
+- Each `<Type>.schema.json` is the flat, generated Draft 2020-12 view of a catalog type. Its `$id` contains the owning profile version; record version and digest fields validate by pattern rather than matching the latest release as constants.
+- Validate complete records against locally available schemas, including the declared date-time checks. Never fetch a dependency merely because a record names it. Shape validation is not authentication, owner authorization or proof of operative meaning.
+- For `SemanticTerm`, the schema reserves the `agentfabric.core` namespace, not an inventory of terms. Validate individual definitions and `profile` membership against the recipient's local bundle.
+- Use `../tools/release.py generate` after editing the catalog; never hand-edit generated fields, constraints, IDs or inventory.
 
-- Treat each `<Type>.schema.json` as the generated JSON Schema for that catalog record type.
-- Keep this directory flat; one schema file represents one named type, with no runtime, fixtures, or embedded owner data.
-- Use the generated contract and field metadata to identify the normative source and applicable release.
-
-## Use the schemas
-
-- Validate the complete record with a Draft 2020-12 validator and the declared date-time checks.
-- Use locally adopted schema bytes; do not fetch a schema or semantic dependency merely because a record names it.
-- Check compatible release and semantic pins in addition to structural validation.
-- Treat schema success as record-shape evidence; apply current authentication, owner authorization, and operative meaning at admission.
-
-## Maintain derived output
-
-- Preserve the exact generated inventory and remove stale schema types only through a versioned catalog revision.
-- Do not edit generated schema fields, constraints, IDs, or metadata by hand.
-
-## Skills
-
-- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing a schema or the version pins in it: regeneration from the catalog, `release.py bump` and re-adoption.
+Read `Core/.agents/skills/contract-change/SKILL.md` before changing the catalog or regenerating schemas.

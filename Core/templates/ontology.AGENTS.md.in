@@ -1,22 +1,7 @@
 # @OPERATION_NAME@ Ontology Authoring
 
-## Definition and contents
-
-- Treat this directory as the maintained vocabulary and alignment authoring space for Operation `@OPERATION_ID@`.
-- Declare the existing authoritative definition source at `@ONTOLOGY_SOURCE@` before adding domain meanings.
-- Use `TERMS.md`, `RELATIONS.md`, and `ALIGNMENTS.md` for term definitions, directed relations, and purpose-bounded alignment proposals.
-
-## Author owner meanings
-
-- Use `@OPERATION_ID@.domain` as the domain namespace convention while preserving the reserved Core namespace.
-- Reference existing executable registries rather than copying their definitions into a competing source.
-- Record stable identities, definitions, owners, source revisions, applicability, and evidence for each proposed meaning.
-- Require identified publishers and explicit participant adoption for cross-domain mappings.
-- Review reverse use, composition, loss, and transforms separately from label similarity.
-
-## Use and evidence
-
-- Apply exact local Core meanings and existing recipient admission without treating a document as runtime adoption.
-- Keep durable assertions, reviews, and adoption records in Operation-owned State and domain evidence in its declared Vault.
-- Preserve the Experience-oriented scope of existing SemanticAssertion and SemanticAssertionReview records.
-- Record progress and performed checks in the Operation root PROJECT_STATE without adding a second machine-state file here.
+- Maintain the vocabulary for `@OPERATION_ID@` against the authoritative definition source `@ONTOLOGY_SOURCE@`. Reference exact registry revisions and selectors; do not duplicate existing executable definitions.
+- Use the `@OPERATION_ID@.domain` namespace convention; reserve `agentfabric.core` for common protocol terms. Check Core term identities and profiles against the recipient's local bundle, not a local authoring page.
+- Add `TERMS.md`, `RELATIONS.md` or `ALIGNMENTS.md` only for maintained definitions or proposals. Record identifiers, owners, revision, applicability and evidence. Require explicit participant adoption for a purpose-bounded mapping and review direction, reversal, composition and loss.
+- Keep assertions, reviews and adoption records in owner State and domain evidence in its declared Vault. Experience assertion records retain their source requirements.
+- Record progress and checks in the Operation-root `PROJECT_STATE.md`. Authoring is not runtime adoption and grants no recipient authority.

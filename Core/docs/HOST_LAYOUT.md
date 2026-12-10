@@ -1,9 +1,5 @@
 # Host layout
 
-The AgentFabric monorepo checkout provides the layout declared by the catalog's `host_layout`; no setup step or path configuration file is needed. Core is the seed at `Core/`. Domain software lives under `Operations/`; each Operation's presentation lives under `Sites/<operation_id>/`; reconstructable installations live under `Runtimes/`; mutable owner state lives under `States/`; durable domain knowledge lives under `Vaults/`; development and disposable material live under `Tmp/`. The shared Python library lives under `OperationKit/` and host provisioning under `Host/`.
+With only `Core/` present, run `python3 Core/tools/seed.py init .` from the environment root. It creates missing `host_layout.init_directories` (`Operations/`, `States/`, `Vaults/`, `Runtimes/`, `Tmp/`) and `seed_profile.operation_structure.environment_files` (harness-neutral `AGENTS.md`, `.gitignore`, `Makefile`), without replacing existing files. An existing checkout may already supply the layout. `Host/`, `OperationKit/` and `Sites/` are optional monorepo components; `Sites/` is frozen legacy and never newly seeded.
 
-The contents of `States/`, `Vaults/`, `Runtimes/`, and `Tmp/` belong to the machine and are never tracked. Vault content comes from separately managed Vault repositories cloned under `Vaults/`. `host_layout.operation_paths` names where one Operation's source, Sites namespace, runtime, state, work, artifacts, and exchange belong; its owner creates the machine-owned ones when needed. Keep physical paths in private local configuration; logical public ResourceReference values never carry them. Existing data needs an explicitly selected adoption or migration.
-
-## Host provisioning
-
-Provisioning shared host dependencies is not part of the Core seed or its release. Its source, pins, prerequisites, commands and effects belong to the top-level `Host/` directory; see `Host/README.md`. Reading Core and seeding an Operation require no provisioned dependency.
+`host_layout.operation_paths` names the default source, runtime, state, work, artifact and exchange locations. The last three are within Operation-owned State. Owners create machine-owned paths as needed and keep physical paths in private configuration. See [OWNERSHIP_AND_PORTABILITY.md](OWNERSHIP_AND_PORTABILITY.md) for storage and relocation.
