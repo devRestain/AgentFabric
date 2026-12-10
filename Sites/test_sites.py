@@ -385,9 +385,8 @@ class ScopedBuildTests(unittest.TestCase):
     def test_hub_is_compact_dynamic_resilient_and_manifest_served(self):
         self.full_fixture()
         self.assertEqual(build_sites.main([]), 0)
-        outputs, owners, configs = build_sites.build(self.repo)
-        self.assertEqual(build_sites.check(outputs, configs), [])
-        self.assertEqual(build_sites.check_published()[0], [])
+        outputs, owners, _ = build_sites.build(self.repo)
+        self.assertEqual(build_sites.main(["--check"]), 0)
         required = {"architecture.html", "assets/arch-graph.css", "assets/arch-graph.js", "assets/arch-graph-data.js"}
         manifest = json.loads(outputs["export-manifest.json"])["files"]
         site = PublishedSite(self.root)
@@ -487,6 +486,31 @@ class ScopedBuildTests(unittest.TestCase):
             with self.assertRaises(build_sites.BuildError):
                 build_sites.build(self.repo)
 
+    def test_check_uses_published_hub_after_topology_changes(self):
+        self.full_fixture()
+        self.assertEqual(build_sites.main([]), 0)
+        graph_asset = "assets/arch-graph-data.js"
+        graph_path = self.root / graph_asset
+        snapshot = rebuilt = graph_path.read_bytes()
+
+        for relative, text in (
+            ("Operations/Sample/src/new.py", "def sample(): pass\n"),
+            ("OperationKit/src/operationkit/new.py", "def shared(): pass\n"),
+            ("Core/contracts/catalog.json", '{"types": {"Message": {}, "NewMessage": {}}}'),
+        ):
+            with self.subTest(relative=relative):
+                path = self.repo / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                with patch("_hub_graph.build_hub_graph", side_effect=AssertionError("hub rebuilt during check")):
+                    self.assertEqual(build_sites.main(["--check"]), 0)
+                self.assertEqual(graph_path.read_bytes(), snapshot)
+                previous = rebuilt
+                rebuilt = build_sites.build(self.repo)[0][graph_asset]
+                self.assertNotEqual(rebuilt, previous)
+        self.assertEqual(build_sites.main([]), 0)
+        self.assertEqual(graph_path.read_bytes(), rebuilt)
+
     def test_published_graph_tamper_rejected_even_with_updated_digest(self):
         self.full_fixture()
         self.assertEqual(build_sites.main([]), 0)
@@ -494,11 +518,29 @@ class ScopedBuildTests(unittest.TestCase):
         payload = parse_js_assignment(data_path.read_text(), "AGENTFABRIC_ARCH_GRAPH")
         next(node for node in payload["nodes"] if node["id"] == "op:sample")["links"]["page"] = "sample/missing.html"
         data_path.write_text(js_assignment(payload, "AGENTFABRIC_ARCH_GRAPH"))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(build_sites.main(["--check"]), 1)
+        self.assertIn("assets/arch-graph-data.js: sha256 mismatch", stderr.getvalue())
+
         manifest_path = self.root / "export-manifest.json"
         manifest = json.loads(manifest_path.read_text())
         manifest["files"]["assets/arch-graph-data.js"]["sha256"] = hashlib.sha256(data_path.read_bytes()).hexdigest()
         manifest_path.write_text(json.dumps(manifest))
-        self.assertTrue(any("graph op:sample: unpublished target" in failure for failure in build_sites.check_published()[0]))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(build_sites.main(["--check"]), 1)
+        self.assertIn("graph op:sample: unpublished target", stderr.getvalue())
+        self.assertNotIn("sha256 mismatch", stderr.getvalue())
+
+    def test_check_requires_hub_surfaces_in_manifest(self):
+        self.full_fixture()
+        self.assertEqual(build_sites.main([]), 0)
+        manifest_path = self.root / "export-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        del manifest["files"]["index.html"]
+        manifest_path.write_text(json.dumps(manifest))
+        self.assertIn("hub: missing required published surface index.html", build_sites.check_published()[0])
 
     def test_full_build_and_check_require_in_repo_operation_source(self):
         self.full_fixture()
@@ -541,19 +583,32 @@ class ScopedBuildTests(unittest.TestCase):
         self.assertIn(label, hub.split('href="sample/index.html"')[1].split("</tr>")[0])
         self.assertNotIn(label, hub.split('href="neighbor/index.html"')[1].split("</tr>")[0])
 
-    def test_refreeze_rebuilds_frozen_namespace_scoped_or_full(self):
+    def test_refreeze_rebuilds_and_labels_only_selected_frozen_namespace(self):
         self.freeze_fixture()
-        source = self.repo / "Operations/Sample/README.md"
-        export = self.root / "sample/source/README.md.html"
-        for text, args in (("범위 지정 갱신", ["--operation", "sample"]), ("전체 생성 갱신", [])):
+        self.registration("sample", "neighbor", frozen=["sample", "neighbor"])
+        sample = self.root / "sample/index.html"
+        label = "레거시 자료 — 갱신 중단, 추후 조정 예정"
+        self.assertNotIn(label, sample.read_text())
+        untouched = {path: path.read_bytes() for path in (
+            self.root / "export-manifest.json", self.root / "index.html",
+            self.root / "neighbor/index.html", self.root / "neighbor/export-manifest.json",
+        )}
+        (self.repo / "Operations/Sample/README.md").write_text("# 범위 지정 갱신\n")
+        self.assertEqual(build_sites.main(["--refreeze", "--operation", "sample"]), 0)
+        self.assertIn(label, sample.read_text())
+        self.assertIn("범위 지정 갱신", (self.root / "sample/source/README.md.html").read_text())
+        self.assertEqual({path: path.read_bytes() for path in untouched}, untouched)
+        self.assertEqual(build_sites.main(["--check", "--operation", "sample"]), 0)
+        self.assertEqual(build_sites.load_manifest()["frozen"], ["sample", "neighbor"])
+
+    def test_refreeze_requires_one_frozen_operation(self):
+        self.freeze_fixture()
+        for args in ([], ["--operation", "neighbor"]):
             with self.subTest(args=args):
-                before = export.read_bytes()
-                source.write_text(f"# {text}\n")
-                self.assertEqual(build_sites.main(["--refreeze", *args]), 0)
-                self.assertNotEqual(export.read_bytes(), before)
-                self.assertIn(text, export.read_text())
-                self.assertEqual(build_sites.main(["--check", "--operation", "sample"]), 0)
-        self.assertEqual(build_sites.load_manifest()["frozen"], ["sample"])
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(build_sites.main(["--refreeze", *args]), 1)
+                self.assertIn("--refreeze requires --operation <id> naming one frozen Operation", stderr.getvalue())
 
     def test_checks_skip_only_frozen_source_freshness(self):
         self.freeze_fixture()
