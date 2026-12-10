@@ -5,11 +5,11 @@ description: Serve and publish the static AgentFabric Sites — local loopback p
 
 # Sites Publish
 
-`Sites/AGENTS.md` owns the serving, exposure and authorization policy, the root
-`AGENTS.md` owns Git and deployment authorization, and the `operation-wiki`
-skill (`.agents/skills/operation-wiki/SKILL.md`) owns per-Operation wiki build,
-check, commit and report. This skill is the serving and `Sites/_shared`
-procedure and grants no authority.
+`Sites/AGENTS.md` owns the serving, exposure and freeze policy; the root
+`AGENTS.md` owns Git and deployment authorization. Use the deprecated
+`operation-wiki` skill only for an explicit owner-approved one-time regeneration
+with `build_sites.py --operation <id> --refreeze`. This skill is the serving
+and `Sites/_shared` procedure and grants no authority.
 
 ## Local preview
 
@@ -23,9 +23,9 @@ make -C Sites serve OPERATION=<id> PORT=<port>   # only that Operation's files
 
 Makefile variables: `PYTHON` (default `python3`), `OPERATION` (becomes
 `--owner`), `PORT` (default `8766`), `TAILNET_HOST` (becomes `--allowed-host`).
-The target always binds `--host 127.0.0.1`. Serve only what is built: run the
-build first (`operation-wiki` flow), since the server reads manifests, not
-sources. Run it in the background (for example
+The target always binds `--host 127.0.0.1`. The server reads published manifests,
+not sources. Rebuild changed shared or unfrozen output before previewing it;
+preview frozen output as published. Run it in the background (for example
 `hc run --bg --name sites-preview ...`), use a port unique to the worktree,
 and stop it afterwards. Local `Host` headers stay allowed.
 
@@ -95,7 +95,8 @@ and shared AGENTS/README/skills. Reusable rendering belongs in
    Operation changes it depends on are in `main`.
 2. Change authored shared files only; generated files are never hand-edited.
 3. Once, in the integration worktree `Tmp/worktrees/Sites/_shared`, run a full
-   build because shared output changed for every site:
+   build to regenerate the hub and any unfrozen output. Leave frozen
+   namespaces as published:
 
    ```sh
    make -C Sites build
@@ -121,9 +122,8 @@ and shared AGENTS/README/skills. Reusable rendering belongs in
    git -C "$WT" diff --cached --stat              # staged set = intended set
    git -C "$WT" commit -m "<type>(<scope>): <subject>" -m "- what changed and why"
    ```
-6. Continue with `branch-flow` step 5. Its full build already carries every
-   `Sites/<id>` output; later `Sites/<id>` units regenerate in their own
-   streams after the structure PR is merged into `main` and synced.
+6. Continue with `branch-flow` step 5. A shared change does not trigger any
+   frozen `Sites/<id>` regeneration.
 
 Documentation-only edits limited to `Sites/AGENTS.md`, `Sites/README.md`,
 `.agents/skills/operation-wiki/SKILL.md` or this skill need no build; verify
