@@ -4,9 +4,10 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
-from collections import Counter
+from collections import Counter, defaultdict, deque
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -17,6 +18,7 @@ LEVELS = ("none", "patch", "minor", "major")
 MISSING = object()
 PROFILE_METADATA = ("status", "roles", "owns", "types", "previous_majors")
 REVIEW = "review meaning: compat cannot detect semantic change"
+RANGE_RE = re.compile(r"\^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
 def canonical(value):
@@ -208,6 +210,27 @@ def print_identity(manifest, content):
     print(f"manifest_sha256 sha256:{hashlib.sha256(content).hexdigest()}")
 
 
+def adopters(name, major):
+    operations = []
+    for path in sorted((CORE.parent / "Operations").glob("*/config/core-adoption.json")):
+        try:
+            data = json.loads(path.read_bytes())
+        except (OSError, ValueError) as error:
+            raise ValueError(f"cannot read {path.relative_to(CORE.parent)}: {error}") from error
+        if not isinstance(data, dict):
+            continue
+        if name == "kernel":
+            wanted = data.get("kernel")
+        else:
+            profiles = data.get("profiles")
+            entry = profiles.get(name) if isinstance(profiles, dict) else None
+            wanted = entry.get("range") if isinstance(entry, dict) else None
+        match = RANGE_RE.fullmatch(wanted) if isinstance(wanted, str) else None
+        if match and match[1] == str(major):
+            operations.append(path.parents[1].name)
+    return operations
+
+
 def bump(catalog, claims, name, level, *, retire=None):
     def advance(version, level):
         parts = list(version_parts(version))
@@ -223,6 +246,9 @@ def bump(catalog, claims, name, level, *, retire=None):
     if retire is not None:
         if retire not in majors:
             raise ValueError(f"profile {name}: major {retire} is not in previous_majors")
+        if operations := adopters(name, retire):
+            raise ValueError(f"cannot narrow profile {name}: major {retire} is still declared by "
+                             f"Operations: {', '.join(operations)}")
         majors.remove(retire)
         print(f"profile {name}: removed major {retire} from previous_majors")
     elif level == "major":
@@ -245,8 +271,50 @@ def same(old, new):
     return canonical(old) == canonical(new)
 
 
+def list_changes(path, old, new, note):
+    if same(old, new):
+        return
+
+    def unmatched(items, other):
+        counts = Counter(map(canonical, other))
+        for index, item in enumerate(items):
+            key = canonical(item)
+            if counts[key]:
+                counts[key] -= 1
+            else:
+                yield index, item
+
+    def identity(item):
+        if isinstance(item, dict):
+            for key in ("id", "name"):
+                if key in item:
+                    return key, canonical(item[key])
+        return None
+
+    # Cancel exact matches first, preserving multiplicity even for repeated identities.
+    previous = defaultdict(deque)
+    for index, item in unmatched(old, new):
+        previous[identity(item)].append((index, item))
+    added = list(unmatched(new, old))
+    if not previous and not added:
+        note("minor", path, f"reordered list items; {REVIEW}")
+    for index, item in added:
+        at = (*path, index)
+        if (key := identity(item)) is not None and previous.get(key):
+            _, before = previous[key].popleft()
+            value_changes(at, before, item, note)
+        else:
+            note("minor", at, f"added list item; {REVIEW}")
+    for remaining in previous.values():
+        for index, _ in remaining:
+            note("major", (*path, index), "removed list item")
+
+
 def value_changes(path, old, new, note):
-    if old is MISSING:
+    if (path[:1] == ("digest_policy",) and str(path[-1]).endswith("_fields")
+            and (isinstance(old, list) or isinstance(new, list)) and not same(old, new)):
+        note("major", path, "changed digest field list")
+    elif old is MISSING:
         note("minor", path, f"added key; {REVIEW}")
     elif new is MISSING:
         note("major", path, "removed key")
@@ -257,7 +325,9 @@ def value_changes(path, old, new, note):
             value_changes((*path, key), old.get(key, MISSING), new.get(key, MISSING), note)
     elif path[:1] == ("limits",) and type(old) in (int, float) and type(new) in (int, float) and new < old:
         note("major", path, "decreased limit")
-    elif isinstance(old, list) and Counter(map(canonical, old)) - Counter(map(canonical, new if isinstance(new, list) else [])):
+    elif isinstance(old, list) and isinstance(new, list):
+        list_changes(path, old, new, note)
+    elif isinstance(old, list) and old:
         note("major", path, "removed list item")
     elif not same(old, new):
         note("minor", path, f"changed value; {REVIEW}")
@@ -382,8 +452,15 @@ def schema_changes(path, old, new, note):
                 if name not in current:
                     note("major", (*at, name), "removed property")
                 elif name not in previous:
-                    note("minor", (*at, name), "added property")
-                    schema_changes((*at, name), old.get("additionalProperties", True), current[name], note)
+                    # Report once, but preserve any tightening of the old fallback schema.
+                    levels = ["minor"]
+                    schema_changes((*at, name), old.get("additionalProperties", True), current[name],
+                                   lambda level, _path, _rule: levels.append(level))
+                    level = max(levels, key=LEVELS.index)
+                    rule = "added property"
+                    if level == "major":
+                        rule += " restricting previously allowed values"
+                    note(level, (*at, name), rule)
                 else:
                     schema_changes((*at, name), previous[name], current[name], note)
         elif key == "required":
@@ -469,6 +546,8 @@ def base_revision(root, catalog, base):
     head = ("HEAD",) if git(root, "rev-parse", "--verify", "--quiet", "HEAD", absent=(1,)) else ()
     if revision := last_change("--all", *head):
         return revision
+    if not head and not git(root, "rev-list", "--all", "--max-count=1"):
+        return None
     raise ValueError(f"compat: no commit changed {path}; provide --base <git-rev>")
 
 
@@ -483,6 +562,9 @@ def legacy_removable(catalog, name, profile):
 def compat(catalog, claims, base):
     root = Path(git(CORE, "rev-parse", "--show-toplevel").decode().rstrip("\n"))
     revision = base_revision(root, catalog, base)
+    if revision is None:
+        print("compat skipped: git repository has no commits")
+        return 0
 
     def old_file(path):
         return git(root, "show", f"{revision}:{(CORE / path).relative_to(root).as_posix()}")

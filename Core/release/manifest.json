@@ -3,11 +3,11 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "dd9e7fb564ba2f2025f19e944741a2624ee30e2d42823ae183b4b6585b4b1518"
+      "sha256": "b90f9ccd9176f024299dd6ae3d5df24ea03c84e8a016317748c8a6da9035207b"
     },
     {
       "path": "contracts/source_ownership.json",
-      "sha256": "dee8d7a135ec3631c17fa289e5966034153f1ee80e3dfc66d1d0d8992e6fbb80"
+      "sha256": "0c840c9f4b90fb0808790ce7dd19288480e0a4ec3ebf72c44821cafe001988e1"
     },
     {
       "path": "ontology/common.generated.json",
@@ -187,7 +187,7 @@
     },
     {
       "path": "schemas/SemanticTerm.schema.json",
-      "sha256": "bd7b7d6d52f413ea99513634d2e575257510427fe1cf789e5af125d3c1d85660"
+      "sha256": "c340b3fd9d4baf183a2cf3d665ce1ef8c3b96cf3f8304f24691c74d26b8324f1"
     },
     {
       "path": "schemas/StatusSnapshot.schema.json",
@@ -224,7 +224,7 @@
       "version": "1.0.0"
     },
     "kernel": {
-      "digest": "sha256:3ccfcc29fb10d175566f8af75718b6fd8f5513330037d8b1a5e26ad4c5012bfb",
+      "digest": "sha256:29bae708101f22c68e857f16241e5ca9dfa15b14fc944d11f935977410a9a4c3",
       "status": "required",
       "version": "1.0.0"
     },
@@ -239,5 +239,5 @@
       "version": "1.0.0"
     }
   },
-  "release_digest": "sha256:d30e470160cae9b56d77127d5a3ef8a80465a3110b73fd8f1ffc5103c350a277"
+  "release_digest": "sha256:3b91a4469a61c0f6ce534a56ddf42531fd66bae1551774207319d4d78e949c20"
 }

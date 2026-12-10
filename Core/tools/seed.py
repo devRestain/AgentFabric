@@ -33,7 +33,6 @@ REPO_ROOT = CORE.parent
 OPERATIONS = REPO_ROOT / "Operations"
 SITES = REPO_ROOT / "Sites"
 PLACEHOLDER_RE = re.compile(r"@[A-Z][A-Z0-9_]*@")
-RANGE_RE = re.compile(r"\^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SKIPPED_DIRECTORIES = {"node_modules", "__pycache__"}
 
 
@@ -248,7 +247,7 @@ def optional_profile(name: str, profiles: dict) -> dict:
 
 
 def check_range(name: str, wanted, profile: dict) -> str | None:
-    match = RANGE_RE.fullmatch(wanted) if isinstance(wanted, str) else None
+    match = release.RANGE_RE.fullmatch(wanted) if isinstance(wanted, str) else None
     if not match:
         raise ValueError(f"{name} range {wanted!r} must be ^MAJOR.MINOR without leading zeros")
     wanted_major, wanted_minor = match.groups()
@@ -257,7 +256,7 @@ def check_range(name: str, wanted, profile: dict) -> str | None:
     if wanted_major == major:
         if (len(wanted_minor), wanted_minor) <= (len(minor), minor):
             return None
-    elif wanted_major in map(str, profile["previous_majors"]):
+    elif wanted_major in map(str, profile.get("previous_majors", [])):
         return f"{name} range {wanted!r} uses a previous major; migrate to {default_range(profile)}"
     raise ValueError(f"{name} range {wanted!r} is not satisfied by {profile['version']}")
 
