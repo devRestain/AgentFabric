@@ -5,6 +5,7 @@ Run from the repository root:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -90,6 +91,31 @@ class ToolsTest(unittest.TestCase):
         for name, content in outputs.items():
             with self.subTest(path=name):
                 self.assertEqual(content, (CORE / name).read_bytes())
+
+    def test_verify_prints_the_semantic_bundle_digest_records_carry(self):
+        core = self.root / "Core"
+        bundle = json.loads((core / "ontology/common.generated.json").read_bytes())
+        bundle.pop("digest", None)
+        canonical = json.dumps(bundle, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        result = self.tool("release.py")
+        self.assert_passes(result)
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         "semantic_bundle_digest sha256:" + hashlib.sha256(canonical).hexdigest())
+
+    def test_verify_rejects_cross_profile_record_type_even_in_inline_fields(self):
+        path = self.root / "Core/contracts/catalog.json"
+        catalog = json.loads(path.read_bytes())
+        fields = catalog["types"]["RunEvaluation"]["fields"]
+        inline = dict(fields[-1], record_type="ExperienceCandidate")
+        parent = dict(fields[-1], name="nested", fields=[inline])
+        del parent["record_type"]
+        fields.append(parent)
+        path.write_text(json.dumps(catalog), "utf-8")
+        self.assert_fails(self.tool("release.py"),
+                          "RunEvaluation.nested[].evidence_references: record_type ExperienceCandidate belongs to profile experience")
+        inline["record_type"] = "NotAType"
+        path.write_text(json.dumps(catalog), "utf-8")
+        self.assert_fails(self.tool("release.py"), "record_type NotAType is not a known type")
 
     def test_verify_reports_generated_drift_and_stale_schemas(self):
         core = self.root / "Core"

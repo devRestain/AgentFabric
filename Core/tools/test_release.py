@@ -9,7 +9,8 @@ import sys
 import tempfile
 import unittest
 
-from schema import generate
+from release import assertions, schema_changes
+from schema import generate, schema_paths, value_at
 
 CORE = Path(__file__).resolve().parents[1]
 CATALOG = "contracts/catalog.json"
@@ -61,11 +62,16 @@ class ReleaseTest(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def history(self):
-        self.git("init", "-q")
+        self.git("init", "-q", "--initial-branch=fixture")
         self.git("config", "user.name", "Release Test")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "commit.gpgsign", "false")
-        return self.commit(CATALOG, MANIFEST)
+        catalog = json.loads((self.core / CATALOG).read_bytes())
+        schemas = ()
+        if "profiles" in catalog:
+            self.release("generate")
+            schemas = schema_paths(catalog).values()
+        return self.commit(CATALOG, MANIFEST, *schemas)
 
     def test_verify_rejects_invalid_ownership_and_versions(self):
         cases = (
@@ -80,6 +86,8 @@ class ReleaseTest(unittest.TestCase):
             (lambda c: c.update(core_release_version="1.0.0\n"), "must be MAJOR.MINOR.PATCH"),
             (lambda c: c.update(core_release_version="2.0.0"), "major must be 1"),
             (lambda c: c["profiles"]["kernel"].update(status="unknown"), "unknown status"),
+            (lambda c: c["profiles"]["kernel"].update(previous_majors=[True]), "previous_majors must list"),
+            (lambda c: c["profiles"]["kernel"].update(previous_majors=[1]), "previous_majors must list"),
             (lambda c: c["profiles"]["kernel"]["types"].update(ErrorRecord="unknown"), "unknown stability"),
         )
         for mutate, expected in cases:
@@ -121,7 +129,8 @@ class ReleaseTest(unittest.TestCase):
         self.profiles["interop"]["owns"].append("/extra/~1~0/1")
         (self.core / MANIFEST).unlink()
         self.save()
-        self.release("freeze")
+        self.release("generate")
+        self.assertIn("compat skipped: Core is outside a git work tree", self.release("freeze").stdout)
         first = self.manifest()
         self.assertEqual(first["manifest_version"], 2)
         self.assertEqual(set(first), {"manifest_version", "core_release_version", "files", "profiles", "release_digest"})
@@ -131,13 +140,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(first["release_digest"], sha256(dict(core_release_version=first["core_release_version"],
                                                               profiles=versions, files=first["files"])))
         p = self.profiles["interop"]
-        owned = {"/extra/~1~0/1": "foreign", "/interop_policy": self.catalog["interop_policy"],
-                 "/common_ports/Transport": self.catalog["common_ports"]["Transport"],
-                 "/semantic_evaluation_plan": self.catalog["semantic_evaluation_plan"],
-                 **{f"/limits/{k}": self.catalog["limits"][k] for k in ("max_ttl_seconds", "max_hop_count")},
-                 **{f"/types/{k}": self.types[k] for k in p["types"]}}
+        owned = {ptr: value_at(self.catalog, tuple(k.replace("~1", "/").replace("~0", "~")
+                                                  for k in ptr[1:].split("/"))) for ptr in p["owns"]}
+        owned.update({f"/types/{k}": self.types[k] for k in p["types"]})
+        metadata = {k: p[k] for k in ("status", "roles", "owns", "types", "previous_majors")}
+        schemas = {k: hashlib.sha256((self.core / f"schemas/{k}.schema.json").read_bytes()).hexdigest()
+                   for k in p["types"]}
         self.assertEqual(first["profiles"]["interop"], dict(version=p["version"], status=p["status"],
-                                                            digest=sha256(owned)))
+                        digest=sha256(dict(owned=owned, metadata=metadata, schemas=schemas))))
         self.catalog["extra"]["/~"][1] = "changed"
         self.save()
         self.release("bump", "interop", "patch")
@@ -149,7 +159,8 @@ class ReleaseTest(unittest.TestCase):
         self.release("bump", "interop", "patch")
         self.release("freeze")
         third = self.manifest()
-        self.assertEqual(second["profiles"]["interop"]["digest"], third["profiles"]["interop"]["digest"])
+        # Version is excluded from metadata but appears in these exact schema bytes.
+        self.assertNotEqual(second["profiles"]["interop"]["digest"], third["profiles"]["interop"]["digest"])
         self.assertNotEqual(second["release_digest"], third["release_digest"])
         self.release()
 
@@ -188,6 +199,8 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn("next: release.py freeze", self.release("bump", "work", level).stdout)
                 self.profiles["work"]["version"] = work
                 self.catalog["core_release_version"] = display
+                if level == "major":
+                    self.profiles["work"]["previous_majors"] = [8]
                 expected = json.dumps(self.catalog, indent=2, ensure_ascii=False) + "\n"
                 self.assertEqual((self.core / CATALOG).read_text("utf-8"), expected)
                 schema = json.loads((self.core / "schemas/WorkSpec.schema.json").read_bytes())
@@ -200,7 +213,8 @@ class ReleaseTest(unittest.TestCase):
         self.types["ResourceReference"]["fields"].append(dict(field, name="optional_extra", requiredness="optional"))
         self.profiles["kernel"]["version"] = "1.1.0"
         self.save()
-        later = self.commit(CATALOG)
+        self.release("generate")
+        later = self.commit(CATALOG, *schema_paths(self.catalog).values())
         result = self.release("compat").stdout
         self.assertIn("kernel 1.0.0 -> 1.1.0: requires minor ok", result)
         self.assertIn("added optional field optional_extra", result)
@@ -219,8 +233,12 @@ class ReleaseTest(unittest.TestCase):
             ("minor", "relaxed bound", lambda t: t["fields"][0].update(max_length=5000)),
             ("major", "tightened bound", lambda t: t["fields"][0].update(max_length=1)),
             ("major", "removed field", lambda t: t["fields"].pop()),
-            ("major", "changed unknown_fields", lambda t: t.update(unknown_fields="allow")),
+            ("minor", "changed unknown_fields", lambda t: t.update(unknown_fields="allow")),
             ("major", "changed constraints", lambda t: t.update(constraints=[])),
+            ("major", "removed enum value", lambda t: t["fields"][1]["enum"].pop()),
+            ("major", "added required field", lambda t: t["fields"].append(dict(t["fields"][0], name="required_extra"))),
+            ("major", "changed requiredness", lambda t: t["fields"][3].update(requiredness="required")),
+            ("major", "changed format", lambda t: t["fields"][0].update(format="date-time")),
         )
         for level, reason, mutate in cases:
             with self.subTest(reason=reason):
@@ -249,18 +267,170 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("kernel 1.4.5 -> 1.3.99: requires patch FAIL", result)
         self.assertIn("/profiles/kernel/version: version decreased", result)
 
-    def test_compat_other_values_and_profile_add_remove(self):
-        self.history()
-        self.catalog["limits"]["max_hop_count"] += 1
-        self.profiles["interop"]["version"] = "1.1.0"
-        self.profiles["archived"] = self.profiles.pop("sites")
+    def test_compat_metadata_and_sections(self):
+        self.profiles["work"].update(version="2.0.0", previous_majors=[1])
         self.save()
-        result = self.release("compat", code=1).stdout
-        self.assertIn("interop 1.0.0 -> 1.1.0: requires minor ok", result)
-        self.assertIn("/limits/max_hop_count: changed value; review meaning: compat cannot detect semantic change", result)
-        self.assertIn("kernel 1.0.0 -> 1.0.0: requires none ok", result)
-        self.assertIn("sites 1.0.0 -> -: requires major FAIL", result)
+        self.history()
+        cases = (
+            ("exops", "major", "/roles: removed notify", lambda c: c["profiles"]["exops"]["roles"].remove("notify")),
+            ("exops", "minor", "/roles: added extra", lambda c: c["profiles"]["exops"]["roles"].append("extra")),
+            ("exops", "major", "status optional -> legacy", lambda c: c["profiles"]["exops"].update(status="legacy")),
+            ("kernel", "major", "status required -> optional", lambda c: c["profiles"]["kernel"].update(status="optional")),
+            ("kernel", "major", "stability stable -> draft",
+             lambda c: c["profiles"]["kernel"]["types"].update(ErrorRecord="draft")),
+            ("kernel", "minor", "stability draft -> stable",
+             lambda c: c["profiles"]["kernel"]["types"].update(FabricIdentity="stable")),
+            ("kernel", "major", "removed stable type",
+             lambda c: (c["types"].pop("ErrorRecord"), c["profiles"]["kernel"]["types"].pop("ErrorRecord"))),
+            ("kernel", "minor", "/limits/extra: added key; review meaning", lambda c: c["limits"].update(extra=42)),
+            ("kernel", "major", "/limits/max_payload_bytes: decreased limit",
+             lambda c: c["limits"].update(max_payload_bytes=1)),
+            ("kernel", "major", "/limits/max_payload_bytes: removed key", lambda c: c["limits"].pop("max_payload_bytes")),
+            ("interop", "major", "/digest_policy/effective_request_fields: removed list item",
+             lambda c: c["digest_policy"]["effective_request_fields"].remove("hop_count")),
+            ("interop", "minor", "/limits/max_hop_count: changed value; review meaning",
+             lambda c: c["limits"].update(max_hop_count=42)),
+            ("work", "minor", "/previous_majors: added 0", lambda c: c["profiles"]["work"]["previous_majors"].append(0)),
+            ("work", "minor", "/previous_majors: removed 1", lambda c: c["profiles"]["work"]["previous_majors"].remove(1)),
+        )
+        for profile, level, reason, mutate in cases:
+            with self.subTest(reason=reason):
+                catalog = json.loads(json.dumps(self.catalog))
+                mutate(catalog)
+                self.save(catalog)
+                result = self.release("compat", code=1).stdout
+                self.assertIn(f"requires {level} FAIL", next(line for line in result.splitlines()
+                                                             if line.startswith(profile + " ")))
+                self.assertIn(reason, result)
+
+    def test_compat_legacy_removal_requires_no_capsule_or_adoption_requirements(self):
+        base = self.history()
+        self.catalog["capsule_functions"][0]["required_by"].append("sites")
+        self.save()
+        self.release("generate")
+        capsule = self.commit(CATALOG, *schema_paths(self.catalog).values())
+        self.catalog["capsule_functions"][0]["required_by"].remove("sites")
+        self.catalog["profile_policy"]["adoption"]["required_profiles"].append("sites")
+        self.save()
+        adoption = self.commit(CATALOG)
+        self.catalog["profile_policy"]["adoption"]["required_profiles"].remove("sites")
+        self.profiles["sites"]["status"] = "optional"
+        self.save()
+        optional = self.commit(CATALOG)
+        self.profiles["archived"] = self.profiles.pop("sites") | {"status": "legacy"}
+        self.save()
+        result = self.release("compat", "--base", base).stdout
+        self.assertIn("sites 1.0.0 -> -: requires none ok", result)
         self.assertIn("archived - -> 1.0.0: requires none ok", result)
+        for revision in (capsule, adoption, optional):
+            with self.subTest(revision=revision):
+                result = self.release("compat", "--base", revision, code=1).stdout
+                self.assertIn("sites 1.0.0 -> -: requires major FAIL", result)
+
+    def test_major_bump_widens_and_narrow_bumps_minor(self):
+        self.history()
+        self.assertIn("added major 1 to previous_majors", self.release("bump", "work", "major").stdout)
+        self.assertIn("work 1.0.0 -> 2.0.0: requires minor ok", self.release("freeze").stdout)
+        base = self.commit(CATALOG, MANIFEST, *schema_paths(self.catalog).values())
+        error = self.release("narrow", "work", "0", code=1).stderr
+        self.assertIn("major 0 is not in previous_majors", error)
+        self.assertIn("removed major 1 from previous_majors", self.release("narrow", "work", "1").stdout)
+        result = self.release("freeze", "--base", base).stdout
+        self.assertIn("work 2.0.0 -> 2.1.0: requires minor ok", result)
+        work = json.loads((self.core / CATALOG).read_bytes())["profiles"]["work"]
+        self.assertEqual(work["previous_majors"], [])
+
+    def test_main_base_preference_and_freeze_refusal(self):
+        stable = self.history()
+        self.types["ResourceReference"]["fields"].pop()
+        self.save()
+        self.release("bump", "kernel", "minor")
+        changed = (self.core / MANIFEST).read_bytes()
+        refused = self.release("freeze", code=1)
+        self.assertIn("kernel 1.0.0 -> 1.1.0: requires major FAIL", refused.stdout)
+        self.assertIn("freeze refused", refused.stderr)
+        self.assertEqual((self.core / MANIFEST).read_bytes(), changed)
+
+        # Simulate a task freeze already present in history. It must not mask the break.
+        nonfreeze = self.commit(CATALOG, *schema_paths(self.catalog).values())
+        (self.core / MANIFEST).write_bytes(changed + b"\n")
+        task = self.commit(MANIFEST)
+        self.assertIn("kernel 1.1.0 -> 1.1.0: requires none ok", self.release("compat").stdout)
+        self.git("update-ref", "refs/heads/main", nonfreeze)
+        self.assertIn("kernel 1.0.0 -> 1.1.0: requires major FAIL", self.release("compat", code=1).stdout)
+        self.git("update-ref", "refs/heads/main", task)
+        self.git("update-ref", "refs/remotes/origin/main", stable)
+        self.assertIn("kernel 1.0.0 -> 1.1.0: requires major FAIL", self.release("compat", code=1).stdout)
+        self.assertIn("kernel 1.1.0 -> 1.1.0: requires none ok", self.release("compat", "--base", task).stdout)
+        self.release("freeze", code=1)
+
+    def test_inlined_kernel_change_requires_embedding_profile_bumps(self):
+        self.history()
+        fields = self.types["ArtifactReference"]["fields"]
+        fields.append(dict(fields[0], name="required_extra"))
+        self.save()
+        self.release("bump", "kernel", "major")
+        result = self.release("freeze", code=1).stdout
+        for profile in ("work", "experience"):
+            self.assertIn(f"{profile} 1.0.0 -> 1.0.0: requires major FAIL", result)
+        self.assertIn("/schemas/RunEvaluation/properties/evidence_references/items/required: added required property", result)
+        for profile in ("work", "experience"):
+            self.release("bump", profile, "major")
+        self.release("freeze")
+        self.release()
+
+    def test_generator_only_change_compares_against_frozen_schemas(self):
+        self.history()
+        script = self.core / "tools/schema.py"
+        source = script.read_text("utf-8")
+        marker = '        record = types[field["record_type"]]'
+        script.write_text(source.replace(marker, '        if kind == "integer":\n'
+                                         '            schema["maximum"] = 500\n' + marker), "utf-8")
+        # No catalog edit or regenerate is needed for compat to see the change.
+        result = self.release("compat", code=1).stdout
+        self.assertIn("work 1.0.0 -> 1.0.0: requires major FAIL", result)
+        self.assertIn("/schemas/RunEvaluation/properties/criteria_revision/maximum: tightened bound", result)
+        self.release("generate")
+        self.release("freeze", code=1)
+
+    def test_schema_assertion_levels(self):
+        cases = (
+            ({"required": []}, {"required": ["a"]}, "major"),
+            ({"properties": {"a": {}}}, {"properties": {}}, "major"),
+            ({}, {"pattern": "^a"}, "major"),
+            ({"pattern": "^a"}, {"pattern": "^b"}, "major"),
+            ({}, {"format": "date-time"}, "major"),
+            ({"uniqueItems": False}, {"uniqueItems": True}, "major"),
+            ({"items": {"minimum": 1}}, {"items": {"minimum": 2}}, "major"),
+            ({"maxLength": 4}, {"maxLength": 8}, "minor"),
+            ({"enum": ["a", "b"]}, {"enum": ["a"]}, "major"),
+            ({"enum": ["a"]}, {"enum": ["a", "b"]}, "minor"),
+            ({"const": 1}, {"const": 2}, "major"),
+            ({"allOf": []}, {"allOf": [{"type": "integer"}]}, "major"),
+            ({"if": {"const": 1}, "then": False}, {"if": {"const": 2}, "then": False}, "major"),
+            ({"if": {"const": 1}, "then": True}, {"if": {"const": 1}, "then": False}, "major"),
+            ({}, {"additionalProperties": False}, "major"),
+            ({"additionalProperties": False}, {"additionalProperties": True}, "minor"),
+            ({"additionalProperties": False}, {"properties": {"a": {"const": 1}}, "additionalProperties": False}, "minor"),
+            ({}, {"properties": {"a": {"const": 1}}}, "major"),
+        )
+        for before, after, expected in cases:
+            with self.subTest(before=before, after=after):
+                levels = []
+                schema_changes((), assertions("schema", before), assertions("schema", after),
+                               lambda level, path, reason: levels.append(level))
+                self.assertEqual(max(levels, key=("patch", "minor", "major").index), expected)
+
+    def test_generated_annotation_only_and_bytes_only_need_patch(self):
+        self.history()
+        script = self.core / "tools/schema.py"
+        source = script.read_text("utf-8")
+        for title, changed in (("annotation", source.replace('"title": name,', '"title": name + " (Core)",')),
+                               ("formatting", source.replace("indent=2", "indent=4"))):
+            with self.subTest(change=title):
+                script.write_text(changed, "utf-8")
+                result = self.release("compat", code=1).stdout
+                self.assertIn("work 1.0.0 -> 1.0.0: requires patch FAIL", result)
 
     def test_compat_preprofiles_and_missing_git(self):
         self.assertIn("compat requires git", self.release("compat", path=str(self.root), code=1).stderr)
