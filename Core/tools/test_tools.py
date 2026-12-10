@@ -14,9 +14,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from validator import validate
+
 CORE = Path(__file__).resolve().parents[1]
 ADOPTION = "Operations/Demo/config/core-adoption.json"
 LEDGER = "Operations/Demo/PROJECT_STATE.md"
+DIGEST = "sha256:" + "a" * 64
+RESOURCE = dict(availability="unknown", classification="internal", logical_id="demo.artifact",
+                owner_operation_id="demo", resource_kind="artifact")
 SEEDED = {
     "Operations/Demo/README.md",
     "Operations/Demo/AGENTS.md",
@@ -123,6 +128,36 @@ class ToolsTest(unittest.TestCase):
         registry.chmod(0o644)
         self.seed_demo()
         self.assertEqual(registry.stat().st_mode & 0o777, 0o644)
+
+    def test_validate_accepts_valid_files_and_reports_each_failure(self):
+        (self.root / "valid.json").write_text(json.dumps(RESOURCE), "utf-8")
+        (self.root / "invalid.json").write_text('{"logical_id":"../demo"}', "utf-8")
+        (self.root / "duplicate.json").write_text('{"nested":{"key":1,"key":2}}', "utf-8")
+        self.assert_passes(self.tool("seed.py", "validate", "ResourceReference", "valid.json"))
+        result = self.tool("seed.py", "validate", "ResourceReference",
+                           "invalid.json", "duplicate.json", "valid.json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "OK valid.json\n")
+        self.assertIn("invalid.json: /logical_id: does not match pattern", result.stderr)
+        self.assertIn("duplicate.json: duplicate object key 'key'", result.stderr)
+        for type_name in ("Unknown", "../schemas/ResourceReference"):
+            with self.subTest(type_name=type_name):
+                result = self.tool("seed.py", "validate", type_name, "valid.json")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unknown Type", result.stderr)
+
+    def test_validate_rejects_non_finite_numbers_without_rounding_finite_values(self):
+        path = self.root / "number.json"
+        for token in ("NaN", "Infinity", "-Infinity", "1e400", "-1e400"):
+            with self.subTest(token=token):
+                path.write_text(f'{{"unconstrained":{token}}}', "utf-8")
+                result = self.tool("seed.py", "validate", "ResourceReference", path.name)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("non-finite JSON number", result.stderr)
+        path.write_text('{"hop_count":1.00000000000000000001}', "utf-8")
+        result = self.tool("seed.py", "validate", "InterOpsEnvelope", path.name)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/hop_count: expected type integer", result.stderr)
 
     def test_check_reports_a_stale_pin_and_pin_repairs_it(self):
         self.seed_demo()
@@ -244,6 +279,134 @@ class ToolsTest(unittest.TestCase):
                     self.assert_passes(result)
                 else:
                     self.assert_fails(result, failure)
+
+
+class ValidatorTest(unittest.TestCase):
+    def schema(self, name):
+        return json.loads((CORE / "schemas" / f"{name}.schema.json").read_text("utf-8"))
+
+    def check_cases(self, name, record, *cases):
+        schema = self.schema(name)
+        pins = {key: field["const"] for key, field in schema["properties"].items() if "const" in field}
+        valid = pins | record
+        self.assertEqual(validate(schema, valid), [])
+        for changes, prefix in cases:
+            with self.subTest(name=name, changes=changes):
+                invalid = valid | changes
+                # None denotes a missing required field in these cases.
+                errors = validate(schema, {k: v for k, v in invalid.items() if v is not None})
+                self.assertTrue(any(error.startswith(prefix) for error in errors), errors)
+
+    def test_resource_reference(self):
+        self.check_cases("ResourceReference", RESOURCE,
+                         ({"logical_id": None}, ": missing required property 'logical_id'"),
+                         ({"extra/~": "value"}, "/extra~1~0: additional property"),
+                         ({"logical_id": "demo\n"}, "/logical_id: does not match pattern"),
+                         ({"resource_kind": "file"}, "/resource_kind: must be one of"),
+                         ({"availability": "available_by_owner_export"},
+                          ": missing required property 'source_revision'"))
+
+    def test_interops_envelope(self):
+        self.check_cases(
+            "InterOpsEnvelope",
+            dict(action="read", classification="internal", core_digest=DIGEST, hop_count=0.0,
+                 idempotency_key="msg-1", issued_at="2024-02-29T10:11:12.123+09:30",
+                 message_id="msg", message_kind="information_request", payload_digest=DIGEST,
+                 payload_reference_id="query", payload_size_bytes=42, payload_type="information.query",
+                 purpose="status", recipient_operation_id="target", request_id="req",
+                 resource_id="snapshot", resource_kind="operation", resource_owner_operation_id="target",
+                 revision=1, scope="status", semantic_term_ids=[], sender_operation_id="demo",
+                 sender_principal_id="demo.agent", ttl_seconds=60),
+            ({"hop_count": True}, "/hop_count: expected type integer"),
+            ({"hop_count": 2}, "/hop_count: number must be at most"),
+            ({"issued_at": "2025-02-29T10:11:12Z"}, "/issued_at: expected RFC 3339"),
+            ({"action": "submit"}, "/action: must be one of"),
+            ({"correlation_id": "req"}, ": must not match"))
+
+    def test_error_record(self):
+        self.check_cases("ErrorRecord", dict(code="UNAVAILABLE", message="Try again later",
+                                             retry_disposition="same_key_after_recheck"),
+                         ({"message": "🚲" * 513}, "/message: string length must be at most"),
+                         ({"code": "OTHER"}, "/code: must be one of"),
+                         ({"retry_disposition": "never"}, "/retry_disposition: must equal"))
+
+    def test_experience_candidate(self):
+        source = dict(content_digest=DIGEST, owner_operation_id="demo", record_id="record",
+                      record_kind="graph_checkpoint", source_revision="rev")
+        term = "agentfabric.core.experience_candidate"
+        self.check_cases(
+            "ExperienceCandidate",
+            dict(candidate_fingerprint=DIGEST, candidate_id="candidate", category="failure",
+                 classification="internal", core_digest=DIGEST, evaluation_state="fail",
+                 evidence_references=[], extractor_version="1.0.0", idempotency_key="exp-1",
+                 observation_summary="Observed failure", occurred_at="2024-02-29T10:11:12Z",
+                 outcome_state="failed", owner_operation_id="demo", redaction_policy_version="policy",
+                 semantic_term_ids=[term], source_event_id="event", source_record=source,
+                 source_revision="rev"),
+            ({"source_record": source | {"record_kind": "other"}}, "/source_record/record_kind:"),
+            ({"semantic_term_ids": [term, term]}, "/semantic_term_ids/1: duplicates item 0"),
+            ({"semantic_term_ids": []}, "/semantic_term_ids: item count must be at least"),
+            ({"category": "cancellation"}, ": missing required property 'source_run_id'"))
+
+    def test_work_spec(self):
+        criterion = dict(criterion_id="criterion", description="Record a result")
+        self.check_cases(
+            "WorkSpec",
+            dict(acceptance_criteria=[criterion], admission_receipt_id="admission",
+                 allowed_executor_ids=["worker"], allowed_profiles=[dict(
+                     capability_digest=DIGEST, capability_id="cap", capability_version="1.0.0",
+                     role_digest=DIGEST, role_id="role", role_version="1.0.0")],
+                 constraints="Read-only", continuation_policy=dict(max_profile_invocations=1,
+                     max_repeated_gap_assessments=1, max_segments=1), core_digest=DIGEST,
+                 criteria_revision=1, delegation_mode="officer_direct", eval_officer_executor_id="eval",
+                 execution_profile="sequential_graph", explicit_assignments=[], objective="Observe",
+                 officer_executor_id="worker", owner_operation_id="demo", spec_digest=DIGEST,
+                 steerable_parameter_ids=[], target_kind="officer", work_id="work", work_spec_revision=1),
+            ({"team_id": "team"}, ": must not match"),
+            ({"officer_executor_id": None}, ": missing required property 'officer_executor_id'"),
+            ({"acceptance_criteria": [criterion | {"description": ""}]},
+             "/acceptance_criteria/0/description: string length must be at least"),
+            ({"allowed_executor_ids": [f"worker-{i}" for i in range(65)]},
+             "/allowed_executor_ids: item count must be at most"))
+
+    def test_all_core_schemas_support_a_minimal_walk(self):
+        paths = sorted((CORE / "schemas").glob("*.schema.json"))
+        self.assertGreaterEqual(len(paths), 48)
+        for path in paths:
+            with self.subTest(schema=path.name):
+                schema = json.loads(path.read_text("utf-8"))
+                # A valid empty record still checks every keyword and compiles every pattern.
+                self.assertEqual(validate({"properties": {"record": schema}}, {}), [])
+
+    def test_unsupported_keywords_fail_even_in_unused_subschemas(self):
+        for schema in ({"$ref": "#"}, {"properties": {"optional": {"oneOf": [{}]}}},
+                       {"if": False, "then": {"minProperties": 1}},
+                       {"anyOf": [{}, {"additionalProperties": {"multipleOf": 2}}]}):
+            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "unsupported schema keyword"):
+                validate(schema, {})
+        self.assertEqual(validate({"x-agentfabric-note": {"oneOf": []}}, {}), [])
+
+    def test_patterns_search_and_json_equality_is_recursive(self):
+        self.assertEqual(validate({"pattern": "abc"}, "xabcx"), [])
+        self.assertEqual(validate({"pattern": "abc"}, 1), [])  # applies only to strings
+        self.assertEqual(validate({"uniqueItems": True}, [1, True, {"x": [False]}, {"x": [0]}]), [])
+        self.assertEqual(validate({"const": 1}, 1.0), [])
+        self.assertTrue(validate({"enum": [[False]]}, [0]))
+        self.assertTrue(validate({"type": "number"}, False))
+        self.assertEqual(validate({"uniqueItems": True}, [{"x": [1], "y": 0}, {"y": 0, "x": [1.0]}]),
+                         ["/1: duplicates item 0 (uniqueItems)"])
+
+    def test_date_time_assertion(self):
+        schema = {"format": "date-time"}
+        for value in ("2024-02-29T01:02:03Z", "2024-02-29T01:02:03.123456789-00:00",
+                      "2024-02-29T01:02:03+23:59"):
+            with self.subTest(value=value):
+                self.assertEqual(validate(schema, value), [])
+        for value in ("2024-02-29T01:02:03", "2024-02-29t01:02:03Z", "2024-02-29T01:02:03z",
+                      "2024-02-29T01:02:60Z", "2024-02-29T01:02:03+00:60", "2024-02-29T01:02:03+24:00"):
+            with self.subTest(value=value):
+                self.assertTrue(validate(schema, value))
+
 
 if __name__ == "__main__":
     unittest.main()
