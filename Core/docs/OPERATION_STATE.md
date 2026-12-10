@@ -1,6 +1,6 @@
 # Operation coordination documents
 
-The normative definitions are `contracts/catalog.json:architecture_contract.documentation.state_documents` and `project_state_v1`. These roles apply to one declared Operation scope; they do not install a parser, migrate owner history, or make Markdown an execution database.
+The catalog's `architecture_contract.documentation` defines `state_documents` and `project_state_v1`. See [OPERATION_RULES.md](OPERATION_RULES.md) for the coordination boundary.
 
 ## Minimum document model
 
@@ -11,10 +11,10 @@ The normative definitions are `contracts/catalog.json:architecture_contract.docu
 | Status projection | Optional generated/read-only view with `source`, `source_revision`, `observed_at` and `availability`; never another ledger |
 | Specification | Defines adopted behavior and invariants; state points to it instead of restating requirements |
 | `AGENTS.md` | Instructions, ownership, boundaries and verification duties; not progress or a plan |
-| README and Sites wiki | Human explanation; wiki presentation source stays in `Sites/<operation_id>/_source`, not a second state authority |
+| README | Human explanation, not a second state authority |
 | Durable runtime State | Separate owner domain/execution records, decisions, receipts, effects, unresolved outcomes and exact pins |
 
-Do not require PLAN, TASKS, STATUS, DECISIONS, VERIFICATION or HISTORY documents. Existing `/goal`, `/decision`, `/scope`, `/accept`, `/evidence`, `/blocker` and `/handoff` already cover coordination. Optional longer rationale or evidence may be linked, but it must not duplicate current status. Repository-level coordination references an Operation's state rather than becoming another authored ledger for that Operation. No child-directory state files are required.
+Link longer rationale or evidence without duplicating current status. Repository-level coordination references the Operation ledger instead of keeping a second one.
 
 ## Existing project_state_v1 syntax
 
@@ -59,15 +59,10 @@ Passing this rule shows only that the cited files exist; it does not verify what
 /project id=research
 /status value=active
 /checkpoint revision=UNKNOWN dirty=unknown updated=2026-11-22T00:00:00Z
-/goal phase=current id=WIKI state=active action="Explain the current source flow"
-/goal phase=next id=EXPORT state=planned action="Publish an approved wiki export"
-/accept id=WIKI.A1 state=not_run action="Check source references" evidence=none
-/evidence id=E_STATIC class=static result=not_run source=none observed="Leave source checks unclaimed until run"
-/decision id=D_LAYOUT state=accepted action="Keep presentation source in Sites" source=../../Core/docs/OPERATION_AUTHORING.md
+/goal phase=current id=QUERY state=active action="Validate the local research query"
+/accept id=QUERY.A1 state=not_run action="Check the result against a fixture" evidence=none
 /scope id=S_RUNTIME state=out action="Leave runtime activation unchanged"
-/handoff state=incomplete action="Write the wiki source and check references"
+/handoff state=incomplete action="Run the local query check"
 ```
 
-Use the Operation state template, materialized by `Core/tools/seed.py new`, for initial unconfigured claims. Check semantics at adoption/admission, goal completion and handoff. This contract does not mandate parsing, full-tree freshness or a new gate on every edit; existing applicable root validator instructions still apply. `Core/tools/project_state.py` checks this syntax and the source provenance rule above; it is not a Core-reading dependency.
-
-Preserve referenced historical evidence, active pins, unresolved decisions and unresolved effects. Do not automatically delete owner history or apply execution-record latest-100/12-hour retention to coordination documents. Updating this documentation does not migrate runtime State or normalize an Operation's existing history.
+Use the template from `seed.py new` for initial unconfigured claims. Run `python3 Core/tools/project_state.py <PROJECT_STATE.md>` to check syntax and source provenance; check meaning and evidence at adoption/admission, completion and handoff. The contract adds no per-edit freshness gate. Do not apply runtime retention limits to this ledger.
