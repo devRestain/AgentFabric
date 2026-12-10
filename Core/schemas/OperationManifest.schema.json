@@ -2,7 +2,7 @@
   "$id": "urn:agentfabric:core:schema:kernel:OperationManifest:1.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Public contract manifest with logical identities and exact Core pins; no physical paths or provider settings",
+  "description": "Public contract manifest with logical identities and adopted Core profile ranges; no physical paths or provider settings",
   "properties": {
     "accepted_contract_versions": {
       "items": {
