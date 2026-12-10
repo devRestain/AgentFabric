@@ -2187,6 +2187,7 @@
           "type": "string",
           "requiredness": "required",
           "enum": [
+            "capability",
             "contract",
             "evaluation",
             "evidence",
