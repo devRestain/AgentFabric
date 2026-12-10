@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "23e088c2c418f69d0684b186224ac253faeb163458ca9ebc7b79e6061d510b95"
+      "sha256": "dd9e7fb564ba2f2025f19e944741a2624ee30e2d42823ae183b4b6585b4b1518"
     },
     {
       "path": "contracts/source_ownership.json",
@@ -27,7 +27,7 @@
     },
     {
       "path": "schemas/CapabilityLock.schema.json",
-      "sha256": "2eb015b7875bd88ca009c6452d3a8b5c58c5d719531bd92728bd871f3bcf7ee3"
+      "sha256": "d3a27364686e8d2867627f4b1e8bf35d718561bb2effd7ea3713ed8bebcc0055"
     },
     {
       "path": "schemas/CapabilityPromotionReceipt.schema.json",
@@ -143,7 +143,7 @@
     },
     {
       "path": "schemas/OperationManifest.schema.json",
-      "sha256": "d6359b06cbafc5ea795b2c4ddbbf13b100925242d73b321a95b4ca84b31fb784"
+      "sha256": "97a81b2c884c717d5210e53aeac56a05090432b35405a1157e20ce5a887b3a13"
     },
     {
       "path": "schemas/PolicyDecision.schema.json",
@@ -209,22 +209,22 @@
   "manifest_version": 2,
   "profiles": {
     "exops": {
-      "digest": "sha256:13fb91d8b74a3cb2161d58e915e8d528c9ef2d12875fbbb9209149b27dae32ea",
+      "digest": "sha256:c96c932d20e178620971e399a214926ef08eede44bc925d61547485ebccdcb1e",
       "status": "optional",
       "version": "1.0.0"
     },
     "experience": {
-      "digest": "sha256:896e9257e84d938c06ccf98266e04824487ed57189b00e2baf7eb6dc0ce3365d",
+      "digest": "sha256:168c0a4622eef24d280692269879eac5485bc3639c16527d6fa6d6f0a263bd6c",
       "status": "optional",
       "version": "1.0.0"
     },
     "interop": {
-      "digest": "sha256:d463624052c8a85be8608da39777a8da5525ff181ee37d538402afac41ea19e0",
+      "digest": "sha256:fc472582fca7833184ff0a192dffa1f89dba46096a062418cfa4402325279f1d",
       "status": "optional",
       "version": "1.0.0"
     },
     "kernel": {
-      "digest": "sha256:42d406be96a2e4004b948e46a07c441906ca4bc03806010c299350af8d51fb26",
+      "digest": "sha256:7221ad72114216eef1a83d5853a92820dc34c7c830820c619c694fc0b087553b",
       "status": "required",
       "version": "1.0.0"
     },
@@ -239,5 +239,5 @@
       "version": "1.0.0"
     }
   },
-  "release_digest": "sha256:ca5af8fff282071fb03f7d2b9e456bbd6dacafd6b5ca2ade0279463832ef1e23"
+  "release_digest": "sha256:d30e470160cae9b56d77127d5a3ef8a80465a3110b73fd8f1ffc5103c350a277"
 }

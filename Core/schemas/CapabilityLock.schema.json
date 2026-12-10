@@ -2,7 +2,7 @@
   "$id": "urn:agentfabric:core:schema:experience:CapabilityLock:1.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Consumer-owned exact immutable capability and Core pins used by a run",
+  "description": "Consumer-owned exact immutable capability and the Core versions used by a run",
   "properties": {
     "capability_digest": {
       "maxLength": 71,
