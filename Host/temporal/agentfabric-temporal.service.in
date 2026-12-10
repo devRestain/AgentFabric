@@ -1,0 +1,20 @@
+[Unit]
+Description=AgentFabric Temporal and its private PostgreSQL
+# A user manager cannot order itself after the system Docker service.
+# The controller fails while Docker is unavailable; retry until it is ready.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=@REPO_ROOT@
+Environment="PATH=/usr/local/bin:/usr/bin:/bin" "PYTHONDONTWRITEBYTECODE=1"
+ExecStart=:/usr/bin/python3 -B "@REPO_ROOT@/Runtimes/Temporal-runtime/service.py" start
+ExecStop=:/usr/bin/python3 -B "@REPO_ROOT@/Runtimes/Temporal-runtime/service.py" stop
+Restart=on-failure
+RestartSec=15s
+TimeoutStartSec=10min
+TimeoutStopSec=3min
+
+[Install]
+WantedBy=default.target
