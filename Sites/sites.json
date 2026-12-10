@@ -4,5 +4,9 @@
     "knowledgeos",
     "hermestrace",
     "productforge"
+  ],
+  "frozen": [
+    "knowledgeos",
+    "productforge"
   ]
 }
