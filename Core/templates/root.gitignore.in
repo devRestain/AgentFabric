@@ -1,0 +1,10 @@
+# Machine-owned directories keep only their placeholder.
+/States/*
+/Vaults/*
+/Runtimes/*
+/Tmp/*
+!/States/.gitkeep
+!/Vaults/.gitkeep
+!/Runtimes/.gitkeep
+!/Tmp/.gitkeep
+__pycache__/

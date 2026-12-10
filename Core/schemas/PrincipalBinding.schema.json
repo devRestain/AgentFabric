@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:PrincipalBinding:0.25.0",
+  "$id": "urn:agentfabric:core:schema:interop:PrincipalBinding:1.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -47,7 +47,7 @@
           "operation_id": {
             "enum": [
               "knowledgeos",
-              "hermestrace",
+              "lemnosisland",
               "executiveoffice"
             ]
           }
@@ -75,7 +75,7 @@
             "not": {
               "enum": [
                 "knowledgeos",
-                "hermestrace",
+                "lemnosisland",
                 "executiveoffice"
               ]
             }
@@ -182,10 +182,11 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.25.0",
     "owner": "HostBinding",
-    "release_version": "0.25.0",
+    "profile": "interop",
+    "profile_version": "1.0.0",
     "source_of_truth": "contracts/catalog.json",
+    "stability": "draft",
     "unknown_field_policy": "reject"
   }
 }

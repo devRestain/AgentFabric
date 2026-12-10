@@ -17,7 +17,7 @@ From the repository root:
 
 ```sh
 python3 Core/tools/project_state.py Operations/<OperationName>/PROJECT_STATE.md
-python3 Core/tools/seed.py check <OperationName>   # ledger plus Core pins, Sites linkage
+python3 Core/tools/seed.py check <OperationName>   # ledger, adoption and structure
 make check                                         # every Operation, at the root
 ```
 
@@ -36,7 +36,7 @@ ledger: current and next goals, coordination decisions, acceptance, evidence,
 blockers, handoff. Evidence artifacts are optional files it references; a status
 projection is generated, read-only and carries `source`, `source_revision`,
 `observed_at`, `availability`. Specs define behavior, `AGENTS.md` instructs,
-README and wiki explain, durable runtime State is a separate authority.
+README explains, durable runtime State is a separate authority.
 
 ## Grammar
 
@@ -53,14 +53,14 @@ README and wiki explain, durable runtime State is a separate authority.
   (a base-form verb), then words separated by one space or hyphen, each
   starting with a letter or digit and containing only `[A-Za-z0-9._/-]`. No
   commas, colons, semicolons, parentheses, backticks, `<>` or double spaces:
-  write `Run focused tests for Sites checks`, not `Tests: 214 pass`.
+  write `Run focused tests for ledger validation`, not `Tests: 214 pass`.
 - Identifiers match `[A-Za-z0-9][A-Za-z0-9._-]*`; goal ids omit dots, so
   `GOAL.A1` can name an acceptance criterion of goal `GOAL`.
 
 | Directive | Fields | Values and cardinality |
 |---|---|---|
 | `/state` | `version` | one; `1` |
-| `/project` | `id` | one; the Operation id (equals `Sites/<id>`, see `operation-seed`) |
+| `/project` | `id` | one; the Operation id (see `operation-seed`) |
 | `/status` | `value` | one; `planned` `active` `blocked` `complete` `unknown` |
 | `/checkpoint` | `revision dirty updated` | one; revision observed or `UNKNOWN`; dirty `true` `false` `unknown`; `updated` RFC 3339 with zone, e.g. `2026-11-26T09:00:00Z` |
 | `/goal` | `phase id state action` | exactly one `current`, at most one `next` (state `planned`), any `history` (state `complete` or `cancelled`); ids unique across phases; states `planned` `active` `blocked` `complete` `deferred` `cancelled` |
@@ -124,7 +124,7 @@ Acceptance states and evidence results: `pass` `fail` `blocked` `not_run`
 ## Never
 
 - Add PLAN, TASKS, STATUS, DECISIONS, VERIFICATION or HISTORY documents, child
-  state files, new directives or fields, or a second status source; the wiki
-  `status` page explains the ledger and never replaces it.
+  state files, new directives or fields, or a second status source; a generated
+  status projection never replaces the ledger.
 - Cite `Tmp/`, or a file that does not exist, as a source.
 - Edit a generated status projection by hand.

@@ -1,159 +1,120 @@
 ---
 name: operation-seed
-description: Create and verify an AgentFabric Operation with Core/tools/seed.py new|check — what the seed writes and refuses, the follow-up (authoring, full Sites build, conformance check, make check), the branch-flow cross-unit exception, adapting the seeded README/AGENTS/PROJECT_STATE without scaffolds or overclaims, and opting into the Ontology templates by hand. Use when creating a new Operation, verifying seeded structure, Core pins or Sites registration, adapting seeded documents, or adding an Ontology authoring space.
+description: Use when bootstrapping an environment from Core alone, creating or adapting an Operation, declaring or migrating profile adoption, checking conformance or local records, or opting into ontology authoring.
 ---
 
 # Operation Seed
 
-The root `AGENTS.md` requires `seed.py new` for every new Operation and owns
-Git policy; `Core/tools/AGENTS.md` and `Core/templates/AGENTS.md` own the seed
-policy; the catalog's `seed_profile.operation_structure` defines the structure.
-This skill is the procedure and grants no authority. Re-adopting a newer Core
-release is `core-release`, not this skill.
+Run these commands from the environment root, the directory containing `Core/`.
 
-## Names
+## Initialize a new machine
 
-- `<OperationName>` matches `^[A-Z][A-Za-z0-9]*$` (`KnowledgeOS`) and names the
-  directory under `Operations/`.
-- `<id>` matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; the default is the lowercased
-  name, `--id` overrides it. Treat it as permanent: it is the `/<id>/` route,
-  `Sites/<id>/`, the ledger's `/project id` and `States/Operations/<id>/`.
-
-## Branch
-
-Seeding is the one cross-unit change of `branch-flow`. Run it in the
-`Operations/<OperationName>` work branch of the new stream `dev/<id>`, created
-from `main` after the Core it needs is merged there (`branch-flow` steps 0–2).
-Besides the Operation, that branch then changes `Sites/<id>/` and
-`Sites/sites.json` (the exception `branch-flow` names) and, because the root
-`AGENTS.md` keeps source and generated output together, the full-build output
-the registration forces, hub files included. Change nothing else outside the
-Operation.
-
-## 1. Seed
-
-From the worktree root:
+Copy only `Core/` into a new directory. With Git, Make and Python 3.12+ (standard
+library only), run:
 
 ```sh
-python3 Core/tools/seed.py new <OperationName> [--id <id>]
-```
-
-It verifies the Core release first (a manifest mismatch stops it: `core-release`),
-then writes exactly:
-
-- `Operations/<OperationName>/README.md`, `AGENTS.md`, `PROJECT_STATE.md`,
-  `config/core-adoption.json` (the exact Core pins);
-- `Sites/<id>/site.json`, `_source/index.md`, `_source/status.md` (landing plus
-  a wiki of `index` and `status`);
-- `<id>` appended to `operations` in `Sites/sites.json` (rewritten as 2-space
-  JSON).
-
-Templates take `@OPERATION_ID@`, `@OPERATION_NAME@`, `@CREATED_AT@` (UTC now)
-and the uppercased adoption pin names; any other `@TOKEN@` aborts the run.
-
-It refuses and writes nothing on: an invalid name or id; an existing
-`Operations/<x>` equal to the name ignoring case; an id already declared by
-another Operation's `/project id` or already registered; an existing
-`Operations/<OperationName>` or `Sites/<id>`; a missing `Operations/` or a
-malformed `Sites/sites.json`. A write failure removes what it had created. Read
-the printed `next:` lines, then continue below.
-
-## 2. Adapt and author
-
-Author `Operations/<OperationName>/` first, then build, so the generated copies
-under `Sites/<id>/source/` come from final text.
-
-| Seeded file | Language | Adapt |
-|---|---|---|
-| `README.md` | Korean | purpose, usage, structure for humans |
-| `AGENTS.md` | English | domain responsibilities; keep the inherited rules it was seeded with |
-| `PROJECT_STATE.md` | English | goals and acceptance of the domain, by `project-state` |
-| `config/core-adoption.json` | JSON | never by hand; only `seed.py pin` writes it |
-| `Sites/<id>/site.json`, `_source/*.md` | Korean prose | wiki pages, `public_sources`, `documents`, by `operation-wiki` |
-
-Rules for every seeded document:
-
-- Preserve the initial unconfigured and unrun claims (`PROJECT_STATE.md`
-  `unconfigured`/`not_run`, `site.json` `availability`, the `status` page's
-  "미구성") until an owner observation justifies a change; then record the
-  observation in the ledger first and align the wiki to it.
-- Add no framework, build tool, fake interface or runtime scaffold, and create
-  nothing under `States/`, `Vaults/`, `Runtimes/` or `Tmp/`.
-- Tailor responsibilities to the domain, but copy no live state or private host
-  binding into Core or into a seeded document.
-- Keep `/project id`, `site.json` `id`/`owner`, `source_root`
-  (`Operations/<OperationName>`) and `wiki_source.path` (`<id>/_source`) as
-  seeded; `check` enforces them.
-- Add wiki pages, groups and labels only through `operation-wiki`, and
-  advertise usage, status or console surfaces only once implemented.
-
-## 3. Build, check, commit
-
-```sh
-make -C Sites build                                  # full: registration changes the hub
-python3 Core/tools/seed.py check <OperationName>
+git init
+python3 Core/tools/seed.py init .
 make check
 ```
 
-`check` is read-only (with no name it covers every Operation). It verifies:
-all four seeded files, a valid ledger (`project-state`), Core pins equal to the
-current release, `/project id` valid and unique, the id registered exactly once,
-the Sites files and `site.json` linkage, and no `.gitignore` or `.gitattributes`
-in the Operation or its Sites namespace; without a name it also requires every
-directory under `Operations/` to be seeded and every registered id to have an
-owning Operation. It does not prove generated output is current (`make check`
-runs the Sites check) or that anything runs. A stale-pin line goes to
-`core-release`, a ledger line to `project-state`; fix anything else in source.
+`init` creates missing directories and placeholders plus root `AGENTS.md`,
+`.gitignore` and `Makefile`, keeping existing paths. It defaults to Core's parent.
+Portable `make check` verifies the frozen contract and all Operations, even if
+none exist yet. No service, credentials or optional component is needed.
 
-The scripts write files on disk, so stage their output explicitly by path, the
-same as authored files (`WT=<abs>/Tmp/worktrees/Operations/<OperationName>`):
+## Create and adapt an Operation
 
 ```sh
-git -C "$WT" status --short                    # review every changed path
-git -C "$WT" add -- Operations/<OperationName>/ Sites/<id>/ \
-  Sites/sites.json Sites/index.html Sites/export-manifest.json Sites/assets/
-git -C "$WT" diff --cached --stat              # staged set = intended set
-git -C "$WT" commit -m "feat(<id>): seed <OperationName>" \
-  -m "- what was authored and checked"
+python3 Core/tools/seed.py new Demo --id demo
 ```
 
-Include only the paths `git status` lists as changed (directory pathspecs are
-fine for a freshly seeded Operation's own directories; never `git add -A`,
-`git add .`, `git add -u`, `git commit -a`, or a pathspec covering the whole
-tree). Continue with `branch-flow` step 5. Wiki pages beyond the seeded two,
-and every later change to exported sources, follow as a `Sites/<id>` unit with
-`operation-wiki`.
+Replace `Demo` with an uppercase-led alphanumeric name. The optional `--id`
+uses lowercase letters and digits with single hyphen separators, starts with a
+letter, and defaults to the lowercased name. Keep the ID consistent with
+`/project id` in the ledger. The seed verifies the frozen Core, refuses name
+collisions ignoring case, and refuses IDs already in use (including legacy
+Sites collisions). It writes only these files under `Operations/<OperationName>/`:
 
-## Ontology (optional, by hand)
+| File | Adaptation |
+|---|---|
+| `README.md` | Explain the purpose, structure and implemented usage in Korean. |
+| `AGENTS.md` | Keep the reference to Core `docs/OPERATION_RULES.md`; add only Operation-specific ownership, responsibilities and verification in English. |
+| `PROJECT_STATE.md` | Define domain goals and acceptance in English using `project-state`. Keep claims unconfigured or unrun until there is evidence. |
+| `config/core-adoption.json` | Starts at format 2 with only the required `kernel` range; use `adopt` for changes. |
 
-`seed.py` does not render the ontology templates. To open an authoring space:
+Do not add a speculative framework, dummy API, runtime scaffold or live State.
+A seed is not an implementation or a deployment. Sites is legacy only: the
+seed creates no Sites files or registrations, and `sites` cannot be adopted.
 
-1. Copy `Core/templates/ontology.README.md.in` to
-   `Operations/<OperationName>/Ontology/README.md` and
-   `Core/templates/ontology.AGENTS.md.in` to `…/Ontology/AGENTS.md`.
-2. Replace every placeholder: `@OPERATION_ID@` with the id, `@OPERATION_NAME@`
-   with the name, and `@ONTOLOGY_SOURCE@` with the path and selector of the
-   Operation's existing authoritative definition source. When none exists, do
-   not invent one; keep the draft unconfigured and say so.
-3. Confirm none is left:
-   `grep -nE '@[A-Z][A-Z0-9_]*@' Operations/<OperationName>/Ontology/*.md`
-   must print nothing.
-4. Write `TERMS.md`, `RELATIONS.md`, `ALIGNMENTS.md` only when they hold real
-   definitions, referencing the existing registry instead of copying it.
-5. Keep ontology progress in the Operation root `PROJECT_STATE.md`; add no second
-   machine-state file in `Ontology/`. The copied draft is an unconfigured
-   authoring input, not a published package or an adoption.
+## Declare implemented profiles and roles
 
-## Never
+Declare only what the Operation implements. Put planned profiles and roles in
+`PROJECT_STATE.md` goals. Check `catalog.json:profiles` for roles and versions.
+For example, if `Demo` implements the `exops` notification role:
 
-- Hand-copy the Operation or Sites templates, or edit `Sites/sites.json` to
-  register an Operation.
-- Run `new` anywhere but the Operation's own work branch.
-- Claim runtime, deployment, device or adoption status because a seed exists.
-- Start a server, an Owner, a runtime or Tailscale Serve.
+```sh
+python3 Core/tools/seed.py adopt Demo exops '^1.0' --role notify
+```
 
-## Report
+A `^MAJOR.MINOR` range requires the same major and at least the given minor;
+omitting the range uses the installed profile's major and minor. Repeat `--role`
+for each implemented role: `adopt` replaces that profile entry, including its
+role list. `kernel` takes only a range. To drop an optional profile no longer
+implemented, use `--remove` without a range or role flags:
 
-Name the commands run with outcomes (`new`, full build, `seed.py check`,
-`make check`), the checks left unrun, and what the Operation still marks
-unconfigured.
+```sh
+python3 Core/tools/seed.py adopt Demo exops --remove
+```
+
+To migrate a format-1 declaration, including an old file with no `format`
+marker but with `core_release_version`, run:
+
+```sh
+python3 Core/tools/seed.py adopt Demo kernel
+```
+
+This starts format 2 from the current kernel range, discarding old pins and
+optional entries. Then declare each implemented optional profile and its roles.
+`adopt` verifies frozen Core and the whole resulting declaration and writes only
+`config/core-adoption.json`. It neither activates anything nor migrates State.
+See `contract-change` for a profile major rollout.
+
+## Check structure and local JSON
+
+```sh
+python3 Core/tools/seed.py check Demo
+make check
+```
+
+`check` is read-only. Without a name it checks all Operations. It verifies Core,
+the required files, ledger, unique ID, adoption ranges and roles, and the absence
+of forbidden component `.gitignore` or `.gitattributes` files. If a legacy Sites
+registry exists, it also checks linkage for registered Operations and Operations
+with existing Sites namespaces. Checking all Operations also flags orphan IDs.
+
+For a local shape check, put a record in `records/ResourceReference.json`, for
+example:
+
+```json
+{"availability":"unknown","classification":"internal","logical_id":"demo.artifact","owner_operation_id":"demo","resource_kind":"artifact"}
+```
+
+```sh
+python3 Core/tools/seed.py validate ResourceReference records/ResourceReference.json
+python3 Core/tools/seed.py check Demo --records records
+```
+
+`validate` checks named JSON files against the specified local schema and
+supported constraints. `check --records` checks direct files named `<Type>.json`
+or `<Type>.<name>.json`, skipping subdirectories. Report results and unrun checks;
+neither command proves runtime behavior, semantic acceptance or authority.
+
+## Opt into ontology authoring
+
+Copy `ontology.README.md.in` and `ontology.AGENTS.md.in` from `Core/templates/`
+to the Operation's `Ontology/README.md` and `Ontology/AGENTS.md`. Fill in
+`@OPERATION_ID@`, `@OPERATION_NAME@` and `@ONTOLOGY_SOURCE@` (the authoritative
+path and selector, or unconfigured if none exists). Add `TERMS.md`, `RELATIONS.md`
+or `ALIGNMENTS.md` only for real definitions or proposals. Track progress in the
+root ledger; these files are not a published bundle or adoption evidence.
