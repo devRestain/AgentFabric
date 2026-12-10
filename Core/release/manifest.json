@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "23e088c2c418f69d0684b186224ac253faeb163458ca9ebc7b79e6061d510b95"
+      "sha256": "dd9e7fb564ba2f2025f19e944741a2624ee30e2d42823ae183b4b6585b4b1518"
     },
     {
       "path": "contracts/source_ownership.json",
@@ -27,7 +27,7 @@
     },
     {
       "path": "schemas/CapabilityLock.schema.json",
-      "sha256": "2eb015b7875bd88ca009c6452d3a8b5c58c5d719531bd92728bd871f3bcf7ee3"
+      "sha256": "d3a27364686e8d2867627f4b1e8bf35d718561bb2effd7ea3713ed8bebcc0055"
     },
     {
       "path": "schemas/CapabilityPromotionReceipt.schema.json",
@@ -143,7 +143,7 @@
     },
     {
       "path": "schemas/OperationManifest.schema.json",
-      "sha256": "d6359b06cbafc5ea795b2c4ddbbf13b100925242d73b321a95b4ca84b31fb784"
+      "sha256": "97a81b2c884c717d5210e53aeac56a05090432b35405a1157e20ce5a887b3a13"
     },
     {
       "path": "schemas/PolicyDecision.schema.json",
@@ -209,35 +209,35 @@
   "manifest_version": 2,
   "profiles": {
     "exops": {
-      "digest": "sha256:13fb91d8b74a3cb2161d58e915e8d528c9ef2d12875fbbb9209149b27dae32ea",
+      "digest": "sha256:2dda2ef324596a8595e55fe30816605b36f3d4fdc20c2040811a3fffd366d43e",
       "status": "optional",
       "version": "1.0.0"
     },
     "experience": {
-      "digest": "sha256:896e9257e84d938c06ccf98266e04824487ed57189b00e2baf7eb6dc0ce3365d",
+      "digest": "sha256:48624d32c3b6085825cba49aa0c1a0a9f3081ea6c70a9543d9e4263ad55a7feb",
       "status": "optional",
       "version": "1.0.0"
     },
     "interop": {
-      "digest": "sha256:d463624052c8a85be8608da39777a8da5525ff181ee37d538402afac41ea19e0",
+      "digest": "sha256:a796110207b09d55a9251e8cf7de6474a9425a220a778a1341f88cd110a857a8",
       "status": "optional",
       "version": "1.0.0"
     },
     "kernel": {
-      "digest": "sha256:42d406be96a2e4004b948e46a07c441906ca4bc03806010c299350af8d51fb26",
+      "digest": "sha256:3ccfcc29fb10d175566f8af75718b6fd8f5513330037d8b1a5e26ad4c5012bfb",
       "status": "required",
       "version": "1.0.0"
     },
     "sites": {
-      "digest": "sha256:509e103cb3a9c71f672cf4b6022b79e33c80e1585db7ae5675cfa16934175b16",
+      "digest": "sha256:435736bef3eaa15204ef2e8bded28a8922edb43e876d253f3cdfecb985824355",
       "status": "legacy",
       "version": "1.0.0"
     },
     "work": {
-      "digest": "sha256:6c54a7e50bbc9e6e7fdc654853677c9e012bf37aaf31f96f8b3f26492939a98c",
+      "digest": "sha256:22316853446890e0b129ae9c02c7438d63f9e0fdf3ec1a1674f88839ea61aba3",
       "status": "optional",
       "version": "1.0.0"
     }
   },
-  "release_digest": "sha256:ca5af8fff282071fb03f7d2b9e456bbd6dacafd6b5ca2ade0279463832ef1e23"
+  "release_digest": "sha256:d30e470160cae9b56d77127d5a3ef8a80465a3110b73fd8f1ffc5103c350a277"
 }

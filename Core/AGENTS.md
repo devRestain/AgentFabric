@@ -16,13 +16,13 @@
 
 - `kernel` is required; `interop`, `experience`, `work` and `exops` are optional; `sites` is legacy and never newly adopted. Each type is `stable` (implemented, breaking change needs a major), `draft` (free to change with a patch) or `legacy`.
 - A profile references kernel types only and names other profiles' payloads by type name, never by embedding.
-- An Operation declares `^MAJOR.MINOR` ranges for the profiles and roles it implements now in `config/core-adoption.json`; planned profiles stay in its `PROJECT_STATE.md` goals.
+- An Operation declares `^MAJOR.MINOR` ranges for the profiles and roles it implements now in `config/core-adoption.json`; planned profiles stay in its `PROJECT_STATE.md` goals. A range is satisfied by the current major with at least the declared minor, or by a major in `previous_majors` (any minor). `check` reports a migration notice for the latter; it still rejects unsatisfied entries. `adopt` requires a valid changed entry and only warns about other invalid or unsatisfied entries.
 - `core_release_version` is a display number derived by `release.py bump`; it never decides adoption.
 
 ## Change the contract
 
 - Edit `catalog.json` first and regenerate with `tools/release.py generate`; never hand-edit generated files.
-- Additions are a profile minor, draft changes a patch, breaking changes to stable content a major that keeps the previous major supported during a widen, migrate, narrow transition. `release.py compat` (Git required) checks the bump against the last frozen contract; meaning changes are marked by the author because no tool detects them.
+- Additions are a profile minor, draft changes a patch, and breaking changes to stable content a major. Widen by listing the old major in `previous_majors`, migrate each Operation, then narrow by removing the old major once no Operation declares it. This is range acceptance, not validation with historical schemas. `release.py compat` (Git required) checks the bump against the last frozen contract; meaning changes are marked by the author because no tool detects them.
 - Freeze with `release.py bump <profile> <level>` then `release.py freeze`. Operations change only when they adopt a new major.
 
 ## Keep the seed small

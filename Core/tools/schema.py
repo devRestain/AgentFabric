@@ -67,9 +67,13 @@ def ownership(catalog):
     listed = set()
     for name, profile in catalog["profiles"].items():
         try:
-            version_parts(profile["version"])
+            major = version_parts(profile["version"])[0]
         except ValueError as error:
             raise ValueError(f"profile {name}: {error}") from error
+        previous = profile.get("previous_majors", [])
+        if (not isinstance(previous, list) or any(type(v) is not int or not 0 <= v < major for v in previous)
+                or len(set(previous)) != len(previous)):
+            raise ValueError(f"profile {name}: previous_majors must list distinct older major numbers")
         if profile["status"] not in ("required", "optional", "legacy"):
             raise ValueError(f"profile {name}: unknown status {profile['status']!r}")
         for type_name, stability in profile["types"].items():
@@ -84,6 +88,17 @@ def ownership(catalog):
     for key in catalog:
         if key != "types" and () not in claims and (key,) not in claims:
             raise ValueError(f"unowned catalog key: {pointer((key,))}")
+    for name, record in catalog["types"].items():
+        profile = claims["types", name]
+        for field_path, field in _field_paths(record["fields"]):
+            if "record_type" not in field:
+                continue
+            target = field["record_type"]
+            owner = claims.get(("types", target))
+            if owner not in (profile, "kernel"):
+                detail = f"belongs to profile {owner}" if owner else "is not a known type"
+                raise ValueError(f"{name}.{field_path}: record_type {target} {detail}; "
+                                 "only same-profile or kernel types may be embedded")
     return claims
 
 
@@ -178,6 +193,13 @@ def _ownership(types, inventory):
             "catalog_constraints": constraints, "catalog_field_constraints": field_constraints}
 
 
+def schema_paths(catalog):
+    for entry in catalog["generated_sources"]:
+        if entry["generated_from"] == f"{CATALOG}:types":
+            return {name: entry["path"].replace("<type>", name) for name in catalog["types"]}
+    raise ValueError("missing generated source for catalog types")
+
+
 def generate(catalog: dict, claims=None) -> dict[str, bytes]:
     """Return the generated Core-relative paths and their exact JSON bytes."""
     if claims is None:
@@ -190,7 +212,8 @@ def generate(catalog: dict, claims=None) -> dict[str, bytes]:
         if source == ownership_source:
             continue  # The index describes the other projections, not itself.
         if source == f"{CATALOG}:types":
-            derived = {path.replace("<type>", name): schema for name, schema in _schemas(catalog, claims)}
+            paths = schema_paths(catalog)
+            derived = {paths[name]: schema for name, schema in _schemas(catalog, claims)}
         elif source == f"{CATALOG}:semantic_bundle":
             derived = {path: catalog["semantic_bundle"]}
         else:

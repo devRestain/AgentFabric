@@ -4,6 +4,7 @@
   "profiles": {
     "kernel": {
       "version": "1.0.0",
+      "previous_majors": [],
       "status": "required",
       "summary": "Identity, ownership, references, errors, limits, State and evidence rules every Operation adopts.",
       "roles": [],
@@ -22,7 +23,9 @@
         "/seed_profile",
         "/host_layout",
         "/architecture_contract",
-        "/common_ports"
+        "/common_ports",
+        "/profile_policy",
+        "/digest_policy"
       ],
       "types": {
         "ArtifactReference": "stable",
@@ -40,6 +43,7 @@
     },
     "interop": {
       "version": "1.0.0",
+      "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
       "roles": [
@@ -53,7 +57,10 @@
         "/limits/max_ttl_seconds",
         "/limits/max_hop_count",
         "/common_ports/Transport",
-        "/semantic_evaluation_plan"
+        "/semantic_evaluation_plan",
+        "/digest_policy/effective_request_fields",
+        "/digest_policy/effective_request_digest_input",
+        "/digest_policy/idempotency_scope_fields"
       ],
       "types": {
         "InterOpsEnvelope": "stable",
@@ -62,6 +69,7 @@
     },
     "experience": {
       "version": "1.0.0",
+      "previous_majors": [],
       "status": "optional",
       "summary": "Experience source events, candidates, delivery and receipts toward the experience authority, and capability promotion.",
       "roles": [
@@ -99,6 +107,7 @@
     },
     "work": {
       "version": "1.0.0",
+      "previous_majors": [],
       "status": "optional",
       "summary": "Owner-admitted Work, graphs, segments, run evaluation, completion and remaining-work records for durable execution.",
       "roles": [],
@@ -137,6 +146,7 @@
     },
     "exops": {
       "version": "1.0.0",
+      "previous_majors": [],
       "status": "optional",
       "summary": "An Operation's own external surfaces: gateway ingress, health reporting and outbound notices over Host transport.",
       "roles": [
@@ -146,7 +156,9 @@
       ],
       "owns": [
         "/exops_gateway_contract",
-        "/architecture_contract/ownership/shared_discord"
+        "/architecture_contract/ownership/shared_discord",
+        "/digest_policy/human_target_fields",
+        "/digest_policy/human_target_digest_input"
       ],
       "types": {
         "AlertEvent": "draft",
@@ -159,6 +171,7 @@
     },
     "sites": {
       "version": "1.0.0",
+      "previous_majors": [],
       "status": "legacy",
       "summary": "Static Sites publication structure; frozen legacy, never newly adopted.",
       "roles": [],
@@ -177,12 +190,10 @@
       "/catalog_id",
       "/core_release_version",
       "/profiles",
-      "/profile_policy",
-      "/digest_policy",
       "/generated_sources"
     ],
     "ownership": "every_catalog_value_belongs_to_the_profile_whose_owns_pointer_is_its_longest_prefix_and_every_type_to_exactly_one_profile",
-    "dependencies": "a_profile_may_reference_kernel_types_only;_other_profiles_are_named_by_payload_type_never_embedded",
+    "dependencies": "a_profile_may_embed_kernel_types_only_(record_type_targets_are_same_profile_or_kernel);_other_profiles_are_named_by_payload_or_contract_name_never_embedded;_capsule_function_and_lifecycle_contract_lists_name_types_that_apply_only_when_their_profile_is_adopted",
     "stability": {
       "stable": "implemented_by_at_least_one_Operation;_breaking_change_needs_a_major_version",
       "draft": "no_implementation_yet;_may_change_freely_with_a_patch;_promote_to_stable_with_a_minor",
@@ -192,8 +203,9 @@
       "patch": "descriptions_draft_changes_or_clarifications_without_record_effect",
       "minor": "additions_or_promotions_that_keep_every_valid_record_valid",
       "major": "removals_tightenings_or_meaning_changes_to_stable_content",
-      "transition": "widen_then_migrate_each_Operation_then_narrow;_support_the_previous_major_during_the_transition",
-      "semantic_changes": "marked_by_the_author;_compat_cannot_detect_meaning"
+      "transition": "widen_with_a_major_bump_that_lists_the_old_major_in_previous_majors,_migrate_each_Operation_on_its_own_stream,_then_narrow_by_removing_it_once_no_Operation_declares_it",
+      "semantic_changes": "marked_by_the_author;_compat_cannot_detect_meaning",
+      "previous_majors": "ranges_with_a_listed_previous_major_remain_satisfied_(any_minor);_records_of_that_major_are_validated_with_its_schemas_from_git_history_until_P3_version_negotiation"
     },
     "core_release_version": "display_only;_major_1_for_this_contract_generation;_release_bump_raises_minor_for_a_profile_minor_or_major_and_patch_for_a_profile_patch;_never_used_for_adoption",
     "pin_sources": {
@@ -201,7 +213,8 @@
       "profile_version": "version_of_the_profile_owning_the_record_type",
       "semantic_bundle.version": "semantic_bundle_version",
       "semantic_bundle.digest": "semantic_bundle_digest",
-      "schema_rule": "pinned_fields_validate_by_pattern_not_const_so_records_survive_compatible_releases"
+      "schema_rule": "pinned_fields_validate_by_pattern_not_const_so_records_survive_compatible_releases",
+      "core_digest": "release_digest_of_release/manifest.json_at_production"
     },
     "adoption": {
       "path": "config/core-adoption.json",
@@ -213,7 +226,9 @@
       ],
       "rule": "declare_only_profiles_and_roles_the_Operation_implements_now;_planned_adoption_stays_in_PROJECT_STATE_goals",
       "legacy_profiles": "never_declared"
-    }
+    },
+    "profile_metadata": "each_profile_digest_also_covers_its_own_status_roles_owns_types_and_previous_majors_and_the_generated_schemas_of_its_types",
+    "compat_base": "the_last_commit_that_changed_release/manifest.json_and_is_an_ancestor_of_the_main_branch_(origin/main_else_main),_else_the_last_commit_that_changed_it;_--base_overrides"
   },
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
@@ -1310,7 +1325,9 @@
         "OperationManifest"
       ],
       "extension": "none",
-      "required_by": "kernel"
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "domain",
@@ -1318,7 +1335,9 @@
       "authority": "owner",
       "contracts": [],
       "extension": "Operation_owned_domain_contracts",
-      "required_by": "kernel"
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "control_evaluation",
@@ -1340,7 +1359,9 @@
         "RemainingWork"
       ],
       "extension": "none",
-      "required_by": "work"
+      "required_by": [
+        "work"
+      ]
     },
     {
       "id": "gateway",
@@ -1351,7 +1372,10 @@
         "ErrorRecord"
       ],
       "extension": "none",
-      "required_by": "interop"
+      "required_by": [
+        "interop",
+        "exops"
+      ]
     },
     {
       "id": "policy_authority",
@@ -1362,7 +1386,9 @@
         "ResourceReference"
       ],
       "extension": "none",
-      "required_by": "kernel"
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "state_evidence",
@@ -1374,7 +1400,9 @@
         "ArtifactReference"
       ],
       "extension": "none",
-      "required_by": "kernel"
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "runtime_lifecycle",
@@ -1387,7 +1415,9 @@
         "GraphCheckpoint"
       ],
       "extension": "none",
-      "required_by": "work"
+      "required_by": [
+        "work"
+      ]
     },
     {
       "id": "experience_extraction",
@@ -1404,7 +1434,9 @@
         "ExperienceQueueMetrics"
       ],
       "extension": "candidate_production_deduplicated_delivery_and_owner_mediated_evidence_only",
-      "required_by": "experience"
+      "required_by": [
+        "experience"
+      ]
     },
     {
       "id": "human_observability",
@@ -1420,7 +1452,9 @@
         "SteeringDirective"
       ],
       "extension": "none",
-      "required_by": "exops"
+      "required_by": [
+        "exops"
+      ]
     }
   ],
   "generated_sources": [
@@ -1631,7 +1665,7 @@
     "OperationManifest": {
       "owner": "Operation",
       "unknown_fields": "reject",
-      "description": "Public contract manifest with logical identities and exact Core pins; no physical paths or provider settings",
+      "description": "Public contract manifest with logical identities and adopted Core profile ranges; no physical paths or provider settings",
       "fields": [
         {
           "name": "fabric_id",
@@ -3102,7 +3136,7 @@
     "CapabilityLock": {
       "owner": "Operation",
       "unknown_fields": "reject",
-      "description": "Consumer-owned exact immutable capability and Core pins used by a run",
+      "description": "Consumer-owned exact immutable capability and the Core versions used by a run",
       "fields": [
         {
           "name": "consumer_operation_id",
@@ -11446,6 +11480,10 @@
         {
           "path": "Makefile",
           "template": "root.Makefile.in"
+        },
+        {
+          "path": ".gitattributes",
+          "template": "root.gitattributes.in"
         }
       ],
       "environment_rule": "seed.py_init_creates_missing_environment_files_and_directories_and_never_overwrites_existing_ones"
@@ -11510,7 +11548,7 @@
     "deduplication_after_detail_eviction": "retain_minimum_receipt_and_content_digest_until_window_ends",
     "expiry_effect": "expire_unstarted_work_only_never_infer_an_executed_result",
     "unknown_retry": "deny_until_owner_reconciles",
-    "state_compatibility": "reject_unknown_state_version_or_core_pin_before_mutation"
+    "state_compatibility": "reject_unknown_state_version_or_unsatisfied_profile_range_before_mutation"
   },
   "common_ports": {
     "version": "1.1.0",
