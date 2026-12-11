@@ -133,12 +133,13 @@ worker restart, subject to the deployment boundary in `SPEC.md` §8.
 Missing registration stops dispatch.
 
 Check type, run ID, input identity, status and pending or error details against
-the retained input and run records under
-`States/Operations/productforge/runs/<workflow_id>/`. For a build also compare
-the plan, approved Specs pin and target checkout. Never start, signal, wait on
-or terminate a feature child on your own: its parent cycle owns it. Restarting
-the worker resumes history and is no reason to start a workflow again. A CLI or
-API failure is unknown, never proof of a nonexistent workflow.
+the retained records. For SPEC, use `States/Operations/productforge/runs/<workflow_id>/`.
+For BUILD (`WorkRunWorkflow`), use `python -m productforge.work status <work_id>`
+and `python -m productforge.admission show <work_id>`; see `SPEC.md` §5 for Work
+records and `productforge-build` for dispatch and collection. Never start, signal,
+wait on or terminate a feature child on your own: its parent cycle owns it.
+Restarting the worker resumes history and is no reason to start a workflow again.
+A CLI or API failure is unknown, never proof of a nonexistent workflow.
 
 For Director wait panes, collection and restart reconciliation, see
 `productforge-mode` §5. Do not operate Activity-owned provider panes as
