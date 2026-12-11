@@ -1,0 +1,575 @@
+"""Temporal interpreter for admitted ProductForge Work; graph data never runs as code."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict
+from datetime import datetime, timedelta
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
+
+with workflow.unsafe.imports_passed_through():
+    from operationkit import core, work
+    from operationkit.canonical import canonical
+    from productforge import work_records as records
+    from productforge.graph import emit_notify
+    from productforge.models import WorkRunInput
+    from productforge.usage_policy import OBSERVE_USAGE_OPTIONS
+    from productforge.work_activities import ComposeGraphInput
+
+_READ_WRITE = {"start_to_close_timeout": timedelta(seconds=30), "retry_policy": RetryPolicy(maximum_attempts=3)}
+_EFFECT_TIMEOUT = timedelta(hours=3)
+_EFFECT_OPTIONS = {"schedule_to_close_timeout": _EFFECT_TIMEOUT, "heartbeat_timeout": timedelta(seconds=45),
+                   "retry_policy": RetryPolicy(maximum_attempts=1)}
+_STAGE = {"implement": ("worker", 1), "review": ("task_review", 2), "integrate": ("integrate", 3),
+          "check": ("checks", 4), "evaluate": ("eval", 5)}
+
+
+class _DirectorStop(Exception):
+    pass
+
+
+class _TechnicalStop(Exception):
+    pass
+
+
+def _artifact(artifact_id: str, revision: str, content) -> dict:
+    return {"reference": records.artifact_reference(core.core_id(artifact_id, "pf-artifact"), revision, canonical(content)),
+            "content": content}
+
+
+def _id(value: str) -> str:
+    return core.core_id(value, "pf-run")
+
+
+def _decision(usage: dict, executor: str, candidates: list[str]) -> tuple[str, str | datetime | None]:
+    """Combine per-executor observations in order, only within the already admitted role."""
+    decisions = usage["decisions"]
+    if decisions[executor]["kind"] == "allow":
+        return "allow", executor
+    for candidate in candidates:
+        if candidate != executor and decisions[candidate]["kind"] == "allow":
+            return "reroute", candidate
+    times = [datetime.fromisoformat(decisions[key]["wait_until"]) for key in candidates
+             if decisions[key]["kind"] == "wait" and decisions[key].get("wait_until")]
+    return ("wait", min(times)) if times else ("unknown", None)
+
+
+def _delay(until: datetime) -> float:
+    # Even if the reset passed while an observation was in transit, reobserve rather than using it.
+    return max(1.0, (until - workflow.now()).total_seconds())
+
+
+class _Run:
+    def __init__(self, params: WorkRunInput, admitted: dict):
+        self.params, self.admitted = params, admitted
+        self.spec, self.pins = admitted["spec"], admitted["pins"]
+        self.definition = admitted["definition"]
+        self.run_id = _id(f"{params.work_id}.r{params.work_spec_revision}")
+        info = workflow.info()
+        self.fence = _id(f"pf.fence.{info.run_id}")
+        self.binding = _artifact(f"{self.run_id}.binding", "r1", {
+            "workflow_id": info.workflow_id, "temporal_run_id": info.run_id,
+            "receipt_digest": admitted["receipt_digest"], "definition_digest": core.core_digest(self.definition),
+            "initial_head": admitted["initial_head"],
+        })
+        policy = self.spec.get("continuation_policy", {})
+        bounds = self.definition["continuation"]
+        self.max_segments = min(bounds["max_segments"], policy.get("max_segments", bounds["max_segments"]))
+        self.max_repeats = min(bounds["max_repeated_gaps"], policy.get("max_repeated_gap_assessments", bounds["max_repeated_gaps"]))
+        self.max_profiles = policy.get("max_profile_invocations")
+        self.graph_ids: list[str] = []
+        self.head = admitted["initial_head"]
+        self.segment = 0
+        self.revision = 0
+        self.profile_invocations = 0
+        self.unresolved: list[str] = []
+        self.usage_index = 0
+        self.usage_refs: list[dict] = []
+        self.questions: list[dict] = []
+        self.assessment = None
+        self.assessment_ref = None
+        self.remaining = None
+        self.remaining_artifact = None
+        self.repeats = 0
+        self.findings: list[dict] = []
+        self.checks: list[dict] = []
+
+    async def write(self, *rows: tuple[str, dict], artifacts: list[dict] | None = None) -> dict:
+        return await workflow.execute_activity("write_work_state", {
+            "work_id": self.params.work_id, "records": list(rows), "artifacts": artifacts or [],
+        }, **_READ_WRITE)
+
+    async def save_run(self, state: str, *, active: str | None = None, result: dict | None = None) -> None:
+        self.revision += 1
+        fields = dict(revision=self.revision, control_revision=self.revision, state=state,
+                      graph_run_ids=self.graph_ids, segments_started=len(self.graph_ids),
+                      profile_invocations=self.profile_invocations, repeated_gap_count=self.repeats,
+                      unresolved_effect_ids=sorted(self.unresolved))
+        if active:
+            fields["active_graph_run_id"] = active
+        if self.assessment:
+            fields.update(latest_assessment_id=self.assessment["assessment_id"],
+                          latest_assessment_digest=core.core_digest(self.assessment))
+        if self.remaining:
+            fields["last_gap_signature"] = self.remaining["gap_signature"]
+        artifacts = [self.binding] if self.revision == 1 else []
+        if result is not None:
+            fields["result_reference"] = result["reference"]
+            artifacts.append(result)
+        run = records.work_run(self.pins, self.spec, work_run_id=self.run_id,
+                               binding_reference=self.binding["reference"], fencing_token=self.fence, **fields)
+        await self.write(("WorkRun", run), artifacts=artifacts)
+
+    async def observe(self, executor_ids: list[str]) -> tuple[dict, dict]:
+        refs = self.definition["executor_refs"]
+        usage = await workflow.execute_activity("observe_usage", {key: refs[key] for key in executor_ids},
+                                                **OBSERVE_USAGE_OPTIONS)
+        self.usage_index += 1
+        evidence = await workflow.execute_activity("write_work_usage", {
+            "work_id": self.params.work_id, "index": self.usage_index, "usage": usage,
+        }, **_READ_WRITE)
+        self.usage_refs.append(evidence)
+        return usage, evidence
+
+    async def gate_fixed(self, executor: str, *, all_candidates: bool = False) -> dict:
+        keys = sorted(self.definition["executor_refs"]) if all_candidates else [executor]
+        while True:
+            usage, _ = await self.observe(keys)
+            action, value = _decision(usage, executor, [executor])
+            if action == "allow":
+                return usage
+            if action != "wait":
+                raise _TechnicalStop(f"No usable usage decision for {executor}")
+            await workflow.sleep(_delay(value))
+
+    def require_profile_budget(self) -> None:
+        if self.max_profiles is not None and self.profile_invocations >= self.max_profiles:
+            raise _DirectorStop("승인된 실행 횟수 한도에 도달했습니다.")
+
+    async def start_effect(self, activity_name: str, params, effect_id: str, *, graph_id: str | None = None,
+                           generation: int = 1, profile: bool = False):
+        if profile:
+            self.require_profile_budget()
+        issued = workflow.now()
+        intent = records.execution_intent(
+            effect_id=effect_id, fencing_token=self.fence, generation=generation, work_run_id=self.run_id,
+            issued_at=issued.isoformat(), expires_at=(issued + _EFFECT_TIMEOUT).isoformat(),
+            content={"activity": activity_name, "input": params},
+            **({"graph_run_id": graph_id} if graph_id else {}),
+        )
+        await self.write(("ExecutionIntent", intent))
+        if profile:
+            self.profile_invocations += 1
+        return intent, workflow.start_activity(activity_name, params, activity_id=effect_id, **_EFFECT_OPTIONS)
+
+    async def settle(self, intent: dict, handle, succeeded) -> tuple[dict | None, dict, dict | None]:
+        try:
+            result = await handle
+        except ActivityError:
+            # A lost response is not a negative domain verdict. Never retry a handler on that basis.
+            self.unresolved.append(intent["effect_id"])
+            receipt = records.execution_receipt(intent, observed_at=workflow.now().isoformat(), outcome="outcome_unknown")
+            await self.write(("ExecutionReceipt", receipt))
+            return None, receipt, None
+        artifact = _artifact(f"{intent['effect_id']}.result", "r1", result)
+        receipt = records.execution_receipt(intent, observed_at=workflow.now().isoformat(),
+                                            outcome="succeeded" if succeeded(result) else "failed",
+                                            result_digest=artifact["reference"]["content_digest"])
+        await self.write(("ExecutionReceipt", receipt), artifacts=[artifact])
+        return result, receipt, artifact["reference"]
+
+    async def notice(self, node: str, *, key: str | None = None, phase: str = "end", step: int | None = None,
+                     task: str = "", status: str = "running", summary: str = "", **facts) -> None:
+        # Notify has its own durable idempotency key and delivery outbox; delivery must not affect a build verdict.
+        try:
+            await emit_notify(workflow_id=workflow.info().workflow_id, project=self.admitted["project"],
+                              node=node, notice_node_key=key, round_num=max(1, self.segment), phase=phase, task=task,
+                              status=status, summary=summary, verdict=status if status in ("pass", "fail") else "",
+                              facts={"segment": self.segment, **facts}, step=step, steps=5 if step else None)
+        except ActivityError:
+            workflow.logger.warning("Build progress notice did not settle: %s/%s", node, phase)
+
+    async def compose(self) -> dict:
+        self.require_profile_budget()
+        usage = await self.gate_fixed(self.definition["manager_executor_id"], all_candidates=True)
+        params = ComposeGraphInput(self.params.work_id, self.params.work_spec_revision, self.run_id, self.segment,
+                                   usage, self.remaining, self.findings, self.usage_index, self.head)
+        # Hash a plain JSON payload for the intent (the Temporal converter also accepts it as ComposeGraphInput).
+        effect = await self.start_effect("compose_graph", asdict(params), _id(f"{self.run_id}.s{self.segment}.compose"), profile=True)
+        result, _, _ = await self.settle(*effect, lambda row: row["outcome"] == "composed")
+        if result is None:
+            raise _TechnicalStop("Manager composition did not settle")
+        if result["outcome"] != "composed":
+            self.questions.extend(result.get("questions", []))
+            raise _DirectorStop(result["summary"])
+        if result["resolved_definition"] != self.definition:
+            raise _DirectorStop("승인된 팀 정의와 일치하지 않는 그래프를 반환합니다.")
+        return result
+
+    async def segments(self, predecessor_results: list[dict]) -> tuple[str, str]:
+        for index in range(1, self.max_segments + 1):
+            self.segment = index
+            self.usage_refs = []
+            self.checks = []
+            segment = await self.compose()
+            graph_id = _id(f"{self.run_id}.s{index}")
+            try:
+                progress = work.start(self.spec, self.definition, segment["graph_spec"], segment["nodes"],
+                                      segment["edges"], segment["assignments"], self.admitted["limits"])
+            except ValueError as error:
+                raise _DirectorStop("빌드 그래프가 실행 검증을 통과하지 못했습니다.") from error
+            trigger, inputs = {}, list(self.spec.get("input_references", []))
+            inputs.extend(predecessor_results)
+            if self.remaining:
+                trigger = {"trigger_kind": "remaining_work", "trigger_reference_id": self.remaining["remaining_work_id"],
+                           "trigger_digest": core.core_digest(self.remaining), "predecessor_graph_run_id": self.graph_ids[-1]}
+                inputs.append(self.remaining_artifact["reference"])
+            graph = segment["graph_spec"]
+            record = records.graph_segment(self.pins, self.spec, graph, work_run_id=self.run_id, graph_run_id=graph_id,
+                                           segment_index=index, target_criterion_ids=segment["target_criterion_ids"],
+                                           input_references=inputs, **trigger)
+            await self.write(("GraphSegment", record), ("GraphSpec", graph),
+                             *(("GraphNode", row) for row in segment["nodes"]),
+                             *(("GraphEdge", row) for row in segment["edges"]),
+                             *(("GraphAssignment", row) for row in segment["assignments"]))
+            self.graph_ids.append(graph_id)
+            await self.save_run("running", active=graph_id)
+            checkpoint, graph_evidence = await _Segment(self, graph_id, segment, progress).execute()
+            await self.save_run("running")  # the checkpoint closed the active graph, even while evaluation waits
+            summary = await self.evaluate(graph_id, segment, checkpoint, graph_evidence)
+            if self.assessment["completion_state"] == "complete":
+                return "complete", summary
+            if self.repeats >= self.max_repeats:
+                return "return_to_director", f"같은 미충족 기준이 반복되어 디렉터에게 반환합니다. {summary}"
+            if index == self.max_segments:
+                return "return_to_director", f"실행 구간 한도에 도달해 디렉터에게 반환합니다. {summary}"
+            await self.save_run("running")
+            await self.end_notice("return_to_director", summary)
+        raise AssertionError("Missing segment disposition")
+
+    async def evaluate(self, graph_id: str, segment: dict, checkpoint: dict, graph_evidence: list[dict]) -> str:
+        self.require_profile_budget()
+        executor = self.definition["evaluator_executor_id"]
+        await self.gate_fixed(executor)
+        ids = segment["target_criterion_ids"]
+        admitted = {row["criterion_id"]: row for row in self.spec["acceptance_criteria"]}
+        criteria = [self.admitted["context"]["criteria"][cid] for cid in ids]
+        eid = _id(f"{graph_id}.eval")
+        params = dict(effect_id=eid, project=self.admitted["project"], target=self.admitted["target"],
+                      work_id=self.params.work_id, integration_head=self.head, initial_head=self.admitted["initial_head"],
+                      checkpoint_digest=checkpoint["checkpoint_digest"], graph_state=checkpoint["state"],
+                      graph_evidence=graph_evidence, criteria=criteria, admitted_criteria=[admitted[cid] for cid in ids],
+                      previously_satisfied=[admitted[row["criterion_id"]] for row in self.assessment["criterion_outcomes"]
+                                            if row["outcome"] == "satisfied"] if self.assessment else [],
+                      segment=self.segment, evaluator_role=self.definition["evaluator_role"],
+                      evaluator_role_digest=self.definition["evaluator_role_digest"],
+                      executor_ref=self.definition["executor_refs"][executor],
+                      requirement_sections=self.admitted["context"]["requirements"],
+                      spec_sha=self.admitted["context"]["pin"].removeprefix("Specs@"))
+        outcome, _, result_ref = await self.settle(
+            *await self.start_effect("evaluate", params, eid, graph_id=graph_id, profile=True), lambda _: True)
+        if outcome is None:
+            raise _TechnicalStop("EvalOfficer did not settle")
+        judgments = {row["ac"].lower(): row for row in outcome["judgments"]}
+        if sorted(judgments) != sorted(ids) or len(judgments) != len(outcome["judgments"]):
+            raise _TechnicalStop("Evaluation did not judge exactly the targeted criteria")
+        core_terms = {"met": "satisfied", "unmet": "unmet", "not_run": "not_run"}
+        evidence = [result_ref, *outcome["evidence_references"]]
+        outcomes = {cid: core_terms[row["status"]] for cid, row in judgments.items()}
+        evaluation = records.run_evaluation(self.spec, run_id=graph_id, work_run_id=self.run_id,
+                                            checkpoint_digest=checkpoint["checkpoint_digest"], evaluation_id=eid,
+                                            evaluator_id=executor, evidence_references=evidence, outcomes=outcomes)
+        prior = {} if self.assessment is None else {row["criterion_id"]: row for row in self.assessment["criterion_outcomes"]}
+        for cid, value in outcomes.items():
+            prior[cid] = {"criterion_id": cid, "outcome": value, "evaluation_ids": [eid], "evidence_references": evidence}
+        self.assessment = records.completion_assessment(
+            self.pins, self.spec, criterion_outcomes=list(prior.values()), work_run_id=self.run_id,
+            graph_run_ids=self.graph_ids, assessment_id=_id(f"{graph_id}.assessment"),
+            assessor_id=executor, assessed_at=workflow.now().isoformat(),
+        )
+        refs = await self.write(("RunEvaluation", evaluation), ("CompletionAssessment", self.assessment))
+        self.assessment_ref = refs["CompletionAssessment"]
+        self.findings.extend(outcome["findings"])
+        summary = outcome["summary"]
+        self.questions.extend(outcome.get("questions", []) if outcome.get("needs_spec") else [])
+        await self.notice("eval", step=5, status="needs_spec" if self.questions else
+                          ("pass" if all(value == "satisfied" for value in outcomes.values()) else "fail"),
+                          summary=summary, ac_met=sum(o == "satisfied" for o in outcomes.values()), ac_total=len(ids))
+        if self.questions:
+            raise _DirectorStop(summary)
+        if self.assessment["completion_state"] == "complete" and checkpoint["state"] != "completed":
+            raise _DirectorStop("인수 기준은 충족했지만 빌드 그래프의 실행 조건을 충족하지 못했습니다.")
+        if self.assessment["completion_state"] == "incomplete":
+            gap_rows = [row for row in prior.values() if row["outcome"] != "satisfied"]
+            remaining = records.remaining_work(self.pins, self.assessment, remaining_work_id=_id(f"{graph_id}.remaining"),
+                                               summaries={row["criterion_id"]: judgments[row["criterion_id"]]["reason"][:512]
+                                                          for row in gap_rows})
+            self.repeats = (self.repeats + 1 if self.remaining and
+                            self.remaining["gap_signature"] == remaining["gap_signature"] else 1)
+            self.remaining = remaining
+            self.remaining_artifact = _artifact(remaining["remaining_work_id"], "r1", remaining)
+            await self.write(("RemainingWork", remaining), artifacts=[self.remaining_artifact])
+        return summary
+
+    async def end_notice(self, outcome: str, summary: str) -> None:
+        status = ("pass" if outcome == "complete" else "needs_spec" if self.questions else
+                  "remaining_work" if outcome == "return_to_director" else "fail")
+        rows = self.assessment["criterion_outcomes"] if self.assessment else []
+        await self.notice("workflow", status=status, summary=summary, commit=self.head[:7],
+                          checks_passed=sum(row["exit_code"] == 0 for row in self.checks), checks_total=len(self.checks),
+                          ac_met=sum(row["outcome"] == "satisfied" for row in rows),
+                          ac_total=len(self.spec["acceptance_criteria"]), findings=len(self.findings), questions=len(self.questions))
+
+
+class _Segment:
+    def __init__(self, run: _Run, graph_id: str, segment: dict, progress: work.Progress):
+        self.run, self.graph_id, self.graph, self.progress = run, graph_id, segment["graph_spec"], progress
+        self.base = run.head
+        self.nodes = {row["node_id"]: row for row in segment["nodes"]}
+        self.edges = segment["edges"]
+        self.assignments = {row["node_id"]: row for row in segment["assignments"]}
+        self.implement_nodes = [row for row in segment["nodes"] if row.get("handler_id") == "productforge.implement"]
+        self.reviewed = {edge["target_node_id"]: edge["source_node_id"] for edge in self.edges
+                         if self.nodes[edge["target_node_id"]].get("handler_id") == "productforge.review"
+                         and edge["condition"] == "success"}
+        self.implementations: dict[str, dict] = {}
+        self.reviews: dict[str, dict] = {}
+        self.approved: dict[str, dict] = {}
+        self.started: set[str] = set()
+        self.waiting: dict[str, datetime] = {}
+        self.running: dict[str, tuple] = {}
+        self.evidence: list[dict] = []
+        self.stop: Exception | None = None
+
+    async def assignment(self, nid: str) -> dict | None:
+        assignment = self.assignments.get(nid)
+        if assignment is None:
+            return None
+        executor = assignment["executor_id"]
+        keys = ("role_id", "role_version", "role_digest", "capability_id", "capability_version", "capability_digest")
+        candidates = {row["executor_id"]: row for row in self.run.definition["candidate_executors"]
+                      if all(assignment[key] == row[key] for key in keys)}
+        allowed = [executor] if nid in self.started else [executor, *sorted(candidates.keys() - {executor})]
+        usage, evidence = await self.run.observe(allowed)
+        action, value = _decision(usage, executor, allowed)
+        if action == "wait":
+            self.waiting[nid] = workflow.now() + timedelta(seconds=_delay(value))
+            return None
+        if action == "unknown":
+            raise _TechnicalStop(f"No usable usage decision for {nid}")
+        if action == "reroute":
+            generation = assignment["assignment_generation"] + 1
+            assignment = records.graph_assignment(
+                self.run.pins, self.run.spec, candidates[value], graph_id=self.graph["graph_id"],
+                graph_revision=self.graph["graph_revision"], node_id=nid, work_run_id=self.run.run_id,
+                selection_authority="limit_reroute", assignment_generation=generation, selection_evidence_reference=evidence,
+            )
+            await self.run.write(("GraphAssignment", assignment))
+            self.progress = self.progress.with_assignment_generation(nid, generation, selection_evidence_reference=evidence)
+            self.assignments[nid] = assignment
+        return assignment
+
+    def dependencies(self, node_id: str) -> dict[str, str]:
+        ancestors: set[str] = set()
+        todo = [node_id]
+        while todo:
+            target = todo.pop()
+            for edge in self.edges:
+                src = edge["source_node_id"]
+                if edge["target_node_id"] == target and "max_traversals" not in edge and src not in ancestors:
+                    ancestors.add(src)
+                    todo.append(src)
+        return {row["implementation"]["branch"]: row["implementation"]["branch_head"]
+                for nid, row in self.approved.items() if nid in ancestors}
+
+    async def launch(self, nid: str) -> None:
+        node = self.nodes[nid]
+        if "handler_id" not in node:
+            self.progress = work.advance(work.dispatch(self.progress, nid), nid, "success")
+            return
+        if nid in self.assignments:
+            self.run.require_profile_budget()
+        assignment = await self.assignment(nid)
+        if nid in self.waiting:
+            return
+        generation = assignment["assignment_generation"] if assignment else None
+        handler = node["handler_id"].removeprefix("productforge.")
+        effect_id = _id(f"{self.graph_id}.{nid}.n{self.progress.steps + 1}")
+        run = self.run
+        inputs = dict(work_id=run.params.work_id, work_spec_revision=run.params.work_spec_revision, segment=run.segment,
+                      project=run.admitted["project"], target=run.admitted["target"], context=run.admitted["context"],
+                      node=node, assignment=assignment, effect_id=effect_id, base_commit=self.base, integration_head=run.head)
+        if assignment:
+            inputs["executor_ref"] = run.definition["executor_refs"][assignment["executor_id"]]
+        if handler == "implement":
+            inputs.update(dependencies=self.dependencies(nid), rework=self.implementations.get(nid),
+                          rework_findings=self.reviews.get(nid, {}).get("findings", []))
+        elif handler == "review":
+            iid = self.reviewed[nid]
+            inputs.update(reviewed_node=self.nodes[iid], implementation=self.implementations[iid])
+        elif handler == "integrate":
+            if len(self.approved) != len(self.implement_nodes):
+                raise _TechnicalStop("Integration barrier has unreviewed implementations")
+            # A known partial merge may be followed by a graph-level retry using the new exact head.
+            inputs.update(approved=list(self.approved.values()), base_commit=run.head)
+        elif handler == "check":
+            inputs["implement_nodes"] = self.implement_nodes
+        intent, task = await run.start_effect("execute_work_node", inputs, effect_id, graph_id=self.graph_id,
+                                              generation=generation or 1, profile=assignment is not None)
+        self.progress = work.dispatch(self.progress, nid)
+        self.running[nid] = (intent, task, generation, handler)
+        self.started.add(nid)
+
+    @staticmethod
+    def _success(handler: str, result: dict) -> bool:
+        if result.get("needs_spec"):
+            return False
+        if handler == "implement":
+            return not (result.get("failed") or result["scope_violations"] or result["commit_violations"])
+        if handler == "review":
+            return result["verdict"] == "pass"
+        if handler == "integrate":
+            return result["integrate_ok"]
+        return result["checks_passed"]
+
+    async def settle(self, nid: str) -> None:
+        intent, task, generation, handler = self.running.pop(nid)
+        try:
+            result, receipt, ref = await self.run.settle(intent, task, lambda row: self._success(handler, row))
+        except ActivityError:
+            if intent["effect_id"] not in self.run.unresolved:
+                self.run.unresolved.append(intent["effect_id"])
+            if handler == "integrate":
+                self.run.head = ""
+            self.stop = _TechnicalStop(f"Could not persist effect receipt {intent['effect_id']}")
+            return
+        self.evidence.append({"node_id": nid, "handler": handler, "receipt": receipt, "result_reference": ref})
+        if result is None:
+            if handler == "integrate":
+                self.run.head = ""  # the integration effect may have changed it
+            self.stop = _TechnicalStop(f"Effect {intent['effect_id']} did not settle")
+            return  # Keep the invocation active in the checkpoint for reconciliation.
+        success = self._success(handler, result)
+        self.progress = work.advance(self.progress, nid, "success" if success else "failure", assignment_generation=generation)
+        if handler == "implement" and success:
+            self.implementations[nid] = result
+        elif handler == "review":
+            iid = self.reviewed[nid]
+            self.reviews[iid] = result
+            if success:
+                self.approved[iid] = {"implementation": self.implementations[iid], "review": result}
+        elif handler == "integrate":
+            self.run.head = result["integration_head"]
+        elif handler == "check":
+            self.run.checks = result["checks"]
+        findings = result.get("findings", [])
+        if findings:
+            self.run.findings.extend(findings)
+        needs_spec = result.get("needs_spec", False)
+        if needs_spec:
+            self.run.questions.extend(result["questions"])
+            if not isinstance(self.stop, _TechnicalStop):
+                self.stop = _DirectorStop(result["summary"])
+        node, step = _STAGE[handler]
+        await self.run.notice(node, key=f"{node}:{intent['effect_id']}", step=step, task=nid,
+                              status="needs_spec" if needs_spec else "pass" if success else "fail",
+                              summary=result.get("summary", ""), tasks_done=len(self.implementations),
+                              tasks_total=len(self.implement_nodes), findings=len(findings),
+                              checks_passed=sum(row["exit_code"] == 0 for row in self.run.checks),
+                              checks_total=len(self.run.checks), conflicts=result.get("integrate_conflicts", 0))
+
+    async def execute(self) -> tuple[dict, list[dict]]:
+        while True:
+            # Settle completed siblings first; never launch after a known terminal effect.
+            completed = sorted(nid for nid, (_, task, _, _) in self.running.items() if task.done())
+            if completed:
+                for nid in completed:
+                    await self.settle(nid)
+                continue
+            if not self.stop:
+                ready = [nid for nid in self.progress.ready_node_ids
+                         if nid not in self.waiting or self.waiting[nid] <= workflow.now()]
+                if ready:
+                    nid = ready[0]  # OperationKit FIFO with stable edge-ID ties
+                    self.waiting.pop(nid, None)
+                    try:
+                        await self.launch(nid)
+                    except (_DirectorStop, _TechnicalStop) as error:
+                        self.stop = error
+                    except ActivityError as error:
+                        self.stop = _TechnicalStop(f"Could not dispatch {nid}: {error}")
+                    continue
+            resets = [self.waiting[nid] for nid in self.progress.ready_node_ids if nid in self.waiting] if not self.stop else []
+            delay = _delay(min(resets)) if resets else None
+            if self.running:
+                await workflow.wait([self.running[nid][1] for nid in sorted(self.running)], timeout=delay,
+                                    return_when=asyncio.FIRST_COMPLETED)
+            elif delay is not None:
+                await workflow.sleep(delay)
+            else:
+                break
+        snapshot = self.progress.to_record()
+        has_unknown = bool(self.run.unresolved)
+        completed = self.stop is None and self.progress.status == "completed" and not self.progress.unrepaired_failed_node_ids
+        state = "unknown" if has_unknown else "completed" if completed else "failed"
+        journal = _artifact(f"{self.graph_id}.progress", "r1", {"progress": snapshot, "effects": self.evidence,
+                                                                "usage_references": self.run.usage_refs})
+        checkpoint = records.graph_checkpoint(
+            self.run.pins, self.graph, run_id=self.graph_id, state=state, checkpoint_revision=1,
+            node_state=journal["content"], edge_state=snapshot["traversals"], attempt_state=snapshot["attempts"],
+            assignment_generation=max(snapshot["assignment_generations"].values(), default=1),
+            lock_digest=self.run.binding["reference"]["content_digest"], policy_revision=str(self.run.definition["registry_version"]),
+            completed_node_ids=snapshot["completed_node_ids"], active_node_ids=snapshot["active_node_ids"],
+            effect_state="unknown" if has_unknown else "reconciled" if self.evidence else "not_applicable",
+        )
+        await self.run.write(("GraphCheckpoint", checkpoint), artifacts=[journal])
+        if self.stop:
+            raise self.stop
+        return checkpoint, self.evidence
+
+
+@workflow.defn
+class WorkRunWorkflow:
+    @workflow.run
+    async def run(self, params: WorkRunInput) -> dict:
+        result = dict(work_id=params.work_id, outcome="failed", segments=0, integration_head="", assessment_ref=None,
+                      questions=[], summary="승인 기록을 확인하지 못했습니다.")
+        try:
+            admitted = await workflow.execute_activity("load_work_admission", params, **_READ_WRITE)
+            run = _Run(params, admitted)
+            await run.save_run("admitted")  # immutable binding fences a second workflow for this WorkSpec
+        except ActivityError:
+            workflow.logger.warning("Could not bind WorkRun", exc_info=True)
+            return result
+        try:
+            predecessor_results = []
+            if run.spec.get("after_work_ids"):
+                while True:
+                    observed = await workflow.execute_activity("work_predecessors", run.spec, **_READ_WRITE)
+                    if observed["action"] == "return_to_director":
+                        raise _DirectorStop("선행 작업이 완료될 수 없어 디렉터에게 반환합니다.")
+                    if observed["action"] == "ready":
+                        predecessor_results = observed["results"]
+                        break
+                    await workflow.sleep(timedelta(minutes=1))
+            await run.save_run("running")
+            outcome, summary = await run.segments(predecessor_results)
+        except _DirectorStop as error:
+            outcome, summary = "return_to_director", str(error)
+        except (ActivityError, _TechnicalStop) as error:
+            workflow.logger.warning("WorkRun stopped: %s", error)
+            outcome, summary = "failed", "실행 오류로 빌드를 완료하지 못했습니다."
+        result.update(outcome=outcome, segments=len(run.graph_ids), integration_head=run.head,
+                      assessment_ref=run.assessment_ref, questions=run.questions, summary=summary)
+        work_result = _artifact(f"{run.run_id}.result", run.head, {"integration_head": run.head}) if outcome == "complete" else None
+        try:
+            await run.save_run({"complete": "completed", "return_to_director": "blocked", "failed": "failed"}[outcome],
+                               result=work_result)
+        except ActivityError:
+            outcome, summary = "failed", "최종 작업 기록을 저장하지 못했습니다."
+            result.update(outcome=outcome, summary=summary)
+        await run.end_notice(outcome, summary)
+        return result

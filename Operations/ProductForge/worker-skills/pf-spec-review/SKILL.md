@@ -7,8 +7,8 @@ description: Independently review one feature specification in full or diff mode
 Read only your feature's files under `work/` (`index.md`, `requirements.md`, and
 `details/<name>.md` in layered; `work/<fid>.md` in legacy/split) and supplied
 context (`ctx/contracts.md`, plus `ctx/contracts/*.md` when present in layered,
-ontology, REQ band, mapped ADRs/questions and listed findings). Write only the
-result. Do not run Git or edit the spec. Follow the mode named by the prompt:
+ontology, REQ band, mapped ADRs/questions and listed findings). This is a
+read-only review; do not run Git. Follow the mode named by the prompt:
 
 - **Full:** judge the whole file against the shared inputs and intended
   behavior. Confirm every listed issue at its cited location.
@@ -38,8 +38,7 @@ errors) are unchanged.
 readability) never causes failure by itself. For actionable findings give the
 REQ/AC, evidence locations (a list of `path:line` strings), expected behavior
 and, when possible, replacement wording. Optional `kind`: `unresolved`, `regression`,
-`preexisting_high` or `gate`. If a decision truly blocks review, return
-`needs_human` with a blocking question instead of inventing a decision.
+`preexisting_high` or `gate`. Use `needs_human` for blocking questions.
 
 Ground any current-behavior claim in supplied pinned evidence only. Report
 used repo-relative paths in `sources` and missing paths in `evidence_requests`;

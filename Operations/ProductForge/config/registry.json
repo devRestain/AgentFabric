@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "teams": {
+    "build": {
+      "manager_role": "build_manager",
+      "candidate_roles": ["build_implement", "build_integrate", "build_review"],
+      "evaluator_role": "build_eval",
+      "max_parallel_branches": 4,
+      "method": {"method_id": "build", "method_version": 1},
+      "continuation": {"max_segments": 3, "max_repeated_gaps": 2}
+    }
+  }
+}

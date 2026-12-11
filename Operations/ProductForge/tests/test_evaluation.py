@@ -14,7 +14,7 @@ from temporalio.converter import DataConverter
 
 from productforge import evaluation
 from productforge.config import run_dir
-from productforge.evaluation import EvalInput, evaluate_acceptance, run_evaluation
+from productforge.evaluation import EvalInput, run_evaluation
 
 
 @pytest.fixture(autouse=True)
@@ -172,12 +172,11 @@ async def test_empty_input_has_no_evidence_or_judgment(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_temporal_input_roundtrip_and_activity_collects_evidence(tmp_path, monkeypatch):
-    monkeypatch.setattr(evaluation, "run_dir", lambda wf, root=None: run_dir(wf, root=tmp_path))
+async def test_temporal_input_roundtrip_and_command_evidence(tmp_path):
     converter = DataConverter.default
     encoded = await converter.encode([params(tmp_path)])
     decoded, = await converter.decode(encoded, [EvalInput])
-    output = await evaluate_acceptance(decoded)
+    output = await run_evaluation(decoded, root=tmp_path)
     result, = output["results"]
     assert result["status"] == "pending_review"
     assert result["exit_code"] == 0

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from productforge import hc_client
-from productforge.graph import NODE_ACTIVITY_METADATA
+from productforge.graph import SPEC_NODE_ACTIVITY_METADATA
 from productforge.hc_client import (
     HC_WAIT_TIMEOUT_SECS,
     HcClient,
@@ -227,7 +227,7 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
     assert fake_hc.sent == []
     assert fake_hc.wait_timeouts == [20, 20, 20]
     assert HC_WAIT_TIMEOUT_SECS == 20
-    assert NODE_ACTIVITY_METADATA["heartbeat_timeout"] == timedelta(seconds=35)
+    assert SPEC_NODE_ACTIVITY_METADATA["heartbeat_timeout"] == timedelta(seconds=35)
     assert len(heartbeats) >= 7
     assert fake_hc.killed == [pane]
     assert fake_hc.removed == [pane]

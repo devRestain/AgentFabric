@@ -133,9 +133,9 @@
       "executors": [
         "antigravity:neon:xhigh"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-author"
         ],
         "deny": [
@@ -153,9 +153,9 @@
       "executors": [
         "pi:gpt-6.2-sol:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-issues"
         ],
         "deny": [
@@ -173,9 +173,9 @@
       "executors": [
         "claude:sonnet-5.5:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-review"
         ],
         "deny": [
@@ -193,9 +193,9 @@
       "executors": [
         "claude:opus-5.5:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-macro-review"
         ],
         "deny": [
@@ -208,99 +208,55 @@
         ]
       }
     },
-    "build_light": {
-      "description": "Implements a small, well-bounded task of a build segment.",
-      "dispatch": true,
+    "build_implement": {
+      "description": "Implements one build task in its task worktree.",
       "executors": [
-        "antigravity:hydrogen:high"
-      ],
-      "skills": {
-        "use": [
-          "pf-worker",
-          "pf-build-implement"
-        ],
-        "deny": [
-          "@manager",
-          "@repository",
-          "pf-build-review",
-          "pf-spec-*"
-        ]
-      }
-    },
-    "build_standard": {
-      "description": "Implements an ordinary build task; also resolves integration merge conflicts.",
-      "dispatch": true,
-      "executors": [
+        "antigravity:hydrogen:high",
         "antigravity:neon:medium",
-        "pi:gpt-6.2-sol:high"
-      ],
-      "skills": {
-        "use": [
-          "pf-worker",
-          "pf-build-implement"
-        ],
-        "deny": [
-          "@manager",
-          "@repository",
-          "pf-build-review",
-          "pf-spec-*"
-        ]
-      }
-    },
-    "build_complex": {
-      "description": "Implements a hard build task (design-heavy, cross-cutting or risky).",
-      "dispatch": true,
-      "executors": [
+        "pi:gpt-6.2-sol:high",
         "antigravity:neon:xhigh",
         "pi:gpt-6.2-sol:xhigh"
       ],
+      "souls": ["souls/worker.md", "souls/build-implementer.md"],
       "skills": {
-        "use": [
-          "pf-worker",
-          "pf-build-implement"
-        ],
-        "deny": [
-          "@manager",
-          "@repository",
-          "pf-build-review",
-          "pf-spec-*"
-        ]
+        "use": ["pf-build-implement"],
+        "deny": ["@manager", "@repository", "pf-build-review", "pf-spec-*"]
       }
     },
-    "build_review_light": {
-      "description": "Reviews one light or standard task's diff, and judges acceptance criteria from collected evidence.",
-      "executors": [
-        "claude:sonnet-5.5:high"
-      ],
+    "build_manager": {
+      "description": "Composes one build graph as data without executing it.",
+      "executors": ["pi:gpt-6.2-sol:high"],
+      "souls": ["souls/worker.md", "souls/build-manager.md"],
       "skills": {
-        "use": [
-          "pf-worker",
-          "pf-build-review"
-        ],
-        "deny": [
-          "@manager",
-          "@repository",
-          "pf-build-implement",
-          "pf-spec-*"
-        ]
+        "use": [],
+        "deny": ["@manager", "@repository", "pf-*"]
       }
     },
-    "build_review_complex": {
-      "description": "Reviews one complex task's diff, and the integrated diff of a multi-task segment.",
-      "executors": [
-        "claude:opus-5.5:high"
-      ],
+    "build_integrate": {
+      "description": "Resolves conflicts in a merge already started by the integration handler.",
+      "executors": ["pi:gpt-6.2-sol:high"],
+      "souls": ["souls/worker.md", "souls/build-integrator.md"],
       "skills": {
-        "use": [
-          "pf-worker",
-          "pf-build-review"
-        ],
-        "deny": [
-          "@manager",
-          "@repository",
-          "pf-build-implement",
-          "pf-spec-*"
-        ]
+        "use": ["pf-build-implement"],
+        "deny": ["@manager", "@repository", "pf-build-review", "pf-spec-*"]
+      }
+    },
+    "build_review": {
+      "description": "Reviews one task diff with high effort for light or standard tasks and xhigh effort for complex tasks.",
+      "executors": ["claude:sonnet-5.5:high", "claude:sonnet-5.5:xhigh"],
+      "souls": ["souls/worker.md", "souls/build-reviewer.md"],
+      "skills": {
+        "use": ["pf-build-review"],
+        "deny": ["@manager", "@repository", "pf-build-implement", "pf-spec-*"]
+      }
+    },
+    "build_eval": {
+      "description": "Independently judges acceptance evidence and reviews the integrated diff outside the graph.",
+      "executors": ["claude:opus-5.5:high"],
+      "souls": ["souls/worker.md", "souls/build-evaluator.md"],
+      "skills": {
+        "use": [],
+        "deny": ["@manager", "@repository", "pf-*"]
       }
     },
     "system1": {

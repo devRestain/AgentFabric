@@ -1,0 +1,441 @@
+"""Admit an immutable ProductForge BUILD WorkSpec, or inspect its local receipt."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from copy import deepcopy
+from datetime import UTC, datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from typing import Any
+
+import jsonschema
+from operationkit import core, work
+from operationkit.canonical import canonical, sha256
+from productforge import config, registry
+from productforge.acceptance import load_spec_files, parse_acceptance
+from productforge.source_pin import _git
+
+_OWNER = "productforge"
+_SPECS_REMOTE = "devRestain/SpecHub"
+_HUMAN_REVIEWER = "devRestain"
+_SHA = re.compile(r"[0-9a-fA-F]{40}")
+_SPEC_REF = re.compile(r"Specs@([0-9a-fA-F]{40})")
+_AC_ID = re.compile(r"ac-([1-9][0-9]*)-([1-9][0-9]*)")
+_REVISION = 1
+_TARGET_FIELDS = {"kind", "repo", "integration_worktree", "integration_branch", "task_branch_prefix", "worktree_root"}
+MAX_BUILD_TASKS = 12
+Gh = Callable[..., Any]
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+def _read(path: Path) -> Any:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"expected a regular file: {path}")
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+
+
+def constraints(value: str | None) -> dict:
+    """Decode constraints such as '{"change_level":"none","max_tasks":1}' as bounded data."""
+    if value is None:
+        return {}
+    try:
+        data = json.loads(value, object_pairs_hook=_unique_object)
+    except ValueError as error:
+        raise ValueError("constraints must encode a JSON object") from error
+    if (not isinstance(data, dict) or data.keys() - {"change_level", "max_tasks"}
+            or data.get("change_level") not in ("none", "detail", "outline", "new")):
+        raise ValueError("constraints require change_level (none/detail/outline/new) and allow only max_tasks besides it")
+    if "max_tasks" in data and (type(data["max_tasks"]) is not int or not 1 <= data["max_tasks"] <= MAX_BUILD_TASKS):
+        raise ValueError(f"constraints.max_tasks must be between 1 and {MAX_BUILD_TASKS}")
+    return data
+
+
+def team_snapshot(reg: registry.Registry) -> tuple[dict, str]:
+    """Snapshot the build Team and compute its local canonical digest for rechecking."""
+    if "build" not in reg.teams:
+        raise ValueError("unknown Team 'build'")
+    entry = reg.teams["build"]
+    names = (entry["manager_role"], *entry["candidate_roles"], entry["evaluator_role"])
+    snapshot = {
+        "registry_version": reg.version,
+        "team": deepcopy(entry),
+        "roles": {name: deepcopy(reg.executors.role_entries[name]) for name in names},
+        "model_guide_digest": core.prefixed(sha256((reg.executors.op_root / "config/model-guide.md").read_bytes())),
+    }
+    return snapshot, core.core_digest(snapshot)
+
+
+def _gh(*args: str) -> Any:
+    result = subprocess.run(["gh", "api", "--hostname", "github.com", *args], stdin=subprocess.DEVNULL,
+                            capture_output=True, check=False,
+                            env={**os.environ, "GH_PROMPT_DISABLED": "1"}, timeout=60)
+    if result.returncode:
+        raise ValueError(f"gh could not verify Specs approval (exit {result.returncode})")
+    return json.loads(result.stdout)
+
+
+def _pages(payload: Any) -> list[dict]:
+    if not isinstance(payload, list) or any(not isinstance(page, list) for page in payload):
+        raise ValueError("gh returned invalid paginated Specs PR data")
+    rows = [entry for page in payload for entry in page]
+    if any(not isinstance(entry, dict) for entry in rows):
+        raise ValueError("gh returned invalid Specs PR entries")
+    return rows
+
+
+def _git_text(repo: Path, *args: str) -> str:
+    return _git(repo, "--no-replace-objects", *args, check=True).stdout.decode("utf-8").strip()
+
+
+def _git_root(path: Path) -> Path:
+    if Path(_git_text(path, "rev-parse", "--show-toplevel")).resolve() != path:
+        raise ValueError(f"expected a Git checkout root: {path}")
+    return Path(_git_text(path, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+
+
+def _ancestor(repo: Path, older: str, newer: str) -> bool:
+    return _git(repo, "--no-replace-objects", "merge-base", "--is-ancestor", older, newer).returncode == 0
+
+
+def _merged_approval(specs: Path, project: str, pin: str, gh: Gh) -> dict:
+    # Exact project ref in the owner repository, including historical PRs.
+    api = f"repos/{_SPECS_REMOTE}/pulls"
+    listing = _pages(gh("--paginate", "--slurp", "-X", "GET", api, "-f", "state=closed",
+                        "-f", "base=main", "-f", f"head={_HUMAN_REVIEWER}:{project}", "-F", "per_page=100"))
+    merged = []
+    for item in listing:
+        head = item.get("head")
+        if not isinstance(head, dict):
+            raise ValueError("gh returned an invalid Specs PR head")
+        if head.get("sha") != pin:
+            continue
+        number = item.get("number")
+        if type(number) is not int or number < 1:
+            raise ValueError("gh returned an invalid Specs PR number")
+        pr = gh(f"{api}/{number}")
+        if not isinstance(pr, dict) or pr.get("number") != number:
+            raise ValueError("gh returned an invalid Specs PR")
+        if pr.get("merged") is True:
+            merged.append(pr)
+    if len(merged) != 1:
+        raise ValueError("Specs pin must be the exact merged head of one project PR")
+    pr = merged[0]
+    head, base = pr.get("head"), pr.get("base")
+    if (pr.get("draft") is not False or pr.get("state") != "closed"
+            or not isinstance(head, dict) or not isinstance(base, dict)
+            or head.get("ref") != project or head.get("sha") != pin or base.get("ref") != "main"
+            or any(not isinstance(side.get("repo"), dict) or
+                   str(side["repo"].get("full_name", "")).casefold() != _SPECS_REMOTE.casefold()
+                   for side in (head, base))):
+        raise ValueError("Specs PR must be a non-draft merge of the pinned project head into Specs main")
+    merge = pr.get("merge_commit_sha")
+    if not isinstance(merge, str) or not _SHA.fullmatch(merge):
+        raise ValueError("Specs PR must have a merge commit")
+    parents = _git_text(specs, "rev-list", "--parents", "-n", "1", merge, "--").split()
+    if (len(parents) != 3 or not _ancestor(specs, pin, merge)
+            or not _ancestor(specs, merge, "refs/heads/main")):
+        raise ValueError("Specs merge commit must contain the pin and be on local Specs main")
+
+    def timestamp(value: Any) -> datetime:
+        if not isinstance(value, str) or not value.endswith("Z"):
+            raise ValueError("gh returned an invalid Specs PR timestamp")
+        return datetime.fromisoformat(value)
+
+    merged_at = timestamp(pr.get("merged_at"))
+    reviews = _pages(gh("--paginate", "--slurp", f"{api}/{pr['number']}/reviews"))
+    decisions = []
+    for review in reviews:
+        user = review.get("user")
+        if (not isinstance(user, dict) or user.get("type") != "User"
+                or str(user.get("login", "")).casefold() != _HUMAN_REVIEWER.casefold()):
+            continue
+        if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            at, review_id = timestamp(review.get("submitted_at")), review.get("id")
+            if type(review_id) is not int or review_id < 1:
+                raise ValueError("gh returned an invalid Specs review ID")
+            if at <= merged_at:
+                decisions.append((at, review_id, review))
+    if not decisions:
+        raise ValueError("Specs PR lacks a human approval at the pinned head")
+    review = max(decisions, key=lambda decision: decision[:2])[2]
+    if review["state"] != "APPROVED" or review.get("commit_id") != pin:
+        raise ValueError("Specs PR lacks a current human approval at the pinned head")
+    return {"repository": _SPECS_REMOTE, "number": pr["number"], "merge_commit": merge,
+            "review_id": review["id"], "reviewer": review["user"]["login"]}
+
+
+def _absolute(value: Any, field: str) -> Path:
+    if not isinstance(value, str) or not Path(value).is_absolute() or any(ord(ch) < 32 for ch in value):
+        raise ValueError(f"{field} must be an absolute local path")
+    path = Path(value).resolve()
+    if not path.is_dir():
+        raise ValueError(f"{field} is not a directory: {path}")
+    return path
+
+
+def _target(target: dict, pin: dict, project: str, root: Path, specs_common: Path) -> dict:
+    if not isinstance(target, dict) or target.keys() != _TARGET_FIELDS or target["kind"] not in ("agentfabric", "external"):
+        raise ValueError("target checkout requires kind (agentfabric/external), repo and prepared integration settings")
+    repo = _absolute(target["repo"], "target.repo")
+    if repo != _absolute(pin["repo"], "target pin repo"):
+        raise ValueError("target repo does not match the draft's target pin")
+    checkout = _absolute(target["integration_worktree"], "target.integration_worktree")
+    worktrees = _absolute(target["worktree_root"], "target.worktree_root")
+    if not checkout.is_relative_to(worktrees) or checkout == worktrees:
+        raise ValueError("integration worktree must be under worktree_root")
+    common = _git_root(repo)
+    if common != _git_root(checkout) or common == specs_common:
+        raise ValueError("integration worktree must belong to the pinned target repo, not Specs")
+    kind, branch, prefix = target["kind"], target["integration_branch"], target["task_branch_prefix"]
+    if not isinstance(branch, str) or not branch or prefix != f"wt/{branch}/":
+        raise ValueError("target requires an integration branch and matching wt/<branch>/ task prefix")
+    if kind == "agentfabric":
+        if common != _git_root(root) or not re.fullmatch(r"Operations/[a-zA-Z][a-zA-Z0-9_-]*", branch):
+            raise ValueError("AgentFabric target must be a prepared Operation worktree of this repository")
+    elif branch != f"pf/{project}" or ((root / ".git").exists() and common == _git_root(root)):
+        raise ValueError("external target must use its prepared pf/<project> integration branch")
+    if _git_text(checkout, "symbolic-ref", "HEAD") != f"refs/heads/{branch}":
+        raise ValueError("integration worktree is not on its declared branch")
+    base = pin["commit"].lower()
+    if (_git_text(checkout, "cat-file", "-t", base) != "commit"
+            or not _ancestor(checkout, base, f"refs/heads/{branch}")):
+        raise ValueError("target base must be a commit on the integration branch")
+    return dict(target, repo=str(repo), integration_worktree=str(checkout), worktree_root=str(worktrees))
+
+
+def _pins(draft: dict) -> tuple[dict, dict, str]:
+    refs = draft.get("input_references", [])
+    specs = [ref for ref in refs if ref.get("kind") == "specs"]
+    targets = [ref for ref in refs if ref.get("kind") == "target"]
+    if len(specs) != 1 or len(targets) != 1:
+        raise ValueError("input_references must include exactly one Specs pin and one target base pin")
+    spec, target = specs[0], targets[0]
+    if spec.keys() != {"kind", "ref"} or not isinstance(spec["ref"], str) or not (match := _SPEC_REF.fullmatch(spec["ref"])):
+        raise ValueError("Specs pin must be {kind: specs, ref: Specs@<40-hex commit>}")
+    if (target.keys() != {"kind", "repo", "commit"} or not isinstance(target["repo"], str)
+            or not isinstance(target["commit"], str) or not _SHA.fullmatch(target["commit"])):
+        raise ValueError("target base pin must be {kind: target, repo, commit: <40-hex commit>}")
+    return spec, target, match[1].lower()
+
+
+def _artifact_reference(pin: dict, project: str, commit: str) -> dict:
+    payload = canonical(pin)
+    return {"artifact_id": core.core_id(f"{_OWNER}.{pin['kind']}.{project}", "pf-artifact"),
+            "source_revision": commit, "owner_operation_id": _OWNER, "media_type": "application/json",
+            "content_digest": core.prefixed(sha256(payload)), "size_bytes": len(payload),
+            "classification": "internal", "availability": "unavailable"}
+
+
+def _criteria(draft: dict, specs: Path, project: str, sha: str) -> None:
+    # The existing parser's Git reader uses normal object resolution. Refuse
+    # local replacements rather than let a mutable replacement supply AC text.
+    if _git_text(specs, "for-each-ref", "refs/replace"):
+        raise ValueError("Specs checkout must not use Git replacement objects")
+    criteria = parse_acceptance(load_spec_files(specs, sha, project))
+    seen = set()
+    for item in draft["acceptance_criteria"]:
+        cid = item["criterion_id"]
+        ac = cid.upper()
+        if not _AC_ID.fullmatch(cid) or ac not in criteria or cid in seen:
+            raise ValueError(f"acceptance criterion {cid!r} must cite one distinct AC at the Specs pin")
+        if item["description"] != f"{ac}: {criteria[ac]['text']}":
+            raise ValueError(f"acceptance criterion {cid!r} must match the exact pinned AC text and prefix")
+        seen.add(cid)
+
+
+def _sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _publish(directory: Path, records: dict[str, dict]) -> None:
+    # The caller holds the allocation lock. Publish the whole Work directory
+    # at once, so no reader can see a proper revision with only some files.
+    with TemporaryDirectory(prefix=".admission-", dir=directory.parent) as staging:
+        pending = Path(staging) / directory.name
+        revision = pending / f"r{_REVISION}"
+        revision.mkdir(parents=True, mode=0o700)
+        for name, record in records.items():
+            with (revision / f"{name}.json").open("xb") as file:
+                file.write(canonical(record))
+                file.flush()
+                os.fsync(file.fileno())
+        _sync_directory(revision)
+        _sync_directory(pending)
+        if os.path.lexists(directory):
+            raise ValueError(f"refusing to overwrite existing Work {directory.name}")
+        pending.rename(directory)
+        try:
+            _sync_directory(directory.parent)
+        except OSError as error:
+            raise ValueError(f"Work {directory.name} was published but its durability is unconfirmed; use show before retrying") from error
+
+
+def admit(draft: dict, project: str, *, target: dict, work_id: str | None = None,
+          root: Path | None = None, gh: Gh = _gh) -> dict:
+    """Validate a Director draft and publish revision 1; no Git mutations.
+
+    Inject ``gh`` as an adapter receiving ``gh api`` arguments and returning
+    decoded JSON. Checkout paths and shorthand input pins stay in the receipt's
+    local resolution, not in the Core WorkSpec.
+    """
+    project = config.validate_project_id(project)
+    base = config.repo_root() if root is None else Path(root).resolve()
+    config.work_dir(f"pf.{project}.b1", base)  # also checks the derived ID length
+    if work_id is not None:
+        directory = config.work_dir(work_id, base)
+        if not work_id.startswith(f"pf.{project}.b"):
+            raise ValueError("work_id does not belong to the supplied project")
+        if os.path.lexists(directory):
+            raise ValueError(f"refusing to overwrite existing Work {work_id}")
+    errors = work.validate_draft(draft, work_id=work_id)
+    if errors:
+        raise ValueError("invalid draft: " + "; ".join(errors))
+    if (draft["target_kind"], draft["target_name"]) != ("team", "build"):
+        raise ValueError("ProductForge BUILD admits only target team/build")
+    constraints(draft.get("constraints"))
+    op_root = base / "Operations/ProductForge"
+    team, team_digest = team_snapshot(registry.load_registry(op_root=op_root))
+    method = {"owner_operation_id": _OWNER, "method_id": team["team"]["method"]["method_id"],
+              "method_version": core.semver(team["team"]["method"]["method_version"])}
+    if draft.get("method_contract_ref", method) != method:
+        raise ValueError("method_contract_ref does not match the build Team method")
+    policy = draft.get("continuation_policy")
+    limits = team["team"]["continuation"]
+    if policy is not None and (policy["max_segments"] > limits["max_segments"]
+                               or policy["max_repeated_gap_assessments"] > limits["max_repeated_gaps"]):
+        raise ValueError("continuation_policy may not exceed build Team limits")
+
+    spec_pin, target_pin, sha = _pins(draft)
+    specs = (base / "Vaults/Specs").resolve()
+    checkout = _target(target, target_pin, project, base, _git_root(specs))
+    _criteria(draft, specs, project, sha)
+    contract = core.load_adopted_core(base / "Core", op_root / "config/core-adoption.json")
+    schema = contract.schema("WorkSpec")
+    try:
+        pins = contract.pins("work")
+    except core.AdoptionError:
+        # W3-A does not declare adoption yet. This metadata comes from the
+        # live catalog, generated into the manifest-verified WorkSpec schema.
+        pins = dict(contract.pins("kernel"), schema_version=schema["x-agentfabric-contract"]["profile_version"])
+    content = dict(draft, input_references=[
+        _artifact_reference(ref, project, sha if ref is spec_pin else target_pin["commit"].lower())
+        if ref is spec_pin or ref is target_pin else ref for ref in draft["input_references"]
+    ])
+    approval = _merged_approval(specs, project, sha, gh)
+    resolution = {"project": project, "team": team, "team_digest": team_digest, "target": checkout,
+                  "specs_repo": str(specs), "input_pins": {"specs": spec_pin, "target": target_pin},
+                  "specs_approval": approval}
+
+    parent = config.work_root(base)
+    if parent.resolve() != parent:
+        raise ValueError("Work State path must not traverse symlinks")
+    parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(parent / ".admission.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if work_id is None:
+            n = 1
+            while os.path.lexists(config.work_dir(f"pf.{project}.b{n}", base)):
+                n += 1
+            work_id = f"pf.{project}.b{n}"
+        directory = config.work_dir(work_id, base)
+        if os.path.lexists(directory):
+            raise ValueError(f"refusing to overwrite existing Work {work_id}")
+        spec = work.admit_draft(content, work_id=work_id, work_spec_revision=_REVISION, owner_operation_id=_OWNER,
+                               admission_receipt_id=core.core_id(f"{work_id}.r{_REVISION}.admission", "pf-admission"), pins=pins)
+        try:
+            jsonschema.Draft202012Validator(schema).validate(spec)
+        except jsonschema.ValidationError as error:
+            raise ValueError(f"WorkSpec schema violation at {error.json_path}: {error.message}") from error
+        if len(canonical(spec)) > schema["x-agentfabric-contract"]["max_bytes"]:
+            raise ValueError("WorkSpec exceeds the live Core size limit")
+        for predecessor in spec.get("after_work_ids", ()):
+            if show(predecessor, root=base)["verification_errors"]:
+                raise ValueError(f"after_work_ids predecessor {predecessor!r} has an invalid admission")
+        receipt = work.admission_receipt(spec, draft=draft, resolution=resolution,
+                                         admitted_at=datetime.now(UTC), actor="productforge.admission")
+        _publish(directory, {"draft": draft, "workspec": spec, "receipt": receipt})
+    finally:
+        os.close(fd)
+    return {"work_id": work_id, "revision": _REVISION, "spec_digest": spec["spec_digest"]}
+
+
+def show(work_id: str, *, root: Path | None = None, revision: int = _REVISION) -> dict:
+    """Read an immutable admission and verify its local record and receipt."""
+    base = config.repo_root() if root is None else Path(root).resolve()
+    directory = config.work_revision_dir(work_id, revision, base)
+    if not directory.is_dir() or directory.resolve() != directory:
+        raise ValueError(f"no admitted Work {work_id} at revision {revision}")
+    draft, spec, receipt = (_read(directory / f"{name}.json") for name in ("draft", "workspec", "receipt"))
+    errors = work.verify_admission(spec, receipt)
+    if isinstance(spec, dict) and (spec.get("work_id"), spec.get("work_spec_revision"), spec.get("owner_operation_id")) != (
+        work_id, revision, _OWNER
+    ):
+        errors.append("WorkSpec identity does not match its State location and owner")
+    if isinstance(receipt, dict) and receipt.get("draft_digest") != core.core_digest(draft):
+        errors.append("receipt draft_digest does not match the stored draft")
+    return {"draft": draft, "workspec": spec, "receipt": receipt, "verification_errors": errors}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    submit = commands.add_parser("admit", help="check and publish a draft")
+    submit.add_argument("--draft", type=Path, required=True)
+    submit.add_argument("--project", required=True)
+    submit.add_argument("--work-id")
+    submit.add_argument("--target-kind", choices=("agentfabric", "external"), required=True)
+    submit.add_argument("--integration-worktree", required=True)
+    submit.add_argument("--integration-branch", help="defaults to pf/<project> for external targets")
+    submit.add_argument("--task-branch-prefix", help="defaults to wt/<integration-branch>/")
+    submit.add_argument("--worktree-root", required=True)
+    inspect = commands.add_parser("show", help="read and verify the stored admission")
+    inspect.add_argument("work_id")
+    try:
+        args = parser.parse_args(argv)
+        if args.command == "admit":
+            draft = _read(args.draft)
+            errors = work.validate_draft(draft)
+            if errors:
+                raise ValueError("invalid draft: " + "; ".join(errors))
+            _, pin, _ = _pins(draft)
+            branch = args.integration_branch
+            if branch is None and args.target_kind == "external":
+                branch = f"pf/{args.project}"
+            prefix = f"wt/{branch}/" if args.task_branch_prefix is None else args.task_branch_prefix
+            target = {"kind": args.target_kind, "repo": pin["repo"], "integration_worktree": args.integration_worktree,
+                      "integration_branch": branch, "task_branch_prefix": prefix, "worktree_root": args.worktree_root}
+            print(json.dumps(admit(draft, args.project, target=target, work_id=args.work_id), ensure_ascii=False))
+        else:
+            record = show(args.work_id)
+            print(json.dumps(record, ensure_ascii=False))
+            if record["verification_errors"]:
+                return 1
+    except (OSError, ValueError, subprocess.TimeoutExpired, RecursionError) as error:
+        print(f"Admission error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -7,7 +7,8 @@
   placeholders), its model aliases and efforts, and the files or links it
   needs on disk;
 - roles: the executors (`<harness>:<model alias>:<effort>`) assigned to each
-  workflow role, and the skills each role must use and must not use;
+  interactive role, its ordered SOUL files starting with the shared worker
+  SOUL, and the skills it must use and must not use;
 - skill groups that deny lists reference as `@<group>`.
 
 A new model is one alias line; a new harness is one entry (plus a template
@@ -38,6 +39,7 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _ARGV_KEYS = frozenset({"home", "brief", "agent", "model", "effort", "role"})
 _PATH_KEYS = frozenset({"home", "agent", "role"})
 BRIEF_DIR = Path("Runtimes") / "productforge" / "harness" / "briefs"
+_WORKER_SOUL = "souls/worker.md"
 
 
 class RegistryError(ValueError):
@@ -84,11 +86,11 @@ class Role:
     executors: tuple[Executor, ...]
     use: tuple[str, ...]
     deny: tuple[str, ...]
-    dispatch: bool = False
+    souls: tuple[str, ...] = ()
 
     @property
     def harnesses(self) -> tuple[str, ...]:
-        return tuple(executor.harness for executor in self.executors)
+        return tuple(dict.fromkeys(executor.harness for executor in self.executors))
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,7 @@ class Registry:
     api_roles: dict[str, ApiRole]
     skills_root: Path
     op_root: Path
+    role_entries: dict[str, dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -220,6 +223,7 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
         groups = {}
 
     roles: dict[str, Role] = {}
+    role_entries: dict[str, dict[str, Any]] = {}
     api_roles: dict[str, ApiRole] = {}
     for name, entry in (raw.get("roles") or {}).items():
         where = f"roles.{name}"
@@ -238,8 +242,8 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
             if Path(credential).is_absolute() or ".." in Path(credential).parts:
                 problems.append(f"{where}.credential: must be repository-relative")
                 continue
-            if "executors" in entry or "skills" in entry:
-                problems.append(f"{where}: API roles have no executors or skills")
+            if {"executors", "skills", "souls"} & entry.keys():
+                problems.append(f"{where}: API roles have no executors, skills or SOULs")
                 continue
             api_roles[name] = ApiRole(name, description, str(entry["api"]), model, credential)
             continue
@@ -263,12 +267,24 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
             if effort not in harness.efforts:
                 problems.append(f"{where}.executors: {harness_name} has no effort {effort!r}")
             executors.append(Executor(ref, harness_name, model, effort))
-        if len({e.harness for e in executors}) != len(executors):
-            problems.append(f"{where}.executors: one executor per harness")
+        if len(set(refs)) != len(refs):
+            problems.append(f"{where}.executors: duplicate executor reference")
+        souls = entry.get("souls", [])
+        if not _strings(souls):
+            problems.append(f"{where}.souls: expected a list of paths")
+            souls = []
+        elif souls[:1] != [_WORKER_SOUL] or souls.count(_WORKER_SOUL) != 1:
+            problems.append(f"{where}.souls: {_WORKER_SOUL} must appear exactly once, first")
+        for soul in souls:
+            path = Path(soul)
+            if path.is_absolute() or ".." in path.parts or not (op / path).resolve().is_relative_to(op.resolve()):
+                problems.append(f"{where}.souls: expected an Operation-relative path, got {soul!r}")
+            elif not (op / path).is_file():
+                problems.append(f"{where}.souls: missing {soul}")
         skills = entry.get("skills") if isinstance(entry.get("skills"), dict) else {}
         use, deny = skills.get("use"), skills.get("deny", [])
-        if not _strings(use) or not use:
-            problems.append(f"{where}.skills.use: expected a non-empty list")
+        if not _strings(use):
+            problems.append(f"{where}.skills.use: expected a list of skill names")
             use = []
         if not isinstance(deny, list) or not all(isinstance(d, str) and d for d in deny):
             problems.append(f"{where}.skills.deny: expected a list")
@@ -295,15 +311,12 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
             clash = [pattern for pattern in expanded if fnmatch.fnmatchcase(skill, pattern)]
             if clash:
                 problems.append(f"{where}.skills: {skill} is both used and denied by {clash}")
-        dispatch = entry.get("dispatch", False)
-        if not isinstance(dispatch, bool):
-            problems.append(f"{where}.dispatch: expected a boolean")
-            dispatch = False
-        roles[name] = Role(name, description.strip(), tuple(executors), tuple(use), tuple(expanded), dispatch)
+        roles[name] = Role(name, description.strip(), tuple(executors), tuple(use), tuple(expanded), tuple(souls))
+        role_entries[name] = entry
 
     if problems:
         raise RegistryError("\n".join(problems))
-    return Registry(str(raw.get("version") or ""), harnesses, roles, api_roles, skills_root, op)
+    return Registry(str(raw.get("version") or ""), harnesses, roles, api_roles, skills_root, op, role_entries)
 
 
 def api_role(name: str, registry: Registry | None = None) -> ApiRole:
@@ -314,8 +327,13 @@ def api_role(name: str, registry: Registry | None = None) -> ApiRole:
     return reg.api_roles[name]
 
 
-def select(role: Role, harness: str | None = None) -> Executor:
-    """Return the role's executor for `harness`, or its first executor."""
+def select(role: Role, harness: str | None = None, *, executor_ref: str | None = None) -> Executor:
+    """Select an exact ref, or default to the role's first executor (optionally by harness)."""
+    if executor_ref is not None:
+        for executor in role.executors:
+            if executor.ref == executor_ref and harness in (None, executor.harness):
+                return executor
+        raise KeyError(f"Role {role.name!r} has no matching executor {executor_ref!r}")
     if harness is None:
         return role.executors[0]
     for executor in role.executors:
@@ -336,16 +354,18 @@ def _demote(body: str, levels: int) -> str:
 
 
 def render_brief(registry: Registry, role_name: str) -> str:
-    """Render the role brief: every bound skill in full plus the prohibited list."""
+    """Render the ordered SOULs, then the role's skill brief, for any harness."""
     role = registry.roles[role_name]
-    parts = [
-        f"# ProductForge role `{role.name}`",
-        "",
-        role.description,
-        "",
-        "The skills below are bound to this role. They are already loaded and stay in force for "
-        "the whole session; follow them. The task prompt you receive adds the task's specifics.",
-    ]
+    parts = []
+    for soul in role.souls:
+        parts += [(registry.op_root / soul).read_text(encoding="utf-8").rstrip("\n"), ""]
+    parts += [f"# ProductForge role `{role.name}`", "", role.description]
+    if role.use:
+        parts += [
+            "",
+            "The skills below are bound to this role. They are already loaded and stay in force for "
+            "the whole session; follow them. The task prompt you receive adds the task's specifics.",
+        ]
     for skill in role.use:
         text = _skill_text(registry.skills_root, skill)
         body = re.sub(r"\A---\n.*?\n---\n", "", text, count=1, flags=re.S).strip()
@@ -375,6 +395,7 @@ def resolve(
     role_name: str,
     harness: str | None = None,
     *,
+    executor_ref: str | None = None,
     registry: Registry | None = None,
     root: Path | None = None,
 ) -> Launch:
@@ -385,7 +406,7 @@ def resolve(
     if role_name not in reg.roles:
         raise KeyError(f"Unknown executor role: {role_name!r}")
     role = reg.roles[role_name]
-    executor = select(role, harness)
+    executor = select(role, harness, executor_ref=executor_ref)
     spec = reg.harnesses[executor.harness]
     base = repo_root() if root is None else Path(root)
     brief_path = base / BRIEF_DIR / f"{role.name}.md"
@@ -477,7 +498,7 @@ def drift(launch: Launch) -> list[str]:
 
 
 def _all_launches(reg: Registry) -> list[Launch]:
-    return [resolve(name, e.harness, registry=reg) for name, role in reg.roles.items() for e in role.executors]
+    return [resolve(name, executor_ref=e.ref, registry=reg) for name, role in reg.roles.items() for e in role.executors]
 
 
 def main(argv: list[str] | None = None) -> int:
