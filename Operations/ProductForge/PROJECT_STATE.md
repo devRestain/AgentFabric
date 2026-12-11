@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=cc55749440f4dd9b835177b853a539ca17e3df3f dirty=true updated=2026-12-11T15:50:43Z
+/checkpoint revision=cebe4dd3900a57cce49e026b244f0d5a215c6b7f dirty=true updated=2026-12-11T19:12:40Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -193,13 +193,17 @@
 /decision id=D_CORE_100_PLANNED_PROFILES state=accepted action="Own kernel interop exops experience and work eventually while declaring in adoption only what is implemented and keeping the rest as the next goal" source=user_request
 /decision id=D_SITES_FROZEN state=accepted action="Stop maintaining the Sites wiki and keep Sites/productforge as frozen legacy material regenerated only with owner approval" source=user_request
 /accept id=CORE_PROFILE_GROWTH.BUILD_WORK2 state=pass action="Run BUILD from an admitted WorkSpec through a Manager-composed validated graph the interpreter and an independent evaluator with Core work records" evidence=E_W3A_TESTS
-/accept id=CORE_PROFILE_GROWTH.SPEC_WORK2 state=not_run action="Run the spec Team as an Operation-fixed graph on the same interpreter before declaring the work range" evidence=E_W3B_PENDING
+/accept id=CORE_PROFILE_GROWTH.SPEC_WORK2 state=pass action="Run the spec Team as an Operation-fixed graph on the same interpreter before declaring the work range" evidence=E_W3B_TESTS
 /evidence id=E_W3A_TESTS class=runtime result=pass source="tests/test_admission.py;tests/test_build_method.py;tests/test_work_activities.py;tests/test_work_records.py;tests/test_usage_policy.py;tests/test_registry.py;tests/test_work_workflow.py" observed="Pass the suite with fake panes and time-skipping Temporal covering admission refusals graph validation parallel and looped segments continuation return to the Director usage waits and reroutes and record schema validation"
-/evidence id=E_W3B_PENDING class=runtime result=not_run source=none observed="Leave the spec workflow port and the work range declaration to the next change"
+/evidence id=E_W3B_TESTS class=runtime result=pass source="tests/test_spec_admission.py;tests/test_spec_v2_workflows.py;tests/test_spec_v2_integration.py" observed="Pass the suite with fake panes and time-skipping Temporal running fixed Outline and Cycle Works with replay restart usage waits admission and collection and validate fourteen emitted Core records with seed check records"
+/accept id=CORE_PROFILE_GROWTH.WORK_RANGE state=pass action="Declare the work 2 range after both BUILD and spec paths emit Core work records" evidence=E_WORK_RANGE_CHECK
+/evidence id=E_WORK_RANGE_CHECK class=static result=pass source=config/core-adoption.json observed="Pass seed check ProductForge with the work 2 range beside kernel and exops notify"
 /decision id=D_WORKSPEC_ADMISSION state=accepted action="Let the Director submit only WorkSpec drafts to deterministic Admission that pins the Specs approval target base and Team snapshot and let workflows accept only admitted work ids" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_BUILD_TEAM state=accepted action="Let the build Manager compose graph data under method build v1 choosing executors with the model guide and usage decisions and keep the Opus EvalOfficer outside the graph" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_USAGE_POLICY state=accepted action="Read Claude and Codex usage through OperationKit usage and keep the policy in usage_policy.py with a Claude reserve and unmetered Codex and Antigravity" source=user_request
 /decision id=D_MODEL_GUIDE state=accepted action="Keep the owner model image in config/model-guide.md as traits and executor fit validated against the registry and move it to LemnosIsland once its preference layer exists" source=user_request
 /decision id=D_DOC_OWNERSHIP state=accepted action="Give every ProductForge document SOUL skill and configuration file one responsibility named in AGENTS.md and point to owners instead of restating them" source=user_request
 /decision id=D_SPEC_WORK2_LATER state=accepted action="Port the spec workflows in a separate change and declare the work range only after both paths emit Core work records" source=user_request
+/decision id=D_SPEC_TEAM_FIXED state=accepted action="Run the spec Team with a deterministic Manager binding that fixes the Outline and Cycle graphs and one composite feature-loop executor per feature node with the Opus integrated review as EvalOfficer" source=user_request
+/decision id=D_SPEC_PUBLISH_TERMINAL state=accepted action="Publish recorded cycle commits to the draft Specs PR in order after the Work reaches a terminal state while per-cycle notices still go out from each segment" source=user_request
 /handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"
