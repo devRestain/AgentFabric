@@ -15,18 +15,8 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 from productforge.activities import compute_spec_snapshot_activity
-from productforge.build_activities import (
-    run_eval_review_activity,
-    run_task_review_activity,
-    run_worker_task_activity,
-)
-from productforge.build_graph import build_build_segment_graph
 from productforge.config import RuntimeBinding, load_runtime_binding, state_root
-from productforge.evaluation import evaluate_acceptance
-from productforge.models import (
-    BUILD_SEGMENT_GRAPH_NAME,
-    SPEC_FEATURE_GRAPH_NAME,
-)
+from productforge.models import SPEC_FEATURE_GRAPH_NAME
 from productforge.notify import notify_activity
 from productforge.spec_feature_graph import build_spec_feature_graph
 from productforge.spec_feature_nodes import (
@@ -54,7 +44,12 @@ from productforge.spec_v2_workflows import (
     SpecFeatureWorkflow,
     SpecOutlineWorkflow,
 )
-from productforge.workflows import BuildSegmentWorkflow
+from productforge.usage_policy import observe_usage
+from productforge.work_activities import (
+    compose_graph, evaluate, execute_work_node, load_work_admission,
+    work_branch_lock, work_failed_admission, work_integration_head, work_predecessors, write_work_state, write_work_usage,
+)
+from productforge.work_workflow import WorkRunWorkflow
 
 
 def parse_args(
@@ -113,26 +108,25 @@ def create_worker(
     client: Client,
     *,
     task_queue: str,
-    build_segment_graph: Any | None = None,
     spec_feature_graph: Any | None = None,
-    evaluate_acceptance_fn: Any | None = None,
 ) -> Worker:
     """Construct the configured ProductForge Temporal Worker."""
-    build_builder = build_segment_graph or build_build_segment_graph()
     feature_builder = spec_feature_graph or build_spec_feature_graph()
-    plugin = LangGraphPlugin(
-        graphs={
-            BUILD_SEGMENT_GRAPH_NAME: build_builder,
-            SPEC_FEATURE_GRAPH_NAME: feature_builder,
-        }
-    )
+    plugin = LangGraphPlugin(graphs={SPEC_FEATURE_GRAPH_NAME: feature_builder})
     activities: list[Any] = [
         notify_activity,
         compute_spec_snapshot_activity,
-        run_worker_task_activity,
-        run_task_review_activity,
-        run_eval_review_activity,
-        evaluate_acceptance_fn or evaluate_acceptance,
+        load_work_admission,
+        work_predecessors,
+        work_branch_lock,
+        work_failed_admission,
+        work_integration_head,
+        observe_usage,
+        write_work_usage,
+        compose_graph,
+        write_work_state,
+        execute_work_node,
+        evaluate,
         migrate_outline_layout_activity,
         outline_activity,
         outline_check_activity,
@@ -154,7 +148,7 @@ def create_worker(
         client,
         task_queue=task_queue,
         workflows=[
-            BuildSegmentWorkflow,
+            WorkRunWorkflow,
             SpecOutlineWorkflow,
             SpecCycleWorkflow,
             SpecFeatureWorkflow,

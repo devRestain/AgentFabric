@@ -1,0 +1,169 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+import json
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+from operationkit.canonical import sha256
+from temporalio.converter import DataConverter
+
+from productforge import usage_policy as policy
+
+NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
+FIVE_HOUR_RESET = NOW + timedelta(hours=1)
+WEEKLY_RESET = NOW + timedelta(days=2)
+CLAUDE = "claude:sonnet-5.5:high"
+PI_CLAUDE = "pi:opus-5.5:high"
+CODEX = "pi:gpt-6.2-sol:high"
+ANTIGRAVITY = "antigravity:neon:xhigh"
+TOKEN = "fake-fresh-token-never-printed"
+
+
+def token_runner(provider):
+    def run(argv, **kwargs):
+        assert argv == ["pi", "auth", "print-bearer-token", "--provider", provider, "--min-expiry", "10m"]
+        assert kwargs["capture_output"] and kwargs["check"] and kwargs["text"]
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        return subprocess.CompletedProcess(argv, 0, f"{TOKEN}\n", "not public")
+
+    return run
+
+
+def usage_window(percent, resets_at):
+    return {"utilization": percent, "resets_at": resets_at.isoformat()}
+
+
+def response(payload):
+    return BytesIO(json.dumps(payload).encode())
+
+
+def inject_opener(monkeypatch, opener):
+    monkeypatch.setattr(policy.usage, "build_opener", lambda *_: SimpleNamespace(open=opener))
+
+
+def never(*args, **kwargs):
+    pytest.fail("Unexpected credential or provider call")
+
+
+def test_unmetered_and_unknown_providers_skip_credentials_and_http(monkeypatch):
+    monkeypatch.setattr(policy.usage, "pi_auth_credentials", never)
+    assert policy.decide_for([CODEX, ANTIGRAVITY, "new-harness:model:high"], runner=never, opener=never) == {
+        CODEX: "allow", ANTIGRAVITY: "allow", "new-harness:model:high": "unknown",
+    }
+
+
+@pytest.mark.parametrize(("payload", "expected"), [
+    ({"five_hour": usage_window(94.9, FIVE_HOUR_RESET)}, "allow"),
+    ({"five_hour": usage_window(95, FIVE_HOUR_RESET)}, "wait"),
+    ({"five_hour": usage_window(1, FIVE_HOUR_RESET), "seven_day": usage_window(95, WEEKLY_RESET)}, "wait"),
+    ({"five_hour": usage_window(1, FIVE_HOUR_RESET), "seven_day": None}, "allow"),
+    ({"seven_day": usage_window(1, WEEKLY_RESET)}, "unknown"),
+    ({"five_hour": {"utilization": "bad"}}, "unknown"),
+    ({}, "unknown"),
+])
+def test_anthropic_reserve_and_optional_weekly_window(payload, expected):
+    calls = []
+
+    def opener(request, *, timeout):
+        assert request.full_url == "https://api.anthropic.com/api/oauth/usage"
+        assert request.get_header("Authorization") == f"Bearer {TOKEN}"
+        calls.append(request)
+        return response(payload)
+
+    assert policy.decide_for({"review": CLAUDE, "eval": PI_CLAUDE, "manager": CODEX}, now=NOW,
+                             runner=token_runner("anthropic"), opener=opener) == {
+        "review": expected, "eval": expected, "manager": "allow",
+    }
+    assert len(calls) == 1  # one read for both harnesses on the same provider
+
+
+@pytest.mark.parametrize("failure", ["auth", "transport"])
+@pytest.mark.asyncio
+async def test_failures_return_unknown_without_leaking_token(monkeypatch, capsys, caplog, failure):
+    def run(argv, **kwargs):
+        if failure == "auth":
+            raise subprocess.CalledProcessError(1, argv, output=TOKEN, stderr=TOKEN)
+        return token_runner("anthropic")(argv, **kwargs)
+
+    def opener(request, **kwargs):
+        if failure == "transport":
+            raise OSError(f"Failed with {request.get_header('Authorization')}")
+        pytest.fail("Usage endpoint called without a token")
+
+    monkeypatch.setattr(policy.subprocess, "run", run)
+    inject_opener(monkeypatch, opener)
+    evidence = await policy.observe_usage({"review": CLAUDE, "manager": CODEX})
+    assert evidence["decisions"]["review"]["kind"] == "unknown"
+    assert evidence["decisions"]["manager"]["kind"] == "allow"
+    assert TOKEN not in json.dumps(evidence) + "".join(capsys.readouterr()) + caplog.text
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_codex_metadata_from_explicit_or_default_auth_path_if_metered(monkeypatch, tmp_path, explicit):
+    # Codex is unmetered in production; exercise its supported credential path offline.
+    monkeypatch.setattr(policy, "POLICY", replace(
+        policy.POLICY, unmetered=policy.POLICY.unmetered - {"openai-codex"},
+        max_used_percent={"openai-codex": {"primary_window": 100}},
+    ))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    path = tmp_path / ("fixture-auth.json" if explicit else ".pi/agent/auth.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"openai-codex": {"access": "stale-token", "accountId": "fake-account"}}))
+
+    def opener(request, **kwargs):
+        assert request.full_url == "https://chatgpt.com/backend-api/wham/usage"
+        assert request.get_header("Authorization") == f"Bearer {TOKEN}"
+        assert request.get_header("Chatgpt-account-id") == "fake-account"
+        return response({"rate_limit": {"primary_window": {"used_percent": 0, "reset_after_seconds": 300}}})
+
+    options = dict(auth_path=path if explicit else None, now=NOW, runner=token_runner("openai-codex"), opener=opener)
+    assert policy.decide_for([CODEX], **options) == {CODEX: "allow"}
+    path.unlink()
+    assert policy.decide_for([CODEX], **(options | {"runner": never, "opener": never})) == {CODEX: "unknown"}
+
+
+@pytest.mark.asyncio
+async def test_activity_evidence_records_latest_blocking_reset_and_file_digest(monkeypatch, tmp_path):
+    # Freeze observation time while leaving production policy and parsing active.
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(policy, "datetime", Clock)
+    monkeypatch.setattr(policy.subprocess, "run", token_runner("anthropic"))
+    payload = {"five_hour": usage_window(96, FIVE_HOUR_RESET), "seven_day": usage_window(95, WEEKLY_RESET)}
+    inject_opener(monkeypatch, lambda *args, **kwargs: response(payload))
+    evidence = await policy.observe_usage({"review": CLAUDE, "manager": CODEX})
+    converter = DataConverter.default
+    assert await converter.decode(await converter.encode([evidence]), [policy.UsageEvidence]) == [evidence]
+    review = policy.limits.Decision.from_record(evidence["decisions"]["review"])
+    assert review.kind == "wait" and review.wait_until == WEEKLY_RESET
+    assert {obs.window for obs in review.observations} == {"five_hour", "seven_day"}
+    assert policy.OBSERVE_USAGE_OPTIONS["start_to_close_timeout"] == timedelta(seconds=60)
+    assert policy.OBSERVE_USAGE_OPTIONS["retry_policy"].maximum_attempts == 3
+
+    path = tmp_path / "work/pf.test.b1/usage/1.json"
+    digest = policy.write_evidence(path, evidence)
+    assert json.loads(path.read_bytes()) == evidence
+    assert digest == "sha256:" + sha256(path.read_bytes())
+    assert TOKEN.encode() not in path.read_bytes()
+    assert policy.write_evidence(path, evidence) == digest
+    with pytest.raises(FileExistsError):
+        policy.write_evidence(path, evidence | {"decisions": {}})
+    assert json.loads(path.read_bytes()) == evidence
+
+
+def test_show_prints_only_executor_actions(monkeypatch, capsys):
+    monkeypatch.setattr(policy.subprocess, "run", token_runner("anthropic"))
+    payload = {"five_hour": usage_window(99, datetime.now(UTC) + timedelta(hours=1))}
+    inject_opener(monkeypatch, lambda *args, **kwargs: response(payload))
+    policy.main(["show"])
+    captured = capsys.readouterr()
+    actions = json.loads(captured.out)
+    assert actions[CLAUDE] == "wait"
+    assert actions[CODEX] == actions[ANTIGRAVITY] == "allow"
+    assert TOKEN not in captured.out + captured.err

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextvars import ContextVar
 import json
 import re
 from pathlib import Path
@@ -100,7 +102,7 @@ _AC_JUDGMENT_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "properties": {
         "ac": {"type": "string", "pattern": _AC_ID_RE},
-        "status": {"type": "string", "enum": ["met", "unmet"]},
+        "status": {"type": "string", "enum": ["met", "unmet", "not_run"]},
         "reason": {"type": "string", "minLength": 1},
     },
 }
@@ -156,16 +158,17 @@ NODE_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "eval_review": {
         "type": "object",
-        "required": ["summary", "judgments"],
+        "required": ["summary", "judgments", "findings"],
         "additionalProperties": False,
         "properties": {
             "summary": _SUMMARY_SCHEMA,
-            "judgments": {
-                "type": "array",
-                # The workflow marks every omitted criterion unmet, even when
-                # the reviewer returns no judgments at all.
-                "items": _AC_JUDGMENT_SCHEMA,
-            },
+            "judgments": {"type": "array", "items": _AC_JUDGMENT_SCHEMA},
+            "findings": {"type": "array", "items": {
+                "type": "object", "required": ["ac", "severity", "text"], "additionalProperties": False,
+                "properties": {"ac": {"type": "string", "pattern": _AC_ID_RE},
+                               "severity": {"enum": ["high", "medium", "low"]},
+                               "text": {"type": "string", "minLength": 1}},
+            }},
             "needs_spec": {"type": "boolean"},
             "questions": {"type": "array", "items": _QUESTION_SCHEMA},
         },
@@ -363,6 +366,61 @@ NODE_SCHEMAS["integrated_review"] = {
 }
 
 
+_BUILD_ID = {"type": "string", "maxLength": 96, "pattern": r"^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*(?![\s\S])"}
+_BUILD_TASK = {
+    "type": "object", "additionalProperties": False,
+    "required": ["goal", "scope", "check", "criterion_ids"],
+    "properties": {
+        "goal": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "scope": {"type": "array", "maxItems": 64, "uniqueItems": True,
+                  "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+        "check": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "criterion_ids": {"type": "array", "maxItems": 64, "uniqueItems": True, "items": _BUILD_ID},
+    },
+}
+_BUILD_SUMMARY = {"type": "string", "minLength": 1, "maxLength": 512,
+                  "description": "Explain the split and its rationale in two or three plain Korean sentences."}
+NODE_SCHEMAS["build_graph_v1"] = {
+    "type": "object", "additionalProperties": False, "required": ["summary"],
+    "properties": {
+        "summary": _BUILD_SUMMARY,
+        "nodes": {"type": "array", "minItems": 1, "maxItems": 64, "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["node_id", "handler", "executor_id", "max_attempts", "task"],
+            "properties": {
+                "node_id": _BUILD_ID,
+                "handler": {"enum": ["implement", "review", "integrate", "check"]},
+                "executor_id": {"anyOf": [_BUILD_ID, {"type": "null"}]},
+                "max_attempts": {"type": "integer", "minimum": 1, "maximum": 5,
+                                 "description": "Must be 1 for review; rework uses the bounded review-to-implement edge."},
+                "task": _BUILD_TASK,
+                "reviews": _BUILD_ID,
+            },
+            "if": {"properties": {"handler": {"const": "review"}}},
+            "then": {"properties": {"max_attempts": {"const": 1}}},
+        }},
+        "edges": {"type": "array", "maxItems": 128, "items": {
+            "type": "object", "additionalProperties": False, "required": ["source", "target", "condition"],
+            "properties": {"source": _BUILD_ID, "target": _BUILD_ID,
+                           "condition": {"enum": ["always", "success", "failure"]},
+                           "max_traversals": {"type": "integer", "minimum": 1, "maximum": 2}},
+        }},
+        "start_node_id": _BUILD_ID,
+        "questions": {"type": "array", "minItems": 1, "maxItems": 16, "items": _V2_QUESTION_SCHEMA},
+    },
+    "oneOf": [
+        {"required": ["nodes", "edges", "start_node_id"], "not": {"required": ["questions"]}},
+        {"required": ["questions"], "not": {"anyOf": [{"required": [key]} for key in ("nodes", "edges", "start_node_id")]}},
+    ],
+}
+
+# The pane runner validates before adopting an existing result and before
+# sending its one corrective turn. Scope the additional Manager validation
+# to this Activity's async context, not all provider nodes or concurrent runs.
+build_graph_validator: ContextVar[Callable[[dict], None] | None] = ContextVar("build_graph_validator", default=None)
+eval_target_criteria: ContextVar[frozenset[str] | None] = ContextVar("eval_target_criteria", default=None)
+
+
 def resolve_schema_name(node: str) -> str:
     """Map concrete node names (including per-task nodes like `worker-T1`) to a schema key."""
     if node in NODE_SCHEMAS:
@@ -380,8 +438,7 @@ def resolve_schema_name(node: str) -> str:
     if node.startswith("integrate-") and len(node) > len("integrate-"):
         return "integrate"
     if (
-        node == "build_macro_review"
-        or (node.startswith("task_review-") and len(node) > len("task_review-"))
+        (node.startswith("task_review-") and len(node) > len("task_review-"))
         or (node.startswith("build_review-") and len(node) > len("build_review-"))
     ):
         return "build_review"
@@ -448,10 +505,8 @@ def validate_node_result(
             raise ValueError(f"{node}: issue ids must be unique")
 
     if schema_name in ("worker", "integrate", "build_review", "eval_review"):
-        if data.get("needs_spec") and not data.get("questions"):
-            raise ValueError(
-                f"{node}: needs_spec is true, so questions must contain at least one question"
-            )
+        if data.get("needs_spec") and not any(q["blocking"] for q in data.get("questions", [])):
+            raise ValueError(f"{node}: needs_spec requires at least one blocking question")
 
     if schema_name == "worker" and not data.get("needs_spec") and not data.get("commits"):
         raise ValueError(
@@ -465,12 +520,22 @@ def validate_node_result(
             )
 
     if schema_name == "eval_review":
-        seen_acs: set[str] = set()
-        for item in data["judgments"]:
-            ac_id = item["ac"]
-            if ac_id in seen_acs:
-                raise ValueError(f"{node}: duplicate judgment for {ac_id}")
-            seen_acs.add(ac_id)
+        judgments = {item["ac"]: item["status"] for item in data["judgments"]}
+        if len(judgments) != len(data["judgments"]):
+            raise ValueError(f"{node}: duplicate criterion judgment")
+        expected = eval_target_criteria.get()
+        if expected is not None and expected != judgments.keys():
+            raise ValueError(f"{node}: judge exactly these criteria: {', '.join(sorted(expected))}")
+        for finding in data["findings"]:
+            ac = finding["ac"]
+            if ac not in judgments or (finding["severity"] in ("high", "medium") and judgments[ac] == "met"):
+                raise ValueError(f"{node}: finding must match a judgment and a blocking finding cannot be met: {ac}")
+
+    if schema_name == "build_graph_v1":
+        if "questions" in data and not any(item["blocking"] for item in data["questions"]):
+            raise ValueError("build_graph_v1: at least one question must be blocking")
+        if validator := build_graph_validator.get():
+            validator(data)
 
     if schema_name == "integrated_review" and expected_digest is not None:
         if data["digest"] != expected_digest:
@@ -526,6 +591,15 @@ def _validate_writer_files(
     data["files"] = normalized
 
 
+def _unique_result_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
 def load_and_validate_result(
     node: str,
     result_path: Path,
@@ -541,15 +615,17 @@ def load_and_validate_result(
     """
     if not result_path.exists():
         return None, f"Result file does not exist: {result_path}"
+    if node == "build_graph_v1" and (result_path.is_symlink() or not result_path.is_file()):
+        return None, f"Result must be a regular file: {result_path}"
     try:
         raw = result_path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return None, f"Failed reading {result_path}: {exc}"
     if not raw:
         return None, f"Result file is empty: {result_path}"
     try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        parsed = json.loads(raw, object_pairs_hook=_unique_result_object if node == "build_graph_v1" else None)
+    except (ValueError, RecursionError) as exc:
         return None, f"Invalid JSON in {result_path}: {exc}"
     try:
         validated = validate_node_result(node, parsed, expected_digest=expected_digest)

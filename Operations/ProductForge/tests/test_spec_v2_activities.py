@@ -17,7 +17,6 @@ from productforge.config import results_dir, run_dir
 from productforge.executors import command_for
 from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
-from productforge.graph import NODE_ACTIVITY_METADATA
 from productforge.models import MigrateLayoutInput, SpecFeatureState
 from productforge.spec_feature_graph import (
     EnsureFeatureWorktreeInput,

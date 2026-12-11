@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from productforge.acceptance import cited, load_spec_files, parse_acceptance, requirement_sections
+from productforge.acceptance import load_spec_files, parse_acceptance, requirement_sections
 
 SPEC = """# Example
 ## REQ-3: Save work
@@ -96,19 +96,6 @@ def test_utf8_and_multiple_parse_problems():
         parse("## REQ-1: Save\n- AC-1-1: Saved.\n## REQ-2: List\n")
     assert "REQ-2: no acceptance criteria" in str(error.value)
     assert "AC-1-1: missing non-empty Verify" in str(error.value)
-
-
-def test_cited_deduplicates_in_plan_order_and_reports_missing():
-    criteria = parse()
-    value = {"tasks": [{"ac": ["AC-3-2", "AC-3-1"]}, {"ac": ["AC-3-1"]}]}
-    result = cited(value, criteria)
-    assert list(result) == ["AC-3-2", "AC-3-1"]
-    result["AC-3-1"]["text"] = "changed"
-    assert criteria["AC-3-1"]["text"] == "Save the document."
-    value["tasks"].append({"ac": ["AC-9-1", "AC-9-2"]})
-    with pytest.raises(ValueError) as error:
-        cited(value, criteria)
-    assert "AC-9-1" in str(error.value) and "AC-9-2" in str(error.value)
 
 
 @pytest.fixture

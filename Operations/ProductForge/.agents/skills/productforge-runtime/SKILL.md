@@ -1,6 +1,6 @@
 ---
 name: productforge-runtime
-description: Check and operate the Host Temporal connection and the single ProductForge pf-worker hc terminal, sync its Runtimes virtual environment, and inspect the registered outline, cycle, feature and build workflows without duplicating workers or claiming unobserved service health.
+description: Operate ProductForge's Temporal binding, Worker, virtual environment, executor files and TypeSafe credentials; inspect registered runs without dispatching them.
 ---
 
 # ProductForge Runtime
@@ -32,10 +32,9 @@ temporal operator namespace describe --address 127.0.0.1:7233 \
 hc ls --json
 ```
 
-Require the binding's `address`, `namespace`, `task_queue` and Python version
-to agree with this procedure: `127.0.0.1:7233`, `productforge`, `productforge`,
-Python 3.12. Stop and report a mismatch instead of quietly editing the
-binding. A status command's exit code or an advertised default address alone
+Check the address, namespace, task queue and Python against the runtime
+binding; the commands here use its current values. Stop and report a mismatch
+instead of editing the binding. A status command's exit code or an advertised default address alone
 is not proof that Temporal is healthy. Report actual published address,
 cluster health and namespace observation separately.
 
@@ -71,9 +70,7 @@ it instead of filling in code. Stop on failed sync and retain its error.
 
 ### Executors and harness files
 
-`config/executors.json` assigns each workflow role its executors
-(`<harness>:<model>:<effort>`) and the skills it uses and must not use. Check
-it, and see whether the generated files on this host are current:
+Check `config/executors.json` and the generated files on this host:
 
 ```sh
 "$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors check
@@ -81,29 +78,15 @@ it, and see whether the generated files on this host are current:
 ```
 
 `check` is read-only (exit 1 lists drift). After role changes, run `install`
-as part of the authorized rollout. It writes each role's brief
-under `Runtimes/productforge/harness/briefs/`, the worker pi profile
-`Runtimes/productforge/harness/pi/` (settings plus an `auth.json` link to
-`~/.pi/agent/auth.json`) and the Antigravity agents
-`~/.gemini/config/agents/pf-<role>.md`. The Worker also writes a role's files
-before each launch; running panes keep their session.
-
-### Spec provider slots
-
-Harnesses use their usual setup and authentication. Feature panes start in
-per-node working folders for context scoping, not access control (SPEC.md §5).
-
-All spec providers take per-harness leases in
-`States/Operations/productforge/provider-slots/` (`max_panes`: Antigravity 4,
-pi 8, Claude Code 8; defaults, owner may change). A live pane counts until
-cleanup. Waiting heartbeats without consuming a review round. Do not hand-edit
-leases, kill panes to free slots or start extra workers. BUILD takes no slots.
+as part of the authorized rollout. It prepares the role briefs in
+`Runtimes/productforge/harness/briefs/` and the file/link destinations in the
+registry. Existing panes retain their sessions. For a slot hold, inspect the
+pane and lease under `States/Operations/productforge/provider-slots/` per
+`SPEC.md` §8. Do not hand-edit leases, kill panes to free slots or add workers.
 
 ## 3. Reconcile and start exactly one worker
 
-Programs launched in `hc` panes inherit the `hc` core environment. Pass
-absolute executable paths for programs outside `~/.local/bin` and the system
-paths.
+Use absolute paths for executables not on the `hc` core PATH (see `hc --skill`).
 
 Inspect `hc ls --json`, then `hc get pf-worker --json` and `hc read pf-worker
 --lines 60` if the name exists. Inspect other apparent ProductForge workers
@@ -122,9 +105,12 @@ shared name is machine-wide, not per project; provider panes are not workers.
 
 Only after confirming no live ProductForge worker remains:
 
-```sh
+```bash
+shell=$(getent passwd "$(id -un)" | cut -d: -f7)
+shell=${shell:-/bin/bash}
+printf -v start '%q ' exec "$R/Runtimes/productforge/.venv/bin/python" -m productforge.worker
 hc run --bg --no-notify --outlive-parent --name pf-worker --cwd "$R" -- \
-  "$R/Runtimes/productforge/.venv/bin/python" -m productforge.worker
+  "$shell" -ic "$start"
 hc get pf-worker --json
 temporal task-queue describe --address 127.0.0.1:7233 \
   --namespace productforge --task-queue productforge
@@ -135,7 +121,7 @@ is a plain long-running program; lack of provider OSC status is expected.
 Report hc process state and observed pollers separately. Reconcile missing
 pollers/registration failures; never resolve them with a second worker.
 
-## 4. Inspect or resume a workflow
+## 4. Inspect a workflow
 
 ```sh
 temporal workflow list --address 127.0.0.1:7233 --namespace productforge
@@ -143,36 +129,27 @@ temporal workflow describe --address 127.0.0.1:7233 \
   --namespace productforge --workflow-id "$WF_ID"
 ```
 
-| Registered type | Graph | Workflow ID | Started by |
-|---|---|---|---|
-| `SpecOutlineWorkflow` | — | `pf-<project>-outline-<round>` | `productforge-spec` |
-| `SpecCycleWorkflow` | — | `pf-<project>-cycle-<n>` | `productforge-spec` |
-| `SpecFeatureWorkflow` | `spec_feature` | `<cycle id>-f-<fid>` | its cycle only |
-| `BuildSegmentWorkflow` | `build_segment` | `pf-<project>-build-s<segment>` | `productforge-build` |
-
-Start only the types listed above and report any unfinished revision 1 run to
-the owner. Verify the running worker registers the required type and graph.
-A local source update takes effect on the worker's next authorized restart.
-Deploy graph changes only when no workflows are running. Missing registration
-stops dispatch.
+Check the needed registration in `src/productforge/worker.py` and the
+running worker's observed startup; report any unfinished retired workflow
+(`SPEC.md` §9). A local source update takes effect on the next authorized
+worker restart, subject to the deployment boundary in `SPEC.md` §8.
+Missing registration stops dispatch.
 
 Check type, run ID, input identity, status and pending or error details against
-the retained input and run records under
-`States/Operations/productforge/runs/<workflow_id>/`. For a build also compare
-the plan, approved Specs pin and target checkout. Never start, signal, wait on
-or terminate a feature child on your own: its parent cycle owns it. Restarting
-the worker resumes history and is no reason to start a workflow again. A CLI or
-API failure is unknown, never proof of a nonexistent workflow.
+the retained records. For SPEC, use `States/Operations/productforge/runs/<workflow_id>/`.
+For BUILD (`WorkRunWorkflow`), use `python -m productforge.work status <work_id>`
+and `python -m productforge.admission show <work_id>`; see `SPEC.md` §5 for Work
+records and `productforge-build` for dispatch and collection. Never start, signal,
+wait on or terminate a feature child on your own: its parent cycle owns it.
+After a Worker restart, inspect the same execution; see `SPEC.md` §§8 and 11
+for recovery limits. A CLI or API failure is unknown, never proof of a
+nonexistent workflow. For an owner-authorized BUILD stop, cancel the Workflow
+rather than terminating it so it can reconcile in-flight effects and release
+its branch lock before closing.
 
-Results arrive through wake option A: each outline, cycle and build workflow
-has a wait pane that is blacksmith's `hc` child, with `--outlive-parent` and
-without `--no-notify`. Resolve `TEMPORAL=$(command -v temporal)` in blacksmith's
-own shell and stop and report if empty. Pass `"$TEMPORAL" workflow result` to
-`hc run` and collect as in `productforge-spec` sections 5–6. Do not poll it.
-After an unavoidable restart, follow `productforge-mode`'s recovery. Launch a
-new wait pane for each running workflow under the new terminal, collect each
-completed workflow once, then re-derive the mode. Provider panes started by
-Activities keep `--no-notify --outlive-parent`; they are not blacksmith's to wait on.
+For Director wait panes, collection and restart reconciliation, see
+`productforge-mode` §5. Do not operate Activity-owned provider panes as
+Director wait panes.
 
 ## 5. Stop only the requested process
 
@@ -187,8 +164,7 @@ hc rm pf-worker
 ```
 
 Confirm the worker is finished before removing its record; don't remove it
-on a kill timeout. Provider panes use `--outlive-parent` and may remain live;
-preserve them and their results for Activity reconciliation on restart.
+on a kill timeout. Preserve surviving provider panes and their results for Activity reconciliation.
 Worker stop does not cancel a workflow, reset history or stop shared Temporal.
 
 Only if the owner separately requested shared Temporal stop, coordinate other
@@ -202,15 +178,8 @@ reading this skill or syncing packages.
 
 ## System 1 (TypeSafe) key
 
-The server-side key lives only in
-`States/Operations/productforge/typesafe.json` (`{"api_key": "<key>"}`),
-with file mode 0600 and private directories mode 0700. The `system1` API
-executor in `config/executors.json` pins `jev-1.14.0`; System 1 is only the
-router assist that classifies changes on an approved spec
-(`productforge.lanes`), never a graph node or a gate. Keep the key out of
-commands, environment files, logs, notices and reports.
-
-From the canonical live root, open an owner input pane using herdr-core:
+Follow the credential placement in ProductForge `AGENTS.md`. From the
+canonical live root, open an owner input pane using herdr-core:
 
 ```sh
 hc run --bg --no-notify --outlive-parent --name pf-typesafe-key --cwd "$R" -- \

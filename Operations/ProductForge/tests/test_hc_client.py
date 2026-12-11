@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from productforge import hc_client
-from productforge.graph import NODE_ACTIVITY_METADATA
+from productforge.graph import SPEC_NODE_ACTIVITY_METADATA
 from productforge.hc_client import (
     HC_WAIT_TIMEOUT_SECS,
     HcClient,
@@ -21,6 +21,95 @@ from productforge.hc_client import (
     normalize_status,
     run_interactive_node,
 )
+
+
+@pytest.mark.asyncio
+async def test_build_detects_usage_error_from_hc_status(tmp_path, fake_hc_cls):
+    hc = fake_hc_cls(boot_status={"state": "idle"})
+    send = hc.send
+
+    async def rate_limited(pane, *args, **kwargs):
+        await send(pane, *args, **kwargs)
+        hc.panes[pane]["status"] = {"state": "error", "kind": "rate_limit"}
+        return 1, {"reason": "status"}
+
+    hc.send = rate_limited
+    with pytest.raises(hc_client.ProviderLimitError, match="usage limit"):
+        await run_interactive_node("build_review", "build_review", "Review", tmp_path / "result.json",
+                                   workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
+                                   command=["fake-provider"], executor_ref="claude:sonnet-5.5:high", hc=hc)
+    pane, *_ = hc.launched[0]
+    assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send_code", [0, 1])
+async def test_build_detects_limit_on_idle_pi_screen_without_a_result(tmp_path, fake_hc_cls, send_code):
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"})
+    send = hc.send
+
+    async def limited(pane, *args, **kwargs):
+        await send(pane, *args, **kwargs)
+        hc.panes[pane]["status"] = {"app": "pi", "state": "idle"}
+        hc.screen = "You have hit your ChatGPT usage limit (plus plan). Try again in ~123 min."
+        return send_code, {"reason": "status"}
+
+    hc.send = limited
+    with pytest.raises(hc_client.ProviderLimitError):
+        await run_interactive_node("build_review", "build_review", "Review", tmp_path / "result.json",
+                                   workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
+                                   command=["fake-provider"], executor_ref="pi:gpt-6.2-sol:high", hc=hc)
+    pane, *_ = hc.launched[0]
+    assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
+
+
+@pytest.mark.parametrize("message,screen", [
+    ("Too many requests", "Error: 429 Too Many Requests"),
+    ("", "HTTP 429 Too Many Requests"),
+    ("", "⎿  Error: Too many requests"),
+    ("", "⎿ rate limit reached"),
+    ("", "  ⎿  Output follows\n     rate limit reached"),
+    ("", "⎿ Error: Codex error: quota exceeded"),
+    ("", "<tool_result>\nError: Codex error: rate limit reached\n</tool_result>"),
+    ("Error: Codex error: connection closed", ""),
+    ("", "<tool_result>\nYou've hit your limit\n</tool_result>"),
+    ("", "<tool-output>\nYou have hit your ChatGPT usage limit\n</tool-output>"),
+    ("", "```text\nusage limit reached\n```"),
+    ("", "usage limit reachedness"),
+    ("429", "429"),
+    ("HTTP 429", "API Error: 429"),
+    ("", "   429\n   430     rate_limit = 10"),
+    ("", "⎿ 429   return too_many_requests()"),
+    ("", '❯ Too many requests\nprint("Rate limit exceeded")'),
+    ("", "Too many requests\nReview this code before merging"),
+    ("Too many requests would make this test fail", "Error: rate limit exceeded assertion failed"),
+    ("You have reached the limit", "HTTP 429: undocumented response"),
+])
+def test_limit_detector_ignores_bare_codes_and_source_output(message, screen):
+    assert not hc_client._limit_status({"status": {"msg": message}}, screen)
+
+
+@pytest.mark.parametrize("message,screen", [
+    ("You have hit your ChatGPT usage limit (plus plan). Try again in ~123 min.", ""),
+    ("", "✗ You have hit your ChatGPT usage limit (enterprise plan). Try again in 2 hours."),
+    ("You have hit your ChatGPT usage limit", ""),
+    ("You've hit your limit", ""),
+    ("You've hit your session limit", ""),
+    ("You've hit your usage limit", ""),
+    ("You've hit your monthly spend limit", ""),
+    ("", "You've hit your limit · resets 3pm (Asia/Seoul)"),
+    ("", "⎿ You've hit your session limit · resets 4pm"),
+    ("", "⎿ You've hit your usage limit · resets 4pm"),
+    ("", "  ⎿\n     You've hit your monthly spend limit"),
+    ("Error: Codex error: You have exceeded your usage limit", ""),
+    ("", "✗ Error: Codex error: The rate limit is exceeded"),
+    ("Error: Codex error: insufficient_quota", ""),
+    ("", "usage limit reached"),
+    ("API Error: rate limit reached. Retry later.", ""),
+    ("", "<tool_result>\nrate limit reached\n</tool_result>\nYou've hit your limit"),
+])
+def test_limit_detector_accepts_explicit_provider_diagnostics(message, screen):
+    assert hc_client._limit_status({"status": {"msg": message}}, screen)
 
 
 def test_pane_name_determinism_length_and_collision_safety() -> None:
@@ -227,7 +316,7 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
     assert fake_hc.sent == []
     assert fake_hc.wait_timeouts == [20, 20, 20]
     assert HC_WAIT_TIMEOUT_SECS == 20
-    assert NODE_ACTIVITY_METADATA["heartbeat_timeout"] == timedelta(seconds=35)
+    assert SPEC_NODE_ACTIVITY_METADATA["heartbeat_timeout"] == timedelta(seconds=35)
     assert len(heartbeats) >= 7
     assert fake_hc.killed == [pane]
     assert fake_hc.removed == [pane]

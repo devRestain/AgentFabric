@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 import json
 import os
 import re
+import shlex
 import signal
 from pathlib import Path
 from typing import Any
 
+from operationkit import core
+from operationkit.canonical import canonical, sha256
 from temporalio import activity
 
-from productforge.models import EvalInput
+from productforge import schemas, work_records
 from productforge.config import run_dir, validate_project_id
+from productforge.git_ops import diff_between
+from productforge.hc_client import HcClient, run_interactive_node
+from productforge.models import EvalInput
 
-COMMAND_TIMEOUT_SECONDS = 120
+COMMAND_TIMEOUT_SECONDS = 15 * 60
 TAIL_CHARACTERS = 4000
 
 
@@ -23,17 +30,14 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _environment(worktree: Path, prefixes: list[str]) -> dict[str, str]:
+def _path_prefixes(worktree: Path, prefixes: list[str]) -> list[str]:
     directories = []
     for entry in prefixes:
         path = Path(entry)
         if not entry or path.is_absolute() or ".." in path.parts:
             raise ValueError("Evaluation PATH entries must be relative directories without '..'")
         directories.append(str(worktree / path))
-    env = dict(os.environ)
-    if directories:
-        env["PATH"] = os.pathsep.join([*directories, env.get("PATH", os.defpath)])
-    return env
+    return directories
 
 
 def _kill_group(process: asyncio.subprocess.Process) -> None:
@@ -44,12 +48,14 @@ def _kill_group(process: asyncio.subprocess.Process) -> None:
         pass
 
 
-async def _run_command(command: str, worktree: Path, env: dict[str, str]) -> dict[str, Any]:
+async def _run_command(command: str, worktree: Path, *, path_prefixes: Sequence[str] = (), observe=None) -> dict[str, Any]:
+    script = ""
+    if path_prefixes:
+        script += f'export PATH={shlex.quote(os.pathsep.join(path_prefixes))}:"$PATH"\n'
     try:
         process = await asyncio.create_subprocess_exec(
-            "bash", "-c", command,
+            "bash", "-c", script + command,
             cwd=worktree,
-            env=env,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -63,9 +69,11 @@ async def _run_command(command: str, worktree: Path, env: dict[str, str]) -> dic
     output = asyncio.create_task(process.communicate())
     timed_out = False
     try:
-        stdout, stderr = await asyncio.wait_for(
-            asyncio.shield(output), timeout=COMMAND_TIMEOUT_SECONDS,
-        )
+        async with asyncio.timeout(COMMAND_TIMEOUT_SECONDS):
+            while observe is not None and not output.done():
+                observe()
+                await asyncio.wait([output], timeout=10)
+            stdout, stderr = await asyncio.shield(output)
     except TimeoutError:
         timed_out = True
         _kill_group(process)
@@ -87,6 +95,7 @@ async def run_evaluation(
     params: EvalInput,
     *,
     root: Path | None = None,
+    observe=None,
 ) -> dict[str, Any]:
     """Collect evidence without deciding whether any criterion is met.
 
@@ -99,7 +108,7 @@ async def run_evaluation(
     worktree = Path(params.worktree)
     if not worktree.is_absolute() or not worktree.is_dir():
         raise ValueError("Evaluation worktree must be an existing absolute directory")
-    env = _environment(worktree, params.path)
+    path_prefixes = _path_prefixes(worktree, params.path)
     evidence_dir = run_dir(params.workflow_id, root=root) / "evidence"
     seen = set()
     for criterion in params.criteria:
@@ -128,12 +137,13 @@ async def run_evaluation(
             "evidence_file": str(evidence_dir / f"{ac}.json"),
         }
         if command is not None:
-            execution = await _run_command(command, worktree, env)
+            execution = await _run_command(command, worktree, path_prefixes=path_prefixes, observe=observe)
             record.update(execution)
             outcome.update(
                 exit_code=execution["exit_code"],
                 stdout_tail=execution["stdout"][-TAIL_CHARACTERS:],
                 stderr_tail=execution["stderr"][-TAIL_CHARACTERS:],
+                timed_out=execution["timed_out"], runner_error=execution["runner_error"],
             )
         record.update(outcome)
         results.append(outcome)
@@ -148,7 +158,83 @@ async def run_evaluation(
     }
 
 
-@activity.defn(name="evaluate_acceptance")
-async def evaluate_acceptance(params: EvalInput) -> dict[str, Any]:
-    """Temporal entry point; workflows import EvalInput from this module."""
-    return await run_evaluation(params)
+async def run_segment_evaluation(params: dict, *, root: Path | None = None, hc: HcClient | None = None) -> dict:
+    """Collect Verify evidence and have the independent EvalOfficer judge the closed segment."""
+    from productforge.build_activities import assert_integration, _requirement_context, _normalize_questions
+
+    workflow_id, project, segment = params["effect_id"], params["project"], params["segment"]
+    target, head = params["target"], params["integration_head"]
+    checkout = Path(target["integration_worktree"])
+    await assert_integration(target, head)
+    directory = run_dir(workflow_id, root)
+    directory.mkdir(parents=True, exist_ok=True)
+    patch = directory / "integrated.patch"
+    patch_data = (await diff_between(checkout, params["initial_head"], head)).encode("utf-8")
+    work_records.publish_json(patch, patch_data)
+    criteria = params["criteria"]
+
+    def observe() -> None:
+        if activity.in_activity():
+            activity.heartbeat({"stage": "verify", "segment": segment})
+
+    evidence = await run_evaluation(EvalInput(workflow_id, project, str(checkout), criteria, segment=segment),
+                                    root=root, observe=observe)
+    await assert_integration(target, head)
+    graph_evidence = []
+    for entry in params["graph_evidence"]:
+        ref = entry["result_reference"]
+        path = work_records.artifact_path(params["work_id"], ref, root)
+        if path.resolve() != path or path.is_symlink():
+            raise ValueError("Work evidence must not traverse symlinks")
+        if core.prefixed(sha256(path.read_bytes())) != ref["content_digest"]:
+            raise ValueError("Work evidence no longer matches the Activity receipt")
+        graph_evidence.append({**entry, "result_file": str(path)})
+    bundle = {
+        "checkpoint_digest": params["checkpoint_digest"], "integration_head": head,
+        "graph_state": params["graph_state"], "graph_evidence": graph_evidence, "command_evidence": evidence["results"],
+        "command_evidence_digests": {entry["ac"]: core.prefixed(sha256(Path(entry["evidence_file"]).read_bytes()))
+                                     for entry in evidence["results"]},
+        "integrated_diff": {"path": str(patch), "digest": core.prefixed(sha256(patch_data))},
+    }
+    result = directory / "eval-officer.json"
+    bundle_path = directory / "evidence.json"
+    requirements = _requirement_context(params["requirement_sections"], [row["req"] for row in criteria],
+                                        params["spec_sha"], directory, "eval_review", segment)
+    prompt = f"""# Evaluate closed build segment {segment}
+
+Checkpoint digest: `{params['checkpoint_digest']}`. Exact integration head: `{head}`.
+The complete integrated diff is `{patch}`. Command and graph evidence (including check and
+review results and their references) is in `{bundle_path}`. Read the evidence; executor
+claims alone are not proof. Worktree `{checkout}` is read-only. Do not change it or launch agents.
+
+{requirements}
+
+## Criteria to judge (admitted descriptions and pinned Verify entries)
+{json.dumps(list(zip(params['admitted_criteria'], criteria, strict=True)), ensure_ascii=False, indent=2)}
+
+## Previously satisfied criteria (regression context)
+{json.dumps(params.get('previously_satisfied', []), ensure_ascii=False, indent=2)}
+
+Judge every AC listed for judgment exactly once: met, unmet, or not_run. Missing evidence
+is not_run. An earlier pass is not evidence of a pass on this head. Review cross-task coherence
+across the full diff. Tie findings to the affected criteria and mark regressions as unmet.
+A blocking technical finding must have an unmet criterion. Only genuine specification gaps are needs_spec.
+If re-running Verify read-only, give the command and observed result in your reason.
+Write only JSON to {result}, with a short Korean summary, and stop.
+{schemas.schema_json('eval_review')}
+"""
+    work_records.publish_json(bundle_path, canonical(bundle))
+    token = schemas.eval_target_criteria.set(frozenset(row["id"] for row in criteria))
+    try:
+        evaluated = await run_interactive_node(
+            role=params["evaluator_role"], executor_ref=params["executor_ref"], node="eval_review", prompt=prompt,
+            result_path=result, workflow_id=workflow_id, round_num=segment, cwd=checkout, run_dir=directory,
+            project=project, hc=hc, slot=True, slot_root=root,
+        )
+        schemas.validate_node_result("eval_review", evaluated)
+    finally:
+        schemas.eval_target_criteria.reset(token)
+    await assert_integration(target, head)
+    bundle_ref = work_records.artifact_reference(core.core_id(f"{workflow_id}.evidence", "pf-evidence"), head, canonical(bundle))
+    return {**evaluated, "questions": _normalize_questions(evaluated.get("questions", []), params["evaluator_role"]),
+            "evidence_references": [bundle_ref]}

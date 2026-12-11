@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import signal
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from temporalio.converter import DataConverter
 
-from productforge import evaluation
+from productforge import config, evaluation
+from productforge.build_activities import run_checks
 from productforge.config import run_dir
-from productforge.evaluation import EvalInput, evaluate_acceptance, run_evaluation
+from productforge.evaluation import EvalInput, run_evaluation
+from test_admission import init
 
 
 @pytest.fixture(autouse=True)
@@ -47,10 +51,10 @@ def evidence(result):
 
 
 @pytest.mark.asyncio
-async def test_runner_uses_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_path):
+async def test_runner_uses_nonlogin_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_path):
     worktree = tmp_path / "target with spaces"
     worktree.mkdir()
-    command = 'a=(bash array); printf "%s|%s|" "${a[*]}" "$PWD"; cat; printf error >&2; exit 7'
+    command = 'if shopt -q login_shell; then exit 88; fi; a=(bash array); printf "%s|%s|" "${a[*]}" "$PWD"; cat; printf error >&2; exit 7'
     output = await run_evaluation(
         params(worktree, [criterion(command=command, expected="prints the directory and exits 7")]),
         root=tmp_path,
@@ -74,7 +78,7 @@ async def test_runner_uses_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_pa
 
 @pytest.mark.asyncio
 async def test_timeout_kills_children_and_preserves_partial_output(tmp_path, monkeypatch):
-    assert evaluation.COMMAND_TIMEOUT_SECONDS == 120
+    assert evaluation.COMMAND_TIMEOUT_SECONDS == 15 * 60
     monkeypatch.setattr(evaluation, "COMMAND_TIMEOUT_SECONDS", 0.2)
     output = await run_evaluation(
         params(tmp_path, [criterion(command="printf begun; printf diagnostic >&2; sleep 30 & wait")]),
@@ -102,6 +106,47 @@ async def test_path_prefix_resolves_relative_to_worktree_in_declared_order(tmp_p
     )
     assert output["results"][0]["stdout_tail"] == "first"
     assert output["results"][0]["exit_code"] == 0
+
+
+def _executable(path, script):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+
+
+def test_documented_worker_launch_uses_interactive_account_shell(tmp_path):
+    skill = config.operation_root() / ".agents/skills/productforge-runtime/SKILL.md"
+    launch = skill.read_text().split("```bash\n", 1)[1].split("\nhc get pf-worker", 1)[0]
+    root, tools = tmp_path / "live root with spaces", tmp_path / "tools"
+    account_shell = tmp_path / "account-shell"
+    _executable(tools / "getent", 'test "$1" = passwd && test "$2" = "$(id -un)" || exit 19\n'
+                f"printf '%s\\n' 'account:x:1000:1000::/home/account:{account_shell}'")
+    _executable(tools / "hc", 'test "$1" = run || exit 20\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"')
+    _executable(account_shell, 'test "$1" = -ic && test "$#" = 2 || exit 21\n'
+                f'export PATH={shlex.quote(str(tmp_path / "interactive tools"))}:"$PATH"\nexec /bin/bash -c "$2"')
+    _executable(tmp_path / "interactive tools/pf-test-tool", 'printf "worker found tool"')
+    _executable(root / "Runtimes/productforge/.venv/bin/python",
+                'test "$*" = "-m productforge.worker" || exit 22\nexec pf-test-tool')
+    # Run the documented snippet without herdr-core or account dotfiles.
+    run = subprocess.run(["/bin/bash", "-c", launch], env={"R": str(root), "PATH": f"{tools}:/usr/bin:/bin"},
+                         capture_output=True, text=True, timeout=5, check=True)
+    assert run.stdout == "worker found tool"
+
+
+@pytest.mark.asyncio
+async def test_checks_and_verify_inherit_worker_path(tmp_path, monkeypatch):
+    worktree = tmp_path / "target"
+    head = init(worktree, "integration")
+    tools = tmp_path / "interactive tools"
+    _executable(tools / "pf-test-tool", 'printf "%s" "$PWD"')
+    _executable(tools / "bash", 'test "$1" = -c || exit 19\nexec /bin/bash "$@"')
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    target = {"integration_worktree": str(worktree), "integration_branch": "integration"}
+    checks = await run_checks(target, head, [("task", "pf-test-tool")])
+    assert checks["checks_passed"] and checks["checks"][0]["stdout_tail"] == str(worktree)
+    verify = await run_evaluation(params(worktree, [criterion(command="pf-test-tool")]), root=tmp_path)
+    assert verify["results"][0]["exit_code"] == 0
+    assert verify["results"][0]["stdout_tail"] == str(worktree)
 
 
 @pytest.mark.asyncio
@@ -172,12 +217,11 @@ async def test_empty_input_has_no_evidence_or_judgment(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_temporal_input_roundtrip_and_activity_collects_evidence(tmp_path, monkeypatch):
-    monkeypatch.setattr(evaluation, "run_dir", lambda wf, root=None: run_dir(wf, root=tmp_path))
+async def test_temporal_input_roundtrip_and_command_evidence(tmp_path):
     converter = DataConverter.default
     encoded = await converter.encode([params(tmp_path)])
     decoded, = await converter.decode(encoded, [EvalInput])
-    output = await evaluate_acceptance(decoded)
+    output = await run_evaluation(decoded, root=tmp_path)
     result, = output["results"]
     assert result["status"] == "pending_review"
     assert result["exit_code"] == 0

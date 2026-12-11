@@ -4,7 +4,7 @@ description: Review the integrated ProductForge specification at its exact diges
 ---
 # Integrated specification review
 
-Write only the result. Review the merged `spec/` at the exact SHA-256 `digest`:
+Review the merged `spec/` at the exact SHA-256 `digest` without editing it:
 `index.md`, `map.md` and `choices.md` (in layered; or `index.md` including
 `## 기능 지도` and `## 설계 선택` in split/legacy), `contracts/index.md` and
 `contracts/<name>.md` (or split `contracts.md` / the legacy index section),
