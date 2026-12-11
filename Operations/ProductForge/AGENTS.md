@@ -1,53 +1,48 @@
 # ProductForge Operation Contract
 
-## Definition and ownership
+## Definition and ownership boundary
 
-- Treat this directory as the source and authoring boundary for Operation `productforge`, the planning-to-implementation agent workflow for AgentFabric Operations and external programs.
-- Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) for the kernel and each adopted profile role.
-- Treat ProductForge as implemented in source for `SPEC.md` revision 2: the Outline, Cycle, feature-loop and BUILD runtimes (`src/productforge/`, `tests/`, `pyproject.toml`, `uv.lock`, `Makefile`, `config/executors.json`, `config/notice-templates.ko.json`), the readiness gate, mode derivation, generated STATUS, feature-thread notices, the System 1 change-level tool, the Manager skills and the `blacksmith` setup source (`director/blacksmith/`) exist; see `PROJECT_STATE.md` for the scope and revision of observed checks. Build the venv only at `Runtimes/productforge/.venv` (`make sync`). Run live workflows only from the primary checkout, where State and the TypeSafe key resolve.
-- Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work; `SPEC.md` defines ProductForge behavior.
-- Own the `Vaults/Specs` specifications repository, its layout and its `spec-git` procedure. Keep run records, plans, notice routes and the outbox in `States/Operations/productforge/`; never own a target's source, State or release decision.
-- Use a private binding to Host Temporal and a distinct ProductForge Discord bot through the Host outbound transport via `operationkit.notify`. Grant Discord no inbound decision authority.
+- `productforge` turns specifications into verified, integrated software for AgentFabric Operations and external programs. This directory is its source and authoring boundary. Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and the adopted roles in `config/core-adoption.json`.
+- ProductForge owns the separate specifications repository `Vaults/Specs`, run State under `States/Operations/productforge/`, and its outbound notices. Host owns the shared Temporal service and notice transport. The target owner retains authority over target source, State and releases.
 
-## Run the workflow
+## Document ownership
 
-- Keep one `blacksmith` Director session per machine, serving as the Manager. It is the owner's adapter and router: it holds every owner conversation itself, classifies every input, plans runs from latest recorded findings, owner request and exact spec state (tiny proposal once, no repeat if the owner already explicitly approved that exact execution; carries System 1 level approval jointly on approved specs; reports excluded unrelated findings without a parallel ledger), commits owner records before pinning `base_commit` and verifying no intervening spec change, starts registered workflows, independently verifies scope with Git, and reports observed results.
-- Let `blacksmith` write only records of the owner's words (`brief.md`, `directions/D-<n>.md`, answers in `questions/Q-<n>.md`, `decisions/ADR-<n>.md`), the question files for questions a build returns, and dispatch plans as data; it never writes spec text, product code or approvals and never runs a loop.
-- Derive the mode read-only from `Vaults/Specs` records, project branch and spec PR state in the `SPEC.md` §3 priority order (PARKED, INTERVIEW, PENDING, APPROVED, OUTLINE_REVIEW, READY, HALTED, CYCLE, INTAKE); never keep it only in a conversation. BUILD is never derived from records: it needs the owner's explicit request, or an already active plan or run, at an approved `Specs@<sha>`.
-- Mature a spec through optional intake, `SpecOutlineWorkflow`, unlimited human outline review, and `SpecCycleWorkflow` (`SpecFeatureWorkflow` children). The first outline and first Detail of a new/undetailed project, structural additions/full structure changes, a layered layout migration with its full verification cycle, and an owner-confirmed layer-separation `adjust` (unscoped cycle with the named `features`) may use full mode with explicit owner authorization and clear notice (keeping legacy/full `continue`). Otherwise use `scope` (`{mode:"focused"|"micro", base_commit:40hex, edits:[{path:"spec/...md", start:1-based, end:inclusive, issue:text}], verify:{fid:reason}}`, leaving `features: []`, limited to existing files and inclusive ranges; Outline requires at least one edit; `focused` verify-only is valid for cycles; `micro` targets one feature with `verify` containing that same feature and skips Outline and `find_fix`). Scoped runs are bounded within one run (no auto-continuation), run no feature loops for out-of-scope features, carry only intended findings/requirements, reuse unchanged verified evidence, call one integrated model review only when review-ready scope-eligible (else stay draft and stop), never widen or silently fall back, and cap `max_parallel` at 4 for both new spec and BUILD (lower for single). Implement approved specs through `BuildSegmentWorkflow` (graph `build_segment`).
-- Classify a request on an approved spec as no spec change, detail-level or outline-level (`SPEC.md` §3) and have the owner confirm it; every spec change needs fresh human approval.
-- Keep loops, retries, budgets, child workflows and waits in Temporal Workflows, with graphs registered through `temporalio-langgraph` and the in-memory checkpointer only; the Manager selects registered workflows and writes their inputs as data and never generates executable graph code.
-- Leave shared documents—the feature map (`spec/map.md` in layered, else `spec/index.md`), REQ bands, `spec/choices.md` (in layered), shared contracts (`spec/contracts/**` in layered, `spec/contracts.md` in split, or the legacy section of `spec/index.md`), `spec/background/**`, and `spec/ontology.md`—to Outline. New specs use the `layered` layout (`spec/features/<fid>/`); preserve existing `legacy`/`split` layouts unless an owner-confirmed `outline_revise` explicitly directs layered migration (full-mode `SpecOutlineWorkflow` with `layout_migration: "layered"` and explicit owner authorization, followed by a full verification cycle). Run per-feature providers in working folders with only their allowed inputs and prompt rules against reading or editing outside; this scopes context, not OS access. Detail and GPT edit only their own feature (`spec/features/<fid>/` in layered, including `details/<name>.md`, or `spec/features/<fid>.md` in legacy/split), and Sonnet writes only its result. Merge only exact verified SHAs.
-- Generate `<project>/STATUS.md` only with `productforge.status`, after every workflow and owner record; never hand-write it or treat it as authority.
-- Write `spec/` documents, `brief.md` and `STATUS.md` in plain Korean, keeping technical terms, proper nouns and the exact gate markers (`SPEC.md` §2).
-- Run projects strictly one at a time, with no background work for another project. Park or switch only at an intended boundary with no running workflow: record `park`, regenerate STATUS and continue in a fresh session; `resume` records the direction and restarts from the STATUS resume point. Keep all resume context in Specs records and ProductForge State, never only in a conversation or Temporal history.
-- Keep provider roles and skill bindings only in `config/executors.json` (`SPEC.md` §2): each role has its executors (`<harness>:<model>:<effort>`), the skills it uses (`worker-skills/`) and the skills it must not use, injected as one role brief with harness skill discovery off; change an assignment only on the owner's decision, by editing that file. System 1 (TypeSafe System One, registry entry `system1` in `config/executors.json`) is only a tool the Manager calls (change-level intake on an approved spec, `productforge.lanes`): it answers typed questions, code turns them into a proposal the user confirms, and it is never a graph node, never decides a gate and never receives target program output.
-- Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600), written by `python -m productforge.system_one set-key`; never in env files, tracked files, logs or reports. `.agents/skills/typesafe-ai/` is the vendored official TypeSafe skill (typesafe-ai/skills v0.6.2); update it only by replacing the whole directory.
-- Keep Discord notice wording in `config/notice-templates.ko.json`; code passes values, never display text.
-- Send project, cycle and build notices to the main channel and feature-loop notices only to the thread per (project, cycle, feature) mapped in `States/Operations/productforge/notify-threads.json`. Reuse it within that cycle, never across cycles or by falling back to the main channel. Send Manager PR, park and resume notices with `python -m productforge.notify event`.
-- Let workflow Activities run every provider as a fresh interactive hc pane with a deterministic name, launched with `--no-notify --outlive-parent`; accept only validated result files and reconcile before any relaunch.
-- Wake `blacksmith` through hc child exit notes. Resolve `TEMPORAL=$(command -v temporal)` in its own shell and stop and report if empty. For every workflow it starts, pass `"$TEMPORAL" workflow result` to `hc run` for the child pane with `--outlive-parent` and without `--no-notify`, then report and end the turn without a Manager-side wait or poll loop. Use the note only as a child report and verify the Temporal result and records before acting. After an unavoidable restart, reconcile the active project before dispatching.
-- Steer a busy `blacksmith` without interrupting the current turn; send slash commands with `hc keys`.
-- Open a draft spec PR at the first Outline, push it after every outline round and cycle, and mark it ready only on convergence through the `SPEC.md` §6 readiness gate. Outline approval is a direction record, not a GitHub approval; never approve, merge, or write an approval as the machine account.
-- Never start the retired revision 1 spec workflows (`SpecRoundWorkflow`, `SpecMacroReviewWorkflow`, `SpecChangeWorkflow`) or a Dialogue pane; keep existing `levels/`, `steering/` and `changes/` records as history and add none.
-- Change mode rules, gates, approval rules, graph shapes and the Manager's no-code and no-spec-text boundary only on the user's decision. Let `blacksmith` propose tracked skill or `SOUL.md` improvements to the owner; only an authorized development session edits them through the normal PR flow.
+Put each rule in its owner below; link to it instead of restating it.
 
-## Verify
+| Owner | Responsibility |
+|---|---|
+| `SPEC.md` | Normative behavior: modes and priority, input classes, change levels, scope, readiness, workflows, records, notices and role duties. State code-enforced workflow caps, budgets and thresholds here once. |
+| `src/productforge/` | Executable behavior. |
+| `AGENTS.md` | Definitions, document ownership and development invariants. |
+| `README.md` | Korean human orientation and links. |
+| `PROJECT_STATE.md` | Goals, acceptance, evidence, decisions and handoff. |
+| `director/blacksmith/SOUL.md` | Director identity, authority, boundaries and conduct. |
+| `director/blacksmith/{blacksmith,config.json,guard.ts}` | Director launch, harness settings and guard, respectively. |
+| `souls/*.md` | Unattended role identity and stance; `souls/worker.md` owns shared worker limits. |
+| `.agents/skills/productforge-mode/` | Mode derivation, routing, change-level intake, park/resume, and the sole wake option A and restart-reconciliation procedure. |
+| `.agents/skills/productforge-interview/` | Owner-conversation records procedure. |
+| `.agents/skills/productforge-spec/` | Spec workflow start/collection and spec PR publication sequence. |
+| `.agents/skills/productforge-build/` | BUILD draft, Admission, run start/collection, implementation PR and returned questions. |
+| `.agents/skills/productforge-runtime/` | Temporal, Worker, executor files and TypeSafe key operations. |
+| `.agents/skills/spec-git/` | Git procedure in `Vaults/Specs`. |
+| `.agents/skills/blacksmith-profile/` | Director setup installation and verification. |
+| `worker-skills/` | Unattended role procedures. |
+| `config/executors.json` | Harnesses and role bindings to executors, SOULs and skills. |
+| `config/registry.json` | Teams: Manager, candidates, evaluator, caps, method and continuation. |
+| `config/model-guide.md` | Model traits and executor fit. |
+| `src/productforge/usage_policy.py` | Usage policy, including reserve and unmetered providers. |
+| `config/notice-templates.ko.json` | Notice wording. |
+| `hc --skill` | `hc` usage. |
 
-- Before handoff run `make check` and `git diff --check` from the repository root, `make -C Operations/ProductForge test`, and the checks the applicable skills name. Report every unrun check.
-- Never cite an earlier run as evidence for changed behavior.
+## Development invariants
 
-## Skills
+- Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work. Run live workflows only from the primary checkout, using `Runtimes/productforge/.venv`; use an isolated test environment and State in task worktrees, never the live State.
+- Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600 in a private directory); `productforge-runtime` owns entry and rotation. Host owns the outbound bot credential at `States/System/Notify/bots/productforge.json`; follow `host-provision` for its setup. Keep credentials out of tracked files, env files, logs and reports.
+- Keep the legacy Sites namespace frozen. Use `branch-flow` on `dev/productforge` for source work, not for `Vaults/Specs` or external targets.
+- Before handoff run root `make check`, `make -C Operations/ProductForge test`, `git diff --check` and applicable skill checks. Report unrun checks; earlier runs are not evidence for changes.
+- Update the vendored official `typesafe-ai` skill only by replacing the entire directory.
 
-- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating `PROJECT_STATE.md`.
-- `Core/.agents/skills/contract-change/SKILL.md` (`contract-change`): read when adopting a new profile major.
-- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read to adapt seeded documents, change `config/core-adoption.json` or verify this Operation.
-- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR in this repository; ProductForge develops on the `dev/productforge` stream.
-- Read `hc --skill` (the installed herdr-core manual) before driving panes.
-- `Operations/ProductForge/.agents/skills/productforge-mode/SKILL.md` (`productforge-mode`): read for every Manager request: mode derivation, input routing, approved-spec change levels, park and resume, and wake or restart reconciliation.
-- `Operations/ProductForge/.agents/skills/productforge-interview/SKILL.md` (`productforge-interview`): read for `blacksmith`'s own owner conversations and their records: intake brief, outline review and directions, adjustments, and blocking-question interviews.
-- `Operations/ProductForge/.agents/skills/productforge-spec/SKILL.md` (`productforge-spec`): read to prepare, start and collect Outline and Cycle workflows, continue or stop cycles, and publish the draft spec PR or mark it ready.
-- `Operations/ProductForge/.agents/skills/productforge-build/SKILL.md` (`productforge-build`): read for BUILD from an approved `Specs@<sha>`: dispatch plan, build workflow, evidence and implementation PR routing.
-- `Operations/ProductForge/.agents/skills/productforge-runtime/SKILL.md` (`productforge-runtime`): read to check or operate Host Temporal access, the Worker, executor files, registered workflows and the TypeSafe key.
-- `Operations/ProductForge/.agents/skills/spec-git/SKILL.md` (`spec-git`): read for any Git work in `Vaults/Specs`; it replaces `branch-flow` there.
-- `Operations/ProductForge/.agents/skills/blacksmith-profile/SKILL.md` (`blacksmith-profile`): read before installing, updating or verifying the live `blacksmith` setup or launcher; keep `director/blacksmith/` as the tracked source.
+## Skills for developers
+
+- Root `branch-flow` for source Git; Core `operation-seed` for conformance/adoption declarations, `contract-change` for profile-major adoption and `project-state` for ledger work.
+- Use the ProductForge skills from the ownership table when working on their procedures. Read `typesafe-ai` for TypeSafe integration and `hc --skill` before driving panes.
