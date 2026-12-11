@@ -2,17 +2,16 @@
   "version": 1,
   "operations": [
     "knowledgeos",
-    "hermestrace",
     "productforge"
   ],
   "files": {
     "architecture.html": {
       "owner": "agentfabric",
-      "sha256": "f163c5be5680d760e7ca546fb5c59ba7dcd3ca51d5490b3ef9e4d753341d4c82"
+      "sha256": "ec61efd2d2a3be789d252b49b5fa3f2b1d0247471a57ec0649cc19c11e4589d1"
     },
     "assets/arch-graph-data.js": {
       "owner": "agentfabric",
-      "sha256": "51ee3d66a7cb86e9f0c5b18e2d0cec680c969ab548adedf696361a22a2f56b2e"
+      "sha256": "69bf8948ff9c23ea03bc1057723bcd336ccbba7b39ee5893007b537b43f7ad00"
     },
     "assets/arch-graph.css": {
       "owner": "agentfabric",
@@ -32,7 +31,7 @@
     },
     "index.html": {
       "owner": "agentfabric",
-      "sha256": "dc41ccdedc1f3abd835c06cb2cd9e187d9c593a9eae0fdbe1a3e699b90ef9b0c"
+      "sha256": "e9ec3c6c6b3c91e1065743a879e4da02e50845765e67bfe2ea15ccc21f65f09a"
     }
   }
 }
