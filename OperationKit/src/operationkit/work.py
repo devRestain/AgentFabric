@@ -1,18 +1,21 @@
-"""Pure work-v2 GraphSpec checks and scheduling; the Operation owns admission and effects."""
+"""Pure WorkSpec and GraphSpec helpers; the Operation owns admission and effects."""
 
 from __future__ import annotations
 
 from collections import Counter, deque
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import cache
 from itertools import combinations
+import re
 from types import MappingProxyType
 from typing import Any, Literal
 
 from .canonical import digest
 
-__all__ = ["validate_graph", "graph_digest", "Progress", "start", "dispatch", "advance", "restore"]
+__all__ = ["validate_draft", "admit_draft", "after_state", "validate_graph", "graph_digest",
+           "Progress", "start", "dispatch", "advance", "restore"]
 
 _Record = Mapping[str, Any]
 _Scope = tuple[tuple[str, frozenset[str]], ...]  # (split node ID, branch edges reaching this node)
@@ -24,10 +27,121 @@ _PROGRESS_VERSION = 2
 _FORK = ("always", "success")
 _PROFILE_PIN = ("role_id", "role_version", "role_digest", "capability_id", "capability_version", "capability_digest")
 _SELECTION = {
-    "manager_bounded": ("bounded_manager", "explicit_user", "operation_fixed", "limit_reroute"),
-    "officer_direct": ("owner_officer", "explicit_user", "operation_fixed", "limit_reroute"),
-    "explicit_assignments": ("explicit_user",),
+    "team": ("bounded_manager", "operation_fixed", "limit_reroute"),
+    "officer": ("owner_officer", "operation_fixed", "limit_reroute"),
 }
+_DRAFT_REQUIRED = frozenset(("objective", "acceptance_criteria", "target_kind", "target_name"))
+_DRAFT_FIELDS = _DRAFT_REQUIRED | {
+    "constraints", "input_references", "method_contract_ref", "after_work_ids", "continuation_policy",
+}
+_VERSION_PINS = ("core_version", "schema_version", "semantic_version")
+_DIGEST_PINS = ("core_digest", "semantic_digest")
+_IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*")
+_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _identifier(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 96 and _IDENTIFIER.fullmatch(value) is not None
+
+
+def _version(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 32 and _VERSION.fullmatch(value) is not None
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= 512
+
+
+def _integer(value: object, maximum: int) -> bool:
+    return type(value) is int and 1 <= value <= maximum
+
+
+def validate_draft(draft: _Record) -> list[str]:
+    """Check the WorkSpec content envelope before owner admission.
+
+    The Operation validates ArtifactReference records, resolves the target and
+    method, verifies predecessor ownership/admission, and decides authorization.
+    """
+    if not isinstance(draft, Mapping):
+        return ["draft must be an object"]
+    errors = [f"missing draft field: {key}" for key in sorted(_DRAFT_REQUIRED - draft.keys())]
+    errors.extend(f"unexpected draft field: {key!r}" for key in sorted(draft.keys() - _DRAFT_FIELDS, key=repr))
+    for key in ("objective", "constraints"):
+        if key in draft and not _text(draft[key]):
+            errors.append(f"{key} must contain 1 to 512 characters")
+    if "target_kind" in draft and draft["target_kind"] not in ("team", "officer"):
+        errors.append("target_kind must be team or officer")
+    if "target_name" in draft and not _identifier(draft["target_name"]):
+        errors.append("target_name must be an identifier")
+    if "acceptance_criteria" in draft:
+        criteria = draft["acceptance_criteria"]
+        if not isinstance(criteria, list) or not 1 <= len(criteria) <= 64 or any(
+            not isinstance(item, dict) or item.keys() != {"criterion_id", "description"}
+            or not _identifier(item["criterion_id"]) or not _text(item["description"]) for item in criteria
+        ):
+            errors.append("acceptance_criteria must contain 1 to 64 criterion_id/description objects")
+        elif len({(item["criterion_id"], item["description"]) for item in criteria}) != len(criteria):
+            errors.append("acceptance_criteria must not contain duplicate records")
+    if "input_references" in draft:
+        refs = draft["input_references"]
+        if not isinstance(refs, list) or len(refs) > 32 or any(not isinstance(ref, dict) for ref in refs):
+            errors.append("input_references must be an array of up to 32 ArtifactReference objects")
+    if "method_contract_ref" in draft:
+        method = draft["method_contract_ref"]
+        if not isinstance(method, dict) or method.keys() != {"owner_operation_id", "method_id", "method_version"} or not (
+            _identifier(method["owner_operation_id"]) and _identifier(method["method_id"]) and _version(method["method_version"])
+        ):
+            errors.append("method_contract_ref must contain only owner_operation_id, method_id and method_version")
+    if "after_work_ids" in draft:
+        after = draft["after_work_ids"]
+        if not isinstance(after, list) or len(after) > 32 or not all(map(_identifier, after)):
+            errors.append("after_work_ids must be an array of up to 32 identifiers")
+    if "continuation_policy" in draft:
+        policy = draft["continuation_policy"]
+        bounds = {"max_segments": 256, "max_repeated_gap_assessments": 256, "max_profile_invocations": 4096}
+        if not isinstance(policy, dict) or policy.keys() != bounds.keys() or any(
+            not _integer(policy[key], bound) for key, bound in bounds.items()
+        ):
+            errors.append("continuation_policy must contain the three bounded positive continuation budgets")
+    return errors
+
+
+def admit_draft(draft: _Record, *, work_id: str, work_spec_revision: int, owner_operation_id: str,
+                admission_receipt_id: str, pins: _Record) -> dict[str, Any]:
+    """Build a detached admitted WorkSpec from an Operation's admission decision.
+
+    Raises ValueError on invalid draft fields, identity or release-pin shape.
+    The Operation supplies the five adopted Core pins and records the resolution
+    separately. An absent continuation_policy grants no continuation.
+    """
+    errors = validate_draft(draft)
+    identities = dict(work_id=work_id, owner_operation_id=owner_operation_id, admission_receipt_id=admission_receipt_id)
+    errors.extend(f"{key} must be an identifier" for key, value in identities.items() if not _identifier(value))
+    if not _integer(work_spec_revision, 2147483647):
+        errors.append("work_spec_revision must be a positive Core revision")
+    if not isinstance(pins, Mapping) or pins.keys() != set((*_VERSION_PINS, *_DIGEST_PINS)):
+        errors.append("pins must contain only core_version, core_digest, schema_version, semantic_version and semantic_digest")
+    else:
+        for key in _VERSION_PINS:
+            if not _version(pins[key]):
+                errors.append(f"{key} must be a version pin")
+        for key in _DIGEST_PINS:
+            if not isinstance(pins[key], str) or _SHA256.fullmatch(pins[key]) is None:
+                errors.append(f"{key} must be a SHA-256 pin")
+    if errors:
+        raise ValueError("invalid WorkSpec admission: " + "; ".join(errors))
+    spec = dict(deepcopy(dict(draft)), **identities, work_spec_revision=work_spec_revision, **pins)
+    spec["spec_digest"] = "sha256:" + digest(spec)
+    return spec
+
+
+def after_state(work_spec: _Record, predecessor_states: Mapping[str, str]) -> Literal["wait", "ready", "return_to_director"]:
+    """Fold owner-supplied WorkRun states by predecessor Work ID; missing means wait."""
+    states = [predecessor_states.get(work_id) for work_id in work_spec.get("after_work_ids", ())]
+    if any(state in ("failed", "cancelled") for state in states):
+        return "return_to_director"
+    return "ready" if all(state == "completed" for state in states) else "wait"
 
 
 def graph_digest(graph_spec: _Record, nodes: Sequence[_Record], edges: Sequence[_Record]) -> str:
@@ -43,29 +157,23 @@ def graph_digest(graph_spec: _Record, nodes: Sequence[_Record], edges: Sequence[
     })
 
 
-def _integer(value: object, maximum: int) -> bool:
-    return type(value) is int and 1 <= value <= maximum
-
-
-def _assignments(work: _Record, graph: _Record, nodes: Mapping[str, _Record],
+def _assignments(work: _Record, definition: _Record, graph: _Record, nodes: Mapping[str, _Record],
                  assignments: Sequence[_Record], errors: list[str]) -> None:
     # The input inventory contains only current assignments, not history.
-    allowed = tuple(work.get("allowed_profiles", ()))
+    candidates: dict[str, set[tuple[str, ...]]] = {}
+    for candidate in definition["candidate_executors"]:
+        executor = candidate["executor_id"]
+        pins = tuple(candidate[key] for key in _PROFILE_PIN)
+        if not _identifier(executor) or any(not isinstance(pin, str) or not pin for pin in pins):
+            errors.append("candidate executors require an executor_id and exact Role/Capability pins")
+        else:
+            candidates.setdefault(executor, set()).add(pins)
     criteria = {item["criterion_id"] for item in work.get("acceptance_criteria", ())}
-    pins: dict[str, _Record] = {}
-    for pin in work.get("explicit_assignments", ()):
-        node_id = pin["node_id"]
-        if node_id in pins:
-            errors.append(f"{node_id}: duplicate explicit pin")
-        pins[node_id] = pin
-        node = nodes.get(node_id)
-        if node is None or node["node_kind"] != "task" or not set(pin["criterion_ids"]) <= set(node.get("criterion_ids", ())):
-            errors.append(f"{node_id}: explicit pin requires its declared task and criteria")
     for node_id, node in nodes.items():
         if not set(node.get("criterion_ids", ())) <= criteria:
             errors.append(f"{node_id}: unknown criterion reference")
 
-    mode = work.get("delegation_mode")
+    target = definition["target_kind"]
     counts: Counter[str] = Counter()
     officer_profiles = set()
     for assignment in assignments:
@@ -83,13 +191,16 @@ def _assignments(work: _Record, graph: _Record, nodes: Mapping[str, _Record],
         if not assignment.get("work_run_id"):
             errors.append(f"{node_id}: assignment must identify its WorkRun")
         executor = assignment.get("executor_id")
-        if executor not in work.get("allowed_executor_ids", ()):
-            errors.append(f"{node_id}: executor is not in allowed_executor_ids")
-        if not any(all(assignment.get(key) == profile[key] for key in _PROFILE_PIN) for profile in allowed):
-            errors.append(f"{node_id}: assignment Profile pins are not in allowed_profiles")
+        profile = tuple(assignment.get(key) for key in _PROFILE_PIN)
+        if executor == definition["evaluator_executor_id"]:
+            errors.append(f"{node_id}: evaluator cannot execute a graph task")
+        if executor not in candidates:
+            errors.append(f"{node_id}: executor is not a resolved candidate")
+        elif profile not in candidates[executor]:
+            errors.append(f"{node_id}: assignment Profile pins do not match this candidate executor")
         authority = assignment.get("selection_authority")
-        if authority not in _SELECTION.get(mode, ()):
-            errors.append(f"{node_id}: selection_authority is incompatible with delegation_mode")
+        if authority not in _SELECTION[target]:
+            errors.append(f"{node_id}: selection_authority is incompatible with target_kind")
         generation = assignment.get("assignment_generation")
         if not _integer(generation, 2147483647):
             errors.append(f"{node_id}: invalid assignment_generation")
@@ -98,26 +209,17 @@ def _assignments(work: _Record, graph: _Record, nodes: Mapping[str, _Record],
             not _integer(generation, 2147483647) or generation == 1 or not isinstance(evidence, Mapping) or not evidence
         ):
             errors.append(f"{node_id}: limit_reroute requires a newer generation and selection evidence")
-        pin = pins.get(node_id)
-        if pin is not None:
-            if authority != "explicit_user" or any(assignment.get(key) != pin[key] for key in ("executor_id", *_PROFILE_PIN)):
-                errors.append(f"{node_id}: assignment cannot override its explicit user pin")
-        elif authority == "explicit_user":
-            errors.append(f"{node_id}: explicit_user requires a WorkSpec pin")
-        if work.get("target_kind") == "officer":
-            officer_profiles.add(tuple(assignment.get(key) for key in _PROFILE_PIN))
-            if authority != "limit_reroute" and executor != work.get("officer_executor_id"):
+        if target == "officer":
+            officer_profiles.add(profile)
+            if authority != "limit_reroute" and executor != definition["officer_executor_id"]:
                 errors.append(f"{node_id}: assignment must match the bound Officer executor")
     if len(officer_profiles) > 1:
         errors.append("Officer graph tasks must use one exact Profile")
     if len({assignment.get("work_run_id") for assignment in assignments}) > 1:
         errors.append("assignments must reference the same WorkRun")
     for node_id, node in nodes.items():
-        if node["node_kind"] == "task":
-            if counts[node_id] != 1:
-                errors.append(f"{node_id}: task must have exactly one current assignment")
-            if mode == "explicit_assignments" and node_id not in pins:
-                errors.append(f"{node_id}: explicit_assignments requires a WorkSpec pin for every task")
+        if node["node_kind"] == "task" and counts[node_id] != 1:
+            errors.append(f"{node_id}: task must have exactly one current assignment")
 
 
 @dataclass(frozen=True)
@@ -146,7 +248,6 @@ class _Plan:
     max_steps: int
     cap: int
     generations: tuple[tuple[str, int], ...]
-    explicitly_pinned: frozenset[str]
     officer: bool
 
 
@@ -280,33 +381,35 @@ def _topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], st
     return plan, joins, upstream
 
 
-def _compile_records(work: _Record, graph: _Record, nodes: Sequence[_Record], edges: Sequence[_Record],
-                     assignments: Sequence[_Record], limits: Mapping[str, int]) -> tuple[list[str], _Plan | None]:
+def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: Sequence[_Record],
+                     edges: Sequence[_Record], assignments: Sequence[_Record],
+                     limits: Mapping[str, int]) -> tuple[list[str], _Plan | None]:
     errors: list[str] = []
     keys = ("max_graph_nodes", "max_graph_edges", "max_graph_steps", "max_graph_attempts", "max_graph_parallel_branches")
     if any(type(limits.get(key)) is not int or limits[key] < 1 for key in keys):
         return ["limits must provide positive integers for " + ", ".join(keys)], None
-    profile = work.get("execution_profile")
-    parallel = profile == "bounded_parallel_graph"
-    target = work.get("target_kind")
-    mode = work.get("delegation_mode")
-    if profile not in ("bounded_parallel_graph", "sequential_graph"):
-        errors.append("invalid execution_profile")
-    if target == "officer":
-        if profile != "sequential_graph" or mode != "officer_direct" or not work.get("officer_executor_id") or any(
-            key in work for key in ("team_id", "manager_executor_id")
-        ):
-            errors.append("officer requires sequential_graph, officer_direct and an exact Officer target")
-    elif target != "team" or mode not in ("manager_bounded", "explicit_assignments") or not (
-        work.get("team_id") and work.get("manager_executor_id")
-    ) or "officer_executor_id" in work:
-        errors.append("team requires a bound Manager and team delegation_mode")
-    cap = limits["max_graph_parallel_branches"] if parallel else 1
-    if "max_parallel_branches" in work:
-        if not parallel or not _integer(work["max_parallel_branches"], cap):
-            errors.append("max_parallel_branches must be within the parallel branch limit on a bounded_parallel_graph")
-        else:
-            cap = work["max_parallel_branches"]
+    target_kind = definition.get("target_kind")
+    name = definition.get("target_name")
+    if target_kind not in ("team", "officer") or not _identifier(name) or (target_kind, name) != (
+        work.get("target_kind"), work.get("target_name")
+    ):
+        errors.append("resolved definition target_kind and target_name must match the WorkSpec target")
+    bound_key, other_key = ("officer_executor_id", "manager_executor_id") if target_kind == "officer" else (
+        "manager_executor_id", "officer_executor_id"
+    )
+    bound = definition.get(bound_key)
+    evaluator = definition.get("evaluator_executor_id")
+    if not _identifier(bound) or other_key in definition:
+        errors.append(f"resolved definition requires {bound_key} and no {other_key}")
+    if not _identifier(evaluator) or evaluator == bound:
+        errors.append("resolved definition requires an independent evaluator_executor_id")
+    if not isinstance(definition.get("candidate_executors"), (list, tuple)):
+        errors.append("resolved definition requires a candidate_executors array")
+    cap = definition.get("max_parallel_branches", 1)
+    if not _integer(cap, limits["max_graph_parallel_branches"]):
+        errors.append("max_parallel_branches must be within the parallel branch limit")
+    elif target_kind == "officer" and cap != 1:
+        errors.append("Officer graphs require a sequential resolved definition")
     if not _integer(graph.get("max_steps"), limits["max_graph_steps"]):
         errors.append("max_steps exceeds limits or is not positive")
     if not 2 <= len(nodes) <= limits["max_graph_nodes"] or len(edges) > limits["max_graph_edges"]:
@@ -363,8 +466,8 @@ def _compile_records(work: _Record, graph: _Record, nodes: Sequence[_Record], ed
         return errors, None
     if graph.get("graph_digest") != graph_digest(graph, nodes, edges):
         errors.append("GraphSpec graph_digest does not match its graph payload")
-    _assignments(work, graph, node_map, assignments, errors)
-    plan, joins, upstream = _topology(node_map, outgoing, start_id, parallel, errors)
+    _assignments(work, definition, graph, node_map, assignments, errors)
+    plan, joins, upstream = _topology(node_map, outgoing, start_id, cap > 1, errors)
     if errors:
         return errors, None
     binding_digest = digest({"work_spec_digest": work.get("spec_digest"), "graph_digest": graph["graph_digest"],
@@ -372,35 +475,39 @@ def _compile_records(work: _Record, graph: _Record, nodes: Sequence[_Record], ed
     return [], _Plan(MappingProxyType(plan), MappingProxyType(joins), MappingProxyType(upstream), binding_digest,
                      graph["max_steps"], cap,
                      tuple(sorted((item["node_id"], item["assignment_generation"]) for item in assignments)),
-                     frozenset(pin["node_id"] for pin in work.get("explicit_assignments", ())),
-                     work.get("target_kind") == "officer")
+                     target_kind == "officer")
 
 
-def _compile(work: _Record, graph: _Record, nodes: Sequence[_Record], edges: Sequence[_Record],
-             assignments: Sequence[_Record], limits: Mapping[str, int]) -> tuple[list[str], _Plan | None]:
+def _compile(work: _Record, definition: _Record, graph: _Record, nodes: Sequence[_Record],
+             edges: Sequence[_Record], assignments: Sequence[_Record],
+             limits: Mapping[str, int]) -> tuple[list[str], _Plan | None]:
     try:
-        return _compile_records(work, graph, nodes, edges, assignments, limits)
+        return _compile_records(work, definition, graph, nodes, edges, assignments, limits)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
         return [f"malformed graph records: {exc}"], None
 
 
-def validate_graph(work_spec: _Record, graph_spec: _Record, nodes: Sequence[_Record],
+def validate_graph(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
                    edges: Sequence[_Record], assignments: Sequence[_Record], limits: Mapping[str, int]) -> list[str]:
-    """Check graph semantics over Core-shaped records, not the full Core schemas.
+    """Check graph semantics against an admitted WorkSpec and its owner resolution.
 
-    A Manager may select within bounds; an Officer uses the exact bound executor.
-    Both accept Operation-fixed selection and honor explicit user pins. Explicit
-    delegation requires a pin per task and forbids limit reroutes. Officer tasks
-    share one exact Profile. EvalOfficer evaluation is a separate Operation-owned
-    invocation, not a task in the Officer graph.
+    Pass an Operation-owned dict with matching target_kind and target_name,
+    manager_executor_id for a Team or officer_executor_id for an Officer,
+    and an independent evaluator_executor_id. candidate_executors is an array
+    of records with executor_id, role_id/version/digest and capability_id/version/digest
+    (six separate pin fields); repeat an executor to admit more than one Profile.
+    max_parallel_branches is optional: absent or 1 is sequential, and only Teams
+    may set it above 1, within the Core branch limit. The evaluator cannot be
+    assigned to any task. Officer tasks share one exact Profile and use the
+    bound executor except for recorded limit reroutes.
 
-    Pass the current inventory, not its history. The Operation verifies evidence,
-    executor admission, and Profile continuity with the previous assignment.
-    Each split requires a closing all-join; partial and overlapping DAG merges
-    are allowed. Bounded edges cannot cross branches or loop over a fan-out.
-    Malformed inputs produce errors rather than raising.
+    Pass current assignments, not history. The Operation verifies evidence,
+    executor admission and Profile continuity with the previous assignment.
+    Splits require closing all-joins. Bounded edges stay within a branch or
+    sequential part. Malformed records produce errors; this is not a schema
+    validator or an admission decision.
     """
-    errors, _ = _compile(work_spec, graph_spec, nodes, edges, assignments, limits)
+    errors, _ = _compile(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits)
     return errors
 
 
@@ -473,7 +580,7 @@ class Progress:
         generations = dict(self.assignment_generations)
         if node_id not in generations or not _integer(generation, 2147483647) or generation <= generations[node_id]:
             raise ValueError(f"{node_id}: reroute requires a newer task assignment generation")
-        if self.status != "running" or node_id in self.active_node_ids or node_id in self._plan.explicitly_pinned or (
+        if self.status != "running" or node_id in self.active_node_ids or (
             node_id in self._started_tasks and (not self._plan.officer or node_id not in self.ready_node_ids)
         ):
             raise ValueError(f"{node_id}: assignment is not eligible for a reroute")
@@ -644,10 +751,10 @@ class _Turn:
                        failure_reason=self.failure, _arrivals=tuple(sorted(self.arrivals.items())), _drains=tuple(self.drains))
 
 
-def start(work_spec: _Record, graph_spec: _Record, nodes: Sequence[_Record], edges: Sequence[_Record],
-          assignments: Sequence[_Record], limits: Mapping[str, int]) -> Progress:
-    """Validate the immutable graph and reserve its start node, or raise ValueError."""
-    errors, plan = _compile(work_spec, graph_spec, nodes, edges, assignments, limits)
+def start(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
+          edges: Sequence[_Record], assignments: Sequence[_Record], limits: Mapping[str, int]) -> Progress:
+    """Validate as in validate_graph and reserve the start node, or raise ValueError."""
+    errors, plan = _compile(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits)
     if plan is None:
         raise ValueError("invalid graph: " + "; ".join(errors))
     return _Turn(Progress(plan, queued_node_ids=(graph_spec["start_node_id"],))).finish()
@@ -691,16 +798,16 @@ def advance(progress: Progress, node_id: str, outcome: _Outcome, *, assignment_g
     return turn.finish()
 
 
-def restore(work_spec: _Record, graph_spec: _Record, nodes: Sequence[_Record], edges: Sequence[_Record],
-            assignments: Sequence[_Record], limits: Mapping[str, int], record: _Record) -> Progress:
+def restore(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
+            edges: Sequence[_Record], assignments: Sequence[_Record], limits: Mapping[str, int], record: _Record) -> Progress:
     """Restore a trusted checkpoint without dispatching or settling anything.
 
-    Supply the same admitted graph, WorkSpec and limits, but the *current*
-    assignment inventory, including any reroutes. Checkpoint authentication
-    and the owner journal of attempts and effects belong to the Operation.
-    Version 1 checkpoints cannot distinguish repaired from unrepaired failures.
+    Supply the same admitted graph, WorkSpec, owner resolution and limits, but
+    the *current* assignment inventory, including any reroutes. Checkpoint
+    authentication and the owner journal of attempts and effects belong to the
+    Operation. Version 1 cannot distinguish repaired from unrepaired failures.
     """
-    errors, plan = _compile(work_spec, graph_spec, nodes, edges, assignments, limits)
+    errors, plan = _compile(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits)
     if plan is None:
         raise ValueError("invalid graph: " + "; ".join(errors))
     try:
