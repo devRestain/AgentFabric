@@ -125,7 +125,7 @@ KnowledgeOS는 사용자가 KnowledgeHub Vault에 자유롭게 쓴 아이디어�
 | Owner | 권한·정책, 파일 쓰기, 기록. 내용을 판단하지 않음 |
 
 - **Team의 진행:** 결과가 기준에 못 미치면 같은 Manager가 남은 부분만 다시 구성합니다. 예산 안에서만 합니다.
-- **TeamReview:** After completion, the Manager records teammate performance and suggestions for improvement. Suggestions appear only in TeamReview, role feedback, the console and local observations with bounded retention. They are not verified successes and are not automatically queued for delivery to LemnosIsland. Only the user changes roles by editing the spec.
+- **TeamReview:** 작업이 끝나면 Manager가 teammate의 수행 결과와 개선 제안을 기록합니다. 제안은 TeamReview·역할 피드백·콘솔과 보존 기간이 제한된 로컬 관찰 기록에만 남습니다. 검증된 성공으로 보지 않으며 LemnosIsland로 보낼 대기열에 자동으로 넣지 않습니다. 역할은 사용자만 명세를 수정해 바꿉니다.
 - **Hermes profile:** 모델을 쓰는 역할마다 별도 profile을 둡니다. Discord 봇은 모델 없는 `kos-ops` profile이 맡으며 알림 발송에만 쓰입니다.
 - **현재 모델 설정:** `classifier`·`linker`·`connector`는 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`는 `openai-codex/gpt-6.1-sol`을 쓰며, 모든 모델 역할의 추론 노력은 `high`입니다. `classifier`에는 로컬 서버 설정이나 대체 모델을 두지 않습니다.
 
@@ -206,10 +206,10 @@ GitHub Actions에는 제약이 있습니다.
   - 각 역할 profile은 Hermes native skill·memory로 자기 책임 안에서 스스로 익힙니다.
   - 역할끼리 기억을 공유하지 않으며, 학습은 권한을 넓히지 못합니다.
 - **사용자의 반응에서 배웁니다.** 제안의 적용·체크 해제·거절, 되돌리기, 보고서 수정·삭제가 해당 역할의 피드백이 됩니다.
-- **Learning across Operations.**
-  - Only evidenced events in a Core category, such as actual failure, user correction, rejection or undo, or policy denial, produce candidates for the planned LemnosIsland (`lemnosisland`) receiver. Candidates contain no note text.
-  - Ordinary TeamReview suggestions remain unevaluated local observations. They are not automatically made into candidates, queued or promoted. A later event such as a user correction is recorded separately using its own evidence.
-  - LemnosIsland reviews and promotes Experience; delivery alone does neither. KnowledgeOS uses a promoted capability only after explicitly pinning its version and digest in configuration. That does not change Core contracts or schemas.
+- **Operation 간에 경험을 나눕니다.**
+  - 실제 실패, 사용자의 수정·거절·되돌리기, 정책에 따른 거부처럼 근거가 있고 Core 분류에 해당하는 사건만 수신 예정인 LemnosIsland (`lemnosisland`)에 보낼 Experience 후보가 됩니다. 후보에는 노트 본문이 들어가지 않습니다.
+  - 일반 TeamReview 제안은 평가하지 않은 로컬 관찰로 남습니다. 자동으로 후보를 만들거나 대기열에 넣거나 승격하지 않습니다. 나중에 사용자가 수정하는 등 별개의 사건이 생기면 그 사건 자체의 근거로 따로 기록합니다.
+  - Experience의 검토와 승격은 LemnosIsland가 맡으며, 전송만으로는 어느 쪽도 이루어지지 않습니다. KnowledgeOS는 승격된 기능의 버전과 다이제스트를 설정에 명시해 고정한 뒤에만 사용합니다. 이 과정에서 Core 계약이나 스키마는 바뀌지 않습니다.
 - **다른 Operation과 정보를 주고받습니다.**
   - 서명 인증을 거친 다른 Operation이 보낸 정보는 포착 노트로 들어와 같은 규격화·정리를 거칩니다.
   - ExecutiveOffice를 포함해 발신 권한(`INTEROP_REQUEST`), 서명 인증, KnowledgeOS 수신 허가를 모두 갖춘 Operation의 조회에는 보고서가 아닌 `approve` 노트만 응답합니다. 기반 역할 이름만으로 자동 요청 권한이 생기지는 않습니다.

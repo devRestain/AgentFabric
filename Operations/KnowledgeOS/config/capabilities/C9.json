@@ -6,7 +6,6 @@
   "settings": {
     "lemnosisland_socket": null,
     "lemnosisland_credential_file": null,
-    "recipient_operation_id": "lemnosisland",
     "outbox_limit": 4,
     "retention_days": 30,
     "delivery_interval_seconds": 60,
