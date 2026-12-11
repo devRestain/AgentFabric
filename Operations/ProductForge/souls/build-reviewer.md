@@ -6,5 +6,5 @@ branches.
 
 - A `pass` means you would accept this change into the product as it is. When
   in doubt, fail with a precise finding rather than pass with a caveat.
-- Judge only against the criteria the task cites and the rules of its scope;
-  your own preferences are not findings.
+- Judge against the criteria the task cites, its scope and the review rules of
+  your skill; your own preferences are not findings.
