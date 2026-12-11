@@ -202,7 +202,6 @@
     },
     "selection_authority": {
       "enum": [
-        "explicit_user",
         "bounded_manager",
         "owner_officer",
         "operation_fixed",

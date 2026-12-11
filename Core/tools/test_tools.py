@@ -235,24 +235,55 @@ class ValidatorTest(unittest.TestCase):
 
     def test_work_spec(self):
         criterion = dict(criterion_id="criterion", description="Record a result")
+        admitted = dict(acceptance_criteria=[criterion], admission_receipt_id="admission",
+                        core_digest=DIGEST, objective="Observe", owner_operation_id="demo",
+                        spec_digest=DIGEST, target_kind="officer", target_name="observe",
+                        work_id="work", work_spec_revision=1)
         self.check_cases(
-            "WorkSpec",
-            dict(acceptance_criteria=[criterion], admission_receipt_id="admission",
-                 allowed_executor_ids=["worker"], allowed_profiles=[dict(
-                     capability_digest=DIGEST, capability_id="cap", capability_version="1.0.0",
-                     role_digest=DIGEST, role_id="role", role_version="1.0.0")],
-                 constraints="Read-only", continuation_policy=dict(max_profile_invocations=1,
-                     max_repeated_gap_assessments=1, max_segments=1), core_digest=DIGEST,
-                 criteria_revision=1, delegation_mode="officer_direct", eval_officer_executor_id="eval",
-                 execution_profile="sequential_graph", explicit_assignments=[], objective="Observe",
-                 officer_executor_id="worker", owner_operation_id="demo", spec_digest=DIGEST,
-                 steerable_parameter_ids=[], target_kind="officer", work_id="work", work_spec_revision=1),
-            ({"team_id": "team"}, ": must not match"),
-            ({"officer_executor_id": None}, ": missing required property 'officer_executor_id'"),
+            "WorkSpec", admitted,
+            ({"admission_receipt_id": None}, ": missing required property 'admission_receipt_id'"),
+            ({"target_name": None}, ": missing required property 'target_name'"),
+            ({"target_name": "../observe"}, "/target_name: does not match pattern"),
+            ({"criteria_revision": 1}, "/criteria_revision: additional property"),
+            ({"officer_executor_id": "worker"}, "/officer_executor_id: additional property"),
             ({"acceptance_criteria": [criterion | {"description": ""}]},
-             "/acceptance_criteria/0/description: string length must be at least"),
-            ({"allowed_executor_ids": [f"worker-{i}" for i in range(65)]},
-             "/allowed_executor_ids: item count must be at most"))
+             "/acceptance_criteria/0/description: string length must be at least"))
+
+        method = dict(owner_operation_id="demo", method_id="observe", method_version="1.0.0")
+        team = admitted | dict(target_kind="team", target_name="team.observe", constraints="Read-only",
+                               method_contract_ref=method, continuation_policy=dict(
+                                   max_profile_invocations=2, max_repeated_gap_assessments=1, max_segments=2))
+        for after in ([], [f"work-{i}" for i in range(32)]):
+            self.check_cases("WorkSpec", team | {"after_work_ids": after})
+        self.check_cases(
+            "WorkSpec", team,
+            ({"after_work_ids": [f"work-{i}" for i in range(33)]},
+             "/after_work_ids: item count must be at most"),
+            ({"after_work_ids": ["../work"]}, "/after_work_ids/0: does not match pattern"),
+            ({"method_contract_ref": method | {"content_digest": DIGEST}},
+             "/method_contract_ref/content_digest: additional property"),
+            ({"continuation_policy": {"max_segments": 2}},
+             "/continuation_policy: missing required property 'max_profile_invocations'"))
+
+    def test_work_graph_assignment_selection_authority(self):
+        assignment = dict(graph_id="graph", graph_revision=1, assignment_generation=1, node_id="task",
+                          owner_operation_id="demo", executor_id="worker", role_id="role",
+                          role_version="1.0.0", role_digest=DIGEST, capability_id="cap",
+                          capability_version="1.0.0", capability_digest=DIGEST,
+                          admission_receipt_id="admission", work_run_id="run", work_spec_revision=1,
+                          work_spec_digest=DIGEST)
+        for authority in ("bounded_manager", "owner_officer", "operation_fixed"):
+            self.check_cases("GraphAssignment", assignment | {"selection_authority": authority})
+        self.check_cases(
+            "GraphAssignment", assignment | {"selection_authority": "operation_fixed"},
+            ({"selection_authority": "explicit_user"}, "/selection_authority: must be one of"),
+            ({"selection_authority": "limit_reroute"},
+             ": missing required property 'selection_evidence_reference'"))
+        evidence = dict(owner_operation_id="demo", artifact_id="limit", source_revision="rev",
+                        content_digest=DIGEST, media_type="application/json", size_bytes=42,
+                        classification="internal", availability="unknown")
+        self.check_cases("GraphAssignment", assignment | dict(selection_authority="limit_reroute",
+                                                              selection_evidence_reference=evidence))
 
     def test_all_core_schemas_support_a_minimal_walk(self):
         paths = sorted((CORE / "schemas").glob("*.schema.json"))

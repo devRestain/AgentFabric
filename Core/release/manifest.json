@@ -3,15 +3,15 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "30e3a4f1caf714d25d345177acc69755da32a444f8f056c82253a42b7a548de8"
+      "sha256": "51370f0d1244b0861f8e36517ff6594c993ae3915eb467d5828ba4d8074d229d"
     },
     {
       "path": "contracts/source_ownership.json",
-      "sha256": "bf7dae2121c0539a69ca17a37c28c7553c1abe338f7870b7c4610ea957bf61c2"
+      "sha256": "cd34a16b43246a539e98816d4b4fc18f760f984821ea39594e7030a7e2cc55c4"
     },
     {
       "path": "ontology/common.generated.json",
-      "sha256": "48ab346ccebe9b58b8c367a89586e76ea3a3ebd1ce8d4f856542f75da0c7f092"
+      "sha256": "699490c9c3c9a76e09417882cba0ec9538c3745826f671330c7cbc27a3774aea"
     },
     {
       "path": "schemas/AlertEvent.schema.json",
@@ -91,7 +91,7 @@
     },
     {
       "path": "schemas/GraphAssignment.schema.json",
-      "sha256": "9bdeba479bb8e4eb1c4b359527dcc9c85ada594864a6fb686b223496f465c0eb"
+      "sha256": "d217dc84025e2066847151134251ef44505a5cd381e1633b92b32ae8fb987f00"
     },
     {
       "path": "schemas/GraphCheckpoint.schema.json",
@@ -203,7 +203,7 @@
     },
     {
       "path": "schemas/WorkSpec.schema.json",
-      "sha256": "16a7ec754d9fbfd63ef593813ab6856b9cc16908260ea58387b680fc517293be"
+      "sha256": "da51237ed79d845374b5c7f1784129c26598fcdd232051ca5479f240d547905a"
     }
   ],
   "manifest_version": 2,
@@ -224,7 +224,7 @@
       "version": "1.0.0"
     },
     "kernel": {
-      "digest": "sha256:f2139637c53136155f20e423ed5671b0b2fdbd7a238a60e72bcc9466bcaa178c",
+      "digest": "sha256:116cb2c99d8e4c3c55e9f3d8c847ad3eec5232580abb4b1a0e7343b6ed6314e5",
       "status": "required",
       "version": "1.1.0"
     },
@@ -234,10 +234,10 @@
       "version": "1.0.0"
     },
     "work": {
-      "digest": "sha256:73536d73b42c263d71c2f9fe21cd6dd50cfa465277e9597f3ab2f176d6f32bba",
+      "digest": "sha256:4c0a7cf1f3f5ce8bcbd20144f30ec539f89f73c263d19839ad150159b911d7de",
       "status": "optional",
       "version": "2.0.0"
     }
   },
-  "release_digest": "sha256:096008a9e8920e09abc2df9d33351953d1ae31856421220664b81b3aedc023e8"
+  "release_digest": "sha256:0f19354edddb9581d036cafa00563f08982483f0e77e48148b83a1ac475af5aa"
 }
