@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:work:WorkSpec:1.0.0",
+  "$id": "urn:agentfabric:core:schema:work:WorkSpec:2.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -127,7 +127,7 @@
         "owner": "Operation",
         "privacy": "internal",
         "requiredness": "required",
-        "semantic_term": "agentfabric.core.director_admission"
+        "semantic_term": "agentfabric.core.work_admission"
       }
     },
     "allowed_executor_ids": {
@@ -364,9 +364,10 @@
     },
     "execution_profile": {
       "enum": [
-        "sequential_graph"
+        "sequential_graph",
+        "bounded_parallel_graph"
       ],
-      "maxLength": 16,
+      "maxLength": 22,
       "type": "string",
       "x-agentfabric-field": {
         "owner": "Operation",
@@ -772,7 +773,7 @@
     "max_bytes": 16384,
     "owner": "Operation",
     "profile": "work",
-    "profile_version": "1.0.0",
+    "profile_version": "2.0.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "stable",
     "unknown_field_policy": "reject"

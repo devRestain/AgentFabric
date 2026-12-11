@@ -10941,7 +10941,7 @@
       "owner": "Operation",
       "privacy": "internal",
       "requiredness": "required",
-      "semantic_term": "agentfabric.core.director_admission",
+      "semantic_term": "agentfabric.core.work_admission",
       "source": "contracts/catalog.json"
     },
     {
@@ -11190,7 +11190,8 @@
     {
       "bounds": {
         "enum": [
-          "sequential_graph"
+          "sequential_graph",
+          "bounded_parallel_graph"
         ]
       },
       "contract": "WorkSpec",

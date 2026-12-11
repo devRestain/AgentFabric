@@ -757,6 +757,37 @@
       "relations": [
         "ownedBy"
       ]
+    },
+    {
+      "definition": "Operation gate that admits every Work objective criteria delegation and major amendment before execution without requiring an agent",
+      "dimension": "S04",
+      "id": "agentfabric.core.work_admission",
+      "kind": "policy",
+      "owner": "Core",
+      "profile": "work",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Operation natural-language representative that analyzes requests authors WorkSpecs delegates to Managers or Officers and owns major revisions; the only natural-language entry when an Operation accepts natural language",
+      "dimension": "S04",
+      "id": "agentfabric.core.director",
+      "kind": "policy",
+      "owner": "Core",
+      "profile": "work",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Concurrent branch of one GraphRun started by fan-out and closed by an all-join within the parallel branch limit",
+      "dimension": "S09",
+      "id": "agentfabric.core.parallel_branch",
+      "kind": "contract",
+      "owner": "Core",
+      "profile": "work",
+      "relations": []
     }
   ],
   "version": "1.0.0"
