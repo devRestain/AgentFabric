@@ -36,19 +36,30 @@ class PaneOutputError(RuntimeError):
         super().__init__(f"Node {node} (pane={pane}) failed schema validation after corrective prompt: {validation_error}")
 
 
-_LIMIT_KINDS = {"rate_limit", "rate_limit_error", "usage_limit", "quota_exceeded", "resource_exhausted"}
+_LIMIT_KINDS = {"rate_limit", "rate_limit_error", "usage_limit", "quota_exceeded"}
+_LIMIT_PREFIX = re.compile(r"^(?:[⎿✗]\s*|(?:api )?error:\s*)+", re.IGNORECASE)
 _LIMIT_MESSAGE = re.compile(
-    r"^\s*(?:[❯⎿✗!•]\s*)?(?:error:\s*|api error:\s*)?"
-    r"(?:429\b|you(?:'ve| have) (?:hit|reached) (?:your |the )?(?:usage |rate )?limit\b|"
-    r"(?:usage |rate |token )limit (?:reached|exceeded)\b|(?:quota|capacity) (?:exhausted|exceeded)\b|too many requests\b)",
-    re.IGNORECASE | re.MULTILINE,
+    r"(?:(?:HTTP\s+)?429[:\s]+)?(?:"
+    r"you(?:'ve| have) (?:hit|reached) (?:your |the )?(?:chatgpt )?(?:usage|rate|token) limit|"
+    r"(?:usage|rate|token) limit(?: (?:reached|exceeded))?|(?:usage )?quota (?:exhausted|exceeded)|too many requests"
+    r")[.!]?",
+    re.IGNORECASE,
 )
 
 
 def _limit_status(info: dict, screen: str = "") -> bool:
     status = normalize_status(info)
-    return (status.kind.lower().replace("-", "_") in _LIMIT_KINDS
-            or bool(_LIMIT_MESSAGE.search(status.msg)) or bool(_LIMIT_MESSAGE.search(screen)))
+    if (status.kind.lower().replace("-", "_") in _LIMIT_KINDS
+            or _LIMIT_MESSAGE.fullmatch(_LIMIT_PREFIX.sub("", status.msg.strip()))):
+        return True
+    # Screen output can include arbitrary source and logs. Match whole
+    # diagnostics marked as provider UI/errors, not arbitrary output lines.
+    for line in screen.splitlines():
+        line = line.strip()
+        message = _LIMIT_PREFIX.sub("", line)
+        if (message != line or line.upper().startswith("HTTP 429 ")) and _LIMIT_MESSAGE.fullmatch(message):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

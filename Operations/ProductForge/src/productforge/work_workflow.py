@@ -17,12 +17,14 @@ with workflow.unsafe.imports_passed_through():
     from productforge.graph import emit_notify
     from productforge.models import WorkRunInput
     from productforge.usage_policy import OBSERVE_USAGE_OPTIONS
-    from productforge.work_activities import BRANCH_BUSY, DEFINITE_FAILURE, PROVIDER_LIMIT, ComposeGraphInput
+    from productforge.work_activities import DEFINITE_FAILURE, PROVIDER_LIMIT, ComposeGraphInput
 
 _READ_WRITE = {"start_to_close_timeout": timedelta(seconds=30), "retry_policy": RetryPolicy(maximum_attempts=3)}
 _EFFECT_TIMEOUT = timedelta(hours=3)
 _EFFECT_OPTIONS = {"schedule_to_close_timeout": _EFFECT_TIMEOUT, "heartbeat_timeout": timedelta(seconds=45)}
-_PANE_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), backoff_coefficient=2, maximum_attempts=3)
+_EFFECT_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), backoff_coefficient=2, maximum_attempts=3)
+_ADMISSION_FIRST_DELAY = timedelta(minutes=1)
+_ADMISSION_MAX_DELAY = timedelta(minutes=30)
 _USAGE_CAP = timedelta(hours=6)
 _USAGE_FIRST_DELAY = timedelta(minutes=5)
 _USAGE_MAX_DELAY = timedelta(minutes=30)
@@ -100,6 +102,7 @@ class _Run:
         self.run_id = _id(f"{params.work_id}.r{params.work_spec_revision}")
         info = workflow.info()
         self.fence = _id(f"pf.fence.{info.run_id}")
+        self.lock_owner = {**asdict(params), "fence": self.fence}
         self.binding = _artifact(f"{self.run_id}.binding", "r1", {
             "workflow_id": info.workflow_id, "temporal_run_id": info.run_id,
             "receipt_digest": admitted["receipt_digest"], "definition_digest": core.core_digest(self.definition),
@@ -183,7 +186,7 @@ class _Run:
             raise _DirectorStop("승인된 실행 횟수 한도에 도달했습니다.")
 
     async def start_effect(self, activity_name: str, params, effect_id: str, *, graph_id: str | None = None,
-                           generation: int = 1, profile: bool = False, pane: bool = False):
+                           generation: int = 1, profile: bool = False):
         if profile:
             self.require_profile_budget()
         issued = workflow.now()
@@ -203,7 +206,7 @@ class _Run:
             self.profile_invocations += 1
         handle = workflow.start_activity(
             activity_name, params, activity_id=effect_id, **_EFFECT_OPTIONS,
-            retry_policy=_PANE_RETRY if profile or pane else RetryPolicy(maximum_attempts=1),
+            retry_policy=_EFFECT_RETRY,
         )
         self.active_effects[effect_id] = handle
         return intent, handle
@@ -264,7 +267,7 @@ class _Run:
                 return result, receipt, ref
             retry += 1
             effect = await self.start_effect(activity, inputs, _id(f"{effect_id}.limit{retry}"), graph_id=graph_id,
-                                             generation=generation, pane=True)
+                                             generation=generation)
 
     async def notice(self, node: str, *, key: str | None = None, phase: str = "end", step: int | None = None,
                      task: str = "", status: str = "running", summary: str = "", **facts) -> None:
@@ -506,7 +509,7 @@ class _Segment:
             if len(self.approved) != len(self.implement_nodes):
                 raise _TechnicalStop("Integration barrier has unreviewed implementations")
             # A known partial merge may be followed by a graph-level retry using the new exact head.
-            inputs.update(approved=list(self.approved.values()), base_commit=run.head)
+            inputs.update(approved=list(self.approved.values()), base_commit=run.head, lock_owner=run.lock_owner)
         elif handler == "check":
             inputs["implement_nodes"] = self.implement_nodes
         intent, task = await run.start_effect("execute_work_node", inputs, effect_id, graph_id=self.graph_id,
@@ -681,22 +684,26 @@ class WorkRunWorkflow:
             workflow.logger.warning("Could not bind WorkRun", exc_info=True)
             await run.end_notice("failed", result["summary"])
             return result
-        lock = {"target": admitted["target"], "owner": {**asdict(params), "fence": run.fence}}
+        lock = {"target": admitted["target"], "owner": run.lock_owner}
         lock_requested = False
         try:
-            predecessor_results = []
-            if run.spec.get("after_work_ids"):
-                while True:
+            predecessor_results = None if run.spec.get("after_work_ids") else []
+            backoff = _ADMISSION_FIRST_DELAY
+            while True:
+                if predecessor_results is None:
                     observed = await workflow.execute_activity("work_predecessors", run.spec, **_READ_WRITE)
                     if observed["action"] == "return_to_director":
                         raise _DirectorStop("선행 작업이 완료될 수 없어 디렉터에게 반환합니다.")
                     if observed["action"] == "ready":
                         predecessor_results = observed["results"]
+                if predecessor_results is not None:
+                    lock_requested = True  # Even a lost response may have acquired the lock.
+                    acquisition = workflow.start_activity("work_branch_lock", lock, **_READ_WRITE)
+                    if await asyncio.shield(acquisition):
                         break
-                    await workflow.sleep(timedelta(minutes=1))
-            lock_requested = True  # Even a lost response may have acquired the lock.
-            acquisition = workflow.start_activity("work_branch_lock", lock, **_READ_WRITE)
-            await asyncio.shield(acquisition)
+                    lock_requested = False
+                await workflow.sleep(backoff)
+                backoff = min(backoff * 2, _ADMISSION_MAX_DELAY)
             run.initial_head = run.head = await workflow.execute_activity("work_integration_head", {
                 "target": admitted["target"], "target_base": admitted["target_base"],
             }, **_READ_WRITE)
@@ -707,8 +714,6 @@ class WorkRunWorkflow:
         except (ActivityError, _TechnicalStop) as error:
             workflow.logger.warning("WorkRun stopped: %s", error)
             outcome, summary = "failed", "실행 오류로 빌드를 완료하지 못했습니다."
-            if isinstance(error, ActivityError) and _error_type(error) == BRANCH_BUSY:
-                summary = "다른 작업이 통합 브랜치를 사용 중이어서 실행을 시작하지 않았습니다."
         except asyncio.CancelledError:
             # Stop new work and let already issued effects settle before giving up the branch.
             run.cancelling = True
@@ -732,7 +737,7 @@ class WorkRunWorkflow:
                 try:
                     await workflow.execute_activity("work_branch_lock", {**lock, "release": True}, **_READ_WRITE)
                 except ActivityError:
-                    # The next requester can reclaim a lock backed by this terminal WorkRun.
+                    # The next requester can reclaim it after this execution closes.
                     workflow.logger.warning("Could not release terminal branch lock", exc_info=True)
         await run.end_notice(outcome, summary)
         return result
