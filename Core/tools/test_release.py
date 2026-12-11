@@ -23,6 +23,11 @@ def sha256(value):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def next_minor(version):
+    major, minor, _ = version.split(".")
+    return f"{major}.{int(minor) + 1}.0"
+
+
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -74,6 +79,7 @@ class ReleaseTest(unittest.TestCase):
         return self.commit(CATALOG, MANIFEST, *schemas)
 
     def test_verify_rejects_invalid_ownership_and_versions(self):
+        kernel_major = int(self.profiles["kernel"]["version"].split(".")[0])
         cases = (
             (lambda c: c.update(extra={}), "unowned catalog key: /extra"),
             (lambda c: c["profiles"]["kernel"]["owns"].append("/limits/missing"), "does not resolve"),
@@ -87,7 +93,7 @@ class ReleaseTest(unittest.TestCase):
             (lambda c: c.update(core_release_version="2.0.0"), "major must be 1"),
             (lambda c: c["profiles"]["kernel"].update(status="unknown"), "unknown status"),
             (lambda c: c["profiles"]["kernel"].update(previous_majors=[True]), "previous_majors must list"),
-            (lambda c: c["profiles"]["kernel"].update(previous_majors=[1]), "previous_majors must list"),
+            (lambda c: c["profiles"]["kernel"].update(previous_majors=[kernel_major]), "previous_majors must list"),
             (lambda c: c["profiles"]["kernel"]["types"].update(ErrorRecord="unknown"), "unknown stability"),
         )
         for mutate, expected in cases:
@@ -197,7 +203,7 @@ class ReleaseTest(unittest.TestCase):
         self.release()
 
     def test_bump_arithmetic_and_scope(self):
-        self.profiles["work"]["version"] = "8.9.10"
+        self.profiles["work"].update(version="8.9.10", previous_majors=[7])
         self.catalog["core_release_version"] = "1.9.10"
         self.save()
         self.assertIn("unknown profile", self.release("bump", "bogus", "patch", code=1).stderr)
@@ -210,7 +216,7 @@ class ReleaseTest(unittest.TestCase):
                 self.profiles["work"]["version"] = work
                 self.catalog["core_release_version"] = display
                 if level == "major":
-                    self.profiles["work"]["previous_majors"] = [8]
+                    self.profiles["work"]["previous_majors"] = [7, 8]
                 expected = json.dumps(self.catalog, indent=2, ensure_ascii=False) + "\n"
                 self.assertEqual((self.core / CATALOG).read_text("utf-8"), expected)
                 schema = json.loads((self.core / "schemas/WorkSpec.schema.json").read_bytes())
@@ -221,26 +227,32 @@ class ReleaseTest(unittest.TestCase):
         base = self.history()
         field = self.types["ResourceReference"]["fields"][0]
         self.types["ResourceReference"]["fields"].append(dict(field, name="optional_extra", requiredness="optional"))
-        self.profiles["kernel"]["version"] = "1.1.0"
+        before = self.profiles["kernel"]["version"]
+        after = next_minor(before)
+        self.profiles["kernel"]["version"] = after
         self.save()
         self.release("generate")
         later = self.commit(CATALOG, *schema_paths(self.catalog).values())
         result = self.release("compat").stdout
-        self.assertIn("kernel 1.0.0 -> 1.1.0: requires minor ok", result)
+        self.assertIn(f"kernel {before} -> {after}: requires minor ok", result)
         self.assertIn("added optional field optional_extra", result)
         self.assertEqual([line for line in result.splitlines()
                           if "/schemas/ResourceReference/properties/optional_extra" in line],
                          ["  /schemas/ResourceReference/properties/optional_extra: added property"])
         self.assertEqual(result, self.release("compat", "--base", base).stdout)
-        self.assertIn("kernel 1.1.0 -> 1.1.0: requires none ok", self.release("compat", "--base", later).stdout)
+        self.assertIn(f"kernel {after} -> {after}: requires none ok", self.release("compat", "--base", later).stdout)
         field["type"] = "integer"
         self.save()
         result = self.release("compat", code=1).stdout
-        self.assertIn("kernel 1.0.0 -> 1.1.0: requires major FAIL", result)
+        self.assertIn(f"kernel {before} -> {after}: requires major FAIL", result)
         self.assertIn("/types/ResourceReference/fields/0/type: changed type", result)
 
     def test_compat_stable_rule_levels(self):
         self.history()
+        version = self.profiles["kernel"]["version"]
+        major, minor, patch = map(int, version.split("."))
+        bumped = {"patch": f"{major}.{minor}.{patch + 1}",
+                  "minor": next_minor(version), "major": f"{major + 1}.0.0"}
         cases = (
             ("patch", "changed description", lambda t: t.update(description="Clarified")),
             ("minor", "relaxed bound", lambda t: t["fields"][0].update(max_length=5000)),
@@ -256,7 +268,7 @@ class ReleaseTest(unittest.TestCase):
         for level, reason, mutate in cases:
             with self.subTest(reason=reason):
                 catalog = json.loads(json.dumps(self.catalog))
-                catalog["profiles"]["kernel"]["version"] = {"patch": "1.0.1", "minor": "1.1.0", "major": "2.0.0"}[level]
+                catalog["profiles"]["kernel"]["version"] = bumped[level]
                 mutate(catalog["types"]["ResourceReference"])
                 self.save(catalog)
                 result = self.release("compat").stdout
@@ -265,7 +277,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn(reason, result)
 
     def test_compat_draft_change_and_decreased_version(self):
-        self.profiles["kernel"]["version"] = "1.4.5"
+        self.profiles["kernel"].update(version="1.4.5", previous_majors=[])
         self.save()
         self.history()
         self.types["FabricIdentity"]["fields"].pop()
@@ -322,6 +334,8 @@ class ReleaseTest(unittest.TestCase):
 
     def test_compat_editing_catalog_list_entries_requires_minor(self):
         self.history()
+        before = self.profiles["kernel"]["version"]
+        after = next_minor(before)
         cases = (
             ("/semantic_bundle/terms/0/definition: changed value; review meaning",
              lambda c: c["semantic_bundle"]["terms"][0].update(
@@ -337,10 +351,10 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 catalog = json.loads(json.dumps(self.catalog))
                 mutate(catalog)
-                catalog["profiles"]["kernel"]["version"] = "1.1.0"
+                catalog["profiles"]["kernel"]["version"] = after
                 self.save(catalog)
                 result = self.release("compat").stdout
-                self.assertIn("kernel 1.0.0 -> 1.1.0: requires minor ok", result)
+                self.assertIn(f"kernel {before} -> {after}: requires minor ok", result)
                 self.assertIn(reason, result)
 
     def test_list_matching_prefers_id_then_name_and_keeps_multiplicity(self):
@@ -372,33 +386,44 @@ class ReleaseTest(unittest.TestCase):
         self.profiles["sites"]["status"] = "optional"
         self.save()
         optional = self.commit(CATALOG)
+        version = self.profiles["sites"]["version"]
         self.profiles["archived"] = self.profiles.pop("sites") | {"status": "legacy"}
         self.save()
         result = self.release("compat", "--base", base).stdout
-        self.assertIn("sites 1.0.0 -> -: requires none ok", result)
-        self.assertIn("archived - -> 1.0.0: requires none ok", result)
+        self.assertIn(f"sites {version} -> -: requires none ok", result)
+        self.assertIn(f"archived - -> {version}: requires none ok", result)
         for revision in (capsule, adoption, optional):
             with self.subTest(revision=revision):
                 result = self.release("compat", "--base", revision, code=1).stdout
-                self.assertIn("sites 1.0.0 -> -: requires major FAIL", result)
+                self.assertIn(f"sites {version} -> -: requires major FAIL", result)
 
     def test_major_bump_widens_and_narrow_bumps_minor(self):
         self.history()
-        self.assertIn("added major 1 to previous_majors", self.release("bump", "work", "major").stdout)
-        self.assertIn("work 1.0.0 -> 2.0.0: requires minor ok", self.release("freeze").stdout)
+        profile = self.profiles["work"]
+        before = profile["version"]
+        previous = profile.get("previous_majors", [])
+        major = int(before.split(".")[0])
+        widened = f"{major + 1}.0.0"
+        self.assertIn(f"added major {major} to previous_majors", self.release("bump", "work", "major").stdout)
+        self.assertIn(f"work {before} -> {widened}: requires minor ok", self.release("freeze").stdout)
         base = self.commit(CATALOG, MANIFEST, *schema_paths(self.catalog).values())
-        error = self.release("narrow", "work", "0", code=1).stderr
-        self.assertIn("major 0 is not in previous_majors", error)
-        self.assertIn("removed major 1 from previous_majors", self.release("narrow", "work", "1").stdout)
+        absent = 0 if major > 0 and 0 not in previous else major + 1
+        error = self.release("narrow", "work", str(absent), code=1).stderr
+        self.assertIn(f"major {absent} is not in previous_majors", error)
+        self.assertIn(f"removed major {major} from previous_majors", self.release("narrow", "work", str(major)).stdout)
         result = self.release("freeze", "--base", base).stdout
-        self.assertIn("work 2.0.0 -> 2.1.0: requires minor ok", result)
+        self.assertIn(f"work {widened} -> {next_minor(widened)}: requires minor ok", result)
         work = json.loads((self.core / CATALOG).read_bytes())["profiles"]["work"]
-        self.assertEqual(work["previous_majors"], [])
+        self.assertEqual(work["previous_majors"], previous)
 
     def test_narrow_blocks_operations_still_declaring_the_retiring_major(self):
-        for profile in ("kernel", "exops"):
+        majors = {p: int(self.profiles[p]["version"].split(".")[0]) for p in ("kernel", "exops")}
+        for profile in majors:
             self.release("bump", profile, "major")
-        declarations = (("Alpha", "^1.99", "^1.2"), ("Beta", "^2.0", "^1.0"), ("Gamma", "^2.0", "^2.0"))
+        kernel_major, exops_major = majors["kernel"], majors["exops"]
+        new_kernel, new_exops = f"^{kernel_major + 1}.0", f"^{exops_major + 1}.0"
+        declarations = (("Alpha", f"^{kernel_major}.99", f"^{exops_major}.2"),
+                        ("Beta", new_kernel, f"^{exops_major}.0"), ("Gamma", new_kernel, new_exops))
         for operation, kernel, optional in declarations:
             path = self.core.parent / "Operations" / operation / "config/core-adoption.json"
             path.parent.mkdir(parents=True)
@@ -407,23 +432,28 @@ class ReleaseTest(unittest.TestCase):
         before = (self.core / CATALOG).read_bytes()
         for profile, names in (("kernel", "Alpha"), ("exops", "Alpha, Beta")):
             with self.subTest(profile=profile):
-                error = self.release("narrow", profile, "1", code=1).stderr
-                self.assertIn(f"profile {profile}: major 1 is still declared by Operations: {names}\n", error)
+                major = majors[profile]
+                error = self.release("narrow", profile, str(major), code=1).stderr
+                self.assertIn(f"profile {profile}: major {major} is still declared by Operations: {names}\n", error)
                 self.assertEqual((self.core / CATALOG).read_bytes(), before)
         for operation in ("Alpha", "Beta"):
             (self.core.parent / "Operations" / operation / "config/core-adoption.json").write_text(
-                '{"format": 2, "kernel": "^2.0", "profiles": {}}', "utf-8")
-        for profile in ("kernel", "exops"):
-            self.release("narrow", profile, "1")
+                json.dumps({"format": 2, "kernel": new_kernel, "profiles": {}}), "utf-8")
+        for profile, major in majors.items():
+            self.release("narrow", profile, str(major))
 
     def test_main_base_preference_and_freeze_refusal(self):
         stable = self.history()
+        before = self.profiles["kernel"]["version"]
+        after = next_minor(before)
+        breaking = f"kernel {before} -> {after}: requires major FAIL"
+        compatible = f"kernel {after} -> {after}: requires none ok"
         self.types["ResourceReference"]["fields"].pop()
         self.save()
         self.release("bump", "kernel", "minor")
         changed = (self.core / MANIFEST).read_bytes()
         refused = self.release("freeze", code=1)
-        self.assertIn("kernel 1.0.0 -> 1.1.0: requires major FAIL", refused.stdout)
+        self.assertIn(breaking, refused.stdout)
         self.assertIn("freeze refused", refused.stderr)
         self.assertEqual((self.core / MANIFEST).read_bytes(), changed)
 
@@ -431,13 +461,13 @@ class ReleaseTest(unittest.TestCase):
         nonfreeze = self.commit(CATALOG, *schema_paths(self.catalog).values())
         (self.core / MANIFEST).write_bytes(changed + b"\n")
         task = self.commit(MANIFEST)
-        self.assertIn("kernel 1.1.0 -> 1.1.0: requires none ok", self.release("compat").stdout)
+        self.assertIn(compatible, self.release("compat").stdout)
         self.git("update-ref", "refs/heads/main", nonfreeze)
-        self.assertIn("kernel 1.0.0 -> 1.1.0: requires major FAIL", self.release("compat", code=1).stdout)
+        self.assertIn(breaking, self.release("compat", code=1).stdout)
         self.git("update-ref", "refs/heads/main", task)
         self.git("update-ref", "refs/remotes/origin/main", stable)
-        self.assertIn("kernel 1.0.0 -> 1.1.0: requires major FAIL", self.release("compat", code=1).stdout)
-        self.assertIn("kernel 1.1.0 -> 1.1.0: requires none ok", self.release("compat", "--base", task).stdout)
+        self.assertIn(breaking, self.release("compat", code=1).stdout)
+        self.assertIn(compatible, self.release("compat", "--base", task).stdout)
         self.release("freeze", code=1)
 
     def test_inlined_kernel_change_requires_embedding_profile_bumps(self):
@@ -448,7 +478,8 @@ class ReleaseTest(unittest.TestCase):
         self.release("bump", "kernel", "major")
         result = self.release("freeze", code=1).stdout
         for profile in ("work", "experience"):
-            self.assertIn(f"{profile} 1.0.0 -> 1.0.0: requires major FAIL", result)
+            version = self.profiles[profile]["version"]
+            self.assertIn(f"{profile} {version} -> {version}: requires major FAIL", result)
         self.assertIn("/schemas/RunEvaluation/properties/evidence_references/items/required: added required property", result)
         for profile in ("work", "experience"):
             self.release("bump", profile, "major")
@@ -464,7 +495,8 @@ class ReleaseTest(unittest.TestCase):
                                          '            schema["maximum"] = 500\n' + marker), "utf-8")
         # No catalog edit or regenerate is needed for compat to see the change.
         result = self.release("compat", code=1).stdout
-        self.assertIn("work 1.0.0 -> 1.0.0: requires major FAIL", result)
+        version = self.profiles["work"]["version"]
+        self.assertIn(f"work {version} -> {version}: requires major FAIL", result)
         self.assertIn("/schemas/RunEvaluation/properties/criteria_revision/maximum: tightened bound", result)
         self.release("generate")
         self.release("freeze", code=1)
@@ -499,6 +531,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_generated_annotation_only_and_bytes_only_need_patch(self):
         self.history()
+        version = self.profiles["work"]["version"]
         script = self.core / "tools/schema.py"
         source = script.read_text("utf-8")
         for title, changed in (("annotation", source.replace('"title": name,', '"title": name + " (Core)",')),
@@ -506,7 +539,7 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(change=title):
                 script.write_text(changed, "utf-8")
                 result = self.release("compat", code=1).stdout
-                self.assertIn("work 1.0.0 -> 1.0.0: requires patch FAIL", result)
+                self.assertIn(f"work {version} -> {version}: requires patch FAIL", result)
 
     def test_compat_preprofiles_and_missing_git(self):
         self.assertIn("compat requires git", self.release("compat", path=str(self.root), code=1).stderr)
