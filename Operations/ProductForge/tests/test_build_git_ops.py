@@ -451,7 +451,7 @@ def test_requirement_prompt_limit_counts_all_selected_sections(tmp_path, size):
     sections = {"REQ-1": "a" * 30_000, "REQ-2": "b" * (size - 30_001),
                 "REQ-9": "UNRELATED REQUIREMENT" * 10_000}
     context = _requirement_context(sections, ["REQ-2", "REQ-1", "REQ-2"], "a" * 40,
-                                   tmp_path, "build_macro_review", 1)
+                                   tmp_path, "eval_review", 1)
     expected = sections["REQ-2"] + "\n" + sections["REQ-1"]
     assert len(expected) == size
     assert "UNRELATED REQUIREMENT" not in context
@@ -459,7 +459,7 @@ def test_requirement_prompt_limit_counts_all_selected_sections(tmp_path, size):
         assert expected in context
         assert not (tmp_path / "requirements").exists()
     else:
-        path = tmp_path / "requirements/build_macro_review_s1.md"
+        path = tmp_path / "requirements/eval_review_s1.md"
         assert str(path) in context
         assert path.read_bytes() == expected.encode()
         assert len(context) < 1000

@@ -232,7 +232,7 @@ async def run_checks(target: dict, expected_head: str, commands: list[tuple[str,
     results = []
     for label, command in commands:
         _heartbeat({"stage": "checks", "scope": label})
-        result = await _run_command(command, checkout, None, observe=lambda: _heartbeat({"stage": "checks", "scope": label}))
+        result = await _run_command(command, checkout, observe=lambda: _heartbeat({"stage": "checks", "scope": label}))
         await assert_integration(target, expected_head)
         results.append({"scope": label, "command": command, "exit_code": result["exit_code"],
                         "timed_out": result["timed_out"], "runner_error": result["runner_error"],

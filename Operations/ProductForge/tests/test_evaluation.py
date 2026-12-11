@@ -13,8 +13,10 @@ import pytest
 from temporalio.converter import DataConverter
 
 from productforge import evaluation
+from productforge.build_activities import run_checks
 from productforge.config import run_dir
 from productforge.evaluation import EvalInput, run_evaluation
+from test_admission import init
 
 
 @pytest.fixture(autouse=True)
@@ -47,10 +49,10 @@ def evidence(result):
 
 
 @pytest.mark.asyncio
-async def test_runner_uses_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_path):
+async def test_runner_uses_login_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_path):
     worktree = tmp_path / "target with spaces"
     worktree.mkdir()
-    command = 'a=(bash array); printf "%s|%s|" "${a[*]}" "$PWD"; cat; printf error >&2; exit 7'
+    command = 'shopt -q login_shell || exit 88; a=(bash array); printf "%s|%s|" "${a[*]}" "$PWD"; cat; printf error >&2; exit 7'
     output = await run_evaluation(
         params(worktree, [criterion(command=command, expected="prints the directory and exits 7")]),
         root=tmp_path,
@@ -74,7 +76,7 @@ async def test_runner_uses_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_pa
 
 @pytest.mark.asyncio
 async def test_timeout_kills_children_and_preserves_partial_output(tmp_path, monkeypatch):
-    assert evaluation.COMMAND_TIMEOUT_SECONDS == 120
+    assert evaluation.COMMAND_TIMEOUT_SECONDS == 15 * 60
     monkeypatch.setattr(evaluation, "COMMAND_TIMEOUT_SECONDS", 0.2)
     output = await run_evaluation(
         params(tmp_path, [criterion(command="printf begun; printf diagnostic >&2; sleep 30 & wait")]),
@@ -102,6 +104,29 @@ async def test_path_prefix_resolves_relative_to_worktree_in_declared_order(tmp_p
     )
     assert output["results"][0]["stdout_tail"] == "first"
     assert output["results"][0]["exit_code"] == 0
+
+
+@pytest.mark.asyncio
+async def test_checks_and_verify_load_tool_path_from_login_shell(tmp_path, monkeypatch):
+    worktree = tmp_path / "target"
+    head = init(worktree, "integration")
+    tools, launchers = tmp_path / "login tools", tmp_path / "launchers"
+    tools.mkdir()
+    launchers.mkdir()
+    tool = tools / "pf-login-tool"
+    tool.write_text('#!/bin/sh\nprintf "%s" "$PWD"\n')
+    tool.chmod(0o755)
+    bash = launchers / "bash"
+    bash.write_text(f'#!/bin/sh\n[ "$1" = "-lc" ] || exit 19\nexport PATH={shlex.quote(str(tools))}\n'
+                    'cd /\nexec /bin/bash --noprofile -lc "$2"\n')
+    bash.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{launchers}:/usr/bin:/bin")
+    target = {"integration_worktree": str(worktree), "integration_branch": "integration"}
+    checks = await run_checks(target, head, [("task", "pf-login-tool")])
+    assert checks["checks_passed"] and checks["checks"][0]["stdout_tail"] == str(worktree)
+    verify = await run_evaluation(params(worktree, [criterion(command="pf-login-tool")]), root=tmp_path)
+    assert verify["results"][0]["exit_code"] == 0
+    assert verify["results"][0]["stdout_tail"] == str(worktree)
 
 
 @pytest.mark.asyncio

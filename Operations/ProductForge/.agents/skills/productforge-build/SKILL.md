@@ -79,8 +79,10 @@ completed Temporal execution, collect its verified result:
 ```
 
 Report the approved pin, Work and run IDs, outcome, integration head, evidence,
-and outstanding effects. For `complete`, independently check the actual clean
-integration HEAD against the collected SHA and inspect the pinned assessment,
+and outstanding effects (unknown if collection could not verify a WorkRun).
+For `complete`, report the cleanup results and any retained checkouts or
+branches; see [SPEC.md §7](../../../SPEC.md#7-targets-and-git). Independently
+check the actual clean integration HEAD against the collected SHA and inspect the pinned assessment,
 check/review evidence and changed paths against the admitted scope. Missing or
 contradictory evidence stops publication. For AgentFabric finish the target's
 `branch-flow` integration, checks and publication steps; for an external target
@@ -90,12 +92,16 @@ and the target's Git procedure after the human merge.
 
 For `return_to_director` or `failed`, preserve partial work and report the
 blocker, verified gaps or unknown effects. Do not retry unknown effects or
-start a replacement without reconciliation. For each returned question, retain
-a run/question-to-Q mapping in Work State, allocate its Q ID via
-`productforge-interview` §1, and write the open Q in the [SPEC.md §4 format](../../../SPEC.md#record-formats-and-generated-status)
-with the returned requirement, originator, blocking flag and exact text. Use
-`spec-git` step 2 to commit the records; re-derive mode and hand off to
-`productforge-interview` §4 for any blocking questions.
+start a replacement without reconciliation. For returned questions, prepare the
+project checkout via `spec-git` §1 and use the `question_map` from `work collect`.
+It maps each 1-based question index to matching Q IDs in that checkout. Reuse a
+confirmed match; reconcile an unavailable or ambiguous mapping before writing.
+For a question with no match, allocate a Q ID via `productforge-interview` §1
+and write the open Q in the [SPEC.md §4 format](../../../SPEC.md#record-formats-and-generated-status)
+with the returned requirement, originator, blocking flag and exact text. Run
+`work collect` again to observe and report the mapping; do not write a separate
+mapping file. Use `spec-git` step 2 to commit the records, then re-derive mode
+and hand off any blocking questions to `productforge-interview` §4.
 
 Once an implementation PR is observed, use the existing PR-link notice:
 

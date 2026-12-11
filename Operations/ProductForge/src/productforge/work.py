@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 
 from operationkit import core
@@ -21,7 +22,7 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
-from productforge import admission, config, work_records
+from productforge import admission, config, specs, work_records
 from productforge.models import OPERATION_ID, WorkRunInput
 
 _WORKFLOW_TYPE = "WorkRunWorkflow"
@@ -38,6 +39,53 @@ def _object(path: Path) -> dict:
     return data
 
 
+def _git(checkout: Path, *args: str, data: bytes | None = None) -> bytes:
+    result = subprocess.run(["git", "--no-replace-objects", "-C", str(checkout), *args],
+                            input=data, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace").strip() or f"git {args[0]} refused")
+    return result.stdout
+
+
+def _remove_task(target: dict, integration_head: str, branch: str, task_head: str) -> None:
+    """Remove only the recorded checkout and the exact, still-merged task ref."""
+    checkout = Path(target["integration_worktree"])
+    integration_ref = f"refs/heads/{target['integration_branch']}"
+    worktree = Path(target["worktree_root"]) / branch
+    ref = f"refs/heads/{branch}"
+    if (checkout.resolve() != checkout or worktree.resolve() != worktree
+            or os.fsdecode(_git(checkout, "rev-parse", "--show-toplevel").rstrip(b"\n")) != str(checkout)
+            or _git(checkout, "symbolic-ref", "HEAD").decode().strip() != integration_ref
+            or _git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            != _git(Path(target["repo"]), "rev-parse", "--path-format=absolute", "--git-common-dir")):
+        raise ValueError("target or task checkout no longer matches the admission")
+
+    entries = [entry.split("\0") for entry in os.fsdecode(
+        _git(checkout, "worktree", "list", "--porcelain", "-z")).split("\0\0") if entry]
+    path_line, branch_line = f"worktree {worktree}", f"branch {ref}"
+    matching = [entry for entry in entries if path_line in entry or branch_line in entry]
+    if (matching and (len(matching) != 1 or path_line not in matching[0] or branch_line not in matching[0])
+            or (not matching and os.path.lexists(worktree))):
+        raise ValueError("task checkout is no longer at its recorded path and branch")
+
+    observed = _git(checkout, "for-each-ref", "--format=%(refname) %(objectname)", ref).decode().splitlines()
+    if not observed and not matching:
+        return  # already cleaned
+    if observed != [f"{ref} {task_head}"]:
+        raise ValueError("task branch no longer points to its recorded head")
+    live_head = _git(checkout, "rev-parse", "--verify", integration_ref).decode().strip()
+    try:
+        _git(checkout, "merge-base", "--is-ancestor", task_head, integration_head)
+        _git(checkout, "merge-base", "--is-ancestor", integration_head, live_head)
+    except ValueError:
+        raise ValueError("task head is not proven merged into the current integration branch") from None
+    if matching:
+        _git(checkout, "worktree", "remove", "--", str(worktree))  # Git refuses dirty or locked worktrees.
+    # Guard both tips: never drop commits if either branch moved during cleanup.
+    _git(checkout, "update-ref", "--no-deref", "--stdin",
+         data=f"verify {integration_ref} {live_head}\ndelete {ref} {task_head}\n".encode())
+
+
 class _Work:
     def __init__(self, work_id: str, revision: int):
         self.root = config.repo_root()
@@ -49,9 +97,12 @@ class _Work:
         self.result_file = self.directory / "results/temporal.json"
         self.workflow_id = f"pf-{work_id}-r{revision}"
         self.input = WorkRunInput(work_id, revision)
-        self.admitted = admission.show(work_id, revision=revision, root=self.root)
-        if self.admitted["verification_errors"]:
+
+    def load_admission(self) -> dict:
+        admitted = admission.show(self.work_id, revision=self.revision, root=self.root)
+        if admitted["verification_errors"]:
             raise ValueError("invalid WorkSpec admission; inspect with productforge.admission show")
+        return admitted
 
     async def start(self, client: Client, binding: config.RuntimeBinding, temporal: str) -> None:
         try:
@@ -130,9 +181,21 @@ class _Work:
                            for key in ("requirement", "text", "raised_by"))):
                 raise ValueError("invalid returned Work question")
 
-        contract = work_records.load_core(self.root)
-        spec = self.admitted["workspec"]
         work_run_id = core.core_id(f"{self.work_id}.r{self.revision}", "pf-run")
+        runs = [(path, row) for path in (self.records / "WorkRun").glob("*.json")
+                if (row := _object(path)).get("work_run_id") == work_run_id]
+        if not runs:
+            # A verified Temporal execution can return a failure before it binds a WorkRun.
+            if (outcome != "failed" or segments or head or questions or result.get("assessment_ref") is not None
+                    or not result["summary"].strip() or run_id is None):
+                raise ValueError("no WorkRun record for the admitted revision")
+            self.publish_result(result, run_id)
+            self.print_result(result, run_id, work_run_record=False, unresolved_effect_ids=None)
+            return
+
+        admitted = self.load_admission()
+        contract = work_records.load_core(self.root)
+        spec = admitted["workspec"]
 
         def validate(kind: str, record: dict) -> None:
             try:
@@ -153,21 +216,15 @@ class _Work:
         def record_path(kind: str, ident: str) -> Path:
             return self.records / kind / f"{core.core_id(ident, 'pf-record')}.json"
 
-        runs = []
-        for path in (self.records / "WorkRun").glob("*.json"):
-            row = _object(path)
-            if row.get("work_run_id") == work_run_id:
-                validate("WorkRun", row)
-                if path != record_path("WorkRun", f"{work_run_id}.{row['revision']}"):
-                    raise ValueError("WorkRun revision does not match its filename")
-                runs.append(row)
-        if not runs:
-            raise ValueError("no WorkRun record for the admitted revision")
-        final = max(runs, key=lambda row: row["revision"])
+        for path, row in runs:
+            validate("WorkRun", row)
+            if path != record_path("WorkRun", f"{work_run_id}.{row['revision']}"):
+                raise ValueError("WorkRun revision does not match its filename")
+        _, final = max(runs, key=lambda item: item[1]["revision"])
         binding = artifact(final["binding_reference"])
         if (binding.get("workflow_id") != self.workflow_id or not binding.get("temporal_run_id")
                 or (run_id is not None and binding["temporal_run_id"] != run_id)
-                or binding.get("receipt_digest") != core.core_digest(self.admitted["receipt"])):
+                or binding.get("receipt_digest") != core.core_digest(admitted["receipt"])):
             raise ValueError("WorkRun binding does not match Temporal and the admission receipt")
         if (final["state"] != _STATES[outcome] or final["segments_started"] != segments
                 or len(final["graph_run_ids"]) != segments or "active_graph_run_id" in final):
@@ -198,12 +255,76 @@ class _Work:
                 or artifact(final["result_reference"]) != {"integration_head": head}):
             raise ValueError("completed WorkRun has inconsistent acceptance, effects or integration evidence")
 
+        resolution = admitted["receipt"]["resolution"]
+        report = {"work_run_record": True, "unresolved_effect_ids": final["unresolved_effect_ids"]}
+        if questions:
+            try:
+                report["question_map"] = self.question_map(resolution, questions)
+            except (OSError, ValueError) as error:
+                report["question_map_error"] = str(error)
+        # Retain the verified result before any cleanup. Collect can resume an interrupted cleanup.
+        self.publish_result(result, binding["temporal_run_id"])
+        if outcome == "complete":
+            try:
+                report["task_cleanup"] = self.cleanup_tasks(final, contract, resolution["target"], head)
+            except (OSError, ValueError) as error:
+                report["task_cleanup_error"] = str(error)
+        self.print_result(result, binding["temporal_run_id"], **report)
+
+    def publish_result(self, result: dict, run_id: str) -> None:
+        work_records.publish_json(self.started, canonical({"workflow_id": self.workflow_id, "run_id": run_id}))
         work_records.publish_json(self.result_file, canonical(result))
+
+    def print_result(self, result: dict, run_id: str, **report) -> None:
+        keys = ("outcome", "segments", "integration_head", "assessment_ref", "summary", "questions")
         print(json.dumps({"work_id": self.work_id, "revision": self.revision, "workflow_id": self.workflow_id,
-                          "run_id": binding["temporal_run_id"], "outcome": outcome, "segments": segments,
-                          "integration_head": head, "assessment_ref": assessment_ref,
-                          "unresolved_effect_ids": final["unresolved_effect_ids"], "summary": result["summary"],
-                          "questions": questions, "result_file": str(self.result_file)}, ensure_ascii=False))
+                          "run_id": run_id, **{key: result.get(key) for key in keys}, **report,
+                          "result_file": str(self.result_file)}, ensure_ascii=False))
+
+    def question_map(self, resolution: dict, questions: list[dict]) -> list[dict]:
+        project = config.validate_project_id(resolution["project"])
+        checkout = self.root / "Tmp/worktrees/Vaults/Specs" / project
+        if (checkout.resolve() != checkout or not (checkout / ".git").is_file()
+                or _git(checkout, "symbolic-ref", "HEAD").decode().strip() != f"refs/heads/{project}"
+                or _git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                != _git(Path(resolution["specs_repo"]), "rev-parse", "--path-format=absolute", "--git-common-dir")):
+            raise ValueError("prepare the project's Specs checkout before reconciling returned questions")
+        recorded = specs.parse_questions(checkout / project)
+        return [{"question_index": index, "q_ids": [row["id"] for row in recorded
+                 if all(row[key] == value.strip() if isinstance(value, str) else row[key] == value
+                        for key, value in question.items())]}
+                for index, question in enumerate(questions, 1)]
+
+    def cleanup_tasks(self, final: dict, contract: core.AdoptedCore, target: dict, head: str) -> list[dict]:
+        tasks = []
+        for path in sorted((self.records / "ExecutionReceipt").glob("*.json")):
+            receipt = _object(path)
+            if (receipt.get("work_run_id") != final["work_run_id"] or receipt.get("fencing_token") != final["fencing_token"]
+                    or receipt.get("graph_run_id") not in final["graph_run_ids"] or "result_digest" not in receipt):
+                continue
+            work_records.validate_record("ExecutionReceipt", receipt, contract)
+            effect_id = receipt["effect_id"]
+            artifact_id = core.core_id(f"{effect_id}.result", "pf-artifact")
+            result = _object(work_records.artifact_path(self.work_id, {"artifact_id": artifact_id, "source_revision": "r1"}, self.root))
+            if core.core_digest(result) != receipt["result_digest"]:
+                raise ValueError("task cleanup evidence does not match its execution receipt")
+            if result.get("task_id") != effect_id:
+                continue
+            branch = target["task_branch_prefix"] + effect_id.lower()
+            task_head = result.get("branch_head", "")
+            if (result.get("branch") != branch or result.get("worktree") != str(Path(target["worktree_root"]) / branch)
+                    or not _SHA.fullmatch(task_head)):
+                raise ValueError("task cleanup evidence does not match the admitted target and task")
+            tasks.append((branch, task_head))
+        cleaned = []
+        for branch, task_head in sorted(set(tasks)):
+            try:
+                _remove_task(target, head, branch, task_head)
+            except (OSError, ValueError) as error:
+                cleaned.append({"branch": branch, "status": "retained", "reason": str(error)})
+            else:
+                cleaned.append({"branch": branch, "status": "cleaned"})
+        return cleaned
 
 
 async def _run(args: argparse.Namespace) -> None:
@@ -214,6 +335,7 @@ async def _run(args: argparse.Namespace) -> None:
     if args.command == "start":
         if os.path.lexists(target.started) or os.path.lexists(target.result_file):
             raise ValueError(f"{target.workflow_id} already started; use status to reconcile")
+        target.load_admission()
         temporal = shutil.which("temporal")
         if temporal is None:
             raise ValueError("temporal CLI not found on PATH")
