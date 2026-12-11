@@ -522,8 +522,10 @@ async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pas
     assert second["decision"] == "stop" and second["stop_reason"] == "no_progress"
     assert second["outcome"] == "return_to_director" and second["segments"] == 1
     [evaluation] = rig.harness.records[second["work_id"]]["RunEvaluation"]
+    assert evaluation["evaluator_id"] == "productforge.readiness-gate.v1"
     assert evaluation["not_run_criterion_ids"] == ["gate-integrated-review"]
-    assert evaluation["failed_criterion_ids"] == ["gate-features-pass"]
+    assert evaluation["failed_criterion_ids"] == ["gate-structure"]
+    assert "feature-auth-pass" in evaluation["passed_criterion_ids"]
 
 
 async def test_feature_notice_identity_changes_on_the_next_segment(make_rig):

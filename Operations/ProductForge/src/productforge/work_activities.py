@@ -363,17 +363,38 @@ def _integrator_panes(holder: dict) -> list[str]:
     return sorted(names)
 
 
-async def _reclaim_blocker(holder: dict) -> str | None:
+def _spec_panes(holder: dict, workflow_id: str) -> list[str]:
+    directory = config.work_dir(holder["work_id"]) / "records/ExecutionIntent"
+    workflow_ids = {workflow_id}
+    for path in directory.glob("*.json"):
+        intent = admission._read(path)
+        if intent["fencing_token"] == holder["fence"]:
+            # Composite children use the effect ID as their Workflow ID.
+            workflow_ids.add(intent["effect_id"])
+    names = set()
+    for wf in workflow_ids:
+        # Prompts precede pane launch, even if no launch log or result survived.
+        for path in config.prompts_dir(wf).glob("*.md"):
+            match = re.fullmatch(r"(outline|outline-fix|integrated_review|detail|find_fix|feature_review|fix)_r([1-9][0-9]*)\.md", path.name)
+            if match:
+                node, round_num = match.groups()
+                names.add(make_pane_name(wf, node, int(round_num)))
+    return sorted(names)
+
+
+async def _reclaim_blocker(holder: dict, *, spec_workflow_id: str | None = None) -> str | None:
     hc = HcClient()
+    label = "SPEC provider" if spec_workflow_id is not None else "Integrator"
     try:
-        panes = await asyncio.to_thread(_integrator_panes, holder)
+        panes = (await asyncio.to_thread(_spec_panes, holder, spec_workflow_id) if spec_workflow_id is not None
+                 else await asyncio.to_thread(_integrator_panes, holder))
         async with asyncio.timeout(10):
             for pane in panes:
                 info = await hc.get(pane)
                 if info is not None and info.get("state") != "finished":
-                    return f"Integrator pane {pane} is live or its state is unknown"
+                    return f"{label} pane {pane} is live or its state is unknown"
     except (RuntimeError, ValueError, OSError, KeyError, TimeoutError) as error:
-        return f"Could not verify integrator panes: {error}"
+        return f"Could not verify {label.lower()} panes: {error}"
     return None
 
 
@@ -400,7 +421,9 @@ async def work_branch_lock(params: dict) -> bool:
             return False
         observed_status = status.name
     stale = {"contender": contender, "workflow_id": workflow_id, "temporal_run_id": run_id, "status": observed_status}
-    blocked = await _reclaim_blocker(held) if contender["kind"] == "lock" and target["kind"] != "specs" else None
+    blocked = None
+    if contender["kind"] == "lock":
+        blocked = await _reclaim_blocker(held, spec_workflow_id=workflow_id if target["kind"] == "specs" else None)
     return await asyncio.to_thread(branch_locks.change, target, owner, stale=stale, blocked=blocked) is None
 
 

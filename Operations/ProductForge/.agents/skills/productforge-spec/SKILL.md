@@ -19,7 +19,8 @@ and §5 for scope, including when full mode is authorized. For historical eviden
 order recovery use the retained inputs named in `SPEC.md` §5, not today's map or STATUS.
 
 Prepare the clean checkout using `spec-git` steps 0–1 and confirm availability
-with `productforge-runtime`. Return an existing ready PR to draft before revision
+with `productforge-runtime`. If a stale lock cannot be reclaimed, follow `SPEC.md` §5 and reconcile the old run/panes and checkout with the owner before retrying; do not clear the lock manually.
+Return an existing ready PR to draft before revision
 (`spec-git` step 4). Commit applicable owner records via `productforge-interview`
 and `spec-git` step 2, then pin the clean branch:
 
@@ -42,21 +43,21 @@ identity, local paths, assignments or graph data. For example, an initial Outlin
   "target_name": "spec",
   "method_contract_ref": {"owner_operation_id": "productforge", "method_id": "spec_outline", "method_version": 1},
   "input_references": [{"kind": "specs", "ref": "Specs@<BASE_COMMIT>"}],
-  "constraints": "{\"round\":1,\"mode\":\"full\"}",
-  "acceptance_criteria": [{"criterion_id": "outline-check"}, {"criterion_id": "directions-applied"}],
-  "continuation_policy": {"max_segments": 2}
+  "constraints": "{\"round\":1,\"mode\":\"full\"}"
 }
 ```
 
 Replace `<BASE_COMMIT>` with the exact 40-hex SHA. Encode `constraints` as a
-compact JSON **string** (see `SPEC.md` §5 for its bound and the `scope` shape).
-Each acceptance criterion is a row with `criterion_id` only; Admission supplies
-the canonical descriptions.
+compact JSON **string** following `SPEC.md` §5 for the selected method and scope.
+Get the exact criterion IDs and continuation cap for this pinned draft from Admission:
 
-| `method_id` (v1) | `constraints` keys | Exact `criterion_id` values | `continuation_policy` |
-|---|---|---|---|
-| `spec_outline` | `round`, `mode` (`full` or `scoped`); add `scope` for `scoped`, `layout_migration: "layered"` only for the confirmed §4 route. | `outline-check`, `directions-applied` | `{"max_segments":2}` |
-| `spec_cycle` | `cycle`, `mode` (`full`, `scoped` or `micro`); add `scope` or `features` as permitted in §5, and `adjustments` (applicable queued `D-<n>` IDs) when needed. | `gate-no-blocking-question`, `gate-verify-acs`, `gate-features-pass`, `gate-integrated-review`, `gate-structure` | `{"max_segments":3}` for `full`; omit the field for `scoped` and `micro`. |
+```sh
+"$PY" -m productforge.admission criteria --draft "$DRAFT_FILE" --project "$PROJECT"
+```
+
+Copy the returned fields into the draft. Omit `continuation_policy` if the helper
+omits it. Admission supplies the canonical criterion descriptions and enforces the
+limits in `SPEC.md` §5 again at admission.
 
 Number Outline rounds from 1, above retained admitted rounds for that project
 (reconcile unfinished work first). Use the next `C-<n>` number for Cycle. Omit
@@ -64,8 +65,8 @@ Outline `directions` and Cycle `outline_approval` to have Admission resolve them
 at the pin; compare them to the confirmed records. Do not apply part of a mixed
 `adjust` without agreement on the whole direction. For owner-confirmed Cycle
 bounds, see `SPEC.md` §5. Do not add paths, alternative briefs or source pins.
-A confirmed segment-budget extension is a queued `adjust` included in a new
-admission, not a change to running Work.
+If Admission refuses an exhausted budget, follow `SPEC.md` §5 and the `HALTED`
+route in `productforge-mode`; do not change a running Work.
 
 ```sh
 "$PY" -m productforge.admission admit --draft "$DRAFT_FILE" --project "$PROJECT"

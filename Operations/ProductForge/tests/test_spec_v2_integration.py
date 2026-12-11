@@ -22,7 +22,6 @@ from productforge import spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import MigrateLayoutInput, NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
-from productforge.spec_admission import _CRITERIA
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput
 from productforge.work_workflow import WorkRunWorkflow
 from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
@@ -48,6 +47,7 @@ class FakeProviders:
         self.outline_question = False
         self.nonblocking_question = False
         self.omit_directive_report = False
+        self.declined_directives: set[str] = set()
         self.integrated_outline_finding = False
         self.wrong_digest_echo = False
         self.sources: dict = {}
@@ -146,7 +146,7 @@ class FakeProviders:
             "needs_human": self.outline_question,
             "questions": [{"requirement": "none", "text": "대상 사용자는 누구인가요?", "blocking": self.outline_question}]
                          if self.outline_question or self.nonblocking_question else [],
-            "directives_applied": [{"directive": item, "applied": True, "note": "반영함"}
+            "directives_applied": [{"directive": item, "applied": item not in self.declined_directives, "note": "판정"}
                                    for item in directives if not self.omit_directive_report],
             "proposals": [], "sources": self.sources,
         }
@@ -204,14 +204,15 @@ class ParentHarness:
         # Distinct fixture repositories share one Temporal namespace and child ID space.
         serial = int(core.core_digest(self.queue).split(":")[1][:10], 16) + number
         work_id = f"pf.demo.b{serial}" if method == "spec_cycle" else None
-        admitted = admission.admit({
+        draft = {
             "objective": "Refine the specification.", "target_kind": "team", "target_name": "spec",
             "method_contract_ref": {"owner_operation_id": "productforge", "method_id": method, "method_version": 1},
             "input_references": [{"kind": "specs", "ref": f"Specs@{head}"}],
-            "acceptance_criteria": [{"criterion_id": cid} for cid in _CRITERIA[method]],
             "constraints": json.dumps(constraints),
-            "continuation_policy": {"max_segments": max_segments},
-        }, "demo", work_id=work_id, root=self.root)
+        }
+        fields = admission.spec_criteria(draft, "demo", root=self.root)
+        admitted = admission.admit({**draft, **fields, "continuation_policy": {"max_segments": max_segments}},
+                                   "demo", work_id=work_id, root=self.root)
         self.work_id = admitted["work_id"]
         result = await self.env.client.execute_workflow(
             WorkRunWorkflow.run, WorkRunInput(self.work_id, admitted["revision"]),
@@ -303,6 +304,13 @@ async def test_new_outline_prompts_for_layered_layout_and_fixes_mechanical_failu
     assert "`OUTLINE_REVIEW`" in (harness.project / "STATUS.md").read_text()
     calls = harness.providers.calls
     assert [c["node"] for c in calls] == ["outline", "outline-fix"]
+    assert [(n.node, n.phase, n.status) for n, _ in harness.notices] == [
+        ("outline", "start", "running"), ("outline", "end", "running"),
+        ("outline_check", "start", "running"), ("outline_check", "end", "check_failed"),
+        ("outline", "start", "running"), ("outline", "end", "running"),
+        ("outline_check", "start", "running"), ("outline_check", "end", "pass"),
+        ("outline_done", "end", "outlined"),
+    ]
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
@@ -339,6 +347,12 @@ async def test_new_outline_prompts_for_layered_layout_and_fixes_mechanical_failu
     assert "D-1/D1: 사용자 지시 반영" in calls[0]["prompt"]
     assert specs.parse_directions(harness.project)[0]["status"] == "applied"
     history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
+    scheduled = [event.activity_task_scheduled_event_attributes for event in history.events
+                 if event.HasField("activity_task_scheduled_event_attributes")]
+    effects = [entry for entry in scheduled if entry.activity_type.name in {"v2_outline", "v2_commit_spec"}]
+    assert len(effects) == 4
+    assert all((effect.schedule_to_close_timeout.ToSeconds(), effect.heartbeat_timeout.ToSeconds(),
+                effect.retry_policy.maximum_attempts) == (10800, 45, 3) for effect in effects)
     await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
 
 
@@ -371,27 +385,43 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
         "spec(demo): outline r1", "spec(demo): outline-fix r1", "spec(demo): outline-records 1"]
 
 
-async def test_missing_direction_report_prevents_completion_and_keeps_direction_confirmed(harness):
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_outline_directions_default_to_applied_unless_explicitly_declined(harness, explicit):
     direction(harness.repo, "D-1", "outline_revise", "confirmed")
-    harness.providers.omit_directive_report = True
+    direction(harness.repo, "D-2", "outline_revise", "confirmed")
+    harness.providers.omit_directive_report = not explicit
+    harness.providers.declined_directives = {"D-1/D1"}
     async with harness.worker():
         result = await harness.outline()
-    assert (result["status"], result["outcome"], result["segments"]) == ("check_failed", "return_to_director", 2)
-    assert result["failures"] == ["D-1/D1: confirmed directive was not reported applied exactly once"]
-    assert result["failures"][0] in harness.providers.calls[-1]["prompt"]
-    assert specs.parse_directions(harness.project)[0]["status"] == "confirmed"
-    assert [e["failed_criterion_ids"] for e in harness.records("RunEvaluation")] == [["directions-applied"]] * 2
-
-
-async def test_nonblocking_question_stops_work_without_applying_directions(harness):
-    direction(harness.repo, "D-1", "outline_revise", "confirmed")
-    harness.providers.nonblocking_question = True
-    async with harness.worker():
-        result = await harness.outline()
-    assert (result["status"], result["outcome"], result["segments"]) == ("needs_human", "return_to_director", 1)
-    assert result["question_ids"] == ["Q-1"] and not result["questions"][0]["blocking"]
-    assert specs.parse_directions(harness.project)[0]["status"] == "confirmed"
+    assert (result["status"], result["outcome"], result["segments"]) == (
+        "outlined", "return_to_director" if explicit else "complete", 1,
+    )
+    assert result["failures"] == []
+    assert result["unapplied_directions"] == (["D-1"] if explicit else [])
+    assert [row["status"] for row in specs.parse_directions(harness.project)] == [
+        "confirmed" if explicit else "applied", "applied",
+    ]
+    [evaluated] = harness.records("RunEvaluation")
+    assert evaluated["failed_criterion_ids"] == (["directions-applied"] if explicit else [])
     assert harness.records("RemainingWork") == []
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+async def test_only_blocking_outline_question_stops_round(harness, blocking):
+    direction(harness.repo, "D-1", "outline_revise", "confirmed")
+    harness.providers.outline_question = blocking
+    harness.providers.nonblocking_question = not blocking
+    async with harness.worker():
+        result = await harness.outline()
+    assert (result["status"], result["outcome"], result["segments"]) == (
+        ("needs_human", "return_to_director", 1) if blocking else ("outlined", "complete", 1)
+    )
+    assert result["question_ids"] == ["Q-1"] and result["questions"][0]["blocking"] is blocking
+    assert specs.parse_questions(harness.project)[0]["blocking"] is blocking
+    assert specs.parse_directions(harness.project)[0]["status"] == ("confirmed" if blocking else "applied")
+    assert harness.records("RemainingWork") == []
+    assert any(n.node == "outline_check" for n, _ in harness.notices) is not blocking
+    assert all(n.node != "workflow" for n, _ in harness.notices)
 
 
 async def test_legacy_outline_prompt_preserves_existing_ac_verify_and_shows_evidence_requests(harness, tmp_path):

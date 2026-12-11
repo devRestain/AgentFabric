@@ -19,7 +19,7 @@ from typing import Any
 import jsonschema
 from operationkit import core, work
 from operationkit.canonical import canonical, sha256
-from productforge import config, registry, spec_admission
+from productforge import config, registry, spec_admission, work_records
 from productforge.acceptance import load_spec_files, parse_acceptance
 from productforge.models import OPERATION_ID as _OWNER
 from productforge.source_pin import _git
@@ -84,7 +84,8 @@ def team_snapshot(reg: registry.Registry, team: str = "build") -> tuple[dict, st
     names = (entry["evaluator_role"], *candidates, *registry._internal_roles(reg.executors, candidates))
     snapshot = {"registry_version": reg.version, "team": deepcopy(entry)}
     names = (entry["manager_role"], *names,
-             *(method["evaluator_role"] for method in entry.get("methods", []) if "evaluator_role" in method))
+             *(method[key] for method in entry.get("methods", [])
+               for key in ("evaluator_role", "fallback_evaluator_role") if key in method))
     if "method" in entry:
         snapshot["model_guide_digest"] = core.prefixed(sha256((reg.executors.op_root / "config/model-guide.md").read_bytes()))
     snapshot["roles"] = {name: deepcopy(reg.executors.role_entries[name]) for name in names}
@@ -231,6 +232,8 @@ def _target(target: dict, pin: dict, project: str, root: Path, specs_common: Pat
 
 def _pins(draft: dict, *, spec_team: bool = False) -> tuple[dict, dict | None, str]:
     refs = draft.get("input_references", [])
+    if not isinstance(refs, list) or any(not isinstance(ref, dict) for ref in refs):
+        raise ValueError("input_references must be a list of objects")
     specs = [ref for ref in refs if ref.get("kind") == "specs"]
     targets = [ref for ref in refs if ref.get("kind") == "target"]
     expected = "exactly one Specs pin and no target base pin" if spec_team else "exactly one Specs pin and one target base pin"
@@ -325,6 +328,42 @@ def _publish(directory: Path, records: dict[str, dict]) -> None:
             raise ValueError(f"Work {directory.name} was published but its durability is unconfirmed; use show before retrying") from error
 
 
+def _spec_fields(content: dict, method_id: str, team: dict, contract: core.AdoptedCore,
+                 specs: Path, project: str, pin: str) -> tuple[dict, list[dict], int | None]:
+    props = contract.schema("WorkSpec")["properties"]
+    constraints = content.get("constraints", "")
+    if not isinstance(constraints, str) or len(constraints) > props["constraints"]["maxLength"]:
+        raise ValueError("constraints must be a JSON string within the Core length limit")
+    inputs, features, consumed = spec_admission.validate_project_inputs(
+        _constraint_data(constraints or None), method_id, specs, project, pin,
+        graph_node_limit=contract.limits["max_graph_nodes"], criteria_limit=props["acceptance_criteria"]["maxItems"],
+        parallel_limit=team["max_parallel_branches"],
+    )
+    segments = spec_admission.segment_cap(method_id, inputs["mode"], team["continuation"]["max_segments"], consumed)
+    criteria = spec_admission.criterion_rows(method_id, features)
+    if method_id == "spec_cycle":
+        work_records.require_cycle_assessment_capacity(contract, criteria, _REVISION, segments or 1)
+    return inputs, criteria, segments
+
+
+def spec_criteria(draft: dict, project: str, *, root: Path | None = None) -> dict:
+    """Preview the exact criteria IDs and default segment cap without allocating a Work."""
+    project = config.validate_project_id(project)
+    if not isinstance(draft, dict) or (draft.get("target_kind"), draft.get("target_name")) != ("team", "spec"):
+        raise ValueError("criteria preview requires a Team spec draft")
+    base = config.repo_root() if root is None else Path(root).resolve()
+    op = base / "Operations/ProductForge"
+    team = registry.load_registry(op_root=op).teams["spec"]
+    content, method_id = spec_admission.draft_content(draft, team)
+    _, _, pin = _pins(content, spec_team=True)
+    specs = (base / "Vaults/Specs").resolve()
+    _spec_target(specs, project, base, pin)
+    contract = core.load_adopted_core(base / "Core", op / "config/core-adoption.json")
+    _, criteria, cap = _spec_fields(content, method_id, team, contract, specs, project, pin)
+    return {"acceptance_criteria": [{"criterion_id": row["criterion_id"]} for row in criteria],
+            **({"continuation_policy": {"max_segments": cap}} if cap is not None else {})}
+
+
 def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str | None = None,
           root: Path | None = None, gh: Gh = _gh) -> dict:
     """Validate a Director draft and publish revision 1; no Git mutations.
@@ -351,43 +390,46 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
     reg = registry.load_registry(op_root=op_root)
     team, team_digest = team_snapshot(reg, name)
     content, method_id = spec_admission.draft_content(draft, team["team"]) if name == "spec" else (draft, "build")
-    errors = work.validate_draft(content, work_id=work_id)
-    if errors:
-        raise ValueError("invalid draft: " + "; ".join(errors))
     if name == "build":
+        if errors := work.validate_draft(content, work_id=work_id):
+            raise ValueError("invalid draft: " + "; ".join(errors))
         constraints(draft.get("constraints"))
         method = team["team"]["method"]
         ref = {"owner_operation_id": _OWNER, "method_id": method["method_id"],
                "method_version": core.semver(method["method_version"])}
         if draft.get("method_contract_ref", ref) != ref:
             raise ValueError("method_contract_ref does not match the build Team method")
-    policy = content.get("continuation_policy")
-    limits = team["team"]["continuation"]
-    if policy is not None and (policy["max_segments"] > limits["max_segments"]
-                               or policy["max_repeated_gap_assessments"] > limits["max_repeated_gaps"]):
-        raise ValueError(f"continuation_policy may not exceed {name} Team limits")
-
     spec_pin, target_pin, sha = _pins(content, spec_team=name == "spec")
     specs = (base / "Vaults/Specs").resolve()
     contract = core.load_adopted_core(base / "Core", op_root / "config/core-adoption.json")
     resolution = {"project": project, "team": team, "team_digest": team_digest,
                   "specs_repo": str(specs), "input_pins": {"specs": spec_pin}}
-    if target_pin is not None:
+    if name == "spec":
+        if target is not None:
+            raise ValueError("Team spec uses its resolved Specs project worktree, not a build target")
+        resolution["target"] = _spec_target(specs, project, base, sha)
+        inputs, criteria, cap = _spec_fields(content, method_id, team["team"], contract, specs, project, sha)
+        spec_admission.require_criteria(content.get("acceptance_criteria"), criteria, method_id)
+        content["acceptance_criteria"] = criteria
+        if errors := work.validate_draft(content, work_id=work_id):
+            raise ValueError("invalid draft: " + "; ".join(errors))
+
+    policy = content.get("continuation_policy")
+    limits = team["team"]["continuation"]
+    if policy is not None and (policy["max_segments"] > limits["max_segments"]
+                               or policy["max_repeated_gap_assessments"] > limits["max_repeated_gaps"]):
+        raise ValueError(f"continuation_policy may not exceed {name} Team limits")
+    if name == "spec":
+        from productforge.work_methods import SPEC_CAPABILITIES
+
+        spec_admission.cap_policy(content, method_id, inputs["mode"], cap)
+        resolution["definition"] = registry.resolve_team(name, SPEC_CAPABILITIES, method_id=method_id, registry=reg)
+        resolution["method_inputs"] = inputs
+    else:
         resolution["target"] = _target(target, target_pin, project, base, _git_root(specs))
         resolution["input_pins"]["target"] = target_pin
         _criteria(draft, specs, project, sha)
         resolution["specs_approval"] = _merged_approval(specs, project, sha, gh)
-    else:
-        if target is not None:
-            raise ValueError("Team spec uses its resolved Specs project worktree, not a build target")
-        from productforge.work_methods import SPEC_CAPABILITIES
-
-        resolution["target"] = _spec_target(specs, project, base, sha)
-        resolution["definition"] = registry.resolve_team(name, SPEC_CAPABILITIES, method_id=method_id, registry=reg)
-        resolution["method_inputs"] = spec_admission.validate_project_inputs(
-            content, _constraint_data(draft.get("constraints")), method_id, specs, project, sha,
-            graph_node_limit=contract.limits["max_graph_nodes"], parallel_limit=team["team"]["max_parallel_branches"],
-        )
     schema = contract.schema("WorkSpec")
     try:
         pins = contract.pins("work")
@@ -463,6 +505,9 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("--integration-branch", help="defaults to pf/<project> for external targets")
     submit.add_argument("--task-branch-prefix", help="defaults to wt/<integration-branch>/")
     submit.add_argument("--worktree-root")
+    preview = commands.add_parser("criteria", help="preview SPEC criterion IDs and continuation cap at the draft pin")
+    preview.add_argument("--draft", type=Path, required=True)
+    preview.add_argument("--project", required=True)
     inspect = commands.add_parser("show", help="read and verify the stored admission")
     inspect.add_argument("work_id")
     try:
@@ -484,6 +529,8 @@ def main(argv: list[str] | None = None) -> int:
                                                     args.task_branch_prefix, args.worktree_root)):
                 raise ValueError("BUILD target options are not allowed for Team spec")
             print(json.dumps(admit(draft, args.project, target=target, work_id=args.work_id), ensure_ascii=False))
+        elif args.command == "criteria":
+            print(json.dumps(spec_criteria(_read(args.draft), args.project), ensure_ascii=False))
         else:
             record = show(args.work_id)
             print(json.dumps(record, ensure_ascii=False))

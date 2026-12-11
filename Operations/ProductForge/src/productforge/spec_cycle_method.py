@@ -305,6 +305,7 @@ class CycleMethod:
         executor = run.definition["evaluator_executor_id"]
         skipped = bool(plan["scope"]) and (not all(x == "pass" for x in effective.values()) or outline or blocking or high or pending)
         if skipped:
+            executor = run.definition["fallback_evaluator_executor_id"]
             integrated = {"verdict": "skipped", "digest": snapshot["digest"], "findings": [], "pins": plan["pins"]}
             summary = "필수 기능 통과가 부족하거나 중단 사유가 있어 통합 검토를 생략했습니다."
         else:
@@ -348,14 +349,20 @@ class CycleMethod:
                       gate_failures=len(assessment["failures"]))
 
         outline = outline or any(f.get("level") == "outline" for f in integrated["findings"])
-        failures = {key: list(messages) for key, messages in assessment["criterion_failures"].items()}
+        judged = assessment["criterion_failures"]
+        criteria = [row["criterion_id"] for row in run.spec["acceptance_criteria"]]
+        failures = {cid: list(judged.get(cid, [f"{cid}: no current readiness evidence"])) for cid in criteria}
+        # A scoped Work does not reserve criteria for unrelated features, but
+        # current passes for those features are still required to converge.
+        failures["gate-structure"].extend(message for cid, messages in judged.items() if cid not in failures
+                                          for message in messages)
         # Preserve the domain prerequisites for convergence even when the raw gate passes.
         if outline:
             failures["gate-structure"].append("An outline-level finding requires owner review.")
         if blocking and not failures["gate-no-blocking-question"]:
             failures["gate-no-blocking-question"].append("A feature requires a blocking owner answer.")
         if pending:
-            failures["gate-features-pass"].append(f"Queued adjustments not fully applied: {', '.join(pending)}")
+            failures["gate-structure"].append(f"Queued adjustments not fully applied: {', '.join(pending)}")
         outcomes = {key: "unmet" if messages else "satisfied" for key, messages in failures.items()}
         if skipped:
             outcomes["gate-integrated-review"] = "not_run"
@@ -364,13 +371,18 @@ class CycleMethod:
             "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
             else "사이클 승인 조건이 남았습니다."
         )
-        return Evaluation(eid, executor, outcomes, evidence, work_summary, {
+        # The assessment repeats its citation on every criterion. Keep the
+        # full receipts in one proof rather than repeating their inventory.
+        proof = await run.retain_evidence(f"{eid}.proof", {
+            "commit": snapshot["commit"], "outcomes": outcomes, "failures": failures, "evidence_references": evidence,
+        })
+        return Evaluation(eid, executor, outcomes, [*evidence, proof], work_summary, {
             "integrated": integrated, "integrated_summary": summary, "merged": merged, "adjustments": adjustments,
             "gate": {key: assessment[key] for key in ("ready", "failures")}, "failures": failures,
             "questions": questions, "question_ids": written.get("question_ids", []), "outline_proposals": proposals,
             "outstanding_findings": len(feature_findings) + len(integrated["findings"]),
             "effective_feature_results": effective, "stop_reason": reason,
-        }, director_stop=bool(reason))
+        }, director_stop=bool(reason), assessment_evidence=[proof])
 
     def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
         return {cid: "; ".join(evaluation.domain["failures"][cid]) for cid, outcome in evaluation.outcomes.items()
