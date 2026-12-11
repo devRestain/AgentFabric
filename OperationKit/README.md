@@ -1,6 +1,6 @@
 # OperationKit
 
-`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 구현 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 소비하며, 정적 `Core/`의 일부가 아니고 어떤 Operation이나 서드파티 패키지도 import하지 않습니다. 별도 데몬·상태 저장소·잠금 파일·사용자 계정·로그인 화면·전용 컨테이너 이미지를 만들지 않습니다. Python 3.12 이상에서 실행되며 런타임과 테스트 모두 표준 라이브러리만 사용합니다. 패키지 빌드 메타데이터에만 Hatchling을 선언합니다.
+`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 구현 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 소비하며, 정적 `Core/`의 일부가 아니고 어떤 Operation, `Core/` 코드, 서드파티 패키지도 import하지 않습니다. 다만 `core` 모듈은 호출한 쪽이 넘겨 준 경로에서 그 Operation이 채택한 Core 파일을 읽고, `work` 모듈은 Core `work` 규칙(그래프 검증, 실행 순서 계산)을 순수 함수로 제공하며, `limits` 모듈은 제공자 사용량 관찰값을 해석해 진행·우회·대기·판단 불가를 정합니다(사용량을 가져오는 일과 토큰은 각 Operation이 맡습니다). 별도 데몬·상태 저장소·잠금 파일·사용자 계정·로그인 화면·전용 컨테이너 이미지를 만들지 않습니다. Python 3.12 이상에서 실행되며 런타임과 테스트 모두 표준 라이브러리만 사용합니다. 패키지 빌드 메타데이터에만 Hatchling을 선언합니다.
 
 ## 내용과 책임
 
