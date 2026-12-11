@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:work:GraphCheckpoint:2.0.0",
+  "$id": "urn:agentfabric:core:schema:work:GraphCheckpoint:2.1.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Owner-held resumable execution checkpoint with stale-assignment fencing; effect_state aggregates branch states and is unknown if any branch effect state is unknown",
@@ -319,7 +319,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "work",
-    "profile_version": "2.0.0",
+    "profile_version": "2.1.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "draft",
     "unknown_field_policy": "reject"
