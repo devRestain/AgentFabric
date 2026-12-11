@@ -150,6 +150,36 @@ class DraftTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, field):
                     admit(invalid)
 
+    def test_duplicate_draft_items_are_rejected(self):
+        for field, value in (
+            ("after_work_ids", ["first", "second", "first"]),
+            ("input_references", [{"artifact_id": "first", "size_bytes": 1}, {"artifact_id": "first", "size_bytes": 2},
+                                  {"size_bytes": 1, "artifact_id": "first"}]),
+        ):
+            with self.subTest(field=field):
+                content = draft(**{field: value})
+                message = f"{field} must not contain duplicates"
+                self.assertEqual(validate_draft(content), [message])
+                with self.assertRaisesRegex(ValueError, message):
+                    admit(content)
+                self.assertEqual(admit(draft(**{field: value[:2]}))[field], value[:2])
+
+    def test_noncanonical_input_reference_is_a_validation_error(self):
+        content = draft(input_references=[{"artifact_id": object()}])
+        message = "input_references must be canonicalizable JSON objects"
+        self.assertEqual(validate_draft(content), [message])
+        with self.assertRaisesRegex(ValueError, message):
+            admit(content)
+
+    def test_self_ordering_is_rejected_when_work_id_is_known(self):
+        content = draft(after_work_ids=["first", "work"])
+        self.assertEqual(validate_draft(content), [])
+        message = "after_work_ids must not contain the Work's own work_id"
+        self.assertEqual(validate_draft(content, work_id="work"), [message])
+        with self.assertRaisesRegex(ValueError, message):
+            admit(content)
+        self.assertEqual(admit(content, work_id="other")["after_work_ids"], ["first", "work"])
+
     def test_admission_shape_and_identity_digest(self):
         content = draft(after_work_ids=["first"])
         admitted = admit(content)
@@ -173,11 +203,17 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(after_state(admit(draft()), {"unrelated": "failed"}), "ready")
         self.assertEqual(after_state(admit(draft(after_work_ids=[])), {}), "ready")
         spec = admit(draft(after_work_ids=["first", "second"]))
+        for state in ("admitted", "running", "awaiting_human", "paused", "cutting_over", "cancelling"):
+            with self.subTest(state=state):
+                self.assertEqual(after_state(spec, {"first": state, "second": "completed"}), "wait")
         for states, expected in (
-            ({}, "wait"), ({"first": "completed"}, "wait"), ({"first": "running", "second": "completed"}, "wait"),
-            ({"first": "blocked", "second": "completed"}, "wait"),
+            ({}, "return_to_director"), ({"first": "completed"}, "return_to_director"),
+            ({"first": "running", "second": "blocked"}, "return_to_director"),
+            ({"first": "unknown", "second": "completed"}, "return_to_director"),
+            ({"first": "completed", "second": "unrecognized"}, "return_to_director"),
             ({"first": "completed", "second": "completed", "unrelated": "failed"}, "ready"),
-            ({"second": "failed"}, "return_to_director"), ({"first": "cancelled", "second": "running"}, "return_to_director"),
+            ({"first": "completed", "second": "failed"}, "return_to_director"),
+            ({"first": "cancelled", "second": "running"}, "return_to_director"),
         ):
             with self.subTest(states=states):
                 self.assertEqual(after_state(spec, states), expected)
