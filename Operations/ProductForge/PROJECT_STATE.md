@@ -160,7 +160,7 @@
 /accept id=SPEC_REDESIGN.SCOPED_FOLLOWUP state=pass action="Verify scoped review retries and pass reuse without reopening unrelated features and cap spec and build parallelism at four" evidence=E_SCOPED_TESTS
 /accept id=SPEC_REDESIGN.CYCLE_THREADS state=pass action="Verify a fresh Discord feature thread in the next cycle and preserve deduplication within one cycle" evidence=E_CYCLE_THREAD_TESTS
 /accept id=SPEC_REDESIGN.SCOPED_LIVE state=not_run action="Run an owner-confirmed micro and follow-up cycle on the deployed worker and observe per-cycle Discord delivery" evidence=E_SCOPED_LIVE
-/evidence id=E_SCOPED_TESTS class=static result=pass source="tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_graph.py;tests/test_spec_v2_workflows.py;tests/test_plan.py" observed="Exercise pinned scope validation and workflow routing with fake providers and local Git fixtures"
+/evidence id=E_SCOPED_TESTS class=static result=pass source="tests/test_scoped_cycle.py;tests/test_spec_combined.py;tests/test_spec_feature_graph.py;tests/test_spec_v2_workflows.py" observed="Exercise pinned scope validation and workflow routing with fake providers and local Git fixtures"
 /evidence id=E_CYCLE_THREAD_TESTS class=static result=pass source="tests/test_notify.py;tests/test_notice_templates.py" observed="Exercise simulated notice delivery with same-cycle retries and a separate thread across cycles"
 /evidence id=E_SCOPED_LIVE class=runtime result=not_run source=none observed="Leave the live blacksmith worker and Discord route unchanged during PR development"
 /accept id=SPEC_REDESIGN.EVIDENCE_SET state=pass action="Reuse verified passes across evidence reorderings while preserving membership and review invalidation checks" evidence=E_EVIDENCE_SET
