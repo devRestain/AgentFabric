@@ -1,4 +1,8 @@
-"""Pure WorkSpec and GraphSpec helpers; the Operation owns admission and effects."""
+"""Pure WorkSpec and GraphSpec helpers; the Operation owns admission and effects.
+
+Callers must still validate the admitted WorkSpec against the live Core schema
+and size limit.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,7 @@ import re
 from types import MappingProxyType
 from typing import Any, Literal
 
-from .canonical import digest
+from .canonical import canonical, digest
 
 __all__ = ["validate_draft", "admit_draft", "after_state", "validate_graph", "graph_digest",
            "Progress", "start", "dispatch", "advance", "restore"]
@@ -57,11 +61,13 @@ def _integer(value: object, maximum: int) -> bool:
     return type(value) is int and 1 <= value <= maximum
 
 
-def validate_draft(draft: _Record) -> list[str]:
+def validate_draft(draft: _Record, *, work_id: str | None = None) -> list[str]:
     """Check the WorkSpec content envelope before owner admission.
 
-    The Operation validates ArtifactReference records, resolves the target and
-    method, verifies predecessor ownership/admission, and decides authorization.
+    Pass the assigned work_id, if known, to check for self-ordering. The
+    Operation validates ArtifactReference records, resolves the target and
+    method, verifies predecessor ownership/admission and absence of cycles,
+    and decides authorization.
     """
     if not isinstance(draft, Mapping):
         return ["draft must be an object"]
@@ -87,6 +93,14 @@ def validate_draft(draft: _Record) -> list[str]:
         refs = draft["input_references"]
         if not isinstance(refs, list) or len(refs) > 32 or any(not isinstance(ref, dict) for ref in refs):
             errors.append("input_references must be an array of up to 32 ArtifactReference objects")
+        else:
+            try:
+                unique_refs = {canonical(ref) for ref in refs}
+            except (TypeError, ValueError, RecursionError):
+                errors.append("input_references must be canonicalizable JSON objects")
+            else:
+                if len(unique_refs) != len(refs):
+                    errors.append("input_references must not contain duplicates")
     if "method_contract_ref" in draft:
         method = draft["method_contract_ref"]
         if not isinstance(method, dict) or method.keys() != {"owner_operation_id", "method_id", "method_version"} or not (
@@ -97,6 +111,11 @@ def validate_draft(draft: _Record) -> list[str]:
         after = draft["after_work_ids"]
         if not isinstance(after, list) or len(after) > 32 or not all(map(_identifier, after)):
             errors.append("after_work_ids must be an array of up to 32 identifiers")
+        else:
+            if len(set(after)) != len(after):
+                errors.append("after_work_ids must not contain duplicates")
+            if work_id is not None and work_id in after:
+                errors.append("after_work_ids must not contain the Work's own work_id")
     if "continuation_policy" in draft:
         policy = draft["continuation_policy"]
         bounds = {"max_segments": 256, "max_repeated_gap_assessments": 256, "max_profile_invocations": 4096}
@@ -115,7 +134,7 @@ def admit_draft(draft: _Record, *, work_id: str, work_spec_revision: int, owner_
     The Operation supplies the five adopted Core pins and records the resolution
     separately. An absent continuation_policy grants no continuation.
     """
-    errors = validate_draft(draft)
+    errors = validate_draft(draft, work_id=work_id)
     identities = dict(work_id=work_id, owner_operation_id=owner_operation_id, admission_receipt_id=admission_receipt_id)
     errors.extend(f"{key} must be an identifier" for key, value in identities.items() if not _identifier(value))
     if not _integer(work_spec_revision, 2147483647):
@@ -137,11 +156,21 @@ def admit_draft(draft: _Record, *, work_id: str, work_spec_revision: int, owner_
 
 
 def after_state(work_spec: _Record, predecessor_states: Mapping[str, str]) -> Literal["wait", "ready", "return_to_director"]:
-    """Fold owner-supplied WorkRun states by predecessor Work ID; missing means wait."""
-    states = [predecessor_states.get(work_id) for work_id in work_spec.get("after_work_ids", ())]
-    if any(state in ("failed", "cancelled") for state in states):
-        return "return_to_director"
-    return "ready" if all(state == "completed" for state in states) else "wait"
+    """Fold owner-supplied WorkRun states by predecessor Work ID.
+
+    Return to the Director for failed, cancelled, blocked, missing, or
+    unrecognized states. Wait only for known, unfinished predecessors.
+    """
+    pending = ("admitted", "running", "awaiting_human", "paused", "cutting_over", "cancelling")
+    result = "ready"
+    for work_id in work_spec.get("after_work_ids", ()):
+        state = predecessor_states.get(work_id)
+        if state == "completed":
+            continue
+        if state not in pending:
+            return "return_to_director"
+        result = "wait"
+    return result
 
 
 def graph_digest(graph_spec: _Record, nodes: Sequence[_Record], edges: Sequence[_Record]) -> str:
