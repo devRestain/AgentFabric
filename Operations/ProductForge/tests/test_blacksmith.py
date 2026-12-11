@@ -179,7 +179,10 @@ const layouts = [
 for (const layout of layouts) {
   for (const path of [`${layout}/spec/index.md`, resolve(layout, "spec/a b.md")]) {
     for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
-    assert.match((await bash(`echo probe >> '${path}'`, mustNotPrompt)).reason, /writes to/);
+    for (const redirect of [">>", ">&", "&>", "&>>"]) {
+      const command = `echo probe ${redirect}'${path}'`;
+      assert.match((await bash(command, mustNotPrompt)).reason, /writes to/, command);
+    }
     assert.equal(await invoke("read", { path }), undefined, path);
   }
   for (const record of ["brief.md", "directions/D-1.md", "questions/Q-1.md", "decisions/ADR-1.md", "STATUS.md"]) {
@@ -218,6 +221,8 @@ for (const command of [
   `git checkout HEAD -- ${spec}`, `git restore ${spec}`, `git rm ${spec}`, `git mv note ${spec}`,
   `git -C ${project} restore -- spec/index.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
   `rm -r scratch; touch ${spec}`, `sudo rm -rf ${project}/spec`,
+  `if false; then true; else touch ${spec}; fi`, `time touch ${spec}`, `nohup touch ${spec}`,
+  `echo probe 2>&1 > ${spec}`,
   "sed -i.bak 's/a/b/' Operations/ProductForge/director/blacksmith/SOUL.md",
   "cp note Operations/ProductForge/.agents/skills/new.md",
 ]) assert.match((await bash(command, mustNotPrompt)).reason, /writes to/, command);
@@ -227,11 +232,14 @@ for (const command of [
   `cp ${spec} note`, `rsync ${spec} note`, `grep -n sample ${spec}`, `echo '>${spec}'`,
   'touch "$PW/$PROJECT/STATUS.md"', "rm -f scratch", "git clean -n", "git restore note",
   "dd if=note", "chmod 600 scratch",
+  `echo probe >& ${project}/STATUS.md`, `echo probe &> ${project}/STATUS.md`,
+  `echo probe &>> ${project}/STATUS.md`, `cd ${project}/spec; echo probe 2>&1 >&-`,
 ]) assert.equal(await bash(command, mustNotPrompt), undefined, command);
 assert.equal(await invoke("write", { path: "Vaults/Specs/demo/specify/note.md" }), undefined);
 
 for (const command of [
   "rm -r scratch", "rm -rf scratch", "rm -fr scratch", "env rm --recursive scratch",
+  "if false; then true; else rm -rf scratch; fi", "time rm -rf scratch", "nohup rm -rf scratch",
   "git reset --hard", "git clean -dfx", "git clean --force", "git push --delete origin branch",
   "git push origin :refs/heads/branch", "git branch -D branch", "git checkout -- .", "git restore .",
   "sudo true", "/usr/bin/sudo true", "chmod -fR 777 scratch", "chown -R nobody scratch", "dd if=note of=scratch",

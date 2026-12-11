@@ -40,7 +40,7 @@ function destination(args: string[]): string {
 // A tripwire for obvious commands, not a shell parser or a sandbox.
 // Expansions, aliases, scripts, symlinks and indirect writes aren't resolved.
 function bashDecision(command: string, cwd: string): { reason: string } | "confirm" | undefined {
-  const tokens = /&>>?|\d*(?:>\||>>?)|[;|&()\n]|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;|&()<>])+/g;
+  const tokens = /&>>?|\d*(?:>&|>\||>>?)|[;|&()\n]|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;|&()<>])+/g;
   const parts: string[][] = [[]];
   for (const token of command.replace(/\\\r?\n/g, " ").match(tokens) ?? []) {
     if (/^[;|&()\n]$/.test(token)) parts.push([]);
@@ -54,8 +54,12 @@ function bashDecision(command: string, cwd: string): { reason: string } | "confi
     const unquote = (word: string) => word.replace(/\\(.)|'([^']*)'|"([^"\\]*)"/g,
       (_match, escaped, single, double) => escaped ?? single ?? double);
     for (let i = 0; i < raw.length; i++) {
-      if (/^(?:&|\d*)>(?:>|\|)?$/.test(raw[i])) targets.push(unquote(raw[++i] ?? ""));
-      else words.push(unquote(raw[i]));
+      const token = raw[i];
+      if (/^(?:&>>?|\d*>(?:&|>|\|)?)$/.test(token)) {
+        const target = unquote(raw[++i] ?? "");
+        // >& also duplicates, moves, or closes a file descriptor.
+        if (!token.endsWith(">&") || !/^(?:\d+-?|-)$/.test(target)) targets.push(target);
+      } else words.push(unquote(token));
     }
 
     for (const [i, word] of words.entries()) {
@@ -102,7 +106,7 @@ function bashDecision(command: string, cwd: string): { reason: string } | "confi
     let head = 0;
     while (head < words.length) {
       if (/^[a-zA-Z_]\w*\+?=/.test(words[head]) ||
-          /^(?:then|do|if|elif|while|until|!|\{|command|env)$/.test(words[head])) head++;
+          /^(?:then|else|do|if|elif|while|until|!|\{|command|env|time|nohup)$/.test(words[head])) head++;
       else if (basename(words[head]) === "sudo") { confirm = true; head++; }
       else if (words[head] === "timeout" && /^\d/.test(words[head + 1] ?? "")) head += 2;
       else break;
