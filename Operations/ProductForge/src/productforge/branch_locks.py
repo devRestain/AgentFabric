@@ -6,11 +6,13 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 
 from operationkit.canonical import canonical, sha256
 
 from productforge import config, work_records
+from productforge.git_ops import _parse_porcelain_z
 from productforge.source_pin import _git
 
 
@@ -55,12 +57,25 @@ def _checkout(target: dict) -> Path:
     return checkout
 
 
+def _git_path(checkout: Path, name: str) -> Path:
+    result = _git(checkout, "rev-parse", "--path-format=absolute", "--git-path", name, check=True)
+    return Path(os.fsdecode(result.stdout.rstrip(b"\n")))
+
+
+def _status(checkout: Path) -> bytes:
+    return _git(checkout, "status", "--porcelain=v1", "-z", "-uall", "--no-renames",
+                "--ignore-submodules=none", check=True).stdout
+
+
 def _require_clean(checkout: Path) -> None:
-    merge_path = _git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD", check=True)
-    if os.path.lexists(os.fsdecode(merge_path.stdout.rstrip(b"\n"))):
+    if os.path.lexists(_git_path(checkout, "MERGE_HEAD")):
         raise ValueError("Integration checkout has a merge in progress")
-    if _git(checkout, "status", "--porcelain=v1", "-z", "-uall", "--ignore-submodules=none", check=True).stdout:
+    if _status(checkout):
         raise ValueError("Integration checkout has uncommitted changes")
+
+
+def _cleanup_blockers(lock: Path, owner: dict) -> Path:
+    return lock.parent / "cleanup-blocked" / lock.stem / sha256(canonical(owner))
 
 
 def change(target: dict, owner: dict, *, release: bool = False, admitted_at: str | None = None,
@@ -73,7 +88,7 @@ def change(target: dict, owner: dict, *, release: bool = False, admitted_at: str
             raise ValueError("Branch wait queue must not traverse symlinks")
         if release or held == owner:
             ticket.unlink(missing_ok=True)
-            if release and held == owner:
+            if release and held == owner and not any(_cleanup_blockers(path, owner).glob("*.json")):
                 path.unlink()
                 os.fsync(fd)
             return None
@@ -120,6 +135,104 @@ def change(target: dict, owner: dict, *, release: bool = False, admitted_at: str
         return None
 
 
+def _save_merge_files(checkout: Path, paths: set[str], snapshots: Path, binding: dict) -> None:
+    def save(data: bytes) -> str:
+        digest = sha256(data)
+        work_records.publish_json(snapshots / "blobs" / digest, data)
+        return digest
+
+    files = {}
+    for name in sorted(paths):
+        source = checkout / name
+        if source.parent.resolve() != source.parent:
+            raise ValueError(f"Merge path traverses a symlink: {name!r}")
+        try:
+            mode = source.lstat().st_mode
+        except FileNotFoundError:
+            files[name] = None  # deleted from the working tree
+            continue
+        if stat.S_ISLNK(mode):
+            data = os.fsencode(os.readlink(source))
+        elif stat.S_ISREG(mode):
+            data = source.read_bytes()
+        else:
+            raise ValueError(f"Cannot snapshot non-file merge path: {name!r}")
+        files[name] = {"mode": mode, "blob": save(data)}
+    # Preserve staged resolutions and conflict stages as well as the working files.
+    index = {}
+    for name in sorted(paths):
+        entries = _git(checkout, "ls-files", "--stage", "-z", "--", name, check=True).stdout
+        for entry in entries.split(b"\0"):
+            if not entry:
+                continue
+            info, path = entry.split(b"\t", 1)
+            mode, oid, stage = info.decode().split()
+            if mode == "160000" or os.fsdecode(path) != name:
+                raise ValueError(f"Cannot snapshot non-file index entry for {name!r}")
+            blob = _git(checkout, "cat-file", "blob", oid, check=True).stdout
+            index.setdefault(name, {})[stage] = {"mode": mode, "blob": save(blob)}
+    _record(snapshots, {**binding, "files": files, "index": index})
+
+
+def abort_pending_merge(target: dict, owner: dict, before: str, reviewed: str, conflicts: list[str], record: Path,
+                        *, limit: str | None = None, root: Path | None = None) -> bool | None:
+    """Abort only the recorded unfinished merge; None means no pending merge to clean up."""
+    snapshots = record.with_name(f"{record.stem}.abort")
+    refused = record.with_name(f"{record.stem}.abort-failed.json")
+    binding = {"owner": owner, "pre_merge": before, "reviewed_head": reviewed}
+    with _transaction(target, root) as (_, lock, held):
+        observed = None
+        checkout = Path(target["integration_worktree"])
+        try:
+            if refused.exists():
+                return False
+            merge = _git_path(checkout, "MERGE_HEAD")
+            pending = os.path.lexists(merge)
+            if not pending and not any(snapshots.glob("*.json")):
+                return None
+            if held != owner:
+                raise ValueError("WorkRun no longer holds the integration branch lock")
+            _checkout(target)
+            observed = _git(checkout, "rev-parse", "--verify", "HEAD", check=True).stdout.decode().strip()
+            if not pending:
+                if observed != before:
+                    return None  # a later attempt may have committed this merge
+                _require_clean(checkout)
+                return True  # the saved merge was already aborted
+            if observed != before:
+                raise ValueError("HEAD differs from the recorded pre-merge commit")
+
+            def verify_merge() -> None:
+                if merge.read_bytes().splitlines() != [reviewed.encode()]:
+                    raise ValueError("MERGE_HEAD differs from the reviewed commit")
+                if os.path.lexists(_git_path(checkout, "MERGE_AUTOSTASH")):
+                    raise ValueError("Merge abort could apply an autostash")
+
+            verify_merge()
+            # ort's original merge tree identifies cleanly merged paths too, without
+            # treating later staged or working-tree edits as part of the merge.
+            baseline = _git(checkout, "--no-replace-objects", "diff", "--no-renames", "--name-only", "-z",
+                            before, "AUTO_MERGE^{tree}", "--", check=True).stdout
+            paths = set(conflicts) | {os.fsdecode(path) for path in baseline.split(b"\0") if path}
+            status = _status(checkout)
+            if set(_parse_porcelain_z(status)) - paths:
+                raise ValueError("Integration checkout has changes outside the merge paths")
+            _save_merge_files(checkout, paths, snapshots, binding)
+            verify_merge()
+            observed = _git(_checkout(target), "rev-parse", "--verify", "HEAD", check=True).stdout.decode().strip()
+            if observed != before or _status(checkout) != status:
+                raise ValueError("Integration checkout changed while saving the merge files")
+            _git(checkout, "merge", "--abort", check=True)
+            _require_clean(checkout)
+            return True
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            failure = {**binding, "observed_head": observed, "reason": str(error), "provider_limit": limit}
+            if held == owner:
+                _record(_cleanup_blockers(lock, owner), failure)
+            work_records.publish_json(refused, canonical(failure))
+            return False
+
+
 class RollbackRefused(RuntimeError):
     """A recorded integration failure that could not safely be rolled back."""
 
@@ -130,7 +243,7 @@ def rollback(target: dict, owner: dict, before: str, output: str | None, record:
     failures = record.with_name(f"{record.stem}-failed")
     observed = None
     try:
-        with _transaction(target, root) as (_, _, held):
+        with _transaction(target, root) as (_, lock, held):
             prior = next(failures.glob("*.json"), None)
             if prior is not None:
                 raise RollbackRefused(f"Cannot roll back owned integration: {json.loads(prior.read_bytes())['reason']}")
@@ -164,8 +277,24 @@ def rollback(target: dict, owner: dict, before: str, output: str | None, record:
             _require_clean(_checkout(target))
             observed = _git(checkout, "rev-parse", "--verify", branch_ref, check=True).stdout.decode().strip()
             if observed != output:
-                raise ValueError("Integration head changed before reset")
-            _git(checkout, "--no-replace-objects", "reset", "--keep", before, check=True)
+                raise ValueError("Integration head changed before rollback")
+            try:
+                _git(checkout, "update-ref", branch_ref, before, output, check=True)
+            except ValueError:
+                observed = _git(checkout, "rev-parse", "--verify", branch_ref).stdout.decode().strip() or None
+                raise
+            try:
+                observed = _git(_checkout(target), "rev-parse", "--verify", "HEAD", check=True).stdout.decode().strip()
+                if observed != before:
+                    raise ValueError("Integration head changed after rollback CAS")
+                # Two-tree checkout updates the index and files, not HEAD, and keeps
+                # intervening edits. Git may overwrite an ignored untracked file.
+                _git(checkout, "--no-replace-objects", "read-tree", "-m", "-u", output, before, check=True)
+                _require_clean(_checkout(target))
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                _record(_cleanup_blockers(lock, owner), {"owner": owner, "reason": str(error),
+                                                        "pre_merge": before, "discarded_head": output})
+                raise
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         _record(failures, {"pre_merge": before, "recorded_output": output, "observed_head": observed,
                            "owner": owner, "reason": str(error)})

@@ -592,6 +592,8 @@ class _Segment:
             self.run.questions.extend(result["questions"])
             if not isinstance(self.stop, _TechnicalStop):
                 self.stop = _DirectorStop(result["summary"])
+        elif handler == "integrate" and result.get("cleanup_blocked"):
+            self.stop = _TechnicalStop("Integration cleanup blocked; the branch lock is retained")
         node, step = _STAGE[handler]
         await self.run.notice(node, key=f"{node}:{intent['effect_id']}", step=step, task=nid,
                               status="needs_spec" if needs_spec else "pass" if success else "fail",

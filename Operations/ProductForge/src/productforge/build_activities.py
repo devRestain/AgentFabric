@@ -14,7 +14,7 @@ from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
     GitInputError, current_branch, diff_between, ensure_task_worktree,
     has_merge_in_progress, has_merge_parents, head_commit, is_worktree_clean, merge_head, merge_task_branch,
-    prepare_task_dependencies, verify_merge_resolution, verify_task_branch,
+    prepare_task_dependencies, resolve_reachable_commit_sha, verify_merge_resolution, verify_task_branch,
 )
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.models import RunTaskReviewInput, RunWorkerTaskInput
@@ -210,20 +210,35 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
         files = json.loads(conflict.read_bytes()) if conflict.exists() else None
         conflicts += files is not None
 
-        async def rollback(refusal: str | None = None) -> None:
+        merge_record = directory / f"merge-{index}"
+
+        async def cleanup(refusal: str | None = None, *, limit: str | None = None) -> bool:
+            if refusal is None and files is not None:
+                aborted = await asyncio.to_thread(branch_locks.abort_pending_merge, target, lock_owner, head, exact,
+                                                  files, merge_record, limit=limit, root=root)
+                if aborted is not None:
+                    return aborted
             commit = json.loads(output.read_bytes())["commit"] if output.exists() else None
             await asyncio.to_thread(branch_locks.rollback, target, lock_owner, head, commit,
-                                    directory / f"merge-{index}.rollback.json", refusal=refusal, root=root)
+                                    merge_record.with_suffix(".rollback.json"), refusal=refusal, root=root)
+            return True
+
+        async def rejected_result(payload: dict, refusal: str | None) -> dict:
+            return payload if await cleanup(refusal) else {**payload, "cleanup_blocked": True}
 
         async def reject(payload: dict, *, refusal: str | None = None) -> dict:
             work_records.publish_json(rejected, canonical({"result": payload, "refusal": refusal}))
-            await rollback(refusal)
-            return payload
+            return await rejected_result(payload, refusal)
 
         if rejected.exists():
             rejection = json.loads(rejected.read_bytes())
-            await rollback(rejection.get("refusal"))
-            return rejection["result"]
+            return await rejected_result(rejection["result"], rejection.get("refusal"))
+        abort_failed = merge_record.with_suffix(".abort-failed.json")
+        if abort_failed.exists():
+            # Keep the limit wait outcome without relaunching in an unsafe checkout.
+            limit = json.loads(abort_failed.read_bytes())["provider_limit"]
+            if limit is not None:
+                raise ProviderLimitError(limit)
         if done.exists():
             merged.append(json.loads(done.read_bytes()))
             head = merged[-1]["commit"]
@@ -283,22 +298,24 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
                     project=project, hc=hc, slot=True, slot_root=root,
                 )
                 if response["resolved"] and not response["needs_spec"]:
-                    commit = response["commit"]
+                    commit = await resolve_reachable_commit_sha(integration, response["commit"])
+                    if commit is None:
+                        raise ValueError("Integrator did not report a unique commit reachable from HEAD")
                     if await has_merge_parents(integration, commit, head, exact):
                         work_records.publish_json(output, canonical({"commit": commit}))
                     new_head = await assert_integration(target, commit)
                     await verify_merge_resolution(integration, new_head, head, exact, files)
                 else:
                     raise PaneOutputError("integrate", workflow_id, response["summary"])
-            except ProviderLimitError:
-                await rollback()
+            except ProviderLimitError as error:
+                await cleanup(limit=str(error))
                 raise
             except (ValueError, RuntimeError) as error:
                 # Transport failures while waiting for a pane must be reconciled, not aborted.
                 if response is None and not isinstance(error, (PaneOutputError, ValueError)):
                     raise
-                return await reject(failure(response["summary"] if response and not response["resolved"] else str(error),
-                                            files, response))
+                summary = response["summary"] if response and (response["needs_spec"] or not response["resolved"]) else str(error)
+                return await reject(failure(summary, files, response))
         else:
             try:
                 await assert_integration(target, new_head)
