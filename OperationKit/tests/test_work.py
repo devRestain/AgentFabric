@@ -1,11 +1,14 @@
+from copy import deepcopy
 from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime, timedelta, timezone
 import json
 import random
 import unittest
 
 from operationkit.canonical import digest
 from operationkit.work import (
-    Progress, admit_draft, advance, after_state, dispatch, graph_digest, restore, start, validate_draft, validate_graph,
+    Progress, admission_receipt, admit_draft, advance, after_state, dispatch, graph_digest, restore, start,
+    validate_draft, validate_graph, verify_admission,
 )
 
 
@@ -217,6 +220,62 @@ class DraftTests(unittest.TestCase):
         ):
             with self.subTest(states=states):
                 self.assertEqual(after_state(spec, states), expected)
+
+
+class AdmissionReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.content = draft()
+        self.spec = admit(self.content)
+        self.resolution = {"target_name": "build.team", "definition": {"candidate_executors": ["worker"]}}
+        self.at = datetime(2026, 12, 11, 10, tzinfo=timezone(timedelta(hours=2)))
+        self.receipt = self.make_receipt()
+
+    def make_receipt(self, **changes):
+        return admission_receipt(self.spec, **dict(dict(draft=self.content, resolution=self.resolution,
+                                                        admitted_at=self.at, actor="owner.director"), **changes))
+
+    def test_builds_canonical_detached_receipt(self):
+        self.assertEqual(self.receipt, {
+            "receipt_id": "admission", "work_id": "work", "work_spec_revision": 1, "owner_operation_id": "owner",
+            "spec_digest": self.spec["spec_digest"], "draft_digest": "sha256:" + digest(self.content),
+            "resolution": self.resolution, "resolution_digest": "sha256:" + digest(self.resolution),
+            "actor": "owner.director", "admitted_at": "2026-12-11T08:00:00+00:00",
+        })
+        self.assertEqual(self.receipt, self.make_receipt(draft=dict(reversed(tuple(self.content.items()))),
+                                                        resolution=dict(reversed(tuple(self.resolution.items()))),
+                                                        admitted_at=self.at.astimezone(UTC)))
+        self.content["objective"] = "A different request"
+        self.resolution["definition"]["candidate_executors"].append("backup")
+        self.assertEqual(self.receipt["resolution"]["definition"]["candidate_executors"], ["worker"])
+        self.assertNotEqual(self.receipt["draft_digest"], self.make_receipt()["draft_digest"])
+        self.assertEqual(verify_admission(self.spec, json.loads(json.dumps(self.receipt))), [])
+
+    def test_builder_rejects_invalid_record_shape(self):
+        for change in (dict(admitted_at=self.at.replace(tzinfo=None)), dict(actor=" "), dict(resolution=[]), dict(draft=[])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.make_receipt(**change)
+
+    def test_verify_rejects_receipt_identity_and_digest_tampering(self):
+        for field, value in (("receipt_id", "different"), ("work_id", "different"), ("work_spec_revision", True),
+                             ("owner_operation_id", "different"), ("spec_digest", PIN), ("draft_digest", "bad"),
+                             ("resolution_digest", PIN), ("resolution", [])):
+            with self.subTest(field=field):
+                for receipt in (dict(self.receipt, **{field: value}),
+                                {key: value for key, value in self.receipt.items() if key != field}):
+                    self.assertIn(field, "; ".join(verify_admission(self.spec, receipt)))
+        receipt = deepcopy(self.receipt)
+        receipt["resolution"]["definition"]["candidate_executors"].append("unadmitted")
+        self.assertIn("resolution_digest", "; ".join(verify_admission(self.spec, receipt)))
+
+    def test_verify_recomputes_spec_digest_and_checks_both_copies(self):
+        altered = dict(self.spec, objective="Altered objective")
+        self.assertEqual(verify_admission(altered, self.receipt), [
+            "WorkSpec spec_digest does not match its payload", "receipt spec_digest does not match WorkSpec payload",
+        ])
+        self.assertEqual(verify_admission(dict(self.spec, spec_digest=PIN), self.receipt), [
+            "WorkSpec spec_digest does not match its payload",
+        ])
+        self.assertIn("WorkSpec must be canonicalizable JSON", verify_admission(dict(self.spec, objective=object()), self.receipt))
 
 
 class ValidationTests(unittest.TestCase):
