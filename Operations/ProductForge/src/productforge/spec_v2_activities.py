@@ -41,6 +41,7 @@ from productforge.spec_feature_graph import (
     OutlineActivityInput,
     OutlineCheckInput,
     PrepareCycleInput,
+    PrepareCycleWorktreesInput,
     ReadinessGateV2Input,
     RenderStatusInput,
     WriteCycleRecordInput,
@@ -2031,6 +2032,9 @@ async def run_integrated_review(
     await _assert_review_snapshot(worktree, project, params)
     pins_json = json.dumps(params.pins, indent=2, ensure_ascii=False)
     merged_text = ", ".join(params.merged) if params.merged else "(none)"
+    assessment = ("\n## Admitted Work and Closed Graph Checkpoint\n```json\n"
+                  + json.dumps(params.assessment_context, indent=2, ensure_ascii=False) + "\n```\n"
+                  if params.assessment_context else "")
 
     if scope:
         scoped_summary = {
@@ -2075,7 +2079,7 @@ You are acting as `spec_macro_review` performing a targeted integrated review fo
 ```json
 {pins_json}
 ```
-{_source_context(source, source_snapshot)}
+{_source_context(source, source_snapshot)}{assessment}
 ## Scoped Review Target (pinned edits, selected requirements, affected interfaces)
 ```json
 {scoped_target_json}
@@ -2130,7 +2134,7 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 ```json
 {pins_json}
 ```
-{_source_context(source, source_snapshot)}
+{_source_context(source, source_snapshot)}{assessment}
 ## Cycle Feature Verification Summary
 ```json
 {feature_summary_json}
@@ -2172,6 +2176,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         hc=hc,
         slot=True,
         slot_root=resolved_root,
+        executor_ref=params.executor_ref,
     )
     await _assert_review_snapshot(worktree, project, params)
     return {**result, "pins": params.pins}
@@ -2798,6 +2803,20 @@ async def ensure_feature_worktree_activity(
     )
 
 
+@activity.defn(name="v2_prepare_cycle_worktrees")
+async def prepare_cycle_worktrees_activity(params: PrepareCycleWorktreesInput) -> dict[str, Any]:
+    """Materialize the graph's exact feature worktrees sequentially."""
+    if await head_commit(params.worktree) != params.base_commit:
+        _fail_fast(ValueError("Cycle head changed after graph planning"))
+    worktrees = {}
+    for fid in params.features:
+        _heartbeat({"stage": "prepare", "feature": fid})
+        worktrees[fid] = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(
+            params.specs_repo, params.project, fid, params.cycle, params.base_commit,
+        ))
+    return {"worktrees": worktrees}
+
+
 @activity.defn(name="v2_merge_passed_features")
 async def merge_passed_features_activity(
     params: MergePassedFeaturesInput,
@@ -2893,19 +2912,17 @@ async def readiness_gate_v2_activity(params: ReadinessGateV2Input) -> dict[str, 
     """Run `gate.check_v2` on the integrated `spec/` snapshot."""
     project = validate_project_id(params.project)
     project_dir = Path(params.worktree) / project
+    if params.expected_commit and await head_commit(params.worktree) != params.expected_commit:
+        _fail_fast(ValueError("Readiness gate requires the exact reviewed merge commit"))
     gate = _load_gate_module()
-    res = gate.check_v2(
+    return gate.check_v2(
         project_dir,
         integrated=params.integrated,
         feature_results=dict(params.feature_results),
         open_high_issues=int(params.open_high_issues),
         outline_approved=bool(params.outline_approved),
+        include_criteria=params.include_criteria,
     )
-    return {
-        "ready": bool(res["ready"]),
-        "failures": list(res["failures"]),
-        "digest": str(res.get("digest", "")),
-    }
 
 
 @activity.defn(name="v2_write_cycle_record")

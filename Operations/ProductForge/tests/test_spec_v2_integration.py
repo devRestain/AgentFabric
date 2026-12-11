@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +19,13 @@ import productforge.config as pf_config
 from productforge import gate, modes, source_pin, specs
 from productforge import spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
-from productforge.models import MigrateLayoutInput, NotifyInput, SpecCycleInput, SpecOutlineInput
+from productforge.models import MigrateLayoutInput, NotifyInput, SpecOutlineInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, PrepareCycleInput
-from productforge.spec_v2_workflows import SpecCycleWorkflow, SpecOutlineWorkflow
+from productforge.spec_v2_workflows import SpecOutlineWorkflow
+from productforge.work_workflow import WorkRunWorkflow
 from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
-    PARENT_ACTIVITIES, StubFeatureWorkflow, StubFeatures, commit, direction, git, legacy_cycle, project, put,
+    PARENT_ACTIVITIES, CycleHarness, StubFeatureWorkflow, commit, direction, git, legacy_cycle, project, put,
     temporal_env,
 )
 
@@ -143,14 +145,11 @@ class FakeProviders:
         }
 
 
-class ParentHarness:
+class ParentHarness(CycleHarness):
     def __init__(self, env, repo: Path, queue: str, providers: FakeProviders) -> None:
-        self.env = env
-        self.repo = repo
+        super().__init__(env, repo, queue)
         self.project = repo / "demo"
-        self.queue = queue
         self.providers = providers
-        self.child = StubFeatures()
         self.notices: list[tuple[NotifyInput, str]] = []
 
     @activity.defn(name="notify")
@@ -166,8 +165,8 @@ class ParentHarness:
 
     def worker(self) -> Worker:
         return Worker(
-            self.env.client, task_queue=self.queue, workflows=[SpecOutlineWorkflow, SpecCycleWorkflow, StubFeatureWorkflow],
-            activities=[*PARENT_ACTIVITIES, activities.migrate_outline_layout_activity, activities.outline_activity,
+            self.env.client, task_queue=self.queue, workflows=[SpecOutlineWorkflow, WorkRunWorkflow, StubFeatureWorkflow],
+            activities=[*PARENT_ACTIVITIES, *self.work_activities(), activities.migrate_outline_layout_activity, activities.outline_activity,
                         activities.outline_check_activity, activities.commit_v2_spec_activity,
                         activities.integrated_review_activity, self.child.run, self.notice],
         )
@@ -181,12 +180,7 @@ class ParentHarness:
         return result
 
     async def cycle(self, number: int = 1, approval: str = "D-2", **kwargs) -> dict:
-        result = await self.env.client.execute_workflow(
-            SpecCycleWorkflow.run, SpecCycleInput("demo", str(self.repo), str(self.repo), number, approval, **kwargs),
-            id=f"{self.queue}-cycle-{number}", task_queue=self.queue,
-        )
-        assert git(self.repo, "status", "--porcelain") == ""
-        return result
+        return await super().cycle(number, outline_approval=approval, **kwargs)
 
     def mode(self) -> str:
         return modes.derive_mode(self.repo, "demo", spec_pr=DRAFT_PR)["mode"]
@@ -195,6 +189,9 @@ class ParentHarness:
 @pytest_asyncio.fixture(loop_scope="module")
 async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, caplog):
     providers = FakeProviders(fake_hc_cls)
+    # The EvalOfficer resolves the pinned executor in the same disposable root as its run.
+    for directory in ("config", "souls", "worker-skills"):
+        shutil.copytree(pf_config.operation_root() / directory, tmp_path / "Operations/ProductForge" / directory)
     # State (run dirs, results) must land in tmp_path too, or stale results from an earlier run are adopted.
     monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(activities, "repo_root", lambda: tmp_path)

@@ -264,7 +264,7 @@ class _Work:
                 report["question_map_error"] = str(error)
         # Retain the verified result before any cleanup. Collect can resume an interrupted cleanup.
         self.publish_result(result, binding["temporal_run_id"])
-        if outcome == "complete":
+        if outcome == "complete" and spec["target_name"] == "build":
             try:
                 report["task_cleanup"] = self.cleanup_tasks(final, contract, resolution["target"], head)
             except (OSError, ValueError) as error:

@@ -32,6 +32,8 @@ class NodeHandler:
     success: Callable[[dict], bool]
     settled: Callable[[_Segment, str, str, dict, bool], Awaitable[None]]
     uncertain: Callable[[_Segment], None] | None = None
+    child_workflow: bool = False
+    activity_options: Mapping | None = None
 
 
 @dataclass(frozen=True)

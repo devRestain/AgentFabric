@@ -9,15 +9,17 @@ import pytest
 from operationkit import work
 from operationkit.canonical import canonical
 from temporalio import activity
-from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Replayer, Worker
 
-from productforge import admission, config, work_activities as actions, work_records
+from productforge import admission, config, gate, spec_v2_activities, specs, work_activities as actions, work_records
 from productforge.models import NotifyInput, WorkRunInput
+from productforge.spec_feature_graph import IntegratedReviewActivityInput
+from productforge.work import _Work
 from productforge.work_methods import core_graph_definition
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
 from test_admission import PROJECT, assert_no_work, example, git
+from test_spec_v2_workflows import PARENT_ACTIVITIES, StubFeatures, StubFeatureWorkflow
 from test_work_records import copy_core
 from test_work_workflow import temporal_env
 
@@ -268,7 +270,7 @@ def test_composite_usage_requires_every_internal_executor_to_allow():
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(spec_project, temporal_env, monkeypatch):
+async def test_spec_methods_wait_on_same_project_lock_then_refuse_a_stale_pin(spec_project, temporal_env, monkeypatch):
     e = spec_project
     outline, _ = _admit(e, _draft(e))
     cycle, _ = _admit(e, _draft(e, "spec_cycle"))
@@ -295,12 +297,9 @@ async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(sp
             second_waits.set()
         return acquired
 
-    async def stub_failure(handle, method):
-        with pytest.raises(WorkflowFailureError) as caught:
-            await asyncio.wait_for(handle.result(), timeout=8)
-        cause = caught.value.cause
-        assert isinstance(cause, ApplicationError) and cause.non_retryable
-        assert cause.type == "WorkMethodNotImplemented" and method in cause.message
+    async def stale_pin_failure(handle):
+        result = await asyncio.wait_for(handle.result(), timeout=8)
+        assert result["outcome"] == "failed" and result["segments"] == 0
         assert actions._latest_run(handle.id, e.root)["state"] == "failed"
         await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(await handle.fetch_history())
 
@@ -313,13 +312,69 @@ async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(sp
         try:
             await asyncio.wait_for(second_waits.wait(), timeout=8)
             assert actions._latest_run(cycle, e.root)["state"] == "admitted"
+            _put(e.spec_checkout, "brief.md", "Pinned input changed while the Directors were waiting.\n")
+            _commit(e.spec_checkout)
         finally:
             release_first.set()
-        await stub_failure(first, "spec_outline")
+        await stale_pin_failure(first)
         await temporal_env.sleep(timedelta(minutes=2))
-        await stub_failure(second, "spec_cycle")
+        await stale_pin_failure(second)
     assert not list((config.work_root(e.root) / "branch-locks").rglob("*.json"))
-    assert [(row.phase, row.status) for row in notices if row.node == "work_wait"] == [("start", "branch_busy"), ("end", "running")]
+    assert [(row.phase, row.status) for row in notices if row.node == "work_wait"] == [("start", "branch_busy")]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branches(spec_project, temporal_env, monkeypatch, capsys):
+    e = spec_project
+    _put(e.spec_checkout, "spec/index.md", "# Specs\n\n[용어](ontology.md) [계약](contracts.md)\n\n"
+         "## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
+         "| `f1` | [기능](features/f1.md) | REQ-1..REQ-99 | 기능 |\n")
+    _put(e.spec_checkout, "spec/ontology.md", "# 용어\n\n## 용어\n기능: 한 가지 일\n\n## 관계\n기능을 사용합니다.\n")
+    _put(e.spec_checkout, "spec/contracts.md", "# 계약\n\n## 공유 계약\n기능을 검증합니다.\n")
+    _put(e.spec_checkout, "spec/features/f1.md", "# 기능\n\n## REQ-1: 기능\n- AC-1-1: 확인\n  - Verify: 테스트\n")
+    e.head = _commit(e.spec_checkout)
+    work_id, admitted = _admit(e, _draft(e, "spec_cycle"))
+    definition = admitted["receipt"]["resolution"]["definition"]
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    monkeypatch.setattr(spec_v2_activities, "repo_root", lambda: e.root)
+    child = StubFeatures()
+    evaluator_calls = []
+
+    @activity.defn(name="notify")
+    async def notice(params: NotifyInput) -> dict:
+        return {"outcome": "delivered"}
+
+    @activity.defn(name="observe_usage")
+    async def usage(refs: dict) -> dict:
+        return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
+
+    @activity.defn(name="v2_integrated_review")
+    async def review(params: IntegratedReviewActivityInput) -> dict:
+        evaluator_calls.append(params)
+        assert params.executor_ref == definition["executor_refs"][definition["evaluator_executor_id"]]
+        assert params.digest == gate.spec_digest(e.spec_checkout / PROJECT)
+        assert params.commit == git(e.spec_checkout, "rev-parse", "HEAD")
+        return {"digest": params.digest, "verdict": "pass", "pins": params.pins, "findings": [], "summary": "검토 완료"}
+
+    registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, child.run,
+                  actions.load_work_admission, actions.work_integration_head, actions.work_branch_lock,
+                  actions.write_work_state, actions.write_work_usage]
+    request = _Work(work_id, 1)
+    queue = "spec-cycle-admit-collect"
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow], activities=registered):
+        result = await temporal_env.client.execute_workflow(WorkRunWorkflow.run, request.input,
+                                                             id=request.workflow_id, task_queue=queue)
+        assert result["outcome"] == "complete" and result["segments"] == 1
+        await request.collect(temporal_env.client)
+    assert len(evaluator_calls) == 1
+    assessment = json.loads((request.directory.parent / result["assessment_ref"]).read_text())
+    assert {row["outcome"] for row in assessment["criterion_outcomes"]} == {"satisfied"}
+    assert len(assessment["criterion_outcomes"]) == 5
+    assert json.loads(request.result_file.read_bytes()) == result
+    assert "task_cleanup" not in json.loads(capsys.readouterr().out)
+    [cycle] = specs.parse_cycles(e.spec_checkout / PROJECT)
+    assert cycle["decision"] == "converged" and cycle["final_commit"] == evaluator_calls[0].commit
+    assert git(e.spec_checkout, "rev-parse", cycle["features"]["f1"]["branch"]) == cycle["features"]["f1"]["verified_commit"]
 
 
 @pytest.mark.asyncio

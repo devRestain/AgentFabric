@@ -198,9 +198,13 @@ def validate_project_inputs(content: dict, data: dict, method_id: str, repo: Pat
     if not known:
         raise ValueError("Cycle requires a feature map with at least one feature")
     # Without an exact Scope, legacy preparation may also select changed or carried features.
-    feature_count = len(scope["verify"]) if scope else len(known)
-    if feature_count + 3 > graph_node_limit:
+    cycle_candidates = list(scope["verify"]) if scope else known
+    if len(cycle_candidates) + 3 > graph_node_limit:
         raise ValueError(f"Cycle graph exceeds the {graph_node_limit}-node limit")
+    for fid in cycle_candidates:
+        node = f"feature.{fid}"
+        if core.core_id(node, "pf-node") != node:
+            raise ValueError(f"Feature {fid!r} cannot be represented as a Core graph node ID")
     if "max_parallel" in inputs:
         _positive(inputs, "max_parallel", parallel_limit)
     return {**inputs, "outline_approval": approval["id"]}
