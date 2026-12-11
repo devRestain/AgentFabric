@@ -63,11 +63,28 @@
         "properties": {
           "delegation_mode": {
             "const": "officer_direct"
+          },
+          "execution_profile": {
+            "const": "sequential_graph"
           }
         },
         "required": [
           "officer_executor_id"
         ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "max_parallel_branches"
+        ]
+      },
+      "then": {
+        "properties": {
+          "execution_profile": {
+            "const": "bounded_parallel_graph"
+          }
+        }
       }
     }
   ],
@@ -512,6 +529,144 @@
         "semantic_term": "agentfabric.core.graph_assignment"
       }
     },
+    "input_references": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "maxLength": 96,
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "availability": {
+            "enum": [
+              "available_by_owner_export",
+              "unavailable",
+              "expired",
+              "revoked",
+              "unknown"
+            ],
+            "maxLength": 25,
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.evidence_availability"
+            }
+          },
+          "classification": {
+            "enum": [
+              "public",
+              "internal",
+              "confidential",
+              "restricted"
+            ],
+            "maxLength": 12,
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "content_digest": {
+            "maxLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "export_capability_id": {
+            "maxLength": 96,
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "restricted",
+              "requiredness": "optional",
+              "semantic_term": "agentfabric.core.policy_action"
+            }
+          },
+          "media_type": {
+            "maxLength": 96,
+            "pattern": "^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "owner_operation_id": {
+            "maxLength": 96,
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.operation_identity"
+            }
+          },
+          "size_bytes": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          },
+          "source_revision": {
+            "maxLength": 96,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}(?![\\s\\S])",
+            "type": "string",
+            "x-agentfabric-field": {
+              "owner": "Operation",
+              "privacy": "internal",
+              "requiredness": "required",
+              "semantic_term": "agentfabric.core.artifact_reference"
+            }
+          }
+        },
+        "required": [
+          "artifact_id",
+          "availability",
+          "classification",
+          "content_digest",
+          "media_type",
+          "owner_operation_id",
+          "size_bytes",
+          "source_revision"
+        ],
+        "type": "object"
+      },
+      "maxItems": 32,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.artifact_reference"
+      }
+    },
     "manager_executor_id": {
       "maxLength": 96,
       "minLength": 1,
@@ -522,6 +677,17 @@
         "privacy": "internal",
         "requiredness": "optional",
         "semantic_term": "agentfabric.core.manager_delegation"
+      }
+    },
+    "max_parallel_branches": {
+      "maximum": 8,
+      "minimum": 1,
+      "type": "integer",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.work_run"
       }
     },
     "method_contract_ref": {

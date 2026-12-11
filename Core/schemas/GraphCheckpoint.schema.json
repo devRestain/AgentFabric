@@ -2,8 +2,24 @@
   "$id": "urn:agentfabric:core:schema:work:GraphCheckpoint:2.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Owner-held resumable execution checkpoint with stale-assignment fencing",
+  "description": "Owner-held resumable execution checkpoint with stale-assignment fencing; effect_state aggregates branch states and is unknown if any branch effect state is unknown",
   "properties": {
+    "active_node_ids": {
+      "items": {
+        "maxLength": 96,
+        "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "type": "array",
+      "uniqueItems": true,
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.graph_checkpoint"
+      }
+    },
     "assignment_generation": {
       "maximum": 2147483647,
       "minimum": 1,
