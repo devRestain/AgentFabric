@@ -59,6 +59,8 @@ def assert_bound(core):
         for record in core[name]:
             if "work_spec_digest" in record:
                 assert record["work_spec_digest"] == spec["spec_digest"], name
+    for name in ("RunEvaluation", "CompletionAssessment", "RemainingWork"):
+        assert all(record["criteria_revision"] == 1 for record in core[name]), name
     for segment in core["GraphSegment"]:
         assert segment["segment_digest"] == core_digest(without(segment, "segment_digest"))
     return spec
@@ -82,7 +84,7 @@ def test_CORE_1_adoption_ranges_and_pins_match_the_live_release():
             "exops": {"range": "^1.0", "roles": ["gateway", "health", "notify"]},
             "experience": {"range": "^1.0", "roles": ["producer"]},
             "interop": {"range": "^1.0", "roles": ["compact-http.receiver", "envelope.sender"]},
-            "work": {"range": "^1.0"},
+            "work": {"range": "^2.0"},
         },
     }
     selected = pins()
@@ -154,8 +156,11 @@ def test_CORE_3_officer_work_and_human_action_are_core_records(kos, vault):
     core = core_of(kos, preview["work_id"])
     assert core["unsupported"] == [], "Core conformance remains incomplete until an allowed engine is adopted"
     spec = assert_bound(core)
-    assert spec["target_kind"] == "officer" and spec["delegation_mode"] == "officer_direct"
-    assert spec["officer_executor_id"] == "standardization_officer"
+    assert (spec["target_kind"], spec["target_name"]) == ("officer", "standardization_officer")
+    assert "method_contract_ref" not in spec
+    assert spec["continuation_policy"] == {
+        "max_segments": 1, "max_profile_invocations": 1, "max_repeated_gap_assessments": 1,
+    }
     assert {c["criterion_id"] for c in spec["acceptance_criteria"]} >= {"std.result_valid", "std.minimal_diff"}
     [graph] = core["GraphSpec"]
     assert graph["engine_id"] == "agentfabric.operation.temporal_langgraph"
@@ -166,6 +171,9 @@ def test_CORE_3_officer_work_and_human_action_are_core_records(kos, vault):
         "standardization_officer": "owner_officer", "evaluation": "owner_officer"}
     [segment] = core["GraphSegment"]
     assert segment["segment_index"] == 1 and segment["trigger_kind"] == "initial"
+    [input_ref] = spec["input_references"]
+    assert [input_ref] == segment["input_references"]
+    assert input_ref["availability"] == "unavailable"
     [evaluation] = core["RunEvaluation"]
     assert set(evaluation["passed_criterion_ids"]) == set(evaluation["criterion_ids"])
     assert evaluation["evidence_references"] and all(
@@ -177,6 +185,13 @@ def test_CORE_3_officer_work_and_human_action_are_core_records(kos, vault):
     assert response["chosen_action"] == "approve" and response["actor_id"] == "user.local"
     assert response["submission_state"] == "submitted"
     assert response["work_run_id"] == evaluation["work_run_id"]
+
+
+def test_CORE_3_work_without_admitted_snapshots_omits_input_references(kos):
+    receipt = kos.run("digest.run", {}, actor="schedule/digest")
+    assert receipt["status"] == "completed", receipt
+    [spec] = core_of(kos, receipt["work_id"])["WorkSpec"]
+    assert "input_references" not in spec
 
 
 def test_CORE_4_team_work_report_citations_and_teamreview_are_core_records(kos, notes, vault):
@@ -196,9 +211,15 @@ def test_CORE_4_team_work_report_citations_and_teamreview_are_core_records(kos, 
     core = core_of(kos, receipt["work_id"])
     assert core["unsupported"] == [], "Core conformance remains incomplete until an allowed engine is adopted"
     spec = assert_bound(core)
-    assert spec["target_kind"] == "team" and spec["delegation_mode"] == "manager_bounded"
-    assert spec["team_id"] == "thinking_team" and spec["manager_executor_id"] == "thinking_manager"
-    assert spec["eval_officer_executor_id"] == "eval_officer"
+    assert (spec["target_kind"], spec["target_name"]) == ("team", "thinking_team")
+    assert spec["continuation_policy"] == {
+        "max_segments": 2, "max_profile_invocations": 6, "max_repeated_gap_assessments": 1,
+    }
+    status, work = kos.get(f"/api/works/{receipt['work_id']}")
+    assert status == 200
+    assert work["team"]["manager"] == "thinking_manager" and work["team"]["pool"]
+    assert work["workspec"]["evaluation"]["role"] == "eval_officer"
+    assert work["workspec"]["evaluation"]["profile"] == "kos-eval"
     assert all(graph["engine_id"] == "agentfabric.operation.temporal_langgraph" for graph in core["GraphSpec"])
     assert all(graph["engine_version"] == SOURCE_VERSION for graph in core["GraphSpec"])
     assert all(graph["graph_digest"] == core_digest(without(graph, "graph_digest")) for graph in core["GraphSpec"])
@@ -326,9 +347,9 @@ def test_CORE_7_native_history_proves_distinct_durable_graph_boundaries(kos, vau
     [segment] = work["segments"]
     [producer] = segment["steps"]
     [producer_assignment] = [item for item in core["GraphAssignment"]
-                             if item["executor_id"] == spec["officer_executor_id"]]
+                             if item["executor_id"] == spec["target_name"]]
     [evaluation_assignment] = [item for item in core["GraphAssignment"]
-                               if item["executor_id"] == spec["eval_officer_executor_id"]]
+                               if item["executor_id"] == evaluation["evaluator_id"]]
     [producer_call] = [call for call in calls if call["payload"].get("role") == producer["role"]]
     [assessment_phase] = [phase_id for phase_id, retained in runtime["phases"].items()
                           if retained["result"].get("assessment") == segment["assessment"]]
