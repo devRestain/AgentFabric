@@ -151,8 +151,10 @@ Commit owner records first, then pin `base_commit` (40-hex) and verify no interv
 before starting. Never expand scope or silently fall back to the full workflow, and independently
 verify changed diffs with Git on wake. Legacy/full `decision: continue` auto-continues without
 asking; scoped runs are bounded within one run and never auto-continue or widen. `blacksmith`'s
-growth area is classification accuracy, conversation quality and stop/propose judgment via
-tracked-skill PRs; workflows and the Outline own graph topology and parallel partition.
+growth area is classification accuracy, conversation quality and stop/propose judgment.
+`blacksmith` proposes improvements to tracked skills or `SOUL.md`; an authorized development
+session edits them through the normal PR flow. Workflows and the Outline own graph topology
+and parallel partition.
 
 ### Approved-spec change levels
 
@@ -749,8 +751,9 @@ files fail closed):
 - Hold every owner conversation directly and write only records of owner words (`brief.md`,
   `directions/D-<n>.md`, answers in `questions/Q-<n>.md` and `decisions/ADR-<n>.md`); never write
   `spec/` text, product code or GitHub approvals, and never run loops.
-- Send slash commands via `hc keys`, never `hc send`. Self-improvement edits only tracked skills
-  via PRs; mode rules, gates, approval rules, graph shapes and the no-code/no-spec-text boundary
+- Send slash commands via `hc keys`, never `hc send`. `blacksmith` proposes improvements to
+  tracked skills or `SOUL.md`; an authorized development session edits them through the normal
+  PR flow. Mode rules, gates, approval rules, graph shapes and the no-code/no-spec-text boundary
   change only on owner decision.
 
 ## 10. Notices
