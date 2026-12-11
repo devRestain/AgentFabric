@@ -1,7 +1,7 @@
 /state version=1
 /project id=lemnosisland
 /status value=planned
-/checkpoint revision=b3c252dd2f5eef0439dcbf806f19214b4771178f dirty=true updated=2026-12-11T06:51:32Z
+/checkpoint revision=84149fa840e7f08c710449760fbee4ad8ff34784 dirty=true updated=2026-12-11T06:58:57Z
 /goal phase=current id=RECEIVER state=planned action="Implement Experience admission with owner-durable receipts and admission queries then declare the experience receiver and interop envelope.receiver roles"
 /goal phase=next id=PREFERENCE_LAYER state=planned action="Lift implicit owner preferences from decisions into reviewed explicit preference documents"
 /accept id=RECEIVER.A1 state=unconfigured action="Specify receiver input output capacity retention recovery and effects" evidence=none
@@ -13,13 +13,13 @@
 /accept id=RECEIVER.A7 state=not_run action="Verify admission and admission query with the KnowledgeOS C9 producer" evidence=E_INTEROP
 /accept id=RECEIVER.A8 state=not_run action="Declare the experience receiver and interop envelope.receiver ranges and pass the seed check" evidence=E_ADOPTION
 /accept id=PREFERENCE_LAYER.A1 state=unconfigured action="Decide pi conversation scope excerpt storage taste-spec location and question frequency with the owner" evidence=none
-/accept id=PREFERENCE_LAYER.A2 state=not_run action="Preserve Hermes blacksmith records before its pi switch and KnowledgeOS role profile records before their removal on the operating Mac" evidence=E_HERMES_PRESERVE
+/accept id=PREFERENCE_LAYER.A2 state=not_run action="Preserve Hermes blacksmith records at its pi switch after stopping the Hermes blacksmith and preserve KnowledgeOS role profile records before their removal on the operating Mac" evidence=E_HERMES_PRESERVE
 /accept id=PREFERENCE_LAYER.A3 state=unconfigured action="Specify the first preference slice after the owner confirms the design direction" evidence=none
 /evidence id=E_SEED_CHECK class=static result=pass source=config/core-adoption.json observed="Pass python3 Core/tools/seed.py check LemnosIsland with only the kernel range on Core 1.0.0"
 /evidence id=E_RECEIVER class=runtime result=not_run source=none observed="Leave receiver behavior unclaimed until it is implemented and tested"
 /evidence id=E_INTEROP class=external_service result=not_run source=none observed="Defer exchange with KnowledgeOS until a receiver exists"
 /evidence id=E_ADOPTION class=static result=not_run source=none observed="Leave optional profile adoption undeclared until the receiver is implemented"
-/evidence id=E_HERMES_PRESERVE class=deployment result=not_run source=none observed="Leave Hermes records unpreserved until the owner-approved blacksmith and KnowledgeOS pi switches"
+/evidence id=E_HERMES_PRESERVE class=deployment result=not_run source=none observed="Leave preservation of Hermes records unrun"
 /decision id=D_ROLE state=accepted action="Own Experience admission review and promotion while producers keep source records and consumers keep adoption" source=../../Core/docs/OPERATION_RULES.md
 /decision id=D_PREFERENCE_LAYER state=accepted action="Grow from work records by lifting implicit owner preferences into explicit documents instead of managing skills only" source=https://github.com/devRestain/AgentFabric/issues/52
 /decision id=D_NO_AGENT_SKILLS state=accepted action="Adopt no agent-generated skills or autonomous skill growth as decided in H-D3" source=https://github.com/devRestain/AgentFabric/issues/52
