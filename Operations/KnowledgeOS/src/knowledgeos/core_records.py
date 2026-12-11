@@ -1,7 +1,7 @@
 """AgentFabric Core records compiled from Owner State (Blueprint §7).
 
-``config/core-adoption.json`` selects the exact Core release, schema bundle and semantic
-package. Graph records describe the actual retained Temporal/LangGraph registration and
+``config/core-adoption.json`` declares compatible Core profile ranges. Record pins come
+from the live Core release. Graph records describe the retained Temporal/LangGraph registration and
 owner assignments; unavailable or unbound records are never fabricated.
 
 Identifier and digest conventions (all recomputable from the Work record):
@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -47,52 +48,140 @@ CORE_TYPES = (
 
 # ------------------------------------------------------------------ adoption pins
 
+_RANGE_RE = re.compile(r"\^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _pins_lock = threading.Lock()
-_pins_cache: dict[Path, tuple[tuple[int, int, int], dict[str, str]]] = {}
+_pins_cache: dict[Path, tuple[tuple, AdoptedCore]] = {}
 
 
 class AdoptionError(ValueError):
-    """``config/core-adoption.json`` is missing or malformed."""
+    """The local Core or the Operation's adoption is malformed or incompatible."""
 
 
-def pins(root: Path | None = None) -> dict[str, str]:
-    """``{core_version, core_digest, semantic_version, semantic_digest, schema_version}``.
+def _frozen_json(root: Path, relative: str, hashes: dict[str, str]) -> dict:
+    path = root / relative
+    if path.is_symlink():
+        raise AdoptionError(f"{path} must not be a symlink")
+    data = path.read_bytes()
+    if sha256(data) != hashes.get(relative):
+        raise AdoptionError(f"{path} differs from the live Core manifest")
+    return json.loads(data)
 
-    Read from ``<root>/config/core-adoption.json``, cached by file identity.
-    """
-    path = Path(root or ROOT) / "config" / "core-adoption.json"
-    try:
-        stat = path.stat()
-    except FileNotFoundError as error:
-        raise AdoptionError(f"{path} is missing") from error
-    identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
-    with _pins_lock:
-        cached = _pins_cache.get(path)
-        if cached is not None and cached[0] == identity:
-            return dict(cached[1])
+
+@dataclass(frozen=True)
+class AdoptedCore:
+    root: Path
+    catalog: dict
+    hashes: dict[str, str]
+    versions: dict[str, str]
+    common_pins: dict[str, str]
+
+    def pins(self, profile: str) -> dict[str, str]:
+        if profile not in self.versions:
+            raise AdoptionError(f"Core profile {profile!r} is not adopted")
+        return {**self.common_pins, "schema_version": self.versions[profile]}
+
+    def supports_major(self, profile: str, version: Any) -> bool:
+        current = self.pins(profile)["schema_version"].split(".")[0]
+        previous = map(str, self.catalog["profiles"][profile]["previous_majors"])
+        if not isinstance(version, str) or not SEMVER_RE.fullmatch(version):
+            return False
+        major = version.split(".")[0]
+        return major == current or major in previous
+
+    def schema(self, record_type: str) -> dict:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise AdoptionError(f"{path.name}: {error}") from error
-        selected = {
-            "core_version": data.get("core_release_version"),
-            "core_digest": data.get("core_digest"),
-            "semantic_version": data.get("semantic_version"),
-            "semantic_digest": data.get("semantic_digest"),
-            "schema_version": data.get("schema_version"),
-        }
-        for key, value in selected.items():
-            pattern = DIGEST_RE if key.endswith("_digest") else SEMVER_RE
-            if not isinstance(value, str) or not pattern.fullmatch(value):
-                raise AdoptionError(f"{path.name}: invalid {key}")
-        manifest_sha = data.get("core_manifest_sha256")
-        if not isinstance(manifest_sha, str) or not DIGEST_RE.fullmatch(manifest_sha):
-            raise AdoptionError(f"{path.name}: invalid core_manifest_sha256")
-        package_id = data.get("semantic_package_id")
-        if not isinstance(package_id, str) or not ID_RE.fullmatch(package_id):
-            raise AdoptionError(f"{path.name}: invalid semantic_package_id")
-        _pins_cache[path] = (identity, selected)
-        return dict(selected)
+            return _frozen_json(self.root, f"schemas/{record_type}.schema.json", self.hashes)
+        except (OSError, ValueError) as error:
+            raise AdoptionError(f"Core schema {record_type}: {error}") from error
+
+
+def _check_range(name: str, wanted: Any, profile: dict) -> str:
+    match = _RANGE_RE.fullmatch(wanted) if isinstance(wanted, str) else None
+    if not match:
+        raise AdoptionError(f"{name} range {wanted!r} must be ^MAJOR.MINOR")
+    wanted_major, wanted_minor = match.groups()
+    version = profile["version"]
+    if not SEMVER_RE.fullmatch(version):
+        raise AdoptionError(f"{name} has an invalid Core profile version")
+    major, minor, _ = version.split(".")
+    previous = profile["previous_majors"]
+    if not isinstance(previous, list) or any(type(item) is not int or item < 0 for item in previous):
+        raise AdoptionError(f"{name} has invalid previous_majors")
+    if wanted_major == major:
+        if (len(wanted_minor), wanted_minor) <= (len(minor), minor):
+            return version
+    elif wanted_major in map(str, previous):
+        return version
+    raise AdoptionError(f"{name} range {wanted!r} is not satisfied by {version}")
+
+
+def _load_adoption(root: Path, path: Path, manifest_path: Path) -> AdoptedCore:
+    adoption = json.loads(path.read_bytes())
+    if (set(adoption) != {"format", "kernel", "profiles"} or type(adoption["format"]) is not int
+            or adoption["format"] != 2 or not isinstance(adoption["profiles"], dict)):
+        raise AdoptionError("expected a format-2 Core adoption")
+    if manifest_path.is_symlink():
+        raise AdoptionError("Core manifest must not be a symlink")
+    manifest = json.loads(manifest_path.read_bytes())
+    if type(manifest["manifest_version"]) is not int or manifest["manifest_version"] != 2:
+        raise AdoptionError("expected a version-2 Core manifest")
+    frozen_versions = {name: profile["version"] for name, profile in manifest["profiles"].items()}
+    body = {"core_release_version": manifest["core_release_version"], "profiles": frozen_versions,
+            "files": manifest["files"]}
+    release_digest = manifest["release_digest"]
+    if release_digest != core_digest(body):
+        raise AdoptionError("invalid live Core release digest")
+    hashes = {file["path"]: file["sha256"] for file in manifest["files"]}
+    catalog = _frozen_json(root, "contracts/catalog.json", hashes)
+    profiles = catalog["profiles"]
+    if (manifest["core_release_version"] != catalog["core_release_version"]
+            or frozen_versions != {name: profile["version"] for name, profile in profiles.items()}):
+        raise AdoptionError("live Core manifest and catalog versions differ")
+    versions = {"kernel": _check_range("kernel", adoption["kernel"], profiles["kernel"])}
+    for name, entry in adoption["profiles"].items():
+        if name not in profiles or profiles[name]["status"] != "optional":
+            raise AdoptionError(f"{name!r} is not an optional Core profile")
+        if not isinstance(entry, dict) or "range" not in entry or entry.keys() - {"range", "roles"}:
+            raise AdoptionError(f"{name!r} must declare a range and optionally roles")
+        profile = profiles[name]
+        versions[name] = _check_range(name, entry["range"], profile)
+        roles = entry.get("roles", [])
+        if (not isinstance(roles, list) or any(not isinstance(role, str) or role not in profile["roles"]
+                                              for role in roles) or len(set(roles)) != len(roles)):
+            raise AdoptionError(f"{name!r} has invalid adoption roles")
+    semantic = {key: value for key, value in catalog["semantic_bundle"].items() if key != "digest"}
+    if not all(SEMVER_RE.fullmatch(value) for value in (catalog["core_release_version"], semantic["version"])):
+        raise AdoptionError("invalid Core release or semantic bundle version")
+    common_pins = {"core_version": catalog["core_release_version"], "core_digest": release_digest,
+                   "semantic_version": semantic["version"], "semantic_digest": core_digest(semantic)}
+    return AdoptedCore(root, catalog, hashes, versions, common_pins)
+
+
+def adopted_core(root: Path | None = None) -> AdoptedCore:
+    """Validate every declared range against the live Core, cached by file identity."""
+    operation = Path(root or ROOT)
+    path = operation / "config/core-adoption.json"
+    try:
+        core = operation.parents[1] / "Core"
+        manifest = core / "release/manifest.json"
+        with _pins_lock:
+            stats = (file.lstat() for file in (path, manifest, core / "contracts/catalog.json"))
+            identity = tuple((s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in stats)
+            cached = _pins_cache.get(path)
+            if cached is not None and cached[0] == identity:
+                return cached[1]
+            selected = _load_adoption(core, path, manifest)
+            _pins_cache[path] = (identity, selected)
+            return selected
+    except AdoptionError:
+        raise
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
+        raise AdoptionError(f"{path}: {error}") from error
+
+
+def pins(root: Path | None = None, *, profile: str = "work") -> dict[str, str]:
+    """Return the pins for a record's owning profile (``work`` for Work projections)."""
+    return adopted_core(root).pins(profile)
 
 
 # ------------------------------------------------------------------ small helpers
@@ -611,7 +700,7 @@ def human_action_response(
 ) -> dict[str, Any]:
     """Core HumanActionResponse for a submitted human action (submission only; the Owner's
     applied/not_applied/unknown outcome stays in the KnowledgeOS action record)."""
-    selected = pins(owner.config.root)
+    selected = pins(owner.config.root, profile="exops")
     request = owner.store.get("requests", request_id) if request_id else None
     chosen = chosen_action(action)
     spec = work_spec(owner, work) if work else None

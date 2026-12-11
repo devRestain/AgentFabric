@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>USER_FEATURE_SPEC.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>413bd7fa41eeaac5db35dad47cbd705a6297d3fcbbf0ba6798bcf938dfbd865c</code></p><pre><code><span id="knowledgeos-사용자-기능-명세"></span># KnowledgeOS 사용자 기능 명세
+<p>SHA-256 <code>6c5d998961f1aae9628e25ec91bca8595b7b3f8e94533d52ec7b847519032421</code></p><pre><code><span id="knowledgeos-사용자-기능-명세"></span># KnowledgeOS 사용자 기능 명세
 
 KnowledgeOS는 사용자가 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 **다시 쓸 수 있는 형태로 정리·축적**하고, 축적된 생각을 이용해 **지금의 사고를 강화**하는 가벼운 Operation입니다.
 
@@ -14,8 +14,6 @@ KnowledgeOS는 사용자가 KnowledgeHub Vault에 자유롭게 쓴 아이디어�
 - 기능별 동작과 인수 시나리오: [기능 명세](docs/CAPABILITIES.md)
 
 사용자의 결정에 따라 [기능 명세](docs/CAPABILITIES.md)가 동작과 인수 기준의 최상위 계약입니다. 이 문서는 의도를, Blueprint는 시스템 제약을 보충하며 기능이나 인수 범위를 줄이지 않습니다. 충돌은 함께 바로잡고, 이 우선순위로 Core 계약이나 스키마를 바꾸지 않습니다.
-
-처음 사용하는 분도 코드를 읽지 않고 기능을 이해하도록 필수 한국어 기술 위키를 제공합니다. 설명 원고와 모든 HTML 표면은 AgentFabric 모노레포의 `Sites/knowledgeos/`에 두고, KnowledgeOS가 내용의 정확성을 책임집니다. 목적에서 실제 처리 흐름과 선별된 코드 근거까지 이어 읽으며 구현·계획·실행 관찰을 구별합니다. 변경은 루트 `AGENTS.md`의 Git 워크플로를 따르며, 문서는 ExOps 정적 내보내기와 비공개 Tailscale Serve로 읽습니다. 이 설명 사이트가 Owner 실행이나 콘솔 활성화를 뜻하지는 않습니다.
 
 <span id="지키는-약속"></span>## 지키는 약속
 
@@ -133,7 +131,7 @@ KnowledgeOS는 사용자가 KnowledgeHub Vault에 자유롭게 쓴 아이디어�
 | Owner | 권한·정책, 파일 쓰기, 기록. 내용을 판단하지 않음 |
 
 - **Team의 진행:** 결과가 기준에 못 미치면 같은 Manager가 남은 부분만 다시 구성합니다. 예산 안에서만 합니다.
-- **TeamReview:** 완료 후 Manager가 teammate 성과와 개선 제안을 남깁니다. 제안은 TeamReview·역할 피드백·콘솔과 보관 기한이 있는 로컬 관찰 기록에만 남고, 검증된 성과로 간주하거나 HermesTrace 전송 후보로 자동 등록하지 않습니다. 역할 변경은 사용자가 명세를 고쳐서만 합니다.
+- **TeamReview:** After completion, the Manager records teammate performance and suggestions for improvement. Suggestions appear only in TeamReview, role feedback, the console and local observations with bounded retention. They are not verified successes and are not automatically queued for delivery to LemnosIsland. Only the user changes roles by editing the spec.
 - **Hermes profile:** 모델을 쓰는 역할마다 별도 profile을 둡니다. Discord 봇은 모델 없는 `kos-ops` profile이 맡으며 알림 발송에만 쓰입니다.
 - **현재 모델 설정:** `classifier`·`linker`·`connector`는 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`는 `openai-codex/gpt-6.1-sol`을 쓰며, 모든 모델 역할의 추론 노력은 `high`입니다. `classifier`에는 로컬 서버 설정이나 대체 모델을 두지 않습니다.
 
@@ -214,10 +212,10 @@ GitHub Actions에는 제약이 있습니다.
   - 각 역할 profile은 Hermes native skill·memory로 자기 책임 안에서 스스로 익힙니다.
   - 역할끼리 기억을 공유하지 않으며, 학습은 권한을 넓히지 못합니다.
 - **사용자의 반응에서 배웁니다.** 제안의 적용·체크 해제·거절, 되돌리기, 보고서 수정·삭제가 해당 역할의 피드백이 됩니다.
-- **다른 Operation과 함께 성장합니다.**
-  - 실제 실패, 사용자의 수정·거절·되돌리기, 정책 거부처럼 Core의 기존 분류에 맞는 근거가 있는 사건만 본문 없이 HermesTrace 후보로 전달합니다.
-  - TeamReview의 일반 개선 제안은 아직 평가하지 않은 로컬 관찰입니다. 후보나 전송 대기열로 자동 넘어가지 않으며, 나중에 자동 승격된다는 약속도 없습니다. 이후 실제 사용자 수정 같은 사건이 생기면 그 사건 자체의 근거로 새로 기록합니다.
-  - HermesTrace가 승격한 능력은 명시적으로 버전을 고정해 채택할 때만 반영됩니다. Core 계약과 스키마는 그대로 둡니다.
+- **Learning across Operations.**
+  - Only evidenced events in a Core category, such as actual failure, user correction, rejection or undo, or policy denial, produce candidates for the planned LemnosIsland (`lemnosisland`) receiver. Candidates contain no note text.
+  - Ordinary TeamReview suggestions remain unevaluated local observations. They are not automatically made into candidates, queued or promoted. A later event such as a user correction is recorded separately using its own evidence.
+  - LemnosIsland reviews and promotes Experience; delivery alone does neither. KnowledgeOS uses a promoted capability only after explicitly pinning its version and digest in configuration. That does not change Core contracts or schemas.
 - **다른 Operation과 정보를 주고받습니다.**
   - 서명 인증을 거친 다른 Operation이 보낸 정보는 포착 노트로 들어와 같은 규격화·정리를 거칩니다.
   - ExecutiveOffice를 포함해 발신 권한(`INTEROP_REQUEST`), 서명 인증, KnowledgeOS 수신 허가를 모두 갖춘 Operation의 조회에는 보고서가 아닌 `approve` 노트만 응답합니다. 기반 역할 이름만으로 자동 요청 권한이 생기지는 않습니다.

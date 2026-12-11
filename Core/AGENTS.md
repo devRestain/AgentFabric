@@ -1,54 +1,43 @@
-# AgentFabric Core Seed
+# AgentFabric Core
 
 ## Definition and directory ownership
 
-- Treat this directory as the seed of the AgentFabric monorepo: the portable environment and Operation Capsule contract layer from which every Operation obtains the common Operation structure.
-- Use `contracts/` for normative definitions, `schemas/` for derived validation, `ontology/` for the generated common meaning view, `docs/` for adoption guidance, `templates/` for the Operation seed templates, `tools/` for seed and verification tooling, and `release/` for artifact identity.
-- Read each child directory's `AGENTS.md` when using or changing its material.
-- Reading Core needs no tooling; creating and verifying Operations uses `tools/` with Python 3.12+ and the standard library only. Require no Core daemon, installed package, Docker environment, or external account.
+- Treat this directory as the portable seed of an AgentFabric environment: the versioned contract profiles every Operation adopts, plus the guidance and tools that create, verify and evolve Operations.
+- Copying only `Core/` to a new machine is enough: with Git and Python 3.12+ (standard library only), `tools/seed.py init` creates the environment and `new`, `check`, `adopt` and `validate` work without any other component.
+- Use `contracts/` for the normative catalog, `schemas/` and `ontology/` for generated views, `release/` for the frozen contract identity, `docs/` for guidance, `templates/` for seed templates, `tools/` for the tools. Read each child `AGENTS.md` before using or changing it.
 
-## Use the seed
+## Three layers
 
-- Read the applicable catalog sections and directory guides for authoring; reserve README files for Korean human orientation.
-- Apply the catalog and generated schemas when writing an Operation; keep its implementation outside this directory.
-- Apply `execution_policy` for Work admission, bounded Manager delegation, independent evaluation, immutable segments, safe control, and selected Temporal ownership.
-- Keep native Workflows, Workers, LangGraph bindings, host clients, Web backends, and Discord transports outside Core.
-- Take the directory layout from the monorepo checkout (see the host layout guide); host provisioning belongs to the top-level `Host/`, outside Core.
-- Preserve owner data and resolve existing setup conflicts before mutation.
-- Prefer the smallest usable owner workflow and put checks at actual trust and effect boundaries, not unrelated global readiness gates.
-- Use `docs/OPERATION_STATE.md` and the catalog's `project_state_v1` for one Operation-root authored coordination ledger; evidence is supporting observation, generated status is read-only, and neither replaces durable runtime State.
-- Keep specs as behavior, AGENTS as instructions, and README/wiki as explanation; require no parallel PLAN/TASKS/STATUS/DECISIONS/VERIFICATION/HISTORY ledgers or child state files.
-- Check coordination semantics at admission, completion and handoff without adding a per-edit parsing/freshness mandate; applicable root validator instructions still apply, and historical references/unresolved effects remain preserved.
-- Keep each Operation's content and presentation in the monorepo `Sites/` HTML directory: `/` is the global hub, `/<operation_id>/` its landing, and `/<operation_id>/wiki/` its mandatory beginner-friendly technical wiki; advertise usage/status/console only when implemented.
-- Author canonical wiki/presentation source inside `Sites/<operation_id>/_source`; the Operation retains logical content ownership and domain source/specifications.
-- Change Sites content under the root AGENTS.md Git workflow; do not automate remote setup, push, or merge.
-- Build from bounded source/specification references or owner exports; selected-Operation builds must not rewrite other sites or the global hub.
-- Keep purpose, source map, inputs/processing/outputs, actual-versus-planned behavior, source/specification references, and accessible visuals current in the wiki.
-- Route Sites exports and controls through owner ExOps; presentation owns neither canonical State nor domain effects.
-- Let each owner select ExOps ingress, exposure, and authentication with safe local defaults and no silent public bind; apply automatic Host/Origin/JSON/CSRF checks appropriate to the selected mode, never substituting authentication for authorization.
-- Permit any authenticated Operation to initiate with explicit sender `INTEROP_REQUEST` scope and recipient authorization; preserve purpose, scope, expiry, correlation, exact pins, and the one-hop bound.
-- Keep optional reusable ExOps/wiki implementation in the monorepo `OperationKit/` directory, not Core; reading Core requires no package installation.
-- Bind one distinct outbound Discord bot per Operation; attention links enter existing admitted Web/native control and never apply a decision.
+- Contract layer (`contracts/catalog.json`, `contracts/source_ownership.json`, `schemas/`, `ontology/common.generated.json`): versioned per profile in `catalog.json:profiles` and frozen in `release/manifest.json`.
+- Kit and seed layer (`tools/`, `templates/`): unversioned head; a change needs passing tests, never a release or re-adoption.
+- Guidance layer (`AGENTS.md`, `README.md`, `docs/`, `.agents/skills/`): unversioned head; changed by an ordinary reviewed change.
 
-## Maintain the seed
+## Profiles
 
-- Keep seed tooling and Core contract verifiers in `tools/`; keep reference implementations, fixtures, and archive history out of Core.
-- Treat every payload byte change, tooling, templates and instruction files included, as a release: a new Core version, a refrozen manifest and every Operation re-adopted in the same change.
-- No schema, ontology, or ownership-index generator is currently maintained; add one under `tools/` before changing catalog types or the semantic bundle.
-- Keep inherited instructions here and put directory-specific instructions in the responsible child file.
-- Add a child instruction file when adding a new Core directory; state its purpose, child meanings, and usage without copying parent rules.
+- `kernel` is required; `interop`, `experience`, `work` and `exops` are optional; `sites` is legacy and never newly adopted. Each type is `stable` (implemented, breaking change needs a major), `draft` (free to change with a patch) or `legacy`.
+- A profile references kernel types only and names other profiles' payloads by type name, never by embedding.
+- An Operation declares `^MAJOR.MINOR` ranges for the profiles and roles it implements now in `config/core-adoption.json`; planned profiles stay in its `PROJECT_STATE.md` goals. A range is satisfied by the current major with at least the declared minor, or by a major in `previous_majors` (any minor). `check` reports a migration notice for the latter; it still rejects unsatisfied entries. `adopt` requires a valid changed entry and only warns about other invalid or unsatisfied entries.
+- `core_release_version` is a display number derived by `release.py bump`; it never decides adoption.
 
-## Apply ownership
+## Change the contract
 
-- Keep mutable Operation State, host Runtime, shared service execution, and independent Vault knowledge with their declared owners.
-- Keep host provisioning separate from contract adoption; installing host dependencies does not adopt an Operation or start a service.
-- Use `Tmp/` scratch space freely for unrelated drafts, experiments, and intermediate checks without per-folder documentation gates; its contents are never tracked or cited from tracked files.
-- Keep current guidance concise and owner-scoped; retire superseded executable instructions and duplicate implementation inventory while preserving required active/unresolved pins and historical evidence.
+- Edit `catalog.json` first and regenerate with `tools/release.py generate`; never hand-edit generated files.
+- Additions are a profile minor, draft changes a patch, and breaking changes to stable content a major. Widen by listing the old major in `previous_majors`, migrate each Operation, then narrow by removing the old major once no Operation declares it. This is range acceptance, not validation with historical schemas. `release.py compat` checks bumps against the last manifest-changing commit reachable from `origin/main` (or `main` if `origin/main` is absent), falling back to the repository's last such commit; `--base` overrides it. Mark meaning changes explicitly because the tool cannot detect them.
+- Freeze with `release.py bump <profile> <level>` then `release.py freeze`. Operations change only when they adopt a new major.
+
+## Keep the seed small
+
+- Put a rule in the contract only when it crosses an Operation boundary or is needed for portability; everything else is guidance or belongs to the owning Operation.
+- Keep common Operation rules once in `docs/OPERATION_RULES.md`; Operation documents reference it instead of copying it.
+- Keep Operation implementations, runtimes, host provisioning and State outside Core; Core starts no service and needs no account.
+- Use `Tmp/` freely for drafts and intermediate checks; never cite it from tracked files.
+
+## Verify
+
+- `python3 Core/tools/release.py` (contract identity and generated files), `python3 Core/tools/release.py compat`, and `python3 -m unittest discover -s Core/tools`; report every unrun check.
 
 ## Skills
 
-- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read before creating an Operation with `seed.py new`, verifying seeded structure with `seed.py check`, adapting seeded documents or adding an Ontology authoring space.
-- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing any release payload file (contracts, schemas, ontology, docs, templates, tools or instruction files here) or adopting a new Core release with `seed.py pin`.
-- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating an Operation's `PROJECT_STATE.md`.
-- `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before authoring or building an Operation's Sites wiki.
-- `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR of Core changes.
+- `Core/.agents/skills/contract-change/SKILL.md` (`contract-change`): read before changing anything under `contracts/`, `schemas/`, `ontology/` or `release/`, or when an Operation adopts a new profile major.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read before running `seed.py init`, `new`, `check`, `adopt` or `validate`, or adapting seeded documents.
+- `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read before writing or validating an Operation's `PROJECT_STATE.md`.

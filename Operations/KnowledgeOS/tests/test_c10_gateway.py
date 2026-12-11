@@ -207,7 +207,7 @@ def test_GW_2_bounds_and_purpose_are_enforced(make_kos, vault, clock, tmp_path):
 
 def test_GW_1_default_deny_and_foundation_role_grants_no_access(kos, vault, clock, tmp_path):
     vault.write("Notes/Visible.md", "---\nai_policy: approve\n---\nSharedneedle\n")
-    for sender in ("research", "executiveoffice", "hermestrace"):
+    for sender in ("research", "executiveoffice", "lemnosisland"):
         body = envelope(clock, sender_operation_id=sender)
         status, refusal = signed_post(kos, INTAKE_ROUTE, body)
         assert status == 403 and refusal["error"]["code"] == "UNAUTHENTICATED"

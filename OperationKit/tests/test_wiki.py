@@ -329,7 +329,7 @@ class WikiTest(unittest.TestCase):
         remote_css = re.compile(r"url\(\s*['\"]?\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)|@import", re.I)
         self.assertIsNone(remote_js.search(javascript))
         self.assertIsNone(remote_css.search(stylesheet))
-        self.assertIsNone(re.search(r"KnowledgeOS|HermesTrace|Temporal|CoreRelease|\bCore\b|\bCapability\b", javascript + stylesheet))
+        self.assertIsNone(re.search(r"KnowledgeOS|HermesTrace|LemnosIsland|Temporal|CoreRelease|\bCore\b|\bCapability\b", javascript + stylesheet))
         self.assertNotIn("innerHTML", javascript)
         self.assertIn("normalize('NFC')", javascript)
         self.assertIn("aria-live", javascript)

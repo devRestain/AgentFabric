@@ -1,25 +1,237 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "catalog_version": "0.25.0",
-  "core_release_version": "0.25.0",
-  "capsule_contract_version": "2.0.0",
-  "schema_bundle_version": "0.25.0",
-  "python_binding_version": "0.25.0",
-  "resource_binding_api_version": "0.3.0",
-  "host_binding_api_version": "0.3.0",
+  "core_release_version": "1.0.0",
+  "profiles": {
+    "kernel": {
+      "version": "1.0.0",
+      "previous_majors": [],
+      "status": "required",
+      "summary": "Identity, ownership, references, errors, limits, State and evidence rules every Operation adopts.",
+      "roles": [],
+      "owns": [
+        "/unknown_field_policy",
+        "/unknown_major_policy",
+        "/limits",
+        "/permissions",
+        "/error_policy",
+        "/resource_identity",
+        "/serialization_profile",
+        "/retention_policy",
+        "/semantic_bundle",
+        "/capsule_functions",
+        "/capsule_lifecycle_operations",
+        "/seed_profile",
+        "/host_layout",
+        "/architecture_contract",
+        "/common_ports",
+        "/profile_policy",
+        "/digest_policy"
+      ],
+      "types": {
+        "ArtifactReference": "stable",
+        "CoreRelease": "legacy",
+        "ErrorRecord": "stable",
+        "FabricIdentity": "draft",
+        "HostBinding": "draft",
+        "OperationManifest": "draft",
+        "PolicyDecision": "draft",
+        "ProcessObservation": "draft",
+        "ResourceBinding": "draft",
+        "ResourceReference": "stable",
+        "SemanticTerm": "draft"
+      }
+    },
+    "interop": {
+      "version": "1.0.0",
+      "previous_majors": [],
+      "status": "optional",
+      "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
+      "roles": [
+        "envelope.sender",
+        "envelope.receiver",
+        "compact-http.sender",
+        "compact-http.receiver"
+      ],
+      "owns": [
+        "/interop_policy",
+        "/limits/max_ttl_seconds",
+        "/limits/max_hop_count",
+        "/common_ports/Transport",
+        "/semantic_evaluation_plan",
+        "/digest_policy/effective_request_fields",
+        "/digest_policy/effective_request_digest_input",
+        "/digest_policy/idempotency_scope_fields"
+      ],
+      "types": {
+        "InterOpsEnvelope": "stable",
+        "PrincipalBinding": "draft"
+      }
+    },
+    "experience": {
+      "version": "1.0.0",
+      "previous_majors": [],
+      "status": "optional",
+      "summary": "Experience source events, candidates, delivery and receipts toward the experience authority, and capability promotion.",
+      "roles": [
+        "producer",
+        "receiver"
+      ],
+      "owns": [
+        "/experience_policy",
+        "/common_ports/ReceiverStore",
+        "/limits/max_experience_candidate_bytes",
+        "/limits/max_experience_queue_items",
+        "/limits/max_experience_history",
+        "/limits/max_experience_attempts",
+        "/limits/experience_ttl_seconds",
+        "/limits/experience_retry_base_seconds",
+        "/limits/experience_retry_max_seconds",
+        "/limits/experience_lease_seconds",
+        "/limits/experience_dedupe_retention_seconds",
+        "/limits/max_experience_queue_bytes"
+      ],
+      "types": {
+        "CapabilityAdoptionLock": "draft",
+        "CapabilityLock": "draft",
+        "CapabilityPromotionReceipt": "draft",
+        "CapabilityRelease": "draft",
+        "ExperienceCandidate": "stable",
+        "ExperienceDeliveryReceipt": "stable",
+        "ExperienceOutboxEntry": "stable",
+        "ExperienceQueueMetrics": "draft",
+        "ExperienceSourceEvent": "stable",
+        "ExperienceSourceReference": "stable",
+        "SemanticAssertion": "draft",
+        "SemanticAssertionReview": "draft"
+      }
+    },
+    "work": {
+      "version": "1.0.0",
+      "previous_majors": [],
+      "status": "optional",
+      "summary": "Owner-admitted Work, graphs, segments, run evaluation, completion and remaining-work records for durable execution.",
+      "roles": [],
+      "owns": [
+        "/execution_policy",
+        "/common_ports/WorkControl",
+        "/common_ports/WorkExecution",
+        "/common_ports/EffectExecutor",
+        "/architecture_contract/execution",
+        "/limits/max_graph_nodes",
+        "/limits/max_graph_edges",
+        "/limits/max_graph_steps",
+        "/limits/max_graph_attempts",
+        "/limits/max_graph_runs_per_operation",
+        "/limits/max_graph_checkpoint_events"
+      ],
+      "types": {
+        "CompletionAssessment": "stable",
+        "ExecutionIntent": "draft",
+        "ExecutionReceipt": "draft",
+        "GraphAssignment": "stable",
+        "GraphCheckpoint": "draft",
+        "GraphEdge": "stable",
+        "GraphNode": "stable",
+        "GraphRunLock": "draft",
+        "GraphRunSnapshot": "draft",
+        "GraphSegment": "stable",
+        "GraphSpec": "stable",
+        "RecoveryMarker": "draft",
+        "RemainingWork": "stable",
+        "RunEvaluation": "stable",
+        "SteeringDirective": "draft",
+        "WorkRun": "draft",
+        "WorkSpec": "stable"
+      }
+    },
+    "exops": {
+      "version": "1.0.0",
+      "previous_majors": [],
+      "status": "optional",
+      "summary": "An Operation's own external surfaces: gateway ingress, health reporting and outbound notices over Host transport.",
+      "roles": [
+        "gateway",
+        "health",
+        "notify"
+      ],
+      "owns": [
+        "/exops_gateway_contract",
+        "/architecture_contract/ownership/shared_discord",
+        "/digest_policy/human_target_fields",
+        "/digest_policy/human_target_digest_input"
+      ],
+      "types": {
+        "AlertEvent": "draft",
+        "EvidenceObservation": "draft",
+        "HealthReport": "stable",
+        "HumanActionRequest": "draft",
+        "HumanActionResponse": "stable",
+        "StatusSnapshot": "draft"
+      }
+    },
+    "sites": {
+      "version": "1.0.0",
+      "previous_majors": [],
+      "status": "legacy",
+      "summary": "Static Sites publication structure; frozen legacy, never newly adopted.",
+      "roles": [],
+      "owns": [
+        "/architecture_contract/documentation/sites",
+        "/seed_profile/operation_structure/site_files",
+        "/seed_profile/operation_structure/site_linkage",
+        "/seed_profile/operation_structure/registration",
+        "/host_layout/operation_paths/site"
+      ],
+      "types": {}
+    }
+  },
+  "profile_policy": {
+    "meta_keys": [
+      "/catalog_id",
+      "/core_release_version",
+      "/profiles",
+      "/generated_sources"
+    ],
+    "ownership": "every_catalog_value_belongs_to_the_profile_whose_owns_pointer_is_its_longest_prefix_and_every_type_to_exactly_one_profile",
+    "dependencies": "a_profile_may_embed_kernel_types_only_(record_type_targets_are_same_profile_or_kernel);_other_profiles_are_named_by_payload_or_contract_name_never_embedded;_capsule_function_and_lifecycle_contract_lists_name_types_that_apply_only_when_their_profile_is_adopted",
+    "stability": {
+      "stable": "implemented_by_at_least_one_Operation;_breaking_change_needs_a_major_version",
+      "draft": "no_implementation_yet;_may_change_freely_with_a_patch;_promote_to_stable_with_a_minor",
+      "legacy": "kept_for_existing_users_only;_never_newly_adopted"
+    },
+    "versioning": {
+      "patch": "descriptions_draft_changes_or_clarifications_without_record_effect",
+      "minor": "additions_or_promotions_that_keep_every_valid_record_valid",
+      "major": "removals_tightenings_or_meaning_changes_to_stable_content",
+      "transition": "widen_with_a_major_bump_that_lists_the_old_major_in_previous_majors,_migrate_each_Operation_on_its_own_stream,_then_narrow_by_removing_it_once_no_Operation_declares_it",
+      "semantic_changes": "marked_by_the_author;_compat_cannot_detect_meaning",
+      "previous_majors": "ranges_with_a_listed_previous_major_remain_satisfied_(any_minor);_records_of_that_major_are_validated_with_its_schemas_from_git_history_until_P3_version_negotiation"
+    },
+    "core_release_version": "display_only;_major_1_for_this_contract_generation;_release_bump_raises_minor_for_a_profile_minor_or_major_and_patch_for_a_profile_patch;_never_used_for_adoption",
+    "pin_sources": {
+      "core_release_version": "Core_display_version_at_production",
+      "profile_version": "version_of_the_profile_owning_the_record_type",
+      "semantic_bundle.version": "semantic_bundle_version",
+      "semantic_bundle.digest": "semantic_bundle_digest",
+      "schema_rule": "pinned_fields_validate_by_pattern_not_const_so_records_survive_compatible_releases",
+      "core_digest": "release_digest_of_release/manifest.json_at_production"
+    },
+    "adoption": {
+      "path": "config/core-adoption.json",
+      "format": 2,
+      "range_syntax": "^MAJOR.MINOR",
+      "range_meaning": "same_major_and_at_least_the_minor",
+      "required_profiles": [
+        "kernel"
+      ],
+      "rule": "declare_only_profiles_and_roles_the_Operation_implements_now;_planned_adoption_stays_in_PROJECT_STATE_goals",
+      "legacy_profiles": "never_declared"
+    },
+    "profile_metadata": "each_profile_digest_also_covers_its_own_status_roles_owns_types_and_previous_majors_and_the_generated_schemas_of_its_types",
+    "compat_base": "the_last_commit_that_changed_release/manifest.json_and_is_an_ancestor_of_the_main_branch_(origin/main_else_main),_else_the_last_commit_that_changed_it;_--base_overrides"
+  },
   "unknown_field_policy": "reject",
   "unknown_major_policy": "reject",
-  "supported_combinations": [
-    {
-      "core_release": "0.25.0",
-      "capsule_contract": "2.0.0",
-      "schema_bundle": "0.25.0",
-      "semantic_bundle": "0.7.1",
-      "python_binding": "0.25.0",
-      "resource_binding_api": "0.3.0",
-      "host_binding_api": "0.3.0"
-    }
-  ],
   "limits": {
     "max_identifier_length": 96,
     "max_summary_length": 512,
@@ -83,7 +295,7 @@
   "interop_policy": {
     "foundation_operation_ids": [
       "knowledgeos",
-      "hermestrace",
+      "lemnosisland",
       "executiveoffice"
     ],
     "request_kinds": [
@@ -192,6 +404,36 @@
           "task.result"
         ]
       }
+    },
+    "bindings": {
+      "envelope": {
+        "stability": "stable",
+        "carries": "the_full_InterOpsEnvelope_record",
+        "transport": "operation_selected_authenticated_framing"
+      },
+      "compact-http": {
+        "stability": "draft",
+        "carries": "a_signed_subset_of_InterOpsEnvelope_over_owner_loopback_HTTP",
+        "authentication": "X-InterOps-Sender_and_X-InterOps-Signature_hmac-sha256_over_canonical_json_{method,route,body}_with_a_private_per_peer_credential",
+        "routes": {
+          "intake": "standard_submission_or_information_submit",
+          "query": "information_request"
+        },
+        "field_mapping": {
+          "message_id": "body.message_id",
+          "sender_operation_id": "header_X-InterOps-Sender_equal_to_body.sender_operation_id",
+          "recipient_operation_id": "optional_body_value_else_the_receiving_Operation",
+          "idempotency_key": "body.idempotency_key",
+          "purpose": "body.purpose",
+          "scope": "optional_body_value_else_the_route_action",
+          "issued_at": "body.issued_at",
+          "ttl_seconds": "optional_body_value_else_receiver_default",
+          "hop_count": "optional_body_value_at_most_1",
+          "correlation_id": "response_only_from_body.request_id_else_receiver_receipt_id",
+          "payload": "body.payload_validated_by_the_receiving_owner",
+          "unmapped": "receiver_fills_or_omits_every_other_envelope_field_and_never_trusts_body_identity_alone"
+        }
+      }
     }
   },
   "error_policy": {
@@ -216,29 +458,25 @@
   "digest_policy": {
     "algorithm": "sha256",
     "release_payload_paths": [
-      "AGENTS.md",
-      "README.md",
-      "docs",
-      "tools",
       "contracts/catalog.json",
       "contracts/source_ownership.json",
       "schemas",
-      "contracts/AGENTS.md",
-      "release/AGENTS.md",
-      "templates",
-      "ontology"
+      "ontology/common.generated.json"
     ],
     "manifest_path": "release/manifest.json",
     "manifest_excluded_from_payload": true,
     "path_order": "relative_posix_lexicographic",
     "path_encoding": "utf-8",
-    "excluded_path_parts": [".*", "__pycache__"],
+    "excluded_path_parts": [
+      ".*",
+      "__pycache__"
+    ],
     "file_bytes": "exact",
     "canonical_json": "utf-8_sorted_keys_compact_no_trailing_newline",
     "manifest_canonical_json": "utf-8_sorted_keys_indent_2_with_trailing_newline",
-    "release_digest_input": "canonical_json({core_release_version, files:[{path,sha256}]})",
+    "release_digest_input": "canonical_json({core_release_version, profiles:{name:version}, files:[{path,sha256}]})",
     "semantic_digest_input": "canonical_json(semantic_bundle_object_without_digest_field)",
-    "same_version_changed_bytes": "reject_before_manifest_write",
+    "same_version_changed_bytes": "reject_when_a_profile_digest_changes_without_a_profile_version_increase",
     "json_numbers": "finite_json_numbers_only",
     "human_target_fields": [
       "owner_operation_id",
@@ -290,7 +528,9 @@
       "recipient_operation_id",
       "message_kind",
       "idempotency_key"
-    ]
+    ],
+    "profile_digest_input": "canonical_json({pointer:value} for every catalog value the profile owns, keyed by JSON pointer)",
+    "guidance_and_tools": "outside_the_payload;_unversioned_head"
   },
   "semantic_evaluation_plan": {
     "status": "planned_for_later_measurement",
@@ -313,7 +553,7 @@
   },
   "semantic_bundle": {
     "package_id": "agentfabric.core.common",
-    "version": "0.7.1",
+    "version": "1.0.0",
     "namespace": "agentfabric.core",
     "digest_algorithm": "sha256",
     "dependencies": [],
@@ -500,7 +740,8 @@
         "definition": "Stable identity of one AgentFabric coordination domain",
         "relations": [
           "instanceOf"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.operation_identity",
@@ -511,7 +752,8 @@
         "relations": [
           "ownedBy",
           "instanceOf"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.instance_identity",
@@ -522,7 +764,8 @@
         "relations": [
           "ownedBy",
           "instanceOf"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.authenticated_principal",
@@ -532,7 +775,8 @@
         "definition": "A principal established by a trusted binding outside the message body",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.operation_manifest",
@@ -543,7 +787,8 @@
         "relations": [
           "ownedBy",
           "uses"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.semantic_term",
@@ -553,7 +798,8 @@
         "definition": "A stable term whose namespace, definition and publisher identify its meaning",
         "relations": [
           "defines"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.semantic_package_pin",
@@ -563,7 +809,8 @@
         "definition": "An exact semantic package version and immutable content digest",
         "relations": [
           "uses"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.logical_resource",
@@ -573,7 +820,8 @@
         "definition": "An owner-scoped logical resource reference that does not expose physical storage",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.evidence_availability",
@@ -583,7 +831,8 @@
         "definition": "The scoped availability state of evidence bytes or an authorized export",
         "relations": [
           "derivedFrom"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.policy_action",
@@ -593,7 +842,8 @@
         "definition": "An explicit action, resource, purpose and scope evaluated under owner policy",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.work_objective",
@@ -603,7 +853,8 @@
         "definition": "An owner-defined work objective with revisioned acceptance criteria",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.run_outcome",
@@ -613,7 +864,8 @@
         "definition": "Observed execution outcome distinct from evaluation or acceptance",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.run_evaluation",
@@ -623,7 +875,8 @@
         "definition": "Evidence-backed evaluation against explicit acceptance criteria",
         "relations": [
           "evaluates"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.semantic_assertion",
@@ -634,7 +887,8 @@
         "relations": [
           "ownedBy",
           "derivedFrom"
-        ]
+        ],
+        "profile": "experience"
       },
       {
         "id": "agentfabric.core.assertion_review",
@@ -645,7 +899,8 @@
         "relations": [
           "ownedBy",
           "evaluates"
-        ]
+        ],
+        "profile": "experience"
       },
       {
         "id": "agentfabric.core.release_pin",
@@ -656,7 +911,8 @@
         "relations": [
           "uses",
           "adoptedBy"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.capability_release",
@@ -667,7 +923,8 @@
         "relations": [
           "publishedFrom",
           "adoptedBy"
-        ]
+        ],
+        "profile": "experience"
       },
       {
         "id": "agentfabric.core.capability_adoption",
@@ -677,7 +934,8 @@
         "definition": "An explicit consumer-owned lock to one exact capability release and compatible interpretation",
         "relations": [
           "uses"
-        ]
+        ],
+        "profile": "experience"
       },
       {
         "id": "agentfabric.core.human_request",
@@ -687,7 +945,8 @@
         "definition": "An owner-persisted decision request bound to a target revision and interpretation",
         "relations": [
           "targets"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.human_response",
@@ -698,7 +957,8 @@
         "relations": [
           "respondsTo",
           "targets"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.alert_event",
@@ -708,7 +968,8 @@
         "definition": "An owner-authored alert whose display acknowledgement is not incident resolution",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "exops"
       },
       {
         "id": "agentfabric.core.artifact_reference",
@@ -719,7 +980,8 @@
         "relations": [
           "ownedBy",
           "derivedFrom"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.interop_message",
@@ -730,7 +992,8 @@
         "relations": [
           "respondsTo",
           "uses"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.health_report",
@@ -740,7 +1003,8 @@
         "definition": "A timestamped report with independent alive, ready and healthy signals",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.snapshot_freshness",
@@ -750,7 +1014,8 @@
         "definition": "Source revision, observed time, freshness and completeness for a derived read view",
         "relations": [
           "projectionOf"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.experience_candidate",
@@ -761,7 +1026,8 @@
         "relations": [
           "ownedBy",
           "derivedFrom"
-        ]
+        ],
+        "profile": "experience"
       },
       {
         "id": "agentfabric.core.graph_spec",
@@ -769,7 +1035,8 @@
         "kind": "contract",
         "owner": "Core",
         "definition": "A versioned graph definition with typed inputs and outputs, applicability, and bounded control flow",
-        "relations": []
+        "relations": [],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.graph_assignment",
@@ -777,7 +1044,8 @@
         "kind": "contract",
         "owner": "Operation",
         "definition": "An owner-admitted node binding to a logical Operation, executor, role, and capability with exact immutable pins",
-        "relations": []
+        "relations": [],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.execution_plan",
@@ -785,7 +1053,8 @@
         "kind": "contract",
         "owner": "Core",
         "definition": "A deterministic compilation of one exact graph and assignment under recorded schema, semantic, policy, compiler, and capability premises",
-        "relations": []
+        "relations": [],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.graph_checkpoint",
@@ -793,7 +1062,8 @@
         "kind": "contract",
         "owner": "Operation",
         "definition": "An owner-held graph execution checkpoint fenced by assignment generation and exact run pins",
-        "relations": []
+        "relations": [],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.execution_intent",
@@ -801,7 +1071,8 @@
         "kind": "contract",
         "owner": "Operation",
         "definition": "An owner-persisted exact effect identity, content digest, generation and fence admitted before dispatch; admission alone is not execution",
-        "relations": []
+        "relations": [],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.execution_receipt",
@@ -809,7 +1080,8 @@
         "kind": "contract",
         "owner": "Operation",
         "definition": "An exact correlated effect outcome from an owner execution or recovery adapter; an unknown result does not authorize retry and execution does not prove acceptance",
-        "relations": []
+        "relations": [],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.process_observation",
@@ -817,7 +1089,8 @@
         "kind": "contract",
         "owner": "Operation",
         "definition": "An owner-attributed observation of a locked process generation; requesting a lifecycle action is not proof of the observed process state",
-        "relations": []
+        "relations": [],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.recovery_marker",
@@ -825,7 +1098,8 @@
         "kind": "contract",
         "owner": "Operation",
         "definition": "Minimum owner effect identity, content digest, generation and fence retained until explicit reconciliation of an uncertain execution result",
-        "relations": []
+        "relations": [],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.work_spec",
@@ -836,7 +1110,8 @@
         "relations": [
           "ownedBy",
           "uses"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.work_run",
@@ -847,7 +1122,8 @@
         "relations": [
           "ownedBy",
           "continues"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.graph_segment",
@@ -857,7 +1133,8 @@
         "definition": "Immutable GraphRun lineage input references and triggering assessment or admitted steering",
         "relations": [
           "continues"
-        ]
+        ],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.completion_assessment",
@@ -868,7 +1145,8 @@
         "relations": [
           "ownedBy",
           "evaluates"
-        ]
+        ],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.remaining_work",
@@ -878,7 +1156,8 @@
         "definition": "Unsatisfied or not-run declared criteria from an exact completion assessment without expanded objectives",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.steering_directive",
@@ -890,7 +1169,8 @@
           "ownedBy",
           "targets",
           "respondsTo"
-        ]
+        ],
+        "profile": "kernel"
       },
       {
         "id": "agentfabric.core.manager_delegation",
@@ -900,7 +1180,8 @@
         "definition": "Admitted bounded Graph composition authority constrained by team Profile pins explicit assignments scope and budget",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.acceptance_criterion",
@@ -911,7 +1192,8 @@
         "relations": [
           "ownedBy",
           "evaluates"
-        ]
+        ],
+        "profile": "work"
       },
       {
         "id": "agentfabric.core.director_admission",
@@ -921,7 +1203,8 @@
         "definition": "Owner responsibility for admitting work objectives criteria delegation and major amendments without requiring a permanent agent",
         "relations": [
           "ownedBy"
-        ]
+        ],
+        "profile": "work"
       }
     ],
     "evidence_states": [
@@ -1041,14 +1324,20 @@
         "PrincipalBinding",
         "OperationManifest"
       ],
-      "extension": "none"
+      "extension": "none",
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "domain",
       "owner": "Operation",
       "authority": "owner",
       "contracts": [],
-      "extension": "Operation_owned_domain_contracts"
+      "extension": "Operation_owned_domain_contracts",
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "control_evaluation",
@@ -1069,7 +1358,10 @@
         "CompletionAssessment",
         "RemainingWork"
       ],
-      "extension": "none"
+      "extension": "none",
+      "required_by": [
+        "work"
+      ]
     },
     {
       "id": "gateway",
@@ -1079,7 +1371,11 @@
         "InterOpsEnvelope",
         "ErrorRecord"
       ],
-      "extension": "none"
+      "extension": "none",
+      "required_by": [
+        "interop",
+        "exops"
+      ]
     },
     {
       "id": "policy_authority",
@@ -1089,7 +1385,10 @@
         "PolicyDecision",
         "ResourceReference"
       ],
-      "extension": "none"
+      "extension": "none",
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "state_evidence",
@@ -1100,7 +1399,10 @@
         "EvidenceObservation",
         "ArtifactReference"
       ],
-      "extension": "none"
+      "extension": "none",
+      "required_by": [
+        "kernel"
+      ]
     },
     {
       "id": "runtime_lifecycle",
@@ -1112,7 +1414,10 @@
         "GraphRunLock",
         "GraphCheckpoint"
       ],
-      "extension": "none"
+      "extension": "none",
+      "required_by": [
+        "work"
+      ]
     },
     {
       "id": "experience_extraction",
@@ -1128,7 +1433,10 @@
         "ExperienceDeliveryReceipt",
         "ExperienceQueueMetrics"
       ],
-      "extension": "candidate_production_deduplicated_delivery_and_owner_mediated_evidence_only"
+      "extension": "candidate_production_deduplicated_delivery_and_owner_mediated_evidence_only",
+      "required_by": [
+        "experience"
+      ]
     },
     {
       "id": "human_observability",
@@ -1143,7 +1451,10 @@
         "ArtifactReference",
         "SteeringDirective"
       ],
-      "extension": "none"
+      "extension": "none",
+      "required_by": [
+        "exops"
+      ]
     }
   ],
   "generated_sources": [
@@ -1312,7 +1623,7 @@
               "operation_id": {
                 "enum": [
                   "knowledgeos",
-                  "hermestrace",
+                  "lemnosisland",
                   "executiveoffice"
                 ]
               }
@@ -1340,7 +1651,7 @@
                 "not": {
                   "enum": [
                     "knowledgeos",
-                    "hermestrace",
+                    "lemnosisland",
                     "executiveoffice"
                   ]
                 }
@@ -1354,7 +1665,7 @@
     "OperationManifest": {
       "owner": "Operation",
       "unknown_fields": "reject",
-      "description": "Public contract manifest with logical identities and exact Core pins; no physical paths or provider settings",
+      "description": "Public contract manifest with logical identities and adopted Core profile ranges; no physical paths or provider settings",
       "fields": [
         {
           "name": "fabric_id",
@@ -1395,7 +1706,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "capsule_contract_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -1429,7 +1740,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -1831,7 +2142,7 @@
     "SemanticTerm": {
       "owner": "CoreOrOperationPublisher",
       "unknown_fields": "reject",
-      "description": "A stable namespaced term with an identified publisher and exact package pin",
+      "description": "A stable namespaced term with an identified publisher and exact package pin. Core-namespace terms are checked against the recipient's local semantic bundle (semantic_bundle.recipient_requirements); the schema reserves the namespace only.",
       "fields": [
         {
           "name": "term_id",
@@ -1876,6 +2187,7 @@
           "type": "string",
           "requiredness": "required",
           "enum": [
+            "capability",
             "contract",
             "evaluation",
             "evidence",
@@ -1948,6 +2260,50 @@
           "unique_items": true,
           "items_max_length": 96
         }
+      ],
+      "constraints": [
+        {
+          "if": {
+            "properties": {
+              "namespace": {
+                "pattern": "^agentfabric\\.core(?:\\.|(?![\\s\\S]))"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "publisher_operation_id"
+              ]
+            },
+            "properties": {
+              "namespace": {
+                "const": "agentfabric.core"
+              },
+              "package_id": {
+                "const": "agentfabric.core.common"
+              }
+            }
+          },
+          "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+        },
+        {
+          "if": {
+            "properties": {
+              "package_id": {
+                "const": "agentfabric.core.common"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "namespace": {
+                "const": "agentfabric.core"
+              }
+            }
+          },
+          "x-agentfabric-error": "SEMANTIC_PROFILE_UNKNOWN"
+        }
       ]
     },
     "CoreRelease": {
@@ -1986,7 +2342,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "catalog_version",
+          "pin_source": "core_release_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2022,7 +2378,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2034,7 +2390,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "resource_binding_api_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2046,7 +2402,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "python_binding_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2058,7 +2414,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "host_binding_api_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         }
       ]
@@ -2215,7 +2571,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2251,7 +2607,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "python_binding_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2263,7 +2619,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "resource_binding_api_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2275,7 +2631,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "host_binding_api_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         }
       ],
@@ -2460,7 +2816,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2496,7 +2852,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "python_binding_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2508,7 +2864,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "resource_binding_api_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2520,7 +2876,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "host_binding_api_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         }
       ]
@@ -2601,7 +2957,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2781,7 +3137,7 @@
     "CapabilityLock": {
       "owner": "Operation",
       "unknown_fields": "reject",
-      "description": "Consumer-owned exact immutable capability and Core pins used by a run",
+      "description": "Consumer-owned exact immutable capability and the Core versions used by a run",
       "fields": [
         {
           "name": "consumer_operation_id",
@@ -2854,7 +3210,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -2894,9 +3250,9 @@
       ]
     },
     "CapabilityPromotionReceipt": {
-      "owner": "HermesTrace",
+      "owner": "LemnosIsland",
       "unknown_fields": "reject",
-      "description": "HermesTrace publication or revocation of a reviewed capability release; consumer adoption is a separate lock",
+      "description": "LemnosIsland publication or revocation of a reviewed capability release; consumer adoption is a separate lock",
       "fields": [
         {
           "name": "receipt_id",
@@ -2904,7 +3260,7 @@
           "requiredness": "required",
           "max_length": 96,
           "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-          "owner": "HermesTrace",
+          "owner": "LemnosIsland",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         },
@@ -2943,9 +3299,9 @@
           "type": "string",
           "requiredness": "required",
           "enum": [
-            "hermestrace"
+            "lemnosisland"
           ],
-          "owner": "HermesTrace",
+          "owner": "LemnosIsland",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         },
@@ -2957,7 +3313,7 @@
             "published",
             "revoked"
           ],
-          "owner": "HermesTrace",
+          "owner": "LemnosIsland",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         },
@@ -2967,7 +3323,7 @@
           "requiredness": "required",
           "max_length": 71,
           "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
-          "owner": "HermesTrace",
+          "owner": "LemnosIsland",
           "privacy": "internal",
           "term": "agentfabric.core.assertion_review"
         },
@@ -2977,7 +3333,7 @@
           "requiredness": "required",
           "max_length": 40,
           "format": "date-time",
-          "owner": "HermesTrace",
+          "owner": "LemnosIsland",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
         }
@@ -3111,7 +3467,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -3502,7 +3858,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "capsule_contract_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -3601,7 +3957,7 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.release_pin",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT"
         },
         {
@@ -5091,7 +5447,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -5669,7 +6025,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -6012,7 +6368,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -6874,11 +7230,58 @@
       "unknown_fields": "reject",
       "description": "Exact owner record revision behind a selected lifecycle observation",
       "fields": [
-        {"name": "owner_operation_id", "type": "string", "requiredness": "required", "max_length": 96, "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.operation_identity"},
-        {"name": "record_kind", "type": "string", "requiredness": "required", "enum": ["graph_checkpoint", "owner_lifecycle_event"], "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.experience_candidate"},
-        {"name": "record_id", "type": "string", "requiredness": "required", "max_length": 96, "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.artifact_reference"},
-        {"name": "source_revision", "type": "string", "requiredness": "required", "max_length": 96, "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.snapshot_freshness"},
-        {"name": "content_digest", "type": "string", "requiredness": "required", "max_length": 71, "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.artifact_reference"}
+        {
+          "name": "owner_operation_id",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.operation_identity"
+        },
+        {
+          "name": "record_kind",
+          "type": "string",
+          "requiredness": "required",
+          "enum": [
+            "graph_checkpoint",
+            "owner_lifecycle_event"
+          ],
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.experience_candidate"
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.artifact_reference"
+        },
+        {
+          "name": "source_revision",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.snapshot_freshness"
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 71,
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.artifact_reference"
+        }
       ]
     },
     "ExperienceSourceEvent": {
@@ -6886,28 +7289,183 @@
       "unknown_fields": "reject",
       "description": "Bounded owner-committed lifecycle event; it is an observation rather than a lesson",
       "fields": [
-        {"name": "owner_operation_id", "type": "string", "requiredness": "required", "max_length": 96, "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.operation_identity"},
-        {"name": "event_id", "type": "string", "requiredness": "required", "max_length": 96, "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.experience_candidate"},
-        {"name": "source_record", "type": "object", "requiredness": "required", "record_type": "ExperienceSourceReference", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.artifact_reference"},
-        {"name": "source_instance_id", "type": "string", "requiredness": "optional", "max_length": 96, "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.instance_identity"},
-        {"name": "source_run_id", "type": "string", "requiredness": "optional", "max_length": 96, "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.run_outcome"},
-        {"name": "category", "type": "string", "requiredness": "required", "enum": ["failure", "timeout", "crash_recovery", "cancellation", "human_correction", "policy_denial", "verified_unusual_success", "routine_progress"], "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.experience_candidate"},
-        {"name": "classification", "type": "string", "requiredness": "required", "enum": ["public", "internal", "confidential", "restricted"], "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.evidence_availability"},
-        {"name": "outcome_state", "type": "string", "requiredness": "required", "enum": ["completed", "failed", "timed_out", "aborted", "denied", "recovered", "unknown"], "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.run_outcome"},
-        {"name": "evaluation_state", "type": "string", "requiredness": "required", "enum": ["pass", "fail", "not_evaluated", "unknown"], "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.run_evaluation"},
-        {"name": "occurred_at", "type": "string", "requiredness": "required", "max_length": 40, "format": "date-time", "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.snapshot_freshness"},
-        {"name": "evidence_references", "type": "array", "requiredness": "required", "record_type": "ArtifactReference", "max_items": 8, "unique_items": true, "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.artifact_reference"},
-        {"name": "semantic_term_ids", "type": "array", "requiredness": "required", "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])", "items_max_length": 96, "max_items": 16, "unique_items": true, "owner": "Operation", "privacy": "internal", "term": "agentfabric.core.semantic_term"}
+        {
+          "name": "owner_operation_id",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.operation_identity"
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.experience_candidate"
+        },
+        {
+          "name": "source_record",
+          "type": "object",
+          "requiredness": "required",
+          "record_type": "ExperienceSourceReference",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.artifact_reference"
+        },
+        {
+          "name": "source_instance_id",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.instance_identity"
+        },
+        {
+          "name": "source_run_id",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.run_outcome"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "requiredness": "required",
+          "enum": [
+            "failure",
+            "timeout",
+            "crash_recovery",
+            "cancellation",
+            "human_correction",
+            "policy_denial",
+            "verified_unusual_success",
+            "routine_progress"
+          ],
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.experience_candidate"
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "requiredness": "required",
+          "enum": [
+            "public",
+            "internal",
+            "confidential",
+            "restricted"
+          ],
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.evidence_availability"
+        },
+        {
+          "name": "outcome_state",
+          "type": "string",
+          "requiredness": "required",
+          "enum": [
+            "completed",
+            "failed",
+            "timed_out",
+            "aborted",
+            "denied",
+            "recovered",
+            "unknown"
+          ],
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.run_outcome"
+        },
+        {
+          "name": "evaluation_state",
+          "type": "string",
+          "requiredness": "required",
+          "enum": [
+            "pass",
+            "fail",
+            "not_evaluated",
+            "unknown"
+          ],
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.run_evaluation"
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 40,
+          "format": "date-time",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.snapshot_freshness"
+        },
+        {
+          "name": "evidence_references",
+          "type": "array",
+          "requiredness": "required",
+          "record_type": "ArtifactReference",
+          "max_items": 8,
+          "unique_items": true,
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.artifact_reference"
+        },
+        {
+          "name": "semantic_term_ids",
+          "type": "array",
+          "requiredness": "required",
+          "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "items_max_length": 96,
+          "max_items": 16,
+          "unique_items": true,
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.semantic_term"
+        }
       ],
       "constraints": [
         {
-          "if": {"properties": {"category": {"const": "cancellation"}}, "required": ["category"]},
-          "then": {
-            "required": ["source_run_id", "source_instance_id"],
+          "if": {
             "properties": {
-              "outcome_state": {"const": "aborted"},
-              "source_record": {"properties": {"record_kind": {"const": "owner_lifecycle_event"}}},
-              "evidence_references": {"minItems": 1}
+              "category": {
+                "const": "cancellation"
+              }
+            },
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "source_run_id",
+              "source_instance_id"
+            ],
+            "properties": {
+              "outcome_state": {
+                "const": "aborted"
+              },
+              "source_record": {
+                "properties": {
+                  "record_kind": {
+                    "const": "owner_lifecycle_event"
+                  }
+                }
+              },
+              "evidence_references": {
+                "minItems": 1
+              }
             }
           }
         }
@@ -7197,12 +7755,32 @@
       ],
       "constraints": [
         {
-          "if": {"properties": {"category": {"const": "cancellation"}}, "required": ["category"]},
-          "then": {
-            "required": ["source_run_id", "source_instance_id"],
+          "if": {
             "properties": {
-              "outcome_state": {"const": "aborted"},
-              "source_record": {"properties": {"record_kind": {"const": "owner_lifecycle_event"}}}
+              "category": {
+                "const": "cancellation"
+              }
+            },
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "source_run_id",
+              "source_instance_id"
+            ],
+            "properties": {
+              "outcome_state": {
+                "const": "aborted"
+              },
+              "source_record": {
+                "properties": {
+                  "record_kind": {
+                    "const": "owner_lifecycle_event"
+                  }
+                }
+              }
             }
           }
         }
@@ -8569,7 +9147,10 @@
           "owner": "Operation",
           "privacy": "internal",
           "term": "agentfabric.core.work_spec",
-          "enum": ["team", "officer"]
+          "enum": [
+            "team",
+            "officer"
+          ]
         },
         {
           "name": "team_id",
@@ -8925,7 +9506,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -8958,12 +9539,71 @@
       ],
       "constraints": [
         {
-          "if": {"properties": {"target_kind": {"const": "team"}}, "required": ["target_kind"]},
-          "then": {"required": ["team_id", "manager_executor_id"], "not": {"required": ["officer_executor_id"]}, "properties": {"delegation_mode": {"enum": ["manager_bounded", "explicit_assignments"]}}}
+          "if": {
+            "properties": {
+              "target_kind": {
+                "const": "team"
+              }
+            },
+            "required": [
+              "target_kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "team_id",
+              "manager_executor_id"
+            ],
+            "not": {
+              "required": [
+                "officer_executor_id"
+              ]
+            },
+            "properties": {
+              "delegation_mode": {
+                "enum": [
+                  "manager_bounded",
+                  "explicit_assignments"
+                ]
+              }
+            }
+          }
         },
         {
-          "if": {"properties": {"target_kind": {"const": "officer"}}, "required": ["target_kind"]},
-          "then": {"required": ["officer_executor_id"], "not": {"anyOf": [{"required": ["team_id"]}, {"required": ["manager_executor_id"]}]}, "properties": {"delegation_mode": {"const": "officer_direct"}}}
+          "if": {
+            "properties": {
+              "target_kind": {
+                "const": "officer"
+              }
+            },
+            "required": [
+              "target_kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "officer_executor_id"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "team_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "manager_executor_id"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "delegation_mode": {
+                "const": "officer_direct"
+              }
+            }
+          }
         }
       ]
     },
@@ -9247,7 +9887,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -9562,7 +10202,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -9918,7 +10558,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -10152,7 +10792,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -10506,7 +11146,7 @@
           "requiredness": "required",
           "max_length": 32,
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-          "pin_source": "schema_bundle_version",
+          "pin_source": "profile_version",
           "pin_error": "UNSUPPORTED_CONTRACT",
           "owner": "Core",
           "privacy": "public",
@@ -10744,9 +11384,23 @@
     "tooling": {
       "directory": "tools",
       "language": "python>=3.12_standard_library_only",
+      "version_control": "git",
       "release": "tools/release.py",
+      "release_commands": [
+        "verify",
+        "generate",
+        "compat",
+        "bump",
+        "freeze"
+      ],
       "operation_seed": "tools/seed.py",
-      "operation_seed_commands": ["new", "check", "pin"],
+      "operation_seed_commands": [
+        "init",
+        "new",
+        "check",
+        "adopt",
+        "validate"
+      ],
       "project_state": "tools/project_state.py"
     },
     "operation_implementation_owner": "each_operation",
@@ -10756,63 +11410,106 @@
       "name_pattern": "^[A-Z][A-Za-z0-9]*$",
       "id_pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
       "default_id": "lowercase_operation_name",
-      "template_placeholders": "@OPERATION_ID@_@OPERATION_NAME@_@CREATED_AT@_uppercased_adoption_pin_names_and_hand_substituted_@ONTOLOGY_SOURCE@_in_optional_templates",
+      "template_placeholders": "@OPERATION_ID@_@OPERATION_NAME@_@CREATED_AT@_@KERNEL_RANGE@_and_hand_substituted_@ONTOLOGY_SOURCE@_in_optional_templates",
       "operation_files": [
-        {"path": "README.md", "template": "operation.README.md.in"},
-        {"path": "AGENTS.md", "template": "operation.AGENTS.md.in"},
-        {"path": "PROJECT_STATE.md", "template": "operation.PROJECT_STATE.md.in"},
-        {"path": "config/core-adoption.json", "template": "operation.core-adoption.json.in"}
+        {
+          "path": "README.md",
+          "template": "operation.README.md.in"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "operation.AGENTS.md.in"
+        },
+        {
+          "path": "PROJECT_STATE.md",
+          "template": "operation.PROJECT_STATE.md.in"
+        },
+        {
+          "path": "config/core-adoption.json",
+          "template": "operation.core-adoption.json.in"
+        }
       ],
       "site_files": [
-        {"path": "site.json", "template": "site.json.in"},
-        {"path": "_source/index.md", "template": "site.index.md.in"},
-        {"path": "_source/status.md", "template": "site.status.md.in"}
+        {
+          "path": "site.json"
+        },
+        {
+          "path": "_source/index.md"
+        },
+        {
+          "path": "_source/status.md"
+        }
       ],
-      "registration": {"path": "Sites/sites.json", "list": "operations"},
+      "registration": {
+        "path": "Sites/sites.json",
+        "list": "operations"
+      },
       "site_linkage": {
         "descriptor": "site.json",
         "required_values": {
           "id": "@OPERATION_ID@",
           "owner": "@OPERATION_ID@",
           "source_root": "Operations/@OPERATION_NAME@",
-          "wiki_source": {"path": "@OPERATION_ID@/_source"}
+          "wiki_source": {
+            "path": "@OPERATION_ID@/_source"
+          }
         },
         "registration_rule": "each_Operation_id_is_registered_exactly_once_and_each_registered_id_belongs_to_the_Operation_declaring_it"
       },
-      "forbidden_component_files": [".gitignore", ".gitattributes"],
+      "forbidden_component_files": [
+        ".gitignore",
+        ".gitattributes"
+      ],
       "adoption": {
         "path": "config/core-adoption.json",
-        "pins": [
-          "core_release_version",
-          "core_digest",
-          "core_manifest_sha256",
-          "schema_version",
-          "semantic_package_id",
-          "semantic_version",
-          "semantic_digest"
-        ]
+        "policy": "/profile_policy/adoption"
       },
       "optional_templates": [
         "ontology.README.md.in",
         "ontology.AGENTS.md.in"
-      ]
+      ],
+      "sites": "optional_legacy_only_when_Sites/sites.json_exists_and_the_Operation_is_registered",
+      "environment_files": [
+        {
+          "path": "AGENTS.md",
+          "template": "root.AGENTS.md.in"
+        },
+        {
+          "path": ".gitignore",
+          "template": "root.gitignore.in"
+        },
+        {
+          "path": "Makefile",
+          "template": "root.Makefile.in"
+        },
+        {
+          "path": ".gitattributes",
+          "template": "root.gitattributes.in"
+        }
+      ],
+      "environment_rule": "seed.py_init_creates_missing_environment_files_and_directories_and_never_overwrites_existing_ones"
     }
   },
   "host_layout": {
     "version": "2.2.0",
-    "provided_by": "AgentFabric_monorepo_checkout",
+    "provided_by": "seed.py_init_or_an_existing_AgentFabric_checkout",
     "core_location": "Core",
     "directories": [
-      "Host",
-      "OperationKit",
       "Operations",
-      "Runtimes",
-      "Sites",
       "States",
       "Vaults",
+      "Runtimes",
+      "Tmp",
+      "Host",
+      "OperationKit",
+      "Sites"
+    ],
+    "machine_owned_directories": [
+      "States",
+      "Vaults",
+      "Runtimes",
       "Tmp"
     ],
-    "machine_owned_directories": ["States", "Vaults", "Runtimes", "Tmp"],
     "machine_owned_contents": "never_tracked",
     "operation_paths": {
       "source": "Operations/<OperationName>",
@@ -10827,7 +11524,19 @@
       "runtime": "Runtimes/<Subsystem>-runtime",
       "state": "States/System/<Subsystem>"
     },
-    "public_path_policy": "keep_physical_paths_in_owner_trusted_configuration_only"
+    "public_path_policy": "keep_physical_paths_in_owner_trusted_configuration_only",
+    "init_directories": [
+      "Operations",
+      "States",
+      "Vaults",
+      "Runtimes",
+      "Tmp"
+    ],
+    "optional_directories": [
+      "Host",
+      "OperationKit",
+      "Sites"
+    ]
   },
   "retention_policy": {
     "version": "1.0.0",
@@ -10840,7 +11549,7 @@
     "deduplication_after_detail_eviction": "retain_minimum_receipt_and_content_digest_until_window_ends",
     "expiry_effect": "expire_unstarted_work_only_never_infer_an_executed_result",
     "unknown_retry": "deny_until_owner_reconciles",
-    "state_compatibility": "reject_unknown_state_version_or_core_pin_before_mutation"
+    "state_compatibility": "reject_unknown_state_version_or_unsatisfied_profile_range_before_mutation"
   },
   "common_ports": {
     "version": "1.1.0",
@@ -10941,7 +11650,6 @@
         "WorkRun_logical_identity",
         "Graph_segment_lineage",
         "Workflow_and_Worker",
-        "Sites_content_and_presentation",
         "optional_frontend_HTML_and_JavaScript",
         "command_and_effect_journals"
       ],
@@ -11046,14 +11754,19 @@
           "required": false,
           "authored": false,
           "access": "read_only",
-          "fields": ["source", "source_revision", "observed_at", "availability"],
+          "fields": [
+            "source",
+            "source_revision",
+            "observed_at",
+            "availability"
+          ],
           "authority": "derived_observation_never_separate_coordination_ledger"
         },
         "other_document_roles": {
           "specification": "defines_adopted_behavior_not_progress",
           "AGENTS.md": "instructions_ownership_and_verification_duties_not_progress",
-          "README_and_wiki": "human_explanation_not_coordination_authority",
-          "durable_runtime_State": "separate_domain_execution_decision_receipt_and_effect_authority"
+          "durable_runtime_State": "separate_domain_execution_decision_receipt_and_effect_authority",
+          "README": "human_explanation_not_coordination_authority"
         },
         "additional_required_ledgers": [],
         "existing_directive_roles": {
@@ -11071,26 +11784,202 @@
         "encoding": "UTF_8_LF_one_directive_per_nonempty_line_no_prose_or_blank_lines",
         "field_syntax": "space_separated_key_equals_scalar_or_double_quoted_value_unique_keys_exact_declared_fields",
         "scalar_pattern": "^[A-Za-z0-9._:/_+\\-]+$",
-        "quoted_escapes": ["double_quote", "backslash"],
+        "quoted_escapes": [
+          "double_quote",
+          "backslash"
+        ],
         "identifier_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
         "goal_identifier_pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
         "action_and_observed_pattern": "^[A-Za-z]+(?:[ -][A-Za-z0-9][A-Za-z0-9._/-]*)*$",
         "timestamp_pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
-        "header_order": ["state", "project", "status", "checkpoint"],
+        "header_order": [
+          "state",
+          "project",
+          "status",
+          "checkpoint"
+        ],
         "body_order": "goals_and_supporting_records_without_an_additional_sorting_or_grouping_requirement",
         "final_directive": "handoff",
         "directives": {
-          "state": {"required_fields": ["version"], "cardinality": "exactly_one", "values": {"version": ["1"]}},
-          "project": {"required_fields": ["id"], "cardinality": "exactly_one"},
-          "status": {"required_fields": ["value"], "cardinality": "exactly_one", "values": {"value": ["planned", "active", "blocked", "complete", "unknown"]}},
-          "checkpoint": {"required_fields": ["revision", "dirty", "updated"], "cardinality": "exactly_one", "values": {"dirty": ["true", "false", "unknown"]}},
-          "goal": {"required_fields": ["phase", "id", "state", "action"], "cardinality": "exactly_one_current_at_most_one_next_optional_bounded_history", "values": {"phase": ["current", "next", "history"], "state": ["planned", "active", "blocked", "complete", "deferred", "cancelled"]}},
-          "accept": {"required_fields": ["id", "state", "action", "evidence"], "cardinality": "zero_or_more_unique_ids", "values": {"state": ["pass", "fail", "blocked", "not_run", "unconfigured", "unknown"]}},
-          "evidence": {"required_fields": ["id", "class", "result", "source", "observed"], "cardinality": "zero_or_more_unique_ids", "values": {"class": ["static", "semantic", "runtime", "artifact", "deployment", "external_service", "device"], "result": ["pass", "fail", "blocked", "not_run", "unconfigured", "unknown"]}},
-          "blocker": {"required_fields": ["id", "state", "action", "source"], "cardinality": "zero_or_more", "values": {"state": ["open", "resolved"]}},
-          "decision": {"required_fields": ["id", "state", "action", "source"], "cardinality": "zero_or_more", "values": {"state": ["accepted", "rejected", "pending"]}},
-          "scope": {"required_fields": ["id", "state", "action"], "cardinality": "zero_or_more", "values": {"state": ["in", "out", "pending"]}},
-          "handoff": {"required_fields": ["state", "action"], "cardinality": "exactly_one", "values": {"state": ["ready", "incomplete", "blocked"]}}
+          "state": {
+            "required_fields": [
+              "version"
+            ],
+            "cardinality": "exactly_one",
+            "values": {
+              "version": [
+                "1"
+              ]
+            }
+          },
+          "project": {
+            "required_fields": [
+              "id"
+            ],
+            "cardinality": "exactly_one"
+          },
+          "status": {
+            "required_fields": [
+              "value"
+            ],
+            "cardinality": "exactly_one",
+            "values": {
+              "value": [
+                "planned",
+                "active",
+                "blocked",
+                "complete",
+                "unknown"
+              ]
+            }
+          },
+          "checkpoint": {
+            "required_fields": [
+              "revision",
+              "dirty",
+              "updated"
+            ],
+            "cardinality": "exactly_one",
+            "values": {
+              "dirty": [
+                "true",
+                "false",
+                "unknown"
+              ]
+            }
+          },
+          "goal": {
+            "required_fields": [
+              "phase",
+              "id",
+              "state",
+              "action"
+            ],
+            "cardinality": "exactly_one_current_at_most_one_next_optional_bounded_history",
+            "values": {
+              "phase": [
+                "current",
+                "next",
+                "history"
+              ],
+              "state": [
+                "planned",
+                "active",
+                "blocked",
+                "complete",
+                "deferred",
+                "cancelled"
+              ]
+            }
+          },
+          "accept": {
+            "required_fields": [
+              "id",
+              "state",
+              "action",
+              "evidence"
+            ],
+            "cardinality": "zero_or_more_unique_ids",
+            "values": {
+              "state": [
+                "pass",
+                "fail",
+                "blocked",
+                "not_run",
+                "unconfigured",
+                "unknown"
+              ]
+            }
+          },
+          "evidence": {
+            "required_fields": [
+              "id",
+              "class",
+              "result",
+              "source",
+              "observed"
+            ],
+            "cardinality": "zero_or_more_unique_ids",
+            "values": {
+              "class": [
+                "static",
+                "semantic",
+                "runtime",
+                "artifact",
+                "deployment",
+                "external_service",
+                "device"
+              ],
+              "result": [
+                "pass",
+                "fail",
+                "blocked",
+                "not_run",
+                "unconfigured",
+                "unknown"
+              ]
+            }
+          },
+          "blocker": {
+            "required_fields": [
+              "id",
+              "state",
+              "action",
+              "source"
+            ],
+            "cardinality": "zero_or_more",
+            "values": {
+              "state": [
+                "open",
+                "resolved"
+              ]
+            }
+          },
+          "decision": {
+            "required_fields": [
+              "id",
+              "state",
+              "action",
+              "source"
+            ],
+            "cardinality": "zero_or_more",
+            "values": {
+              "state": [
+                "accepted",
+                "rejected",
+                "pending"
+              ]
+            }
+          },
+          "scope": {
+            "required_fields": [
+              "id",
+              "state",
+              "action"
+            ],
+            "cardinality": "zero_or_more",
+            "values": {
+              "state": [
+                "in",
+                "out",
+                "pending"
+              ]
+            }
+          },
+          "handoff": {
+            "required_fields": [
+              "state",
+              "action"
+            ],
+            "cardinality": "exactly_one",
+            "values": {
+              "state": [
+                "ready",
+                "incomplete",
+                "blocked"
+              ]
+            }
+          }
         },
         "relationships": {
           "project_id": "declared_Operation_coordination_scope_identifier",
@@ -11108,11 +11997,12 @@
         }
       },
       "sites": {
+        "status": "legacy_frozen_existing_namespaces_only_never_newly_seeded_or_required",
         "location": "single_HTML_Sites_directory_of_the_AgentFabric_monorepo",
         "global_landing": "/",
         "global_landing_purpose": "AgentFabric_hub_links_registered_Operations",
         "operation_landing": "/<operation_id>/",
-        "mandatory_wiki": "/<operation_id>/wiki/",
+        "wiki": "/<operation_id>/wiki/",
         "wiki_audience": "beginners_and_technical_readers",
         "wiki_content": [
           "purpose",
@@ -11122,7 +12012,11 @@
           "actual_implementation_versus_planned",
           "accessible_visual_explanations"
         ],
-        "optional_pages": ["usage", "status", "console"],
+        "optional_pages": [
+          "usage",
+          "status",
+          "console"
+        ],
         "advertisement": "only_actually_implemented_pages",
         "content_and_presentation_owner": "respective_Operation",
         "canonical_presentation_source": "Sites/<operation_id>/_source",
@@ -11199,7 +12093,16 @@
       "safety": "both_previous_and_cancelled_runs_have_no_unresolved_effects_cancelled_run_has_no_pending_actions_or_active_Graph",
       "deduplication": "stable_owner_instance_WorkRun_directive_and_applied_run_revision_identity",
       "evidence": "existing_source_record_and_ArtifactReference_bind_exact_owner_committed_records_preserve_classification_and_export_availability_never_grant_access_or_authenticate_source",
-      "exclusions": ["process_death", "Worker_outage", "Activity_cancellation", "received_command_only", "outcome_unknown", "unresolved_effect", "implicit_rollback", "evaluated_completion"],
+      "exclusions": [
+        "process_death",
+        "Worker_outage",
+        "Activity_cancellation",
+        "received_command_only",
+        "outcome_unknown",
+        "unresolved_effect",
+        "implicit_rollback",
+        "evaluated_completion"
+      ],
       "evaluation": "independent_from_cancellation_never_infer_pass",
       "unknown": "retain_unknown_until_owner_reconciliation_never_emit_cancellation",
       "adoption": "explicit_new_Core_schema_digest_selection_no_automatic_live_State_pin_transition"
@@ -11248,7 +12151,7 @@
       "composition": "registered_data_only_no_generated_code",
       "parallel_topology": "deferred",
       "unpublished_owner": "Operation",
-      "promotion": "HermesTrace_review_and_consumer_adoption",
+      "promotion": "LemnosIsland_review_and_consumer_adoption",
       "explicit_pin_fallback": "deny_pause_for_revision"
     },
     "evaluation": {
@@ -11279,7 +12182,7 @@
       "primary": "owner_selected_Web_CLI_or_native_surfaces_through_ExOps",
       "ingress": "owner_selected_exposure_with_safe_local_defaults_no_silent_public_bind",
       "identity": "owner_selected_authentication_never_substitutes_current_authorization",
-      "frontend": "Operation_owned_Sites_content_mandatory_wiki_optional_usage_status_console",
+      "frontend": "Operation_selected_surfaces_using_owner_ExOps_admission",
       "web_actions": "applicable_owner_admitted_work_and_administration_controls",
       "status": "progress_pending_human_actions_and_outcomes_distinguish_received_applied_and_unknown",
       "freshness": "observed_time_and_stale_or_unavailable_runtime_health",
@@ -11370,7 +12273,6 @@
       "accepted_origins": "owner_selected_CLI_Web_native_or_authenticated_external_clients",
       "identity": "owner_selected_trusted_authentication_never_untrusted_proxy_headers_or_authorization_substitute",
       "web_boundary": "explicit_owner_bind_exposure_and_authentication_safe_local_defaults_no_silent_public_bind_automatic_mode_appropriate_Host_Origin_JSON_mutation_and_CSRF_checks_no_implicit_CORS",
-      "selected_Sites_profile": "Tailscale_Serve_on_server_to_private_tailnet_with_local_upstream_no_extra_login_or_token_framework_required_no_Funnel_or_automatic_external_activation",
       "new_work": "Director_admits_exact_WorkSpec_revision_before_WorkRun_start",
       "control": "target_existing_HumanActionRequest_or_SteeringDirective_with_exact_owner_run_action_revision_generation_and_expiry",
       "unknown_or_foreign_owner": "deny",
@@ -11400,8 +12302,7 @@
       "query": "read_only_runtime_observation_not_canonical_owner_state"
     },
     "surfaces": {
-      "web": "optional_Operation_owned_Sites_usage_status_or_console_using_owner_ExOps_admission",
-      "wiki": "mandatory_beginner_friendly_Operation_wiki_in_monorepo_Sites_via_owner_ExOps_exports",
+      "web": "optional_Operation_owned_web_surface_using_owner_ExOps_admission",
       "kanban": "GET_only_passive_owner_export;no_write_dispatch_or_approval_endpoint",
       "discord": "distinct_per_Operation_outbound_bot_attention_and_existing_admitted_Web_or_native_link_no_inbound_decision_or_request_authority",
       "staleness": "expose_observed_time_and_runtime_unavailable_separately_from_domain_progress"

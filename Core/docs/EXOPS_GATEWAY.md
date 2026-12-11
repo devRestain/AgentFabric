@@ -1,43 +1,17 @@
-# ExOps Gateway common contract
+# External Operations Gateway
 
-`contracts/catalog.json:exops_gateway_contract` is normative. ExOps is one boundary inside each Operation for direct human and authorized external-client work. It accepts Web and CLI intent, reads owner-controlled status/evidence, and supplies admitted exports to host transports. InterOps is the separate Operation-to-Operation boundary.
+This guide applies to the optional `exops` profile, especially its `gateway` role. `contracts/catalog.json:exops_gateway_contract` defines direct human and external-client ingress, owner-controlled observation and permitted outbound exports. Foreign Operation requests enter through the separate `interop` boundary. See [OPERATION_RULES.md](OPERATION_RULES.md) for common rules and role selection.
 
-```mermaid
-flowchart LR
-  U[User CLI] --> X[Operation ExOps]
-  W[Optional Operation Web surface] --> X
-  X --> P[Owner identity and policy]
-  P --> D[Director admission or HumanAction and steering]
-  D --> J[Owner command and effect journal]
-  J --> T[Scoped Temporal client]
-  T --> R[Operation Workflow and Worker]
-  J --> V[Owner status and export policy]
-  V --> K[Read only Kanban]
-  V --> N[Host Discord transport]
-```
+## Ingress and durable control
 
-## Operation interface
+Web, CLI and native clients reuse one owner admission and journal. The owner chooses clients, bind address, exposure, audience and authentication. A trusted startup actor and loopback are possible local defaults, not universal requirements. Cross-origin access requires explicit configuration, cookie/session modes require CSRF protection, and caller-supplied proxy headers are not trusted identity.
 
-An adopting Operation implements `submit_work`, `submit_human_action`, `submit_steering`, `read_work`, `export_projection`, `queue_notice`, and `record_delivery` against one owner authority. These are responsibilities, not a second wire record family. Reuse WorkSpec/WorkRun, HumanActionRequest/Response, SteeringDirective, ExecutionIntent/Receipt/RecoveryMarker, StatusSnapshot, and evidence references. A Web handler and CLI command call the same admission path. A foreign Operation request still enters the target InterOps Gateway under its requester rules.
+When exposing `work` controls, reuse WorkSpec/WorkRun, HumanAction, steering, and existing effect records rather than defining a second authority. Bind the stable action ID to the trusted actor, exact owner/work/run target, action, revision, generation and expiry. Persist the admission receipt and dispatch intent before acknowledging. Same ID and digest return the original receipt; changed digest conflicts. Outages leave accepted commands pending. Recheck current authority and target at a safe boundary and record the correlated effect receipt and owner revision on application. See [EXECUTION_MODEL.md](EXECUTION_MODEL.md) for native Work delivery.
 
-New work passes Director admission before dispatch. Commands bind a trusted actor, exact owner/work/run/action target, accepted revision, generation, expiry and stable action ID. ExOps persists the owner admission receipt and dispatch intent before acknowledging receipt. A same-ID/same-digest replay returns the prior receipt; a changed digest conflicts. Worker or Service downtime leaves an accepted command pending. Application rechecks current authority and target at a safe boundary and records a correlated effect receipt and owner revision. `received`, `accepted human decision`, and `applied` are different states. An uncertain external effect remains unresolved until the owner reconciles it.
+## Observation and notices
 
-The Operation may use a scoped Temporal Client for a fixed Workflow type, task queue and namespace. Its owner journal is not atomically committed with Temporal history. Workflow ID and Update ID preserve logical identity; Query only observes runtime state, Signal carries admitted asynchronous events, and Update returns an application result when the Operation Workflow implements it. Temporal task queue and namespace names do not prove authorization. Workflow/Worker code and domain effects stay with the Operation.
+Each export binds audience, destination, surface generation, observation time, expiry and permitted evidence references. A passive status view cannot dispatch work or accept human decisions. A disconnected stream or failed runtime query is a stale or unavailable observation, not a domain outcome.
 
-## Surface exports
+The `notify` role checks current export and route policy before recording a durable delivery intent. A changed destination or audience generation fences queued bytes. Host transport binds a distinct outbound identity per Operation and owns its credentials, connections and rate limits. Reconcile ambiguous delivery under the same notice identity rather than reposting blindly. A notification or interaction with it is not an admitted decision.
 
-Each owner explicitly selects ingress, bind address, exposure, authentication, and audience. Safe local defaults may use loopback and a trusted startup actor; they are not universal no-login or loopback requirements. Never silently bind publicly or activate Internet access. Automatically enforce Host allowlists, Origin policy, JSON-only API mutations, and mode-appropriate CSRF protection (including session/cookie modes). Cross-origin permissions require explicit owner configuration. Authentication and trusted proxy identity require a declared trust boundary and never replace current owner authorization. Caller-supplied proxy headers confer no authority. Exact action targets, expiry, revisions and replay fences still pass ExOps checks.
-
-The selected Sites host profile is straightforward: a local upstream on the server, published by Tailscale Serve to the private tailnet only. Tailscale supplies the access boundary; no extra login/token framework is mandated. Owner export/action authorization remains required. This profile does not use Funnel or automatically activate external exposure; configuration is not evidence that Serve is running.
-
-The monorepo `Sites/` HTML directory has the AgentFabric hub at `/`, each Operation landing at `/<operation_id>/`, and a mandatory beginner-friendly technical wiki at `/<operation_id>/wiki/`. Each Operation owns its content and presentation. Its wiki explains purpose, source map, inputs/processing/outputs, source/specification references, actual versus planned behavior, and accessible visuals. Usage/status/console are optional and linked only when implemented. Sites consumes owner-ExOps-authorized exports, never raw State/Vault mounts; presentation has no canonical State or effect authority. Controls, if offered, return to owner admission.
-
-Canonical wiki and presentation authoring is `Sites/<operation_id>/_source`; domain source/specifications remain with the Operation. Changes follow the root AGENTS.md Git workflow. Bounded source/spec references or approved exports supply the build; Operation builds change only that site's output, and global hub regeneration is separate. Do not automate push or merge, or add another orchestrator.
-
-Each owner export binds audience, destination, surface generation, observation time, expiry and permitted evidence references. Status, when offered, distinguishes progress, pending human actions and received/applied/unknown outcomes. Kanban is read-only and cannot dispatch Workers or approve actions. Disconnected streams and failed runtime Queries are stale/unavailable observations, not new domain outcomes. Native clients remain owner-selected.
-
-Discord delivery starts with an Operation-owned durable intent and a fresh export/route policy check. Each Operation uses one distinct outbound bot identity, privately bound by the host. Host transport owns the bot token, connection and rate-limit response; the Operation records the outcome in its existing journal/outbox. Approval-needed and resume-needed notices link to existing admitted owner Web/native controls. A successful Discord message, reaction, button, link visit, or read never applies a human decision. On ambiguous send outcomes, the owner reconciles the same notice instead of blind reposting. Destination or audience generation changes fence queued bytes.
-
-## Adoption boundary
-
-The Core contract defines responsibilities and exact release identity, not a global implementation/deployment inventory. The optional monorepo `OperationKit/` directory owns reusable ExOps/wiki implementation; no package is required to read Core. Each Operation retains policy, domain adapters, content, adoption, durable journals and export admission. Credentials, destinations, external delivery, native recovery and device behavior require owner-scoped evidence. Host-owned transport and provisioning live outside Core; installing them neither adopts a package nor establishes these guarantees.
+Core defines the boundary, not an implementation or deployment inventory. Host provisioning and reusable adapters are optional and outside Core; policy, decisions, records and evidence of delivery stay with the adopting Operation.

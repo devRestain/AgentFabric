@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:ExecutionReceipt:0.25.0",
+  "$id": "urn:agentfabric:core:schema:work:ExecutionReceipt:1.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -165,10 +165,11 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.25.0",
     "owner": "Operation",
-    "release_version": "0.25.0",
+    "profile": "work",
+    "profile_version": "1.0.0",
     "source_of_truth": "contracts/catalog.json",
+    "stability": "draft",
     "unknown_field_policy": "reject"
   }
 }

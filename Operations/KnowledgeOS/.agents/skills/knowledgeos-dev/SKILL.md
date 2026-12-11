@@ -1,6 +1,6 @@
 ---
 name: knowledgeos-dev
-description: Develop KnowledgeOS behavior in Operations/KnowledgeOS — one delivery-order capability slice end to end with spec, acceptance tests, docs/CAPABILITY_TRACE.md, the containerized make targets (image-build, test, trace-check, lock, state-check), PROJECT_STATE.md evidence kinds, the spec-review duty of every wiki update, and the pre-handoff checks. Use when changing KnowledgeOS source, specs, tests, the trace, dependencies, Ontology or its ledger, or when handing a KnowledgeOS change to the Sites wiki unit.
+description: Develop KnowledgeOS behavior in Operations/KnowledgeOS — one delivery-order capability slice end to end with spec, acceptance tests, docs/CAPABILITY_TRACE.md, the containerized make targets (image-build, test, trace-check, lock, state-check), PROJECT_STATE.md evidence kinds, and pre-handoff checks. Use when changing KnowledgeOS source, specs, tests, the trace, dependencies, Ontology or its ledger.
 ---
 
 # KnowledgeOS Development
@@ -8,7 +8,7 @@ description: Develop KnowledgeOS behavior in Operations/KnowledgeOS — one deli
 `Operations/KnowledgeOS/AGENTS.md` (and the AGENTS in `docs/`, `scripts/`,
 `Ontology/`) own the rules: spec precedence, spec-with-behavior, acceptance
 examples as tests, tool pins, the single ledger, evidence separation. The root
-`AGENTS.md` and `branch-flow` own Git; `operation-wiki` owns wiki procedure.
+`AGENTS.md` and `branch-flow` own Git.
 This skill is the procedure and grants no authority: it never installs, starts
 the Owner, deploys a plugin, touches a device or calls a real model. Those are
 owner-authorized (`knowledgeos-owner`, `knowledgeos-obsidian`).
@@ -57,11 +57,14 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
    schedules in `config/capabilities/Cn.json`, `config/roles.json` (+ `roles/`)
    and `config/jobs.json`. Resolve an implementation gap in code or test
    infrastructure, never by weakening or deleting an acceptance example.
-   `config/core-adoption.json` changes only through Core's own pin flow
-   (`Core/.agents/skills/core-release/SKILL.md`), never inside a behavior change;
-   KnowledgeOS records each re-pin as a `/decision` (pattern
-   `D_CORE_0240_SOURCE_REPIN`, source pins only, no live activation) and runs
-   the whole suite, where `tests/test_core_conformance.py` asserts the pins.
+   Declare only implemented profiles and roles in format-2
+   `config/core-adoption.json` using `^MAJOR.MINOR` ranges (see Blueprint §7).
+   Use [contract-change](../../../../../Core/.agents/skills/contract-change/SKILL.md)
+   to migrate to a new major. A compatible Core release does not require
+   re-adoption if the range remains satisfied. Verify a source adoption change
+   from the repository root with `python3 Core/tools/seed.py check KnowledgeOS`
+   and run the full Operation suite. Source adoption does not migrate State or
+   activate the live Runtime.
 3. **One public-interface test per acceptance example.** Through the ExOps API,
    role tools, job entrypoints or the CLI, on disposable Vault fixtures with
    scripted role responses for model steps (fixtures in `tests/conftest.py`:
@@ -81,36 +84,7 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
    `Core/.agents/skills/project-state/SKILL.md`, then `make state-check` after
    every write. When tasks fan out, the orchestrator owns the ledger
    (`branch-flow` step 1).
-7. **Wiki and published copies.** Any change to behavior, `PROJECT_STATE.md`, or
-   a file in `Sites/knowledgeos/site.json` `public_sources` (selected specs,
-   docs, README, `config` JSON and source files) is followed by the `Sites/knowledgeos` unit,
-   opened after this unit is merged into `dev/knowledgeos`; run it with
-   `.agents/skills/operation-wiki/SKILL.md` (`make -C Sites build|check
-   OPERATION=knowledgeos`; from `Operations/KnowledgeOS/` the same targets are
-   `make -C ../../Sites …`). KnowledgeOS-specific facts for that unit:
-   - Pages follow `Sites/knowledgeos/_source/philosophy.md`: actual inputs,
-     processing sequence, outputs, Hermes Profiles, Graph composition and
-     Temporal boundaries from current implementation evidence.
-   - The check fails when a listed capability has no page (`c1`…`c12`, each
-     with `{{acceptance:Cn}}`) or when a ledger `/goal`, `/accept`,
-     `/blocker`, `/decision` or `/evidence` ID, or the `/handoff` action, is
-     missing from the generated pages (`status` and `roadmap` render them with
-     `{{state:…}}`). A new capability, acceptance ID or ledger record therefore
-     needs its page or directive in the same Sites unit.
-   - **Spec review on every wiki update.** Writing or regenerating pages must
-     expose conflicts between `docs/CAPABILITIES.md`, the Blueprint,
-     `USER_FEATURE_SPEC.md` and `PROJECT_STATE.md`. Fix each in the
-     lower-precedence document in the same session (`docs/CAPABILITIES.md` is
-     top; the other two specs supplement it; the ledger states progress, not
-     behavior), instead of leaving a warning in the wiki or justifying new
-     behavior in a page. If the two supplements disagree and neither conflicts
-     with `docs/CAPABILITIES.md`, ask the owner. Remove Blueprint §9 open
-     questions that the implementation has answered. The Sites worktree never
-     edits the Operation: make the fix as an `Operations/KnowledgeOS` change,
-     merge it into `dev/knowledgeos`, then finish the Sites unit against the merged
-     sources.
-   - Review changed pages in a browser before handoff (`operation-wiki` step 4).
-8. **Before handoff.** `git diff --check`, `make state-check` if the ledger
+7. **Before handoff.** `git diff --check`, `make state-check` if the ledger
    changed, `make trace-check`, and `make test` (the whole suite; the traced
    suite alone omits untraced tests). Then the `branch-flow` merge steps.
 
@@ -139,7 +113,7 @@ Runtime, Hermes profiles, LaunchAgent and plugin unchanged.
 |---|---|
 | `static` | `make trace-check`, `make state-check`, `git diff --check`, spec review |
 | `runtime` | `make test` (scripted roles, fake Hermes/`launchctl`, a disposable real Temporal dev server and LangGraph); a disposable Owner exercised in a browser |
-| `artifact` | `make image-build` / `make image-id`; generated wiki output; Vault file hashes compared before and after |
+| `artifact` | `make image-build` / `make image-id`; Vault file hashes compared before and after |
 | `semantic` | A resolved contract or spec conflict |
 | `deployment` | Runtime venv install, Hermes profile install, LaunchAgent registration, plugin payload install |
 | `external_service` | Real Hermes sessions and model routes, Ollama embeddings, System One, Discord delivery |

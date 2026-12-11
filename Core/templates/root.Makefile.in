@@ -1,0 +1,6 @@
+PYTHON ?= python3
+
+.PHONY: check
+check:
+	$(PYTHON) Core/tools/release.py
+	$(PYTHON) Core/tools/seed.py check

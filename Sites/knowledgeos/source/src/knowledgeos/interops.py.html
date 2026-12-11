@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/interops.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>486d7684a77a6198208907c71d2900b978cce8897ef5c68f727043597eba4453</code></p><pre><code>&quot;&quot;&quot;References-only Experience transport to an authenticated Unix InterOps receiver.
+<p>SHA-256 <code>3360a08b16b2cc411118606cd7a0b264d92e9ab516710991035aa58a5117f9e4</code></p><pre><code>&quot;&quot;&quot;References-only Experience transport to an authenticated Unix InterOps receiver.
 
 Learning owns eligibility and durable outbox transitions. A dispatched request is never
 replayed automatically: recovery queries its original effective request digest.
@@ -12,7 +12,6 @@ replayed automatically: recovery queries its original effective request digest.
 
 from __future__ import annotations
 
-import json
 import re
 import socket
 from pathlib import Path
@@ -21,8 +20,10 @@ from typing import Any
 from operationkit.canonical import canonical, sha256
 from operationkit.interops import MAX_FRAME, Unavailable, exchange, load_secret, request_digest
 
-from .core_records import pins
+from .core_records import DIGEST_RE, SEMVER_RE, AdoptedCore, adopted_core
 from .util import iso, parse_iso
+
+EXPERIENCE_RECEIVER = &quot;lemnosisland&quot;
 
 _ID = re.compile(r&quot;[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*&quot;)
 _TIMESTAMP = re.compile(r&quot;[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})&quot;)
@@ -34,20 +35,18 @@ _REFUSED = {&quot;INVALID_PAYLOAD&quot;, &quot;DIGEST_MISMATCH&quot;, &quot;SCOP
 
 
 def _binding(owner) -&gt; tuple[Path, Path] | None:
-    endpoint = owner.setting(&quot;C9&quot;, &quot;hermestrace_socket&quot;)
-    credential = owner.setting(&quot;C9&quot;, &quot;hermestrace_credential_file&quot;)
+    endpoint = owner.setting(&quot;C9&quot;, &quot;lemnosisland_socket&quot;)
+    credential = owner.setting(&quot;C9&quot;, &quot;lemnosisland_credential_file&quot;)
     if not endpoint and not credential:
         return None
     if not isinstance(endpoint, str) or not isinstance(credential, str) \
             or not Path(endpoint).is_absolute() or not Path(credential).is_absolute():
-        raise ValueError(&quot;C9 HermesTrace requires absolute socket and credential-file paths&quot;)
+        raise ValueError(&quot;C9 LemnosIsland requires absolute socket and credential-file paths&quot;)
     return Path(endpoint), Path(credential)
 
 
 def configured(owner) -&gt; bool:
     return _binding(owner) is not None
-
-
 
 
 def status(owner) -&gt; str:
@@ -64,45 +63,10 @@ def status(owner) -&gt; str:
         return &quot;unreachable&quot;
 
 
-def _core_root(owner) -&gt; Path:
-    return owner.config.root.parents[1] / &quot;Core&quot;
-
-
-def _profile(owner) -&gt; tuple[dict, dict, dict]:
-    &quot;&quot;&quot;Bind catalog/schema metadata to the Operation&#x27;s exact selected Core release.&quot;&quot;&quot;
-    selected = pins(owner.config.root)
-    adoption = json.loads((owner.config.root / &quot;config&quot; / &quot;core-adoption.json&quot;).read_text(encoding=&quot;utf-8&quot;))
-    root = _core_root(owner)
-    manifest_path = root / &quot;release/manifest.json&quot;
-    if manifest_path.is_symlink():
-        raise ValueError(&quot;InterOps Core manifest differs from KnowledgeOS adoption&quot;)
-    manifest_bytes = manifest_path.read_bytes()
-    if &quot;sha256:&quot; + sha256(manifest_bytes) != adoption[&quot;core_manifest_sha256&quot;]:
-        raise ValueError(&quot;InterOps Core manifest differs from KnowledgeOS adoption&quot;)
-    manifest = json.loads(manifest_bytes)
-    body = {name: manifest[name] for name in (&quot;core_release_version&quot;, &quot;files&quot;)}
-    if manifest[&quot;release_digest&quot;] != &quot;sha256:&quot; + sha256(canonical(body)) \
-            or manifest[&quot;release_digest&quot;] != selected[&quot;core_digest&quot;]:
-        raise ValueError(&quot;InterOps Core manifest differs from KnowledgeOS adoption&quot;)
-    hashes = {row[&quot;path&quot;]: row[&quot;sha256&quot;] for row in manifest[&quot;files&quot;]}
-
-    def record(relative: str) -&gt; dict:
-        path = root / relative
-        data = path.read_bytes()
-        if path.is_symlink() or sha256(data) != hashes[relative]:
-            raise ValueError(&quot;InterOps Core metadata bytes differ from the selected release&quot;)
-        return json.loads(data)
-
-    catalog = record(&quot;contracts/catalog.json&quot;)
-    schema = record(&quot;schemas/ExperienceCandidate.schema.json&quot;)
-    semantic = {key: value for key, value in catalog[&quot;semantic_bundle&quot;].items() if key != &quot;digest&quot;}
-    actual = {&quot;core_version&quot;: catalog[&quot;core_release_version&quot;], &quot;core_digest&quot;: manifest[&quot;release_digest&quot;],
-              &quot;schema_version&quot;: catalog[&quot;schema_bundle_version&quot;], &quot;semantic_version&quot;: semantic[&quot;version&quot;],
-              &quot;semantic_digest&quot;: &quot;sha256:&quot; + sha256(canonical(semantic))}
-    if (actual != selected or catalog[&quot;catalog_version&quot;] != selected[&quot;core_version&quot;]
-            or semantic.get(&quot;package_id&quot;) != adoption[&quot;semantic_package_id&quot;]):
-        raise ValueError(&quot;InterOps Core catalog pins differ from KnowledgeOS adoption&quot;)
-    return selected, catalog, schema
+def _profile(owner) -&gt; tuple[AdoptedCore, dict]:
+    &quot;&quot;&quot;Read the live Core and its current ExperienceCandidate schema under adoption.&quot;&quot;&quot;
+    core = adopted_core(owner.config.root)
+    return core, core.schema(&quot;ExperienceCandidate&quot;)
 
 
 def _exportable(candidate: dict, schema: dict) -&gt; bool:
@@ -110,6 +74,11 @@ def _exportable(candidate: dict, schema: dict) -&gt; bool:
     if not isinstance(candidate, dict) or not set(candidate).issubset(schema[&quot;properties&quot;]) \
             or not set(schema[&quot;required&quot;]).issubset(candidate):
         return False
+    for field in (&quot;core_version&quot;, &quot;core_digest&quot;, &quot;semantic_version&quot;, &quot;semantic_digest&quot;):
+        value = candidate[field]
+        pattern = DIGEST_RE if field.endswith(&quot;_digest&quot;) else SEMVER_RE
+        if not isinstance(value, str) or not pattern.fullmatch(value):
+            return False
     source = candidate[&quot;source_record&quot;]
     source_schema = schema[&quot;properties&quot;][&quot;source_record&quot;]
     if not isinstance(source, dict) or set(source) != set(source_schema[&quot;properties&quot;]):
@@ -126,31 +95,32 @@ def _exportable(candidate: dict, schema: dict) -&gt; bool:
 
 def prepare(owner, entry: dict[str, Any]) -&gt; dict[str, Any]:
     &quot;&quot;&quot;Build once; caller commits this value as ``entry.interops`` before dispatch.&quot;&quot;&quot;
-    selected, catalog, schema = _profile(owner)
+    core, schema = _profile(owner)
+    selected, catalog = core.pins(&quot;interop&quot;), core.catalog
+    if not core.supports_major(&quot;experience&quot;, entry.get(&quot;experience_profile_version&quot;)):
+        raise ValueError(&quot;queued candidate has a missing or incompatible Experience profile version&quot;)
     candidate, outbox = entry[&quot;candidate&quot;], entry[&quot;outbox&quot;]
     if owner.config.operation_id != &quot;knowledgeos&quot; or not _exportable(candidate, schema):
         raise ValueError(&quot;Experience is not a references-only KnowledgeOS export&quot;)
     data = canonical(candidate)
     payload_digest = &quot;sha256:&quot; + sha256(data)
     expected = {&quot;candidate_id&quot;: candidate[&quot;candidate_id&quot;], &quot;owner_operation_id&quot;: &quot;knowledgeos&quot;,
-                &quot;recipient_operation_id&quot;: &quot;hermestrace&quot;, &quot;idempotency_key&quot;: candidate[&quot;idempotency_key&quot;],
+                &quot;recipient_operation_id&quot;: EXPERIENCE_RECEIVER, &quot;idempotency_key&quot;: candidate[&quot;idempotency_key&quot;],
                 &quot;payload_digest&quot;: payload_digest}
     if any(outbox.get(key) != value for key, value in expected.items()) \
-            or candidate[&quot;owner_operation_id&quot;] != &quot;knowledgeos&quot; \
-            or any(candidate.get(key) != selected[key] for key in
-                   (&quot;core_version&quot;, &quot;core_digest&quot;, &quot;semantic_version&quot;, &quot;semantic_digest&quot;)):
-        raise ValueError(&quot;Experience outbox identity, payload or Core pins differ&quot;)
+            or candidate[&quot;owner_operation_id&quot;] != &quot;knowledgeos&quot;:
+        raise ValueError(&quot;Experience outbox identity or payload differs&quot;)
     if len(data) &gt; catalog[&quot;limits&quot;][&quot;max_experience_candidate_bytes&quot;]:
         raise ValueError(&quot;Experience candidate exceeds the Core byte limit&quot;)
     key = sha256(candidate[&quot;idempotency_key&quot;].encode(&quot;utf-8&quot;))
     envelope = {
-        **selected, &quot;contract_version&quot;: catalog[&quot;capsule_contract_version&quot;],
+        **selected, &quot;contract_version&quot;: selected[&quot;schema_version&quot;],
         &quot;message_id&quot;: f&quot;knowledgeos.message.{key}&quot;, &quot;request_id&quot;: f&quot;knowledgeos.request.{key}&quot;,
         &quot;message_kind&quot;: &quot;standard_submission&quot;, &quot;idempotency_key&quot;: candidate[&quot;idempotency_key&quot;],
         &quot;sender_operation_id&quot;: &quot;knowledgeos&quot;, &quot;sender_principal_id&quot;: &quot;knowledgeos.local&quot;,
-        &quot;recipient_operation_id&quot;: &quot;hermestrace&quot;, &quot;purpose&quot;: &quot;experience_submission&quot;, &quot;action&quot;: &quot;submit&quot;,
-        &quot;scope&quot;: &quot;experience&quot;, &quot;resource_owner_operation_id&quot;: &quot;hermestrace&quot;, &quot;resource_kind&quot;: &quot;exchange&quot;,
-        &quot;resource_id&quot;: &quot;exchange.hermestrace.experience&quot;, &quot;payload_type&quot;: &quot;experience.candidate&quot;,
+        &quot;recipient_operation_id&quot;: EXPERIENCE_RECEIVER, &quot;purpose&quot;: &quot;experience_submission&quot;, &quot;action&quot;: &quot;submit&quot;,
+        &quot;scope&quot;: &quot;experience&quot;, &quot;resource_owner_operation_id&quot;: EXPERIENCE_RECEIVER, &quot;resource_kind&quot;: &quot;exchange&quot;,
+        &quot;resource_id&quot;: f&quot;exchange.{EXPERIENCE_RECEIVER}.experience&quot;, &quot;payload_type&quot;: &quot;experience.candidate&quot;,
         &quot;payload_reference_id&quot;: candidate[&quot;candidate_id&quot;], &quot;payload_digest&quot;: payload_digest,
         &quot;payload_size_bytes&quot;: len(data), &quot;classification&quot;: candidate[&quot;classification&quot;],
         &quot;semantic_term_ids&quot;: candidate[&quot;semantic_term_ids&quot;], &quot;issued_at&quot;: iso(owner.clock.now()),
@@ -160,15 +130,13 @@ def prepare(owner, entry: dict[str, Any]) -&gt; dict[str, Any]:
     return {&quot;envelope&quot;: envelope, &quot;request_digest&quot;: request_digest(envelope, fields)}
 
 
-
-
 def _receipt(value: Any, entry: dict) -&gt; dict | None:
     if not isinstance(value, dict) or set(value) != _RECEIPT_FIELDS \
             or value[&quot;admission_level&quot;] != &quot;owner_durable&quot; or value[&quot;disposition&quot;] not in {&quot;admitted&quot;, &quot;rejected&quot;}:
         return None
     envelope = entry[&quot;interops&quot;][&quot;envelope&quot;]
     expected = {&quot;candidate_id&quot;: envelope[&quot;payload_reference_id&quot;], &quot;owner_operation_id&quot;: &quot;knowledgeos&quot;,
-                &quot;recipient_operation_id&quot;: &quot;hermestrace&quot;, &quot;idempotency_key&quot;: envelope[&quot;idempotency_key&quot;],
+                &quot;recipient_operation_id&quot;: EXPERIENCE_RECEIVER, &quot;idempotency_key&quot;: envelope[&quot;idempotency_key&quot;],
                 &quot;payload_digest&quot;: envelope[&quot;payload_digest&quot;]}
     if any(value[key] != expected_value for key, expected_value in expected.items()):
         return None
@@ -196,6 +164,8 @@ def deliver(owner, entry: dict[str, Any]) -&gt; dict[str, Any]:
     if binding is None:
         return {**result, &quot;delivery&quot;: &quot;unknown&quot; if query_only else &quot;pending&quot;, &quot;last_error_code&quot;: &quot;UNAVAILABLE&quot;}
     candidate, envelope = entry[&quot;candidate&quot;], entry[&quot;interops&quot;][&quot;envelope&quot;]
+    if envelope.get(&quot;recipient_operation_id&quot;) != EXPERIENCE_RECEIVER or not entry.get(&quot;experience_profile_version&quot;):
+        raise ValueError(&quot;Experience request has no compatible queue binding&quot;)
     if (envelope[&quot;payload_digest&quot;] != &quot;sha256:&quot; + sha256(canonical(candidate))
             or envelope[&quot;payload_size_bytes&quot;] != len(canonical(candidate))
             or envelope[&quot;payload_reference_id&quot;] != candidate[&quot;candidate_id&quot;]
@@ -214,7 +184,7 @@ def deliver(owner, entry: dict[str, Any]) -&gt; dict[str, Any]:
         return {**result, &quot;delivery&quot;: &quot;unknown&quot; if query_only else &quot;pending&quot;, &quot;last_error_code&quot;: &quot;SCOPE_DENIED&quot;}
     try:
         response = exchange(binding[0], secret, body,
-                            timeout=float(owner.setting(&quot;C9&quot;, &quot;hermestrace_timeout_seconds&quot;, 5)))
+                            timeout=float(owner.setting(&quot;C9&quot;, &quot;lemnosisland_timeout_seconds&quot;, 5)))
         if set(response) != {&quot;ok&quot;, &quot;result&quot;}:
             return result
         if response[&quot;ok&quot;] is False:

@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:CompletionAssessment:0.25.0",
+  "$id": "urn:agentfabric:core:schema:work:CompletionAssessment:1.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Independent EvalOfficer assessment of every exact WorkSpec criterion using immutable artifacts and existing RunEvaluations",
@@ -66,7 +66,6 @@
       }
     },
     "core_version": {
-      "const": "0.25.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -76,7 +75,8 @@
         "privacy": "public",
         "requiredness": "required",
         "semantic_term": "agentfabric.core.release_pin"
-      }
+      },
+      "x-agentfabric-pin": "core_release_version"
     },
     "criteria_revision": {
       "maximum": 2147483647,
@@ -349,7 +349,6 @@
       }
     },
     "schema_version": {
-      "const": "0.25.0",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -359,10 +358,10 @@
         "privacy": "public",
         "requiredness": "required",
         "semantic_term": "agentfabric.core.release_pin"
-      }
+      },
+      "x-agentfabric-pin": "profile_version"
     },
     "semantic_digest": {
-      "const": "sha256:73fe9df29be7720d87486b2a91511f96b831c6dfa7558a38746647a70704d54e",
       "maxLength": 71,
       "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
       "type": "string",
@@ -372,10 +371,10 @@
         "privacy": "public",
         "requiredness": "required",
         "semantic_term": "agentfabric.core.semantic_package_pin"
-      }
+      },
+      "x-agentfabric-pin": "semantic_bundle.digest"
     },
     "semantic_version": {
-      "const": "0.7.1",
       "maxLength": 32,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
       "type": "string",
@@ -385,7 +384,8 @@
         "privacy": "public",
         "requiredness": "required",
         "semantic_term": "agentfabric.core.semantic_package_pin"
-      }
+      },
+      "x-agentfabric-pin": "semantic_bundle.version"
     },
     "work_id": {
       "maxLength": 96,
@@ -458,10 +458,12 @@
   "type": "object",
   "x-agentfabric-contract": {
     "catalog_id": "agentfabric.core.contract-catalog",
-    "catalog_version": "0.25.0",
+    "max_bytes": 16384,
     "owner": "Operation",
-    "release_version": "0.25.0",
+    "profile": "work",
+    "profile_version": "1.0.0",
     "source_of_truth": "contracts/catalog.json",
+    "stability": "stable",
     "unknown_field_policy": "reject"
   }
 }

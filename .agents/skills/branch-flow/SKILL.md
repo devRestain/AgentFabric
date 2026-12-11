@@ -26,8 +26,8 @@ main                                   ← owner merges each stream's PR (merge 
 │  ├─ Operations/KnowledgeOS           work branch: persistent, local
 │  │  └─ wt/Operations/KnowledgeOS/feature-1
 │  └─ Sites/knowledgeos                opened after Operations/KnowledgeOS is in the stream
-├─ dev/hermestrace                     Operations/HermesTrace · Sites/hermestrace
-└─ dev/productforge                    Operations/ProductForge · Sites/productforge (after seeding)
+├─ dev/productforge                    Operations/ProductForge · Sites/productforge (frozen)
+└─ dev/lemnosisland                    Operations/LemnosIsland (after seeding)
 ```
 
 | Stream | Unit | Work branch | May change |
@@ -42,20 +42,19 @@ main                                   ← owner merges each stream's PR (merge 
   into another. A unit merges only into its own stream. A change that needs
   another stream's change waits until that stream's PR is merged into `main`
   and step 0 has synced its own stream.
-- Lockstep exception: a `dev/structure` change whose consumers must change in
-  the same `main` merge (a Core release with every Operation's pin
-  re-adoption, `core-release`; a breaking OperationKit interface,
-  `operationkit-change`) carries those `Operations/<OperationName>` and
-  `Sites/<operation_id>` units in `dev/structure`. Start it only when every
-  affected Operation stream equals `main` and its work branches are ancestors of
-  `main`; otherwise stop and report. Those Operation streams resume after the
-  owner merges the structure PR (step 0).
+- Lockstep exception (owner-approved only): contract changes reach Operations
+  through widen, migrate, narrow transitions on each Operation's own stream
+  (`contract-change`), and OperationKit interfaces change the same way
+  (`operationkit-change`). Only when that is impossible and the owner approves
+  it, a `dev/structure` change carries the affected `Operations/<OperationName>` and
+  `Sites/<operation_id>` units. Start it only when every affected Operation
+  stream equals `main` and its work branches are ancestors of `main`;
+  otherwise stop and report. Those Operation streams resume after the owner
+  merges the structure PR (step 0).
 - Seeding a new Operation (`seed.py new`, `operation-seed` skill) runs on its
   own stream `dev/<operation_id>`, created from `main` with
-  `git branch dev/<operation_id> main` unless it exists. It is the one
-  cross-unit change: the `Operations/<OperationName>` work branch also writes
-  `Sites/<id>/`, `Sites/sites.json` and the output of the first full
-  `make -C Sites build` (hub included), committed together.
+  `git branch dev/<operation_id> main` unless it exists. It creates no Sites
+  namespace.
 - Task branch: `wt/<work branch>/<task>` (kebab-case task). Git stores refs as
   paths, so `Operations/KnowledgeOS` and `Operations/KnowledgeOS/feature-1`
   cannot coexist ("cannot lock ref … exists"). Hence the `wt/` prefix and the
@@ -69,10 +68,8 @@ main                                   ← owner merges each stream's PR (merge 
 - Within a stream, units merge in dependency order: `Core` → `OperationKit` →
   `Host` → `Sites/_shared` (`_root` anywhere) in `dev/structure`;
   `Operations/<OperationName>` → `Sites/<operation_id>` in an Operation stream.
-- Every Operation change that alters its exported sources or wiki inputs is
-  followed by its `Sites/<id>` unit in the same stream, even with no wiki task,
-  so the published output regenerates; run Sites units with the
-  `operation-wiki` skill.
+- Sites namespaces are frozen legacy: a `Sites/<operation_id>` unit runs only
+  for an owner-approved regeneration (`operation-wiki`).
 
 Run every command from the repository root checkout (`R`, the first entry of
 `git worktree list`) and address the stream checkout `SC` with `-C`. Branch
@@ -129,9 +126,8 @@ before `git -C "$SC" stash drop`.
 ## 1. Plan
 
 Map the request to streams, units and tasks. Give each task disjoint files.
-Keep files every task would touch (`PROJECT_STATE.md`, `Sites/<id>/site.json`,
-navigation, registries) for the orchestrator after integration. Wiki tasks own
-distinct `_source/*.md` pages.
+Keep files every task would touch (`PROJECT_STATE.md`, registries) for the
+orchestrator after integration.
 
 ## 2. Open the work branch
 
@@ -221,8 +217,8 @@ git -C "$R/Tmp/worktrees/$W" merge --ff-only "$D"  # the work branch now equals 
 Work branches never carry commits that their stream lacks; units merged
 earlier in the cycle lag behind later merges until the next step 0
 fast-forwards them. Then open the next unit from the updated stream (step 2).
-A stream may fail `make check` between units (for example Operation sources
-ahead of their Sites output); it stays local until step 6.
+A stream may fail `make check` between units (for example a lockstep Core
+unit ahead of its Operation units); it stays local until step 6.
 
 ## 6. Verify, push, PR — always, before the final answer (stream checkout)
 

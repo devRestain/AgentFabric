@@ -1,6 +1,8 @@
 """Operation-scoped publication must not rewrite a neighbor or the shared hub."""
+from contextlib import redirect_stderr
 import hashlib
 import http.client
+import io
 import json
 import re
 import shutil
@@ -195,19 +197,41 @@ class ScopedBuildTests(unittest.TestCase):
         self.metadata(graphs=[name])
         (self.root / "sample/_source/index.md").write_text(f"# 작은 Operation\n\n{{{{graph:{name}}}}}\n")
 
-    def full_fixture(self):
-        (self.root / "sites.json").write_text(json.dumps({"schema_version": 1, "operations": ["sample"]}))
+    def registration(self, *operations, frozen=()):
+        (self.root / "sites.json").write_text(json.dumps({
+            "schema_version": 1, "operations": list(operations), "frozen": list(frozen),
+        }))
+
+    def full_fixture(self, *, neighbor=False):
+        if neighbor:
+            self.registration("sample", "neighbor")
+            shutil.copytree(self.root / "sample/_source", self.root / "neighbor/_source")
+            shutil.copytree(self.repo / "Operations/Sample", self.repo / "Operations/Neighbor")
+            metadata = json.loads((self.root / "sample/site.json").read_text())
+            metadata.update(id="neighbor", owner="neighbor", title="Neighbor", source_root="Operations/Neighbor",
+                            wiki_source={"path": "neighbor/_source"},
+                            surfaces={"landing": "/neighbor/", "wiki": "/neighbor/wiki/"})
+            (self.root / "neighbor/site.json").write_text(json.dumps(metadata))
+        else:
+            self.registration("sample")
         files = {
             "Sites/content/site.css": "body { color: inherit; }\n",
             "Core/contracts/catalog.json": json.dumps({
-                "catalog_version": "1", "types": {"Message": {}},
+                "core_release_version": "1.0.0", "types": {"Message": {}},
+                "profiles": {"kernel": {"version": "1.0.0", "status": "required"}},
                 "semantic_bundle": {"terms": [{"id": "sample.term", "dimension": "D1"}], "relations": []},
                 "generated_sources": [
                     {"path": "schemas/<type>.schema.json"}, {"path": "ontology/common.generated.json"},
                     {"path": "contracts/source_ownership.json"},
                 ],
             }),
-            "Core/release/manifest.json": json.dumps({"core_release_version": "1", "release_digest": "sha256:sample", "files": []}),
+            "Core/release/manifest.json": json.dumps({
+                "manifest_version": 2, "core_release_version": "1.0.0", "release_digest": "sha256:sample", "files": [],
+                "profiles": {
+                    "kernel": {"version": "1.0.0", "status": "required", "digest": "sha256:kernel"},
+                    "sites": {"version": "1.1.0", "status": "legacy", "digest": "sha256:sites"},
+                },
+            }),
             "Core/tools/verify.py": "def verify(): pass\n",
             "OperationKit/src/operationkit/__init__.py": "",
             "OperationKit/src/operationkit/alpha.py": "from . import beta\n",
@@ -361,9 +385,8 @@ class ScopedBuildTests(unittest.TestCase):
     def test_hub_is_compact_dynamic_resilient_and_manifest_served(self):
         self.full_fixture()
         self.assertEqual(build_sites.main([]), 0)
-        outputs, owners, configs = build_sites.build(self.repo)
-        self.assertEqual(build_sites.check(outputs, configs), [])
-        self.assertEqual(build_sites.check_published()[0], [])
+        outputs, owners, _ = build_sites.build(self.repo)
+        self.assertEqual(build_sites.main(["--check"]), 0)
         required = {"architecture.html", "assets/arch-graph.css", "assets/arch-graph.js", "assets/arch-graph-data.js"}
         manifest = json.loads(outputs["export-manifest.json"])["files"]
         site = PublishedSite(self.root)
@@ -405,6 +428,32 @@ class ScopedBuildTests(unittest.TestCase):
         source.unlink()
         self.assertEqual(raw, build_sites.build(self.repo)[0]["assets/arch-graph-data.js"])
 
+    def test_hub_reads_manifest_v2_and_both_adoption_formats(self):
+        self.full_fixture(neighbor=True)
+        for name, record in (
+            ("Sample", {"core_release_version": "0.25.0"}),
+            ("Neighbor", {"format": 2, "kernel": "^1.0", "profiles": {
+                "interop": {"range": "^1.1", "roles": ["envelope.sender"]},
+                "exops": {"range": "^1.0", "roles": ["health"]},
+            }}),
+        ):
+            path = self.repo / f"Operations/{name}/config/core-adoption.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(record))
+        outputs = build_sites.build(self.repo)[0]
+        payload = parse_js_assignment(outputs["assets/arch-graph-data.js"].decode(), "AGENTFABRIC_ARCH_GRAPH")
+        catalog = next(node for node in payload["nodes"] if node["id"] == "core:catalog")
+        self.assertEqual(catalog["metrics"]["version"], "1.0.0")
+        self.assertEqual(catalog["detail"]["digest"], "sha256:sample")
+        self.assertNotIn("catalog_version", catalog["detail"])
+        self.assertEqual(catalog["detail"]["profiles"], {
+            "kernel": {"version": "1.0.0", "status": "required", "digest": "sha256:kernel"},
+            "sites": {"version": "1.1.0", "status": "legacy", "digest": "sha256:sites"},
+        })
+        self.assertEqual({edge["source"]: edge["label"] for edge in payload["edges"] if edge["kind"] == "adopts_core"}, {
+            "op:sample": "0.25.0", "op:neighbor": "kernel ^1.0 · exops ^1.0 · interop ^1.1",
+        })
+
     def test_hub_missing_optional_catalog_sections_adoption_and_host(self):
         self.full_fixture()
         (self.repo / "Core/contracts/catalog.json").write_text("{}")
@@ -437,6 +486,31 @@ class ScopedBuildTests(unittest.TestCase):
             with self.assertRaises(build_sites.BuildError):
                 build_sites.build(self.repo)
 
+    def test_check_uses_published_hub_after_topology_changes(self):
+        self.full_fixture()
+        self.assertEqual(build_sites.main([]), 0)
+        graph_asset = "assets/arch-graph-data.js"
+        graph_path = self.root / graph_asset
+        snapshot = rebuilt = graph_path.read_bytes()
+
+        for relative, text in (
+            ("Operations/Sample/src/new.py", "def sample(): pass\n"),
+            ("OperationKit/src/operationkit/new.py", "def shared(): pass\n"),
+            ("Core/contracts/catalog.json", '{"types": {"Message": {}, "NewMessage": {}}}'),
+        ):
+            with self.subTest(relative=relative):
+                path = self.repo / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                with patch("_hub_graph.build_hub_graph", side_effect=AssertionError("hub rebuilt during check")):
+                    self.assertEqual(build_sites.main(["--check"]), 0)
+                self.assertEqual(graph_path.read_bytes(), snapshot)
+                previous = rebuilt
+                rebuilt = build_sites.build(self.repo)[0][graph_asset]
+                self.assertNotEqual(rebuilt, previous)
+        self.assertEqual(build_sites.main([]), 0)
+        self.assertEqual(graph_path.read_bytes(), rebuilt)
+
     def test_published_graph_tamper_rejected_even_with_updated_digest(self):
         self.full_fixture()
         self.assertEqual(build_sites.main([]), 0)
@@ -444,11 +518,29 @@ class ScopedBuildTests(unittest.TestCase):
         payload = parse_js_assignment(data_path.read_text(), "AGENTFABRIC_ARCH_GRAPH")
         next(node for node in payload["nodes"] if node["id"] == "op:sample")["links"]["page"] = "sample/missing.html"
         data_path.write_text(js_assignment(payload, "AGENTFABRIC_ARCH_GRAPH"))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(build_sites.main(["--check"]), 1)
+        self.assertIn("assets/arch-graph-data.js: sha256 mismatch", stderr.getvalue())
+
         manifest_path = self.root / "export-manifest.json"
         manifest = json.loads(manifest_path.read_text())
         manifest["files"]["assets/arch-graph-data.js"]["sha256"] = hashlib.sha256(data_path.read_bytes()).hexdigest()
         manifest_path.write_text(json.dumps(manifest))
-        self.assertTrue(any("graph op:sample: unpublished target" in failure for failure in build_sites.check_published()[0]))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(build_sites.main(["--check"]), 1)
+        self.assertIn("graph op:sample: unpublished target", stderr.getvalue())
+        self.assertNotIn("sha256 mismatch", stderr.getvalue())
+
+    def test_check_requires_hub_surfaces_in_manifest(self):
+        self.full_fixture()
+        self.assertEqual(build_sites.main([]), 0)
+        manifest_path = self.root / "export-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        del manifest["files"]["index.html"]
+        manifest_path.write_text(json.dumps(manifest))
+        self.assertIn("hub: missing required published surface index.html", build_sites.check_published()[0])
 
     def test_full_build_and_check_require_in_repo_operation_source(self):
         self.full_fixture()
@@ -462,6 +554,99 @@ class ScopedBuildTests(unittest.TestCase):
         self.assertEqual(build_sites.main(["--check"]), 1)
         self.assertEqual(build_sites.main([]), 1)
 
+    def freeze_fixture(self):
+        self.full_fixture(neighbor=True)
+        self.assertEqual(build_sites.main([]), 0)
+        self.registration("sample", "neighbor", frozen=["sample"])
+
+    def test_default_build_leaves_entire_frozen_namespace_untouched_and_labels_it(self):
+        self.freeze_fixture()
+        (self.repo / "Operations/Sample/README.md").write_text("# 새 원고\n")
+        (self.repo / "Operations/Neighbor/README.md").write_text("# 이웃 갱신\n")
+        # A stale hub manifest must not prune a frozen namespace's files.
+        manifest_path = self.root / "export-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files"]["sample/index.html"] = {"owner": "sample"}
+        manifest_path.write_text(json.dumps(manifest))
+
+        def snapshot():
+            return {path: (path.read_bytes(), path.stat().st_mtime_ns)
+                    for path in (self.root / "sample").rglob("*") if path.is_file()}
+
+        before = snapshot()
+        self.assertEqual(build_sites.main([]), 0)
+        self.assertEqual(build_sites.main(["--operation", "sample"]), 0)
+        self.assertEqual(snapshot(), before)
+        self.assertIn("이웃 갱신", (self.root / "neighbor/source/README.md.html").read_text())
+        label = "레거시 자료 — 갱신 중단, 추후 조정 예정"
+        hub = (self.root / "index.html").read_text()
+        self.assertIn(label, hub.split('href="sample/index.html"')[1].split("</tr>")[0])
+        self.assertNotIn(label, hub.split('href="neighbor/index.html"')[1].split("</tr>")[0])
+
+    def test_refreeze_rebuilds_and_labels_only_selected_frozen_namespace(self):
+        self.freeze_fixture()
+        self.registration("sample", "neighbor", frozen=["sample", "neighbor"])
+        sample = self.root / "sample/index.html"
+        label = "레거시 자료 — 갱신 중단, 추후 조정 예정"
+        self.assertNotIn(label, sample.read_text())
+        untouched = {path: path.read_bytes() for path in (
+            self.root / "export-manifest.json", self.root / "index.html",
+            self.root / "neighbor/index.html", self.root / "neighbor/export-manifest.json",
+        )}
+        (self.repo / "Operations/Sample/README.md").write_text("# 범위 지정 갱신\n")
+        self.assertEqual(build_sites.main(["--refreeze", "--operation", "sample"]), 0)
+        self.assertIn(label, sample.read_text())
+        self.assertIn("범위 지정 갱신", (self.root / "sample/source/README.md.html").read_text())
+        self.assertEqual({path: path.read_bytes() for path in untouched}, untouched)
+        self.assertEqual(build_sites.main(["--check", "--operation", "sample"]), 0)
+        self.assertEqual(build_sites.load_manifest()["frozen"], ["sample", "neighbor"])
+
+    def test_refreeze_requires_one_frozen_operation(self):
+        self.freeze_fixture()
+        for args in ([], ["--operation", "neighbor"]):
+            with self.subTest(args=args):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(build_sites.main(["--refreeze", *args]), 1)
+                self.assertIn("--refreeze requires --operation <id> naming one frozen Operation", stderr.getvalue())
+
+    def test_checks_skip_only_frozen_source_freshness(self):
+        self.freeze_fixture()
+        self.assertEqual(build_sites.main([]), 0)
+        (self.repo / "Operations/Sample/README.md").unlink()
+        self.assertEqual(build_sites.main(["--check", "--operation", "sample"]), 0)
+        self.assertEqual(build_sites.main(["--check"]), 0)
+
+        (self.repo / "Operations/Neighbor/README.md").write_text("# 바뀐 이웃 원고\n")
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(build_sites.main(["--check"]), 1)
+        self.assertIn("neighbor/source/README.md.html: missing or stale", stderr.getvalue())
+        self.assertNotIn("sample/", stderr.getvalue())
+
+    def test_frozen_checks_still_verify_manifest_digest_and_links(self):
+        self.freeze_fixture()
+        page = self.root / "sample/index.html"
+        page.write_text('<a href="missing.html">Broken link</a>')
+        failures, _, _ = build_sites.check_published("sample")
+        self.assertTrue(any("sha256 mismatch" in failure for failure in failures))
+        manifest_path = self.root / "sample/export-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files"]["sample/index.html"]["sha256"] = hashlib.sha256(page.read_bytes()).hexdigest()
+        manifest_path.write_text(json.dumps(manifest))
+        failures, _, _ = build_sites.check_published("sample")
+        self.assertFalse(any("sha256 mismatch" in failure for failure in failures))
+        self.assertTrue(any("unpublished target missing.html" in failure for failure in failures))
+        manifest["version"] = 2
+        manifest_path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "invalid export manifest"):
+            build_sites.check_published("sample")
+
+    def test_frozen_id_must_be_registered(self):
+        self.registration("sample", frozen=["neighbor"])
+        with self.assertRaisesRegex(build_sites.BuildError, "frozen must contain unique registered"):
+            build_sites.build(self.repo, "sample")
+
 
 class PublishedSiteVerificationTests(unittest.TestCase):
     def test_published_site_passes_manifest_and_lint_check(self):
@@ -470,7 +655,7 @@ class PublishedSiteVerificationTests(unittest.TestCase):
         self.assertGreater(published_count, 0)
         self.assertEqual(selected, build_sites.load_manifest()["operations"])
 
-    def test_registered_operations_diagrams_match_published_svg(self):
+    def test_unfrozen_operations_diagrams_match_published_svg(self):
         sample_data = {
             "caps": [
                 {"id": "C1", "name": "Organize", "target": "Vault", "roles": "Manager", "writes": "Proposal"},
@@ -484,7 +669,10 @@ class PublishedSiteVerificationTests(unittest.TestCase):
                 {"kind": "blocker", "id": "B1", "state": "open"},
             ],
         }
-        for op in build_sites.load_manifest()["operations"]:
+        manifest = build_sites.load_manifest()
+        for op in manifest["operations"]:
+            if op in manifest["frozen"]:
+                continue
             entry = build_sites.load_entry(op)
             requested = entry["wiki"].get("diagrams", [])
             if not requested:

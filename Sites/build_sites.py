@@ -13,7 +13,7 @@ import sys
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from operationkit.arch_graph import ArchGraph, build_operation_graph, parse_js_assignment
 from operationkit.sites import PublishedSite
@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "sites.json"
 EXPORT_MANIFEST = "export-manifest.json"
+_LEGACY_LABEL = '<strong>레거시 자료 — 갱신 중단, 추후 조정 예정</strong>'
 _OP_ID = re.compile(r"[a-z][a-z0-9-]*")
 _PRIVATE_PARTS = {"state", "states", "runtime", "runtimes", "credentials", ".git"}
 
@@ -135,18 +136,23 @@ def load_manifest() -> dict:
         raise BuildError("unsupported sites.json version")
     registered = manifest.get("operations")
     if (not isinstance(registered, list)
-            or len(registered) != len(set(registered))
-            or any(not isinstance(op, str) or not _OP_ID.fullmatch(op) for op in registered)):
+            or any(not isinstance(op, str) or not _OP_ID.fullmatch(op) for op in registered)
+            or len(registered) != len(set(registered))):
         raise BuildError("registration must contain unique Operation IDs")
+    frozen = manifest.setdefault("frozen", [])
+    if (not isinstance(frozen, list)
+            or any(not isinstance(op, str) or op not in registered for op in frozen)
+            or len(frozen) != len(set(frozen))):
+        raise BuildError("frozen must contain unique registered Operation IDs")
     return manifest
 
 
-def load_entry(operation_id: str) -> dict:
+def load_entry(operation_id: str, *, frozen: bool = False) -> dict:
     entry = json.loads(bounded(ROOT, f"{operation_id}/site.json").read_text(encoding="utf-8"))
-    return validate_entry(entry, operation_id)
+    return validate_entry(entry, operation_id, frozen=frozen)
 
 
-def validate_entry(entry: dict, operation_id: str) -> dict:
+def validate_entry(entry: dict, operation_id: str, *, frozen: bool = False) -> dict:
     if entry.get("id") != operation_id:
         raise BuildError("registration and Operation metadata disagree")
     if not _OP_ID.fullmatch(operation_id) or entry.get("owner") != operation_id:
@@ -156,6 +162,8 @@ def validate_entry(entry: dict, operation_id: str) -> dict:
     source_parts = PurePosixPath(entry["source_root"]).parts
     if len(source_parts) != 2 or source_parts[0] != "Operations":
         raise BuildError(f"{operation_id}: source_root must name its owning Operation")
+    if frozen:
+        return entry  # Hub metadata only; do not load the legacy wiki's build inputs.
     if entry.get("wiki_source") != {"path": f"{operation_id}/_source"}:
         raise BuildError("canonical wiki originals must live in their Sites namespace")
     bounded(ROOT, entry["wiki_source"]["path"])
@@ -221,7 +229,7 @@ def page(title: str, body: str, prefix: str = "", *, head: str = "", scripts: st
 '''.encode("utf-8")
 
 
-def landing(entry: dict) -> bytes:
+def landing(entry: dict, *, frozen: bool) -> bytes:
     purposes = []
     for item in entry["wiki"].get("purpose_map", []):
         purposes.append(
@@ -229,9 +237,10 @@ def landing(entry: dict) -> bytes:
             f'<p>{esc(item["explanation"])}</p><p><a href="wiki/{esc(item["page"])}.html">위키에서 흐름 읽기</a> · '
             f'<a href="source/{esc(item["source"])}.html">선별된 근거 문서·코드 읽기</a></p></details>'
         )
+    legacy_notice = f'<p class="availability">{_LEGACY_LABEL}</p>\n' if frozen else ''
     body = f'''<nav class="breadcrumb" aria-label="위치"><a href="../index.html">AgentFabric</a> › <span aria-current="page">{esc(entry["title"])}</span></nav>
 <h1 translate="no">{esc(entry["title"])}</h1><p class="lead">{esc(entry["summary"])}</p>
-<p class="availability">{esc(entry["availability"])}</p>
+{legacy_notice}<p class="availability">{esc(entry["availability"])}</p>
 <p class="entry-link"><a href="wiki/index.html">{esc(entry["title"])} 기술 위키 읽기</a></p>
 <h2>하고 싶은 일에서 근거까지</h2><p>질문을 펼치면 쉬운 설명, 처리 흐름, 선별된 근거 문서·코드를 차례로 볼 수 있습니다.</p>
 <section class="purpose-map" aria-label="목적과 근거 연결">{"".join(purposes)}</section>
@@ -240,7 +249,13 @@ def landing(entry: dict) -> bytes:
     return page(f"{entry['title']} · AgentFabric", body, "../")
 
 
-def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, bytes], dict[str, str], list[WikiConfig]]:
+def operation_exports(operation: str) -> dict[str, dict]:
+    return json.loads(bounded(ROOT, f"{operation}/{EXPORT_MANIFEST}").read_bytes())["files"]
+
+
+def build(
+    repo_root: Path, operation: str | None = None, *, refreeze: bool = False, for_check: bool = False,
+) -> tuple[dict[str, bytes], dict[str, str], list[WikiConfig]]:
     manifest = load_manifest()
     outputs: dict[str, bytes] = {}
     owners: dict[str, str] = {}
@@ -255,18 +270,30 @@ def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, byte
     registered = manifest["operations"]
     if operation is not None and operation not in registered:
         raise BuildError(f"Operation is not registered: {operation}")
+    frozen = set(manifest["frozen"])
+    if refreeze and operation not in frozen:
+        raise BuildError("--refreeze requires --operation <id> naming one frozen Operation")
+    retained = frozen - {operation} if refreeze else frozen
+    include_hub = operation is None and not for_check
     selected = [operation] if operation else registered
     rows = []
     entries = []
     for operation_id in selected:
-        entry = load_entry(operation_id)
-        entries.append(entry)
-        rows.append(f'<tr><th scope="row"><a href="{operation_id}/index.html" translate="no">{esc(entry["title"])}</a></th>'
-                    f'<td>{esc(entry["summary"])}</td><td><a href="{operation_id}/wiki/index.html">기술 위키</a></td></tr>')
+        keep_published = operation_id in retained
+        if keep_published and not include_hub:
+            continue
+        entry = load_entry(operation_id, frozen=keep_published)
+        if include_hub:
+            entries.append(entry)
+            label = '<br>' + _LEGACY_LABEL if operation_id in frozen else ''
+            rows.append(f'<tr><th scope="row"><a href="{operation_id}/index.html" translate="no">{esc(entry["title"])}</a></th>'
+                        f'<td>{esc(entry["summary"])}{label}</td><td><a href="{operation_id}/wiki/index.html">기술 위키</a></td></tr>')
+        if keep_published:
+            continue
         config = configuration(entry, repo_root)
         configs.append(config)
         base = config.operation_id
-        add(f"{base}/index.html", landing(entry), base)
+        add(f"{base}/index.html", landing(entry, frozen=base in frozen), base)
         for relative, content in build_wiki(config).items():
             add(f"{base}/wiki/{relative}", content, base)
         for relative, content in export_sources(config).items():
@@ -274,10 +301,12 @@ def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, byte
         published = {relative: {"owner": owner, "sha256": hashlib.sha256(outputs[relative]).hexdigest()}
                      for relative, owner in sorted(owners.items()) if owner == base}
         outputs[f"{base}/{EXPORT_MANIFEST}"] = (json.dumps({"version": 1, "files": published}, ensure_ascii=False, indent=2) + "\n").encode()
-    if operation is not None:
+    if for_check:
+        return outputs, owners, configs  # Published links and assets were already checked.
+    if not include_hub:
         _admit_graph_outputs(outputs)
         return outputs, owners, configs
-    # Lazy import is deliberate: scoped publication never even imports the hub collector.
+    # Only a full build consults live topology for the published hub.
     from _hub_graph import build_hub_graph
     graph = build_hub_graph(repo_root, manifest, entries)
     architecture = '''<nav class="breadcrumb" aria-label="위치"><a href="index.html">AgentFabric</a> › <span aria-current="page">구조 지도</span></nav>
@@ -296,7 +325,7 @@ def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, byte
 <p class="lead">AgentFabric은 각자의 목적과 권한을 가진 Operation이 함께 일하는 환경입니다. 여기서는 실행 버튼 대신, 목적에서 실제 구현까지 이어지는 길을 읽습니다.</p>
 <p class="entry-link"><a href="architecture.html">전체 구조 지도와 코드 의존 관계 읽기</a></p>
 <h2>Operation을 고르세요</h2><div class="table-wrap"><table class="operation-index"><thead><tr><th>Operation</th><th>무엇을 하나요</th><th>처음 읽을 곳</th></tr></thead><tbody>''' + "".join(rows) + '''</tbody></table></div>
-<h2>같은 사이트, 다른 소유자</h2><p>각 Operation은 자신의 설명과 공개 근거를 책임집니다. 기술 위키는 모두 제공하고, 사용 화면·상태 화면·콘솔은 실제 구현과 연결이 있을 때만 추가합니다.</p>
+<h2>같은 사이트, 다른 소유자</h2><p>이곳은 기존 게시물을 보존하는 레거시 사이트입니다. 동결된 위키는 게시 시점의 자료이며, Operation에 위키 유지 의무는 없습니다.</p>
 <p>페이지의 “구현됨”은 코드의 범위를 뜻합니다. 실행 중·전달 성공·검토 완료는 각 Operation의 별도 근거가 있어야 합니다. 이 사이트는 비공개 tailnet 열람을 위한 정적 문서이며, 인터넷 공개나 서비스 기동을 자동으로 설정하지 않습니다.</p>'''
     add("index.html", page("AgentFabric · 목적에서 구현까지", body), "agentfabric")
     add("assets/wiki.css", (ASSETS / "wiki.css").read_bytes(), "agentfabric")
@@ -304,7 +333,7 @@ def build(repo_root: Path, operation: str | None = None) -> tuple[dict[str, byte
     published = {relative: {"owner": owner, "sha256": hashlib.sha256(outputs[relative]).hexdigest()}
                  for relative, owner in sorted(owners.items()) if owner == "agentfabric"}
     outputs[EXPORT_MANIFEST] = (json.dumps({"version": 1, "operations": registered, "files": published}, ensure_ascii=False, indent=2) + "\n").encode()
-    _admit_graph_outputs(outputs)
+    _admit_graph_outputs(outputs, {path for op in retained for path in operation_exports(op)})
     return outputs, owners, configs
 
 
@@ -335,7 +364,7 @@ def _inspect_asset(relative: str, content: bytes, parsed: dict[str, Parsed], gra
     return failures
 
 
-def _validate_graph_links(graphs: dict, parsed: dict[str, Parsed], available: set[str] | dict[str, bytes]) -> list[str]:
+def _validate_graph_links(graphs: dict, parsed: dict[str, Parsed], available: set[str] | dict[str, bytes | None]) -> list[str]:
     failures = []
     for relative, records in graphs.items():
         # Payload URLs are page-relative, NEVER relative to the assets directory.
@@ -350,8 +379,10 @@ def _validate_graph_links(graphs: dict, parsed: dict[str, Parsed], available: se
                         continue
                     if anchor:
                         if target not in parsed:
-                            content = available[target] if isinstance(available, dict) else bounded(ROOT, target).read_bytes()
                             if target.endswith(".html"):
+                                content = available.get(target) if isinstance(available, dict) else None
+                                if content is None:
+                                    content = bounded(ROOT, target).read_bytes()
                                 parser = Parsed()
                                 parser.feed(content.decode("utf-8"))
                                 parsed[target] = parser
@@ -360,18 +391,19 @@ def _validate_graph_links(graphs: dict, parsed: dict[str, Parsed], available: se
     return failures
 
 
-def _admit_graph_outputs(outputs: dict[str, bytes]) -> None:
+def _admit_graph_outputs(outputs: dict[str, bytes], retained: Iterable[str] = ()) -> None:
     graphs = {}
     failures = []
     for relative, content in outputs.items():
         if relative.endswith("/arch-graph-data.js"):
             failures.extend(_inspect_asset(relative, content, {}, graphs))
-    failures.extend(_validate_graph_links(graphs, {}, outputs))
+    available = dict.fromkeys(retained) | outputs
+    failures.extend(_validate_graph_links(graphs, {}, available))
     if failures:
         raise BuildError("\n".join(failures))
 
 
-def _validate_html_documents(parsed: dict[str, Parsed], available: set[str] | dict[str, bytes], graphs: dict | None = None) -> list[str]:
+def _validate_html_documents(parsed: dict[str, Parsed], available: set[str] | dict[str, bytes | None], graphs: dict | None = None) -> list[str]:
     failures = _validate_graph_links(graphs or {}, parsed, available)
     for relative, parser in parsed.items():
         failures.extend(f"{relative}: {v}" for v in parser.violations)
@@ -411,10 +443,13 @@ def check_published(operation: str | None = None) -> tuple[list[str], int, list[
     expected: dict[str, dict] = {}
     if operation is None:
         expected.update(root_manifest["files"])
+        for required_page in ("index.html", "architecture.html"):
+            if required_page not in expected:
+                failures.append(f"hub: missing required published surface {required_page}")
     for op in selected:
-        load_entry(op)
-        op_manifest = json.loads(bounded(ROOT, f"{op}/{EXPORT_MANIFEST}").read_bytes())
-        files = op_manifest["files"]
+        if op not in manifest["frozen"]:
+            load_entry(op)
+        files = operation_exports(op)
         for required_page in (f"{op}/index.html", f"{op}/wiki/index.html"):
             if required_page not in files:
                 failures.append(f"{op}: missing required published surface {required_page}")
@@ -438,22 +473,16 @@ def check_published(operation: str | None = None) -> tuple[list[str], int, list[
 
 
 def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
+    """Compare unfrozen output and run source-dependent adapter checks."""
     failures = []
     parsed: dict[str, Parsed] = {}
-    graphs = {}
-    available = dict(outputs)
-    root_manifest = ROOT / EXPORT_MANIFEST
-    if EXPORT_MANIFEST not in outputs and root_manifest.is_file():
-        for relative in json.loads(root_manifest.read_text())["files"]:
-            path = bounded(ROOT, relative)
-            if path.is_file():
-                available.setdefault(relative, path.read_bytes())
+    parse_pages = any(config.extension is not None for config in configs)
     for relative, content in outputs.items():
         path = bounded(ROOT, relative)
         if not path.is_file() or path.read_bytes() != content:
             failures.append(f"{relative}: missing or stale (run make build)")
-        failures.extend(_inspect_asset(relative, content, parsed, graphs))
-    failures.extend(_validate_html_documents(parsed, available, graphs))
+        if parse_pages and relative.endswith(".html"):
+            _inspect_asset(relative, content, parsed)
     for config in configs:
         if config.extension is None:
             continue
@@ -474,24 +503,31 @@ def check(outputs: dict[str, bytes], configs: list[WikiConfig]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--operation", help="build/check only this Operation namespace")
-    parser.add_argument("--check", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--refreeze", action="store_true", help="regenerate one frozen --operation (one-time owner approval required)")
     args = parser.parse_args(argv)
     repo_root = REPO_ROOT.resolve()
     try:
         if args.check:
             failures, published_count, selected = check_published(args.operation)
             if not failures:
-                outputs, _, configs = build(repo_root, args.operation)
+                outputs, _, configs = build(repo_root, args.operation, for_check=True)
                 failures.extend(check(outputs, configs))
             if failures:
                 print("\n".join(failures), file=sys.stderr)
                 return 1
             print(
                 f"sites-check: {len(selected)} Operations, {published_count} published files; "
-                f"manifests, SHA-256, links, local assets and source freshness verified for {', '.join(selected)}"
+                "manifests, SHA-256, links and local assets verified; "
+                f"source freshness verified for {len(configs)} unfrozen Operations"
             )
             return 0
-        outputs, owners, configs = build(repo_root, args.operation)
+        outputs, owners, configs = build(repo_root, args.operation, refreeze=args.refreeze)
+        if not outputs:
+            print(f"sites: {args.operation} is frozen; published files left unchanged")
+            return 0
+        frozen = set(load_manifest()["frozen"])
         manifests = [relative for relative in outputs if relative.endswith(EXPORT_MANIFEST)]
         for relative_manifest in manifests:
             old = bounded(ROOT, relative_manifest)
@@ -501,6 +537,8 @@ def main(argv: list[str] | None = None) -> int:
                     expected_owner = relative_manifest.split("/")[0] if "/" in relative_manifest else "agentfabric"
                     if expected_owner != "agentfabric" and not relative.startswith(expected_owner + "/"):
                         raise BuildError("prior manifest crosses an Operation namespace")
+                    if relative_manifest == EXPORT_MANIFEST and frozen.intersection(PurePosixPath(relative).parts[:1]):
+                        continue  # Only an Operation's own manifest may prune its frozen files.
                     bounded(ROOT, relative).unlink(missing_ok=True)
         for relative, content in sorted(outputs.items(), key=lambda item: item[0].endswith(EXPORT_MANIFEST)):
             path = bounded(ROOT, relative)

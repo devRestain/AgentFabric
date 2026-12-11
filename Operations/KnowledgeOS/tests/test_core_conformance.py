@@ -1,5 +1,5 @@
-"""AgentFabric Core conformance (Blueprint §7): exact adoption pins, and records produced
-through the ExOps API validated against the pinned ``Core/schemas``."""
+"""AgentFabric Core conformance (Blueprint §7): profile ranges and ExOps records
+validated against the live ``Core/schemas``."""
 
 from __future__ import annotations
 
@@ -11,12 +11,14 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
-from conftest import conforming_note, core_root, core_validate, enhance_scripts, evaluator_script
+from conftest import (
+    conforming_note, core_root, core_validate, enhance_scripts, evaluator_script, next_minor, update_core_catalog,
+)
 from operationkit.canonical import canonical
 
 import knowledgeos
 from knowledgeos.config import ROOT
-from knowledgeos.core_records import pins
+from knowledgeos.core_records import AdoptionError, pins
 
 IDEA = "40_Knowledge/Ideas/Tools shape thinking.md"
 RELATED = "40_Knowledge/Notes/Related.md"
@@ -69,36 +71,67 @@ def notes(vault):
     return vault
 
 
-def test_CORE_1_adoption_pins_match_the_core_release():
+def test_CORE_1_adoption_ranges_and_pins_match_the_live_release():
     root = core_root()
-    manifest_bytes = (root / "release" / "manifest.json").read_bytes()
-    manifest = json.loads(manifest_bytes)
-    catalog = json.loads((root / "contracts" / "catalog.json").read_text(encoding="utf-8"))
-    ontology = json.loads((root / "ontology" / "common.generated.json").read_text(encoding="utf-8"))
-    adoption = json.loads((ROOT / "config" / "core-adoption.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root / "release/manifest.json").read_bytes())
+    catalog = json.loads((root / "contracts/catalog.json").read_bytes())
+    ontology = json.loads((root / "ontology/common.generated.json").read_bytes())
+    adoption = json.loads((ROOT / "config/core-adoption.json").read_bytes())
+    assert adoption == {
+        "format": 2, "kernel": "^1.0", "profiles": {
+            "exops": {"range": "^1.0", "roles": ["gateway", "health", "notify"]},
+            "experience": {"range": "^1.0", "roles": ["producer"]},
+            "interop": {"range": "^1.0", "roles": ["compact-http.receiver", "envelope.sender"]},
+            "work": {"range": "^1.0"},
+        },
+    }
     selected = pins()
+    assert manifest["manifest_version"] == 2
+    assert selected == {"core_version": catalog["core_release_version"], "core_digest": manifest["release_digest"],
+                        "schema_version": catalog["profiles"]["work"]["version"],
+                        "semantic_version": ontology["version"], "semantic_digest": core_digest(ontology)}
+    assert manifest["release_digest"] == core_digest({
+        "core_release_version": manifest["core_release_version"], "files": manifest["files"],
+        "profiles": {name: profile["version"] for name, profile in manifest["profiles"].items()},
+    })
 
-    assert (
-        selected["core_version"]
-        == manifest["core_release_version"]
-        == catalog["core_release_version"]
-        == catalog["catalog_version"]
-    )
-    assert selected["core_digest"] == manifest["release_digest"]
-    assert manifest["release_digest"] == core_digest(
-        {"core_release_version": manifest["core_release_version"], "files": manifest["files"]})
-    assert selected["schema_version"] == catalog["schema_bundle_version"]
-    assert selected["semantic_version"] == ontology["version"] == catalog["semantic_bundle"]["version"]
-    assert selected["semantic_digest"] == core_digest(ontology)
-    assert any(combination["core_release"] == selected["core_version"]
-               and combination["schema_bundle"] == selected["schema_version"]
-               and combination["semantic_bundle"] == selected["semantic_version"]
-               for combination in catalog["supported_combinations"])
-    work_spec = json.loads((root / "schemas" / "WorkSpec.schema.json").read_text(encoding="utf-8"))["properties"]
-    for key in ("core_version", "schema_version", "semantic_version", "semantic_digest"):
-        assert work_spec[key]["const"] == selected[key]
-    assert adoption["core_manifest_sha256"] == "sha256:" + hashlib.sha256(manifest_bytes).hexdigest()
-    assert adoption["semantic_package_id"] == ontology["package_id"] == catalog["semantic_bundle"]["package_id"]
+
+def test_CORE_1_compatible_live_update_refreshes_pins_without_readoption(core_checkout):
+    old_pins = pins(core_checkout)
+    root = core_checkout.parents[1] / "Core"
+    catalog = json.loads((root / "contracts/catalog.json").read_bytes())
+    new_release = next_minor(catalog["core_release_version"])
+    new_work = next_minor(catalog["profiles"]["work"]["version"])
+    new_interop = next_minor(catalog["profiles"]["interop"]["version"])
+    new_semantic = next_minor(catalog["semantic_bundle"]["version"])
+    catalog["core_release_version"] = new_release
+    catalog["profiles"]["work"]["version"] = new_work
+    catalog["profiles"]["interop"]["version"] = new_interop
+    catalog["semantic_bundle"]["version"] = new_semantic
+    manifest = update_core_catalog(root, catalog)
+    selected = pins(core_checkout)
+    assert selected == {
+        "core_version": new_release, "core_digest": manifest["release_digest"], "schema_version": new_work,
+        "semantic_version": new_semantic, "semantic_digest": core_digest(catalog["semantic_bundle"]),
+    }
+    assert old_pins["core_digest"] != selected["core_digest"]
+    assert pins(core_checkout, profile="interop") == {**selected, "schema_version": new_interop}
+
+
+@pytest.mark.parametrize("bump", ["minor", "major"])
+def test_CORE_1_unsatisfied_adoption_fails_closed_after_a_cached_read(core_checkout, make_kos, bump):
+    kos = make_kos(root=core_checkout)
+    assert kos.get("/api/health")[1]["ready"]
+    major, minor, _ = map(int, pins(core_checkout, profile="experience")["schema_version"].split("."))
+    path = core_checkout / "config/core-adoption.json"
+    data = json.loads(path.read_bytes())
+    data["profiles"]["experience"]["range"] = f"^{major}.{minor + 1}" if bump == "minor" else f"^{major + 1}.0"
+    path.write_bytes(canonical(data))
+    with pytest.raises(AdoptionError, match="experience.*not satisfied"):
+        pins(core_checkout)
+    status, health = kos.get("/api/health")
+    assert status == 200 and not health["ready"] and not health["healthy"]
+    assert health["blockers"] == ["core_adoption_invalid"]
 
 
 def test_CORE_2_health_is_a_core_health_report(kos):

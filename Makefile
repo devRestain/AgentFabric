@@ -6,12 +6,13 @@ export PYTHONDONTWRITEBYTECODE = 1
 # Host-only checks (Python 3.12+, no Docker). Operation suites run from their own directories.
 check: core operations operationkit host sites
 
-# Core release manifest and the seed/release/ledger tools.
+# Core contract identity, generated files, profile compatibility and the Core tools.
 core:
 	$(PYTHON) Core/tools/release.py
+	$(PYTHON) Core/tools/release.py compat
 	$(PYTHON) -m unittest discover -s Core/tools
 
-# Seeded structure, Core pins and PROJECT_STATE ledgers of every Operation.
+# Seeded structure, Core profile adoption and PROJECT_STATE ledgers of every Operation.
 operations:
 	$(PYTHON) Core/tools/seed.py check
 

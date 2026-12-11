@@ -2,8 +2,6 @@
 
 This is the user-designated top-level behavior and acceptance specification. [USER_FEATURE_SPEC.md](../USER_FEATURE_SPEC.md) supplies intent, and the [Blueprint](../OBSIDIAN_VAULT_BLUEPRINT.md) supplies system constraints, surfaces, execution organization, data model and effect rules; they supplement this contract without weakening its acceptance coverage or changing Core contracts or schemas. Conflicts are corrected together under Blueprint §0. Every acceptance example is an executable test through a public interface. Model steps use scripted role responses, except in the real-environment smokes.
 
-The mandatory beginner-readable technical wiki is owned by KnowledgeOS and authored only in `Sites/knowledgeos/_source/`, with generated presentation at `/knowledgeos/wiki/`. Its purpose-to-code explanations and generated acceptance/state references supplement this specification without replacing it or creating a second state ledger. Sites publishes only explicit source/document copies through ExOps; optional usage/status/console surfaces do not become universal Operation requirements.
-
 ## Obsidian customization
 
 The user freely installs, removes, updates, enables and configures themes, CSS snippets and community plugins on Mac, iPhone and iPad without KnowledgeOS approval, registration or an allowlist. Plugin lists and appearance settings below describe supplied defaults, not permitted choices. Removing a plugin may remove its UI feature, but does not invalidate the Vault or admit additional KnowledgeOS effects.
@@ -362,8 +360,8 @@ Acceptance:
   - User rejection of results it rated satisfied, for the EvalOfficer.
   - Successful admissions and clarification failures, for the Director.
 - **Team level**: TeamReview (C4, ENH-7) records teammate performance and proposals in TeamReview, role feedback and the console. Each proposal also creates a local `ExperienceSourceEvent` with `category=routine_progress` and `evaluation_state=not_evaluated` for the proposal, regardless of the Work's assessment.
-- **Local-only proposals**: ordinary TeamReview proposals do not create an `ExperienceCandidate` or outbox item and are not sent to HermesTrace. Local observations are bounded and expire under C9 retention; they are not a permanent promotion queue.
-- **Fabric level**: actual eligible events create an `ExperienceSourceEvent` and an `ExperienceCandidate` for delivery to HermesTrace through InterOps. The Owner uses the existing Core categories and the event's evidence, not the presence of a suggestion or a successful Work, to establish eligibility. Signals include:
+- **Local-only proposals**: ordinary TeamReview proposals do not create an `ExperienceCandidate` or outbox item and are not sent to LemnosIsland. Local observations are bounded and expire under C9 retention; they are not a permanent promotion queue.
+- **Fabric level**: for an eligible event, the Owner commits an `ExperienceSourceEvent` before extracting an `ExperienceCandidate` for delivery as an InterOps envelope to the planned receiver, LemnosIsland (`lemnosisland`). The Owner uses the Core categories and the event's evidence, not the presence of a suggestion or a successful Work, to establish eligibility. Signals include:
   - A Work that ended unmet, failed or unknown.
   - A proposal that was rejected or partially applied.
   - An undo.
@@ -371,14 +369,17 @@ Acceptance:
   - A privacy refusal.
   These signals must evidence the applicable Core category: `failure`, `timeout`, `crash_recovery`, `cancellation`, `human_correction`, `policy_denial` or `verified_unusual_success`. An unknown outcome alone is not proof of failure, and an unevaluated proposal is not a verified success.
 - **Later events**: a real user correction or other eligible event creates its own evidenced event and Candidate. It does not automatically promote an earlier proposal; no future promotion or export of that proposal is promised.
-- **Payloads and retention**: SourceEvents and Candidates carry references, categories and digests, never note text. Local observations and the outbox are bounded. If HermesTrace is unavailable, eligible candidates wait and expire under Core retention without blocking KnowledgeOS. Neither local observations nor Candidates widen source-note disclosure policy.
-- **Adoption** of a HermesTrace-promoted capability is an explicit, pinned change to KnowledgeOS configuration; Core contracts and schemas remain unchanged.
+- **Payloads and retention**: SourceEvents and Candidates carry references, categories and digests, never note text. Local observations and the outbox are bounded. If LemnosIsland is unavailable, eligible candidates wait and expire under Core retention without blocking KnowledgeOS. Neither local observations nor Candidates widen source-note disclosure policy.
+- **Queue compatibility**: before a pending candidate is sent, its recorded Experience profile version must name a supported major. Missing or incompatible versions cause a one-time local rejection with `UNSUPPORTED_CONTRACT`, without a send. If an earlier admission is already unknown and the queue record lacks the pin required to query it, record the same error once without querying or changing the unknown outcome. Retention still applies.
+- **Receiver binding**: in private `owner.json` under `settings.C9`, set `lemnosisland_socket` and `lemnosisland_credential_file` to absolute paths when the receiver is available. `lemnosisland_timeout_seconds` defaults to 5 seconds. Leave both paths unset for an unconfigured receiver.
+- **Adoption**: delivery is not promotion or adoption. LemnosIsland owns Experience admission, review and promotion. Adopting a promoted capability remains an explicit change to KnowledgeOS configuration that pins the capability's version and digest, not a change to Core contracts or schemas.
 
 Acceptance:
 
 - **LRN-1** Given a rejected curation proposal, then the next `classifier` invocation's `feedback` includes it, and an Experience candidate exists without note text.
 - **LRN-2** Given a `classifier` skill update, then other role profiles' skills are unchanged.
-- **LRN-3** Given HermesTrace is unreachable, then user capabilities are unaffected and the candidate stays pending.
+- **LRN-3** Given LemnosIsland is unreachable, then user capabilities are unaffected and the candidate stays pending.
+- **LRN-4** Given a pending candidate with a missing or incompatible Experience profile version, then it is marked rejected with `UNSUPPORTED_CONTRACT` once and never sent; an unknown admission with a missing version is marked once with the same code, stays unknown and is not queried.
 
 ## C10 Gateway
 

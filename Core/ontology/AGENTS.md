@@ -1,24 +1,8 @@
 # Common Ontology View
 
-## Definition and contents
+- `common.generated.json` is generated from `contracts/catalog.json:semantic_bundle`; change the catalog and run `../tools/release.py generate` rather than editing the view.
+- The kernel contains one bundle, version `1.0.0`, with a `profile` on each term. Operations do not adopt a separate bundle pin. When a record carries semantic interpretation fields, check them and required terms against the recipient's local bundle without network lookup.
+- `SemanticTerm` reserves the Core namespace at the schema boundary; per-term checks use the local bundle. Descriptive relationships grant no authority and do not establish truth.
+- Keep domain vocabulary with its Operation; mappings require participant review and purpose-bounded adoption. Experience assertions retain their source and review constraints.
 
-- Treat `common.generated.json` as the generated view of `contracts/catalog.json:semantic_bundle`.
-- Use the Korean README to locate the common terms, relations, dimensions, and authoring boundaries.
-- Keep this directory limited to common meaning and its usage guidance.
-
-## Use the common meanings
-
-- Reference the catalog package identity and exact semantic version and digest when adopting a common meaning.
-- Apply existing record schemas and recipient admission in addition to descriptive ontology relations.
-- Preserve the reserved `agentfabric.core` namespace for the catalog's protocol vocabulary.
-- Keep domain vocabulary with its Operation and require participant adoption for a purpose-bounded alignment.
-- Treat Experience-oriented assertion contracts according to their declared source and review scope.
-
-## Maintain the view
-
-- Change common definitions in the catalog rather than editing the generated view.
-- Record implementation and verification progress in the owning project state rather than in this directory.
-
-## Skills
-
-- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read before changing the common ontology view: regeneration from the catalog's `semantic_bundle`, byte verification and release.
+Read `Core/.agents/skills/contract-change/SKILL.md` before changing common definitions or generated output.

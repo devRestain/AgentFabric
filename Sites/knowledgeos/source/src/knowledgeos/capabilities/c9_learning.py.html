@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../../index.html">AgentFabric</a> › <a href="../../../../index.html">KnowledgeOS</a> › <a href="../../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/capabilities/c9_learning.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>40fdd6c6ffaf2e732d1c295973b135a235f29f2a9f154ad23653cea0b8268a33</code></p><pre><code>&quot;&quot;&quot;C9: role feedback, bounded Experience outbox and HermesTrace dependency.&quot;&quot;&quot;
+<p>SHA-256 <code>281e2d094d47cf910597f1e5fdfff508b6353a1a98f6e94003c221dedb283f1a</code></p><pre><code>&quot;&quot;&quot;C9: role feedback, bounded Experience outbox and LemnosIsland dependency.&quot;&quot;&quot;
 
 from .. import interops, learning
 from . import Registry
@@ -15,5 +15,5 @@ CAPABILITY = &quot;C9&quot;
 def register(reg: Registry) -&gt; None:
     reg.view(&quot;experience&quot;, learning.experience_view, learning.experience_item)
     reg.view(&quot;feedback&quot;, learning.feedback_view)
-    reg.dependency(&quot;hermestrace&quot;, interops.status)
+    reg.dependency(interops.EXPERIENCE_RECEIVER, interops.status)
     reg.on_start(learning.start)</code></pre></main></body></html>
