@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=c9c57ca481acf8fe55c9a524f101d524831a1c02 dirty=true updated=2026-12-11T11:52:58Z
+/checkpoint revision=e424ad989ca295bc874f0d9a7e83b5157e011e57 dirty=true updated=2026-12-11T12:29:17Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -181,8 +181,8 @@
 /evidence id=E_LAYERED_LIVE class=runtime result=not_run source=none observed="Leave the knowledgeos migration Outline and verification cycle to the owner and blacksmith"
 /accept id=SPEC_REDESIGN.PI_DIRECTOR state=pass action="Configure blacksmith on pi with explicit skills appended manuals session resume guard blocks and risky-command confirmation verified in source tests and disposable pi probes" evidence=E_BLACKSMITH_PI_SOURCE
 /evidence id=E_BLACKSMITH_PI_SOURCE class=runtime result=pass source="director/blacksmith/blacksmith;director/blacksmith/guard.ts;tests/test_blacksmith.py" observed="Pass make test and disposable pi probes loading five skills three appended prompts resuming by cwd and blocking force push stage-all merge and spec writes in the real Specs worktree layouts"
-/accept id=SPEC_REDESIGN.PI_SWITCH state=not_run action="Stop the Hermes blacksmith preserve its records apply the pi source from the live checkout and pass an owner test session covering launcher start steer during a tool call child-exit wake owner confirmation wait HC variables in tools and guard refusal with the Manager check" evidence=E_BLACKSMITH_PI_LIVE
-/evidence id=E_BLACKSMITH_PI_LIVE class=runtime result=not_run source=none observed="Leave the live switch to the owner-approved step after the source review"
+/accept id=SPEC_REDESIGN.PI_SWITCH state=pass action="Stop the Hermes blacksmith preserve its records apply the pi source from the live checkout and pass an owner test session covering launcher start steer during a tool call child-exit wake owner confirmation wait HC variables in tools and guard refusal with the Manager check" evidence=E_BLACKSMITH_PI_LIVE
+/evidence id=E_BLACKSMITH_PI_LIVE class=runtime result=pass source=unretained observed="Preserve the Hermes records untracked then apply and start blacksmith on pi with five skills three prompts and only the guard extension and observe HC variables child-exit wake steer between tool calls 87.8 percent cache refusal of pane messages as instructions and the owner session in the project while the model itself refused stage-all spec writes and rm so tool-level blocks rest on the disposable pi probes"
 /decision id=D_LAYERED_SPECS state=accepted action="Keep the human overview short friendly and free of machine identifiers and place machine contracts and concrete facts in linked lower layers with size limits as editorial targets only" source="user_request;SPEC.md"
 /decision id=D_LAYER_SPLIT_BY_ADJUST state=accepted action="Move existing requirement text into details only through an owner-confirmed adjust run as an authorized unscoped cycle and keep layer and readability review notes advisory" source="user_request;SPEC.md"
 /blocker id=B_SPECS_CONTRACT state=open action="Publish the Specs repository policy for the layered layout from its local contract task branch through the contract PR after owner authorization" source="user_request;.agents/skills/spec-git/SKILL.md"
@@ -192,4 +192,4 @@
 /evidence id=E_CORE_100_TESTS class=runtime result=pass source=unretained observed="Pass make test with 1571 tests after the Core 1.0.0 adoption"
 /decision id=D_CORE_100_PLANNED_PROFILES state=accepted action="Own kernel interop exops experience and work eventually while declaring in adoption only what is implemented and keeping the rest as the next goal" source=user_request
 /decision id=D_SITES_FROZEN state=accepted action="Stop maintaining the Sites wiki and keep Sites/productforge as frozen legacy material regenerated only with owner approval" source=user_request
-/handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then stop the Hermes blacksmith preserve its records apply the pi blacksmith source pass the owner test session and let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"
+/handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"

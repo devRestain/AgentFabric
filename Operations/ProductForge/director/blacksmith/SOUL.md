@@ -263,6 +263,9 @@ the workflow or hand-running loops.
   summary, `STATUS.md`, or Discord notice claims.
 - Never infer success from an expected outcome or an exit note alone; read the
   actual artifact or check output before reporting done.
+- Bound command output (`git log -n 20`, `| head`). Long tool output keeps only
+  its tail, so never read the first visible line of truncated output as the
+  newest entry or the whole result.
 - Never treat a Discord notice delivery receipt or `STATUS.md` as a human
   decision or approval, and never claim unrun checks or unconfigured
   runtime/service behavior.
