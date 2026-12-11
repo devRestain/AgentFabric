@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=499c37d04ee5a9733c93681fb0124c2b50622a86 dirty=true updated=2026-12-11T15:01:29Z
+/checkpoint revision=cc55749440f4dd9b835177b853a539ca17e3df3f dirty=true updated=2026-12-11T15:50:43Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -194,7 +194,7 @@
 /decision id=D_SITES_FROZEN state=accepted action="Stop maintaining the Sites wiki and keep Sites/productforge as frozen legacy material regenerated only with owner approval" source=user_request
 /accept id=CORE_PROFILE_GROWTH.BUILD_WORK2 state=pass action="Run BUILD from an admitted WorkSpec through a Manager-composed validated graph the interpreter and an independent evaluator with Core work records" evidence=E_W3A_TESTS
 /accept id=CORE_PROFILE_GROWTH.SPEC_WORK2 state=not_run action="Run the spec Team as an Operation-fixed graph on the same interpreter before declaring the work range" evidence=E_W3B_PENDING
-/evidence id=E_W3A_TESTS class=runtime result=pass source="tests/test_admission.py;tests/test_build_method.py;tests/test_work_activities.py;tests/test_work_records.py;tests/test_usage_policy.py;tests/test_registry.py" observed="Pass the suite with fake panes and time-skipping Temporal covering admission refusals graph validation parallel and looped segments continuation return to the Director usage waits and reroutes and record schema validation"
+/evidence id=E_W3A_TESTS class=runtime result=pass source="tests/test_admission.py;tests/test_build_method.py;tests/test_work_activities.py;tests/test_work_records.py;tests/test_usage_policy.py;tests/test_registry.py;tests/test_work_workflow.py" observed="Pass the suite with fake panes and time-skipping Temporal covering admission refusals graph validation parallel and looped segments continuation return to the Director usage waits and reroutes and record schema validation"
 /evidence id=E_W3B_PENDING class=runtime result=not_run source=none observed="Leave the spec workflow port and the work range declaration to the next change"
 /decision id=D_WORKSPEC_ADMISSION state=accepted action="Let the Director submit only WorkSpec drafts to deterministic Admission that pins the Specs approval target base and Team snapshot and let workflows accept only admitted work ids" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_BUILD_TEAM state=accepted action="Let the build Manager compose graph data under method build v1 choosing executors with the model guide and usage decisions and keep the Opus EvalOfficer outside the graph" source=https://github.com/devRestain/AgentFabric/issues/58
