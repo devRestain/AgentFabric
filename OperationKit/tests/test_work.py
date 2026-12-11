@@ -405,6 +405,38 @@ class SchedulerTests(unittest.TestCase):
         p = settle(settle(start(*repair_loop().args()), "begin"), "fix")
         self.assertEqual(settle(p, "check").ready_node_ids, ("end",))
 
+    def test_verification_succeeds_on_last_pass_without_an_exit_edge(self):
+        f = Fixture(dict(begin="start", impl="task", ver="task"),
+                    [("begin", "impl", "success"), ("impl", "ver", "success"),
+                     ("ver", "impl", "failure", 1)])
+        p = start(*f.args())
+        for node, outcome in (("begin", "success"), ("impl", "success"), ("ver", "failure"), ("impl", "success")):
+            p = settle(p, node, outcome)
+        self.assertEqual(p.failed_node_ids, {"ver"})
+        self.assertEqual(p.unrepaired_failed_node_ids, {"ver"})
+        p = restore(*f.args(), p.to_record())
+        done = settle(p, "ver", "success")
+        self.assertEqual((done.status, done.failure_reason), ("completed", None))
+        self.assertEqual(dict(done.traversals), {"e02": 1})
+        self.assertEqual(done.failed_node_ids, {"ver"})
+        self.assertEqual(done.unrepaired_failed_node_ids, set())
+        self.assertEqual(restore(*f.args(), done.to_record()), done)
+
+    def test_human_gate_approved_on_last_pass_without_an_exit_edge(self):
+        f = Fixture(dict(begin="start", impl="task", gate="human_gate"),
+                    [("begin", "impl", "success"), ("impl", "gate", "success"),
+                     ("gate", "impl", "rejected", 1)])
+        p = start(*f.args())
+        for node, outcome in (("begin", "success"), ("impl", "success"), ("gate", "rejected"), ("impl", "success")):
+            p = settle(p, node, outcome)
+        done = settle(p, "gate", "approved")
+        self.assertEqual((done.status, done.failure_reason), ("completed", None))
+        self.assertEqual(dict(done.traversals), {"e02": 1})
+        self.assertEqual(done.failed_node_ids, set())
+        failed = settle(p, "gate", "rejected")
+        self.assertEqual(failed.status, "failed")
+        self.assertIn("max_traversals", failed.failure_reason)
+
     def test_nested_fan_out_and_branch_local_back_edge(self):
         f = Fixture(dict(begin="start", outer="task", split="task", inner="task", other="task",
                          inner_join="join", outer_join="join", end="terminal"),
@@ -500,10 +532,13 @@ class SchedulerTests(unittest.TestCase):
                 done = settle(p, "gate")
                 self.assertEqual(done.status, "completed")
                 self.assertEqual(done.failed_node_ids, {"ver", "fix", "join"})
+                self.assertEqual(done.unrepaired_failed_node_ids, {"ver", "fix", "join"})
             else:
                 self.assertEqual(p.ready_node_ids, ())
                 self.assertEqual(p.status, "failed")
                 self.assertIn("max_traversals", p.failure_reason)
+                self.assertIn("fix", p.completed_node_ids)  # Its earlier success did not repair its later failure.
+                self.assertEqual(p.unrepaired_failed_node_ids, {"ver", "fix"})
 
     def test_failure_and_always_handlers_run_only_after_attempts_are_exhausted(self):
         for condition in ("always", "failure"):
@@ -684,7 +719,8 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(checkpoint.reconcile_node_ids, ("beta",))
         self.assertEqual(checkpoint.waiting_node_ids, ("join",))
         self.assertEqual(advance(checkpoint, "beta", "success"), advance(p, "beta", "success"))
-        for record in (dict(p.to_record(), version=2), dict(p.to_record(), active_node_ids=["unknown"])):
+        for record in (dict(p.to_record(), version=1), dict(p.to_record(), active_node_ids=["unknown"]),
+                       dict(p.to_record(), unrepaired_failed_node_ids=["begin"])):
             with self.assertRaisesRegex(ValueError, "invalid progress record"):
                 restore(*f.args(), record)
         f.graph["max_steps"] += 1

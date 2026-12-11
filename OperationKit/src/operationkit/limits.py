@@ -111,6 +111,7 @@ def _parse_windows(
     source: str,
     windows: tuple[str, ...],
     percent_key: str,
+    reset_keys: tuple[str, ...],
     read_reset: Callable[[Mapping[str, object], datetime], datetime | None],
     *,
     envelope: Mapping[str, object] | None = None,
@@ -118,7 +119,8 @@ def _parse_windows(
     observed_at = _utc(observed_at)
     data = payload if isinstance(payload, Mapping) else {}
     extra = sorted(name for name, value in data.items() if isinstance(name, str) and name not in windows
-                   and isinstance(value, Mapping) and percent_key in value)
+                   and isinstance(value, Mapping) and value.get(percent_key) is not None
+                   and any(key in value for key in reset_keys))
     observations = []
     for name in (*windows, *extra):
         value = data.get(name)
@@ -147,7 +149,7 @@ def _parse_windows(
 def parse_anthropic_oauth_usage(payload: object, observed_at: datetime) -> list[Observation]:
     """Read oauth/usage windows; null or omitted windows are absent."""
     return _parse_windows(payload, observed_at, "anthropic", "oauth/usage", ("five_hour", "seven_day"),
-                          "utilization", _anthropic_reset)
+                          "utilization", ("resets_at",), _anthropic_reset)
 
 
 def parse_openai_codex_usage(payload: object, observed_at: datetime) -> list[Observation]:
@@ -155,7 +157,7 @@ def parse_openai_codex_usage(payload: object, observed_at: datetime) -> list[Obs
     envelope = payload if isinstance(payload, Mapping) and "rate_limit" in payload else None
     return _parse_windows(envelope["rate_limit"] if envelope is not None else payload, observed_at,
                           "openai-codex", "wham/usage", ("primary_window", "secondary_window"),
-                          "used_percent", _codex_reset, envelope=envelope)
+                          "used_percent", ("reset_at", "reset_after_seconds"), _codex_reset, envelope=envelope)
 
 
 @dataclass(frozen=True)
@@ -247,20 +249,19 @@ def decide(
 ) -> Decision:
     """Select in candidate order; the caller supplies only already-admitted executors.
 
-    Use the newest readings per provider/window; conflicting newest readings
-    and configured but unobserved windows are unknown. A wait gives the
-    earliest recheck after all known resets for any candidate, even if other
-    blockers are unknown. Only allow and reroute select an executor.
+    Use only windows at each provider's newest observed_at; conflicting readings
+    for a window and configured windows missing from that read are unknown. A
+    wait gives the earliest recheck after all known resets for any candidate,
+    even if other blockers are unknown. Only allow and reroute select an executor.
     """
     now = _utc(now)
-    latest: dict[str, dict[str, list[Observation]]] = {}
+    latest: dict[str, tuple[datetime, dict[str, list[Observation]]]] = {}
     for obs in observations:
-        windows = latest.setdefault(obs.provider, {})
-        newest = windows.get(obs.window)
-        if not newest or obs.observed_at > newest[0].observed_at:
-            windows[obs.window] = [obs]
-        elif obs.observed_at == newest[0].observed_at:
-            newest.append(obs)
+        read = latest.get(obs.provider)
+        if read is None or obs.observed_at > read[0]:
+            read = latest[obs.provider] = (obs.observed_at, {})
+        if obs.observed_at == read[0]:
+            read[1].setdefault(obs.window, []).append(obs)
 
     reasons: list[str] = []
     used: set[Observation] = set()
@@ -275,7 +276,7 @@ def decide(
         if provider in policy.unmetered:
             reasons.append(f"{executor}/{provider}: declared unmetered")
             return result(selection, executor)
-        readings = latest.get(provider, {})
+        readings = latest[provider][1] if provider in latest else {}
         ceilings = policy.max_used_percent.get(provider, {})
         windows = sorted(readings.keys() | ceilings.keys())
         if not windows:

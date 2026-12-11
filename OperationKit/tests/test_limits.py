@@ -120,6 +120,22 @@ class UsageParserTest(unittest.TestCase):
                 self.assertEqual((decision.kind, decision.wait_until), ("wait", expected_reset))
                 self.assertIn(extra.window, decision.reasons[0])
 
+    def test_extra_windows_require_reset_key_and_non_null_percentage(self):
+        for parse, name, percent, reset, candidate in (
+            (parse_anthropic_oauth_usage, "five_hour", "utilization", "resets_at", PRIMARY),
+            (parse_openai_codex_usage, "primary_window", "used_percent", "reset_at", FALLBACK),
+        ):
+            with self.subTest(parser=parse.__name__):
+                observations = parse({
+                    name: {percent: 1},
+                    "extra_usage": {percent: 100},
+                    "null_percentage": {percent: None, reset: None},
+                    "reset_only": {reset: None},
+                    "extra_window": {percent: 0, reset: None},
+                }, NOW)
+                self.assertEqual([obs.window for obs in observations], [name, "extra_window"])
+                self.assertEqual(decide(Policy(), observations, [candidate], NOW).kind, "allow")
+
     def test_null_windows_are_absent_unless_nothing_is_readable(self):
         data = {"primary_window": {"used_percent": 0}, "secondary_window": None}
         observations = parse_openai_codex_usage(data, NOW)
@@ -249,6 +265,23 @@ class LimitGateTest(unittest.TestCase):
         for observations in ([new, old], [old, new], [replace(old, observed_at=NOW), new]):
             self.assertEqual(decide(Policy(), observations, [PRIMARY], NOW).kind, "unknown")
         self.assertEqual(decide(Policy(), [new, replace(old, used_percent=100), old], [PRIMARY], NOW).kind, "unknown")
+
+    def test_new_provider_read_replaces_windows_absent_from_it(self):
+        new = parse_openai_codex_usage({"primary_window": {"used_percent": 1}}, NOW)
+        policy = Policy(max_used_percent={FALLBACK[1]: {"secondary_window": 90}})
+        for age in (timedelta(seconds=1), timedelta(minutes=6)):
+            old = parse_openai_codex_usage({
+                "allowed": False,
+                "primary_window": {"used_percent": 1},
+                "secondary_window": {"used_percent": 100, "reset_after_seconds": 3600},
+            }, NOW - age)
+            for observations in (old + new, new + old):
+                with self.subTest(age=age, newest_first=observations[0] == new[0]):
+                    decision = decide(Policy(), iter(observations), [FALLBACK], NOW)
+                    self.assertEqual((decision.kind, decision.observations), ("allow", tuple(new)))
+                    decision = decide(policy, observations, [FALLBACK], NOW)
+                    self.assertEqual((decision.kind, decision.observations), ("unknown", tuple(new)))
+                    self.assertIn("secondary_window: unknown observation", decision.reasons[0])
 
     def test_untrusted_policy_values_cannot_disable_gate(self):
         for kwargs in ({"unmetered": "anthropic"}, {"default_ceiling": float("nan")},
