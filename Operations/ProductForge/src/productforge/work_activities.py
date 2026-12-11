@@ -23,10 +23,9 @@ from productforge.git_ops import is_ancestor
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, make_pane_name, run_interactive_node
 from productforge.models import OPERATION_ID, ComposeGraphInput, RunTaskReviewInput, RunWorkerTaskInput, WorkRunInput
 from productforge.source_pin import _git
+from productforge.work_method import DEFINITE_FAILURE, PROVIDER_LIMIT
 
 _NODE = "build_graph_v1"
-DEFINITE_FAILURE = "BuildInputFailure"
-PROVIDER_LIMIT = "BuildProviderLimit"
 
 
 def _build_error(error: Exception) -> ApplicationError:

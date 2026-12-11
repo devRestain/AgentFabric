@@ -83,8 +83,9 @@ def team_snapshot(reg: registry.Registry, team: str = "build") -> tuple[dict, st
     candidates = entry["candidate_roles"]
     names = (entry["evaluator_role"], *candidates, *registry._internal_roles(reg.executors, candidates))
     snapshot = {"registry_version": reg.version, "team": deepcopy(entry)}
-    if manager := entry.get("manager_role"):
-        names = (manager, *names)
+    names = (entry["manager_role"], *names,
+             *(method["evaluator_role"] for method in entry.get("methods", []) if "evaluator_role" in method))
+    if "method" in entry:
         snapshot["model_guide_digest"] = core.prefixed(sha256((reg.executors.op_root / "config/model-guide.md").read_bytes()))
     snapshot["roles"] = {name: deepcopy(reg.executors.role_entries[name]) for name in names}
     return snapshot, core.core_digest(snapshot)

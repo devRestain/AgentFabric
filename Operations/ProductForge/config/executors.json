@@ -188,6 +188,16 @@
         ]
       }
     },
+    "spec_method": {
+      "kind": "deterministic",
+      "description": "Instantiates the registered SPEC method's fixed graph.",
+      "executors": ["productforge:spec-method:v1"]
+    },
+    "spec_outline_check": {
+      "kind": "deterministic",
+      "description": "Checks the exact committed Outline and judges application of confirmed directions.",
+      "executors": ["productforge:outline-check:v1"]
+    },
     "spec_feature_loop": {
       "kind": "composite",
       "description": "Runs the bounded Detail, fix and review loop for one isolated feature.",

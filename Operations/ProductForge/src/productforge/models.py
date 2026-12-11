@@ -113,21 +113,6 @@ class RunTaskReviewInput:
 
 
 @dataclass
-class SpecOutlineInput:
-    """Workflow input for SpecOutlineWorkflow (write or revise the L0 outline)."""
-
-    project: str
-    worktree: str  # absolute project integration checkout on branch <project>
-    round: int = 1  # outline round number, unique per project
-    directions: list[str] = field(default_factory=list)  # confirmed outline_revise D-ids to apply
-    brief: str = ""  # absolute brief source; "" means <worktree>/<project>/brief.md when present
-    source: dict[str, Any] = field(default_factory=dict)
-    scope: dict[str, Any] = field(default_factory=dict)
-    # "layered" moves a legacy/split spec/ to the layered layout before the writer (full mode only).
-    layout_migration: str = ""
-
-
-@dataclass
 class MigrateLayoutInput:
     """Activity input for the deterministic layout migration that precedes an Outline writer.
 

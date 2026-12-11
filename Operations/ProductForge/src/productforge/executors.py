@@ -8,8 +8,8 @@
   needs on disk;
 - roles: the executors (`<harness>:<model alias>:<effort>`) assigned to each
   interactive role, its ordered SOUL files starting with the shared worker
-  SOUL, and the skills it must use and must not use. Composite roles instead
-  bind one local workflow executor and its internal interactive roles;
+  SOUL, and the skills it must use and must not use. Local roles bind one
+  executor, with internal interactive roles only for composites;
 - skill groups that deny lists reference as `@<group>`.
 
 A new model is one alias line; a new harness is one entry (plus a template
@@ -34,7 +34,7 @@ from typing import Any
 from productforge.config import executors_path, operation_root, repo_root
 
 _REF = re.compile(r"\A([a-z][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*):([a-z]+)\Z")
-COMPOSITE_REF = re.compile(r"productforge:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:v[1-9][0-9]*")
+LOCAL_REF = re.compile(r"productforge:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:v[1-9][0-9]*")
 _NAME = re.compile(r"\A[a-z][a-z0-9_]*\Z")
 _SKILL = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
@@ -117,6 +117,7 @@ class Registry:
     roles: dict[str, Role]
     api_roles: dict[str, ApiRole]
     composite_roles: dict[str, CompositeRole]
+    deterministic_roles: dict[str, str]
     skills_root: Path
     op_root: Path
     role_entries: dict[str, dict[str, Any]]
@@ -235,6 +236,7 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
     role_entries: dict[str, dict[str, Any]] = {}
     api_roles: dict[str, ApiRole] = {}
     composite_roles: dict[str, CompositeRole] = {}
+    deterministic_roles: dict[str, str] = {}
     for name, entry in (raw.get("roles") or {}).items():
         where = f"roles.{name}"
         if not _NAME.fullmatch(name) or not isinstance(entry, dict):
@@ -245,13 +247,22 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
             problems.append(f"{where}.description: expected prose")
             description = ""
         if "kind" in entry:
-            if entry["kind"] != "composite" or entry.keys() != {"kind", "description", "executors", "internal_roles"}:
-                problems.append(f"{where}: a composite role binds only an executor and internal roles, not skills or SOULs")
+            kind = entry["kind"]
+            fields = {"kind", "description", "executors"}
+            if kind == "composite":
+                fields.add("internal_roles")
+            if kind not in ("composite", "deterministic") or entry.keys() != fields:
+                problems.append(f"{where}: a local role binds only an executor (and internal roles for a composite), not skills or SOULs")
                 continue
-            refs, internal = entry["executors"], entry["internal_roles"]
-            if not _strings(refs) or len(refs) != 1 or not COMPOSITE_REF.fullmatch(refs[0]):
-                problems.append(f"{where}.executors: expected one productforge:<name>:v<version> composite key")
+            refs = entry["executors"]
+            if not _strings(refs) or len(refs) != 1 or not LOCAL_REF.fullmatch(refs[0]):
+                problems.append(f"{where}.executors: expected one productforge:<name>:v<version> local executor key")
                 continue
+            if kind == "deterministic":
+                deterministic_roles[name] = refs[0]
+                role_entries[name] = entry
+                continue
+            internal = entry["internal_roles"]
             if not _strings(internal) or not internal or len(set(internal)) != len(internal):
                 problems.append(f"{where}.internal_roles: expected distinct interactive roles")
                 continue
@@ -342,11 +353,13 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
         for role in composite.internal_roles:
             if role not in roles:
                 problems.append(f"roles.{name}.internal_roles: {role!r} is not an interactive role")
-    if len({role.ref for role in composite_roles.values()}) != len(composite_roles):
-        problems.append("roles: duplicate composite executor key")
+    local_refs = [role.ref for role in composite_roles.values()] + list(deterministic_roles.values())
+    if len(set(local_refs)) != len(local_refs):
+        problems.append("roles: duplicate local executor key")
     if problems:
         raise RegistryError("\n".join(problems))
-    return Registry(str(raw.get("version") or ""), harnesses, roles, api_roles, composite_roles, skills_root, op, role_entries)
+    return Registry(str(raw.get("version") or ""), harnesses, roles, api_roles, composite_roles, deterministic_roles,
+                    skills_root, op, role_entries)
 
 
 def api_role(name: str, registry: Registry | None = None) -> ApiRole:

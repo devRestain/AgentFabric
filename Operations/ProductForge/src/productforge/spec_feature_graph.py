@@ -39,6 +39,7 @@ class OutlineActivityInput:
     prior_failures: list[str] = field(default_factory=list)
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
+    executor_ref: str | None = None
 
 
 @dataclass
@@ -47,6 +48,7 @@ class OutlineCheckInput:
 
     worktree: str
     project: str
+    commit: str = ""
 
 
 @dataclass

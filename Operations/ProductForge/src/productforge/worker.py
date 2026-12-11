@@ -42,7 +42,6 @@ from productforge.spec_v2_activities import (
 from productforge.spec_v2_workflows import (
     SpecCycleWorkflow,
     SpecFeatureWorkflow,
-    SpecOutlineWorkflow,
 )
 from productforge.usage_policy import observe_usage
 from productforge.work_activities import (
@@ -149,7 +148,6 @@ def create_worker(
         task_queue=task_queue,
         workflows=[
             WorkRunWorkflow,
-            SpecOutlineWorkflow,
             SpecCycleWorkflow,
             SpecFeatureWorkflow,
         ],
