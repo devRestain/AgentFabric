@@ -13,8 +13,6 @@ The spec is a living contract, not a phase document. These rules keep it from ro
 - **Examples are the contract.** Preserve every acceptance ID and example in `docs/CAPABILITIES.md` as an executable test through a public interface. Fix implementation or testability gaps without deleting examples or narrowing their success criteria.
 - **Thin vertical slices.** Build one capability end to end, use it, then refine the spec from what was learned. Unresolved choices stay in §9 until a slice needs them.
 - **Stay small.** Prefer removing a rule to adding one. Add a type, property, role, capability or check only when real use needs it.
-- **Owner-readable implementation guide.** Keep the mandatory beginner-readable technical wiki in `Sites/knowledgeos/wiki/`, with sole explanation originals in `Sites/knowledgeos/_source/`. The Operation owns content accuracy; Sites owns all HTML presentations and bounded public source copies. Follow `Sites/knowledgeos/_source/philosophy.md`: explain concrete inputs, processing, outputs and Hermes Profile, Graph and Temporal connections from current implementation evidence. Preserve acceptance and state references generated from authoritative Operation documents without creating another state ledger. Build and check the KnowledgeOS namespace with `make -C ../../Sites build OPERATION=knowledgeos` and `make -C ../../Sites check OPERATION=knowledgeos`, review changed pages in a browser, and follow the root `AGENTS.md` Git workflow. Publish only approved source/spec copies; never serve the monorepo root. Serve the static export through ExOps and private Tailscale Serve without activating deployment or requiring a universal console.
-- **Spec and wiki move together.** Updating the wiki is also a periodic spec review: when writing or regenerating pages exposes a conflict between `docs/CAPABILITIES.md`, this Blueprint, `USER_FEATURE_SPEC.md` and `PROJECT_STATE.md`, fix the lower-precedence document in the same session instead of leaving a warning in the wiki, and remove §9 open questions that implementation has already answered.
 
 ## 1. Scope
 
@@ -254,7 +252,7 @@ flowchart LR
   - Managers see assessments and their own TeamReview history.
   - The EvalOfficer sees cases where the user rejected a result it rated satisfied.
 - Each Work records, per invoked role, the profile name, model route and a skill-set digest taken once at session start.
-- Fabric-level learning sends only evidenced, Core-eligible lifecycle events to HermesTrace as Experience (capability C9). Every TeamReview proposal stays a local `routine_progress` SourceEvent with `evaluation_state=not_evaluated` for the proposal, alongside TeamReview, role feedback and console visibility; it creates neither an `ExperienceCandidate` nor an outbox item. Local observations are bounded and expire under C9 retention, not retained as a permanent promotion queue. A later actual correction, failure, policy denial or other eligible event has its own evidence and SourceEvent/Candidate; it is not automatic promotion of the earlier proposal, and no such promotion is promised. KnowledgeOS adopts a promoted capability only through an explicit, version- and digest-pinned configuration change.
+- At the Fabric level, the Owner sends references-only Experience candidates to the planned LemnosIsland (`lemnosisland`) receiver, and only for evidenced, Core-eligible lifecycle events (capability C9). Every TeamReview proposal stays a local `routine_progress` SourceEvent with `evaluation_state=not_evaluated` for the proposal, alongside TeamReview, role feedback and console visibility; it creates neither an `ExperienceCandidate` nor an outbox item. Local observations are bounded and expire under C9 retention, not retained as a permanent promotion queue. A later actual correction, failure, policy denial or other eligible event has its own evidence and SourceEvent/Candidate; it is not automatic promotion of the earlier proposal, and no such promotion is promised. KnowledgeOS adopts a promoted capability only through an explicit, version- and digest-pinned configuration change.
 
 ## 5. Vault contract
 
@@ -388,18 +386,28 @@ Effects are Vault writes, role invocations, notices and Gateway exports.
 
 ## 7. AgentFabric Core conformance
 
-KnowledgeOS selects exact Core, schema and semantic pins in one adoption file and satisfies the nine Capsule functions with this mapping. Core contracts and schemas remain unchanged; exported engine, binding and evidence pins must describe the actual Temporal/LangGraph execution, not merely schema-valid labels.
+[Source adoption](config/core-adoption.json) declares format-2 Core profile ranges and the roles KnowledgeOS implements:
+
+| Profile | Range | Roles |
+|---|---|---|
+| `kernel` | `^1.0` | — |
+| `exops` | `^1.0` | `gateway`, `health`, `notify` |
+| `experience` | `^1.0` | `producer` |
+| `interop` | `^1.0` | `envelope.sender`, `compact-http.receiver` |
+| `work` | `^1.0` | — |
+
+Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and the [contract-change skill](../../Core/.agents/skills/contract-change/SKILL.md) for profile-major adoption. Adoption ranges do not replace exact version and digest fields required in individual Core records. Exported engine, binding and evidence pins must describe the actual Temporal/LangGraph execution, not merely schema-valid labels.
 
 | Capsule function | KnowledgeOS realization |
 |---|---|
-| identity_manifest | `OperationManifest` for `knowledgeos` with exact pins and instance ID |
+| identity_manifest | `OperationManifest` for `knowledgeos` with its instance ID and the required contract identity fields |
 | domain | The Vault contract (§5) and capabilities |
 | control_evaluation | Director-admitted `WorkSpec` with `target_kind=officer` (StandardizationOfficer, StewardshipOfficer, EmbeddingOfficer, DailyOfficer) or `target_kind=team` (Curation, Thinking). Manager-composed `GraphSpec` and `GraphSegment`. EvalOfficer `RunEvaluation`, then `CompletionAssessment` and `RemainingWork` compiled by the Owner |
 | gateway | InterOps intake and bounded query (capability C10) |
 | policy_authority | Actors are the local user (Thin Client, console, CLI), `schedule/<job>` and authorized Operations. `PolicyDecision` is made at admission and at effect |
 | state_evidence | `ResourceReference` for notes, `ArtifactReference` for reports, proposals and TeamReview, `EvidenceObservation` for checks |
 | runtime_lifecycle | `HealthReport` with observation time and stale or unavailable dependencies |
-| experience_extraction | Eligible evidenced lifecycle events become `ExperienceSourceEvent` and then `ExperienceCandidate` for HermesTrace; ordinary TeamReview proposals stay bounded local SourceEvents only (capability C9) |
+| experience_extraction | Eligible evidenced lifecycle events become `ExperienceSourceEvent` and then `ExperienceCandidate` for the planned LemnosIsland receiver over InterOps; ordinary TeamReview proposals stay bounded local SourceEvents only (capability C9) |
 | human_observability | Console `StatusSnapshot` and `GraphRunSnapshot`, Thin Client outcomes, Discord `AlertEvent`. `HumanActionRequest` and `HumanActionResponse` record apply, reject, undo and console actions, distinguishing received, applied and unknown |
 
 - **ExOps.** The Thin Client, console and CLI share one admission path. The backend binds loopback only, automatically checks Host and Origin, accepts JSON-only mutations, grants no cross-origin access and needs no login, account or token. GETs are observational: they never trigger Work, persist decisions, send notices or reconcile outcomes.
