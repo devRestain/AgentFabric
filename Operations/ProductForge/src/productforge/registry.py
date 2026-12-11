@@ -81,8 +81,8 @@ def _internal_roles(executors: ex.Registry, candidates: list[str]) -> tuple[str,
 
 def _method_id(method: Any, where: str) -> str:
     fields = "method_id method_version"
-    if where == "teams.spec.methods" and isinstance(method, dict) and method.get("method_id") == "spec_outline":
-        fields += " evaluator_role"
+    if where == "teams.spec.methods" and isinstance(method, dict):
+        fields += " evaluator_role" if method.get("method_id") == "spec_outline" else " fallback_evaluator_role"
     method = _object(method, where, fields)
     if (not isinstance(method["method_id"], str) or type(method["method_version"]) is not int
             or method["method_version"] != 1):
@@ -125,7 +125,10 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
         if (outline_evaluator != "spec_outline_check"
                 or executors.deterministic_roles.get(outline_evaluator) != "productforge:outline-check:v1"):
             raise RegistryError(f"{where}.methods: spec_outline requires deterministic spec_outline_check v1")
-        evaluators.append(outline_evaluator)
+        fallback = next(method["fallback_evaluator_role"] for method in methods if method["method_id"] == "spec_cycle")
+        if fallback != "spec_readiness_gate" or executors.deterministic_roles.get(fallback) != "productforge:readiness-gate:v1":
+            raise RegistryError(f"{where}.methods: spec_cycle requires deterministic spec_readiness_gate v1")
+        evaluators.extend((outline_evaluator, fallback))
         if (set(candidates) != _SPEC_HANDLERS.keys() or "spec_draft_full" not in executors.roles
                 or "spec_feature_loop" not in executors.composite_roles):
             raise RegistryError(f"{where}.candidate_roles: expected interactive spec_draft_full and composite spec_feature_loop")
@@ -272,5 +275,9 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
                                                            for ref in _role_refs(reg.executors, internal)))
             for role in candidate_roles if (composite := reg.executors.composite_roles.get(role)) is not None
         }
+    if fallback := method.get("fallback_evaluator_role"):
+        definition.update(fallback_evaluator_role=fallback, fallback_evaluator_role_digest=_role_digest(reg, fallback),
+                          fallback_evaluator_executor_id=executor_id(_role_refs(reg.executors, fallback)[0]))
+        roles = (*roles, fallback)
     definition["executor_refs"] = _executor_refs(reg.executors, roles)
     return dict(definition, definition_digest="sha256:" + digest(definition))

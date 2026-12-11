@@ -21,7 +21,7 @@ from temporalio.worker import Replayer, Worker
 from productforge import config, gate, registry, specs, work_records
 from productforge.activities import compute_spec_snapshot_activity
 from productforge.models import NotifyInput, SpecFeatureInput, WorkRunInput
-from productforge.spec_admission import _CRITERIA
+from productforge.spec_admission import criterion_rows
 from productforge.spec_cycle_method import _declared_scope_targets, _project_child_scope
 from productforge.spec_feature_graph import (
     EnsureFeatureWorktreeInput,
@@ -278,9 +278,9 @@ class CycleHarness:
         work_id = f"pf.demo.b{serial}"
         method_inputs = {"cycle": number, "outline_approval": outline_approval, "scope": scope or {}, **kwargs}
         pins = work_records.live_pins(self.contract)
-        criteria = _CRITERIA["spec_cycle"]
+        features = list(scope["verify"]) if scope else [row["id"] for row in specs.parse_index(self.repo / "demo")["features"]]
         draft = {"objective": "Verify the specification", "target_kind": "team", "target_name": "spec",
-                 "acceptance_criteria": [{"criterion_id": cid, "description": text} for cid, text in criteria.items()]}
+                 "acceptance_criteria": criterion_rows("spec_cycle", features)}
         if not scope:
             draft["continuation_policy"] = {"max_segments": segments, "max_repeated_gap_assessments": 1,
                                             "max_profile_invocations": 4096}
@@ -408,7 +408,7 @@ async def test_selective_merge_refuses_moved_tip_and_keeps_partial_adjustment_qu
         assert "초안" not in (repo / f"demo/spec/features/{fid}.md").read_text()
         assert git(repo, "rev-parse", result["features"][fid]["branch"])
     prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "D-2", ["D-3"]))
-    assert prep["new_adjustments"] == [] and prep["cycles_in_budget"] == 2
+    assert prep["new_adjustments"] == []
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -468,7 +468,7 @@ async def test_cycle_segments_follow_remaining_work_and_stop_bounds(temporal_env
     assert (result["outcome"], result["stop_reason"], result["segments"]) == (outcome, stop_reason, cycles)
     records = harness.records[result["work_id"]]
     assert [row["trigger_kind"] for row in records["GraphSegment"]] == ["initial"] + ["remaining_work"] * (cycles - 1)
-    assert records["GraphSegment"][1]["target_criterion_ids"] == ["gate-integrated-review" if case == "budget" else "gate-features-pass"]
+    assert records["GraphSegment"][1]["target_criterion_ids"] == ["gate-integrated-review" if case == "budget" else "feature-search-pass"]
     assert [p.feature for p in harness.child.inputs if p.cycle > 1] == ["search"] * (cycles - 1)
     persisted = specs.parse_cycles(repo / "demo")
     assert [row["decision"] for row in persisted] == ["continue"] * (cycles - 1) + [result["decision"]]
@@ -477,6 +477,24 @@ async def test_cycle_segments_follow_remaining_work_and_stop_bounds(temporal_env
         assert persisted[0]["adjustments_status"]["D-3"]["status"] == "applied"
         assert all(not row["adjustments_status"] for row in persisted[1:])
         assert specs.parse_directions(repo / "demo")[-1]["status"] == "applied"
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_new_feature_pass_changes_the_gap_and_allows_third_cycle(temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth", "search"])
+    harness = CycleHarness(temporal_env, repo, "cycle-feature-progress")
+    harness.child.result_by_cycle = {1: {"auth": "budget_exhausted", "search": "budget_exhausted"},
+                                     2: {"auth": "budget_exhausted"}}
+    async with harness.worker():
+        result = await harness.cycle(1, segments=3)
+    assert (result["outcome"], result["segments"]) == ("complete", 3)
+    records = harness.records[result["work_id"]]
+    first, second = records["RemainingWork"]
+    assert first["unmet_criterion_ids"] == ["feature-auth-pass", "feature-search-pass"]
+    assert second["unmet_criterion_ids"] == ["feature-auth-pass"]
+    assert first["gap_signature"] != second["gap_signature"]
+    assert records["GraphSegment"][2]["target_criterion_ids"] == ["feature-auth-pass"]
+    assert [p.feature for p in harness.child.inputs if p.cycle == 3] == ["auth"]
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -581,7 +599,6 @@ async def test_prepare_carries_c2_findings_and_answered_qs_into_new_d9_sequence(
         {"question": "Q-2", "requirement": "none", "feature": "", "adr": ""},
     ]
     assert prep["detail_done_before"]
-    assert (prep["cycles_in_budget"], prep["has_prev_cycle"], prep["prev_open_findings"]) == (1, False, 0)
     assert prep["pins"]["decisions"]["ADR-1"] == git(repo, "rev-parse", "HEAD:demo/decisions/ADR-1.md")
 
 

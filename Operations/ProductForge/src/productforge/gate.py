@@ -217,6 +217,10 @@ def _check_question(name: str, content: bytes, failures: list[str]) -> None:
         failures.append(f"{location}: open blocking question ({fields['requirement']})")
 
 
+def feature_criterion_id(feature: str) -> str:
+    return f"feature-{feature}-pass"
+
+
 def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
              open_high_issues: int, outline_approved: bool, include_criteria: bool = False) -> dict:
     """Check the five readiness conditions; optionally return their failure evidence by criterion.
@@ -230,7 +234,8 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     project_dir = Path(project_dir)
     questions_failures: list[str] = []
     verify_failures: list[str] = []
-    feature_failures: list[str] = []
+    feature_failures: dict[str, list[str]] = {}
+    project_failures: list[str] = []
     review_failures: list[str] = []
     structure_failures: list[str] = []
     digest = ""
@@ -267,17 +272,19 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             except (OSError, ValueError) as error:
                 questions_failures.append(f"questions/: {error}")
     if features is None:
-        feature_failures.append("feature results cannot be matched without a valid feature map")
+        project_failures.append("feature results cannot be matched without a valid feature map")
     elif not isinstance(feature_results, dict):
-        feature_failures.append("feature results are missing or invalid")
+        project_failures.append("feature results are missing or invalid")
     else:
         for feature in features:
-            if feature_results.get(feature) != "pass":
-                feature_failures.append(f"feature {feature}: not passed ({feature_results.get(feature, 'no result')})")
+            verdict = feature_results.get(feature, "no result")
+            feature_failures[feature_criterion_id(feature)] = [] if verdict == "pass" else [
+                f"feature {feature}: not passed ({verdict})",
+            ]
     if type(open_high_issues) is not int or open_high_issues < 0:
-        feature_failures.append("open_high_issues must be a non-negative integer")
+        project_failures.append("open_high_issues must be a non-negative integer")
     elif open_high_issues:
-        feature_failures.append(f"{open_high_issues} open high-severity issue(s)")
+        project_failures.append(f"{open_high_issues} open high-severity issue(s)")
     if not isinstance(integrated, dict):
         review_failures.append("integrated review is missing or invalid")
     else:
@@ -286,15 +293,18 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
         if not digest or integrated.get("digest") != digest:
             review_failures.append("integrated review digest does not match current spec digest")
     approval_failures = [] if outline_approved is True else ["current outline has no confirmed outline_approve direction"]
-    failures = list(dict.fromkeys(verify_failures + structure_failures + questions_failures + feature_failures
-                                  + review_failures + approval_failures))
+    failures = list(dict.fromkeys([
+        *verify_failures, *structure_failures, *questions_failures,
+        *(message for messages in feature_failures.values() for message in messages),
+        *project_failures, *review_failures, *approval_failures,
+    ]))
     result = {"ready": not failures, "failures": failures, "digest": digest}
     if include_criteria:
         result["criterion_failures"] = {
             "gate-no-blocking-question": questions_failures,
             "gate-verify-acs": verify_failures,
-            "gate-features-pass": feature_failures,
             "gate-integrated-review": review_failures,
-            "gate-structure": structure_failures + approval_failures,
+            "gate-structure": structure_failures + approval_failures + project_failures,
+            **feature_failures,
         }
     return result

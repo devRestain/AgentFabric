@@ -6,28 +6,34 @@ import json
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
-from operationkit import work
+from operationkit import core, work
 from operationkit.canonical import canonical
 from temporalio import activity
+from temporalio.client import WorkflowExecutionStatus
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 
-from productforge import admission, config, gate, spec_v2_activities, specs, work_activities as actions, work_records
+from productforge import admission, branch_locks, config, gate, spec_v2_activities, specs, work_activities as actions, work_records
+from productforge.hc_client import make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.spec_feature_graph import IntegratedReviewActivityInput
 from productforge.spec_v2_activities import commit_v2_records_activity, commit_v2_spec_activity, render_status_activity
 from productforge.work import _Work
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
 from test_admission import PROJECT, assert_no_work, example, git
+from test_specs import cycle_record
 from test_spec_v2_workflows import PARENT_ACTIVITIES, StubFeatures, StubFeatureWorkflow
 from test_work_records import copy_core
 from test_work_workflow import temporal_env
 
 _OUTLINE_IDS = ["outline-check", "directions-applied"]
-_CYCLE_IDS = ["gate-no-blocking-question", "gate-verify-acs", "gate-features-pass", "gate-integrated-review", "gate-structure"]
+_CYCLE_GATES = ["gate-no-blocking-question", "gate-verify-acs", "gate-integrated-review", "gate-structure"]
+_CYCLE_IDS = [*_CYCLE_GATES, "feature-f1-pass"]
 
 
 def _put(checkout, name, text):
@@ -154,6 +160,7 @@ def test_spec_draft_contract_refusals(spec_project, case, match):
     ("spec_outline", {"mode": "scoped"}, "requires scope"),
     ("spec_outline", {"mode": "scoped", "scope": {"mode": "unknown"}}, "scope missing keys"),
     ("spec_cycle", {"cycle": 0}, "positive integer"),
+    ("spec_cycle", {"cycle_budget": 3}, "fields not allowed"),
     ("spec_cycle", {"cycle": 2}, "next record number"),
     ("spec_cycle", {"outline_approval": "D-2"}, "current outline"),
     ("spec_cycle", {"adjustments": ["D-1"]}, "queued adjust"),
@@ -217,13 +224,55 @@ def test_spec_project_must_exist_at_pin(spec_project):
     assert_no_work(e)
 
 
-def test_cycle_graph_bound_uses_feature_map(spec_project):
+def test_cycle_criteria_and_graph_bounds_use_same_reserved_features(spec_project):
     e = spec_project
-    _feature_map(e.spec_checkout, 62)
+    _feature_map(e.spec_checkout, 12)
     e.head = _commit(e.spec_checkout)
-    with pytest.raises(ValueError, match="64-node limit"):
+    draft = _draft(e, "spec_cycle", features=["f1"])
+    preview = admission.spec_criteria(draft, PROJECT, root=e.root)
+    expected = [*_CYCLE_GATES, *(f"feature-{fid}-pass" for fid in sorted(f"f{i}" for i in range(1, 13)))]
+    assert [row["criterion_id"] for row in preview["acceptance_criteria"]] == expected
+    with pytest.raises(ValueError, match="exactly"):
+        _admit(e, draft)  # legacy selection can widen beyond explicit features
+    _admit(e, {**draft, **preview})
+    _feature_map(e.spec_checkout, 60)
+    e.head = _commit(e.spec_checkout)
+    with pytest.raises(ValueError, match="CompletionAssessment.*Core.*byte limit"):
+        admission.spec_criteria(_draft(e, "spec_cycle"), PROJECT, root=e.root)
+    _feature_map(e.spec_checkout, 61)
+    e.head = _commit(e.spec_checkout)
+    # The criteria cap is one feature tighter than the graph-node cap.
+    with pytest.raises(ValueError, match="64-criteria limit"):
         _admit(e, _draft(e, "spec_cycle"))
     _admit(e, _draft(e, "spec_cycle", mode="micro", scope=_scope(e)))
+
+
+def test_cycle_budget_uses_pinned_history_across_works_and_resets_only_on_first_adjust(spec_project):
+    e = spec_project
+
+    def append_cycle(n, adjustments=(), stop_reason="question"):
+        record = cycle_record(n, decision="stop", stop_reason=stop_reason, results={})
+        record["inputs"]["adjustments"] = list(adjustments)
+        _put(e.spec_checkout, f"cycles/C-{n}.md", specs.render_cycle_record(record, date="2026-12-12T12:00:00Z"))
+        e.head = _commit(e.spec_checkout)
+
+    append_cycle(1)
+    assert admission.spec_criteria(_draft(e, "spec_cycle", cycle=2), PROJECT, root=e.root)["continuation_policy"] == {"max_segments": 2}
+    append_cycle(2)
+    draft = _draft(e, "spec_cycle", cycle=3)
+    _, admitted = _admit(e, draft)
+    assert admitted["draft"]["continuation_policy"]["max_segments"] == 3
+    assert admitted["workspec"]["continuation_policy"]["max_segments"] == 1
+    append_cycle(3, stop_reason="cycle_budget")
+    for mode in ("full", "micro"):
+        data = {} if mode == "full" else {"scope": _scope(e)}
+        with pytest.raises(ValueError, match="budget exhausted.*HALTED.*owner direction"):
+            _admit(e, _draft(e, "spec_cycle", cycle=4, mode=mode, **data))
+    _, reset = _admit(e, _draft(e, "spec_cycle", cycle=4, adjustments=["D-2"]))
+    assert reset["workspec"]["continuation_policy"]["max_segments"] == 3
+    append_cycle(4, ["D-2"])
+    _, partial = _admit(e, _draft(e, "spec_cycle", cycle=5, adjustments=["D-2"]))
+    assert partial["workspec"]["continuation_policy"]["max_segments"] == 2
 
 
 def test_fixed_composite_graph_validates_against_live_core(spec_project):
@@ -258,6 +307,20 @@ def test_spec_cli_needs_no_build_target_arguments(spec_project, monkeypatch, cap
     draft.write_bytes(canonical(_draft(e)))
     assert admission.main(["admit", "--project", PROJECT, "--draft", str(draft)]) == 0
     assert json.loads(capsys.readouterr().out)["revision"] == 1
+
+
+def test_spec_criteria_cli_prints_draft_fields_without_allocating_a_work(spec_project, monkeypatch, capsys):
+    e = spec_project
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    draft = _draft(e, "spec_cycle", mode="micro", scope=_scope(e))
+    draft.pop("acceptance_criteria")
+    path = e.root / "cycle.json"
+    path.write_bytes(canonical(draft))
+    assert admission.main(["criteria", "--project", PROJECT, "--draft", str(path)]) == 0
+    fields = json.loads(capsys.readouterr().out)
+    assert fields == {"acceptance_criteria": [{"criterion_id": cid} for cid in _CYCLE_IDS]}
+    assert_no_work(e)
+    _admit(e, {**draft, **fields})
 
 
 def test_composite_usage_requires_every_internal_executor_to_allow():
@@ -308,7 +371,7 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
 
     @activity.defn(name="v2_outline")
     async def writer(_params: dict) -> dict:
-        return {"target_layout": "legacy", "migration_failures": [], "expected_directives": [],
+        return {"target_layout": "legacy", "migration_failures": [],
                 "directives_applied": [], "summary": "완료", "questions": [], "needs_human": False, "proposals": []}
 
     @activity.defn(name="v2_outline_check")
@@ -340,6 +403,66 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
         assert actions._latest_run(cycle, e.root)["state"] == "failed"
     assert not list((config.work_root(e.root) / "branch-locks").rglob("*.json"))
     assert [(row.phase, row.status) for row in notices if row.node == "work_wait"] == [("start", "branch_busy")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocker", ["dirty", "merge", "outline_pane", "child_pane"])
+async def test_stale_spec_project_lock_keeps_old_holder_until_checkout_and_panes_are_safe(
+    spec_project, monkeypatch, fake_hc_cls, blocker,
+):
+    e = spec_project
+    work_id, admitted = _admit(e, _draft(e))
+    target = admitted["receipt"]["resolution"]["target"]
+    old = {"work_id": work_id, "work_spec_revision": 1, "fence": "old-fence"}
+    new = {**old, "work_id": f"pf.{PROJECT}.b2", "fence": "new-fence"}
+    workflow_id = "old-spec-workflow"
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    monkeypatch.setattr(actions, "_lock_binding", lambda holder: {"workflow_id": workflow_id, "temporal_run_id": "old-run"})
+
+    async def describe(*, rpc_timeout):
+        return SimpleNamespace(status=WorkflowExecutionStatus.TERMINATED)
+
+    monkeypatch.setattr(activity, "client", lambda: SimpleNamespace(get_workflow_handle=lambda *_args, **_kw:
+                                                                   SimpleNamespace(describe=describe)))
+    hc = fake_hc_cls()
+    monkeypatch.setattr(actions, "HcClient", lambda: hc)
+    assert branch_locks.change(target, old) is None
+    locks = config.work_root(e.root) / "branch-locks"
+    lock, = locks.glob("*.json")
+    marker = pane = None
+    if blocker == "dirty":
+        marker = e.spec_checkout / "untracked.md"
+        marker.write_text("Owner work")
+        expected = "uncommitted changes"
+    elif blocker == "merge":
+        marker = Path(git(e.spec_checkout, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+        marker.write_text(e.head + "\n")
+        expected = "merge in progress"
+    else:
+        wf, node = workflow_id, "outline"
+        if blocker == "child_pane":
+            wf, node = "pf.old.child", "feature_review"
+            intent = config.work_dir(work_id) / "records/ExecutionIntent/child.json"
+            intent.parent.mkdir(parents=True)
+            intent.write_bytes(canonical({"effect_id": wf, "fencing_token": old["fence"]}))
+        prompts = config.prompts_dir(wf)
+        prompts.mkdir(parents=True)
+        (prompts / f"{node}_r1.md").write_text("Prompt already saved; launch log not yet written")
+        pane = make_pane_name(wf, node, 1)
+        hc.panes[pane] = {"state": "live", "status": {"state": "idle"}}
+        expected = pane
+
+    request = {"target": target, "owner": new}
+    assert not await actions.work_branch_lock(request)
+    assert json.loads(lock.read_bytes()) == old
+    blocked, = (locks / "reclaim-blocked" / lock.stem).glob("*.json")
+    assert expected in json.loads(blocked.read_bytes())["reason"]
+    if marker is not None:
+        marker.unlink()
+    else:
+        hc.panes[pane]["state"] = "finished"
+    assert await actions.work_branch_lock(request)
+    assert json.loads(lock.read_bytes()) == new
 
 
 @pytest.mark.parametrize("needs_continuation", [False, True], ids=["one-cycle", "core-record-fixtures"])
@@ -395,7 +518,13 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     assert len(evaluator_calls) == result["segments"]
     assessment = json.loads((request.directory.parent / result["assessment_ref"]).read_text())
     assert {row["outcome"] for row in assessment["criterion_outcomes"]} == {"satisfied"}
-    assert len(assessment["criterion_outcomes"]) == 5
+    assert {row["criterion_id"] for row in assessment["criterion_outcomes"]} == set(_CYCLE_IDS)
+    [proof_ref] = assessment["criterion_outcomes"][0]["evidence_references"]
+    assert all(row["evidence_references"] == [proof_ref] for row in assessment["criterion_outcomes"])
+    proof = admission._read(work_records.artifact_path(work_id, proof_ref, e.root))
+    assert core.core_digest(proof) == proof_ref["content_digest"]
+    assert proof["outcomes"] == dict.fromkeys(_CYCLE_IDS, "satisfied")
+    assert proof["commit"] == evaluator_calls[-1].commit
     assert json.loads(request.result_file.read_bytes()) == result
     assert "task_cleanup" not in json.loads(capsys.readouterr().out)
     cycles = specs.parse_cycles(e.spec_checkout / PROJECT)

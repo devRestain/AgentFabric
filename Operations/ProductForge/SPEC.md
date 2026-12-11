@@ -336,13 +336,16 @@ Definite failures can take failure edges; an unknown outcome stays unresolved, n
   and current Cycle approval from the pin; if supplied, their IDs must match the pinned records.
   Cycle `adjustments` names only queued directions. Optional `review_budget`, `issue_cap` and
   `max_parallel` are Cycle bounds, not permission to widen scope or bypass the Team cap.
-- Admission canonicalizes the method-specific criteria below and refuses any other criterion set.
-  The pinned [Team](config/registry.json) and [executor](config/executors.json) definitions own
+- Admission canonicalizes the method-specific criteria below and refuses any other criterion set
+  or more than Core's 64 criteria. Cycle also refuses if the complete assessment would exceed
+  Core's record byte limit. `productforge.admission criteria` previews the draft fields at the
+  exact pin without allocating a Work. The pinned [Team](config/registry.json) and [executor](config/executors.json) definitions own
   bindings. The `spec` Manager is deterministic (`productforge.spec-method.v1`): the method
   instantiates fixed nodes and `operation_fixed` assignments, without a model composition pane.
   The interpreter excludes concurrent effects on the same Specs project with a project lock
   and rechecks the exact admitted branch head after acquiring it; an intervening commit stops
-  the stale run.
+  the stale run. Reclaim an abandoned lock only after confirming the old execution is terminal,
+  no old provider pane is live or unknown, and the project checkout is clean with no merge in progress.
 - The composite feature executor can dispatch only when usage decisions allow every internal
   executor. The Cycle EvalOfficer is gated separately and must be independent of the graph and of
   every internal composite executor. Internal provider launches stay Operation-local (`launches.jsonl`).
@@ -439,17 +442,19 @@ brief and confirmed `outline_revise` directions, and reports each directive's st
      `pf-spec-author` for the authoring procedure and Korean examples.
 2. **Evaluation:** the deterministic `productforge.outline-check` v1 EvalOfficer checks the
    exact committed outline without a model review. `outline-check` requires the mechanical check
-   (§4) to pass; `directions-applied` requires each confirmed unapplied directive to be reported
-   applied exactly once, with no outstanding check or human stop for those directives.
-3. **Disposition:** both criteria met without a domain stop → `complete` (`status: outlined`);
-   questions or `needs_human` → `return_to_director` (`needs_human`). Otherwise Outline requires
-   `continuation_policy.max_segments: 2`: the corrective segment receives the exact failures
-   behind the `RemainingWork` gaps and stays within scope. A second incomplete assessment gives
-   `return_to_director` (`check_failed`). Technical or unresolved effect stops can yield `failed`.
-4. **Post-step:** at the terminal assessment, commit returned questions, mark confirmed
-   `outline_revise` directions applied only on completion, regenerate `STATUS.md`, commit records
-   and send the round notice. The result carries status, final commit, failures, question IDs and
-   proposals (plus migration evidence when applicable).
+   (§4) to pass. `directions-applied` credits each confirmed direction unless the writer explicitly
+   reports one of its directives unapplied; omitted reports do not count against it.
+3. **Disposition:** a blocking question → `return_to_director` (`needs_human`) without the mechanical
+   check. Non-blocking questions do not interrupt the round. Outline requires
+   `continuation_policy.max_segments: 2`: only a mechanical failure triggers the corrective segment,
+   with the exact check failures and unchanged scope. A second mechanical failure returns
+   `check_failed`. After a passing check the status is `outlined`; the Work is `complete` if both
+   criteria are met and otherwise returns to the Director without another correction. Technical
+   or unresolved effect stops can yield `failed`.
+4. **Post-step:** write all returned questions, mark the non-declined confirmed `outline_revise`
+   directions applied only after a passing check, regenerate `STATUS.md`, commit records and
+   send the Outline round notice. The result carries status, final commit, mechanical failures,
+   question IDs, unapplied directions and proposals (plus migration evidence when applicable).
 
 ### Cycle method (`spec_cycle` v1)
 
@@ -502,20 +507,25 @@ feature unless exact `scope.verify` bounds the graph.
    conflicts; tag each finding `detail|outline` and give feature/REQ. No Outline pane transcripts or
    summaries are inputs.
 6. **Readiness evaluation:** the deterministic gate applies §6 to the same snapshot even if
-   integrated review was skipped. The five §6 conditions are the admitted Cycle criteria, in order:
-   `gate-no-blocking-question`, `gate-verify-acs`, `gate-features-pass`, `gate-integrated-review`,
-   `gate-structure`. Unapplied supplied adjustments also keep `gate-features-pass` unmet; an
-   outline-level finding or proposal keeps `gate-structure` unmet. The review verdict is evidence
-   for `gate-integrated-review`, not authority to bypass the gate.
+   integrated review was skipped. Cycle admits `gate-no-blocking-question`, `gate-verify-acs`,
+   `gate-integrated-review`, `gate-structure` and `feature-<fid>-pass` for each reserved feature,
+   using the same feature set as the graph bound above. Project-wide blockers (including any
+   missing pass outside a scoped Work, open high-severity issues, unapplied supplied adjustments
+   and outline stops) keep `gate-structure` unmet. The review verdict is evidence for
+   `gate-integrated-review`, not authority to bypass the gate. If review did not run,
+   `productforge.readiness-gate.v1` is the independent evaluator of record.
 7. **Disposition (in order):** all criteria satisfied without an outline/question stop →
    `complete` (`converged`); outline finding/proposal or blocking question → `return_to_director`
    (`stop`, route by §3). Scoped and micro Cycle admit no continuation policy and stop after one
-   incomplete segment. Full Cycle requires `continuation_policy.max_segments: 3`: repeating the
-   preceding segment's gap signature stops as `no_progress`, and exhausting the segment
-   budget stops as `cycle_budget` (both return to the Director). Otherwise record `RemainingWork`
-   and continue with cycle n+1 inside the same Work, without a Director wake or scope widening.
-   Technical stops can yield `failed`. A newly queued `adjust` requires a new admission; a partial
-   adjustment stays queued and cannot reset the running Work's budget.
+   incomplete segment. In full Cycle, repeating the preceding segment's gap signature stops as
+   `no_progress` (a newly passing feature changes the gaps), and exhausting the segment budget
+   stops as `cycle_budget`. Otherwise record `RemainingWork` and continue with cycle n+1 inside
+   the same Work, without a Director wake or scope widening. Technical stops can yield `failed`.
+   The budget is three non-converged cycles per outline approval, counted across Works from the
+   pinned records since convergence or the first attempt at a newly queued `adjust`. Admission
+   caps full Cycle's `continuation_policy.max_segments` to that remaining budget and refuses any
+   Cycle when it is exhausted; follow the `HALTED` route for an owner direction. A partial adjust
+   stays queued and retrying it does not reset the budget.
 8. **Post-step:** every cycle commits `cycles/C-<n>.md`, applied adjustment records and `STATUS.md`
    outside `spec/`, and sends the cycle-end notice. The terminal result carries the final cycle's
    domain fields and record commit; earlier cycles remain in their committed records. The
@@ -742,9 +752,11 @@ files fail closed):
   host-local per-harness lease (`productforge.provider_slots`) before launch, using `max_panes`
   from the executor registry. Reconcile leases by deterministic pane name; a live pane counts
   until cleanup. Slot waiting heartbeats and costs no review. Work usage gating is in §5.
-- **Activity limits:** Spec provider Activities allow 3h start-to-close, a 35s heartbeat timeout
-  and up to 5 attempts, backing off from 30s to 10min (default; owner may change). BUILD effects
-  allow 3h schedule-to-close, a 45s heartbeat timeout and up to 3 attempts with backoff.
+- **Activity limits:** feature child provider Activities and the integrated spec review allow 3h
+  start-to-close, a 35s heartbeat timeout and up to 5 attempts, backing off from 30s to 10min
+  (default; owner may change). The interpreter's default limits apply to BUILD effects and the
+  Outline writer, migration and commit nodes: 3h schedule-to-close, a 45s heartbeat timeout and
+  up to 3 attempts with backoff.
   Mechanical checks rerun idempotently on retry. After heartbeat loss, a pane Activity retry
   first adopts the surviving pane or its existing valid result.
   Deterministic input errors are not retried; an unreconciled effect may still stop the run.
@@ -761,8 +773,9 @@ for wake and unavoidable-restart reconciliation.
 Mode rules, readiness gates, approval rules, graph shapes, Director SOUL and Director authority
 boundaries change only on explicit owner decision. Proposed skill and SOUL changes stay small,
 apply across projects and omit project details. The `dialogue` role, `pf-dialogue` skill and
-Dialogue pane, and `SpecRoundWorkflow`, `SpecMacroReviewWorkflow` and `SpecChangeWorkflow` are
-retired for new runs. Historical records remain as described in §4.
+Dialogue pane are retired, as are `SpecRoundWorkflow`, `SpecMacroReviewWorkflow`,
+`SpecChangeWorkflow`, `SpecOutlineWorkflow`, `SpecCycleWorkflow` and `BuildSegmentWorkflow`.
+Historical records remain as described in §4.
 
 ## 10. Notices
 

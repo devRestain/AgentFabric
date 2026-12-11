@@ -197,13 +197,12 @@ def _format_directions_context(
     *,
     expected_kind: str,
     expected_status: str | None = None,
-) -> tuple[str, list[str]]:
+) -> str:
     if not direction_ids:
-        return "(none)", []
+        return "(none)"
     specs = _load_specs_module()
     all_dirs = {str(item["id"]): item for item in specs.parse_directions(project_dir)}
     sections: list[str] = []
-    directive_ids: list[str] = []
     for d_id in direction_ids:
         item = all_dirs.get(d_id)
         if item is None:
@@ -231,9 +230,8 @@ def _format_directions_context(
                 q_id = f"{d_id}/D{idx}"
                 body_text = raw_str
             lines.append(f"- {q_id}: {body_text}")
-            directive_ids.append(q_id)
         sections.append("\n".join(lines))
-    return "\n\n".join(sections), directive_ids
+    return "\n\n".join(sections)
 
 
 def _format_decisions_context(project_dir: Path) -> str:
@@ -1757,7 +1755,7 @@ async def run_outline(
 
     source, snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
     brief_text = _resolve_brief_text(worktree, project, params.brief)
-    directions_text, directive_ids = _format_directions_context(
+    directions_text = _format_directions_context(
         project_dir, list(params.directions), expected_kind="outline_revise", expected_status="confirmed"
     )
 
@@ -1920,7 +1918,6 @@ async def run_outline(
         "summary": str(res["summary"]),
         "needs_human": bool(res["needs_human"]),
         "questions": _normalize_questions(res.get("questions", []), "spec_draft_full"),
-        "expected_directives": directive_ids,
         "directives_applied": list(res.get("directives_applied", [])),
         "proposals": list(res.get("proposals", [])),
         "results_dir": str(res_dir),
@@ -2600,18 +2597,11 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if any(did not in queued for did in adjustments):
             raise ValueError("Cycle adjustments must name queued adjust directions")
         cycles = [rec for rec in specs.parse_cycles(project_dir) if rec["cycle"] < params.cycle]
-        # A still-queued partial adjust is retried, not a new cycle-budget grant.
-        attempted = set()
-        for rec in reversed(cycles):
-            if rec["outline_approval"] != params.outline_approval:
-                continue
-            if rec["decision"] == "converged":
-                break
-            attempted.update(rec["inputs"]["adjustments"])
-        new_adjustments = [did for did in adjustments if did not in attempted]
+        _, new_adjustments = spec_scope.cycle_budget_history(
+            cycles, outline_approval=params.outline_approval, adjustments=adjustments,
+        )
         history = spec_scope.summarize_prior_cycles(
-            all_features, cycles, outline_approval=params.outline_approval,
-            current_cycle=params.cycle, current_adjustments=new_adjustments,
+            all_features, cycles, outline_approval=params.outline_approval, current_cycle=params.cycle,
         )
 
         async def cycle_tip(record: dict[str, Any]) -> str:

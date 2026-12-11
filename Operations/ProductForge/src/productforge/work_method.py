@@ -38,6 +38,7 @@ class NodeHandler:
     uncertain: Callable[[_Segment], None] | None = None
     child_workflow: bool = False
     activity_options: Mapping | None = None
+    before_start: Callable[[_Segment], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class Evaluation:
     summary: str
     domain: dict
     director_stop: bool = False
+    assessment_evidence: list[dict] | None = None
 
 
 @dataclass(frozen=True)

@@ -86,6 +86,13 @@ def test_spec_evaluator_is_independent_of_graph_and_internal_providers(op, ref):
         registry.load_registry(op_root=op)
 
 
+def test_cycle_fallback_evaluator_requires_the_registered_readiness_gate(op):
+    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["spec_readiness_gate"].update(
+        executors=["productforge:other-gate:v1"]))
+    with pytest.raises(registry.RegistryError, match=r"spec_cycle requires deterministic spec_readiness_gate"):
+        registry.load_registry(op_root=op)
+
+
 @pytest.mark.parametrize("edit", [lambda team: team.update(manager_role="build_manager"),
                                   lambda team: team["methods"].pop(), lambda team: team["candidate_roles"].pop()])
 def test_invalid_spec_team(op, edit):
@@ -105,6 +112,9 @@ def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
     assert reg.executors.deterministic_roles["spec_method"] == "productforge:spec-method:v1"
     assert definitions[0]["evaluator_executor_id"] == "productforge.outline-check.v1"
     assert definitions[1]["evaluator_executor_id"] == "claude.opus-5-5.high"
+    assert definitions[1]["fallback_evaluator_executor_id"] == "productforge.readiness-gate.v1"
+    assert definitions[1]["executor_refs"]["productforge.readiness-gate.v1"] == "productforge:readiness-gate:v1"
+    assert "fallback_evaluator_executor_id" not in definitions[0]
     for ref in definitions:
         assert ref["manager_role"] == "spec_method"
         assert ref["manager_executor_id"] == "productforge.spec-method.v1"
