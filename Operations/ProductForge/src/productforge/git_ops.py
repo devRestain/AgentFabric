@@ -10,6 +10,7 @@ from typing import Any
 async def _run_git(worktree: Path, *args: str) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
         "git",
+        "--no-replace-objects",
         "-C",
         str(worktree),
         *args,
@@ -219,6 +220,8 @@ async def prepare_task_dependencies(
     worktree: str | Path,
     base_commit: str,
     dependency_branches: list[str],
+    *,
+    expected_heads: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Merge dependencies once and derive the worker's start from first-parent history.
 
@@ -233,8 +236,8 @@ async def prepare_task_dependencies(
     dependencies: list[tuple[str, str]] = []
     for branch in dependency_branches:
         sha = await resolve_commit(wt, f"refs/heads/{branch}")
-        if sha is None:
-            raise RuntimeError(f"Dependency branch {branch!r} not found in {wt}")
+        if sha is None or (expected_heads is not None and expected_heads.get(branch) != sha):
+            raise RuntimeError(f"Dependency branch {branch!r} is missing or differs from the reviewed head")
         dependencies.append((branch, sha))
 
     if not dependencies:
@@ -323,6 +326,7 @@ async def verify_task_branch(
     base_commit: str,
     claimed_commits: list[str],
     scope: list[str],
+    exact: bool = False,
 ) -> dict[str, Any]:
     """Verify claimed commits exist on the task branch after base_commit and check path scope."""
     wt = Path(worktree)
@@ -347,7 +351,7 @@ async def verify_task_branch(
         else:
             missing_commits.append(sha)
 
-    code, diff_raw, err = await _run_git(wt, "diff", "--name-only", "-z", f"{base_full}..{branch_head}")
+    code, diff_raw, err = await _run_git(wt, "diff", "--no-renames", "--name-only", "-z", f"{base_full}..{branch_head}")
     if code != 0:
         raise RuntimeError(f"git diff --name-only failed in {wt}: {_decode(err)}")
     changed_paths = sorted(
@@ -357,7 +361,24 @@ async def verify_task_branch(
             if tok
         }
     )
-    scope_violations = find_scope_violations(changed_paths, scope)
+    audited_paths = changed_paths
+    if exact:
+        code, history, err = await _run_git(wt, "rev-list", "--reverse", "--parents", f"{base_full}..{branch_head}")
+        if code:
+            raise RuntimeError(f"Cannot audit implementation commits in {wt}: {_decode(err)}")
+        parent = base_full
+        audited = set(changed_paths)
+        for line in _decode(history).splitlines():
+            commit, *parents = line.split()
+            if parents != [parent] or commit not in verified_commits:
+                missing_commits.append(commit)
+            parent = commit
+            code, paths, err = await _run_git(wt, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", commit)
+            if code:
+                raise RuntimeError(f"Cannot audit paths of {commit}: {_decode(err)}")
+            audited.update(path.decode("utf-8", errors="replace") for path in paths.split(b"\0") if path)
+        audited_paths = sorted(audited)
+    scope_violations = find_scope_violations(audited_paths, scope)
     return {
         "branch_head": branch_head,
         "verified_commits": verified_commits,
@@ -372,12 +393,13 @@ async def merge_task_branch(
     branch: str,
     *,
     message: str,
+    expected_head: str | None = None,
 ) -> dict[str, Any]:
-    """Merge branch into integration_worktree with --no-ff; leave conflicts in progress."""
+    """Merge an exact task commit with --no-ff; leave conflicts in progress."""
     wt = Path(integration_worktree)
-    branch_head = await resolve_commit(wt, branch)
-    if branch_head is None:
-        raise RuntimeError(f"Task branch {branch!r} not found in {wt}")
+    branch_head = await resolve_commit(wt, f"refs/heads/{branch}" if expected_head is not None else branch)
+    if branch_head is None or (expected_head is not None and branch_head != expected_head):
+        raise RuntimeError(f"Task branch {branch!r} is missing or differs from the reviewed head")
 
     if await is_ancestor(wt, branch_head, "HEAD"):
         return {
@@ -406,7 +428,7 @@ async def merge_task_branch(
             f"Unexpected merge already in progress in {wt} (MERGE_HEAD={in_progress}, expected {branch_head})"
         )
 
-    code, out, err = await _run_git(wt, "merge", "--no-ff", "-m", message, branch)
+    code, out, err = await _run_git(wt, "merge", "--no-ff", "-m", message, branch_head)
     if code == 0:
         return {
             "merged": True,
@@ -433,6 +455,19 @@ async def merge_task_branch(
     raise RuntimeError(
         f"git merge --no-ff {branch} failed in {wt}: {_decode(err) or _decode(out)}"
     )
+
+
+async def verify_merge_resolution(worktree: str | Path, commit: str, first: str, second: str, files: list[str]) -> None:
+    wt = Path(worktree)
+    code, out, _ = await _run_git(wt, "rev-list", "--parents", "-n", "1", commit)
+    if code or _decode(out).split() != [commit, first, second]:
+        raise RuntimeError("Conflict resolution must be the merge of the exact reviewed commit into the prior head")
+    code, out, err = await _run_git(wt, "show", "--remerge-diff", "--no-renames", "--format=", "--name-only", "-z", commit)
+    if code:
+        raise RuntimeError(f"Cannot verify conflict resolution: {_decode(err)}")
+    changed = {path.decode("utf-8", errors="replace") for path in out.split(b"\0") if path}
+    if changed - set(files):
+        raise RuntimeError("Integrator changed files outside the recorded conflict set")
 
 
 async def abort_merge(integration_worktree: str | Path) -> bool:

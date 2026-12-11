@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any, NotRequired, TypedDict
 
 OPERATION_ID = "productforge"
-BUILD_SEGMENT_GRAPH_NAME = "build_segment"
 SPEC_FEATURE_GRAPH_NAME = "spec_feature"
 
 
@@ -40,13 +39,9 @@ class NotifyInput:
 
 
 @dataclass
-class BuildSegmentInput:
-    """Workflow input for BuildSegmentWorkflow."""
-
-    project: str
-    plan: dict[str, Any]
-    specs_repo: str
-    target: dict[str, Any]
+class WorkRunInput:
+    work_id: str
+    work_spec_revision: int
 
 
 @dataclass
@@ -76,11 +71,15 @@ class RunWorkerTaskInput:
     path: list[str] = field(default_factory=list)
     dependency_branches: list[str] = field(default_factory=list)
     requirement_sections: dict[str, str] = field(default_factory=dict)
+    executor_ref: str | None = None
+    directive: str = ""
+    rework_findings: list[dict[str, Any]] = field(default_factory=list)
+    dependency_heads: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
 class RunTaskReviewInput:
-    """Activity input for reviewing one task's diff (build_review_light or build_review_complex)."""
+    """Activity input for reviewing the exact diff of one implementation."""
 
     workflow_id: str
     project: str
@@ -93,56 +92,8 @@ class RunTaskReviewInput:
     integration_worktree: str
     base_commit: str
     requirement_sections: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass
-class EvalReviewInput:
-    """Activity input for running Sonnet (eval_review) on every cited acceptance criterion."""
-
-    workflow_id: str
-    project: str
-    segment: int
-    worktree: str
-    pending: list[dict[str, Any]]
-    criteria: dict[str, dict[str, Any]]
-    spec_sha: str = ""
-    requirement_sections: dict[str, str] = field(default_factory=dict)
-    path: list[str] = field(default_factory=list)
-
-
-class BuildSegmentState(TypedDict):
-    """LangGraph StateGraph state for build_segment."""
-
-    workflow_id: str
-    project: str
-    plan: dict[str, Any]
-    specs_repo: str
-    target: dict[str, Any]
-    segment: int
-    spec_sha: str
-    requirement_sections: dict[str, str]
-    criteria: dict[str, dict[str, Any]]
-    criteria_order: list[str]
-    base_commit: str
-    integration_head: str
-    total_steps: int
-    tasks: dict[str, dict[str, Any]]
-    integrate_ok: bool
-    integrate_summary: str
-    integrate_conflicts: int
-    merged_tasks: list[dict[str, Any]]
-    checks: list[dict[str, Any]]
-    checks_passed: bool
-    task_reviews: dict[str, dict[str, Any]]
-    macro_review: dict[str, Any] | None
-    eval_raw: dict[str, Any] | None
-    eval_review: dict[str, Any] | None
-    acceptance: dict[str, str]
-    findings: list[dict[str, Any]]
-    questions: list[dict[str, Any]]
-    needs_spec: bool
-    status: str
-    summary: str
+    executor_ref: str | None = None
+    directive: str = ""
 
 
 # --- Revision 2 spec workflows (SPEC.md sections 3-5) ---

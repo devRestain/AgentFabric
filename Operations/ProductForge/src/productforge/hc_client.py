@@ -562,6 +562,7 @@ async def run_interactive_node(
     hc: HcClient | None = None,
     command: list[str] | None = None,
     harness: str | None = None,
+    executor_ref: str | None = None,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
     check_files: bool | None = None,
@@ -591,7 +592,11 @@ async def run_interactive_node(
       launch until the pane is cleaned up; a live pane holding a lease counts as occupied and
       is re-adopted on reconcile. Waiting for a slot heartbeats and is not a failure.
     """
-    launch = None if command is not None else pf_executors.resolve(role, harness)
+    launch = None if command is not None else pf_executors.resolve(
+        role, harness, executor_ref=executor_ref,
+        **({"registry": pf_executors.load_registry(op_root=slot_root / "Operations/ProductForge"), "root": slot_root}
+           if slot_root is not None and executor_ref is not None else {}),
+    )
     resolved_cmd = list(command) if command is not None else list(launch.argv)
     hc_client = hc or HcClient()
     attempt = _activity_attempt()

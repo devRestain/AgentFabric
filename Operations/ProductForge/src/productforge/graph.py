@@ -26,22 +26,10 @@ COMMIT_RETRY = RetryPolicy(
     maximum_attempts=3,
 )
 
-NODE_ACTIVITY_METADATA: dict[str, Any] = {
-    "execute_in": "activity",
-    "start_to_close_timeout": timedelta(minutes=15),
-    "heartbeat_timeout": timedelta(seconds=35),
-    "retry_policy": RetryPolicy(
-        initial_interval=timedelta(seconds=2),
-        backoff_coefficient=2.0,
-        maximum_interval=timedelta(seconds=30),
-        maximum_attempts=3,
-    ),
-}
-
 # Spec provider nodes (Outline, per-feature Detail/find_fix/fix/review, integrated review) wait
 # for a per-harness provider slot inside the Activity, so their start-to-close bound is long;
 # heartbeats still detect a lost Worker. Retries are spaced for provider rate limits
-# (default; owner may change). BUILD keeps NODE_ACTIVITY_METADATA.
+# (default; owner may change).
 SPEC_NODE_ACTIVITY_METADATA: dict[str, Any] = {
     "execute_in": "activity",
     "start_to_close_timeout": timedelta(hours=3),
