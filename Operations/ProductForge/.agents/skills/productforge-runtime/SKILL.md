@@ -105,9 +105,12 @@ shared name is machine-wide, not per project; provider panes are not workers.
 
 Only after confirming no live ProductForge worker remains:
 
-```sh
+```bash
+shell=$(getent passwd "$(id -un)" | cut -d: -f7)
+shell=${shell:-/bin/bash}
+printf -v start '%q ' exec "$R/Runtimes/productforge/.venv/bin/python" -m productforge.worker
 hc run --bg --no-notify --outlive-parent --name pf-worker --cwd "$R" -- \
-  "$R/Runtimes/productforge/.venv/bin/python" -m productforge.worker
+  "$shell" -ic "$start"
 hc get pf-worker --json
 temporal task-queue describe --address 127.0.0.1:7233 \
   --namespace productforge --task-queue productforge
@@ -140,7 +143,9 @@ records and `productforge-build` for dispatch and collection. Never start, signa
 wait on or terminate a feature child on your own: its parent cycle owns it.
 After a Worker restart, inspect the same execution; see `SPEC.md` §§8 and 11
 for recovery limits. A CLI or API failure is unknown, never proof of a
-nonexistent workflow.
+nonexistent workflow. For an owner-authorized BUILD stop, cancel the Workflow
+rather than terminating it so it can reconcile in-flight effects and release
+its branch lock before closing.
 
 For Director wait panes, collection and restart reconciliation, see
 `productforge-mode` §5. Do not operate Activity-owned provider panes as

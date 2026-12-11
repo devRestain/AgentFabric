@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from productforge.build_activities import _requirement_context, run_integrate, run_worker_task
-from productforge import config
+from productforge import branch_locks, config
 from productforge.config import results_dir, run_dir
 from productforge.executors import command_for
 from productforge.git_ops import (
@@ -394,13 +394,16 @@ async def test_dependency_preparation_reconciles_partial_and_completed_merges(
     assert (wt / "part0.py").exists() and (wt / "part1.py").exists()
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["resolve", "recover", "out_of_scope", "unrelated_head", "wrong_head", "unreviewed"])
+@pytest.mark.parametrize("mode", ["resolve", "recover", "out_of_scope", "extra_commit", "lost_lock",
+                                  "diverged", "wrong_head", "unreviewed"])
 async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp_path, fake_hc_cls, mode):
     repo, integration, base = _init_target_repo(tmp_path)
     root = tmp_path / "state"
     for directory in ("config", "souls", "worker-skills"):
         shutil.copytree(config.operation_root() / directory, root / "Operations/ProductForge" / directory)
     target = {"repo": str(repo), "integration_worktree": str(integration), "integration_branch": "pf/demo"}
+    owner = {"work_id": "pf.demo.work", "work_spec_revision": 1, "fence": "pf.fence.original"}
+    assert branch_locks.change(target, owner, root=root) is None
     approved = []
     for index in range(2):
         branch = f"wt/pf/demo/task{index}"
@@ -428,12 +431,19 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         path = config.results_dir("pf.demo.conflict", root) / "integrate_r2.json"
         path.write_text(json.dumps({"summary": "충돌을 해결했습니다.", "resolved": True, "commit": _git(integration, "rev-parse", "HEAD"),
                                     "unresolved_files": [], "needs_spec": False, "questions": []}))
-        if mode == "unrelated_head":
+        if mode in ("extra_commit", "lost_lock"):
             _git(integration, "commit", "--allow-empty", "-m", "Outside the recorded merge")
+        if mode == "lost_lock":
+            branch_locks.change(target, owner, root=root, release=True)
+        if mode == "diverged":
+            tree = _git(integration, "rev-parse", "HEAD^{tree}")
+            unrelated = _git(integration, "commit-tree", tree, "-m", "Unrelated root")
+            _git(integration, "update-ref", "HEAD", unrelated)
 
     hc = fake_hc_cls(boot_status={"state": "idle", "app": "pi"}, on_send=answer)
     kwargs = dict(workflow_id="pf.demo.conflict", project="demo", segment=1, target=target, base_commit=base,
-                  approved=attempts, executor_ref="pi:gpt-6.2-sol:high", directive="Resolve only the conflict.", hc=hc)
+                  approved=attempts, executor_ref="pi:gpt-6.2-sol:high", directive="Resolve only the conflict.",
+                  lock_owner=owner, hc=hc)
     if mode in ("resolve", "recover"):
         if mode == "recover":
             send = hc.send
@@ -451,18 +461,24 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         assert (integration / "src/app.py").read_text() == "VALUE = 5\n"
         assert await run_integrate(**kwargs, root=root) == result
         assert len(hc.launched) == 1
-    elif mode == "out_of_scope":
+    elif mode in ("out_of_scope", "extra_commit"):
         result = await run_integrate(**kwargs, root=root)
-        assert not result["integrate_ok"] and "outside the recorded conflict set" in result["summary"]
+        expected = "outside the recorded conflict set" if mode == "out_of_scope" else "Integration head changed"
+        assert not result["integrate_ok"] and expected in result["summary"]
         assert result["integration_head"] == result["merged_tasks"][0]["commit"] == await head_commit(integration)
         assert (integration / "src/app.py").read_text() == "VALUE = 2\n"
         assert await is_worktree_clean(integration)
         assert await run_integrate(**kwargs, root=root) == result
         assert len(hc.launched) == 1
-    elif mode == "unrelated_head":
-        with pytest.raises(RuntimeError, match="refusing rollback"):
+    elif mode in ("lost_lock", "diverged"):
+        expected = "no longer holds" if mode == "lost_lock" else "does not descend"
+        with pytest.raises(RuntimeError, match=expected):
             await run_integrate(**kwargs, root=root)
-        assert _git(integration, "log", "-1", "--format=%s") == "Outside the recorded merge"
+        assert _git(integration, "log", "-1", "--format=%s") == (
+            "Outside the recorded merge" if mode == "lost_lock" else "Unrelated root")
+        record, = (config.run_dir(kwargs["workflow_id"], root) / "merge-2.rollback-failed").glob("*.json")
+        data = json.loads(record.read_bytes())
+        assert data["owner"] == owner and expected in data["reason"]
     else:
         with pytest.raises((RuntimeError, ValueError), match="review"):
             await run_integrate(**kwargs, root=root)

@@ -572,11 +572,13 @@ Officer. `productforge-build` supplies the Director procedure.
    authorization must go through Admission again.
 2. **Run binding and composition:** `WorkRunWorkflow` takes only `{work_id, work_spec_revision}`.
    It reloads and verifies the admission, rechecks the target and binds the run to that revision.
-   A dependent Work stays `admitted` while a predecessor has no terminal state (including no
-   WorkRun yet). A failed, cancelled, blocked or unknown predecessor returns it to the Director.
-   After the wait, re-read the integration head and require it to descend from the admitted base;
-   include predecessor result references in the new GraphSegment's inputs. Only one active BUILD
-   may hold the target integration branch; the run releases its branch lock at terminal state.
+   A Work stays `admitted` while a predecessor has no terminal state (including no WorkRun yet)
+   or another active BUILD holds the integration branch. Poll with backoff from 1 to 30 minutes.
+   A failed, cancelled, blocked or unknown predecessor returns it to the Director. Release the
+   branch lock at terminal state; if Temporal confirms the recorded holder is no longer running,
+   record that observation and reclaim the stale lock. After acquiring the lock, re-read the
+   integration head and require it to descend from the admitted base; include predecessor result
+   references in the new GraphSegment's inputs.
    For each segment the Team's bound Manager receives the admitted objective, target summary,
    eligible executors, usage decisions and any carried gaps/findings.
    The cited REQ sections, ACs and Verify text come from the Specs pin; in `layered` this includes
@@ -590,14 +592,15 @@ Officer. `productforge-build` supplies the Director procedure.
    unlocks dependent implementations; overlapping scopes must be ordered. Together implement
    scopes and criteria must cover the segment's admitted work without widening it. A single
    integrate handler joins all review paths and merges only the reviewed commits; its fixed
-   executor handles conflicts only. If merge verification fails, undo only the WorkRun's own
-   unverified merge. A single mechanical check follows integration. The evaluator is never a
+   executor handles conflicts only. If merge verification fails, reset to the recorded pre-merge
+   commit only if the WorkRun still holds the lock and the branch head descends from that commit;
+   otherwise record the refusal and fail. A single mechanical check follows integration. The evaluator is never a
    graph executor. ProductForge compiles the
    bounded graph into Core `GraphSpec`, nodes, edges and assignments, and validates the method
    and OperationKit graph before execution. One corrective prompt is allowed; a still invalid
    graph returns to the Director without task execution.
 4. **Interpreter:** OperationKit schedules dependency-ready nodes in stable order within the
-   Team cap of four concurrent branches; registered Activities run the effectful steps. Usage
+   [Team registry](config/registry.json) cap; registered Activities run the effectful steps. Usage
    policy and provider classifications are owned by [`usage_policy.py`](src/productforge/usage_policy.py).
    The Workflow records observations and waits on Temporal timers for resets or reroutes a
    not-yet-started assignment within the same admitted role in model-guide order, recording a new
@@ -608,15 +611,16 @@ Officer. `productforge-build` supplies the Director procedure.
    an unknown effect outcome stays unresolved and is not permission to repeat the effect.
 5. **Evaluation and continuation:** after each segment closes, code runs the command Verifies
    for all admitted criteria on the current integration head. Each check and command Verify runs
-   in the target worktree through the account's login shell (`bash -lc`), with a 15-minute timeout
-   per command; it is not sandboxed. The independent EvalOfficer judges every admitted criterion
+   in the target worktree with plain `bash -c`, resolving tools from the environment the Worker
+   inherits from the account's interactive shell (see [`productforge-runtime`](.agents/skills/productforge-runtime/SKILL.md)).
+   Commands are not sandboxed and have a 15-minute timeout each. The independent EvalOfficer judges every admitted criterion
    with current evidence and reviews the full integrated diff for cross-task conflicts. A
    criterion passing in an earlier segment must still pass now. `complete` requires a completed
    graph and all admitted criteria `satisfied` in the current assessment. `RemainingWork` records
    the `unmet` or `not_run` gaps. Without a WorkSpec `continuation_policy`, return to the Director
    after the first incomplete segment. With a policy, continuation targets only the gaps with
-   the same Manager, within admitted bounds and the Team ceilings of three segments and two
-   repeated gap assessments. Reaching a bound, a spec question or an exhausted admitted budget
+   the same Manager, within admitted bounds and the ceilings in the [Team registry](config/registry.json).
+   Reaching a bound, a spec question or an exhausted admitted budget
    returns work to the Director; technical stops can yield `failed`. Return the integration head,
    recorded segment count, assessment reference, questions and summary. The Director routes returned questions into
    the Specs records (§4), not into another affected run with the same missing decision.
@@ -688,9 +692,9 @@ files fail closed):
   until cleanup. Slot waiting heartbeats and costs no review. BUILD also gates on usage (§5).
 - **Activity limits:** Spec provider Activities allow 3h start-to-close, a 35s heartbeat timeout
   and up to 5 attempts, backing off from 30s to 10min (default; owner may change). BUILD effects
-  allow 3h schedule-to-close and a 45s heartbeat timeout. Mechanical checks run once per
-  Activity dispatch; pane-launching Activities allow up to 3 attempts with backoff. After
-  heartbeat loss, retry first adopts the surviving pane or its existing valid result.
+  allow 3h schedule-to-close, a 45s heartbeat timeout and up to 3 attempts with backoff.
+  Mechanical checks rerun idempotently on retry. After heartbeat loss, a pane Activity retry
+  first adopts the surviving pane or its existing valid result.
   Deterministic input errors are not retried; an unreconciled effect may still stop the run.
   Activity retry does not grant additional graph attempts.
 - **Deployment:** deploy changed graph code only with no active workflows.

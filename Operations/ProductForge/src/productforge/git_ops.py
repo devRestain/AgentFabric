@@ -466,24 +466,6 @@ async def has_merge_parents(worktree: str | Path, commit: str, first: str, secon
     return not code and _decode(out).split() == [commit, first, second]
 
 
-async def rollback_owned_merge(worktree: str | Path, branch: str, first: str, second: str, observed: str) -> None:
-    """Reset only the exact merge identified by our intent, never an unrelated head."""
-    wt = Path(worktree)
-    current, pending = await head_commit(wt), await merge_head(wt)
-    if await current_branch(wt) != branch:
-        raise RuntimeError("Cannot roll back on a different integration branch")
-    if current == first and pending == second and observed == first:
-        await abort_merge(wt)
-    elif current == first and pending is None:
-        return  # already rolled back
-    elif current == observed and pending is None and await has_merge_parents(wt, observed, first, second):
-        code, out, err = await _run_git(wt, "reset", "--keep", first)
-        if code:
-            raise RuntimeError(f"Cannot roll back owned merge: {_decode(err) or _decode(out)}")
-    else:
-        raise RuntimeError("Integration branch moved outside the recorded merge intent; refusing rollback")
-
-
 async def verify_merge_resolution(worktree: str | Path, commit: str, first: str, second: str, files: list[str]) -> None:
     wt = Path(worktree)
     if not await has_merge_parents(wt, commit, first, second):

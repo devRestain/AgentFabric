@@ -184,7 +184,10 @@ class Scenario:
             else:
                 hc = self.resume_pane
         try:
-            return await actions.run_work_node(p, root=root, hc=hc)
+            result = await actions.run_work_node(p, root=root, hc=hc)
+            if self.case == "check_restart" and handler == "check" and call < 3:
+                await asyncio.Future()  # command finished, but the Worker did not return its result
+            return result
         except (PaneOutputError, ProviderLimitError, ValueError) as error:
             raise actions._build_error(error) from None
         finally:
@@ -290,13 +293,13 @@ def prepare(example, case):
     ("usage_recovers", "complete", 1), ("manager_cap", "return_to_director", 0),
     ("node_cap", "return_to_director", 1), ("evaluator_cap", "return_to_director", 1),
     ("pane_limit", "complete", 1), ("pane_limit_cap", "return_to_director", 1),
-    ("heartbeat_restart", "complete", 1), ("bad_review_output", "complete", 1),
+    ("heartbeat_restart", "complete", 1), ("check_restart", "complete", 1), ("bad_review_output", "complete", 1),
     ("manager_limit", "complete", 1), ("evaluator_limit", "complete", 1), ("evaluator_restart", "complete", 1),
 ])
 async def test_work_run(case, expected, segments, temporal_env, example, fake_hc_cls, monkeypatch):
     prepare(example, case)
     monkeypatch.setattr(config, "repo_root", lambda: example.root)
-    if case in ("heartbeat_restart", "evaluator_restart"):
+    if case.endswith("restart"):
         monkeypatch.setitem(work_workflow._EFFECT_OPTIONS, "heartbeat_timeout", timedelta(seconds=2))
     verifies = Counter()
     if case in ("evaluator_limit", "evaluator_restart"):
@@ -430,8 +433,18 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assert len(runs) == 2 and runs[0] == runs[1]
         assert sum(row["outcome"] == "failed" for row in receipts.values()) == 1
         assert final["profile_invocations"] == 5
+        branch = example.target["task_branch_prefix"] + runs[0]["effect_id"]
+        checkout = Path(example.target["worktree_root"]) / branch
+        assert checkout.is_dir()
+        collected = work_cli._Work(WORK_ID, 1).cleanup_tasks(final, contract, example.target, outcome["integration_head"])
+        assert collected == [{"branch": branch, "status": "cleaned"}]
+        assert not checkout.exists() and not git(example.checkout, "branch", "--list", branch)
     if case == "heartbeat_restart":
         assert scenario.calls["task1"] == 2
+    if case == "check_restart":
+        checks = [node for node in scenario.nodes if node["node"]["node_id"] == "check"]
+        assert len(checks) == 3 and checks[0] == checks[1] == checks[2]
+        assert receipts[checks[0]["effect_id"]]["outcome"] == "succeeded"
     if case in ("evaluator_restart", "evaluator_limit"):
         assert len(scenario.evaluations) == 2 and verifies["commands"] == 1
     if case == "manager_limit":
@@ -484,42 +497,104 @@ async def test_predecessor_waits_for_first_run_and_binds_new_head(temporal_env, 
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_integration_lock_refuses_overlap_and_releases_at_terminal(temporal_env, example, fake_hc_cls, monkeypatch):
+async def test_predecessor_poll_backoff_caps_at_thirty_minutes(temporal_env, example, fake_hc_cls, monkeypatch):
+    prepare(example, "single")
+    dependent_id = f"{WORK_ID[:-1]}2"
+    example.draft["after_work_ids"] = [WORK_ID]
+    admit(example, dependent_id)
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    scenario = Scenario(example, "single", fake_hc_cls)
+    polls = 0
+
+    @activity.defn(name="work_predecessors")
+    async def observed(spec: dict) -> dict:
+        nonlocal polls
+        polls += 1
+        assert actions._latest_run(dependent_id, example.root)["state"] == "admitted"
+        return {"action": "wait" if polls <= 7 else "return_to_director", "results": []}
+
+    queue = "after-backoff"
+    activities = [observed if a == actions.work_predecessors else a for a in scenario.activities]
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+        handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(dependent_id, 1),
+                                                           id=queue, task_queue=queue)
+        result = await asyncio.wait_for(handle.result(), timeout=25)
+    assert result["outcome"] == "return_to_director" and not scenario.compositions
+    history = await handle.fetch_history()
+    assert [event.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() for event in history.events
+            if event.event_type == EventType.EVENT_TYPE_TIMER_STARTED] == [60, 120, 240, 480, 960, 1800, 1800]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("terminate", [False, True])
+async def test_integration_lock_waits_then_acquires(temporal_env, example, fake_hc_cls, monkeypatch, terminate):
     prepare(example, "single")
     other_id = f"{WORK_ID[:-1]}2"
     admit(example, other_id)
     monkeypatch.setattr(config, "repo_root", lambda: example.root)
     scenario = Scenario(example, "single", fake_hc_cls)
-    running, finish = asyncio.Event(), asyncio.Event()
+    running, finish, busy = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    queue = f"branch-lock-{terminate}"
+
+    @activity.defn(name="observe_usage")
+    async def observe_usage(executors: dict[str, str]) -> dict:
+        if terminate and activity.info().workflow_id == f"{queue}-first":
+            # Hold the lock on a Workflow timer, not an in-flight Activity:
+            # the disposable time-skipping server can advance after termination.
+            running.set()
+            return {"policy": {}, "decisions": dict.fromkeys(executors, {"kind": "unknown"})}
+        return await scenario.observe_usage(executors)
 
     @activity.defn(name="compose_graph")
     async def compose(params: actions.ComposeGraphInput) -> dict:
-        assert params.work_id == WORK_ID
-        running.set()
-        await finish.wait()
+        if params.work_id == WORK_ID:
+            running.set()
+            await finish.wait()
         return await scenario.compose(params)
 
-    queue = "branch-lock"
-    activities = [compose if a == scenario.compose else a for a in scenario.activities]
+    @activity.defn(name="work_branch_lock")
+    async def lock_branch(params: dict) -> bool:
+        acquired = await actions.work_branch_lock(params)
+        if params["owner"]["work_id"] == other_id and not acquired:
+            busy.set()
+        return acquired
+
+    replacements = {scenario.compose: compose, actions.work_branch_lock: lock_branch,
+                    scenario.observe_usage: observe_usage}
+    activities = [replacements.get(a, a) for a in scenario.activities]
     async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
         first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1),
-                                                          id="lock-first", task_queue=queue)
+                                                          id=f"{queue}-first", task_queue=queue)
         await asyncio.wait_for(running.wait(), timeout=8)
         try:
             lock, = (config.work_root(example.root) / "branch-locks").glob("*.json")
-            assert json.loads(lock.read_bytes())["work_id"] == WORK_ID
+            holder = json.loads(lock.read_bytes())
+            assert holder["work_id"] == WORK_ID
             second = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(other_id, 1),
-                                                               id="lock-second", task_queue=queue)
-            # Do not enable automatic time skipping while the first Activity is intentionally held.
-            with temporal_env.auto_time_skipping_disabled():
-                rejected = await asyncio.wait_for(second.result(), timeout=8)
-            assert rejected["outcome"] == "failed" and rejected["segments"] == 0
-            assert "통합 브랜치" in rejected["summary"]
-            assert json.loads(lock.read_bytes())["work_id"] == WORK_ID
+                                                               id=f"{queue}-second", task_queue=queue)
+            await asyncio.wait_for(busy.wait(), timeout=8)
+            assert actions._latest_run(other_id, example.root)["state"] == "admitted"
+            assert json.loads(lock.read_bytes()) == holder and not scenario.compositions
+            if terminate:
+                await first.terminate(reason="simulate an operator-terminated holder")
+                assert actions._latest_run(WORK_ID, example.root)["state"] == "running"
+                assert json.loads(lock.read_bytes()) == holder
         finally:
             finish.set()
-        assert (await asyncio.wait_for(first.result(), timeout=25))["outcome"] == "complete"
+        if not terminate:
+            assert (await asyncio.wait_for(first.result(), timeout=25))["outcome"] == "complete"
+        await temporal_env.sleep(timedelta(minutes=2))
+        assert (await asyncio.wait_for(second.result(), timeout=25))["outcome"] == "complete"
     assert not lock.exists()
+    history = await second.fetch_history()
+    assert any(event.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() == 60 for event in history.events)
+    reclaimed = list((lock.parent / "reclaimed" / lock.stem).glob("*.json"))
+    if terminate:
+        assert [json.loads(path.read_bytes()) for path in reclaimed] == [
+            {"holder": holder, "workflow_id": first.id, "temporal_run_id": first.result_run_id, "status": "TERMINATED"},
+        ]
+    else:
+        assert not reclaimed
 
 
 @pytest.mark.asyncio(loop_scope="module")

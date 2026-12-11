@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import signal
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from temporalio.converter import DataConverter
 
-from productforge import evaluation
+from productforge import config, evaluation
 from productforge.build_activities import run_checks
 from productforge.config import run_dir
 from productforge.evaluation import EvalInput, run_evaluation
@@ -49,10 +51,10 @@ def evidence(result):
 
 
 @pytest.mark.asyncio
-async def test_runner_uses_login_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_path):
+async def test_runner_uses_nonlogin_bash_cwd_closed_stdin_and_records_nonzero_exit(tmp_path):
     worktree = tmp_path / "target with spaces"
     worktree.mkdir()
-    command = 'shopt -q login_shell || exit 88; a=(bash array); printf "%s|%s|" "${a[*]}" "$PWD"; cat; printf error >&2; exit 7'
+    command = 'if shopt -q login_shell; then exit 88; fi; a=(bash array); printf "%s|%s|" "${a[*]}" "$PWD"; cat; printf error >&2; exit 7'
     output = await run_evaluation(
         params(worktree, [criterion(command=command, expected="prints the directory and exits 7")]),
         root=tmp_path,
@@ -106,25 +108,43 @@ async def test_path_prefix_resolves_relative_to_worktree_in_declared_order(tmp_p
     assert output["results"][0]["exit_code"] == 0
 
 
+def _executable(path, script):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+
+
+def test_documented_worker_launch_uses_interactive_account_shell(tmp_path):
+    skill = config.operation_root() / ".agents/skills/productforge-runtime/SKILL.md"
+    launch = skill.read_text().split("```bash\n", 1)[1].split("\nhc get pf-worker", 1)[0]
+    root, tools = tmp_path / "live root with spaces", tmp_path / "tools"
+    account_shell = tmp_path / "account-shell"
+    _executable(tools / "getent", 'test "$1" = passwd && test "$2" = "$(id -un)" || exit 19\n'
+                f"printf '%s\\n' 'account:x:1000:1000::/home/account:{account_shell}'")
+    _executable(tools / "hc", 'test "$1" = run || exit 20\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"')
+    _executable(account_shell, 'test "$1" = -ic && test "$#" = 2 || exit 21\n'
+                f'export PATH={shlex.quote(str(tmp_path / "interactive tools"))}:"$PATH"\nexec /bin/bash -c "$2"')
+    _executable(tmp_path / "interactive tools/pf-test-tool", 'printf "worker found tool"')
+    _executable(root / "Runtimes/productforge/.venv/bin/python",
+                'test "$*" = "-m productforge.worker" || exit 22\nexec pf-test-tool')
+    # Run the documented snippet without herdr-core or account dotfiles.
+    run = subprocess.run(["/bin/bash", "-c", launch], env={"R": str(root), "PATH": f"{tools}:/usr/bin:/bin"},
+                         capture_output=True, text=True, timeout=5, check=True)
+    assert run.stdout == "worker found tool"
+
+
 @pytest.mark.asyncio
-async def test_checks_and_verify_load_tool_path_from_login_shell(tmp_path, monkeypatch):
+async def test_checks_and_verify_inherit_worker_path(tmp_path, monkeypatch):
     worktree = tmp_path / "target"
     head = init(worktree, "integration")
-    tools, launchers = tmp_path / "login tools", tmp_path / "launchers"
-    tools.mkdir()
-    launchers.mkdir()
-    tool = tools / "pf-login-tool"
-    tool.write_text('#!/bin/sh\nprintf "%s" "$PWD"\n')
-    tool.chmod(0o755)
-    bash = launchers / "bash"
-    bash.write_text(f'#!/bin/sh\n[ "$1" = "-lc" ] || exit 19\nexport PATH={shlex.quote(str(tools))}\n'
-                    'cd /\nexec /bin/bash --noprofile -lc "$2"\n')
-    bash.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{launchers}:/usr/bin:/bin")
+    tools = tmp_path / "interactive tools"
+    _executable(tools / "pf-test-tool", 'printf "%s" "$PWD"')
+    _executable(tools / "bash", 'test "$1" = -c || exit 19\nexec /bin/bash "$@"')
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
     target = {"integration_worktree": str(worktree), "integration_branch": "integration"}
-    checks = await run_checks(target, head, [("task", "pf-login-tool")])
+    checks = await run_checks(target, head, [("task", "pf-test-tool")])
     assert checks["checks_passed"] and checks["checks"][0]["stdout_tail"] == str(worktree)
-    verify = await run_evaluation(params(worktree, [criterion(command="pf-login-tool")]), root=tmp_path)
+    verify = await run_evaluation(params(worktree, [criterion(command="pf-test-tool")]), root=tmp_path)
     assert verify["results"][0]["exit_code"] == 0
     assert verify["results"][0]["stdout_tail"] == str(worktree)
 

@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-import fcntl
+from datetime import timedelta
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -14,9 +13,11 @@ import subprocess
 from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
 from temporalio import activity
+from temporalio.client import WorkflowExecutionStatus
 from temporalio.exceptions import ApplicationError
+from temporalio.service import RPCError, RPCStatusCode
 
-from productforge import admission, build_activities, build_method, config, registry, schemas, usage_policy, work_records
+from productforge import admission, branch_locks, build_activities, build_method, config, registry, schemas, usage_policy, work_records
 from productforge.acceptance import load_spec_files, parse_acceptance, requirement_sections
 from productforge.evaluation import run_segment_evaluation
 from productforge.git_ops import is_ancestor
@@ -27,7 +28,6 @@ from productforge.source_pin import _git
 _NODE = "build_graph_v1"
 DEFINITE_FAILURE = "BuildInputFailure"
 PROVIDER_LIMIT = "BuildProviderLimit"
-BRANCH_BUSY = "BuildBranchBusy"
 
 
 def _build_error(error: Exception) -> ApplicationError:
@@ -335,44 +335,40 @@ async def work_predecessors(spec: dict) -> dict:
     return await asyncio.to_thread(_predecessors, spec)
 
 
-def _branch_lock(params: dict) -> str:
-    target, owner = params["target"], params["owner"]
-    directory = config.work_root() / "branch-locks"
-    if directory.resolve() != directory:
-        raise ValueError("Branch-lock State must not traverse symlinks")
-    repo = Path(target["repo"])
-    common = _git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=True).stdout
-    key = sha256(canonical([str(Path(os.fsdecode(common.rstrip(b"\n"))).resolve()), target["integration_branch"]]))
-    directory.mkdir(parents=True, exist_ok=True)
-    # Serialize the small compare-and-publish/release transaction across Workers.
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        path = directory / f"{key}.json"
-        if path.is_symlink():
-            raise ValueError("Branch-lock file must not be a symlink")
-        held = json.loads(path.read_bytes()) if path.exists() else None
-        if params.get("release"):
-            if held == owner:
-                path.unlink()
-                os.fsync(fd)
-            return key
-        if held and held != owner:
-            prior = _latest_run(held["work_id"], None, revision=held["work_spec_revision"])
-            if (prior is None or prior["fencing_token"] != held["fence"]
-                    or prior["state"] not in {"completed", "failed", "blocked", "cancelled"}):
-                raise ApplicationError("Integration branch is held by another active WorkRun",
-                                       type=BRANCH_BUSY, non_retryable=True)
-            path.unlink()  # The preceding run saved its terminal state before releasing.
-        work_records.publish_json(path, canonical(owner))
-        return key
-    finally:
-        os.close(fd)
+def _lock_binding(holder: dict) -> dict:
+    work_id = holder["work_id"]
+    prior = _latest_run(work_id, None, revision=holder["work_spec_revision"])
+    if prior is None or prior["fencing_token"] != holder["fence"]:
+        raise ValueError("Branch lock does not match a recorded WorkRun fence")
+    ref = prior["binding_reference"]
+    binding = admission._read(work_records.artifact_path(work_id, ref))
+    if core.core_digest(binding) != ref["content_digest"]:
+        raise ValueError("Branch-lock holder's binding digest does not match")
+    return binding
 
 
 @activity.defn
-async def work_branch_lock(params: dict) -> str:
-    return await asyncio.to_thread(_branch_lock, params)
+async def work_branch_lock(params: dict) -> bool:
+    target, owner = params["target"], params["owner"]
+    held = await asyncio.to_thread(branch_locks.change, target, owner, release=params.get("release", False))
+    if held is None:
+        return True
+    binding = await asyncio.to_thread(_lock_binding, held)
+    workflow_id, run_id = binding["workflow_id"], binding["temporal_run_id"]
+    handle = activity.client().get_workflow_handle(workflow_id, run_id=run_id)
+    try:
+        status = (await handle.describe(rpc_timeout=timedelta(seconds=10))).status
+    except RPCError as error:
+        if error.status != RPCStatusCode.NOT_FOUND:
+            activity.logger.warning("Could not confirm branch-lock holder state: %s", error.status.name)
+            return False
+        observed_status = "NOT_FOUND"
+    else:
+        if status in (None, WorkflowExecutionStatus.RUNNING):
+            return False
+        observed_status = status.name
+    stale = {"holder": held, "workflow_id": workflow_id, "temporal_run_id": run_id, "status": observed_status}
+    return await asyncio.to_thread(branch_locks.change, target, owner, stale=stale) is None
 
 
 @activity.defn
@@ -482,7 +478,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
     if handler == "integrate":
         return await build_activities.run_integrate(**common, target=target, base_commit=params["base_commit"],
                                                    approved=params["approved"], executor_ref=executor_ref,
-                                                   directive=directive, hc=hc, root=root)
+                                                   directive=directive, lock_owner=params["lock_owner"], hc=hc, root=root)
     if handler == "check":
         commands = [(row["node_id"], _read_task(params, row, root)["check"]) for row in params["implement_nodes"]]
         return await build_activities.run_checks(target, params["integration_head"], [*commands, (node["node_id"], task["check"])])
