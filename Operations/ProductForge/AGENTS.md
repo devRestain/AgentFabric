@@ -12,7 +12,9 @@ Put each rule in its owner below; link to it instead of restating it.
 | Owner | Responsibility |
 |---|---|
 | `SPEC.md` | Normative behavior: modes and priority, input classes, change levels, scope, readiness, workflows, records, notices and role duties. State code-enforced workflow caps, budgets and thresholds here once. |
-| `src/productforge/` | Executable behavior; `admission.py` owns BUILD admission, `work.py` the Director CLI, `work_workflow.py` the interpreter and `work_records.py` Core record persistence. |
+| `src/productforge/` | Executable behavior; `admission.py` owns Work admission, `spec_admission.py` the SPEC draft checks, `work.py` the Director CLI, `work_workflow.py` the interpreter and `work_records.py` Core record persistence. |
+| `src/productforge/work_method.py`, `work_methods.py` | Method interface and closed dispatch table, respectively. |
+| `src/productforge/build_method.py`, `spec_outline_method.py`, `spec_cycle_method.py` | Method-specific graph instantiation, dispatch handlers, evaluation and post-step. |
 | `AGENTS.md` | Definitions, document ownership and development invariants. |
 | `README.md` | Korean human orientation and links. |
 | `PROJECT_STATE.md` | Goals, acceptance, evidence, decisions and handoff. |
@@ -21,7 +23,7 @@ Put each rule in its owner below; link to it instead of restating it.
 | `souls/*.md` | Unattended role identity and stance; `souls/worker.md` owns shared worker limits. |
 | `.agents/skills/productforge-mode/` | Mode derivation, routing, change-level intake, park/resume, and the sole wake option A and restart-reconciliation procedure. |
 | `.agents/skills/productforge-interview/` | Owner-conversation records procedure. |
-| `.agents/skills/productforge-spec/` | Spec workflow start/collection and spec PR publication sequence. |
+| `.agents/skills/productforge-spec/` | SPEC draft and Admission, WorkRun start/collection, and Specs PR publication sequence. |
 | `.agents/skills/productforge-build/` | BUILD draft, Admission, run start/collection, implementation PR and returned questions. |
 | `.agents/skills/productforge-runtime/` | Temporal, Worker, executor files and TypeSafe key operations. |
 | `.agents/skills/spec-git/` | Git procedure in `Vaults/Specs`. |

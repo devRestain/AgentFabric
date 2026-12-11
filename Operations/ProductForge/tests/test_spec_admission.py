@@ -3,6 +3,9 @@
 import asyncio
 from datetime import timedelta
 import json
+import shutil
+import subprocess
+import sys
 
 import jsonschema
 import pytest
@@ -79,8 +82,8 @@ def _draft(e, method="spec_outline", **overrides):
     return result
 
 
-def _admit(e, draft):
-    row = admission.admit(draft, PROJECT, root=e.root, gh=e.gh)
+def _admit(e, draft, *, work_id=None):
+    row = admission.admit(draft, PROJECT, root=e.root, gh=e.gh, work_id=work_id)
     assert e.gh.calls == []
     admitted = admission.show(row["work_id"], root=e.root)
     assert not admitted["verification_errors"]
@@ -339,8 +342,11 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
     assert [(row.phase, row.status) for row in notices if row.node == "work_wait"] == [("start", "branch_busy")]
 
 
+@pytest.mark.parametrize("needs_continuation", [False, True], ids=["one-cycle", "core-record-fixtures"])
 @pytest.mark.asyncio(loop_scope="module")
-async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branches(spec_project, temporal_env, monkeypatch, capsys):
+async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branches(
+    spec_project, temporal_env, monkeypatch, capsys, tmp_path, needs_continuation,
+):
     e = spec_project
     _put(e.spec_checkout, "spec/index.md", "# Specs\n\n[용어](ontology.md) [계약](contracts.md)\n\n"
          "## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
@@ -349,7 +355,8 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     _put(e.spec_checkout, "spec/contracts.md", "# 계약\n\n## 공유 계약\n기능을 검증합니다.\n")
     _put(e.spec_checkout, "spec/features/f1.md", "# 기능\n\n## REQ-1: 기능\n- AC-1-1: 확인\n  - Verify: 테스트\n")
     e.head = _commit(e.spec_checkout)
-    work_id, admitted = _admit(e, _draft(e, "spec_cycle"))
+    # The shared test namespace needs distinct child IDs across both cases.
+    work_id, admitted = _admit(e, _draft(e, "spec_cycle"), work_id=f"pf.{PROJECT}.b{2 + needs_continuation}")
     definition = admitted["receipt"]["resolution"]["definition"]
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
     monkeypatch.setattr(spec_v2_activities, "repo_root", lambda: e.root)
@@ -370,27 +377,48 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         assert params.executor_ref == definition["executor_refs"][definition["evaluator_executor_id"]]
         assert params.digest == gate.spec_digest(e.spec_checkout / PROJECT)
         assert params.commit == git(e.spec_checkout, "rev-parse", "HEAD")
-        return {"digest": params.digest, "verdict": "pass", "pins": params.pins, "findings": [], "summary": "검토 완료"}
+        findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "medium",
+                      "text": "검증 기준을 보완합니다."}] if needs_continuation and params.cycle == 1 else [])
+        return {"digest": params.digest, "verdict": "fail" if findings else "pass", "pins": params.pins,
+                "findings": findings, "summary": "검토 완료"}
 
     registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, child.run,
                   actions.load_work_admission, actions.work_integration_head, actions.work_branch_lock,
                   actions.write_work_state, actions.write_work_usage]
     request = _Work(work_id, 1)
-    queue = "spec-cycle-admit-collect"
+    queue = f"spec-cycle-admit-collect-{needs_continuation}"
     async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow], activities=registered):
         result = await temporal_env.client.execute_workflow(WorkRunWorkflow.run, request.input,
                                                              id=request.workflow_id, task_queue=queue)
-        assert result["outcome"] == "complete" and result["segments"] == 1
+        assert result["outcome"] == "complete" and result["segments"] == (2 if needs_continuation else 1)
         await request.collect(temporal_env.client)
-    assert len(evaluator_calls) == 1
+    assert len(evaluator_calls) == result["segments"]
     assessment = json.loads((request.directory.parent / result["assessment_ref"]).read_text())
     assert {row["outcome"] for row in assessment["criterion_outcomes"]} == {"satisfied"}
     assert len(assessment["criterion_outcomes"]) == 5
     assert json.loads(request.result_file.read_bytes()) == result
     assert "task_cleanup" not in json.loads(capsys.readouterr().out)
-    [cycle] = specs.parse_cycles(e.spec_checkout / PROJECT)
-    assert cycle["decision"] == "converged" and cycle["final_commit"] == evaluator_calls[0].commit
-    assert git(e.spec_checkout, "rev-parse", cycle["features"]["f1"]["branch"]) == cycle["features"]["f1"]["verified_commit"]
+    cycles = specs.parse_cycles(e.spec_checkout / PROJECT)
+    assert len(cycles) == result["segments"]
+    assert cycles[-1]["decision"] == "converged" and cycles[-1]["final_commit"] == evaluator_calls[-1].commit
+    for cycle in cycles:
+        feature = cycle["features"]["f1"]
+        assert git(e.spec_checkout, "rev-parse", feature["branch"]) == feature["verified_commit"]
+    if needs_continuation:
+        # Export one actual record per type from this admitted Work, including RemainingWork.
+        fixtures = tmp_path / "core-record-fixtures"
+        fixtures.mkdir()
+        shutil.copyfile(request.directory / "workspec.json", fixtures / "WorkSpec.json")
+        (fixtures / "ArtifactReference.json").write_bytes(canonical(admitted["workspec"]["input_references"][0]))
+        directories = {path.name: path for path in request.records.iterdir() if path.is_dir()}
+        assert directories.keys() == work_records._ID_FIELDS.keys()
+        for kind, directory in directories.items():
+            shutil.copyfile(sorted(directory.glob("*.json"))[0], fixtures / f"{kind}.json")
+        seed = config.operation_root().parents[1] / "Core/tools/seed.py"
+        checked = subprocess.run([sys.executable, str(seed), "check", "ProductForge", "--records", str(fixtures)],
+                                 capture_output=True, text=True)
+        assert checked.returncode == 0, checked.stdout + checked.stderr
+        assert f"validated {len(directories) + 2} records" in checked.stdout
 
 
 @pytest.mark.asyncio
