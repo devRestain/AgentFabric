@@ -22,6 +22,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from productforge import admission, build_method, config, evaluation, registry, work as work_cli, work_activities as actions, work_records as records
+from productforge.git_ops import ensure_task_worktree, has_merge_in_progress, is_worktree_clean
 from productforge.hc_client import PaneOutputError, ProviderLimitError, make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import load_templates, render, template_keys
@@ -535,6 +536,83 @@ async def test_predecessor_poll_backoff_caps_at_thirty_minutes(temporal_env, exa
     history = await handle.fetch_history()
     assert [event.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() for event in history.events
             if event.event_type == EventType.EVENT_TYPE_TIMER_STARTED] == [60, 120, 240, 480, 960, 1800, 1800]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("case", ["spec_dirty", "limit"])
+async def test_integrator_conflict_preserves_director_questions_or_relaunches(temporal_env, example, fake_hc_cls,
+                                                                            monkeypatch, case):
+    prepare(example, "single")
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    scenario = Scenario(example, "single", fake_hc_cls)
+    checkout = example.checkout
+    base = git(checkout, "rev-parse", "HEAD")
+    # Supply a second exact reviewed commit at the integrate boundary to force
+    # a real conflict independently of the graph's overlapping-scope rules.
+    branch = example.target["task_branch_prefix"] + "conflict-probe"
+    task = Path(example.target["worktree_root"]) / branch
+    await ensure_task_worktree(checkout, branch, task, base)
+    (task / "src").mkdir(exist_ok=True)
+    (task / "src/1.py").write_text("VERSION = 2\n")
+    git(task, "add", "--", "src/1.py")
+    git(task, "commit", "-qm", "Second reviewed change")
+    reviewed = git(task, "rev-parse", "HEAD")
+    integrators = []
+
+    @activity.defn(name="execute_work_node")
+    async def execute(params: dict) -> dict:
+        if params["node"]["handler_id"] != "productforge.integrate":
+            return await scenario.execute(params)
+        impl = {**params["approved"][0]["implementation"], "task_id": "conflict-probe", "branch": branch,
+                "branch_head": reviewed}
+        params = {**params, "approved": [*params["approved"], {"implementation": impl,
+                  "review": {"verdict": "pass", "needs_spec": False, "reviewed_head": reviewed}}]}
+        result = config.results_dir(params["effect_id"], example.root) / "integrate_r2.json"
+
+        def answer(hc, *_):
+            if case == "limit" and len(integrators) == 1:
+                hc.screen = "Error: Codex error: rate limit exceeded"
+                return
+            if case == "spec_dirty":
+                (checkout / "outside.txt").write_text("Owner work\n")
+                payload = dict(resolved=False, commit=None, needs_spec=True, questions=[QUESTION],
+                               unresolved_files=["src/1.py"])
+            else:
+                (checkout / "src/1.py").write_text("VERSION = 3\n")
+                git(checkout, "add", "--", "src/1.py")
+                git(checkout, "commit", "--no-edit")
+                payload = dict(resolved=True, commit=git(checkout, "rev-parse", "HEAD")[:7], needs_spec=False,
+                               questions=[], unresolved_files=[])
+            result.write_bytes(canonical(dict(payload, summary=SUMMARY)))
+
+        hc = scenario.fake_pane(answer)
+        integrators.append(hc)
+        try:
+            return await actions.run_work_node(params, root=example.root, hc=hc)
+        except ProviderLimitError as error:
+            assert await is_worktree_clean(checkout) and not await has_merge_in_progress(checkout)
+            raise actions._build_error(error) from None
+
+    queue = f"integrator-conflict-{case}"
+    activities = [execute if a == scenario.execute else a for a in scenario.activities]
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+        handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1),
+                                                           id=queue, task_queue=queue)
+        result = await asyncio.wait_for(handle.result(), timeout=25)
+    locks = config.work_root(example.root) / "branch-locks"
+    if case == "spec_dirty":
+        assert result["outcome"] == "return_to_director" and result["summary"] == SUMMARY
+        assert result["questions"] == [dict(QUESTION, raised_by="build_integrate")]
+        assert await has_merge_in_progress(checkout) and (checkout / "outside.txt").read_text() == "Owner work\n"
+        assert len(list(locks.glob("*.json"))) == 1 and len(integrators) == 1 and not scenario.evaluations
+    else:
+        assert result["outcome"] == "complete" and await is_worktree_clean(checkout)
+        assert not list(locks.glob("*.json")) and len(integrators) == 2
+        assert all(len(hc.launched) == 1 for hc in integrators)
+        history = await handle.fetch_history()
+        assert any(e.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() == 300
+                   for e in history.events if e.event_type == EventType.EVENT_TYPE_TIMER_STARTED)
+        await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
 
 
 @pytest.mark.asyncio(loop_scope="module")

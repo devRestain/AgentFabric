@@ -38,10 +38,10 @@ class PaneOutputError(RuntimeError):
 
 _LIMIT_KINDS = {"rate_limit", "rate_limit_error", "usage_limit", "quota_exceeded"}
 _LIMIT_PREFIX = re.compile(r"^(?:✗\s*|(?:api )?error:\s*)+", re.IGNORECASE)
-_LIMIT_MESSAGE = re.compile(
-    r"(?:you have hit your chatgpt usage limit|you've hit your (?:session )?limit|(?:usage|rate) limit reached)\b",
-    re.IGNORECASE,
-)
+_CLAUDE_LIMIT = re.compile(r"you've hit your (?:(?:session|usage|monthly spend) )?limit\b", re.IGNORECASE)
+_LIMIT_MESSAGE = re.compile(r"(?:you have hit your chatgpt usage limit|(?:usage|rate) limit reached)\b", re.IGNORECASE)
+_CODEX_LIMIT = re.compile(r"^(?:✗\s*)?error:\s*codex error:.*(?<![a-z0-9])(?:(?:usage|rate)[ _-]+limit|quota)"
+                          r"(?![a-z0-9])", re.IGNORECASE)
 _TOOL_RESULT_TAG = re.compile(r"<(/?)tool[-_](?:results?|output)\b[^>]*>", re.IGNORECASE)
 
 
@@ -54,10 +54,14 @@ def _limit_message(text: str) -> bool:
         if not line:
             continue
         indent = len(raw) - len(raw.lstrip())
-        if line.startswith("⎿"):
-            tool_indent = indent
-            continue
-        if tool_indent is not None and indent > tool_indent:
+        if line.startswith("⎿") or (tool_indent is not None and indent > tool_indent):
+            if line.startswith("⎿"):
+                tool_indent = indent
+                line = line[1:].lstrip()
+            # Known Claude diagnostics can appear under the gutter; generic
+            # errors and other providers' diagnostics cannot be trusted here.
+            if not tool_depth and not fence and _CLAUDE_LIMIT.match(_LIMIT_PREFIX.sub("", line)):
+                return True
             continue
         tool_indent = None
         if not tool_depth and line.startswith(("```", "~~~")):
@@ -74,8 +78,10 @@ def _limit_message(text: str) -> bool:
                 if not tag[0].endswith("/>"):
                     tool_depth = max(0, tool_depth + (-1 if tag[1] else 1))
             continue
-        if not tool_depth and _LIMIT_MESSAGE.match(_LIMIT_PREFIX.sub("", line)):
-            return True
+        if not tool_depth:
+            diagnostic = _LIMIT_PREFIX.sub("", line)
+            if _CLAUDE_LIMIT.match(diagnostic) or _LIMIT_MESSAGE.match(diagnostic) or _CODEX_LIMIT.match(line):
+                return True
     return False
 
 

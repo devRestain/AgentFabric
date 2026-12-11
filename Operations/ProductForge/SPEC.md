@@ -576,7 +576,8 @@ Officer. `productforge-build` supplies the Director procedure.
    lock. Eligible branch waiters acquire the lock in admission order, not poll order. Send one notice
    when a Work starts waiting and one when it enters `running`. Poll with backoff from 1 to 30 minutes.
    A failed, cancelled, blocked or unknown predecessor returns it to the Director. Release the
-   branch lock at terminal state. Reclaim a stale lock only when Temporal confirms the holder is no
+   branch lock at terminal state unless integration cleanup was refused and recorded as a blocker.
+   Reclaim a stale lock only when Temporal confirms the holder is no
    longer running, the integration checkout is clean with no merge in progress, and hc shows no live
    integrator pane for that run. Record reclamation or why it is blocked. After acquiring the lock, re-read the
    integration head and require it to descend from the admitted base; include predecessor result
@@ -594,11 +595,17 @@ Officer. `productforge-build` supplies the Director procedure.
    unlocks dependent implementations; overlapping scopes must be ordered. Together implement
    scopes and criteria must cover the segment's admitted work without widening it. A single
    integrate handler joins all review paths and merges only the reviewed commits; its fixed
-   executor handles conflicts only. Roll back a rejected merge with `git reset --keep` only while
-   the WorkRun holds the lock, the checkout is clean with no merge in progress, and the head is
-   exactly the recorded merge output. First save and record the discarded head under
-   `refs/productforge/rollback/<work_id>/<n>`. Otherwise record the observed head and fail without
-   moving the branch. A single mechanical check follows integration. The evaluator is never a
+   executor handles conflicts only. For an unresolved merge, returned spec questions, a provider
+   limit or invalid integrator output, abort an unfinished merge only while the WorkRun holds the
+   lock, the checkout is on the admitted branch at the recorded pre-merge head, `MERGE_HEAD` is the
+   reviewed commit, and no path outside that merge has changed. Save and record the merge files in
+   the run directory first. An abort does not move the branch. If cleanup is refused, record why,
+   retain the lock for stale-lock checks, and preserve the questions or provider-limit wait outcome.
+   Roll back a rejected committed merge only while holding the lock on a clean checkout at the
+   exact recorded output. Save and record that commit under `refs/productforge/rollback/<work_id>/<n>`,
+   then compare-and-swap the branch to the pre-merge head and update the checkout without resetting
+   the branch again. If the branch has moved, refuse and record the observed head. A single
+   mechanical check follows integration. The evaluator is never a
    graph executor. ProductForge compiles the
    bounded graph into Core `GraphSpec`, nodes, edges and assignments, and validates the method
    and OperationKit graph before execution. One corrective prompt is allowed; a still invalid
