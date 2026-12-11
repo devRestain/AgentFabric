@@ -96,6 +96,7 @@ default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
 | `C3.semantic` | `ollama_url` (loopback only) and `model`; blank disables semantic search |
 | `C7` | `scheduler_enabled` (true), `startup_delay_minutes` (3), `tick_seconds` (30) |
 | `C8` | `discord_channel` (numeric channel ID, optionally `:<thread ID>`); no default, so Discord notices are off until set |
+| `C9` | `lemnosisland_socket` and `lemnosisland_credential_file` (both absolute paths; keep the private credential outside Git and the Vault); `lemnosisland_timeout_seconds` (default 5). Leave both paths unset until the planned LemnosIsland receiver is available. |
 | `system_one.api_key_file` | Absolute path of a private `0600` file outside Git and the Vault; absent means unconfigured |
 
 Edit only what the owner asked; keep other keys as found.

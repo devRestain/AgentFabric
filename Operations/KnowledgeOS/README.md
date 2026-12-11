@@ -2,13 +2,12 @@
 
 KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 다시 쓸 수 있는 형태로 정리·축적하고, 축적된 생각으로 사고를 강화하는 AgentFabric Operation(`Operations/KnowledgeOS/`)입니다.
 
-동작 기준은 [기능 명세](docs/CAPABILITIES.md)이며, 각 인수 시나리오가 어떤 구현과 테스트로 확인되는지는 [기능 추적표](docs/CAPABILITY_TRACE.md)에 있습니다. 처음 보는 분은 같은 저장소의 [KnowledgeOS 위키](../../Sites/knowledgeos/wiki/index.html)를 먼저 읽어 보세요.
+처음 사용하는 분은 [사용자 기능 명세](USER_FEATURE_SPEC.md)에서 사용 흐름을 확인하세요. 동작 기준은 [기능 명세](docs/CAPABILITIES.md)이며, 각 인수 시나리오가 어떤 구현과 테스트로 확인되는지는 [기능 추적표](docs/CAPABILITY_TRACE.md)에 있습니다.
 
 ## 문서
 
 | 문서 | 내용 |
 |---|---|
-| [KnowledgeOS 위키](../../Sites/knowledgeos/wiki/index.html) | 코드를 읽지 않고 실제 기능의 처리 흐름·Hermes Profile·Graph·Temporal 연결을 이해하는 필수 한국어 기술 위키 |
 | [기능 명세](docs/CAPABILITIES.md) | 최상위 기준: 기능별 동작, 인수 시나리오, 구현 순서 |
 | [기능 추적표](docs/CAPABILITY_TRACE.md) | 인수 ID마다 구현 위치와 pytest 노드 |
 | [사용자 기능 명세](USER_FEATURE_SPEC.md) | 지키는 약속, 여섯 기능, Obsidian·관리·모바일 사용 흐름 |
@@ -22,19 +21,18 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 |---|---|
 | `src/knowledgeos/` | Owner(접수·State·효과), ExOps HTTP, Vault 경계, 검색, 규격화, 제안, 역할 실행, Temporal·LangGraph 런타임, Hermes 어댑터, InterOps 송신, CLI |
 | `src/knowledgeos/capabilities/` | C1–C12 기능 모듈 |
-| `config/` | 기능 카탈로그, 역할·모델 경로(`roles.json`), 예약 작업(`jobs.json`), Core 채택 고정값(`core-adoption.json`) |
+| `config/` | 기능 카탈로그, 역할·모델 경로(`roles.json`), 예약 작업(`jobs.json`), Core 프로필 채택 범위([`core-adoption.json`](config/core-adoption.json)) |
 | `roles/` | 역할별 Hermes profile의 공통 지침과 SOUL |
 | `frontend/` | 관리 콘솔(브라우저) |
 | `thin-client/` | Obsidian Thin Client 플러그인 소스 |
 | `tests/` | 공개 인터페이스 기준 계약 테스트 |
-| `scripts/` | 추적표 검사(`trace_check.py`) (상태 검증은 루트 `Core/tools/project_state.py`, 위키 생성·검사는 `Sites/` 사용) |
-| `../../Sites/knowledgeos/` | 소개·위키·선별 공개 근거 사본과 유일한 설명 원고(`Sites/knowledgeos/_source/`) |
+| `scripts/` | 추적표 검사(`trace_check.py`). 상태 검증은 루트 `Core/tools/project_state.py` 사용 |
 
 ## 소유와 경계
 
 - 이 디렉터리(`Operations/KnowledgeOS/`)는 AgentFabric 모노레포 안의 KnowledgeOS 제어·소스 경계입니다. Vault, Owner State(`States/Operations/knowledgeos/`), Runtime은 설정에서 각각 따로 지정하며 서로 겹치거나 포함할 수 없습니다.
 - State, Runtime, 자격 증명은 Git과 Vault 밖에 둡니다. ExOps는 KnowledgeOS 소유자가 선택한 로컬 정책에 따라 별도 로그인·토큰 없이 loopback(`127.0.0.1`)에만 바인딩하며, 문서 작업은 Obsidian 네이티브 경계에 두고 `frontend/` 브라우저 관리 콘솔은 선택 표면으로 유지합니다.
-- `Core/`의 계약과 스키마는 수정하지 않고 `config/core-adoption.json`에 고정된 Core 릴리스를 따릅니다. 호스트 Runtime(`Runtimes/knowledgeos-runtime/.venv`)과 owner State(`States/Operations/knowledgeos/`) 활성화는 소스 채택과 분리하며, 기존 이력·미해결 기록·과거 고정값과 소유자 선택 온디맨드 중지 정책·C7 예약 설정을 그대로 유지합니다.
+- `config/core-adoption.json`의 형식 2는 Core 전체 릴리스 대신 구현한 프로필마다 `^MAJOR.MINOR` 범위와 해당 역할을 선언합니다. [Blueprint §7](OBSIDIAN_VAULT_BLUEPRINT.md#7-agentfabric-core-conformance)에 프로필과 역할을 정리했으며, 새 프로필 메이저 채택은 [contract-change](../../Core/.agents/skills/contract-change/SKILL.md)를 따릅니다. 소스 채택은 호스트 Runtime 활성화나 Owner State 마이그레이션과 별개입니다. 기존 이력·미해결 기록·기록의 버전 근거와 소유자가 선택한 온디맨드 중지 정책·C7 예약 설정을 보존합니다.
 - 다른 Operation과의 InterOps 요청·수신은 기반 역할 이름만으로 자동 허용되지 않으며, 발신 측의 명시적 `INTEROP_REQUEST` 권한, 발신자별 `0600` 자격 증명 서명 인증, 수신 측의 Gateway 허용이 모두 있을 때만 처리합니다.
 - 실행 기록과 결과는 Temporal 서버에 보존되지만, Work의 소유와 판단은 KnowledgeOS가 가집니다.
 - 작업 조정 상태의 유일한 원본 원장은 `Core/docs/OPERATION_STATE.md` 기준의 [PROJECT_STATE.md](PROJECT_STATE.md)이며, 별도 상태 문서를 추가하지 않습니다.
@@ -42,20 +40,17 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 
 ## 사용
 
-개발 이미지와 검증은 모두 프로젝트 컨테이너에서 실행합니다.
+개발 테스트와 추적표 검사는 프로젝트 컨테이너에서, 원장 검사와 Core 채택 검사는 호스트에서 실행합니다.
 
 ```sh
 make image-build                                 # 개발 이미지(Python 3.12.8, uv 0.8.14, Node.js, 고정 Temporal CLI 1.5.1)
 make trace-check                                 # 추적표가 인수 ID와 정확히 일치하는지 검사하고 노드 목록 출력
 make test TESTS="<노드 ID들>"                     # 지정한 테스트만 실행(네트워크 차단, 읽기 전용 소스)
 make state-check                                 # 루트 Core/tools/project_state.py로 PROJECT_STATE.md 검증
-make -C ../../Sites build OPERATION=knowledgeos  # Sites/knowledgeos/_source/로 Sites/knowledgeos/wiki/ 생성
-make -C ../../Sites check OPERATION=knowledgeos  # KnowledgeOS 범위의 신선도·인수/상태 연결·링크 검사
+(cd ../.. && python3 Core/tools/seed.py check KnowledgeOS)  # Core 프로필 채택 범위 검사
 ```
 
-바뀐 기능에 맞춰 명세와 `Sites/knowledgeos/_source/` 설명을 함께 갱신합니다. 위키 원고는 `Sites/knowledgeos/_source/`에만 두고 생성 결과는 `Sites/knowledgeos/`에 두며, 두 번째 출력 트리를 만들지 않습니다. KnowledgeOS 범위 위키 생성·검사는 `Sites/` 타깃(`make -C ../../Sites build OPERATION=knowledgeos`, `make -C ../../Sites check OPERATION=knowledgeos`)으로 실행하고, 공통 허브나 등록을 바꿀 때만 `Sites/`에서 전체를 생성합니다.
-
-위키는 [작성 철학](../../Sites/knowledgeos/wiki/philosophy.html)에 따라 실제 입력에서 결과까지의 구현 선택을 자연어로 설명합니다. 처리 순서와 기본값은 현재 코드·설정으로 확인하며, 구현 근거와 실제 실행 관찰을 구별합니다. 브랜치·PR 등 Git 절차는 루트 `AGENTS.md`의 Git 워크플로를 따릅니다.
+기능을 바꿀 때는 같은 변경에서 명세를 갱신합니다. 기존 Sites 발행본은 동결된 자료로, 현재 명세나 진행 상태의 기준이 아닙니다. 브랜치·PR 등 Git 절차는 [루트 AGENTS.md](../../AGENTS.md)의 Git 워크플로를 따릅니다.
 
 ### iPhone용 Obsidian 설정
 
@@ -106,12 +101,6 @@ M1의 세 단축어는 `KOS 캡처`, `KOS Pull`, `KOS Push`입니다. 별도 음
 
 원격 Git 조작, iPhone 설정 변경, Apple 단축어 설치와 Mac Owner 기동은 자동으로 수행하지 않습니다. 이는 사용자 선택 설정 유지보수이며 Owner 런타임의 플러그인 관리가 아닙니다. QuickAdd·Note Toolbar·Templater·Tasks·Homepage는 제공하는 기본 워크플로일 뿐 플러그인 수 제한이 아니며, 폰 프로필(`.obsidian-phone` 및 미러 `config/obsidian-mobile/profile`, 대상 iPhone 17 402×874 pt)은 소유자 요청에 따라 Mac 설치본과 바이트 단위로 동일한 Notebook Navigator 3.4.1과 Style Settings 1.0.9도 새 다운로드 없이 고정해 함께 켭니다(추가·변경 제한 없음). Navigator `data.json`은 26개 ID 전부에 `synced`를 지정한 `syncModes`를 선언합니다(없으면 3.4.1이 프로필·툴바·행 높이 설정을 기기 로컬로 취급해 `data.json`에서 제외하며, 실제 Obsidian 1.13.7 로드에서 확인). 저장 파일은 플러그인의 자체 정규화 출력으로 자동 생성된 빈 `default` 프로필도 함께 보관하며 활성 프로필은 `iPhone`입니다. 402×874 데스크톱 모바일 에뮬레이션에서는 `iPhone` 프로필, 6개 바로가기, 44pt 탐색 행이 확인되었습니다(`홈(Mobile.md)·Inbox·검토·일기·프로젝트·지식` 바로가기, `99_System`·`80_Assets` 숨김, `type`/`status` 속성 탐색, 하위 폴더 표시, 최신순·Daily 제목 내림차순, 2줄 미리보기·대표 이미지/외부 다운로드 끔, 하단 플로팅 툴바, `mobileScale` 1.1 약 44pt 행, 캘린더 끔·Today는 Note Toolbar 유지, Navigator 홈 없음·Homepage가 계속 `Mobile.md` 열기). 기본 파일 탐색기를 자동 대체하지 않으므로 폰에서 명령 팔레트로 `Notebook Navigator: Open`을 한 번 실행해 왼쪽 서랍 탭 선택을 유지해야 Obsidian이 기억합니다. 폰 Style Settings `data.json`은 행 반경 8·파일 반경 10·선택 파일 테두리 1px을 씁니다. 기본 생성 경로는 본문을 실행 구문으로 재해석하는 QuickAdd Capture와 Mac 캡처 매크로를 사용하지 않으며, Templater의 **새 파일 자동 실행**은 Mac과 폰 모두 끕니다. Mac의 기존 Daily Note 버튼과 `Mod+Shift+E` 단축키는 QuickAdd **Today**를 호출합니다. Core Daily Notes를 직접 호출하는 외부 호출자는 이 전환 밖이며, Core Daily Notes 직접 생성은 Templater를 자동 실행하지 않습니다. 모바일 코어 **Daily Notes**는 끕니다. 기존 Obsidian Today 기능은 그대로 두며 별도 Today 단축어는 추가하지 않습니다.
 
-### 모바일에서 위키 읽기
-
-위키는 휴대폰 브라우저에서도 읽을 수 있습니다. 좁은 화면에서는 검색창이 별도 줄을 쓰고 본문은 화면 폭에 맞춥니다. 넓은 표·코드는 영역 안에서 가로 스크롤하며, 그림은 **그림 크게 보기 / 그림 전체 보기**로 전환합니다.
-
-접속은 Sites의 ExOps 정적 서버와 서버 측 **Tailscale Serve의 비공개 tailnet HTTPS**를 사용합니다. 정확한 컨테이너 실행·`tailscale serve --bg http://127.0.0.1:8766` 안내는 [OperationKit README](../../OperationKit/README.md)에, 호스트 인프라 프로비저닝은 [Host README](../../Host/README.md)에, 정적 사이트 제공(`make -C Sites serve`)은 [Sites README](../../Sites/README.md)에 있습니다. 이 작업은 Serve나 네트워크를 활성화하지 않으며 Funnel·공개 인터넷·Owner API 노출을 포함하지 않습니다. 원문 근거는 Sites 안의 명시적 선별 사본으로 연결하므로 저장소 전체를 제공할 필요가 없습니다.
-
 ### 기능 검증과 Owner 실행
 
 추적된 테스트 전체 실행:
@@ -120,7 +109,7 @@ M1의 세 단축어는 `KOS 캡처`, `KOS Pull`, `KOS Push`입니다. 별도 음
 make test TESTS="$(make -s trace-check | tail -n 1)"
 ```
 
-호스트 Runtime(`Runtimes/knowledgeos-runtime/.venv`)을 Core 고정값과 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
+호스트 Runtime(`Runtimes/knowledgeos-runtime/.venv`)을 승인된 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
 
 ```sh
 UV_PROJECT_ENVIRONMENT=/path/to/Runtimes/knowledgeos-runtime/.venv \
@@ -178,6 +167,8 @@ docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
 
 Discord 즉시 알림은 충돌·해결되지 않은 효과의 결과 불명만 보냅니다. 실패·차단·놓친 작업은 즉시 알리지 않습니다. 08:00 `digest`는 제안·새 보고서·오래된 포착·확인 대기·주의 항목 등 확인할 것이 있을 때만 보내며, 자동 규격화 내역이나 다시 볼 노트·실패 작업만으로는 보내지 않습니다. 실패 작업 이름은 다른 확인거리가 있는 요약에만 한 줄로 덧붙입니다.
 
+C9 Experience 후보의 수신기는 계획된 Operation LemnosIsland(`lemnosisland`)입니다. 수신기를 사용할 수 있을 때만 비공개 `owner.json`의 `settings.C9`에 `lemnosisland_socket`과 `lemnosisland_credential_file`을 절대 경로로 설정합니다. 자격 증명은 Git과 Vault 밖에 두고, `lemnosisland_timeout_seconds`의 기본값은 5초입니다. 수신기가 없어도 KnowledgeOS 기능은 계속 동작합니다.
+
 의미 검색은 로컬 Ollama 임베딩과 State의 벡터 색인(`<State>/semantic/`)을 씁니다. Owner가 loopback HTTP로 Ollama를 직접 호출하며(loopback이 아닌 주소는 설정 오류), 게이트웨이나 원격 모델은 쓰지 않습니다. 기본값은 아래와 같고 `settings.C3.semantic`으로 바꿉니다(그 밖에 `batch_size`, `timeout_seconds`, `max_notes`, `related_neighbors`, `related_min_score`, System One 관련 노트 거르기 기준 `related_min_probability`). `ollama_url`이나 `model`을 비우면 의미 검색을 쓰지 않습니다.
 
 ```json
@@ -222,4 +213,4 @@ knowledgeos install service --config owner.json             # ~/Library/LaunchAg
 
 ## 검증 범위
 
-테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes와 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 실제 HermesTrace 수신기, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.
+테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes와 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 계획된 LemnosIsland 수신기와의 실제 연동, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.
