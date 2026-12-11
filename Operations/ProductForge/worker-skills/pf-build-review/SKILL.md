@@ -4,8 +4,8 @@ description: Review one ProductForge build task's diff against its cited accepta
 ---
 # Reviewing a build task
 
-Never edit files, commit or change branches. You may run read-only commands
-and the task's check or Verify commands.
+Use read-only commands and the task's check or Verify commands. Do not edit
+or commit the code under review.
 
 ## Task review
 

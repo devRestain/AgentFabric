@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
+from operationkit import models
 from operationkit.canonical import digest, sha256
 from productforge import executors as ex
 from productforge.config import operation_root
@@ -15,9 +16,7 @@ from productforge.config import operation_root
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _BUILD_HANDLERS = {
-    "build_light": "implement",
-    "build_standard": "implement",
-    "build_complex": "implement",
+    "build_implement": "implement",
     "build_integrate": "integrate",
     "build_review": "review",
 }
@@ -32,6 +31,7 @@ class Registry:
     version: int
     teams: dict[str, dict[str, Any]]
     executors: ex.Registry
+    model_guide: models.Guide
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,7 @@ def _executor_refs(executors: ex.Registry, roles: tuple[str, ...]) -> dict[str, 
 
 
 def load_registry(path: Path | None = None, op_root: Path | None = None) -> Registry:
-    """Load config/registry.json and validate its Teams against config/executors.json."""
+    """Load the Team registry, executor bindings and validated model guide."""
     op = operation_root() if op_root is None else Path(op_root)
     file = op / "config/registry.json" if path is None else Path(path)
     raw = _object(json.loads(file.read_text(encoding="utf-8")), str(file), "version teams")
@@ -126,7 +126,22 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
         if not _identifier(name):
             raise RegistryError(f"{file}: invalid Team identifier {name!r}")
         _validate_team(name, team, executors)
-    return Registry(version, teams, executors)
+
+    guide_path = op / "config/model-guide.md"
+    try:
+        guide = models.load(guide_path)
+    except (OSError, ValueError) as error:
+        raise RegistryError(f"{guide_path}: {error}") from error
+    for name, team in teams.items():
+        selectable = {
+            executor.ref
+            for role in team["candidate_roles"]
+            if _BUILD_HANDLERS[role] in ("implement", "review")
+            for executor in executors.roles[role].executors
+        }
+        if problems := models.check_against(guide, selectable):
+            raise RegistryError(f"{guide_path} (teams.{name}): " + "; ".join(problems))
+    return Registry(version, teams, executors, guide)
 
 
 def _role_digest(registry: Registry, role_id: str) -> str:
@@ -183,6 +198,7 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, registry:
         "evaluator_executor_id": executor_id(roles[evaluator].executors[0].ref),
         "max_parallel_branches": team["max_parallel_branches"],
         "registry_version": reg.version,
+        "model_guide_digest": reg.model_guide.digest,
         "method": dict(team["method"]),
         "continuation": dict(team["continuation"]),
         "manager_role": manager,

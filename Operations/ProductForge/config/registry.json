@@ -3,7 +3,7 @@
   "teams": {
     "build": {
       "manager_role": "build_manager",
-      "candidate_roles": ["build_light", "build_standard", "build_complex", "build_integrate", "build_review"],
+      "candidate_roles": ["build_implement", "build_integrate", "build_review"],
       "evaluator_role": "build_eval",
       "max_parallel_branches": 4,
       "method": {"method_id": "build", "method_version": 1},

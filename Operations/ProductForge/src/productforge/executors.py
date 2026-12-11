@@ -7,7 +7,8 @@
   placeholders), its model aliases and efforts, and the files or links it
   needs on disk;
 - roles: the executors (`<harness>:<model alias>:<effort>`) assigned to each
-  workflow role, its optional SOUL files, and the skills it must use and must not use;
+  interactive role, its ordered SOUL files starting with the shared worker
+  SOUL, and the skills it must use and must not use;
 - skill groups that deny lists reference as `@<group>`.
 
 A new model is one alias line; a new harness is one entry (plus a template
@@ -38,6 +39,7 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _ARGV_KEYS = frozenset({"home", "brief", "agent", "model", "effort", "role"})
 _PATH_KEYS = frozenset({"home", "agent", "role"})
 BRIEF_DIR = Path("Runtimes") / "productforge" / "harness" / "briefs"
+_WORKER_SOUL = "souls/worker.md"
 
 
 class RegistryError(ValueError):
@@ -272,6 +274,8 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
         if not _strings(souls):
             problems.append(f"{where}.souls: expected a list of paths")
             souls = []
+        elif souls[:1] != [_WORKER_SOUL] or souls.count(_WORKER_SOUL) != 1:
+            problems.append(f"{where}.souls: {_WORKER_SOUL} must appear exactly once, first")
         for soul in souls:
             path = Path(soul)
             if path.is_absolute() or ".." in path.parts or not (op / path).resolve().is_relative_to(op.resolve()):
@@ -280,8 +284,8 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
                 problems.append(f"{where}.souls: missing {soul}")
         skills = entry.get("skills") if isinstance(entry.get("skills"), dict) else {}
         use, deny = skills.get("use"), skills.get("deny", [])
-        if not _strings(use) or (not use and not souls):
-            problems.append(f"{where}.skills.use: expected a non-empty list for roles without SOULs")
+        if not _strings(use):
+            problems.append(f"{where}.skills.use: expected a list of skill names")
             use = []
         if not isinstance(deny, list) or not all(isinstance(d, str) and d for d in deny):
             problems.append(f"{where}.skills.deny: expected a list")

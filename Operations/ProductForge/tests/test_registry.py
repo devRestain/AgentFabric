@@ -41,7 +41,7 @@ def test_registered_build_team():
     assert reg.version == 1
     assert reg.teams == {"build": {
         "manager_role": "build_manager",
-        "candidate_roles": ["build_light", "build_standard", "build_complex", "build_integrate", "build_review"],
+        "candidate_roles": ["build_implement", "build_integrate", "build_review"],
         "evaluator_role": "build_eval",
         "max_parallel_branches": 4,
         "method": {"method_id": "build", "method_version": 1},
@@ -59,7 +59,8 @@ def test_registered_build_team():
     (lambda doc: doc["teams"]["build"].update(manager_role="missing"), "unknown interactive executor role"),
     (lambda doc: doc["teams"]["build"].update(evaluator_role="system1"), "unknown interactive executor role"),
     (lambda doc: doc["teams"]["build"]["candidate_roles"].append("missing"), "unknown interactive executor role"),
-    (lambda doc: doc["teams"]["build"].update(candidate_roles=["build_light"] * 2), "distinct role names"),
+    (lambda doc: doc["teams"]["build"].update(candidate_roles=["build_implement"] * 2), "distinct role names"),
+    (lambda doc: doc["teams"]["build"]["candidate_roles"].append("build_light"), "no build v1 handler"),
     (lambda doc: doc["teams"]["build"].update(max_parallel_branches=5), "max_parallel_branches"),
     (lambda doc: doc["teams"]["build"]["method"].update(method_version=2), "only build v1"),
     (lambda doc: doc["teams"]["build"]["continuation"].update(max_segments=0), "continuation.max_segments"),
@@ -87,6 +88,40 @@ def test_distinct_executor_refs_must_not_collapse_to_the_same_core_id(op):
         registry.load_registry(op_root=op)
 
 
+def test_model_guide_exposes_profiles_for_manager_selection(op):
+    # A distinct integration executor still does not need a guide row.
+    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["build_integrate"].update(
+        executors=["pi:gpt-6.2-sol:max"]))
+    reg = registry.load_registry(op_root=op)
+    profiles = {profile.executor: profile for profile in reg.model_guide.executors}
+    assert set(profiles) == {e.ref for role in ("build_implement", "build_review")
+                             for e in reg.executors.roles[role].executors}
+    assert profiles["claude:sonnet-5.5:xhigh"].good_for == {"review-deep"}
+    assert reg.model_guide.traits["review-deep"]
+
+
+@pytest.mark.parametrize("replacement,message", [
+    ("", "missing guide row for registry executor 'claude:sonnet-5.5:high'"),
+    ("claude:opus-5.5:high", "guide executor 'claude:opus-5.5:high' is not in the registry candidates"),
+    ("invalid", "invalid executor key"),
+])
+def test_invalid_model_guides_are_refused(op, replacement, message):
+    path = op / "config/model-guide.md"
+    text = path.read_text()
+    prefix = "| claude:sonnet-5.5:high |"
+    row = next(line for line in text.splitlines() if line.startswith(prefix))
+    new_row = row.replace("claude:sonnet-5.5:high", replacement) + "\n" if replacement else ""
+    path.write_text(text.replace(row + "\n", new_row))
+    with pytest.raises(registry.RegistryError, match=message):
+        registry.load_registry(op_root=op)
+
+
+def test_missing_guide_is_refused(op):
+    (op / "config/model-guide.md").unlink()
+    with pytest.raises(registry.RegistryError, match="model-guide.md"):
+        registry.load_registry(op_root=op)
+
+
 def test_executor_ids_match_the_live_core_schema():
     validate_id = Draft202012Validator(_assignment_schema()["properties"]["executor_id"]).validate
     for ref, expected in {
@@ -104,15 +139,15 @@ def test_executor_ids_match_the_live_core_schema():
 def test_pins_and_definition_digest_are_exact_and_stable(op):
     reg = registry.load_registry(op_root=op)
     resolved = registry.resolve_team("build", CAPABILITIES, registry=reg)
-    light, *_, review_high, review_xhigh = resolved["candidate_executors"]
+    first_implement, *_, review_high, review_xhigh = resolved["candidate_executors"]
     cap = CAPABILITIES["implement"]
-    assert light == {
+    assert first_implement == {
         "executor_id": "antigravity.hydrogen.high",
-        "role_id": "build_light",
+        "role_id": "build_implement",
         "role_version": "1.0.0",
         "role_digest": "sha256:" + digest({
-            "role": reg.executors.role_entries["build_light"],
-            "souls": [sha256((op / file).read_bytes()) for file in reg.executors.roles["build_light"].souls],
+            "role": reg.executors.role_entries["build_implement"],
+            "souls": [sha256((op / file).read_bytes()) for file in reg.executors.roles["build_implement"].souls],
             "skills": [sha256((op / "worker-skills/pf-build-implement/SKILL.md").read_bytes())],
         }),
         "capability_id": "productforge.implement",
@@ -124,6 +159,7 @@ def test_pins_and_definition_digest_are_exact_and_stable(op):
     assert resolved["manager_executor_id"] == "pi.gpt-6-2-sol.high"
     assert resolved["evaluator_executor_id"] == "claude.opus-5-5.high"
     assert resolved["executor_refs"][review_xhigh["executor_id"]] == "claude:sonnet-5.5:xhigh"
+    assert resolved["model_guide_digest"] == "sha256:" + sha256((op / "config/model-guide.md").read_bytes())
     assert resolved["definition_digest"] == "sha256:" + digest({k: v for k, v in resolved.items() if k != "definition_digest"})
     _edit_json(op / "config/registry.json", lambda doc: doc.update(teams={"build": dict(reversed(list(reg.teams["build"].items())))}))
     reordered = dict(CAPABILITIES, implement=replace(cap, schema=dict(reversed(list(cap.schema.items())))))
@@ -142,7 +178,7 @@ def test_pins_change_with_role_and_capability_material(op):
         assert after["candidate_executors"][0]["role_digest"] != role_digest
         assert after["definition_digest"] != before["definition_digest"]
         before, role_digest = after, after["candidate_executors"][0]["role_digest"]
-    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["build_light"].update(description="Changed role"))
+    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["build_implement"].update(description="Changed role"))
     after_role = resolve()
     assert after_role["candidate_executors"][0]["role_digest"] != role_digest
     cap = CAPABILITIES["implement"]
@@ -151,6 +187,16 @@ def test_pins_change_with_role_and_capability_material(op):
         assert after["candidate_executors"][0]["role_digest"] == after_role["candidate_executors"][0]["role_digest"]
         assert after["candidate_executors"][0]["capability_digest"] != after_role["candidate_executors"][0]["capability_digest"]
         assert after["definition_digest"] != after_role["definition_digest"]
+
+
+def test_model_guide_text_changes_definition_without_changing_candidate_pins(op):
+    before = registry.resolve_team("build", CAPABILITIES, registry=registry.load_registry(op_root=op))
+    path = op / "config/model-guide.md"
+    path.write_bytes(path.read_bytes() + b"\nNew owner note.\n")
+    after = registry.resolve_team("build", CAPABILITIES, registry=registry.load_registry(op_root=op))
+    assert after["candidate_executors"] == before["candidate_executors"]
+    assert after["model_guide_digest"] != before["model_guide_digest"]
+    assert after["definition_digest"] != before["definition_digest"]
 
 
 def test_resolved_team_accepts_exact_role_and_capability_pins_in_core_graph():
@@ -177,7 +223,7 @@ def test_resolved_team_accepts_exact_role_and_capability_pins_in_core_graph():
         work_spec_digest=spec["spec_digest"], assignment_generation=1, selection_authority=authority,
         semantic_version="1.0.0", semantic_digest=pin, admission_receipt_id="admission",
     ) for node, role, authority in [
-        ("implement", "build_standard", "bounded_manager"), ("integrate", "build_integrate", "operation_fixed"),
+        ("implement", "build_implement", "bounded_manager"), ("integrate", "build_integrate", "operation_fixed"),
     ]]
     for assignment in assignments:
         Draft202012Validator(_assignment_schema()).validate(assignment)

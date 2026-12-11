@@ -133,9 +133,9 @@
       "executors": [
         "antigravity:neon:xhigh"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-author"
         ],
         "deny": [
@@ -153,9 +153,9 @@
       "executors": [
         "pi:gpt-6.2-sol:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-issues"
         ],
         "deny": [
@@ -173,9 +173,9 @@
       "executors": [
         "claude:sonnet-5.5:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-review"
         ],
         "deny": [
@@ -193,9 +193,9 @@
       "executors": [
         "claude:opus-5.5:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-spec-macro-review"
         ],
         "deny": [
@@ -267,6 +267,21 @@
         ]
       }
     },
+    "build_implement": {
+      "description": "Implements one build task in its task worktree.",
+      "executors": [
+        "antigravity:hydrogen:high",
+        "antigravity:neon:medium",
+        "pi:gpt-6.2-sol:high",
+        "antigravity:neon:xhigh",
+        "pi:gpt-6.2-sol:xhigh"
+      ],
+      "souls": ["souls/worker.md", "souls/build-implementer.md"],
+      "skills": {
+        "use": ["pf-build-implement"],
+        "deny": ["@manager", "@repository", "pf-build-review", "pf-spec-*"]
+      }
+    },
     "build_manager": {
       "description": "Composes one build graph as data without executing it.",
       "executors": ["pi:gpt-6.2-sol:high"],
@@ -282,7 +297,7 @@
       "souls": ["souls/worker.md", "souls/build-integrator.md"],
       "skills": {
         "use": ["pf-build-implement"],
-        "deny": ["@manager", "@repository", "pf-worker", "pf-build-review", "pf-spec-*"]
+        "deny": ["@manager", "@repository", "pf-build-review", "pf-spec-*"]
       }
     },
     "build_review": {
@@ -291,7 +306,7 @@
       "souls": ["souls/worker.md", "souls/build-reviewer.md"],
       "skills": {
         "use": ["pf-build-review"],
-        "deny": ["@manager", "@repository", "pf-worker", "pf-build-implement", "pf-spec-*"]
+        "deny": ["@manager", "@repository", "pf-build-implement", "pf-spec-*"]
       }
     },
     "build_eval": {
@@ -308,9 +323,9 @@
       "executors": [
         "claude:sonnet-5.5:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-build-review"
         ],
         "deny": [
@@ -326,9 +341,9 @@
       "executors": [
         "claude:opus-5.5:high"
       ],
+      "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-worker",
           "pf-build-review"
         ],
         "deny": [
