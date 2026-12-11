@@ -12,7 +12,7 @@ Put each rule in its owner below; link to it instead of restating it.
 | Owner | Responsibility |
 |---|---|
 | `SPEC.md` | Normative behavior: modes and priority, input classes, change levels, scope, readiness, workflows, records, notices and role duties. State code-enforced workflow caps, budgets and thresholds here once. |
-| `src/productforge/` | Executable behavior. |
+| `src/productforge/` | Executable behavior; `admission.py` owns BUILD admission, `work.py` the Director CLI, `work_workflow.py` the interpreter and `work_records.py` Core record persistence. |
 | `AGENTS.md` | Definitions, document ownership and development invariants. |
 | `README.md` | Korean human orientation and links. |
 | `PROJECT_STATE.md` | Goals, acceptance, evidence, decisions and handoff. |

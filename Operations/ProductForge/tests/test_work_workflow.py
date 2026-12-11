@@ -1,10 +1,14 @@
 """WorkRun interpreter with a disposable time-skipping server, Git and fake panes."""
 
+import argparse
 import asyncio
 from collections import Counter
+from dataclasses import replace
 from datetime import timedelta
+from hashlib import sha256
 import json
 from pathlib import Path
+import shlex
 import shutil
 
 import pytest
@@ -13,10 +17,11 @@ from operationkit import core
 from operationkit.canonical import canonical
 from temporalio import activity
 from temporalio.api.enums.v1 import EventType
+from temporalio.client import WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from productforge import build_method, config, evaluation, registry, work_activities as actions, work_records as records
+from productforge import build_method, config, evaluation, registry, work as work_cli, work_activities as actions, work_records as records
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import load_templates, render, template_keys
 from productforge.work_workflow import WorkRunWorkflow
@@ -307,3 +312,108 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assert scenario.calls == {"task1": 1} and not scenario.evaluations
         assert final["unresolved_effect_ids"] == [key for key, row in receipts.items() if row["outcome"] == "outcome_unknown"]
         assert written("GraphCheckpoint")[0]["active_node_ids"] == ["task1"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("case,number", [("single", 2), ("needs_spec", 3), ("invalid", 4)])
+async def test_director_commands(case, number, temporal_env, example, fake_hc_cls, monkeypatch, capsys):
+    prepare(example, case)
+    queue = f"director-{case}"
+    # Distinct workflow IDs within the same disposable Temporal namespace.
+    work_id = f"{WORK_ID[:-1]}{number}"
+    admit(example, work_id)
+    workflow_id = f"pf-{work_id}-r1"
+    binding = replace(config.load_runtime_binding(), address="test-address:1234", namespace="test-namespace", task_queue=queue)
+    monkeypatch.setattr(config, "load_runtime_binding", lambda: binding)
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    temporal = str(example.root / "tools with spaces/temporal")
+    monkeypatch.setattr(work_cli.shutil, "which", lambda name: temporal if name == "temporal" else None)
+    calls = Counter()
+
+    async def connect(address, *, namespace):
+        assert (address, namespace) == (binding.address, binding.namespace)
+        calls["connect"] += 1
+        return temporal_env.client
+
+    monkeypatch.setattr(work_cli.Client, "connect", connect)
+    original_result = WorkflowHandle.result
+
+    async def counted_result(handle, **kwargs):
+        calls["result"] += 1
+        assert kwargs == {"follow_runs": False}
+        return await original_result(handle, **kwargs)
+
+    monkeypatch.setattr(WorkflowHandle, "result", counted_result)
+
+    async def command(name):
+        await work_cli._run(argparse.Namespace(command=name, work_id=work_id, revision=1))
+        return capsys.readouterr().out
+
+    assert json.loads(await command("status"))["status"] == "NOT_FOUND"
+    metadata, wake = (await command("start")).splitlines()
+    identity = json.loads(metadata)
+    run_id = identity["run_id"]
+    pane = "w-" + sha256(workflow_id.encode()).hexdigest()[:24]
+    assert identity == {"workflow_id": workflow_id, "run_id": run_id, "pane": pane}
+    assert shlex.split(wake) == ["hc", "run", "--bg", "--outlive-parent", "--name", pane,
+                                "--cwd", str(example.root), "--", temporal, "workflow", "result",
+                                "--address", binding.address, "--namespace", binding.namespace,
+                                "--workflow-id", workflow_id, "--run-id", run_id, "--output", "json"]
+    assert json.loads(await command("status")) == {"workflow_id": workflow_id, "run_id": run_id, "status": "RUNNING"}
+    with pytest.raises(ValueError, match="RUNNING"):
+        await command("collect")
+    assert calls["result"] == 0
+
+    run_dir = config.work_revision_dir(work_id, 1, example.root)
+    start_file = run_dir / "temporal-start.json"
+    started = start_file.read_bytes()
+    with pytest.raises(ValueError, match="already started"):
+        await command("start")
+    start_file.unlink()
+    with pytest.raises(ValueError, match="already started"):
+        await command("start")  # the server rejects a running duplicate even without local start metadata
+
+    scenario = Scenario(example, case, fake_hc_cls)
+    handle = temporal_env.client.get_workflow_handle(workflow_id, run_id=run_id)
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=scenario.activities):
+        expected = await asyncio.wait_for(original_result(handle), timeout=25)
+    assert json.loads(await command("status"))["status"] == "COMPLETED"
+    with pytest.raises(ValueError, match="already started"):
+        await command("start")  # reject a closed duplicate, too
+    start_file.write_bytes(started)
+
+    result_file = run_dir / "results/temporal.json"
+    if case == "single":
+        assessment = run_dir.parent / expected["assessment_ref"]
+        saved = assessment.read_bytes()
+        assessment.unlink()
+        with pytest.raises(ValueError, match="missing or unsafe Work file"):
+            await command("collect")
+        assert not result_file.exists()
+        assessment.write_bytes(b"{}")
+        with pytest.raises(ValueError, match="invalid CompletionAssessment"):
+            await command("collect")
+        assert not result_file.exists()
+        assessment.write_bytes(saved)
+        calls["result"] = 0
+
+    summary = json.loads(await command("collect"))
+    assert result_file.read_bytes() == canonical(expected)
+    assert summary["outcome"] == expected["outcome"]
+    assert summary["questions"] == ([dict(QUESTION, raised_by="build_implement")] if case == "needs_spec" else [])
+    assert summary["result_file"] == str(result_file)
+    assert calls["result"] == 1
+    connections = calls["connect"]
+    assert json.loads(await command("collect")) == summary
+    assert calls["result"] == 1 and calls["connect"] == connections
+
+
+def test_director_rejects_invalid_cli_input_before_connect(monkeypatch, capsys):
+    async def must_not_connect(*args, **kwargs):
+        pytest.fail("invalid input must not reach Temporal")
+
+    monkeypatch.setattr(work_cli.Client, "connect", must_not_connect)
+    assert work_cli.main(["start", "../outside"]) == 1
+    assert "Invalid work_id" in capsys.readouterr().err
+    assert work_cli.main(["start", WORK_ID, "--revision", "0"]) == 1
+    assert "positive Core revision" in capsys.readouterr().err
