@@ -7,6 +7,8 @@
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
 /goal phase=history id=SPEC_FLOW state=cancelled action="Supersede before completion the goal to mature specs by levels with Dialogue-pane steering classify change lanes with the System 1 tool and open Manager-driven Specs PRs"
 /goal phase=current id=SPEC_REDESIGN state=active action="Implement revision 2 with an owner adapter Manager Outline then Cycle stages with parallel feature loops generated STATUS per-feature Discord threads and wake through hc child notes"
+/goal phase=history id=CORE_100_ADOPTION state=complete action="Adopt Core 1.0.0 with kernel and exops notify ranges and replace copied common rules with the Core reference"
+/goal phase=next id=CORE_PROFILE_GROWTH state=planned action="Adopt the work profile by porting the temporal-langgraph workflows then introduce interop experience and the remaining exops roles when implemented"
 /accept id=FOUNDATION.A1 state=pass action="Specify modes graphs gates roles runtime binding notices and effects" evidence=E_SPEC
 /accept id=FOUNDATION.A2 state=pass action="Create Vaults/Specs as a local Git repository with its AGENTS layout ID record and approval rules" evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A3 state=pass action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_SPECS_REPO
@@ -179,4 +181,10 @@
 /decision id=D_LAYERED_SPECS state=accepted action="Keep the human overview short friendly and free of machine identifiers and place machine contracts and concrete facts in linked lower layers with size limits as editorial targets only" source="user_request;SPEC.md"
 /decision id=D_LAYER_SPLIT_BY_ADJUST state=accepted action="Move existing requirement text into details only through an owner-confirmed adjust run as an authorized unscoped cycle and keep layer and readability review notes advisory" source="user_request;SPEC.md"
 /blocker id=B_SPECS_CONTRACT state=open action="Publish the Specs repository policy for the layered layout from its local contract task branch through the contract PR after owner authorization" source="user_request;.agents/skills/spec-git/SKILL.md"
+/accept id=CORE_100_ADOPTION.RANGES state=pass action="Declare only kernel and exops notify ranges that ProductForge implements now" evidence=E_CORE_100_SEED_CHECK
+/accept id=CORE_100_ADOPTION.SUITE state=pass action="Pass the ProductForge suite after the adoption and guidance change" evidence=E_CORE_100_TESTS
+/evidence id=E_CORE_100_SEED_CHECK class=static result=pass source=config/core-adoption.json observed="Pass python3 Core/tools/seed.py check ProductForge against Core 1.0.0 profiles"
+/evidence id=E_CORE_100_TESTS class=static result=pass source=unretained observed="Pass make test with 1571 tests after the Core 1.0.0 adoption"
+/decision id=D_CORE_100_PLANNED_PROFILES state=accepted action="Own kernel interop exops experience and work eventually while declaring in adoption only what is implemented and keeping the rest as the next goal" source=user_request
+/decision id=D_SITES_FROZEN state=accepted action="Stop maintaining the Sites wiki and keep Sites/productforge as frozen legacy material regenerated only with owner approval" source=user_request
 /handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then apply the blacksmith profile source and let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"
