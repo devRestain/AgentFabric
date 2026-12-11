@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=complete
-/checkpoint revision=5fdef901c027a808c4f4c7c49e758cf368f095e0 dirty=true updated=2026-12-11T04:22:30Z
+/checkpoint revision=edbe1f54c7e3f1fe2488ca77720eee7df9328655 dirty=true updated=2026-12-11T10:40:58Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -391,6 +391,7 @@
 /evidence id=E_ISSUE11_DEVICES class=device result=not_run source="thin-client/main.js;config/obsidian-mobile/profile" observed="Leave actual Mac Obsidian and physical iPhone device verification unrun while preserving existing blocked mobile acceptance and handoff"
 /goal phase=history id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK state=complete action="Align the Host Temporal Docker VM clock with the host before each Work after a host suspend and apply it on the operating Mac"
 /goal phase=history id=KNOWLEDGEOS_CORE_100_ADOPTION state=complete action="Adopt Core 1.0.0 profile ranges route C9 experience to the planned LemnosIsland receiver and retire Sites wiki duties without live activation"
+/goal phase=history id=KNOWLEDGEOS_WORK_20_RECORDS state=complete action="Emit work 2.0 WorkSpecs that name the admitted Team or Officer and adopt the work 2 range ahead of the full pi and interpreter migration"
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.SOURCE state=pass action="Verify Host sync-clock and Owner pre-Work alignment through isolated Host and Operation tests with an exact SUR-11 trace" evidence=E_ISSUE14_TESTS
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.LIVE_STEP state=pass action="Reconcile the installed Temporal recipe and step a lagging operating VM clock back to the host" evidence=E_ISSUE14_LIVE_STEP
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.OWNER_ALIGNMENT state=pass action="Restart the operating Owner and observe its first Work align the VM clock before starting" evidence=E_ISSUE14_OWNER_ALIGNMENT
@@ -411,4 +412,7 @@
 /decision id=D_CORE_100_RANGES state=accepted action="Read record pins from the live Core and adoption ranges instead of exact pins and keep the experience profile version in the local queue entry outside the candidate payload" source=user_request
 /decision id=D_CORE_100_NO_025_COMPAT state=accepted action="Refuse queued candidates and records without a Core 1.0.0 experience profile version and preserve existing queue entries as a frozen copy for later restructured tests" source=user_request
 /decision id=D_SITES_FROZEN state=accepted action="Stop maintaining the Sites wiki and keep Sites/knowledgeos as frozen legacy material regenerated only with owner approval" source=user_request
+/accept id=KNOWLEDGEOS_WORK_20_RECORDS.RECORDS state=pass action="Validate emitted WorkSpec and run records against the live work 2 schemas" evidence=E_WORK_20_TESTS
+/evidence id=E_WORK_20_TESTS class=runtime result=pass source=unretained observed="Pass the container suite with 395 passed 4 skipped for unmounted Vault fixtures and trace check 92 of 92 after the WorkSpec change"
+/decision id=D_WORK_20_LOCKSTEP state=accepted action="Carry only the WorkSpec output change in the structure stream so main stays releasable and leave the pi interpreter and OperationKit migration to the KnowledgeOS stream" source=https://github.com/devRestain/AgentFabric/issues/58
 /handoff state=ready action="Freeze the queued experience entries before updating the operating Mac checkout to Core 1.0.0 then refresh the Runtime and rename the C9 owner settings and decide with the owner whether deferred issue 12 heartbeat and battery DarkWake job deferral remain needed given real mid-step sleeps now settle failed with nothing written and keep Owner restarts and live State changes behind owner approval"
