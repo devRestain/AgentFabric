@@ -5,6 +5,7 @@
 - Keep both runtime and test imports strictly Python 3.12+ standard-library-only.
 - Keep Owner admission, authorization grants, effect execution, credentials, profile persistence, and sessions in the owning Operation.
 - `usage` may query provider usage with caller-supplied credentials or read an explicitly supplied pi auth file. The owning Operation obtains credentials, manages refresh and records State. `limits` only parses observations and decides allow, reroute, wait or unknown.
+- `models` ranks registry-approved candidates using already-thresholded traits. Only `allow` permits use; the guide never grants authority. Its only I/O is reading an explicit guide path.
 - Keep Sites/Operation authoring, generated HTML, and Operation-specific diagrams in `Sites/`. Share only generic rendering mechanics, SVG canvas primitives, and packaged static assets here.
 - Serve Sites from its explicit emitted-file manifest, never a repository source directory or an Operation's State or credentials.
 - Use a local HTTP listener behind privately configured Tailscale Serve. Do not activate Serve/Funnel or add login accounts or token infrastructure.
