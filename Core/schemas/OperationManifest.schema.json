@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:kernel:OperationManifest:1.0.0",
+  "$id": "urn:agentfabric:core:schema:kernel:OperationManifest:1.1.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Public contract manifest with logical identities and adopted Core profile ranges; no physical paths or provider settings",
@@ -262,7 +262,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "kernel",
-    "profile_version": "1.0.0",
+    "profile_version": "1.1.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "draft",
     "unknown_field_policy": "reject"

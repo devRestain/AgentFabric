@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:kernel:CoreRelease:1.0.0",
+  "$id": "urn:agentfabric:core:schema:kernel:CoreRelease:1.1.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Immutable release identity and exact package, schema and semantic content pins",
@@ -137,7 +137,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Core",
     "profile": "kernel",
-    "profile_version": "1.0.0",
+    "profile_version": "1.1.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "legacy",
     "unknown_field_policy": "reject"

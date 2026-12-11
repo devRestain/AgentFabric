@@ -25,7 +25,8 @@ Every Operation follows these rules. An Operation's own `AGENTS.md` references t
 
 ## When adopting `work`
 
-- Follow [EXECUTION_MODEL.md](EXECUTION_MODEL.md) and `execution_policy`: owner-admitted WorkSpec revisions, bounded Manager delegation, immutable Graph segments, independent evaluation, safe control and unknown-effect reconciliation stay with the owner. Native Workflows, Workers and executor bindings live in the Operation; host Temporal is used through limited trusted bindings.
+- For `work` 2.0, follow [EXECUTION_MODEL.md](EXECUTION_MODEL.md) and `execution_policy`: put every Work through Operation-owned Admission before execution and accept natural language only through the Director, if at all. The Manager composes bounded `GraphSpec` data; the Operation validates it and enforces hard limits before admission and each invocation.
+- Immutable Graph segments, independent evaluation, safe control and unknown-effect reconciliation stay with the owner. Native Workflows, Workers and executor bindings live in the Operation; host Temporal is used through limited trusted bindings.
 
 ## When adopting `exops`
 
