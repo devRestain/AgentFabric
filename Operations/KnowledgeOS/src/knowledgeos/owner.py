@@ -970,14 +970,14 @@ class Owner:
         if not self.store.root.is_dir():
             blockers.append("state_not_found")
         try:
-            core_records.pins(self.config.root)
+            core_records.adopted_core(self.config.root)
         except core_records.AdoptionError:
             blockers.append("core_adoption_invalid")
         dependencies = {
             "search_semantic": "ready" if self.index.semantic_ready() else "unavailable",
             "system_one": self.system_one.status() if self.system_one else "unconfigured",
             "notifier": "configured" if self.notifier else "unconfigured",
-            "hermestrace": "unconfigured",
+            "lemnosisland": "unconfigured",
             "role_runner": "configured" if self.runner else "unconfigured",
         }
         for name, probe in self.registry.dependencies.items():

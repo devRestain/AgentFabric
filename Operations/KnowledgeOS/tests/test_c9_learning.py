@@ -9,6 +9,7 @@ import pytest
 from conftest import conforming_note, core_validate, enhance_scripts, evaluator_script, organize_scripts
 
 from knowledgeos import learning
+from knowledgeos.core_records import pins
 from knowledgeos.roles import RoleOutcomeUnknown
 from operationkit.canonical import digest
 
@@ -52,6 +53,10 @@ def validate_entry(entry):
     core_validate("ExperienceSourceReference", entry["source_event"]["source_record"])
     core_validate("ExperienceCandidate", entry["candidate"])
     core_validate("ExperienceOutboxEntry", entry["outbox"])
+    selected = pins(profile="experience")
+    assert entry["experience_profile_version"] == selected.pop("schema_version")
+    assert {key: entry["candidate"][key] for key in selected} == selected
+    assert entry["outbox"]["recipient_operation_id"] == "lemnosisland"
     for artifact in entry["candidate"]["evidence_references"]:
         core_validate("ArtifactReference", artifact)
     assert entry["outbox"]["payload_digest"] == "sha256:" + digest(entry["candidate"])
@@ -98,15 +103,15 @@ def test_LRN_1_rejected_curation_proposal_reaches_next_classifier(kos, vault):
     assert any(row["kind"] == "eval_overruled" and row["work_id"] == first["work_id"] for row in rows)
 
 
-def test_LRN_3_unreachable_hermestrace_does_not_block_user_capabilities(make_kos, vault, tmp_path):
-    key = tmp_path / "hermestrace-key"
+def test_LRN_3_unreachable_lemnosisland_does_not_block_user_capabilities(make_kos, vault, tmp_path):
+    key = tmp_path / "lemnosisland-key"
     key.write_bytes(b"k" * 32)
     key.chmod(0o600)
     sockets = tmp_path / "sockets"
     sockets.mkdir(mode=0o700)
-    kos = make_kos(settings={"C9": {"hermestrace_socket": str(sockets / "missing.sock"),
-                                  "hermestrace_credential_file": str(key),
-                                  "delivery_interval_seconds": 0.02}})
+    kos = make_kos(settings={"C9": {"lemnosisland_socket": str(sockets / "missing.sock"),
+                                   "lemnosisland_credential_file": str(key),
+                                   "delivery_interval_seconds": 0.02}})
     privacy_refusal(kos, vault)
     signaled(kos, "privacy_refusal")
     # Each attempt is briefly "delivering" (Core in_flight); an unreachable receiver settles it pending.
@@ -123,7 +128,7 @@ def test_LRN_3_unreachable_hermestrace_does_not_block_user_capabilities(make_kos
     assert result["status"] == "ok" and [r["path"] for r in result["results"]] == [note]
     status, health = kos.get("/api/health")
     assert status == 200 and health["ready"]
-    assert health["dependencies"]["hermestrace"] == "unreachable"
+    assert health["dependencies"]["lemnosisland"] == "unreachable"
     eventually(lambda: experience(kos), settled)
 
 
@@ -147,7 +152,7 @@ def test_LRN_core_records_outbox_bound_and_retention(make_kos, vault, clock):
         status, one = kos.get(f"/api/experience/{entry['candidate_id']}")
         assert status == 200 and one == entry
     status, health = kos.get("/api/health")
-    assert status == 200 and health["dependencies"]["hermestrace"] == "unconfigured"
+    assert status == 200 and health["dependencies"]["lemnosisland"] == "unconfigured"
     clock.advance(days=31)
     eventually(lambda: experience(kos), lambda rows: not rows)
 
