@@ -35,6 +35,7 @@
 ## Verify
 
 - Before handoff run `make check` and `git diff --check` from the repository root, `make -C Operations/ProductForge test`, and the checks the applicable skills name. Report every unrun check.
+- Never cite an earlier run as evidence for changed behavior.
 
 ## Skills
 
