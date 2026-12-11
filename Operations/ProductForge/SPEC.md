@@ -572,11 +572,13 @@ Officer. `productforge-build` supplies the Director procedure.
    authorization must go through Admission again.
 2. **Run binding and composition:** `WorkRunWorkflow` takes only `{work_id, work_spec_revision}`.
    It reloads and verifies the admission, rechecks the target and binds the run to that revision.
-   A Work stays `admitted` while a predecessor has no terminal state (including no WorkRun yet)
-   or another active BUILD holds the integration branch. Poll with backoff from 1 to 30 minutes.
+   A Work stays `admitted` until its predecessors complete and it acquires the integration branch
+   lock. Eligible branch waiters acquire the lock in admission order, not poll order. Send one notice
+   when a Work starts waiting and one when it enters `running`. Poll with backoff from 1 to 30 minutes.
    A failed, cancelled, blocked or unknown predecessor returns it to the Director. Release the
-   branch lock at terminal state; if Temporal confirms the recorded holder is no longer running,
-   record that observation and reclaim the stale lock. After acquiring the lock, re-read the
+   branch lock at terminal state. Reclaim a stale lock only when Temporal confirms the holder is no
+   longer running, the integration checkout is clean with no merge in progress, and hc shows no live
+   integrator pane for that run. Record reclamation or why it is blocked. After acquiring the lock, re-read the
    integration head and require it to descend from the admitted base; include predecessor result
    references in the new GraphSegment's inputs.
    For each segment the Team's bound Manager receives the admitted objective, target summary,
@@ -592,9 +594,11 @@ Officer. `productforge-build` supplies the Director procedure.
    unlocks dependent implementations; overlapping scopes must be ordered. Together implement
    scopes and criteria must cover the segment's admitted work without widening it. A single
    integrate handler joins all review paths and merges only the reviewed commits; its fixed
-   executor handles conflicts only. If merge verification fails, reset to the recorded pre-merge
-   commit only if the WorkRun still holds the lock and the branch head descends from that commit;
-   otherwise record the refusal and fail. A single mechanical check follows integration. The evaluator is never a
+   executor handles conflicts only. Roll back a rejected merge with `git reset --keep` only while
+   the WorkRun holds the lock, the checkout is clean with no merge in progress, and the head is
+   exactly the recorded merge output. First save and record the discarded head under
+   `refs/productforge/rollback/<work_id>/<n>`. Otherwise record the observed head and fail without
+   moving the branch. A single mechanical check follows integration. The evaluator is never a
    graph executor. ProductForge compiles the
    bounded graph into Core `GraphSpec`, nodes, edges and assignments, and validates the method
    and OperationKit graph before execution. One corrective prompt is allowed; a still invalid

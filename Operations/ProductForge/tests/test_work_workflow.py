@@ -22,7 +22,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from productforge import admission, build_method, config, evaluation, registry, work as work_cli, work_activities as actions, work_records as records
-from productforge.hc_client import PaneOutputError, ProviderLimitError
+from productforge.hc_client import PaneOutputError, ProviderLimitError, make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import load_templates, render, template_keys
 from productforge import work_workflow
@@ -457,6 +457,15 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     assert not list((config.work_root(example.root) / "branch-locks").glob("*.json"))
 
 
+def assert_wait_notices(scenario, work_id, reason, *, resumed=True):
+    notices = [n for n in scenario.notices if n.node == "work_wait"]
+    assert [(n.task, n.phase, n.status) for n in notices] == [(work_id, "start", reason)] + (
+        [(work_id, "end", "running")] if resumed else [])
+    templates = load_templates()["templates"]
+    assert len({n.notice_id for n in notices}) == len(notices)
+    assert all(any(key in templates for key in template_keys(n)) and work_id in render(n) for n in notices)
+
+
 @pytest.mark.asyncio(loop_scope="module")
 async def test_predecessor_waits_for_first_run_and_binds_new_head(temporal_env, example, fake_hc_cls, monkeypatch):
     prepare(example, "single")
@@ -494,6 +503,8 @@ async def test_predecessor_waits_for_first_run_and_binds_new_head(temporal_env, 
     path, = (config.work_dir(dependent_id, example.root) / "records/GraphSegment").glob("*.json")
     record = json.loads(path.read_bytes())
     assert actions._latest_run(WORK_ID, example.root)["result_reference"] in record["input_references"]
+    assert_wait_notices(scenario, dependent_id, "predecessor")
+    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(await dependent.fetch_history())
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -520,21 +531,26 @@ async def test_predecessor_poll_backoff_caps_at_thirty_minutes(temporal_env, exa
                                                            id=queue, task_queue=queue)
         result = await asyncio.wait_for(handle.result(), timeout=25)
     assert result["outcome"] == "return_to_director" and not scenario.compositions
+    assert_wait_notices(scenario, dependent_id, "predecessor", resumed=False)
     history = await handle.fetch_history()
     assert [event.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() for event in history.events
             if event.event_type == EventType.EVENT_TYPE_TIMER_STARTED] == [60, 120, 240, 480, 960, 1800, 1800]
 
 
 @pytest.mark.asyncio(loop_scope="module")
-@pytest.mark.parametrize("terminate", [False, True])
-async def test_integration_lock_waits_then_acquires(temporal_env, example, fake_hc_cls, monkeypatch, terminate):
+@pytest.mark.parametrize("case", ["release", "stale", "dirty", "merge", "pane"])
+async def test_integration_lock_waits_then_acquires(temporal_env, example, fake_hc_cls, monkeypatch, case):
     prepare(example, "single")
     other_id = f"{WORK_ID[:-1]}2"
     admit(example, other_id)
     monkeypatch.setattr(config, "repo_root", lambda: example.root)
     scenario = Scenario(example, "single", fake_hc_cls)
     running, finish, busy = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    queue = f"branch-lock-{terminate}"
+    reclaim_blocked = asyncio.Event()
+    queue = f"branch-lock-{case}"
+    terminate = case != "release"
+    hc = fake_hc_cls()
+    monkeypatch.setattr(actions, "HcClient", lambda: hc)
 
     @activity.defn(name="observe_usage")
     async def observe_usage(executors: dict[str, str]) -> dict:
@@ -557,6 +573,8 @@ async def test_integration_lock_waits_then_acquires(temporal_env, example, fake_
         acquired = await actions.work_branch_lock(params)
         if params["owner"]["work_id"] == other_id and not acquired:
             busy.set()
+            if list((config.work_root(example.root) / "branch-locks/reclaim-blocked").glob("*/*.json")):
+                reclaim_blocked.set()
         return acquired
 
     replacements = {scenario.compose: compose, actions.work_branch_lock: lock_branch,
@@ -579,19 +597,52 @@ async def test_integration_lock_waits_then_acquires(temporal_env, example, fake_
                 await first.terminate(reason="simulate an operator-terminated holder")
                 assert actions._latest_run(WORK_ID, example.root)["state"] == "running"
                 assert json.loads(lock.read_bytes()) == holder
+                if case == "dirty":
+                    marker = example.checkout / "outside.txt"
+                    marker.write_text("outside work")
+                    expected = "uncommitted changes"
+                elif case == "merge":
+                    marker = Path(git(example.checkout, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+                    marker.write_text(git(example.checkout, "rev-parse", "HEAD") + "\n")
+                    expected = "merge in progress"
+                elif case == "pane":
+                    effect_id = "pf.terminated.integrate"
+                    intent = config.work_dir(WORK_ID) / "records/ExecutionIntent/integrate.json"
+                    intent.parent.mkdir(parents=True, exist_ok=True)
+                    intent.write_bytes(canonical({"effect_id": effect_id, "fencing_token": holder["fence"]}))
+                    merge = config.run_dir(effect_id) / "merge-2.intent.json"
+                    merge.parent.mkdir(parents=True, exist_ok=True)
+                    merge.write_text("{}")
+                    pane = make_pane_name(effect_id, "integrate", 2)
+                    hc.panes[pane] = {"state": "live", "status": {"state": "idle"}}
+                    expected = pane
+                if case != "stale":
+                    await temporal_env.sleep(timedelta(minutes=2))
+                    await asyncio.wait_for(reclaim_blocked.wait(), timeout=8)
+                    assert actions._latest_run(other_id, example.root)["state"] == "admitted"
+                    assert json.loads(lock.read_bytes()) == holder and not scenario.compositions
+                    records_dir = lock.parent / "reclaim-blocked" / lock.stem
+                    blocked, = map(lambda p: json.loads(p.read_bytes()), records_dir.glob("*.json"))
+                    assert expected in blocked["reason"]
+                    if case == "pane":
+                        hc.panes[pane]["state"] = "finished"
+                    else:
+                        marker.unlink()
         finally:
             finish.set()
         if not terminate:
             assert (await asyncio.wait_for(first.result(), timeout=25))["outcome"] == "complete"
         await temporal_env.sleep(timedelta(minutes=2))
         assert (await asyncio.wait_for(second.result(), timeout=25))["outcome"] == "complete"
-    assert not lock.exists()
+    assert not lock.exists() and not list((lock.parent / "waiting" / lock.stem).glob("*.json"))
+    assert_wait_notices(scenario, other_id, "branch_busy")
     history = await second.fetch_history()
     assert any(event.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() == 60 for event in history.events)
     reclaimed = list((lock.parent / "reclaimed" / lock.stem).glob("*.json"))
     if terminate:
         assert [json.loads(path.read_bytes()) for path in reclaimed] == [
-            {"holder": holder, "workflow_id": first.id, "temporal_run_id": first.result_run_id, "status": "TERMINATED"},
+            {"contender": {"holder": holder, "kind": "lock"}, "workflow_id": first.id,
+             "temporal_run_id": first.result_run_id, "status": "TERMINATED"},
         ]
     else:
         assert not reclaimed

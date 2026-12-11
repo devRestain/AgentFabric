@@ -21,7 +21,7 @@ from productforge import admission, branch_locks, build_activities, build_method
 from productforge.acceptance import load_spec_files, parse_acceptance, requirement_sections
 from productforge.evaluation import run_segment_evaluation
 from productforge.git_ops import is_ancestor
-from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
+from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, make_pane_name, run_interactive_node
 from productforge.models import OPERATION_ID, RunTaskReviewInput, RunWorkerTaskInput, WorkRunInput
 from productforge.source_pin import _git
 
@@ -288,7 +288,7 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
             "project": resolution["project"], "target": resolution["target"],
             "target_base": resolution["input_pins"]["target"]["commit"], "reroute_order": reroute_order,
-            "receipt_digest": core.core_digest(receipt),
+            "receipt_digest": core.core_digest(receipt), "admitted_at": receipt["admitted_at"],
             "context": await asyncio.to_thread(_spec_context, resolution, spec,
                                                [row["criterion_id"] for row in spec["acceptance_criteria"]])}
 
@@ -347,12 +347,44 @@ def _lock_binding(holder: dict) -> dict:
     return binding
 
 
+def _integrator_panes(holder: dict) -> list[str]:
+    directory = config.work_dir(holder["work_id"]) / "records/ExecutionIntent"
+    names = set()
+    for path in directory.glob("*.json"):
+        intent = admission._read(path)
+        if intent["fencing_token"] != holder["fence"]:
+            continue
+        effect_id = intent["effect_id"]
+        # The merge intent precedes pane launch, including launches that
+        # crashed before hc returned or the launch log was appended.
+        for merge in config.run_dir(effect_id).glob("merge-*.intent.json"):
+            index = int(merge.name.split(".", 1)[0].removeprefix("merge-"))
+            names.add(make_pane_name(effect_id, "integrate", index))
+    return sorted(names)
+
+
+async def _reclaim_blocker(holder: dict) -> str | None:
+    hc = HcClient()
+    try:
+        panes = await asyncio.to_thread(_integrator_panes, holder)
+        async with asyncio.timeout(10):
+            for pane in panes:
+                info = await hc.get(pane)
+                if info is not None and info.get("state") != "finished":
+                    return f"Integrator pane {pane} is live or its state is unknown"
+    except (RuntimeError, ValueError, OSError, KeyError, TimeoutError) as error:
+        return f"Could not verify integrator panes: {error}"
+    return None
+
+
 @activity.defn
 async def work_branch_lock(params: dict) -> bool:
     target, owner = params["target"], params["owner"]
-    held = await asyncio.to_thread(branch_locks.change, target, owner, release=params.get("release", False))
-    if held is None:
+    contender = await asyncio.to_thread(branch_locks.change, target, owner, release=params.get("release", False),
+                                        admitted_at=params.get("admitted_at"))
+    if contender is None:
         return True
+    held = contender["holder"]
     binding = await asyncio.to_thread(_lock_binding, held)
     workflow_id, run_id = binding["workflow_id"], binding["temporal_run_id"]
     handle = activity.client().get_workflow_handle(workflow_id, run_id=run_id)
@@ -367,8 +399,9 @@ async def work_branch_lock(params: dict) -> bool:
         if status in (None, WorkflowExecutionStatus.RUNNING):
             return False
         observed_status = status.name
-    stale = {"holder": held, "workflow_id": workflow_id, "temporal_run_id": run_id, "status": observed_status}
-    return await asyncio.to_thread(branch_locks.change, target, owner, stale=stale) is None
+    stale = {"contender": contender, "workflow_id": workflow_id, "temporal_run_id": run_id, "status": observed_status}
+    blocked = await _reclaim_blocker(held) if contender["kind"] == "lock" else None
+    return await asyncio.to_thread(branch_locks.change, target, owner, stale=stale, blocked=blocked) is None
 
 
 @activity.defn
@@ -518,7 +551,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
 async def execute_work_node(params: dict) -> dict:
     try:
         return await run_work_node(params)
-    except (ValueError, PaneOutputError, ProviderLimitError) as error:
+    except (ValueError, PaneOutputError, ProviderLimitError, branch_locks.RollbackRefused) as error:
         raise _build_error(error) from None
 
 

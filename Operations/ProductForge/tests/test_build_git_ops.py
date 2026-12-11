@@ -394,8 +394,9 @@ async def test_dependency_preparation_reconciles_partial_and_completed_merges(
     assert (wt / "part0.py").exists() and (wt / "part1.py").exists()
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["resolve", "recover", "out_of_scope", "extra_commit", "lost_lock",
-                                  "diverged", "wrong_head", "unreviewed"])
+@pytest.mark.parametrize("mode", ["resolve", "recover", "out_of_scope", "extra_commit", "extra_commit_dirty",
+                                  "dirty", "lost_lock", "diverged", "unrelated_head", "wrong_checkout",
+                                  "unresolved", "wrong_head", "unreviewed"])
 async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp_path, fake_hc_cls, mode):
     repo, integration, base = _init_target_repo(tmp_path)
     root = tmp_path / "state"
@@ -421,68 +422,121 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
     if mode == "wrong_head":
         _git(repo, "update-ref", f"refs/heads/{attempts[0]['implementation']['branch']}", base)
 
+    observed = recorded = None
+    outside_edit = integration / "README.md"
+    retry_modes = ("recover", "unrelated_head", "wrong_checkout")
+
     def answer(*_):
-        (integration / "src/app.py").write_text("VALUE = 5\n")
-        _git(integration, "add", "--", "src/app.py")
-        if mode == "out_of_scope":
-            (integration / "README.md").write_text("Unreviewed change\n")
-            _git(integration, "add", "--", "README.md")
-        _git(integration, "commit", "--no-edit")
+        nonlocal observed, recorded
+        resolved = mode != "unresolved"
+        if resolved:
+            (integration / "src/app.py").write_text("VALUE = 5\n")
+            _git(integration, "add", "--", "src/app.py")
+            if mode in ("out_of_scope", "lost_lock"):
+                outside_edit.write_text("Unreviewed change\n")
+                _git(integration, "add", "--", "README.md")
+            _git(integration, "commit", "--no-edit")
+            recorded = _git(integration, "rev-parse", "HEAD")
         path = config.results_dir("pf.demo.conflict", root) / "integrate_r2.json"
-        path.write_text(json.dumps({"summary": "충돌을 해결했습니다.", "resolved": True, "commit": _git(integration, "rev-parse", "HEAD"),
-                                    "unresolved_files": [], "needs_spec": False, "questions": []}))
-        if mode in ("extra_commit", "lost_lock"):
+        path.write_text(json.dumps({"summary": "충돌 처리를 확인했습니다.", "resolved": resolved, "commit": recorded or "",
+                                    "unresolved_files": [] if resolved else ["src/app.py"],
+                                    "needs_spec": False, "questions": []}))
+        if mode in ("extra_commit", "extra_commit_dirty", "unrelated_head"):
             _git(integration, "commit", "--allow-empty", "-m", "Outside the recorded merge")
+        if mode in ("extra_commit_dirty", "dirty", "unrelated_head"):
+            outside_edit.write_text("Outside uncommitted edit\n")
         if mode == "lost_lock":
             branch_locks.change(target, owner, root=root, release=True)
         if mode == "diverged":
             tree = _git(integration, "rev-parse", "HEAD^{tree}")
             unrelated = _git(integration, "commit-tree", tree, "-m", "Unrelated root")
             _git(integration, "update-ref", "HEAD", unrelated)
+        if mode == "wrong_checkout":
+            _git(integration, "switch", "--detach")
+        observed = _git(integration, "rev-parse", "HEAD")
 
     hc = fake_hc_cls(boot_status={"state": "idle", "app": "pi"}, on_send=answer)
     kwargs = dict(workflow_id="pf.demo.conflict", project="demo", segment=1, target=target, base_commit=base,
                   approved=attempts, executor_ref="pi:gpt-6.2-sol:high", directive="Resolve only the conflict.",
                   lock_owner=owner, hc=hc)
+    directory = config.run_dir(kwargs["workflow_id"], root)
+    if mode in retry_modes:
+        send = hc.send
+
+        async def lose_response(*args, **kwargs):
+            await send(*args, **kwargs)  # own merge and result survive the Activity failure
+            raise RuntimeError("Lost integrator response")
+
+        hc.send = lose_response
+        with pytest.raises(RuntimeError, match="Lost integrator response"):
+            await run_integrate(**kwargs, root=root)
     if mode in ("resolve", "recover"):
-        if mode == "recover":
-            send = hc.send
-
-            async def lose_response(*args, **kwargs):
-                await send(*args, **kwargs)  # own merge and result survive the Activity failure
-                raise RuntimeError("Lost integrator response")
-
-            hc.send = lose_response
-            with pytest.raises(RuntimeError, match="Lost integrator response"):
-                await run_integrate(**kwargs, root=root)
         result = await run_integrate(**kwargs, root=root)
         assert result["integrate_ok"]
         assert hc.prepared[0].role == "build_integrate"
         assert (integration / "src/app.py").read_text() == "VALUE = 5\n"
         assert await run_integrate(**kwargs, root=root) == result
         assert len(hc.launched) == 1
-    elif mode in ("out_of_scope", "extra_commit"):
+    elif mode == "out_of_scope":
         result = await run_integrate(**kwargs, root=root)
-        expected = "outside the recorded conflict set" if mode == "out_of_scope" else "Integration head changed"
-        assert not result["integrate_ok"] and expected in result["summary"]
+        assert not result["integrate_ok"] and "outside the recorded conflict set" in result["summary"]
         assert result["integration_head"] == result["merged_tasks"][0]["commit"] == await head_commit(integration)
+        backup = json.loads((directory / "merge-2.rollback.json").read_bytes())
+        assert backup == {"backup_ref": f"refs/productforge/rollback/{owner['work_id']}/1", "discarded_head": recorded,
+                          "owner": owner, "pre_merge": result["integration_head"]}
+        assert _git(integration, "rev-parse", backup["backup_ref"]) == recorded
         assert (integration / "src/app.py").read_text() == "VALUE = 2\n"
         assert await is_worktree_clean(integration)
         assert await run_integrate(**kwargs, root=root) == result
         assert len(hc.launched) == 1
-    elif mode in ("lost_lock", "diverged"):
-        expected = "no longer holds" if mode == "lost_lock" else "does not descend"
-        with pytest.raises(RuntimeError, match=expected):
-            await run_integrate(**kwargs, root=root)
-        assert _git(integration, "log", "-1", "--format=%s") == (
-            "Outside the recorded merge" if mode == "lost_lock" else "Unrelated root")
-        record, = (config.run_dir(kwargs["workflow_id"], root) / "merge-2.rollback-failed").glob("*.json")
+    elif mode not in ("unreviewed", "wrong_head"):
+        expected = {
+            "extra_commit": "not exactly the recorded merge output", "extra_commit_dirty": "uncommitted changes",
+            "dirty": "uncommitted changes",
+            "lost_lock": "no longer holds", "diverged": "not exactly the recorded merge output",
+            "unrelated_head": "head moved outside the recorded merge intent",
+            "wrong_checkout": "checkout no longer matches the recorded merge intent", "unresolved": "merge in progress",
+        }[mode]
+        for _ in range(2):
+            with pytest.raises(branch_locks.RollbackRefused, match=expected):
+                await run_integrate(**kwargs, root=root)
+        assert await head_commit(integration) == observed
+        assert not _git(integration, "for-each-ref", f"refs/productforge/rollback/{owner['work_id']}")
+        if mode in ("extra_commit_dirty", "dirty", "unrelated_head"):
+            assert outside_edit.read_text() == "Outside uncommitted edit\n"
+        if mode == "unresolved":
+            assert _git(integration, "rev-parse", "MERGE_HEAD") == approved[1]["implementation"]["branch_head"]
+        record, = (directory / "merge-2.rollback-failed").glob("*.json")
         data = json.loads(record.read_bytes())
-        assert data["owner"] == owner and expected in data["reason"]
+        assert data["owner"] == owner and data["observed_head"] == observed and expected in data["reason"]
     else:
         with pytest.raises((RuntimeError, ValueError), match="review"):
             await run_integrate(**kwargs, root=root)
         assert not hc.launched and await head_commit(integration) == base
+
+
+def test_branch_waiters_acquire_in_admission_order_not_poll_order(tmp_path):
+    repo, integration, _ = _init_target_repo(tmp_path)
+    target = {"repo": str(repo), "integration_worktree": str(integration), "integration_branch": "pf/demo"}
+    root = tmp_path / "state"
+
+    def lock(n, **kwargs):
+        owner = {"work_id": f"pf.demo.b{n}", "work_spec_revision": 1, "fence": f"pf.fence.{n}"}
+        return branch_locks.change(target, owner, root=root, admitted_at=f"2026-12-12T00:00:0{n}Z", **kwargs)
+
+    assert lock(1) is None
+    assert lock(3)["holder"]["work_id"] == "pf.demo.b1"  # newer Work arrives first
+    assert lock(2)["holder"]["work_id"] == "pf.demo.b1"
+    assert lock(1, release=True) is None
+    for _ in range(2):
+        contender = lock(3)  # newer Work is also first to notice the release
+        assert contender["kind"] == "waiter" and contender["holder"]["work_id"] == "pf.demo.b2"
+    assert lock(2) is None
+    assert lock(3)["kind"] == "lock"
+    assert lock(2, release=True) is None
+    assert lock(3) is None
+    assert lock(3, release=True) is None
+    assert not list((config.work_root(root) / "branch-locks/waiting").glob("*/*.json"))
 
 
 @pytest.mark.parametrize("size", [60_000, 60_001])

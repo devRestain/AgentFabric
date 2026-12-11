@@ -37,29 +37,52 @@ class PaneOutputError(RuntimeError):
 
 
 _LIMIT_KINDS = {"rate_limit", "rate_limit_error", "usage_limit", "quota_exceeded"}
-_LIMIT_PREFIX = re.compile(r"^(?:[⎿✗]\s*|(?:api )?error:\s*)+", re.IGNORECASE)
+_LIMIT_PREFIX = re.compile(r"^(?:✗\s*|(?:api )?error:\s*)+", re.IGNORECASE)
 _LIMIT_MESSAGE = re.compile(
-    r"(?:(?:HTTP\s+)?429[:\s]+)?(?:"
-    r"you(?:'ve| have) (?:hit|reached) (?:your |the )?(?:chatgpt )?(?:usage|rate|token) limit|"
-    r"(?:usage|rate|token) limit(?: (?:reached|exceeded))?|(?:usage )?quota (?:exhausted|exceeded)|too many requests"
-    r")[.!]?",
+    r"(?:you have hit your chatgpt usage limit|you've hit your (?:session )?limit|(?:usage|rate) limit reached)\b",
     re.IGNORECASE,
 )
+_TOOL_RESULT_TAG = re.compile(r"<(/?)tool[-_](?:results?|output)\b[^>]*>", re.IGNORECASE)
+
+
+def _limit_message(text: str) -> bool:
+    tool_depth = 0
+    tool_indent = None
+    fence = ""
+    for raw in text.expandtabs().splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        if line.startswith("⎿"):
+            tool_indent = indent
+            continue
+        if tool_indent is not None and indent > tool_indent:
+            continue
+        tool_indent = None
+        if not tool_depth and line.startswith(("```", "~~~")):
+            if not fence:
+                fence = line[:3]
+            elif line.startswith(fence):
+                fence = ""
+            continue
+        if fence:
+            continue
+        tags = list(_TOOL_RESULT_TAG.finditer(line))
+        if tags:
+            for tag in tags:
+                if not tag[0].endswith("/>"):
+                    tool_depth = max(0, tool_depth + (-1 if tag[1] else 1))
+            continue
+        if not tool_depth and _LIMIT_MESSAGE.match(_LIMIT_PREFIX.sub("", line)):
+            return True
+    return False
 
 
 def _limit_status(info: dict, screen: str = "") -> bool:
     status = normalize_status(info)
-    if (status.kind.lower().replace("-", "_") in _LIMIT_KINDS
-            or _LIMIT_MESSAGE.fullmatch(_LIMIT_PREFIX.sub("", status.msg.strip()))):
-        return True
-    # Screen output can include arbitrary source and logs. Match whole
-    # diagnostics marked as provider UI/errors, not arbitrary output lines.
-    for line in screen.splitlines():
-        line = line.strip()
-        message = _LIMIT_PREFIX.sub("", line)
-        if (message != line or line.upper().startswith("HTTP 429 ")) and _LIMIT_MESSAGE.fullmatch(message):
-            return True
-    return False
+    return (status.kind.lower().replace("-", "_") in _LIMIT_KINDS
+            or _limit_message(status.msg) or _limit_message(screen))
 
 
 @dataclass(frozen=True)
@@ -565,6 +588,8 @@ async def _send_prompt_and_wait(
         and reason not in ("timeout", "not_started", "message")
         and not (code == 124 and status.state == "working")
     ):
+        if detect_limit and _limit_status(info, await hc.read(pane, lines=0)):
+            return {**info, "provider_limit": True}
         raise RuntimeError(
             f"hc send failed on {pane} (exit={code}): {json.dumps(send_res)}"
         )
@@ -732,12 +757,9 @@ async def run_interactive_node(
     async def reject_limit(info: dict, *, check_result: bool = False) -> None:
         if not detect_limit:
             return
-        status = normalize_status(info)
-        if status.state == "error" or info.get("state") == "finished":
-            screen = await hc_client.read(pane, lines=0)
-        else:
-            screen = ""
-        limited = info.get("provider_limit") or _limit_status(info, screen)
+        limited = info.get("provider_limit") or _limit_status(info)
+        if not limited and (check_result or normalize_status(info).state == "error" or info.get("state") == "finished"):
+            limited = _limit_message(await hc_client.read(pane, lines=0))
         if not limited and check_result:
             # Some providers report a structured error instead of the requested result.
             try:
