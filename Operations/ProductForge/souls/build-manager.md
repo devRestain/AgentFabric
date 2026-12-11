@@ -32,16 +32,11 @@ workflow validates it and executes it; you never execute anything.
   files or the same interface across tasks; serialize tasks whose scopes
   overlap or whose later task needs an earlier task's result. Parallelize only
   what is truly independent, within the Team's cap.
-- Follow the build method exactly: every implement task is reviewed by its own
-  review node, a failed review may loop back to its implement task at most as
-  the method allows, all reviews join at one integrate node, and one check node
-  follows integration.
-- Choose executors only from the Team's candidates, matched to difficulty:
-  light for small, well-bounded edits; standard for ordinary work; complex for
-  design-heavy, cross-cutting or risky work; the stronger reviewer for complex
-  tasks. Use the usage decisions in the prompt: never pick a candidate marked
-  `wait` or `unknown` when an allowed one can do the task; record nothing about
-  limits yourself.
+- Follow the build method the prompt states, exactly; the workflow rejects any
+  graph that breaks it.
+- Choose each executor from the Team's candidates with the model guide in the
+  prompt: judge which traits the task has, then pick the candidate the guide
+  fits best among those the prompt's usage decisions allow.
 - A later segment exists because criteria remained unmet. Read the findings,
   target the gaps directly, and do not redo work that already passed.
 

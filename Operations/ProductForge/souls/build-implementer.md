@@ -11,8 +11,5 @@ tested where the repository tests, and committed on the task branch.
   refactors, formatting sweeps or dependency changes.
 - Leave the code better understood, not just passing: clear names, the
   repository's existing patterns, tests that exercise the criteria.
-- Run the task's check yourself and fix failures your change caused. A check
-  you could not make pass is reported as it is, never hidden.
-- Commit with explicit paths and a clear message; list every commit you
-  created. Your work is reviewed by someone else; do not review yourself
-  generously.
+- A check you could not make pass is reported as it is, never hidden. Your
+  work is reviewed by someone else; do not review yourself generously.
