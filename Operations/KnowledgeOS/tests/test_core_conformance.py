@@ -11,7 +11,9 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
-from conftest import conforming_note, core_root, core_validate, enhance_scripts, evaluator_script, update_core_catalog
+from conftest import (
+    conforming_note, core_root, core_validate, enhance_scripts, evaluator_script, next_minor, update_core_catalog,
+)
 from operationkit.canonical import canonical
 
 import knowledgeos
@@ -98,27 +100,32 @@ def test_CORE_1_compatible_live_update_refreshes_pins_without_readoption(core_ch
     old_pins = pins(core_checkout)
     root = core_checkout.parents[1] / "Core"
     catalog = json.loads((root / "contracts/catalog.json").read_bytes())
-    catalog["core_release_version"] = "1.7.0"
-    catalog["profiles"]["work"]["version"] = "1.4.2"
-    catalog["profiles"]["interop"]["version"] = "1.3.1"
-    catalog["semantic_bundle"]["version"] = "1.2.0"
+    new_release = next_minor(catalog["core_release_version"])
+    new_work = next_minor(catalog["profiles"]["work"]["version"])
+    new_interop = next_minor(catalog["profiles"]["interop"]["version"])
+    new_semantic = next_minor(catalog["semantic_bundle"]["version"])
+    catalog["core_release_version"] = new_release
+    catalog["profiles"]["work"]["version"] = new_work
+    catalog["profiles"]["interop"]["version"] = new_interop
+    catalog["semantic_bundle"]["version"] = new_semantic
     manifest = update_core_catalog(root, catalog)
     selected = pins(core_checkout)
     assert selected == {
-        "core_version": "1.7.0", "core_digest": manifest["release_digest"], "schema_version": "1.4.2",
-        "semantic_version": "1.2.0", "semantic_digest": core_digest(catalog["semantic_bundle"]),
+        "core_version": new_release, "core_digest": manifest["release_digest"], "schema_version": new_work,
+        "semantic_version": new_semantic, "semantic_digest": core_digest(catalog["semantic_bundle"]),
     }
     assert old_pins["core_digest"] != selected["core_digest"]
-    assert pins(core_checkout, profile="interop") == {**selected, "schema_version": "1.3.1"}
+    assert pins(core_checkout, profile="interop") == {**selected, "schema_version": new_interop}
 
 
-@pytest.mark.parametrize("wanted", ["^1.1", "^2.0"])
-def test_CORE_1_unsatisfied_adoption_fails_closed_after_a_cached_read(core_checkout, make_kos, wanted):
+@pytest.mark.parametrize("bump", ["minor", "major"])
+def test_CORE_1_unsatisfied_adoption_fails_closed_after_a_cached_read(core_checkout, make_kos, bump):
     kos = make_kos(root=core_checkout)
     assert kos.get("/api/health")[1]["ready"]
+    major, minor, _ = map(int, pins(core_checkout, profile="experience")["schema_version"].split("."))
     path = core_checkout / "config/core-adoption.json"
     data = json.loads(path.read_bytes())
-    data["profiles"]["experience"]["range"] = wanted
+    data["profiles"]["experience"]["range"] = f"^{major}.{minor + 1}" if bump == "minor" else f"^{major + 1}.0"
     path.write_bytes(canonical(data))
     with pytest.raises(AdoptionError, match="experience.*not satisfied"):
         pins(core_checkout)
