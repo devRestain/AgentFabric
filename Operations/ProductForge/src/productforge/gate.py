@@ -218,8 +218,8 @@ def _check_question(name: str, content: bytes, failures: list[str]) -> None:
 
 
 def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
-             open_high_issues: int, outline_approved: bool) -> dict:
-    """Return {ready, failures, digest} for the five revision 2 readiness conditions.
+             open_high_issues: int, outline_approved: bool, include_criteria: bool = False) -> dict:
+    """Check the five readiness conditions; optionally return their failure evidence by criterion.
 
     Missing/malformed inputs fail closed. Requirement, structure and digest
     checks share one in-memory spec/ snapshot; digest is "" when unreadable.
@@ -228,20 +228,29 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     from productforge import specs
 
     project_dir = Path(project_dir)
-    failures: list[str] = []
+    questions_failures: list[str] = []
+    verify_failures: list[str] = []
+    feature_failures: list[str] = []
+    review_failures: list[str] = []
+    structure_failures: list[str] = []
     digest = ""
     features: list[str] | None = None
     if project_dir.is_symlink():
-        failures.append(f"{project_dir.name}: project directory must not be a symbolic link")
+        message = f"{project_dir.name}: project directory must not be a symbolic link"
+        structure_failures.append(message)
+        questions_failures.append(message)
+        verify_failures.append(message)
     else:
         try:
             files = _files(project_dir / "spec")
         except (OSError, ValueError) as error:
-            failures.append(f"spec/: {error}")
+            message = f"spec/: {error}"
+            structure_failures.append(message)
+            verify_failures.append(message)
         else:
             digest = _digest(files)
-            _check_specs(files, failures)
-            failures.extend(specs._outline_failures(files))
+            _check_specs(files, verify_failures)
+            structure_failures.extend(specs._outline_failures(files))
             try:
                 contents = dict(files)
                 layout = specs.spec_layout_from_names(contents)
@@ -254,29 +263,38 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
         if questions.exists() or questions.is_symlink():
             try:
                 for name, content in _files(questions):
-                    _check_question(name, content, failures)
+                    _check_question(name, content, questions_failures)
             except (OSError, ValueError) as error:
-                failures.append(f"questions/: {error}")
+                questions_failures.append(f"questions/: {error}")
     if features is None:
-        failures.append("feature results cannot be matched without a valid feature map")
+        feature_failures.append("feature results cannot be matched without a valid feature map")
     elif not isinstance(feature_results, dict):
-        failures.append("feature results are missing or invalid")
+        feature_failures.append("feature results are missing or invalid")
     else:
         for feature in features:
             if feature_results.get(feature) != "pass":
-                failures.append(f"feature {feature}: not passed ({feature_results.get(feature, 'no result')})")
+                feature_failures.append(f"feature {feature}: not passed ({feature_results.get(feature, 'no result')})")
     if type(open_high_issues) is not int or open_high_issues < 0:
-        failures.append("open_high_issues must be a non-negative integer")
+        feature_failures.append("open_high_issues must be a non-negative integer")
     elif open_high_issues:
-        failures.append(f"{open_high_issues} open high-severity issue(s)")
+        feature_failures.append(f"{open_high_issues} open high-severity issue(s)")
     if not isinstance(integrated, dict):
-        failures.append("integrated review is missing or invalid")
+        review_failures.append("integrated review is missing or invalid")
     else:
         if integrated.get("verdict") != "pass":
-            failures.append("integrated review verdict must be pass")
+            review_failures.append("integrated review verdict must be pass")
         if not digest or integrated.get("digest") != digest:
-            failures.append("integrated review digest does not match current spec digest")
-    if outline_approved is not True:
-        failures.append("current outline has no confirmed outline_approve direction")
-    failures = list(dict.fromkeys(failures))
-    return {"ready": not failures, "failures": failures, "digest": digest}
+            review_failures.append("integrated review digest does not match current spec digest")
+    approval_failures = [] if outline_approved is True else ["current outline has no confirmed outline_approve direction"]
+    failures = list(dict.fromkeys(verify_failures + structure_failures + questions_failures + feature_failures
+                                  + review_failures + approval_failures))
+    result = {"ready": not failures, "failures": failures, "digest": digest}
+    if include_criteria:
+        result["criterion_failures"] = {
+            "gate-no-blocking-question": questions_failures,
+            "gate-verify-acs": verify_failures,
+            "gate-features-pass": feature_failures,
+            "gate-integrated-review": review_failures,
+            "gate-structure": structure_failures + approval_failures,
+        }
+    return result

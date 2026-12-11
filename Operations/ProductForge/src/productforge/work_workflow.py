@@ -7,8 +7,8 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
+from temporalio.exceptions import ActivityError, ApplicationError, ChildWorkflowError, WorkflowAlreadyStartedError
 
 with workflow.unsafe.imports_passed_through():
     from operationkit import core, work
@@ -100,6 +100,7 @@ class _Run:
         self.fixed_method = ref["method_id"] != "build"
         self.method_data: dict = {}
         self.result_fields: dict = {}
+        self.data: dict = {}  # method-owned state across segments
         self.run_id = _id(f"{params.work_id}.r{params.work_spec_revision}")
         info = workflow.info()
         self.fence = _id(f"pf.fence.{info.run_id}")
@@ -129,12 +130,18 @@ class _Run:
         self.findings: list[dict] = []
         self.checks: list[dict] = []
         self.active_effects: dict = {}
+        self.child_settlements: dict = {}
         self.cancelling = False
 
     async def write(self, *rows: tuple[str, dict], artifacts: list[dict] | None = None) -> dict:
         return await workflow.execute_activity("write_work_state", {
             "work_id": self.params.work_id, "records": list(rows), "artifacts": artifacts or [],
         }, **_READ_WRITE)
+
+    async def retain_evidence(self, artifact_id: str, content) -> dict:
+        artifact = _artifact(artifact_id, "r1", content)
+        await self.write(artifacts=[artifact])
+        return artifact["reference"]
 
     async def save_run(self, state: str, *, active: str | None = None, result: dict | None = None) -> None:
         self.revision += 1
@@ -190,14 +197,15 @@ class _Run:
             raise _DirectorStop("승인된 실행 횟수 한도에 도달했습니다.")
 
     async def start_effect(self, activity_name: str, params, effect_id: str, *, graph_id: str | None = None,
-                           generation: int = 1, profile: bool = False):
+                           generation: int = 1, profile: bool = False, child_workflow: bool = False,
+                           activity_options=None):
         if profile:
             self.require_profile_budget()
         issued = workflow.now()
         intent = records.execution_intent(
             effect_id=effect_id, fencing_token=self.fence, generation=generation, work_run_id=self.run_id,
             issued_at=issued.isoformat(), expires_at=(issued + _EFFECT_TIMEOUT).isoformat(),
-            content={"activity": activity_name, "input": params},
+            content={"child_workflow" if child_workflow else "activity": activity_name, "input": params},
             **({"graph_run_id": graph_id} if graph_id else {}),
         )
         await self.write(("ExecutionIntent", intent))
@@ -208,10 +216,16 @@ class _Run:
             raise asyncio.CancelledError
         if profile:
             self.profile_invocations += 1
-        handle = workflow.start_activity(
-            activity_name, params, activity_id=effect_id, **_EFFECT_OPTIONS,
-            retry_policy=_EFFECT_RETRY,
-        )
+        if child_workflow:
+            # Replay reattaches to this exact child. A technical failure never
+            # starts a second feature loop on the same task branch.
+            handle = asyncio.create_task(workflow.execute_child_workflow(
+                activity_name, params, id=effect_id, task_queue=workflow.info().task_queue,
+                result_type=dict, id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+            ))
+        else:
+            options = activity_options or {**_EFFECT_OPTIONS, "retry_policy": _EFFECT_RETRY}
+            handle = workflow.start_activity(activity_name, params, activity_id=effect_id, **options)
         self.active_effects[effect_id] = handle
         return intent, handle
 
@@ -227,14 +241,15 @@ class _Run:
     async def settle(self, intent: dict, handle, succeeded) -> tuple[dict | None, dict, dict | None]:
         try:
             result = await asyncio.shield(handle)
-        except ActivityError as error:
-            error_type = _error_type(error)
+        except (ActivityError, ChildWorkflowError, WorkflowAlreadyStartedError) as error:
+            error_type = _error_type(error) if isinstance(error, ActivityError) else None
             if error_type == DEFINITE_FAILURE:
                 result = {"failed": True, "summary": error.cause.message}
-            elif error_type == PROVIDER_LIMIT:
+            elif error_type in (PROVIDER_LIMIT, "ProviderLimitError"):
                 result = {"failed": True, "provider_limit": True, "summary": "Provider reported a usage limit"}
             else:
                 # No reconciled outcome after technical retry: do not take a failure edge.
+                workflow.logger.warning("Could not reconcile effect %s (%s)", intent["effect_id"], type(error).__name__)
                 self.unresolved.append(intent["effect_id"])
                 receipt = records.execution_receipt(intent, observed_at=workflow.now().isoformat(), outcome="outcome_unknown")
                 await self.save_receipt(receipt)
@@ -252,7 +267,7 @@ class _Run:
     async def resume_limited(self, effect: tuple, activity: str, inputs: dict, effect_id: str, gate: _UsageWait,
                              executor: str, succeeded, *, graph_id: str | None = None, generation: int = 1,
                              can_resume=lambda: True, on_limit=lambda receipt, ref: None,
-                             refresh_candidates: bool = False) -> tuple:
+                             refresh_candidates: bool = False, activity_options=None) -> tuple:
         # Keep the task workspace and graph attempt; journal each new Activity request
         # separately. A started assignment cannot be swapped to a different executor.
         retry = 0
@@ -271,17 +286,18 @@ class _Run:
                 return result, receipt, ref
             retry += 1
             effect = await self.start_effect(activity, inputs, _id(f"{effect_id}.limit{retry}"), graph_id=graph_id,
-                                             generation=generation)
+                                             generation=generation, activity_options=activity_options)
 
     async def notice(self, node: str, *, key: str | None = None, phase: str = "end", step: int | None = None,
                      steps: int | None = None, task: str = "", status: str = "running", summary: str = "",
                      round_num: int | None = None, verdict: str | None = None, detail: str = "", **facts) -> None:
         # Notify has its own durable idempotency key and delivery outbox.
+        if verdict is None:
+            verdict = status if status in ("pass", "fail") else ""
         try:
             await emit_notify(workflow_id=workflow.info().workflow_id, project=self.admitted["project"],
                               node=node, notice_node_key=key, round_num=round_num or max(1, self.segment), phase=phase,
-                              task=task, status=status, summary=summary, detail=detail,
-                              verdict=verdict if verdict is not None else status if status in ("pass", "fail") else "",
+                              task=task, status=status, summary=summary, verdict=verdict, detail=detail,
                               facts={"segment": self.segment, **facts}, step=step, steps=steps)
         except ActivityError:
             workflow.logger.warning("Work progress notice did not settle: %s/%s", node, phase)
@@ -294,6 +310,9 @@ class _Run:
             segment = await self.method.instantiate(self)
             graph_id = _id(f"{self.run_id}.s{index}")
             try:
+                cap = segment.get("dispatch_cap")
+                if cap is not None and (type(cap) is not int or not 1 <= cap <= self.definition["max_parallel_branches"]):
+                    raise ValueError("Segment dispatch cap exceeds the admitted Team cap")
                 if self.fixed_method and any(row["selection_authority"] != "operation_fixed" for row in segment["assignments"]):
                     raise ValueError("Fixed Team methods require operation_fixed assignments")
                 progress = work.start(self.spec, self.definition, segment["graph_spec"],
@@ -378,6 +397,8 @@ class _Run:
         return disposition
 
     async def end_notice(self, outcome: str, summary: str) -> None:
+        if getattr(self.method, "owns_segment_notices", False):
+            return
         status = ("pass" if outcome == "complete" else "needs_spec" if self.questions else
                   "remaining_work" if outcome == "return_to_director" else "fail")
         rows = self.assessment["criterion_outcomes"] if self.assessment else []
@@ -394,7 +415,8 @@ class _Segment:
         self.nodes = {row["node_id"]: row for row in segment["nodes"]}
         self.edges = segment["edges"]
         self.assignments = {row["node_id"]: row for row in segment["assignments"]}
-        self.data: dict = {}  # method-owned, deterministic per-segment state
+        self.data: dict = segment.get("data", {})  # method-owned, deterministic per-segment state
+        self.dispatch_cap = segment.get("dispatch_cap")  # optional stricter bound within the admitted Team cap
         self.results: dict[str, dict] = {}
         self.started: set[str] = set()
         self.waiting: dict[str, datetime] = {}
@@ -454,23 +476,29 @@ class _Segment:
         run = self.run
         inputs = handler.inputs(self, nid, assignment, effect_id)
         intent, task = await run.start_effect(handler.activity, inputs, effect_id, graph_id=self.graph_id,
-                                              generation=generation or 1, profile=assignment is not None)
+                                              generation=generation or 1, profile=assignment is not None,
+                                              child_workflow=handler.child_workflow, activity_options=handler.activity_options)
         self.progress = work.dispatch(self.progress, nid)
-        if assignment:
+        if assignment and not handler.child_workflow:
             task = asyncio.create_task(run.resume_limited(
                 (intent, task), handler.activity, inputs, effect_id, self.gates.pop(nid), assignment["executor_id"],
                 handler.success, graph_id=self.graph_id, generation=generation,
                 can_resume=lambda: self.stop is None and nid not in self.progress.reconcile_node_ids,
                 on_limit=lambda receipt, ref: self.evidence.append({"node_id": nid, "handler": name,
                                                                     "receipt": receipt, "result_reference": ref}),
+                activity_options=handler.activity_options,
             ))
         else:
+            self.gates.pop(nid, None)
             task = asyncio.create_task(run.settle(intent, task, handler.success))
+            if handler.child_workflow:
+                run.child_settlements[effect_id] = task
         self.running[nid] = (intent, task, generation, handler)
         self.started.add(nid)
 
     async def settle(self, nid: str) -> None:
         intent, task, generation, handler = self.running.pop(nid)
+        self.run.child_settlements.pop(intent["effect_id"], None)
         try:
             result, receipt, ref = await task
         except _DirectorStop as error:
@@ -502,7 +530,10 @@ class _Segment:
         success = not result.get("failed") and handler.success(result)
         self.progress = work.advance(self.progress, nid, "success" if success else "failure", assignment_generation=generation)
         self.results[nid] = result
-        await handler.settled(self, nid, intent["effect_id"], result, success)
+        try:
+            await handler.settled(self, nid, intent["effect_id"], result, success)
+        except _TechnicalStop as error:
+            self.stop = error
 
     async def execute(self) -> dict:
         while True:
@@ -512,7 +543,8 @@ class _Segment:
                 for nid in completed:
                     await self.settle(nid)
                 continue
-            if not self.stop:
+            can_dispatch = not self.stop and (self.dispatch_cap is None or len(self.running) < self.dispatch_cap)
+            if can_dispatch:
                 ready = [nid for nid in self.progress.ready_node_ids
                          if nid not in self.waiting or self.waiting[nid] <= workflow.now()]
                 if ready:
@@ -525,7 +557,7 @@ class _Segment:
                     except ActivityError as error:
                         self.stop = _TechnicalStop(f"Could not dispatch {nid}: {error}")
                     continue
-            resets = [self.waiting[nid] for nid in self.progress.ready_node_ids if nid in self.waiting] if not self.stop else []
+            resets = [self.waiting[nid] for nid in self.progress.ready_node_ids if nid in self.waiting] if can_dispatch else []
             delay = _delay(min(resets)) if resets else None
             if self.running:
                 await workflow.wait([self.running[nid][1] for nid in sorted(self.running)], timeout=delay,
@@ -638,7 +670,8 @@ class WorkRunWorkflow:
             # Stop new work and let already issued effects settle before giving up the branch.
             run.cancelling = True
             if lock_requested:
-                await asyncio.gather(acquisition, *run.active_effects.values(), return_exceptions=True)
+                await asyncio.gather(acquisition, *run.active_effects.values(), *run.child_settlements.values(),
+                                     return_exceptions=True)
             await run.save_run("cancelled")
             if lock_requested:
                 await workflow.execute_activity("work_branch_lock", {**lock, "release": True}, **_READ_WRITE)

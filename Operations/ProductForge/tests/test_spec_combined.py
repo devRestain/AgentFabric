@@ -1,6 +1,6 @@
 """Combined parent + real child checks (#38/#39/#40).
 
-The real `SpecCycleWorkflow`, the real `SpecFeatureWorkflow` with the real `spec_feature` graph, the
+The Cycle Work method, the real `SpecFeatureWorkflow` with the real `spec_feature` graph, the
 real node functions (workspaces, prompts, review pins, copy-back commits, provider slots) and the
 real merge/gate Activities all run. Only the outer layers are fakes: `FakeHc` panes that answer from
 a script (each pane is a hub entry keyed by name, so replay and reconcile see live/finished panes),
@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pytest
-from temporalio.client import WorkflowFailureError
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
@@ -27,10 +26,11 @@ from productforge import gate, source_pin, specs
 from productforge import spec_feature_nodes as nodes
 from productforge import spec_v2_activities as v2act
 from productforge.hc_client import run_interactive_node
-from productforge.models import SPEC_FEATURE_GRAPH_NAME, SpecCycleInput
+from productforge.models import SPEC_FEATURE_GRAPH_NAME
 from productforge.spec_feature_graph import build_spec_feature_graph
 from productforge.spec_feature_nodes import commit_feature_spec_activity, update_feature_source_map_activity
-from productforge.spec_v2_workflows import SpecCycleWorkflow, SpecFeatureWorkflow
+from productforge.spec_v2_workflows import SpecFeatureWorkflow
+from productforge.work_workflow import WorkRunWorkflow
 from conftest import FakeHc
 from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
     PARENT_ACTIVITIES, CycleHarness, commit, direction, git, project, put, temporal_env,
@@ -50,7 +50,7 @@ def node_of(cwd: Path) -> tuple[str, int]:
 def feature_of(cwd: Path) -> str:
     """The feature a node workspace belongs to; a layered `work/` is the feature directory itself."""
     if (cwd / "work" / "requirements.md").is_file():
-        return cwd.parent.parent.name.rpartition("-f-")[2]  # the run directory is the child workflow id
+        return cwd.parent.parent.name.rsplit(".feature.", 1)[1].rsplit(".n", 1)[0]  # child effect id
     return next((cwd / "work").glob("*.md")).stem
 
 
@@ -177,16 +177,12 @@ class RealChildHarness(CycleHarness):
 
     def worker(self, **kwargs: Any) -> Worker:  # type: ignore[override]
         return Worker(
-            self.env.client, task_queue=self.queue, workflows=[SpecCycleWorkflow, SpecFeatureWorkflow],
-            activities=[*PARENT_ACTIVITIES, commit_feature_spec_activity, update_feature_source_map_activity,
-                        self.notice, self.review],
+            self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, SpecFeatureWorkflow],
+            activities=[*PARENT_ACTIVITIES, *self.work_activities(), commit_feature_spec_activity,
+                        update_feature_source_map_activity, self.notice, self.review],
             plugins=[LangGraphPlugin(graphs={SPEC_FEATURE_GRAPH_NAME: build_spec_feature_graph()})],
             **kwargs,
         )
-
-    def params(self, number: int, **kwargs: Any) -> SpecCycleInput:
-        return SpecCycleInput("demo", str(self.repo), str(self.repo), number,
-                              kwargs.pop("outline_approval", "D-2"), **kwargs)
 
 
 class Rig:
@@ -239,13 +235,13 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
 FEATURES8 = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
 
 
-async def test_eight_features_cap_concurrency_at_four_even_with_explicit_large_limit(make_rig):
+async def test_eight_features_cap_concurrency_at_the_admitted_team_limit(make_rig):
     rig = make_rig(FEATURES8)
     rig.behavior.delay = 0.2  # long enough that concurrent children overlap at Detail and find_fix
-    rig.behavior.barrier["find_fix"] = 4  # four concurrent children overlap while explicit 8 is capped at 4
+    rig.behavior.barrier["find_fix"] = 4  # four concurrent children overlap
     approval = git(rig.repo, "rev-parse", "HEAD")
     async with rig.harness.worker():
-        result = await rig.harness.cycle(1, max_parallel=8)
+        result = await rig.harness.cycle(1)
     assert rig.behavior.peak_inflight == 4
     assert rig.behavior.peak_at_node["detail"] <= 4
     assert rig.hub.peak_live["antigravity"] <= 4
@@ -267,7 +263,7 @@ async def test_worker_restart_mid_cycle_adopts_results_and_never_duplicates_pane
     rig.behavior.hold.add(("charlie", "find_fix"))
     approval = git(rig.repo, "rev-parse", "HEAD")
     handle = await rig.harness.env.client.start_workflow(
-        SpecCycleWorkflow.run, rig.harness.params(1), id=f"{rig.harness.queue}-c1", task_queue=rig.harness.queue)
+        WorkRunWorkflow.run, rig.harness.params(1), id=f"{rig.harness.queue}-c1", task_queue=rig.harness.queue)
     async with rig.harness.worker(graceful_shutdown_timeout=timedelta(0), max_cached_workflows=0):
         await asyncio.wait_for(rig.behavior.crashed.wait(), timeout=60)
     # The first Worker is gone while charlie's find_fix pane is still live and other nodes already answered.
@@ -299,7 +295,7 @@ async def test_new_full_write_cycle_then_narrow_followup_with_carry_and_answered
         assert rig.sends("detail") == set(features)
         assert first["detail"]["scope"] == features and first["merged"] == ["auth", "help"]
         assert first["features"]["search"]["result"] == "budget_exhausted" and first["features"]["search"]["reviews"] == 2
-        assert first["features"]["billing"]["result"] == "needs_human" and first["questions"] == ["Q-1"]
+        assert first["features"]["billing"]["result"] == "needs_human" and first["question_ids"] == ["Q-1"]
         assert "search 기본" not in (rig.repo / "demo/spec/features/search.md").read_text()
         assert git(rig.repo, "rev-parse", first["features"]["search"]["branch"])  # failed draft kept, never merged
         main_search = (rig.repo / "demo/spec/features/search.md").read_text()
@@ -524,6 +520,23 @@ async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pas
     assert not second["gate"]["ready"]
     assert any("billing" in failure for failure in second["gate"]["failures"])
     assert second["decision"] == "stop" and second["stop_reason"] == "no_progress"
+    assert second["outcome"] == "return_to_director" and second["segments"] == 1
+    [evaluation] = rig.harness.records[second["work_id"]]["RunEvaluation"]
+    assert evaluation["not_run_criterion_ids"] == ["gate-integrated-review"]
+    assert evaluation["failed_criterion_ids"] == ["gate-features-pass"]
+
+
+async def test_feature_notice_identity_changes_on_the_next_segment(make_rig):
+    rig = make_rig(["auth", "search"])
+    rig.harness.integrated_findings_by_cycle[1] = [{
+        "feature": "auth", "severity": "medium", "requirement": "REQ-100", "level": "detail", "text": "인증 기준 보완",
+    }]
+    async with rig.harness.worker():
+        result = await rig.harness.cycle(1, segments=3)
+    assert result["outcome"] == "complete" and result["segments"] == 2
+    ended = [n for n in rig.harness.notices if n.node == "feature_done" and n.thread == "auth"]
+    assert [n.facts["cycle"] for n in ended] == [1, 2]
+    assert len({n.notice_id for n in ended}) == len({n.workflow_id for n in ended}) == 2
 
 
 TOKEN = "details/token-rules.md"
@@ -586,9 +599,9 @@ async def test_layered_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_
     async with rig.harness.worker():
         assert (await rig.harness.cycle(1))["decision"] == "converged"
 
-        with pytest.raises(WorkflowFailureError) as refused:
-            await rig.harness.cycle(2, scope=plan("spec/features/auth/notes.md"))
-        assert "layered spec path" in str(refused.value.cause.cause)
+        refused = await rig.harness.cycle(2, scope=plan("spec/features/auth/notes.md"))
+        assert refused["outcome"] == "failed" and refused["segments"] == 0
+        assert "layered spec path" in str(rig.harness.prepare_errors[-1])
 
         # The writer also touches requirements.md, which the plan does not name.
         rig.reset()

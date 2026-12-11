@@ -164,6 +164,16 @@ class EnsureFeatureWorktreeInput:
 
 
 @dataclass
+class PrepareCycleWorktreesInput:
+    worktree: str
+    specs_repo: str
+    project: str
+    cycle: int
+    base_commit: str
+    features: list[str]
+
+
+@dataclass
 class MergePassedFeaturesInput:
     """Activity input for selectively merging passed feature branches into `<project>`."""
 
@@ -201,6 +211,8 @@ class IntegratedReviewActivityInput:
     pins: dict[str, Any] = field(default_factory=dict)
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
+    executor_ref: str | None = None
+    assessment_context: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -213,6 +225,8 @@ class ReadinessGateV2Input:
     feature_results: dict[str, str]
     open_high_issues: int
     outline_approved: bool
+    include_criteria: bool = False
+    expected_commit: str = ""
 
 
 @dataclass

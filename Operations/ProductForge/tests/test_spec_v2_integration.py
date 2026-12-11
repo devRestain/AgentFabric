@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from operationkit import core
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Replayer, Worker
@@ -19,16 +20,16 @@ import productforge.config as pf_config
 from productforge import admission, gate, modes, source_pin, specs, work_activities
 from productforge import spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
-from productforge.models import MigrateLayoutInput, NotifyInput, SpecCycleInput, WorkRunInput
+from productforge.models import MigrateLayoutInput, NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
+from productforge.spec_admission import _CRITERIA
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput
-from productforge.spec_v2_workflows import SpecCycleWorkflow
 from productforge.work_workflow import WorkRunWorkflow
-from test_work_records import copy_core
 from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
     PARENT_ACTIVITIES, StubFeatureWorkflow, StubFeatures, commit, direction, git, legacy_cycle, project, put,
     temporal_env,
 )
+from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 DRAFT_PR = {"state": "open", "draft": True, "approved": False}
@@ -157,8 +158,8 @@ class ParentHarness:
         self.root = root
         self.checkout = self.repo = repo
         self.primary = primary
-        self.project = repo / "demo"
         self.queue = queue
+        self.project = repo / "demo"
         self.providers = providers
         self.child = StubFeatures()
         self.notices: list[tuple[NotifyInput, str]] = []
@@ -179,13 +180,15 @@ class ParentHarness:
     @activity.defn(name="observe_usage")
     async def usage(self, refs: dict) -> dict:
         self.usage_checks.append(refs)
-        assert refs == {"antigravity.neon.xhigh": "antigravity:neon:xhigh"}
+        if "-outline-" in activity.info().workflow_id:
+            assert refs == {"antigravity.neon.xhigh": "antigravity:neon:xhigh"}
         return {"decisions": {key: {"kind": "allow"} for key in refs}}
 
     def worker(self) -> Worker:
         return Worker(
-            self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, SpecCycleWorkflow, StubFeatureWorkflow],
-            activities=[*PARENT_ACTIVITIES, activities.migrate_outline_layout_activity, activities.outline_activity,
+            self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
+            activities=[*PARENT_ACTIVITIES, activities.prepare_spec_cycle_activity,
+                        activities.migrate_outline_layout_activity, activities.outline_activity,
                         activities.outline_check_activity, activities.commit_v2_spec_activity,
                         activities.integrated_review_activity, self.child.run, self.notice, self.usage,
                         work_activities.load_work_admission, work_activities.work_branch_lock,
@@ -193,34 +196,36 @@ class ParentHarness:
                         work_activities.write_work_usage],
         )
 
-    async def outline(self, number: int = 1, **kwargs) -> dict:
+    async def execute(self, method: str, number: int, constraints: dict, max_segments: int) -> dict:
         specs_link = self.root / "Vaults/Specs"
         specs_link.unlink(missing_ok=True)
         specs_link.symlink_to(self.primary if self.repo == self.checkout else self.repo, target_is_directory=True)
         head = git(self.repo, "rev-parse", "HEAD")
+        # Distinct fixture repositories share one Temporal namespace and child ID space.
+        serial = int(core.core_digest(self.queue).split(":")[1][:10], 16) + number
+        work_id = f"pf.demo.b{serial}" if method == "spec_cycle" else None
         admitted = admission.admit({
-            "objective": "Refine the Outline.", "target_kind": "team", "target_name": "spec",
-            "method_contract_ref": {"owner_operation_id": "productforge", "method_id": "spec_outline", "method_version": 1},
+            "objective": "Refine the specification.", "target_kind": "team", "target_name": "spec",
+            "method_contract_ref": {"owner_operation_id": "productforge", "method_id": method, "method_version": 1},
             "input_references": [{"kind": "specs", "ref": f"Specs@{head}"}],
-            "acceptance_criteria": [{"criterion_id": cid} for cid in ("outline-check", "directions-applied")],
-            "constraints": json.dumps({"round": number, "mode": "scoped" if kwargs.get("scope") else "full", **kwargs}),
-            "continuation_policy": {"max_segments": 2},
-        }, "demo", root=self.root)
+            "acceptance_criteria": [{"criterion_id": cid} for cid in _CRITERIA[method]],
+            "constraints": json.dumps(constraints),
+            "continuation_policy": {"max_segments": max_segments},
+        }, "demo", work_id=work_id, root=self.root)
         self.work_id = admitted["work_id"]
         result = await self.env.client.execute_workflow(
             WorkRunWorkflow.run, WorkRunInput(self.work_id, admitted["revision"]),
-            id=f"{self.queue}-outline-{number}", task_queue=self.queue,
+            id=f"{self.queue}-{method.removeprefix('spec_')}-{number}", task_queue=self.queue,
         )
         assert git(self.repo, "status", "--porcelain") == ""
         return result
 
-    async def cycle(self, number: int = 1, approval: str = "D-2", **kwargs) -> dict:
-        result = await self.env.client.execute_workflow(
-            SpecCycleWorkflow.run, SpecCycleInput("demo", str(self.repo), str(self.repo), number, approval, **kwargs),
-            id=f"{self.queue}-cycle-{number}", task_queue=self.queue,
-        )
-        assert git(self.repo, "status", "--porcelain") == ""
-        return result
+    async def outline(self, number: int = 1, **kwargs) -> dict:
+        return await self.execute("spec_outline", number,
+                                  {"round": number, "mode": "scoped" if kwargs.get("scope") else "full", **kwargs}, 2)
+
+    async def cycle(self, number: int = 1, approval: str = "D-2") -> dict:
+        return await self.execute("spec_cycle", number, {"cycle": number, "mode": "full", "outline_approval": approval}, 3)
 
     def records(self, kind: str) -> list[dict]:
         directory = pf_config.work_dir(self.work_id, self.root) / "records" / kind

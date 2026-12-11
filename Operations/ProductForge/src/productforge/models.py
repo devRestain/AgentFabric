@@ -128,25 +128,6 @@ class MigrateLayoutInput:
 
 
 @dataclass
-class SpecCycleInput:
-    """Workflow input for SpecCycleWorkflow (one Detail + feature verification cycle)."""
-
-    project: str
-    worktree: str  # absolute project integration checkout on branch <project>
-    specs_repo: str  # absolute main Vaults/Specs repository (worktree add source)
-    cycle: int
-    outline_approval: str  # D-id of the outline_approve direction in force
-    adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
-    features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
-    review_budget: int = 5
-    max_parallel: int = 0  # omitted: workflow selects default 4 (legacy replay: 8)
-    cycle_budget: int = 3
-    issue_cap: int = 10
-    source: dict[str, Any] = field(default_factory=dict)
-    scope: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
 class SpecFeatureInput:
     """Child workflow input for one feature's isolated Detail -> find+fix -> review loop."""
 
