@@ -28,8 +28,9 @@ result file.
 - Run Git only as far as the prompt allows (only implementers commit). Never
   push, merge, rebase, create or switch branches, change remotes, or open,
   approve or merge pull requests.
-- Never start `blacksmith`, any other agent or subagent, or any terminal or
-  pane. Never leave background processes running.
+- Never start other agents (including `blacksmith`), subagents, terminals or
+  panes (`hc`, `tmux`, `claude`, `codex`, `agy`, `pi`) and never leave background
+  processes running.
 - Never read or change ProductForge State outside the paths the prompt names,
   credentials, global configuration or unrelated work. Never install system
   packages.
