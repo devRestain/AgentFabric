@@ -13,7 +13,6 @@ from unittest.mock import patch
 import seed
 
 CORE = Path(__file__).resolve().parents[1]
-KERNEL_ONLY = {"format": 2, "kernel": "^1.0", "profiles": {}}
 RESOURCE = dict(availability="unknown", classification="internal", logical_id="demo.artifact",
                 owner_operation_id="demo", resource_kind="artifact")
 
@@ -37,6 +36,13 @@ class SeedTest(unittest.TestCase):
         shutil.copytree(CORE, self.core, ignore=shutil.ignore_patterns("__pycache__"))
         self.operation = self.root / "Operations/Demo"
         self.adoption = self.operation / "config/core-adoption.json"
+        self.catalog = json.loads((self.core / "contracts/catalog.json").read_bytes())
+        self.versions = {name: data["version"] for name, data in self.catalog["profiles"].items()}
+        self.ranges = {name: "^" + version.rsplit(".", 1)[0] for name, version in self.versions.items()}
+        self.kernel_only = {"format": 2, "kernel": self.ranges["kernel"], "profiles": {}}
+
+    def version_parts(self, profile):
+        return tuple(map(int, self.versions[profile].split(".")))
 
     def command(self, *args, code=0, path=None):
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -76,11 +82,10 @@ class SeedTest(unittest.TestCase):
         self.assertEqual({name for name, kind in self.tree(self.operation).items() if kind is not None},
                          {"README.md", "AGENTS.md", "PROJECT_STATE.md", "config/core-adoption.json"})
         self.assertFalse((self.root / "Sites").exists())
-        self.assertEqual(json.loads(self.adoption.read_bytes()), KERNEL_ONLY)
+        self.assertEqual(json.loads(self.adoption.read_bytes()), self.kernel_only)
         result = self.seed("check", path=self.root)
-        catalog = json.loads((self.core / "contracts/catalog.json").read_bytes())
-        profiles = ", ".join(f"{name} {data['version']}" for name, data in catalog["profiles"].items())
-        self.assertEqual(result.stdout, f"OK: Core {catalog['core_release_version']} profiles {profiles} "
+        profiles = ", ".join(f"{name} {version}" for name, version in self.versions.items())
+        self.assertEqual(result.stdout, f"OK: Core {self.catalog['core_release_version']} profiles {profiles} "
                                         "conformance of Demo\n")
         self.tool("project_state", "Operations/Demo/PROJECT_STATE.md")
         records = self.root / "records"
@@ -94,8 +99,8 @@ class SeedTest(unittest.TestCase):
         self.assertIn("OK records/ResourceReference.json", result.stdout)
         (records / "ResourceReference.bad.json").unlink()
         self.seed("adopt", "Demo", "exops", "--role", "notify")
-        self.assertEqual(json.loads(self.adoption.read_bytes()), KERNEL_ONLY | {
-            "profiles": {"exops": {"range": "^1.0", "roles": ["notify"]}}})
+        self.assertEqual(json.loads(self.adoption.read_bytes()), self.kernel_only | {
+            "profiles": {"exops": {"range": self.ranges["exops"], "roles": ["notify"]}}})
         self.seed("check")
 
     def test_init_keeps_existing_paths_and_is_idempotent(self):
@@ -190,29 +195,37 @@ class SeedTest(unittest.TestCase):
 
     def test_check_rejects_adoption_format_and_role_errors_read_only(self):
         self.demo()
+        kernel = self.ranges["kernel"]
+        exops = self.ranges["exops"]
+        major, minor, _ = self.version_parts("kernel")
+        exops_major = self.version_parts("exops")[0]
+        previous = self.catalog["profiles"]["kernel"].get("previous_majors", [])
+        unsupported_major = 0 if major > 0 and 0 not in previous else major + 1
+        wrong_kernel = f"is not satisfied by {self.versions['kernel']}"
+        wrong_exops = f"is not satisfied by {self.versions['exops']}"
         for data, message in [
             ([], "keys must be exactly"),
-            (KERNEL_ONLY | {"extra": 1}, "keys must be exactly"),
-            ({"kernel": "^1.0", "profiles": {}}, "keys must be exactly"),
-            (KERNEL_ONLY | {"format": "2"}, "adoption format must be 2"),
-            (KERNEL_ONLY | {"format": 2.0}, "adoption format must be 2"),
-            (KERNEL_ONLY | {"profiles": []}, "profiles must be an object"),
-            (KERNEL_ONLY | {"kernel": "^01.0"}, "must be ^MAJOR.MINOR"),
-            (KERNEL_ONLY | {"kernel": "^1.00"}, "must be ^MAJOR.MINOR"),
-            (KERNEL_ONLY | {"kernel": "^1.٠"}, "must be ^MAJOR.MINOR"),
-            (KERNEL_ONLY | {"kernel": "^1.0.0"}, "must be ^MAJOR.MINOR"),
-            (KERNEL_ONLY | {"kernel": "^1.1"}, "is not satisfied by 1.0.0"),
-            (KERNEL_ONLY | {"kernel": "^0.0"}, "is not satisfied by 1.0.0"),
-        ] + [(KERNEL_ONLY | {"profiles": profiles}, message) for profiles, message in (
-            ({"kernel": {"range": "^1.0"}}, "only optional"),
-            ({"sites": {"range": "^1.0"}}, "legacy"),
+            (self.kernel_only | {"extra": 1}, "keys must be exactly"),
+            ({"kernel": kernel, "profiles": {}}, "keys must be exactly"),
+            (self.kernel_only | {"format": "2"}, "adoption format must be 2"),
+            (self.kernel_only | {"format": 2.0}, "adoption format must be 2"),
+            (self.kernel_only | {"profiles": []}, "profiles must be an object"),
+            (self.kernel_only | {"kernel": "^01.0"}, "must be ^MAJOR.MINOR"),
+            (self.kernel_only | {"kernel": "^1.00"}, "must be ^MAJOR.MINOR"),
+            (self.kernel_only | {"kernel": "^1.٠"}, "must be ^MAJOR.MINOR"),
+            (self.kernel_only | {"kernel": "^1.0.0"}, "must be ^MAJOR.MINOR"),
+            (self.kernel_only | {"kernel": f"^{major}.{minor + 1}"}, wrong_kernel),
+            (self.kernel_only | {"kernel": f"^{unsupported_major}.0"}, wrong_kernel),
+        ] + [(self.kernel_only | {"profiles": profiles}, message) for profiles, message in (
+            ({"kernel": {"range": kernel}}, "only optional"),
+            ({"sites": {"range": self.ranges["sites"]}}, "legacy"),
             ({"other": {"range": "^1.0"}}, "unknown profile"),
-            ({"exops": "^1.0"}, "must have range"),
-            ({"exops": {"range": "^1.0", "extra": True}}, "optionally roles"),
-            ({"exops": {"range": "^2.0"}}, "is not satisfied by 1.0.0"),
-            ({"exops": {"range": "^1.0", "roles": "notify"}}, "list of strings"),
-            ({"exops": {"range": "^1.0", "roles": ["notify", "notify"]}}, "duplicates"),
-            ({"exops": {"range": "^1.0", "roles": ["receiver"]}}, "unknown role"),
+            ({"exops": exops}, "must have range"),
+            ({"exops": {"range": exops, "extra": True}}, "optionally roles"),
+            ({"exops": {"range": f"^{exops_major + 1}.0"}}, wrong_exops),
+            ({"exops": {"range": exops, "roles": "notify"}}, "list of strings"),
+            ({"exops": {"range": exops, "roles": ["notify", "notify"]}}, "duplicates"),
+            ({"exops": {"range": exops, "roles": ["receiver"]}}, "unknown role"),
         )]:
             with self.subTest(data=data):
                 self.write_json(self.adoption, data)
@@ -230,41 +243,44 @@ class SeedTest(unittest.TestCase):
                 self.seed_fails("adoption format 1 is retired; run: python3 Core/tools/seed.py adopt Demo kernel",
                                 "check")
                 self.seed("adopt", "Demo", "kernel")
-                self.assertEqual(json.loads(self.adoption.read_bytes()), KERNEL_ONLY)
+                self.assertEqual(json.loads(self.adoption.read_bytes()), self.kernel_only)
         shutil.rmtree(self.adoption.parent)
         self.seed("adopt", "Demo", "exops", "--role", "health")
-        self.assertEqual(json.loads(self.adoption.read_bytes()), KERNEL_ONLY | {
-            "profiles": {"exops": {"range": "^1.0", "roles": ["health"]}}})
+        self.assertEqual(json.loads(self.adoption.read_bytes()), self.kernel_only | {
+            "profiles": {"exops": {"range": self.ranges["exops"], "roles": ["health"]}}})
         self.seed("check")
 
     def test_adopt_ranges_roles_sorting_and_remove(self):
         self.demo()
         self.tool("release", "bump", "exops", "minor")
         self.tool("release", "freeze")
+        major, minor, _ = self.version_parts("exops")
+        old_exops, new_exops = self.ranges["exops"], f"^{major}.{minor + 1}"
+        work = {"work": {"range": self.ranges["work"]}}
         self.seed("adopt", "Demo", "work")
-        self.seed("adopt", "Demo", "exops", "^1.0", "--role", "notify", "--role", "health")
-        expected = KERNEL_ONLY | {"profiles": {"exops": {"range": "^1.0", "roles": ["notify", "health"]},
-                                               "work": {"range": "^1.0"}}}
+        self.seed("adopt", "Demo", "exops", old_exops, "--role", "notify", "--role", "health")
+        expected = self.kernel_only | {
+            "profiles": {"exops": {"range": old_exops, "roles": ["notify", "health"]}} | work}
         self.assertEqual(self.adoption.read_text("utf-8"), json.dumps(expected, indent=2) + "\n")
         self.seed("check")  # The current minor is higher than the adopted minimum.
         before = self.adoption.read_bytes()
         for args, message in ((["kernel", "--role", "notify"], "kernel accepts only a range"),
                               (["kernel", "--remove"], "kernel accepts only a range"),
-                              (["exops", "^1.2"], "is not satisfied by 1.1.0"),
+                              (["exops", f"^{major}.{minor + 2}"], f"is not satisfied by {major}.{minor + 1}.0"),
                               (["exops", "--role", "bogus"], "unknown role"),
                               (["exops", "--role", "notify", "--role", "notify"], "duplicates"),
-                              (["exops", "^1.0", "--remove"], "cannot be combined"),
+                              (["exops", old_exops, "--remove"], "cannot be combined"),
                               (["sites"], "legacy"), (["other", "--remove"], "unknown profile")):
             with self.subTest(args=args):
                 self.seed_fails(message, "adopt", "Demo", *args)
                 self.assertEqual(self.adoption.read_bytes(), before)
         self.seed("adopt", "Demo", "exops", "--remove")
-        self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"], {"work": {"range": "^1.0"}})
+        self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"], work)
         before = self.adoption.read_bytes()
         self.seed_fails("profile 'exops' is not declared", "adopt", "Demo", "exops", "--remove")
         self.assertEqual(self.adoption.read_bytes(), before)
         self.seed("adopt", "Demo", "exops")
-        self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"]["exops"], {"range": "^1.1"})
+        self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"]["exops"], {"range": new_exops})
         self.seed("check")
 
     def test_two_unsatisfied_majors_can_be_adopted_one_at_a_time(self):
@@ -280,17 +296,20 @@ class SeedTest(unittest.TestCase):
         self.write_json(catalog_path, catalog)
         self.tool("release", "freeze")
 
+        new_majors = {p: self.version_parts(p)[0] + 1 for p in ("kernel", "exops")}
+        unsatisfied = {p: f"{p} range {self.ranges[p]!r} is not satisfied by {m}.0.0"
+                       for p, m in new_majors.items()}
         result = self.seed("check", "Demo", code=1)
-        for profile in ("kernel", "exops"):
-            self.assertIn(f"{profile} range '^1.0' is not satisfied by 2.0.0", result.stderr)
-        result = self.seed("adopt", "Demo", "kernel", "^2.0")
+        for message in unsatisfied.values():
+            self.assertIn(message, result.stderr)
+        result = self.seed("adopt", "Demo", "kernel", f"^{new_majors['kernel']}.0")
         self.assertIn("warning:", result.stderr)
-        self.assertIn("exops range '^1.0' is not satisfied by 2.0.0", result.stderr)
+        self.assertIn(unsatisfied["exops"], result.stderr)
         self.assertNotIn("kernel range", result.stderr)
         self.assertEqual(json.loads(self.adoption.read_bytes())["profiles"],
-                         {"exops": {"range": "^1.0", "roles": ["notify"]}})
-        self.seed_fails("exops range '^1.0' is not satisfied", "check", "Demo")
-        result = self.seed("adopt", "Demo", "exops", "^2.0", "--role", "notify")
+                         {"exops": {"range": self.ranges["exops"], "roles": ["notify"]}})
+        self.seed_fails(unsatisfied["exops"], "check", "Demo")
+        result = self.seed("adopt", "Demo", "exops", f"^{new_majors['exops']}.0", "--role", "notify")
         self.assertEqual(result.stderr, "")
         self.seed("check", "Demo")
 
@@ -300,24 +319,30 @@ class SeedTest(unittest.TestCase):
         self.tool("release", "bump", "exops", "major")
         catalog_path = self.core / "contracts/catalog.json"
         catalog = json.loads(catalog_path.read_bytes())
-        for name in ("kernel", "exops"):
-            catalog["profiles"][name]["previous_majors"] = [1]
+        majors = {p: self.version_parts(p)[0] for p in ("kernel", "exops")}
+        for profile, major in majors.items():
+            catalog["profiles"][profile]["previous_majors"] = [major]
         self.write_json(catalog_path, catalog)
         self.tool("release", "freeze")
 
-        self.seed("adopt", "Demo", "kernel", "^1.99")
-        self.seed("adopt", "Demo", "exops", "^1.99", "--role", "notify")
+        # A previous major satisfies even a minimum above its last minor.
+        previous = {p: f"^{m}.{self.version_parts(p)[1] + 99}" for p, m in majors.items()}
+        self.seed("adopt", "Demo", "kernel", previous["kernel"])
+        self.seed("adopt", "Demo", "exops", previous["exops"], "--role", "notify")
         result = self.seed("check", "Demo")
-        for profile in ("kernel", "exops"):
-            self.assertIn(f"{profile} range '^1.99' uses a previous major; migrate to ^2.0", result.stderr)
+        for profile, major in majors.items():
+            self.assertIn(f"{profile} range {previous[profile]!r} uses a previous major; migrate to ^{major + 1}.0",
+                          result.stderr)
         self.assertEqual(result.stderr.count("notice:"), 2)
-        self.seed_fails("kernel range '^2.1' is not satisfied", "adopt", "Demo", "kernel", "^2.1")
-        self.seed_fails("unknown role 'bogus'", "adopt", "Demo", "exops", "^1.99", "--role", "bogus")
+        too_new = f"^{majors['kernel'] + 1}.1"
+        self.seed_fails(f"kernel range {too_new!r} is not satisfied", "adopt", "Demo", "kernel", too_new)
+        self.seed_fails("unknown role 'bogus'", "adopt", "Demo", "exops", previous["exops"], "--role", "bogus")
 
     def test_adopt_warns_for_each_other_invalid_entry_and_preserves_it(self):
         self.demo()
         number = "1.000000000000000001"
-        self.adoption.write_text(f'{{"format":2,"kernel":"^1.0","profiles":'
+        kernel = self.ranges["kernel"]
+        self.adoption.write_text(f'{{"format":2,"kernel":"{kernel}","profiles":'
                                  f'{{"work":{number},"bogus":{{"range":"^1.0"}}}}}}', "utf-8")
         result = self.seed("adopt", "Demo", "kernel")
         self.assertEqual(result.stderr.count("warning:"), 2)
