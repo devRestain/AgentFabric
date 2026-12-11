@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import Any
 
 
+class GitInputError(ValueError, RuntimeError):
+    """Git state definitively does not match the admitted input."""
+
+
 async def _run_git(worktree: Path, *args: str) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
         "git",
@@ -151,14 +155,14 @@ async def ensure_task_worktree(
     repo_p = Path(repo)
     wt = Path(worktree)
     if not repo_p.is_dir():
-        raise RuntimeError(f"Target repository does not exist: {repo_p}")
+        raise GitInputError(f"Target repository does not exist: {repo_p}")
     base_full = await resolve_commit(repo_p, base_commit)
     if base_full is None:
-        raise RuntimeError(f"Base commit {base_commit!r} does not exist in {repo_p}")
+        raise GitInputError(f"Base commit {base_commit!r} does not exist in {repo_p}")
 
     if wt.exists():
         if not (wt / ".git").exists():
-            raise RuntimeError(f"Task worktree path exists but is not a Git worktree: {wt}")
+            raise GitInputError(f"Task worktree path exists but is not a Git worktree: {wt}")
         code, top_out, err = await _run_git(wt, "rev-parse", "--show-toplevel")
         if code != 0:
             raise RuntimeError(f"Not a valid Git worktree at {wt}: {_decode(err) or _decode(top_out)}")
@@ -168,7 +172,7 @@ async def ensure_task_worktree(
             )
         actual_branch = await current_branch(wt)
         if actual_branch != branch:
-            raise RuntimeError(
+            raise GitInputError(
                 f"Task worktree {wt} is on branch {actual_branch!r}, expected {branch!r}"
             )
         if not await is_ancestor(wt, base_full, "HEAD"):
@@ -237,7 +241,7 @@ async def prepare_task_dependencies(
     for branch in dependency_branches:
         sha = await resolve_commit(wt, f"refs/heads/{branch}")
         if sha is None or (expected_heads is not None and expected_heads.get(branch) != sha):
-            raise RuntimeError(f"Dependency branch {branch!r} is missing or differs from the reviewed head")
+            raise GitInputError(f"Dependency branch {branch!r} is missing or differs from the reviewed head")
         dependencies.append((branch, sha))
 
     if not dependencies:
@@ -273,7 +277,7 @@ async def prepare_task_dependencies(
         cursor = commit
 
     if not await is_worktree_clean(wt):
-        raise RuntimeError(f"Cannot merge dependencies into dirty task worktree {wt}")
+        raise GitInputError(f"Cannot merge dependencies into dirty task worktree {wt}")
     for branch, sha in dependencies:
         if await is_ancestor(wt, sha):
             continue
@@ -399,7 +403,7 @@ async def merge_task_branch(
     wt = Path(integration_worktree)
     branch_head = await resolve_commit(wt, f"refs/heads/{branch}" if expected_head is not None else branch)
     if branch_head is None or (expected_head is not None and branch_head != expected_head):
-        raise RuntimeError(f"Task branch {branch!r} is missing or differs from the reviewed head")
+        raise GitInputError(f"Task branch {branch!r} is missing or differs from the reviewed head")
 
     if await is_ancestor(wt, branch_head, "HEAD"):
         return {
@@ -457,10 +461,32 @@ async def merge_task_branch(
     )
 
 
+async def has_merge_parents(worktree: str | Path, commit: str, first: str, second: str) -> bool:
+    code, out, _ = await _run_git(Path(worktree), "rev-list", "--parents", "-n", "1", commit)
+    return not code and _decode(out).split() == [commit, first, second]
+
+
+async def rollback_owned_merge(worktree: str | Path, branch: str, first: str, second: str, observed: str) -> None:
+    """Reset only the exact merge identified by our intent, never an unrelated head."""
+    wt = Path(worktree)
+    current, pending = await head_commit(wt), await merge_head(wt)
+    if await current_branch(wt) != branch:
+        raise RuntimeError("Cannot roll back on a different integration branch")
+    if current == first and pending == second and observed == first:
+        await abort_merge(wt)
+    elif current == first and pending is None:
+        return  # already rolled back
+    elif current == observed and pending is None and await has_merge_parents(wt, observed, first, second):
+        code, out, err = await _run_git(wt, "reset", "--keep", first)
+        if code:
+            raise RuntimeError(f"Cannot roll back owned merge: {_decode(err) or _decode(out)}")
+    else:
+        raise RuntimeError("Integration branch moved outside the recorded merge intent; refusing rollback")
+
+
 async def verify_merge_resolution(worktree: str | Path, commit: str, first: str, second: str, files: list[str]) -> None:
     wt = Path(worktree)
-    code, out, _ = await _run_git(wt, "rev-list", "--parents", "-n", "1", commit)
-    if code or _decode(out).split() != [commit, first, second]:
+    if not await has_merge_parents(wt, commit, first, second):
         raise RuntimeError("Conflict resolution must be the merge of the exact reviewed commit into the prior head")
     code, out, err = await _run_git(wt, "show", "--remerge-diff", "--no-renames", "--format=", "--name-only", "-z", commit)
     if code:

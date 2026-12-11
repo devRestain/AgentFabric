@@ -13,17 +13,19 @@ import shutil
 
 import pytest
 import pytest_asyncio
-from operationkit import core
+from operationkit import core, models as model_guide
 from operationkit.canonical import canonical
 from temporalio import activity
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Replayer, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
-from productforge import build_method, config, evaluation, registry, work as work_cli, work_activities as actions, work_records as records
+from productforge import admission, build_method, config, evaluation, registry, work as work_cli, work_activities as actions, work_records as records
+from productforge.hc_client import PaneOutputError, ProviderLimitError
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import load_templates, render, template_keys
+from productforge import work_workflow
 from productforge.work_workflow import WorkRunWorkflow
 from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
 from test_build_method import graph_output
@@ -50,6 +52,8 @@ class Scenario:
         self.active = 0
         self.max_active = 0
         self.parallel = asyncio.Event()
+        self.usage_waits = Counter()
+        self.resume_pane = None
         reg = registry.load_registry(op_root=example.op)
         self.definition = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
         self.initial_executor = next(row["executor_id"] for row in reversed(self.definition["candidate_executors"])
@@ -59,6 +63,17 @@ class Scenario:
         pane = self.fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=write_result)
         self.panes.append(pane)
         return pane
+
+    def lose_response(self, hc):
+        self.resume_pane = hc
+        original_send = hc.send
+
+        async def send(*args, **kwargs):
+            await original_send(*args, **kwargs)  # result survives, Activity response does not
+            await asyncio.Future()
+
+        hc.send = send
+        return hc
 
     @activity.defn(name="observe_usage")
     async def observe_usage(self, executors: dict[str, str]) -> dict:
@@ -72,6 +87,19 @@ class Scenario:
                 decisions[key] = {"kind": "wait", "wait_until": reset}
         if self.case == "reroute" and self.sequence == 2:
             decisions[self.initial_executor] = {"kind": "wait", "wait_until": (activity.info().started_time + timedelta(hours=1)).isoformat()}
+        if self.case in ("usage_recovers", "manager_cap", "node_cap", "evaluator_cap"):
+            if manager in executors and not self.compositions:
+                role = "manager"
+            elif self.initial_executor in executors:
+                role = "node"
+            elif self.definition["evaluator_executor_id"] in executors:
+                role = "evaluator"
+            else:
+                role = "other"
+            self.usage_waits[role] += 1
+            if role != "other" and (self.case == f"{role}_cap" or
+                                    (self.case == "usage_recovers" and self.usage_waits[role] == 1)):
+                decisions = dict.fromkeys(executors, {"kind": "unknown"})
         return {"policy": {}, "decisions": decisions}
 
     @activity.defn(name="compose_graph")
@@ -79,7 +107,8 @@ class Scenario:
         self.compositions.append(params)
         count = 2 if self.case in ("parallel", "dependency") else 1
         graph = graph_output(self.definition, count=count, sequential=self.case == "dependency")
-        selected = ["ac-1-1", "ac-1-2"] if self.case == "continue" and not params.remaining_work else ["ac-1-1"]
+        selected = (["ac-1-1", "ac-1-2"] if self.case in ("continue", "regression") and not params.remaining_work
+                    else ["ac-1-1"])
         for row in graph["nodes"]:
             task = row["task"]
             if row["handler"] == "implement":
@@ -87,13 +116,17 @@ class Scenario:
                 task["check"] = f"test -f {task['scope'][0]}"
             elif row["handler"] == "check":
                 task["check"] = "test -f src/1.py" + (" && test -f src/2.py" if count == 2 else "")
-        if self.case == "rework":
+        if self.case in ("rework", "bad_review_output"):
             graph["edges"].append({"source": "review1", "target": "task1", "condition": "failure", "max_traversals": 1})
         if self.case == "invalid":
             graph["nodes"][0]["task"]["scope"] = ["../forbidden"]
         directory = build_method.segment_dir(params.work_id, params.work_spec_revision, params.segment_index, self.example.root)
-        hc = self.fake_pane(lambda *_: (directory / "compose/manager.json").write_bytes(canonical(graph)))
-        return await actions.run_compose_graph(params, root=self.example.root, hc=hc)
+        answer = {"error": {"type": "usage_limit"}} if self.case == "manager_limit" and len(self.compositions) == 1 else graph
+        hc = self.fake_pane(lambda *_: (directory / "compose/manager.json").write_bytes(canonical(answer)))
+        try:
+            return await actions.run_compose_graph(params, root=self.example.root, hc=hc)
+        except ProviderLimitError as error:
+            raise actions._build_error(error) from None
 
     @activity.defn(name="execute_work_node")
     async def execute(self, p: dict) -> dict:
@@ -122,10 +155,15 @@ class Scenario:
                 fail = self.case == "review_exhausted" or (self.case == "rework" and call == 1)
                 payload = dict(common, verdict="fail" if fail else "pass", findings=findings if fail else [])
                 path = output / f"task_review-{p['reviewed_node']['node_id']}_r{p['segment']}.json"
+                if self.case == "bad_review_output" and call == 1:
+                    payload = {"bad_output": True}
             else:
                 task = actions._read_task(p, p["node"], root)
                 path = output / f"worker-{p['effect_id']}_r{p['segment']}.json"
                 payload = dict(common, commits=[], checks=[])
+                if self.case in ("pane_limit", "pane_limit_cap") and (call == 1 or self.case == "pane_limit_cap"):
+                    path.write_bytes(canonical({"error": {"type": "rate_limit_error"}}))
+                    return
                 if self.case == "needs_spec":
                     payload.update(needs_spec=True, questions=[QUESTION])
                 else:
@@ -140,8 +178,15 @@ class Scenario:
             path.write_bytes(canonical(payload))
 
         hc = self.fake_pane(answer)
+        if self.case == "heartbeat_restart" and handler == "implement":
+            if activity.info().attempt == 1:
+                self.lose_response(hc)
+            else:
+                hc = self.resume_pane
         try:
             return await actions.run_work_node(p, root=root, hc=hc)
+        except (PaneOutputError, ProviderLimitError, ValueError) as error:
+            raise actions._build_error(error) from None
         finally:
             if handler == "implement":
                 self.active -= 1
@@ -153,6 +198,9 @@ class Scenario:
         directory = config.run_dir(params["effect_id"], root)
 
         def answer(hc, *_):
+            if self.case == "evaluator_limit" and len(self.evaluations) == 1:
+                (directory / "eval-officer.json").write_bytes(canonical({"error": {"type": "rate_limit_error"}}))
+                return
             bundle = json.loads((directory / "evidence.json").read_bytes())
             assert bundle["checkpoint_digest"] == params["checkpoint_digest"]
             patch = (directory / "integrated.patch").read_text()
@@ -160,19 +208,30 @@ class Scenario:
             assert ("+VERSION" in patch) != exhausted
             assert bundle["graph_state"] == ("failed" if exhausted else "completed")
             for entry in bundle["command_evidence"]:
-                assert entry["exit_code"] == (1 if exhausted else 0)
+                regressed = self.case == "regression" and params["segment"] == 2 and entry["ac"] == "AC-1-2"
+                assert entry["exit_code"] == (1 if exhausted or regressed else 0)
             graph_results = [json.loads(Path(entry["result_file"]).read_bytes())
                              for entry in bundle["graph_evidence"] if entry["handler"] in ("review", "check")]
             assert any(row.get("verdict") == "pass" for row in graph_results) != exhausted
             assert any(row.get("checks_passed") for row in graph_results) != exhausted
-            gap = exhausted or self.case == "repeat" or (self.case == "continue" and params["segment"] == 1)
+            gap = exhausted or self.case in ("repeat", "no_continuation") or (
+                self.case in ("continue", "regression") and params["segment"] == 1)
+            regression = self.case == "regression" and params["segment"] == 2
             judgments = [{"ac": row["id"],
-                          "status": ("not_run" if exhausted else "unmet") if gap and row["id"] == "AC-1-1" else "met",
+                          "status": ("not_run" if exhausted else "unmet")
+                          if (gap and row["id"] == "AC-1-1") or (regression and row["id"] == "AC-1-2") else "met",
                           "reason": f"Observed run {params['segment']}"} for row in params["criteria"]]
-            findings = [{"ac": "AC-1-1", "severity": "high", "text": "Current gap."}] if gap else []
+            findings = [{"ac": row["ac"], "severity": "high", "text": "Current gap."}
+                        for row in judgments if row["status"] != "met"]
             (directory / "eval-officer.json").write_bytes(canonical(dict(summary=SUMMARY, judgments=judgments, findings=findings)))
 
-        return await evaluation.run_segment_evaluation(params, root=root, hc=self.fake_pane(answer))
+        hc = self.fake_pane(answer)
+        if self.case == "evaluator_restart":
+            hc = self.lose_response(hc) if activity.info().attempt == 1 else self.resume_pane
+        try:
+            return await actions.run_work_evaluation(params, root=root, hc=hc)
+        except ProviderLimitError as error:
+            raise actions._build_error(error) from None
 
     @activity.defn(name="notify")
     async def notify(self, notice: NotifyInput) -> dict:
@@ -182,14 +241,24 @@ class Scenario:
     @property
     def activities(self):
         return [self.observe_usage, self.compose, self.execute, self.evaluate, self.notify, actions.load_work_admission,
-                actions.write_work_usage, actions.write_work_state, actions.work_predecessors]
+                actions.write_work_usage, actions.write_work_state, actions.work_predecessors, actions.work_branch_lock,
+                actions.work_integration_head, actions.work_failed_admission]
 
 
 def prepare(example, case):
     copy_core(example.root)
+    if case == "reroute":
+        # Put medium Neon before Hydrogen: equal model cost but the opposite
+        # of alphabetic order, so the chosen reroute proves guide tie-breaking.
+        path = example.op / "config/model-guide.md"
+        lines = path.read_text().splitlines(keepends=True)
+        i = next(i for i, row in enumerate(lines) if row.startswith("| antigravity:hydrogen:high |"))
+        lines[i], lines[i + 1] = lines[i + 1], lines[i]
+        path.write_text("".join(lines))
     acceptance = "- AC-1-1: Keep 한글.\n  - Verify: `test -f src/1.py` exits zero.\n"
-    if case == "continue":
-        acceptance += "- AC-1-2: Keep the checkout readable.\n  - Verify: `test -r src/1.py` exits zero.\n"
+    if case in ("continue", "regression"):
+        verify = "grep -q 'VERSION = 1' src/1.py" if case == "regression" else "test -r src/1.py"
+        acceptance += f"- AC-1-2: Keep the checkout readable.\n  - Verify: `{verify}` exits zero.\n"
         example.draft["acceptance_criteria"].append({"criterion_id": "ac-1-2", "description": "AC-1-2: Keep the checkout readable."})
     spec = example.specs / PROJECT / "spec/index.md"
     spec.write_text(f"# Example\n\n## REQ-1: A feature\n{acceptance}")
@@ -202,9 +271,11 @@ def prepare(example, case):
     example.gh = FakeGh(pin, merge)
     if case in ("parallel", "dependency"):
         example.draft.pop("constraints")
-    if case in ("review_exhausted", "profile_budget"):
+    if case in ("review_exhausted", "profile_budget", "continue", "regression", "repeat"):
         example.draft["continuation_policy"] = {
-            "max_segments": 1, "max_repeated_gap_assessments": 2, "max_profile_invocations": 2 if case == "profile_budget" else 8,
+            "max_segments": 3 if case == "repeat" else 2 if case in ("continue", "regression") else 1,
+            "max_repeated_gap_assessments": 2,
+            "max_profile_invocations": 2 if case == "profile_budget" else 20,
         }
     admit(example)
 
@@ -215,14 +286,32 @@ def prepare(example, case):
     ("needs_spec", "return_to_director", 1), ("invalid", "return_to_director", 0), ("continue", "complete", 2),
     ("repeat", "return_to_director", 2), ("wait", "complete", 1), ("reroute", "complete", 1), ("unknown", "failed", 1),
     ("review_exhausted", "return_to_director", 1), ("profile_budget", "return_to_director", 1),
+    ("no_continuation", "return_to_director", 1), ("regression", "return_to_director", 2),
+    ("usage_recovers", "complete", 1), ("manager_cap", "return_to_director", 0),
+    ("node_cap", "return_to_director", 1), ("evaluator_cap", "return_to_director", 1),
+    ("pane_limit", "complete", 1), ("pane_limit_cap", "return_to_director", 1),
+    ("heartbeat_restart", "complete", 1), ("bad_review_output", "complete", 1),
+    ("manager_limit", "complete", 1), ("evaluator_limit", "complete", 1), ("evaluator_restart", "complete", 1),
 ])
 async def test_work_run(case, expected, segments, temporal_env, example, fake_hc_cls, monkeypatch):
     prepare(example, case)
     monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    if case in ("heartbeat_restart", "evaluator_restart"):
+        monkeypatch.setitem(work_workflow._EFFECT_OPTIONS, "heartbeat_timeout", timedelta(seconds=2))
+    verifies = Counter()
+    if case in ("evaluator_limit", "evaluator_restart"):
+        original_evaluation = evaluation.run_evaluation
+
+        async def verify_once(*args, **kwargs):
+            verifies["commands"] += 1
+            return await original_evaluation(*args, **kwargs)
+
+        monkeypatch.setattr(evaluation, "run_evaluation", verify_once)
     scenario = Scenario(example, case, fake_hc_cls)
     workflow_id = f"pf-{WORK_ID}-r1-{case}"
     queue = f"test-work-{case}"
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=scenario.activities):
+    options = {"workflow_runner": UnsandboxedWorkflowRunner()} if case.endswith("restart") else {}
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=scenario.activities, **options):
         handle = await temporal_env.client.start_workflow("WorkRunWorkflow", {"work_id": WORK_ID, "work_spec_revision": 1},
                                                           id=workflow_id, task_queue=queue)
         outcome = await asyncio.wait_for(handle.result(), timeout=25)
@@ -251,7 +340,8 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     assert all(row["content_digest"] == intents[eid]["content_digest"] for eid, row in receipts.items())
     assert len(written("GraphCheckpoint")) == segments
     for checkpoint in written("GraphCheckpoint"):
-        assert checkpoint["effect_state"] == ("unknown" if case == "unknown" else "reconciled")
+        assert checkpoint["effect_state"] == ("unknown" if case == "unknown" else
+                                              "not_applicable" if case == "node_cap" else "reconciled")
     if outcome["assessment_ref"]:
         assessment = json.loads((directory / outcome["assessment_ref"]).read_bytes())
         assert core.core_digest(assessment) == final["latest_assessment_digest"]
@@ -259,8 +349,9 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assert final["state"] == "completed" and assessment["completion_state"] == "complete"
         result = records.artifact_path(WORK_ID, final["result_reference"], example.root)
         assert json.loads(result.read_bytes())["integration_head"] == outcome["integration_head"]
-        assert sum(pane.prepared[0].role == "build_eval" for pane in scenario.panes if pane.prepared) == segments
-    if case == "single":
+        launched_evaluators = sum(pane.prepared[0].role == "build_eval" for pane in scenario.panes if pane.prepared)
+        assert launched_evaluators == segments + (case == "evaluator_limit")
+    if case in ("single", "pane_limit", "usage_recovers"):
         await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
     if case == "parallel":
         assert scenario.max_active == 2
@@ -269,21 +360,30 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     if case == "dependency":
         dependent = next(row for row in scenario.nodes if row["node"]["node_id"] == "task2")
         assert len(dependent["dependencies"]) == 1 and scenario.max_active == 1
-    if case == "rework":
+    if case in ("rework", "bad_review_output"):
         assert scenario.calls["task1"] == scenario.calls["review1"] == 2
         retry = [row for row in scenario.nodes if row["node"]["node_id"] == "task1"][-1]
-        assert retry["rework_findings"][0]["text"] == "Repair the observed mismatch."
+        if case == "rework":
+            assert retry["rework_findings"][0]["text"] == "Repair the observed mismatch."
         assert any(row["outcome"] == "failed" for row in receipts.values())
     if case == "needs_spec":
         assert outcome["questions"] == [dict(QUESTION, raised_by="build_implement")]
         assert not scenario.evaluations and scenario.calls["merge"] == 0
-    if case == "continue":
+    if case in ("continue", "regression"):
         continuation = next(row for row in written("GraphSegment") if row["segment_index"] == 2)
         remaining = written("RemainingWork")[0]
         assert continuation["trigger_digest"] == core.core_digest(remaining)
         assert continuation["target_criterion_ids"] == ["ac-1-1"]
         assert scenario.compositions[1].remaining_work == remaining
         assert [row["criterion_id"] for row in assessment["criterion_outcomes"]] == ["ac-1-1", "ac-1-2"]
+        assert [row["id"] for row in scenario.evaluations[1]["criteria"]] == ["AC-1-1", "AC-1-2"]
+        current = max(written("RunEvaluation"), key=lambda row: row["evaluation_id"])
+        assert all(row["evaluation_ids"] == [current["evaluation_id"]] for row in assessment["criterion_outcomes"])
+        if case == "regression":
+            assert current["failed_criterion_ids"] == ["ac-1-2"]
+            assert {tuple(row["unmet_criterion_ids"]) for row in written("RemainingWork")} == {("ac-1-1",), ("ac-1-2",)}
+    if case == "no_continuation":
+        assert len(written("RemainingWork")) == 1 and len(scenario.compositions) == 1
     if case == "review_exhausted":
         assert scenario.calls["merge"] == scenario.calls["check"] == 0
         assert written("RunEvaluation")[0]["not_run_criterion_ids"] == ["ac-1-1"]
@@ -302,15 +402,156 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assignment, = [row for row in written("GraphAssignment") if row["assignment_generation"] == 2]
         assert assignment["selection_authority"] == "limit_reroute" and assignment["role_id"] == "build_implement"
         original, = [row for row in written("GraphAssignment") if row["node_id"] == "task1" and row["assignment_generation"] == 1]
-        assert assignment["executor_id"] != original["executor_id"]
+        reg = registry.load_registry(op_root=example.op)
+        pool = [row["executor_id"] for row in scenario.definition["candidate_executors"]
+                if row["role_id"] == "build_implement" and row["executor_id"] != original["executor_id"]]
+        refs = {scenario.definition["executor_refs"][key]: key for key in pool}
+        ordered = [profile.executor for profile in reg.model_guide.executors if profile.executor in refs]
+        selected = model_guide.select(reg.model_guide, candidates=ordered, traits=(), decisions=dict.fromkeys(ordered, "allow"))
+        assert assignment["executor_id"] == refs[selected.executor]
         assert scenario.nodes[0]["assignment"] == assignment
         evidence = assignment["selection_evidence_reference"]
         usage = directory / "usage" / f"{evidence['source_revision'][1:]}.json"
         assert core.core_digest(json.loads(usage.read_bytes())) == evidence["content_digest"]
     if case == "unknown":
-        assert scenario.calls == {"task1": 1} and not scenario.evaluations
+        assert scenario.calls == {"task1": 3} and not scenario.evaluations
         assert final["unresolved_effect_ids"] == [key for key, row in receipts.items() if row["outcome"] == "outcome_unknown"]
         assert written("GraphCheckpoint")[0]["active_node_ids"] == ["task1"]
+    if case in ("manager_cap", "node_cap", "evaluator_cap", "pane_limit_cap"):
+        assert "6시간" in outcome["summary"] and not final["unresolved_effect_ids"]
+        delays = [event.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() for event in history.events
+                  if event.event_type == EventType.EVENT_TYPE_TIMER_STARTED]
+        assert all(abs(a - b) <= 2 for a, b in zip(delays[:4], [300, 600, 1200, 1800], strict=True))
+        assert 21585 < sum(delays) <= 21600
+    if case == "usage_recovers":
+        assert all(scenario.usage_waits[role] == 2 for role in ("manager", "node", "evaluator"))
+    if case == "pane_limit":
+        runs = [p for p in scenario.nodes if p["node"]["node_id"] == "task1"]
+        assert len(runs) == 2 and runs[0] == runs[1]
+        assert sum(row["outcome"] == "failed" for row in receipts.values()) == 1
+        assert final["profile_invocations"] == 5
+    if case == "heartbeat_restart":
+        assert scenario.calls["task1"] == 2
+    if case in ("evaluator_restart", "evaluator_limit"):
+        assert len(scenario.evaluations) == 2 and verifies["commands"] == 1
+    if case == "manager_limit":
+        first, second = scenario.compositions
+        assert second.usage_index > first.usage_index
+    if case in ("heartbeat_restart", "evaluator_restart"):
+        assert len(scenario.resume_pane.launched) == len(scenario.resume_pane.sent) == 1
+        assert any(event.activity_task_started_event_attributes.attempt == 2 for event in history.events
+                   if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED)
+    assert not list((config.work_root(example.root) / "branch-locks").glob("*.json"))
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_predecessor_waits_for_first_run_and_binds_new_head(temporal_env, example, fake_hc_cls, monkeypatch):
+    prepare(example, "single")
+    dependent_id = f"{WORK_ID[:-1]}2"
+    example.draft["after_work_ids"] = [WORK_ID]
+    admit(example, dependent_id)
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    scenario = Scenario(example, "single", fake_hc_cls)
+    awaiting = asyncio.Event()
+
+    @activity.defn(name="work_predecessors")
+    async def observed(spec: dict) -> dict:
+        observation = await actions.work_predecessors(spec)
+        if observation["action"] == "wait":
+            awaiting.set()
+        return observation
+
+    queue = "after-work"
+    activities = [observed if a == actions.work_predecessors else a for a in scenario.activities]
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+        dependent = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(dependent_id, 1),
+                                                              id="after-dependent", task_queue=queue)
+        await asyncio.wait_for(awaiting.wait(), timeout=8)
+        assert actions._latest_run(dependent_id, example.root)["state"] == "admitted"
+        assert not scenario.compositions and not list((config.work_root(example.root) / "branch-locks").glob("*.json"))
+        predecessor = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1),
+                                                                id="after-predecessor", task_queue=queue)
+        predecessor_result = await asyncio.wait_for(predecessor.result(), timeout=25)
+        assert predecessor_result["outcome"] == "complete"
+        await temporal_env.sleep(timedelta(minutes=1))
+        result = await asyncio.wait_for(dependent.result(), timeout=25)
+    assert result["outcome"] == "complete"
+    assert scenario.compositions[1].integration_head == predecessor_result["integration_head"]
+    assert scenario.evaluations[1]["initial_head"] == predecessor_result["integration_head"]
+    path, = (config.work_dir(dependent_id, example.root) / "records/GraphSegment").glob("*.json")
+    record = json.loads(path.read_bytes())
+    assert actions._latest_run(WORK_ID, example.root)["result_reference"] in record["input_references"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_integration_lock_refuses_overlap_and_releases_at_terminal(temporal_env, example, fake_hc_cls, monkeypatch):
+    prepare(example, "single")
+    other_id = f"{WORK_ID[:-1]}2"
+    admit(example, other_id)
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    scenario = Scenario(example, "single", fake_hc_cls)
+    running, finish = asyncio.Event(), asyncio.Event()
+
+    @activity.defn(name="compose_graph")
+    async def compose(params: actions.ComposeGraphInput) -> dict:
+        assert params.work_id == WORK_ID
+        running.set()
+        await finish.wait()
+        return await scenario.compose(params)
+
+    queue = "branch-lock"
+    activities = [compose if a == scenario.compose else a for a in scenario.activities]
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+        first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1),
+                                                          id="lock-first", task_queue=queue)
+        await asyncio.wait_for(running.wait(), timeout=8)
+        try:
+            lock, = (config.work_root(example.root) / "branch-locks").glob("*.json")
+            assert json.loads(lock.read_bytes())["work_id"] == WORK_ID
+            second = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(other_id, 1),
+                                                               id="lock-second", task_queue=queue)
+            # Do not enable automatic time skipping while the first Activity is intentionally held.
+            with temporal_env.auto_time_skipping_disabled():
+                rejected = await asyncio.wait_for(second.result(), timeout=8)
+            assert rejected["outcome"] == "failed" and rejected["segments"] == 0
+            assert "통합 브랜치" in rejected["summary"]
+            assert json.loads(lock.read_bytes())["work_id"] == WORK_ID
+        finally:
+            finish.set()
+        assert (await asyncio.wait_for(first.result(), timeout=25))["outcome"] == "complete"
+    assert not lock.exists()
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("failure", ["drifted_registry", "dirty_checkout", "rewritten_base", "missing_spec"])
+async def test_admission_failure_records_and_notifies(failure, temporal_env, example, fake_hc_cls, monkeypatch):
+    prepare(example, "single")
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    scenario = Scenario(example, "single", fake_hc_cls)
+    admitted = admission.show(WORK_ID, root=example.root)
+    if failure == "drifted_registry":
+        guide = example.op / "config/model-guide.md"
+        guide.write_text(guide.read_text() + "\nA changed guide.\n")
+    elif failure == "dirty_checkout":
+        (example.checkout / "untracked.txt").write_text("preserve this")
+    elif failure == "missing_spec":
+        (config.work_revision_dir(WORK_ID, 1, example.root) / "workspec.json").unlink()
+    else:
+        tree = git(example.checkout, "rev-parse", "HEAD^{tree}")
+        unrelated = git(example.checkout, "commit-tree", tree, "-m", "Unrelated replacement")
+        git(example.checkout, "update-ref", "HEAD", unrelated)
+    queue = f"admission-{failure}"
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=scenario.activities):
+        handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1), id=queue, task_queue=queue)
+        result = await asyncio.wait_for(handle.result(), timeout=25)
+    assert result["outcome"] == "failed" and result["segments"] == 0 and not scenario.panes
+    row = actions._latest_run(WORK_ID, example.root)
+    assert row["state"] == "failed" and len(scenario.notices) == 1
+    assert scenario.notices[0].node == "workflow" and scenario.notices[0].status == "fail"
+    binding = json.loads(records.artifact_path(WORK_ID, row["binding_reference"], example.root).read_bytes())
+    assert binding["receipt_digest"] == core.core_digest(admitted["receipt"])
+    assert row["work_spec_digest"] == admitted["workspec"]["spec_digest"]
+    assert not list((config.work_root(example.root) / "branch-locks").glob("*.json"))
 
 
 @pytest.mark.asyncio(loop_scope="module")

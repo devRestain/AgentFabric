@@ -47,7 +47,7 @@ from productforge.spec_v2_workflows import (
 from productforge.usage_policy import observe_usage
 from productforge.work_activities import (
     compose_graph, evaluate, execute_work_node, load_work_admission,
-    work_predecessors, write_work_state, write_work_usage,
+    work_branch_lock, work_failed_admission, work_integration_head, work_predecessors, write_work_state, write_work_usage,
 )
 from productforge.work_workflow import WorkRunWorkflow
 
@@ -118,6 +118,9 @@ def create_worker(
         compute_spec_snapshot_activity,
         load_work_admission,
         work_predecessors,
+        work_branch_lock,
+        work_failed_admission,
+        work_integration_head,
         observe_usage,
         write_work_usage,
         compose_graph,

@@ -114,6 +114,31 @@ async def test_compose_activity_offline(compose_fixture, fake_hc_cls, monkeypatc
     assert len(hc.launched) == 1
 
 
+@pytest.mark.parametrize("state,action", [(None, "wait"), ("running", "wait"), ("completed", "ready"),
+                                          ("failed", "return_to_director"), ("blocked", "return_to_director"),
+                                          ("cancelled", "return_to_director"), ("unknown", "return_to_director")])
+def test_predecessor_state_and_result_reference(example, state, action):
+    copy_core(example.root)
+    admit(example)
+    target = admission.show(WORK_ID, root=example.root)["workspec"]
+    pins = work_records.live_pins(work_records.load_core(example.root))
+    ref = work_records.artifact_reference("pf.example.result", "r1", b"{}")
+    path = config.work_dir(WORK_ID, example.root) / "records/WorkRun"
+    if state == "unknown":
+        path.mkdir(parents=True)
+        (path / "broken.json").write_bytes(b"{")
+    elif state:
+        row = work_records.work_run(pins, target, work_run_id=RUN_ID, binding_reference=ref, fencing_token="pf.fence",
+                                     state=state)
+        if state == "completed":
+            row.update(latest_assessment_id="pf.assessment", latest_assessment_digest=ref["content_digest"],
+                       result_reference=ref)
+        work_records.write_record(WORK_ID, "WorkRun", row, root=example.root)
+    assert work_activities._predecessors({"after_work_ids": [WORK_ID]}, example.root) == {
+        "action": action, "results": [ref] if state == "completed" else [],
+    }
+
+
 def _bind_fake(runner, hc):
     async def call(**kwargs):
         return await runner(**dict(kwargs, hc=hc))

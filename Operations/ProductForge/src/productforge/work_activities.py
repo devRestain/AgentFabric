@@ -4,24 +4,36 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 
-from operationkit import core, work
+from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from productforge import admission, build_activities, build_method, config, registry, schemas, usage_policy, work_records
 from productforge.acceptance import load_spec_files, parse_acceptance, requirement_sections
 from productforge.evaluation import run_segment_evaluation
 from productforge.git_ops import is_ancestor
-from productforge.hc_client import HcClient, make_pane_name, run_interactive_node
-from productforge.models import RunTaskReviewInput, RunWorkerTaskInput, WorkRunInput
+from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
+from productforge.models import OPERATION_ID, RunTaskReviewInput, RunWorkerTaskInput, WorkRunInput
 from productforge.source_pin import _git
 
 _NODE = "build_graph_v1"
+DEFINITE_FAILURE = "BuildInputFailure"
+PROVIDER_LIMIT = "BuildProviderLimit"
+BRANCH_BUSY = "BuildBranchBusy"
+
+
+def _build_error(error: Exception) -> ApplicationError:
+    if isinstance(error, ProviderLimitError):
+        return ApplicationError("Provider reported a usage limit", type=PROVIDER_LIMIT, non_retryable=True)
+    return ApplicationError(str(error), type=DEFINITE_FAILURE, non_retryable=True)
 
 
 @dataclass
@@ -202,15 +214,10 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
             output = await run_interactive_node(
                 role=definition["manager_role"], node=_NODE, prompt=prompt, result_path=result_path,
                 workflow_id=workflow_id, round_num=params.segment_index, cwd=run_dir, run_dir=run_dir,
-                hc=hc, check_files=False, slot=True, slot_root=base,
+                hc=hc, check_files=False, slot=True, slot_root=base, executor_ref=definition["executor_refs"][definition["manager_executor_id"]],
             )
-        except RuntimeError as error:
-            # Other provider/transport failures are not evidence of a rejected output.
-            pane = make_pane_name(workflow_id, _NODE, params.segment_index)
-            prefix_error = f"Node {_NODE} (pane={pane}) failed schema validation after corrective prompt: "
-            if not str(error).startswith(prefix_error):
-                raise
-            errors = str(error).removeprefix(prefix_error).splitlines()
+        except PaneOutputError as error:
+            errors = error.validation_error.splitlines()
             work_records.publish_json(rejected, canonical(errors))
             return _return(errors)
         schemas.validate_node_result(_NODE, output)
@@ -228,7 +235,10 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
 
 @activity.defn(name="compose_graph")
 async def compose_graph(params: ComposeGraphInput) -> dict:
-    return await run_compose_graph(params)
+    try:
+        return await run_compose_graph(params)
+    except (ValueError, ProviderLimitError) as error:
+        raise _build_error(error) from None
 
 
 def _write_usage(work_id: str, index: int, evidence: dict, root: Path | None) -> dict:
@@ -263,13 +273,21 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     pins = work_records.live_pins(contract)
     if any(spec[key] != value for key, value in pins.items()):
         raise ValueError("Admitted WorkSpec pins differ from the live Core contract")
-    target = resolution["target"]
-    head = await build_activities.assert_integration(target)
-    pinned = resolution["input_pins"]["target"]["commit"]
-    if not await is_ancestor(target["integration_worktree"], pinned, head):
-        raise ValueError("Admitted target base is no longer on the integration branch")
+    # Rank ties in guide order, not in executor-id or registry order. Removing an
+    # unavailable candidate from this ranking is equivalent to selecting again
+    # over the remaining allowed candidates (BUILD tasks declare no traits).
+    candidates = {row["executor_id"] for row in definition["candidate_executors"]}
+    refs = {value: key for key, value in definition["executor_refs"].items() if key in candidates}
+    ordered = [row.executor for row in reg.model_guide.executors if row.executor in refs]
+    decisions = dict.fromkeys(ordered, "allow")
+    reroute_order = []
+    while ordered:
+        chosen = models.select(reg.model_guide, candidates=ordered, traits=(), decisions=decisions).executor
+        reroute_order.append(refs[chosen])
+        ordered.remove(chosen)
     return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
-            "project": resolution["project"], "target": target, "initial_head": head,
+            "project": resolution["project"], "target": resolution["target"],
+            "target_base": resolution["input_pins"]["target"]["commit"], "reroute_order": reroute_order,
             "receipt_digest": core.core_digest(receipt),
             "context": await asyncio.to_thread(_spec_context, resolution, spec,
                                                [row["criterion_id"] for row in spec["acceptance_criteria"]])}
@@ -277,26 +295,138 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
 
 @activity.defn
 async def load_work_admission(params: WorkRunInput) -> dict:
-    return await run_load_admission(params)
+    try:
+        return await run_load_admission(params)
+    except (ValueError, FileNotFoundError, subprocess.CalledProcessError) as error:
+        raise _build_error(error) from None
+
+
+def _latest_run(work_id: str, root: Path | None, *, revision: int | None = None) -> dict | None:
+    directory = config.work_dir(work_id, root) / "records/WorkRun"
+    if directory.resolve() != directory:
+        raise ValueError("WorkRun State must not traverse symlinks")
+    rows = [admission._read(path) for path in sorted(directory.glob("*.json"))]
+    latest = max((row for row in rows if revision is None or row["work_spec_revision"] == revision),
+                 key=lambda row: (row["work_spec_revision"], row["revision"]), default=None)
+    if latest is not None:
+        if latest["work_id"] != work_id:
+            raise ValueError("WorkRun does not match its State location")
+        work_records.validate_record("WorkRun", latest, work_records.load_core(root))
+    return latest
 
 
 def _predecessors(spec: dict, root: Path | None = None) -> dict:
     states, results = {}, []
     for work_id in spec.get("after_work_ids", []):
-        directory = config.work_dir(work_id, root) / "records/WorkRun"
-        rows = [json.loads(path.read_bytes()) for path in sorted(directory.glob("*.json"))]
-        if rows:
-            latest = max(rows, key=lambda row: (row["work_spec_revision"], row["revision"]))
-            work_records.validate_record("WorkRun", latest, work_records.load_core(root))
-            states[work_id] = latest["state"]
-            if latest["state"] == "completed":
-                results.append(latest["result_reference"])
+        try:
+            latest = _latest_run(work_id, root)
+        except (OSError, ValueError, KeyError, TypeError):
+            states[work_id] = "unknown"
+            continue
+        # Admission already verified these Work IDs. No run yet is not a terminal state.
+        states[work_id] = latest["state"] if latest else "admitted"
+        if latest and latest["state"] == "completed":
+            results.append(latest["result_reference"])
     return {"action": work.after_state(spec, states), "results": results}
 
 
 @activity.defn
 async def work_predecessors(spec: dict) -> dict:
     return await asyncio.to_thread(_predecessors, spec)
+
+
+def _branch_lock(params: dict) -> str:
+    target, owner = params["target"], params["owner"]
+    directory = config.work_root() / "branch-locks"
+    if directory.resolve() != directory:
+        raise ValueError("Branch-lock State must not traverse symlinks")
+    repo = Path(target["repo"])
+    common = _git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=True).stdout
+    key = sha256(canonical([str(Path(os.fsdecode(common.rstrip(b"\n"))).resolve()), target["integration_branch"]]))
+    directory.mkdir(parents=True, exist_ok=True)
+    # Serialize the small compare-and-publish/release transaction across Workers.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        path = directory / f"{key}.json"
+        if path.is_symlink():
+            raise ValueError("Branch-lock file must not be a symlink")
+        held = json.loads(path.read_bytes()) if path.exists() else None
+        if params.get("release"):
+            if held == owner:
+                path.unlink()
+                os.fsync(fd)
+            return key
+        if held and held != owner:
+            prior = _latest_run(held["work_id"], None, revision=held["work_spec_revision"])
+            if (prior is None or prior["fencing_token"] != held["fence"]
+                    or prior["state"] not in {"completed", "failed", "blocked", "cancelled"}):
+                raise ApplicationError("Integration branch is held by another active WorkRun",
+                                       type=BRANCH_BUSY, non_retryable=True)
+            path.unlink()  # The preceding run saved its terminal state before releasing.
+        work_records.publish_json(path, canonical(owner))
+        return key
+    finally:
+        os.close(fd)
+
+
+@activity.defn
+async def work_branch_lock(params: dict) -> str:
+    return await asyncio.to_thread(_branch_lock, params)
+
+
+@activity.defn
+async def work_integration_head(params: dict) -> str:
+    target, pinned = params["target"], params["target_base"]
+    try:
+        head = await build_activities.assert_integration(target)
+        if not await is_ancestor(target["integration_worktree"], pinned, head):
+            raise ValueError("Admitted target base is no longer on the integration branch")
+        return head
+    except ValueError as error:
+        raise _build_error(error) from None
+
+
+@activity.defn
+async def work_failed_admission(params: dict) -> None:
+    # A WorkRun must cite a real admitted spec digest. Recover its identity from
+    # the intact WorkSpec or receipt, without trying to run a damaged admission.
+    work_id, revision = params["work_id"], params["work_spec_revision"]
+
+    def save() -> None:
+        directory = config.work_revision_dir(work_id, revision)
+        if directory.resolve() != directory:
+            return
+
+        def read(name: str):
+            try:
+                return admission._read(directory / name)
+            except (OSError, ValueError):
+                return None
+
+        def identifies_work(row) -> bool:
+            return (isinstance(row, dict) and type(row.get("work_spec_revision")) is int
+                    and (row.get("work_id"), row["work_spec_revision"], row.get("owner_operation_id")) == (work_id, revision, OPERATION_ID)
+                    and isinstance(row.get("spec_digest"), str) and re.fullmatch(r"sha256:[0-9a-f]{64}", row["spec_digest"]) is not None)
+
+        spec, receipt = read("workspec.json"), read("receipt.json")
+        if not identifies_work(spec) or spec["spec_digest"] != core.core_digest({k: v for k, v in spec.items() if k != "spec_digest"}):
+            if (not identifies_work(receipt) or not isinstance(receipt.get("resolution"), dict)
+                    or receipt.get("resolution_digest") != core.core_digest(receipt["resolution"])):
+                return
+            spec = receipt  # work_run reads only the identity and spec digest from this pin
+        receipt_digest = core.core_digest(receipt) if isinstance(receipt, dict) else None
+        binding = {"workflow_id": params["workflow_id"], "temporal_run_id": params["temporal_run_id"],
+                   "receipt_digest": receipt_digest}
+        data = canonical(binding)
+        run_id = core.core_id(f"{work_id}.r{revision}", "pf-run")
+        ref = work_records.artifact_reference(core.core_id(f"{run_id}.binding", "pf-artifact"), "r1", data)
+        row = work_records.work_run(work_records.live_pins(work_records.load_core()), spec, work_run_id=run_id,
+                                    binding_reference=ref, fencing_token=params["fence"], state="failed")
+        run_write_work_state({"work_id": work_id, "records": [("WorkRun", row)],
+                              "artifacts": [{"reference": ref, "content": binding}]})
+
+    await asyncio.to_thread(save)
 
 
 def run_write_work_state(params: dict, *, root: Path | None = None) -> dict:
@@ -390,15 +520,61 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
 
 @activity.defn
 async def execute_work_node(params: dict) -> dict:
-    return await run_work_node(params)
+    try:
+        return await run_work_node(params)
+    except (ValueError, PaneOutputError, ProviderLimitError) as error:
+        raise _build_error(error) from None
+
+
+async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcClient | None = None) -> dict:
+    # Reconcile the prepared invocation before running Verify again. Verify may
+    # have time-dependent output; an old pane must judge its original evidence.
+    eid, segment = params["effect_id"], params["segment"]
+    directory = config.run_dir(eid, root)
+    prompt = directory / "prompts" / f"eval_review_r{segment}.md"
+    if not prompt.is_file():
+        return await run_segment_evaluation(params, root=root, hc=hc)
+    head, target = params["integration_head"], params["target"]
+    await build_activities.assert_integration(target, head)
+    data = (directory / "evidence.json").read_bytes()
+    bundle = json.loads(data)
+    if (bundle["checkpoint_digest"], bundle["integration_head"]) != (params["checkpoint_digest"], head):
+        raise ValueError("Prepared evaluation does not match its checkpoint and integration head")
+    ids = [row["id"] for row in params["criteria"]]
+    commands = bundle["command_evidence_digests"]
+    if set(commands) != set(ids) or any(not re.fullmatch(r"AC-\d+-\d+", ac) for ac in ids):
+        raise ValueError("Prepared evaluation criteria changed")
+    pins = [(directory / "integrated.patch", bundle["integrated_diff"]["digest"])]
+    pins.extend((directory / "evidence" / f"{ac}.json", commands[ac]) for ac in ids)
+    for entry in params["graph_evidence"]:
+        ref = entry["result_reference"]
+        pins.append((work_records.artifact_path(params["work_id"], ref, root), ref["content_digest"]))
+    if any(path.resolve() != path or core.prefixed(sha256(path.read_bytes())) != digest for path, digest in pins):
+        raise ValueError("Prepared evaluation evidence changed")
+    token = schemas.eval_target_criteria.set(frozenset(row["id"] for row in params["criteria"]))
+    try:
+        evaluated = await run_interactive_node(
+            role=params["evaluator_role"], executor_ref=params["executor_ref"], node="eval_review",
+            prompt=prompt.read_text(), result_path=directory / "eval-officer.json", workflow_id=eid,
+            round_num=segment, cwd=target["integration_worktree"], run_dir=directory, hc=hc, slot=True, slot_root=root,
+        )
+    finally:
+        schemas.eval_target_criteria.reset(token)
+    await build_activities.assert_integration(target, head)
+    ref = work_records.artifact_reference(core.core_id(f"{eid}.evidence", "pf-evidence"), head, data)
+    questions = build_activities._normalize_questions(evaluated.get("questions", []), params["evaluator_role"])
+    return {**evaluated, "questions": questions, "evidence_references": [ref]}
 
 
 @activity.defn
 async def evaluate(params: dict) -> dict:
-    reg = registry.load_registry()
-    current = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
-    if (current["evaluator_role"], current["evaluator_role_digest"], current["executor_refs"][current["evaluator_executor_id"]]) != (
-        params["evaluator_role"], params["evaluator_role_digest"], params["executor_ref"],
-    ):
-        raise ValueError("Evaluator no longer matches the admitted Team")
-    return await run_segment_evaluation(params)
+    try:
+        reg = registry.load_registry()
+        current = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
+        if (current["evaluator_role"], current["evaluator_role_digest"], current["executor_refs"][current["evaluator_executor_id"]]) != (
+            params["evaluator_role"], params["evaluator_role_digest"], params["executor_ref"],
+        ):
+            raise ValueError("Evaluator no longer matches the admitted Team")
+        return await run_work_evaluation(params)
+    except (ValueError, PaneOutputError, ProviderLimitError) as error:
+        raise _build_error(error) from None
