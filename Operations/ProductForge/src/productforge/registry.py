@@ -20,6 +20,8 @@ _BUILD_HANDLERS = {
     "build_integrate": "integrate",
     "build_review": "review",
 }
+_SPEC_HANDLERS = {"spec_draft_full": "spec_outline_write", "spec_feature_loop": "spec_feature_loop"}
+_SPEC_METHODS = {"spec_outline", "spec_cycle"}
 
 
 class RegistryError(ValueError):
@@ -48,8 +50,8 @@ def _identifier(value: str) -> bool:
 
 
 def executor_id(ref: str) -> str:
-    """Map a local harness:model:effort reference to a Core identifier."""
-    if not re.fullmatch(r"[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._-]*:[a-z]+", ref):
+    """Map a local executor reference to a Core identifier."""
+    if not ex.COMPOSITE_REF.fullmatch(ref) and not re.fullmatch(r"[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._-]*:[a-z]+", ref):
         raise RegistryError(f"invalid executor reference {ref!r}")
     harness, model, effort = ref.split(":")
     result = f"{harness}.{model.replace('.', '-')}.{effort}"
@@ -64,36 +66,68 @@ def _object(value: Any, where: str, fields: str) -> dict[str, Any]:
     return value
 
 
+def _role_refs(executors: ex.Registry, role: str) -> tuple[str, ...]:
+    if role in executors.composite_roles:
+        return (executors.composite_roles[role].ref,)
+    return tuple(e.ref for e in executors.roles[role].executors)
+
+
+def _internal_roles(executors: ex.Registry, candidates: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(internal for role in candidates if role in executors.composite_roles
+                               for internal in executors.composite_roles[role].internal_roles))
+
+
+def _method_id(method: Any, where: str) -> str:
+    method = _object(method, where, "method_id method_version")
+    if (not isinstance(method["method_id"], str) or type(method["method_version"]) is not int
+            or method["method_version"] != 1):
+        raise RegistryError(f"{where}: only build v1 and spec methods v1 are supported")
+    return method["method_id"]
+
+
 def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
     where = f"teams.{name}"
-    team = _object(team, where, "manager_role candidate_roles evaluator_role max_parallel_branches method continuation")
+    fixed = name == "spec"
+    fields = "candidate_roles evaluator_role max_parallel_branches continuation"
+    team = _object(team, where, fields + (" methods" if fixed else " manager_role method"))
     candidates = team["candidate_roles"]
     if (not isinstance(candidates, list) or not candidates or any(not isinstance(role, str) for role in candidates)
             or len(set(candidates)) != len(candidates)):
         raise RegistryError(f"{where}.candidate_roles: expected a non-empty list of distinct role names")
-    manager, evaluator = team["manager_role"], team["evaluator_role"]
-    for role in (manager, evaluator, *candidates):
-        if not isinstance(role, str) or role not in executors.roles:
+    evaluator = team["evaluator_role"]
+    leaders = (evaluator,) if fixed else (team["manager_role"], evaluator)
+    for role in (*leaders, *candidates):
+        if not isinstance(role, str) or (role not in executors.roles and not (
+            fixed and role in candidates and role in executors.composite_roles
+        )):
             raise RegistryError(f"{where}: unknown interactive executor role {role!r}")
-
-    roles = {role: {executor_id(e.ref) for e in executors.roles[role].executors}
-             for role in (manager, evaluator, *candidates)}
-    overlap = roles[evaluator] & set().union(*(roles[role] for role in (manager, *candidates)))
+    if any(role not in executors.roles or len(_role_refs(executors, role)) != 1 for role in leaders):
+        raise RegistryError(f"{where}: manager and evaluator must each have exactly one interactive executor")
+    graph_roles = (*leaders[:-1], *candidates, *_internal_roles(executors, candidates))
+    _executor_refs(executors, (evaluator, *graph_roles))
+    overlap = {executor_id(ref) for ref in _role_refs(executors, evaluator)} & {
+        executor_id(ref) for role in graph_roles for ref in _role_refs(executors, role)
+    }
     if overlap:
-        raise RegistryError(f"{where}: evaluator executors must be disjoint from manager and candidates: {sorted(overlap)}")
-    if len(roles[manager]) != 1 or len(roles[evaluator]) != 1:
-        raise RegistryError(f"{where}: manager and evaluator must each have exactly one executor")
-    _executor_refs(executors, (manager, evaluator, *candidates))
+        raise RegistryError(f"{where}: evaluator executors must be disjoint from manager, candidates and internal roles: {sorted(overlap)}")
 
     cap = team["max_parallel_branches"]
     if type(cap) is not int or not 1 <= cap <= 4:
         raise RegistryError(f"{where}.max_parallel_branches: expected an integer from 1 to 4")
-    method = _object(team["method"], f"{where}.method", "method_id method_version")
-    if method["method_id"] != "build" or type(method["method_version"]) is not int or method["method_version"] != 1:
-        raise RegistryError(f"{where}.method: only build v1 is supported")
-    for role in candidates:
-        if role not in _BUILD_HANDLERS:
-            raise RegistryError(f"{where}.candidate_roles: no build v1 handler for {role!r}")
+    if fixed:
+        methods = team["methods"]
+        if (not isinstance(methods, list) or len(methods) != len(_SPEC_METHODS)
+                or {_method_id(method, f"{where}.methods") for method in methods} != _SPEC_METHODS):
+            raise RegistryError(f"{where}.methods: expected spec_outline v1 and spec_cycle v1")
+        if (set(candidates) != _SPEC_HANDLERS.keys() or "spec_draft_full" not in executors.roles
+                or "spec_feature_loop" not in executors.composite_roles):
+            raise RegistryError(f"{where}.candidate_roles: expected interactive spec_draft_full and composite spec_feature_loop")
+    else:
+        if _method_id(team["method"], f"{where}.method") != "build":
+            raise RegistryError(f"{where}.method: only build v1 is supported")
+        for role in candidates:
+            if role not in _BUILD_HANDLERS:
+                raise RegistryError(f"{where}.candidate_roles: no build v1 handler for {role!r}")
     continuation = _object(team["continuation"], f"{where}.continuation", "max_segments max_repeated_gaps")
     for key, value in continuation.items():
         if type(value) is not int or value < 1:
@@ -103,10 +137,10 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
 def _executor_refs(executors: ex.Registry, roles: tuple[str, ...]) -> dict[str, str]:
     refs: dict[str, str] = {}
     for role in roles:
-        for executor in executors.roles[role].executors:
-            key = executor_id(executor.ref)
-            if refs.setdefault(key, executor.ref) != executor.ref:
-                raise RegistryError(f"executor references {refs[key]!r} and {executor.ref!r} both map to {key!r}")
+        for ref in _role_refs(executors, role):
+            key = executor_id(ref)
+            if refs.setdefault(key, ref) != ref:
+                raise RegistryError(f"executor references {refs[key]!r} and {ref!r} both map to {key!r}")
     return refs
 
 
@@ -133,6 +167,8 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
     except (OSError, ValueError) as error:
         raise RegistryError(f"{guide_path}: {error}") from error
     for name, team in teams.items():
+        if "manager_role" not in team:
+            continue
         selectable = {
             executor.ref
             for role in team["candidate_roles"]
@@ -146,6 +182,12 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
 
 def _role_digest(registry: Registry, role_id: str) -> str:
     executors = registry.executors
+    if role_id in executors.composite_roles:
+        return "sha256:" + digest({
+            "role": executors.role_entries[role_id],
+            "internal_role_digests": {name: _role_digest(registry, name)
+                                      for name in executors.composite_roles[role_id].internal_roles},
+        })
     role = executors.roles[role_id]
     return "sha256:" + digest({
         "role": executors.role_entries[role_id],
@@ -169,42 +211,49 @@ def profile_pins(registry: Registry, role_id: str, handler: str, capability: Cap
     }
 
 
-def resolve_team(name: str, capabilities: Mapping[str, Capability], *, registry: Registry | None = None) -> dict[str, Any]:
-    """Resolve a Team for Core work and pin the local definition for Admission.
-
-    Handler owners supply their exact `implement`, `integrate` and `review`
-    capability definitions. Candidate records contain only the seven Core
-    assignment fields; the surrounding record also keeps local launch bindings
-    and policy. `definition_digest` covers the record excluding itself.
-    """
+def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id: str | None = None,
+                 registry: Registry | None = None) -> dict[str, Any]:
+    """Pin candidate profiles, launch bindings and policy for the selected Team method."""
     reg = load_registry() if registry is None else registry
     if name not in reg.teams:
         raise RegistryError(f"unknown Team {name!r}")
     team = reg.teams[name]
-    manager, evaluator = team["manager_role"], team["evaluator_role"]
-    roles = reg.executors.roles
+    manager, evaluator = team.get("manager_role"), team["evaluator_role"]
+    methods = [team["method"]] if manager else team["methods"]
+    method = next((row for row in methods if row["method_id"] == method_id or (method_id is None and manager)), None)
+    if method is None:
+        raise RegistryError(f"Team {name!r}: select a registered method, got {method_id!r}")
+    candidate_roles = team["candidate_roles"]
     candidates = []
-    for role in team["candidate_roles"]:
-        handler = _BUILD_HANDLERS[role]
+    for role in candidate_roles:
+        handler = (_BUILD_HANDLERS if manager else _SPEC_HANDLERS)[role]
         if handler not in capabilities:
             raise RegistryError(f"Team {name!r}: missing capability for handler {handler!r}")
         pins = profile_pins(reg, role, handler, capabilities[handler])
-        candidates.extend(dict(pins, executor_id=executor_id(e.ref)) for e in roles[role].executors)
+        candidates.extend(dict(pins, executor_id=executor_id(ref)) for ref in _role_refs(reg.executors, role))
+    launch_roles = (evaluator, *candidate_roles, *_internal_roles(reg.executors, candidate_roles))
     definition = {
         "target_kind": "team",
         "target_name": name,
-        "manager_executor_id": executor_id(roles[manager].executors[0].ref),
         "candidate_executors": candidates,
-        "evaluator_executor_id": executor_id(roles[evaluator].executors[0].ref),
+        "evaluator_executor_id": executor_id(_role_refs(reg.executors, evaluator)[0]),
         "max_parallel_branches": team["max_parallel_branches"],
         "registry_version": reg.version,
-        "model_guide_digest": reg.model_guide.digest,
-        "method": dict(team["method"]),
+        "method": dict(method),
         "continuation": dict(team["continuation"]),
-        "manager_role": manager,
-        "manager_role_digest": _role_digest(reg, manager),
         "evaluator_role": evaluator,
         "evaluator_role_digest": _role_digest(reg, evaluator),
-        "executor_refs": _executor_refs(reg.executors, (manager, evaluator, *team["candidate_roles"])),
     }
+    if manager:
+        launch_roles = (manager, *launch_roles)
+        definition.update(manager_role=manager, manager_role_digest=_role_digest(reg, manager),
+                          manager_executor_id=executor_id(_role_refs(reg.executors, manager)[0]),
+                          model_guide_digest=reg.model_guide.digest)
+    else:
+        definition["composite_executors"] = {
+            executor_id(composite.ref): list(dict.fromkeys(executor_id(ref) for internal in composite.internal_roles
+                                                           for ref in _role_refs(reg.executors, internal)))
+            for role in candidate_roles if (composite := reg.executors.composite_roles.get(role)) is not None
+        }
+    definition["executor_refs"] = _executor_refs(reg.executors, launch_roles)
     return dict(definition, definition_digest="sha256:" + digest(definition))

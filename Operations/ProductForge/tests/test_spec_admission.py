@@ -1,0 +1,334 @@
+"""SPEC admission and project locking with pinned local Git and a disposable Worker."""
+
+import asyncio
+from datetime import timedelta
+import json
+
+import jsonschema
+import pytest
+from operationkit import work
+from operationkit.canonical import canonical
+from temporalio import activity
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError
+from temporalio.worker import Replayer, Worker
+
+from productforge import admission, config, work_activities as actions, work_records
+from productforge.models import NotifyInput, WorkRunInput
+from productforge.work_methods import core_graph_definition
+from productforge.work_workflow import WorkRunWorkflow, _composite_decision
+from test_admission import PROJECT, assert_no_work, example, git
+from test_work_records import copy_core
+from test_work_workflow import temporal_env
+
+_OUTLINE_IDS = ["outline-check", "directions-applied"]
+_CYCLE_IDS = ["gate-no-blocking-question", "gate-verify-acs", "gate-features-pass", "gate-integrated-review", "gate-structure"]
+
+
+def _put(checkout, name, text):
+    path = checkout / PROJECT / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _direction(checkout, n, kind, status):
+    _put(checkout, f"directions/D-{n}.md", f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\n"
+         "date: 2026-12-12T12:00:00Z\n---\n## User words\nConfirmed by owner.\n## Directives\n"
+         + ("- D1: Clarify the specification.\n" if kind != "outline_approve" else ""))
+
+
+def _feature_map(checkout, n=1):
+    rows = "".join(f"| `f{i}` | [Feature {i}](features/f{i}.md) | REQ-{i}..REQ-{i} | Demo |\n" for i in range(1, n + 1))
+    _put(checkout, "spec/index.md", "# Specs\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n" + rows)
+
+
+def _commit(checkout):
+    git(checkout, "add", "--", PROJECT)
+    git(checkout, "commit", "-qm", "Project records")
+    return git(checkout, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def spec_project(example):
+    copy_core(example.root)
+    checkout = example.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
+    checkout.parent.mkdir(parents=True)
+    git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.pin)
+    _feature_map(checkout)
+    _put(checkout, "spec/features/f1.md", "# Feature\n\n## REQ-1: Demo\nEvidence.\n")
+    _direction(checkout, 1, "outline_approve", "confirmed")
+    _direction(checkout, 2, "adjust", "queued")
+    example.spec_checkout = checkout
+    example.head = _commit(checkout)
+    return example
+
+
+def _draft(e, method="spec_outline", **overrides):
+    outline = method == "spec_outline"
+    data = {"round": 1} if outline else {"cycle": 1}
+    data.update({"mode": "full", **overrides})
+    result = {"objective": "Refine the specification.", "target_kind": "team", "target_name": "spec",
+              "input_references": [{"kind": "specs", "ref": f"Specs@{e.head}"}],
+              "method_contract_ref": {"owner_operation_id": "productforge", "method_id": method, "method_version": 1},
+              "acceptance_criteria": [{"criterion_id": cid} for cid in reversed(_OUTLINE_IDS if outline else _CYCLE_IDS)],
+              "constraints": json.dumps(data)}
+    if outline or data["mode"] == "full":
+        result["continuation_policy"] = {"max_segments": 2 if outline else 3}
+    return result
+
+
+def _admit(e, draft):
+    row = admission.admit(draft, PROJECT, root=e.root, gh=e.gh)
+    assert e.gh.calls == []
+    admitted = admission.show(row["work_id"], root=e.root)
+    assert not admitted["verification_errors"]
+    return row["work_id"], admitted
+
+
+@pytest.mark.parametrize("method,ids,segments", [("spec_outline", _OUTLINE_IDS, 2), ("spec_cycle", _CYCLE_IDS, 3)])
+def test_specs_admission_resolves_local_project_and_canonical_workspec(spec_project, method, ids, segments):
+    e = spec_project
+    draft = _draft(e, method)
+    draft["acceptance_criteria"][0]["description"] = "not trusted as the description"
+    _, admitted = _admit(e, draft)
+    spec = admitted["workspec"]
+    res = admitted["receipt"]["resolution"]
+    jsonschema.Draft202012Validator(work_records.load_core(e.root).schema("WorkSpec")).validate(spec)
+    assert admitted["draft"] == draft
+    assert spec["method_contract_ref"] == dict(draft["method_contract_ref"], method_version="1.0.0")
+    assert [row["criterion_id"] for row in spec["acceptance_criteria"]] == ids
+    assert all(row["description"] != "not trusted as the description" for row in spec["acceptance_criteria"])
+    assert spec["continuation_policy"]["max_segments"] == segments
+    assert spec["continuation_policy"]["max_repeated_gap_assessments"] == 1
+    assert spec["input_references"][0]["source_revision"] == e.head
+    assert res["project"] == PROJECT and res["specs_repo"] == str(e.specs)
+    assert res["target"]["integration_worktree"] == str(e.spec_checkout)
+    assert res["target"]["worktree_root"] == str(e.spec_checkout.parent)
+    assert not any(key.startswith("manager_") for key in res["definition"])
+    assert res["definition"]["method"] == {"method_id": method, "method_version": 1}
+    assert str(e.spec_checkout) not in json.dumps(spec)
+    if method == "spec_cycle":
+        assert res["method_inputs"]["outline_approval"] == "D-1"
+
+
+@pytest.mark.parametrize("case,match", [
+    ("missing_method", "method_contract_ref"), ("build_method", "method_contract_ref"),
+    ("wrong_version", "method_contract_ref"), ("wrong_criteria", "exactly"), ("duplicate_criteria", "exactly"),
+    ("stale_pin", "current project branch head"), ("target_pin", "no target base pin"),
+    ("outline_policy", "max_segments = 2"), ("missing_policy", "max_segments = 2"),
+])
+def test_spec_draft_contract_refusals(spec_project, case, match):
+    e = spec_project
+    draft = _draft(e)
+    if case == "missing_method":
+        draft.pop("method_contract_ref")
+    elif case == "build_method":
+        draft["method_contract_ref"]["method_id"] = "build"
+    elif case == "wrong_version":
+        draft["method_contract_ref"]["method_version"] = True
+    elif case == "wrong_criteria":
+        draft["acceptance_criteria"][0]["criterion_id"] = "arbitrary"
+    elif case == "duplicate_criteria":
+        draft["acceptance_criteria"][1] = draft["acceptance_criteria"][0]
+    elif case == "stale_pin":
+        draft["input_references"][0]["ref"] = f"Specs@{e.pin}"
+    elif case == "target_pin":
+        draft["input_references"].append(e.draft["input_references"][1])
+    elif case == "outline_policy":
+        draft["continuation_policy"]["max_segments"] = 3
+    else:
+        draft.pop("continuation_policy")
+    with pytest.raises(ValueError, match=match):
+        _admit(e, draft)
+    assert_no_work(e)
+
+
+@pytest.mark.parametrize("method,data,match", [
+    ("spec_outline", {"round": True}, "positive integer"),
+    ("spec_outline", {"layout_migration": "split"}, "layout_migration"),
+    ("spec_outline", {"mode": "scoped"}, "requires scope"),
+    ("spec_outline", {"mode": "scoped", "scope": {"mode": "unknown"}}, "scope missing keys"),
+    ("spec_cycle", {"cycle": 0}, "positive integer"),
+    ("spec_cycle", {"cycle": 2}, "next record number"),
+    ("spec_cycle", {"outline_approval": "D-2"}, "current outline"),
+    ("spec_cycle", {"adjustments": ["D-1"]}, "queued adjust"),
+    ("spec_cycle", {"features": ["f1", "f1"]}, "distinct"),
+    ("spec_cycle", {"features": ["absent"]}, "unknown feature"),
+    ("spec_cycle", {"mode": "micro", "features": ["f1"]}, "micro scope"),
+])
+def test_invalid_spec_method_inputs(spec_project, method, data, match):
+    with pytest.raises(ValueError, match=match):
+        _admit(spec_project, _draft(spec_project, method, **data))
+    assert_no_work(spec_project)
+
+
+def _scope(e, *, end=4, mode="micro"):
+    return {"mode": mode, "base_commit": e.head,
+            "edits": [{"path": "spec/features/f1.md", "start": 4, "end": end, "issue": "Clarify"}],
+            "verify": {"f1": "Confirm evidence"}}
+
+
+def test_scoped_cycle_reads_committed_range_and_adjustments(spec_project):
+    e = spec_project
+    _put(e.spec_checkout, "spec/features/f1.md", "changed checkout text\n")
+    with pytest.raises(ValueError, match="out of range"):
+        _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e, end=5)))
+    draft = _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e))
+    with pytest.raises(ValueError, match="does not allow continuation"):
+        _admit(e, dict(draft, continuation_policy={"max_segments": 1}))
+    _, admitted = _admit(e, draft)
+    assert "continuation_policy" not in admitted["workspec"]
+    assert admitted["receipt"]["resolution"]["method_inputs"]["adjustments"] == ["D-2"]
+    assert admitted["receipt"]["resolution"]["method_inputs"]["scope"] == _scope(e)
+
+
+def test_scope_must_be_pinned_and_cycle_cannot_edit_shared_spec(spec_project):
+    e = spec_project
+    scope = _scope(e, mode="focused")
+    with pytest.raises(ValueError, match="equal to the Specs pin"):
+        _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=dict(scope, base_commit=e.pin)))
+    scope["edits"][0]["path"] = "spec/index.md"
+    with pytest.raises(ValueError, match="must target feature files"):
+        _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=scope))
+
+
+def test_newer_revise_invalidates_approval_and_enables_migration(spec_project):
+    e = spec_project
+    _direction(e.spec_checkout, 3, "outline_revise", "confirmed")
+    e.head = _commit(e.spec_checkout)
+    with pytest.raises(ValueError, match="current outline"):
+        _admit(e, _draft(e, "spec_cycle"))
+    _, admitted = _admit(e, _draft(e, layout_migration="layered"))
+    assert admitted["receipt"]["resolution"]["method_inputs"]["directions"] == ["D-3"]
+
+
+def test_spec_project_must_exist_at_pin(spec_project):
+    e = spec_project
+    git(e.spec_checkout, "rm", "-r", "--", PROJECT)
+    git(e.spec_checkout, "commit", "-qm", "Remove project")
+    e.head = git(e.spec_checkout, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="does not exist.*Specs pin"):
+        _admit(e, _draft(e))
+    assert_no_work(e)
+
+
+def test_cycle_graph_bound_uses_feature_map(spec_project):
+    e = spec_project
+    _feature_map(e.spec_checkout, 62)
+    e.head = _commit(e.spec_checkout)
+    with pytest.raises(ValueError, match="64-node limit"):
+        _admit(e, _draft(e, "spec_cycle"))
+    _admit(e, _draft(e, "spec_cycle", mode="micro", scope=_scope(e)))
+
+
+def test_fixed_composite_graph_validates_against_live_core(spec_project):
+    e = spec_project
+    work_id, admitted = _admit(e, _draft(e, "spec_cycle"))
+    spec, definition = admitted["workspec"], admitted["receipt"]["resolution"]["definition"]
+    contract = work_records.load_core(e.root)
+    pins = work_records.live_pins(contract)
+    graph_key = {"graph_id": "cycle-probe", "graph_revision": 1}
+    nodes = [work_records.graph_node(**graph_key, node_id=node, node_kind=kind,
+                                     **({"join_policy": "all"} if kind == "join" else {}))
+             for node, kind in (("prepare", "start"), ("feature.f1", "task"), ("feature.f2", "task"),
+                                ("merge", "join"), ("snapshot", "decision"))]
+    edges = [work_records.graph_edge(**graph_key, edge_id=f"e{i}", source_node_id=src, target_node_id=dst, condition="success")
+             for i, (src, dst) in enumerate((("prepare", "feature.f1"), ("prepare", "feature.f2"),
+                                            ("feature.f1", "merge"), ("feature.f2", "merge"), ("merge", "snapshot")), 1)]
+    graph = work_records.graph_spec(pins, **graph_key, start_node_id="prepare", max_steps=5, nodes=nodes, edges=edges)
+    profile = next(row for row in definition["candidate_executors"] if row["role_id"] == "spec_feature_loop")
+    assignments = [work_records.graph_assignment(pins, spec, profile, **graph_key, node_id=f"feature.f{i}",
+                                                  work_run_id=work_id, selection_authority="operation_fixed") for i in (1, 2)]
+    for kind, rows in (("GraphSpec", [graph]), ("GraphNode", nodes), ("GraphEdge", edges), ("GraphAssignment", assignments)):
+        for row in rows:
+            work_records.validate_record(kind, row, contract)
+    progress = work.start(spec, core_graph_definition(definition), graph, nodes, edges, assignments, contract.limits)
+    assert work.advance(work.dispatch(progress, "prepare"), "prepare", "success").ready_node_ids == ("feature.f1", "feature.f2")
+
+
+def test_spec_cli_needs_no_build_target_arguments(spec_project, monkeypatch, capsys):
+    e = spec_project
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    draft = e.root / "outline.json"
+    draft.write_bytes(canonical(_draft(e)))
+    assert admission.main(["admit", "--project", PROJECT, "--draft", str(draft)]) == 0
+    assert json.loads(capsys.readouterr().out)["revision"] == 1
+
+
+def test_composite_usage_requires_every_internal_executor_to_allow():
+    keys = ["detail", "fix", "review"]
+    usage = {"decisions": {key: {"kind": "allow"} for key in keys}}
+    assert _composite_decision(usage, keys) == ("allow", None)
+    first, last = "2026-12-12T12:00:00+00:00", "2026-12-12T13:00:00+00:00"
+    usage["decisions"].update(fix={"kind": "wait", "wait_until": first}, review={"kind": "wait", "wait_until": last})
+    decision, reset = _composite_decision(usage, keys)
+    assert (decision, reset.isoformat()) == ("wait", last)
+    usage["decisions"]["detail"] = {"kind": "unknown"}
+    assert _composite_decision(usage, keys) == ("unknown", None)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(spec_project, temporal_env, monkeypatch):
+    e = spec_project
+    outline, _ = _admit(e, _draft(e))
+    cycle, _ = _admit(e, _draft(e, "spec_cycle"))
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    first_has_lock, release_first, second_waits = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    notices = []
+
+    @activity.defn(name="notify")
+    async def notify(params: NotifyInput) -> dict:
+        notices.append(params)
+        return {}
+
+    @activity.defn(name="work_integration_head")
+    async def starting(params: dict) -> str:
+        if activity.info().workflow_id == outline:
+            first_has_lock.set()
+            await release_first.wait()
+        return await actions.work_integration_head(params)
+
+    @activity.defn(name="work_branch_lock")
+    async def lock(params: dict) -> bool:
+        acquired = await actions.work_branch_lock(params)
+        if params["owner"]["work_id"] == cycle and not acquired:
+            second_waits.set()
+        return acquired
+
+    async def stub_failure(handle, method):
+        with pytest.raises(WorkflowFailureError) as caught:
+            await asyncio.wait_for(handle.result(), timeout=8)
+        cause = caught.value.cause
+        assert isinstance(cause, ApplicationError) and cause.non_retryable
+        assert cause.type == "WorkMethodNotImplemented" and method in cause.message
+        assert actions._latest_run(handle.id, e.root)["state"] == "failed"
+        await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(await handle.fetch_history())
+
+    queue = "spec-project-lock"
+    registered = [notify, starting, lock, actions.load_work_admission, actions.write_work_state]
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=registered):
+        first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(outline, 1), id=outline, task_queue=queue)
+        await asyncio.wait_for(first_has_lock.wait(), timeout=8)
+        second = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(cycle, 1), id=cycle, task_queue=queue)
+        try:
+            await asyncio.wait_for(second_waits.wait(), timeout=8)
+            assert actions._latest_run(cycle, e.root)["state"] == "admitted"
+        finally:
+            release_first.set()
+        await stub_failure(first, "spec_outline")
+        await temporal_env.sleep(timedelta(minutes=2))
+        await stub_failure(second, "spec_cycle")
+    assert not list((config.work_root(e.root) / "branch-locks").rglob("*.json"))
+    assert [(row.phase, row.status) for row in notices if row.node == "work_wait"] == [("start", "branch_busy"), ("end", "running")]
+
+
+@pytest.mark.asyncio
+async def test_work_start_refuses_pin_moved_since_admission(spec_project):
+    e = spec_project
+    work_id, _ = _admit(e, _draft(e))
+    loaded = await actions.run_load_admission(WorkRunInput(work_id, 1), root=e.root)
+    assert loaded["target_base"] == e.head
+    _put(e.spec_checkout, "brief.md", "New content")
+    _commit(e.spec_checkout)
+    with pytest.raises(ApplicationError, match="current project branch head"):
+        await actions.work_integration_head({"target": loaded["target"], "target_base": loaded["target_base"]})

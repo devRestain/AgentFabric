@@ -8,7 +8,8 @@
   needs on disk;
 - roles: the executors (`<harness>:<model alias>:<effort>`) assigned to each
   interactive role, its ordered SOUL files starting with the shared worker
-  SOUL, and the skills it must use and must not use;
+  SOUL, and the skills it must use and must not use. Composite roles instead
+  bind one local workflow executor and its internal interactive roles;
 - skill groups that deny lists reference as `@<group>`.
 
 A new model is one alias line; a new harness is one entry (plus a template
@@ -33,6 +34,7 @@ from typing import Any
 from productforge.config import executors_path, operation_root, repo_root
 
 _REF = re.compile(r"\A([a-z][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*):([a-z]+)\Z")
+COMPOSITE_REF = re.compile(r"productforge:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:v[1-9][0-9]*")
 _NAME = re.compile(r"\A[a-z][a-z0-9_]*\Z")
 _SKILL = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
@@ -94,6 +96,12 @@ class Role:
 
 
 @dataclass(frozen=True)
+class CompositeRole:
+    ref: str
+    internal_roles: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ApiRole:
     name: str
     description: str
@@ -108,6 +116,7 @@ class Registry:
     harnesses: dict[str, Harness]
     roles: dict[str, Role]
     api_roles: dict[str, ApiRole]
+    composite_roles: dict[str, CompositeRole]
     skills_root: Path
     op_root: Path
     role_entries: dict[str, dict[str, Any]]
@@ -225,6 +234,7 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
     roles: dict[str, Role] = {}
     role_entries: dict[str, dict[str, Any]] = {}
     api_roles: dict[str, ApiRole] = {}
+    composite_roles: dict[str, CompositeRole] = {}
     for name, entry in (raw.get("roles") or {}).items():
         where = f"roles.{name}"
         if not _NAME.fullmatch(name) or not isinstance(entry, dict):
@@ -234,6 +244,20 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
         if not isinstance(description, str) or not description.strip():
             problems.append(f"{where}.description: expected prose")
             description = ""
+        if "kind" in entry:
+            if entry["kind"] != "composite" or entry.keys() != {"kind", "description", "executors", "internal_roles"}:
+                problems.append(f"{where}: a composite role binds only an executor and internal roles, not skills or SOULs")
+                continue
+            refs, internal = entry["executors"], entry["internal_roles"]
+            if not _strings(refs) or len(refs) != 1 or not COMPOSITE_REF.fullmatch(refs[0]):
+                problems.append(f"{where}.executors: expected one productforge:<name>:v<version> composite key")
+                continue
+            if not _strings(internal) or not internal or len(set(internal)) != len(internal):
+                problems.append(f"{where}.internal_roles: expected distinct interactive roles")
+                continue
+            composite_roles[name] = CompositeRole(refs[0], tuple(internal))
+            role_entries[name] = entry
+            continue
         if "api" in entry:
             model, credential = entry.get("model"), entry.get("credential")
             if not isinstance(model, str) or not model or not isinstance(credential, str) or not credential:
@@ -314,9 +338,15 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
         roles[name] = Role(name, description.strip(), tuple(executors), tuple(use), tuple(expanded), tuple(souls))
         role_entries[name] = entry
 
+    for name, composite in composite_roles.items():
+        for role in composite.internal_roles:
+            if role not in roles:
+                problems.append(f"roles.{name}.internal_roles: {role!r} is not an interactive role")
+    if len({role.ref for role in composite_roles.values()}) != len(composite_roles):
+        problems.append("roles: duplicate composite executor key")
     if problems:
         raise RegistryError("\n".join(problems))
-    return Registry(str(raw.get("version") or ""), harnesses, roles, api_roles, skills_root, op, role_entries)
+    return Registry(str(raw.get("version") or ""), harnesses, roles, api_roles, composite_roles, skills_root, op, role_entries)
 
 
 def api_role(name: str, registry: Registry | None = None) -> ApiRole:
@@ -403,6 +433,8 @@ def resolve(
     reg = load_registry() if registry is None else registry
     if role_name in reg.api_roles:
         raise RuntimeError(f"Role {role_name!r} uses an API and has no interactive command")
+    if role_name in reg.composite_roles:
+        raise RuntimeError(f"Role {role_name!r} is composite and has no interactive command")
     if role_name not in reg.roles:
         raise KeyError(f"Unknown executor role: {role_name!r}")
     role = reg.roles[role_name]
@@ -518,6 +550,8 @@ def main(argv: list[str] | None = None) -> int:
             problems = [p for launch in _all_launches(reg) for p in drift(launch)]
             for name, role in reg.roles.items():
                 print(f"{name}: {', '.join(e.ref for e in role.executors)} | use {', '.join(role.use)}")
+            for name, role in reg.composite_roles.items():
+                print(f"{name}: {role.ref} | internal roles {', '.join(role.internal_roles)}")
             for name, role in reg.api_roles.items():
                 print(f"{name}: {role.api} {role.model}")
             for problem in dict.fromkeys(problems):

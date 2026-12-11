@@ -37,6 +37,18 @@ def test_owner_assignment_is_registered() -> None:
         "typesafe", "jev-1.14.0", "States/Operations/productforge/typesafe.json")
 
 
+def test_composite_role_has_no_pane_or_brief() -> None:
+    reg = ex.load_registry()
+    role = reg.composite_roles["spec_feature_loop"]
+    assert role.ref == "productforge:spec-feature-loop:v1"
+    assert role.internal_roles == ("spec_draft_full", "spec_feature_fixer", "spec_issue_review")
+    assert "spec_feature_loop" not in reg.roles
+    assert not {"souls", "skills"} & reg.role_entries["spec_feature_loop"].keys()
+    with pytest.raises(RuntimeError, match="composite and has no interactive command"):
+        ex.resolve("spec_feature_loop", registry=reg)
+    assert all(launch.role != "spec_feature_loop" for launch in ex._all_launches(reg))
+
+
 def test_argv_per_harness(tmp_path: Path) -> None:
     pi = ex.resolve("spec_feature_fixer", root=tmp_path)
     assert pi.argv == (
@@ -211,6 +223,11 @@ def test_new_model_and_harness_are_config_only(tmp_path: Path) -> None:
     (lambda r: r["harnesses"]["pi"]["files"][0].update(template="config/harness/none.json"), "missing"),
     (lambda r: r["roles"]["system1"].update(credential="/tmp/key.json"), "repository-relative"),
     (lambda r: r["roles"]["system1"].update(model=None), "need model and credential"),
+    (lambda r: r["roles"]["spec_feature_loop"].update(executors=["pi:gpt-6.2-sol:high"]), "composite key"),
+    (lambda r: r["roles"]["spec_feature_loop"].update(internal_roles=["spec_draft_full"] * 2), "distinct interactive"),
+    (lambda r: r["roles"]["spec_feature_loop"].update(internal_roles=["system1"]), "not an interactive role"),
+    (lambda r: r["roles"]["spec_feature_loop"].update(internal_roles=["spec_feature_loop"]), "not an interactive role"),
+    (lambda r: r["roles"]["spec_feature_loop"].update(souls=[]), "not skills or SOULs"),
 ])
 def test_invalid_registries_are_refused(tmp_path: Path, mutate, message: str) -> None:
     op, raw = _copy_registry(tmp_path)
