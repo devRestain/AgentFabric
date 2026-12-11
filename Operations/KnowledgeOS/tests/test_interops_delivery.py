@@ -1,4 +1,4 @@
-"""C9 composition with a pinned-Core-validated authenticated Unix InterOps receiver."""
+"""C9 composition with an authenticated Unix InterOps receiver validating live Core records."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import jsonschema
 import pytest
-from conftest import conforming_note, core_root, core_validate, organize_scripts
+from conftest import conforming_note, core_root, core_validate, organize_scripts, update_core_catalog
 from operationkit.canonical import canonical, digest
 from operationkit.interops import exchange as raw_exchange
 from operationkit.interops import load_secret, receive_frame, request_digest, send_frame
@@ -41,13 +41,14 @@ class CoreReceiverBoundary:
         catalog = json.loads((self.root / "contracts/catalog.json").read_bytes())
         semantic = {k: v for k, v in catalog["semantic_bundle"].items() if k != "digest"}
         self.catalog = catalog
+        interop_version = catalog["profiles"]["interop"]["version"]
         self.pins = {
             "core_version": manifest["core_release_version"],
             "core_digest": manifest["release_digest"],
-            "schema_version": catalog["schema_bundle_version"],
+            "schema_version": interop_version,
             "semantic_version": semantic["version"],
             "semantic_digest": "sha256:" + digest(semantic),
-            "contract_version": catalog["capsule_contract_version"],
+            "contract_version": interop_version,
         }
 
     def validate_submission(self, envelope: dict, candidate: dict, now: datetime) -> str:
@@ -56,19 +57,16 @@ class CoreReceiverBoundary:
             core_validate("ExperienceCandidate", candidate)
         except jsonschema.ValidationError as error:
             raise ReceiverError("INVALID_PAYLOAD", str(error)) from error
-        if any(envelope[key] != value for key, value in self.pins.items()) or any(
-            candidate[key] != self.pins[key]
-            for key in ("core_version", "core_digest", "semantic_version", "semantic_digest")
-        ):
-            raise ReceiverError("DIGEST_MISMATCH", "InterOps release pins differ")
+        if any(envelope[key] != value for key, value in self.pins.items()):
+            raise ReceiverError("DIGEST_MISMATCH", "InterOps envelope pins differ from the live release")
         if (
             envelope["sender_operation_id"] != "knowledgeos"
             or envelope["sender_principal_id"] != "knowledgeos.local"
-            or envelope["recipient_operation_id"] != "hermestrace"
-            or envelope["resource_owner_operation_id"] != "hermestrace"
+            or envelope["recipient_operation_id"] != "lemnosisland"
+            or envelope["resource_owner_operation_id"] != "lemnosisland"
             or envelope["resource_kind"] != "exchange"
             or envelope["scope"] != "experience"
-            or envelope["resource_id"] != "exchange.hermestrace.experience"
+            or envelope["resource_id"] != "exchange.lemnosisland.experience"
             or envelope["message_kind"] != "standard_submission"
             or envelope["purpose"] != "experience_submission"
             or envelope["payload_type"] != "experience.candidate"
@@ -122,7 +120,7 @@ class CoreReceiverBoundary:
 
 
 class ReceiverInbox:
-    """Minimal durable test receiver using the pinned Core receipt validation."""
+    """Minimal durable test receiver using the live Core receipt validation."""
 
     def __init__(self, state_root: Path, boundary: CoreReceiverBoundary, *, clock):
         self.state_root = state_root
@@ -155,7 +153,7 @@ class ReceiverInbox:
                 "receipt_id": "receipt." + hashlib.sha256(key.encode()).hexdigest()[:24],
                 "candidate_id": candidate["candidate_id"],
                 "owner_operation_id": "knowledgeos",
-                "recipient_operation_id": "hermestrace",
+                "recipient_operation_id": "lemnosisland",
                 "idempotency_key": envelope["idempotency_key"],
                 "payload_digest": "sha256:" + digest(candidate),
                 "disposition": "admitted",
@@ -306,8 +304,8 @@ def trace(tmp_path, clock, boundary):
 def settings(trace, path=None, **overrides):
     # The fault proxy, not a client timeout, decides each outcome: it always answers or
     # closes after the receiver finished, so the Owner keeps its default exchange timeout.
-    return {"C9": {"hermestrace_socket": str(path or trace.path),
-                   "hermestrace_credential_file": str(trace.key),
+    return {"C9": {"lemnosisland_socket": str(path or trace.path),
+                   "lemnosisland_credential_file": str(trace.key),
                    "delivery_interval_seconds": 0.02, **overrides}}
 
 
@@ -417,6 +415,8 @@ def test_LRN_interops_exact_admission(make_kos, vault, trace):
     assert exchange(trace.path, trace.secret, bad)["result"]["code"] == "DIGEST_MISMATCH"
     bad = copy.deepcopy(request)
     bad["envelope"]["schema_version"] = "0.20.1"
+    assert exchange(trace.path, trace.secret, bad)["result"]["code"] == "DIGEST_MISMATCH"
+    bad["envelope"]["schema_version"] = "not-a-version"
     assert exchange(trace.path, trace.secret, bad)["result"]["code"] == "INVALID_PAYLOAD"
     bad = copy.deepcopy(request)
     bad["candidate"]["body"] = SECRET
@@ -489,19 +489,59 @@ def test_LRN_interops_missing_receipt_never_resends(make_kos, vault, trace, tmp_
         assert len(admits) == 1 and receiver_rows(trace) == []
 
 
-def test_LRN_interops_refuses_mismatched_core_manifest(make_kos, vault, tmp_path, monkeypatch):
+@pytest.mark.parametrize("experience_version, previous_majors", [("1.2.3", []), ("2.0.0", [1])],
+                         ids=["older-minor-patch", "supported-previous-major"])
+def test_LRN_interops_delivers_queued_candidate_with_live_envelope(
+    make_kos, vault, tmp_path, clock, trace, core_checkout, experience_version, previous_majors,
+):
+    kos = make_kos(root=core_checkout, settings=settings(trace, tmp_path / "unavailable.sock"))
+    privacy_refusal(kos, vault)
+    [queued] = eventually(lambda: experience(kos), lambda rows: len(rows) == 1 and rows[0]["delivery"] == "pending"
+                          and (rows[0]["outbox"] or {}).get("last_error_code") == "UNAVAILABLE")
+    assert queued["interops"] is not None and receiver_rows(trace) == []
+    kos.close()
+
+    root = core_checkout.parents[1] / "Core"
+    catalog = json.loads((root / "contracts/catalog.json").read_bytes())
+    catalog["core_release_version"] = "1.3.2"
+    catalog["profiles"]["experience"].update(version=experience_version, previous_majors=previous_majors)
+    catalog["profiles"]["interop"]["version"] = "1.1.1"
+    catalog["semantic_bundle"]["version"] = "1.2.1"
+    update_core_catalog(root, catalog)
+    trace.owner.core = CoreReceiverBoundary(root)
+    clock.advance(seconds=1)
+
+    restarted = make_kos(root=core_checkout, settings=settings(trace))
+    delivered = candidate(restarted, "delivered")
+    assert delivered["candidate"] == queued["candidate"] == receiver_rows(trace)[0]["candidate"]
+    assert delivered["experience_profile_version"] == queued["experience_profile_version"] == "1.0.0"
+    envelope = delivered["interops"]["envelope"]
+    assert {key: envelope[key] for key in trace.owner.core.pins} == trace.owner.core.pins
+    assert all(envelope[key] != queued["candidate"][key] for key in
+               ("core_version", "core_digest", "semantic_version", "semantic_digest"))
+    assert delivered["interops"]["request_digest"] != queued["interops"]["request_digest"]
+
+
+@pytest.mark.parametrize("version", ["2.0.0", None], ids=["different-major", "legacy-queue"])
+def test_LRN_interops_refuses_incompatible_queued_profile(make_kos, vault, version):
     kos = make_kos()
     privacy_refusal(kos, vault)
     entry = candidate(kos)
-    fake_core = tmp_path / "fake-core"
-    (fake_core / "release").mkdir(parents=True)
-    fake_manifest = {
-        "core_release_version": "0.20.1",
-        "files": [],
-        "release_digest": "sha256:" + "0" * 64,
-    }
-    (fake_core / "release/manifest.json").write_bytes(canonical(fake_manifest))
-    assert interops._core_root(kos.owner) == kos.owner.config.root.parents[1] / "Core"
-    monkeypatch.setattr(interops, "_core_root", lambda _owner: fake_core)
-    with pytest.raises(ValueError, match="differs from KnowledgeOS adoption"):
+    if version is None:
+        del entry["experience_profile_version"]
+    else:
+        entry["experience_profile_version"] = version
+    with pytest.raises(ValueError, match="incompatible Experience profile version"):
+        interops.prepare(kos.owner, entry)
+
+
+def test_LRN_interops_refuses_mismatched_core_manifest(make_kos, vault, core_checkout):
+    kos = make_kos(root=core_checkout)
+    privacy_refusal(kos, vault)
+    entry = candidate(kos)
+    path = core_checkout.parents[1] / "Core/release/manifest.json"
+    manifest = json.loads(path.read_bytes())
+    manifest["release_digest"] = "sha256:" + "0" * 64
+    path.write_bytes(canonical(manifest))
+    with pytest.raises(ValueError, match="invalid live Core release digest"):
         interops.prepare(kos.owner, entry)

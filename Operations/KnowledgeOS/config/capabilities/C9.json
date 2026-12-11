@@ -4,12 +4,12 @@
   "version": "1",
   "target": {"kind": "owner_service", "name": "Owner", "runtime": "static"},
   "settings": {
-    "hermestrace_socket": null,
-    "hermestrace_credential_file": null,
-    "recipient_operation_id": "hermestrace",
+    "lemnosisland_socket": null,
+    "lemnosisland_credential_file": null,
+    "recipient_operation_id": "lemnosisland",
     "outbox_limit": 4,
     "retention_days": 30,
     "delivery_interval_seconds": 60,
-    "hermestrace_timeout_seconds": 5
+    "lemnosisland_timeout_seconds": 5
   }
 }

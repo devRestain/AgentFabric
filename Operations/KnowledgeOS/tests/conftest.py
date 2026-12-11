@@ -38,13 +38,13 @@ from typing import Any
 import pytest
 
 from knowledgeos import cli
-from knowledgeos.config import OwnerConfig
+from knowledgeos.config import ROOT, OwnerConfig
 from operationkit.exops import ExOpsServer
 
 from knowledgeos.exops import create_server
 from knowledgeos.owner import TERMINAL, Owner
 from knowledgeos.roles import ScriptedRunner
-from operationkit.canonical import sha256
+from operationkit.canonical import canonical, digest, sha256
 
 from knowledgeos.util import SEOUL
 
@@ -431,6 +431,37 @@ def core_root() -> Path:
     root = Path(__file__).resolve().parents[3] / "Core"
     assert (root / "schemas").is_dir(), f"AgentFabric Core schemas not found under {root}"
     return root
+
+
+@pytest.fixture
+def core_checkout(tmp_path) -> Path:
+    """Return a disposable Operation root with a sibling frozen Core."""
+    repo = tmp_path / "repo"
+    operation = repo / "Operations/KnowledgeOS"
+    shutil.copytree(ROOT / "config", operation / "config")
+    shutil.copytree(core_root(), repo / "Core")
+    return operation
+
+
+def update_core_catalog(root: Path, catalog: dict) -> dict:
+    """Freeze synthetic release metadata for a test without changing any wire fields."""
+    relative = "contracts/catalog.json"
+    data = canonical(catalog)
+    (root / relative).write_bytes(data)
+    manifest_path = root / "release/manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    for file in manifest["files"]:
+        if file["path"] == relative:
+            file["sha256"] = sha256(data)
+    manifest["core_release_version"] = catalog["core_release_version"]
+    for name, profile in manifest["profiles"].items():
+        profile["version"] = catalog["profiles"][name]["version"]
+    manifest["release_digest"] = "sha256:" + digest({
+        "core_release_version": manifest["core_release_version"], "files": manifest["files"],
+        "profiles": {name: profile["version"] for name, profile in manifest["profiles"].items()},
+    })
+    manifest_path.write_bytes(canonical(manifest))
+    return manifest
 
 
 _CORE_VALIDATORS: dict[str, Any] = {}
