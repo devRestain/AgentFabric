@@ -1110,7 +1110,7 @@
         "kind": "contract",
         "dimension": "S05",
         "owner": "Core",
-        "definition": "Immutable owner-admitted objective criteria delegation and continuation policy at an exact revision",
+        "definition": "Admitted immutable work revision with an objective acceptance criteria and a named Team or Officer target",
         "relations": [
           "ownedBy",
           "uses"
@@ -1181,7 +1181,7 @@
         "kind": "policy",
         "dimension": "S04",
         "owner": "Core",
-        "definition": "Admitted bounded Graph composition authority constrained by team Profile pins explicit assignments scope and budget",
+        "definition": "Admitted bounded Graph composition authority constrained by the resolved Team definition and the admitted scope and budget",
         "relations": [
           "ownedBy"
         ],
@@ -1226,7 +1226,7 @@
         "kind": "policy",
         "dimension": "S04",
         "owner": "Core",
-        "definition": "Operation natural-language representative that analyzes requests authors WorkSpecs delegates to Managers or Officers and owns major revisions; the only natural-language entry when an Operation accepts natural language",
+        "definition": "Operation natural-language representative that analyzes requests submits WorkSpec drafts to Admission delegates to Managers or Officers and owns major revisions; the only natural-language entry when an Operation accepts natural language",
         "relations": [
           "ownedBy"
         ],
@@ -5996,7 +5996,6 @@
           "privacy": "internal",
           "term": "agentfabric.core.manager_delegation",
           "enum": [
-            "explicit_user",
             "bounded_manager",
             "owner_officer",
             "operation_fixed",
@@ -9133,7 +9132,7 @@
       ]
     },
     "WorkSpec": {
-      "description": "Owner-admitted immutable work revision routed to one dedicated Team Manager or one standalone Officer",
+      "description": "Admitted immutable work revision routed by name to one Team or one standalone Officer",
       "owner": "Operation",
       "unknown_fields": "reject",
       "max_bytes": 16384,
@@ -9182,16 +9181,6 @@
           "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
         },
         {
-          "name": "criteria_revision",
-          "type": "integer",
-          "requiredness": "required",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.acceptance_criterion",
-          "minimum": 1,
-          "maximum": 2147483647
-        },
-        {
           "name": "objective",
           "type": "string",
           "requiredness": "required",
@@ -9204,76 +9193,12 @@
         {
           "name": "constraints",
           "type": "string",
-          "requiredness": "required",
+          "requiredness": "optional",
           "owner": "Operation",
           "privacy": "confidential",
           "term": "agentfabric.core.work_spec",
           "max_length": 512,
           "min_length": 1
-        },
-        {
-          "name": "method_contract_ref",
-          "type": "object",
-          "requiredness": "optional",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.work_spec",
-          "fields": [
-            {
-              "name": "owner_operation_id",
-              "type": "string",
-              "requiredness": "required",
-              "owner": "Operation",
-              "privacy": "internal",
-              "term": "agentfabric.core.operation_identity",
-              "max_length": 96,
-              "min_length": 1,
-              "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-            },
-            {
-              "name": "method_id",
-              "type": "string",
-              "requiredness": "required",
-              "owner": "Operation",
-              "privacy": "internal",
-              "term": "agentfabric.core.work_spec",
-              "max_length": 96,
-              "min_length": 1,
-              "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-            },
-            {
-              "name": "method_version",
-              "type": "string",
-              "requiredness": "required",
-              "owner": "Operation",
-              "privacy": "internal",
-              "term": "agentfabric.core.release_pin",
-              "max_length": 32,
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])"
-            },
-            {
-              "name": "content_digest",
-              "type": "string",
-              "requiredness": "required",
-              "owner": "Operation",
-              "privacy": "internal",
-              "term": "agentfabric.core.release_pin",
-              "max_length": 71,
-              "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
-            }
-          ]
-        },
-        {
-          "name": "input_references",
-          "type": "array",
-          "requiredness": "optional",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.artifact_reference",
-          "record_type": "ArtifactReference",
-          "min_items": 0,
-          "max_items": 32,
-          "unique_items": true
         },
         {
           "name": "acceptance_criteria",
@@ -9322,44 +9247,9 @@
           ]
         },
         {
-          "name": "team_id",
+          "name": "target_name",
           "type": "string",
-          "requiredness": "optional",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.manager_delegation",
-          "max_length": 96,
-          "min_length": 1,
-          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-        },
-        {
-          "name": "allowed_executor_ids",
-          "type": "array",
           "requiredness": "required",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.manager_delegation",
-          "min_items": 1,
-          "max_items": 64,
-          "unique_items": true,
-          "items_max_length": 96,
-          "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-        },
-        {
-          "name": "manager_executor_id",
-          "type": "string",
-          "requiredness": "optional",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.manager_delegation",
-          "max_length": 96,
-          "min_length": 1,
-          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-        },
-        {
-          "name": "officer_executor_id",
-          "type": "string",
-          "requiredness": "optional",
           "owner": "Operation",
           "privacy": "internal",
           "term": "agentfabric.core.work_spec",
@@ -9368,214 +9258,76 @@
           "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
         },
         {
-          "name": "eval_officer_executor_id",
-          "type": "string",
-          "requiredness": "required",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.run_evaluation",
-          "max_length": 96,
-          "min_length": 1,
-          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-        },
-        {
-          "name": "delegation_mode",
-          "type": "string",
-          "requiredness": "required",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.manager_delegation",
-          "enum": [
-            "manager_bounded",
-            "explicit_assignments",
-            "officer_direct"
-          ]
-        },
-        {
-          "name": "allowed_profiles",
+          "name": "input_references",
           "type": "array",
-          "requiredness": "required",
+          "requiredness": "optional",
           "owner": "Operation",
           "privacy": "internal",
-          "term": "agentfabric.core.manager_delegation",
-          "min_items": 1,
-          "max_items": 64,
-          "unique_items": true,
-          "fields": [
-            {
-              "name": "role_id",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 96,
-              "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "role_version",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 32,
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "role_digest",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 71,
-              "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "capability_id",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 96,
-              "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "capability_version",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 32,
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "capability_digest",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 71,
-              "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            }
-          ]
-        },
-        {
-          "name": "explicit_assignments",
-          "type": "array",
-          "requiredness": "required",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.graph_assignment",
+          "term": "agentfabric.core.artifact_reference",
+          "record_type": "ArtifactReference",
           "min_items": 0,
-          "max_items": 64,
-          "unique_items": true,
+          "max_items": 32,
+          "unique_items": true
+        },
+        {
+          "name": "method_contract_ref",
+          "type": "object",
+          "requiredness": "optional",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.work_spec",
           "fields": [
             {
-              "name": "node_id",
+              "name": "owner_operation_id",
               "type": "string",
               "requiredness": "required",
               "owner": "Operation",
               "privacy": "internal",
-              "term": "agentfabric.core.graph_assignment",
+              "term": "agentfabric.core.operation_identity",
               "max_length": 96,
               "min_length": 1,
               "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
             },
             {
-              "name": "executor_id",
+              "name": "method_id",
               "type": "string",
               "requiredness": "required",
               "owner": "Operation",
               "privacy": "internal",
-              "term": "agentfabric.core.graph_assignment",
+              "term": "agentfabric.core.work_spec",
               "max_length": 96,
               "min_length": 1,
               "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
             },
             {
-              "name": "criterion_ids",
-              "type": "array",
+              "name": "method_version",
+              "type": "string",
               "requiredness": "required",
               "owner": "Operation",
               "privacy": "internal",
-              "term": "agentfabric.core.acceptance_criterion",
-              "min_items": 1,
-              "max_items": 64,
-              "unique_items": true,
-              "items_max_length": 96,
-              "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-            },
-            {
-              "name": "role_id",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 96,
-              "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "role_version",
-              "type": "string",
-              "requiredness": "required",
+              "term": "agentfabric.core.release_pin",
               "max_length": 32,
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "role_digest",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 71,
-              "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "capability_id",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 96,
-              "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "capability_version",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 32,
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
-            },
-            {
-              "name": "capability_digest",
-              "type": "string",
-              "requiredness": "required",
-              "max_length": 71,
-              "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
-              "owner": "CapabilityPublisher",
-              "privacy": "public",
-              "term": "agentfabric.core.release_pin"
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])"
             }
           ]
+        },
+        {
+          "name": "after_work_ids",
+          "type": "array",
+          "requiredness": "optional",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.work_spec",
+          "min_items": 0,
+          "max_items": 32,
+          "unique_items": true,
+          "items_max_length": 96,
+          "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
         },
         {
           "name": "continuation_policy",
           "type": "object",
-          "requiredness": "required",
+          "requiredness": "optional",
           "owner": "Operation",
           "privacy": "internal",
           "term": "agentfabric.core.work_spec",
@@ -9613,28 +9365,6 @@
           ]
         },
         {
-          "name": "execution_profile",
-          "type": "string",
-          "requiredness": "required",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.work_run",
-          "enum": [
-            "sequential_graph",
-            "bounded_parallel_graph"
-          ]
-        },
-        {
-          "name": "max_parallel_branches",
-          "type": "integer",
-          "requiredness": "optional",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.work_run",
-          "minimum": 1,
-          "maximum": 8
-        },
-        {
           "name": "admission_receipt_id",
           "type": "string",
           "requiredness": "required",
@@ -9644,19 +9374,6 @@
           "max_length": 96,
           "min_length": 1,
           "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
-        },
-        {
-          "name": "steerable_parameter_ids",
-          "type": "array",
-          "requiredness": "required",
-          "owner": "Operation",
-          "privacy": "internal",
-          "term": "agentfabric.core.steering_directive",
-          "min_items": 0,
-          "max_items": 32,
-          "unique_items": true,
-          "items_max_length": 96,
-          "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
         },
         {
           "name": "core_version",
@@ -9715,92 +9432,6 @@
           "owner": "Core",
           "privacy": "public",
           "term": "agentfabric.core.semantic_package_pin"
-        }
-      ],
-      "constraints": [
-        {
-          "if": {
-            "properties": {
-              "target_kind": {
-                "const": "team"
-              }
-            },
-            "required": [
-              "target_kind"
-            ]
-          },
-          "then": {
-            "required": [
-              "team_id",
-              "manager_executor_id"
-            ],
-            "not": {
-              "required": [
-                "officer_executor_id"
-              ]
-            },
-            "properties": {
-              "delegation_mode": {
-                "enum": [
-                  "manager_bounded",
-                  "explicit_assignments"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "target_kind": {
-                "const": "officer"
-              }
-            },
-            "required": [
-              "target_kind"
-            ]
-          },
-          "then": {
-            "required": [
-              "officer_executor_id"
-            ],
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "team_id"
-                  ]
-                },
-                {
-                  "required": [
-                    "manager_executor_id"
-                  ]
-                }
-              ]
-            },
-            "properties": {
-              "delegation_mode": {
-                "const": "officer_direct"
-              },
-              "execution_profile": {
-                "const": "sequential_graph"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "max_parallel_branches"
-            ]
-          },
-          "then": {
-            "properties": {
-              "execution_profile": {
-                "const": "bounded_parallel_graph"
-              }
-            }
-          }
         }
       ]
     },
@@ -12311,23 +11942,31 @@
     "default_continuation_budget": "none_require_owner_input",
     "roles": {
       "Admission": "Operation_gate_that_admits_every_Work_its_target_assignments_permissions_and_budget_before_WorkRun_start;_may_be_deterministic",
-      "Director": "Operation_natural_language_representative_that_analyzes_owner_requests_authors_WorkSpecs_delegates_to_Managers_or_Officers_orchestrates_the_Operation_and_owns_major_revisions",
+      "Director": "Operation_natural_language_representative_that_analyzes_owner_requests_submits_WorkSpec_drafts_to_Admission_delegates_to_Managers_or_Officers_orchestrates_the_Operation_and_owns_major_revisions",
       "Manager": "bounded_GraphSpec_composition_as_data_per_segment_not_an_independent_execution_loop",
       "Officer": "one_owner_admitted_Profile_task_outside_Team",
       "EvalOfficer": "independent_exact_criterion_and_evidence_assessment"
     },
-    "natural_language": "accepted_only_through_the_Director_when_an_Operation_accepts_it;_Managers_and_Officers_take_only_structured_requests_from_the_Director_or_from_deterministic_adapters_that_fix_the_task_kind_target_and_scope_without_interpreting_natural_language;_free_text_may_travel_only_as_bounded_task_data;_an_Operation_without_natural_language_needs_no_Director",
+    "natural_language": "accepted_only_through_the_Director_when_an_Operation_accepts_it;_Managers_and_Officers_receive_work_only_as_admitted_WorkSpecs;_deterministic_adapters_that_fix_the_task_kind_target_and_scope_without_interpreting_natural_language_may_submit_WorkSpec_drafts;_free_text_may_travel_only_as_bounded_task_data;_an_Operation_without_natural_language_needs_no_Director",
     "work_target": {
       "team": "one_exact_dedicated_Manager_binding_with_task_selected_teammates",
       "officer": "one_exact_task_Profile_and_executor_without_Team_or_Manager",
-      "admission": "every_Work_passes_Admission;_natural_language_arrives_through_the_Director_and_deterministic_adapters_may_select_an_exact_Manager_or_Officer_target",
+      "admission": "every_Work_passes_Admission_as_a_WorkSpec_draft;_natural_language_arrives_through_the_Director_and_deterministic_adapters_may_name_an_exact_Team_or_Officer_target",
       "portable_profile": "immutable_role_and_capability_version_digest_reused_only_through_each_Operation_local_executor_tool_data_and_effect_binding",
       "continuation": "same_bound_Manager_or_Officer_within_criteria_and_budget_else_a_revised_WorkSpec_through_Admission;_Admission_grants_no_new_authority_and_changes_to_objective_criteria_permissions_or_budget_need_recorded_human_owner_authorization"
+    },
+    "work_input": {
+      "accepted": "Managers_and_Officers_accept_only_an_admitted_WorkSpec_revision_and_the_Core_control_records_bound_to_it_(GraphSegment_triggers_from_RemainingWork_SteeringDirective_or_HumanActionResponse);_every_other_input_is_rejected",
+      "drafts": "the_Director_and_deterministic_adapters_submit_drafts_with_only_WorkSpec_content_fields;_Admission_alone_issues_admitted_WorkSpecs_by_adding_identity_admission_and_pin_fields_and_resolving_the_named_target_from_the_Operation_registry",
+      "authoring": "Managers_Officers_teammates_and_EvalOfficers_never_author_WorkSpecs;_work_outside_the_admitted_envelope_returns_to_the_Director_as_RemainingWork_or_a_blocked_outcome",
+      "evaluation": "the_Workflow_invokes_the_EvalOfficer_chosen_by_Operation_policy_with_the_admitted_WorkSpec_and_its_acceptance_criteria_the_closed_segment's_GraphCheckpoint_digest_and_owner_evidence_references;_evaluated_executors_only_submit_evidence",
+      "ordering": "a_WorkSpec_may_list_after_work_ids_of_already_admitted_Works_of_the_same_Operation;_it_stays_admitted_until_all_of_them_complete;_a_failed_or_cancelled_predecessor_returns_it_to_the_Director;_predecessor_results_enter_through_GraphSegment_input_references",
+      "registry": "each_Operation_owns_its_registry_of_Team_and_Officer_definitions_with_Manager_binding_candidate_executors_evaluator_parallel_cap_and_steerable_parameters;_Admission_records_in_owner_State_how_it_resolved_each_admitted_WorkSpec_so_the_Operation_can_reproduce_it;_Core_records_carry_no_registry_digest"
     },
     "role_deployment": "logical_responsibilities_not_required_agents_or_directories;_a_Director_is_required_only_when_natural_language_is_accepted",
     "method_contract": {
       "source": "versioned_Operation_owned_definition",
-      "work_pin": "optional_exact_owner_method_id_version_and_content_digest",
+      "work_pin": "optional_exact_owner_method_id_and_version",
       "composition": "Manager_reads_method_context_but_Operation_validates_required_stages_and_grants_before_Graph_admission",
       "effect": "trusted_runner_binding_and_current_owner_policy_rechecked_before_each_tool_effect",
       "transport": "Operation_adapter_optional_MCP_is_not_authority",
@@ -12348,28 +11987,27 @@
       "immutability": "after_admission_and_segment_start",
       "lineage": "GraphSegment",
       "composition": "registered_data_only_no_generated_code;_for_a_Team_the_bound_Manager_composes_each_segment's_GraphSpec_data_or_the_Operation's_versioned_method_fixes_it;_for_an_Officer_the_Operation_supplies_registered_graph_data;_the_Operation_validates_every_GraphSpec_before_admission",
-      "parallel_topology": "bounded_fan_out_and_all_join_within_one_GraphRun_when_the_WorkSpec_selects_bounded_parallel_graph",
+      "parallel_topology": "bounded_fan_out_and_all_join_within_one_GraphRun_when_the_resolved_Team_definition_allows_parallel_branches;_Officer_graphs_are_sequential",
       "edges": "a_back_edge_is_exactly_an_edge_that_declares_max_traversals;_every_other_edge_is_forward;_at_most_one_forward_edge_fires_per_node_outcome_except_a_bounded_parallel_start_or_task_fan_out;_always_matches_every_outcome",
-      "fan_out": "only_a_start_or_task_node_may_have_several_forward_always_or_success_edges_and_only_under_bounded_parallel_graph;_sequential_graph_allows_one_forward_edge_per_condition",
+      "fan_out": "only_a_start_or_task_node_may_have_several_forward_always_or_success_edges_and_only_when_the_resolved_Team_definition_allows_parallel_branches;_Officer_graphs_and_Teams_without_a_parallel_cap_allow_one_forward_edge_per_outcome",
       "join": "a_node_where_concurrently_active_branches_merge_must_be_a_join_with_join_policy_all_that_waits_until_every_incoming_forward_edge_is_taken_or_can_no_longer_be_taken_in_this_run;_mutually_exclusive_paths_may_merge_into_any_node",
       "parallel_region": "between_a_fan_out_and_the_join_where_all_its_branches_have_merged_only_task_and_join_nodes_appear;_decision_human_gate_and_terminal_nodes_appear_only_where_no_branch_is_active;_forward_edges_form_a_DAG",
       "loops": "back_edges_stay_within_one_branch_or_sequential_part_and_are_bounded_by_their_max_traversals;_node_attempts_are_bounded_by_max_attempts_and_all_steps_by_max_steps;_exceeding_any_bound_fails_that_node",
       "end": "start_node_id_is_required;_terminal_nodes_are_optional_and_a_GraphRun_ends_when_no_node_is_ready_or_active",
-      "branch_limit": "max_graph_parallel_branches_bounds_concurrently_running_nodes_per_GraphRun_and_a_WorkSpec_may_admit_a_lower_max_parallel_branches;_excess_ready_nodes_queue",
+      "branch_limit": "max_graph_parallel_branches_bounds_concurrently_running_nodes_per_GraphRun_and_a_Team_definition_may_set_a_lower_cap;_excess_ready_nodes_queue",
       "branch_failure": "a_branch_fails_when_a_node_exhausts_attempts_without_a_handled_failure_edge;_the_first_branch_failure_stops_new_effects_in_sibling_branches_in_flight_effects_complete_or_reconcile_and_the_join_takes_its_failure_edge_or_fails_the_GraphRun",
       "branch_effects": "each_branch_node_keeps_its_own_assignment_attempts_and_effect_identity;_branches_write_only_their_own_workspace_and_integration_is_a_task_after_the_join;_PAUSE_CUTOVER_and_CANCEL_stop_new_effects_in_every_branch",
       "assignments": "every_task_node_has_exactly_one_current_GraphAssignment;_start_join_decision_human_gate_and_terminal_nodes_have_none",
       "digest": "graph_digest_is_sha256_of_canonical_JSON_{graph:GraphSpec_without_graph_digest,nodes:[GraphNode_sorted_by_node_id],edges:[GraphEdge_sorted_by_edge_id]}",
       "unpublished_owner": "Operation",
-      "promotion": "LemnosIsland_review_and_consumer_adoption",
-      "explicit_pin_fallback": "deny_pause_for_revision"
+      "promotion": "LemnosIsland_review_and_consumer_adoption"
     },
     "selection": {
       "inputs": "Managers_and_Operation_tools_may_use_recorded_observations_such_as_provider_usage_limits",
       "recording": "every_limit_check_that_changes_or_delays_a_selection_is_recorded_and_cited_by_the_new_assignment_or_by_the_run_checkpoint_or_observation;_an_unreadable_limit_is_unknown_and_never_treated_as_available;_a_provider_the_Operation_declares_unmetered_has_no_limit_check_and_its_limit_errors_are_handled_as_they_occur",
       "hard_limits": "Operation_validation_enforces_limit_rules_before_admission_and_before_each_invocation",
       "limit_wait": "waiting_for_a_limit_reset_is_a_technical_Workflow_wait_within_running_shown_as_an_observation_not_new_semantic_work_or_a_new_state",
-      "reroute": "a_limit_may_reassign_a_Team_task_node_not_yet_started_or_an_Officer_or_EvalOfficer_invocation_to_another_allowed_executor_admitted_for_the_same_profile_by_a_new_assignment_generation;_Officer_and_EvalOfficer_pins_name_the_primary_executor;_the_Manager_pin_changes_only_by_a_revised_WorkSpec;_explicit_user_pins_pause_for_revised_admission;_in_flight_invocations_are_not_swapped",
+      "reroute": "a_limit_may_reassign_a_Team_task_node_not_yet_started_or_an_Officer_or_EvalOfficer_invocation_to_another_allowed_executor_admitted_for_the_same_profile_by_a_new_assignment_generation;_Officer_and_EvalOfficer_pins_name_the_primary_executor;_the_Manager_pin_changes_only_by_a_revised_WorkSpec;_in_flight_invocations_are_not_swapped",
       "executor_identity": "an_executor_id_names_one_exact_harness_model_and_effort_binding_so_routing_to_another_model_selects_another_admitted_executor",
       "fencing": "stale_result_fencing_compares_each_node's_current_assignment_generation_so_valid_in_flight_results_survive_a_reroute_of_other_nodes"
     },
@@ -12379,7 +12017,8 @@
       "gaps": "RemainingWork",
       "completion": "all_declared_criteria_satisfied_with_exact_current_evidence_and_no_unresolved_effects",
       "repeated_gap_signature": "criteria_revision_and_sorted_unmet_and_not_run_ids",
-      "budget_exhaustion": "durable_human_required_not_implicit_goal_change"
+      "budget_exhaustion": "durable_human_required_not_implicit_goal_change",
+      "criteria_revision": "evaluation_records_number_criteria_interpretations_within_one_WorkSpec_revision_starting_at_1"
     },
     "control": {
       "record": "SteeringDirective",
