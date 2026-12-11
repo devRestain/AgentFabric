@@ -532,6 +532,23 @@
             "selection_authority"
           ]
         }
+      },
+      {
+        "if": {
+          "properties": {
+            "selection_authority": {
+              "const": "limit_reroute"
+            }
+          },
+          "required": [
+            "selection_authority"
+          ]
+        },
+        "then": {
+          "required": [
+            "selection_evidence_reference"
+          ]
+        }
       }
     ],
     "GraphNode": [

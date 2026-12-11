@@ -3,11 +3,11 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "0629cd21c64197bb6cac952747d3a4e26a2a6e40139bfbae7960691d3faa2405"
+      "sha256": "e6d1b05ab02a57057d2e26b955eab7c3d3983cfedced43447ff51ef212876d95"
     },
     {
       "path": "contracts/source_ownership.json",
-      "sha256": "a406cbb51fb1d116a14adac02e6711ea83b9111ee65c7fb9a892375e1fb0ab69"
+      "sha256": "bf7dae2121c0539a69ca17a37c28c7553c1abe338f7870b7c4610ea957bf61c2"
     },
     {
       "path": "ontology/common.generated.json",
@@ -91,7 +91,7 @@
     },
     {
       "path": "schemas/GraphAssignment.schema.json",
-      "sha256": "e3eeebe6710fd04e20dff32e84aaed27cd6e3c138d91b49714f2d220699866c2"
+      "sha256": "9bdeba479bb8e4eb1c4b359527dcc9c85ada594864a6fb686b223496f465c0eb"
     },
     {
       "path": "schemas/GraphCheckpoint.schema.json",
@@ -234,10 +234,10 @@
       "version": "1.0.0"
     },
     "work": {
-      "digest": "sha256:37f46cb4df20a18f20a50ccb5f4fa42a90b0b1cc5567a0c90cdb595cb9750070",
+      "digest": "sha256:77287b77076dfd2cf02e82897eaed48b1bbd2cb1829147eb61bf99e5d9f96c4a",
       "status": "optional",
       "version": "2.0.0"
     }
   },
-  "release_digest": "sha256:fc26738ce0167917520b8f93660dc83c258e868bad418e393a4c71d853d709a3"
+  "release_digest": "sha256:4a984003046609168f798841395b8b9b5d45ae7164ee53262023a92b71e389b3"
 }
