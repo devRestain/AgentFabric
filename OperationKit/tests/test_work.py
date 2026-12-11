@@ -4,7 +4,9 @@ import random
 import unittest
 
 from operationkit.canonical import digest
-from operationkit.work import Progress, advance, dispatch, graph_digest, restore, start, validate_graph
+from operationkit.work import (
+    Progress, admit_draft, advance, after_state, dispatch, graph_digest, restore, start, validate_draft, validate_graph,
+)
 
 
 LIMITS = dict(max_graph_nodes=64, max_graph_edges=128, max_graph_steps=256,
@@ -14,6 +16,17 @@ PROFILE = dict(role_id="builder", role_version="1.0.0", role_digest=PIN,
                capability_id="build", capability_version="1.0.0", capability_digest=PIN)
 IDENTITY = dict(graph_id="example", graph_revision=1)
 EVIDENCE = {"artifact_id": "observation"}
+PINS = dict(core_version="1.0.0", core_digest=PIN, schema_version="2.0.0", semantic_version="1.0.0", semantic_digest=PIN)
+
+
+def draft(**fields):
+    return dict(dict(objective="Build the example", acceptance_criteria=[{"criterion_id": "done", "description": "It works"}],
+                     target_kind="team", target_name="build.team"), **fields)
+
+
+def admit(content, **fields):
+    return admit_draft(content, **dict(dict(work_id="work", owner_operation_id="owner", work_spec_revision=1,
+                                           admission_receipt_id="admission", pins=PINS), **fields))
 
 
 def settle(progress, node, outcome="success", **kwargs):
@@ -25,13 +38,12 @@ def settle(progress, node, outcome="success", **kwargs):
 class Fixture:
     def __init__(self, kinds, links, *, parallel=False, cap=None):
         self.limits = LIMITS.copy()
-        self.work = dict(owner_operation_id="owner", target_kind="team", team_id="team",
-                         manager_executor_id="manager", allowed_executor_ids=["worker", "backup"],
-                         allowed_profiles=[PROFILE], delegation_mode="manager_bounded", explicit_assignments=[],
-                         work_spec_revision=1, spec_digest=PIN, acceptance_criteria=[{"criterion_id": "done"}],
-                         execution_profile="bounded_parallel_graph" if parallel else "sequential_graph")
-        if cap is not None:
-            self.work["max_parallel_branches"] = cap
+        self.work = admit(draft())
+        self.definition = dict(target_kind=self.work["target_kind"], target_name=self.work["target_name"],
+                               manager_executor_id="manager", evaluator_executor_id="evaluator",
+                               candidate_executors=[dict(PROFILE, executor_id=key) for key in ("worker", "backup")])
+        if parallel or cap is not None:
+            self.definition["max_parallel_branches"] = LIMITS["max_graph_parallel_branches"] if cap is None else cap
         self.nodes = [dict(IDENTITY, node_id=name, node_kind=kind, max_attempts=1,
                            **({"join_policy": "all"} if kind == "join" else {})) for name, kind in kinds.items()]
         self.edges = [dict(IDENTITY, edge_id=f"e{i:02}", source_node_id=src, target_node_id=dst, condition=condition,
@@ -40,22 +52,23 @@ class Fixture:
         self.graph = dict(IDENTITY, owner_operation_id="owner", start_node_id="begin", max_steps=30,
                           node_ids=list(kinds), edge_ids=[edge["edge_id"] for edge in self.edges])
         self.assignments = [dict(IDENTITY, **PROFILE, node_id=name, owner_operation_id="owner", work_run_id="run",
-                                 work_spec_revision=1, work_spec_digest=PIN, assignment_generation=1,
+                                 work_spec_revision=1, work_spec_digest=self.work["spec_digest"], assignment_generation=1,
                                  executor_id="worker", selection_authority="bounded_manager")
                             for name, kind in kinds.items() if kind == "task"]
 
     def args(self):
         self.graph["graph_digest"] = graph_digest(self.graph, self.nodes, self.edges)
-        return self.work, self.graph, self.nodes, self.edges, self.assignments, self.limits
+        return self.work, self.definition, self.graph, self.nodes, self.edges, self.assignments, self.limits
 
     def errors(self):
         return validate_graph(*self.args())
 
     def officer(self):
-        del self.work["team_id"], self.work["manager_executor_id"]
-        self.work.update(target_kind="officer", officer_executor_id="worker", delegation_mode="officer_direct")
+        self.work = admit(draft(target_kind="officer", target_name="build.officer"))
+        del self.definition["manager_executor_id"]
+        self.definition.update(target_kind="officer", target_name="build.officer", officer_executor_id="worker")
         for item in self.assignments:
-            item["selection_authority"] = "owner_officer"
+            item.update(selection_authority="owner_officer", work_spec_digest=self.work["spec_digest"])
 
 
 def sequential():
@@ -101,6 +114,75 @@ def n_shape():
                     ("d", "join", "success"), ("join", "end", "success")], parallel=True)
 
 
+class DraftTests(unittest.TestCase):
+    def test_content_only_fields(self):
+        self.assertEqual(validate_draft(draft()), [])
+        full = draft(constraints="No effects", input_references=[], after_work_ids=["first.work"],
+                     method_contract_ref=dict(owner_operation_id="owner", method_id="build", method_version="1.0.0"),
+                     continuation_policy=dict(max_segments=2, max_repeated_gap_assessments=1, max_profile_invocations=9))
+        self.assertEqual(validate_draft(full), [])
+        self.assertEqual(validate_draft(draft(target_kind="officer", target_name="build.officer")), [])
+        for field in draft():
+            incomplete = draft()
+            del incomplete[field]
+            self.assertEqual(validate_draft(incomplete), [f"missing draft field: {field}"])
+        for field in (*PINS, "work_id", "owner_operation_id", "work_spec_revision", "admission_receipt_id", "spec_digest",
+                      "registry_digest", "criteria_revision", "team_id", "allowed_executor_ids", "manager_executor_id",
+                      "officer_executor_id", "eval_officer_executor_id", "delegation_mode", "allowed_profiles",
+                      "explicit_assignments", "execution_profile", "max_parallel_branches", "steerable_parameter_ids"):
+            with self.subTest(field=field):
+                self.assertEqual(validate_draft(dict(full, **{field: "injected"})), [f"unexpected draft field: {field!r}"])
+        self.assertTrue(validate_draft(None))
+
+    def test_invalid_content(self):
+        for field, value in (
+            ("target_kind", "manager"), ("target_name", "not an identifier"), ("target_name", "a" * 97),
+            ("objective", ""), ("constraints", "a" * 513), ("acceptance_criteria", []),
+            ("acceptance_criteria", [{"criterion_id": "done"}]), ("input_references", ["raw reference"]),
+            ("method_contract_ref", dict(owner_operation_id="owner", method_id="build", method_version="1.0.0",
+                                         content_digest=PIN)),
+            ("after_work_ids", ["a"] * 33), ("after_work_ids", ["invalid/name"]),
+            ("continuation_policy", dict(max_segments=True, max_repeated_gap_assessments=1, max_profile_invocations=9)),
+        ):
+            with self.subTest(field=field, value=value):
+                invalid = draft(**{field: value})
+                self.assertIn(field, "; ".join(validate_draft(invalid)))
+                with self.assertRaisesRegex(ValueError, field):
+                    admit(invalid)
+
+    def test_admission_shape_and_identity_digest(self):
+        content = draft(after_work_ids=["first"])
+        admitted = admit(content)
+        expected = dict(content, **PINS, work_id="work", work_spec_revision=1, owner_operation_id="owner",
+                        admission_receipt_id="admission")
+        self.assertEqual(admitted, dict(expected, spec_digest="sha256:" + digest(expected)))
+        self.assertEqual(admitted, admit(dict(reversed(tuple(content.items()))), pins=dict(reversed(tuple(PINS.items())))))
+        for change in (dict(work_spec_revision=2), dict(admission_receipt_id="new"), dict(pins=dict(PINS, core_digest="sha256:" + "2" * 64))):
+            self.assertNotEqual(admitted["spec_digest"], admit(content, **change)["spec_digest"])
+        content["after_work_ids"].append("other")
+        content["acceptance_criteria"][0]["description"] = "Changed after admission"
+        self.assertEqual(admitted["after_work_ids"], ["first"])
+        self.assertEqual(admitted["acceptance_criteria"], draft()["acceptance_criteria"])
+        self.assertNotEqual(admitted["spec_digest"], admit(content)["spec_digest"])
+        for invalid in (dict(pins={}), dict(pins=dict(PINS, registry_digest=PIN)), dict(pins=dict(PINS, core_digest="bad")),
+                        dict(work_id="not an id"), dict(work_spec_revision=True)):
+            with self.assertRaisesRegex(ValueError, "invalid WorkSpec admission"):
+                admit(content, **invalid)
+
+    def test_after_state(self):
+        self.assertEqual(after_state(admit(draft()), {"unrelated": "failed"}), "ready")
+        self.assertEqual(after_state(admit(draft(after_work_ids=[])), {}), "ready")
+        spec = admit(draft(after_work_ids=["first", "second"]))
+        for states, expected in (
+            ({}, "wait"), ({"first": "completed"}, "wait"), ({"first": "running", "second": "completed"}, "wait"),
+            ({"first": "blocked", "second": "completed"}, "wait"),
+            ({"first": "completed", "second": "completed", "unrelated": "failed"}, "ready"),
+            ({"second": "failed"}, "return_to_director"), ({"first": "cancelled", "second": "running"}, "return_to_director"),
+        ):
+            with self.subTest(states=states):
+                self.assertEqual(after_state(spec, states), expected)
+
+
 class ValidationTests(unittest.TestCase):
     def test_valid_graphs_and_officer(self):
         officer = sequential()
@@ -110,7 +192,7 @@ class ValidationTests(unittest.TestCase):
         no_start_kind.nodes.pop(0)
         no_start_kind.edges.pop(0)
         no_start_kind.graph.update(node_ids=["build", "end"], edge_ids=["e01"])
-        for f in (sequential(), officer, diamond(cap=2), diamond(cap=1, three=True), repair_loop(),
+        for f in (sequential(), officer, diamond(cap=2), diamond(cap=2, three=True), repair_loop(),
                   no_start_kind, n_shape(), parallel_repair()):
             self.assertEqual(f.errors(), [])
         self.assertEqual(start(*no_start_kind.args()).ready_node_ids, ("build",))
@@ -139,7 +221,7 @@ class ValidationTests(unittest.TestCase):
                 mutate(f)
                 self.assertIn(expected, "; ".join(f.errors()))
         args = sequential().args()
-        args[1]["graph_digest"] = PIN
+        args[2]["graph_digest"] = PIN
         self.assertIn("graph_digest", "; ".join(validate_graph(*args)))
         with self.assertRaisesRegex(ValueError, "invalid graph"):
             start(*args)
@@ -157,16 +239,38 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("max_attempts", "; ".join(f.errors()))
         f.nodes[1]["max_attempts"] = 6
         self.assertIn("max_attempts", "; ".join(f.errors()))
+        for cap in (0, True, LIMITS["max_graph_parallel_branches"] + 1):
+            f = sequential()
+            f.definition["max_parallel_branches"] = cap
+            self.assertIn("branch limit", "; ".join(f.errors()))
+
+    def test_resolved_target_and_parallel_policy(self):
+        for field, value in (("target_kind", "officer"), ("target_name", "another.team")):
+            f = sequential()
+            f.definition[field] = value
+            self.assertIn("must match the WorkSpec target", "; ".join(f.errors()))
         f = sequential()
-        f.work["max_parallel_branches"] = 1
-        self.assertIn("branch limit", "; ".join(f.errors()))
-        f = diamond()
+        f.definition["officer_executor_id"] = "worker"
+        self.assertIn("no officer_executor_id", "; ".join(f.errors()))
+        del f.definition["manager_executor_id"], f.definition["officer_executor_id"]
+        self.assertIn("requires manager_executor_id", "; ".join(f.errors()))
+        f = diamond(cap=2)
+        self.assertEqual(f.errors(), [])
+        f.definition["max_parallel_branches"] = 1
+        self.assertIn("fan-out", "; ".join(f.errors()))
+        del f.definition["max_parallel_branches"]
+        self.assertIn("fan-out", "; ".join(f.errors()))
         f.officer()
-        self.assertIn("officer requires sequential_graph", "; ".join(f.errors()))
+        self.assertIn("fan-out", "; ".join(f.errors()))
+        f.definition["max_parallel_branches"] = 2
+        self.assertIn("Officer graphs require a sequential", "; ".join(f.errors()))
+        f = sequential()
+        f.officer()
+        f.definition["max_parallel_branches"] = 1
+        self.assertEqual(f.errors(), [])
 
     def test_fan_out_and_joins(self):
         cases = (
-            ("fan-out", lambda f: f.work.update(execution_profile="sequential_graph")),
             ("fan-out", lambda f: (f.edges[2].update(source_node_id="join"), f.edges[4].update(condition="always"))),
             ("ambiguous failure", lambda f: [edge.update(condition="failure") for edge in f.edges[:2]]),
             ("concurrently active", lambda f: (f.nodes[3].pop("join_policy"), f.nodes[3].update(node_kind="task"))),
@@ -223,14 +327,14 @@ class ValidationTests(unittest.TestCase):
             ("exactly one", lambda f: f.assignments.append(dict(f.assignments[0], assignment_generation=2))),
             ("only a known task", lambda f: f.assignments[0].update(node_id="end")),
             ("only a known task", lambda f: f.assignments[0].update(node_id="unknown")),
-            ("allowed_executor_ids", lambda f: f.assignments[0].update(executor_id="stranger")),
-            ("allowed_profiles", lambda f: f.assignments[0].update(role_version="2.0.0")),
+            ("resolved candidate", lambda f: f.assignments[0].update(executor_id="stranger")),
+            ("candidate executor", lambda f: f.assignments[0].update(role_version="2.0.0")),
             ("assignment graph_revision", lambda f: f.assignments[0].update(graph_revision=2)),
             ("assignment work_spec_digest", lambda f: f.assignments[0].update(work_spec_digest="other")),
-            ("delegation_mode", lambda f: f.assignments[0].update(selection_authority="owner_officer")),
-            ("delegation_mode", lambda f: f.work.update(delegation_mode="explicit_assignments")),
-            ("WorkSpec pin", lambda f: f.assignments[0].update(selection_authority="explicit_user")),
-            ("selection evidence", lambda f: f.assignments[0].update(selection_authority="limit_reroute")),
+            ("target_kind", lambda f: f.assignments[0].update(selection_authority="owner_officer")),
+            ("target_kind", lambda f: f.assignments[0].update(selection_authority="explicit_user")),
+            ("selection evidence", lambda f: f.assignments[0].update(selection_authority="limit_reroute", assignment_generation=2)),
+            ("newer generation", lambda f: f.assignments[0].update(selection_authority="limit_reroute", selection_evidence_reference=EVIDENCE)),
         )
         for expected, mutate in cases:
             with self.subTest(expected=expected):
@@ -244,34 +348,37 @@ class ValidationTests(unittest.TestCase):
         f.assignments[0]["executor_id"] = "backup"
         self.assertIn("bound Officer", "; ".join(f.errors()))
         f.assignments[0].update(selection_authority="limit_reroute", assignment_generation=2,
-                                selection_evidence_reference={"artifact_id": "observation"})
+                                selection_evidence_reference=EVIDENCE)
         self.assertEqual(f.errors(), [])
         f.nodes[1]["criterion_ids"] = ["done"]
-        f.work["explicit_assignments"] = [dict(PROFILE, node_id="build", executor_id="worker", criterion_ids=["done"])]
-        self.assertIn("override", "; ".join(f.errors()))
-        f.assignments[0].update(selection_authority="explicit_user", executor_id="worker")
         self.assertEqual(f.errors(), [])
-        f.work.update(target_kind="team", team_id="team", manager_executor_id="manager", delegation_mode="explicit_assignments")
-        del f.work["officer_executor_id"]
-        self.assertEqual(f.errors(), [])
-        f.nodes[1]["criterion_ids"] = []
-        self.assertIn("declared task and criteria", "; ".join(f.errors()))
-        f.work["explicit_assignments"][0]["node_id"] = "renamed"
-        self.assertIn("renamed: explicit pin", "; ".join(f.errors()))
 
-    def test_explicit_mode_rejects_unpinned_and_limit_reroute(self):
+    def test_candidate_executor_pins_are_bound_to_executor(self):
         f = sequential()
-        f.work["delegation_mode"] = "explicit_assignments"
-        f.assignments[0].update(selection_authority="limit_reroute", assignment_generation=2,
-                                selection_evidence_reference=EVIDENCE)
-        self.assertIn("requires a WorkSpec pin", "; ".join(f.errors()))
-        self.assertIn("incompatible with delegation_mode", "; ".join(f.errors()))
+        f.definition["candidate_executors"][1].update(capability_id="other")
+        f.assignments[0]["executor_id"] = "backup"
+        self.assertIn("candidate executor", "; ".join(f.errors()))
+        f.assignments[0]["capability_id"] = "other"
+        self.assertEqual(f.errors(), [])
+
+    def test_evaluator_independence(self):
+        for officer in (False, True):
+            f = sequential()
+            if officer:
+                f.officer()
+            f.definition["candidate_executors"].append(dict(PROFILE, executor_id="evaluator"))
+            f.assignments[0].update(executor_id="evaluator", selection_authority="limit_reroute",
+                                    assignment_generation=2, selection_evidence_reference=EVIDENCE)
+            self.assertIn("evaluator cannot execute a graph task", "; ".join(f.errors()))
+            f.assignments[0]["executor_id"] = "worker"
+            f.definition["evaluator_executor_id"] = f.definition["officer_executor_id" if officer else "manager_executor_id"]
+            self.assertIn("independent evaluator_executor_id", "; ".join(f.errors()))
 
     def test_officer_requires_one_exact_task_profile(self):
         f = repair_loop()
         f.officer()
         profile = dict(PROFILE, capability_id="evaluate")
-        f.work["allowed_profiles"].append(profile)
+        f.definition["candidate_executors"].append(dict(profile, executor_id="worker"))
         f.assignments[1].update(profile)
         self.assertIn("one exact Profile", "; ".join(f.errors()))
         f.assignments[1].update(PROFILE)
@@ -279,18 +386,18 @@ class ValidationTests(unittest.TestCase):
 
     def test_graph_errors_instead_of_exceptions_for_malformed_records(self):
         for mutate in (
-            lambda args: args[4][0].pop("node_id"),
-            lambda args: args[1].update(node_ids=None),
-            lambda args: args[2].append(None),
-            lambda args: args[3][0].update(source_node_id=[]),
-            lambda args: args[0].update(allowed_profiles=[{}]),
+            lambda args: args[5][0].pop("node_id"),
+            lambda args: args[2].update(node_ids=None),
+            lambda args: args[3].append(None),
+            lambda args: args[4][0].update(source_node_id=[]),
+            lambda args: args[1].update(candidate_executors=[{}]),
         ):
             args = sequential().args()
             mutate(args)
             self.assertTrue(validate_graph(*args))
             with self.assertRaisesRegex(ValueError, "invalid graph"):
                 start(*args)
-        self.assertTrue(validate_graph(None, None, None, None, None, None))
+        self.assertTrue(validate_graph(None, None, None, None, None, None, None))
 
     def test_parallel_dead_end_cannot_evade_a_join(self):
         f = parallel_repair(dead_end=True)
@@ -299,7 +406,7 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("fix: no path to closing all-join join", f.errors())
 
     def test_digest_stability_and_coverage(self):
-        _, graph, nodes, edges, _, _ = diamond().args()
+        _, _, graph, nodes, edges, _, _ = diamond().args()
         expected = "sha256:" + digest({"graph": {k: v for k, v in graph.items() if k != "graph_digest"},
                                        "nodes": sorted(nodes, key=lambda n: n["node_id"]), "edges": edges})
         self.assertEqual(graph["graph_digest"], expected)
@@ -342,10 +449,9 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(p.ready_node_ids, ("begin",))
 
     def test_fan_out_queue_all_join_and_global_cap(self):
-        for use_work_cap in (True, False):
-            f = diamond(cap=2 if use_work_cap else None, three=True)
-            if not use_work_cap:
-                f.limits["max_graph_parallel_branches"] = 2
+        for global_cap in (2, LIMITS["max_graph_parallel_branches"]):
+            f = diamond(cap=2, three=True)
+            f.limits["max_graph_parallel_branches"] = global_cap
             p = settle(start(*f.args()), "begin")
             self.assertEqual(p.ready_node_ids, ("alpha", "beta"))
             self.assertEqual(p.queued_node_ids, ("gamma",))
@@ -604,12 +710,12 @@ class SchedulerTests(unittest.TestCase):
         rng = random.Random(20260628)
         for i in range(1200):
             if i % 3 == 0:
-                f = parallel_repair(bound=rng.randint(1, 4), cap=rng.randint(1, 3), recover=bool(i % 2))
+                f = parallel_repair(bound=rng.randint(1, 4), cap=rng.randint(2, 4), recover=bool(i % 2))
             elif i % 3 == 1:
                 f = n_shape()
-                f.work["max_parallel_branches"] = rng.randint(1, 3)
+                f.definition["max_parallel_branches"] = rng.randint(2, 4)
             else:
-                f = diamond(cap=rng.randint(1, 3), three=True, recover=bool(i % 2))
+                f = diamond(cap=rng.randint(2, 4), three=True, recover=bool(i % 2))
             for node in f.nodes:
                 if node["node_kind"] == "task":
                     node["max_attempts"] = rng.randint(1, 3)
@@ -660,15 +766,10 @@ class SchedulerTests(unittest.TestCase):
             advance(p, "beta", "success", assignment_generation=1)
         self.assertEqual(advance(p, "beta", "success", assignment_generation=2).ready_node_ids, ("join",))
 
-    def test_no_reroute_for_started_team_tasks_or_user_pins(self):
+    def test_no_reroute_for_started_team_tasks(self):
         f = diamond(cap=2)
-        f.nodes[1]["criterion_ids"] = ["done"]
-        f.work["explicit_assignments"] = [dict(PROFILE, node_id="alpha", executor_id="worker", criterion_ids=["done"])]
-        f.assignments[0]["selection_authority"] = "explicit_user"
         f.nodes[2]["max_attempts"] = 2
         p = settle(start(*f.args()), "begin")
-        with self.assertRaisesRegex(ValueError, "not eligible"):
-            p.with_assignment_generation("alpha", 2, selection_evidence_reference=EVIDENCE)
         p = settle(p, "beta", "failure")
         self.assertIn("beta", p.ready_node_ids)
         with self.assertRaisesRegex(ValueError, "not eligible"):
@@ -679,8 +780,8 @@ class PersistenceTests(unittest.TestCase):
     def round_trip(self, f, progress):
         record = progress.to_record()
         loaded = json.loads(json.dumps(record, sort_keys=True))
-        work, graph, nodes, edges, assignments, limits = f.args()
-        restored = restore(work, graph, nodes[::-1], edges[::-1], assignments[::-1], limits, loaded)
+        work, definition, graph, nodes, edges, assignments, limits = f.args()
+        restored = restore(work, definition, graph, nodes[::-1], edges[::-1], assignments[::-1], limits, loaded)
         self.assertEqual(restored, progress)
         self.assertEqual(restored.to_record(), record)
         self.assertEqual(digest(restored.to_record()), digest(record))
