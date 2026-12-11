@@ -42,7 +42,37 @@ async def test_build_detects_usage_error_from_hc_status(tmp_path, fake_hc_cls):
     assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send_code", [0, 1])
+async def test_build_detects_limit_on_idle_pi_screen_without_a_result(tmp_path, fake_hc_cls, send_code):
+    hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"})
+    send = hc.send
+
+    async def limited(pane, *args, **kwargs):
+        await send(pane, *args, **kwargs)
+        hc.panes[pane]["status"] = {"app": "pi", "state": "idle"}
+        hc.screen = "You have hit your ChatGPT usage limit (plus plan). Try again in ~123 min."
+        return send_code, {"reason": "status"}
+
+    hc.send = limited
+    with pytest.raises(hc_client.ProviderLimitError):
+        await run_interactive_node("build_review", "build_review", "Review", tmp_path / "result.json",
+                                   workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
+                                   command=["fake-provider"], executor_ref="pi:gpt-6.2-sol:high", hc=hc)
+    pane, *_ = hc.launched[0]
+    assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
+
+
 @pytest.mark.parametrize("message,screen", [
+    ("Too many requests", "Error: 429 Too Many Requests"),
+    ("", "HTTP 429 Too Many Requests"),
+    ("", "⎿  Error: Too many requests"),
+    ("", "⎿ You've hit your session limit · resets 4pm"),
+    ("", "  ⎿  Output follows\n     rate limit reached"),
+    ("", "<tool_result>\nYou've hit your limit\n</tool_result>"),
+    ("", "<tool-output>\nYou have hit your ChatGPT usage limit\n</tool-output>"),
+    ("", "```text\nusage limit reached\n```"),
+    ("", "usage limit reachedness"),
     ("429", "429"),
     ("HTTP 429", "API Error: 429"),
     ("", "   429\n   430     rate_limit = 10"),
@@ -57,12 +87,16 @@ def test_limit_detector_ignores_bare_codes_and_source_output(message, screen):
 
 
 @pytest.mark.parametrize("message,screen", [
-    ("Too many requests", ""),
-    ("API Error: HTTP 429: rate limit exceeded", ""),
-    ("Quota exhausted.", ""),
-    ("", "some pane output\n⎿ You've hit your usage limit\n"),
-    ("", "Error: 429 Too Many Requests"),
-    ("", "HTTP 429 Too Many Requests"),
+    ("You have hit your ChatGPT usage limit (plus plan). Try again in ~123 min.", ""),
+    ("", "✗ You have hit your ChatGPT usage limit (enterprise plan). Try again in 2 hours."),
+    ("You have hit your ChatGPT usage limit", ""),
+    ("You've hit your limit", ""),
+    ("You've hit your session limit", ""),
+    ("", "You've hit your limit · resets 3pm (Asia/Seoul)"),
+    ("", "You've hit your session limit · resets 4pm"),
+    ("", "usage limit reached"),
+    ("API Error: rate limit reached. Retry later.", ""),
+    ("", "<tool_result>\nrate limit reached\n</tool_result>\nYou've hit your limit"),
 ])
 def test_limit_detector_accepts_explicit_provider_diagnostics(message, screen):
     assert hc_client._limit_status({"status": {"msg": message}}, screen)

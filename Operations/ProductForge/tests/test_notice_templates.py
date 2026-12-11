@@ -22,6 +22,7 @@ EVENTS = (
     + [(node, "end", "needs_spec") for node in BUILD_NODES if node != "checks"]
     + [("workflow", "end", status) for status in ("pass", "remaining_work", "needs_spec", "fail")]
 )
+WAIT_EVENTS = (("start", "predecessor"), ("start", "branch_busy"), ("end", "running"))
 
 
 def sample_notice(**changes) -> NotifyInput:
@@ -153,8 +154,19 @@ def test_every_tracked_template_has_an_event_sample() -> None:
              for node, phase, status in EVENTS}
     second = {selected_key(v2_notice(*event)) for event in V2_EVENTS}
     third = {selected_key(manager_notice(node, status)) for node, status in MANAGER_EVENTS}
-    assert templates == first | second | third | {"default"}
-    assert not first & second and not third & (first | second)
+    waiting = {selected_key(sample_notice(node="work_wait", phase=phase, status=status))
+               for phase, status in WAIT_EVENTS}
+    assert templates == first | second | third | waiting | {"default"}
+    assert not first & second and not third & (first | second) and not waiting & (first | second | third)
+
+
+@pytest.mark.parametrize("phase,status", WAIT_EVENTS)
+def test_work_wait_notice_is_unmuted_and_renders_without_fallback(phase, status, caplog):
+    notice = sample_notice(node="work_wait", task="pf.demo.b3", phase=phase, status=status, facts={})
+    assert not nt.is_muted(notice)
+    text = nt.render(notice)
+    assert text.startswith(("⏳" if phase == "start" else "▶️") + " pf.demo.b3")
+    assert "대기" in text and not caplog.records
 
 
 @pytest.mark.parametrize("node,status", MANAGER_EVENTS)
