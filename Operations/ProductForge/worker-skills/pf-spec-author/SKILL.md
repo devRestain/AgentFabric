@@ -8,8 +8,7 @@ Write plain, friendly Korean, keeping technical terms and proper nouns. Keep
 exact `## REQ-<n>: <제목>`, `- AC-<n>-<m>: <기준>` and `  - Verify: <검증 방법>`
 markers; respect the assigned band and never reuse retired IDs. Use relative
 links only within `spec/`; cite Q and ADR IDs in plain text (in L3/L4, never in
-L1/L2). Do not invent intent or edit owner/workflow records. Return genuine
-blockers as `needs_human` with a blocking question.
+L1/L2). Do not invent intent. Use `needs_human` for blocking questions.
 
 ## `outline` (`SpecOutlineWorkflow`)
 

@@ -22,6 +22,8 @@ def test_owner_assignment_is_registered() -> None:
         "build_light": ["antigravity:hydrogen:high"],
         "build_standard": ["antigravity:neon:medium", "pi:gpt-6.2-sol:high"],
         "build_complex": ["antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
+        "build_implement": ["antigravity:hydrogen:high", "antigravity:neon:medium", "pi:gpt-6.2-sol:high",
+                            "antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
         "build_manager": ["pi:gpt-6.2-sol:high"],
         "build_integrate": ["pi:gpt-6.2-sol:high"],
         "build_review": ["claude:sonnet-5.5:high", "claude:sonnet-5.5:xhigh"],
@@ -33,6 +35,7 @@ def test_owner_assignment_is_registered() -> None:
     assert "dialogue" not in reg.roles
     assert "spec_draft_detail" not in reg.roles and "spec_issue_finder" not in reg.roles
     assert not (reg.skills_root / "pf-dialogue").exists()
+    assert not (reg.skills_root / "pf-worker").exists()
     assert all("pf-dialogue" not in role.use and "pf-dialogue" not in role.deny for role in reg.roles.values())
     assert {name for name, role in reg.roles.items() if role.dispatch} == {
         "build_light", "build_standard", "build_complex"}
@@ -73,16 +76,15 @@ def test_argv_per_harness(tmp_path: Path) -> None:
 def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
     reg = ex.load_registry()
     brief = ex.render_brief(reg, "build_standard")
-    assert "## Skill `pf-worker`" not in brief and "## Skill `pf-build-implement`" in brief
+    assert "## Skill `pf-build-implement`" in brief
     assert "name: pf-build-implement" not in brief  # frontmatter stripped
     denied = brief.split("## Prohibited skills", 1)[1]
     for name in ("`branch-flow`", "`productforge-*`", "`herdr-core`", "`pf-build-review`", "`pf-spec-*`"):
         assert name in denied
     assert "pf-spec-author" not in ex.render_brief(reg, "build_light").split("## Prohibited")[0]
     author_brief = ex.render_brief(reg, "spec_draft_full")
-    assert author_brief.startswith("# ProductForge role `spec_draft_full`")
-    assert "## Skill `pf-worker`" in author_brief
-    assert "### ProductForge worker contract" in author_brief  # skill headings demoted under the role
+    assert "## Skill `pf-spec-author`" in author_brief
+    assert "### Specification authoring" in author_brief  # skill headings demoted under the role
     for token in ("outline", "detail", "fix", "REQ-<n>", "AC-<n>-<m>", "Verify:", "outline_proposals"):
         assert token in author_brief
     assert "pf-dialogue" not in author_brief
@@ -91,26 +93,37 @@ def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
 
 
 @pytest.mark.parametrize("role,soul,skills", [
-    ("build_light", "implementer", ("pf-build-implement",)),  # antigravity
+    ("spec_draft_full", None, ("pf-spec-author",)),
+    ("spec_feature_fixer", None, ("pf-spec-issues",)),
+    ("spec_issue_review", None, ("pf-spec-review",)),
+    ("spec_macro_review", None, ("pf-spec-macro-review",)),
+    ("build_light", "implementer", ("pf-build-implement",)),
     ("build_standard", "implementer", ("pf-build-implement",)),
     ("build_complex", "implementer", ("pf-build-implement",)),
-    ("build_manager", "manager", ()),  # pi
+    ("build_implement", "implementer", ("pf-build-implement",)),
+    ("build_manager", "manager", ()),
     ("build_integrate", "integrator", ("pf-build-implement",)),
-    ("build_review", "reviewer", ("pf-build-review",)),  # claude
+    ("build_review", "reviewer", ("pf-build-review",)),
     ("build_eval", "evaluator", ()),
+    ("build_review_light", None, ("pf-build-review",)),
+    ("build_review_complex", None, ("pf-build-review",)),
 ])
-def test_build_souls_precede_the_skill_brief_for_every_harness(tmp_path: Path, role, soul, skills) -> None:
+def test_worker_soul_precedes_the_skill_brief_for_every_role(tmp_path: Path, role, soul, skills) -> None:
     reg = ex.load_registry()
-    launch = ex.resolve(role, registry=reg, root=tmp_path)
-    assert reg.roles[role].use == skills
-    assert reg.roles[role].souls == ("souls/worker.md", f"souls/build-{soul}.md")
-    expected = [(reg.op_root / path).read_text(encoding="utf-8").rstrip("\n") for path in reg.roles[role].souls]
-    brief_path, brief, _ = launch.files[0]
-    assert brief.startswith("\n\n".join([*expected, f"# ProductForge role `{role}`"]))
-    if launch.harness == "antigravity":
-        assert brief.rstrip("\n") in launch.files[1][1]
-    else:
-        assert str(brief_path) in launch.argv
+    config = reg.roles[role]
+    assert config.use == skills and "pf-worker" not in config.deny
+    assert config.souls == ("souls/worker.md",) + ((f"souls/build-{soul}.md",) if soul else ())
+    expected = [(reg.op_root / path).read_text(encoding="utf-8").rstrip("\n") for path in config.souls]
+    for executor in config.executors:
+        launch = ex.resolve(role, executor_ref=executor.ref, registry=reg, root=tmp_path)
+        assert launch.executor == executor.ref
+        brief_path, brief, _ = launch.files[0]
+        assert brief.startswith("\n\n".join([*expected, f"# ProductForge role `{role}`"]))
+        assert brief.count(expected[0]) == 1 and "pf-worker" not in brief
+        if launch.harness == "antigravity":
+            assert brief.rstrip("\n") in launch.files[1][1]
+        else:
+            assert str(brief_path) in launch.argv
 
 
 def test_exact_review_executor_can_select_either_claude_effort(tmp_path: Path) -> None:
@@ -199,6 +212,10 @@ def test_new_model_and_harness_are_config_only(tmp_path: Path) -> None:
     (lambda r: r["roles"]["build_light"].update(souls="souls/worker.md"), "list of paths"),
     (lambda r: r["roles"]["build_light"].update(souls=["souls/missing.md"]), "missing souls/missing.md"),
     (lambda r: r["roles"]["build_light"].update(souls=["../AGENTS.md"]), "Operation-relative path"),
+    (lambda r: r["roles"]["spec_draft_full"].pop("souls"), "must appear exactly once, first"),
+    (lambda r: r["roles"]["build_implement"]["souls"].reverse(), "must appear exactly once, first"),
+    (lambda r: r["roles"]["spec_draft_full"]["souls"].append("souls/worker.md"), "must appear exactly once, first"),
+    (lambda r: r["roles"]["system1"].update(souls=["souls/worker.md"]), "API roles have no executors, skills or SOULs"),
     (lambda r: r["roles"]["build_light"]["skills"].update(use=["pf-missing"]), "missing worker-skills/pf-missing"),
     (lambda r: r["roles"]["build_light"]["skills"].update(deny=["pf-build-*"]), "both used and denied"),
     (lambda r: r["roles"]["build_light"]["skills"].update(deny=["@nogroup"]), "unknown group"),
@@ -220,8 +237,9 @@ def test_cli_check_reports_roles(capsys) -> None:
     code = ex.main(["check"])
     out = capsys.readouterr().out
     assert "build_standard: antigravity:neon:medium, pi:gpt-6.2-sol:high | use pf-build-implement" in out
-    assert "spec_draft_full: antigravity:neon:xhigh | use pf-worker, pf-spec-author" in out
-    assert "spec_macro_review: claude:opus-5.5:high | use pf-worker, pf-spec-macro-review" in out
+    assert "spec_draft_full: antigravity:neon:xhigh | use pf-spec-author" in out
+    assert "spec_macro_review: claude:opus-5.5:high | use pf-spec-macro-review" in out
+    assert "pf-worker" not in out
     assert "dialogue" not in out
     assert "system1: typesafe jev-1.14.0" in out
     assert code in (0, 1)  # 1 only reports drift of installed files on this host
@@ -242,7 +260,7 @@ def test_provider_slots_are_registered() -> None:
     assert "--no-context-files" in reg.harnesses["pi"].argv
     # the build roles are untouched by the spec role changes
     assert reg.roles["build_standard"].executors[0].ref == "antigravity:neon:medium"
-    assert reg.roles["spec_feature_fixer"].use == ("pf-worker", "pf-spec-issues")
+    assert reg.roles["spec_feature_fixer"].use == ("pf-spec-issues",)
     assert reg.roles["spec_draft_full"].executors[0].ref == "antigravity:neon:xhigh"
 
 
