@@ -140,19 +140,10 @@ describe the exact workflow and run. If still
 running after the wait child exits, read its error for diagnosis, remove the
 finished child and reattach to the same run. For an unsuccessful or unknown
 execution, retain history and pending evidence, report the observation and
-stop; do not start a substitute run. For a completed execution, collect once
-using the workflow's collector if it has one; otherwise, with `RESULT_FILE`
-set by the dispatch skill to the run's `results/temporal.json`:
-
-```sh
-"$TEMPORAL" workflow result --address 127.0.0.1:7233 --namespace productforge \
-  --workflow-id "$WF_ID" --run-id "$RUN_ID" --output json > "$RESULT_FILE.partial" \
-  && mv "$RESULT_FILE.partial" "$RESULT_FILE"
-```
-
-Use a retained result rather than recollecting on a duplicate note. Account
-for the CLI's JSON envelope and empty lists printed as `null`. Verify the
-actual records, SHAs and check evidence with the dispatch skill and reconcile
+stop; do not start a substitute run. For a completed WorkRun, use the collector
+in `productforge-spec` §5 or `productforge-build` §4. Use a retained result
+rather than recollecting on a duplicate note. Verify the actual records, SHAs
+and check evidence with the dispatch skill and reconcile
 which follow-ups already happened before acting. Remove only the finished
 wait pane you own (`hc rm "$WF_PANE"`) once results are retained. Re-derive
 mode and follow the workflow-specific collect and outcome steps.
