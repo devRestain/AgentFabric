@@ -14,7 +14,7 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 
 - Runtime (`OperationKit/src/operationkit`) and tests (`OperationKit/tests`)
   import only the Python 3.12+ standard library. Never import an Operation,
-  `Core/` or a third-party package, and never add `pytest` or any dependency
+  `Core/` code or a third-party package, and never add `pytest` or any dependency
   (`pyproject.toml` keeps `dependencies = []`; Hatchling is build metadata only).
 - Add no daemon, state store, lockfile, Docker image lifecycle or host dev
   dependency.
@@ -30,6 +30,9 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `notify` | subprocess execution, network calls, bot tokens, delivery state or retries |
 | `wiki` | domain specification, wiki sources, ownership of Operation diagrams |
 | `wiki_svg` | system/feature/workflow diagrams of a specific Operation |
+| `core` | importing `Core/` code, reading paths the caller did not pass, caching across adoptions |
+| `limits` | network calls, tokens, subprocesses, persistence or retries |
+| `work` | Temporal/LangGraph imports, I/O, admission or effect execution |
 
 - Operation-specific route, admission, effect, credential, tool-policy and
   profile-persistence logic stays in the owning Operation; Sites authoring,
@@ -72,7 +75,7 @@ make -C OperationKit test PYTHON=python3.12
 The target runs `unittest` with `PYTHONDONTWRITEBYTECODE=1` and
 `PYTHONPATH=OperationKit/src`; it needs no Docker. `TESTS` defaults to `tests`
 (`discover -v -s tests`); a narrowed `TESTS` is for iteration only — finish with
-the full run. Test files: `test_arch_graph`, `test_boundary`, `test_exops`,
+the full run. Test files: `test_arch_graph`, `test_boundary`, `test_core`, `test_exops`, `test_limits`, `test_work`,
 `test_hermes`, `test_interops`, `test_notify`, `test_sites`, `test_wiki`.
 
 Changing an export, framing or validation boundary (public names, frame
