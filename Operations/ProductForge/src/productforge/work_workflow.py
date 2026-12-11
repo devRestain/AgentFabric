@@ -580,8 +580,8 @@ class _Segment:
             self.reviews[iid] = result
             if success:
                 self.approved[iid] = {"implementation": self.implementations[iid], "review": result}
-        elif handler == "integrate" and "integration_head" in result:
-            self.run.head = result["integration_head"]
+        elif handler == "integrate":
+            self.run.head = result.get("integration_head", "")
         elif handler == "check":
             self.run.checks = result.get("checks", [])
         findings = result.get("findings", [])
@@ -684,8 +684,12 @@ class WorkRunWorkflow:
             workflow.logger.warning("Could not bind WorkRun", exc_info=True)
             await run.end_notice("failed", result["summary"])
             return result
+        # Existing histories may have waited without a queue ticket or notices.
+        queued = workflow.patched("build-branch-wait-v1")
         lock = {"target": admitted["target"], "owner": run.lock_owner}
-        lock_requested = False
+        if queued:
+            lock["admitted_at"] = admitted.get("admitted_at")
+        lock_requested = waiting = False
         try:
             predecessor_results = None if run.spec.get("after_work_ids") else []
             backoff = _ADMISSION_FIRST_DELAY
@@ -701,13 +705,19 @@ class WorkRunWorkflow:
                     acquisition = workflow.start_activity("work_branch_lock", lock, **_READ_WRITE)
                     if await asyncio.shield(acquisition):
                         break
-                    lock_requested = False
+                    lock_requested = queued  # an unsuccessful acquisition can leave a queue ticket
+                if queued and not waiting:
+                    waiting = True
+                    reason = "predecessor" if predecessor_results is None else "branch_busy"
+                    await run.notice("work_wait", phase="start", task=params.work_id, status=reason)
                 await workflow.sleep(backoff)
                 backoff = min(backoff * 2, _ADMISSION_MAX_DELAY)
             run.initial_head = run.head = await workflow.execute_activity("work_integration_head", {
                 "target": admitted["target"], "target_base": admitted["target_base"],
             }, **_READ_WRITE)
             await run.save_run("running")
+            if waiting:
+                await run.notice("work_wait", task=params.work_id)
             outcome, summary = await run.segments(predecessor_results)
         except _DirectorStop as error:
             outcome, summary = "return_to_director", str(error)

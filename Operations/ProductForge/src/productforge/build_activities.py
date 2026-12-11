@@ -201,6 +201,7 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
         done = directory / f"merge-{index}.done.json"
         conflict = directory / f"merge-{index}.conflicts.json"
         rejected = directory / f"merge-{index}.rejected.json"
+        output = directory / f"merge-{index}.output.json"
         message = f"build({project}): merge {task['task_id']} (segment {segment})"
         _heartbeat({"stage": "integrate", "index": index})
         if not intent.exists():
@@ -208,18 +209,20 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
         work_records.publish_json(intent, canonical({"pre_merge": head, "reviewed_head": exact}))
         files = json.loads(conflict.read_bytes()) if conflict.exists() else None
         conflicts += files is not None
-        async def rollback() -> None:
-            await asyncio.to_thread(branch_locks.rollback, target, lock_owner, head,
-                                    directory / f"merge-{index}.rollback-failed", root=root)
 
-        async def reject(payload: dict) -> dict:
-            work_records.publish_json(rejected, canonical({"result": payload}))
-            await rollback()
+        async def rollback(refusal: str | None = None) -> None:
+            commit = json.loads(output.read_bytes())["commit"] if output.exists() else None
+            await asyncio.to_thread(branch_locks.rollback, target, lock_owner, head, commit,
+                                    directory / f"merge-{index}.rollback.json", refusal=refusal, root=root)
+
+        async def reject(payload: dict, *, refusal: str | None = None) -> dict:
+            work_records.publish_json(rejected, canonical({"result": payload, "refusal": refusal}))
+            await rollback(refusal)
             return payload
 
         if rejected.exists():
             rejection = json.loads(rejected.read_bytes())
-            await rollback()
+            await rollback(rejection.get("refusal"))
             return rejection["result"]
         if done.exists():
             merged.append(json.loads(done.read_bytes()))
@@ -228,10 +231,14 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
 
         current, pending = await head_commit(integration), await merge_head(integration)
         if await current_branch(integration) != integration_branch or pending not in (None, exact):
-            return await reject(failure("Integration checkout no longer matches the recorded merge intent", files or []))
+            reason = "Integration checkout no longer matches the recorded merge intent"
+            return await reject(failure(reason, files or []), refusal=reason)
+        recorded = json.loads(output.read_bytes())["commit"] if output.exists() else None
+        if ((recorded is not None and current != recorded)
+                or (current != head and (pending or not await has_merge_parents(integration, current, head, exact)))):
+            reason = "Integration head moved outside the recorded merge intent"
+            return await reject(failure(reason, files or []), refusal=reason)
         if current != head:
-            if pending or not await has_merge_parents(integration, current, head, exact):
-                return await reject(failure("Integration head moved outside the recorded merge intent", files or []))
             new_head = current  # the merge committed before the Activity's receipt was saved
         else:
             if pending is None:
@@ -240,11 +247,16 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
                 merge = await merge_task_branch(integration, branch, message=message, expected_head=exact)
             except GitInputError as error:
                 if pending:
-                    await rollback()
-                if merged or pending:
+                    return await reject(failure(str(error), files or []))
+                if merged:
                     return failure(str(error), files or [])
                 raise
             new_head = merge["commit"]
+            if merge["merged"] and not merge["already_merged"]:
+                if not await has_merge_parents(integration, new_head, head, exact):
+                    reason = "Integration head moved outside the recorded merge intent"
+                    return await reject(failure(reason, files or []), refusal=reason)
+                work_records.publish_json(output, canonical({"commit": new_head}))
             if not merge["merged"] and files is None:
                 files = merge["conflicted_files"]
                 conflicts += 1
@@ -271,7 +283,10 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
                     project=project, hc=hc, slot=True, slot_root=root,
                 )
                 if response["resolved"] and not response["needs_spec"]:
-                    new_head = await assert_integration(target, response["commit"])
+                    commit = response["commit"]
+                    if await has_merge_parents(integration, commit, head, exact):
+                        work_records.publish_json(output, canonical({"commit": commit}))
+                    new_head = await assert_integration(target, commit)
                     await verify_merge_resolution(integration, new_head, head, exact, files)
                 else:
                     raise PaneOutputError("integrate", workflow_id, response["summary"])
@@ -284,6 +299,11 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
                     raise
                 return await reject(failure(response["summary"] if response and not response["resolved"] else str(error),
                                             files, response))
+        else:
+            try:
+                await assert_integration(target, new_head)
+            except ValueError as error:
+                return await reject(failure(str(error), []))
         head = new_head
         merged.append({"task_id": task["task_id"], "branch": branch, "reviewed_head": exact, "commit": head})
         work_records.publish_json(done, canonical(merged[-1]))
