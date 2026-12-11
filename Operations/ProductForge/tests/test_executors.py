@@ -22,6 +22,10 @@ def test_owner_assignment_is_registered() -> None:
         "build_light": ["antigravity:hydrogen:high"],
         "build_standard": ["antigravity:neon:medium", "pi:gpt-6.2-sol:high"],
         "build_complex": ["antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
+        "build_manager": ["pi:gpt-6.2-sol:high"],
+        "build_integrate": ["pi:gpt-6.2-sol:high"],
+        "build_review": ["claude:sonnet-5.5:high", "claude:sonnet-5.5:xhigh"],
+        "build_eval": ["claude:opus-5.5:high"],
         "build_review_light": ["claude:sonnet-5.5:high"],
         "build_review_complex": ["claude:opus-5.5:high"],
     }
@@ -69,20 +73,53 @@ def test_argv_per_harness(tmp_path: Path) -> None:
 def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
     reg = ex.load_registry()
     brief = ex.render_brief(reg, "build_standard")
-    assert brief.startswith("# ProductForge role `build_standard`")
-    assert "## Skill `pf-worker`" in brief and "## Skill `pf-build-implement`" in brief
-    assert "### ProductForge worker contract" in brief  # skill headings demoted under the role
-    assert "name: pf-worker" not in brief  # frontmatter stripped
+    assert "## Skill `pf-worker`" not in brief and "## Skill `pf-build-implement`" in brief
+    assert "name: pf-build-implement" not in brief  # frontmatter stripped
     denied = brief.split("## Prohibited skills", 1)[1]
     for name in ("`branch-flow`", "`productforge-*`", "`herdr-core`", "`pf-build-review`", "`pf-spec-*`"):
         assert name in denied
     assert "pf-spec-author" not in ex.render_brief(reg, "build_light").split("## Prohibited")[0]
     author_brief = ex.render_brief(reg, "spec_draft_full")
+    assert author_brief.startswith("# ProductForge role `spec_draft_full`")
+    assert "## Skill `pf-worker`" in author_brief
+    assert "### ProductForge worker contract" in author_brief  # skill headings demoted under the role
     for token in ("outline", "detail", "fix", "REQ-<n>", "AC-<n>-<m>", "Verify:", "outline_proposals"):
         assert token in author_brief
     assert "pf-dialogue" not in author_brief
     macro_brief = ex.render_brief(reg, "spec_macro_review")
     assert "level" in macro_brief and "feature" in macro_brief and "pf-dialogue" not in macro_brief
+
+
+@pytest.mark.parametrize("role,soul,skills", [
+    ("build_light", "implementer", ("pf-build-implement",)),  # antigravity
+    ("build_standard", "implementer", ("pf-build-implement",)),
+    ("build_complex", "implementer", ("pf-build-implement",)),
+    ("build_manager", "manager", ()),  # pi
+    ("build_integrate", "integrator", ("pf-build-implement",)),
+    ("build_review", "reviewer", ("pf-build-review",)),  # claude
+    ("build_eval", "evaluator", ()),
+])
+def test_build_souls_precede_the_skill_brief_for_every_harness(tmp_path: Path, role, soul, skills) -> None:
+    reg = ex.load_registry()
+    launch = ex.resolve(role, registry=reg, root=tmp_path)
+    assert reg.roles[role].use == skills
+    assert reg.roles[role].souls == ("souls/worker.md", f"souls/build-{soul}.md")
+    expected = [(reg.op_root / path).read_text(encoding="utf-8").rstrip("\n") for path in reg.roles[role].souls]
+    brief_path, brief, _ = launch.files[0]
+    assert brief.startswith("\n\n".join([*expected, f"# ProductForge role `{role}`"]))
+    if launch.harness == "antigravity":
+        assert brief.rstrip("\n") in launch.files[1][1]
+    else:
+        assert str(brief_path) in launch.argv
+
+
+def test_exact_review_executor_can_select_either_claude_effort(tmp_path: Path) -> None:
+    high = ex.resolve("build_review", "claude", root=tmp_path)
+    assert high.executor == "claude:sonnet-5.5:high"
+    xhigh = ex.resolve("build_review", executor_ref="claude:sonnet-5.5:xhigh", root=tmp_path)
+    assert xhigh.executor == "claude:sonnet-5.5:xhigh" and xhigh.argv[-2:] == ("--effort", "xhigh")
+    with pytest.raises(KeyError, match="no matching executor"):
+        ex.resolve("build_review", executor_ref="claude:opus-5.5:high", root=tmp_path)
 
 
 def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
@@ -129,6 +166,7 @@ def _copy_registry(tmp_path: Path) -> tuple[Path, dict]:
     op = tmp_path / "op"
     shutil.copytree(operation_root() / "config", op / "config")
     shutil.copytree(operation_root() / "worker-skills", op / "worker-skills")
+    shutil.copytree(operation_root() / "souls", op / "souls")
     return op, json.loads((op / "config/executors.json").read_text())
 
 
@@ -157,6 +195,10 @@ def test_new_model_and_harness_are_config_only(tmp_path: Path) -> None:
     (lambda r: r["roles"]["build_light"].update(executors=["nocli:neon:high"]), "unknown harness"),
     (lambda r: r["roles"]["build_light"].update(executors=["antigravity:argon:high"]), "no model alias"),
     (lambda r: r["roles"]["build_light"].update(executors=["antigravity:neon:max"]), "no effort"),
+    (lambda r: r["roles"]["build_review"]["executors"].append("claude:sonnet-5.5:high"), "duplicate executor"),
+    (lambda r: r["roles"]["build_light"].update(souls="souls/worker.md"), "list of paths"),
+    (lambda r: r["roles"]["build_light"].update(souls=["souls/missing.md"]), "missing souls/missing.md"),
+    (lambda r: r["roles"]["build_light"].update(souls=["../AGENTS.md"]), "Operation-relative path"),
     (lambda r: r["roles"]["build_light"]["skills"].update(use=["pf-missing"]), "missing worker-skills/pf-missing"),
     (lambda r: r["roles"]["build_light"]["skills"].update(deny=["pf-build-*"]), "both used and denied"),
     (lambda r: r["roles"]["build_light"]["skills"].update(deny=["@nogroup"]), "unknown group"),
@@ -177,7 +219,7 @@ def test_invalid_registries_are_refused(tmp_path: Path, mutate, message: str) ->
 def test_cli_check_reports_roles(capsys) -> None:
     code = ex.main(["check"])
     out = capsys.readouterr().out
-    assert "build_standard: antigravity:neon:medium, pi:gpt-6.2-sol:high | use pf-worker, pf-build-implement" in out
+    assert "build_standard: antigravity:neon:medium, pi:gpt-6.2-sol:high | use pf-build-implement" in out
     assert "spec_draft_full: antigravity:neon:xhigh | use pf-worker, pf-spec-author" in out
     assert "spec_macro_review: claude:opus-5.5:high | use pf-worker, pf-spec-macro-review" in out
     assert "dialogue" not in out
