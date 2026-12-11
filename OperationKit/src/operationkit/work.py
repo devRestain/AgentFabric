@@ -10,6 +10,7 @@ from collections import Counter, deque
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cache
 from itertools import combinations
 import re
@@ -18,8 +19,8 @@ from typing import Any, Literal
 
 from .canonical import canonical, digest
 
-__all__ = ["validate_draft", "admit_draft", "after_state", "validate_graph", "graph_digest",
-           "Progress", "start", "dispatch", "advance", "restore"]
+__all__ = ["validate_draft", "admit_draft", "admission_receipt", "verify_admission", "after_state",
+           "validate_graph", "graph_digest", "Progress", "start", "dispatch", "advance", "restore"]
 
 _Record = Mapping[str, Any]
 _Scope = tuple[tuple[str, frozenset[str]], ...]  # (split node ID, branch edges reaching this node)
@@ -151,8 +152,76 @@ def admit_draft(draft: _Record, *, work_id: str, work_spec_revision: int, owner_
     if errors:
         raise ValueError("invalid WorkSpec admission: " + "; ".join(errors))
     spec = dict(deepcopy(dict(draft)), **identities, work_spec_revision=work_spec_revision, **pins)
-    spec["spec_digest"] = "sha256:" + digest(spec)
+    spec["spec_digest"] = _spec_digest(spec)
     return spec
+
+
+def _spec_digest(work_spec: _Record) -> str:
+    return "sha256:" + digest({key: value for key, value in work_spec.items() if key != "spec_digest"})
+
+
+_RECEIPT_IDENTITIES = (("receipt_id", "admission_receipt_id"), ("work_id", "work_id"),
+                       ("work_spec_revision", "work_spec_revision"), ("owner_operation_id", "owner_operation_id"))
+
+
+def admission_receipt(work_spec: _Record, *, draft: _Record, resolution: _Record,
+                      admitted_at: datetime, actor: str) -> dict[str, Any]:
+    """Record an Operation's admission and snapshot its resolution; do not grant admission."""
+    if not isinstance(draft, Mapping) or not isinstance(resolution, Mapping):
+        raise ValueError("draft and resolution must be JSON objects")
+    if not isinstance(admitted_at, datetime) or admitted_at.utcoffset() is None:
+        raise ValueError("admitted_at must be a timezone-aware datetime")
+    if not isinstance(actor, str) or not actor.strip():
+        raise ValueError("actor must be a nonempty string")
+    resolved = deepcopy(dict(resolution))
+    return {
+        **{field: work_spec[key] for field, key in _RECEIPT_IDENTITIES},
+        "spec_digest": work_spec["spec_digest"],
+        "draft_digest": "sha256:" + digest(dict(draft)),
+        "resolution": resolved,
+        "resolution_digest": "sha256:" + digest(resolved),
+        "actor": actor,
+        "admitted_at": admitted_at.astimezone(UTC).isoformat(),
+    }
+
+
+def verify_admission(work_spec: _Record, receipt: _Record) -> list[str]:
+    """Check local identity and digest consistency, not authorization or authenticity.
+
+    The draft digest's format can be checked here; verifying it against the
+    original submission requires the Operation's draft.
+    """
+    if not isinstance(work_spec, Mapping) or not isinstance(receipt, Mapping):
+        return ["WorkSpec and receipt must be objects"]
+    errors = []
+    for field, key in _RECEIPT_IDENTITIES:
+        expected, actual = work_spec.get(key), receipt.get(field)
+        valid = _integer(expected, 2147483647) if key == "work_spec_revision" else _identifier(expected)
+        if not valid or type(expected) is not type(actual) or actual != expected:
+            errors.append(f"receipt {field} does not match WorkSpec {key}")
+    try:
+        spec_digest = _spec_digest(work_spec)
+    except (TypeError, ValueError, RecursionError):
+        errors.append("WorkSpec must be canonicalizable JSON")
+    else:
+        if work_spec.get("spec_digest") != spec_digest:
+            errors.append("WorkSpec spec_digest does not match its payload")
+        if receipt.get("spec_digest") != spec_digest:
+            errors.append("receipt spec_digest does not match WorkSpec payload")
+    draft_digest = receipt.get("draft_digest")
+    if not isinstance(draft_digest, str) or _SHA256.fullmatch(draft_digest) is None:
+        errors.append("receipt draft_digest must be a SHA-256 pin")
+    resolution = receipt.get("resolution")
+    try:
+        if not isinstance(resolution, Mapping):
+            raise TypeError
+        resolution_digest = "sha256:" + digest(dict(resolution))
+    except (TypeError, ValueError, RecursionError):
+        errors.append("receipt resolution must be a canonicalizable JSON object")
+    else:
+        if receipt.get("resolution_digest") != resolution_digest:
+            errors.append("receipt resolution_digest does not match its resolution")
+    return errors
 
 
 def after_state(work_spec: _Record, predecessor_states: Mapping[str, str]) -> Literal["wait", "ready", "return_to_director"]:

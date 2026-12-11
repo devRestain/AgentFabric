@@ -36,6 +36,7 @@
 - Changing the Core contract layer follows `contract-change` (profile bump and freeze); tools, templates and guidance change without a release, and Operations change only when they adopt a new profile major.
 - Run Operation-specific suites (for example `make -C Operations/KnowledgeOS test`) when touching that Operation; report unrun checks explicitly.
 - Keep README files as Korean human orientation and AGENTS files as concise English instructions: AGENTS hold definitions, ownership and invariants; step-by-step procedures live in skills.
+- Give every document, SOUL, skill and configuration file one responsibility: codify only what it alone owns, and point to the owning file instead of restating its content (rosters, limits, tables, procedures, commands). Each component's AGENTS names which file owns what.
 
 ## Skills
 
