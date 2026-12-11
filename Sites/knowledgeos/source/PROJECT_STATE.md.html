@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../index.html">AgentFabric</a> › <a href="../index.html">KnowledgeOS</a> › <a href="../wiki/index.html">위키</a></nav>
 <h1>PROJECT_STATE.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>a423f79c33a317d12f19911959dbb8d06373a3983d3bbc5fe56d6c6afa854348</code></p><pre><code>/state version=1
+<p>SHA-256 <code>6718b3b470d2026992a7e9f8e962484e597e6517a209e3f7e10e4d59bf64e4f8</code></p><pre><code>/state version=1
 /project id=knowledgeos
 /status value=complete
 /checkpoint revision=cd71ad1b885aaa30ea503ee2f4786e91a0a08f20 dirty=true updated=2026-12-02T12:11:25Z
@@ -396,6 +396,7 @@
 /evidence id=E_ISSUE11_EXTERNAL_SERVICES class=external_service result=not_run source=&quot;src/knowledgeos/hermes.py;src/knowledgeos/semantic.py;src/knowledgeos/capabilities/c8_notify.py&quot; observed=&quot;Leave real Hermes model providers Ollama Discord and HermesTrace calls unrun&quot;
 /evidence id=E_ISSUE11_DEVICES class=device result=not_run source=&quot;thin-client/main.js;config/obsidian-mobile/profile&quot; observed=&quot;Leave actual Mac Obsidian and physical iPhone device verification unrun while preserving existing blocked mobile acceptance and handoff&quot;
 /goal phase=history id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK state=complete action=&quot;Align the Host Temporal Docker VM clock with the host before each Work after a host suspend and apply it on the operating Mac&quot;
+/goal phase=history id=KNOWLEDGEOS_CORE_100_ADOPTION state=complete action=&quot;Adopt Core 1.0.0 profile ranges route C9 experience to the planned LemnosIsland receiver and retire Sites wiki duties without live activation&quot;
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.SOURCE state=pass action=&quot;Verify Host sync-clock and Owner pre-Work alignment through isolated Host and Operation tests with an exact SUR-11 trace&quot; evidence=E_ISSUE14_TESTS
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.LIVE_STEP state=pass action=&quot;Reconcile the installed Temporal recipe and step a lagging operating VM clock back to the host&quot; evidence=E_ISSUE14_LIVE_STEP
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.OWNER_ALIGNMENT state=pass action=&quot;Restart the operating Owner and observe its first Work align the VM clock before starting&quot; evidence=E_ISSUE14_OWNER_ALIGNMENT
@@ -406,4 +407,14 @@
 /evidence id=E_ISSUE14_OWNER_ALIGNMENT class=runtime result=pass source=&quot;../../Runtimes/knowledgeos-runtime/logs/owner.err.log;src/knowledgeos/host_temporal.py&quot; observed=&quot;Restart the LaunchAgent Owner at revision cf74dd5 to healthy and observe the first scheduled Work run sync-clock reporting the VM within 0.122 seconds before it started&quot;
 /evidence id=E_ISSUE14_OVERNIGHT class=runtime result=pass source=&quot;../../Runtimes/knowledgeos-runtime/logs/owner.err.log;../../States/Operations/knowledgeos/works;temporal-workflow-history-72h-retention;pmset-power-log&quot; observed=&quot;Observe 39 scheduled Works from the 2026-11-30 Owner restart to 2026-12-01 0941 KST across 61 host sleeps with at most 1.0 second host to Temporal skew at Work start 19 alignments including steps of 604.6 and 1936.5 seconds no new unknown and one timeout from a real host sleep during a classifier step that settled failed with nothing written and a 2026-12-02 rerun reproducing all 39 rows identically&quot;
 /scope id=S_ISSUE14_EXCLUDED state=out action=&quot;Exclude reconciliation of the existing 21 unknown records Activity heartbeat and battery DarkWake job deferral from issue 14&quot;
+/accept id=KNOWLEDGEOS_CORE_100_ADOPTION.RANGES state=pass action=&quot;Declare kernel work experience producer exops gateway health notify and interop envelope sender compact-http receiver ranges and fail closed on an unsatisfied live profile&quot; evidence=E_CORE_100_SEED_CHECK
+/accept id=KNOWLEDGEOS_CORE_100_ADOPTION.SUITE state=pass action=&quot;Pass the full container suite and capability trace with the live Core 1.0.0 profile pins&quot; evidence=E_CORE_100_CONTAINER_TESTS
+/accept id=KNOWLEDGEOS_CORE_100_ADOPTION.RECEIVER state=pass action=&quot;Address C9 experience delivery to lemnosisland with renamed private receiver settings and no HermesTrace alias&quot; evidence=E_CORE_100_CONTAINER_TESTS
+/accept id=KNOWLEDGEOS_CORE_100_ADOPTION.LIVE state=not_run action=&quot;Freeze any queued 0.25.0 experience candidates refresh the Runtime and rename owner.json C9 settings on the operating Mac&quot; evidence=E_CORE_100_LIVE
+/evidence id=E_CORE_100_SEED_CHECK class=static result=pass source=config/core-adoption.json observed=&quot;Pass python3 Core/tools/seed.py check KnowledgeOS against Core 1.0.0 profiles&quot;
+/evidence id=E_CORE_100_CONTAINER_TESTS class=runtime result=pass source=unretained observed=&quot;Pass the container suite with 393 passed 4 skipped for unmounted Vault fixtures and trace check 91 of 91 after the range and receiver change&quot;
+/evidence id=E_CORE_100_LIVE class=deployment result=not_run source=none observed=&quot;Leave the operating Mac Runtime owner.json and experience queue unchanged until owner approval&quot;
+/decision id=D_CORE_100_RANGES state=accepted action=&quot;Read record pins from the live Core and adoption ranges instead of exact pins and keep the experience profile version in the local queue entry outside the candidate payload&quot; source=user_request
+/decision id=D_CORE_100_NO_025_COMPAT state=accepted action=&quot;Refuse queued candidates and records without a Core 1.0.0 experience profile version and preserve existing queue entries as a frozen copy for later restructured tests&quot; source=user_request
+/decision id=D_SITES_FROZEN state=accepted action=&quot;Stop maintaining the Sites wiki and keep Sites/knowledgeos as frozen legacy material regenerated only with owner approval&quot; source=user_request
 /handoff state=ready action=&quot;Decide with the owner whether deferred issue 12 heartbeat and battery DarkWake job deferral remain needed given real mid-step sleeps now settle failed with nothing written and keep Owner restarts and live State changes behind owner approval&quot;</code></pre></main></body></html>

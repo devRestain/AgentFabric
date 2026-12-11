@@ -4,11 +4,9 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../index.html">AgentFabric</a> › <a href="../../index.html">KnowledgeOS</a> › <a href="../../wiki/index.html">위키</a></nav>
 <h1>docs/CAPABILITIES.md</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>30688cf62e7906416ec048e0d7ae26c4ba27f828b529b8632a0ba90967485eaf</code></p><pre><code><span id="knowledgeos-capabilities"></span># KnowledgeOS capabilities
+<p>SHA-256 <code>a5cb7488dfee29b0e65c91b53b98c03c9af1d62e58df8f9ede9ed5f771b962fc</code></p><pre><code><span id="knowledgeos-capabilities"></span># KnowledgeOS capabilities
 
 This is the user-designated top-level behavior and acceptance specification. [USER_FEATURE_SPEC.md](../USER_FEATURE_SPEC.md) supplies intent, and the [Blueprint](../OBSIDIAN_VAULT_BLUEPRINT.md) supplies system constraints, surfaces, execution organization, data model and effect rules; they supplement this contract without weakening its acceptance coverage or changing Core contracts or schemas. Conflicts are corrected together under Blueprint §0. Every acceptance example is an executable test through a public interface. Model steps use scripted role responses, except in the real-environment smokes.
-
-The mandatory beginner-readable technical wiki is owned by KnowledgeOS and authored only in `Sites/knowledgeos/_source/`, with generated presentation at `/knowledgeos/wiki/`. Its purpose-to-code explanations and generated acceptance/state references supplement this specification without replacing it or creating a second state ledger. Sites publishes only explicit source/document copies through ExOps; optional usage/status/console surfaces do not become universal Operation requirements.
 
 <span id="obsidian-customization"></span>## Obsidian customization
 
@@ -368,8 +366,8 @@ Acceptance:
   - User rejection of results it rated satisfied, for the EvalOfficer.
   - Successful admissions and clarification failures, for the Director.
 - **Team level**: TeamReview (C4, ENH-7) records teammate performance and proposals in TeamReview, role feedback and the console. Each proposal also creates a local `ExperienceSourceEvent` with `category=routine_progress` and `evaluation_state=not_evaluated` for the proposal, regardless of the Work&#x27;s assessment.
-- **Local-only proposals**: ordinary TeamReview proposals do not create an `ExperienceCandidate` or outbox item and are not sent to HermesTrace. Local observations are bounded and expire under C9 retention; they are not a permanent promotion queue.
-- **Fabric level**: actual eligible events create an `ExperienceSourceEvent` and an `ExperienceCandidate` for delivery to HermesTrace through InterOps. The Owner uses the existing Core categories and the event&#x27;s evidence, not the presence of a suggestion or a successful Work, to establish eligibility. Signals include:
+- **Local-only proposals**: ordinary TeamReview proposals do not create an `ExperienceCandidate` or outbox item and are not sent to LemnosIsland. Local observations are bounded and expire under C9 retention; they are not a permanent promotion queue.
+- **Fabric level**: for an eligible event, the Owner commits an `ExperienceSourceEvent` before extracting an `ExperienceCandidate` for delivery as an InterOps envelope to the planned receiver, LemnosIsland (`lemnosisland`). The Owner uses the Core categories and the event&#x27;s evidence, not the presence of a suggestion or a successful Work, to establish eligibility. Signals include:
   - A Work that ended unmet, failed or unknown.
   - A proposal that was rejected or partially applied.
   - An undo.
@@ -377,14 +375,15 @@ Acceptance:
   - A privacy refusal.
   These signals must evidence the applicable Core category: `failure`, `timeout`, `crash_recovery`, `cancellation`, `human_correction`, `policy_denial` or `verified_unusual_success`. An unknown outcome alone is not proof of failure, and an unevaluated proposal is not a verified success.
 - **Later events**: a real user correction or other eligible event creates its own evidenced event and Candidate. It does not automatically promote an earlier proposal; no future promotion or export of that proposal is promised.
-- **Payloads and retention**: SourceEvents and Candidates carry references, categories and digests, never note text. Local observations and the outbox are bounded. If HermesTrace is unavailable, eligible candidates wait and expire under Core retention without blocking KnowledgeOS. Neither local observations nor Candidates widen source-note disclosure policy.
-- **Adoption** of a HermesTrace-promoted capability is an explicit, pinned change to KnowledgeOS configuration; Core contracts and schemas remain unchanged.
+- **Payloads and retention**: SourceEvents and Candidates carry references, categories and digests, never note text. Local observations and the outbox are bounded. If LemnosIsland is unavailable, eligible candidates wait and expire under Core retention without blocking KnowledgeOS. Neither local observations nor Candidates widen source-note disclosure policy.
+- **Receiver binding**: in private `owner.json` under `settings.C9`, set `lemnosisland_socket` and `lemnosisland_credential_file` to absolute paths when the receiver is available. `lemnosisland_timeout_seconds` defaults to 5 seconds. Leave both paths unset for an unconfigured receiver.
+- **Adoption**: delivery is not promotion or adoption. LemnosIsland owns Experience admission, review and promotion. Adopting a promoted capability remains an explicit change to KnowledgeOS configuration that pins the capability&#x27;s version and digest, not a change to Core contracts or schemas.
 
 Acceptance:
 
 - **LRN-1** Given a rejected curation proposal, then the next `classifier` invocation&#x27;s `feedback` includes it, and an Experience candidate exists without note text.
 - **LRN-2** Given a `classifier` skill update, then other role profiles&#x27; skills are unchanged.
-- **LRN-3** Given HermesTrace is unreachable, then user capabilities are unaffected and the candidate stays pending.
+- **LRN-3** Given LemnosIsland is unreachable, then user capabilities are unaffected and the candidate stays pending.
 
 <span id="c10-gateway"></span>## C10 Gateway
 

@@ -4,7 +4,7 @@
 <a class="skip" href="#content">본문으로</a><main id="content" class="source-document">
 <nav aria-label="위치"><a href="../../../../index.html">AgentFabric</a> › <a href="../../../index.html">KnowledgeOS</a> › <a href="../../../wiki/index.html">위키</a></nav>
 <h1>src/knowledgeos/learning.py</h1><p>이 파일만 명시적으로 선별한 공개 근거 사본입니다. 아래 경로와 링크 문법은 원문 텍스트이며 다른 파일을 자동 공개하지 않습니다.</p>
-<p>SHA-256 <code>e300e87fa65fa443fe2607add24dabaed8a2d8b427a002474786a83f059977d4</code></p><pre><code>&quot;&quot;&quot;C9 Learning and Experience (Blueprint §4.5; CAPABILITIES C9).
+<p>SHA-256 <code>c68382a5a03d61c002cf4c4e7168e2cb81d498062ef2eccffbe50d2e3712bdcb</code></p><pre><code>&quot;&quot;&quot;C9 Learning and Experience (Blueprint §4.5; CAPABILITIES C9).
 
 Role level: ``record_feedback`` appends rows to the State stream ``feedback``; each role&#x27;s
 ``feedback`` tool shows the rows for that role (``Engine._feedback``). Rows never hold
@@ -30,9 +30,10 @@ import threading
 from datetime import timedelta
 from typing import Any
 
-from . import interops
 from operationkit.canonical import canonical, digest, sha256
 
+from . import interops
+from .core_records import pins
 from .util import iso, parse_iso
 
 log = logging.getLogger(&quot;knowledgeos.learning&quot;)
@@ -244,11 +245,8 @@ def signal(
 
 def _extract(owner, candidate_id: str) -&gt; None:
     &quot;&quot;&quot;Build the Core candidate and outbox entry from the committed source event.&quot;&quot;&quot;
-    from .core_records import pins
-
-    pin = pins(owner.config.root)
+    pin = pins(owner.config.root, profile=&quot;experience&quot;)
     retention = timedelta(days=float(owner.setting(CAPABILITY, &quot;retention_days&quot;, 30)))
-    recipient = owner.setting(CAPABILITY, &quot;recipient_operation_id&quot;, &quot;hermestrace&quot;)
 
     def change(entry: dict[str, Any]) -&gt; None:
         if entry[&quot;delivery&quot;] == &quot;local_only&quot; or entry[&quot;candidate&quot;] is not None:
@@ -289,6 +287,8 @@ def _extract(owner, candidate_id: str) -&gt; None:
             {name: value for name, value in candidate.items() if name not in (&quot;candidate_id&quot;, &quot;idempotency_key&quot;)}
         )
         expires = iso(parse_iso(entry[&quot;created_at&quot;]) + retention)
+        # The Core candidate has no schema_version field; keep the profile pin in local State.
+        entry[&quot;experience_profile_version&quot;] = pin[&quot;schema_version&quot;]
         entry[&quot;candidate&quot;] = candidate
         entry[&quot;outbox&quot;] = {
             &quot;attempt_count&quot;: 0,
@@ -302,7 +302,7 @@ def _extract(owner, candidate_id: str) -&gt; None:
             &quot;owner_operation_id&quot;: event[&quot;owner_operation_id&quot;],
             &quot;payload_digest&quot;: &quot;sha256:&quot; + sha256(canonical(candidate)),
             &quot;priority&quot;: 3,
-            &quot;recipient_operation_id&quot;: recipient,
+            &quot;recipient_operation_id&quot;: interops.EXPERIENCE_RECEIVER,
             &quot;retention_until&quot;: expires,
         }
 
@@ -334,7 +334,7 @@ def _evict(owner) -&gt; None:
         _remove(owner, KIND, entry[&quot;experience_id&quot;])
 
 
-# ---------------------------------------------------------------- delivery to HermesTrace
+# ---------------------------------------------------------------- delivery to LemnosIsland
 
 
 def _set_delivery(owner, candidate_id: str, delivery: str, entry: dict | None = None, **outbox: Any) -&gt; None:
@@ -374,12 +374,11 @@ def _send(owner, entry: dict[str, Any]) -&gt; str:
         entry = owner.store.get(KIND, candidate_id)
         if entry is None:
             return &quot;pending&quot;
-        if entry[&quot;interops&quot;] is None:
-            prepared = interops.prepare(owner, entry)
-            owner.store.update(KIND, candidate_id, lambda record: record.update(interops=prepared))
-            entry[&quot;interops&quot;] = prepared
         if entry[&quot;delivery&quot;] == &quot;pending&quot;:
-            _set_delivery(owner, candidate_id, &quot;delivering&quot;)
+            # Pending means no admission was sent. Revalidate against live Core and pin
+            # this attempt before dispatch; delivering and unknown keep their original digest.
+            entry[&quot;interops&quot;] = interops.prepare(owner, entry)
+            _set_delivery(owner, candidate_id, &quot;delivering&quot;, {&quot;interops&quot;: entry[&quot;interops&quot;]})
     # The initial snapshot remains pending so the helper may admit once. Stored delivering
     # and recovered unknown snapshots are query-only; neither can replay admission.
     result = interops.deliver(owner, entry)
