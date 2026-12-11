@@ -1,45 +1,15 @@
 ---
 name: spec-git
-description: Manage ProductForge's separate Vaults/Specs repository through persistent project branches, blacksmith-committed records, workflow-owned feature worktrees, a draft project-to-main PR from the first outline that is marked ready only on convergence, the _contract policy branch, and synchronization after an owner merge. Use for specifications Git work in Vaults/Specs instead of AgentFabric branch-flow; never for target implementation repositories.
+description: Operate Git and PRs in Vaults/Specs: project and contract checkouts, record commits, publication, exact-commit approval observation and post-merge sync.
 ---
 
 # Spec Git
 
 `Vaults/Specs/AGENTS.md` owns repository policy; ProductForge `SPEC.md` sections
 4, 6 and 7 own layout, readiness and target boundaries. This skill supplies the
-procedure. It does not implement workflows or install GitHub protections.
-blacksmith coordinates; registered workflows and assigned writers author specs.
-
-## Model
-
-```text
-AgentFabric/Vaults/Specs/                separate Git repository
-main                                   owner merges after human approval, merge commit
-├─ atlas                               persistent project branch; draft PR → main
-│  ├─ wt/atlas/search-c1               workflow-owned feature branch (feature, cycle)
-│  └─ wt/atlas/search-c2
-├─ beacon                              independent project, also PR → main
-└─ _contract                           repository policy; its own PR → main
-
-AgentFabric/Tmp/worktrees/Vaults/Specs/
-├─ atlas/                              project integration checkout
-└─ wt/atlas/search-c1/                 workflow-owned feature worktree
-```
-
-There is no integration stream between a project and `main`. Project IDs match
-`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; `main`, `wt` and `_contract` are reserved.
-Never use a branch that is another branch's path prefix. Project branches
-persist. A branch already held by another worktree means another orchestrator
-owns it: stop and report.
-
-| Writer | Writes and commits |
-|---|---|
-| blacksmith | owner records: `brief.md`, `directions/D-<n>.md`, answers in `questions/Q-<n>.md`, `decisions/ADR-<n>.md`; the regenerated `STATUS.md` |
-| `SpecOutlineWorkflow`, `SpecCycleWorkflow` and children | `spec/**`, feature branches and worktrees, merges of exact verified commits, `cycles/C-<n>.md`, workflow questions, direction status, STATUS |
-
-`levels/`, `steering/` and `changes/` are history; add nothing to them.
-
-Run from the primary AgentFabric root, not a linked monorepo worktree:
+Git procedure for Specs, not target repositories. Use the primary AgentFabric
+root and venv per ProductForge `AGENTS.md`. Respect branch path prefixes and
+stop if the requested branch is held by another checkout.
 
 ```sh
 R=$PWD
@@ -85,8 +55,8 @@ may continue from existing `main` without claiming synchronization; stop
 before push/PR until the owner configures it. Never guess `origin`, set an
 upstream, create a remote branch or install rulesets.
 
-When the remote exists, verify its URL identifies the intended Specs repo,
-set `REPO` from that identity, and run:
+When the remote exists, verify its URL identifies the intended Specs repo
+(`devRestain/SpecHub`). Set `REPO` from that verified identity and run:
 
 ```sh
 git -C "$SPECS" remote get-url "$REMOTE"
@@ -129,52 +99,51 @@ git -C "$SPECS" -C "$PW" merge --ff-only main \
   || git -C "$SPECS" -C "$PW" merge --no-edit main
 ```
 
-blacksmith never resolves spec text: on conflict, keep the checkout as is,
-list `diff --name-only --diff-filter=U --` and assign the resolution to a
-writer pane in that checkout, or ask the owner. Never merge another project
-branch. Repeated old conflicts suggest a squash/rebase merge; report them.
+On conflict, keep the checkout as is, list `diff --name-only --diff-filter=U --`,
+and report it to the owner for resolution through an authorized path; do not
+edit spec text or open an ad hoc writer pane. Repeated old conflicts suggest a
+squash/rebase merge; report them.
 
 ## 2. Commit blacksmith records
 
-Only while no workflow is running on the project. Write the owner record, then
-validate it, regenerate STATUS and commit explicit paths:
+At the workflow boundary, validate the records written by the calling skill.
+Inspect changed and staged paths before committing, substituting the exact
+record paths for the example below. Any other changed path stops the commit.
+Regenerate STATUS from the resulting commit, with the observed PR facts:
 
 ```sh
 "$PY" -m productforge.specs check "$PW/$PROJECT"
-"$PY" -m productforge.status render --specs "$PW" --project "$PROJECT" \
-  --source-commit "$(git -C "$SPECS" -C "$PW" rev-parse HEAD)" \
-  --observed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --write
 git -C "$SPECS" -C "$PW" status --short
-git -C "$SPECS" -C "$PW" add -- "$PROJECT/directions/D-4.md" "$PROJECT/STATUS.md"
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/directions/D-4.md"
 git -C "$SPECS" -C "$PW" diff --cached --stat
 git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): <subject>" \
   -m "- what changed and why"
+"$PY" -m productforge.status render --specs "$PW" --project "$PROJECT" \
+  --source-commit "$(git -C "$SPECS" -C "$PW" rev-parse HEAD)" \
+  --observed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --pr-state "$PR_STATE" --pr-draft "$PR_DRAFT" --pr-approved "$PR_APPROVED" \
+  [--pr-url "$PR_URL"] --write
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/STATUS.md"
+git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
+  -m "- update after owner records"
 test -z "$(git -C "$SPECS" -C "$PW" status --porcelain)"
 ```
 
-Add the observed PR flags (`--pr-url`, `--pr-state`, `--pr-draft`,
-`--pr-approved`) to `render` when a PR exists. Name each record file actually
-written. Any other changed path stops the commit: it is not blacksmith's.
-Records and STATUS lie outside `spec/`, so they do not change the reviewed
-`spec/` digest. Read-only turns write and commit nothing.
+Supply `--pr-url` only if a PR exists. Read-only turns commit nothing.
 
 ## Workflow-owned Git
 
-Workflow Activities create, commit and merge feature branches
-`wt/<project>/<fid>-c<n>` and their worktrees at
-`Tmp/worktrees/Vaults/Specs/wt/<project>/<fid>-c<n>`. Only the exact passing
-`verified_commit` is merged, never a moved tip. blacksmith only reads these
-branches and worktrees. Never delete, reset, rebase, commit in or merge a branch or worktree that
+See `SPEC.md` §§5 and 7 for feature branch/worktree ownership. Do not delete,
+reset, rebase, commit in or merge a branch or worktree that
 a cycle record references, whether or not it was merged, or one belonging to a
 running, failed or unknown execution. A dirty checkout or unfinished merge
 after a workflow is evidence: report it, do not abort or clean it by hand.
 
 ## 3. Push and open or update the draft PR
 
-The draft PR opens at the first Outline. After **every** outline round and
-cycle, whatever its outcome, publish the committed project branch; a draft
-needs no readiness pass. Require `$PW` clean, the configured upstream and
-existing remote branch of step 1, and no running workflow.
+Publish when called by the workflow-specific skill under `SPEC.md` §7.
+Require `$PW` clean, the configured upstream and existing remote branch of
+step 1, and no running workflow.
 
 ```sh
 git -C "$SPECS" fetch --prune "$REMOTE"
@@ -228,15 +197,11 @@ does not change PR state, and its receipt is no decision.
 
 ## 4. Draft and ready state
 
-**Mark ready only on convergence.** Require all of:
-
-- derived mode READY (`productforge-mode`), with no newer queued `adjust`;
-- the latest `cycles/C-<n>.md` has `decision: converged`, `gate.ready` true
-  with no failures and integrated verdict `pass`;
-- that integrated digest equals the current `spec/` digest below;
-- `$PW` clean, and local, remote and PR head all the same commit.
-
-Update the PR body with the converged evidence first (step 3).
+For READY derived by `productforge-mode`, apply `SPEC.md` §§6–7: inspect the
+latest cycle's decision, gate result and integrated verdict against the digest
+below. Do not reinterpret a failed or absent gate as convergence. Require
+`$PW` clean and match the PR head to the local and remote head before `gh pr ready`.
+Update the PR body with the evidence first (step 3).
 
 ```sh
 "$PY" -m productforge.specs digest "$PW/$PROJECT"
@@ -256,31 +221,34 @@ rules):
   --link "$PR_URL"
 ```
 
-`HEAD_SHA` is the observed PR head. The gate conditions are ProductForge
-`SPEC.md` section 6; the workflow evaluates them, and blacksmith never
-substitutes its own review or overrides a failure.
-
-**Return to draft** before starting any new Outline round or cycle on a
-project whose PR is ready, so unconverged revisions are never up for approval:
+`HEAD_SHA` is the observed PR head. To return to draft under `SPEC.md` §7:
 
 ```sh
 gh pr ready --repo "$REPO" <number> --undo
 ```
 
 Confirm the observed `isDraft` after either command; an uncertain result is
-re-read before retrying. A ready PR waits (PENDING) with no model calls.
-Outline approval is a direction record, never a GitHub approval. Only the
-owner's human account approves and merges; ruleset, CODEOWNERS and stale
-approval dismissal are owner-controlled, not claimed installed by this skill.
+re-read before retrying.
 
-## 5. After the owner merges: sync main and fast-forward the project
+## 5. Observe approval and sync after owner merge
 
-Run only after observing the intended PR is merged with a merge commit and
-current human approval. Verify the merged PR and exact approved head using
-`gh pr view --repo "$REPO" <number> --json state,headRefOid,mergeCommit,reviews`;
-never treat a bot verdict or mere closure as human approval. Report unknown
-or unverifiable approval instead of assuming it. Fetch, require clean main
-and project checkouts, and prove no unmerged local work will be moved:
+Use the verified `REPO` from step 0 (remote identity lookup alone suffices for
+read-only observation). Find the current submission and observe reviews:
+
+```sh
+gh pr list --repo "$REPO" --base main --head "$PROJECT" --state all \
+  --json number,url,state,isDraft,headRefOid,reviewDecision,mergeCommit
+gh pr view --repo "$REPO" "$PR_NUMBER" \
+  --json state,isDraft,url,headRefOid,reviewDecision,reviews,mergeCommit
+gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews"
+```
+
+Verify the owner's human account and the exact approved `commit_id`, honoring
+review dismissals and later changes requests. Report unverifiable approval
+rather than treating a bot, closure, merge alone or a stale review as approval.
+
+Only after observing the intended PR merged with a merge commit and verified
+approval, fetch and prove no unpublished commits will be moved:
 
 ```sh
 git -C "$SPECS" fetch --prune "$REMOTE"
@@ -311,10 +279,8 @@ If the project checkout was removed, reopen it at the same canonical path only
 after confirming it is not held elsewhere. A project with unmerged commits is
 reported, never reset or merged into main. A merge commit has two parents
 (report squash/rebase merges). Do not push a sync-only project branch or open
-an empty PR; the next change publishes it. Merge alone never authorizes BUILD,
-which needs the owner's explicit request at an exact approved `Specs@<sha>`.
-Implemented status goes through a separate Specs PR. A defect found during
-BUILD opens a blocking question and needs a new human approval.
+an empty PR; the next change publishes it. Return the observed pin to the
+calling skill; BUILD admission is governed by `SPEC.md` §3.
 
 ## `_contract`: repository policy
 
@@ -332,11 +298,8 @@ TW="$WORKTREES/$T"
 git -C "$SPECS" worktree add -b "$T" "$TW" _contract
 ```
 
-Workers run as fresh interactive `hc` panes with registered roles, deterministic
-names and reconciliation before relaunch; they stay in their worktree, make no
-branch, merge, push, remote or PR changes, spawn no agents, and commit only
-assigned files with `git add -- <explicit paths>` and a conventional subject
-plus body. Check each task is clean and in scope, then integrate:
+Apply the assigned writer's boundaries and keep each task scoped to its
+checkout. Check each task is clean and in scope, then integrate:
 
 ```sh
 test -z "$(git -C "$SPECS" -C "$TW" status --porcelain)"
@@ -373,9 +336,6 @@ Never claim approval or readiness from STATUS alone.
 - Force push, `reset --hard`, rebase published history, `push -u`, change
   remotes/upstreams, create/delete remote branches, or push main, task or
   feature branches.
-- Approve as the machine account, impersonate a human, merge a PR, mark a PR
-  ready without convergence, or bypass the gate, stale approval rules or
-  reviewer independence.
 - Merge projects into one another, apply monorepo streams to Specs, use this
   procedure in target source repositories, or commit Specs into AgentFabric.
 - Use `git add -A`, `git add .`, `git add -u`, `git commit -a` or whole-tree or

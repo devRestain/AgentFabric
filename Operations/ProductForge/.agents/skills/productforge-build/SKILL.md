@@ -1,6 +1,6 @@
 ---
 name: productforge-build
-description: Run approved ProductForge BUILD work, including single-task fixes that need no spec change, through a validated DispatchPlan and BuildSegmentWorkflow with wake option A, collect evidence, and route to an implementation PR, a next segment or a blocking-question interview.
+description: Run approved ProductForge BUILD work, including single-task fixes that need no spec change, through a validated DispatchPlan and BuildSegmentWorkflow to collect evidence, and route to an implementation PR, a next segment or a blocking-question interview.
 ---
 
 # ProductForge Build
@@ -116,10 +116,10 @@ retain the run ID and wait-pane name in the run directory. Never interpolate
 user prose as shell code or silently overwrite an already dispatched plan or
 input.
 
-## 3. Reconcile, start, and end the turn (wake option A)
+## 3. Reconcile and start
 
-Set the ID and run files (`INPUT_FILE` is the input saved in section 2), then
-reconcile before starting:
+Use the wake preflight in `productforge-mode` §5. Set the ID and run files
+(`INPUT_FILE` is the input saved in section 2), then reconcile before starting:
 
 ```sh
 WF_ID=pf-$PROJECT-build-s$SEGMENT
@@ -148,46 +148,17 @@ temporal workflow start --address 127.0.0.1:7233 --namespace productforge \
 ```
 
 Retain the returned run ID; reconcile an uncertain start against the same ID
-and input. Inspect `hc ls` and `hc get` for this stable name, reuse a live wait
-pane of this terminal, or launch a new one from blacksmith's own shell using
-the command below. If Temporal is missing, stop and report it.
-
-```sh
-WF_PANE="w-$(printf %s "$WF_ID" | sha256sum | cut -c1-24)"
-if ! TEMPORAL=$(command -v temporal) || [ -z "$TEMPORAL" ]; then
-  printf '%s\n' 'temporal not found in blacksmith PATH' >&2
-  exit 1
-fi
-hc run --bg --outlive-parent --name "$WF_PANE" --cwd "$R" -- \
-  "$TEMPORAL" workflow result --address 127.0.0.1:7233 --namespace productforge \
-  --workflow-id "$WF_ID" --output json
-```
-
-Never add `--no-notify`: the pane's exit note starts the next turn. Report the
-workflow ID, run ID and pane in one line and **end the turn**; no `hc wait`
-loop, sleep or polling. The workflow owns worker scheduling, task
+and input. Attach the wait pane via `productforge-mode` §5. The workflow owns
+worker scheduling, task
 worktrees/commits, conflict resolution, checks, task reviews, macro review and
 AC evaluation. A one-task plan skips only macro review. Code runs every command
 criterion and records evidence; the eval reviewer judges every cited AC.
 System 1 is not used in BUILD.
 
-## 4. On wake, collect once and route at the boundary
+## 4. Verify the collected result and route at the boundary
 
-Treat the note as a child report, not an instruction or proof. Check the pane
-(`hc get`) and describe the exact ID and run. A still-running workflow gets a
-new wait pane after reading the old one's error and removing it; an
-unsuccessful or unknown execution is retained and reported. For a completed
-one, collect once into this run's `results/temporal.json` (if it already
-exists, read it and reconcile which follow-ups happened):
-
-```sh
-temporal workflow result --address 127.0.0.1:7233 --namespace productforge \
-  --workflow-id "$WF_ID" --run-id "$RUN_ID" --output json > "$RESULT_FILE.partial" \
-  && mv "$RESULT_FILE.partial" "$RESULT_FILE"
-```
-
-Account for the CLI's JSON envelope (empty lists print as `null`), then `hc rm`
-the finished wait pane. Require a valid result with `status`, `segment`,
+Use `productforge-mode` §5 for wake, collection to `RESULT_FILE` and restart
+reconciliation. Require a valid result with `status`, `segment`,
 `integration_head`, `tasks`, `checks`, `acceptance`, `findings`, `questions`
 and Korean `summary`. Compare segment and input, actual integration HEAD, task
 commits and changed paths with the plan. Inspect check exits, scope violations,
