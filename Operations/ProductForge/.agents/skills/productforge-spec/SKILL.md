@@ -6,9 +6,10 @@ description: Prepare, start and collect ProductForge SpecOutlineWorkflow and Spe
 # ProductForge Spec
 
 Read ProductForge `SPEC.md` sections 3–8, 10 and 11, `AGENTS.md`,
-`hermes/blacksmith/SOUL.md`, `config/runtime-binding.json`,
-`config/executors.json` and the separate `Vaults/Specs/AGENTS.md`. Load
-`productforge-mode`, `productforge-runtime`, `spec-git` and `hc --skill`.
+`config/runtime-binding.json`, `config/executors.json` and the separate
+`Vaults/Specs/AGENTS.md`. Follow the preloaded `director/blacksmith/SOUL.md`,
+`productforge-mode` instructions and `hc` manual. Load `productforge-runtime`
+and `spec-git`.
 
 blacksmith prepares inputs, starts registered workflows, reads evidence and
 reports. It never edits `<project>/spec/**` or `<project>/cycles/**`, never
