@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+import re
 from typing import Any
 
 
@@ -83,6 +84,20 @@ async def resolve_commit(worktree: str | Path, rev: str) -> str | None:
         return None
     sha = _decode(out)
     return sha if sha else None
+
+
+async def resolve_reachable_commit_sha(worktree: str | Path, reported: str | None) -> str | None:
+    """Resolve an unambiguous object prefix, not a same-named ref or a tag."""
+    if not reported or not re.fullmatch(r"[0-9a-fA-F]{7,40}", reported):
+        return None
+    code, out, _ = await _run_git(Path(worktree), "rev-parse", f"--disambiguate={reported.lower()}")
+    matches = _decode(out).splitlines()
+    if code or len(matches) != 1 or not re.fullmatch(r"[0-9a-f]{40}", matches[0]):
+        return None
+    sha = matches[0]
+    if await resolve_commit(worktree, sha) != sha or not await is_ancestor(worktree, sha):
+        return None
+    return sha
 
 
 async def branch_exists(repo: str | Path, branch: str) -> bool:

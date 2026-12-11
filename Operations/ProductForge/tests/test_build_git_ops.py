@@ -18,9 +18,9 @@ from productforge.executors import command_for
 from productforge.git_ops import (
     abort_merge, diff_between, ensure_task_worktree, find_scope_violations,
     has_merge_in_progress, head_commit, is_worktree_clean, merge_task_branch,
-    prepare_task_dependencies, unmerged_files, verify_task_branch,
+    prepare_task_dependencies, resolve_reachable_commit_sha, unmerged_files, verify_task_branch,
 )
-from productforge.hc_client import make_pane_name
+from productforge.hc_client import ProviderLimitError, make_pane_name
 from productforge.models import RunWorkerTaskInput
 from productforge.schemas import resolve_schema_name, schema_json, validate_node_result, eval_target_criteria
 
@@ -394,10 +394,11 @@ async def test_dependency_preparation_reconciles_partial_and_completed_merges(
     assert (wt / "part0.py").exists() and (wt / "part1.py").exists()
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["resolve", "recover", "out_of_scope", "extra_commit", "extra_commit_dirty",
-                                  "dirty", "lost_lock", "diverged", "unrelated_head", "wrong_checkout",
-                                  "unresolved", "wrong_head", "unreviewed"])
-async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp_path, fake_hc_cls, mode):
+@pytest.mark.parametrize("mode", ["resolve", "short_sha", "recover", "out_of_scope", "extra_commit", "extra_commit_dirty",
+                                  "dirty", "lost_lock", "diverged", "unrelated_head", "wrong_checkout", "cas_race",
+                                  "unresolved", "needs_spec", "bad_output", "limit", "spec_dirty", "limit_dirty",
+                                  "wrong_head", "unreviewed"])
+async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp_path, fake_hc_cls, mode, monkeypatch):
     repo, integration, base = _init_target_repo(tmp_path)
     root = tmp_path / "state"
     for directory in ("config", "souls", "worker-skills"):
@@ -411,7 +412,11 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         checkout = tmp_path / "worktrees" / branch
         await ensure_task_worktree(repo, branch, checkout, base)
         (checkout / "src/app.py").write_text(f"VALUE = {index + 2}\n")
-        _git(checkout, "commit", "-qm", "Task change", "--", "src/app.py")
+        if index == 1:
+            (checkout / "automatic.txt").write_text("Cleanly merged file\n")
+            _git(checkout, "add", "--", "automatic.txt")
+        _git(checkout, "add", "--", "src/app.py")
+        _git(checkout, "commit", "-qm", "Task change")
         head = await head_commit(checkout)
         approved.append({"implementation": {"task_id": f"task{index}", "branch": branch, "branch_head": head,
                                               "failed": False, "scope_violations": [], "commit_violations": []},
@@ -425,22 +430,36 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
     observed = recorded = None
     outside_edit = integration / "README.md"
     retry_modes = ("recover", "unrelated_head", "wrong_checkout")
+    pending_failures = ("unresolved", "needs_spec", "bad_output", "limit", "spec_dirty", "limit_dirty")
+    summary = "충돌 처리를 확인했습니다."
+    question = {"requirement": "REQ-1", "blocking": True, "text": "Which behavior should be kept?"}
+    marker = "integrator's unstaged edit\n"
 
-    def answer(*_):
+    def answer(hc, *_):
         nonlocal observed, recorded
-        resolved = mode != "unresolved"
-        if resolved:
+        resolve = mode not in pending_failures or (mode == "limit" and len(hc.launched) == 2)
+        if resolve:
             (integration / "src/app.py").write_text("VALUE = 5\n")
             _git(integration, "add", "--", "src/app.py")
-            if mode in ("out_of_scope", "lost_lock"):
+            if mode in ("out_of_scope", "lost_lock", "cas_race"):
                 outside_edit.write_text("Unreviewed change\n")
                 _git(integration, "add", "--", "README.md")
             _git(integration, "commit", "--no-edit")
             recorded = _git(integration, "rev-parse", "HEAD")
+        else:
+            (integration / "src/app.py").write_text(marker)
+            if mode in ("spec_dirty", "limit_dirty"):
+                outside_edit.write_text("Outside uncommitted edit\n")
         path = config.results_dir("pf.demo.conflict", root) / "integrate_r2.json"
-        path.write_text(json.dumps({"summary": "충돌 처리를 확인했습니다.", "resolved": resolved, "commit": recorded or "",
-                                    "unresolved_files": [] if resolved else ["src/app.py"],
-                                    "needs_spec": False, "questions": []}))
+        needs_spec = mode in ("needs_spec", "spec_dirty")
+        report = dict(summary=summary, resolved=resolve, commit=recorded[:7] if mode == "short_sha" else recorded,
+                      unresolved_files=[] if resolve else ["src/app.py"], needs_spec=needs_spec,
+                      questions=[question] if needs_spec else [])
+        if mode in ("limit", "limit_dirty") and not resolve:
+            report = {"error": {"type": "rate_limit_error"}}
+        elif mode == "bad_output":
+            report = {"unexpected": True}
+        path.write_text(json.dumps(report))
         if mode in ("extra_commit", "extra_commit_dirty", "unrelated_head"):
             _git(integration, "commit", "--allow-empty", "-m", "Outside the recorded merge")
         if mode in ("extra_commit_dirty", "dirty", "unrelated_head"):
@@ -470,9 +489,81 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         hc.send = lose_response
         with pytest.raises(RuntimeError, match="Lost integrator response"):
             await run_integrate(**kwargs, root=root)
-    if mode in ("resolve", "recover"):
+    if mode == "cas_race":
+        git = branch_locks._git
+
+        def concurrent_commit(repo, *args, **options):
+            nonlocal observed
+            if args[:2] == ("update-ref", "refs/heads/pf/demo"):
+                outside_edit.write_text("Concurrent commit\n")
+                _git(integration, "commit", "-qm", "Outside commit before CAS", "--", "README.md")
+                observed = _git(integration, "rev-parse", "HEAD")
+            return git(repo, *args, **options)
+
+        monkeypatch.setattr(branch_locks, "_git", concurrent_commit)
+        with pytest.raises(branch_locks.RollbackRefused, match="git update-ref failed"):
+            await run_integrate(**kwargs, root=root)
+        assert await head_commit(integration) == observed != recorded
+        assert outside_edit.read_text() == "Concurrent commit\n"
+        refusal, = (directory / "merge-2.rollback-failed").glob("*.json")
+        assert json.loads(refusal.read_bytes())["observed_head"] == observed
+        backup = json.loads((directory / "merge-2.rollback.json").read_bytes())
+        assert _git(integration, "rev-parse", backup["backup_ref"]) == recorded
+    elif mode in pending_failures:
+        if mode in ("limit", "limit_dirty"):
+            with pytest.raises(ProviderLimitError, match="usage limit"):
+                await run_integrate(**kwargs, root=root)
+        else:
+            result = await run_integrate(**kwargs, root=root)
+            assert not result["integrate_ok"] and result["integration_head"] == observed
+            if mode == "bad_output":
+                assert "failed schema validation" in result["summary"]
+            else:
+                assert result["summary"] == summary
+            assert result["questions"] == ([dict(question, raised_by="build_integrate")]
+                                           if mode in ("needs_spec", "spec_dirty") else [])
+            assert await run_integrate(**kwargs, root=root) == result
+        assert await head_commit(integration) == observed and len(hc.launched) == 1
+        if mode.endswith("_dirty"):
+            assert await has_merge_in_progress(integration)
+            assert (integration / "src/app.py").read_text() == marker
+            assert outside_edit.read_text() == "Outside uncommitted edit\n"
+            saved = json.loads((directory / "merge-2.abort-failed.json").read_bytes())
+            assert "outside the merge paths" in saved["reason"]
+            if mode == "limit_dirty":
+                with pytest.raises(ProviderLimitError, match="usage limit"):
+                    await run_integrate(**kwargs, root=root)
+                assert len(hc.launched) == 1
+            else:
+                assert result["cleanup_blocked"]
+            branch_locks.change(target, owner, release=True, root=root)
+            next_owner = {**owner, "work_id": "pf.demo.next"}
+            contender = {"holder": owner, "kind": "lock"}
+            assert branch_locks.change(target, next_owner, root=root) == contender
+            assert branch_locks.change(target, next_owner, root=root, stale={"contender": contender}) == contender
+            lock_dir = config.work_root(root) / "branch-locks"
+            blocker, = (lock_dir / "cleanup-blocked").glob("*/*/*.json")
+            assert json.loads(blocker.read_bytes()) == saved
+            reclaim, = (lock_dir / "reclaim-blocked").glob("*/*.json")
+            assert "merge in progress" in json.loads(reclaim.read_bytes())["reason"]
+        else:
+            assert not await has_merge_in_progress(integration) and await is_worktree_clean(integration)
+            assert (integration / "src/app.py").read_text() == "VALUE = 2\n"
+            assert not (integration / "automatic.txt").exists()
+            snapshots = directory / "merge-2.abort"
+            manifest, = snapshots.glob("*.json")
+            saved = json.loads(manifest.read_bytes())
+            assert saved["pre_merge"] == observed and set(saved["files"]) == {"src/app.py", "automatic.txt"}
+            assert (snapshots / "blobs" / saved["files"]["src/app.py"]["blob"]).read_text() == marker
+            assert (snapshots / "blobs" / saved["index"]["src/app.py"]["2"]["blob"]).read_text() == "VALUE = 2\n"
+            assert (snapshots / "blobs" / saved["index"]["automatic.txt"]["0"]["blob"]).read_text() == "Cleanly merged file\n"
+            if mode == "limit":
+                assert (await run_integrate(**kwargs, root=root))["integrate_ok"]
+                assert len(hc.launched) == 2
+    elif mode in ("resolve", "short_sha", "recover"):
         result = await run_integrate(**kwargs, root=root)
-        assert result["integrate_ok"]
+        assert result["integrate_ok"] and result["integration_head"] == recorded
+        assert json.loads((directory / "merge-2.output.json").read_bytes())["commit"] == recorded
         assert hc.prepared[0].role == "build_integrate"
         assert (integration / "src/app.py").read_text() == "VALUE = 5\n"
         assert await run_integrate(**kwargs, root=root) == result
@@ -495,7 +586,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
             "dirty": "uncommitted changes",
             "lost_lock": "no longer holds", "diverged": "not exactly the recorded merge output",
             "unrelated_head": "head moved outside the recorded merge intent",
-            "wrong_checkout": "checkout no longer matches the recorded merge intent", "unresolved": "merge in progress",
+            "wrong_checkout": "checkout no longer matches the recorded merge intent",
         }[mode]
         for _ in range(2):
             with pytest.raises(branch_locks.RollbackRefused, match=expected):
@@ -504,8 +595,6 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         assert not _git(integration, "for-each-ref", f"refs/productforge/rollback/{owner['work_id']}")
         if mode in ("extra_commit_dirty", "dirty", "unrelated_head"):
             assert outside_edit.read_text() == "Outside uncommitted edit\n"
-        if mode == "unresolved":
-            assert _git(integration, "rev-parse", "MERGE_HEAD") == approved[1]["implementation"]["branch_head"]
         record, = (directory / "merge-2.rollback-failed").glob("*.json")
         data = json.loads(record.read_bytes())
         assert data["owner"] == owner and data["observed_head"] == observed and expected in data["reason"]
@@ -513,6 +602,58 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         with pytest.raises((RuntimeError, ValueError), match="review"):
             await run_integrate(**kwargs, root=root)
         assert not hc.launched and await head_commit(integration) == base
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch,reason", [
+    ("lock", "no longer holds"), ("branch", "admitted branch"),
+    ("head", "pre-merge commit"), ("merge_head", "reviewed commit"),
+    ("abort", "Cannot merge"),
+])
+async def test_abort_refuses_unsafe_merge_without_changing_checkout(tmp_path, mismatch, reason):
+    repo, checkout, base = _init_target_repo(tmp_path)
+    target = {"repo": str(repo), "integration_worktree": str(checkout), "integration_branch": "pf/demo"}
+    owner = {"work_id": "pf.demo.work", "work_spec_revision": 1, "fence": "pf.fence.original"}
+    if mismatch != "lock":
+        assert branch_locks.change(target, owner, root=tmp_path) is None
+    branch = "wt/pf/demo/task"
+    task = tmp_path / "worktrees" / branch
+    await ensure_task_worktree(repo, branch, task, base)
+    for path, value in ((checkout, 2), (task, 3)):
+        (path / "src/app.py").write_text(f"VALUE = {value}\n")
+        _git(path, "commit", "-qm", "Change value", "--", "src/app.py")
+    before, reviewed = await head_commit(checkout), await head_commit(task)
+    merge = await merge_task_branch(checkout, branch, expected_head=reviewed, message="Conflict probe")
+    assert merge["conflicted"]
+    merge_path = Path(_git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+    file = checkout / "src/app.py"
+    if mismatch == "branch":
+        _git(checkout, "update-ref", "--no-deref", "HEAD", before)
+    elif mismatch == "head":
+        _git(checkout, "update-ref", "HEAD", base, before)
+    elif mismatch == "merge_head":
+        merge_path.write_text(base + "\n")
+    elif mismatch == "abort":
+        file.write_text("Staged resolution\n")
+        _git(checkout, "add", "--", "src/app.py")
+        file.write_text("Unstaged edits after resolution\n")
+    observed, pending, content = await head_commit(checkout), merge_path.read_bytes(), file.read_bytes()
+    record = config.run_dir("pf.demo.probe", tmp_path) / "merge-1"
+    assert branch_locks.abort_pending_merge(target, owner, before, reviewed, merge["conflicted_files"],
+                                            record, root=tmp_path) is False
+    assert reason in json.loads(record.with_suffix(".abort-failed.json").read_bytes())["reason"]
+    assert await head_commit(checkout) == observed and merge_path.read_bytes() == pending and file.read_bytes() == content
+    assert bool(list(record.with_suffix(".abort").glob("*.json"))) == (mismatch == "abort")
+
+
+@pytest.mark.asyncio
+async def test_reported_commit_sha_must_be_reachable_from_integration_head(tmp_path):
+    _, checkout, base = _init_target_repo(tmp_path)
+    tree = _git(checkout, "rev-parse", "HEAD^{tree}")
+    unreachable = _git(checkout, "commit-tree", tree, "-p", base, "-m", "Unreachable commit")
+    assert await resolve_reachable_commit_sha(checkout, base[:7].upper()) == base
+    assert await resolve_reachable_commit_sha(checkout, unreachable[:7]) is None
+    assert await resolve_reachable_commit_sha(checkout, "HEAD") is None
 
 
 def test_branch_waiters_acquire_in_admission_order_not_poll_order(tmp_path):
