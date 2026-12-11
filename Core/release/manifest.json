@@ -3,15 +3,15 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "d9bb67023d2fff1348043de3b4560f843801cc36276032970dc0fa3605cde5a3"
+      "sha256": "0629cd21c64197bb6cac952747d3a4e26a2a6e40139bfbae7960691d3faa2405"
     },
     {
       "path": "contracts/source_ownership.json",
-      "sha256": "0390abec84993f4c428cdc548f456c8ec7d3daa4f40384d925adffa8b7003c53"
+      "sha256": "a406cbb51fb1d116a14adac02e6711ea83b9111ee65c7fb9a892375e1fb0ab69"
     },
     {
       "path": "ontology/common.generated.json",
-      "sha256": "7aaa8f5b72d34455d8273c81d2b8dc3240a99a545e087cef8e6293f34ea917f3"
+      "sha256": "48ab346ccebe9b58b8c367a89586e76ea3a3ebd1ce8d4f856542f75da0c7f092"
     },
     {
       "path": "schemas/AlertEvent.schema.json",
@@ -91,19 +91,19 @@
     },
     {
       "path": "schemas/GraphAssignment.schema.json",
-      "sha256": "78d72e67a4b5bc967fe9a236c6e343d4b120aa8adc3417358ab5be85e9903af3"
+      "sha256": "e3eeebe6710fd04e20dff32e84aaed27cd6e3c138d91b49714f2d220699866c2"
     },
     {
       "path": "schemas/GraphCheckpoint.schema.json",
-      "sha256": "a8bbd5cf29ff1cfa3077a4580b1ba461683fa54a6a594361a9d8026a62d72391"
+      "sha256": "c76acba5a1dda4acb7ce720433a0c5e0e3c00a9804a4cdae35127c7185f53bfb"
     },
     {
       "path": "schemas/GraphEdge.schema.json",
-      "sha256": "3cbd7c0459a8ac7689744ee746dbda63a89a6fed89cb47bc46619161b5e10c60"
+      "sha256": "74ff470f4e2981d768f664b0be33682fc187020c1bfd2608406d9642f77beb11"
     },
     {
       "path": "schemas/GraphNode.schema.json",
-      "sha256": "71af2a192e857cd96fee952ebbcddef51e0a6e9f4dad46165f82f3cca8f79161"
+      "sha256": "3437b3cf41b9960d3f32126580769c483ed57885a7af9f64eb1b583d38497ca2"
     },
     {
       "path": "schemas/GraphRunLock.schema.json",
@@ -115,7 +115,7 @@
     },
     {
       "path": "schemas/GraphSegment.schema.json",
-      "sha256": "af5c0ff1f9638e567471b27d6d9aa149c7c665e753fae739f3e49d618eeecadb"
+      "sha256": "06a4eb8af1dccaf56b5f8fa86bdd1c28cab8fb16324f5523a9cb7a3911ddc596"
     },
     {
       "path": "schemas/GraphSpec.schema.json",
@@ -203,7 +203,7 @@
     },
     {
       "path": "schemas/WorkSpec.schema.json",
-      "sha256": "d4170f49c6b89777048c3fc74bbd635bd343623a2a2cd231908649b434b6d352"
+      "sha256": "16a7ec754d9fbfd63ef593813ab6856b9cc16908260ea58387b680fc517293be"
     }
   ],
   "manifest_version": 2,
@@ -224,7 +224,7 @@
       "version": "1.0.0"
     },
     "kernel": {
-      "digest": "sha256:b89c142045eef8917259a833cce2565b1f9227447e2dc09de8cbb91d2e54450c",
+      "digest": "sha256:f2139637c53136155f20e423ed5671b0b2fdbd7a238a60e72bcc9466bcaa178c",
       "status": "required",
       "version": "1.1.0"
     },
@@ -234,10 +234,10 @@
       "version": "1.0.0"
     },
     "work": {
-      "digest": "sha256:00bebe51b11751f0c8032225819e8cd67aaaf6e48d0ece64be1138402499a0bd",
+      "digest": "sha256:37f46cb4df20a18f20a50ccb5f4fa42a90b0b1cc5567a0c90cdb595cb9750070",
       "status": "optional",
       "version": "2.0.0"
     }
   },
-  "release_digest": "sha256:6892e45d604821a0fde0949793b3af4faef96bc7dbbd99334a51d90ede41026c"
+  "release_digest": "sha256:fc26738ce0167917520b8f93660dc83c258e868bad418e393a4c71d853d709a3"
 }

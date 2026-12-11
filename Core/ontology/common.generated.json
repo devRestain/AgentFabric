@@ -748,7 +748,7 @@
       ]
     },
     {
-      "definition": "Owner responsibility for admitting work objectives criteria delegation and major amendments without requiring a permanent agent",
+      "definition": "Legacy work 1 name of work admission: the Operation gate that admits work objectives criteria delegation and major amendments without requiring a permanent agent",
       "dimension": "S04",
       "id": "agentfabric.core.director_admission",
       "kind": "policy",
@@ -790,5 +790,5 @@
       "relations": []
     }
   ],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }
