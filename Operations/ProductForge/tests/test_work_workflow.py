@@ -233,9 +233,8 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     assert len({n.notice_id for n in scenario.notices}) == len(scenario.notices)
     templates = load_templates()["templates"]
     for item in scenario.notices:
-        if case != "unknown":
-            assert any(key in templates for key in template_keys(item))
-            assert render(item)
+        assert any(key in templates for key in template_keys(item))
+        assert render(item)
     directory = config.work_dir(WORK_ID, example.root)
 
     def written(kind):
@@ -397,7 +396,33 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
         assessment.write_bytes(saved)
         calls["result"] = 0
 
+    if case == "single":
+        effects = [node["effect_id"] for node in scenario.nodes if node["node"]["handler_id"] == "productforge.implement"]
+        task_branch, = [example.target["task_branch_prefix"] + effect.lower() for effect in effects]
+        task_path = Path(example.target["worktree_root"]) / task_branch
+        assert task_path.is_dir()
+        unrelated = task_branch + ".unrelated"
+        unrelated_path = Path(example.target["worktree_root"]) / unrelated
+        git(example.checkout, "worktree", "add", "-b", unrelated, str(unrelated_path), expected["integration_head"])
+    if case == "needs_spec":
+        specs_checkout = example.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
+        specs_checkout.parent.mkdir(parents=True)
+        git(example.specs, "worktree", "add", "-b", PROJECT, str(specs_checkout), "main")
+
     summary = json.loads(await command("collect"))
+    if case == "single":
+        assert summary["task_cleanup"] == [{"branch": task_branch, "status": "cleaned"}]
+        assert not task_path.exists()
+        assert not git(example.checkout, "branch", "--list", task_branch)
+        assert unrelated_path.is_dir()
+        assert git(example.checkout, "branch", "--list", unrelated)
+    if case == "needs_spec":
+        from productforge.specs import write_question
+
+        assert summary["question_map"] == [{"question_index": 1, "q_ids": []}]
+        write_question(specs_checkout / PROJECT, dict(QUESTION, raised_by="build_implement"), 4)
+        summary = json.loads(await command("collect"))
+        assert summary["question_map"] == [{"question_index": 1, "q_ids": ["Q-4"]}]
     assert result_file.read_bytes() == canonical(expected)
     assert summary["outcome"] == expected["outcome"]
     assert summary["questions"] == ([dict(QUESTION, raised_by="build_implement")] if case == "needs_spec" else [])

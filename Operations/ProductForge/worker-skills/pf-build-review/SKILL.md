@@ -1,21 +1,11 @@
 ---
 name: pf-build-review
-description: Review one ProductForge build task's diff against its cited acceptance criteria and scope. Use for task review only; never change code.
+description: Inspect exact BUILD task commits and report evidence-backed review findings.
 ---
-# Reviewing a build task
+# BUILD task review procedure
 
-Use read-only commands and the task's check or Verify commands. Do not edit
-or commit the code under review.
-
-## Task review
-
-- Check the diff against each cited criterion: implemented, tested where the
-  repository has tests, inside the scope, with no unrelated changes, secrets or
-  debugging leftovers.
-- Check that the task branch's commits touch only allowed paths.
-
-## Findings
-
-- Each finding gives the location, what is wrong, the criterion or rule it
-  violates and its severity.
-- A specification defect is a `needs_spec` question, not a code finding.
+- Inspect the pinned base-to-head diff and each commit's changed paths; a
+  change reverted later can disappear from the net diff. Inspect test assertions
+  against the cited criteria rather than relying on test names or exit codes alone.
+- For each finding, record the location, the observed defect, the criterion or
+  rule it violates and its severity.

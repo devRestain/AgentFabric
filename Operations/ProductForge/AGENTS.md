@@ -26,8 +26,12 @@ Put each rule in its owner below; link to it instead of restating it.
 | `.agents/skills/productforge-runtime/` | Temporal, Worker, executor files and TypeSafe key operations. |
 | `.agents/skills/spec-git/` | Git procedure in `Vaults/Specs`. |
 | `.agents/skills/blacksmith-profile/` | Director setup installation and verification. |
+| `.agents/skills/typesafe-ai/` | Vendored TypeSafe integration guidance for typed decisions. |
 | `worker-skills/` | Unattended role procedures. |
 | `config/executors.json` | Harnesses and role bindings to executors, SOULs and skills. |
+| `config/harness/` | Harness-specific launch configuration and role adapters used by the executor registry. |
+| `config/runtime-binding.json` | Temporal endpoint, namespace, task queue, engine and runtime version pins. |
+| `config/core-adoption.json` | Adopted Core profile roles, version ranges and listeners. |
 | `config/registry.json` | Teams: Manager, candidates, evaluator, caps, method and continuation. |
 | `config/model-guide.md` | Model traits and executor fit. |
 | `src/productforge/usage_policy.py` | Usage policy, including reserve and unmetered providers. |
