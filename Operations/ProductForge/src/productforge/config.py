@@ -9,6 +9,7 @@ from pathlib import Path
 
 PROJECT_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 RESERVED_PROJECT_IDS = frozenset({"main", "wt"})
+WORK_ID_RE = re.compile(r"pf\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.b[1-9][0-9]*")
 
 
 def operation_root() -> Path:
@@ -51,6 +52,27 @@ def state_root(root: Path | None = None) -> Path:
     """Return States/Operations/productforge/."""
     base = repo_root() if root is None else Path(root)
     return base / "States" / "Operations" / "productforge"
+
+
+def work_root(root: Path | None = None) -> Path:
+    """Return the Operation's Work State directory."""
+    return state_root(root) / "work"
+
+
+def work_dir(work_id: str, root: Path | None = None) -> Path:
+    """Return the State directory of a ProductForge BUILD Work."""
+    match = WORK_ID_RE.fullmatch(work_id) if isinstance(work_id, str) and len(work_id) <= 96 else None
+    if not match:
+        raise ValueError(f"Invalid work_id {work_id!r}: expected pf.<project>.b<n>")
+    validate_project_id(match[1])
+    return work_root(root) / work_id
+
+
+def work_revision_dir(work_id: str, revision: int, root: Path | None = None) -> Path:
+    """Return an admitted Work revision's State directory."""
+    if type(revision) is not int or not 1 <= revision <= 2147483647:
+        raise ValueError("revision must be a positive Core revision")
+    return work_dir(work_id, root) / f"r{revision}"
 
 
 def run_dir(workflow_id: str, root: Path | None = None) -> Path:
