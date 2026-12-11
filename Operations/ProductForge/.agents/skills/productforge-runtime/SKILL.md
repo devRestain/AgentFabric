@@ -7,9 +7,10 @@ description: Check and operate the Host Temporal connection and the single Produ
 
 Read ProductForge `AGENTS.md`, `SPEC.md` sections 5 and 8–11,
 `config/runtime-binding.json`, `Host/AGENTS.md` and
-`Host/.agents/skills/host-provision/SKILL.md`. Read `hc --skill` before pane
-operations. Use `blacksmith-profile` only for separately authorized profile
-or launcher maintenance; ordinary runtime operation does not change them.
+`Host/.agents/skills/host-provision/SKILL.md`. Use the preloaded `hc` manual in
+`blacksmith`, or read `hc --skill` before operating panes elsewhere. Use
+`blacksmith-profile` only for separately authorized setup or launcher
+maintenance; ordinary runtime operation does not change them.
 
 Run from the canonical live AgentFabric root (`R=$PWD` below), never a
 development worktree pointing at live State. The installed package derives

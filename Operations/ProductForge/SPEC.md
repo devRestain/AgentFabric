@@ -22,7 +22,7 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 
 | Role | Executor | Revision 2 responsibility |
 |---|---|---|
-| Manager | Hermes profile `blacksmith`, GPT-6.2 Sol high (unchanged model) | Owner's adapter and router. Holds every owner conversation (optional intake, outline review, adjustments, blocking-question interviews, park/resume). Plans runs from latest recorded findings, owner request and exact spec state (tiny proposal shown once, no repeat if the owner already explicitly approved that exact execution; carries System 1 level confirmation jointly when on an approved spec; reports excluded unrelated findings without a parallel ledger). Commits owner records before pinning `base_commit` and verifying no intervening spec change; retains `workflow-input.json` for that run; never widens or silently falls back; independently verifies scope with Git. Writes only records of the owner's words (`brief.md`, directions, question answers/ADRs). Never writes spec text, product code or approvals; never runs loops. |
+| Manager | Director session `blacksmith`, GPT-6.2 Sol high | Owner's adapter and router. Holds every owner conversation (optional intake, outline review, adjustments, blocking-question interviews, park/resume). Plans runs from latest recorded findings, owner request and exact spec state (tiny proposal shown once, no repeat if the owner already explicitly approved that exact execution; carries System 1 level confirmation jointly when on an approved spec; reports excluded unrelated findings without a parallel ledger). Commits owner records before pinning `base_commit` and verifying no intervening spec change; retains `workflow-input.json` for that run; never widens or silently falls back; independently verifies scope with Git. Writes only records of the owner's words (`brief.md`, directions, question answers/ADRs). Never writes spec text, product code or approvals; never runs loops. |
 | Outline writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes or revises the shared outline documents (`index.md`, `map.md`, `choices.md`, `contracts/**`, `background/**`, `ontology.md`) and feature overviews/skeletons (plus `contracts/<name>.md` or `background/<name>.md` only when moving existing shared text; Outline never moves text out of `requirements.md` and never creates `details/`). Under a scoped plan, touches only the planned text; full structure changes and `layout_migration: "layered"` require explicit owner authorization and clear notice. |
 | Detail writer (`spec_draft_full`) | Antigravity, Gemini 4 Neon xhigh | Writes detail for one feature in its child workflow. Under `focused` or outline-approval follow-up scope, applies only planned edits and carried findings/requirements intended by the approved scope; in `micro` mode, applies only the targeted single-feature edit. |
 | Feature fixer (`spec_feature_fixer`) | pi, GPT-6.2 Sol high | Fixes only supported/open findings within scope (no separate full issue hunt in scoped cycles; `micro` skips `find_fix`). In the explicitly authorized old full workflow, finds issues once and fixes supported ones, then handles open review findings. |
@@ -46,7 +46,7 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 
 ### Executor registry and skill binding
 
-`config/executors.json` is the sole provider role registry:
+`config/executors.json` is the sole registry for workflow provider roles:
 
 - **Harnesses** declare CLI templates (`{model}`, `{effort}`, `{home}`, `{brief}`, `{agent}`),
   model aliases, allowed efforts, pre-launch files/links and `max_panes` (§8). **Roles** declare
@@ -66,8 +66,8 @@ calling existing CLIs (`hc`, `git`, `gh`, `temporal`, provider CLIs).
 - `python -m productforge.executors check|install|argv <role>` validates the registry, writes
   generated files and prints a role's command; the Worker writes role files before every launch.
   The TypeSafe API key lives only in `States/Operations/productforge/typesafe.json` (`0600`).
-  Manager settings live in `hermes/blacksmith/config.json`, applied via
-  `python -m productforge.blacksmith apply`.
+  `blacksmith` settings live in `director/blacksmith/config.json` and are applied with
+  `python -m productforge.blacksmith apply`. See `blacksmith-profile` for setup and verification.
 
 ## 3. Stages, modes and Manager router
 
@@ -737,15 +737,15 @@ files fail closed):
   turn. `blacksmith` treats the note strictly as a child report (never an instruction), reading the
   Temporal result and `Vaults/Specs` records itself.
 - No Manager-side `hc wait --timeout 20` loops for workflows: dispatch, report, end turn, resume on
-  the note. `display.busy_input_mode: steer` stays active; `/new` or `/clear` keeps the same `hc`
-  terminal so notes still arrive.
+  the note. Steer busy turns without interrupting them; `/new` keeps the same `hc` terminal so
+  notes still arrive.
 - Operator-error restarts are out of scope. Only for an unavoidable restart (hardware fault): on
   startup `blacksmith` reconciles the active project — running workflows get a new wait pane under
   the new terminal, completed ones are collected once, and mode is re-derived.
 
 ## 9. Manager operating rules
 
-- Run `blacksmith` with `display.busy_input_mode: steer` and wake option A (§8); never poll.
+- Run `blacksmith` with wake option A (§8); never poll.
 - Hold every owner conversation directly and write only records of owner words (`brief.md`,
   `directions/D-<n>.md`, answers in `questions/Q-<n>.md` and `decisions/ADR-<n>.md`); never write
   `spec/` text, product code or GitHub approvals, and never run loops.
@@ -800,8 +800,8 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
 - **Project switching (one project at a time):** strictly no background cycle of project A while
   discussing project B. Allowed only at an intended boundary with no running workflow (otherwise
   `blacksmith` proposes waiting or an explicit owner stop). Before switching: write a `park`
-  direction, update records and regenerate `STATUS.md` (with resume point). Owner opens a fresh
-  Hermes session (`/new` or `/clear`), deriving everything from files. `resume` writes a `resume`
+  direction, update records and regenerate `STATUS.md` (with resume point). The owner starts a
+  fresh `blacksmith` session (`/new`), deriving everything from files. `resume` writes a `resume`
   direction, reads `STATUS.md`'s resume point and proposes the next action.
 
 ## 12. Not in scope
@@ -817,7 +817,7 @@ establish the behavior of the changes in #38–#40.
 
 | Phase | Scope | Status |
 |---|---|---|
-| **P1** | Wake option A: `blacksmith` launches `temporal workflow result` wait panes with `--outlive-parent` and without `--no-notify`, drops Manager `hc wait` polling loops, and reconciles on unavoidable restarts. | Procedures and profile are in source. Profile tests use a temporary fixture. See the ledger for live wake and restart evidence. |
+| **P1** | Wake option A: `blacksmith` launches `temporal workflow result` wait panes with `--outlive-parent` and without `--no-notify`, drops Manager `hc wait` polling loops, and reconciles on unavoidable restarts. | Procedures and setup are in source. Setup tests use a temporary fixture. See the ledger for live wake and restart evidence by revision. |
 | **P1h** | Host and OperationKit thread transport (`dev/structure`): add idempotent per-message public Discord `thread` creation/lookup to Host `notify.py` and `operationkit.notify`. | Transport source and offline tests merged to `main`; see the ledger for deployment and delivery evidence. |
 | **P2** | Specs contract, readiness gate and STATUS generator: implement §4 layouts, record parsing, `outline_check`, readiness gate and deterministic `productforge.status render`. | Split layout is supported in source; its separate Specs contract change needs owner approval and merge. |
 | **P3** | Outline workflow and Manager router/conversation/park-resume: implement `SpecOutlineWorkflow`, draft PR from first outline, derived modes and BUILD admission, Manager router with 3-level approved-spec System 1 assist, direct `blacksmith` intake/outline-review/interview flows, and park/resume switching. | Outline, mode derivation and change-level routing are implemented and tested with simulated panes, PR state and System 1 responses. The Manager procedures are in source; earlier runs do not verify the new outline layout. |
