@@ -3,13 +3,11 @@
 ## Definition and ownership
 
 - Treat this directory as the source and authoring boundary for Operation `productforge`, the planning-to-implementation agent workflow for AgentFabric Operations and external programs.
-- Treat ProductForge as implemented in source for `SPEC.md` revision 2: the Outline, Cycle, feature-loop and BUILD runtimes (`src/productforge/`, `tests/`, `pyproject.toml`, `uv.lock`, `Makefile`, `config/executors.json`, `config/notice-templates.ko.json`), the readiness gate, mode derivation, generated STATUS, feature-thread notices, the System 1 change-level tool, the Manager skills and the `blacksmith` profile source (`hermes/blacksmith/`) exist; see `PROJECT_STATE.md` for the scope and revision of observed checks. Never cite an earlier run as evidence for changed behavior. Build the venv only at `Runtimes/productforge/.venv` (`make sync`) and run `make test` before handoff; keep run records, plans, notice routes and the outbox in `States/Operations/productforge/`. Run live workflows only from the primary checkout, where State and the TypeSafe key resolve.
-- Treat `SPEC.md` as the behavior contract; define the domain input, output, evaluation, recovery, and effects there before claiming adoption.
-- Own the `Vaults/Specs` specifications repository, its layout and its `spec-git` procedure; own run records and the notice outbox under `States/Operations/productforge/`; never own a target's source, State or release decision.
-- Keep canonical state and durable control state owned by this Operation with `States/Operations/productforge/` as the default detachable storage.
-- Assign reconstructable Runtime and shared service execution to the host through private trusted bindings.
-- Own this Operation's landing and mandatory beginner-friendly technical wiki content/presentation in the monorepo `Sites/`; usage/status/console are optional and advertised only when implemented.
-- Keep this Operation's distinct outbound Discord bot bound through a private host binding that carries host-owned credentials and connections.
+- Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) for the kernel and each adopted profile role.
+- Treat ProductForge as implemented in source for `SPEC.md` revision 2: the Outline, Cycle, feature-loop and BUILD runtimes (`src/productforge/`, `tests/`, `pyproject.toml`, `uv.lock`, `Makefile`, `config/executors.json`, `config/notice-templates.ko.json`), the readiness gate, mode derivation, generated STATUS, feature-thread notices, the System 1 change-level tool, the Manager skills and the `blacksmith` profile source (`hermes/blacksmith/`) exist; see `PROJECT_STATE.md` for the scope and revision of observed checks. Build the venv only at `Runtimes/productforge/.venv` (`make sync`). Run live workflows only from the primary checkout, where State and the TypeSafe key resolve.
+- Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work; `SPEC.md` defines ProductForge behavior.
+- Own the `Vaults/Specs` specifications repository, its layout and its `spec-git` procedure. Keep run records, plans, notice routes and the outbox in `States/Operations/productforge/`; never own a target's source, State or release decision.
+- Use a private binding to Host Temporal and a distinct ProductForge Discord bot through the Host outbound transport via `operationkit.notify`. Grant Discord no inbound decision authority.
 
 ## Run the workflow
 
@@ -34,59 +32,15 @@
 - Never start the retired revision 1 spec workflows (`SpecRoundWorkflow`, `SpecMacroReviewWorkflow`, `SpecChangeWorkflow`) or a Dialogue pane; keep existing `levels/`, `steering/` and `changes/` records as history and add none.
 - Change mode rules, gates, approval rules, graph shapes and the Manager's no-code and no-spec-text boundary only on the user's decision; let the Manager improve repository-tracked skills only through PRs.
 
-## Provide the human surface
-
-- Publish `/productforge/` and `/productforge/wiki/` through owner ExOps exports; the global `/` hub links registered Operations.
-- Explain purpose, source map, inputs/processing/outputs, source/specification references, actual versus planned behavior, and accessible visuals in the wiki.
-- Author canonical presentation/wiki content in `Sites/productforge/_source`, not an Operation-local duplicate wiki; retain domain source/specifications and logical content ownership here.
-- Change source and Sites content under the root AGENTS.md Git workflow.
-- Build only this Operation from bounded source/specification references or owner exports; do not rewrite other sites or the global hub.
-- Select ExOps ingress, exposure, audience and authentication explicitly, using safe local defaults and no silent public bind; automatically apply mode-appropriate Host/Origin/JSON/CSRF protections with no implicit CORS.
-- Never substitute authentication for current target authorization; Sites owns neither canonical State nor effects, and every control reuses owner ExOps admission/journal.
-- Reuse the optional monorepo `OperationKit/` ExOps/wiki implementation when useful; keep policy and domain adapters here, with no package prerequisite to read Core.
-- For the selected Sites host profile, use local upstream plus Tailscale Serve to the private tailnet; no extra login/token framework is mandated, and neither Funnel nor external activation is automatic.
-- Retain the domain-specific native client boundary wherever the domain requires native interaction or device access.
-- Display stale or unavailable observation separately from received, applied, and unknown control outcomes.
-- Publish resume-needed and approval-needed notices through the Operation's bot with links to the admitted Web or native control path.
-- Keep bot routing, content policy, durable delivery intent, and delivery outcomes with this Operation; treat a send receipt as delivery rather than a human decision.
-- Grant Discord no inbound decision authority; admit every decision through this Operation's control path.
-
-## Use the contracts
-
-- Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work.
-- Keep the exact Core pins in `config/core-adoption.json` equal to the current release and re-adopt them in the change that introduces a new Core release; pinning changes no live State or Runtime.
-- Keep one root `PROJECT_STATE.md` as this Operation's sole authored coordination truth under Core `docs/OPERATION_STATE.md`; use existing goals/handoff, decisions/scope, acceptance/evidence and blockers instead of mandatory parallel ledgers.
-- Keep evidence artifacts optional and referenced; any status projection is generated/read-only with source, source_revision, observed_at and availability, never another authored status authority.
-- Keep specifications as behavior, AGENTS as instructions, README/wiki as explanation and durable runtime State as separate domain/execution authority.
-- At admission, completion and handoff check evidence scope and resolvable sources; completion requires all-pass current-goal acceptance with pass evidence. Add no per-edit parsing/freshness mandate, preserve existing root validation duties, historical references and unresolved effects, and do not apply execution-history retention to documents.
-- Select exact supported Core and semantic pins without treating membership as permission.
-- Preserve direct human access and implement the applicable nine Capsule responsibilities.
-- Keep routing, export policy, durable delivery intent, and outcomes with this owner when using a shared outbound service.
-- Permit Operation requests only with explicit sender `INTEROP_REQUEST` purpose/recipient/scope grants and recipient authorization, regardless of foundation/ordinary routing kind; retain expiry, correlation, exact pins/digests and one-hop bounds.
-- For durable Work adoption, admit exact WorkSpec revisions and preserve bounded Manager delegation and explicit assignment pins.
-- Keep independent criterion evaluation, immutable Graph segments, safe control, and unknown-effect reconciliation with this owner.
-- Implement native Workflow, Worker, Profile binding, and ExOps here; use host Temporal and outbound Discord through limited trusted bindings.
-
-## Maintain the Operation
-
-- Keep domain source, tests, configuration and specifications here regardless of Git dirty status; keep canonical presentation/wiki authoring in the Operation's Sites `_source`, without duplicate source trees.
-- Check the affected trust or effect boundary at use time instead of requiring unrelated full-tree freshness or a manual gate.
-- Keep current guidance, source, and evidence in operative paths; retire superseded guidance and rebuildable inactive material from those paths.
-- Preserve owner knowledge, active pins, and unresolved outcomes whenever retiring or rebuilding other material.
-- Use `Tmp/` scratch space freely for unrelated drafts, experiments, and intermediate verification; never cite it from tracked files.
-- Keep README documentation in Korean and agent guidance and machine state in English.
-- Record actual checks and leave unconfigured runtime, migration, service, and host behavior unclaimed.
-
 ## Verify
 
-- Before handoff run `make check` from the repository root and the checks the skills below name, run `git diff --check`, and report every unrun check.
+- Before handoff run `make check` and `git diff --check` from the repository root, `make -C Operations/ProductForge test`, and the checks the applicable skills name. Report every unrun check.
 
 ## Skills
 
 - `Core/.agents/skills/project-state/SKILL.md` (`project-state`): read before writing, changing or validating `PROJECT_STATE.md`.
-- `Core/.agents/skills/core-release/SKILL.md` (`core-release`): read when adopting a new Core release, which re-pins `config/core-adoption.json`.
-- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read to verify this Operation's seeded structure, Core pins and Sites registration.
-- `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): read before changing this Operation's wiki or any exported source, and to build and check its Sites output.
+- `Core/.agents/skills/contract-change/SKILL.md` (`contract-change`): read when adopting a new profile major.
+- `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): read to adapt seeded documents, change `config/core-adoption.json` or verify this Operation.
 - `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): read for work branches, worktrees, merges, push and PR in this repository; ProductForge develops on the `dev/productforge` stream.
 - Read `hc --skill` (the installed herdr-core manual) before driving panes.
 - `Operations/ProductForge/.agents/skills/productforge-mode/SKILL.md` (`productforge-mode`): read for every Manager request: mode derivation, input routing, approved-spec change levels, park and resume, and wake or restart reconciliation.

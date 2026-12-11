@@ -135,5 +135,4 @@ ProductForge 자체는 `dev/productforge` stream에서 개발한다. 대상이 A
 - 동작 명세: [SPEC.md](SPEC.md)
 - 작업 지침: [AGENTS.md](AGENTS.md)
 - 진행·계획·증거의 유일한 원장: [PROJECT_STATE.md](PROJECT_STATE.md)
-- 정확한 Core pin: [config/core-adoption.json](config/core-adoption.json)
-- 설명 페이지: `/productforge/`, `/productforge/wiki/` (원고는 `Sites/productforge/_source/`)
+- Core 계약 채택 범위: [config/core-adoption.json](config/core-adoption.json) — `kernel`과 `exops`의 발신 알림 역할(`notify`)만 `^1.0` 범위로 사용한다.
