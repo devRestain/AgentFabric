@@ -28,6 +28,10 @@ _REFUSED = {"INVALID_PAYLOAD", "DIGEST_MISMATCH", "SCOPE_DENIED", "FORBIDDEN", "
             "SEMANTIC_PROFILE_UNKNOWN", "IDEMPOTENCY_CONFLICT", "RATE_LIMITED", "MIGRATION_REQUIRED"}
 
 
+class IncompatibleExperienceProfile(ValueError):
+    """A queued candidate has a missing or incompatible Experience profile version."""
+
+
 def _binding(owner) -> tuple[Path, Path] | None:
     endpoint = owner.setting("C9", "lemnosisland_socket")
     credential = owner.setting("C9", "lemnosisland_credential_file")
@@ -92,7 +96,7 @@ def prepare(owner, entry: dict[str, Any]) -> dict[str, Any]:
     core, schema = _profile(owner)
     selected, catalog = core.pins("interop"), core.catalog
     if not core.supports_major("experience", entry.get("experience_profile_version")):
-        raise ValueError("queued candidate has a missing or incompatible Experience profile version")
+        raise IncompatibleExperienceProfile("queued candidate has a missing or incompatible Experience profile version")
     candidate, outbox = entry["candidate"], entry["outbox"]
     if owner.config.operation_id != "knowledgeos" or not _exportable(candidate, schema):
         raise ValueError("Experience is not a references-only KnowledgeOS export")
@@ -157,8 +161,10 @@ def deliver(owner, entry: dict[str, Any]) -> dict[str, Any]:
     binding = _binding(owner)
     if binding is None:
         return {**result, "delivery": "unknown" if query_only else "pending", "last_error_code": "UNAVAILABLE"}
+    if not entry.get("experience_profile_version"):
+        raise IncompatibleExperienceProfile("queued candidate has a missing Experience profile version")
     candidate, envelope = entry["candidate"], entry["interops"]["envelope"]
-    if envelope.get("recipient_operation_id") != EXPERIENCE_RECEIVER or not entry.get("experience_profile_version"):
+    if envelope.get("recipient_operation_id") != EXPERIENCE_RECEIVER:
         raise ValueError("Experience request has no compatible queue binding")
     if (envelope["payload_digest"] != "sha256:" + sha256(canonical(candidate))
             or envelope["payload_size_bytes"] != len(canonical(candidate))

@@ -15,12 +15,13 @@ from types import SimpleNamespace
 
 import jsonschema
 import pytest
-from conftest import conforming_note, core_root, core_validate, organize_scripts, update_core_catalog
+from conftest import conforming_note, core_root, core_validate, next_minor, organize_scripts, update_core_catalog
 from operationkit.canonical import canonical, digest
 from operationkit.interops import exchange as raw_exchange
 from operationkit.interops import load_secret, receive_frame, request_digest, send_frame
 
-from knowledgeos import interops
+from knowledgeos import interops, learning
+from knowledgeos.core_records import pins
 
 SECRET = "PRIVATE_INTEROPS_NOTE_BODY_7b86f3"
 DENIED = "40_Knowledge/Ideas/Denied.md"
@@ -414,7 +415,7 @@ def test_LRN_interops_exact_admission(make_kos, vault, trace):
     bad["envelope"]["core_digest"] = "sha256:" + "0" * 64
     assert exchange(trace.path, trace.secret, bad)["result"]["code"] == "DIGEST_MISMATCH"
     bad = copy.deepcopy(request)
-    bad["envelope"]["schema_version"] = "0.20.1"
+    bad["envelope"]["schema_version"] = next_minor(request["envelope"]["schema_version"])
     assert exchange(trace.path, trace.secret, bad)["result"]["code"] == "DIGEST_MISMATCH"
     bad["envelope"]["schema_version"] = "not-a-version"
     assert exchange(trace.path, trace.secret, bad)["result"]["code"] == "INVALID_PAYLOAD"
@@ -489,11 +490,12 @@ def test_LRN_interops_missing_receipt_never_resends(make_kos, vault, trace, tmp_
         assert len(admits) == 1 and receiver_rows(trace) == []
 
 
-@pytest.mark.parametrize("experience_version, previous_majors", [("1.2.3", []), ("2.0.0", [1])],
-                         ids=["older-minor-patch", "supported-previous-major"])
+@pytest.mark.parametrize("bump", ["minor", "major"], ids=["older-minor-patch", "supported-previous-major"])
 def test_LRN_interops_delivers_queued_candidate_with_live_envelope(
-    make_kos, vault, tmp_path, clock, trace, core_checkout, experience_version, previous_majors,
+    make_kos, vault, tmp_path, clock, trace, core_checkout, bump,
 ):
+    queued_version = pins(core_checkout, profile="experience")["schema_version"]
+    major, minor, _ = map(int, queued_version.split("."))
     kos = make_kos(root=core_checkout, settings=settings(trace, tmp_path / "unavailable.sock"))
     privacy_refusal(kos, vault)
     [queued] = eventually(lambda: experience(kos), lambda rows: len(rows) == 1 and rows[0]["delivery"] == "pending"
@@ -503,10 +505,15 @@ def test_LRN_interops_delivers_queued_candidate_with_live_envelope(
 
     root = core_checkout.parents[1] / "Core"
     catalog = json.loads((root / "contracts/catalog.json").read_bytes())
-    catalog["core_release_version"] = "1.3.2"
-    catalog["profiles"]["experience"].update(version=experience_version, previous_majors=previous_majors)
-    catalog["profiles"]["interop"]["version"] = "1.1.1"
-    catalog["semantic_bundle"]["version"] = "1.2.1"
+    catalog["core_release_version"] = next_minor(catalog["core_release_version"])
+    if bump == "minor":
+        catalog["profiles"]["experience"]["version"] = f"{major}.{minor + 2}.3"
+    else:
+        profile = catalog["profiles"]["experience"]
+        profile["version"] = f"{major + 1}.0.0"
+        profile["previous_majors"].append(major)
+    catalog["profiles"]["interop"]["version"] = next_minor(catalog["profiles"]["interop"]["version"])
+    catalog["semantic_bundle"]["version"] = next_minor(catalog["semantic_bundle"]["version"])
     update_core_catalog(root, catalog)
     trace.owner.core = CoreReceiverBoundary(root)
     clock.advance(seconds=1)
@@ -514,7 +521,7 @@ def test_LRN_interops_delivers_queued_candidate_with_live_envelope(
     restarted = make_kos(root=core_checkout, settings=settings(trace))
     delivered = candidate(restarted, "delivered")
     assert delivered["candidate"] == queued["candidate"] == receiver_rows(trace)[0]["candidate"]
-    assert delivered["experience_profile_version"] == queued["experience_profile_version"] == "1.0.0"
+    assert delivered["experience_profile_version"] == queued["experience_profile_version"] == queued_version
     envelope = delivered["interops"]["envelope"]
     assert {key: envelope[key] for key in trace.owner.core.pins} == trace.owner.core.pins
     assert all(envelope[key] != queued["candidate"][key] for key in
@@ -522,17 +529,46 @@ def test_LRN_interops_delivers_queued_candidate_with_live_envelope(
     assert delivered["interops"]["request_digest"] != queued["interops"]["request_digest"]
 
 
-@pytest.mark.parametrize("version", ["2.0.0", None], ids=["different-major", "legacy-queue"])
-def test_LRN_interops_refuses_incompatible_queued_profile(make_kos, vault, version):
-    kos = make_kos()
-    privacy_refusal(kos, vault)
-    entry = candidate(kos)
-    if version is None:
-        del entry["experience_profile_version"]
-    else:
-        entry["experience_profile_version"] = version
-    with pytest.raises(ValueError, match="incompatible Experience profile version"):
-        interops.prepare(kos.owner, entry)
+@pytest.mark.parametrize("queued_profile", ["different-major", "legacy-pending", "legacy-unknown"])
+def test_LRN_4_interops_refuses_incompatible_queued_profile_once(make_kos, vault, trace, tmp_path, clock,
+                                                               caplog, queued_profile):
+    was_unknown = queued_profile == "legacy-unknown"
+    with fault_proxy(trace, tmp_path) as proxy:
+        config = settings(trace, proxy.path)
+        kos = make_kos(settings=config) if was_unknown else make_kos()
+        privacy_refusal(kos, vault)
+        queued = candidate(kos, "unknown" if was_unknown else "pending")
+        kos.close()
+
+        def change(entry):
+            if queued_profile == "different-major":
+                major = int(entry["experience_profile_version"].split(".")[0])
+                entry["experience_profile_version"] = f"{major + 1}.0.0"
+            else:
+                del entry["experience_profile_version"]
+
+        kos.owner.store.update("experience", queued["candidate_id"], change)
+        with proxy.lock:
+            requests_before = list(proxy.requests)
+        restarted = make_kos(settings=config)
+        [marked] = eventually(lambda: experience(restarted), lambda rows: len(rows) == 1
+                              and rows[0].get("delivery_error_code") == "UNSUPPORTED_CONTRACT")
+        assert marked["delivery"] == ("unknown" if was_unknown else "rejected")
+        assert marked["outbox"]["delivery_state"] == ("quarantined" if was_unknown else "rejected")
+        assert marked["outbox"]["last_error_code"] == "UNSUPPORTED_CONTRACT"
+        assert marked["outbox"]["attempt_count"] == queued["outbox"]["attempt_count"]
+        assert marked["interops"] == queued["interops"] and marked["receipt"] is None
+        assert marked["unknown_id"] == queued["unknown_id"]
+        core_validate("ExperienceOutboxEntry", marked["outbox"])
+
+        clock.advance(seconds=1)
+        assert not any(learning.deliver(restarted.owner).values())
+        assert experience(restarted) == [marked]
+        restarted.close()
+        with proxy.lock:
+            assert proxy.requests == requests_before
+        assert len(receiver_rows(trace)) == int(was_unknown)
+        assert not any(record.exc_info for record in caplog.records if record.name == "knowledgeos.learning")
 
 
 def test_LRN_interops_refuses_mismatched_core_manifest(make_kos, vault, core_checkout):

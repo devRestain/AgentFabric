@@ -443,6 +443,11 @@ def core_checkout(tmp_path) -> Path:
     return operation
 
 
+def next_minor(version: str) -> str:
+    major, minor, _ = map(int, version.split("."))
+    return f"{major}.{minor + 1}.0"
+
+
 def update_core_catalog(root: Path, catalog: dict) -> dict:
     """Freeze synthetic release metadata for a test without changing any wire fields."""
     relative = "contracts/catalog.json"

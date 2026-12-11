@@ -13,6 +13,7 @@ Candidates carry references, categories, digests and fixed summaries, never note
 ``deliver`` sends eligible candidates through the authenticated Unix InterOps helper.
 Only a correlated durable receiver receipt proves delivery. Unavailable receivers leave
 candidates pending; ambiguous sends only query the original receipt and are never re-sent.
+Unsupported queue versions stop delivery without turning an unknown outcome into a rejection.
 Records expire under retention. Hooks log their failures without failing KnowledgeOS.
 """
 
@@ -36,6 +37,7 @@ CAPABILITY = "C9"
 KIND = "experience"
 WATCH = "report_watch"
 OUTBOX_LOCK = "C9.outbox"
+UNSUPPORTED_CONTRACT = "UNSUPPORTED_CONTRACT"
 EXTRACTOR_VERSION = "1.0.0"
 REDACTION_POLICY = "knowledgeos.references_only.v1"
 TERMS = ["agentfabric.core.experience_candidate", "agentfabric.core.run_outcome", "agentfabric.core.run_evaluation"]
@@ -416,9 +418,18 @@ def deliver(owner) -> dict[str, int]:
                     entry = owner.store.get(KIND, candidate_id)
                 outbox = entry["outbox"]
                 if entry["delivery"] not in ("pending", "delivering", "unknown") \
+                        or outbox.get("last_error_code") == UNSUPPORTED_CONTRACT \
                         or parse_iso(outbox["next_attempt_at"]) > now or not interops.configured(owner):
                     continue
-                counts[_send(owner, entry)] += 1
+                try:
+                    state = _send(owner, entry)
+                except interops.IncompatibleExperienceProfile:
+                    fields = {"delivery_error_code": UNSUPPORTED_CONTRACT}
+                    state = "rejected" if entry["delivery"] == "pending" else "unknown"
+                    if state == "unknown":
+                        fields["unknown_id"] = _unknown_delivery(owner, entry)
+                    _set_delivery(owner, candidate_id, state, fields, last_error_code=UNSUPPORTED_CONTRACT)
+                counts[state] += 1
             except Exception:  # an evicted record or a deferred extraction; the next pass retries
                 log.exception("Experience delivery pass skipped %s", candidate_id)
     return counts
