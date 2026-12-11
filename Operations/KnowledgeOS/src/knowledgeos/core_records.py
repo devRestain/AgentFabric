@@ -210,7 +210,7 @@ def idempotency_key(value: str) -> str:
 
 
 def core_name(name: str) -> str:
-    """A role or Officer name as a Core identifier: ``StandardizationOfficer`` -> ``standardization_officer``."""
+    """A Team, Officer or role name as a Core identifier: ``ThinkingTeam`` -> ``thinking_team``."""
     snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
     snake = re.sub(r"[^a-z0-9_-]+", "_", snake).strip("_-")
     return core_id(snake, "role") if snake else core_id(name, "role")
@@ -316,7 +316,6 @@ class _Compiler:
             raise _Unavailable("WorkSpec: the Team pool is not admitted yet")
         if spec["target_kind"] not in ("team", "officer"):
             raise _Unavailable(f"WorkSpec: target kind {spec['target_kind']} has no Core form")
-        roles = self.roles()
         budget = (self.team or {}).get("budget") or spec.get("budget") or {}
         inputs = spec.get("inputs") or []
         record: dict[str, Any] = {
@@ -325,8 +324,6 @@ class _Compiler:
                 for c in spec["criteria"]
             ],
             "admission_receipt_id": core_id(self.work["request_id"], "request"),
-            "allowed_executor_ids": list(roles),
-            "allowed_profiles": [self.profile(executor, declared) for executor, declared in roles.items()],
             "constraints": (
                 f"origin={spec.get('origin')}; strictest input ai_policy={spec.get('policy')}; "
                 f"{len(inputs)} admitted input snapshot(s); Vault effects only by the Owner with exact preimage"
@@ -337,23 +334,19 @@ class _Compiler:
                 "max_segments": max(1, int(budget.get("segments", 1))),
             },
             **self.core_pins(),
-            "criteria_revision": 1,
-            "delegation_mode": "manager_bounded" if spec["target_kind"] == "team" else "officer_direct",
-            "eval_officer_executor_id": self.eval_id,
-            "execution_profile": "sequential_graph",
-            "explicit_assignments": [],
             "objective": f"{spec['capability']} {spec['command']} (mode {spec.get('mode')})",
             "owner_operation_id": OPERATION_ID,
-            "steerable_parameter_ids": [],
             "target_kind": spec["target_kind"],
+            "target_name": core_name(spec["target"]),
             "work_id": self.work_id,
             "work_spec_revision": 1,
         }
-        if spec["target_kind"] == "team":
-            record["team_id"] = core_name(spec["target"])
-            record["manager_executor_id"] = core_name(self.team["manager"])
-        else:
-            record["officer_executor_id"] = core_name(spec["target"])
+        if inputs:
+            # Pin the admitted snapshot manifest using admission policy, not later evidence.
+            manifest = canonical(inputs)
+            record["input_references"] = [self.artifact(
+                f"{self.work_id}.inputs", sha256(manifest), len(manifest), "application/json",
+                policy=spec.get("policy") or DEFAULT_POLICY)]
         record["spec_digest"] = core_digest(record)
         self._work_spec = record
         return record
@@ -367,11 +360,13 @@ class _Compiler:
 
     # artifacts -----------------------------------------------------------------
 
-    def artifact(self, artifact_id: str, hex_digest: str, size: int, media_type: str) -> dict[str, Any]:
+    def artifact(
+        self, artifact_id: str, hex_digest: str, size: int, media_type: str, *, policy: str | None = None,
+    ) -> dict[str, Any]:
         return {
             "artifact_id": artifact_id,
             "availability": "unavailable",
-            "classification": classification(self.policy()),
+            "classification": classification(self.policy() if policy is None else policy),
             "content_digest": prefixed(hex_digest),
             "media_type": media_type,
             "owner_operation_id": OPERATION_ID,
