@@ -23,7 +23,7 @@ N=$("$PY" -m productforge.specs next "$PW/$PROJECT" D)   # D | Q | ADR
 
 After writing, run `spec-git` step 2 to validate, commit the explicit records
 and regenerate and commit `STATUS.md`. Re-derive mode via `productforge-mode`
-§1. For words received during a spec workflow, follow `productforge-spec` §5
+§1. For words received during SPEC Work, follow `productforge-spec` §4
 before writing in the checkout.
 
 ## 2. Intake brief

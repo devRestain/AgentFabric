@@ -45,6 +45,19 @@ class WorkRunInput:
 
 
 @dataclass
+class ComposeGraphInput:
+    work_id: str
+    work_spec_revision: int
+    work_run_id: str
+    segment_index: int
+    usage: dict[str, Any]
+    remaining_work: dict | None = None
+    findings: list[dict] = field(default_factory=list)
+    usage_index: int | None = None
+    integration_head: str | None = None
+
+
+@dataclass
 class EvalInput:
     """Activity input for evaluate_acceptance (shared wire contract with T15)."""
 
@@ -100,21 +113,6 @@ class RunTaskReviewInput:
 
 
 @dataclass
-class SpecOutlineInput:
-    """Workflow input for SpecOutlineWorkflow (write or revise the L0 outline)."""
-
-    project: str
-    worktree: str  # absolute project integration checkout on branch <project>
-    round: int = 1  # outline round number, unique per project
-    directions: list[str] = field(default_factory=list)  # confirmed outline_revise D-ids to apply
-    brief: str = ""  # absolute brief source; "" means <worktree>/<project>/brief.md when present
-    source: dict[str, Any] = field(default_factory=dict)
-    scope: dict[str, Any] = field(default_factory=dict)
-    # "layered" moves a legacy/split spec/ to the layered layout before the writer (full mode only).
-    layout_migration: str = ""
-
-
-@dataclass
 class MigrateLayoutInput:
     """Activity input for the deterministic layout migration that precedes an Outline writer.
 
@@ -127,25 +125,6 @@ class MigrateLayoutInput:
     directions: list[str] = field(default_factory=list)
     brief: str = ""
     source: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class SpecCycleInput:
-    """Workflow input for SpecCycleWorkflow (one Detail + feature verification cycle)."""
-
-    project: str
-    worktree: str  # absolute project integration checkout on branch <project>
-    specs_repo: str  # absolute main Vaults/Specs repository (worktree add source)
-    cycle: int
-    outline_approval: str  # D-id of the outline_approve direction in force
-    adjustments: list[str] = field(default_factory=list)  # queued adjust D-ids to apply
-    features: list[str] = field(default_factory=list)  # restrict to these features; [] = all
-    review_budget: int = 5
-    max_parallel: int = 0  # omitted: workflow selects default 4 (legacy replay: 8)
-    cycle_budget: int = 3
-    issue_cap: int = 10
-    source: dict[str, Any] = field(default_factory=dict)
-    scope: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

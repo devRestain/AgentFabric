@@ -10,7 +10,7 @@ markers; respect the assigned band and never reuse retired IDs. Use relative
 links only within `spec/`; cite Q and ADR IDs in plain text (in L3/L4, never in
 L1/L2). Do not invent intent. Use `needs_human` for blocking questions.
 
-## `outline` (`SpecOutlineWorkflow`)
+## `outline` (`spec_outline` method)
 
 Edit only `<project>/spec/**`. Apply confirmed `outline_revise` directives and
 report each in `directives_applied`. Fix all listed failures on a corrective
@@ -100,8 +100,8 @@ plain words and link down. **Never copy the same fact into two layers.**
 - **Korean examples for L1 (over-condensed vs friendly):**
   - *Bad (packed noun phrases, slashes, parentheticals, forbidden IDs/limits):*
     "ProductForge는 Temporal/LangGraph 기반 SPEC v2(`REQ-101..120`, `ADR-4`)
-    파이프라인으로, 미승인·검증 실패 시 `SpecOutlineWorkflow`(Neon xhigh) 및
-    `SpecCycleWorkflow`(최대 4병렬, `review_budget=5`)에서 범위 확대 없이
+    파이프라인으로, 미승인·검증 실패 시 `spec_outline` 메서드(Neon xhigh) 및
+    `spec_cycle` 메서드(최대 4병렬, `review_budget=5`)에서 범위 확대 없이
     (`no widening`) `spec/features/*.md`를 검증·병합한다."
   - *Good (friendly, one idea per sentence, machine facts moved down):*
     "ProductForge는 사용자의 아이디어를 실제 코드로 옮기기 전에 먼저 탄탄한

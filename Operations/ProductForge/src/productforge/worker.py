@@ -33,6 +33,7 @@ from productforge.spec_v2_activities import (
     migrate_outline_layout_activity,
     outline_activity,
     outline_check_activity,
+    prepare_cycle_worktrees_activity,
     prepare_spec_cycle_activity,
     readiness_gate_v2_activity,
     render_status_activity,
@@ -40,9 +41,7 @@ from productforge.spec_v2_activities import (
     write_spec_questions_activity,
 )
 from productforge.spec_v2_workflows import (
-    SpecCycleWorkflow,
     SpecFeatureWorkflow,
-    SpecOutlineWorkflow,
 )
 from productforge.usage_policy import observe_usage
 from productforge.work_activities import (
@@ -136,6 +135,7 @@ def create_worker(
         render_status_activity,
         commit_v2_records_activity,
         prepare_spec_cycle_activity,
+        prepare_cycle_worktrees_activity,
         update_feature_source_map_activity,
         ensure_feature_worktree_activity,
         merge_passed_features_activity,
@@ -149,8 +149,6 @@ def create_worker(
         task_queue=task_queue,
         workflows=[
             WorkRunWorkflow,
-            SpecOutlineWorkflow,
-            SpecCycleWorkflow,
             SpecFeatureWorkflow,
         ],
         activities=activities,

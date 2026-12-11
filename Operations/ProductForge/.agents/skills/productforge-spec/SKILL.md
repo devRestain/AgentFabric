@@ -1,155 +1,142 @@
 ---
 name: productforge-spec
-description: Prepare, start and collect ProductForge Outline and Cycle runs, check their evidence, and publish the Specs PR.
+description: Draft and admit Outline or Cycle Work, start and collect its WorkRun, and publish the Specs PR.
 ---
 
 # ProductForge Spec
 
 Read `SPEC.md` §§3–7, `productforge-mode`, `productforge-runtime` and `spec-git`.
-Use live root `R` and its venv Python `PY` from `AGENTS.md`, project ID `PROJECT`,
-Specs repository `SPECS`, and integration checkout `PW` from `spec-git`.
-`P="$PW/$PROJECT"` is the project directory.
+Use `R`, `PY`, `PROJECT` and `PW` from `productforge-mode` §1, and let
+`P="$PW/$PROJECT"`. Work only from the live root when authorized to run SPEC.
 
-## 1. Admit a run
+## 1. Confirm the action and pin the project
 
-Use `productforge-mode` §§1–3 and `SPEC.md` §3 to determine whether to start an
-Outline, start a Cycle or publish only (§8 here). For a new proposal, read the
-latest cycle, questions/decisions, exact `spec/` and owner request. Present the
-§3 proposal and obtain confirmation where that section requires it. Apply the
-scope contract in `SPEC.md` §5; explain any proposed full-mode run explicitly.
+Use `productforge-mode` §§1–3 to route to Outline, Cycle, or publication only
+(§6 here). Reconcile any existing project Work and pending publication before
+allocating a new ID. For a new proposal, inspect the exact `spec/`, latest cycle,
+owner request and Q/ADR records. Follow `SPEC.md` §3 for proposal and confirmation
+and §5 for scope, including when full mode is authorized. For historical evidence
+order recovery use the retained inputs named in `SPEC.md` §5, not today's map or STATUS.
 
-For a legacy evidence order mismatch, use the recorded cycle's retained
-`results/temporal-history.json` or the authorized recovery file in `SPEC.md`
-§5; otherwise report missing proof and propose the next scoped action. Do not
-use today's source map or STATUS to reconstruct unknown historical inputs.
-
-## 2. Prepare the checkout and records
-
-1. Use `spec-git` steps 0–1 for the integration checkout. Report unavailable
-   publication. Confirm the runtime through `productforge-runtime`.
-2. If the spec PR is ready for review, return it to draft (`spec-git` step 4).
-3. Process held directions (§5 below) via `productforge-interview`. Pin the
-   clean project checkout **after** owner record commits:
+Prepare the clean checkout using `spec-git` steps 0–1 and confirm availability
+with `productforge-runtime`. Return an existing ready PR to draft before revision
+(`spec-git` step 4). Commit applicable owner records via `productforge-interview`
+and `spec-git` step 2, then pin the clean branch:
 
 ```sh
 BASE_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
 ```
 
-   Re-read the approved hunks at `BASE_COMMIT` and compare `spec/` to the state
-   the owner approved. If it changed meanwhile, re-plan and re-confirm.
+Re-read the approved hunks at that pin. If the approved spec changed, re-plan
+and re-confirm. Check any prior passes required by the scope contract before dispatch.
 
-## 3. Prepare the input
+## 2. Draft and admit
 
-Use `pf-<project>-outline-<round>` (highest retained outline run number + 1)
-or `pf-<project>-cycle-<n>` (highest `cycles/C-<n>.md` number + 1), starting at 1.
-If a matching run directory retained an input but has no `results/temporal.json`
-(Outline) or no corresponding cycle record, reconcile that ID first. Only
-explicit owner authorization, kept verbatim in the failed or lost run's
-directory, permits allocating a replacement above every retained run number;
-do not use it to evade a failure or a spent budget.
-
-Write the exact JSON, with absolute paths, to `INPUT_FILE` at
-`States/Operations/productforge/runs/$WF_ID/prompts/workflow-input.json`.
-Use `SpecOutlineInput` or `SpecCycleInput` in `src/productforge/models.py` for
-field names. For example, a planned Outline repair:
+Save a content-only JSON draft as `DRAFT_FILE` in ProductForge State. Supply no
+identity, local paths, assignments or graph data. For example, an initial Outline:
 
 ```json
-{"project":"atlas","worktree":"<$PW>","round":2,"directions":["D-4"],"scope":{"mode":"focused","base_commit":"0123456789abcdef0123456789abcdef01234567","edits":[{"path":"spec/contracts/index.md","start":12,"end":20,"issue":"Clarify token expiry rule"}],"verify":{}}}
+{
+  "objective": "Draft the agreed project outline.",
+  "target_kind": "team",
+  "target_name": "spec",
+  "method_contract_ref": {"owner_operation_id": "productforge", "method_id": "spec_outline", "method_version": 1},
+  "input_references": [{"kind": "specs", "ref": "Specs@<BASE_COMMIT>"}],
+  "constraints": "{\"round\":1,\"mode\":\"full\"}",
+  "acceptance_criteria": [{"criterion_id": "outline-check"}, {"criterion_id": "directions-applied"}],
+  "continuation_policy": {"max_segments": 2}
+}
 ```
 
-- **Outline:** list the confirmed `outline_revise` IDs in numeric order. Use
-  the project's `brief.md` by default; set `brief` to an absolute path only for
-  another retained brief source. Set `layout_migration` only for the route in
-  `SPEC.md` §§4–5.
-- **Cycle:** set `specs_repo` to `$SPECS`, `cycle` to the selected number,
-  `outline_approval` from mode output, and `adjustments` to applicable queued
-  direction IDs. If a direction mixes changes, confirm a scope for the entire
-  direction or leave it queued. Serialize `features`, `scope` and any
-  owner-confirmed budget or parallelism overrides under `SPEC.md` §5. Retain
-  the owner's exact words for any override with the input, and check that the
-  prior passes required by the scope contract exist before dispatch.
-- **Both:** if the owner confirmed a source baseline, pass its exact `{repo,
-  commit, paths}`; retain that pin for applicable follow-ups. Otherwise omit
-  `source`. See the pinned target source contract in `SPEC.md` §5.
+Replace `<BASE_COMMIT>` with the exact 40-hex SHA. Encode `constraints` as a
+compact JSON **string** (see `SPEC.md` §5 for its bound and the `scope` shape).
+Each acceptance criterion is a row with `criterion_id` only; Admission supplies
+the canonical descriptions.
 
-## 4. Reconcile, then start
+| `method_id` (v1) | `constraints` keys | Exact `criterion_id` values | `continuation_policy` |
+|---|---|---|---|
+| `spec_outline` | `round`, `mode` (`full` or `scoped`); add `scope` for `scoped`, `layout_migration: "layered"` only for the confirmed §4 route. | `outline-check`, `directions-applied` | `{"max_segments":2}` |
+| `spec_cycle` | `cycle`, `mode` (`full`, `scoped` or `micro`); add `scope` or `features` as permitted in §5, and `adjustments` (applicable queued `D-<n>` IDs) when needed. | `gate-no-blocking-question`, `gate-verify-acs`, `gate-features-pass`, `gate-integrated-review`, `gate-structure` | `{"max_segments":3}` for `full`; omit the field for `scoped` and `micro`. |
 
-Use `productforge-mode` §5's wake preflight and inspect the exact workflow ID
-with `productforge-runtime` §4. For an existing execution, compare type and
-start-event input against `INPUT_FILE` (`temporal workflow show --workflow-id
-"$WF_ID" --run-id "$RUN_ID" --output json`, with the runtime binding). A
-mismatch stops. For running or completed executions, follow
-`productforge-mode` §5 and continue here at §6 if completed. Retain history and
-stop on failed, cancelled, terminated or timed-out execution. A connection or
-auth error, or NotFound after a retained run ID, is unknown.
-
-Only confirmed NotFound with no prior run ID permits start. Use `TYPE`
-`SpecOutlineWorkflow` or `SpecCycleWorkflow`:
+Number Outline rounds from 1, above retained admitted rounds for that project
+(reconcile unfinished work first). Use the next `C-<n>` number for Cycle. Omit
+Outline `directions` and Cycle `outline_approval` to have Admission resolve them
+at the pin; compare them to the confirmed records. Do not apply part of a mixed
+`adjust` without agreement on the whole direction. For owner-confirmed Cycle
+bounds, see `SPEC.md` §5. Do not add paths, alternative briefs or source pins.
+A confirmed segment-budget extension is a queued `adjust` included in a new
+admission, not a change to running Work.
 
 ```sh
-"$TEMPORAL" workflow start --address 127.0.0.1:7233 --namespace productforge \
-  --task-queue productforge --type "$TYPE" --workflow-id "$WF_ID" \
-  --id-reuse-policy RejectDuplicate --id-conflict-policy Fail \
-  --input "$(cat "$INPUT_FILE")"
+"$PY" -m productforge.admission admit --draft "$DRAFT_FILE" --project "$PROJECT"
 ```
 
-Retain the returned run ID. After a timeout or AlreadyExists, inspect the same
-ID and input before doing anything else. Do not terminate, reset or loosen the
-reuse policy to get another attempt. Hand off to `productforge-mode` §5 to
-attach the wait child.
+Retain the returned Work ID, revision and digest. Use `admission show "$WORK_ID"
+--revision "$REVISION"` to verify the pin, resolved method-input data and receipt
+or reconcile an uncertain admission. Resolve a refusal before any start.
 
-## 5. Handle new directions during a run
+## 3. Start and attach wake pane
 
-Leave the active checkout and feature worktrees untouched. Retain new owner
-words verbatim, with UTC time, in the run's `prompts/held-directions.md`;
-acknowledge them and process them through `productforge-interview` at the next
-boundary. Route a stop or project switch through `productforge-mode` §4.
+Check WorkRun registration with `productforge-runtime` §4 and run the wake
+preflight in `productforge-mode` §5. Start the admitted revision:
 
-## 6. Verify collected evidence
+```sh
+"$PY" -m productforge.work start "$WORK_ID" --revision "$REVISION"
+```
 
-Use `productforge-mode` §5 with `RESULT_FILE` set to
-`States/Operations/productforge/runs/$WF_ID/results/temporal.json`. For a
-completed run, require `$PW` clean on `$PROJECT`, returned commits in its
-history, and `"$PY" -m productforge.specs check "$P"` to pass. Compare the
-retained input and actual changes:
+Use the printed identities and wake command via `productforge-mode` §5. For a
+duplicate or uncertain start, use `productforge.work status "$WORK_ID" --revision
+"$REVISION"` to reconcile that exact execution before any retry. Continuation
+within the admitted Work does not require a new start or Director wake.
+
+## 4. Hold new directions while work runs
+
+Leave the integration checkout and feature worktrees untouched. Retain new owner
+words verbatim with UTC time alongside the admitted Work revision (e.g.
+`prompts/held-directions.md`). Acknowledge them, then process them via
+`productforge-interview` at the next safe boundary. Route a stop or project switch
+through `productforge-mode` §4.
+
+## 5. Collect, verify and update the draft PR
+
+Follow `productforge-mode` §5 for wake and restart reconciliation. Use the collector:
+
+```sh
+"$PY" -m productforge.work collect "$WORK_ID" --revision "$REVISION"
+```
+
+Use the collector's `result_file` and assessment reference. A failed run, missing
+or contradictory evidence, or unresolved effects stop publication and redispatch.
+Require the checkout clean on `$PROJECT` at the reported `integration_head`, with
+the admitted base and returned commits in its history. Check the actual hunks
+against the scope, including that verify-only files did not change:
 
 ```sh
 FINAL_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
-git -C "$PW" diff --stat "$BASE_COMMIT".."$FINAL_COMMIT"
+"$PY" -m productforge.specs check "$P"
 git -C "$PW" diff -U0 "$BASE_COMMIT".."$FINAL_COMMIT" -- "$PROJECT/spec"
 ```
 
-Check against the exact hunks in scoped inputs, including that verify-only
-files did not change. Missing, malformed, contradictory or out-of-scope
-evidence stops publication and continuation; do not repair it by hand.
+For Outline, report `status`,
+`commit`, `failures`, `summary`, `proposals` and any unapplied directions. For
+Cycle, read every `C-<n>.md` bound to this run in cycle order, match the final one
+to the collected result and approval, and report scopes, review/merge results,
+partial adjustments, gate evidence and retained task branches. Check that returned
+questions have corresponding committed Q records; do not duplicate them or repair
+contradictory evidence by hand.
 
-## 7. Act on the outcome
+At the terminal Work boundary, process held directions, then publish each
+completed Outline round or Cycle to the draft PR via `spec-git` step 3. For a
+multi-cycle Work, include the recorded cycles in order in the draft update and
+push their committed history together at the verified head; do not push while the
+Work runs. A rejected, divergent or unreconciled publication stops follow-up;
+report local-only work if publication is not configured. Re-derive mode before
+following `SPEC.md` §§3 and 5. `continue` in an earlier cycle is not a request to
+start another Work; route terminal stops through the derived mode.
 
-Process held directions, publish via `spec-git` step 3, and re-derive mode
-before following the lifecycle and continuation rules in `SPEC.md` §§3 and 5.
-Report local-only work if publication was not configured; a rejected push,
-divergence or unreconciled publication effect blocks follow-up dispatch.
+## 6. Mark ready only on convergence
 
-- **Outline:** read `status`, `commit`, `failures`, `questions`, `summary` and
-  `proposals`, plus per-directive application in `results/`. Report unapplied
-  directives, remaining checks and the draft PR link. A returned question
-  without the workflow-committed Q record is contradictory evidence.
-- **Cycle:** match the result to `cycles/C-<n>.md`, workflow ID, cycle and
-  outline approval. Report Detail/verification scope and skips, feature
-  outcomes and review counts, verified merges, partial adjusts, integrated
-  verdict, gate failures, questions and retained task branches. Apply the
-  `SPEC.md` §5 outcome under the new derived mode: use §§2–4 for an allowed
-  continuation, §8 for READY, or the routed conversation skill if required.
-  A confirmed budget extension is a queued `adjust` record, not an override
-  of `cycle_budget`; include the D ID in the next cycle as §5 specifies.
-
-The derived mode takes priority over a recorded decision if a newer owner
-record intervened. Report other disagreements rather than choosing a side.
-
-## 8. Publish for human review
-
-For READY, use `spec-git` step 4. Re-derive mode and report the PR URL and
-observed head; end the turn. After owner merge, sync via `spec-git` step 5.
-Report actual effects, checks run and omitted, retained panes/worktrees and
-unknowns. See `SPEC.md` §10, `spec-git` steps 3–4 and `productforge-mode` §4
-for notice policy and the respective notice procedures.
+For `READY` at the pushed head, use `spec-git` step 4 and `SPEC.md` §§6–7. Otherwise
+leave the PR draft. Re-derive mode, report the observed head and PR URL, and end
+the turn. After the owner merges, sync via `spec-git` step 5. Report checks,
+unknowns and actual effects. Follow `SPEC.md` §10 and `spec-git` for notices.

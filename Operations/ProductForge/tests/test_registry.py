@@ -12,6 +12,7 @@ import pytest
 
 from productforge import registry
 from productforge.config import operation_root, repo_root
+from productforge.work_methods import SPEC_CAPABILITIES
 
 CAPABILITIES = {
     handler: registry.Capability("1.2.3", f"{handler} {{task}}", {"type": "object", "additionalProperties": False})
@@ -39,14 +40,14 @@ def _assignment_schema():
 def test_registered_build_team():
     reg = registry.load_registry()
     assert reg.version == 1
-    assert reg.teams == {"build": {
+    assert reg.teams["build"] == {
         "manager_role": "build_manager",
         "candidate_roles": ["build_implement", "build_integrate", "build_review"],
         "evaluator_role": "build_eval",
         "max_parallel_branches": 4,
         "method": {"method_id": "build", "method_version": 1},
         "continuation": {"max_segments": 3, "max_repeated_gaps": 2},
-    }}
+    }
     with pytest.raises(registry.RegistryError, match="unknown Team"):
         registry.resolve_team("missing", CAPABILITIES, registry=reg)
     with pytest.raises(registry.RegistryError, match="missing capability.*review"):
@@ -76,6 +77,48 @@ def test_evaluator_cannot_share_an_executor_with_manager_or_any_candidate(op, re
     _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["build_eval"].update(executors=[ref]))
     with pytest.raises(registry.RegistryError, match="evaluator executors must be disjoint"):
         registry.load_registry(op_root=op)
+
+
+@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.5:high", "antigravity:neon:xhigh"])
+def test_spec_evaluator_is_independent_of_graph_and_internal_providers(op, ref):
+    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["spec_macro_review"].update(executors=[ref]))
+    with pytest.raises(registry.RegistryError, match="disjoint.*internal roles"):
+        registry.load_registry(op_root=op)
+
+
+@pytest.mark.parametrize("edit", [lambda team: team.update(manager_role="build_manager"),
+                                  lambda team: team["methods"].pop(), lambda team: team["candidate_roles"].pop()])
+def test_invalid_spec_team(op, edit):
+    _edit_json(op / "config/registry.json", lambda doc: edit(doc["teams"]["spec"]))
+    with pytest.raises(registry.RegistryError, match=r"teams\.spec"):
+        registry.load_registry(op_root=op)
+
+
+def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
+    reg = registry.load_registry(op_root=op)
+    assert reg.teams["spec"]["continuation"] == {"max_segments": 3, "max_repeated_gaps": 1}
+    assert reg.teams["spec"]["max_parallel_branches"] == 4
+    with pytest.raises(registry.RegistryError, match="select a registered method"):
+        registry.resolve_team("spec", SPEC_CAPABILITIES, registry=reg)
+    definitions = [registry.resolve_team("spec", SPEC_CAPABILITIES, method_id=method, registry=reg)
+                   for method in ("spec_outline", "spec_cycle")]
+    assert reg.executors.deterministic_roles["spec_method"] == "productforge:spec-method:v1"
+    assert definitions[0]["evaluator_executor_id"] == "productforge.outline-check.v1"
+    assert definitions[1]["evaluator_executor_id"] == "claude.opus-5-5.high"
+    for ref in definitions:
+        assert ref["manager_role"] == "spec_method"
+        assert ref["manager_executor_id"] == "productforge.spec-method.v1"
+        assert ref["executor_refs"][ref["manager_executor_id"]] == "productforge:spec-method:v1"
+        assert "model_guide_digest" not in ref
+        composite = "productforge.spec-feature-loop.v1"
+        assert ref["composite_executors"] == {composite: ["antigravity.neon.xhigh", "pi.gpt-6-2-sol.high", "claude.sonnet-5-5.high"]}
+        candidate = next(row for row in ref["candidate_executors"] if row["executor_id"] == composite)
+        assert candidate["role_id"] == "spec_feature_loop"
+    assert definitions[0]["definition_digest"] != definitions[1]["definition_digest"]
+    skill = op / "worker-skills/pf-spec-issues/SKILL.md"
+    skill.write_bytes(skill.read_bytes() + b"\n")
+    changed = registry.resolve_team("spec", SPEC_CAPABILITIES, method_id="spec_cycle", registry=registry.load_registry(op_root=op))
+    assert changed["definition_digest"] != definitions[1]["definition_digest"]
 
 
 def test_distinct_executor_refs_must_not_collapse_to_the_same_core_id(op):
@@ -128,6 +171,8 @@ def test_executor_ids_match_the_live_core_schema():
         "pi:gpt-6.2-sol:high": "pi.gpt-6-2-sol.high",
         "claude:opus-5.5:high": "claude.opus-5-5.high",
         "antigravity:neon:xhigh": "antigravity.neon.xhigh",
+        "productforge:spec-feature-loop:v1": "productforge.spec-feature-loop.v1",
+        "productforge:spec-method:v1": "productforge.spec-method.v1",
     }.items():
         assert registry.executor_id(ref) == expected
         validate_id(expected)

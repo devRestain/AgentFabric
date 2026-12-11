@@ -28,7 +28,7 @@ from productforge.git_ops import (
     merge_task_branch,
     resolve_commit,
 )
-from productforge.hc_client import HcClient, run_interactive_node
+from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.models import MigrateLayoutInput
 from productforge.schemas import _validate_writer_files, schema_json
 from productforge.spec_feature_graph import (
@@ -41,11 +41,13 @@ from productforge.spec_feature_graph import (
     OutlineActivityInput,
     OutlineCheckInput,
     PrepareCycleInput,
+    PrepareCycleWorktreesInput,
     ReadinessGateV2Input,
     RenderStatusInput,
     WriteCycleRecordInput,
     WriteQuestionsInput,
 )
+from productforge.work_method import DEFINITE_FAILURE, PROVIDER_LIMIT
 
 _FEATURE_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 
@@ -195,12 +197,13 @@ def _format_directions_context(
     *,
     expected_kind: str,
     expected_status: str | None = None,
-) -> str:
+) -> tuple[str, list[str]]:
     if not direction_ids:
-        return "(none)"
+        return "(none)", []
     specs = _load_specs_module()
     all_dirs = {str(item["id"]): item for item in specs.parse_directions(project_dir)}
     sections: list[str] = []
+    directive_ids: list[str] = []
     for d_id in direction_ids:
         item = all_dirs.get(d_id)
         if item is None:
@@ -228,8 +231,9 @@ def _format_directions_context(
                 q_id = f"{d_id}/D{idx}"
                 body_text = raw_str
             lines.append(f"- {q_id}: {body_text}")
+            directive_ids.append(q_id)
         sections.append("\n".join(lines))
-    return "\n\n".join(sections)
+    return "\n\n".join(sections), directive_ids
 
 
 def _format_decisions_context(project_dir: Path) -> str:
@@ -906,8 +910,8 @@ link down. Never copy the same fact into two layers.
 - **Korean examples for L1 (over-condensed vs friendly):**
   - *Bad (packed noun phrases, slashes, parentheticals, forbidden IDs/limits):*
     "ProductForge는 Temporal/LangGraph 기반 SPEC v2(`REQ-101..120`, `ADR-4`)
-    파이프라인으로, 미승인·검증 실패 시 `SpecOutlineWorkflow`(Neon xhigh) 및
-    `SpecCycleWorkflow`(최대 4병렬, `review_budget=5`)에서 범위 확대 없이
+    파이프라인으로, 미승인·검증 실패 시 `spec_outline` 메서드(Neon xhigh) 및
+    `spec_cycle` 메서드(최대 4병렬, `review_budget=5`)에서 범위 확대 없이
     (`no widening`) `spec/features/*.md`를 검증·병합한다."
   - *Good (friendly, one idea per sentence, machine facts moved down):*
     "ProductForge는 사용자의 아이디어를 실제 코드로 옮기기 전에 먼저 탄탄한
@@ -1590,41 +1594,15 @@ async def migrate_outline_layout_activity(params: MigrateLayoutInput) -> dict[st
 # --- Provider node implementations ---
 
 
-def _scoped_outline_prompt(
-    *,
-    project: str,
-    worktree: Path,
-    round_num: int,
-    attempt: int,
-    result_path: Path,
-    scope: Mapping[str, Any],
-    directions_text: str,
-    brief_section: str,
-    decisions_text: str,
-    failures_section: str,
-    source_section: str,
-    sources_rule: str,
-    contracts_label: str,
-    layout: str,
-) -> str:
-    """Build a strictly bounded Outline prompt that only authorizes planned spans."""
-    scope_json = json.dumps(dict(scope), indent=2, ensure_ascii=False)
-    if layout == "layered":
-        format_rules = f"""- {_KOREAN_SPEC_RULE}
-- This is a `layered` spec: the feature map is `spec/map.md`. Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>/requirements.md`.
-- Keep each document to its layer: `spec/index.md` and `spec/features/<fid>/index.md` stay friendly overviews with no REQ/AC or record IDs, paths, commits or numeric limits; concrete facts belong in `requirements.md`, `details/`, `spec/contracts/<name>.md` or `spec/background/<name>.md`."""
-    else:
-        format_rules = f"""- {_KOREAN_SPEC_RULE}
-- Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>.md`."""
-    return f"""# Task: Scoped Outline Revision ({project}, Round {round_num}, Attempt {attempt})
+OUTLINE_SCOPED_PROMPT = """# Task: Scoped Outline Revision ({project}, Round {round_num}, Attempt {attempt})
 
-You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWorkflow` (`{scope['mode']}` scope).
+You are acting as `spec_draft_full` in ProductForge's `spec_outline` method (`{scope_mode}` scope).
 
 ## Scope and Constraints
 - Worktree: `{worktree}`
 - Project: `{project}`
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
-- In `{worktree}`, edit ONLY the exact paths and 1-based inclusive line ranges (`start`..`end`, relative to `scope.base_commit` `{scope['base_commit']}`) listed in the Scoped Edit Plan below.
+- In `{worktree}`, edit ONLY the exact paths and 1-based inclusive line ranges (`start`..`end`, relative to `scope.base_commit` `{base_commit}`) listed in the Scoped Edit Plan below.
 - Preserve EVERY unplanned file, section, untouched line, and existing CR/LF line ending verbatim. Do NOT migrate layout or touch unplanned files.
 - NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside the planned paths under `{project}/spec/`.
 - The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
@@ -1653,16 +1631,92 @@ You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWor
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
 ```json
-{schema_json("outline")}
+{schema}
 ```
 
 - List ONLY the planned file(s) you actually edited in `"files"` relative to the worktree (e.g. `"{project}/spec/index.md"`).
 - Report each directive from the confirmed directions in `"directives_applied"` (`directive`, `applied`, `note`).
 - Put any non-blocking design proposals or follow-up ideas (including changes needed outside the pinned spans) in `"proposals"` (empty list if none).
-{sources_rule}- {_KOREAN_SUMMARY_RULE}
+{sources_rule}- {summary_rule}
 - Set `"needs_human": false` and `"questions": []` unless a genuine product ambiguity blocks the planned edit; if `"needs_human": true`, include at least one question with `"requirement"` matching `REQ-<n>` or `"none"`, `"blocking": true`, and `"raised_by": "spec_draft_full"`.
 After writing the edited spec file(s) and `{result_path}`, stop immediately and reply "Done.".
 """
+
+OUTLINE_FULL_PROMPT = """# Task: Write or Revise Outline ({project}, Round {round_num}, Attempt {attempt})
+
+You are acting as `spec_draft_full` in ProductForge's `spec_outline` method.
+
+## Scope and Constraints
+- Worktree: `{worktree}`
+- Project: `{project}`
+- Do NOT run git commands, do NOT launch subagents or extra terminals.
+- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` ({allowed_files}).
+- NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
+- The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
+
+## Language and Spec Format Rules
+{format_rules}
+{preservation_rule}
+{failures_section}
+## Confirmed Outline Revision Directions (report per-directive application)
+{directions_text}
+
+## Brief Content
+{brief_section}
+
+## Accepted Owner Decisions (binding; do not ask these again)
+{decisions_text}
+{source_section}{evidence_requests}
+## Deliverables
+1. {deliverable} under `{worktree}/{project}/spec/`. Preserve existing detail.
+2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
+
+```json
+{schema}
+```
+
+- List every written file in `"files"` relative to the worktree (e.g. `"{project}/spec/index.md"`).
+- Report each directive from the confirmed directions in `"directives_applied"` (`directive`, `applied`, `note`).
+- Put any non-blocking design proposals or follow-up ideas in `"proposals"` (empty list if none).
+{sources_rule}- {summary_rule}
+- Set `"needs_human": false` and `"questions": []` unless a genuine product ambiguity blocks outlining; if `"needs_human": true`, include at least one question with `"requirement"` matching `REQ-<n>` or `"none"`, `"blocking": true`, and `"raised_by": "spec_draft_full"`.
+After writing the spec files and `{result_path}`, stop immediately and reply "Done.".
+"""
+
+
+def _scoped_outline_prompt(
+    *,
+    project: str,
+    worktree: Path,
+    round_num: int,
+    attempt: int,
+    result_path: Path,
+    scope: Mapping[str, Any],
+    directions_text: str,
+    brief_section: str,
+    decisions_text: str,
+    failures_section: str,
+    source_section: str,
+    sources_rule: str,
+    contracts_label: str,
+    layout: str,
+) -> str:
+    """Build a strictly bounded Outline prompt that only authorizes planned spans."""
+    scope_json = json.dumps(dict(scope), indent=2, ensure_ascii=False)
+    if layout == "layered":
+        format_rules = f"""- {_KOREAN_SPEC_RULE}
+- This is a `layered` spec: the feature map is `spec/map.md`. Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>/requirements.md`.
+- Keep each document to its layer: `spec/index.md` and `spec/features/<fid>/index.md` stay friendly overviews with no REQ/AC or record IDs, paths, commits or numeric limits; concrete facts belong in `requirements.md`, `details/`, `spec/contracts/<name>.md` or `spec/background/<name>.md`."""
+    else:
+        format_rules = f"""- {_KOREAN_SPEC_RULE}
+- Keep shared contracts in {contracts_label} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>.md`."""
+    return OUTLINE_SCOPED_PROMPT.format(
+        project=project, round_num=round_num, attempt=attempt, scope_mode=scope["mode"],
+        worktree=worktree, base_commit=scope["base_commit"], result_path=result_path, scope_json=scope_json,
+        format_rules=format_rules, failures_section=failures_section, directions_text=directions_text,
+        brief_section=brief_section, decisions_text=decisions_text, source_section=source_section,
+        schema=schema_json("outline"), sources_rule=sources_rule, summary_rule=_KOREAN_SUMMARY_RULE,
+    )
 
 
 async def run_outline(
@@ -1703,7 +1757,7 @@ async def run_outline(
 
     source, snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
     brief_text = _resolve_brief_text(worktree, project, params.brief)
-    directions_text = _format_directions_context(
+    directions_text, directive_ids = _format_directions_context(
         project_dir, list(params.directions), expected_kind="outline_revise", expected_status="confirmed"
     )
 
@@ -1798,46 +1852,15 @@ async def run_outline(
                 "Write or revise the index, the shared contracts in the applicable layout, the ontology, "
                 "and the affected feature files"
             )
-        prompt = f"""# Task: Write or Revise Outline ({project}, Round {params.round}, Attempt {params.attempt})
-
-You are acting as `spec_draft_full` in ProductForge's revision 2 `SpecOutlineWorkflow`.
-
-## Scope and Constraints
-- Worktree: `{worktree}`
-- Project: `{project}`
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` ({allowed_files}).
-- NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
-- The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
-
-## Language and Spec Format Rules
-{format_rules}
-{preservation_rule}
-{failures_section}
-## Confirmed Outline Revision Directions (report per-directive application)
-{directions_text}
-
-## Brief Content
-{brief_section}
-
-## Accepted Owner Decisions (binding; do not ask these again)
-{_format_decisions_context(project_dir)}
-{_source_context(source, snapshot)}{_last_evidence_requests(project_dir)}
-## Deliverables
-1. {deliverable} under `{worktree}/{project}/spec/`. Preserve existing detail.
-2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json("outline")}
-```
-
-- List every written file in `"files"` relative to the worktree (e.g. `"{project}/spec/index.md"`).
-- Report each directive from the confirmed directions in `"directives_applied"` (`directive`, `applied`, `note`).
-- Put any non-blocking design proposals or follow-up ideas in `"proposals"` (empty list if none).
-{sources_rule}- {_KOREAN_SUMMARY_RULE}
-- Set `"needs_human": false` and `"questions": []` unless a genuine product ambiguity blocks outlining; if `"needs_human": true`, include at least one question with `"requirement"` matching `REQ-<n>` or `"none"`, `"blocking": true`, and `"raised_by": "spec_draft_full"`.
-After writing the spec files and `{result_path}`, stop immediately and reply "Done.".
-"""
+        prompt = OUTLINE_FULL_PROMPT.format(
+            project=project, round_num=params.round, attempt=params.attempt, worktree=worktree,
+            allowed_files=allowed_files, result_path=result_path, format_rules=format_rules,
+            preservation_rule=preservation_rule, failures_section=failures_section, directions_text=directions_text,
+            brief_section=brief_section, decisions_text=_format_decisions_context(project_dir),
+            source_section=_source_context(source, snapshot), evidence_requests=_last_evidence_requests(project_dir),
+            deliverable=deliverable, schema=schema_json("outline"), sources_rule=sources_rule,
+            summary_rule=_KOREAN_SUMMARY_RULE,
+        )
 
     res = await run_interactive_node(
         role="spec_draft_full",
@@ -1850,6 +1873,7 @@ After writing the spec files and `{result_path}`, stop immediately and reply "Do
         run_dir=r_dir,
         project=project,
         hc=hc,
+        executor_ref=params.executor_ref,
         slot=True,
         slot_root=resolved_root,
     )
@@ -1896,6 +1920,7 @@ After writing the spec files and `{result_path}`, stop immediately and reply "Do
         "summary": str(res["summary"]),
         "needs_human": bool(res["needs_human"]),
         "questions": _normalize_questions(res.get("questions", []), "spec_draft_full"),
+        "expected_directives": directive_ids,
         "directives_applied": list(res.get("directives_applied", [])),
         "proposals": list(res.get("proposals", [])),
         "results_dir": str(res_dir),
@@ -1907,7 +1932,11 @@ async def outline_activity(params: OutlineActivityInput) -> dict[str, Any]:
     """Temporal Activity entrypoint for the revision 2 outline writer."""
     try:
         return await run_outline(params)
-    except (ValueError, FileNotFoundError) as exc:
+    except ProviderLimitError as exc:
+        raise ApplicationError("Provider reported a usage limit", type=PROVIDER_LIMIT, non_retryable=True) from exc
+    except (ValueError, FileNotFoundError, PaneOutputError) as exc:
+        if params.executor_ref:
+            raise ApplicationError(str(exc), type=DEFINITE_FAILURE, non_retryable=True) from exc
         _fail_fast(exc)
         raise  # pragma: no cover
 
@@ -2031,6 +2060,9 @@ async def run_integrated_review(
     await _assert_review_snapshot(worktree, project, params)
     pins_json = json.dumps(params.pins, indent=2, ensure_ascii=False)
     merged_text = ", ".join(params.merged) if params.merged else "(none)"
+    assessment = ("\n## Admitted Work and Closed Graph Checkpoint\n```json\n"
+                  + json.dumps(params.assessment_context, indent=2, ensure_ascii=False) + "\n```\n"
+                  if params.assessment_context else "")
 
     if scope:
         scoped_summary = {
@@ -2075,7 +2107,7 @@ You are acting as `spec_macro_review` performing a targeted integrated review fo
 ```json
 {pins_json}
 ```
-{_source_context(source, source_snapshot)}
+{_source_context(source, source_snapshot)}{assessment}
 ## Scoped Review Target (pinned edits, selected requirements, affected interfaces)
 ```json
 {scoped_target_json}
@@ -2130,7 +2162,7 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 ```json
 {pins_json}
 ```
-{_source_context(source, source_snapshot)}
+{_source_context(source, source_snapshot)}{assessment}
 ## Cycle Feature Verification Summary
 ```json
 {feature_summary_json}
@@ -2172,6 +2204,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         hc=hc,
         slot=True,
         slot_root=resolved_root,
+        executor_ref=params.executor_ref,
     )
     await _assert_review_snapshot(worktree, project, params)
     return {**result, "pins": params.pins}
@@ -2188,10 +2221,33 @@ async def integrated_review_activity(params: IntegratedReviewActivityInput) -> d
 
 @activity.defn(name="v2_outline_check")
 async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
-    """Run mechanical `specs.outline_check` against `<worktree>/<project>`."""
+    """Check the exact committed Outline, or the checkout for direct domain callers."""
     project = validate_project_id(params.project)
     specs = _load_specs_module()
-    project_dir = Path(params.worktree) / project
+    worktree = Path(params.worktree)
+    if params.commit:
+        prefix = f"{project}/spec"
+        code, raw, err = await _run_git(worktree, "--no-replace-objects", "ls-tree", "-rz", params.commit, "--", prefix)
+        if code:
+            raise RuntimeError(f"Could not read committed Outline {params.commit}: {_decode(err)}")
+        files = []
+        failures = []
+        for entry in filter(None, raw.split(b"\0")):
+            info, name = entry.split(b"\t", 1)
+            mode, _, oid = info.decode("ascii").split()
+            path = name.decode("utf-8", errors="surrogateescape")
+            if mode not in source_pin.REGULAR_FILE_MODES or not path.startswith(prefix + "/"):
+                failures.append(f"{path}: not a regular spec file")
+                continue
+            code, data, err = await _run_git(worktree, "--no-replace-objects", "cat-file", "blob", oid)
+            if code:
+                raise RuntimeError(f"Could not read {path} at {params.commit}: {_decode(err)}")
+            files.append((path.removeprefix(prefix + "/"), data))
+        failures = failures or specs._outline_failures(sorted(files))
+        names = {name for name, _ in files}
+        layout = specs.spec_layout_from_names(names) if names & {"map.md", "index.md", "contracts.md"} else ""
+        return {"passed": not failures, "failures": failures, "layout": layout, "commit": params.commit}
+    project_dir = worktree / project
     failures = list(specs.outline_check(project_dir))
     spec_dir = project_dir / "spec"
     has_layout_doc = (
@@ -2798,6 +2854,20 @@ async def ensure_feature_worktree_activity(
     )
 
 
+@activity.defn(name="v2_prepare_cycle_worktrees")
+async def prepare_cycle_worktrees_activity(params: PrepareCycleWorktreesInput) -> dict[str, Any]:
+    """Materialize the graph's exact feature worktrees sequentially."""
+    if await head_commit(params.worktree) != params.base_commit:
+        _fail_fast(ValueError("Cycle head changed after graph planning"))
+    worktrees = {}
+    for fid in params.features:
+        _heartbeat({"stage": "prepare", "feature": fid})
+        worktrees[fid] = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(
+            params.specs_repo, params.project, fid, params.cycle, params.base_commit,
+        ))
+    return {"worktrees": worktrees}
+
+
 @activity.defn(name="v2_merge_passed_features")
 async def merge_passed_features_activity(
     params: MergePassedFeaturesInput,
@@ -2893,19 +2963,17 @@ async def readiness_gate_v2_activity(params: ReadinessGateV2Input) -> dict[str, 
     """Run `gate.check_v2` on the integrated `spec/` snapshot."""
     project = validate_project_id(params.project)
     project_dir = Path(params.worktree) / project
+    if params.expected_commit and await head_commit(params.worktree) != params.expected_commit:
+        _fail_fast(ValueError("Readiness gate requires the exact reviewed merge commit"))
     gate = _load_gate_module()
-    res = gate.check_v2(
+    return gate.check_v2(
         project_dir,
         integrated=params.integrated,
         feature_results=dict(params.feature_results),
         open_high_issues=int(params.open_high_issues),
         outline_approved=bool(params.outline_approved),
+        include_criteria=params.include_criteria,
     )
-    return {
-        "ready": bool(res["ready"]),
-        "failures": list(res["failures"]),
-        "digest": str(res.get("digest", "")),
-    }
 
 
 @activity.defn(name="v2_write_cycle_record")
