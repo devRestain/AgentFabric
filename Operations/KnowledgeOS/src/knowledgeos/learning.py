@@ -24,9 +24,10 @@ import threading
 from datetime import timedelta
 from typing import Any
 
-from . import interops
 from operationkit.canonical import canonical, digest, sha256
 
+from . import interops
+from .core_records import pins
 from .util import iso, parse_iso
 
 log = logging.getLogger("knowledgeos.learning")
@@ -238,11 +239,8 @@ def signal(
 
 def _extract(owner, candidate_id: str) -> None:
     """Build the Core candidate and outbox entry from the committed source event."""
-    from .core_records import pins
-
-    pin = pins(owner.config.root)
+    pin = pins(owner.config.root, profile="experience")
     retention = timedelta(days=float(owner.setting(CAPABILITY, "retention_days", 30)))
-    recipient = owner.setting(CAPABILITY, "recipient_operation_id", "hermestrace")
 
     def change(entry: dict[str, Any]) -> None:
         if entry["delivery"] == "local_only" or entry["candidate"] is not None:
@@ -283,6 +281,8 @@ def _extract(owner, candidate_id: str) -> None:
             {name: value for name, value in candidate.items() if name not in ("candidate_id", "idempotency_key")}
         )
         expires = iso(parse_iso(entry["created_at"]) + retention)
+        # The Core candidate has no schema_version field; keep the profile pin in local State.
+        entry["experience_profile_version"] = pin["schema_version"]
         entry["candidate"] = candidate
         entry["outbox"] = {
             "attempt_count": 0,
@@ -296,7 +296,7 @@ def _extract(owner, candidate_id: str) -> None:
             "owner_operation_id": event["owner_operation_id"],
             "payload_digest": "sha256:" + sha256(canonical(candidate)),
             "priority": 3,
-            "recipient_operation_id": recipient,
+            "recipient_operation_id": interops.EXPERIENCE_RECEIVER,
             "retention_until": expires,
         }
 
@@ -328,7 +328,7 @@ def _evict(owner) -> None:
         _remove(owner, KIND, entry["experience_id"])
 
 
-# ---------------------------------------------------------------- delivery to HermesTrace
+# ---------------------------------------------------------------- delivery to LemnosIsland
 
 
 def _set_delivery(owner, candidate_id: str, delivery: str, entry: dict | None = None, **outbox: Any) -> None:
@@ -368,12 +368,11 @@ def _send(owner, entry: dict[str, Any]) -> str:
         entry = owner.store.get(KIND, candidate_id)
         if entry is None:
             return "pending"
-        if entry["interops"] is None:
-            prepared = interops.prepare(owner, entry)
-            owner.store.update(KIND, candidate_id, lambda record: record.update(interops=prepared))
-            entry["interops"] = prepared
         if entry["delivery"] == "pending":
-            _set_delivery(owner, candidate_id, "delivering")
+            # Pending means no admission was sent. Revalidate against live Core and pin
+            # this attempt before dispatch; delivering and unknown keep their original digest.
+            entry["interops"] = interops.prepare(owner, entry)
+            _set_delivery(owner, candidate_id, "delivering", {"interops": entry["interops"]})
     # The initial snapshot remains pending so the helper may admit once. Stored delivering
     # and recovered unknown snapshots are query-only; neither can replay admission.
     result = interops.deliver(owner, entry)
