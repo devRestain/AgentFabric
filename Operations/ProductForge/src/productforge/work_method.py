@@ -12,6 +12,10 @@ from temporalio.exceptions import ApplicationError
 if TYPE_CHECKING:
     from productforge.work_workflow import _Run, _Segment
 
+# Existing wire error types are retained for recorded BUILD activities.
+DEFINITE_FAILURE = "BuildInputFailure"
+PROVIDER_LIMIT = "BuildProviderLimit"
+
 
 class DirectorStop(Exception):
     """A known domain outcome needs the Director rather than another segment."""

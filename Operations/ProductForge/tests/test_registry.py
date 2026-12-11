@@ -12,7 +12,7 @@ import pytest
 
 from productforge import registry
 from productforge.config import operation_root, repo_root
-from productforge.work_methods import SPEC_CAPABILITIES, core_graph_definition
+from productforge.work_methods import SPEC_CAPABILITIES
 
 CAPABILITIES = {
     handler: registry.Capability("1.2.3", f"{handler} {{task}}", {"type": "object", "additionalProperties": False})
@@ -94,7 +94,7 @@ def test_invalid_spec_team(op, edit):
         registry.load_registry(op_root=op)
 
 
-def test_spec_team_resolves_both_fixed_methods_without_manager(op):
+def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
     reg = registry.load_registry(op_root=op)
     assert reg.teams["spec"]["continuation"] == {"max_segments": 3, "max_repeated_gaps": 1}
     assert reg.teams["spec"]["max_parallel_branches"] == 4
@@ -102,14 +102,18 @@ def test_spec_team_resolves_both_fixed_methods_without_manager(op):
         registry.resolve_team("spec", SPEC_CAPABILITIES, registry=reg)
     definitions = [registry.resolve_team("spec", SPEC_CAPABILITIES, method_id=method, registry=reg)
                    for method in ("spec_outline", "spec_cycle")]
+    assert reg.executors.deterministic_roles["spec_method"] == "productforge:spec-method:v1"
+    assert definitions[0]["evaluator_executor_id"] == "productforge.outline-check.v1"
+    assert definitions[1]["evaluator_executor_id"] == "claude.opus-5-5.high"
     for ref in definitions:
-        assert not any(key.startswith("manager_") for key in ref)
-        assert ref["evaluator_executor_id"] == "claude.opus-5-5.high"
+        assert ref["manager_role"] == "spec_method"
+        assert ref["manager_executor_id"] == "productforge.spec-method.v1"
+        assert ref["executor_refs"][ref["manager_executor_id"]] == "productforge:spec-method:v1"
+        assert "model_guide_digest" not in ref
         composite = "productforge.spec-feature-loop.v1"
         assert ref["composite_executors"] == {composite: ["antigravity.neon.xhigh", "pi.gpt-6-2-sol.high", "claude.sonnet-5-5.high"]}
         candidate = next(row for row in ref["candidate_executors"] if row["executor_id"] == composite)
         assert candidate["role_id"] == "spec_feature_loop"
-        assert core_graph_definition(ref)["manager_executor_id"] == "productforge.interpreter"
     assert definitions[0]["definition_digest"] != definitions[1]["definition_digest"]
     skill = op / "worker-skills/pf-spec-issues/SKILL.md"
     skill.write_bytes(skill.read_bytes() + b"\n")
@@ -168,6 +172,7 @@ def test_executor_ids_match_the_live_core_schema():
         "claude:opus-5.5:high": "claude.opus-5-5.high",
         "antigravity:neon:xhigh": "antigravity.neon.xhigh",
         "productforge:spec-feature-loop:v1": "productforge.spec-feature-loop.v1",
+        "productforge:spec-method:v1": "productforge.spec-method.v1",
     }.items():
         assert registry.executor_id(ref) == expected
         validate_id(expected)

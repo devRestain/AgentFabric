@@ -17,9 +17,11 @@ with workflow.unsafe.imports_passed_through():
     from productforge.graph import emit_notify
     from productforge.models import WorkRunInput
     from productforge.usage_policy import OBSERVE_USAGE_OPTIONS
-    from productforge.work_activities import DEFINITE_FAILURE, PROVIDER_LIMIT
-    from productforge.work_method import Disposition, DirectorStop as _DirectorStop, TechnicalStop as _TechnicalStop, effect_id as _id
-    from productforge.work_methods import METHODS, core_graph_definition
+    from productforge.work_method import (
+        DEFINITE_FAILURE, PROVIDER_LIMIT, Disposition, DirectorStop as _DirectorStop,
+        TechnicalStop as _TechnicalStop, effect_id as _id,
+    )
+    from productforge.work_methods import METHODS
 
 _READ_WRITE = {"start_to_close_timeout": timedelta(seconds=30), "retry_policy": RetryPolicy(maximum_attempts=3)}
 _EFFECT_TIMEOUT = timedelta(hours=3)
@@ -95,6 +97,8 @@ class _Run:
         self.definition = admitted["definition"]
         ref = self.definition["method"]
         self.method = METHODS[ref["method_id"], ref["method_version"]]
+        self.fixed_method = ref["method_id"] != "build"
+        self.method_data: dict = {}
         self.result_fields: dict = {}
         self.run_id = _id(f"{params.work_id}.r{params.work_spec_revision}")
         info = workflow.info()
@@ -270,12 +274,14 @@ class _Run:
                                              generation=generation)
 
     async def notice(self, node: str, *, key: str | None = None, phase: str = "end", step: int | None = None,
-                     steps: int | None = None, task: str = "", status: str = "running", summary: str = "", **facts) -> None:
+                     steps: int | None = None, task: str = "", status: str = "running", summary: str = "",
+                     round_num: int | None = None, verdict: str | None = None, detail: str = "", **facts) -> None:
         # Notify has its own durable idempotency key and delivery outbox.
         try:
             await emit_notify(workflow_id=workflow.info().workflow_id, project=self.admitted["project"],
-                              node=node, notice_node_key=key, round_num=max(1, self.segment), phase=phase, task=task,
-                              status=status, summary=summary, verdict=status if status in ("pass", "fail") else "",
+                              node=node, notice_node_key=key, round_num=round_num or max(1, self.segment), phase=phase,
+                              task=task, status=status, summary=summary, detail=detail,
+                              verdict=verdict if verdict is not None else status if status in ("pass", "fail") else "",
                               facts={"segment": self.segment, **facts}, step=step, steps=steps)
         except ActivityError:
             workflow.logger.warning("Work progress notice did not settle: %s/%s", node, phase)
@@ -288,13 +294,12 @@ class _Run:
             segment = await self.method.instantiate(self)
             graph_id = _id(f"{self.run_id}.s{index}")
             try:
-                if "manager_role" not in self.definition and any(row["selection_authority"] != "operation_fixed"
-                                                                for row in segment["assignments"]):
+                if self.fixed_method and any(row["selection_authority"] != "operation_fixed" for row in segment["assignments"]):
                     raise ValueError("Fixed Team methods require operation_fixed assignments")
-                progress = work.start(self.spec, core_graph_definition(self.definition), segment["graph_spec"],
+                progress = work.start(self.spec, self.definition, segment["graph_spec"],
                                       segment["nodes"], segment["edges"], segment["assignments"], self.admitted["limits"])
             except ValueError as error:
-                summary = ("빌드 그래프가 실행 검증을 통과하지 못했습니다." if "manager_role" in self.definition
+                summary = ("빌드 그래프가 실행 검증을 통과하지 못했습니다." if not self.fixed_method
                            else "작업 그래프가 실행 검증을 통과하지 못했습니다.")
                 raise _DirectorStop(summary) from error
             trigger = {}
@@ -352,7 +357,7 @@ class _Run:
             # BUILD histories count the first observation. Fixed methods count
             # only actual repetitions (their one-repeat limit permits a correction).
             repeats = (self.repeats + 1 if self.remaining and self.remaining["gap_signature"] == remaining["gap_signature"]
-                       else int("manager_role" in self.definition))
+                       else int(not self.fixed_method))
         summary = assessed.summary
         if assessed.director_stop:
             disposition = Disposition("return_to_director", "domain_stop", summary)
@@ -623,7 +628,7 @@ class WorkRunWorkflow:
             outcome, summary = "return_to_director", str(error)
         except (ActivityError, _TechnicalStop) as error:
             workflow.logger.warning("WorkRun stopped: %s", error)
-            failure = ("실행 오류로 빌드를 완료하지 못했습니다." if "manager_role" in run.definition
+            failure = ("실행 오류로 빌드를 완료하지 못했습니다." if not run.fixed_method
                        else "실행 오류로 작업을 완료하지 못했습니다.")
             outcome, summary = "failed", failure
         except ApplicationError as error:

@@ -9,13 +9,13 @@ import pytest
 from operationkit import work
 from operationkit.canonical import canonical
 from temporalio import activity
-from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
-from temporalio.worker import Replayer, Worker
+from temporalio.worker import Worker
 
 from productforge import admission, config, work_activities as actions, work_records
 from productforge.models import NotifyInput, WorkRunInput
-from productforge.work_methods import core_graph_definition
+from productforge.spec_v2_activities import commit_v2_records_activity, commit_v2_spec_activity, render_status_activity
+from productforge.work import _Work
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
 from test_admission import PROJECT, assert_no_work, example, git
 from test_work_records import copy_core
@@ -104,7 +104,7 @@ def test_specs_admission_resolves_local_project_and_canonical_workspec(spec_proj
     assert res["project"] == PROJECT and res["specs_repo"] == str(e.specs)
     assert res["target"]["integration_worktree"] == str(e.spec_checkout)
     assert res["target"]["worktree_root"] == str(e.spec_checkout.parent)
-    assert not any(key.startswith("manager_") for key in res["definition"])
+    assert res["definition"]["manager_executor_id"] == "productforge.spec-method.v1"
     assert res["definition"]["method"] == {"method_id": method, "method_version": 1}
     assert str(e.spec_checkout) not in json.dumps(spec)
     if method == "spec_cycle":
@@ -242,7 +242,7 @@ def test_fixed_composite_graph_validates_against_live_core(spec_project):
     for kind, rows in (("GraphSpec", [graph]), ("GraphNode", nodes), ("GraphEdge", edges), ("GraphAssignment", assignments)):
         for row in rows:
             work_records.validate_record(kind, row, contract)
-    progress = work.start(spec, core_graph_definition(definition), graph, nodes, edges, assignments, contract.limits)
+    progress = work.start(spec, definition, graph, nodes, edges, assignments, contract.limits)
     assert work.advance(work.dispatch(progress, "prepare"), "prepare", "success").ready_node_ids == ("feature.f1", "feature.f2")
 
 
@@ -268,11 +268,12 @@ def test_composite_usage_requires_every_internal_executor_to_allow():
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(spec_project, temporal_env, monkeypatch):
+async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env, monkeypatch, capsys):
     e = spec_project
     outline, _ = _admit(e, _draft(e))
     cycle, _ = _admit(e, _draft(e, "spec_cycle"))
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    outline_work = _Work(outline, 1)
     first_has_lock, release_first, second_waits = asyncio.Event(), asyncio.Event(), asyncio.Event()
     notices = []
 
@@ -283,7 +284,7 @@ async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(sp
 
     @activity.defn(name="work_integration_head")
     async def starting(params: dict) -> str:
-        if activity.info().workflow_id == outline:
+        if activity.info().workflow_id == outline_work.workflow_id:
             first_has_lock.set()
             await release_first.wait()
         return await actions.work_integration_head(params)
@@ -295,19 +296,26 @@ async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(sp
             second_waits.set()
         return acquired
 
-    async def stub_failure(handle, method):
-        with pytest.raises(WorkflowFailureError) as caught:
-            await asyncio.wait_for(handle.result(), timeout=8)
-        cause = caught.value.cause
-        assert isinstance(cause, ApplicationError) and cause.non_retryable
-        assert cause.type == "WorkMethodNotImplemented" and method in cause.message
-        assert actions._latest_run(handle.id, e.root)["state"] == "failed"
-        await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(await handle.fetch_history())
+    @activity.defn(name="observe_usage")
+    async def usage(refs: dict) -> dict:
+        assert refs == {"antigravity.neon.xhigh": "antigravity:neon:xhigh"}
+        return {"decisions": {key: {"kind": "allow"} for key in refs}}
+
+    @activity.defn(name="v2_outline")
+    async def writer(_params: dict) -> dict:
+        return {"target_layout": "legacy", "migration_failures": [], "expected_directives": [],
+                "directives_applied": [], "summary": "완료", "questions": [], "needs_human": False, "proposals": []}
+
+    @activity.defn(name="v2_outline_check")
+    async def check(params: dict) -> dict:
+        return {"failures": [], "layout": "legacy", "commit": params["commit"]}
 
     queue = "spec-project-lock"
-    registered = [notify, starting, lock, actions.load_work_admission, actions.write_work_state]
+    registered = [notify, starting, lock, actions.load_work_admission, actions.write_work_state, actions.write_work_usage,
+                  usage, writer, check, commit_v2_spec_activity, render_status_activity, commit_v2_records_activity]
     async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=registered):
-        first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(outline, 1), id=outline, task_queue=queue)
+        first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, outline_work.input,
+                                                        id=outline_work.workflow_id, task_queue=queue)
         await asyncio.wait_for(first_has_lock.wait(), timeout=8)
         second = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(cycle, 1), id=cycle, task_queue=queue)
         try:
@@ -315,11 +323,18 @@ async def test_spec_methods_wait_on_same_project_lock_then_fail_non_retryably(sp
             assert actions._latest_run(cycle, e.root)["state"] == "admitted"
         finally:
             release_first.set()
-        await stub_failure(first, "spec_outline")
+        result = await asyncio.wait_for(first.result(), timeout=8)
+        await outline_work.collect(temporal_env.client)
+        collected = json.loads(capsys.readouterr().out)
+        assert collected["status"] == "outlined" and collected["commit"] == result["integration_head"]
+        assert collected["failures"] == collected["question_ids"] == collected["proposals"] == []
+        assert json.loads(outline_work.result_file.read_bytes()) == result
         await temporal_env.sleep(timedelta(minutes=2))
-        await stub_failure(second, "spec_cycle")
+        # The completed Outline moved the project head while Cycle was queued.
+        assert (await asyncio.wait_for(second.result(), timeout=8))["outcome"] == "failed"
+        assert actions._latest_run(cycle, e.root)["state"] == "failed"
     assert not list((config.work_root(e.root) / "branch-locks").rglob("*.json"))
-    assert [(row.phase, row.status) for row in notices if row.node == "work_wait"] == [("start", "branch_busy"), ("end", "running")]
+    assert [(row.phase, row.status) for row in notices if row.node == "work_wait"] == [("start", "branch_busy")]
 
 
 @pytest.mark.asyncio
