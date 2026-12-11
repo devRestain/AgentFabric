@@ -9,24 +9,29 @@ import json
 import re
 
 
+def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
+                         adjustments: Sequence[str]) -> tuple[int, list[str]]:
+    """Return consumed cycles and first attempts at queued adjustments since convergence."""
+    consumed = 0
+    attempted = set()
+    for rec in sorted(cycles, key=lambda rec: rec["cycle"], reverse=True):
+        if rec["outline_approval"] != outline_approval:
+            continue
+        if rec["decision"] == "converged":
+            break
+        if not attempted:
+            consumed += 1
+        attempted.update(rec["inputs"]["adjustments"])
+    new = [did for did in adjustments if did not in attempted]
+    return (0 if new else consumed), new
+
+
 def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], *, outline_approval: str,
-                           current_cycle: int, current_adjustments: Sequence[str] = ()) -> dict:
-    """Replay passes and progress in this approval; carry from the last integrated cycle globally."""
+                           current_cycle: int) -> dict:
+    """Replay passes in this approval; carry from the last integrated cycle globally."""
     feature_set = set(all_features)
     prior = sorted((rec for rec in cycles if rec["cycle"] < current_cycle), key=lambda rec: rec["cycle"])
     same_outline = [rec for rec in prior if rec["outline_approval"] == outline_approval]
-
-    prev_cycle = None
-    cycles_in_budget = 1
-    budget_open = not current_adjustments
-    for rec in reversed(same_outline):
-        if rec["decision"] == "converged":
-            break
-        if budget_open:
-            cycles_in_budget += 1
-            budget_open = not rec["inputs"]["adjustments"]
-        if prev_cycle is None and rec["integrated"]["verdict"] != "skipped":
-            prev_cycle = rec
 
     passes = {}
     for rec in same_outline:
@@ -46,12 +51,6 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
             if finding["level"] == "detail":
                 passes.pop(finding["feature"], None)
 
-    prev_open_findings = 0
-    if prev_cycle is not None:
-        prev_open_findings = len(prev_cycle["integrated"]["findings"]) + sum(
-            len(state["findings"]) for fid, state in prev_cycle["features"].items()
-            if fid in feature_set and state["result"] != "pass"
-        )
     integrated_cycles = [rec for rec in prior if rec["integrated"]["verdict"] != "skipped"]
     carry = integrated_cycles[-1] if integrated_cycles else None
     carry_source = f"C-{carry['cycle']}" if carry is not None else ""
@@ -76,16 +75,11 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
             carry_finding(finding["feature"], finding)
 
     return {
-        "prior_passed_features": [fid for fid in all_features if fid in passes],
         "prior_pass_records": {fid: passes[fid] for fid in all_features if fid in passes},
-        "has_prev_cycle": prev_cycle is not None,
-        "carry_source": carry_source,
         "carried_from": carry_source,
         "carried_findings": carried_findings,
         "excluded_findings": excluded_findings,
         "detail_done_before": any(not rec["detail"].get("skipped", False) for rec in integrated_cycles),
-        "prev_open_findings": prev_open_findings,
-        "cycles_in_budget": cycles_in_budget,
         "carry_source_questions": list(carry["questions"]) if carry is not None else [],
     }
 

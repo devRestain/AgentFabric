@@ -356,8 +356,9 @@ class _Run:
         evaluation = records.run_evaluation(self.spec, run_id=graph_id, work_run_id=self.run_id,
                                             checkpoint_digest=checkpoint["checkpoint_digest"], evaluation_id=assessed.evaluation_id,
                                             evaluator_id=assessed.evaluator_id, evidence_references=assessed.evidence, outcomes=outcomes)
+        assessment_evidence = assessed.evidence if assessed.assessment_evidence is None else assessed.assessment_evidence
         rows = [{"criterion_id": cid, "outcome": outcomes[cid], "evaluation_ids": [assessed.evaluation_id],
-                 "evidence_references": assessed.evidence} for cid in ids]
+                 "evidence_references": assessment_evidence} for cid in ids]
         self.assessment = records.completion_assessment(
             self.pins, self.spec, criterion_outcomes=rows, work_run_id=self.run_id,
             graph_run_ids=self.graph_ids, assessment_id=_id(f"{graph_id}.assessment"),
@@ -475,6 +476,8 @@ class _Segment:
         effect_id = _id(f"{self.graph_id}.{nid}.n{self.progress.steps + 1}")
         run = self.run
         inputs = handler.inputs(self, nid, assignment, effect_id)
+        if handler.before_start is not None:
+            await handler.before_start(self)
         intent, task = await run.start_effect(handler.activity, inputs, effect_id, graph_id=self.graph_id,
                                               generation=generation or 1, profile=assignment is not None,
                                               child_workflow=handler.child_workflow, activity_options=handler.activity_options)

@@ -35,6 +35,6 @@ def test_worker_registers_the_layout_migration_activity(monkeypatch):
     monkeypatch.setattr(worker, "LangGraphPlugin", lambda **kwargs: None)
     worker.create_worker(object(), task_queue="q", spec_feature_graph=object())
     assert worker.migrate_outline_layout_activity in registered["activities"]
-    assert worker.WorkRunWorkflow in registered["workflows"]
+    assert set(registered["workflows"]) == {worker.WorkRunWorkflow, worker.SpecFeatureWorkflow}
     assert {worker.observe_usage, worker.compose_graph, worker.evaluate, worker.execute_work_node,
             worker.write_work_state, worker.load_work_admission} <= set(registered["activities"])

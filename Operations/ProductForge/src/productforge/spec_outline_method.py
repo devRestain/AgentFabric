@@ -35,15 +35,18 @@ def _migration_inputs(segment, _node, _assignment, _eid) -> dict:
 def _write_inputs(segment, _node, assignment, _eid) -> dict:
     run = segment.run
     inputs = _inputs(run)
-    gaps = {gap["criterion_id"] for gap in run.remaining["gaps"]} if run.remaining else set()
-    # RemainingWork carries bounded summaries. The prior evaluation also pins the
-    # unabridged failures; retain them through replay rather than splitting/truncating prose.
-    exact = run.method_data.get("failures_by_criterion", {})
+    # Carry unabridged mechanical failures, not the bounded RemainingWork prose.
     return {**_checkout(run), "workflow_id": workflow.info().workflow_id, "round": inputs["round"],
             "attempt": run.segment, "directions": inputs["directions"], "scope": inputs["scope"],
-            "prior_failures": [failure for criterion in (_CHECK, _DIRECTIONS) if criterion in gaps
-                               for failure in exact[criterion]],
+            "prior_failures": run.method_data.get("mechanical_failures", []),
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]]}
+
+
+async def _write_start(segment) -> None:
+    run = segment.run
+    facts = {"failures": len(run.method_data["mechanical_failures"])} if run.segment > 1 else {}
+    await run.notice("outline", key=_write_key(run), phase="start", step=1, steps=2,
+                     round_num=_inputs(run)["round"], **facts)
 
 
 def _commit_inputs(segment, _node, _assignment, _eid) -> dict:
@@ -84,12 +87,14 @@ def _check_failures(check: dict, target: str, migration_failures=()) -> list[str
     return failures + list(migration_failures)
 
 
-def _direction_failures(writer: dict) -> list[str]:
-    reports: dict[str, list[bool]] = {}
-    for row in writer["directives_applied"]:
-        reports.setdefault(row["directive"], []).append(row["applied"])
-    return [f"{key}: confirmed directive was not reported applied exactly once"
-            for key in writer["expected_directives"] if reports.get(key) != [True]]
+def _unapplied_directions(run, writer: dict) -> list[str]:
+    # Match the pre-port round: a corrective writer can replace the prior
+    # reports, but an empty list does not erase an earlier explicit refusal.
+    reports = writer["directives_applied"] or run.method_data.get("direction_reports", [])
+    run.method_data["direction_reports"] = reports
+    declined = {row["directive"].split("/", 1)[0] for row in reports
+                if not row["applied"] and "/" in row["directive"]}
+    return [did for did in _inputs(run)["directions"] if did in declined]
 
 
 async def _effect(run, segment, name: str, payload: dict, succeeded=lambda _result: True) -> tuple[dict, dict]:
@@ -102,9 +107,11 @@ async def _effect(run, segment, name: str, payload: dict, succeeded=lambda _resu
 
 
 class OutlineMethod:
+    owns_segment_notices = True
     handlers = {
         "productforge.spec_outline_migrate": NodeHandler("v2_migrate_layout", _migration_inputs, _has_commit, _settled),
-        f"productforge.{_WRITE}": NodeHandler("v2_outline", _write_inputs, lambda row: "expected_directives" in row, _settled),
+        f"productforge.{_WRITE}": NodeHandler("v2_outline", _write_inputs, lambda row: "directives_applied" in row, _settled,
+                                            before_start=_write_start),
         "productforge.spec_outline_commit": NodeHandler("v2_commit_spec", _commit_inputs, _has_commit, _settled),
     }
 
@@ -130,25 +137,33 @@ class OutlineMethod:
 
     async def evaluate(self, run, segment, checkpoint) -> Evaluation:
         writer = segment.results["write"]
-        needs_human = writer["needs_human"] or bool(writer["questions"])
+        questions = run.method_data.setdefault("questions", [])
+        questions.extend(writer["questions"])
+        needs_human = any(question["blocking"] for question in questions)
         note = {"round_num": _inputs(run)["round"], "steps": 2}
         summary = writer["summary"]
         await run.notice("outline", key=_write_key(run), step=1, status="needs_human" if needs_human else "running",
-                         summary=summary, detail=summary, **note)
-        key = "outline_check" if run.segment == 1 else "outline_check-fix"
-        await run.notice("outline_check", key=key, phase="start", step=2, **note)
-        check, ref = await _effect(run, segment, "outline_check", {**_checkout(run), "commit": run.head},
-                                   lambda result: result.get("commit") == run.head)
+                         summary=summary, detail=summary, questions=len(questions), **note)
+        evidence = [row["result_reference"] for row in segment.evidence if row["result_reference"]]
+        if needs_human:
+            check = {"layout": writer.get("written_layout", ""), "failures": []}
+        else:
+            key = "outline_check" if run.segment == 1 else "outline_check-fix"
+            await run.notice("outline_check", key=key, phase="start", step=2, **note)
+            check, ref = await _effect(run, segment, "outline_check", {**_checkout(run), "commit": run.head},
+                                       lambda result: result.get("commit") == run.head)
+            evidence.append(ref)
         mechanical = _check_failures(check, writer["target_layout"], writer["migration_failures"])
-        directions = _direction_failures(writer)
+        if not needs_human:
+            await run.notice("outline_check", key=key, step=2, status="check_failed" if mechanical else "pass",
+                             verdict="fail" if mechanical else "pass", failures=len(mechanical), **note)
+        unapplied = _unapplied_directions(run, writer)
         outcomes = {
-            _CHECK: "unmet" if mechanical else "satisfied",
-            _DIRECTIONS: ("unmet" if directions else "not_run" if writer["expected_directives"] and
+            _CHECK: "not_run" if needs_human else "unmet" if mechanical else "satisfied",
+            _DIRECTIONS: ("unmet" if unapplied else "not_run" if _inputs(run)["directions"] and
                           (mechanical or needs_human) else "satisfied"),
         }
-        await run.notice("outline_check", key=key, step=2, status="check_failed" if mechanical else "pass",
-                         verdict="fail" if mechanical else "pass", failures=len(mechanical), **note)
-        failures = {_CHECK: mechanical, _DIRECTIONS: directions}
+        failures = {_CHECK: mechanical, _DIRECTIONS: [f"{did}: writer reported a directive unapplied" for did in unapplied]}
         eid = effect_id(f"{segment.graph_id}.evaluation")
         evaluator = run.definition["evaluator_executor_id"]
         # Pin the unabridged, criterion-specific failures alongside the underlying receipts.
@@ -156,10 +171,10 @@ class OutlineMethod:
                    "outcomes": outcomes, "failures_by_criterion": failures}
         exact = records.artifact_reference(effect_id(f"{eid}.details"), "r1", canonical(content))
         await run.write(artifacts=[{"reference": exact, "content": content}])
-        evidence = [row["result_reference"] for row in segment.evidence if row["result_reference"]]
-        return Evaluation(eid, evaluator, outcomes, [*evidence, ref, exact], summary,
-                          {"failures_by_criterion": failures, "questions": writer["questions"],
-                           "proposals": writer["proposals"]}, director_stop=needs_human)
+        return Evaluation(eid, evaluator, outcomes, [*evidence, exact], summary,
+                          {"failures_by_criterion": failures, "unapplied_directions": unapplied,
+                           "needs_human": needs_human, "proposals": writer["proposals"]},
+                          director_stop=needs_human or (not mechanical and bool(unapplied)))
 
     def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
         failures = evaluation.domain["failures_by_criterion"]
@@ -171,32 +186,34 @@ class OutlineMethod:
         proposals = run.method_data.setdefault("proposals", [])
         proposals.extend(domain["proposals"])
         if disposition.outcome == "continue":
-            run.method_data["failures_by_criterion"] = domain["failures_by_criterion"]
+            run.method_data["mechanical_failures"] = domain["failures_by_criterion"][_CHECK]
             return  # Keep the Outline-only ancestry for a scoped corrective write.
 
         inputs = _inputs(run)
         checkout = _checkout(run)
-        run.questions = domain["questions"]
+        run.questions = run.method_data["questions"]
         question_ids = []
         if run.questions:
             result, _ = await _effect(run, segment, "write_questions", {**checkout, "questions": run.questions})
             question_ids = result["question_ids"]
-        complete = disposition.outcome == "complete"
-        if complete and inputs["directions"]:
-            await _effect(run, segment, "mark_directions_applied", {**checkout, "directions": inputs["directions"]})
+        outlined = evaluation.outcomes[_CHECK] == "satisfied"
+        unapplied = domain["unapplied_directions"]
+        directions = [did for did in inputs["directions"] if did not in unapplied]
+        if outlined and directions:
+            await _effect(run, segment, "mark_directions_applied", {**checkout, "directions": directions})
         observed_at = workflow.now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
         await _effect(run, segment, "render_status", {**checkout, "source_commit": run.head, "observed_at": observed_at})
         result, _ = await _effect(run, segment, "commit_records", {**checkout, "label": "outline-records",
                                                                   "round": inputs["round"]}, _has_commit)
         run.head = result["commit"]
-        status = "outlined" if complete else "needs_human" if evaluation.director_stop else "check_failed"
-        failures = [failure for items in domain["failures_by_criterion"].values() for failure in items]
+        status = "outlined" if outlined else "needs_human" if domain["needs_human"] else "check_failed"
+        failures = domain["failures_by_criterion"][_CHECK]
         run.result_fields.update(status=status, commit=run.head, failures=failures, question_ids=question_ids,
-                                 proposals=list(dict.fromkeys(proposals)))
+                                 proposals=list(dict.fromkeys(proposals)), unapplied_directions=unapplied)
         if "migration" in run.method_data:
             run.result_fields["layout_migration"] = run.method_data["migration"]
         await run.notice("outline_done", round_num=inputs["round"], step=2, steps=2, status=status,
-                         verdict="pass" if complete else "fail", summary=evaluation.summary, detail=evaluation.summary,
+                         verdict="pass" if outlined else "fail", summary=evaluation.summary, detail=evaluation.summary,
                          failures=len(failures), questions=len(question_ids), commit=run.head[:7])
 
 

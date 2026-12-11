@@ -524,8 +524,6 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
         "search": search_v,
         "billing": billing_v,
     }
-    # Budget & progress remain approval-local (D-5 starts fresh).
-    assert (prep["cycles_in_budget"], prep["has_prev_cycle"], prep["prev_open_findings"]) == (1, False, 0)
 
     # Adding an accepted ADR mapped to billing invalidates billing's reused pass without reopening auth/search.
     from productforge import specs

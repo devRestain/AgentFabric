@@ -198,6 +198,11 @@
       "description": "Checks the exact committed Outline and judges application of confirmed directions.",
       "executors": ["productforge:outline-check:v1"]
     },
+    "spec_readiness_gate": {
+      "kind": "deterministic",
+      "description": "Judges Cycle criteria when the integrated review does not run.",
+      "executors": ["productforge:readiness-gate:v1"]
+    },
     "spec_feature_loop": {
       "kind": "composite",
       "description": "Runs the bounded Detail, fix and review loop for one isolated feature.",
