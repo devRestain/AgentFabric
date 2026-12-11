@@ -1,4 +1,4 @@
-"""Host-local ownership of a BUILD integration branch and its rollback."""
+"""Host-local BUILD branch and SPEC project locks; owned BUILD rollback."""
 
 from contextlib import contextmanager
 from datetime import datetime
@@ -26,7 +26,10 @@ def _transaction(target: dict, root: Path | None):
     directory = config.work_root(root) / "branch-locks"
     if directory.resolve() != directory:
         raise ValueError("Branch-lock State must not traverse symlinks")
-    key = sha256(canonical([str(_common(target["repo"])), target["integration_branch"]]))
+    branch = target["integration_branch"]
+    identity = (["spec-project", config.validate_project_id(branch)] if target.get("kind") == "specs"
+                else [str(_common(target["repo"])), branch])
+    key = sha256(canonical(identity))
     directory.mkdir(parents=True, exist_ok=True)
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:

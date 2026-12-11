@@ -45,6 +45,19 @@ class WorkRunInput:
 
 
 @dataclass
+class ComposeGraphInput:
+    work_id: str
+    work_spec_revision: int
+    work_run_id: str
+    segment_index: int
+    usage: dict[str, Any]
+    remaining_work: dict | None = None
+    findings: list[dict] = field(default_factory=list)
+    usage_index: int | None = None
+    integration_head: str | None = None
+
+
+@dataclass
 class EvalInput:
     """Activity input for evaluate_acceptance (shared wire contract with T15)."""
 

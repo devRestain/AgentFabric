@@ -188,6 +188,12 @@
         ]
       }
     },
+    "spec_feature_loop": {
+      "kind": "composite",
+      "description": "Runs the bounded Detail, fix and review loop for one isolated feature.",
+      "executors": ["productforge:spec-feature-loop:v1"],
+      "internal_roles": ["spec_draft_full", "spec_feature_fixer", "spec_issue_review"]
+    },
     "spec_macro_review": {
       "description": "Reviews the integrated specification at its exact digest for intent satisfaction and cross-feature conflicts.",
       "executors": [

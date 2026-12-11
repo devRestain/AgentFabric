@@ -14,7 +14,7 @@ import sys
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.specs import (
-    _utc, feature_map_path, parse_cycles, parse_directions, parse_questions, spec_layout,
+    _utc, current_outline_approval, feature_map_path, parse_cycles, parse_directions, parse_questions, spec_layout,
 )
 
 
@@ -70,7 +70,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     # A revision recorded after the approval means the current outline is not approved.
     newer_revisions = [item for item in directions
                        if item["kind"] == "outline_revise" and item["n"] > approved_n]
-    approval = None if newer_revisions else last_approval
+    approval = current_outline_approval(directions)
     pending = [item for item in newer_revisions if item["status"] != "applied"]
     queued = [item for item in directions if item["kind"] == "adjust" and item["status"] == "queued"]
     latest = cycles[-1] if cycles else None
