@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 from operationkit.canonical import canonical
 from temporalio import activity
 
-from productforge import config, work_records
+from productforge import branch_locks, config, work_records
 from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
     GitInputError, current_branch, diff_between, ensure_task_worktree,
     has_merge_in_progress, has_merge_parents, head_commit, is_worktree_clean, merge_head, merge_task_branch,
-    prepare_task_dependencies, rollback_owned_merge, verify_merge_resolution, verify_task_branch,
+    prepare_task_dependencies, verify_merge_resolution, verify_task_branch,
 )
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.models import RunTaskReviewInput, RunWorkerTaskInput
@@ -169,7 +170,7 @@ Write only JSON to {result} and stop.
 
 
 async def run_integrate(*, workflow_id: str, project: str, segment: int, target: dict, base_commit: str,
-                        approved: list[dict], executor_ref: str, directive: str,
+                        approved: list[dict], executor_ref: str, directive: str, lock_owner: dict,
                         hc: HcClient | None = None, root: Path | None = None) -> dict:
     """Merge only exact reviewed commits; reconcile each merge before retrying it."""
     integration, integration_branch = target["integration_worktree"], target["integration_branch"]
@@ -207,9 +208,18 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
         work_records.publish_json(intent, canonical({"pre_merge": head, "reviewed_head": exact}))
         files = json.loads(conflict.read_bytes()) if conflict.exists() else None
         conflicts += files is not None
+        async def rollback() -> None:
+            await asyncio.to_thread(branch_locks.rollback, target, lock_owner, head,
+                                    directory / f"merge-{index}.rollback-failed", root=root)
+
+        async def reject(payload: dict) -> dict:
+            work_records.publish_json(rejected, canonical({"result": payload}))
+            await rollback()
+            return payload
+
         if rejected.exists():
             rejection = json.loads(rejected.read_bytes())
-            await rollback_owned_merge(integration, integration_branch, head, exact, rejection["observed_head"])
+            await rollback()
             return rejection["result"]
         if done.exists():
             merged.append(json.loads(done.read_bytes()))
@@ -218,10 +228,10 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
 
         current, pending = await head_commit(integration), await merge_head(integration)
         if await current_branch(integration) != integration_branch or pending not in (None, exact):
-            raise RuntimeError("Integration checkout no longer matches the recorded merge intent")
+            return await reject(failure("Integration checkout no longer matches the recorded merge intent", files or []))
         if current != head:
             if pending or not await has_merge_parents(integration, current, head, exact):
-                raise RuntimeError("Integration head moved outside the recorded merge intent")
+                return await reject(failure("Integration head moved outside the recorded merge intent", files or []))
             new_head = current  # the merge committed before the Activity's receipt was saved
         else:
             if pending is None:
@@ -230,7 +240,7 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
                 merge = await merge_task_branch(integration, branch, message=message, expected_head=exact)
             except GitInputError as error:
                 if pending:
-                    await rollback_owned_merge(integration, integration_branch, head, exact, current)
+                    await rollback()
                 if merged or pending:
                     return failure(str(error), files or [])
                 raise
@@ -266,17 +276,14 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
                 else:
                     raise PaneOutputError("integrate", workflow_id, response["summary"])
             except ProviderLimitError:
-                await rollback_owned_merge(integration, integration_branch, head, exact, await head_commit(integration))
+                await rollback()
                 raise
             except (ValueError, RuntimeError) as error:
                 # Transport failures while waiting for a pane must be reconciled, not aborted.
                 if response is None and not isinstance(error, (PaneOutputError, ValueError)):
                     raise
-                payload = failure(response["summary"] if response and not response["resolved"] else str(error), files, response)
-                current = await head_commit(integration)
-                work_records.publish_json(rejected, canonical({"observed_head": current, "result": payload}))
-                await rollback_owned_merge(integration, integration_branch, head, exact, current)
-                return payload
+                return await reject(failure(response["summary"] if response and not response["resolved"] else str(error),
+                                            files, response))
         head = new_head
         merged.append({"task_id": task["task_id"], "branch": branch, "reviewed_head": exact, "commit": head})
         work_records.publish_json(done, canonical(merged[-1]))

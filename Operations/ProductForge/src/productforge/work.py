@@ -296,21 +296,31 @@ class _Work:
                 for index, question in enumerate(questions, 1)]
 
     def cleanup_tasks(self, final: dict, contract: core.AdoptedCore, target: dict, head: str) -> list[dict]:
-        tasks = []
+        tasks, receipts = [], {}
         for path in sorted((self.records / "ExecutionReceipt").glob("*.json")):
             receipt = _object(path)
             if (receipt.get("work_run_id") != final["work_run_id"] or receipt.get("fencing_token") != final["fencing_token"]
                     or receipt.get("graph_run_id") not in final["graph_run_ids"] or "result_digest" not in receipt):
                 continue
             work_records.validate_record("ExecutionReceipt", receipt, contract)
-            effect_id = receipt["effect_id"]
+            receipts[receipt["effect_id"]] = receipt
+        for effect_id, receipt in receipts.items():
             artifact_id = core.core_id(f"{effect_id}.result", "pf-artifact")
             result = _object(work_records.artifact_path(self.work_id, {"artifact_id": artifact_id, "source_revision": "r1"}, self.root))
             if core.core_digest(result) != receipt["result_digest"]:
                 raise ValueError("task cleanup evidence does not match its execution receipt")
-            if result.get("task_id") != effect_id:
+            task_id = result.get("task_id")
+            if not isinstance(task_id, str):
                 continue
-            branch = target["task_branch_prefix"] + effect_id.lower()
+            if task_id != effect_id:
+                # A limit relaunch journals a new receipt for the same inputs;
+                # the original implement effect still names the task checkout.
+                original = receipts.get(task_id)
+                if original is None or original["outcome"] != "failed" or any(
+                    original[key] != receipt[key] for key in ("content_digest", "graph_run_id", "generation")
+                ):
+                    continue
+            branch = target["task_branch_prefix"] + task_id
             task_head = result.get("branch_head", "")
             if (result.get("branch") != branch or result.get("worktree") != str(Path(target["worktree_root"]) / branch)
                     or not _SHA.fullmatch(task_head)):

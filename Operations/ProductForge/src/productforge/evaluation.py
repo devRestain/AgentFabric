@@ -49,13 +49,12 @@ def _kill_group(process: asyncio.subprocess.Process) -> None:
 
 
 async def _run_command(command: str, worktree: Path, *, path_prefixes: Sequence[str] = (), observe=None) -> dict[str, Any]:
-    # Apply command-local settings after the account's login files have run.
-    script = f"cd -- {shlex.quote(str(worktree))} || exit\n"
+    script = ""
     if path_prefixes:
         script += f'export PATH={shlex.quote(os.pathsep.join(path_prefixes))}:"$PATH"\n'
     try:
         process = await asyncio.create_subprocess_exec(
-            "bash", "-lc", script + command,
+            "bash", "-c", script + command,
             cwd=worktree,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,

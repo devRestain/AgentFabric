@@ -42,6 +42,32 @@ async def test_build_detects_usage_error_from_hc_status(tmp_path, fake_hc_cls):
     assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
 
 
+@pytest.mark.parametrize("message,screen", [
+    ("429", "429"),
+    ("HTTP 429", "API Error: 429"),
+    ("", "   429\n   430     rate_limit = 10"),
+    ("", "⎿ 429   return too_many_requests()"),
+    ("", '❯ Too many requests\nprint("Rate limit exceeded")'),
+    ("", "Too many requests\nReview this code before merging"),
+    ("Too many requests would make this test fail", "Error: rate limit exceeded assertion failed"),
+    ("You have reached the limit", "HTTP 429: undocumented response"),
+])
+def test_limit_detector_ignores_bare_codes_and_source_output(message, screen):
+    assert not hc_client._limit_status({"status": {"msg": message}}, screen)
+
+
+@pytest.mark.parametrize("message,screen", [
+    ("Too many requests", ""),
+    ("API Error: HTTP 429: rate limit exceeded", ""),
+    ("Quota exhausted.", ""),
+    ("", "some pane output\n⎿ You've hit your usage limit\n"),
+    ("", "Error: 429 Too Many Requests"),
+    ("", "HTTP 429 Too Many Requests"),
+])
+def test_limit_detector_accepts_explicit_provider_diagnostics(message, screen):
+    assert hc_client._limit_status({"status": {"msg": message}}, screen)
+
+
 def test_pane_name_determinism_length_and_collision_safety() -> None:
     samples = [
         "pf-demo-1",
