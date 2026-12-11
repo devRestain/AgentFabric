@@ -86,6 +86,19 @@ def test_parallel_join_and_review_retry_compile(method, tmp_path):
     assert progress.status == "completed"
 
 
+def test_review_has_one_attempt_and_method_explains_all_join(method):
+    graph = graph_output(method["definition"])
+    graph["nodes"][1]["max_attempts"] = 2
+    assert build_method.validate_build_graph(graph, **method) == [
+        "review1: review requires max_attempts == 1; rework uses the bounded failure edge"
+    ]
+    with pytest.raises(ValueError, match="1 was expected"):
+        schemas.validate_node_result("build_graph_v1", graph)
+    text = build_method.rules_text(method["spec"], method["definition"])
+    assert "max_attempts: 1" in text and "all parallel branches must converge" in text
+    assert "taken or can no longer be taken" in text
+
+
 def test_sequential_dependency_compiles_at_cap_one(method):
     method["definition"]["max_parallel_branches"] = 1
     graph = graph_output(method["definition"], count=2, sequential=True)

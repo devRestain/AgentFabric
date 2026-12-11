@@ -57,8 +57,8 @@ def rules_text(spec: dict, definition: dict) -> str:
     """Render the same build v1 limits and topology checked by validate_build_graph."""
     return f"""## Build method v1
 - Use 1–{max_tasks(spec)} implement nodes, each with one independent review node whose `reviews` names that implement node.
-- Connect each implement to its own review with `success`. Optionally add one `failure` edge from that review back to its implement with `max_traversals` from 1 to {_MAX_REWORK}. No other bounded edges.
-- Serialize prerequisites with a `success` edge from a review to a dependent implement. A review with no dependent implements must reach integrate directly via `success`. Integrate joins all reviewed work (including prerequisites).
+- Connect each implement to its own review with `success`. Set `max_attempts: 1` on each review. Rework requires a `failure` edge from that review back to its implement with `max_traversals` from 1 to {_MAX_REWORK}. No other bounded edges.
+- Serialize prerequisites with a `success` edge from a review to a dependent implement. A review with no dependent implements must reach integrate directly via `success`. We insert an all-join before integrate: all parallel branches must converge there, with only task nodes between fan-out and the join. The join waits until every incoming forward edge has been taken or can no longer be taken; integration requires every implementation to have passed review.
 - Use one integrate node, executor `{_integrator(definition)}`, followed by one check node via `success`. Check is mechanical: use `executor_id: null`. Check has no outgoing edges.
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
 - Give implements non-empty edit scopes relative to the target checkout (trailing `/` for directories). Keep overlapping scopes in dependency order. Use only segment criterion ids; the implement tasks must collectively cover all of them.
@@ -124,6 +124,8 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
             errors.append(f"{nid}: reserved node_id")
         nodes[nid] = node
         grouped[handler].append(nid)
+        if handler == "review" and node["max_attempts"] != 1:
+            errors.append(f"{nid}: review requires max_attempts == 1; rework uses the bounded failure edge")
         if handler != "review" and "reviews" in node:
             errors.append(f"{nid}: only a review node may declare reviews")
         if handler in _SELECTABLE:

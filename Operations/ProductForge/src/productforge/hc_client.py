@@ -12,9 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from operationkit.canonical import canonical
 from temporalio import activity
 
-from productforge import executors as pf_executors
+from productforge import executors as pf_executors, work_records
 from productforge import provider_slots as pf_slots
 from productforge.schemas import load_and_validate_result
 
@@ -23,6 +24,32 @@ logger = logging.getLogger("productforge.hc_client")
 HC_WAIT_TIMEOUT_SECS = 20
 MAX_WAIT_ITERATIONS = 30  # up to ~10 minutes per turn (30 * 20s)
 TRUST_SETTLE_DELAY_SECS = 0.5
+
+
+class ProviderLimitError(RuntimeError):
+    """The provider explicitly reported that this turn hit a usage limit."""
+
+
+class PaneOutputError(RuntimeError):
+    def __init__(self, node: str, pane: str, validation_error: str):
+        self.validation_error = validation_error
+        super().__init__(f"Node {node} (pane={pane}) failed schema validation after corrective prompt: {validation_error}")
+
+
+_LIMIT_KINDS = {"rate_limit", "rate_limit_error", "usage_limit", "quota_exceeded", "resource_exhausted"}
+_LIMIT_MESSAGE = re.compile(
+    r"^\s*(?:[❯⎿✗!•]\s*)?(?:error:\s*|api error:\s*)?"
+    r"(?:429\b|you(?:'ve| have) (?:hit|reached) (?:your |the )?(?:usage |rate )?limit\b|"
+    r"(?:usage |rate |token )limit (?:reached|exceeded)\b|(?:quota|capacity) (?:exhausted|exceeded)\b|too many requests\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _limit_status(info: dict, screen: str = "") -> bool:
+    status = normalize_status(info)
+    return (status.kind.lower().replace("-", "_") in _LIMIT_KINDS
+            or bool(_LIMIT_MESSAGE.search(status.msg)) or bool(_LIMIT_MESSAGE.search(screen)))
+
 
 @dataclass(frozen=True)
 class PaneStatus:
@@ -352,6 +379,7 @@ async def _wait_for_pane_ready(
     *,
     stage: str,
     allow_trust_accept: bool = True,
+    detect_limit: bool = False,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     max_iterations: int = MAX_WAIT_ITERATIONS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
@@ -414,6 +442,8 @@ async def _wait_for_pane_ready(
                 continue
             blocked_wait_tries = 0
             screen = await hc.read(pane, lines=0)
+            if detect_limit and _limit_status(info, screen):
+                return {**info, "provider_limit": True}
             logger.info(
                 "pane=%s blocked (status=%s status_ms=%s); screen snippet=%r",
                 pane,
@@ -459,6 +489,7 @@ async def _send_prompt_and_wait(
     prompt_line: str,
     *,
     stage: str,
+    detect_limit: bool = False,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
 ) -> dict[str, Any]:
@@ -487,6 +518,8 @@ async def _send_prompt_and_wait(
 
     if code == 9 or status.state == "blocked":
         screen = await hc.read(pane, lines=0)
+        if detect_limit and _limit_status(info, screen):
+            return {**info, "provider_limit": True}
         keys = classify_trust_dialog(status, screen)
         if keys is not None:
             logger.info("Pane %s blocked on send; accepting trust dialog with %s", pane, keys)
@@ -495,6 +528,7 @@ async def _send_prompt_and_wait(
                 hc,
                 pane,
                 stage=f"{stage}:post_trust",
+                detect_limit=detect_limit,
                 wait_timeout=wait_timeout,
                 trust_settle_delay=trust_settle_delay,
             )
@@ -511,6 +545,9 @@ async def _send_prompt_and_wait(
             raise RuntimeError(
                 f"Pane {pane} blocked on non-trust prompt during send ({stage}); screen:\n{screen[:600]}"
             )
+
+    if detect_limit and (_limit_status(info) or info.get("state") == "finished" or status.state == "error"):
+        return info
 
     if (
         code != 0
@@ -529,6 +566,7 @@ async def _send_prompt_and_wait(
             hc,
             pane,
             stage=f"{stage}:wait",
+            detect_limit=detect_limit,
             wait_timeout=wait_timeout,
             trust_settle_delay=trust_settle_delay,
         )
@@ -540,6 +578,7 @@ async def _send_prompt_and_wait(
                 hc,
                 pane,
                 stage=f"{stage}:not_started_wait",
+                detect_limit=detect_limit,
                 wait_timeout=wait_timeout,
                 trust_settle_delay=trust_settle_delay,
             )
@@ -647,6 +686,24 @@ async def run_interactive_node(
         "project": project if checks_files else None,
     }
 
+    # BUILD's Activity retry must also adopt a known rejection if its response
+    # was lost after pane cleanup. A later usage decision has a new Activity ID.
+    rejection = None
+    if executor_ref is not None and activity.in_activity():
+        invocation = hashlib.sha256(activity.info().activity_id.encode()).hexdigest()[:16]
+        rejection = prompt_file.with_suffix(f".{invocation}.rejected.json")
+
+    async def reject(kind: str, detail: str) -> None:
+        if rejection is not None:
+            work_records.publish_json(rejection, canonical({"kind": kind, "detail": detail}))
+        await _finish_pane()
+        if kind == "usage":
+            raise ProviderLimitError(detail)
+        raise PaneOutputError(node, pane, detail)
+
+    if rejection is not None and rejection.exists():
+        await reject(**json.loads(rejection.read_bytes()))
+
     # Reconcile step 1: adopt existing valid result without launching.
     existing_data, _ = load_and_validate_result(node, result_p, **validate_kwargs)
     if existing_data is not None:
@@ -659,9 +716,39 @@ async def run_interactive_node(
         await _finish_pane()
         return existing_data
 
+    detect_limit = executor_ref is not None  # BUILD uses pinned executor references.
+
+    async def reject_limit(info: dict, *, check_result: bool = False) -> None:
+        if not detect_limit:
+            return
+        status = normalize_status(info)
+        if status.state == "error" or info.get("state") == "finished":
+            screen = await hc_client.read(pane, lines=0)
+        else:
+            screen = ""
+        limited = info.get("provider_limit") or _limit_status(info, screen)
+        if not limited and check_result:
+            # Some providers report a structured error instead of the requested result.
+            try:
+                raw = json.loads(result_p.read_bytes())
+            except (OSError, ValueError):
+                raw = None
+            error = raw.get("error") if isinstance(raw, dict) else None
+            if isinstance(error, dict):
+                limited = _limit_status({"status": {"kind": error.get("type"), "msg": error.get("message")}})
+        if limited:
+            await reject("usage", f"Provider reported a usage limit for {pane}")
+
     # Reconcile step 2: inspect deterministic pane.
     info = await hc_client.get(pane)
     launched_now = False
+    if info is not None and info.get("state") != "live":
+        await reject_limit(info)
+    if executor_ref is not None and attempt > 1 and (info is None or info.get("state") == "finished") and launch_log.is_file():
+        # A timed-out Activity may have started a turn. If it cannot be adopted,
+        # absence of a result is not permission to repeat the external effect.
+        if any(json.loads(line).get("pane") == pane for line in launch_log.read_text().splitlines()):
+            raise RuntimeError(f"Previously launched pane {pane} has no adoptable result or live session")
     if info is not None and info.get("state") == "finished":
         logger.info("Removing stale finished pane=%s before relaunch", pane)
         await hc_client.rm(pane)
@@ -697,6 +784,7 @@ async def run_interactive_node(
         )
         # Clear any stale invalid result file from an earlier failed attempt before fresh launch.
         result_p.unlink(missing_ok=True)
+        prompt_file.with_suffix(".corrected").unlink(missing_ok=True)
         try:
             if launch is not None:
                 await hc_client.prepare_launch(launch)
@@ -722,6 +810,7 @@ async def run_interactive_node(
             hc_client,
             pane,
             stage="boot",
+            detect_limit=detect_limit,
             wait_timeout=wait_timeout,
             trust_settle_delay=trust_settle_delay,
         )
@@ -732,6 +821,7 @@ async def run_interactive_node(
     )
 
     if launched_now:
+        await reject_limit(info)
         if info.get("state") == "finished":
             raise RuntimeError(f"Pane {pane} exited immediately during boot: {info}")
         info = await _send_prompt_and_wait(
@@ -739,6 +829,7 @@ async def run_interactive_node(
             pane,
             trigger_line,
             stage="primary",
+            detect_limit=detect_limit,
             wait_timeout=wait_timeout,
             trust_settle_delay=trust_settle_delay,
         )
@@ -750,9 +841,11 @@ async def run_interactive_node(
                 hc_client,
                 pane,
                 stage="reconcile_wait",
+                detect_limit=detect_limit,
                 wait_timeout=wait_timeout,
                 trust_settle_delay=trust_settle_delay,
             )
+            await reject_limit(info)
             if (
                 info.get("state") == "live"
                 and (info.get("turn") or 0) == 0
@@ -763,6 +856,7 @@ async def run_interactive_node(
                     pane,
                     trigger_line,
                     stage="reconcile_send",
+                    detect_limit=detect_limit,
                     wait_timeout=wait_timeout,
                     trust_settle_delay=trust_settle_delay,
                 )
@@ -772,6 +866,7 @@ async def run_interactive_node(
                 pane,
                 trigger_line,
                 stage="reconcile_send",
+                detect_limit=detect_limit,
                 wait_timeout=wait_timeout,
                 trust_settle_delay=trust_settle_delay,
             )
@@ -779,35 +874,41 @@ async def run_interactive_node(
     # Validate result JSON; send at most ONE corrective prompt on invalid output.
     data, err = load_and_validate_result(node, result_p, **validate_kwargs)
     if data is None:
+        await reject_limit(info, check_result=True)
         logger.warning("Validation failed after primary turn on pane=%s: %s", pane, err)
         live_info = await hc_client.get(pane)
         live_status = normalize_status(live_info)
+        correction = prompt_file.with_suffix(".corrected")
         if (
             live_info is not None
             and live_info.get("state") == "live"
             and not (live_status.state == "error" and (live_info.get("turn") or 0) == 0)
+            and not correction.exists()
         ):
+            correction.touch()
             corrective = (
                 f"Your previous output at {result_p} failed validation: {err}. "
                 f"Fix it now by writing ONLY ONE valid JSON object matching the exact schema in {prompt_file} "
                 f"to {result_p}, then stop."
             )
-            await _send_prompt_and_wait(
+            info = await _send_prompt_and_wait(
                 hc_client,
                 pane,
                 corrective,
                 stage="corrective",
+                detect_limit=detect_limit,
                 wait_timeout=wait_timeout,
                 trust_settle_delay=trust_settle_delay,
             )
             data, err = load_and_validate_result(node, result_p, **validate_kwargs)
 
     if data is None:
-        # Clean up this pane so a Temporal retry starts with a fresh pane.
-        await _finish_pane()
-        raise RuntimeError(
-            f"Node {node} (pane={pane}) failed schema validation after corrective prompt: {err}"
-        )
+        await reject_limit(info, check_result=True)
+        if executor_ref is not None and not result_p.exists() and (info.get("state") == "finished" or
+                normalize_status(info).state == "error"):
+            await _finish_pane()
+            raise RuntimeError(f"Pane {pane} stopped with no observable result")
+        await reject("output", err)
 
     await _finish_pane()
     logger.info("Node %s (pane=%s) completed with valid result at %s", node, pane, result_p)
