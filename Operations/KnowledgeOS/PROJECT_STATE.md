@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=complete
-/checkpoint revision=edbe1f54c7e3f1fe2488ca77720eee7df9328655 dirty=true updated=2026-12-11T10:40:58Z
+/checkpoint revision=bd5d4982e6235a81e83a4cb1c679e14fbf1bb670 dirty=true updated=2026-12-11T10:54:09Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -414,5 +414,6 @@
 /decision id=D_SITES_FROZEN state=accepted action="Stop maintaining the Sites wiki and keep Sites/knowledgeos as frozen legacy material regenerated only with owner approval" source=user_request
 /accept id=KNOWLEDGEOS_WORK_20_RECORDS.RECORDS state=pass action="Validate emitted WorkSpec and run records against the live work 2 schemas" evidence=E_WORK_20_TESTS
 /evidence id=E_WORK_20_TESTS class=runtime result=pass source=unretained observed="Pass the container suite with 395 passed 4 skipped for unmounted Vault fixtures and trace check 92 of 92 after the WorkSpec change"
-/decision id=D_WORK_20_LOCKSTEP state=accepted action="Carry only the WorkSpec output change in the structure stream so main stays releasable and leave the pi interpreter and OperationKit migration to the KnowledgeOS stream" source=https://github.com/devRestain/AgentFabric/issues/58
+/decision id=D_WORK_20_LOCKSTEP state=accepted action="Carry only the WorkSpec output change in the structure stream so main stays releasable and leave the pi interpreter OperationKit graph digest and outside-graph evaluation migration to the KnowledgeOS stream" source=https://github.com/devRestain/AgentFabric/issues/58
+/decision id=D_WORK_20_RETAINED state=accepted action="Re-project older Works in the work 2 shape on request with new spec digests and keep stored HumanActionResponse records unchanged as history" source=https://github.com/devRestain/AgentFabric/issues/58
 /handoff state=ready action="Freeze the queued experience entries before updating the operating Mac checkout to Core 1.0.0 then refresh the Runtime and rename the C9 owner settings and decide with the owner whether deferred issue 12 heartbeat and battery DarkWake job deferral remain needed given real mid-step sleeps now settle failed with nothing written and keep Owner restarts and live State changes behind owner approval"
