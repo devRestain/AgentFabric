@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:work:WorkRun:1.0.0",
+  "$id": "urn:agentfabric:core:schema:work:WorkRun:2.0.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -680,7 +680,7 @@
     "max_bytes": 16384,
     "owner": "Operation",
     "profile": "work",
-    "profile_version": "1.0.0",
+    "profile_version": "2.0.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "draft",
     "unknown_field_policy": "reject"
