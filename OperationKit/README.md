@@ -1,12 +1,15 @@
 # OperationKit
 
-`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 구현 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 소비하며, 정적 `Core/`의 일부가 아니고 어떤 Operation이나 서드파티 패키지도 import하지 않습니다. 별도 데몬·상태 저장소·잠금 파일·사용자 계정·로그인 화면·전용 컨테이너 이미지를 만들지 않습니다. Python 3.12 이상에서 실행되며 런타임과 테스트 모두 표준 라이브러리만 사용합니다. 패키지 빌드 메타데이터에만 Hatchling을 선언합니다.
+`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 구현 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 소비하며, 정적 `Core/`의 일부가 아니고 어떤 Operation, `Core/` 코드, 서드파티 패키지도 import하지 않습니다. 다만 `core` 모듈은 호출한 쪽이 넘겨 준 경로에서 그 Operation이 채택한 Core 파일을 읽고, `work` 모듈은 Core `work` 규칙(그래프 검증, 실행 순서 계산)을 순수 함수로 제공하며, `limits` 모듈은 제공자 사용량 관찰값을 해석해 진행·우회·대기·판단 불가를 정합니다(사용량을 가져오는 일과 토큰은 각 Operation이 맡습니다). 별도 데몬·상태 저장소·잠금 파일·사용자 계정·로그인 화면·전용 컨테이너 이미지를 만들지 않습니다. Python 3.12 이상에서 실행되며 런타임과 테스트 모두 표준 라이브러리만 사용합니다. 패키지 빌드 메타데이터에만 Hatchling을 선언합니다.
 
 ## 내용과 책임
 
 | 모듈 | 제공하는 것 | 제공하지 않는 것 |
 | --- | --- | --- |
 | `canonical` | Operation 공통 canonical JSON, SHA-256 | 새 상태나 다른 해시 규약 |
+| `core` | 호출한 쪽이 넘긴 경로에서 채택한 Core 파일 읽기: manifest 변조 검사, 형식 2 범위·직전 major 확인, profile별 pin, schema·limits 조회 | `Core/` 코드 import, 넘기지 않은 경로 읽기 |
+| `limits` | 제공자 사용량 관찰값 해석, 한도에 따른 진행·우회·대기·판단 불가 결정과 그 기록 | 네트워크 호출, 토큰, subprocess, 저장, 재시도 |
+| `work` | Core `work` 규칙에 따른 WorkSpec 초안 검증과 승인본 조립(식별·고정값·digest), Work 선후관계 판단, Operation이 넘긴 정의 기준의 GraphSpec 검증, 그래프 digest, 실행 순서 계산(대기·병렬 한도·join·실패 전파) | Temporal·LangGraph import, I/O, 승인 여부의 판단, 효과 실행 |
 | `exops` | Req, Router, 로컬 HTTP 서버, Host/Origin·JSON 경계 | 요청을 승인하거나 다른 Owner의 효과를 실행하는 권한 |
 | `sites` | 생성된 `export-manifest.json`에 명시된 파일만 GET/HEAD 제공 | 디렉터리 목록, 소스 원본 전체 공개, State·자격 증명 제공 |
 | `interops` | 크기 제한·HMAC 프레이밍, 단일 Unix socket 교환, 명시적 발신자 grant 검사 | 재시도, 영수증 저장, Experience 구현 |

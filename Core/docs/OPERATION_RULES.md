@@ -25,7 +25,10 @@ Every Operation follows these rules. An Operation's own `AGENTS.md` references t
 
 ## When adopting `work`
 
-- Follow [EXECUTION_MODEL.md](EXECUTION_MODEL.md) and `execution_policy`: owner-admitted WorkSpec revisions, bounded Manager delegation, immutable Graph segments, independent evaluation, safe control and unknown-effect reconciliation stay with the owner. Native Workflows, Workers and executor bindings live in the Operation; host Temporal is used through limited trusted bindings.
+- For `work` 2.0, follow [EXECUTION_MODEL.md](EXECUTION_MODEL.md) and `execution_policy`. Managers and Officers accept only admitted WorkSpec revisions and bound Core control records. The Director alone handles natural-language intake; it and deterministic adapters submit content-only drafts. Only Admission resolves the named Team or Officer and adds identity, admission, and contract pins. See the execution guide for the minimal field list. Changes to objectives, criteria, permissions, or budgets require recorded human owner authorization.
+- Own the Team and Officer registry and keep reproducible Admission resolutions in owner State; Core records carry no registry digest. Keep a Work with `after_work_ids` admitted until all named same-Operation predecessors complete; return it to the Director if any fails or is cancelled. Pass predecessor results through GraphSegment input references.
+- The Manager composes registered `GraphSpec` data unless the Operation fixes the Team method; the Operation supplies sequential Officer graphs and validates every graph, including fan-out and joins, before admission. Enforce hard limits before admission and each invocation. Record checks that change or delay selection and cite them in the new assignment, run checkpoint, or run observation; a limit-reroute assignment requires evidence.
+- The Workflow, not the evaluated executor, invokes the independent EvalOfficer picked by Operation policy with the admitted WorkSpec, acceptance criteria, closed segment checkpoint digest, and owner evidence references. Immutable Graph segments, safe control and unknown-effect reconciliation stay with the owner. Native Workflows, Workers and executor bindings live in the Operation; host Temporal is used through limited trusted bindings.
 
 ## When adopting `exops`
 

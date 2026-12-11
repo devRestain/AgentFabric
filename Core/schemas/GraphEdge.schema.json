@@ -1,8 +1,8 @@
 {
-  "$id": "urn:agentfabric:core:schema:work:GraphEdge:1.0.0",
+  "$id": "urn:agentfabric:core:schema:work:GraphEdge:2.1.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Directed Graph edge with an explicit outcome condition and optional finite self-loop bound",
+  "description": "Directed Graph edge with an explicit outcome condition and an optional finite traversal bound for a back edge",
   "properties": {
     "condition": {
       "enum": [
@@ -102,7 +102,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "work",
-    "profile_version": "1.0.0",
+    "profile_version": "2.1.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "stable",
     "unknown_field_policy": "reject"

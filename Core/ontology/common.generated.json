@@ -654,7 +654,7 @@
       "relations": []
     },
     {
-      "definition": "Immutable owner-admitted objective criteria delegation and continuation policy at an exact revision",
+      "definition": "Admitted immutable work revision with an objective acceptance criteria and a named Team or Officer target",
       "dimension": "S05",
       "id": "agentfabric.core.work_spec",
       "kind": "contract",
@@ -725,7 +725,7 @@
       ]
     },
     {
-      "definition": "Admitted bounded Graph composition authority constrained by team Profile pins explicit assignments scope and budget",
+      "definition": "Admitted bounded Graph composition authority constrained by the resolved Team definition and the admitted scope and budget",
       "dimension": "S04",
       "id": "agentfabric.core.manager_delegation",
       "kind": "policy",
@@ -748,7 +748,7 @@
       ]
     },
     {
-      "definition": "Owner responsibility for admitting work objectives criteria delegation and major amendments without requiring a permanent agent",
+      "definition": "Legacy work 1 name of work admission: the Operation gate that admits work objectives criteria delegation and major amendments without requiring a permanent agent",
       "dimension": "S04",
       "id": "agentfabric.core.director_admission",
       "kind": "policy",
@@ -757,7 +757,38 @@
       "relations": [
         "ownedBy"
       ]
+    },
+    {
+      "definition": "Operation gate that admits every Work objective criteria delegation and major amendment before execution without requiring an agent",
+      "dimension": "S04",
+      "id": "agentfabric.core.work_admission",
+      "kind": "policy",
+      "owner": "Core",
+      "profile": "work",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Operation natural-language representative that analyzes requests submits WorkSpec drafts to Admission delegates to Managers or Officers and owns major revisions; the only natural-language entry when an Operation accepts natural language",
+      "dimension": "S04",
+      "id": "agentfabric.core.director",
+      "kind": "policy",
+      "owner": "Core",
+      "profile": "work",
+      "relations": [
+        "ownedBy"
+      ]
+    },
+    {
+      "definition": "Concurrent branch of one GraphRun started by fan-out and closed by an all-join within the parallel branch limit",
+      "dimension": "S09",
+      "id": "agentfabric.core.parallel_branch",
+      "kind": "contract",
+      "owner": "Core",
+      "profile": "work",
+      "relations": []
     }
   ],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }
