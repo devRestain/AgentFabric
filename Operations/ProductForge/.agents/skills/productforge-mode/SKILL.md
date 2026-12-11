@@ -5,10 +5,10 @@ description: Derive ProductForge revision-2 modes from Specs and PR state, class
 
 # ProductForge Mode
 
-Read ProductForge `AGENTS.md`, `SPEC.md` §§2–4, 6, 8–11,
-`hermes/blacksmith/SOUL.md`, and `Vaults/Specs/AGENTS.md`. Load `spec-git` to
-locate the project integration checkout (`PW`) and active worktrees. Run
-strictly one project at a time. `blacksmith` holds every owner conversation
+Read ProductForge `AGENTS.md`, `SPEC.md` (§§2–4, 6, 8–11), and
+`Vaults/Specs/AGENTS.md`. Follow the preloaded `director/blacksmith/SOUL.md`
+instructions. Load `spec-git` to locate the project integration checkout
+(`PW`) and active worktrees. Run strictly one project at a time. `blacksmith` holds every owner conversation
 directly (`productforge-interview`), writes only owner-word records, validates
 them with `productforge.specs check`, regenerates `STATUS.md` with
 `productforge.status render --write`, and never keeps mode only in chat.
@@ -259,15 +259,15 @@ git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
 
 7. Report the park commit, `STATUS.md`'s `## 재개 지점`, and the actual notice
    outcome (`delivered`, `unconfigured`, `unknown`, etc.; a delivery receipt is
-   never a decision). Instruct the owner to start a **fresh Hermes session via
-   `/new` or `/clear`** before switching projects (`/new` and `/clear` keep the
-   same `blacksmith` `hc` terminal; switching target root via the `blacksmith`
-   launcher requires `/exit` then launching at the new root).
+   never a decision). Instruct the owner to start a **fresh `blacksmith`
+   session via `/new`** before switching projects. This keeps the same `hc`
+   terminal. To switch target roots, end the old pane with `/quit` and launch
+   `blacksmith` from the new root.
 
 ### Resume procedure
 
-1. Start from a fresh session (`/new` or `/clear`); verify no other project has
-   a running workflow.
+1. Start from a fresh session (`/new`); verify no other project has a running
+   workflow.
 2. Read `$PW/$PROJECT/STATUS.md` (especially `## 재개 지점`) and underlying
    records; run `productforge.modes` (expected `PARKED` / `resume_or_switch`).
 3. Once the owner confirms resuming `<project>`: allocate `N` via
