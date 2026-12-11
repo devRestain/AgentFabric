@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "e6d1b05ab02a57057d2e26b955eab7c3d3983cfedced43447ff51ef212876d95"
+      "sha256": "30e3a4f1caf714d25d345177acc69755da32a444f8f056c82253a42b7a548de8"
     },
     {
       "path": "contracts/source_ownership.json",
@@ -234,10 +234,10 @@
       "version": "1.0.0"
     },
     "work": {
-      "digest": "sha256:77287b77076dfd2cf02e82897eaed48b1bbd2cb1829147eb61bf99e5d9f96c4a",
+      "digest": "sha256:73536d73b42c263d71c2f9fe21cd6dd50cfa465277e9597f3ab2f176d6f32bba",
       "status": "optional",
       "version": "2.0.0"
     }
   },
-  "release_digest": "sha256:4a984003046609168f798841395b8b9b5d45ae7164ee53262023a92b71e389b3"
+  "release_digest": "sha256:096008a9e8920e09abc2df9d33351953d1ae31856421220664b81b3aedc023e8"
 }
