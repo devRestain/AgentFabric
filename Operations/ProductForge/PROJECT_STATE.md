@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=076cd6cb2bf5a025a64cba507dbdb14794a75d81 dirty=true updated=2026-12-11T11:46:00Z
+/checkpoint revision=c9c57ca481acf8fe55c9a524f101d524831a1c02 dirty=true updated=2026-12-11T11:52:58Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -179,9 +179,9 @@
 /evidence id=E_LAYERED_STATIC class=static result=pass source="SPEC.md;worker-skills/pf-spec-author/SKILL.md;src/productforge/specs.py;src/productforge/spec_v2_activities.py;src/productforge/spec_feature_nodes.py;src/productforge/acceptance.py;tests/test_specs_layered.py;tests/test_spec_combined.py;tests/test_build_layered.py;make test" observed="Pass the ProductForge suite with layered checks migration guards feature write scopes structure findings impact reports and BUILD details"
 /evidence id=E_LAYERED_KNOWLEDGEOS_DRY class=artifact result=pass source="../../Vaults/Specs/knowledgeos/spec/index.md::10ff00dae03dbb061760760ce931c8bccc0f3d1f;src/productforge/specs.py" observed="Run migrate_to_layered on an extracted copy of the knowledgeos spec at that commit and pass the layered outline check over 52 changed paths"
 /evidence id=E_LAYERED_LIVE class=runtime result=not_run source=none observed="Leave the knowledgeos migration Outline and verification cycle to the owner and blacksmith"
-/accept id=SPEC_REDESIGN.PI_DIRECTOR state=pass action="Start blacksmith on pi from the tracked launcher with explicit skills appended manuals session resume and guard blocks" evidence=E_BLACKSMITH_PI_SOURCE
-/evidence id=E_BLACKSMITH_PI_SOURCE class=runtime result=pass source="director/blacksmith/blacksmith;director/blacksmith/guard.ts;tests/test_blacksmith.py" observed="Pass make test with 1572 tests and disposable pi probes loading five skills three appended prompts resuming by cwd and blocking force push stage-all merge and spec writes"
-/accept id=SPEC_REDESIGN.PI_SWITCH state=not_run action="Stop the Hermes blacksmith preserve its records apply the pi source and pass an owner test session with the Manager check" evidence=E_BLACKSMITH_PI_LIVE
+/accept id=SPEC_REDESIGN.PI_DIRECTOR state=pass action="Configure blacksmith on pi with explicit skills appended manuals session resume guard blocks and risky-command confirmation verified in source tests and disposable pi probes" evidence=E_BLACKSMITH_PI_SOURCE
+/evidence id=E_BLACKSMITH_PI_SOURCE class=runtime result=pass source="director/blacksmith/blacksmith;director/blacksmith/guard.ts;tests/test_blacksmith.py" observed="Pass make test and disposable pi probes loading five skills three appended prompts resuming by cwd and blocking force push stage-all merge and spec writes in the real Specs worktree layouts"
+/accept id=SPEC_REDESIGN.PI_SWITCH state=not_run action="Stop the Hermes blacksmith preserve its records apply the pi source from the live checkout and pass an owner test session covering launcher start steer during a tool call child-exit wake owner confirmation wait HC variables in tools and guard refusal with the Manager check" evidence=E_BLACKSMITH_PI_LIVE
 /evidence id=E_BLACKSMITH_PI_LIVE class=runtime result=not_run source=none observed="Leave the live switch to the owner-approved step after the source review"
 /decision id=D_LAYERED_SPECS state=accepted action="Keep the human overview short friendly and free of machine identifiers and place machine contracts and concrete facts in linked lower layers with size limits as editorial targets only" source="user_request;SPEC.md"
 /decision id=D_LAYER_SPLIT_BY_ADJUST state=accepted action="Move existing requirement text into details only through an owner-confirmed adjust run as an authorized unscoped cycle and keep layer and readability review notes advisory" source="user_request;SPEC.md"

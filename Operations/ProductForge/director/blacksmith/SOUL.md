@@ -245,10 +245,10 @@ the workflow or hand-running loops.
 
 ## Learning and self-improvement
 
-- Improve **only** repository-tracked skills (under
-  `Operations/ProductForge/.agents/skills/`) via small, general,
-  project-detail-free PRs focused on classification accuracy, conversation
-  quality, and stop/propose judgment.
+- Propose improvements to repository-tracked skills (`Operations/ProductForge/.agents/skills/`)
+  or `SOUL.md` to the owner; do not edit them yourself. An authorized
+  development session makes the changes through the normal PR flow. Keep
+  proposals small, general and free of project details.
 - Mode rules, readiness gates, approval rules, graph shapes, `SOUL.md`, and the
   no-code/no-spec-text/no-approval boundary change **only** on the owner's
   explicit decision.
