@@ -25,8 +25,8 @@ Every Operation follows these rules. An Operation's own `AGENTS.md` references t
 
 ## When adopting `work`
 
-- For `work` 2.0, follow [EXECUTION_MODEL.md](EXECUTION_MODEL.md) and `execution_policy`: put every Work through Operation-owned Admission before execution and accept natural language only through the Director, if at all. The Manager composes bounded `GraphSpec` data; the Operation validates it and enforces hard limits before admission and each invocation.
-- Immutable Graph segments, independent evaluation, safe control and unknown-effect reconciliation stay with the owner. Native Workflows, Workers and executor bindings live in the Operation; host Temporal is used through limited trusted bindings.
+- For `work` 2.0, follow [EXECUTION_MODEL.md](EXECUTION_MODEL.md) and `execution_policy`: put every Work through Operation-owned Admission. Accept natural language only through the Director; deterministic adapters may fix a structured task without interpreting its free text. Changes to objectives, criteria, permissions, or budgets require recorded human owner authorization.
+- The Manager composes registered `GraphSpec` data unless the Operation fixes the Team method; the Operation supplies Officer graphs and validates every graph before admission. Enforce hard limits before admission and each invocation, and record checks that change or delay selection. Immutable Graph segments, independent evaluation, safe control and unknown-effect reconciliation stay with the owner. Native Workflows, Workers and executor bindings live in the Operation; host Temporal is used through limited trusted bindings.
 
 ## When adopting `exops`
 

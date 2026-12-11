@@ -84,7 +84,7 @@
       }
     }
   ],
-  "description": "Immutable admitted GraphRun lineage and exact input references for one sequential WorkRun segment",
+  "description": "Immutable admitted GraphRun lineage and exact input references for one of a WorkRun's successive segments",
   "properties": {
     "core_digest": {
       "maxLength": 71,
