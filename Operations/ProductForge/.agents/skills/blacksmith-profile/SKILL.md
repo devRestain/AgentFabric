@@ -49,7 +49,9 @@ hc get blacksmith --json             # if listed
 The launcher runs pi from the project root with `TZ=Asia/Seoul`, the isolated
 agent directory above, and `--session-dir States/Operations/productforge/blacksmith/sessions`.
 `pi -c` resumes the latest session for that project root, or starts a new one
-if none exists. Both directories are machine-owned.
+if none exists. A resumed session keeps its last model and thinking effort;
+use `/model` once after changing the configured model. Both directories are
+machine-owned.
 
 Automatic context files, prompt templates, themes, MCP and skill discovery
 are off. Exactly five skills from the live checkout are passed explicitly:
@@ -60,14 +62,23 @@ system prompt. It regenerates `<agent dir>/hc-skill.md` on each start.
 `productforge-mode` is preloaded, not discovered; `typesafe-ai`,
 `blacksmith-profile`, `herdr-core` and worker skills are not loaded as skills.
 
-The `director/blacksmith/guard.ts` extension blocks force-pushes (including
-`-f`, `--force-with-lease` and `+refspec`), broad `git add` (`-A`, `--all`, `.`)
-and `gh pr merge`. It blocks `write` and `edit` under
-`Vaults/Specs/<project>/spec/`, `Operations/ProductForge/.agents/skills/` and
-`Operations/ProductForge/director/`. It also catches obvious shell writes
-(e.g. redirects, `tee`, `sed -i`, `cp`, `mv`, `rm` targeting those paths) on
-a best-effort basis. The guard is a tripwire, not a sandbox; it does not
-replace the Manager's write boundaries or owner approval.
+The `director/blacksmith/guard.ts` extension hard-blocks force-pushes (including
+`-f`, `--force-with-lease` and `+refspec`), broad `git add` (`-A`, `--all`, `-u`,
+`--update`, `.`, `*`, `:/`), `git commit -a` / `--all`, and `gh pr merge`.
+It blocks `write`, `edit` and obvious shell writes under each project's
+`spec/` in the main Specs checkout, project checkouts and feature worktrees.
+Shell targets such as `"$PW/$PROJECT/spec/x"` are also protected; owner
+records and generated `STATUS.md` outside `spec/` are not. Tracked
+`Operations/ProductForge/.agents/skills/` and `Operations/ProductForge/director/`
+are protected too.
+
+For Hermes-parity confirmation, the guard asks the owner before recursive
+`rm`, `git reset --hard`, forced `git clean`, `git push` deletion,
+`git branch -D`, `git checkout -- .` / `git restore .`, `sudo`, recursive
+`chmod` / `chown`, `dd of=`, and `mkfs`. It blocks these commands when there
+is no confirmation UI. Confirmation cannot override a hard block.
+The guard is a tripwire, not a sandbox; it does not replace the Manager's
+write boundaries or owner approval.
 
 ## 3. Verify in a disposable pane, not live blacksmith
 
@@ -104,6 +115,7 @@ hc run --bg --name bs-probe --cwd "$D/project" -- env TZ=Asia/Seoul \
   --append-system-prompt "$D/agent/hc-skill.md"
 hc wait bs-probe
 hc get bs-probe --json
+hc keys bs-probe ctrl+o          # expand loaded resources
 hc read bs-probe --lines 80
 ```
 

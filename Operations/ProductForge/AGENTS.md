@@ -30,7 +30,7 @@
 - Steer a busy `blacksmith` without interrupting the current turn; send slash commands with `hc keys`.
 - Open a draft spec PR at the first Outline, push it after every outline round and cycle, and mark it ready only on convergence through the `SPEC.md` §6 readiness gate. Outline approval is a direction record, not a GitHub approval; never approve, merge, or write an approval as the machine account.
 - Never start the retired revision 1 spec workflows (`SpecRoundWorkflow`, `SpecMacroReviewWorkflow`, `SpecChangeWorkflow`) or a Dialogue pane; keep existing `levels/`, `steering/` and `changes/` records as history and add none.
-- Change mode rules, gates, approval rules, graph shapes and the Manager's no-code and no-spec-text boundary only on the user's decision; let the Manager improve repository-tracked skills only through PRs.
+- Change mode rules, gates, approval rules, graph shapes and the Manager's no-code and no-spec-text boundary only on the user's decision. Let `blacksmith` propose tracked skill or `SOUL.md` improvements to the owner; only an authorized development session edits them through the normal PR flow.
 
 ## Verify
 

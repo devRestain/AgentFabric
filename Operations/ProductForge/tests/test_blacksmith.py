@@ -156,33 +156,99 @@ else:
 
 def test_guard_tool_calls(tmp_path: Path) -> None:
     node = shutil.which("node")
-    if not node or int(subprocess.check_output([node, "--version"], text=True).split(".")[0][1:]) < 23:
-        pytest.skip("requires Node 23+ for native TypeScript loading")
+    version = subprocess.check_output([node, "--version"], text=True).strip() if node else "not found"
+    if not node or int(version.split(".")[0][1:]) < 23:
+        pytest.skip(f"blacksmith guard not tested: put Node 23+ on PATH (node: {version})")
     guard = bs.repo_root() / bs.SOURCE_DIR / "guard.ts"
     subprocess.run([node, "--input-type=module", "-", guard.as_uri()], cwd=tmp_path, check=True, text=True, input=r'''
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 const { default: guard } = await import(process.argv[2]);
 let hook;
 guard({ on(event, callback) { assert.equal(event, "tool_call"); hook = callback; } });
-const invoke = (toolName, input) => hook({ toolName, input }, { cwd: process.cwd() });
+const invoke = (toolName, input, confirm) => hook({ toolName, input }, {
+  cwd: process.cwd(), hasUI: !!confirm, ui: { confirm },
+});
+const bash = (command, confirm) => invoke("bash", { command }, confirm);
+const mustNotPrompt = () => assert.fail("hard blocks and safe commands must not prompt");
+const layouts = [
+  "Vaults/Specs/demo",
+  "Tmp/worktrees/Vaults/Specs/demo/demo",
+  "Tmp/worktrees/Vaults/Specs/wt/demo/F1-c2/demo",
+];
+for (const layout of layouts) {
+  for (const path of [`${layout}/spec/index.md`, resolve(layout, "spec/a b.md")]) {
+    for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
+    assert.match((await bash(`echo probe >> '${path}'`, mustNotPrompt)).reason, /writes to/);
+    assert.equal(await invoke("read", { path }), undefined, path);
+  }
+  for (const record of ["brief.md", "directions/D-1.md", "questions/Q-1.md", "decisions/ADR-1.md", "STATUS.md"]) {
+    const path = `${layout}/${record}`;
+    for (const tool of ["edit", "write"]) assert.equal(await invoke(tool, { path }), undefined, path);
+    assert.equal(await bash(`echo probe > '${path}'`, mustNotPrompt), undefined, path);
+  }
+}
+for (const path of ["@Vaults/Specs/demo/../demo/spec/change.md",
+  "/example/Operations/ProductForge/.agents/skills/name/SKILL.md", "Operations/ProductForge/director/blacksmith/SOUL.md"])
+  for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
+
+const project = layouts[1];
+const spec = `${project}/spec/index.md`;
 for (const command of [
   "git add -A", "git add --all", "git add -- .", "git -C project add ./",
+  "git add -u", "git add --update", "git add *", "git add :/", "git add -- :/",
+  "git commit -a", "git commit --all", "git commit -am 'update'",
   "git push --force origin HEAD", "git push -f origin HEAD", "git push --force-with-lease=main:abc",
   "git push origin +src:dst", "gh pr merge 10", "gh -R owner/repo pr merge 10",
-  "echo probe >Vaults/Specs/demo/spec/extra.md", "echo probe >> 'Vaults/Specs/demo/spec/a b.md'",
-  "cd Vaults/Specs/demo && echo probe | tee -a spec/extra.md",
+  "git push origin \\\n --force", "gh pr \\\r\n merge 10",
+  "env git push -f", "timeout 60 git push -f", "FOO=x git push -f",
+  "if true; then git push -f; fi", "for i in 1; do git add -A; done",
+  "{ git add -A; }", "(git add -A)", "true; git add -A", "true && git add -A",
+  "false || git add -A", "echo foo | gh pr merge 10",
+]) assert.equal((await bash(command, mustNotPrompt)).block, true, command);
+for (const command of [
+  'printf probe > "$PW/$PROJECT/spec/x"', 'touch "${TW}/${PROJECT}/spec/x"',
+  'cp note "$PW/spec/x"', 'rm -rf "$PW/spec"',
+  'cd "$PW/$PROJECT" && tee spec/index.md', 'git -C "$PW/$PROJECT" restore -- spec/index.md',
+  `cd ${project} && echo probe | tee -a spec/extra.md`,
+  `sed -i.bak 's/a/b/' ${spec}`, `perl -pi -e 's/a/b/' ${spec}`,
+  `touch ${spec}`, `truncate -s 0 ${spec}`, `ln -s note ${spec}`, `rsync note ${spec}`,
+  `cp note ${spec} 2>/dev/null`, `cp -t ${project}/spec note`,
+  `mv ${spec} note`, `mv note ${spec}`, `rm -rf ${project}/spec`, `dd if=note of=${spec}`,
+  `git checkout HEAD -- ${spec}`, `git restore ${spec}`, `git rm ${spec}`, `git mv note ${spec}`,
+  `git -C ${project} restore -- spec/index.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
+  `rm -r scratch; touch ${spec}`, `sudo rm -rf ${project}/spec`,
   "sed -i.bak 's/a/b/' Operations/ProductForge/director/blacksmith/SOUL.md",
   "cp note Operations/ProductForge/.agents/skills/new.md",
-  "cp -t Operations/ProductForge/.agents/skills note",
-  "mv Vaults/Specs/demo/spec/old.md note", "rm -rf Vaults/Specs/demo/spec",
-]) assert.equal(invoke("bash", { command }).block, true, command);
-for (const path of ["Vaults/Specs/demo/spec/change.md", "@Vaults/Specs/demo/../demo/spec/change.md",
-  "/example/Operations/ProductForge/.agents/skills/name/SKILL.md", "Operations/ProductForge/director/blacksmith/SOUL.md"])
-  for (const tool of ["edit", "write"]) assert.equal(invoke(tool, { path }).block, true, path);
-for (const command of ["git add -- spec/readme.md", "git push origin HEAD", "gh pr view 10",
-  "echo 'git push --force'", "cp Vaults/Specs/demo/spec/old.md note", "echo '>Vaults/Specs/demo/spec/foo'",
-  "grep -n sample Vaults/Specs/demo/spec/old.md", "echo probe >Vaults/Specs/demo/brief.md"])
-  assert.equal(invoke("bash", { command }), undefined, command);
-assert.equal(invoke("write", { path: "Vaults/Specs/demo/specify/note.md" }), undefined);
-assert.equal(invoke("read", { path: "Vaults/Specs/demo/spec/index.md" }), undefined);
+]) assert.match((await bash(command, mustNotPrompt)).reason, /writes to/, command);
+for (const command of [
+  "git add -- spec/readme.md", "git push origin HEAD", "gh pr view 10",
+  "git commit -m 'do not force-push or merge'", "echo 'git push --force'", "echo sudo rm -rf",
+  `cp ${spec} note`, `rsync ${spec} note`, `grep -n sample ${spec}`, `echo '>${spec}'`,
+  'touch "$PW/$PROJECT/STATUS.md"', "rm -f scratch", "git clean -n", "git restore note",
+  "dd if=note", "chmod 600 scratch",
+]) assert.equal(await bash(command, mustNotPrompt), undefined, command);
+assert.equal(await invoke("write", { path: "Vaults/Specs/demo/specify/note.md" }), undefined);
+
+for (const command of [
+  "rm -r scratch", "rm -rf scratch", "rm -fr scratch", "env rm --recursive scratch",
+  "git reset --hard", "git clean -dfx", "git clean --force", "git push --delete origin branch",
+  "git push origin :refs/heads/branch", "git branch -D branch", "git checkout -- .", "git restore .",
+  "sudo true", "/usr/bin/sudo true", "chmod -fR 777 scratch", "chown -R nobody scratch", "dd if=note of=scratch",
+  "mkfs /dev/example", "mkfs.ext4 /dev/example",
+]) {
+  assert.match((await bash(command)).reason, /no UI for confirmation/, command);
+  for (const approved of [false, true]) {
+    let prompts = 0;
+    const result = await bash(command, async (title, text) => {
+      prompts++;
+      assert.match(title, /Allow dangerous command/);
+      assert.equal(text, command);
+      return approved;
+    });
+    assert.equal(prompts, 1, command);
+    if (approved) assert.equal(result, undefined, command);
+    else assert.match(result.reason, /not approved/, command);
+  }
+}
 ''')
