@@ -20,6 +20,7 @@ _Outcome = Literal["success", "failure", "approved", "rejected"]
 _Status = Literal["running", "draining", "completed", "failed"]
 _KINDS = ("start", "task", "decision", "human_gate", "join", "terminal")
 _OUTCOMES = ("success", "failure", "approved", "rejected")
+_PROGRESS_VERSION = 2
 _FORK = ("always", "success")
 _PROFILE_PIN = ("role_id", "role_version", "role_digest", "capability_id", "capability_version", "capability_digest")
 _SELECTION = {
@@ -409,8 +410,12 @@ class Progress:
 
     Dispatch after limit checks, then advance only on a settled outcome. An
     unresolved invocation stays active. Completed and failed IDs are historical:
-    a node can occur in both sets across visits. The adapter owns effect identity,
-    checkpoints, checkpoint integrity and the PAUSE/CUTOVER/CANCEL barriers.
+    a node can occur in both sets across visits. For the run outcome, a binding
+    reads status for graph termination and unrepaired_failed_node_ids for recorded
+    failures not followed by success or approval of the same node. Handling a
+    failure elsewhere can complete the graph without clearing that node's failure.
+    The adapter owns effect identity, checkpoints, checkpoint integrity and the
+    PAUSE/CUTOVER/CANCEL barriers.
     """
 
     _plan: _Plan = field(repr=False)
@@ -421,6 +426,7 @@ class Progress:
     reconcile_node_ids: tuple[str, ...] = ()
     completed_node_ids: frozenset[str] = frozenset()
     failed_node_ids: frozenset[str] = frozenset()
+    unrepaired_failed_node_ids: frozenset[str] = frozenset()
     steps: int = 0
     attempts: tuple[tuple[str, int], ...] = ()
     traversals: tuple[tuple[str, int], ...] = ()
@@ -438,12 +444,13 @@ class Progress:
     def to_record(self) -> dict[str, Any]:
         """Return a detached, versioned JSON record for a checkpoint or history rollover."""
         return {
-            "version": 1, "binding_digest": self._plan.binding_digest,
+            "version": _PROGRESS_VERSION, "binding_digest": self._plan.binding_digest,
             "status": self.status, "steps": self.steps, "terminal_node_id": self.terminal_node_id,
             "failure_reason": self.failure_reason,
             "ready_node_ids": list(self.ready_node_ids), "active_node_ids": list(self.active_node_ids),
             "queued_node_ids": list(self.queued_node_ids), "reconcile_node_ids": list(self.reconcile_node_ids),
             "completed_node_ids": sorted(self.completed_node_ids), "failed_node_ids": sorted(self.failed_node_ids),
+            "unrepaired_failed_node_ids": sorted(self.unrepaired_failed_node_ids),
             "attempts": dict(self.attempts), "traversals": dict(self.traversals),
             "assignment_generations": dict(self.assignment_generations),
             "arrivals": {key: sorted(edges) for key, edges in self._arrivals},
@@ -490,6 +497,7 @@ class _Turn:
         self.drains = list(progress._drains)
         self.completed = set(progress.completed_node_ids)
         self.failed = set(progress.failed_node_ids)
+        self.unrepaired_failed = set(progress.unrepaired_failed_node_ids)
         self.attempts = Counter(dict(progress.attempts))
         self.traversals = Counter(dict(progress.traversals))
         self.steps = progress.steps
@@ -557,8 +565,17 @@ class _Turn:
                 del self.arrivals[join]
                 self._enqueue(join)
 
-    def _route_failure(self, node_id: str, reason: str) -> None:
+    def _mark_failed(self, node_id: str) -> None:
         self.failed.add(node_id)
+        self.unrepaired_failed.add(node_id)
+
+    def _mark_completed(self, node_id: str, outcome: _Outcome) -> None:
+        self.completed.add(node_id)
+        if outcome in ("success", "approved"):
+            self.unrepaired_failed.discard(node_id)
+
+    def _route_failure(self, node_id: str, reason: str) -> None:
+        self._mark_failed(node_id)
         handlers = _matching(self.plan.nodes[node_id].outgoing, "failure")
         if not handlers:
             self._branch_failure(node_id, reason)
@@ -570,7 +587,10 @@ class _Turn:
     def resolve(self, node_id: str, outcome: _Outcome) -> None:
         self.active.remove(node_id)
         if self._quiescing(node_id):
-            (self.failed if outcome == "failure" else self.completed).add(node_id)
+            if outcome == "failure":
+                self._mark_failed(node_id)
+            else:
+                self._mark_completed(node_id, outcome)
             return  # Reconciled sibling; never follow its outgoing edges.
         node = self.plan.nodes[node_id]
         if outcome == "failure":
@@ -579,19 +599,12 @@ class _Turn:
             else:
                 self._route_failure(node_id, "node failed after max_attempts")
             return
-        matches = _matching(node.outgoing, outcome)
-        if not matches and node.outgoing and all(
-            edge.max_traversals is not None and self.traversals[edge.id] >= edge.max_traversals
-            for edge in node.outgoing
-        ):
-            self._route_failure(node_id, "all onward edges exceeded max_traversals")
-            return
-        for edge in matches:
+        for edge in _matching(node.outgoing, outcome):
             if not self._take(edge):
                 self._route_failure(node_id, f"{edge.id} exceeded max_traversals")
                 break
         else:
-            self.completed.add(node_id)
+            self._mark_completed(node_id, outcome)
             if node.kind == "terminal":
                 self.terminal = node_id
 
@@ -606,7 +619,7 @@ class _Turn:
             self._release_joins()
             if self.steps >= self.plan.max_steps and (join is not None or self.queue):
                 node_id = join if join is not None else self.queue[0]
-                self.failed.add(node_id)
+                self._mark_failed(node_id)
                 self._fail(f"{node_id}: exceeded max_steps")
                 break
             if not self.queue or len(self.active) + len(self.ready) >= self.plan.cap or (
@@ -625,6 +638,7 @@ class _Turn:
         return replace(self.previous, status=status, ready_node_ids=tuple(self.ready),
                        active_node_ids=tuple(self.active), queued_node_ids=tuple(self.queue), reconcile_node_ids=reconcile,
                        completed_node_ids=frozenset(self.completed), failed_node_ids=frozenset(self.failed),
+                       unrepaired_failed_node_ids=frozenset(self.unrepaired_failed),
                        steps=self.steps, attempts=tuple(sorted(self.attempts.items())),
                        traversals=tuple(sorted(self.traversals.items())), terminal_node_id=self.terminal,
                        failure_reason=self.failure, _arrivals=tuple(sorted(self.arrivals.items())), _drains=tuple(self.drains))
@@ -684,13 +698,16 @@ def restore(work_spec: _Record, graph_spec: _Record, nodes: Sequence[_Record], e
     Supply the same admitted graph, WorkSpec and limits, but the *current*
     assignment inventory, including any reroutes. Checkpoint authentication
     and the owner journal of attempts and effects belong to the Operation.
+    Version 1 checkpoints cannot distinguish repaired from unrepaired failures.
     """
     errors, plan = _compile(work_spec, graph_spec, nodes, edges, assignments, limits)
     if plan is None:
         raise ValueError("invalid graph: " + "; ".join(errors))
     try:
-        if type(record["version"]) is not int or record["version"] != 1 or record["binding_digest"] != plan.binding_digest:
-            raise ValueError("version or graph binding mismatch")
+        if type(record["version"]) is not int or record["version"] != _PROGRESS_VERSION:
+            raise ValueError("checkpoint version mismatch")
+        if record["binding_digest"] != plan.binding_digest:
+            raise ValueError("graph binding mismatch")
         generations = record["assignment_generations"]
         if generations != dict(plan.generations) or any(type(value) is not int for value in generations.values()):
             raise ValueError("checkpoint assignment generations do not match current assignments")
@@ -699,7 +716,9 @@ def restore(work_spec: _Record, graph_spec: _Record, nodes: Sequence[_Record], e
             failure_reason=record["failure_reason"], ready_node_ids=tuple(record["ready_node_ids"]),
             active_node_ids=tuple(record["active_node_ids"]), queued_node_ids=tuple(record["queued_node_ids"]),
             reconcile_node_ids=tuple(record["reconcile_node_ids"]), completed_node_ids=frozenset(record["completed_node_ids"]),
-            failed_node_ids=frozenset(record["failed_node_ids"]), attempts=tuple(sorted(record["attempts"].items())),
+            failed_node_ids=frozenset(record["failed_node_ids"]),
+            unrepaired_failed_node_ids=frozenset(record["unrepaired_failed_node_ids"]),
+            attempts=tuple(sorted(record["attempts"].items())),
             traversals=tuple(sorted(record["traversals"].items())), _started_tasks=frozenset(record["started_tasks"]),
             _arrivals=tuple(sorted((key, frozenset(value)) for key, value in record["arrivals"].items())),
             _drains=tuple(record["drains"]),
@@ -717,6 +736,8 @@ def restore(work_spec: _Record, graph_spec: _Record, nodes: Sequence[_Record], e
         if (
             progress.to_record() != record or progress.status not in ("running", "completed", "draining", "failed")
             or len(live_set) != len(live) or not known <= plan.nodes.keys()
+            or not progress.unrepaired_failed_node_ids <= progress.failed_node_ids
+            or not (progress.failed_node_ids - progress.unrepaired_failed_node_ids) <= progress.completed_node_ids
             or not progress._started_tasks <= dict(plan.generations).keys()
             or not set(progress.reconcile_node_ids) <= set(progress.active_node_ids)
             or not all(plan.nodes[key].kind == "join" for key in progress.waiting_node_ids)
