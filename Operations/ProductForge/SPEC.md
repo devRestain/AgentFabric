@@ -566,48 +566,59 @@ Officer. `productforge-build` supplies the Director procedure.
    head (§7) and one target base commit still on the prepared integration branch, and maps each
    criterion `ac-<n>-<m>` to the exact `AC-<n>-<m>: <text>` at that pin. `constraints` is bounded
    data: `change_level` is `none`, `detail`, `outline` or `new` (first build of a new spec);
-   `max_tasks` may lower the method's implement-node limit (`1` for single-task changes).
+   `max_tasks` may lower the method's implement-node limit.
    Admission resolves the Team and target locally, pins the live Core contract, and publishes the
    immutable draft, validated WorkSpec and resolution receipt together. Changed acceptance or
    authorization must go through Admission again.
 2. **Run binding and composition:** `WorkRunWorkflow` takes only `{work_id, work_spec_revision}`.
    It reloads and verifies the admission, rechecks the target and binds the run to that revision.
-   If predecessor Works are declared, wait for their results or return to the Director when a
-   predecessor cannot complete. For each segment the Team's bound Manager receives the admitted
-   objective, target summary, eligible executors, usage decisions and any carried gaps/findings.
+   A dependent Work stays `admitted` while a predecessor has no terminal state (including no
+   WorkRun yet). A failed, cancelled, blocked or unknown predecessor returns it to the Director.
+   After the wait, re-read the integration head and require it to descend from the admitted base;
+   include predecessor result references in the new GraphSegment's inputs. Only one active BUILD
+   may hold the target integration branch; the run releases its branch lock at terminal state.
+   For each segment the Team's bound Manager receives the admitted objective, target summary,
+   eligible executors, usage decisions and any carried gaps/findings.
    The cited REQ sections, ACs and Verify text come from the Specs pin; in `layered` this includes
    the linked `details/` files for each cited REQ (including links through another detail file).
    Missing detail fails preparation. The Manager emits graph data only, or returns questions
    when the admitted work is blocked. Use the [Team registry](config/registry.json) and
-   [executor registry](config/executors.json) for bindings and Team defaults.
+   [executor registry](config/executors.json) for bindings.
 3. **Method `build` v1:** at most 12 scoped implement nodes, each followed by exactly one
-   independent review of its exact output. A failed review can have a bounded rework edge with
-   at most two traversals. Review success unlocks dependent implementations; overlapping scopes
-   must be ordered. Together implement scopes and criteria must cover the segment's admitted
-   work without widening it. A single integrate handler joins the reviews and merges only the
-   reviewed commits; its fixed executor handles conflicts only. A single mechanical check
-   follows integration. The evaluator is never a graph executor. ProductForge compiles the
+   independent review of its exact output. A review node has one graph attempt; rework is only
+   via a failure edge back to its implementation, with at most two traversals. Review success
+   unlocks dependent implementations; overlapping scopes must be ordered. Together implement
+   scopes and criteria must cover the segment's admitted work without widening it. A single
+   integrate handler joins all review paths and merges only the reviewed commits; its fixed
+   executor handles conflicts only. If merge verification fails, undo only the WorkRun's own
+   unverified merge. A single mechanical check follows integration. The evaluator is never a
+   graph executor. ProductForge compiles the
    bounded graph into Core `GraphSpec`, nodes, edges and assignments, and validates the method
    and OperationKit graph before execution. One corrective prompt is allowed; a still invalid
    graph returns to the Director without task execution.
 4. **Interpreter:** OperationKit schedules dependency-ready nodes in stable order within the
-   Team cap; registered Activities run the effectful steps. Usage policy and provider
-   classifications are owned by [`usage_policy.py`](src/productforge/usage_policy.py). The
-   Workflow uses recorded observations to wait on Temporal timers for resets or to reroute a
-   not-yet-started assignment within the same admitted role, recording a new assignment
-   generation and its evidence. An unknown outcome stays unresolved; it is not a failure verdict
-   or permission to repeat the effect.
-5. **Evaluation and continuation:** after the segment closes, code runs the targeted command
-   Verifies and the independent EvalOfficer examines that evidence, the checkpoint-bound review
-   and check results, and the integrated diff for cross-task conflicts. This applies even to
-   single-task Work. The EvalOfficer judges every targeted AC as `satisfied`, `unmet` or `not_run`
-   in the recorded assessment. Carry prior satisfied criteria in the aggregate assessment.
-   `complete` requires a completed graph and all admitted criteria satisfied. Otherwise
-   `RemainingWork` targets only the gaps in a fresh segment with the same Manager, within the
-   Team continuation defaults or lower admitted bounds. The segment limit, repeated identical
-   criterion gaps, a spec question or an exhausted admitted budget return work to the Director;
-   technical stops can yield `failed`. Return the integration head, recorded segment count,
-   assessment reference, questions and summary. The Director routes returned questions into
+   Team cap of four concurrent branches; registered Activities run the effectful steps. Usage
+   policy and provider classifications are owned by [`usage_policy.py`](src/productforge/usage_policy.py).
+   The Workflow records observations and waits on Temporal timers for resets or reroutes a
+   not-yet-started assignment within the same admitted role in model-guide order, recording a new
+   assignment generation and its evidence. Unknown usage or a detected provider-limit error is
+   not availability: the Manager, graph nodes and evaluator wait and re-observe with backoff
+   from 5 to 30 minutes, up to 6 hours per decision point, then return work to the Director
+   with the reason if still blocked by usage. Definite activity failures can take failure edges;
+   an unknown effect outcome stays unresolved and is not permission to repeat the effect.
+5. **Evaluation and continuation:** after each segment closes, code runs the command Verifies
+   for all admitted criteria on the current integration head. Each check and command Verify runs
+   in the target worktree through the account's login shell (`bash -lc`), with a 15-minute timeout
+   per command; it is not sandboxed. The independent EvalOfficer judges every admitted criterion
+   with current evidence and reviews the full integrated diff for cross-task conflicts. A
+   criterion passing in an earlier segment must still pass now. `complete` requires a completed
+   graph and all admitted criteria `satisfied` in the current assessment. `RemainingWork` records
+   the `unmet` or `not_run` gaps. Without a WorkSpec `continuation_policy`, return to the Director
+   after the first incomplete segment. With a policy, continuation targets only the gaps with
+   the same Manager, within admitted bounds and the Team ceilings of three segments and two
+   repeated gap assessments. Reaching a bound, a spec question or an exhausted admitted budget
+   returns work to the Director; technical stops can yield `failed`. Return the integration head,
+   recorded segment count, assessment reference, questions and summary. The Director routes returned questions into
    the Specs records (§4), not into another affected run with the same missing decision.
 6. **Records:** ProductForge keeps `draft.json`, `workspec.json` and `receipt.json` under
    `work/<work_id>/r<revision>/` in its State. Core-validated WorkRun revisions, GraphSegments,
@@ -617,6 +628,9 @@ Officer. `productforge-build` supplies the Director procedure.
    artifacts are Work-local. A completed WorkRun pins the accepted integration head by artifact
    reference. The collector verifies the terminal records and retains the Temporal result at
    `work/<work_id>/r<revision>/results/temporal.json` without replacing a retained result.
+   If a verified Temporal execution fails before creating a WorkRun, collection reports the
+   failure summary without claiming verified WorkRun evidence. For returned questions, collection
+   reports the matching Q IDs from the project checkout, if known.
 
 ## 6. Spec readiness gate
 
@@ -651,6 +665,10 @@ files fail closed):
 - **External target** (unchanged): branches `pf/<project>` and `wt/pf/<project>/<task>`, worktrees
   at `Tmp/worktrees/External/<repo>/<branch>`, PRs under that repository's rules. Implementation
   PRs cite `Specs@<sha>` and requirement IDs; implemented status uses a separate Specs PR.
+- **BUILD task cleanup:** collecting a verified `complete` WorkRun removes its recorded clean
+  task worktrees and corresponding task branches only when their exact recorded tips remain
+  merged in the integration branch. Unmerged, dirty, locked, changed or unrelated checkouts and
+  branches are not forcibly removed. Cleanup outcomes are reported separately from the BUILD result.
 
 ## 8. Runtime binding
 
@@ -664,13 +682,17 @@ files fail closed):
   heartbeat during `hc wait --timeout 20` (`hc get` status `{app, state, kind, msg}`; never
   infer status from the screen). Added result fields are optional; reconciliation still requires
   the matching review pin (§5).
-- **Spec provider slots and timeouts:** Outline, feature nodes and integrated review take a
+- **Provider slots:** Outline, feature nodes, integrated review and BUILD provider panes take a
   host-local per-harness lease (`productforge.provider_slots`) before launch, using `max_panes`
-  from the executor registry. Reconcile leases by deterministic
-  pane name; a live pane counts until cleanup. Slot waiting heartbeats and costs no review.
-  Spec provider Activities allow 3h start-to-close, 35s heartbeat timeout and up to 5 attempts,
-  backing off from 30s to 10min (default; owner may change). BUILD uses the usage policy in §5
-  rather than spec provider slots.
+  from the executor registry. Reconcile leases by deterministic pane name; a live pane counts
+  until cleanup. Slot waiting heartbeats and costs no review. BUILD also gates on usage (§5).
+- **Activity limits:** Spec provider Activities allow 3h start-to-close, a 35s heartbeat timeout
+  and up to 5 attempts, backing off from 30s to 10min (default; owner may change). BUILD effects
+  allow 3h schedule-to-close and a 45s heartbeat timeout. Mechanical checks run once per
+  Activity dispatch; pane-launching Activities allow up to 3 attempts with backoff. After
+  heartbeat loss, retry first adopts the surviving pane or its existing valid result.
+  Deterministic input errors are not retried; an unreconciled effect may still stop the run.
+  Activity retry does not grant additional graph attempts.
 - **Deployment:** deploy changed graph code only with no active workflows.
 
 ### Director workflow completion
@@ -722,8 +744,8 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
 - All resume context lives in `Vaults/Specs` records (`brief.md`, `directions/`, `cycles/`,
   `questions/`, `decisions/`, generated `STATUS.md`) and ProductForge State — never only in
   conversation or Temporal history. Effects (panes, Git ops, PRs, notices/threads) carry stable
-  IDs and reconcile before retry; Worker loss resumes from Temporal history, Temporal restart
-  from PostgreSQL.
+  IDs and reconcile before retry. On Worker restart, Temporal replays Workflow history; pane
+  recovery follows the Activity reconciliation limits in §8. Temporal restart uses PostgreSQL.
 - **Safe boundary:** let running work reach a boundary before entering `INTERVIEW`. Park or
   switch only with no workflow running; otherwise propose waiting or ask for an explicit owner
   stop. Park and resume require confirmed direction records. See `productforge-mode` §4 for the

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 import json
 import os
 import re
+import shlex
 import signal
 from pathlib import Path
 from typing import Any
@@ -20,7 +22,7 @@ from productforge.git_ops import diff_between
 from productforge.hc_client import HcClient, run_interactive_node
 from productforge.models import EvalInput
 
-COMMAND_TIMEOUT_SECONDS = 120
+COMMAND_TIMEOUT_SECONDS = 15 * 60
 TAIL_CHARACTERS = 4000
 
 
@@ -28,17 +30,14 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _environment(worktree: Path, prefixes: list[str]) -> dict[str, str]:
+def _path_prefixes(worktree: Path, prefixes: list[str]) -> list[str]:
     directories = []
     for entry in prefixes:
         path = Path(entry)
         if not entry or path.is_absolute() or ".." in path.parts:
             raise ValueError("Evaluation PATH entries must be relative directories without '..'")
         directories.append(str(worktree / path))
-    env = dict(os.environ)
-    if directories:
-        env["PATH"] = os.pathsep.join([*directories, env.get("PATH", os.defpath)])
-    return env
+    return directories
 
 
 def _kill_group(process: asyncio.subprocess.Process) -> None:
@@ -49,12 +48,15 @@ def _kill_group(process: asyncio.subprocess.Process) -> None:
         pass
 
 
-async def _run_command(command: str, worktree: Path, env: dict[str, str] | None, *, observe=None) -> dict[str, Any]:
+async def _run_command(command: str, worktree: Path, *, path_prefixes: Sequence[str] = (), observe=None) -> dict[str, Any]:
+    # Apply command-local settings after the account's login files have run.
+    script = f"cd -- {shlex.quote(str(worktree))} || exit\n"
+    if path_prefixes:
+        script += f'export PATH={shlex.quote(os.pathsep.join(path_prefixes))}:"$PATH"\n'
     try:
         process = await asyncio.create_subprocess_exec(
-            "bash", "-c", command,
+            "bash", "-lc", script + command,
             cwd=worktree,
-            env=env,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -107,7 +109,7 @@ async def run_evaluation(
     worktree = Path(params.worktree)
     if not worktree.is_absolute() or not worktree.is_dir():
         raise ValueError("Evaluation worktree must be an existing absolute directory")
-    env = _environment(worktree, params.path)
+    path_prefixes = _path_prefixes(worktree, params.path)
     evidence_dir = run_dir(params.workflow_id, root=root) / "evidence"
     seen = set()
     for criterion in params.criteria:
@@ -136,8 +138,7 @@ async def run_evaluation(
             "evidence_file": str(evidence_dir / f"{ac}.json"),
         }
         if command is not None:
-            execution = await (_run_command(command, worktree, env) if observe is None
-                               else _run_command(command, worktree, env, observe=observe))
+            execution = await _run_command(command, worktree, path_prefixes=path_prefixes, observe=observe)
             record.update(execution)
             outcome.update(
                 exit_code=execution["exit_code"],
@@ -209,16 +210,16 @@ claims alone are not proof. Worktree `{checkout}` is read-only. Do not change it
 
 {requirements}
 
-## Target criteria (admitted descriptions and pinned Verify entries)
+## Criteria to judge (admitted descriptions and pinned Verify entries)
 {json.dumps(list(zip(params['admitted_criteria'], criteria, strict=True)), ensure_ascii=False, indent=2)}
 
-## Previously satisfied criteria (regression context, not targets)
-{json.dumps(params['previously_satisfied'], ensure_ascii=False, indent=2)}
+## Previously satisfied criteria (regression context)
+{json.dumps(params.get('previously_satisfied', []), ensure_ascii=False, indent=2)}
 
-Judge every target AC exactly once: met, unmet, or not_run; missing evidence is not_run.
-Review cross-task coherence across the full diff. Tie findings, including regressions in
-previously satisfied criteria, to the affected work in the current target ACs. A blocking
-technical finding must have an unmet criterion. Only genuine specification gaps are needs_spec.
+Judge every AC listed for judgment exactly once: met, unmet, or not_run. Missing evidence
+is not_run. An earlier pass is not evidence of a pass on this head. Review cross-task coherence
+across the full diff. Tie findings to the affected criteria and mark regressions as unmet.
+A blocking technical finding must have an unmet criterion. Only genuine specification gaps are needs_spec.
 If re-running Verify read-only, give the command and observed result in your reason.
 Write only JSON to {result}, with a short Korean summary, and stop.
 {schemas.schema_json('eval_review')}

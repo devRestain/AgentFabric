@@ -1,21 +1,14 @@
 ---
 name: pf-build-implement
-description: Implement one ProductForge build task in its task worktree against cited acceptance criteria, run its check and commit on the task branch; also resolve integration merge conflicts. Use for worker and integrate nodes.
+description: Use for ProductForge implementation checks, commit audit and integration conflict inspection.
 ---
-# Implementing a build task
+# BUILD implementation procedure
 
-- Make the smallest change that satisfies every cited criterion. When the
-  repository has tests, add or update tests that exercise the criteria.
-- Use `needs_spec` for blocking specification questions.
-
-## Checking and committing
-
-- Run the task check in the worktree and fix failures your change caused.
-- Stage the intended files explicitly (`git add -- <paths>`) and commit on the
-  given task branch with a clear message. Do not amend others' commits.
-- List every commit SHA you created.
-
-## Integration conflicts (integrate node)
-
-- Resolve only the conflicted hunks, keeping the intent of both tasks. Run the
-  check and conclude the merge exactly as the prompt says.
+- For an implementation, run the check from the task worktree. If it fails,
+  inspect the failing assertion and compare with the start commit to distinguish
+  a regression from an existing failure. Before committing, inspect `git diff
+  --cached --name-status` and stage intended files by explicit path. Use `git
+  log --format=%H <start>..HEAD` to obtain the commit list for the result.
+- For an integration conflict, inspect `git diff --name-only --diff-filter=U`
+  to identify unresolved files and `git diff --check` to detect leftover conflict
+  markers before reporting the result.

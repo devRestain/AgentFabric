@@ -5,16 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from operationkit.canonical import canonical
 from temporalio import activity
 
-from productforge import config
+from productforge import config, work_records
 from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
-    abort_merge, current_branch, diff_between, ensure_task_worktree,
-    has_merge_in_progress, head_commit, is_worktree_clean, merge_task_branch,
-    prepare_task_dependencies, verify_merge_resolution, verify_task_branch,
+    GitInputError, current_branch, diff_between, ensure_task_worktree,
+    has_merge_in_progress, has_merge_parents, head_commit, is_worktree_clean, merge_head, merge_task_branch,
+    prepare_task_dependencies, rollback_owned_merge, verify_merge_resolution, verify_task_branch,
 )
-from productforge.hc_client import HcClient, run_interactive_node
+from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.models import RunTaskReviewInput, RunWorkerTaskInput
 from productforge.schemas import schema_json
 
@@ -170,25 +171,75 @@ Write only JSON to {result} and stop.
 async def run_integrate(*, workflow_id: str, project: str, segment: int, target: dict, base_commit: str,
                         approved: list[dict], executor_ref: str, directive: str,
                         hc: HcClient | None = None, root: Path | None = None) -> dict:
-    """Merge only exact reviewed commits, in the workflow's dependency order."""
-    integration = target["integration_worktree"]
-    head = await assert_integration(target, base_commit)
+    """Merge only exact reviewed commits; reconcile each merge before retrying it."""
+    integration, integration_branch = target["integration_worktree"], target["integration_branch"]
+    head = base_commit
     directory = config.run_dir(workflow_id, root)
     role = "build_integrate"
     merged, conflicts = [], 0
-    for index, entry in enumerate(approved, start=1):
+
+    def failure(summary: str, files: list[str], response: dict | None = None) -> dict:
+        response = response or {"needs_spec": False, "questions": []}
+        return {"integrate_ok": False, "integration_head": head, "merged_tasks": merged,
+                "integrate_conflicts": conflicts, "summary": summary, "needs_spec": response["needs_spec"],
+                "questions": _normalize_questions(response["questions"], role),
+                "findings": [{"text": summary, "conflicted_files": files}]}
+
+    for entry in approved:
         task, review = entry["implementation"], entry["review"]
         branch, exact = task["branch"], task["branch_head"]
         if review["verdict"] != "pass" or review["reviewed_head"] != exact or review["needs_spec"]:
             raise ValueError(f"No passing review for the exact implementation on {branch}")
         if task["failed"] or task["scope_violations"] or task["commit_violations"]:
             raise ValueError(f"Unverified implementation on {branch}")
+
+    for index, entry in enumerate(approved, start=1):
+        task = entry["implementation"]
+        branch, exact = task["branch"], task["branch_head"]
+        intent = directory / f"merge-{index}.intent.json"
+        done = directory / f"merge-{index}.done.json"
+        conflict = directory / f"merge-{index}.conflicts.json"
+        rejected = directory / f"merge-{index}.rejected.json"
         message = f"build({project}): merge {task['task_id']} (segment {segment})"
         _heartbeat({"stage": "integrate", "index": index})
-        merge = await merge_task_branch(integration, branch, message=message, expected_head=exact)
-        if not merge["merged"]:
-            conflicts += 1
-            files = merge["conflicted_files"]
+        if not intent.exists():
+            await assert_integration(target, head)
+        work_records.publish_json(intent, canonical({"pre_merge": head, "reviewed_head": exact}))
+        files = json.loads(conflict.read_bytes()) if conflict.exists() else None
+        conflicts += files is not None
+        if rejected.exists():
+            rejection = json.loads(rejected.read_bytes())
+            await rollback_owned_merge(integration, integration_branch, head, exact, rejection["observed_head"])
+            return rejection["result"]
+        if done.exists():
+            merged.append(json.loads(done.read_bytes()))
+            head = merged[-1]["commit"]
+            continue
+
+        current, pending = await head_commit(integration), await merge_head(integration)
+        if await current_branch(integration) != integration_branch or pending not in (None, exact):
+            raise RuntimeError("Integration checkout no longer matches the recorded merge intent")
+        if current != head:
+            if pending or not await has_merge_parents(integration, current, head, exact):
+                raise RuntimeError("Integration head moved outside the recorded merge intent")
+            new_head = current  # the merge committed before the Activity's receipt was saved
+        else:
+            if pending is None:
+                await assert_integration(target, head)
+            try:
+                merge = await merge_task_branch(integration, branch, message=message, expected_head=exact)
+            except GitInputError as error:
+                if pending:
+                    await rollback_owned_merge(integration, integration_branch, head, exact, current)
+                if merged or pending:
+                    return failure(str(error), files or [])
+                raise
+            new_head = merge["commit"]
+            if not merge["merged"] and files is None:
+                files = merge["conflicted_files"]
+                conflicts += 1
+                work_records.publish_json(conflict, canonical(files))
+        if files is not None:
             result = config.results_dir(workflow_id, root) / f"integrate_r{index}.json"
             prompt = f"""# Resolve the in-progress merge ({project}, segment {segment})
 
@@ -202,25 +253,33 @@ If resolution is not possible, report it without committing; report a blocking q
 specification contradictions. Write only JSON to {result}, with a short Korean summary, and stop.
 {schema_json('integrate')}
 """
-            response = await run_interactive_node(
-                role=role, executor_ref=executor_ref, node="integrate", prompt=prompt, result_path=result,
-                workflow_id=workflow_id, round_num=index, cwd=integration, run_dir=directory,
-                project=project, hc=hc, slot=True, slot_root=root,
-            )
-            if response["resolved"] and not response["needs_spec"]:
-                new_head = await assert_integration(target, response["commit"])
-                await verify_merge_resolution(integration, new_head, head, exact, files)
-                merge["commit"] = new_head
-            else:
-                await abort_merge(integration)
-                await assert_integration(target, head)
-                return {"integrate_ok": False, "integration_head": head, "merged_tasks": merged,
-                        "integrate_conflicts": conflicts, "summary": response["summary"],
-                        "needs_spec": response["needs_spec"],
-                        "questions": _normalize_questions(response["questions"], role),
-                        "findings": [{"text": response["summary"], "conflicted_files": files}]}
-        head = merge["commit"]
+            response = None
+            try:
+                response = await run_interactive_node(
+                    role=role, executor_ref=executor_ref, node="integrate", prompt=prompt, result_path=result,
+                    workflow_id=workflow_id, round_num=index, cwd=integration, run_dir=directory,
+                    project=project, hc=hc, slot=True, slot_root=root,
+                )
+                if response["resolved"] and not response["needs_spec"]:
+                    new_head = await assert_integration(target, response["commit"])
+                    await verify_merge_resolution(integration, new_head, head, exact, files)
+                else:
+                    raise PaneOutputError("integrate", workflow_id, response["summary"])
+            except ProviderLimitError:
+                await rollback_owned_merge(integration, integration_branch, head, exact, await head_commit(integration))
+                raise
+            except (ValueError, RuntimeError) as error:
+                # Transport failures while waiting for a pane must be reconciled, not aborted.
+                if response is None and not isinstance(error, (PaneOutputError, ValueError)):
+                    raise
+                payload = failure(response["summary"] if response and not response["resolved"] else str(error), files, response)
+                current = await head_commit(integration)
+                work_records.publish_json(rejected, canonical({"observed_head": current, "result": payload}))
+                await rollback_owned_merge(integration, integration_branch, head, exact, current)
+                return payload
+        head = new_head
         merged.append({"task_id": task["task_id"], "branch": branch, "reviewed_head": exact, "commit": head})
+        work_records.publish_json(done, canonical(merged[-1]))
     await assert_integration(target, head)
     return {"integrate_ok": True, "integration_head": head, "merged_tasks": merged, "integrate_conflicts": conflicts,
             "summary": "검토를 통과한 변경만 통합했습니다.", "needs_spec": False, "questions": []}
@@ -232,7 +291,7 @@ async def run_checks(target: dict, expected_head: str, commands: list[tuple[str,
     results = []
     for label, command in commands:
         _heartbeat({"stage": "checks", "scope": label})
-        result = await _run_command(command, checkout, None, observe=lambda: _heartbeat({"stage": "checks", "scope": label}))
+        result = await _run_command(command, checkout, observe=lambda: _heartbeat({"stage": "checks", "scope": label}))
         await assert_integration(target, expected_head)
         results.append({"scope": label, "command": command, "exit_code": result["exit_code"],
                         "timed_out": result["timed_out"], "runner_error": result["runner_error"],

@@ -15,12 +15,12 @@ from productforge.models import NotifyInput
 
 
 # Build events emitted by the build graph and workflow.
-BUILD_NODES = ("worker", "integrate", "checks", "task_review", "build_macro_review", "eval")
+BUILD_NODES = ("worker", "integrate", "checks", "task_review", "eval")
 EVENTS = (
     [(node, "start", "running") for node in BUILD_NODES]
-    + [(node, "end", "running") for node in BUILD_NODES]
+    + [(node, "end", status) for node in BUILD_NODES for status in ("pass", "fail")]
     + [(node, "end", "needs_spec") for node in BUILD_NODES if node != "checks"]
-    + [("workflow", "end", status) for status in ("pass", "remaining_work", "needs_spec")]
+    + [("workflow", "end", status) for status in ("pass", "remaining_work", "needs_spec", "fail")]
 )
 
 
@@ -53,7 +53,7 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     templates = nt.load_templates()["templates"]
     event = f"{node}.{phase}"
     assert f"{event}.{status}" in templates or event in templates
-    is_project_wide = node in {"integrate", "checks", "build_macro_review", "eval", "workflow"}
+    is_project_wide = node in {"integrate", "checks", "eval", "workflow"}
     notice = sample_notice(node=node, phase=phase, status=status, task="" if is_project_wide else "핵심")
     text = nt.render(notice)
     assert ("시범" if is_project_wide else "시범/핵심") in text and re.search("[가-힣]", text)
@@ -68,6 +68,13 @@ def test_every_emitted_event_renders_its_own_korean_template(node, phase, status
     assert "workflow:" not in text and "status:" not in text
     assert notice.workflow_id not in text and notice.detail not in text
     assert not re.search(r"[A-Za-z_]+", text.replace("abcdef0", ""))
+    assert not caplog.records
+
+
+def test_admission_failure_notice_needs_no_segment_facts(caplog):
+    notice = sample_notice(node="workflow", phase="end", status="fail", task="", facts={},
+                           summary="승인 기록을 확인하지 못했습니다.")
+    assert nt.render(notice).splitlines() == ["❌ 시범 빌드 실패", "└ " + notice.summary]
     assert not caplog.records
 
 

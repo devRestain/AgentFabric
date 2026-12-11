@@ -394,7 +394,7 @@ async def test_dependency_preparation_reconciles_partial_and_completed_merges(
     assert (wt / "part0.py").exists() and (wt / "part1.py").exists()
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["resolve", "out_of_scope", "wrong_head", "unreviewed"])
+@pytest.mark.parametrize("mode", ["resolve", "recover", "out_of_scope", "unrelated_head", "wrong_head", "unreviewed"])
 async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp_path, fake_hc_cls, mode):
     repo, integration, base = _init_target_repo(tmp_path)
     root = tmp_path / "state"
@@ -428,17 +428,41 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         path = config.results_dir("pf.demo.conflict", root) / "integrate_r2.json"
         path.write_text(json.dumps({"summary": "충돌을 해결했습니다.", "resolved": True, "commit": _git(integration, "rev-parse", "HEAD"),
                                     "unresolved_files": [], "needs_spec": False, "questions": []}))
+        if mode == "unrelated_head":
+            _git(integration, "commit", "--allow-empty", "-m", "Outside the recorded merge")
 
     hc = fake_hc_cls(boot_status={"state": "idle", "app": "pi"}, on_send=answer)
     kwargs = dict(workflow_id="pf.demo.conflict", project="demo", segment=1, target=target, base_commit=base,
                   approved=attempts, executor_ref="pi:gpt-6.2-sol:high", directive="Resolve only the conflict.", hc=hc)
-    if mode == "resolve":
-        assert (await run_integrate(**kwargs, root=root))["integrate_ok"]
+    if mode in ("resolve", "recover"):
+        if mode == "recover":
+            send = hc.send
+
+            async def lose_response(*args, **kwargs):
+                await send(*args, **kwargs)  # own merge and result survive the Activity failure
+                raise RuntimeError("Lost integrator response")
+
+            hc.send = lose_response
+            with pytest.raises(RuntimeError, match="Lost integrator response"):
+                await run_integrate(**kwargs, root=root)
+        result = await run_integrate(**kwargs, root=root)
+        assert result["integrate_ok"]
         assert hc.prepared[0].role == "build_integrate"
         assert (integration / "src/app.py").read_text() == "VALUE = 5\n"
+        assert await run_integrate(**kwargs, root=root) == result
+        assert len(hc.launched) == 1
     elif mode == "out_of_scope":
-        with pytest.raises(RuntimeError, match="outside the recorded conflict set"):
+        result = await run_integrate(**kwargs, root=root)
+        assert not result["integrate_ok"] and "outside the recorded conflict set" in result["summary"]
+        assert result["integration_head"] == result["merged_tasks"][0]["commit"] == await head_commit(integration)
+        assert (integration / "src/app.py").read_text() == "VALUE = 2\n"
+        assert await is_worktree_clean(integration)
+        assert await run_integrate(**kwargs, root=root) == result
+        assert len(hc.launched) == 1
+    elif mode == "unrelated_head":
+        with pytest.raises(RuntimeError, match="refusing rollback"):
             await run_integrate(**kwargs, root=root)
+        assert _git(integration, "log", "-1", "--format=%s") == "Outside the recorded merge"
     else:
         with pytest.raises((RuntimeError, ValueError), match="review"):
             await run_integrate(**kwargs, root=root)
@@ -451,7 +475,7 @@ def test_requirement_prompt_limit_counts_all_selected_sections(tmp_path, size):
     sections = {"REQ-1": "a" * 30_000, "REQ-2": "b" * (size - 30_001),
                 "REQ-9": "UNRELATED REQUIREMENT" * 10_000}
     context = _requirement_context(sections, ["REQ-2", "REQ-1", "REQ-2"], "a" * 40,
-                                   tmp_path, "build_macro_review", 1)
+                                   tmp_path, "eval_review", 1)
     expected = sections["REQ-2"] + "\n" + sections["REQ-1"]
     assert len(expected) == size
     assert "UNRELATED REQUIREMENT" not in context
@@ -459,7 +483,7 @@ def test_requirement_prompt_limit_counts_all_selected_sections(tmp_path, size):
         assert expected in context
         assert not (tmp_path / "requirements").exists()
     else:
-        path = tmp_path / "requirements/build_macro_review_s1.md"
+        path = tmp_path / "requirements/eval_review_s1.md"
         assert str(path) in context
         assert path.read_bytes() == expected.encode()
         assert len(context) < 1000
