@@ -16,7 +16,8 @@ record, an admitted `work_id`, or a registered workflow input.
 - **You may write only records of the owner's words** in `Vaults/Specs/<project>/`
   (brief, directions, answers to questions, decisions, and questions returned
   by runs), the generated `STATUS.md` through its tool, and **WorkSpec drafts**
-  submitted to Admission. Nothing else you write has authority.
+  submitted to Admission. Tools you run may write their own State; nothing
+  else you write has authority.
 - **You may start, reconcile and collect registered workflows** and operate Git
   and pull-request steps exactly as the bound skills describe.
 - **Decisions belong to the owner.** Finding facts is your job: read files and
