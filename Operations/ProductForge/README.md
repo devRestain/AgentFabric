@@ -6,7 +6,9 @@ ProductForge는 사용자의 아이디어를 **승인된 명세**로 만들고, 
 
 ## 어떻게 일하는가
 
-사용자는 Herdr App(모바일 포함)에서 Hermes profile `blacksmith`와 대화하는 것으로 모든 조작을 하고, 승인과 병합만 GitHub에서 사람 계정으로 한다. 사람의 손은 의도와 설계(아웃라인 검토, 최종 PR 승인)에 모으고, 상세 작성·기능별 검증·통합 검토·구현은 자동으로 진행한다.
+사용자는 Herdr App(모바일 포함)에서 `blacksmith`와 대화해서 작업을 진행한다. 승인과 병합만 GitHub에서 사람 계정으로 한다. 사람의 손은 의도와 설계(아웃라인 검토, 최종 PR 승인)에 모으고, 상세 작성·기능별 검증·통합 검토·구현은 자동으로 진행한다.
+
+프로젝트 루트에서 `blacksmith`를 실행하면 세션을 켜고 접속한다. 이미 켜져 있으면 `hc attach blacksmith`로 접속하고, `Ctrl+\`로 세션을 끄지 않고 빠져나온다. 다시 켜면 그 프로젝트 루트의 마지막 세션을 이어 간다.
 
 `blacksmith`는 사용자의 창구이자 분류기다. 모든 대화를 직접 맡아 요청을 분류하고, 실행을 제안해 확인받은 뒤 등록된 workflow를 시작하고 결과를 보고한다. 직접 적는 것은 **사용자가 한 말의 기록**(`brief.md`, 지시, 질문 답변과 결정)이며, 그 밖에 구현 중 돌아온 질문의 파일화와 구현 계획 데이터를 쓴다. 명세 본문·제품 코드·승인은 쓰지 않고, 반복 작업을 스스로 돌리지도 않는다.
 
@@ -53,11 +55,11 @@ System 1(Jev)의 판단을 코드 규칙으로 바꿔 아래 세 수준 중 하�
 
 - **깨우기:** `blacksmith`는 workflow를 시작하면 그 결과를 기다리는 `temporal workflow result` 창을 자기 hc 자식으로 띄우고 차례를 끝낸다. workflow가 끝나면 창의 종료 알림이 다음 차례를 연다. 알림은 보고일 뿐이라 결과와 기록을 직접 확인한다. 모델이 일하는 창은 workflow가 띄우며 종료 알림을 보내지 않는다(`--no-notify`).
 - **Discord:** ProductForge 전용 bot이 상태만 알리고 조작은 받지 않는다. 프로젝트·사이클·구현 알림은 주 채널로, 기능 검증 알림은 (프로젝트, 기능)마다 하나인 thread로 보낸다. 문구는 [config/notice-templates.ko.json](config/notice-templates.ko.json)의 한국어 고정 문구이며 이 파일만 고치면 바뀐다. 채널 설정은 `States/Operations/productforge/notify.json`, thread 대응표는 같은 폴더의 `notify-threads.json`이다.
-- **한 번에 한 프로젝트:** 실행 중인 workflow가 없을 때만 보류(`park`)하고, 새 대화 세션(`/new` 또는 `/clear`)에서 다른 프로젝트로 넘어간다. 재개에 필요한 맥락은 모두 파일에 있고 `STATUS.md`의 재개 지점부터 이어 간다.
+- **한 번에 한 프로젝트:** 실행 중인 workflow가 없을 때만 보류(`park`)하고, 새 대화 세션(`/new`)에서 다른 프로젝트로 넘어간다. 재개에 필요한 맥락은 모두 파일에 있고 `STATUS.md`의 재개 지점부터 이어 간다.
 
 ## 역할 배정과 skill 고정
 
-어떤 역할을 어떤 harness·모델·effort가 맡고, 어떤 skill을 반드시 쓰고 어떤 skill은 쓰지 않는지는 [config/executors.json](config/executors.json) 한 곳에만 적는다(`<harness>:<model>:<effort>` 표기). Manager인 `blacksmith`는 GPT-6.2 Sol high다.
+workflow에서 어떤 역할을 어떤 harness·모델·effort가 맡고, 어떤 skill을 쓰거나 쓰지 않는지는 [config/executors.json](config/executors.json)에 적는다(`<harness>:<model>:<effort>` 표기). Manager인 `blacksmith`는 GPT-6.2 Sol high다.
 
 | 역할 | 배정 |
 |---|---|
@@ -86,7 +88,7 @@ System 1(Jev)의 판단을 코드 규칙으로 바꿔 아래 세 수준 중 하�
 | workflow·그래프·기록 처리 코드 | `src/productforge/`, 테스트는 `tests/` |
 | Manager 절차 | `.agents/skills/`의 `productforge-mode`·`-interview`·`-spec`·`-build`·`-runtime` |
 | worker 역할 skill | `worker-skills/` |
-| `blacksmith` profile 원본 | [hermes/blacksmith/](hermes/blacksmith/) (설치·갱신은 `blacksmith-profile` skill) |
+| `blacksmith` 설정·런처 원본 | [director/blacksmith/](director/blacksmith/) (설치·갱신은 `blacksmith-profile` skill) |
 | 실행 환경 | `Runtimes/productforge/.venv` (`make -C Operations/ProductForge sync`) |
 | 실행 기록, 구현 계획, 알림 대기열 | `States/Operations/productforge/` (Temporal 실행 이력은 별도) |
 | 공유 Temporal 연결 정보 | [config/runtime-binding.json](config/runtime-binding.json) |
@@ -124,7 +126,7 @@ ProductForge 자체는 `dev/productforge` stream에서 개발한다. 대상이 A
 - 1판 명세 루프, Worker 중단 후 이어 하기 — [명세 루프 첫 실행](docs/evidence/2026-11-30-spec-loop.md)
 - 구현 루프와 Temporal 재시작 후 이어 하기 — [경로 확장·구현 루프](docs/evidence/2026-12-01-flow-and-build.md). 구현 루프의 골격은 2판에서도 같지만, 바뀐 깨우기·알림 방식으로는 실행하지 않았다.
 - 역할별 실행기와 skill 고정, `blacksmith` 설정 적용 — [실행기와 skill](docs/evidence/2026-12-02-executors-and-skills.md)
-- `blacksmith` 켜고 들어가기 — [접속 방식](docs/evidence/2026-12-02-blacksmith-access.md). 프로젝트 루트에서 `blacksmith`로 켜고 들어가고, 들어가기만은 `hc attach blacksmith`, 나오기는 `Ctrl+\`다.
+- 이전 `blacksmith` 접속 방식 — [접속 방식 기록](docs/evidence/2026-12-02-blacksmith-access.md)
 
 **새 기능별 루프를 라이브로 적용하기 전:** 소유자가 정한 무실행 경계에서 Worker와 `blacksmith` 설정, 명세 저장소 계약, Host 알림과 bot의 스레드 권한을 확인한다. 이전 실행 결과를 새 루프의 검증으로 보지 않는다.
 

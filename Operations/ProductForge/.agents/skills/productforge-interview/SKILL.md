@@ -5,11 +5,11 @@ description: Hold direct owner conversations in blacksmith for optional intake (
 
 # ProductForge Interview
 
-Read ProductForge `AGENTS.md`, `SPEC.md` §§2–4, 6, 9 and 11,
-`hermes/blacksmith/SOUL.md`, and `Vaults/Specs/AGENTS.md`. Load
-`productforge-mode` and `spec-git`. `blacksmith` holds **every** owner
-conversation directly in plain, friendly Korean — never launch a separate
-provider pane or delegate owner conversations. Never edit `<project>/spec/**`,
+Read ProductForge `AGENTS.md`, `SPEC.md` (§§2–4, 6, 9 and 11), and
+`Vaults/Specs/AGENTS.md`. Follow the preloaded `director/blacksmith/SOUL.md`
+and `productforge-mode` instructions, and load `spec-git`. `blacksmith` holds
+**every** owner conversation directly in plain, friendly Korean — never
+launch a separate provider pane or delegate owner conversations. Never edit `<project>/spec/**`,
 product code, or GitHub approvals; write only records of the owner's words and
 regenerate `STATUS.md` via code.
 

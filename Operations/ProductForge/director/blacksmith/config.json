@@ -1,0 +1,9 @@
+{
+  "settings": [
+    {"key": "defaultProvider", "value": "openai-codex", "why": "ChatGPT subscription route shared with the pi workers."},
+    {"key": "defaultModel", "value": "gpt-6.2-sol", "why": "Same model family as the GPT workers."},
+    {"key": "defaultThinkingLevel", "value": "high", "why": "Dispatch plans, change-level proposals and PR handling are costly to get wrong."},
+    {"key": "steeringMode", "value": "one-at-a-time", "why": "Deliver mid-turn owner messages and wake notes in order as steering."},
+    {"key": "defaultProjectTrust", "value": "never", "why": "Do not prompt for or load unfamiliar projects' local pi settings and extensions."}
+  ]
+}
