@@ -534,6 +534,46 @@
         }
       }
     ],
+    "GraphNode": [
+      {
+        "if": {
+          "properties": {
+            "node_kind": {
+              "const": "join"
+            }
+          },
+          "required": [
+            "node_kind"
+          ]
+        },
+        "then": {
+          "required": [
+            "join_policy"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "node_kind": {
+              "not": {
+                "const": "join"
+              }
+            }
+          },
+          "required": [
+            "node_kind"
+          ]
+        },
+        "then": {
+          "not": {
+            "required": [
+              "join_policy"
+            ]
+          }
+        }
+      }
+    ],
     "GraphSegment": [
       {
         "if": {
@@ -1574,11 +1614,28 @@
           "properties": {
             "delegation_mode": {
               "const": "officer_direct"
+            },
+            "execution_profile": {
+              "const": "sequential_graph"
             }
           },
           "required": [
             "officer_executor_id"
           ]
+        }
+      },
+      {
+        "if": {
+          "required": [
+            "max_parallel_branches"
+          ]
+        },
+        "then": {
+          "properties": {
+            "execution_profile": {
+              "const": "bounded_parallel_graph"
+            }
+          }
         }
       }
     ]
@@ -4964,7 +5021,9 @@
         "enum": [
           "explicit_user",
           "bounded_manager",
-          "owner_officer"
+          "owner_officer",
+          "operation_fixed",
+          "limit_reroute"
         ]
       },
       "contract": "GraphAssignment",
@@ -4973,6 +5032,18 @@
       "privacy": "internal",
       "requiredness": "optional",
       "semantic_term": "agentfabric.core.manager_delegation",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "record_type": "ArtifactReference"
+      },
+      "contract": "GraphAssignment",
+      "field": "selection_evidence_reference",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.artifact_reference",
       "source": "contracts/catalog.json"
     },
     {
@@ -5044,6 +5115,21 @@
       "privacy": "internal",
       "requiredness": "optional",
       "semantic_term": "agentfabric.core.work_spec",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "items_max_length": 96,
+        "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+        "max_items": 8,
+        "unique_items": true
+      },
+      "contract": "GraphCheckpoint",
+      "field": "active_node_ids",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.graph_checkpoint",
       "source": "contracts/catalog.json"
     },
     {
@@ -5452,6 +5538,21 @@
     },
     {
       "bounds": {
+        "items_max_length": 96,
+        "items_pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+        "max_items": 64,
+        "unique_items": true
+      },
+      "contract": "GraphNode",
+      "field": "criterion_ids",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.acceptance_criterion",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
         "max_length": 96,
         "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
       },
@@ -5473,6 +5574,33 @@
       "owner": "Operation",
       "privacy": "internal",
       "requiredness": "required",
+      "semantic_term": "agentfabric.core.graph_spec",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "max_length": 96,
+        "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
+      },
+      "contract": "GraphNode",
+      "field": "handler_id",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.graph_spec",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "max_length": 32,
+        "min_length": 1,
+        "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?![\\s\\S])"
+      },
+      "contract": "GraphNode",
+      "field": "handler_version",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
       "semantic_term": "agentfabric.core.graph_spec",
       "source": "contracts/catalog.json"
     },
@@ -5563,6 +5691,18 @@
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.semantic_term",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "record_type": "ArtifactReference"
+      },
+      "contract": "GraphNode",
+      "field": "task_reference",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.artifact_reference",
       "source": "contracts/catalog.json"
     },
     {
@@ -11340,6 +11480,21 @@
     },
     {
       "bounds": {
+        "max_items": 32,
+        "min_items": 0,
+        "record_type": "ArtifactReference",
+        "unique_items": true
+      },
+      "contract": "WorkSpec",
+      "field": "input_references",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.artifact_reference",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
         "max_length": 96,
         "min_length": 1,
         "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])"
@@ -11350,6 +11505,19 @@
       "privacy": "internal",
       "requiredness": "optional",
       "semantic_term": "agentfabric.core.manager_delegation",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "maximum": 8,
+        "minimum": 1
+      },
+      "contract": "WorkSpec",
+      "field": "max_parallel_branches",
+      "owner": "Operation",
+      "privacy": "internal",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.work_run",
       "source": "contracts/catalog.json"
     },
     {
