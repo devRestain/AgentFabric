@@ -102,7 +102,7 @@ _AC_JUDGMENT_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "properties": {
         "ac": {"type": "string", "pattern": _AC_ID_RE},
-        "status": {"type": "string", "enum": ["met", "unmet"]},
+        "status": {"type": "string", "enum": ["met", "unmet", "not_run"]},
         "reason": {"type": "string", "minLength": 1},
     },
 }
@@ -158,16 +158,17 @@ NODE_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "eval_review": {
         "type": "object",
-        "required": ["summary", "judgments"],
+        "required": ["summary", "judgments", "findings"],
         "additionalProperties": False,
         "properties": {
             "summary": _SUMMARY_SCHEMA,
-            "judgments": {
-                "type": "array",
-                # The workflow marks every omitted criterion unmet, even when
-                # the reviewer returns no judgments at all.
-                "items": _AC_JUDGMENT_SCHEMA,
-            },
+            "judgments": {"type": "array", "items": _AC_JUDGMENT_SCHEMA},
+            "findings": {"type": "array", "items": {
+                "type": "object", "required": ["ac", "severity", "text"], "additionalProperties": False,
+                "properties": {"ac": {"type": "string", "pattern": _AC_ID_RE},
+                               "severity": {"enum": ["high", "medium", "low"]},
+                               "text": {"type": "string", "minLength": 1}},
+            }},
             "needs_spec": {"type": "boolean"},
             "questions": {"type": "array", "items": _QUESTION_SCHEMA},
         },
@@ -414,6 +415,7 @@ NODE_SCHEMAS["build_graph_v1"] = {
 # sending its one corrective turn. Scope the additional Manager validation
 # to this Activity's async context, not all provider nodes or concurrent runs.
 build_graph_validator: ContextVar[Callable[[dict], None] | None] = ContextVar("build_graph_validator", default=None)
+eval_target_criteria: ContextVar[frozenset[str] | None] = ContextVar("eval_target_criteria", default=None)
 
 
 def resolve_schema_name(node: str) -> str:
@@ -433,8 +435,7 @@ def resolve_schema_name(node: str) -> str:
     if node.startswith("integrate-") and len(node) > len("integrate-"):
         return "integrate"
     if (
-        node == "build_macro_review"
-        or (node.startswith("task_review-") and len(node) > len("task_review-"))
+        (node.startswith("task_review-") and len(node) > len("task_review-"))
         or (node.startswith("build_review-") and len(node) > len("build_review-"))
     ):
         return "build_review"
@@ -501,10 +502,8 @@ def validate_node_result(
             raise ValueError(f"{node}: issue ids must be unique")
 
     if schema_name in ("worker", "integrate", "build_review", "eval_review"):
-        if data.get("needs_spec") and not data.get("questions"):
-            raise ValueError(
-                f"{node}: needs_spec is true, so questions must contain at least one question"
-            )
+        if data.get("needs_spec") and not any(q["blocking"] for q in data.get("questions", [])):
+            raise ValueError(f"{node}: needs_spec requires at least one blocking question")
 
     if schema_name == "worker" and not data.get("needs_spec") and not data.get("commits"):
         raise ValueError(
@@ -518,12 +517,16 @@ def validate_node_result(
             )
 
     if schema_name == "eval_review":
-        seen_acs: set[str] = set()
-        for item in data["judgments"]:
-            ac_id = item["ac"]
-            if ac_id in seen_acs:
-                raise ValueError(f"{node}: duplicate judgment for {ac_id}")
-            seen_acs.add(ac_id)
+        judgments = {item["ac"]: item["status"] for item in data["judgments"]}
+        if len(judgments) != len(data["judgments"]):
+            raise ValueError(f"{node}: duplicate criterion judgment")
+        expected = eval_target_criteria.get()
+        if expected is not None and expected != judgments.keys():
+            raise ValueError(f"{node}: judge exactly these criteria: {', '.join(sorted(expected))}")
+        for finding in data["findings"]:
+            ac = finding["ac"]
+            if ac not in judgments or (finding["severity"] in ("high", "medium") and judgments[ac] == "met"):
+                raise ValueError(f"{node}: finding must match a judgment and a blocking finding cannot be met: {ac}")
 
     if schema_name == "build_graph_v1":
         if "questions" in data and not any(item["blocking"] for item in data["questions"]):

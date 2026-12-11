@@ -86,7 +86,6 @@ class Role:
     executors: tuple[Executor, ...]
     use: tuple[str, ...]
     deny: tuple[str, ...]
-    dispatch: bool = False
     souls: tuple[str, ...] = ()
 
     @property
@@ -312,11 +311,7 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
             clash = [pattern for pattern in expanded if fnmatch.fnmatchcase(skill, pattern)]
             if clash:
                 problems.append(f"{where}.skills: {skill} is both used and denied by {clash}")
-        dispatch = entry.get("dispatch", False)
-        if not isinstance(dispatch, bool):
-            problems.append(f"{where}.dispatch: expected a boolean")
-            dispatch = False
-        roles[name] = Role(name, description.strip(), tuple(executors), tuple(use), tuple(expanded), dispatch, tuple(souls))
+        roles[name] = Role(name, description.strip(), tuple(executors), tuple(use), tuple(expanded), tuple(souls))
         role_entries[name] = entry
 
     if problems:

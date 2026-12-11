@@ -60,7 +60,7 @@ def test_registered_build_team():
     (lambda doc: doc["teams"]["build"].update(evaluator_role="system1"), "unknown interactive executor role"),
     (lambda doc: doc["teams"]["build"]["candidate_roles"].append("missing"), "unknown interactive executor role"),
     (lambda doc: doc["teams"]["build"].update(candidate_roles=["build_implement"] * 2), "distinct role names"),
-    (lambda doc: doc["teams"]["build"]["candidate_roles"].append("build_light"), "no build v1 handler"),
+    (lambda doc: doc["teams"]["build"]["candidate_roles"].append("spec_draft_full"), "no build v1 handler"),
     (lambda doc: doc["teams"]["build"].update(max_parallel_branches=5), "max_parallel_branches"),
     (lambda doc: doc["teams"]["build"]["method"].update(method_version=2), "only build v1"),
     (lambda doc: doc["teams"]["build"]["continuation"].update(max_segments=0), "continuation.max_segments"),

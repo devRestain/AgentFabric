@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 import os
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 
 import jsonschema
@@ -206,6 +207,13 @@ def publish_json(path: Path, data: bytes) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def artifact_path(work_id: str, ref: dict, root: Path | None = None) -> Path:
+    artifact_id, revision = ref["artifact_id"], ref["source_revision"]
+    if core.core_id(artifact_id, "pf-artifact") != artifact_id or not re.fullmatch(r"[a-zA-Z0-9_.:-]+", revision):
+        raise ValueError("Invalid work artifact identity")
+    return config.work_dir(work_id, root) / "artifacts" / f"{artifact_id}.{revision}.json"
 
 
 def write_record(work_id: str, record_type: str, record: dict, *, root: Path | None = None) -> Path:

@@ -355,12 +355,3 @@ def load_spec_files(specs_repo: Path, sha: str, project: str) -> list[tuple[str,
     if not files:
         raise ValueError(f"{prefix}: no Markdown files at {sha}")
     return sorted(files)
-
-
-def cited(plan: dict, criteria: dict[str, Criterion]) -> dict[str, Criterion]:
-    """Select every cited AC once, in plan order; report all missing IDs."""
-    ids = dict.fromkeys(ac for task in plan["tasks"] for ac in task["ac"])
-    missing = [ac for ac in ids if ac not in criteria]
-    if missing:
-        raise ValueError("Missing cited acceptance criteria: " + ", ".join(missing))
-    return {ac: criteria[ac].copy() for ac in ids}
