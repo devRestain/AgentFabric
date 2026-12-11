@@ -2,7 +2,6 @@
   "schema_version": 1,
   "operations": [
     "knowledgeos",
-    "hermestrace",
     "productforge"
   ],
   "frozen": [
