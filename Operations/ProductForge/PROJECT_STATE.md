@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=07a9cd7081d1487db5b4d76ba769485108905296 dirty=false updated=2026-12-08T08:47:21Z
+/checkpoint revision=5fdef901c027a808c4f4c7c49e758cf368f095e0 dirty=true updated=2026-12-11T04:22:21Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -184,7 +184,7 @@
 /accept id=CORE_100_ADOPTION.RANGES state=pass action="Declare only kernel and exops notify ranges that ProductForge implements now" evidence=E_CORE_100_SEED_CHECK
 /accept id=CORE_100_ADOPTION.SUITE state=pass action="Pass the ProductForge suite after the adoption and guidance change" evidence=E_CORE_100_TESTS
 /evidence id=E_CORE_100_SEED_CHECK class=static result=pass source=config/core-adoption.json observed="Pass python3 Core/tools/seed.py check ProductForge against Core 1.0.0 profiles"
-/evidence id=E_CORE_100_TESTS class=static result=pass source=unretained observed="Pass make test with 1571 tests after the Core 1.0.0 adoption"
+/evidence id=E_CORE_100_TESTS class=runtime result=pass source=unretained observed="Pass make test with 1571 tests after the Core 1.0.0 adoption"
 /decision id=D_CORE_100_PLANNED_PROFILES state=accepted action="Own kernel interop exops experience and work eventually while declaring in adoption only what is implemented and keeping the rest as the next goal" source=user_request
 /decision id=D_SITES_FROZEN state=accepted action="Stop maintaining the Sites wiki and keep Sites/productforge as frozen legacy material regenerated only with owner approval" source=user_request
 /handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then apply the blacksmith profile source and let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"
