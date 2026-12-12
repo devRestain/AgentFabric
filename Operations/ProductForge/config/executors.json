@@ -130,9 +130,6 @@
   "roles": {
     "spec_draft_full": {
       "description": "Writes the outline (spec/index.md, layered spec/map.md, spec/choices.md, spec/contracts/, spec/background/, and spec/features/<fid>/ or legacy/split spec/contracts.md, index sections, and spec/features/<fid>.md, plus spec/ontology.md and REQ bands) or details one isolated feature.",
-      "executors": [
-        "antigravity:neon:xhigh"
-      ],
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
@@ -150,9 +147,6 @@
     },
     "spec_feature_fixer": {
       "description": "Finds and fixes evidenced high and medium issues in one feature in the same call, then fixes only open Sonnet findings in later calls.",
-      "executors": [
-        "pi:gpt-6.2-sol:high"
-      ],
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
@@ -170,9 +164,6 @@
     },
     "spec_issue_review": {
       "description": "Independently reviews one read-only feature snapshot in full or diff mode and returns a verdict with findings.",
-      "executors": [
-        "claude:sonnet-5.5:high"
-      ],
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
@@ -211,9 +202,6 @@
     },
     "spec_macro_review": {
       "description": "Reviews the integrated specification at its exact digest for intent satisfaction and cross-feature conflicts.",
-      "executors": [
-        "claude:opus-5.5:high"
-      ],
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
@@ -231,13 +219,6 @@
     },
     "build_implement": {
       "description": "Implements one build task in its task worktree.",
-      "executors": [
-        "antigravity:hydrogen:high",
-        "antigravity:neon:medium",
-        "pi:gpt-6.2-sol:high",
-        "antigravity:neon:xhigh",
-        "pi:gpt-6.2-sol:xhigh"
-      ],
       "souls": ["souls/worker.md", "souls/build-implementer.md"],
       "skills": {
         "use": ["pf-build-implement"],
@@ -246,7 +227,6 @@
     },
     "build_manager": {
       "description": "Composes one build graph as data without executing it.",
-      "executors": ["pi:gpt-6.2-sol:high"],
       "souls": ["souls/worker.md", "souls/build-manager.md"],
       "skills": {
         "use": [],
@@ -255,7 +235,6 @@
     },
     "build_integrate": {
       "description": "Resolves conflicts in a merge already started by the integration handler.",
-      "executors": ["pi:gpt-6.2-sol:high"],
       "souls": ["souls/worker.md", "souls/build-integrator.md"],
       "skills": {
         "use": ["pf-build-implement"],
@@ -264,7 +243,6 @@
     },
     "build_review": {
       "description": "Reviews one task diff with high effort for light or standard tasks and xhigh effort for complex tasks.",
-      "executors": ["claude:sonnet-5.5:high", "claude:sonnet-5.5:xhigh"],
       "souls": ["souls/worker.md", "souls/build-reviewer.md"],
       "skills": {
         "use": ["pf-build-review"],
@@ -273,7 +251,6 @@
     },
     "build_eval": {
       "description": "Independently judges acceptance evidence and reviews the integrated diff outside the graph.",
-      "executors": ["claude:opus-5.5:high"],
       "souls": ["souls/worker.md", "souls/build-evaluator.md"],
       "skills": {
         "use": [],

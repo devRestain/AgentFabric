@@ -40,6 +40,7 @@ class OutlineActivityInput:
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
     executor_ref: str | None = None
+    role_bindings: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -213,6 +214,7 @@ class IntegratedReviewActivityInput:
     scope: dict[str, Any] = field(default_factory=dict)
     executor_ref: str | None = None
     assessment_context: dict[str, Any] = field(default_factory=dict)
+    role_bindings: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass

@@ -7,7 +7,7 @@ import subprocess
 from types import SimpleNamespace
 
 import jsonschema
-from operationkit import core, work
+from operationkit import core, models, work
 from operationkit.canonical import canonical
 import pytest
 
@@ -129,6 +129,11 @@ def test_admit_and_verify_pinned_record(example):
     assert snapshot["model_guide_digest"].startswith("sha256:")
     assert resolution["team"] == snapshot
     assert resolution["team_digest"] == team_digest == core.core_digest(snapshot)
+    assert resolution["role_bindings"]["roles"].keys() == {"build_manager", "build_implement", "build_integrate", "build_review", "build_eval"}
+    pinned = models.parse_bindings(json.dumps(resolution["role_bindings"]))
+    assert pinned.roles == {role: reg.bindings.roles[role] for role in pinned.roles}
+    assert resolution["role_bindings_digest"] == pinned.digest
+    assert resolution["definition"]["role_bindings"]["build_manager"] == ["pi:gpt-6.2-sol:high"]
     for ref, pin in zip(spec["input_references"], e.draft["input_references"], strict=True):
         assert ref["content_digest"] == core.core_digest(pin)
         assert ref["size_bytes"] == len(canonical(pin))
@@ -143,6 +148,34 @@ def test_admit_and_verify_pinned_record(example):
     assert (saved / "workspec.json").read_bytes() == canonical(spec)
 
 
+@pytest.mark.parametrize("removed_alias", ["unrelated", "used"])
+def test_reload_scopes_alias_validation_to_admitted_team(example, removed_alias):
+    # A pre-fix receipt recorded all roles. It must still load after pruning
+    # a SPEC-only alias, but removing a BUILD candidate's alias fails closed.
+    _, whole = registry.rebind_roles(example.op, {"spec_feature_fixer": ["pi:sonnet-5.5:high"]})
+    admit(example)
+    resolution = admission.show(SAMPLE_ID, root=example.root)["receipt"]["resolution"]
+    legacy = dict(resolution, role_bindings={"version": 1, "roles": dict(whole.roles)},
+                  role_bindings_digest=whole.digest)
+    path = example.op / "config/executors.json"
+    definitions = json.loads(path.read_bytes())
+    definitions["roles"]["new_model_role"] = deepcopy(definitions["roles"]["spec_feature_fixer"])
+    if removed_alias == "used":
+        del definitions["harnesses"]["antigravity"]["models"]["hydrogen"]
+    else:
+        del definitions["harnesses"]["pi"]["models"]["sonnet-5.5"]
+    path.write_bytes(canonical(definitions))
+    if removed_alias == "used":
+        for saved in (resolution, legacy):
+            with pytest.raises(ValueError, match="antigravity:hydrogen:high.*not admitted"):
+                admission.registry_from_resolution(saved, example.op, "build")
+    else:
+        for saved in (resolution, legacy):
+            reg = admission.registry_from_resolution(saved, example.op, "build")
+            assert reg.bindings.digest == resolution["role_bindings_digest"]
+            assert admission.team_snapshot(reg)[1] == resolution["team_digest"]
+
+
 def test_team_snapshot_changes_with_team_role_or_guide(example):
     reg = registry.load_registry(op_root=example.op)
     snapshot, old = admission.team_snapshot(reg)
@@ -152,6 +185,7 @@ def test_team_snapshot_changes_with_team_role_or_guide(example):
     _, role_changed = admission.team_snapshot(reg)
     guide = example.op / "config/model-guide.md"
     guide.write_bytes(guide.read_bytes() + b"\nAnother note.\n")
+    reg = registry.load_registry(op_root=example.op)
     _, guide_changed = admission.team_snapshot(reg)
     reg.teams["build"]["max_parallel_branches"] = 1
     _, cap_changed = admission.team_snapshot(reg)

@@ -145,10 +145,12 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
         if admitted["verification_errors"]:
             return _return(admitted["verification_errors"])
         spec, resolution = admitted["workspec"], admitted["receipt"]["resolution"]
-        reg = registry.load_registry(op_root=base / "Operations/ProductForge")
+        reg = admission.registry_from_resolution(resolution, base / "Operations/ProductForge", spec["target_name"])
         if admission.team_snapshot(reg)[1] != resolution["team_digest"]:
             return _return(["admitted Team digest differs from the current registry"])
         definition = registry.resolve_team(spec["target_name"], build_method.CAPABILITIES, registry=reg)
+        if definition["role_bindings"] != resolution["definition"]["role_bindings"]:
+            return _return(["admitted BUILD executor selections differ from the current Team definition"])
         contract = work_records.load_core(base)
         criteria = _stage_criteria(params, spec, contract)
         target = resolution["target"]
@@ -199,7 +201,8 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
             output = await run_interactive_node(
                 role=definition["manager_role"], node=_NODE, prompt=prompt, result_path=result_path,
                 workflow_id=workflow_id, round_num=params.segment_index, cwd=run_dir, run_dir=run_dir,
-                hc=hc, check_files=False, slot=True, slot_root=base, executor_ref=definition["executor_refs"][definition["manager_executor_id"]],
+                hc=hc, check_files=False, slot=True, slot_root=base, role_bindings=reg.bindings.roles,
+                executor_ref=definition["executor_refs"][definition["manager_executor_id"]],
             )
         except PaneOutputError as error:
             errors = error.validation_error.splitlines()
@@ -250,8 +253,8 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
         raise ValueError("Invalid admission: " + "; ".join(admitted["verification_errors"]))
     spec, receipt = admitted["workspec"], admitted["receipt"]
     resolution = receipt["resolution"]
-    reg = registry.load_registry(op_root=base / "Operations/ProductForge")
     team = spec["target_name"]
+    reg = admission.registry_from_resolution(resolution, base / "Operations/ProductForge", team)
     if admission.team_snapshot(reg, team)[1] != resolution["team_digest"]:
         raise ValueError("Admitted Team digest differs from the current registry")
     ref = spec.get("method_contract_ref")
@@ -273,6 +276,8 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
                 "target_base": pin.removeprefix("Specs@").lower(), "receipt_digest": core.core_digest(receipt),
                 "admitted_at": receipt["admitted_at"], "context": {"pin": pin, "method_inputs": resolution["method_inputs"],
                                                                    "specs_repo": resolution["specs_repo"]}}
+    if definition["role_bindings"] != resolution["definition"]["role_bindings"]:
+        raise ValueError("Admitted BUILD executor selections differ from the current Team definition")
     # Rank ties in guide order, not in executor-id or registry order. Removing an
     # unavailable candidate from this ranking is equivalent to selecting again
     # over the remaining allowed candidates (BUILD tasks declare no traits).
@@ -528,18 +533,22 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
     task = _read_task(params, node, root)
     target = params["target"]
     executor_ref = params.get("executor_ref")
+    role_bindings = None
     if assignment := params["assignment"]:
-        reg = registry.load_registry(op_root=None if root is None else root / "Operations/ProductForge")
-        pins = registry.profile_pins(reg, assignment["role_id"], handler, build_method.CAPABILITIES[handler])
-        if (registry.executor_id(executor_ref) != assignment["executor_id"]
+        reg = await _admitted_registry(params["work_id"], params["work_spec_revision"], root)
+        role = assignment["role_id"]
+        pins = registry.profile_pins(reg, role, handler, build_method.CAPABILITIES[handler])
+        if (executor_ref not in models.resolve(reg.bindings, role)
+                or registry.executor_id(executor_ref) != assignment["executor_id"]
                 or any(assignment[key] != value for key, value in pins.items())):
             raise ValueError("Executor or profile no longer matches its assignment")
+        role_bindings = reg.bindings.roles
     directive = (build_method.CAPABILITIES[handler].prompt_template.format(**task)
                  if handler in build_method.CAPABILITIES else "")
     common = dict(workflow_id=params["effect_id"], project=params["project"], segment=params["segment"])
     if handler == "integrate":
         return await build_activities.run_integrate(**common, target=target, base_commit=params["base_commit"],
-                                                   approved=params["approved"], executor_ref=executor_ref,
+                                                   approved=params["approved"], executor_ref=executor_ref, role_bindings=role_bindings,
                                                    directive=directive, lock_owner=params["lock_owner"], hc=hc, root=root)
     if handler == "check":
         commands = [(row["node_id"], _read_task(params, row, root)["check"]) for row in params["implement_nodes"]]
@@ -556,6 +565,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             checks=params["implementation"]["checks"], spec_sha=context["pin"].removeprefix("Specs@"),
             integration_worktree=target["integration_worktree"], base_commit=params["base_commit"],
             requirement_sections=context["requirements"], directive=directive, executor_ref=executor_ref,
+            role_bindings=role_bindings,
         ), root=root, hc=hc)
     if handler == "implement":
         criteria = [context["criteria"][key] for key in task["criterion_ids"]]
@@ -568,7 +578,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             **common, task=metadata, criteria=criteria, spec_sha=context["pin"].removeprefix("Specs@"), target=target,
             base_commit=base_commit, dependency_branches=list(dependencies), dependency_heads=dependencies,
             requirement_sections=context["requirements"], directive=directive, executor_ref=executor_ref,
-            rework_findings=params["rework_findings"],
+            role_bindings=role_bindings, rework_findings=params["rework_findings"],
         ), root=root, hc=hc)
         if previous and "start_commit" in result:
             result["start_commit"] = previous["start_commit"]  # review the cumulative diff
@@ -612,7 +622,8 @@ async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcC
     token = schemas.eval_target_criteria.set(frozenset(row["id"] for row in params["criteria"]))
     try:
         evaluated = await run_interactive_node(
-            role=params["evaluator_role"], executor_ref=params["executor_ref"], node="eval_review",
+            role=params["evaluator_role"], executor_ref=params["executor_ref"], role_bindings=params["role_bindings"],
+            node="eval_review",
             prompt=prompt.read_text(), result_path=directory / "eval-officer.json", workflow_id=eid,
             round_num=segment, cwd=target["integration_worktree"], run_dir=directory, hc=hc, slot=True, slot_root=root,
         )
@@ -624,15 +635,24 @@ async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcC
     return {**evaluated, "questions": questions, "evidence_references": [ref]}
 
 
+async def _admitted_registry(work_id: str, revision: int, root: Path | None = None) -> registry.Registry:
+    base = config.repo_root() if root is None else root
+    admitted = await asyncio.to_thread(admission.show, work_id, root=base, revision=revision)
+    if admitted["verification_errors"]:
+        raise ValueError("Invalid admission: " + "; ".join(admitted["verification_errors"]))
+    return admission.registry_from_resolution(admitted["receipt"]["resolution"], base / "Operations/ProductForge",
+                                              admitted["workspec"]["target_name"])
+
+
 @activity.defn
 async def evaluate(params: dict) -> dict:
     try:
-        reg = registry.load_registry()
+        reg = await _admitted_registry(params["work_id"], params["work_spec_revision"])
         current = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
         if (current["evaluator_role"], current["evaluator_role_digest"], current["executor_refs"][current["evaluator_executor_id"]]) != (
             params["evaluator_role"], params["evaluator_role_digest"], params["executor_ref"],
         ):
             raise ValueError("Evaluator no longer matches the admitted Team")
-        return await run_work_evaluation(params)
+        return await run_work_evaluation(dict(params, role_bindings=reg.bindings.roles))
     except (ValueError, PaneOutputError, ProviderLimitError) as error:
         raise _build_error(error) from None

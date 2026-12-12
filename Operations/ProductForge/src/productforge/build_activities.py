@@ -17,7 +17,7 @@ from productforge.git_ops import (
     prepare_task_dependencies, resolve_reachable_commit_sha, verify_merge_resolution, verify_task_branch,
 )
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
-from productforge.models import RunTaskReviewInput, RunWorkerTaskInput
+from productforge.models import RoleBindings, RunTaskReviewInput, RunWorkerTaskInput
 from productforge.schemas import schema_json
 
 REQUIREMENT_PROMPT_MAX_CHARS = 60_000
@@ -104,7 +104,8 @@ or report a genuine specification blocker with a blocking question.
 {schema_json('worker')}
 """
     response = await run_interactive_node(
-        role=role, harness=task.get("harness"), executor_ref=params.executor_ref, node=node, prompt=prompt,
+        role=role, harness=task.get("harness"), executor_ref=params.executor_ref, role_bindings=params.role_bindings,
+        node=node, prompt=prompt,
         result_path=result, workflow_id=params.workflow_id, round_num=params.segment,
         cwd=checkout, run_dir=directory, project=project, hc=hc,
         slot=params.executor_ref is not None, slot_root=root,
@@ -161,7 +162,8 @@ Write only JSON to {result} and stop.
 {schema_json('build_review')}
 """
     response = await run_interactive_node(
-        role=role, executor_ref=params.executor_ref, node=node, prompt=prompt, result_path=result,
+        role=role, executor_ref=params.executor_ref, role_bindings=params.role_bindings,
+        node=node, prompt=prompt, result_path=result,
         workflow_id=params.workflow_id, round_num=params.segment, cwd=params.integration_worktree,
         run_dir=directory, project=project, hc=hc, slot=params.executor_ref is not None, slot_root=root,
     )
@@ -171,7 +173,8 @@ Write only JSON to {result} and stop.
 
 async def run_integrate(*, workflow_id: str, project: str, segment: int, target: dict, base_commit: str,
                         approved: list[dict], executor_ref: str, directive: str, lock_owner: dict,
-                        hc: HcClient | None = None, root: Path | None = None) -> dict:
+                        role_bindings: RoleBindings | None = None, hc: HcClient | None = None,
+                        root: Path | None = None) -> dict:
     """Merge only exact reviewed commits; reconcile each merge before retrying it."""
     integration, integration_branch = target["integration_worktree"], target["integration_branch"]
     head = base_commit
@@ -293,7 +296,8 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
             response = None
             try:
                 response = await run_interactive_node(
-                    role=role, executor_ref=executor_ref, node="integrate", prompt=prompt, result_path=result,
+                    role=role, executor_ref=executor_ref, role_bindings=role_bindings,
+                    node="integrate", prompt=prompt, result_path=result,
                     workflow_id=workflow_id, round_num=index, cwd=integration, run_dir=directory,
                     project=project, hc=hc, slot=True, slot_root=root,
                 )

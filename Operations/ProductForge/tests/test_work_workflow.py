@@ -270,7 +270,8 @@ class Scenario:
         if self.case == "evaluator_restart":
             hc = self.lose_response(hc) if activity.info().attempt == 1 else self.resume_pane
         try:
-            return await actions.run_work_evaluation(params, root=root, hc=hc)
+            return await actions.run_work_evaluation(dict(params, role_bindings=self.definition["role_bindings"]),
+                                                     root=root, hc=hc)
         except ProviderLimitError as error:
             raise actions._build_error(error) from None
 
@@ -860,8 +861,10 @@ async def test_admission_failure_records_and_notifies(failure, temporal_env, exa
     scenario = Scenario(example, "single", fake_hc_cls)
     admitted = admission.show(WORK_ID, root=example.root)
     if failure == "drifted_registry":
-        guide = example.op / "config/model-guide.md"
-        guide.write_text(guide.read_text() + "\nA changed guide.\n")
+        path = example.op / "config/registry.json"
+        changed = json.loads(path.read_bytes())
+        changed["teams"]["build"]["max_parallel_branches"] = 1
+        path.write_bytes(canonical(changed))
     elif failure == "dirty_checkout":
         (example.checkout / "untracked.txt").write_text("preserve this")
     elif failure == "missing_spec":

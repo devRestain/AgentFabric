@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -20,6 +21,7 @@ _BUILD_HANDLERS = {
     "build_integrate": "integrate",
     "build_review": "review",
 }
+_GUIDE_ROLES = frozenset({"build_implement", "build_review"})
 _SPEC_HANDLERS = {"spec_draft_full": "spec_outline_write", "spec_feature_loop": "spec_feature_loop"}
 _SPEC_METHODS = {"spec_outline", "spec_cycle"}
 
@@ -34,6 +36,8 @@ class Registry:
     teams: dict[str, dict[str, Any]]
     executors: ex.Registry
     model_guide: models.Guide
+    bindings: models.Bindings
+    guide_text: str
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,19 @@ def _role_refs(executors: ex.Registry, role: str) -> tuple[str, ...]:
 def _internal_roles(executors: ex.Registry, candidates: list[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(internal for role in candidates if role in executors.composite_roles
                                for internal in executors.composite_roles[role].internal_roles))
+
+
+def team_role_names(executors: ex.Registry, team: dict) -> tuple[str, ...]:
+    candidates = team["candidate_roles"]
+    return (team["manager_role"], team["evaluator_role"], *candidates, *_internal_roles(executors, candidates),
+            *(method[key] for method in team.get("methods", [])
+              for key in ("evaluator_role", "fallback_evaluator_role") if key in method))
+
+
+def scope_bindings(bindings: models.Bindings, roles: Collection[str]) -> models.Bindings:
+    """Keep only the Team's model selections and compute the scoped digest."""
+    entries = {role: refs for role, refs in bindings.roles.items() if role in roles}
+    return models.parse_bindings(json.dumps({"version": 1, "roles": entries}))
 
 
 def _method_id(method: Any, where: str) -> str:
@@ -161,9 +178,7 @@ def _executor_refs(executors: ex.Registry, roles: tuple[str, ...]) -> dict[str, 
     return refs
 
 
-def load_registry(path: Path | None = None, op_root: Path | None = None) -> Registry:
-    """Load the Team registry, executor bindings and validated model guide."""
-    op = operation_root() if op_root is None else Path(op_root)
+def _load_teams(op: Path, path: Path | None) -> tuple[int, dict[str, dict[str, Any]]]:
     file = op / "config/registry.json" if path is None else Path(path)
     raw = _object(json.loads(file.read_text(encoding="utf-8")), str(file), "version teams")
     version = raw["version"]
@@ -172,29 +187,76 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
     teams = raw["teams"]
     if not isinstance(teams, dict) or not teams:
         raise RegistryError(f"{file}: expected a non-empty teams object")
-    executors = ex.load_registry(op_root=op)
-    for name, team in teams.items():
+    for name in teams:
         if not _identifier(name):
             raise RegistryError(f"{file}: invalid Team identifier {name!r}")
-        _validate_team(name, team, executors)
+    return version, teams
 
-    guide_path = op / "config/model-guide.md"
+
+def _load_guide(op: Path, text: str | None = None) -> tuple[models.Guide, str]:
+    path = op / "config/model-guide.md"
     try:
-        guide = models.load(guide_path)
+        if text is None:
+            text = path.read_bytes().decode("utf-8")
+        return models.parse(text), text
     except (OSError, ValueError) as error:
-        raise RegistryError(f"{guide_path}: {error}") from error
+        raise RegistryError(f"{path}: {error}") from error
+
+
+def _validate_teams(teams: dict, executors: ex.Registry, guide: models.Guide) -> None:
     for name, team in teams.items():
-        if "methods" in team:
-            continue
-        selectable = {
-            executor.ref
-            for role in team["candidate_roles"]
-            if _BUILD_HANDLERS[role] in ("implement", "review")
-            for executor in executors.roles[role].executors
-        }
-        if problems := models.check_against(guide, selectable):
-            raise RegistryError(f"{guide_path} (teams.{name}): " + "; ".join(problems))
-    return Registry(version, teams, executors, guide)
+        _validate_team(name, team, executors)
+        if "methods" not in team:
+            selectable = {ref for role in _GUIDE_ROLES.intersection(team["candidate_roles"])
+                          for ref in _role_refs(executors, role)}
+            if problems := models.check_against(guide, selectable):
+                raise RegistryError(f"config/model-guide.md (teams.{name}): " + "; ".join(problems))
+
+
+def load_registry(path: Path | None = None, op_root: Path | None = None, *, bindings: models.Bindings | None = None,
+                  guide_text: str | None = None, team: str | None = None) -> Registry:
+    """Load live selections, or recheck an Admission snapshot for its Team alone."""
+    op = operation_root() if op_root is None else Path(op_root)
+    version, teams = _load_teams(op, path)
+    definitions = ex.load_definitions(op_root=op)
+    snapshot = ex.load_bindings(definitions) if bindings is None else bindings
+    model_roles = None
+    if team is not None:
+        if team not in teams:
+            raise RegistryError(f"unknown Team {team!r}")
+        teams = {team: teams[team]}
+        try:
+            roles = team_role_names(definitions, teams[team])
+        except (KeyError, TypeError) as error:
+            raise RegistryError(f"teams.{team}: invalid role definitions") from error
+        snapshot = scope_bindings(snapshot, roles)
+        model_roles = definitions.roles.keys() & set(roles)
+    guide, text = _load_guide(op, guide_text)
+    guide_roles = _GUIDE_ROLES if model_roles is None else _GUIDE_ROLES.intersection(model_roles)
+    try:
+        executors = ex.with_bindings(definitions, snapshot, guide=guide, guide_roles=guide_roles, model_roles=model_roles)
+    except ex.RegistryError as error:
+        raise RegistryError(str(error)) from error
+    _validate_teams(teams, executors, guide)
+    return Registry(version, teams, executors, guide, snapshot, text)
+
+
+def rebind_roles(op: Path, updates: Mapping[str, list[str]]) -> tuple[models.Bindings, models.Bindings]:
+    """Apply a proposed model swap only if the complete Team registry would accept it."""
+    _, teams = _load_teams(op, None)
+    definitions = ex.load_definitions(op_root=op)
+    guide, _ = _load_guide(op)
+
+    def validate(bindings: models.Bindings) -> list[str]:
+        try:
+            _validate_teams(teams, ex.with_bindings(definitions, bindings), guide)
+        except (RegistryError, ex.RegistryError) as error:
+            return [str(error)]
+        return []
+
+    return models.rebind(op / ex.BINDINGS_FILE, updates, roles=definitions.roles,
+                         admitted=ex.admitted_executors(definitions), guide=guide, guide_roles=_GUIDE_ROLES,
+                         validate=validate)
 
 
 def _role_digest(registry: Registry, role_id: str) -> str:
@@ -280,4 +342,6 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
                           fallback_evaluator_executor_id=executor_id(_role_refs(reg.executors, fallback)[0]))
         roles = (*roles, fallback)
     definition["executor_refs"] = _executor_refs(reg.executors, roles)
+    definition["role_bindings"] = {role: list(models.resolve(reg.bindings, role)) for role in roles
+                                   if role in reg.bindings.roles}
     return dict(definition, definition_digest="sha256:" + digest(definition))

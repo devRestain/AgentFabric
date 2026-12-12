@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=a1844992f9f32d7ec064e54d3188a3fcc1255354 dirty=true updated=2026-12-12T05:08:51Z
+/checkpoint revision=bbf2ba9cbcc93dfff446538158b714e88e956cf1 dirty=true updated=2026-12-12T12:06:04Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -209,4 +209,5 @@
 /decision id=D_SPEC_TEAM_FIXED state=accepted action="Run the spec Team with a deterministic Manager binding that fixes the Outline and Cycle graphs and one composite feature-loop executor per feature node with the Opus integrated review as EvalOfficer" source=user_request
 /decision id=D_SPEC_PUBLISH_TERMINAL state=accepted action="Publish recorded cycle commits to the draft Specs PR in order after the Work reaches a terminal state while per-cycle notices still go out from each segment" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_LANGGRAPH_INTERPRETER state=accepted action="Replace the self-built Work scheduler with LangGraph StateGraphs compiled per segment through OperationKit graphrun on the Core work 3 series-parallel model while ProductForge keeps admission effects records and evaluation" source=https://github.com/devRestain/AgentFabric/issues/58
+/decision id=D_ROLE_BINDINGS state=accepted action="Keep role model selection in config role-bindings pinned at Admission for the admitted Team and change it only through a committed repository change" source=user_request
 /handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"

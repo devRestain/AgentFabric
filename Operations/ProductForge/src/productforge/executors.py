@@ -6,10 +6,10 @@
   `{model}`, `{effort}`, `{home}`, `{brief}`, `{agent}` and `{role}`
   placeholders), its model aliases and efforts, and the files or links it
   needs on disk;
-- roles: the executors (`<harness>:<model alias>:<effort>`) assigned to each
-  interactive role, its ordered SOUL files starting with the shared worker
-  SOUL, and the skills it must use and must not use. Local roles bind one
-  executor, with internal interactive roles only for composites;
+- roles: ordered SOULs starting with the shared worker SOUL, and skills it
+  must use or must not use. Local roles bind one executor, with internal
+  interactive roles only for composites. Model selection is separate in
+  `config/role-bindings.json`;
 - skill groups that deny lists reference as `@<group>`.
 
 A new model is one alias line; a new harness is one entry (plus a template
@@ -21,7 +21,8 @@ harness's own skill discovery is switched off; nothing else is loadable.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, replace
 import fnmatch
 import json
 import os
@@ -31,7 +32,9 @@ import shlex
 import sys
 from typing import Any
 
+from operationkit import models
 from productforge.config import executors_path, operation_root, repo_root
+from productforge.models import RoleBindings
 
 _REF = re.compile(r"\A([a-z][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*):([a-z]+)\Z")
 LOCAL_REF = re.compile(r"productforge:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:v[1-9][0-9]*")
@@ -41,11 +44,12 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _ARGV_KEYS = frozenset({"home", "brief", "agent", "model", "effort", "role"})
 _PATH_KEYS = frozenset({"home", "agent", "role"})
 BRIEF_DIR = Path("Runtimes") / "productforge" / "harness" / "briefs"
+BINDINGS_FILE = Path("config/role-bindings.json")
 _WORKER_SOUL = "souls/worker.md"
 
 
 class RegistryError(ValueError):
-    """Every problem found in config/executors.json."""
+    """Invalid executor definitions or role bindings."""
 
 
 @dataclass(frozen=True)
@@ -158,8 +162,8 @@ def _frontmatter_name(text: str) -> str | None:
     return None
 
 
-def load_registry(path: Path | None = None, op_root: Path | None = None) -> Registry:
-    """Load and fully validate the executor registry, reporting every problem."""
+def load_definitions(path: Path | None = None, op_root: Path | None = None) -> Registry:
+    """Load harness and role definitions without reading model selections."""
     op = operation_root() if op_root is None else Path(op_root)
     file = executors_path(op) if path is None else Path(path)
     raw = json.loads(file.read_text(encoding="utf-8"))
@@ -282,28 +286,8 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
                 continue
             api_roles[name] = ApiRole(name, description, str(entry["api"]), model, credential)
             continue
-        executors: list[Executor] = []
-        refs = entry.get("executors")
-        if not _strings(refs) or not refs:
-            problems.append(f"{where}.executors: expected a non-empty list")
-            refs = []
-        for ref in refs:
-            match = _REF.fullmatch(ref)
-            if not match:
-                problems.append(f"{where}.executors: {ref!r} is not <harness>:<model>:<effort>")
-                continue
-            harness_name, model, effort = match.groups()
-            harness = harnesses.get(harness_name)
-            if harness is None:
-                problems.append(f"{where}.executors: unknown harness in {ref!r}")
-                continue
-            if model not in harness.models:
-                problems.append(f"{where}.executors: {harness_name} has no model alias {model!r}")
-            if effort not in harness.efforts:
-                problems.append(f"{where}.executors: {harness_name} has no effort {effort!r}")
-            executors.append(Executor(ref, harness_name, model, effort))
-        if len(set(refs)) != len(refs):
-            problems.append(f"{where}.executors: duplicate executor reference")
+        if "executors" in entry:
+            problems.append(f"{where}.executors: model executors belong in {BINDINGS_FILE}")
         souls = entry.get("souls", [])
         if not _strings(souls):
             problems.append(f"{where}.souls: expected a list of paths")
@@ -346,7 +330,7 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
             clash = [pattern for pattern in expanded if fnmatch.fnmatchcase(skill, pattern)]
             if clash:
                 problems.append(f"{where}.skills: {skill} is both used and denied by {clash}")
-        roles[name] = Role(name, description.strip(), tuple(executors), tuple(use), tuple(expanded), tuple(souls))
+        roles[name] = Role(name, description.strip(), (), tuple(use), tuple(expanded), tuple(souls))
         role_entries[name] = entry
 
     for name, composite in composite_roles.items():
@@ -362,9 +346,45 @@ def load_registry(path: Path | None = None, op_root: Path | None = None) -> Regi
                     skills_root, op, role_entries)
 
 
+def admitted_executors(registry: Registry) -> dict[str, Executor]:
+    """Return exact executor keys permitted by the harness definitions."""
+    return {
+        ref: Executor(ref, harness.name, model, effort)
+        for harness in registry.harnesses.values()
+        for model in harness.models
+        for effort in harness.efforts
+        if _REF.fullmatch(ref := f"{harness.name}:{model}:{effort}")
+    }
+
+
+def load_bindings(registry: Registry) -> models.Bindings:
+    file = registry.op_root / BINDINGS_FILE
+    try:
+        return models.load_bindings(file)
+    except (OSError, models.BindingsError) as error:
+        raise RegistryError(f"{file}: {error}") from error
+
+
+def with_bindings(registry: Registry, bindings: models.Bindings, *, guide: models.Guide | None = None,
+                  guide_roles: frozenset[str] | None = None, model_roles: Collection[str] | None = None) -> Registry:
+    admitted = admitted_executors(registry)
+    names = registry.roles if model_roles is None else model_roles
+    if problems := models.check_bindings(bindings, roles=names, admitted=admitted,
+                                         guide=guide, guide_roles=guide_roles):
+        raise RegistryError(f"{BINDINGS_FILE}: " + "; ".join(problems))
+    return replace(registry, roles={name: replace(role, executors=tuple(admitted[ref] for ref in models.resolve(bindings, name)))
+                                    for name, role in registry.roles.items() if name in names})
+
+
+def load_registry(path: Path | None = None, op_root: Path | None = None) -> Registry:
+    """Load executor and role definitions with the current model selections."""
+    reg = load_definitions(path, op_root)
+    return with_bindings(reg, load_bindings(reg))
+
+
 def api_role(name: str, registry: Registry | None = None) -> ApiRole:
     """Return an API role (for example `system1`)."""
-    reg = load_registry() if registry is None else registry
+    reg = load_definitions() if registry is None else registry
     if name not in reg.api_roles:
         raise KeyError(f"Unknown API role: {name!r}")
     return reg.api_roles[name]
@@ -452,6 +472,22 @@ def resolve(
         raise KeyError(f"Unknown executor role: {role_name!r}")
     role = reg.roles[role_name]
     executor = select(role, harness, executor_ref=executor_ref)
+    return _launch(reg, role, executor, root)
+
+
+def resolve_admitted(role_name: str, executor_ref: str, *, role_bindings: RoleBindings,
+                     harness: str | None = None, root: Path | None = None) -> Launch:
+    """Resolve an executor from the admitted role's selections, never from live bindings."""
+    if executor_ref not in role_bindings.get(role_name, ()):
+        raise RegistryError(f"Admitted role {role_name!r} has no matching executor {executor_ref!r}")
+    reg = load_definitions(op_root=None if root is None else root / "Operations/ProductForge")
+    executor = admitted_executors(reg).get(executor_ref)
+    if executor is None or harness not in (None, executor.harness):
+        raise RegistryError(f"Admitted role {role_name!r}: harness no longer admits {executor_ref!r}")
+    return _launch(reg, reg.roles[role_name], executor, root)
+
+
+def _launch(reg: Registry, role: Role, executor: Executor, root: Path | None) -> Launch:
     spec = reg.harnesses[executor.harness]
     base = repo_root() if root is None else Path(root)
     brief_path = base / BRIEF_DIR / f"{role.name}.md"
@@ -556,8 +592,31 @@ def main(argv: list[str] | None = None) -> int:
     show.add_argument("--harness")
     show.add_argument("--shell", action="store_true", help="print one shell-quoted line instead")
     sub.add_parser("brief", help="print the role brief").add_argument("role")
+    bindings = sub.add_parser("bindings", help="check or update model role selections")
+    binding_commands = bindings.add_subparsers(dest="binding_command", required=True)
+    binding_commands.add_parser("check", help="validate role bindings without checking installed files")
+    set_roles = binding_commands.add_parser("set", help="atomically replace one or more roles' executor lists")
+    set_roles.add_argument("role")
+    set_roles.add_argument("executors", nargs="+")
+    set_roles.add_argument("--and", dest="more", nargs="+", action="append", default=[], metavar="ROLE_OR_EXECUTOR",
+                           help="additional ROLE EXECUTOR [EXECUTOR ...] update; repeatable")
     args = parser.parse_args(argv)
     try:
+        if args.command == "bindings":
+            from productforge import registry
+
+            op = operation_root()
+            if args.binding_command == "check":
+                print(registry.load_registry(op_root=op).bindings.digest)
+            else:
+                updates = {args.role: args.executors}
+                for role, *refs in args.more:
+                    if role in updates or not refs:
+                        raise ValueError(f"--and {role}: expected a distinct role followed by one or more executors")
+                    updates[role] = refs
+                before, after = registry.rebind_roles(op, updates)
+                print(f"{before.digest} -> {after.digest}")
+            return 0
         reg = load_registry()
         if args.command == "check":
             problems = [p for launch in _all_launches(reg) for p in drift(launch)]

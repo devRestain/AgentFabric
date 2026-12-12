@@ -44,6 +44,8 @@ class SpecFeatureWorkflow:
     @workflow.run
     async def run(self, params: SpecFeatureInput) -> dict[str, Any]:
         scope = _require_scope_dict(params.scope)
+        if not params.role_bindings:
+            raise ApplicationError("Feature Work needs admitted role bindings", non_retryable=True)
         wf_id = workflow.info().workflow_id
         review_budget = params.review_budget if params.review_budget > 0 else 5
         if scope and scope.get("mode") == "micro":
@@ -106,6 +108,7 @@ class SpecFeatureWorkflow:
             "summary": "",
             "results_dir": "",
             "node_log": [],
+            "role_bindings": params.role_bindings,
         }
         if scope:
             initial_state["scope"] = dict(scope)
