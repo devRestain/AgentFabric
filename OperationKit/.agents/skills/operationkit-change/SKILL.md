@@ -13,9 +13,10 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 ## 1. Stay inside the contract
 
 - Runtime (`OperationKit/src/operationkit`) and tests (`OperationKit/tests`)
-  import only the Python 3.12+ standard library. Never import an Operation,
-  `Core/` code or a third-party package, and never add `pytest` or any dependency
-  (`pyproject.toml` keeps `dependencies = []`; Hatchling is build metadata only).
+  import only the Python 3.12+ standard library except `graphrun.py` and
+  `tests/graphrun/`, which may import Temporal and LangGraph in the consumer's
+  pinned environment. Never import an Operation or `Core/` code; never add
+  `pytest`, a dependency or an extra (`pyproject.toml` keeps `dependencies = []`).
 - Add no daemon, state store, lockfile, Docker image lifecycle or host dev
   dependency.
 - Keep each module to its job; push everything else back to its owner:
@@ -33,6 +34,7 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `core` | importing `Core/` code, reading paths the caller did not pass, caching across adoptions |
 | `limits` | network calls, tokens, subprocesses, persistence or retries |
 | `work` | Temporal/LangGraph imports, I/O, admission or effect execution |
+| `graphrun` (optional) | ownership of effects, admissions, journals or checkpointers; imports by other library modules |
 
 - Operation-specific route, admission, effect, credential, tool-policy and
   profile-persistence logic stays in the owning Operation; Sites authoring,
@@ -76,7 +78,10 @@ The target runs `unittest` with `PYTHONDONTWRITEBYTECODE=1` and
 `PYTHONPATH=OperationKit/src`; it needs no Docker. `TESTS` defaults to `tests`
 (`discover -v -s tests`); a narrowed `TESTS` is for iteration only — finish with
 the full run. Test files: `test_arch_graph`, `test_boundary`, `test_core`, `test_exops`, `test_limits`, `test_work`,
-`test_hermes`, `test_interops`, `test_notify`, `test_sites`, `test_wiki`.
+`test_hermes`, `test_interops`, `test_notify`, `test_sites`, `test_wiki`, `test_work_v3`.
+`graphrun` is not exercised by the default target or root `make check`;
+run `make -C OperationKit test-graphrun PYTHON=<consumer venv python>` for
+interpreter or compile-rule changes, using ProductForge's pinned environment.
 
 Changing an export, framing or validation boundary (public names, frame
 format/size limits, HMAC checks, Host/Origin or JSON checks, manifest path
@@ -94,6 +99,7 @@ root:
 |---|---|---|
 | Sites (`build_sites.py`, `knowledgeos/_adapter.py`, `_diagrams.py`; any `wiki*` change) | `make -C Sites test` then `make -C Sites check` | host-only; `check` fails when generated output is stale — regenerate in the `Sites/_shared` unit (`make -C Sites build`), then follow `operation-wiki` |
 | KnowledgeOS (`operationkit.canonical`, `exops`, `sites`, `interops`, `hermes`) | `make -C Operations/KnowledgeOS test` | needs Docker and the `KnowledgeOS` dev image |
+| ProductForge (`operationkit.core`, `models`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
 | KnowledgeOS image | `make -C Operations/KnowledgeOS image-build` | the image copies `OperationKit` (`Dockerfile` `COPY OperationKit`) and `uv sync`s it from `pyproject.toml`; rebuild when OperationKit packaging or dependencies change, before `test`; runs `docker build` — only where Docker use is permitted |
 | Anything else | `make -s check` at the root | host-only aggregate (Core, Operations, OperationKit, Host, Sites); runs no Operation container suite |
 
@@ -120,8 +126,8 @@ root:
 
 ## Never
 
-Import an Operation or third-party package, add a dependency, make OperationKit
-own state, admission, authorization or credentials, activate Tailscale
+Import an Operation, use third-party packages outside the `graphrun` exception,
+add a dependency, make OperationKit own state, admission, authorization or credentials, activate Tailscale
 Serve/Funnel or add accounts/token infrastructure, retry InterOps requests, or
 report consumer checks as passed that were not run.
 
