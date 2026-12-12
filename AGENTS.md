@@ -6,7 +6,7 @@
 - `Operations/<OperationName>/`: Operation sources, each seeded from Core and owning its runtime environment, tests and `PROJECT_STATE.md`. KnowledgeOS and the planned LemnosIsland (experience receiver and owner preference layer; replaces HermesTrace) are foundation Operations.
 - `OperationKit/`: shared Python library for Operations and Sites; only the optional `graphrun` integration uses third-party imports (Temporal and LangGraph). It never imports an Operation.
 - `Sites/`: legacy static publication, frozen: existing namespaces stay as published and are regenerated only with explicit owner approval; no Operation is required to keep a Site or wiki.
-- `Host/`: optional host provisioning of shared Temporal, a scoped Hermes runtime and the per-Operation outbound Discord notice transport; outside Core.
+- `Host/`: optional host provisioning of shared Temporal and the per-Operation outbound Discord notice transport; outside Core.
 - `States/`, `Vaults/`, `Runtimes/`, `Tmp/`: machine-owned. The repository tracks only the empty directories; never commit their contents and never cite a `Tmp/` path as evidence or reference material (naming `Tmp/` as scratch space or the worktree location is fine). Vault knowledge lives in separately managed Vault repositories cloned under `Vaults/`. `Vaults/Specs` is ProductForge's specifications repository (a separate Git repository cloned there, owned by ProductForge; its Git work follows ProductForge's `spec-git` skill instead of `branch-flow`).
 - Read each component's `AGENTS.md` before changing it; component rules refine these root rules.
 
@@ -49,7 +49,7 @@ Skills are procedures; policy and authority stay in the AGENTS files. Each lives
 - `Core/.agents/skills/contract-change/SKILL.md` (`contract-change`): any change to the Core contract layer (catalog, generated schemas and ontology, manifest) and adopting a new profile major.
 - `Core/.agents/skills/project-state/SKILL.md` (`project-state`): writing or validating any Operation's `PROJECT_STATE.md`.
 - `OperationKit/.agents/skills/operationkit-change/SKILL.md` (`operationkit-change`): any change under `OperationKit/` and its consumer checks.
-- `Host/.agents/skills/host-provision/SKILL.md` (`host-provision`): planning, installing, starting, verifying or cleaning host Temporal/Hermes or the outbound Discord notify transport, or editing `Host/`.
+- `Host/.agents/skills/host-provision/SKILL.md` (`host-provision`): planning, installing, starting, verifying or cleaning host Temporal or the outbound Discord notify transport, or editing `Host/`.
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): developing or testing a KnowledgeOS capability slice.
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized KnowledgeOS runtime install, configuration, start/stop and maintenance.
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac/iPhone Obsidian profile maintenance, Apple Shortcuts and device handoff.
