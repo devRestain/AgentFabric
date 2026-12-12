@@ -1004,6 +1004,16 @@ def parse_directions(project_dir: Path) -> list[dict]:
             for n, name, content in _record_files(project_dir, "directions", "D")]
 
 
+def current_outline_approval(directions: Iterable[dict]) -> dict | None:
+    """Return the latest confirmed approval unless a later revision supersedes it."""
+    records = list(directions)
+    latest = max((row for row in records if row["kind"] == "outline_approve" and row["status"] == "confirmed"),
+                 key=lambda row: row["n"], default=None)
+    if latest and not any(row["kind"] == "outline_revise" and row["n"] > latest["n"] for row in records):
+        return latest
+    return None
+
+
 def set_direction_status(path: Path, status: str) -> None:
     """Rewrite only the status field of one valid direction record."""
     path = Path(path)

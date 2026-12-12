@@ -129,18 +129,19 @@ temporal workflow describe --address 127.0.0.1:7233 \
   --namespace productforge --workflow-id "$WF_ID"
 ```
 
-Check the needed registration in `src/productforge/worker.py` and the
-running worker's observed startup; report any unfinished retired workflow
-(`SPEC.md` §9). A local source update takes effect on the next authorized
-worker restart, subject to the deployment boundary in `SPEC.md` §8.
-Missing registration stops dispatch.
+Verify the registrations in `src/productforge/worker.py` against the running
+worker's observed startup: `WorkRunWorkflow` (Director entry for SPEC and BUILD)
+and `SpecFeatureWorkflow` (internal Cycle child, bound to `spec_feature`). Report
+any unfinished retired execution (`SPEC.md` §9). A source update takes effect on
+the next authorized Worker restart, subject to the deployment boundary in
+`SPEC.md` §8. Missing registration stops dispatch.
 
 Check type, run ID, input identity, status and pending or error details against
-the retained records. For SPEC, use `States/Operations/productforge/runs/<workflow_id>/`.
-For BUILD (`WorkRunWorkflow`), use `python -m productforge.work status <work_id>`
-and `python -m productforge.admission show <work_id>`; see `SPEC.md` §5 for Work
-records and `productforge-build` for dispatch and collection. Never start, signal,
-wait on or terminate a feature child on your own: its parent cycle owns it.
+the retained records with `productforge.work status <work_id> --revision <revision>`
+and `productforge.admission show <work_id> --revision <revision>` using the live
+venv. See `SPEC.md` §5 for Work records and `productforge-spec` or
+`productforge-build` for dispatch and collection. Never start, signal, wait on or
+terminate a feature child on your own: its parent Work owns it.
 After a Worker restart, inspect the same execution; see `SPEC.md` §§8 and 11
 for recovery limits. A CLI or API failure is unknown, never proof of a
 nonexistent workflow. For an owner-authorized BUILD stop, cancel the Workflow

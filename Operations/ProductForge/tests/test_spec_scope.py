@@ -15,7 +15,7 @@ def integrated_finding(feature, *, level="detail"):
             "text": "공통 규칙과 맞지 않습니다."}
 
 
-def test_carry_crosses_approval_but_passes_progress_and_budget_do_not():
+def test_carry_crosses_approval_but_passes_do_not():
     first = cycle_record(1, approval="D-4", digest=DIGEST)
     second = cycle_record(2, approval="D-6", digest=DIGEST,
                           results={"search": "pass", "save-note": "needs_human", "deleted": "needs_human"})
@@ -27,11 +27,9 @@ def test_carry_crosses_approval_but_passes_progress_and_budget_do_not():
                                         integrated_finding("old-export"), global_detail]
     second["questions"] = ["Q-5", "Q-6"]
     assert spec_scope.summarize_prior_cycles(FEATURES, [second, first], outline_approval="D-9", current_cycle=3) == {
-        "prior_passed_features": [], "prior_pass_records": {}, "has_prev_cycle": False,
-        "carry_source": "C-2", "carried_from": "C-2",
+        "prior_pass_records": {}, "carried_from": "C-2",
         "carried_findings": [{**feature_finding, "feature": "save-note", "level": "detail"}, detail, global_detail],
-        "excluded_findings": 3, "detail_done_before": True, "prev_open_findings": 0,
-        "cycles_in_budget": 1, "carry_source_questions": ["Q-5", "Q-6"],
+        "excluded_findings": 3, "detail_done_before": True, "carry_source_questions": ["Q-5", "Q-6"],
     }
 
 
@@ -47,17 +45,15 @@ def test_halted_detail_not_carried_but_still_invalidates_pass_and_costs_budget()
     summary = spec_scope.summarize_prior_cycles(FEATURES, [halted, first, not_prior],
                                                 outline_approval="D-1", current_cycle=3)
     assert summary == {
-        "prior_passed_features": ["search"],
         "prior_pass_records": {"search": {"cycle": 1, "basis": BASIS, "verified_commit": "b" * 40,
                                           "final_commit": "c" * 40}},
-        "has_prev_cycle": True, "carry_source": "C-1", "carried_from": "C-1",
-        "carried_findings": [integrated_finding("export")], "excluded_findings": 0,
-        "detail_done_before": True, "prev_open_findings": 1, "cycles_in_budget": 3,
-        "carry_source_questions": [],
+        "carried_from": "C-1", "carried_findings": [integrated_finding("export")], "excluded_findings": 0,
+        "detail_done_before": True, "carry_source_questions": [],
     }
     only_halted = spec_scope.summarize_prior_cycles(FEATURES, [halted], outline_approval="D-1", current_cycle=3)
     assert only_halted["detail_done_before"] is False
-    assert only_halted["carry_source"] == ""
+    assert only_halted["carried_from"] == ""
+    assert spec_scope.cycle_budget_history([halted, first], outline_approval="D-1", adjustments=[]) == (2, [])
 
 
 def test_skipped_detail_can_be_a_carry_source_but_does_not_count_as_completed_detail():
@@ -65,29 +61,24 @@ def test_skipped_detail_can_be_a_carry_source_but_does_not_count_as_completed_de
     cycle["detail"].update(skipped=True, scope=[], changed_features=[])
     summary = spec_scope.summarize_prior_cycles(FEATURES, [cycle], outline_approval="D-1", current_cycle=2)
     assert not summary["detail_done_before"]
-    assert summary["carry_source"] == "C-1"
+    assert summary["carried_from"] == "C-1"
     assert summary["prior_pass_records"] == {
         "search": {"cycle": 1, "basis": "", "final_commit": "", "verified_commit": ""},
     }
 
 
-def test_budget_reset_preserves_progress_baseline_and_prior_pass_replay():
-    first = cycle_record(1, digest=DIGEST, decision="converged", results={"save-note": "pass"})
-    second = cycle_record(2, digest=DIGEST, results={"search": "pass"})
+def test_budget_resets_at_convergence_or_first_attempt_of_new_adjustment():
+    first = cycle_record(1, decision="converged")
+    second = cycle_record(2)
+    third = cycle_record(3)
     second["inputs"]["adjustments"] = ["D-2"]
-    second["integrated"]["findings"] = [integrated_finding("search", level="outline")]
-    history = [first, second]
-    summary = spec_scope.summarize_prior_cycles(FEATURES, history, outline_approval="D-1", current_cycle=3)
-    assert summary["cycles_in_budget"] == 2
-    assert summary["prev_open_findings"] == 1
-    assert summary["prior_passed_features"] == ["search", "save-note"]
-    assert summary["excluded_findings"] == 1
-    adjusted = spec_scope.summarize_prior_cycles(FEATURES, history, outline_approval="D-1", current_cycle=3,
-                                                 current_adjustments=("D-3",))
-    assert adjusted == {**summary, "cycles_in_budget": 1}
-    after_convergence = spec_scope.summarize_prior_cycles(FEATURES, [first], outline_approval="D-1", current_cycle=2)
-    assert after_convergence["cycles_in_budget"] == 1 and not after_convergence["has_prev_cycle"]
-    assert after_convergence["carry_source"] == "C-1"
+    third["inputs"]["adjustments"] = ["D-3"]
+    history = [third, first, second]
+    budget = spec_scope.cycle_budget_history
+    assert budget([first], outline_approval="D-1", adjustments=[]) == (0, [])
+    assert budget(history, outline_approval="D-1", adjustments=["D-2"]) == (1, [])
+    assert budget(history, outline_approval="D-1", adjustments=["D-2", "D-4"]) == (0, ["D-4"])
+    assert budget(history, outline_approval="D-5", adjustments=["D-2"]) == (0, ["D-2"])
 
 
 def test_answered_questions_and_accepted_adrs_are_mapped_or_recorded_only(tmp_path):

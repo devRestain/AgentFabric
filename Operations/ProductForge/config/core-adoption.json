@@ -7,6 +7,9 @@
       "roles": [
         "notify"
       ]
+    },
+    "work": {
+      "range": "^2.0"
     }
   }
 }

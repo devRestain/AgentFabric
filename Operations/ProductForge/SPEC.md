@@ -17,12 +17,12 @@ CLIs; they are not an owner-facing control surface.
 
 | Role | Responsibility |
 |---|---|
-| Director (`blacksmith`; Manager in the revision-2 procedures) | Routes owner input and operates registered workflows (§3). The [Director SOUL](director/blacksmith/SOUL.md) owns its authority and write boundaries. |
+| Director (`blacksmith`) | Routes owner input and operates admitted Work (§3). The [Director SOUL](director/blacksmith/SOUL.md) owns its authority and write boundaries. |
 | Outline and Detail writers | Follow the document ownership and write scopes in §4 and the workflow steps in §5. |
 | Feature fixer, feature reviewer and integrated reviewer | Fix or independently judge the scoped evidence as defined in §5. A reviewer never reviews its own output. |
 | BUILD Manager | Composes one segment's graph data from admitted Work and evidence (§5); does not execute the tasks. |
 | Implementers, task reviewers and conflict integrator | Implement the assigned scope, review independently or resolve the assigned integration conflict (§5). |
-| EvalOfficer | Independently judges acceptance and the integrated diff outside the BUILD graph (§5). |
+| EvalOfficer | Independently judges the admitted criteria at the closed segment and, where applicable, the integrated result; never executes a graph task (§5). |
 | System 1 | Assists approved-spec change-level intake only (§3); it generates no text, never runs as a graph node and never decides a gate. |
 | Approver | Owns human approval and merge (§7). |
 - **Korean plain-language spec rule:** `spec/` documents, `brief.md`, `ontology.md` and `STATUS.md`
@@ -44,12 +44,12 @@ executor operations and `blacksmith-profile` for Director setup.
 
 1. **Intake (optional):** only when the idea is immature or lacks a reference; `blacksmith` writes
    `<project>/brief.md`. A sufficient source (e.g. a clear GitHub issue) goes straight to Outline.
-2. **Outline:** `SpecOutlineWorkflow` prepares the §4 layout and checks it (§5). Draft PR
+2. **Outline:** the `spec_outline` method prepares and checks the §4 layout (§5). Draft PR
    publication follows §7.
 3. **Outline review (human, unlimited):** owner reads `spec/` directly and gives `outline_revise`
    (next Outline round) or `outline_approve` via `blacksmith`.
-4. **Cycle n & continuation:** `SpecCycleWorkflow` takes the approved outline through Detail and
-   verification (§5). Owner adjustments queue at any time for the next run.
+4. **Cycle n & continuation:** the `spec_cycle` method takes the approved outline through Detail
+   and verification (§5). Owner adjustments queue for the next admitted Work.
 5. **Converged, PENDING & BUILD:** on convergence (§6), `blacksmith` marks the draft PR ready for
    review and waits in `PENDING` until the human approves and merges (`APPROVED`). An explicit owner
    build request enters BUILD against the approved `Specs@<sha>` (§5). A spec defect returns to
@@ -70,11 +70,11 @@ boundary rules are default; owner may change):
 | 3 | `PENDING` | Current spec PR is `open` with `draft: false` (ready for review, not yet merged), and no newer unapplied `outline_revise` or queued `adjust` exists. | Wait indefinitely for human approval and merge on GitHub; costs no model call. |
 | 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or active BUILD Work for that `Specs@<sha>`. | Admit and run BUILD Work (§5), or reconcile the existing Work. |
 | 5 | `APPROVED` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, and no active build request/run. | Spec approved at `Specs@<sha>`. Wait for an explicit owner build request or approved-spec change request; never auto-starts `BUILD`. |
-| 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` runs `SpecOutlineWorkflow`; `outline_approve` starts Cycle 1. |
+| 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
 | 7 | `READY` | Latest cycle ended `converged` at the current `spec/` digest, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
 | 8 | `HALTED` | Current outline is approved and latest cycle ended `stop` for a non-question, non-outline reason (no progress, cycle budget exhausted, or workflow/activity stop), with no newer queued `adjust`. | Report findings and kept task branches. Wait for owner direction (`adjust`, including a budget extension, `outline_revise` or `park`). |
-| 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed, the `spec/` digest changed after convergence, or an `adjust` is queued. | Run `SpecCycleWorkflow` (auto-continues on wake after `continue`; requires owner confirmation when entering from a new proposal or exiting `HALTED`). |
-| 10 | `INTAKE` | No `spec/index.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose `SpecOutlineWorkflow`. |
+| 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed, the `spec/` digest changed after convergence, or an `adjust` is queued. | Reconcile active Work first; its segments continue internally (§5). New Cycle Work requires owner confirmation when entering from a new proposal or exiting `HALTED`. |
+| 10 | `INTAKE` | No `spec/index.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose Outline Work. |
 
 See §11 for the workflow boundary before a mode transition or project switch.
 
@@ -85,9 +85,9 @@ See §11 for the workflow boundary before a mode transition or project switch.
 | Class | Basis | Action |
 |---|---|---|
 | Maturing conversation | Idea lacks basis or reference | Intake conversation → write/update `brief.md` |
-| Start outline | `brief.md` or sufficient issue exists, no outline yet | Propose `SpecOutlineWorkflow` |
+| Start outline | `brief.md` or sufficient issue exists, no outline yet | Propose Outline Work |
 | Outline revision | Outline not approved, or outline-level change | Record `outline_revise` verbatim → propose Outline round |
-| Outline approval | Explicit owner approval words | Record `outline_approve` → start Cycle 1 |
+| Outline approval | Explicit owner approval words | Record `outline_approve` → run the next Cycle |
 | Adjustment | Detail-level request during cycles or an owner-confirmed cycle budget extension | Queue `adjust` direction for the next Detail |
 | Question answer | Open blocking question | Record answer + ADR (`blacksmith` interviews directly) |
 | Status / explanation | Information request | Read records/STATUS and answer; run nothing |
@@ -100,9 +100,8 @@ recorded findings, the owner request and exact spec state to show a **tiny
 proposal once** listing `issue → exact edit hunk / REQ / AC`, dependent verify-only features with
 reasons (`verify`), and excluded unrelated findings (reported only, never a parallel ledger). Do
 not repeat the proposal if the owner has already explicitly approved that exact execution; outline
-approval alone is not confirmation of a different cycle proposal. Retain `workflow-input.json`
-for that run (reconcile/resume); distinct runs build fresh pinned inputs.
-Apply the scoped execution contract in §5.
+approval alone is not confirmation of a different cycle proposal. Reconcile the admitted Work
+revision (§5) before drafting a distinct Work with a new pin. Apply the scoped execution contract.
 
 ### Approved-spec change levels
 
@@ -112,8 +111,8 @@ confirmation (which the tiny scope proposal may carry jointly; never bypass Syst
 | Level | When | Path |
 |---|---|---|
 | No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: admit a single-task BUILD Work citing the existing ACs (§5). |
-| Detail-level (absorbs former lanes 1–2 and `SpecChangeWorkflow`) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run `SpecCycleWorkflow` under §5, including the separate full-mode route for a layer-separation `adjust`. |
-| Outline-level (former lane 3) | New features, structural additions/redesign, layered layout migration, or changes to Outline-owned shared documents or REQ bands (§4) | Record `outline_revise`, run `SpecOutlineWorkflow`, then follow human outline review and `outline_approve` with a cycle using the scope rules in §5. |
+| Detail-level (absorbs former lanes 1–2) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run Cycle Work under §5, including the separate full-mode route for a layer-separation `adjust`. |
+| Outline-level (former lane 3) | New features, structural additions/redesign, layered layout migration, or changes to Outline-owned shared documents or REQ bands (§4) | Record `outline_revise`, run Outline Work, then follow human outline review and `outline_approve` with a cycle using the scope rules in §5. |
 
 System 1 answers typed Noul questions over only
 the request, requirement titles and cited criteria (never target program output); code maps answers
@@ -143,7 +142,7 @@ Vaults/Specs/
     features/<fid>/requirements.md         L3 machine contract (## REQ-<n>, AC, Verify)
     features/<fid>/details/<name>.md       L4 optional concrete facts (no ## REQ-)
   <project>/directions/D-<n>.md            owner directions, written by blacksmith
-  <project>/cycles/C-<n>.md                cycle record, written by SpecCycleWorkflow
+  <project>/cycles/C-<n>.md                cycle record, written by the Cycle method
   <project>/questions/Q-<n>.md             one question per file (unchanged format); blacksmith interviews
   <project>/decisions/ADR-<n>.md           decision records cited by the spec (unchanged format)
   <project>/STATUS.md                      generated by code (never hand-written)
@@ -276,7 +275,7 @@ dependencies or semantic equivalence of free prose.
   `outline_revise`/`outline_approve`/`park`/`resume`; `queued` marks waiting `adjust` directions;
   `applied` marks workflow-consumed `outline_revise` or `adjust` directions. Both headings are
   required; `## Directives` may be empty only for `outline_approve`, `park` and `resume`.
-- **`cycles/C-<n>.md`** (numeric `<n>` order, written by `SpecCycleWorkflow`): cycle number, base
+- **`cycles/C-<n>.md`** (numeric `<n>` order, written by the Cycle method): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
   outline approval, carried inputs, per-feature results (`pass`, `budget_exhausted`, `needs_human`,
   `conflict`, `scope_violation`, `outline_proposal`), review counts, findings, retained branches
@@ -308,21 +307,59 @@ dependencies or semantic equivalence of free prose.
 
 ## 5. Graphs and workflows
 
-SPEC uses LangGraph `StateGraph` topologies registered with `temporalio-langgraph` and
-`InMemorySaver` only. BUILD uses a native Temporal workflow and interprets registered graph data.
-Temporal owns durability, retries, waits and budgets. Provider calls run in Activities; routing
-and state updates run deterministically in workflows.
+SPEC and BUILD use the [Core work 2 execution model](../../Core/docs/EXECUTION_MODEL.md).
+The native Temporal `WorkRunWorkflow` takes a Work ID and admitted revision and interprets the
+registered method's graph data. Temporal owns durability, retries and waits; registered Activities
+perform effects. Only the internal `spec_feature` child graph uses LangGraph (`StateGraph` via
+`temporalio-langgraph`, with `InMemorySaver`).
 
-Outline receives accepted owner decisions. Feature nodes receive full text of their mapped
-accepted ADRs and the source questions/answers in workspace context. Outline results with
-an invalid declared file list get a corrective prompt. Outline and feature nodes returning
-`needs_human: true` must include at least one blocking question.
+OperationKit schedules dependency-ready nodes in stable order within the Team cap. The Work
+interpreter records usage observations and waits on Temporal timers for resets or reroutes a
+not-yet-started assignment within the same admitted role in model-guide order, retaining the new
+assignment generation and its evidence. Unknown usage or a provider-limit error is not
+availability: provider calls wait and re-observe with backoff from 5 to 30 minutes, up to 6 hours
+per decision point, then return work to the Director if still blocked. See
+[`usage_policy.py`](src/productforge/usage_policy.py) for provider classifications and limits.
+Definite failures can take failure edges; an unknown outcome stays unresolved, not safe to retry.
+
+### SPEC admission and binding
+
+- The Director submits a content-only draft for `team/spec` and names the ProductForge method
+  `spec_outline` or `spec_cycle` v1. Admission resolves `Specs@<40-hex SHA>` to an artifact
+  reference at the current project branch head, resolves the checkout locally, and validates
+  directions, feature and scope data against that exact tree. The project must exist; Cycle
+  requires the current confirmed `outline_approve`. Outline uses the project-local brief. A new
+  draft cannot override the brief or supply a target or external source pin.
+- `constraints` is a JSON object encoded as a string, at most 512 characters. Outline requires
+  `round` and `mode`; Cycle requires the next record number `cycle` and `mode`. The scope rules
+  below own the mode-specific fields. Admission resolves confirmed unapplied Outline directions
+  and current Cycle approval from the pin; if supplied, their IDs must match the pinned records.
+  Cycle `adjustments` names only queued directions. Optional `review_budget`, `issue_cap` and
+  `max_parallel` are Cycle bounds, not permission to widen scope or bypass the Team cap.
+- Admission canonicalizes the method-specific criteria below and refuses any other criterion set
+  or more than Core's 64 criteria. Cycle also refuses if the complete assessment would exceed
+  Core's record byte limit. `productforge.admission criteria` previews the draft fields at the
+  exact pin without allocating a Work. The pinned [Team](config/registry.json) and [executor](config/executors.json) definitions own
+  bindings. The `spec` Manager is deterministic (`productforge.spec-method.v1`): the method
+  instantiates fixed nodes and `operation_fixed` assignments, without a model composition pane.
+  The interpreter excludes concurrent effects on the same Specs project with a project lock
+  and rechecks the exact admitted branch head after acquiring it; an intervening commit stops
+  the stale run. Reclaim an abandoned lock only after confirming the old execution is terminal,
+  no old provider pane is live or unknown, and the project checkout is clean with no merge in progress.
+- The composite feature executor can dispatch only when usage decisions allow every internal
+  executor. The Cycle EvalOfficer is gated separately and must be independent of the graph and of
+  every internal composite executor. Internal provider launches stay Operation-local (`launches.jsonl`).
+
+Outline receives accepted owner decisions. Feature nodes receive the full text of mapped accepted
+ADRs and the source questions/answers. An invalid declared Outline file list gets a corrective
+prompt. Outline and feature nodes returning `needs_human: true` must include a blocking question.
 
 ### Scoped execution contract (`scope`)
 
-Both `SpecOutlineWorkflow` (`focused`) and `SpecCycleWorkflow` (`focused` or `micro`) accept an
-optional `scope` object controlling exact edit and verification boundaries (leave `features: []` in
-`SpecCycleInput` whenever `scope` is supplied):
+In `constraints`, Outline uses `mode: "scoped"` with a `focused` scope. Cycle uses `mode: "scoped"`
+with `scope` (or a non-empty list of preselected `features` under legacy preparation), or
+`mode: "micro"` with a `micro` scope. Do not combine `scope` and a non-empty `features` list.
+An exact `scope` sets the edit and verification boundaries:
 
 ```json
 {
@@ -357,7 +394,7 @@ optional `scope` object controlling exact edit and verification boundaries (leav
   `spec/features/<fid>/index.md`, `spec/features/<fid>/requirements.md`, and
   `spec/features/<fid>/details/<name>.md` — 1-based `start` line, inclusive `end` line, `issue`
   text) derived from the pinned Markdown at `base_commit`. Cycle edits must be feature paths.
-  `SpecOutlineWorkflow` with `scope` requires at least one edit; it preserves unplanned
+  Outline with `scope` requires at least one edit; it preserves unplanned
   sections and files verbatim.
 - **`verify`:** `{fid: reason}` map. For cycles, `verify` includes the edited target feature(s)
   plus any read-only dependent features. Scoped cycle targets need a prior passing merged SHA
@@ -373,12 +410,14 @@ optional `scope` object controlling exact edit and verification boundaries (leav
   After `outline_approve` on a revised or scoped outline, build a new narrow cycle scope rather
   than assuming all features, except for the authorized full verification after migration.
 
-### SpecOutlineWorkflow
+### Outline method (`spec_outline` v1)
 
-1. `outline` writes/revises the §4 layout under the scoped execution contract, from the brief,
-   pinned source when supplied, and confirmed `outline_revise` directions. It reports each
-   directive's status.
-   - **Deterministic layout migration (`SpecOutlineInput.layout_migration: "layered"`):** apply
+One Work is one Outline round. Each segment runs `write` → `commit`; the first segment prepends
+`migrate` when applicable. The writer edits the §4 layout under the admitted scope, using the
+brief and confirmed `outline_revise` directions, and reports each directive's status.
+
+1. **Write and commit.**
+   - **Deterministic layout migration (`constraints.layout_migration: "layered"`):** apply
      the migration admission rules in §4 and the full-mode contract above. Before the writer
      pane starts, a deterministic activity runs `migrate_to_layered` (CLI:
      `python -m productforge.specs migrate-layered <specs-repo> <project>`) in the outline worktree
@@ -401,23 +440,34 @@ optional `scope` object controlling exact edit and verification boundaries (leav
      owner and related features (stating exceptions or deferring to the owner), then self-check
      L1–L4. Keep sentence-style guidance for new/revised text in legacy/split layouts. See
      `pf-spec-author` for the authoring procedure and Korean examples.
-2. `commit_spec` + `outline_check` (mechanical, no model review): verify the `layered`, `split`, or
-   `legacy` structure (§4), links, feature IDs, REQ bands, and single REQ ownership.
-   On check failure, the writer gets one corrective write with the failures and the check runs
-   again; a second failure ends the workflow returning the failures for `blacksmith` to report
-   (default; owner may change).
-3. Marks applied `outline_revise` directions `applied`, regenerates `STATUS.md`, commits and ends;
-   `blacksmith` wakes.
+2. **Evaluation:** the deterministic `productforge.outline-check` v1 EvalOfficer checks the
+   exact committed outline without a model review. `outline-check` requires the mechanical check
+   (§4) to pass. `directions-applied` credits each confirmed direction unless the writer explicitly
+   reports one of its directives unapplied; omitted reports do not count against it.
+3. **Disposition:** a blocking question → `return_to_director` (`needs_human`) without the mechanical
+   check. Non-blocking questions do not interrupt the round. Outline requires
+   `continuation_policy.max_segments: 2`: only a mechanical failure triggers the corrective segment,
+   with the exact check failures and unchanged scope. A second mechanical failure returns
+   `check_failed`. After a passing check the status is `outlined`; the Work is `complete` if both
+   criteria are met and otherwise returns to the Director without another correction. Technical
+   or unresolved effect stops can yield `failed`.
+4. **Post-step:** write all returned questions, mark the non-declined confirmed `outline_revise`
+   directions applied only after a passing check, regenerate `STATUS.md`, commit records and
+   send the Outline round notice. The result carries status, final commit, mechanical failures,
+   question IDs, unapplied directions and proposals (plus migration evidence when applicable).
 
-### SpecCycleWorkflow
+### Cycle method (`spec_cycle` v1)
 
-One workflow per cycle on `<project>`:
+One segment is one cycle. The fixed graph is `prepare` → one `feature.<fid>` per selected feature
+→ `merge` (all-join) → `snapshot`. With no selected feature, `prepare` leads directly to `merge`.
+The 64-node bound includes the three mechanical nodes; Admission reserves room for every mapped
+feature unless exact `scope.verify` bounds the graph.
 
-1. **Prepare:** pin the clean project base, approval revision, owner records and optional source.
+1. **Prepare:** derive selection from the pinned project head, current approval and owner records
+   before instantiating the graph; the `prepare` node materializes the selected worktrees.
    The carry source is the last project cycle with `integrated.verdict != "skipped"`, regardless of
-   outline approval. For scoped follow-ups blacksmith incorporates only selected findings into
-   the plan's `issue` text; raw findings do not become worker assignments. Report exclusions
-   without adding a ledger. Budget and progress remain approval-local.
+   outline approval. For scoped follow-ups the Director puts only selected findings into the
+   scope's `issue` text. Report exclusions without adding a ledger.
 2. **Separate Detail and verification scopes (index order):**
    - **Scoped Detail:** edit only targets in `scope.edits`, under the scoped execution contract.
    - **Full-mode Detail:** if no cycle has completed Detail, include all features; otherwise
@@ -426,7 +476,7 @@ One workflow per cycle on `<project>`:
      answers), AC/Verify gaps (secondary), and every feature when an `adjust` is queued (or only
      the named `features` when `features: [<named features>]` is passed for layer separation).
      Empty scope means no Detail pane; there is no Detail on the integration branch.
-   - **Verify:** in a scoped run use exactly `scope.verify`. For other features, reuse passing
+   - **Verify:** with an exact `scope`, use exactly `scope.verify`. For other features, reuse passing
      merged evidence across approvals only if the REQ band and hash basis still match. If shared
      text changed, the plan must identify impacted features; verify reuse against the prior shared
      text and unchanged feature text (covering all files of the feature directory in `layered`),
@@ -436,45 +486,50 @@ One workflow per cycle on `<project>`:
      is not reusable in a scoped or source-pinned run. In full mode,
      reuse remains approval-local and requires the same REQ band; verify the union of Detail,
      changed features, carried findings and features without a valid pass.
-3. **Feature children:** launch a `SpecFeatureWorkflow` per in-scope feature with
-   `max_parallel` default and cap **4** (lower for single-feature / `micro`); independent of
-   provider slots (§8).
-   Activities create each child's Specs task branch/worktree serially (`wt/<project>/<fid>-c<n>`);
-   provider panes use per-node working folders instead.
-4. **Selective merge (`merge`):** in index order, merge only each passing child's exact
+3. **Composite features:** each assigned feature node invokes one internal `SpecFeatureWorkflow`
+   through the composite handler. The interpreter admits no more than **4** concurrent branches
+   (independent of provider slots, §8). Activities create task worktrees serially; provider panes
+   use per-node working folders. A completed child with a domain non-pass (e.g. a question or
+   scope violation) supplies evidence rather than failing the graph, so passing siblings can merge.
+4. **Selective merge and snapshot:** in index order, merge only each passing child's exact
    `verified_commit`, never its ref. If the branch tip differs, record `conflict` and refuse.
    Failed/conflicted, out-of-scope, question-blocked and outline-proposal drafts are kept, not
    merged; cycle records name their branches (worktree paths derive from them). Serialize returned
    questions before gating. Mark `adjust` applied only if every recipient Detail reports
    `applied` or `not_needed` with reasons and every recipient passes and merges. Record partial
-   results and leave the direction `queued`.
-5. **Integrated review (`integrated_review`):** for scoped runs (`focused`/`micro`),
-   run **one** integrated model review **only** when the run is **review-ready scope-eligible**
-   (all required in-scope features have valid passes in current state and no blocking/outline stop);
-   otherwise skip integrated review so the scoped result stays draft and stops. When run, review
+   results and leave the direction `queued`. Snapshot the merged commit and its exact `spec/` digest.
+5. **Integrated review:** the independent Opus EvalOfficer runs outside the graph. For an exact
+   `scope` (`focused`/`micro`), run it once only if all required features have current passes and
+   no blocking question, outline stop, high issue or unapplied supplied adjustment remains.
+   Otherwise skip the review and record its criterion `not_run`. When run, review
    the merged `spec/` digest against pinned approval `D-<n>`, its outline commit/digest and exact
    brief, direction and ADR blobs. Check intent (`## 설계 선택` included) and cross-feature
    conflicts; tag each finding `detail|outline` and give feature/REQ. No Outline pane transcripts or
    summaries are inputs.
-6. **Readiness gate (`readiness_gate`):** applies §6 to the exact `spec/` snapshot, even when
-   integrated review is skipped.
-7. **Continuation decision (deterministic):**
-   - `converged`: all in-scope and required features have valid passes in current state, integrated
-     review and gate passed at the same `spec/` digest, all supplied adjustments applied, and no
-     outline or question stop.
-   - `stop` (with reason): (a) `outline`-level integrated finding or outline proposal →
-     `OUTLINE_REVIEW`; (b) open blocking question → `INTERVIEW`; (c) non-review-ready scoped run →
-     stays draft and stops; (d) **no progress** (no newly passed feature and no reduction in open
-     findings compared with the last verified cycle in the current sequence) → `HALTED`; (e) **cycle
-     budget exhausted** (`3`; default; owner may change) → `HALTED`. The budget starts again after
-     convergence, with a new outline approval or at the first cycle attempting a queued `adjust` in
-     that sequence. A partial adjust stays queued; retrying it does not reset the budget. Record an
-     owner-approved extension as a queued `adjust`.
-   - `continue`: **legacy/full runs only** (never used for scoped runs, which are bounded within
-     one run); auto-continues on wake without asking or widening scope unless the owner has asked
-     to stop or park.
-8. **Cycle record & STATUS:** writes `cycles/C-<n>.md`, regenerates `STATUS.md`, commits outside
-   `spec/`, emits the cycle-end notice and ends; `blacksmith` wakes.
+6. **Readiness evaluation:** the deterministic gate applies §6 to the same snapshot even if
+   integrated review was skipped. Cycle admits `gate-no-blocking-question`, `gate-verify-acs`,
+   `gate-integrated-review`, `gate-structure` and `feature-<fid>-pass` for each reserved feature,
+   using the same feature set as the graph bound above. Project-wide blockers (including any
+   missing pass outside a scoped Work, open high-severity issues, unapplied supplied adjustments
+   and outline stops) keep `gate-structure` unmet. The review verdict is evidence for
+   `gate-integrated-review`, not authority to bypass the gate. If review did not run,
+   `productforge.readiness-gate.v1` is the independent evaluator of record.
+7. **Disposition (in order):** all criteria satisfied without an outline/question stop →
+   `complete` (`converged`); outline finding/proposal or blocking question → `return_to_director`
+   (`stop`, route by §3). Scoped and micro Cycle admit no continuation policy and stop after one
+   incomplete segment. In full Cycle, repeating the preceding segment's gap signature stops as
+   `no_progress` (a newly passing feature changes the gaps), and exhausting the segment budget
+   stops as `cycle_budget`. Otherwise record `RemainingWork` and continue with cycle n+1 inside
+   the same Work, without a Director wake or scope widening. Technical stops can yield `failed`.
+   The budget is three non-converged cycles per outline approval, counted across Works from the
+   pinned records since convergence or the first attempt at a newly queued `adjust`. Admission
+   caps full Cycle's `continuation_policy.max_segments` to that remaining budget and refuses any
+   Cycle when it is exhausted; follow the `HALTED` route for an owner direction. A partial adjust
+   stays queued and retrying it does not reset the budget.
+8. **Post-step:** every cycle commits `cycles/C-<n>.md`, applied adjustment records and `STATUS.md`
+   outside `spec/`, and sends the cycle-end notice. The terminal result carries the final cycle's
+   domain fields and record commit; earlier cycles remain in their committed records. The
+   Director wakes at Work completion, not between segments.
 
 ### SpecFeatureWorkflow and spec_feature
 
@@ -528,19 +583,18 @@ Never widen scope on failure.
   change nothing. Trusted Activities check the folder, reject out-of-scope changes or extra files
   as `scope_violation`, and copy back and commit only the writer's feature tree/file.
 
-### Pinned target source
+### Pinned target source in retained evidence
 
-Outline and Cycle accept optional `source = {repo, commit, paths}`: absolute repository path,
-40-hex commit and non-empty repo-relative roots present at that commit. Invalid pins fail
-non-retryably. Outline and the integrated reviewer read the admitted paths from a clean detached snapshot (read-only
-by contract); feature workspaces receive only the allowed regular files from Git blobs at that
-commit, never symlinks. Treat `source/` as read-only.
-Select at most 30 files (default; owner may change) under the pin, prioritizing paths cited by the
-base feature, evidence in carried findings, then recent map entries. Accepted `sources` refresh
-map recency; a different repository or commit ignores the old map. `evidence_requests` are recorded for
-the next Outline and never add files to the current workspace. Reject a staged or retained workspace
-if its source file membership differs from the admitted set. Without `source` there is no source
-prompt section.
+Historical runs may carry `source = {repo, commit, paths}`: a repository path, exact 40-hex commit
+and non-empty repo-relative roots at that commit. This is not an input to new SPEC Work drafts.
+In source-pinned evidence the Outline and integrated reviewer read the allowed paths from a clean
+read-only detached snapshot; feature workspaces used only allowed regular Git blobs, never
+symlinks. Treat retained `source/` as read-only.
+The retained selection is bounded to 30 files by default, prioritizing base feature citations,
+carried findings, then recent map entries. Accepted `sources` refresh map recency only for the
+same repository and commit. `evidence_requests` do not add files to the current workspace.
+Reject a retained workspace with different membership from the pinned set. With no source pin
+there is no source prompt section.
 
 The feature pass `basis` treats the selected repo-relative paths as a set **after** applying the cap.
 It serializes them in sorted order and versions the hash input (`evidence-set-v1`); the record still
@@ -557,10 +611,9 @@ existing cycle records are never rewritten.
 
 ### BUILD (`WorkRunWorkflow`)
 
-BUILD uses the [Core work 2 execution model](../../Core/docs/EXECUTION_MODEL.md). The
-Director translates the confirmed request into a content-only WorkSpec draft; it does not write
-assignments, graph data or control records. Single-task changes still use the `build` Team, not an
-Officer. `productforge-build` supplies the Director procedure.
+The Director translates the confirmed request into a content-only WorkSpec draft; it does not
+write assignments, graph data or control records. Single-task changes still use the `build` Team,
+not an Officer. `productforge-build` supplies the Director procedure.
 
 1. **Admission:** verify the draft names `team/build`, contains one exact approved Specs PR
    head (§7) and one target base commit still on the prepared integration branch, and maps each
@@ -610,17 +663,7 @@ Officer. `productforge-build` supplies the Director procedure.
    bounded graph into Core `GraphSpec`, nodes, edges and assignments, and validates the method
    and OperationKit graph before execution. One corrective prompt is allowed; a still invalid
    graph returns to the Director without task execution.
-4. **Interpreter:** OperationKit schedules dependency-ready nodes in stable order within the
-   [Team registry](config/registry.json) cap; registered Activities run the effectful steps. Usage
-   policy and provider classifications are owned by [`usage_policy.py`](src/productforge/usage_policy.py).
-   The Workflow records observations and waits on Temporal timers for resets or reroutes a
-   not-yet-started assignment within the same admitted role in model-guide order, recording a new
-   assignment generation and its evidence. Unknown usage or a detected provider-limit error is
-   not availability: the Manager, graph nodes and evaluator wait and re-observe with backoff
-   from 5 to 30 minutes, up to 6 hours per decision point, then return work to the Director
-   with the reason if still blocked by usage. Definite activity failures can take failure edges;
-   an unknown effect outcome stays unresolved and is not permission to repeat the effect.
-5. **Evaluation and continuation:** after each segment closes, code runs the command Verifies
+4. **Evaluation and continuation:** after each segment closes, code runs the command Verifies
    for all admitted criteria on the current integration head. Each check and command Verify runs
    in the target worktree with plain `bash -c`, resolving tools from the environment the Worker
    inherits from the account's interactive shell (see [`productforge-runtime`](.agents/skills/productforge-runtime/SKILL.md)).
@@ -635,17 +678,25 @@ Officer. `productforge-build` supplies the Director procedure.
    returns work to the Director; technical stops can yield `failed`. Return the integration head,
    recorded segment count, assessment reference, questions and summary. The Director routes returned questions into
    the Specs records (§4), not into another affected run with the same missing decision.
-6. **Records:** ProductForge keeps `draft.json`, `workspec.json` and `receipt.json` under
-   `work/<work_id>/r<revision>/` in its State. Core-validated WorkRun revisions, GraphSegments,
-   graph definitions and assignments, GraphCheckpoints, RunEvaluations, CompletionAssessments
-   and RemainingWork are immutable under `work/<work_id>/records/<Type>/`. Effectful graph
-   Activities bind ExecutionIntents and ExecutionReceipts; observed usage and immutable evidence
-   artifacts are Work-local. A completed WorkRun pins the accepted integration head by artifact
-   reference. The collector verifies the terminal records and retains the Temporal result at
-   `work/<work_id>/r<revision>/results/temporal.json` without replacing a retained result.
-   If a verified Temporal execution fails before creating a WorkRun, collection reports the
-   failure summary without claiming verified WorkRun evidence. For returned questions, collection
-   reports the matching Q IDs from the project checkout, if known.
+
+### Shared Work records and collection
+
+ProductForge keeps `draft.json`, `workspec.json` and the Operation-local admission `receipt.json`
+under `work/<work_id>/r<revision>/` in its State. Core-validated WorkRun revisions, GraphSegments,
+graph definitions and assignments, GraphCheckpoints, RunEvaluations, CompletionAssessments and
+RemainingWork are immutable under `work/<work_id>/records/<Type>/`. The evaluation pins the exact
+WorkSpec, checkpoint and evidence; the assessment judges all admitted criteria as `satisfied`,
+`unmet` or `not_run`. The continuation signature uses the criteria revision and unmet/not-run
+criterion IDs, not changes in wording. ExecutionIntents and ExecutionReceipts journal effectful
+steps, including Cycle's child launches; usage and evidence artifacts are Work-local. A completed
+WorkRun pins the accepted integration head by artifact reference.
+
+The collector verifies terminal records and retains the result at
+`work/<work_id>/r<revision>/results/temporal.json` without replacing an existing result. If a
+verified Temporal execution fails before creating a WorkRun, collection reports the failure
+without claiming verified WorkRun evidence. For returned questions, it reports matching Q IDs
+from the project checkout if known. SPEC also commits its domain records in Specs (§4); these
+neither replace Core records nor grant approval.
 
 ## 6. Spec readiness gate
 
@@ -667,10 +718,10 @@ files fail closed):
   - Persistent branch `<project>` from `main`; feature task branches `wt/<project>/<fid>-c<n>`,
     worktrees under `Tmp/worktrees/Vaults/Specs/`. Workflow Activities create, commit and merge
     feature worktrees. Task branches/worktrees referenced by cycle records stay.
-  - A **draft PR** from `<project>` to `main` opens at the first Outline; `blacksmith` pushes
-    `<project>` and updates it after every completed Outline round and cycle. Mark it ready only
-    on convergence (§6), at the pushed head with no newer queued `adjust`; return it to draft
-    before starting another revision.
+  - A **draft PR** from `<project>` to `main` opens at the first Outline. Publish every completed
+    round and cycle at the terminal Work boundary; if a Work ran several cycles, publish their
+    committed history together in cycle order. Mark the PR ready only on convergence (§6), at the
+    pushed head with no newer queued `adjust`; return it to draft before another revision.
   - Outline approval is a direction record (§4), not GitHub approval. Only the owner's human
     account approves and merges specification and implementation PRs. A Specs approval is for
     the exact reviewed commit, subject to ruleset, CODEOWNERS and dismissal of stale reviews;
@@ -700,10 +751,12 @@ files fail closed):
 - **Provider slots:** Outline, feature nodes, integrated review and BUILD provider panes take a
   host-local per-harness lease (`productforge.provider_slots`) before launch, using `max_panes`
   from the executor registry. Reconcile leases by deterministic pane name; a live pane counts
-  until cleanup. Slot waiting heartbeats and costs no review. BUILD also gates on usage (§5).
-- **Activity limits:** Spec provider Activities allow 3h start-to-close, a 35s heartbeat timeout
-  and up to 5 attempts, backing off from 30s to 10min (default; owner may change). BUILD effects
-  allow 3h schedule-to-close, a 45s heartbeat timeout and up to 3 attempts with backoff.
+  until cleanup. Slot waiting heartbeats and costs no review. Work usage gating is in §5.
+- **Activity limits:** feature child provider Activities and the integrated spec review allow 3h
+  start-to-close, a 35s heartbeat timeout and up to 5 attempts, backing off from 30s to 10min
+  (default; owner may change). The interpreter's default limits apply to BUILD effects and the
+  Outline writer, migration and commit nodes: 3h schedule-to-close, a 45s heartbeat timeout and
+  up to 3 attempts with backoff.
   Mechanical checks rerun idempotently on retry. After heartbeat loss, a pane Activity retry
   first adopts the surviving pane or its existing valid result.
   Deterministic input errors are not retried; an unreconciled effect may still stop the run.
@@ -720,8 +773,9 @@ for wake and unavoidable-restart reconciliation.
 Mode rules, readiness gates, approval rules, graph shapes, Director SOUL and Director authority
 boundaries change only on explicit owner decision. Proposed skill and SOUL changes stay small,
 apply across projects and omit project details. The `dialogue` role, `pf-dialogue` skill and
-Dialogue pane, and `SpecRoundWorkflow`, `SpecMacroReviewWorkflow` and `SpecChangeWorkflow` are
-retired for new runs. Historical records remain as described in §4.
+Dialogue pane are retired, as are `SpecRoundWorkflow`, `SpecMacroReviewWorkflow`,
+`SpecChangeWorkflow`, `SpecOutlineWorkflow`, `SpecCycleWorkflow` and `BuildSegmentWorkflow`.
+Historical records remain as described in §4.
 
 ## 10. Notices
 
@@ -751,8 +805,8 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
 
 ## 11. State, effects, recovery and context preservation
 
-- `States/Operations/productforge/` holds run records and node workspaces under `runs/`, BUILD
-  records under `work/` (§5), notice routes/outbox, leases in `provider-slots/` and atomic evidence maps in
+- `States/Operations/productforge/` holds provider and child run workspaces under `runs/`,
+  admitted Work records under `work/` (§5), notice routes/outbox, leases in `provider-slots/` and evidence maps in
   `source-maps/<project>/<fid>.json`. The reconstructable source snapshot is
   `Tmp/worktrees/pf-source/<project>-<sha12>/`; reuse only a clean detached worktree at the pinned
   commit in the same repository.

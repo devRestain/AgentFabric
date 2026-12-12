@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
 from datetime import timedelta
 import json
 from pathlib import Path
@@ -17,36 +16,22 @@ from temporalio.client import WorkflowExecutionStatus
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from productforge import admission, branch_locks, build_activities, build_method, config, registry, schemas, usage_policy, work_records
+from productforge import admission, branch_locks, build_activities, build_method, config, registry, schemas, usage_policy, work_methods, work_records
 from productforge.acceptance import load_spec_files, parse_acceptance, requirement_sections
 from productforge.evaluation import run_segment_evaluation
 from productforge.git_ops import is_ancestor
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, make_pane_name, run_interactive_node
-from productforge.models import OPERATION_ID, RunTaskReviewInput, RunWorkerTaskInput, WorkRunInput
+from productforge.models import OPERATION_ID, ComposeGraphInput, RunTaskReviewInput, RunWorkerTaskInput, WorkRunInput
 from productforge.source_pin import _git
+from productforge.work_method import DEFINITE_FAILURE, PROVIDER_LIMIT
 
 _NODE = "build_graph_v1"
-DEFINITE_FAILURE = "BuildInputFailure"
-PROVIDER_LIMIT = "BuildProviderLimit"
 
 
 def _build_error(error: Exception) -> ApplicationError:
     if isinstance(error, ProviderLimitError):
         return ApplicationError("Provider reported a usage limit", type=PROVIDER_LIMIT, non_retryable=True)
     return ApplicationError(str(error), type=DEFINITE_FAILURE, non_retryable=True)
-
-
-@dataclass
-class ComposeGraphInput:
-    work_id: str
-    work_spec_revision: int
-    work_run_id: str
-    segment_index: int
-    usage: usage_policy.UsageEvidence
-    remaining_work: dict | None = None
-    findings: list[dict] = field(default_factory=list)
-    usage_index: int | None = None  # Caller can number additional observations independently of segments.
-    integration_head: str | None = None
 
 
 def _stage_criteria(params: ComposeGraphInput, spec: dict, contract: core.AdoptedCore) -> list[str]:
@@ -266,13 +251,28 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     spec, receipt = admitted["workspec"], admitted["receipt"]
     resolution = receipt["resolution"]
     reg = registry.load_registry(op_root=base / "Operations/ProductForge")
-    if admission.team_snapshot(reg)[1] != resolution["team_digest"]:
+    team = spec["target_name"]
+    if admission.team_snapshot(reg, team)[1] != resolution["team_digest"]:
         raise ValueError("Admitted Team digest differs from the current registry")
-    definition = registry.resolve_team(spec["target_name"], build_method.CAPABILITIES, registry=reg)
+    ref = spec.get("method_contract_ref")
+    definition = registry.resolve_team(team, work_methods.SPEC_CAPABILITIES if team == "spec" else build_method.CAPABILITIES,
+                                       method_id=ref["method_id"] if ref else None, registry=reg)
+    if ref is not None and (ref["owner_operation_id"] != OPERATION_ID or
+                            ref["method_version"] != core.semver(definition["method"]["method_version"])):
+        raise ValueError("Admitted method pin differs from the current Team registry")
     contract = work_records.load_core(base)
     pins = work_records.live_pins(contract)
     if any(spec[key] != value for key, value in pins.items()):
         raise ValueError("Admitted WorkSpec pins differ from the live Core contract")
+    if team == "spec":
+        if definition != resolution["definition"]:
+            raise ValueError("Admitted SPEC profiles differ from the current Team definition")
+        pin = resolution["input_pins"]["specs"]["ref"]
+        return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
+                "project": resolution["project"], "target": resolution["target"], "reroute_order": [],
+                "target_base": pin.removeprefix("Specs@").lower(), "receipt_digest": core.core_digest(receipt),
+                "admitted_at": receipt["admitted_at"], "context": {"pin": pin, "method_inputs": resolution["method_inputs"],
+                                                                   "specs_repo": resolution["specs_repo"]}}
     # Rank ties in guide order, not in executor-id or registry order. Removing an
     # unavailable candidate from this ranking is equivalent to selecting again
     # over the remaining allowed candidates (BUILD tasks declare no traits).
@@ -363,17 +363,38 @@ def _integrator_panes(holder: dict) -> list[str]:
     return sorted(names)
 
 
-async def _reclaim_blocker(holder: dict) -> str | None:
+def _spec_panes(holder: dict, workflow_id: str) -> list[str]:
+    directory = config.work_dir(holder["work_id"]) / "records/ExecutionIntent"
+    workflow_ids = {workflow_id}
+    for path in directory.glob("*.json"):
+        intent = admission._read(path)
+        if intent["fencing_token"] == holder["fence"]:
+            # Composite children use the effect ID as their Workflow ID.
+            workflow_ids.add(intent["effect_id"])
+    names = set()
+    for wf in workflow_ids:
+        # Prompts precede pane launch, even if no launch log or result survived.
+        for path in config.prompts_dir(wf).glob("*.md"):
+            match = re.fullmatch(r"(outline|outline-fix|integrated_review|detail|find_fix|feature_review|fix)_r([1-9][0-9]*)\.md", path.name)
+            if match:
+                node, round_num = match.groups()
+                names.add(make_pane_name(wf, node, int(round_num)))
+    return sorted(names)
+
+
+async def _reclaim_blocker(holder: dict, *, spec_workflow_id: str | None = None) -> str | None:
     hc = HcClient()
+    label = "SPEC provider" if spec_workflow_id is not None else "Integrator"
     try:
-        panes = await asyncio.to_thread(_integrator_panes, holder)
+        panes = (await asyncio.to_thread(_spec_panes, holder, spec_workflow_id) if spec_workflow_id is not None
+                 else await asyncio.to_thread(_integrator_panes, holder))
         async with asyncio.timeout(10):
             for pane in panes:
                 info = await hc.get(pane)
                 if info is not None and info.get("state") != "finished":
-                    return f"Integrator pane {pane} is live or its state is unknown"
+                    return f"{label} pane {pane} is live or its state is unknown"
     except (RuntimeError, ValueError, OSError, KeyError, TimeoutError) as error:
-        return f"Could not verify integrator panes: {error}"
+        return f"Could not verify {label.lower()} panes: {error}"
     return None
 
 
@@ -400,7 +421,9 @@ async def work_branch_lock(params: dict) -> bool:
             return False
         observed_status = status.name
     stale = {"contender": contender, "workflow_id": workflow_id, "temporal_run_id": run_id, "status": observed_status}
-    blocked = await _reclaim_blocker(held) if contender["kind"] == "lock" else None
+    blocked = None
+    if contender["kind"] == "lock":
+        blocked = await _reclaim_blocker(held, spec_workflow_id=workflow_id if target["kind"] == "specs" else None)
     return await asyncio.to_thread(branch_locks.change, target, owner, stale=stale, blocked=blocked) is None
 
 
@@ -408,6 +431,12 @@ async def work_branch_lock(params: dict) -> bool:
 async def work_integration_head(params: dict) -> str:
     target, pinned = params["target"], params["target_base"]
     try:
+        if target["kind"] == "specs":
+            def spec_head() -> str:
+                head = admission.assert_spec_head(target, pinned)
+                branch_locks._require_clean(Path(target["integration_worktree"]))
+                return head
+            return await asyncio.to_thread(spec_head)
         head = await build_activities.assert_integration(target)
         if not await is_ancestor(target["integration_worktree"], pinned, head):
             raise ValueError("Admitted target base is no longer on the integration branch")

@@ -1,8 +1,9 @@
-"""Validate and compile ProductForge's bounded Manager build method v1."""
+"""ProductForge's bounded Manager build method v1: compile and interpret BUILD graphs."""
 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import asdict
 from itertools import combinations
 from pathlib import Path, PurePosixPath
 import re
@@ -11,6 +12,8 @@ from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
 
 from productforge import admission, config, registry, schemas, work_records as records
+from productforge.models import ComposeGraphInput
+from productforge.work_method import DirectorStop, Disposition, Evaluation, NodeHandler, TechnicalStop, effect_id
 
 _START = "pf.start"
 _JOIN = "pf.join"
@@ -309,3 +312,178 @@ def write_tasks(compiled: dict, directory: Path) -> None:
         if digest != core.prefixed(name):
             raise ValueError("compiled task digest does not match task data")
         records.publish_json(directory / "tasks" / f"{name}.json", data)
+
+
+_STAGE = {"implement": ("worker", 1), "review": ("task_review", 2), "integrate": ("integrate", 3),
+          "check": ("checks", 4)}
+
+
+def _build_state(segment):
+    if not segment.data:
+        segment.data.update(
+            implement_nodes=[row for row in segment.nodes.values() if row.get("handler_id") == "productforge.implement"],
+            reviewed={edge["target_node_id"]: edge["source_node_id"] for edge in segment.edges
+                      if segment.nodes[edge["target_node_id"]].get("handler_id") == "productforge.review"
+                      and edge["condition"] == "success"},
+            implementations={}, reviews={}, approved={},
+        )
+    return segment.data
+
+
+def _dependencies(segment, node_id: str, approved: dict) -> dict[str, str]:
+    ancestors: set[str] = set()
+    todo = [node_id]
+    while todo:
+        target = todo.pop()
+        for edge in segment.edges:
+            src = edge["source_node_id"]
+            if edge["target_node_id"] == target and "max_traversals" not in edge and src not in ancestors:
+                ancestors.add(src)
+                todo.append(src)
+    return {row["implementation"]["branch"]: row["implementation"]["branch_head"]
+            for nid, row in approved.items() if nid in ancestors}
+
+
+def _inputs(segment, nid: str, assignment: dict | None, eid: str) -> dict:
+    state, run, node = _build_state(segment), segment.run, segment.nodes[nid]
+    handler = node["handler_id"].removeprefix("productforge.")
+    inputs = dict(work_id=run.params.work_id, work_spec_revision=run.params.work_spec_revision, segment=run.segment,
+                  project=run.admitted["project"], target=run.admitted["target"], context=run.admitted["context"],
+                  node=node, assignment=assignment, effect_id=eid, base_commit=segment.base, integration_head=run.head)
+    if assignment:
+        inputs["executor_ref"] = run.definition["executor_refs"][assignment["executor_id"]]
+    if handler == "implement":
+        inputs.update(dependencies=_dependencies(segment, nid, state["approved"]), rework=state["implementations"].get(nid),
+                      rework_findings=state["reviews"].get(nid, {}).get("findings", []))
+    elif handler == "review":
+        iid = state["reviewed"][nid]
+        inputs.update(reviewed_node=segment.nodes[iid], implementation=state["implementations"][iid])
+    elif handler == "integrate":
+        if len(state["approved"]) != len(state["implement_nodes"]):
+            raise TechnicalStop("Integration barrier has unreviewed implementations")
+        # A known partial merge may be followed by a graph retry using the new exact head.
+        inputs.update(approved=list(state["approved"].values()), base_commit=run.head, lock_owner=run.lock_owner)
+    elif handler == "check":
+        inputs["implement_nodes"] = state["implement_nodes"]
+    return inputs
+
+
+def _success(handler: str, result: dict) -> bool:
+    if result.get("needs_spec") or result.get("failed"):
+        return False
+    if handler == "implement":
+        return not (result["scope_violations"] or result["commit_violations"])
+    if handler == "review":
+        return result["verdict"] == "pass"
+    if handler == "integrate":
+        return result["integrate_ok"]
+    return result["checks_passed"]
+
+
+async def _settled(segment, nid: str, eid: str, result: dict, success: bool) -> None:
+    state, run = _build_state(segment), segment.run
+    handler = segment.nodes[nid]["handler_id"].removeprefix("productforge.")
+    if handler == "implement" and success:
+        state["implementations"][nid] = result
+    elif handler == "review":
+        iid = state["reviewed"][nid]
+        state["reviews"][iid] = result
+        if success:
+            state["approved"][iid] = {"implementation": state["implementations"][iid], "review": result}
+    elif handler == "integrate":
+        run.head = result.get("integration_head", "")
+    elif handler == "check":
+        run.checks = result.get("checks", [])
+    findings = result.get("findings", [])
+    if findings:
+        run.findings.extend(findings)
+    needs_spec = result.get("needs_spec", False)
+    if needs_spec:
+        run.questions.extend(result["questions"])
+        if not isinstance(segment.stop, TechnicalStop):
+            segment.stop = DirectorStop(result["summary"])
+    elif handler == "integrate" and result.get("cleanup_blocked"):
+        segment.stop = TechnicalStop("Integration cleanup blocked; the branch lock is retained")
+    node, step = _STAGE[handler]
+    await run.notice(node, key=f"{node}:{eid}", step=step, steps=5, task=nid,
+                     status="needs_spec" if needs_spec else "pass" if success else "fail",
+                     summary=result.get("summary", ""), tasks_done=len(state["implementations"]),
+                     tasks_total=len(state["implement_nodes"]), findings=len(findings),
+                     checks_passed=sum(row["exit_code"] == 0 for row in run.checks),
+                     checks_total=len(run.checks), conflicts=result.get("integrate_conflicts", 0))
+
+
+def _uncertain_integration(segment) -> None:
+    segment.run.head = ""  # earlier merges in this invocation may have completed
+
+
+def _handler(name: str) -> NodeHandler:
+    return NodeHandler("execute_work_node", _inputs, lambda row: _success(name, row), _settled,
+                       _uncertain_integration if name == "integrate" else None)
+
+
+class BuildMethod:
+    handlers = {f"productforge.{name}": _handler(name) for name in _STAGE}
+
+    async def instantiate(self, run) -> dict:
+        run.require_profile_budget()
+        executor, gate = run.definition["manager_executor_id"], run.usage_gate()
+        usage = await run.gate_fixed(executor, gate, all_candidates=True)
+        inputs = asdict(ComposeGraphInput(run.params.work_id, run.params.work_spec_revision, run.run_id, run.segment,
+                                         usage, run.remaining, run.findings, run.usage_index, run.head))
+        eid = effect_id(f"{run.run_id}.s{run.segment}.compose")
+        effect = await run.start_effect("compose_graph", inputs, eid, profile=True)
+        result, _, _ = await run.resume_limited(effect, "compose_graph", inputs, eid, gate, executor,
+                                                lambda row: row["outcome"] == "composed", refresh_candidates=True)
+        if result is None or result.get("failed"):
+            raise TechnicalStop("Manager composition did not settle")
+        if result["outcome"] != "composed":
+            run.questions.extend(result.get("questions", []))
+            raise DirectorStop(result["summary"])
+        if result["resolved_definition"] != run.definition:
+            raise DirectorStop("승인된 팀 정의와 일치하지 않는 그래프를 반환합니다.")
+        return result
+
+    async def evaluate(self, run, segment, checkpoint: dict) -> Evaluation:
+        run.require_profile_budget()
+        executor, gate = run.definition["evaluator_executor_id"], run.usage_gate()
+        await run.gate_fixed(executor, gate)
+        admitted = run.spec["acceptance_criteria"]
+        ids = [row["criterion_id"] for row in admitted]
+        context = run.admitted["context"]
+        criteria = [context["criteria"][cid] for cid in ids]
+        graph_id = segment.graph_id
+        eid = effect_id(f"{graph_id}.eval")
+        params = dict(effect_id=eid, project=run.admitted["project"], target=run.admitted["target"],
+                      work_id=run.params.work_id, integration_head=run.head, initial_head=run.initial_head,
+                      checkpoint_digest=checkpoint["checkpoint_digest"], graph_state=checkpoint["state"],
+                      graph_evidence=segment.evidence, criteria=criteria, admitted_criteria=admitted,
+                      previously_satisfied=[], segment=run.segment, evaluator_role=run.definition["evaluator_role"],
+                      evaluator_role_digest=run.definition["evaluator_role_digest"],
+                      executor_ref=run.definition["executor_refs"][executor], requirement_sections=context["requirements"],
+                      spec_sha=context["pin"].removeprefix("Specs@"))
+        effect = await run.start_effect("evaluate", params, eid, graph_id=graph_id, profile=True)
+        outcome, _, ref = await run.resume_limited(effect, "evaluate", params, eid, gate, executor, lambda _: True,
+                                                  graph_id=graph_id)
+        if outcome is None or outcome.get("failed"):
+            raise TechnicalStop("EvalOfficer did not settle")
+        judgments = {row["ac"].lower(): row for row in outcome["judgments"]}
+        if sorted(judgments) != sorted(ids) or len(judgments) != len(outcome["judgments"]):
+            raise TechnicalStop("Evaluation did not judge exactly the admitted criteria")
+        terms = {"met": "satisfied", "unmet": "unmet", "not_run": "not_run"}
+        return Evaluation(eid, executor, {cid: terms[row["status"]] for cid, row in judgments.items()},
+                          [ref, *outcome["evidence_references"]], outcome["summary"], outcome,
+                          director_stop=bool(run.questions or (outcome.get("needs_spec") and outcome.get("questions"))))
+
+    async def post_step(self, run, segment, checkpoint: dict, evaluation: Evaluation, disposition: Disposition) -> None:
+        outcome, outcomes = evaluation.domain, evaluation.outcomes
+        run.findings.extend(outcome["findings"])
+        run.questions.extend(outcome.get("questions", []) if outcome.get("needs_spec") else [])
+        await run.notice("eval", step=5, steps=5, status="needs_spec" if run.questions else
+                         ("pass" if all(value == "satisfied" for value in outcomes.values()) else "fail"),
+                         summary=evaluation.summary, ac_met=sum(o == "satisfied" for o in outcomes.values()), ac_total=len(outcomes))
+        if not run.questions and run.assessment["completion_state"] == "complete" and checkpoint["state"] != "completed":
+            raise DirectorStop("인수 기준은 충족했지만 빌드 그래프의 실행 조건을 충족하지 못했습니다.")
+
+    def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
+        return {row["ac"].lower(): row["reason"] for row in evaluation.domain["judgments"] if row["status"] != "met"}

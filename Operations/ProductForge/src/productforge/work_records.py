@@ -152,6 +152,26 @@ def completion_assessment(pins: dict, spec: dict, *, criterion_outcomes: list[di
                    completion_state="complete" if complete else "incomplete", criterion_outcomes=criterion_outcomes, **fields)
 
 
+def require_cycle_assessment_capacity(contract: core.AdoptedCore, criteria: list[dict], revision: int, segments: int) -> None:
+    """Refuse a Cycle whose all-satisfied assessment could exceed the Core byte limit."""
+    # Reserve the full identifier lengths and size_bytes width allowed by Core;
+    # each criterion repeats one citation to the compact per-segment proof.
+    ident = "x" * 96
+    proof = artifact_reference(ident, "r1", b"")
+    proof["size_bytes"] = 4294967295
+    spec = {"work_id": ident, "work_spec_revision": revision, "spec_digest": proof["content_digest"],
+            "acceptance_criteria": criteria}
+    rows = [{"criterion_id": row["criterion_id"], "outcome": "satisfied", "evaluation_ids": [ident],
+             "evidence_references": [proof]} for row in criteria]
+    record = completion_assessment(live_pins(contract), spec, criterion_outcomes=rows, work_run_id=ident,
+                                   graph_run_ids=[ident] * segments, assessment_id=ident, assessor_id=ident,
+                                   assessed_at="2000-01-01T00:00:00.000000+00:00")
+    limit = min(contract.schema("CompletionAssessment")["x-agentfabric-contract"]["max_bytes"],
+                contract.limits["max_state_record_bytes"])
+    if len(canonical(record)) > limit:
+        raise ValueError(f"Cycle criteria cannot fit a CompletionAssessment within the Core {limit}-byte limit")
+
+
 def remaining_work(pins: dict, assessment: dict, *, remaining_work_id: str, summaries: dict[str, str]) -> dict:
     signature = {"criteria_revision": assessment["criteria_revision"]}
     for outcome in ("unmet", "not_run"):

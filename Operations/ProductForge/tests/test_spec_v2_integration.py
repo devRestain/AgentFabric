@@ -5,27 +5,30 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
+from operationkit import core
 from temporalio import activity
-from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError
 from temporalio.worker import Replayer, Worker
 
 import productforge.config as pf_config
-from productforge import gate, modes, source_pin, specs
+from productforge import admission, gate, modes, source_pin, specs, work_activities
 from productforge import spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
-from productforge.models import MigrateLayoutInput, NotifyInput, SpecCycleInput, SpecOutlineInput
+from productforge.models import MigrateLayoutInput, NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
-from productforge.spec_feature_graph import IntegratedReviewActivityInput, PrepareCycleInput
-from productforge.spec_v2_workflows import SpecCycleWorkflow, SpecOutlineWorkflow
+from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput
+from productforge.work_workflow import WorkRunWorkflow
 from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
     PARENT_ACTIVITIES, StubFeatureWorkflow, StubFeatures, commit, direction, git, legacy_cycle, project, put,
     temporal_env,
 )
+from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 DRAFT_PR = {"state": "open", "draft": True, "approved": False}
@@ -42,6 +45,9 @@ class FakeProviders:
         self.omit_contracts = False
         self.outline_bad_file = False
         self.outline_question = False
+        self.nonblocking_question = False
+        self.omit_directive_report = False
+        self.declined_directives: set[str] = set()
         self.integrated_outline_finding = False
         self.wrong_digest_echo = False
         self.sources: dict = {}
@@ -130,28 +136,35 @@ class FakeProviders:
             put(cwd, prefix + "contracts.md", "# 공통 규칙\n\n## 공유 계약\n오류 형식을 통일합니다.\n")
         if self.outline_hook is not None:
             self.outline_hook(cwd, node, prompt)
-        files = [str(path.relative_to(cwd)) for path in (cwd / prefix).rglob("*.md")]
+        plan = re.search(r"^## Scoped Edit Plan[^\n]*\n```json\n(.*?)\n```", prompt, re.M | re.S)
+        files = ([f"demo/{edit['path']}" for edit in json.loads(plan[1])["edits"]] if plan else
+                 [str(path.relative_to(cwd)) for path in (cwd / prefix).rglob("*.md")])
         directives = re.findall(r"^- (D-\d+/D\d+):", prompt, re.MULTILINE)
         return {
             "summary": "개요를 정리했습니다.",
             "files": [prefix + "features/ghost.md"] if self.outline_bad_file and turn == 1 else files,
             "needs_human": self.outline_question,
-            "questions": [{"requirement": "none", "text": "대상 사용자는 누구인가요?", "blocking": True}]
-                         if self.outline_question else [],
-            "directives_applied": [{"directive": item, "applied": True, "note": "반영함"} for item in directives],
+            "questions": [{"requirement": "none", "text": "대상 사용자는 누구인가요?", "blocking": self.outline_question}]
+                         if self.outline_question or self.nonblocking_question else [],
+            "directives_applied": [{"directive": item, "applied": item not in self.declined_directives, "note": "판정"}
+                                   for item in directives if not self.omit_directive_report],
             "proposals": [], "sources": self.sources,
         }
 
 
 class ParentHarness:
-    def __init__(self, env, repo: Path, queue: str, providers: FakeProviders) -> None:
+    def __init__(self, env, repo: Path, queue: str, providers: FakeProviders, *, root: Path, primary: Path) -> None:
         self.env = env
-        self.repo = repo
-        self.project = repo / "demo"
+        self.root = root
+        self.checkout = self.repo = repo
+        self.primary = primary
         self.queue = queue
+        self.project = repo / "demo"
         self.providers = providers
         self.child = StubFeatures()
         self.notices: list[tuple[NotifyInput, str]] = []
+        self.usage_checks: list[dict] = []
+        self.work_id = ""
 
     @activity.defn(name="notify")
     async def notice(self, params: NotifyInput) -> dict[str, str]:
@@ -164,29 +177,60 @@ class ParentHarness:
         self.notices.append((params, text))
         return {"outcome": "delivered"}
 
+    @activity.defn(name="observe_usage")
+    async def usage(self, refs: dict) -> dict:
+        self.usage_checks.append(refs)
+        if "-outline-" in activity.info().workflow_id:
+            assert refs == {"antigravity.neon.xhigh": "antigravity:neon:xhigh"}
+        return {"decisions": {key: {"kind": "allow"} for key in refs}}
+
     def worker(self) -> Worker:
         return Worker(
-            self.env.client, task_queue=self.queue, workflows=[SpecOutlineWorkflow, SpecCycleWorkflow, StubFeatureWorkflow],
-            activities=[*PARENT_ACTIVITIES, activities.migrate_outline_layout_activity, activities.outline_activity,
+            self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
+            activities=[*PARENT_ACTIVITIES, activities.prepare_spec_cycle_activity,
+                        activities.migrate_outline_layout_activity, activities.outline_activity,
                         activities.outline_check_activity, activities.commit_v2_spec_activity,
-                        activities.integrated_review_activity, self.child.run, self.notice],
+                        activities.integrated_review_activity, self.child.run, self.notice, self.usage,
+                        work_activities.load_work_admission, work_activities.work_branch_lock,
+                        work_activities.work_integration_head, work_activities.write_work_state,
+                        work_activities.write_work_usage],
         )
+
+    async def execute(self, method: str, number: int, constraints: dict, max_segments: int) -> dict:
+        specs_link = self.root / "Vaults/Specs"
+        specs_link.unlink(missing_ok=True)
+        specs_link.symlink_to(self.primary if self.repo == self.checkout else self.repo, target_is_directory=True)
+        head = git(self.repo, "rev-parse", "HEAD")
+        # Distinct fixture repositories share one Temporal namespace and child ID space.
+        serial = int(core.core_digest(self.queue).split(":")[1][:10], 16) + number
+        work_id = f"pf.demo.b{serial}" if method == "spec_cycle" else None
+        draft = {
+            "objective": "Refine the specification.", "target_kind": "team", "target_name": "spec",
+            "method_contract_ref": {"owner_operation_id": "productforge", "method_id": method, "method_version": 1},
+            "input_references": [{"kind": "specs", "ref": f"Specs@{head}"}],
+            "constraints": json.dumps(constraints),
+        }
+        fields = admission.spec_criteria(draft, "demo", root=self.root)
+        admitted = admission.admit({**draft, **fields, "continuation_policy": {"max_segments": max_segments}},
+                                   "demo", work_id=work_id, root=self.root)
+        self.work_id = admitted["work_id"]
+        result = await self.env.client.execute_workflow(
+            WorkRunWorkflow.run, WorkRunInput(self.work_id, admitted["revision"]),
+            id=f"{self.queue}-{method.removeprefix('spec_')}-{number}", task_queue=self.queue,
+        )
+        assert git(self.repo, "status", "--porcelain") == ""
+        return result
 
     async def outline(self, number: int = 1, **kwargs) -> dict:
-        result = await self.env.client.execute_workflow(
-            SpecOutlineWorkflow.run, SpecOutlineInput("demo", str(self.repo), number, **kwargs),
-            id=f"{self.queue}-outline-{number}", task_queue=self.queue,
-        )
-        assert git(self.repo, "status", "--porcelain") == ""
-        return result
+        return await self.execute("spec_outline", number,
+                                  {"round": number, "mode": "scoped" if kwargs.get("scope") else "full", **kwargs}, 2)
 
-    async def cycle(self, number: int = 1, approval: str = "D-2", **kwargs) -> dict:
-        result = await self.env.client.execute_workflow(
-            SpecCycleWorkflow.run, SpecCycleInput("demo", str(self.repo), str(self.repo), number, approval, **kwargs),
-            id=f"{self.queue}-cycle-{number}", task_queue=self.queue,
-        )
-        assert git(self.repo, "status", "--porcelain") == ""
-        return result
+    async def cycle(self, number: int = 1, approval: str = "D-2") -> dict:
+        return await self.execute("spec_cycle", number, {"cycle": number, "mode": "full", "outline_approval": approval}, 3)
+
+    def records(self, kind: str) -> list[dict]:
+        directory = pf_config.work_dir(self.work_id, self.root) / "records" / kind
+        return [json.loads(path.read_bytes()) for path in sorted(directory.glob("*.json"))]
 
     def mode(self) -> str:
         return modes.derive_mode(self.repo, "demo", spec_pr=DRAFT_PR)["mode"]
@@ -195,21 +239,40 @@ class ParentHarness:
 @pytest_asyncio.fixture(loop_scope="module")
 async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, caplog):
     providers = FakeProviders(fake_hc_cls)
+    for name in ("config", "souls", "worker-skills"):
+        shutil.copytree(pf_config.operation_root() / name, tmp_path / "Operations/ProductForge" / name)
+    copy_core(tmp_path)
+    (tmp_path / "Vaults").mkdir()
+    checkout = tmp_path / "Tmp/worktrees/Vaults/Specs/demo"
+    checkout.parent.mkdir(parents=True)
+    resolve_target = admission._spec_target
+
+    def spec_target(repo, project, root, pin):
+        if repo == tmp_path / "Specs":
+            return resolve_target(repo, project, root, pin)
+        # The legacy layout fixtures already have their project branch checked out.
+        target = dict(kind="specs", repo=str(repo), integration_worktree=str(repo), integration_branch=project,
+                      task_branch_prefix=f"wt/{project}/", worktree_root=str(repo.parent))
+        admission.assert_spec_head(target, pin)
+        return target
+
+    monkeypatch.setattr(admission, "_spec_target", spec_target)
     # State (run dirs, results) must land in tmp_path too, or stale results from an earlier run are adopted.
     monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(activities, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(activities, "run_interactive_node", providers.run)
     repo = tmp_path / "Specs"
     repo.mkdir()
-    git(repo, "init", "-b", "demo")
+    git(repo, "init", "-b", "main")
     git(repo, "config", "user.name", "Test Author")
     git(repo, "config", "user.email", "test@example.invalid")
     git(repo, "config", "commit.gpgsign", "false")
     put(repo, "demo/brief.md", "# 목표\n\n## 사용자 원문\n로그인이 필요해요.\n\n## 합의된 요약\n로그인\n\n"
         "## 범위 밖\n결제\n\n## 열린 질문\n없음\n\n## 대화 재개 지점\n개요 전\n")
     commit(repo, "demo/brief.md")
+    git(repo, "worktree", "add", "-b", "demo", str(checkout))
     caplog.set_level(logging.WARNING, logger="productforge.notice_templates")
-    yield ParentHarness(temporal_env, repo, request.node.name, providers)
+    yield ParentHarness(temporal_env, checkout, request.node.name, providers, root=tmp_path, primary=repo)
     assert not [r for phase in ("setup", "call") for r in caplog.get_records(phase)
                 if r.name == "productforge.notice_templates"]
 
@@ -225,10 +288,29 @@ async def test_new_outline_prompts_for_layered_layout_and_fixes_mechanical_failu
     assert specs.outline_check(harness.project) == []
     assert specs.shared_contracts(harness.project)["layout"] == "layered"
     assert "layout_migration" not in result
+    assert result["outcome"] == "complete" and result["segments"] == 2
+    assert result["commit"] == result["integration_head"] == git(harness.repo, "rev-parse", "HEAD")
+    assert len(harness.usage_checks) == 2
+    assert {row["selection_authority"] for row in harness.records("GraphAssignment")} == {"operation_fixed"}
+    assert [row["trigger_kind"] for row in harness.records("GraphSegment")] == ["initial", "remaining_work"]
+    first_check, final_check = harness.records("RunEvaluation")
+    assert first_check["evaluator_id"] == final_check["evaluator_id"] == "productforge.outline-check.v1"
+    assert first_check["failed_criterion_ids"] == ["outline-check"]
+    assert final_check["passed_criterion_ids"] == ["directions-applied", "outline-check"]
+    assert {row["outcome"] for row in harness.records("ExecutionReceipt")} == {"succeeded"}
+    assert {row["effect_id"] for row in harness.records("ExecutionReceipt")} == {
+        row["effect_id"] for row in harness.records("ExecutionIntent")}
     assert harness.mode() == "OUTLINE_REVIEW"
     assert "`OUTLINE_REVIEW`" in (harness.project / "STATUS.md").read_text()
     calls = harness.providers.calls
     assert [c["node"] for c in calls] == ["outline", "outline-fix"]
+    assert [(n.node, n.phase, n.status) for n, _ in harness.notices] == [
+        ("outline", "start", "running"), ("outline", "end", "running"),
+        ("outline_check", "start", "running"), ("outline_check", "end", "check_failed"),
+        ("outline", "start", "running"), ("outline", "end", "running"),
+        ("outline_check", "start", "running"), ("outline_check", "end", "pass"),
+        ("outline_done", "end", "outlined"),
+    ]
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
@@ -265,7 +347,81 @@ async def test_new_outline_prompts_for_layered_layout_and_fixes_mechanical_failu
     assert "D-1/D1: 사용자 지시 반영" in calls[0]["prompt"]
     assert specs.parse_directions(harness.project)[0]["status"] == "applied"
     history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
-    await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)
+    scheduled = [event.activity_task_scheduled_event_attributes for event in history.events
+                 if event.HasField("activity_task_scheduled_event_attributes")]
+    effects = [entry for entry in scheduled if entry.activity_type.name in {"v2_outline", "v2_commit_spec"}]
+    assert len(effects) == 4
+    assert all((effect.schedule_to_close_timeout.ToSeconds(), effect.heartbeat_timeout.ToSeconds(),
+                effect.retry_policy.maximum_attempts) == (10800, 45, 3) for effect in effects)
+    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+
+
+async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(harness, tmp_path):
+    root = tmp_path / "scoped"
+    root.mkdir()
+    harness.repo = project(root, ["auth"], legacy=True)
+    harness.project = harness.repo / "demo"
+    before = (harness.project / "spec/index.md").read_text()
+    direction(harness.repo, "D-3", "outline_revise", "confirmed")
+    head = git(harness.repo, "rev-parse", "HEAD")
+    # The failed outline is valid as an edit to line 1, but its new links are broken.
+    missing = [f"absent-spec-file-with-long-name-{n:02}.md" for n in range(16)]
+
+    def edit_title(cwd, node, _prompt):
+        title = ("# 개요 " + " ".join(f"[누락]({name})" for name in missing)) if node == "outline" else "# 확인된 개요"
+        put(cwd, "demo/spec/index.md", title + "\n" + before.split("\n", 1)[1])
+
+    harness.providers.outline_hook = edit_title
+    scope = {"mode": "focused", "base_commit": head,
+             "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "제목 수정"}],
+             "verify": {"auth": "제목 검증"}}
+    async with harness.worker():
+        result = await harness.outline(scope=scope)
+    assert result["status"] == "outlined"
+    summary = next(g["summary"] for g in harness.records("RemainingWork")[0]["gaps"] if g["criterion_id"] == "outline-check")
+    assert len(summary) == 512 and missing[-1] not in summary
+    assert all(name in harness.providers.calls[-1]["prompt"] for name in missing)
+    assert git(harness.repo, "log", "--reverse", "--format=%s", f"{head}..HEAD").splitlines() == [
+        "spec(demo): outline r1", "spec(demo): outline-fix r1", "spec(demo): outline-records 1"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_outline_directions_default_to_applied_unless_explicitly_declined(harness, explicit):
+    direction(harness.repo, "D-1", "outline_revise", "confirmed")
+    direction(harness.repo, "D-2", "outline_revise", "confirmed")
+    harness.providers.omit_directive_report = not explicit
+    harness.providers.declined_directives = {"D-1/D1"}
+    async with harness.worker():
+        result = await harness.outline()
+    assert (result["status"], result["outcome"], result["segments"]) == (
+        "outlined", "return_to_director" if explicit else "complete", 1,
+    )
+    assert result["failures"] == []
+    assert result["unapplied_directions"] == (["D-1"] if explicit else [])
+    assert [row["status"] for row in specs.parse_directions(harness.project)] == [
+        "confirmed" if explicit else "applied", "applied",
+    ]
+    [evaluated] = harness.records("RunEvaluation")
+    assert evaluated["failed_criterion_ids"] == (["directions-applied"] if explicit else [])
+    assert harness.records("RemainingWork") == []
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+async def test_only_blocking_outline_question_stops_round(harness, blocking):
+    direction(harness.repo, "D-1", "outline_revise", "confirmed")
+    harness.providers.outline_question = blocking
+    harness.providers.nonblocking_question = not blocking
+    async with harness.worker():
+        result = await harness.outline()
+    assert (result["status"], result["outcome"], result["segments"]) == (
+        ("needs_human", "return_to_director", 1) if blocking else ("outlined", "complete", 1)
+    )
+    assert result["question_ids"] == ["Q-1"] and result["questions"][0]["blocking"] is blocking
+    assert specs.parse_questions(harness.project)[0]["blocking"] is blocking
+    assert specs.parse_directions(harness.project)[0]["status"] == ("confirmed" if blocking else "applied")
+    assert harness.records("RemainingWork") == []
+    assert any(n.node == "outline_check" for n, _ in harness.notices) is not blocking
+    assert all(n.node != "workflow" for n, _ in harness.notices)
 
 
 async def test_legacy_outline_prompt_preserves_existing_ac_verify_and_shows_evidence_requests(harness, tmp_path):
@@ -310,9 +466,7 @@ async def test_outline_source_pin_creates_snapshot_and_populates_evidence_map(ha
     sha = commit(harness.repo, "target/handler.py")
     source = {"repo": str(harness.repo), "commit": sha, "paths": ["target"]}
     harness.providers.sources = {"auth": ["target/handler.py", "demo/brief.md", "../untrusted"], "ghost": ["target/handler.py"]}
-    async with harness.worker():
-        result = await harness.outline(source=source)
-    assert result["status"] == "outlined"
+    await activities.run_outline(OutlineActivityInput(harness.queue, "demo", str(harness.repo), source=source))
     prompt = harness.providers.calls[0]["prompt"]
     assert "Target source (pinned)" in prompt and sha in prompt
     path = source_pin.snapshot_path(source, project="demo", root=tmp_path)
@@ -322,18 +476,17 @@ async def test_outline_source_pin_creates_snapshot_and_populates_evidence_map(ha
 
 
 async def test_outline_source_invalid_before_provider(harness):
-    async with harness.worker():
-        with pytest.raises(WorkflowFailureError) as error:
-            await harness.outline(source={"repo": str(harness.repo), "commit": "0" * 40, "paths": ["demo"]})
-    assert error.value.cause.cause.non_retryable
-    assert harness.providers.calls == []
+    with pytest.raises(ApplicationError, match="source.commit") as error:
+        await activities.run_outline(OutlineActivityInput(harness.queue, "demo", str(harness.repo),
+                                     source={"repo": str(harness.repo), "commit": "0" * 40, "paths": ["demo"]}))
+    assert error.value.non_retryable and harness.providers.calls == []
 
 
 async def test_outline_blocking_question_and_owner_adr_reach_next_outline(harness):
     harness.providers.outline_question = True
     async with harness.worker():
         first = await harness.outline()
-        assert first["questions"] == ["Q-1"] and harness.mode() == "INTERVIEW"
+        assert first["question_ids"] == ["Q-1"] and harness.mode() == "INTERVIEW"
         question = harness.project / "questions/Q-1.md"
         question.write_text(question.read_text().replace("status: open", "status: answered").replace("answer: null", "answer: 사용자입니다"))
         put(harness.repo, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 답변\ndecision: 사용자입니다\n"
@@ -487,7 +640,7 @@ async def test_layout_migration_commits_before_the_writer_and_drives_a_layered_c
         assert "contracts/index.md` and `ontology.md`" in flowed
         assert "Detail's job" not in prompt and "6–8k" not in prompt
         history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
-        await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)
+        await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
 
         direction(harness.repo, "D-4", "outline_approve", "confirmed")
         cycle = await harness.cycle(approval="D-4")
@@ -497,8 +650,9 @@ async def test_layout_migration_commits_before_the_writer_and_drives_a_layered_c
 
 
 @pytest.mark.parametrize("case,message", [
-    ("scope", "full Outline"), ("value", "must be '' or 'layered'"), ("layered", "already layered"),
-    ("new", "has none"), ("no_direction", "outline_revise direction"), ("bad_direction", "expected 'outline_revise'"),
+    ("scope", "full Outline"), ("value", "must be 'layered'"), ("layered", "existing legacy or split outline"),
+    ("new", "committed regular file"), ("no_direction", "confirmed unapplied outline_revise records"),
+    ("bad_direction", "confirmed unapplied outline_revise records"),
     ("dirty", "uncommitted changes"), ("broken", "outline check fails before migration"),
 ])
 async def test_layout_migration_refusals_change_nothing(harness, tmp_path, case, message):
@@ -527,14 +681,11 @@ async def test_layout_migration_refusals_change_nothing(harness, tmp_path, case,
         commit(harness.repo, "demo/spec/notes.md")
     head = git(harness.repo, "rev-parse", "HEAD")
     status = git(harness.repo, "status", "--porcelain")
-    async with harness.worker():
-        with pytest.raises(WorkflowFailureError) as error:
-            await harness.env.client.execute_workflow(
-                SpecOutlineWorkflow.run, SpecOutlineInput("demo", str(harness.repo), 1, **kwargs),
-                id=f"refuse-{case}", task_queue=harness.queue)
-    cause = error.value.cause
-    cause = getattr(cause, "cause", None) or cause
-    assert cause.non_retryable and message in str(cause), cause
+    with pytest.raises(ValueError, match=message):
+        if case in ("dirty", "broken"):
+            await activities.migrate_outline_layout(MigrateLayoutInput(harness.queue, "demo", str(harness.repo), ["D-3"]))
+        else:
+            await harness.outline(**kwargs)
     assert git(harness.repo, "rev-parse", "HEAD") == head
     assert git(harness.repo, "status", "--porcelain") == status
     assert harness.providers.calls == [] and harness.notices == []
@@ -549,11 +700,8 @@ async def test_unfinished_migration_keeps_its_instructions_until_the_overviews_a
         # A second migration is refused; the ordinary full Outline still carries the instructions.
         harness.providers.outline_question = False
         harness.providers.migration_index_only = True
-        with pytest.raises(WorkflowFailureError):
-            await harness.env.client.execute_workflow(
-                SpecOutlineWorkflow.run,
-                SpecOutlineInput("demo", str(harness.repo), 2, ["D-3"], layout_migration="layered"),
-                id="migrate-again", task_queue=harness.queue)
+        with pytest.raises(ValueError, match="existing legacy or split outline"):
+            await harness.outline(2, directions=["D-3"], layout_migration="layered")
         assert (await harness.outline(2, directions=["D-3"]))["status"] == "outlined"
         harness.providers.migration_index_only = False
         assert (await harness.outline(3))["status"] == "outlined"
@@ -692,7 +840,7 @@ async def test_outline_rejects_valid_flat_layout_transition(harness, tmp_path, l
     assert f"keeps the {layout} layout without layout_migration" in result["failures"][0]
     assert [call["node"] for call in harness.providers.calls] == ["outline", "outline-fix"]
     assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
-    await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)
+    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
 
 
 async def test_migration_round_fails_on_requirements_edit_and_recovers_from_baseline_copy(harness, tmp_path):
@@ -820,4 +968,4 @@ async def test_migration_preservation_survives_failed_and_blocked_rounds(
         assert any("spec/contracts/index.md: toml spec-graph blocks changed" in f for f in second["failures"])
         assert any("spec/contracts/errors.md: must not contain toml spec-graph" in f for f in second["failures"])
     assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
-    await Replayer(workflows=[SpecOutlineWorkflow]).replay_workflow(history)
+    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)

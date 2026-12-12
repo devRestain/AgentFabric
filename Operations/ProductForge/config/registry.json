@@ -8,6 +8,17 @@
       "max_parallel_branches": 4,
       "method": {"method_id": "build", "method_version": 1},
       "continuation": {"max_segments": 3, "max_repeated_gaps": 2}
+    },
+    "spec": {
+      "manager_role": "spec_method",
+      "candidate_roles": ["spec_draft_full", "spec_feature_loop"],
+      "evaluator_role": "spec_macro_review",
+      "max_parallel_branches": 4,
+      "methods": [
+        {"method_id": "spec_outline", "method_version": 1, "evaluator_role": "spec_outline_check"},
+        {"method_id": "spec_cycle", "method_version": 1, "fallback_evaluator_role": "spec_readiness_gate"}
+      ],
+      "continuation": {"max_segments": 3, "max_repeated_gaps": 1}
     }
   }
 }

@@ -1,4 +1,4 @@
-"""Start, inspect and collect an admitted ProductForge BUILD Work."""
+"""Start, inspect and collect an admitted ProductForge Work."""
 
 from __future__ import annotations
 
@@ -264,7 +264,7 @@ class _Work:
                 report["question_map_error"] = str(error)
         # Retain the verified result before any cleanup. Collect can resume an interrupted cleanup.
         self.publish_result(result, binding["temporal_run_id"])
-        if outcome == "complete":
+        if outcome == "complete" and spec["target_name"] == "build":
             try:
                 report["task_cleanup"] = self.cleanup_tasks(final, contract, resolution["target"], head)
             except (OSError, ValueError) as error:
@@ -277,8 +277,10 @@ class _Work:
 
     def print_result(self, result: dict, run_id: str, **report) -> None:
         keys = ("outcome", "segments", "integration_head", "assessment_ref", "summary", "questions")
+        outline = {key: result[key] for key in ("status", "commit", "failures", "question_ids", "proposals", "layout_migration")
+                   if key in result}
         print(json.dumps({"work_id": self.work_id, "revision": self.revision, "workflow_id": self.workflow_id,
-                          "run_id": run_id, **{key: result.get(key) for key in keys}, **report,
+                          "run_id": run_id, **{key: result.get(key) for key in keys}, **outline, **report,
                           "result_file": str(self.result_file)}, ensure_ascii=False))
 
     def question_map(self, resolution: dict, questions: list[dict]) -> list[dict]:
