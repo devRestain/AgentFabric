@@ -111,6 +111,8 @@ def create_worker(
 ) -> Worker:
     """Construct the configured ProductForge Temporal Worker."""
     feature_builder = spec_feature_graph or build_spec_feature_graph()
+    # Register the static child graph and give runtime-built Work segments
+    # LangGraph sandbox pass-through using the same plugin instance.
     plugin = LangGraphPlugin(graphs={SPEC_FEATURE_GRAPH_NAME: feature_builder})
     activities: list[Any] = [
         notify_activity,
@@ -166,10 +168,11 @@ async def main(argv: list[str] | None = None) -> None:
     )
     log = _configure_logging(log_path)
     log.info(
-        "Connecting to Temporal at %s namespace=%s task_queue=%s checkpointer=%s",
+        "Connecting to Temporal at %s namespace=%s task_queue=%s compile_rules=%s feature_checkpointer=%s",
         args.address,
         args.namespace,
         args.task_queue,
+        binding.compile_rules_version,
         binding.checkpointer,
     )
     client = await Client.connect(args.address, namespace=args.namespace)

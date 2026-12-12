@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=cebe4dd3900a57cce49e026b244f0d5a215c6b7f dirty=true updated=2026-12-11T19:12:40Z
+/checkpoint revision=a1844992f9f32d7ec064e54d3188a3fcc1255354 dirty=true updated=2026-12-12T05:08:51Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -197,6 +197,8 @@
 /evidence id=E_W3A_TESTS class=runtime result=pass source="tests/test_admission.py;tests/test_build_method.py;tests/test_work_activities.py;tests/test_work_records.py;tests/test_usage_policy.py;tests/test_registry.py;tests/test_work_workflow.py" observed="Pass the suite with fake panes and time-skipping Temporal covering admission refusals graph validation parallel and looped segments continuation return to the Director usage waits and reroutes and record schema validation"
 /evidence id=E_W3B_TESTS class=runtime result=pass source="tests/test_spec_admission.py;tests/test_spec_v2_workflows.py;tests/test_spec_v2_integration.py" observed="Pass the suite with fake panes and time-skipping Temporal running fixed Outline and Cycle Works with replay restart usage waits admission and collection and validate fourteen emitted Core records with seed check records"
 /accept id=CORE_PROFILE_GROWTH.WORK_RANGE state=pass action="Declare the work 2 range after both BUILD and spec paths emit Core work records" evidence=E_WORK_RANGE_CHECK
+/accept id=CORE_PROFILE_GROWTH.WORK3 state=pass action="Run BUILD and spec Work graphs as LangGraph StateGraphs compiled per segment through OperationKit graphrun and declare the work 3 range" evidence=E_WORK3_TESTS
+/evidence id=E_WORK3_TESTS class=runtime result=pass source="tests/test_work_workflow.py;tests/test_spec_v2_workflows.py" observed="Pass the suite and graphrun tests with time-skipping Temporal proving branch successors start before slower siblings cancellation drains children new histories replay and fourteen work 3 records validate"
 /evidence id=E_WORK_RANGE_CHECK class=static result=pass source=config/core-adoption.json observed="Pass seed check ProductForge with the work 2 range beside kernel and exops notify"
 /decision id=D_WORKSPEC_ADMISSION state=accepted action="Let the Director submit only WorkSpec drafts to deterministic Admission that pins the Specs approval target base and Team snapshot and let workflows accept only admitted work ids" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_BUILD_TEAM state=accepted action="Let the build Manager compose graph data under method build v1 choosing executors with the model guide and usage decisions and keep the Opus EvalOfficer outside the graph" source=https://github.com/devRestain/AgentFabric/issues/58
@@ -206,4 +208,5 @@
 /decision id=D_SPEC_WORK2_LATER state=accepted action="Port the spec workflows in a separate change and declare the work range only after both paths emit Core work records" source=user_request
 /decision id=D_SPEC_TEAM_FIXED state=accepted action="Run the spec Team with a deterministic Manager binding that fixes the Outline and Cycle graphs and one composite feature-loop executor per feature node with the Opus integrated review as EvalOfficer" source=user_request
 /decision id=D_SPEC_PUBLISH_TERMINAL state=accepted action="Publish recorded cycle commits to the draft Specs PR in order after the Work reaches a terminal state while per-cycle notices still go out from each segment" source=https://github.com/devRestain/AgentFabric/issues/58
+/decision id=D_LANGGRAPH_INTERPRETER state=accepted action="Replace the self-built Work scheduler with LangGraph StateGraphs compiled per segment through OperationKit graphrun on the Core work 3 series-parallel model while ProductForge keeps admission effects records and evaluation" source=https://github.com/devRestain/AgentFabric/issues/58
 /handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"

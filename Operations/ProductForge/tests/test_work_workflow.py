@@ -17,7 +17,9 @@ from operationkit import core, models as model_guide
 from operationkit.canonical import canonical
 from temporalio import activity
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import WorkflowHandle
+from temporalio.client import WorkflowFailureError, WorkflowHandle
+from temporalio.exceptions import CancelledError
+from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -34,6 +36,16 @@ from test_work_records import WORK_ID, copy_core
 
 QUESTION = {"requirement": "REQ-1", "text": "Which behavior should be kept?", "blocking": True}
 SUMMARY = "작업 결과를 확인했습니다."
+PARALLEL_STOPS = ("needs_spec_then_unknown", "needs_spec_then_technical")
+
+
+def work_worker(client, *, task_queue, activities, **options):
+    return Worker(client, task_queue=task_queue, workflows=[WorkRunWorkflow], activities=activities,
+                  plugins=[LangGraphPlugin(graphs={})], **options)
+
+
+async def replay(history):
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
@@ -53,6 +65,8 @@ class Scenario:
         self.active = 0
         self.max_active = 0
         self.parallel = asyncio.Event()
+        self.fast_review = asyncio.Event()
+        self.director_stop = asyncio.Event()
         self.usage_waits = Counter()
         self.resume_pane = None
         reg = registry.load_registry(op_root=example.op)
@@ -106,7 +120,9 @@ class Scenario:
     @activity.defn(name="compose_graph")
     async def compose(self, params: actions.ComposeGraphInput) -> dict:
         self.compositions.append(params)
-        count = 2 if self.case in ("parallel", "dependency") else 1
+        count = {"parallel": 2, "dependency": 2, "invalid_parallel": 3}.get(self.case, 1)
+        if self.case in PARALLEL_STOPS:
+            count = 2
         graph = graph_output(self.definition, count=count, sequential=self.case == "dependency")
         selected = (["ac-1-1", "ac-1-2"] if self.case in ("continue", "regression") and not params.remaining_work
                     else ["ac-1-1"])
@@ -121,6 +137,9 @@ class Scenario:
             graph["edges"].append({"source": "review1", "target": "task1", "condition": "failure", "max_traversals": 1})
         if self.case == "invalid":
             graph["nodes"][0]["task"]["scope"] = ["../forbidden"]
+        if self.case == "invalid_parallel":
+            graph["edges"].extend({"source": review, "target": "task3", "condition": "success"}
+                                  for review in ("review1", "review2"))
         directory = build_method.segment_dir(params.work_id, params.work_spec_revision, params.segment_index, self.example.root)
         answer = {"error": {"type": "usage_limit"}} if self.case == "manager_limit" and len(self.compositions) == 1 else graph
         hc = self.fake_pane(lambda *_: (directory / "compose/manager.json").write_bytes(canonical(answer)))
@@ -137,8 +156,22 @@ class Scenario:
         handler = p["node"]["handler_id"].split(".")[-1]
         self.calls[node] += 1
         call = self.calls[node]
+        if self.case in PARALLEL_STOPS and handler == "implement":
+            if node == "task1":
+                await asyncio.wait_for(self.parallel.wait(), timeout=8)
+            else:
+                self.parallel.set()
+                # The notice follows segment.halt(DirectorStop), so both effects
+                # are in flight and the Director stop is observed first.
+                await asyncio.wait_for(self.director_stop.wait(), timeout=8)
+                if self.case == "needs_spec_then_technical":
+                    # Definite failed receipt, but the handler cannot process these findings.
+                    return {"failed": True, "findings": 1}
+                raise RuntimeError("Cannot confirm whether the effect happened")
         if self.case == "unknown" and handler == "implement":
             raise RuntimeError("Cannot confirm whether the effect happened")
+        if self.case == "parallel" and node == "review1":
+            self.fast_review.set()
         if handler == "implement":
             self.active += 1
             self.max_active = max(self.max_active, self.active)
@@ -146,6 +179,10 @@ class Scenario:
                 if self.active == 2:
                     self.parallel.set()
                 await asyncio.wait_for(self.parallel.wait(), timeout=8)
+                if node == "task2":
+                    # Hold the slow sibling *until* the fast branch's review starts.
+                    # A flat superstep or a serial runner cannot complete this run.
+                    await asyncio.wait_for(self.fast_review.wait(), timeout=8)
 
         def answer(hc, *_):
             checkout = hc.launched[0][1]
@@ -165,7 +202,7 @@ class Scenario:
                 if self.case in ("pane_limit", "pane_limit_cap") and (call == 1 or self.case == "pane_limit_cap"):
                     path.write_bytes(canonical({"error": {"type": "rate_limit_error"}}))
                     return
-                if self.case == "needs_spec":
+                if self.case == "needs_spec" or (self.case in PARALLEL_STOPS and node == "task1"):
                     payload.update(needs_spec=True, questions=[QUESTION])
                 else:
                     source = checkout / task["scope"][0]
@@ -240,6 +277,8 @@ class Scenario:
     @activity.defn(name="notify")
     async def notify(self, notice: NotifyInput) -> dict:
         self.notices.append(notice)
+        if notice.task == "task1" and notice.status == "needs_spec":
+            self.director_stop.set()
         return {}
 
     @property
@@ -273,7 +312,7 @@ def prepare(example, case):
     git(example.specs, "update-ref", "refs/heads/main", merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
     example.gh = FakeGh(pin, merge)
-    if case in ("parallel", "dependency"):
+    if case in ("parallel", "dependency", "invalid_parallel", *PARALLEL_STOPS):
         example.draft.pop("constraints")
     if case in ("review_exhausted", "profile_budget", "continue", "regression", "repeat"):
         example.draft["continuation_policy"] = {
@@ -287,7 +326,9 @@ def prepare(example, case):
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("case,expected,segments", [
     ("single", "complete", 1), ("parallel", "complete", 1), ("dependency", "complete", 1), ("rework", "complete", 1),
-    ("needs_spec", "return_to_director", 1), ("invalid", "return_to_director", 0), ("continue", "complete", 2),
+    ("needs_spec", "return_to_director", 1), *((case, "failed", 1) for case in PARALLEL_STOPS),
+    ("invalid", "return_to_director", 0), ("continue", "complete", 2),
+    ("invalid_parallel", "return_to_director", 0), ("unregistered_handler", "failed", 0),
     ("repeat", "return_to_director", 2), ("wait", "complete", 1), ("reroute", "complete", 1), ("unknown", "failed", 1),
     ("review_exhausted", "return_to_director", 1), ("profile_budget", "return_to_director", 1),
     ("no_continuation", "return_to_director", 1), ("regression", "return_to_director", 2),
@@ -314,8 +355,12 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     scenario = Scenario(example, case, fake_hc_cls)
     workflow_id = f"pf-{WORK_ID}-r1-{case}"
     queue = f"test-work-{case}"
-    options = {"workflow_runner": UnsandboxedWorkflowRunner()} if case.endswith("restart") else {}
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=scenario.activities, **options):
+    if case == "unregistered_handler":
+        monkeypatch.delitem(build_method.BuildMethod.handlers, "productforge.implement")
+    options = {}
+    if case.endswith("restart") or case == "unregistered_handler":
+        options["workflow_runner"] = UnsandboxedWorkflowRunner()
+    async with work_worker(temporal_env.client, task_queue=queue, activities=scenario.activities, **options):
         handle = await temporal_env.client.start_workflow("WorkRunWorkflow", {"work_id": WORK_ID, "work_spec_revision": 1},
                                                           id=workflow_id, task_queue=queue)
         outcome = await asyncio.wait_for(handle.result(), timeout=25)
@@ -344,8 +389,19 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     assert all(row["content_digest"] == intents[eid]["content_digest"] for eid, row in receipts.items())
     assert len(written("GraphCheckpoint")) == segments
     for checkpoint in written("GraphCheckpoint"):
-        assert checkpoint["effect_state"] == ("unknown" if case == "unknown" else
+        assert checkpoint["effect_state"] == ("unknown" if case in ("unknown", "needs_spec_then_unknown") else
                                               "not_applicable" if case == "node_cap" else "reconciled")
+        drawing = json.loads((directory / "artifacts" / f"{checkpoint['run_id']}.mermaid.r1.json").read_bytes())
+        assert "graph TD;" in drawing["mermaid"]
+    if case == "node_cap":
+        [checkpoint] = written("GraphCheckpoint")
+        journal = json.loads((directory / "artifacts" / f"{checkpoint['run_id']}.progress.r1.json").read_bytes())
+        assert checkpoint["active_node_ids"] == ["task1"]
+        assert journal["progress"]["attempts"] == {} and journal["progress"]["steps"] == 0
+    if case == "invalid_parallel":
+        [manager] = scenario.panes
+        assert len(manager.sent) == 2 and "at most one prerequisite review" in manager.sent[-1]
+        assert not scenario.nodes and not scenario.evaluations
     if outcome["assessment_ref"]:
         assessment = json.loads((directory / outcome["assessment_ref"]).read_bytes())
         assert core.core_digest(assessment) == final["latest_assessment_digest"]
@@ -355,8 +411,8 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assert json.loads(result.read_bytes())["integration_head"] == outcome["integration_head"]
         launched_evaluators = sum(pane.prepared[0].role == "build_eval" for pane in scenario.panes if pane.prepared)
         assert launched_evaluators == segments + (case == "evaluator_limit")
-    if case in ("single", "pane_limit", "usage_recovers"):
-        await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+    if case in ("single", "parallel", "pane_limit", "usage_recovers"):
+        await replay(history)
     if case == "parallel":
         assert scenario.max_active == 2
         merge = next(row for row in scenario.nodes if row["node"]["node_id"] == "merge")
@@ -370,9 +426,20 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         if case == "rework":
             assert retry["rework_findings"][0]["text"] == "Repair the observed mismatch."
         assert any(row["outcome"] == "failed" for row in receipts.values())
-    if case == "needs_spec":
+    if case in ("needs_spec", *PARALLEL_STOPS):
         assert outcome["questions"] == [dict(QUESTION, raised_by="build_implement")]
         assert not scenario.evaluations and scenario.calls["merge"] == 0
+    if case in PARALLEL_STOPS:
+        uncertain = case == "needs_spec_then_unknown"
+        assert final["state"] == "failed"
+        assert scenario.calls == {"task1": 1, "task2": 3 if uncertain else 1}
+        [checkpoint] = written("GraphCheckpoint")
+        assert checkpoint["state"] == ("unknown" if uncertain else "failed")
+        [second] = {p["effect_id"] for p in scenario.nodes if p["node"]["node_id"] == "task2"}
+        assert receipts[second]["outcome"] == ("outcome_unknown" if uncertain else "failed")
+        assert final["unresolved_effect_ids"] == ([second] if uncertain else [])
+    if case == "unregistered_handler":
+        assert final["state"] == "failed" and not scenario.nodes and not scenario.evaluations
     if case in ("continue", "regression"):
         continuation = next(row for row in written("GraphSegment") if row["segment_index"] == 2)
         remaining = written("RemainingWork")[0]
@@ -458,6 +525,65 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     assert not list((config.work_root(example.root) / "branch-locks").glob("*.json"))
 
 
+@pytest.mark.asyncio(loop_scope="module")
+async def test_cancel_drains_started_build_implement(temporal_env, example, fake_hc_cls, monkeypatch):
+    prepare(example, "single")
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    scenario = Scenario(example, "single", fake_hc_cls)
+    base = git(example.checkout, "rev-parse", "HEAD")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    @activity.defn(name="execute_work_node")
+    async def execute(params: dict) -> dict:
+        if params["node"]["handler_id"] == "productforge.implement":
+            started.set()
+            await release.wait()
+        return await scenario.execute(params)
+
+    queue = "build-cancel"
+    activities = [execute if a == scenario.execute else a for a in scenario.activities]
+    async with work_worker(temporal_env.client, task_queue=queue, activities=activities):
+        handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1),
+                                                          id=queue, task_queue=queue)
+        try:
+            await asyncio.wait_for(started.wait(), timeout=8)
+            await handle.cancel()
+            # Let the workflow process cancellation while the Activity is still held.
+            async with asyncio.timeout(8):
+                while True:
+                    events = [e.event_type for e in (await handle.fetch_history()).events]
+                    if EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED in events:
+                        after_cancel = events.index(EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED) + 1
+                        if EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED in events[after_cancel:]:
+                            break
+                    await asyncio.sleep(0.02)
+            assert actions._latest_run(WORK_ID, example.root)["state"] == "running"
+        finally:
+            release.set()
+        with pytest.raises(WorkflowFailureError) as error:
+            await asyncio.wait_for(handle.result(), timeout=8)
+    assert isinstance(error.value.cause, CancelledError)
+    assert scenario.calls == {"task1": 1} and not scenario.evaluations
+    assert git(example.checkout, "rev-parse", "HEAD") == base
+    final = actions._latest_run(WORK_ID, example.root)
+    assert final["state"] == "cancelled" and not final["unresolved_effect_ids"]
+    directory = config.work_dir(WORK_ID, example.root) / "records"
+
+    def written(kind):
+        return [json.loads(path.read_bytes()) for path in (directory / kind).glob("*.json")]
+
+    [checkpoint] = written("GraphCheckpoint")
+    assert checkpoint["effect_state"] == "reconciled" and "task1" in checkpoint["completed_node_ids"]
+    eid = scenario.nodes[0]["effect_id"]
+    [intent] = [row for row in written("ExecutionIntent") if row["effect_id"] == eid]
+    [receipt] = [row for row in written("ExecutionReceipt") if row["effect_id"] == eid]
+    assert receipt["outcome"] == "succeeded" and receipt["content_digest"] == intent["content_digest"]
+    assert not list((config.work_root(example.root) / "branch-locks").glob("*.json"))
+    history = await handle.fetch_history()
+    assert not any(e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED for e in history.events)
+    await replay(history)
+
+
 def assert_wait_notices(scenario, work_id, reason, *, resumed=True):
     notices = [n for n in scenario.notices if n.node == "work_wait"]
     assert [(n.task, n.phase, n.status) for n in notices] == [(work_id, "start", reason)] + (
@@ -486,7 +612,7 @@ async def test_predecessor_waits_for_first_run_and_binds_new_head(temporal_env, 
 
     queue = "after-work"
     activities = [observed if a == actions.work_predecessors else a for a in scenario.activities]
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+    async with work_worker(temporal_env.client, task_queue=queue, activities=activities):
         dependent = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(dependent_id, 1),
                                                               id="after-dependent", task_queue=queue)
         await asyncio.wait_for(awaiting.wait(), timeout=8)
@@ -505,7 +631,7 @@ async def test_predecessor_waits_for_first_run_and_binds_new_head(temporal_env, 
     record = json.loads(path.read_bytes())
     assert actions._latest_run(WORK_ID, example.root)["result_reference"] in record["input_references"]
     assert_wait_notices(scenario, dependent_id, "predecessor")
-    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(await dependent.fetch_history())
+    await replay(await dependent.fetch_history())
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -527,7 +653,7 @@ async def test_predecessor_poll_backoff_caps_at_thirty_minutes(temporal_env, exa
 
     queue = "after-backoff"
     activities = [observed if a == actions.work_predecessors else a for a in scenario.activities]
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+    async with work_worker(temporal_env.client, task_queue=queue, activities=activities):
         handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(dependent_id, 1),
                                                            id=queue, task_queue=queue)
         result = await asyncio.wait_for(handle.result(), timeout=25)
@@ -595,7 +721,7 @@ async def test_integrator_conflict_preserves_director_questions_or_relaunches(te
 
     queue = f"integrator-conflict-{case}"
     activities = [execute if a == scenario.execute else a for a in scenario.activities]
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+    async with work_worker(temporal_env.client, task_queue=queue, activities=activities):
         handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1),
                                                            id=queue, task_queue=queue)
         result = await asyncio.wait_for(handle.result(), timeout=25)
@@ -612,7 +738,7 @@ async def test_integrator_conflict_preserves_director_questions_or_relaunches(te
         history = await handle.fetch_history()
         assert any(e.timer_started_event_attributes.start_to_fire_timeout.ToSeconds() == 300
                    for e in history.events if e.event_type == EventType.EVENT_TYPE_TIMER_STARTED)
-        await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+        await replay(history)
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -658,7 +784,7 @@ async def test_integration_lock_waits_then_acquires(temporal_env, example, fake_
     replacements = {scenario.compose: compose, actions.work_branch_lock: lock_branch,
                     scenario.observe_usage: observe_usage}
     activities = [replacements.get(a, a) for a in scenario.activities]
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=activities):
+    async with work_worker(temporal_env.client, task_queue=queue, activities=activities):
         first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1),
                                                           id=f"{queue}-first", task_queue=queue)
         await asyncio.wait_for(running.wait(), timeout=8)
@@ -745,7 +871,7 @@ async def test_admission_failure_records_and_notifies(failure, temporal_env, exa
         unrelated = git(example.checkout, "commit-tree", tree, "-m", "Unrelated replacement")
         git(example.checkout, "update-ref", "HEAD", unrelated)
     queue = f"admission-{failure}"
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=scenario.activities):
+    async with work_worker(temporal_env.client, task_queue=queue, activities=scenario.activities):
         handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, WorkRunInput(WORK_ID, 1), id=queue, task_queue=queue)
         result = await asyncio.wait_for(handle.result(), timeout=25)
     assert result["outcome"] == "failed" and result["segments"] == 0 and not scenario.panes
@@ -819,7 +945,7 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
 
     scenario = Scenario(example, case, fake_hc_cls)
     handle = temporal_env.client.get_workflow_handle(workflow_id, run_id=run_id)
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=scenario.activities):
+    async with work_worker(temporal_env.client, task_queue=queue, activities=scenario.activities):
         expected = await asyncio.wait_for(original_result(handle), timeout=25)
     assert json.loads(await command("status"))["status"] == "COMPLETED"
     with pytest.raises(ValueError, match="already started"):

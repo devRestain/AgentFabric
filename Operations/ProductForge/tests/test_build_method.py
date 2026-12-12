@@ -44,17 +44,19 @@ def compile_and_validate(graph, method):
     compiled = build_method.compile_graph(graph, **method, work_run_id=RUN_ID, segment_index=1, contract=contract)
     spec, nodes, edges, assignments = (compiled[k] for k in ("graph_spec", "nodes", "edges", "assignments"))
     args = method["spec"], method["definition"], spec, nodes, edges, assignments, contract.limits
-    assert work.validate_graph(*args) == []
+    errors, plan = work.validate_graph_v3(*args)
+    assert not errors, errors
+    assert spec["engine_version"] == work.COMPILE_RULES_VERSION
     assert spec["graph_digest"] == work.graph_digest(spec, nodes, edges)
     assert sorted({row["selection_authority"] for row in assignments}) == ["bounded_manager", "operation_fixed"]
     assert not any(row["node_id"] == "check" for row in assignments)
-    return compiled, args
+    return compiled, plan
 
 
 def test_parallel_join_and_review_retry_compile(method, tmp_path):
     graph = graph_output(method["definition"], count=2)
     graph["edges"].append({"source": "review1", "target": "task1", "condition": "failure", "max_traversals": 2})
-    compiled, args = compile_and_validate(graph, method)
+    compiled, plan = compile_and_validate(graph, method)
     reversed_graph = dict(graph, nodes=graph["nodes"][::-1], edges=graph["edges"][::-1])
     assert compile_and_validate(reversed_graph, method)[0] == compiled
     build_method.write_tasks(compiled, tmp_path)
@@ -65,25 +67,11 @@ def test_parallel_join_and_review_retry_compile(method, tmp_path):
             assert sha256(data) == digest
             assert len(data) == reference["size_bytes"]
 
-    progress = work.start(*args)
-
-    def resolve(node, outcome="success"):
-        nonlocal progress
-        progress = work.advance(work.dispatch(progress, node), node, outcome)
-
-    resolve(compiled["graph_spec"]["start_node_id"])
-    assert set(progress.ready_node_ids) == {"task1", "task2"}
-    resolve("task1")
-    resolve("review1", "failure")
-    resolve("task1")
-    resolve("review1")
-    assert progress.ready_node_ids == ("task2",)
-    resolve("task2")
-    resolve("review2")
-    resolve(progress.ready_node_ids[0])  # internal all-join
-    resolve("merge")
-    resolve("check")
-    assert progress.status == "completed"
+    fork = plan["tree"]["forks"][plan["start"]]
+    assert [branch["nodes"] for branch in fork["branches"]] == [["task1", "review1"], ["task2", "review2"]]
+    assert fork["join"] == "pf.join"
+    repair, = [edge for edge in plan["nodes"]["review1"]["edges"] if edge["condition"] == "failure"]
+    assert (repair["target"], repair["max_traversals"]) == ("task1", 2)
 
 
 def test_review_has_one_attempt_and_method_explains_all_join(method):
@@ -96,7 +84,7 @@ def test_review_has_one_attempt_and_method_explains_all_join(method):
         schemas.validate_node_result("build_graph_v1", graph)
     text = build_method.rules_text(method["spec"], method["definition"])
     assert "max_attempts: 1" in text and "all parallel branches must converge" in text
-    assert "taken or can no longer be taken" in text
+    assert "each implement has at most one prerequisite review" in text.lower()
 
 
 def test_sequential_dependency_compiles_at_cap_one(method):
@@ -163,18 +151,15 @@ def test_model_select_checks_usage_not_ranking(method):
     ]
 
 
-def test_compile_reports_core_topology_errors(method):
+def test_compile_rejects_non_series_parallel_dependencies(method):
     graph = graph_output(method["definition"], count=3)
     graph["edges"].extend([
         {"source": "review1", "target": "task3", "condition": "success"},
         {"source": "review2", "target": "task3", "condition": "success"},
     ])
-    # The method allows either dependency separately, but Core does not allow
-    # a parallel reconvergence directly into a task.
-    assert build_method.validate_build_graph(graph, **method) == []
     with pytest.raises(build_method.BuildMethodError) as error:
         compile_and_validate(graph, method)
-    assert "task3: concurrently active incoming branches require an all-join" in error.value.errors
+    assert error.value.errors == ["task3: each implement has at most one prerequisite review (series-parallel)"]
 
 
 def test_schema_rejects_extra_fields_and_unbounded_back_edge(method):
