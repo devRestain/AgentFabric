@@ -353,8 +353,9 @@ class _Run:
                 if cap is not None and (type(cap) is not int or not 1 <= cap <= plan["cap"]):
                     raise ValueError("Segment cap exceeds the admitted parallel cap")
                 for node in segment["nodes"]:
-                    if node["node_kind"] == "human_gate" or (
-                            "handler_id" in node and node["handler_id"] not in self.method.handlers):
+                    if "handler_id" in node and node["handler_id"] not in self.method.handlers:
+                        raise _TechnicalStop(f"Unregistered handler {node['handler_id']!r}")
+                    if node["node_kind"] == "human_gate":
                         raise ValueError(f"Unsupported node handler for {node['node_id']}")
             except ValueError as error:
                 summary = ("빌드 그래프가 실행 검증을 통과하지 못했습니다." if not self.fixed_method
@@ -459,9 +460,14 @@ class _Segment:
         self.results: dict[str, dict] = {}
         self.started: set[str] = set()
         self.evidence: list[dict] = []
+        self.technical_stop: _TechnicalStop | None = None
         self.interpreter = graphrun.compile_segment(plan, self.run_node, cap=segment.get("cap"))
 
     def halt(self, reason: Exception | str) -> None:
+        # graphrun keeps the first stop for routing. A draining sibling's
+        # technical failure can still override a Director stop for WorkRun.
+        if isinstance(reason, _TechnicalStop):
+            self.technical_stop = reason
         self.interpreter.halt(reason)
 
     async def assignment(self, call: graphrun.NodeCall, gate: _UsageWait, can_start) -> dict | None:
@@ -500,6 +506,12 @@ class _Segment:
         return None
 
     async def run_node(self, call: graphrun.NodeCall) -> graphrun.NodeOutcome:
+        outcome = await self._run_node(call)
+        if isinstance(outcome.stop, _TechnicalStop):
+            self.halt(outcome.stop)
+        return outcome
+
+    async def _run_node(self, call: graphrun.NodeCall) -> graphrun.NodeOutcome:
         nid, run = call.node_id, self.run
         handler = run.method.handlers[call.handler_id]
         name = call.handler_id.removeprefix("productforge.")
@@ -591,7 +603,8 @@ class _Segment:
             result = await execution
         snapshot = result.to_record()
         has_unknown = bool(self.run.unresolved)
-        completed = result.stop is None and snapshot["status"] == "completed" and not snapshot["unrepaired_failed_node_ids"]
+        stop = self.technical_stop or result.stop
+        completed = stop is None and snapshot["status"] == "completed" and not snapshot["unrepaired_failed_node_ids"]
         state = "unknown" if has_unknown else "completed" if completed else "failed"
         journal = _artifact(f"{self.graph_id}.progress", "r1", {"progress": snapshot, "effects": self.evidence,
                                                                 "usage_references": self.run.usage_refs})
@@ -609,12 +622,12 @@ class _Segment:
         finally:
             if cancellation is not None:
                 raise cancellation
-        if isinstance(result.stop, Exception):
-            raise result.stop
-        # A string stop from a preflight interrupted by a sibling's graph
-        # failure is not a new domain stop; the method can evaluate that failure.
         if has_unknown:
             raise _TechnicalStop("GraphRun has unreconciled effects")
+        if isinstance(stop, Exception):
+            raise stop
+        # A string stop from a preflight interrupted by a sibling's graph
+        # failure is not a new domain stop; the method can evaluate that failure.
         return checkpoint
 
 
