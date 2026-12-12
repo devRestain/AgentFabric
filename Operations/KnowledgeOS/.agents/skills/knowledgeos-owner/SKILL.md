@@ -48,9 +48,8 @@ the `owner.json` path. The LaunchAgent plist records the interpreter that ran
 4. Before a live Runtime or State change, make a recoverable backup of
    `States/Operations/knowledgeos/` and the Runtime (the Core 0.21.1 live
    adoption did, `KNOWLEDGEOS_CORE_021_LIVE_ADOPTION`).
-5. Credentials (System One key file, the `kos-ops` Discord token, model
-   credentials) are the owner's: never read, print, copy or write them into
-   config, plist, Git or the Vault.
+5. Credentials (System One, Host Notify bot, models) are the owner's: never
+   read, print, copy or write them into config, plist, Git or the Vault.
 
 ## 1. Runtime venv — writes only `Runtimes/knowledgeos-runtime/.venv`
 
@@ -68,6 +67,10 @@ see the plan. It does not start the Owner or rewrite State. A moved Runtime
 `D_RUNTIME_PATH_CONVENTION_20261125`) is an owner-approved activation: new venv,
 updated `owner.json` paths, then steps 4 and 5 again, because generated
 distributions live under the Runtime and the plist embeds absolute paths.
+An SDK update changes the runtime binding. Before activation, confirm old Work
+and Action executions have finished under their original binding and agree on
+the disposition of pending previews. Do not repin records or rerun unknowns.
+The existing suite does not establish replay of old operating histories.
 
 ## 2. `owner.json`
 
@@ -95,11 +98,48 @@ default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
 | `hermes.binary` | Enables Hermes; `install profiles` refuses without it. Also `home` (absolute), `python`, `pythonpath`, `setup_timeout_seconds` (120), `turn_timeout_seconds` (1800), `command_timeout_seconds` (120) |
 | `C3.semantic` | `ollama_url` (loopback only) and `model`; blank disables semantic search |
 | `C7` | `scheduler_enabled` (true), `startup_delay_minutes` (3), `tick_seconds` (30) |
-| `C8` | `discord_channel` (numeric channel ID, optionally `:<thread ID>`); no default, so Discord notices are off until set |
+| `C8.notify_route_file` | Absolute path to the private notice route below; unset means no sends |
 | `C9` | `lemnosisland_socket` and `lemnosisland_credential_file` (both absolute paths; keep the private credential outside Git and the Vault); `lemnosisland_timeout_seconds` (default 5). Leave both paths unset until the planned LemnosIsland receiver is available. |
 | `system_one.api_key_file` | Absolute path of a private `0600` file outside Git and the Vault; absent means unconfigured |
 
 Edit only what the owner asked; keep other keys as found.
+
+### Optional Discord route (C8 and C12)
+
+Host Notify is provisioned separately under [host-provision](../../../../../Host/.agents/skills/host-provision/SKILL.md).
+The owner places the independent KnowledgeOS bot's token in Host's private
+`States/System/Notify/bots/knowledgeos.json` and uses the materialized
+`Runtimes/Notify-runtime/notify.py status` for an offline Host permission/format
+check. This does not prove Discord identity, destination permissions or delivery.
+Leave the old Hermes `kos-ops` profile parked and untouched. Do not copy its
+credentials. Remove old `C8.discord_channel`, `C8.notifier_command` and
+`C8.notifier_timeout_seconds` keys before enabling the new route; old destination
+or command settings disable transport rather than falling back.
+
+Point `settings.C8.notify_route_file` to an owner-owned `0600` JSON file outside
+Git and the Vault. Only the owner should populate it, after independently
+confirming the bot identity and private channel membership:
+
+```json
+{
+  "operation": "knowledgeos",
+  "route": "owner-notices",
+  "audience": "private-owner",
+  "channel": "123456789012345678",
+  "generation": 1,
+  "credential_sha256": "<64 lowercase hex characters>"
+}
+```
+
+`channel` is a single numeric string: for an existing thread, use its thread
+ID **as the channel ID**, not `parent:thread`. Pin the SHA-256 of the exact Host
+credential file bytes (for example, the first field of `shasum -a 256` of that
+file, calculated privately by the owner); it is not the token. Keep the route
+and pin private. Replace the route atomically and increment `generation` when
+changing destination, audience membership or credentials. Remove the route to
+revoke sends. A route or credential change does not resend retained notices.
+`/api/health` reports only local notifier readiness; a real Discord smoke
+requires separate authorization with a disposable Vault and private channel.
 
 ## 3. Temporal namespace — one container run against Host Temporal
 
@@ -124,8 +164,7 @@ change did not run this command: report the real outcome.
 
 Run `--dry-run` first and show the report. Both modes regenerate
 `<runtime>/hermes/distributions/<profile>/` from `config/roles.json` and
-`roles/` (one profile per model role, plus the model-free, parked `kos-ops`
-that only sends Discord notices). Without `--dry-run` it then runs
+`roles/` (one profile per model role). Without `--dry-run` it then runs
 `hermes profile install <dir> --name <profile> -y` for a new profile or
 `hermes profile update <profile> --force-config -y` for an existing one in the
 Hermes home: declared configuration wins, profile-owned memories, skills and

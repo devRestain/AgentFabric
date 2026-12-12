@@ -469,7 +469,8 @@ class _Compiler:
         graph = {
             **identity, **self.core_pins(), "profile": "graph_enabled",
             "owner_operation_id": OPERATION_ID, "engine_id": binding["engine_id"],
-            "engine_version": binding["engine_version"], "node_ids": node_ids,
+            # The GraphSpec dialect is versioned by Core, not by the installed Python package.
+            "engine_version": "1.0.0", "node_ids": node_ids,
             "edge_ids": [edge["edge_id"] for edge in edges], "start_node_id": node_ids[0],
             "max_steps": len(node_ids), "input_semantic_term_ids": [], "output_semantic_term_ids": [],
         }

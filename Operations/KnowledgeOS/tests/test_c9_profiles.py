@@ -51,7 +51,7 @@ def test_LRN_2_classifier_skill_update_leaves_other_profiles_unchanged(tmp_path,
     assert memory.read_text() == "Profile-owned memory.\n"
     assert kos.get("/api/roles")[1] == after
     updates = [row["argv"][2] for row in fake_calls(binary, "start") if row["argv"][:2] == ["profile", "update"]]
-    assert len(updates) == len(before) + 1 and updates[-1] == "kos-ops"  # every role profile, then the send profile
+    assert sorted(updates) == sorted(role["profile"] for role in before)
 
 
 def test_LRN_2_profiles_pin_routes_tools_and_learning_without_credentials(tmp_path, vault):

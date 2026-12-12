@@ -164,7 +164,7 @@ def test_CORE_3_officer_work_and_human_action_are_core_records(kos, vault):
     assert {c["criterion_id"] for c in spec["acceptance_criteria"]} >= {"std.result_valid", "std.minimal_diff"}
     [graph] = core["GraphSpec"]
     assert graph["engine_id"] == "agentfabric.operation.temporal_langgraph"
-    assert graph["engine_version"] == SOURCE_VERSION
+    assert graph["engine_version"] == "1.0.0"
     assert graph["graph_digest"] == core_digest(without(graph, "graph_digest"))
     assert graph["node_ids"] == ["standardization_officer", "evaluation"]
     assert {a["node_id"]: a["selection_authority"] for a in core["GraphAssignment"]} == {
@@ -221,7 +221,7 @@ def test_CORE_4_team_work_report_citations_and_teamreview_are_core_records(kos, 
     assert work["workspec"]["evaluation"]["role"] == "eval_officer"
     assert work["workspec"]["evaluation"]["profile"] == "kos-eval"
     assert all(graph["engine_id"] == "agentfabric.operation.temporal_langgraph" for graph in core["GraphSpec"])
-    assert all(graph["engine_version"] == SOURCE_VERSION for graph in core["GraphSpec"])
+    assert all(graph["engine_version"] == "1.0.0" for graph in core["GraphSpec"])
     assert all(graph["graph_digest"] == core_digest(without(graph, "graph_digest")) for graph in core["GraphSpec"])
 
     first, second = core["GraphSegment"]
@@ -290,7 +290,7 @@ def test_CORE_7_native_history_proves_distinct_durable_graph_boundaries(kos, vau
         "manifest_digest": "sha256:" + hashlib.sha256(SOURCE_MANIFEST.read_bytes()).hexdigest(),
     }
     assert binding["libraries"] == {name: version(name) for name in
-                                    ("temporalio", "temporalio-langgraph", "langgraph")}
+                                    ("temporalio", "temporalio-langgraph", "langgraph", "langchain-core")}
     assert all(value.startswith("sha256:") and len(value) == 71
                for value in binding["library_source_digests"].values())
     assert runtime["binding_digest"] == core_digest(binding).removeprefix("sha256:")

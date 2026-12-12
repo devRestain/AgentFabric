@@ -12,7 +12,6 @@ import json
 import os
 import subprocess
 import sys
-from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -20,9 +19,8 @@ from conftest import conforming_note
 
 from knowledgeos import cli
 from knowledgeos.config import ROOT, load
-from knowledgeos.hermes import SendNotifier, host_from_config
+from knowledgeos.hermes import host_from_config
 from knowledgeos.roles import HermesRunner
-from knowledgeos.util import iso
 
 
 # Written into tmp_path as a Python executable, also shared by the profile/CLI tests.
@@ -74,11 +72,6 @@ def fake_main():
         manifest = yaml.safe_load((target / "distribution.yaml").read_text())
         install(Path(manifest["source"]), args[2])
         return 0
-    if args[:1] == ["send"]:
-        log("send", argv=original, body=sys.stdin.read())
-        result = json.loads((root / "send.json").read_text()) if (root / "send.json").exists() else {"code": 0, "payload": {"success": True}}
-        print(result.get("raw", json.dumps(result.get("payload"))), flush=True)
-        return result["code"]
     if args != ["acp"]:
         return 2
 
@@ -299,37 +292,6 @@ def test_SUR_4_role_tools_keep_exops_loopback_json_checks(kos):
     assert kos.post("/api/role-tools", json.loads(body))[0] == 403
 
 
-@pytest.mark.parametrize(("code", "payload", "raw", "expected"), [
-    (0, {"success": True}, None, "delivered"),
-    (1, {"success": False, "error": "not configured"}, None, "not_delivered"),
-    (1, None, "lost receipt", "unknown"),
-    (2, {"error": "usage"}, None, "unknown"),
-])
-def test_NTF_3_hermes_send_maps_receipts_without_retry(
-        tmp_path, vault, make_kos, clock, code, payload, raw, expected):
-    binary = make_fake(tmp_path)
-    response = {"code": code, "payload": payload}
-    if raw is not None:
-        response["raw"] = raw
-    (binary.parent / "send.json").write_text(json.dumps(response))
-    config = load(fake_config(tmp_path, binary, vault.root))
-    notifier = SendNotifier(host_from_config(config), "123456789")
-    kos = make_kos(notifier=notifier)
-    text = conforming_note("capture", "unprocessed").replace(
-        "2026-11-01T09:00:00+09:00", iso(clock.now() - timedelta(days=4)))
-    vault.write("00_Inbox/Review me.md", text, age=timedelta(days=4))
-    receipt = kos.run("digest.run", {}, actor="schedule/digest")
-    assert receipt["status"] == "completed", receipt
-    notice = next(row for row in kos.get("/api/notices")[1] if row["notice_id"] == receipt["outcome"]["notice_id"])
-    assert notice["delivery"] == expected
-    [sent] = fake_calls(binary, "send")
-    assert sent["argv"] == ["-p", "kos-ops", "send", "--to", "discord:123456789", "--json", "--file", "-"]
-    assert sent["body"].startswith(notice["title"]) and "notice_id" not in sent["body"]
-    kos.get("/api/notices")
-    kos.get("/api/health")
-    assert len(fake_calls(binary, "send")) == 1
-
-
 def test_ENH_1_end_turn_without_accepted_submission_is_not_success(tmp_path, vault, make_kos):
     kos, binary = adapter(tmp_path, vault, make_kos, {"kos-thinking-manager": "empty"})
     receipt = enhance(kos, vault)
@@ -406,17 +368,6 @@ def test_loopback_model_credentials_are_not_required(tmp_path, host):
 
     assert credential(tmp_path / "missing-profile", provider="custom",
                       base_url=f"http://{host}:11434/v1") == "not required"
-
-
-def test_CRED_1_kos_ops_discord_env_is_local_and_never_borrowed(tmp_path):
-    from knowledgeos.hermes import credential
-
-    root, profile = tmp_path / "root", tmp_path / "root" / "profiles" / "kos-ops"
-    profile.mkdir(parents=True)
-    write_auth(root, FAKE_POOL)
-    assert credential(profile, root=root, provider=None, model=False) == "needs credential"
-    (profile / ".env").write_text("DISCORD_BOT_TOKEN=fake\n")
-    assert credential(profile, root=root, provider=None, model=False) == "present"
 
 
 def test_CRED_1_install_and_roles_report_borrowed_root_pool(tmp_path, vault):

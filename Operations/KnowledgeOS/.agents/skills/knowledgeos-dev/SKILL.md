@@ -40,7 +40,10 @@ and uv images, the Makefile image tag and `lock` image, and `requires-python`
 in `pyproject.toml`. A pin change edits all of them together, then `make lock`,
 `make image-build`, `make test`. Dependency changes go in `pyproject.toml`,
 then `make lock`; the live Runtime follows the lock only through an
-owner-authorized `knowledgeos-owner` step. `ruff` is configured in
+owner-authorized `knowledgeos-owner` step. For SDK changes, run the existing
+replay/compatibility tests and state their limits: inspecting new disposable
+histories and replaying requests is not evidence of replaying old production
+Temporal histories or safely switching runtime bindings. `ruff` is configured in
 `pyproject.toml` and installed in the dev image, but no make target runs it.
 
 ## Slice procedure
@@ -96,8 +99,8 @@ Before a substantive change in `Ontology/` (`TERMS.md`, `RELATIONS.md`,
 
 ## Real-environment smokes
 
-The suite scripts model roles and uses fake Hermes, `launchctl` and transport
-fixtures (`docs/CAPABILITY_TRACE.md`). Real Hermes, Ollama, model routes,
+The suite scripts model roles and uses fake Hermes, `launchctl` and materialized
+Host Notify CLI fixtures (`docs/CAPABILITY_TRACE.md`). Real Hermes, Ollama, model routes,
 Discord and Obsidian composition is proved only by a small smoke the owner asks
 for, against a disposable `owner.json` (its own `vault`, `state`, `runtime`
 under scratch space and a free `port`; never the live State or port 8765).
