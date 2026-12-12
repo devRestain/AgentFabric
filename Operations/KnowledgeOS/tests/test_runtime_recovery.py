@@ -11,7 +11,9 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
-from conftest import conforming_note
+from conftest import conforming_note, enhance_scripts, replay_work
+from test_c11_surfaces import wait_until
+from temporalio import activity
 from temporalio.api.enums.v1 import PendingActivityState
 from temporalio.client import Client
 from temporalio.exceptions import ActivityError, ApplicationError
@@ -20,8 +22,10 @@ from temporalio.service import RPCError, RPCStatusCode
 from knowledgeos import semantic, temporal_runtime, temporal_workflow
 from knowledgeos.capabilities import c2_standardize, c12_daily
 from knowledgeos.engine import EffectContext, Engine
+from knowledgeos.roles import RoleOutcomeUnknown
 
 CAPTURE = "00_Inbox/Timeout capture.md"
+IDEA = "40_Knowledge/Ideas/Timeout idea.md"
 RUNTIME = {"activity_timeout_seconds": 2}
 
 
@@ -93,36 +97,131 @@ def test_recover_waits_across_multiple_activity_windows(make_kos, vault, monkeyp
     assert kos.get("/api/unknowns")[1] == []
 
 
-def test_recover_abandons_live_intent_once_with_nonempty_phases(make_kos, vault, monkeypatch):
-    """T3/T4: bounded recovery retains a genuinely live intent instead of re-running it."""
-    vault.write(CAPTURE, "A capture without frontmatter.\n")
+def _unresolved_receipt(work, phase_id):
+    phase = work["runtime"]["phases"][phase_id]
+    receipt = phase["receipt"]
+    assert receipt["outcome"] == "outcome_unknown"
+    assert work["run_record"]["unresolved_effect_ids"] == [phase["intent"]["effect_id"]] == [receipt["effect_id"]]
+    return receipt
+
+
+def _wait_for_phase(kos, receipt, phase_id, state="fenced"):
+    def observed():
+        work = _work(kos, receipt)
+        return work if work["runtime"]["phases"][phase_id]["state"] == state else None
+
+    return wait_until(observed)
+
+
+@pytest.mark.parametrize(("operation", "phase_id", "late_state"), [
+    ("compose", "s0.compose", "fenced"), ("compose", "s0.compose", "completed"),
+    ("commit", "commit.0", "fenced"), ("evaluate_model", "s0.evaluate_model", "fenced"),
+])
+def test_recover_abandons_live_intent_once_with_nonempty_phases(
+        make_kos, vault, runner, monkeypatch, operation, phase_id, late_state):
+    """Bounded recovery retains a live intent and its receipt even after the original returns."""
+    if operation == "evaluate_model":
+        vault.write(IDEA, conforming_note("idea", "seed"))
+        enhance_scripts(runner, graph=("retriever", "synthesizer"))
+        command, params = "enhance", {"mode": "develop", "path": IDEA}
+    else:
+        vault.write(CAPTURE, "A capture without frontmatter.\n")
+        command, params = "standardize.batch", {"path": CAPTURE, "apply": True}
     before = vault.snapshot()
     entered, release = threading.Event(), threading.Event()
     original = Engine._dispatch
     calls = []
 
+    def block():
+        calls.append(activity.info().activity_id)
+        entered.set()
+        assert release.wait(40), "test did not release the abandoned dispatch"
+
     def dispatch(engine, payload):
-        if payload["operation"] == "compose":
-            calls.append(payload["phase_id"])
-            entered.set()
-            assert release.wait(30), "test did not release the abandoned dispatch"
+        if payload["operation"] == operation and operation != "evaluate_model":
+            block()
+            if late_state == "completed":
+                return {"accepted_digest": "irrelevant-late-result"}
         return original(engine, payload)
 
+    def hung_eval(session):
+        session.context["role_prompt"]()
+        block()
+        raise RoleOutcomeUnknown("late evaluation loss must not overwrite the retained assessment")
+
+    runner.script("eval_officer", hung_eval)
     monkeypatch.setattr(Engine, "_dispatch", dispatch)
     kos = make_kos(settings={"runtime": RUNTIME})
+    if late_state == "completed":
+        runtime = kos.owner.engine.runtime
+        check = runtime.assert_activity_current
+
+        def fence():
+            # Model the gap after a successful fence check but before writing a phase row.
+            if activity.in_activity() and activity.info().activity_id == phase_id and release.is_set():
+                return
+            check()
+
+        monkeypatch.setattr(runtime, "assert_activity_current", fence)
     try:
-        status, admitted = kos.submit("standardize.batch", {"path": CAPTURE, "apply": True})
+        status, admitted = kos.submit(command, params)
         assert status == 202 and entered.wait(10)
-        receipt = kos.wait(admitted["request_id"], timeout=20)
+        receipt = kos.wait(admitted["request_id"], timeout=25)
         assert receipt["status"] == "unknown", receipt
-        unknowns = kos.get("/api/unknowns")[1]
-        matching = [row for row in unknowns if row["ref"].get("work_id") == receipt["work_id"]]
-        assert len(matching) == 1, unknowns
-        assert matching[0]["ref"]["phases"] == ["s0.compose"]
-        assert calls == ["s0.compose"]
-        assert vault.snapshot() == before
+        recovery_receipt = _unresolved_receipt(_work(kos, receipt), phase_id)
     finally:
         release.set()
+    work = _wait_for_phase(kos, receipt, phase_id, late_state)
+    assert work["status"] == "unknown" and _unresolved_receipt(work, phase_id) == recovery_receipt
+    if operation == "evaluate_model":
+        assert work["segments"][0]["evaluation"]["judgments"]
+    [unknown] = kos.get("/api/unknowns")[1]
+    assert unknown["kind"] == "runtime_phase" and unknown["ref"]["phases"] == [phase_id]
+    assert calls == [phase_id] and vault.snapshot() == before
+
+
+def test_abandoned_producer_closes_graph_before_settling_without_another_recovery(make_kos, vault, runner):
+    vault.write(IDEA, conforming_note("idea", "seed"))
+    before = vault.snapshot()
+    enhance_scripts(runner, graph=("retriever", "synthesizer"))
+    entered, release = threading.Event(), threading.Event()
+
+    def hung(session):
+        session.context["role_prompt"]()
+        entered.set()
+        assert release.wait(40), "test did not release the abandoned producer"
+
+    runner.script("synthesizer", hung)
+    kos = make_kos(settings={"runtime": RUNTIME})
+    try:
+        status, submitted = kos.submit("enhance", {"mode": "develop", "path": IDEA})
+        assert status == 202 and entered.wait(10)
+        receipt = kos.wait(submitted["request_id"], timeout=25)
+        assert receipt["status"] == "unknown", receipt
+        work = _work(kos, receipt)
+        [unknown] = kos.get("/api/unknowns")[1]
+        assert unknown["kind"] == "runtime_phase"
+        [phase_id] = unknown["ref"]["phases"]
+        assert ".produce.synthesizer." in phase_id and work["runtime"]["phases"][phase_id]["state"] == "intent"
+        recovery_receipt = _unresolved_receipt(work, phase_id)
+        [segment] = work["segments"]
+        checkpoint = segment["checkpoint"]
+        assert checkpoint["state"] == checkpoint["effect_state"] == "unknown"
+        assert "active_graph_run_id" not in work["run_record"]
+        assert segment["graph_progress"]["unresolved_effect_ids"] == [recovery_receipt["effect_id"]]
+    finally:
+        release.set()
+    work = _wait_for_phase(kos, receipt, phase_id)
+    assert _unresolved_receipt(work, phase_id) == recovery_receipt
+    assert work["segments"][0]["checkpoint"] == checkpoint and kos.get("/api/unknowns")[1] == [unknown]
+    history = replay_work(kos, receipt["work_id"])
+    scheduled = [event.activity_task_scheduled_event_attributes.activity_id for event in history.events
+                 if event.HasField("activity_task_scheduled_event_attributes")]
+    waits = {activity_id.split(".wait.")[0] for activity_id in scheduled if ".wait." in activity_id}
+    assert waits == {phase_id + ".recover"}  # one bounded node recovery series, no Work-level wait
+    assert scheduled.index("close_graph.0") < scheduled.index("settle.0")
+    assert len(runner.invoked("synthesizer")) == 1 and runner.invoked("eval_officer") == []
+    assert vault.snapshot() == before
 
 
 def test_injected_suspend_clock_fences_commit_receipt(make_kos, vault, monkeypatch):
@@ -553,21 +652,19 @@ def test_abandoned_action_handler_cannot_overwrite_unknown_settlement(make_kos, 
         return [], []
 
     monkeypatch.setattr(c2_standardize, "_apply", blocked_apply)
-    receipt = None
     try:
         status, admitted = kos.submit("standardize.confirm", {"preview_id": preview["outcome"]["preview_id"]})
         assert status == 202 and entered.wait(10)
-        receipt = kos.wait(admitted["request_id"], timeout=20)
+        receipt = kos.wait(admitted["request_id"], timeout=25)
         assert receipt["status"] == "unknown", receipt
+        [action] = [row for row in kos.owner.store.list("actions") if row.get("request_id") == receipt["request_id"]]
+        phase_id = "action." + action["action_id"]
+        recovery_receipt = _unresolved_receipt(_work(kos, receipt), phase_id)
     finally:
         release.set()
-        if receipt is not None:
-            # Only stop a runtime whose Workflow settled; on timeout leave it available to
-            # finish recovery during fixture teardown after releasing the old handler.
-            kos.owner.engine.close()
-    actions = [row for row in kos.owner.store.list("actions") if row.get("request_id") == receipt["request_id"]]
-    assert len(actions) == 1 and actions[0]["state"] == "unknown"
-    assert _work(kos, receipt)["status"] == "unknown"
+    work = _wait_for_phase(kos, receipt, phase_id)
+    assert work["status"] == "unknown" and _unresolved_receipt(work, phase_id) == recovery_receipt
+    assert kos.owner.store.get("actions", action["action_id"]) == action and action["state"] == "unknown"
     assert kos.get(f"/api/requests/{receipt['request_id']}")[1] == receipt
     assert vault.snapshot() == before
     assert len([row for row in kos.get("/api/unknowns")[1] if row["kind"] == "action"]) == 1

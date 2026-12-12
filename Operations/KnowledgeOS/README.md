@@ -19,10 +19,10 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 
 | 위치 | 내용 |
 |---|---|
-| `src/knowledgeos/` | Owner(접수·State·효과), ExOps HTTP, Vault 경계, 검색, 규격화, 제안, 역할 실행, Temporal·LangGraph 런타임, Hermes 어댑터, InterOps 송신, CLI |
+| `src/knowledgeos/` | Owner(접수·State·효과), ExOps HTTP, Vault 경계, 검색, 규격화, 제안, 역할 실행, Temporal·LangGraph 런타임, pi RPC/MCP 어댑터, InterOps 송신, CLI |
 | `src/knowledgeos/capabilities/` | C1–C12 기능 모듈 |
-| `config/` | 기능 카탈로그, 역할·모델 경로(`roles.json`), 예약 작업(`jobs.json`), Core 프로필 채택 범위([`core-adoption.json`](config/core-adoption.json)) |
-| `roles/` | 역할별 Hermes profile의 공통 지침과 SOUL |
+| `config/` | 기능 카탈로그, 역할 정의(`roles.json`), 모델 선택(`role-bindings.json`), 예약 작업(`jobs.json`), Core 프로필 채택 범위([`core-adoption.json`](config/core-adoption.json)) |
+| `roles/` | 역할 호출에 넣는 공통 지침과 역할별 SOUL |
 | `frontend/` | 관리 콘솔(브라우저) |
 | `thin-client/` | Obsidian Thin Client 플러그인 소스 |
 | `tests/` | 공개 인터페이스 기준 계약 테스트 |
@@ -126,7 +126,6 @@ knowledgeos health | vault-check | index rebuild|verify|embed
 knowledgeos standardize PATH --dry-run|--apply
 knowledgeos job run standardize|embed|curate|daily|digest  # 실행 결과 영수증까지 따라가 보고
 knowledgeos reconcile UNKNOWN_ID --resolution applied|not_applied --yes
-knowledgeos install profiles --config owner.json [--dry-run]  # Hermes 역할 profile 설치 (Discord와 별개)
 knowledgeos install service --config owner.json [--dry-run]   # Owner LaunchAgent 등록(--label, --plist 선택)
 ```
 
@@ -141,7 +140,7 @@ knowledgeos install service --config owner.json [--dry-run]   # Owner LaunchAgen
 }
 ```
 
-Host Temporal을 쓰는 Owner는 Hermes를 실행하는 **호스트 프로세스**이므로, Host가 루프백에 공개한 frontend에 접속합니다. 기본 주소는 `127.0.0.1:7233`이며 `python3 Runtimes/Temporal-runtime/service.py start --port 17233`처럼 포트를 바꾸면 `settings.runtime.address`도 `127.0.0.1:17233`으로 맞춥니다. 이 frontend는 인증 없는 로컬 서비스이므로 같은 호스트의 프로세스가 접근할 수 있습니다.
+Host Temporal을 쓰는 Owner는 pi를 실행하는 **호스트 프로세스**이므로, Host가 루프백에 공개한 frontend에 접속합니다. 기본 주소는 `127.0.0.1:7233`이며 `python3 Runtimes/Temporal-runtime/service.py start --port 17233`처럼 포트를 바꾸면 `settings.runtime.address`도 `127.0.0.1:17233`으로 맞춥니다. 이 frontend는 인증 없는 로컬 서비스이므로 같은 호스트의 프로세스가 접근할 수 있습니다.
 
 Host와 Owner는 `knowledgeos` 네임스페이스를 자동 생성하지 않습니다. Host Temporal을 시작한 뒤 **Operation 소유자가 최초 한 번** 다음 명령을 저장소 루트에서 실행합니다(이미 있는 네임스페이스는 그대로 사용). 호스트에 Temporal CLI를 설치할 필요는 없습니다. 먼저 `status`가 출력하는 private 네트워크 이름을 아래 `HOST_TEMPORAL_NETWORK`에 그대로 넣습니다. 네트워크 이름은 체크아웃마다 다릅니다.
 
@@ -157,15 +156,17 @@ docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
 
 `ai_policy`는 `approve`(기본)와 `deny` 두 값입니다. 빠졌거나 비면 `approve`, 퇴역값을 포함한 알 수 없는 값은 `deny`입니다. `approve`만 모든 자동화·모델·예약 작업에 쓰며, 보고서가 아닌 허용 노트만 승인된 수신자에게 Gateway로 내보냅니다. `sensitivity: confidential`은 이 허용 여부를 바꾸지 않습니다. 정책 결정은 사용자만 하며, KnowledgeOS는 C2 규칙 6의 빠진 값 기본 `approve`와 새로 생성하는 노트의 기본·상속 정책만 씁니다.
 
-역할의 모델 설정은 `config/roles.json`에서 관리합니다. `classifier`·`linker`·`connector`는 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`는 `openai-codex/gpt-6.1-sol`을 씁니다. 모든 모델 역할의 `reasoning_effort`는 `high`이며, profile 생성 시 `agent` 아래에 씁니다. `classifier`에는 로컬 `base_url`·`ollama_num_ctx`나 대체 모델을 두지 않습니다.
+모델과 추론 수준은 `config/role-bindings.json`에서 선택합니다. 이미 승인된 작업은 모델을 바꾸지 않습니다. 역할 호출마다 pi 1.10.0이 새 세션을 열고, 해당 작업에 허용된 Owner 도구만 씁니다. 소유자 pi 로그인, `Runtimes/knowledgeos/harness/pi/` 설정과 모델 변경은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#4-pi-login-and-agent-directory)을 따릅니다. 역할은 스킬·기억을 자동 갱신하지 않으며, Owner 피드백과 LemnosIsland용 Experience는 유지합니다.
 
-모델 단계 하나는 Temporal Activity 하나 안에서 끝나야 합니다. 기본 Activity 시간(`settings.runtime.activity_timeout_seconds`)은 120초이며, 실제 호스트 `owner.json`은 이 값을 600초로 설정합니다.
+Team과 Officer 작업은 모두 Core `work` 3의 실행 그래프를 사용합니다. 평가와 사람의 확인은 그래프 밖에서 별도로 처리합니다. 기존 작업은 그대로 읽을 수 있지만 새 형식으로 재구성하거나 예전 Temporal 이력을 재생하지 않습니다.
+
+Work의 모델 호출은 정정 턴까지 Temporal Activity 하나에 들어갑니다. 기본 Activity 시간은 120초이며, 실제 호스트 `owner.json`은 600초로 설정합니다. 모델은 정리와 결과 기록에 필요한 시간을 남기고 멈춥니다. Work 시작 전 자유 요청을 해석하는 Director는 별도 제한을 사용합니다. 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#2-ownerjson)을 참고하세요.
 
 예약 작업은 Owner가 켜져 있는 동안 Owner 안에서만 실행됩니다. Owner가 시작되고 `startup_delay_minutes`(기본 3분)가 지나면 꺼져 있는 동안 놓친 작업을 한 번씩 실행하고, 이후에는 정해진 시각에 실행합니다. `settings.C7`의 `scheduler_enabled`(기본 true)·`startup_delay_minutes`·`tick_seconds`(기본 30)로 조정합니다.
 
 `daily`는 매일 07:00 이전 날짜의 허용된 미완료 일정·할 일을 오늘의 `10_Journal/Daily/YYYY-MM-DD.md`로 인계하고, 원본 항목의 체크박스만 `[>]`로 표시합니다. 오늘 노트의 기존 줄은 보존하며, 없는 날만 `ai_policy: approve`로 메모·할 일·일정·하루 정리 네 구역의 노트를 만듭니다. 데일리 노트에는 AI 제안을 만들지 않습니다. 알릴 할 일이 있으면 하루 한 번 Discord 할 일 알림을 보내며, 현재 `approve` 노트의 할 일 이름만 날짜·메타데이터·링크 없이 공개합니다.
 
-Discord 즉시 알림은 충돌·해결되지 않은 효과의 결과 불명만 보냅니다. 실패·차단·놓친 작업은 즉시 알리지 않습니다. 08:00 `digest`는 제안·새 보고서·오래된 포착·확인 대기·주의 항목 등 확인할 것이 있을 때만 보내며, 자동 규격화 내역이나 다시 볼 노트·실패 작업만으로는 보내지 않습니다. 실패 작업 이름은 다른 확인거리가 있는 요약에만 한 줄로 덧붙입니다. 발송에는 Hermes 대신 Host Notify의 KnowledgeOS 전용 봇과 비공개 경로를 사용합니다. 소유자 설정은 [운영 스킬의 `owner.json` 안내](.agents/skills/knowledgeos-owner/SKILL.md#2-ownerjson)를 따릅니다.
+Discord 즉시 알림은 충돌·해결되지 않은 효과의 결과 불명만 보냅니다. 실패·차단·놓친 작업은 즉시 알리지 않습니다. 08:00 `digest`는 제안·새 보고서·오래된 포착·확인 대기·주의 항목 등 확인할 것이 있을 때만 보내며, 자동 규격화 내역이나 다시 볼 노트·실패 작업만으로는 보내지 않습니다. 실패 작업 이름은 다른 확인거리가 있는 요약에만 한 줄로 덧붙입니다. 발송에는 Host Notify의 KnowledgeOS 전용 봇과 비공개 경로를 사용합니다. 소유자 설정은 [운영 스킬의 `owner.json` 안내](.agents/skills/knowledgeos-owner/SKILL.md#2-ownerjson)를 따릅니다.
 
 C9 Experience 후보의 수신기는 계획된 Operation LemnosIsland(`lemnosisland`)입니다. 수신기를 사용할 수 있을 때만 비공개 `owner.json`의 `settings.C9`에 `lemnosisland_socket`과 `lemnosisland_credential_file`을 절대 경로로 설정합니다. 자격 증명은 Git과 Vault 밖에 두고, `lemnosisland_timeout_seconds`의 기본값은 5초입니다. 수신기가 없어도 KnowledgeOS 기능은 계속 동작합니다.
 
@@ -195,7 +196,7 @@ knowledgeos install service --config owner.json --dry-run   # plist와 launchctl
 knowledgeos install service --config owner.json             # ~/Library/LaunchAgents/com.agentfabric.knowledgeos.owner.plist 작성 후 적재(실행은 안 함)
 ```
 
-- plist는 `RunAtLoad`·`KeepAlive`를 끄고, 로그를 Runtime의 `logs/`에 남기며, `HERMES_HOME`과 Hermes 바이너리 경로가 든 `PATH`를 넣습니다. 이미 적재된 같은 label은 새 정의로 교체됩니다. 라벨과 plist 경로는 `--label`, `--plist`로 바꿀 수 있습니다.
+- plist는 `RunAtLoad`·`KeepAlive`를 끄고, 로그를 Runtime의 `logs/`에 남깁니다. pi 실행 경로는 plist 대신 `owner.json`에 지정합니다. 이미 적재된 같은 label은 새 정의로 교체됩니다. 라벨과 plist 경로는 `--label`, `--plist`로 바꿀 수 있습니다.
 - LaunchAgent는 `serve --start-host-temporal`로 실행됩니다. Owner를 만들기 전에 `settings.runtime.address`(기본 `127.0.0.1:7233`)가 loopback(`127.0.0.1`·`localhost`·`::1`)이고 TCP 포트가 닫혀 있으면 저장소의 `Runtimes/Temporal-runtime/service.py start --port PORT`로 Host Temporal을 켭니다. 이미 열려 있으면 건너뜁니다. Docker가 꺼져 있고 `colima`가 `PATH`에 있을 때만 먼저 `colima start`를 실행합니다. 다른 Docker 엔진은 직접 켜야 합니다. Host 서비스가 없거나 명령이 실패·시간 초과되면 stderr 로그를 남기고 원래대로 Owner 실행을 시도합니다. 중지 명령은 Temporal이나 Docker를 끄지 않습니다. 직접 실행하는 `serve`는 이 플래그 없이는 기존처럼 의존성을 시작하지 않습니다.
 - Thin Client 명령 **Owner 시작**은 `launchctl kickstart`로 켜고, Docker·Temporal의 콜드 스타트를 포함해 최대 약 180초 동안 `/api/health`가 준비될 때까지 기다려 결과를 알립니다. **Owner 중지**는 `launchctl kill SIGTERM`을 보낸 뒤 health 응답이 끊겼는지 확인해, 중지됨·아직 실행 중·확인 불가를 구분해 알립니다. 둘 다 데스크톱 전용이며 노트 본문은 보내지 않습니다. Thin Client 설정의 launchd 라벨 기본값은 `com.agentfabric.knowledgeos.owner`입니다.
 
@@ -215,4 +216,4 @@ knowledgeos install service --config owner.json             # ~/Library/LaunchAg
 
 실행 의존성은 `pyproject.toml`과 `uv.lock`에 고정합니다: Temporal SDK 1.37.0, Temporal LangGraph 1.0.0, LangGraph 1.2.24, langchain-core 1.8.5. 기존 재생·호환성 테스트가 검증 범위의 전부이며, 운영에서 이전 SDK가 남긴 Workflow·Action History 재생이나 전환 안전성은 보장하지 않습니다. 이전 runtime binding을 우회하지 않습니다.
 
-테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes, Host Notify 발송과 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. Host Notify의 `status`는 임시 디렉터리에서 실제 명령으로 오프라인 검증합니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 계획된 LemnosIsland 수신기와의 실제 연동, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.
+테스트는 실제 Temporal 개발 서버와 LangGraph, 스크립트 모델 역할, 가짜 pi RPC·Host Notify 발송·`launchctl`과 조작 가능한 시계를 사용합니다. 별도 `real_pi` 테스트는 실제 pi 1.10.0의 도구 노출을 루프백 대역 제공자로 검사합니다. Host Notify의 `status`도 임시 디렉터리에서 오프라인 검증합니다. 실제 모델 호출, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, LemnosIsland 연동 및 Obsidian GUI는 별도 검증이 필요합니다.

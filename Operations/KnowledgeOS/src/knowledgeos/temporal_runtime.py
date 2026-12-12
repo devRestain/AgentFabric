@@ -1,4 +1,4 @@
-"""Operation-owned Temporal Worker and the pinned LangGraph registration inventory.
+"""Operation-owned Temporal Worker and the pinned graphrun runtime.
 
 Imported only by Engine.start(); read-only Owner/Core tools need no Temporal SDK import.
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import itertools
+import platform
 import threading
 import tomllib
 from asyncio import sleep
@@ -17,6 +17,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from operationkit import canonical, graphrun, models
+from operationkit import work as core_work
 from operationkit.canonical import digest
 from temporalio import activity
 from temporalio.api.common.v1 import WorkflowExecution
@@ -31,15 +33,16 @@ from temporalio.worker import Worker
 
 from . import runtime_clock
 from .capabilities import Done
-from .core_records import core_name
 from .runtime_clock import DispatchFenced
-from .temporal_workflow import ActionWorkflow, WorkWorkflow, topology
+from .temporal_workflow import WORKFLOW_TYPE, ActionWorkflow, WorkWorkflow
+from .work_graph import ENGINE, HANDLER_VERSION, handler, verify
 
 # The Activity dispatch window, measured on this worker's suspend-inclusive clock. The Temporal
 # server's clock (a container VM after host sleep) can lag the host by minutes, so its
 # ``started_time`` is never compared with the host wall clock.
 _WINDOW = threading.local()
 WINDOW_MARGIN_SECONDS = 1.0
+ROLE_SETTLEMENT_MARGIN_SECONDS = 1.0  # allow abort/reap and record the outcome before the local fence
 SERVER_FENCE_SECONDS = 1.0
 SERVER_FENCE_ATTEMPTS = 2
 SERVER_FENCE_BACKOFF = 0.05
@@ -68,32 +71,18 @@ class TemporalRuntime:
         options = config.settings.get("runtime", {})
         self.address = options.get("address", "127.0.0.1:7233")
         self.namespace = options.get("namespace", "knowledgeos")
-        self.task_queue = options.get("task_queue") or "knowledgeos-" + hashlib.sha256(
+        self.task_queue = options.get("task_queue") or "knowledgeos-v2-" + hashlib.sha256(
             str(config.state.resolve()).encode()).hexdigest()[:24]
         self.timeout = int(options.get("activity_timeout_seconds", 120))
         self.connect_timeout = float(options.get("connect_timeout_seconds", 10))
         if self.timeout < 1 or self.connect_timeout <= 0:
             raise ValueError("runtime Activity and connection timeouts must be positive")
-        self.graphs: dict[str, Any] = {}
-        self.topologies: dict[tuple[str, ...], dict[str, Any]] = {}
-        inventory: set[tuple[str, ...]] = {(officer.name,) for officer in self.owner.registry.officers.values()}
+        handlers = {officer.name for officer in self.owner.registry.officers.values()}
         for declaration in self.owner.catalog.capabilities().values():
-            pool = tuple((declaration.get("target") or {}).get("pool", {}))
-            for length in range(1, len(pool) + 1):
-                inventory.update(itertools.permutations(pool, length))
-        for roles in sorted(inventory):
-            nodes = [(core_name(role), role) for role in roles]
-            names = [name for name, _ in nodes] + ["evaluation"]
-            if len(names) != len(set(names)):
-                raise ValueError("runtime graph node identities collide")
-            key = "knowledgeos." + digest(names)
-            registered = topology(nodes)
-            self.graphs[key] = registered
-            self.topologies[roles] = {
-                "graph_key": key, "node_ids": list(registered.nodes),
-                "edges": [list(pair) for pair in sorted(registered.edges)
-                          if pair[0] in registered.nodes and pair[1] in registered.nodes],
-            }
+            handlers.update((declaration.get("target") or {}).get("pool", {}))
+        self.handlers = {handler(role): HANDLER_VERSION for role in sorted(handlers)}
+        if len(self.handlers) != len(handlers):
+            raise ValueError("registered handler identities collide")
         libraries = ("temporalio", "temporalio-langgraph", "langgraph", "langchain-core")
         source = hashlib.sha256()
         package = Path(__file__).resolve().parent
@@ -106,20 +95,29 @@ class TemporalRuntime:
                 raise ValueError("runtime source manifest does not identify KnowledgeOS")
             engine_version = project["version"]
             engine_release = {"mode": "source_project",
-                              "manifest_digest": "sha256:" + hashlib.sha256(manifest).hexdigest()}
+                              "manifest_digest": "sha256:" + hashlib.sha256(manifest).hexdigest(),
+                              "lock_digest": "sha256:" + hashlib.sha256((package.parent.parent / "uv.lock").read_bytes()).hexdigest()}
         else:
             engine_version = metadata.version("knowledgeos")
             engine_release = {"mode": "installed_distribution"}
         self.binding = {
-            "engine_id": "agentfabric.operation.temporal_langgraph",
-            "engine_version": engine_version,
+            "engine_id": ENGINE,
+            "engine_version": core_work.COMPILE_RULES_VERSION,
+            "operation_release_version": engine_version,
+            "workflow_type": WORKFLOW_TYPE,
+            "platform": {"python": platform.python_version(), "os": platform.system(),
+                         "architecture": platform.machine(), "host": platform.node()},
+            "operationkit_sources": {module.__name__: "sha256:" + hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
+                                     for module in (canonical, core_work, graphrun, models)},
             "engine_release": engine_release,
             "libraries": {name: metadata.version(name) for name in libraries},
             "library_source_digests": {name: source_digest(name) for name in libraries},
             "implementation_source_digest": "sha256:" + source.hexdigest(),
             "source_revision": self.owner.identity,
             "address": self.address, "namespace": self.namespace, "task_queue": self.task_queue,
-            "topology_digest": "sha256:" + digest(list(self.topologies.values())),
+            "activity_timeout_seconds": self.timeout, "handlers": self.handlers,
+            "runner": (self.owner.runner.runtime_pin() if hasattr(self.owner.runner, "runtime_pin")
+                       else type(self.owner.runner).__name__),
         }
         self.binding_digest = digest(self.binding)
         self.generations: dict[str, int] = {}
@@ -157,7 +155,7 @@ class TemporalRuntime:
             activities=[self.execute_phase], activity_executor=self._executor,
             max_concurrent_activities=max(2, self.owner.config.workers),
             graceful_shutdown_timeout=timedelta(seconds=self.timeout),
-            plugins=[LangGraphPlugin(graphs=self.graphs)],
+            plugins=[LangGraphPlugin()],
         )
         await self.worker.__aenter__()
 
@@ -171,27 +169,22 @@ class TemporalRuntime:
         finally:
             _WINDOW.deadline = None
 
+    def new_pin(self, work_id: str) -> dict[str, Any]:
+        self.generations[work_id] = 1
+        return {"binding": self.binding, "binding_digest": self.binding_digest,
+                "workflow_id": self.workflow_id(work_id), "phases": {}, "cancel_requested": False, "generation": 1}
+
     def pin(self, work_id: str) -> dict[str, Any]:
         def bind(work: dict[str, Any]) -> None:
-            if work.get("runtime"):
-                pin = work["runtime"]
-                if pin["binding_digest"] != self.binding_digest:
-                    raise ValueError("recorded runtime binding changed; revised admission is required")
-                if work_id not in self.generations:
-                    if not pin.pop("graceful_handoff", False):
-                        pin["generation"] += 1
-                    self.generations[work_id] = pin["generation"]
-                return
-            work["runtime"] = {
-                "binding": self.binding, "binding_digest": self.binding_digest,
-                "workflow_id": self.workflow_id(work_id), "phases": {},
-                "role_declarations_digest": digest(self.owner.catalog.roles()),
-                "role_declarations": self.owner.catalog.roles(),
-                "cancel_requested": False, "generation": 1,
-                "input_manifest_blob": self.owner.store.put_json_blob(work["workspec"]["inputs"]),
-                "capability_declaration": self.owner.catalog.capability(work["workspec"]["capability"]),
-            }
-            self.generations[work_id] = 1
+            pin = work.get("runtime") or {}
+            if (not work.get("admission") or pin.get("binding_digest") != self.binding_digest
+                    or digest(pin.get("binding")) != self.binding_digest):
+                raise ValueError("recorded runtime binding changed; revised admission is required")
+            verify(work, "sha256:" + self.binding_digest)
+            if work_id not in self.generations:
+                if not pin.pop("graceful_handoff", False):
+                    pin["generation"] += 1
+                self.generations[work_id] = pin["generation"]
         return self.owner.update_work(work_id, bind)["runtime"]
 
     def workflow_id(self, work_id: str) -> str:
@@ -280,6 +273,13 @@ class TemporalRuntime:
             deadline = getattr(_WINDOW, "deadline", None)
             if activity.is_cancelled() or (deadline is not None and awake_clock() >= deadline):
                 raise DispatchFenced("Activity dispatch window closed; stale effects/commits are fenced")
+
+    @staticmethod
+    def role_deadline() -> float:
+        deadline = getattr(_WINDOW, "deadline", None)
+        if deadline is None:
+            raise DispatchFenced("Work role requires a bounded Activity window")
+        return deadline - ROLE_SETTLEMENT_MARGIN_SECONDS
 
     def assert_activity_current(self) -> None:
         if not activity.in_activity():

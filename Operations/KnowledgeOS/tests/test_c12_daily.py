@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from conftest import conforming_note
+from conftest import assert_officer_graph, conforming_note
 from test_c2_standardize import render_template
 
 from knowledgeos.config import ROOT
@@ -101,6 +101,7 @@ def test_DAY_1_creates_today_with_carried_open_items_and_marks_sources(kos, vaul
     }
     work = kos.get(f"/api/works/{receipt['work_id']}")[1]
     assert work["workspec"]["target"] == "DailyOfficer"
+    assert_officer_graph(kos, receipt["work_id"], "daily_officer")
     assert work["workspec"]["criteria"][0]["id"] == "day.carry_exact"
     assert [effect["path"] for effect in work["effects"]] == [TODAY, first, second]
 

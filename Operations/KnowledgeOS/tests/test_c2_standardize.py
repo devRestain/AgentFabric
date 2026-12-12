@@ -9,7 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from conftest import conforming_note
+from conftest import conforming_note, replay_work
 
 from knowledgeos.config import ROOT
 from knowledgeos.notes import UUID4_RE, parse
@@ -210,7 +210,10 @@ def test_STD_8_cancelled_preview_writes_nothing(kos, vault):
     assert kos.changes() == []
     assert confirm(kos, receipt)["status"] == "refused"
     assert vault.snapshot() == before
-    assert kos.get(f"/api/works/{receipt['work_id']}")[1]["status"] == "cancelled"
+    work = kos.get(f"/api/works/{receipt['work_id']}")[1]
+    assert work["status"] == "cancelled"
+    [action_id] = work["actions"]
+    replay_work(kos, receipt["work_id"], action_id)
 
 
 def test_skips_conflicts_invalid_yaml_duplicates_and_deny(kos, vault):

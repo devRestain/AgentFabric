@@ -1,13 +1,9 @@
 """Owner LaunchAgent (``knowledgeos install service``; Blueprint §3.3, capability C11).
 
-The Owner runs on the host because it spawns ``hermes`` itself. This module installs it as an
-on-demand macOS user service: the plist is loaded into ``gui/<uid>`` but neither runs at load
-nor restarts (``RunAtLoad`` and ``KeepAlive`` false). The Obsidian Thin Client starts and stops
-it with ``launchctl kickstart`` / ``kill``, so the Owner outlives Obsidian.
-
-launchd gives the service only a minimal environment, so ``PATH`` (the Hermes binary directory
-first), ``HERMES_HOME`` and ``PYTHONPATH`` (this source tree, as the Hermes adapter uses) are
-written into the plist. Credentials are never written.
+The on-demand macOS user service loads into ``gui/<uid>`` but neither runs at load
+nor restarts (``RunAtLoad`` and ``KeepAlive`` false). Obsidian starts and stops it with
+``launchctl kickstart`` / ``kill``. Pi uses the absolute Node/CLI paths in the Owner config;
+the plist carries no harness environment or credentials.
 """
 
 from __future__ import annotations
@@ -24,12 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from .config import OwnerConfig
-from .hermes import host_from_config
 
 LABEL = "com.agentfabric.knowledgeos.owner"
 LABEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SYSTEM_PATH = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
-SOURCE_PARENT = str(Path(__file__).resolve().parents[1])
 LAUNCHCTL_TIMEOUT = 60.0
 # ``launchctl bootout`` of a service that is not loaded: 3 (no such process) or 113 (service not found).
 NOT_LOADED = (3, 113)
@@ -43,29 +37,11 @@ def default_plist(label: str) -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
 
 
-def _path_entries(binary: str | None) -> list[str]:
-    entries: list[str] = []
-    if binary:
-        expanded = os.path.expanduser(binary)
-        located = expanded if os.path.isabs(expanded) else shutil.which(expanded)
-        if located:
-            entries.append(os.path.dirname(os.path.abspath(located)))
-    entries += os.environ.get("PATH", "").split(os.pathsep)
-    entries += SYSTEM_PATH
-    return list(dict.fromkeys(entry for entry in entries if os.path.isabs(entry)))
-
-
 def build_plist(config: OwnerConfig, config_path: Path, label: str) -> dict[str, Any]:
-    host = host_from_config(config)
     logs = config.runtime / "logs"
-    environment = {
-        "PATH": os.pathsep.join(_path_entries(host.binary if host else None)),
-        "PYTHONPATH": SOURCE_PARENT,
-    }
-    if host is not None:
-        environment["HERMES_HOME"] = str(host.home)
-    elif os.environ.get("HERMES_HOME"):
-        environment["HERMES_HOME"] = str(Path(os.environ["HERMES_HOME"]).expanduser().absolute())
+    # Keep host recipe discovery (e.g. colima/docker); pi launch has a separate environment.
+    paths = (*os.environ.get("PATH", "").split(os.pathsep), *SYSTEM_PATH)
+    environment = {"PATH": os.pathsep.join(dict.fromkeys(path for path in paths if os.path.isabs(path)))}
     return {
         "Label": label,
         "ProgramArguments": [

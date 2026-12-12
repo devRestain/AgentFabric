@@ -104,9 +104,9 @@ KnowledgeOS는 사용자가 KnowledgeHub Vault에 자유롭게 쓴 아이디어�
 ## 관리: 브라우저와 CLI
 
 - **브라우저 관리 콘솔(로컬 전용):**
-  - 볼 수 있는 것: 작업 이력(WorkSpec, Graph, 역할별 호출·모델, 평가, 남은 작업, TeamReview), 예약 작업 실행 기록, 결과 불명, Bases로 볼 수 없는 주의 항목, 역할별 학습 기록, 상태.
+  - 볼 수 있는 것: 작업 이력(WorkSpec, Graph, 역할별 호출·모델, 평가, 남은 작업, TeamReview), 예약 작업 실행 기록, 결과 불명, Bases로 볼 수 없는 주의 항목, 역할별 모델 경로·구성 상태.
   - 할 수 있는 것: 작업 취소, 예약 작업 일시정지·재개, 결과 불명 확인 기록.
-- **CLI:** 상태 점검, 색인 재구축, Vault 점검, 대량 규격화, 역할 profile·예약 작업·Owner 서비스 설치, 복구.
+- **CLI:** 상태 점검, 색인 재구축, Vault 점검, 대량 규격화, 예약 작업 실행, Owner 서비스 설치, 복구.
 
 ## KnowledgeOS의 조직
 
@@ -126,8 +126,9 @@ KnowledgeOS는 사용자가 KnowledgeHub Vault에 자유롭게 쓴 아이디어�
 
 - **Team의 진행:** 결과가 기준에 못 미치면 같은 Manager가 남은 부분만 다시 구성합니다. 예산 안에서만 합니다.
 - **TeamReview:** 작업이 끝나면 Manager가 teammate의 수행 결과와 개선 제안을 기록합니다. 제안은 TeamReview·역할 피드백·콘솔과 보존 기간이 제한된 로컬 관찰 기록에만 남습니다. 검증된 성공으로 보지 않으며 LemnosIsland로 보낼 대기열에 자동으로 넣지 않습니다. 역할은 사용자만 명세를 수정해 바꿉니다.
-- **Hermes profile:** 모델을 쓰는 역할마다 별도 profile을 둡니다. Discord 봇은 역할 profile과 분리합니다.
-- **현재 모델 설정:** `classifier`·`linker`·`connector`는 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`는 `openai-codex/gpt-6.1-sol`을 쓰며, 모든 모델 역할의 추론 노력은 `high`입니다. `classifier`에는 로컬 서버 설정이나 대체 모델을 두지 않습니다.
+- **pi 역할 호출:** 역할마다 허용된 도구와 모델을 고정하고, 호출마다 새 세션을 씁니다. Discord 봇은 역할 실행과 분리합니다. 모델이 제한에 걸리거나 사용할 수 없으면 상태를 알리고 다른 모델로 바꾸지 않습니다.
+- **역할과 모델을 분리합니다.** 모델 선택은 [`config/role-bindings.json`](config/role-bindings.json)이 정하며, 변경은 새 작업에만 적용됩니다. 이미 시작된 작업은 처음 승인된 역할과 모델로 끝까지 진행하며, 실패했다고 다른 모델로 자동 전환하지 않습니다. 같은 모델을 쓰더라도 생산자와 EvalOfficer는 서로 다른 역할과 세션에서 일합니다.
+- **결과를 만들고 평가하는 단계는 분리합니다.** Team의 Manager는 생산 순서만 제안하고, Officer 작업은 정해진 한 생산 단계를 따릅니다. 실행 기록을 닫은 뒤 독립 평가를 받습니다. 표준화 미리보기의 실제 적용은 여전히 사람이 별도로 확인해야 합니다.
 
 ## 자동으로 일어나는 일
 
@@ -200,11 +201,9 @@ GitHub Actions에는 제약이 있습니다.
 
 `kos_request` 속성과 `00_Inbox/Requests/` 폴더는 이 용도로 예약되어 있습니다.
 
-## Hermes와 함께 성장하기
+## 피드백과 경험
 
-- **스스로 배웁니다.**
-  - 각 역할 profile은 Hermes native skill·memory로 자기 책임 안에서 스스로 익힙니다.
-  - 역할끼리 기억을 공유하지 않으며, 학습은 권한을 넓히지 못합니다.
+역할은 자체 스킬이나 기억을 자동으로 저장하지 않습니다.
 - **사용자의 반응에서 배웁니다.** 제안의 적용·체크 해제·거절, 되돌리기, 보고서 수정·삭제가 해당 역할의 피드백이 됩니다.
 - **Operation 간에 경험을 나눕니다.**
   - 실제 실패, 사용자의 수정·거절·되돌리기, 정책에 따른 거부처럼 근거가 있고 Core 분류에 해당하는 사건만 수신 예정인 LemnosIsland (`lemnosisland`)에 보낼 Experience 후보가 됩니다. 후보에는 노트 본문이 들어가지 않습니다.

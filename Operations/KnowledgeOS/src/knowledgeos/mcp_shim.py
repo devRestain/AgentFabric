@@ -1,4 +1,4 @@
-"""Session-local MCP stdio server. Hermes launches this from the ACP mcpServers spec.
+"""Session-local MCP stdio server launched by pi's native MCP client.
 
 Only the random KOS_BINDING selects a RoleSession; no model argument selects a Work or
 widens scope. No credentials, Vault access, stdout logging, or non-stdlib dependencies.
@@ -13,6 +13,15 @@ import urllib.request
 from typing import Any
 from urllib.parse import urlsplit
 
+MAX_RESULT = 128 * 1024
+MAX_REQUEST = 256 * 1024
+LOST = "Owner transport lost; outcome may be unknown; do not repeat the call"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # never follow an Owner response outside the authenticated route
+
 
 class OwnerClient:
     def __init__(self, endpoint: str, token: str):
@@ -23,30 +32,40 @@ class OwnerClient:
             raise ValueError("a loopback Owner URL and role binding are required")
         self.endpoint = endpoint.rstrip("/")
         self.token = token
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def post(self, path: str, **body: Any) -> Any:
         data = json.dumps({"token": self.token, **body}).encode("utf-8")
         request = urllib.request.Request(self.endpoint + path, data=data,
                                          headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with self.opener.open(request, timeout=25) as response:
-                return json.loads(response.read())
+            with self.opener.open(request, timeout=125) as response:
+                raw = response.read(MAX_RESULT + 1)
+                if len(raw) > MAX_RESULT:
+                    raise ValueError("oversized role tool result")
+                return json.loads(raw)
         except urllib.error.HTTPError as error:
+            if error.code >= 500:
+                raise ValueError(LOST) from None
             try:
-                message = json.loads(error.read()).get("error", "Owner refused the call")
+                message = json.loads(error.read(4096)).get("error", "Owner refused the call")
             except (ValueError, AttributeError):
                 message = "Owner refused the call"
-            raise ValueError(str(message)) from error
-        except (OSError, urllib.error.URLError, ValueError) as error:
+            raise ValueError(str(message)) from None
+        except (OSError, ValueError):
             # A timed-out submission may already have been admitted. Never retry here.
-            raise ValueError("Owner transport lost; outcome may be unknown; do not repeat the call") from error
+            raise ValueError(LOST) from None
 
 
 class Server:
     def __init__(self, owner: OwnerClient):
         self.owner = owner
         self.tools: list[dict[str, Any]] | None = None
+
+    def manifest(self) -> list[dict[str, Any]]:
+        if self.tools is None:
+            self.tools = self.owner.post("/api/role-tools/list")["tools"]
+        return self.tools
 
     def handle(self, request: Any) -> dict[str, Any] | None:
         if not isinstance(request, dict):
@@ -66,14 +85,14 @@ class Server:
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                if self.tools is None:
-                    self.tools = self.owner.post("/api/role-tools/list")["tools"]
-                result = {"tools": self.tools}
+                result = {"tools": self.manifest()}
             elif method == "tools/call":
                 name, args = params.get("name"), params.get("arguments", {})
                 if not isinstance(name, str) or not isinstance(args, dict):
                     raise ValueError("tool name and arguments object required")
                 try:
+                    if not any(tool["name"] == name for tool in self.manifest()):
+                        raise ValueError("tool not granted to this step")
                     value = self.owner.post("/api/role-tools", tool=name, args=args)
                     result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}],
                               "isError": False}
@@ -94,7 +113,9 @@ def main() -> int:
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 1
-    for line in sys.stdin.buffer:
+    while line := sys.stdin.buffer.readline(MAX_REQUEST + 1):
+        if len(line) > MAX_REQUEST or not line.endswith(b"\n"):
+            return 1
         try:
             response = server.handle(json.loads(line))
         except (ValueError, UnicodeDecodeError):

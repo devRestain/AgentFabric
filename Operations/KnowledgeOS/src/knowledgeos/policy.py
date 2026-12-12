@@ -29,6 +29,6 @@ def effective(note: Note) -> str:
 
 
 def approved(policy: str) -> bool:
-    """Whether KnowledgeOS automation, models (Hermes roles and System One) and authorized
+    """Whether KnowledgeOS automation, models (pi roles and System One) and authorized
     Gateway recipients may use a note's content."""
     return policy == "approve"
