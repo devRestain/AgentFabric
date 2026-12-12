@@ -121,8 +121,9 @@ ancestor and no control characters.
 ## Retiring a previous Hermes install
 
 On another host, with owner approval, stop and disable the Hermes user service
-and confirm it is stopped. Preserve the conversation records for LemnosIsland
-first. Archive the installation privately and verify the archive before removing
+and confirm it is stopped. First preserve the conversation records as specified in
+[Operations/LemnosIsland/AGENTS.md](../../../../Operations/LemnosIsland/AGENTS.md#preference-layer).
+Archive the installation privately and verify the archive before removing
 only its Hermes home (`States/System/Hermes/`) and runtime with its launcher
 (`Runtimes/Hermes-runtime/`).
 

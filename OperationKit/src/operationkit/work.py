@@ -506,12 +506,26 @@ def validate_graph_v3(work_spec: _Record, resolved_definition: _Record, graph_sp
     """Return (correction messages, None) or ([], detached JSON plan).
 
     This checks semantics over Core-schema-checked records, not admission.
+    Pass an Operation-owned resolved_definition with target_kind and
+    target_name matching the WorkSpec, manager_executor_id for a Team or
+    officer_executor_id for an Officer (not both), and evaluator_executor_id.
+    candidate_executors is an array of records with executor_id and six
+    exact Profile pins: role_id, role_version, role_digest, capability_id,
+    capability_version and capability_digest. Repeat an executor to admit
+    more than one Profile. max_parallel_branches defaults to 1 (sequential);
+    only Teams may set it above 1, within the Core branch limit. Officer tasks
+    share one exact Profile and use the bound executor except for recorded
+    limit reroutes.
+
+    evaluator_independence defaults to "executor": evaluator_executor_id
+    must differ from the bound executor and every task's executor_id. In
+    "role" mode, the resolution must also supply evaluator_role and
+    manager_role (Team) or officer_role (Officer) as Core identifiers. The
+    evaluator role must differ from the bound role and every task's role_id;
+    executor IDs may be shared.
+
     Pass current assignments, not history; the Operation checks evidence,
     executor admission and Profile continuity across assignments.
-    evaluator_independence defaults to "executor". In "role" mode, the
-    resolution must also supply evaluator_role and manager_role (Team) or
-    officer_role (Officer) as Core identifiers. The evaluator role must differ
-    from the bound role and every task's role_id; executor IDs may be shared.
     executing=False admits the deterministic engine only for reference plans;
     only the Temporal/LangGraph engine can be compiled for execution. The
     Operation checks that all referenced handlers (including gates) are registered.

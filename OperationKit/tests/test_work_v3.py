@@ -224,6 +224,21 @@ class ValidationTests(unittest.TestCase):
 
 
 class BookTests(unittest.TestCase):
+    def test_exhausted_rejection_back_edge_takes_failure_route(self):
+        f = fixture(dict(begin="start", build="task", check="decision", recovery="terminal"),
+                    [("begin", "build", "success"), ("build", "check", "success"),
+                     ("check", "build", "rejected", 1), ("check", "recovery", "failure")])
+        book = RunBook(make_plan(f))
+        for node, outcome, target in (("begin", "success", "build"), ("build", "success", "check"),
+                                      ("check", "rejected", "build"), ("build", "success", "check"),
+                                      ("check", "rejected", "recovery")):
+            book.reserve(node, new_visit=True)
+            self.assertEqual(book.settle(node, outcome), [target])
+        record = book.to_record()
+        self.assertEqual(record["traversals"], {f.edges[2]["edge_id"]: 1})
+        self.assertEqual(record["failed_node_ids"], ["check"])
+        self.assertIsNone(record["failure_reason"])
+
     def test_reroute_eligibility_and_fencing(self):
         for officer in (False, True):
             with self.subTest(officer=officer):
