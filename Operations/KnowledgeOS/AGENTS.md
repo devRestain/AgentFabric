@@ -25,6 +25,8 @@
 
 - Build in the delivery-order slices of `docs/CAPABILITIES.md`; finish one slice end to end before starting the next.
 - Use container Python 3.12.8 and uv 0.8.14 (`mise.toml`) for project tooling.
+- `config/roles.json` owns role definitions and grants; `config/role-bindings.json` owns owner-selectable model executors. Work Admission owns immutable runtime and executor resolution; no invocation re-reads model selection for an admitted Work.
+- Only OperationKit `graphrun` executes Work graphs. The Owner owns effects, records and outside-graph evaluation, commit, review and Actions. Never reconstruct Core execution evidence for legacy Work.
 - Keep tests fast, parallel-safe and behavioral. pi 1.10.0 RPC cannot query active tools; enforce the exact launch allowlist and scoped Owner grant, and verify declarations against a synthetic provider on the pinned binary (CAPABILITIES C11). Do not add a verifier extension.
 - Real model routes, Ollama and Obsidian composition require separately authorized smokes.
 

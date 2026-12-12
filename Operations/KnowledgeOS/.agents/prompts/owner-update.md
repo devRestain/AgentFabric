@@ -66,8 +66,9 @@ Temporal/Docker 기동, 스케줄 복구, Vault 쓰기와 알림은 허용한다
    KnowledgeOS뿐 아니라 OperationKit과 관련 Host 변경도 확인하라.
    이후 검토·적용은 이 SHA를 기준으로 하여 도중에 움직인 remote ref를
    재해석하거나 검토하지 않은 리비전을 배포하지 마라.
-5. 실행 중인 Work가 있으면 임의로 중단하지 말고 상태를 보고하라.
-   안전한 업데이트를 방해하면 Owner를 중지하기 전에 중단하라.
+5. 런타임 바인딩 또는 이력 형식이 바뀐다면 운영 스킬 §1의 배수 조건을
+   확인하라. 이전 Work/Action 이력, 진행 중인 요청의 상태와 대기 중인
+   미리보기를 확인할 수 없거나 처리 결정이 없다면 배포하지 마라.
 6. 호환성을 깨는 설정 변경이나 별도 State/Core live migration이
    필요한지 확인하라. 명시된 안전한 절차가 없거나 이번 권한을
    넘는다면 실제 배포 전에 중단하고 필요한 결정을 설명하라.
@@ -91,6 +92,7 @@ Temporal/Docker 기동, 스케줄 복구, Vault 쓰기와 알림은 허용한다
 
    KOS="$R/Runtimes/knowledgeos-runtime/.venv/bin/knowledgeos"
    "$KOS" --help
+   "$KOS" bindings check --config "$CFG"
 
    위 경로는 기본 Runtime 기준이다. 사용자가 다른 Runtime을 명시하고
    기존 등록과 일치함을 확인했다면 그 경로를 일관되게 사용하라.

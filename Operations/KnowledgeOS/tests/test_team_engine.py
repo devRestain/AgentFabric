@@ -134,6 +134,9 @@ def test_team_handoff_failing_twice_fails_the_step_and_leaves_its_criteria_unmet
     assert step["status"] == "failed" and step["attempts"] == 2 and "e999" in step["error"]
     assert [e["corrective"] for e in kos.runner.invoked("connector")[:2]] == [False, True]
     assert first["assessment"]["unmet"] == ["enh.tensions_supported"]
+    progress = first["graph_progress"]["progress"]
+    assert progress["unrepaired_failed_node_ids"] == ["connector"]
+    assert "connector" not in progress["completed_node_ids"] and progress["terminal_node_id"] == "terminal"
     assert judged[0] == ["enh.addresses_focus"]  # the failed step's criterion is not sent to the EvalOfficer
     owner_judgment = next(j for j in first["evaluation"]["judgments"] if j["criterion"] == "enh.tensions_supported")
     assert owner_judgment["verdict"] == "unmet" and "connector" in owner_judgment["reason"]

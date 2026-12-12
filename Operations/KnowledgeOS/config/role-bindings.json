@@ -1,0 +1,14 @@
+{
+  "roles": {
+    "challenger": ["pi:gpt-6.1-sol:high"],
+    "classifier": ["pi:gpt-6.1-terra:high"],
+    "connector": ["pi:gpt-6.1-terra:high"],
+    "curation_manager": ["pi:gpt-6.1-sol:high"],
+    "director": ["pi:gpt-6.1-sol:high"],
+    "eval_officer": ["pi:gpt-6.1-sol:high"],
+    "linker": ["pi:gpt-6.1-terra:high"],
+    "synthesizer": ["pi:gpt-6.1-sol:high"],
+    "thinking_manager": ["pi:gpt-6.1-sol:high"]
+  },
+  "version": 1
+}

@@ -257,6 +257,7 @@ name = "knowledgeos"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "jsonschema" },
     { name = "langchain-core" },
     { name = "langgraph" },
     { name = "numpy" },
@@ -269,7 +270,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "ruff" },
@@ -277,6 +277,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "jsonschema", specifier = ">=4.25,<5" },
     { name = "langchain-core", specifier = "==1.8.5" },
     { name = "langgraph", specifier = "==1.2.24" },
     { name = "numpy", specifier = "==2.3.4" },
@@ -289,7 +290,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "jsonschema", specifier = ">=4.25,<5" },
     { name = "pytest", specifier = ">=8,<9" },
     { name = "pytest-xdist", specifier = ">=3.8,<4" },
     { name = "ruff", specifier = ">=0.12,<1" },

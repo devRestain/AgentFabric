@@ -12,9 +12,18 @@ from pathlib import Path
 
 import pytest
 from conftest import (
-    conforming_note, core_root, core_validate, enhance_scripts, evaluator_script, next_minor, update_core_catalog,
+    assert_officer_graph,
+    conforming_note,
+    core_root,
+    core_validate,
+    enhance_scripts,
+    evaluator_script,
+    next_minor,
+    replay_work,
+    update_core_catalog,
 )
 from operationkit.canonical import canonical
+from operationkit.work import COMPILE_RULES_VERSION, graph_digest, verify_admission
 
 import knowledgeos
 from knowledgeos.config import ROOT
@@ -84,7 +93,7 @@ def test_CORE_1_adoption_ranges_and_pins_match_the_live_release():
             "exops": {"range": "^1.0", "roles": ["gateway", "health", "notify"]},
             "experience": {"range": "^1.0", "roles": ["producer"]},
             "interop": {"range": "^1.0", "roles": ["compact-http.receiver", "envelope.sender"]},
-            "work": {"range": "^2.0"},
+            "work": {"range": "^3.0"},
         },
     }
     selected = pins()
@@ -158,17 +167,13 @@ def test_CORE_3_officer_work_and_human_action_are_core_records(kos, vault):
     spec = assert_bound(core)
     assert (spec["target_kind"], spec["target_name"]) == ("officer", "standardization_officer")
     assert "method_contract_ref" not in spec
-    assert spec["continuation_policy"] == {
-        "max_segments": 1, "max_profile_invocations": 1, "max_repeated_gap_assessments": 1,
-    }
+    assert "continuation_policy" not in spec
     assert {c["criterion_id"] for c in spec["acceptance_criteria"]} >= {"std.result_valid", "std.minimal_diff"}
     [graph] = core["GraphSpec"]
     assert graph["engine_id"] == "agentfabric.operation.temporal_langgraph"
-    assert graph["engine_version"] == "1.0.0"
-    assert graph["graph_digest"] == core_digest(without(graph, "graph_digest"))
-    assert graph["node_ids"] == ["standardization_officer", "evaluation"]
-    assert {a["node_id"]: a["selection_authority"] for a in core["GraphAssignment"]} == {
-        "standardization_officer": "owner_officer", "evaluation": "owner_officer"}
+    assert graph["engine_version"] == COMPILE_RULES_VERSION
+    assert graph["graph_digest"] == graph_digest(graph, core["GraphNode"], core["GraphEdge"])
+    assert_officer_graph(kos, preview["work_id"], "standardization_officer")
     [segment] = core["GraphSegment"]
     assert segment["segment_index"] == 1 and segment["trigger_kind"] == "initial"
     [input_ref] = spec["input_references"]
@@ -185,6 +190,9 @@ def test_CORE_3_officer_work_and_human_action_are_core_records(kos, vault):
     assert response["chosen_action"] == "approve" and response["actor_id"] == "user.local"
     assert response["submission_state"] == "submitted"
     assert response["work_run_id"] == evaluation["work_run_id"]
+    work = kos.owner.get_work(preview["work_id"])
+    [action_id] = work["actions"]
+    replay_work(kos, preview["work_id"], action_id)
 
 
 def test_CORE_3_work_without_admitted_snapshots_omits_input_references(kos):
@@ -192,6 +200,7 @@ def test_CORE_3_work_without_admitted_snapshots_omits_input_references(kos):
     assert receipt["status"] == "completed", receipt
     [spec] = core_of(kos, receipt["work_id"])["WorkSpec"]
     assert "input_references" not in spec
+    assert_officer_graph(kos, receipt["work_id"], "stewardship_officer")
 
 
 def test_CORE_4_team_work_report_citations_and_teamreview_are_core_records(kos, notes, vault):
@@ -221,8 +230,11 @@ def test_CORE_4_team_work_report_citations_and_teamreview_are_core_records(kos, 
     assert work["workspec"]["evaluation"]["role"] == "eval_officer"
     assert work["workspec"]["evaluation"]["profile"] == "kos-eval"
     assert all(graph["engine_id"] == "agentfabric.operation.temporal_langgraph" for graph in core["GraphSpec"])
-    assert all(graph["engine_version"] == "1.0.0" for graph in core["GraphSpec"])
-    assert all(graph["graph_digest"] == core_digest(without(graph, "graph_digest")) for graph in core["GraphSpec"])
+    for graph in core["GraphSpec"]:
+        revision = graph["graph_revision"]
+        digest = graph_digest(graph, [n for n in core["GraphNode"] if n["graph_revision"] == revision],
+                              [e for e in core["GraphEdge"] if e["graph_revision"] == revision])
+        assert graph["engine_version"] == COMPILE_RULES_VERSION and graph["graph_digest"] == digest
 
     first, second = core["GraphSegment"]
     [remaining] = core["RemainingWork"]
@@ -235,10 +247,15 @@ def test_CORE_4_team_work_report_citations_and_teamreview_are_core_records(kos, 
     assessments = core["CompletionAssessment"]
     assert [a["completion_state"] for a in assessments] == ["incomplete", "complete"]
     assert remaining["assessment_digest"] == core_digest(assessments[0])
-    evaluation_nodes = [a for a in core["GraphAssignment"] if a["node_id"] == "evaluation"]
-    assert len(evaluation_nodes) == 2
-    assert all(a["selection_authority"] == "owner_officer" and a["executor_id"] == "eval_officer" for a in evaluation_nodes)
-    assert all(a["selection_authority"] == "bounded_manager" for a in core["GraphAssignment"] if a["node_id"] != "evaluation")
+    assert all(a["selection_authority"] == "bounded_manager" for a in core["GraphAssignment"])
+    assert all(a["role_id"] != "eval_officer" and a["assignment_generation"] == 1 for a in core["GraphAssignment"])
+    admission = work["admission"]
+    assert not verify_admission(spec, admission["receipt"])
+    definition = admission["receipt"]["resolution"]["definition"]
+    assert definition["evaluator_independence"] == "role" and definition["evaluator_role"] != definition["manager_role"]
+    assert definition["evaluator_executor_id"] == definition["manager_executor_id"] == "pi.gpt-6.1-sol.high"
+    assert core["WorkRun"][0]["profile_invocations"] == 6
+    replay_work(kos, receipt["work_id"])
 
     report_bytes = vault.read(receipt["outcome"]["report"])
     by_id = {ref["artifact_id"]: ref for ref in core["ArtifactReference"]}
@@ -271,6 +288,39 @@ def test_CORE_6_unknown_work_has_no_core_records(kos):
     assert status == 404 and payload == {"error": "not found"}
 
 
+def test_CORE_6_legacy_export_retains_action_without_reconstructing_work(kos):
+    owner = kos.owner
+    original = {"work_id": "work-legacy", "status": "unknown", "segments": [{"runtime_topology": {"graph_key": "v1"}}],
+                "actions": ["action-legacy"], "workspec": {"capability": "C2"}}
+    response = {"response_id": "action-legacy", "submission_state": "submitted", "target_digest": "retained"}
+    owner.store.put("works", original["work_id"], original)
+    owner.store.put("actions", "action-legacy", {"response": response})
+    _, exported = kos.get("/api/works/work-legacy/core")
+    assert exported["unsupported"] and not exported["WorkSpec"] and not exported["GraphSpec"]
+    assert not exported["GraphCheckpoint"] and exported["HumanActionResponse"] == [response]
+    assert owner.get_work("work-legacy") == original
+
+
+@pytest.mark.parametrize("field", ["GraphSpec", "GraphAssignment"])
+def test_CORE_7_graph_and_assignment_drift_fail_before_dispatch(kos, vault, monkeypatch, field):
+    path = "40_Knowledge/Ideas/Drift.md"
+    vault.write(path, "# Drift\n\nFixtures only.\n")
+    before = vault.snapshot()
+    original = kos.owner.engine._dispatch
+
+    def change(payload):
+        if payload["operation"] == "open":
+            def tamper(row):
+                row["accepted_graph"]["inventory"][field][0]["graph_revision"] += 1
+            kos.owner.update_work(payload["work_id"], tamper)
+        return original(payload)
+
+    monkeypatch.setattr(kos.owner.engine, "_dispatch", change)
+    done = kos.run("standardize.preview", {"paths": [path], "digests": {path: vault.sha(path)}})
+    assert done["status"] == "failed" and "inventory changed" in done["notice"]
+    assert not kos.owner.get_work(done["work_id"])["segments"] and vault.snapshot() == before
+
+
 def test_CORE_7_native_history_proves_distinct_durable_graph_boundaries(kos, vault):
     """Real SDK history, not decorators or an engine-shaped projection, proves dispatch."""
     from temporalio.client import Client
@@ -284,10 +334,12 @@ def test_CORE_7_native_history_proves_distinct_durable_graph_boundaries(kos, vau
     runtime = work["runtime"]
     binding = runtime["binding"]
     assert binding["engine_id"] == "agentfabric.operation.temporal_langgraph"
-    assert binding["engine_version"] == SOURCE_VERSION
+    assert binding["engine_version"] == COMPILE_RULES_VERSION
+    assert binding["operation_release_version"] == SOURCE_VERSION
     assert binding["engine_release"] == {
         "mode": "source_project",
         "manifest_digest": "sha256:" + hashlib.sha256(SOURCE_MANIFEST.read_bytes()).hexdigest(),
+        "lock_digest": "sha256:" + hashlib.sha256(SOURCE_MANIFEST.with_name("uv.lock").read_bytes()).hexdigest(),
     }
     assert binding["libraries"] == {name: version(name) for name in
                                     ("temporalio", "temporalio-langgraph", "langgraph", "langchain-core")}
@@ -321,7 +373,7 @@ def test_CORE_7_native_history_proves_distinct_durable_graph_boundaries(kos, vau
         return description, calls, completions
 
     description, calls, completions = asyncio.run(history())
-    assert description.workflow_type == "knowledgeos.work.v1"
+    assert description.workflow_type == "knowledgeos.work.v2"
     assert description.task_queue == binding["task_queue"]
     assert description.status.name == "COMPLETED"
     trace = {call["id"]: call for call in calls}
@@ -339,33 +391,19 @@ def test_CORE_7_native_history_proves_distinct_durable_graph_boundaries(kos, vau
     checkpoint = work["segments"][0]["checkpoint"]
     assert evaluation["checkpoint_digest"] == core_digest(without(checkpoint, "checkpoint_digest"))
     [graph] = core["GraphSpec"]
-    assert graph["node_ids"] == work["segments"][0]["runtime_topology"]["node_ids"]
-    assert {(edge["source_node_id"], edge["target_node_id"]) for edge in core["GraphEdge"]} == {
-        tuple(pair) for pair in work["segments"][0]["runtime_topology"]["edges"]}
-
-    [spec] = core["WorkSpec"]
-    [segment] = work["segments"]
-    [producer] = segment["steps"]
-    [producer_assignment] = [item for item in core["GraphAssignment"]
-                             if item["executor_id"] == spec["target_name"]]
-    [evaluation_assignment] = [item for item in core["GraphAssignment"]
-                               if item["executor_id"] == evaluation["evaluator_id"]]
-    [producer_call] = [call for call in calls if call["payload"].get("role") == producer["role"]]
-    [assessment_phase] = [phase_id for phase_id, retained in runtime["phases"].items()
-                          if retained["result"].get("assessment") == segment["assessment"]]
-    [effect_phase] = [
-        phase_id for phase_id, retained in runtime["phases"].items()
-        if isinstance(retained["result"].get("done"), dict)
-        and retained["result"]["done"]["outcome"] == receipt["outcome"]
-        and retained["result"]["done"]["status"] == receipt["status"]
-    ]
-    node_activities = {producer_assignment["node_id"]: producer_call["id"],
-                       evaluation_assignment["node_id"]: assessment_phase}
-    assert set(node_activities) == set(graph["node_ids"])
-    assert len(set(node_activities.values()) | {effect_phase}) == len(graph["node_ids"]) + 1
-    for edge in core["GraphEdge"]:
-        source = trace[node_activities[edge["source_node_id"]]]["scheduled_event_id"]
-        target = trace[node_activities[edge["target_node_id"]]]["scheduled_event_id"]
-        assert completions[source]["event_id"] < target  # Follow exported edges, not private phases.
-    assert (completions[trace[assessment_phase]["scheduled_event_id"]]["event_id"]
-            < trace[effect_phase]["scheduled_event_id"])
+    [segment] = core["GraphSegment"]
+    [assignment] = core["GraphAssignment"]
+    [opened] = [event for event in calls if event["payload"]["operation"] == "open"]
+    digest = completions[opened["scheduled_event_id"]]["result"]["segment_digest"]
+    assert digest == segment["segment_digest"] and segment["graph_digest"] == checkpoint["graph_digest"] == graph["graph_digest"]
+    ordered = [call for call in calls if call["payload"]["operation"] in
+               {"produce", "close_graph", "evaluate_static", "evaluate_model", "evaluate_commit", "commit", "settle"}]
+    assert [call["payload"]["operation"] for call in ordered] == [
+        "produce", "close_graph", "evaluate_static", "evaluate_model", "evaluate_commit", "commit", "settle"]
+    assert ordered[0]["payload"]["node_id"] == assignment["node_id"]
+    actual = ordered[1]["payload"]["snapshot"]
+    assert actual == work["segments"][0]["graph_progress"]["progress"]
+    assert actual["terminal_node_id"] == "terminal" and actual["steps"] == 3
+    assert actual["started_tasks"] == [assignment["node_id"]]
+    assert not core["HumanActionResponse"] and "result_reference" not in core["WorkRun"][0]
+    replay_work(kos, receipt["work_id"])

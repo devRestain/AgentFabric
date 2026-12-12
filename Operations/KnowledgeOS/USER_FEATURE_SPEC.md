@@ -127,7 +127,8 @@ KnowledgeOS는 사용자가 KnowledgeHub Vault에 자유롭게 쓴 아이디어�
 - **Team의 진행:** 결과가 기준에 못 미치면 같은 Manager가 남은 부분만 다시 구성합니다. 예산 안에서만 합니다.
 - **TeamReview:** 작업이 끝나면 Manager가 teammate의 수행 결과와 개선 제안을 기록합니다. 제안은 TeamReview·역할 피드백·콘솔과 보존 기간이 제한된 로컬 관찰 기록에만 남습니다. 검증된 성공으로 보지 않으며 LemnosIsland로 보낼 대기열에 자동으로 넣지 않습니다. 역할은 사용자만 명세를 수정해 바꿉니다.
 - **pi 역할 호출:** 역할마다 허용된 도구와 모델을 고정하고, 호출마다 새 세션을 씁니다. Discord 봇은 역할 실행과 분리합니다. 모델이 제한에 걸리거나 사용할 수 없으면 상태를 알리고 다른 모델로 바꾸지 않습니다.
-- **현재 모델 설정:** `classifier`·`linker`·`connector`는 `openai-codex/gpt-6.1-terra`, Director·Manager·EvalOfficer·`challenger`·`synthesizer`는 `openai-codex/gpt-6.1-sol`을 쓰며, 모든 모델 역할의 추론 노력은 `high`입니다. `classifier`에는 로컬 서버 설정이나 대체 모델을 두지 않습니다.
+- **역할과 모델을 분리합니다.** 모델 선택은 [`config/role-bindings.json`](config/role-bindings.json)이 정하며, 변경은 새 작업에만 적용됩니다. 이미 시작된 작업은 처음 승인된 역할과 모델로 끝까지 진행하며, 실패했다고 다른 모델로 자동 전환하지 않습니다. 같은 모델을 쓰더라도 생산자와 EvalOfficer는 서로 다른 역할과 세션에서 일합니다.
+- **결과를 만들고 평가하는 단계는 분리합니다.** Team의 Manager는 생산 순서만 제안하고, Officer 작업은 정해진 한 생산 단계를 따릅니다. 실행 기록을 닫은 뒤 독립 평가를 받습니다. 표준화 미리보기의 실제 적용은 여전히 사람이 별도로 확인해야 합니다.
 
 ## 자동으로 일어나는 일
 

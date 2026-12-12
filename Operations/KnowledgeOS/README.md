@@ -21,7 +21,7 @@ KnowledgeOS는 KnowledgeHub Vault에 자유롭게 쓴 아이디어와 발상을 
 |---|---|
 | `src/knowledgeos/` | Owner(접수·State·효과), ExOps HTTP, Vault 경계, 검색, 규격화, 제안, 역할 실행, Temporal·LangGraph 런타임, pi RPC/MCP 어댑터, InterOps 송신, CLI |
 | `src/knowledgeos/capabilities/` | C1–C12 기능 모듈 |
-| `config/` | 기능 카탈로그, 역할·모델 경로(`roles.json`), 예약 작업(`jobs.json`), Core 프로필 채택 범위([`core-adoption.json`](config/core-adoption.json)) |
+| `config/` | 기능 카탈로그, 역할 정의(`roles.json`), 모델 선택(`role-bindings.json`), 예약 작업(`jobs.json`), Core 프로필 채택 범위([`core-adoption.json`](config/core-adoption.json)) |
 | `roles/` | 역할 호출에 넣는 공통 지침과 역할별 SOUL |
 | `frontend/` | 관리 콘솔(브라우저) |
 | `thin-client/` | Obsidian Thin Client 플러그인 소스 |
@@ -156,7 +156,9 @@ docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
 
 `ai_policy`는 `approve`(기본)와 `deny` 두 값입니다. 빠졌거나 비면 `approve`, 퇴역값을 포함한 알 수 없는 값은 `deny`입니다. `approve`만 모든 자동화·모델·예약 작업에 쓰며, 보고서가 아닌 허용 노트만 승인된 수신자에게 Gateway로 내보냅니다. `sensitivity: confidential`은 이 허용 여부를 바꾸지 않습니다. 정책 결정은 사용자만 하며, KnowledgeOS는 C2 규칙 6의 빠진 값 기본 `approve`와 새로 생성하는 노트의 기본·상속 정책만 씁니다.
 
-모델 경로와 추론 수준은 `config/roles.json`에서 관리합니다. 역할 호출마다 pi 1.10.0이 새 세션을 열고, 해당 작업에 허용된 Owner 도구만 씁니다. 소유자 pi 로그인과 `Runtimes/knowledgeos/harness/pi/` 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#4-pi-login-and-agent-directory)을 따릅니다. 역할은 스킬·기억을 자동 갱신하지 않으며, Owner가 기록한 피드백과 LemnosIsland용 Experience는 그대로 유지합니다.
+모델과 추론 수준은 `config/role-bindings.json`에서 선택합니다. 이미 승인된 작업은 모델을 바꾸지 않습니다. 역할 호출마다 pi 1.10.0이 새 세션을 열고, 해당 작업에 허용된 Owner 도구만 씁니다. 소유자 pi 로그인, `Runtimes/knowledgeos/harness/pi/` 설정과 모델 변경은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#4-pi-login-and-agent-directory)을 따릅니다. 역할은 스킬·기억을 자동 갱신하지 않으며, Owner 피드백과 LemnosIsland용 Experience는 유지합니다.
+
+Team과 Officer 작업은 모두 Core `work` 3의 실행 그래프를 사용합니다. 평가와 사람의 확인은 그래프 밖에서 별도로 처리합니다. 기존 작업은 그대로 읽을 수 있지만 새 형식으로 재구성하거나 예전 Temporal 이력을 재생하지 않습니다.
 
 Work의 모델 호출은 정정 턴까지 Temporal Activity 하나에 들어갑니다. 기본 Activity 시간은 120초이며, 실제 호스트 `owner.json`은 600초로 설정합니다. 모델은 정리와 결과 기록에 필요한 시간을 남기고 멈춥니다. Work 시작 전 자유 요청을 해석하는 Director는 별도 제한을 사용합니다. 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#2-ownerjson)을 참고하세요.
 
