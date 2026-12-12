@@ -27,13 +27,21 @@ async def test_notice_elapsed_minutes_use_temporal_clock(monkeypatch, elapsed_se
     assert captured[0].facts == {"round": 2, "budget": 3, "step": 3, "steps": 5, "elapsed_min": expected}
 
 
-def test_worker_registers_the_layout_migration_activity(monkeypatch):
+def test_worker_registers_workflows_activities_and_one_langgraph_plugin(monkeypatch):
     from productforge import worker
 
     registered = {}
     monkeypatch.setattr(worker, "Worker", lambda client, **kwargs: registered.update(kwargs))
-    monkeypatch.setattr(worker, "LangGraphPlugin", lambda **kwargs: None)
-    worker.create_worker(object(), task_queue="q", spec_feature_graph=object())
+    plugins = []
+
+    def plugin_factory(**kwargs):
+        plugins.append(kwargs)
+        return kwargs
+
+    graph = object()
+    monkeypatch.setattr(worker, "LangGraphPlugin", plugin_factory)
+    worker.create_worker(object(), task_queue="q", spec_feature_graph=graph)
+    assert plugins == registered["plugins"] == [{"graphs": {worker.SPEC_FEATURE_GRAPH_NAME: graph}}]
     assert worker.migrate_outline_layout_activity in registered["activities"]
     assert set(registered["workflows"]) == {worker.WorkRunWorkflow, worker.SpecFeatureWorkflow}
     assert {worker.observe_usage, worker.compose_graph, worker.evaluate, worker.execute_work_node,

@@ -38,7 +38,6 @@ def load_core(root: Path | None = None) -> core.AdoptedCore:
 
 
 def live_pins(contract: core.AdoptedCore) -> dict:
-    # W3-A uses the live work schema before declaring adoption in W3-B.
     schema = contract.schema("WorkRun")
     return dict(contract.pins("kernel"), schema_version=schema["x-agentfabric-contract"]["profile_version"])
 
@@ -84,10 +83,9 @@ def graph_segment(pins: dict, spec: dict, graph: dict, *, work_run_id: str, grap
 
 def graph_spec(pins: dict, *, graph_id: str, graph_revision: int, start_node_id: str, max_steps: int,
                nodes: list[dict], edges: list[dict]) -> dict:
-    # These are the live Core engine/profile values for OperationKit's scheduler.
     record = _record(pins, graph_id=graph_id, graph_revision=graph_revision, start_node_id=start_node_id,
-                     max_steps=max_steps, profile="graph_enabled", engine_id="agentfabric.core.deterministic_graph",
-                     engine_version="1.0.0", input_semantic_term_ids=[], output_semantic_term_ids=[],
+                     max_steps=max_steps, profile="graph_enabled", engine_id=config.WORK_ENGINE_ID,
+                     engine_version=work.COMPILE_RULES_VERSION, input_semantic_term_ids=[], output_semantic_term_ids=[],
                      node_ids=sorted(node["node_id"] for node in nodes), edge_ids=sorted(edge["edge_id"] for edge in edges))
     return dict(record, graph_digest=work.graph_digest(record, nodes, edges))
 

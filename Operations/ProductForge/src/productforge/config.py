@@ -7,6 +7,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from operationkit.work import COMPILE_RULES_VERSION
+
+WORK_ENGINE_ID = "agentfabric.operation.temporal_langgraph"
 PROJECT_ID_RE = re.compile(r"\A[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 RESERVED_PROJECT_IDS = frozenset({"main", "wt"})
 WORK_ID_RE = re.compile(r"pf\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.b[1-9][0-9]*")
@@ -129,7 +132,7 @@ class RuntimeBinding:
     """Typed view of Operations/ProductForge/config/runtime-binding.json."""
 
     engine_id: str
-    engine_version: str
+    compile_rules_version: str
     python: str
     address: str
     namespace: str
@@ -168,9 +171,14 @@ def load_runtime_binding(path: Path | None = None) -> RuntimeBinding:
     ):
         raise ValueError(f"Runtime binding missing valid 'packages' map: {binding_file}")
 
+    if raw.get("engine_id") != WORK_ENGINE_ID:
+        raise ValueError(f"Runtime binding requires engine_id {WORK_ENGINE_ID!r}: {binding_file}")
+    if raw.get("compile_rules_version") != COMPILE_RULES_VERSION:
+        raise ValueError(f"Runtime binding requires compile_rules_version {COMPILE_RULES_VERSION!r}: {binding_file}")
+
     return RuntimeBinding(
-        engine_id=str(raw.get("engine_id") or ""),
-        engine_version=str(raw.get("engine_version") or ""),
+        engine_id=raw["engine_id"],
+        compile_rules_version=raw["compile_rules_version"],
         python=str(raw.get("python") or ""),
         address=address,
         namespace=namespace,

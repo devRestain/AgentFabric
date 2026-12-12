@@ -14,6 +14,7 @@ import pytest_asyncio
 from operationkit import core
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
+from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Replayer, Worker
 
 import productforge.config as pf_config
@@ -187,6 +188,7 @@ class ParentHarness:
     def worker(self) -> Worker:
         return Worker(
             self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
+            plugins=[LangGraphPlugin(graphs={})],
             activities=[*PARENT_ACTIVITIES, activities.prepare_spec_cycle_activity,
                         activities.migrate_outline_layout_activity, activities.outline_activity,
                         activities.outline_check_activity, activities.commit_v2_spec_activity,
@@ -353,7 +355,7 @@ async def test_new_outline_prompts_for_layered_layout_and_fixes_mechanical_failu
     assert len(effects) == 4
     assert all((effect.schedule_to_close_timeout.ToSeconds(), effect.heartbeat_timeout.ToSeconds(),
                 effect.retry_policy.maximum_attempts) == (10800, 45, 3) for effect in effects)
-    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
 
 
 async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(harness, tmp_path):
@@ -640,7 +642,7 @@ async def test_layout_migration_commits_before_the_writer_and_drives_a_layered_c
         assert "contracts/index.md` and `ontology.md`" in flowed
         assert "Detail's job" not in prompt and "6–8k" not in prompt
         history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
-        await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+        await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
 
         direction(harness.repo, "D-4", "outline_approve", "confirmed")
         cycle = await harness.cycle(approval="D-4")
@@ -840,7 +842,7 @@ async def test_outline_rejects_valid_flat_layout_transition(harness, tmp_path, l
     assert f"keeps the {layout} layout without layout_migration" in result["failures"][0]
     assert [call["node"] for call in harness.providers.calls] == ["outline", "outline-fix"]
     assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
-    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
 
 
 async def test_migration_round_fails_on_requirements_edit_and_recovers_from_baseline_copy(harness, tmp_path):
@@ -968,4 +970,4 @@ async def test_migration_preservation_survives_failed_and_blocked_rounds(
         assert any("spec/contracts/index.md: toml spec-graph blocks changed" in f for f in second["failures"])
         assert any("spec/contracts/errors.md: must not contain toml spec-graph" in f for f in second["failures"])
     assert specs.parse_directions(harness.project)[-1]["status"] == "confirmed"
-    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
