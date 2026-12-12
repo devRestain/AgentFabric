@@ -1,6 +1,6 @@
 ---
 name: spec-git
-description: Operate Git and PRs in Vaults/Specs: project and contract checkouts, record commits, publication, exact-commit approval observation and post-merge sync.
+description: Operate Git and PRs in Vaults/Specs — project and contract checkouts, record commits, publication, exact-commit approval observation and post-merge sync.
 ---
 
 # Spec Git
