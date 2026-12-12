@@ -1,4 +1,4 @@
-"""One business engine; Temporal owns scheduling and the registered LangGraph owns each segment."""
+"""Owner Admission, role and effect boundaries for the Temporal Work workflow."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from copy import deepcopy
 from dataclasses import asdict
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from operationkit.canonical import canonical, digest
 
-from . import roles
+from . import core_records as records
+from . import roles, work_graph
 from .capabilities import Done, Refused
 from .evidence import Evidence
 from .notes import Note, parse
@@ -219,6 +220,19 @@ class Engine:
         if self.runtime is not None:
             self.runtime.close()
 
+    def admit(self, work: dict, capability: dict) -> None:
+        """Freeze exact domain and Core execution authority before persisting Work."""
+        if self.runtime is None:
+            raise RuntimeError("Temporal runtime has not been started")
+        spec = work["workspec"]
+        target = spec["target"]
+        if spec["target_kind"] == "team":
+            work["team"] = self._admit_team(spec, self.owner.registry.teams[target], capability)
+        elif target not in self.owner.registry.officers:
+            raise ValueError(f"Officer {target} is not registered")
+        work["admission"] = work_graph.admit(self.owner, work, work.get("team"), capability, self.runtime.binding)
+        work["runtime"] = self.runtime.new_pin(work["work_id"])
+
     def prepare_work(self, work_id: str) -> None:
         """Bind the admitted Work before releasing the Owner's admission/shutdown lock."""
         if self.runtime is None:
@@ -247,7 +261,7 @@ class Engine:
     @contextmanager
     def _phase_lock(self, work_id: str, operation: str, abandon: bool):
         lock = self._work_lock(work_id)
-        recovering = operation in ("recover", "recover_action")
+        recovering = operation in ("recover", "recover_node", "recover_action")
         acquired = lock.acquire(timeout=0.05) if recovering else lock.acquire()
         if not acquired and not abandon:
             raise PhaseStillRunning("Original phase still running; recovery has not dispatched")
@@ -281,63 +295,20 @@ class Engine:
             on_work_status(self.owner, work)
         return work
 
-    def _open_segment(self, work_id: str, steps: list[str], composed_by: str, **extra: Any) -> int:
-        holder: dict[str, int] = {}
-        topology = deepcopy(self.runtime.topologies[tuple(steps)])
-
-        def change(work: dict[str, Any]) -> None:
-            holder["index"] = len(work["segments"])
-            segment = {
-                "index": holder["index"],
-                "graph": {"steps": steps, "evaluation": "after_last"},
-                "composed_by": composed_by,
-                "steps": [],
-                "checkpoint": None,
-                "evaluation": None,
-                "assessment": None,
-                "runtime_topology": topology,
-                "runtime_generation": work["runtime"]["generation"],
-            }
-            segment.update(extra)
-            work["segments"].append(segment)
-
-        self.owner.update_work(work_id, change)
-        return holder["index"]
-
-    def _open_team_segment(self, work_id: str, team: dict[str, Any], steps: list[str]) -> int:
-        """Open a segment with the Owner's Graph, assignment and lineage record."""
-        work = self.owner.get_work(work_id) or {}
-        spec = work["workspec"]
+    def _open_segment(self, work: dict, steps: list[str], inventory: dict, plan: dict) -> dict:
         index = len(work["segments"])
-        remaining = work["remaining_work"] if index else None
-        graph: dict[str, Any] = {
-            "graph_id": "knowledgeos." + re.sub(r"[^a-z0-9]+", "_", team["name"].lower()).strip("_"),
-            "graph_revision": index + 1,
-            "steps": steps,
-            "evaluation": "after_last",
-            "node_ids": [*steps, "evaluation"],
-            "start_node_id": steps[0],
-        }
-        graph["graph_digest"] = digest(graph)
-        pin = spec.get("evaluation") or {}
-        assignments = [
-            {"node_id": step, "role_id": step, "runtime": team["pool"][step]["runtime"],
-             "selection_authority": "bounded_manager"}
-            for step in steps
-        ]
-        assignments.append(
-            {"node_id": "evaluation", "role_id": pin.get("role", EVAL_ROLE), "runtime": pin.get("runtime", "model"),
-             "selection_authority": "owner_officer", "pin": pin}
-        )
-        lineage: dict[str, Any] = {
-            "segment_index": index + 1,
-            "trigger_kind": "remaining_work" if remaining else "initial",
-            "target_criterion_ids": remaining["criteria"] if remaining else [c["id"] for c in spec["criteria"]],
-            "work_spec_digest": digest(spec),
-            "graph_digest": graph["graph_digest"],
-        }
-        lineage["segment_digest"] = digest(lineage)
-        return self._open_segment(work_id, steps, "manager", graph=graph, assignments=assignments, segment=lineage)
+        lineage = work_graph.segment_record(self.owner, work, inventory["GraphSpec"][0])
+        segment = {"index": index, "graph": {"steps": steps, "evaluation": "after_last"},
+                   "composed_by": "manager" if work.get("team") else "director",
+                   "records": inventory, "segment": lineage, "steps": [], "checkpoint": None,
+                   "evaluation": None, "assessment": None}
+        self.assert_current(work["work_id"])
+        self._check_cancel(work["work_id"])
+        def open_segment(row):
+            row["segments"].append(segment)
+            del row["accepted_graph"]
+        self.owner.update_work(work["work_id"], open_segment)
+        return {"segment": index, "segment_digest": lineage["segment_digest"], "plan": plan}
 
     def _record_step(self, work_id: str, segment: int, step: dict[str, Any]) -> None:
         self.assert_current(work_id)
@@ -387,6 +358,9 @@ class Engine:
                 raise Refused(f"no Work {work_id}")
             if work["status"] != "awaiting_confirmation":
                 raise Refused(f"Work {work_id} is {work['status']}, not awaiting confirmation")
+            if not work.get("admission"):
+                raise Refused("legacy Work requires disposition under its original runtime binding")
+            self.runtime.pin(work_id)
             if "<locals>" in fn.__qualname__ or not fn.__module__.startswith("knowledgeos.capabilities."):
                 raise ValueError("human action handler must be a declared module-scope capability function")
             action_id = self.owner.record_action(work_id, request_id, action, "received")
@@ -414,6 +388,8 @@ class Engine:
             raise Refused(f"no Work {work_id}")
         if work["status"] in TERMINAL_WORK:
             raise Refused(f"Work {work_id} is already {work['status']}")
+        if not work.get("admission"):
+            raise Refused("legacy Work requires disposition under its original runtime binding")
         if work["status"] == "awaiting_confirmation":
             with self._work_lock(work_id):
                 self._set_status(work_id, "cancelled", notice="cancelled; nothing written")
@@ -433,7 +409,16 @@ class Engine:
 
     def _done(self, work_id: str, done: Done) -> dict[str, Any]:
         done.work_id = work_id
-        self._set_status(work_id, done.work_status or done.status, outcome=done.outcome, notice=done.notice)
+        status = done.work_status or done.status
+        fields = {"outcome": done.outcome, "notice": done.notice}
+        if status == "completed":
+            work = self.owner.get_work(work_id)
+            committed = canonical(asdict(done))
+            result = records.artifact(work, f"{work_id}.result", committed)
+            refs, unsupported = records.output_references(self.owner, work)
+            self.owner.store.put_blob(committed)
+            fields.update(result_reference=result, output_references=[result, *refs], unsupported_records=unsupported)
+        self._set_status(work_id, status, **fields)
         self._cancel.discard(work_id)
         return asdict(done)
 
@@ -485,7 +470,11 @@ class Engine:
         if operation == "action":
             self.owner.record_action(work_id, payload.get("request_id"), payload["action"], "unknown", payload["action_id"])
             return self._done(work_id, done)
-        return {"done": asdict(done)}
+        result = {"done": asdict(done)}
+        if operation == "produce":
+            result.update(node_outcome="unknown" if done.status == "unknown" else "failure",
+                          dispatched=not isinstance(error, Cancelled) or bool(payload.get("role_prompt_possible")))
+        return result
 
     def activity(self, payload: dict[str, Any]) -> dict[str, Any]:
         """One durable boundary, with a stable intent before any model/tool/effect dispatch."""
@@ -498,24 +487,54 @@ class Engine:
             if pin.get("binding_digest") != payload["binding_digest"] or payload["binding_digest"] != self.runtime.binding_digest:
                 raise RuntimeError("runtime binding changed; no dispatch admitted")
             self.assert_current(work_id)
+            resolution = work_graph.verify(work, records.prefixed(pin["binding_digest"]))
             retained = pin["phases"].get(phase_id)
+            # Observe-only retries include different Temporal Activity IDs and an abandon flag.
+            payload_digest = records.core_digest({key: value for key, value in payload.items() if key != "abandon"})
             if retained and retained.get("state") == "completed":
+                if (retained.get("payload_digest") != payload_digest or
+                        retained["result_digest"] != digest(retained["result"])):
+                    raise ValueError("retained phase receipt does not match this invocation")
                 return retained["result"]
             if retained:
                 done = Done(status="unknown", notice=f"{phase_id} has an unresolved intent; not re-run")
                 self.owner.add_unknown("runtime_phase", {"work_id": work_id, "phase": phase_id})
                 if operation == "action":
                     return self._done(work_id, done)
+                if operation == "produce":
+                    return {"done": asdict(done), "node_outcome": "unknown",
+                            "assignment_generation": payload["assignment_generation"]}
                 return {"done": asdict(done)}
+            # An observe-only node recovery has no new effect. It classifies the exact original intent.
+            if operation == "recover_node":
+                return self._recover_node(work, payload)
             intent = {"phase_id": phase_id, "operation": operation, "state": "intent",
-                      "generation": pin["generation"], "started_at": self._now(),
+                      "generation": pin["generation"], "started_at": self._now(), "payload_digest": payload_digest,
                       "effect_offset": len(work["effects"])}
+            if operation in ("compose", "evaluate_model", "review", "produce", "commit", "action"):
+                now = self.owner.clock.now()
+                intent["intent"] = records.execution_intent(
+                    work, {**payload, "owner_generation": pin["generation"]}, iso(now),
+                    iso(now + timedelta(seconds=payload["timeout"])))
+                if operation in resolution["invocations"]:
+                    # Count admitted Activity envelopes, not corrective turns or role tools.
+                    cap = resolution["invocations"][operation]
+                    # Fixed Officers do not invoke a Manager or model evaluator.
+                    if cap and sum(p["operation"] == operation for p in pin["phases"].values()) >= cap:
+                        raise ValueError(f"admitted {operation} invocation budget exhausted")
             if operation == "commit":
                 intent["journal_offset"] = len(self.owner.store.read_stream("effects"))
-            self.owner.update_work(work_id, lambda row: row["runtime"]["phases"].update({phase_id: intent}))
+            def store_phase(value):
+                def change(row):
+                    if row["runtime"]["generation"] != intent["generation"]:
+                        raise RuntimeError("stale Owner worker generation; no phase write admitted")
+                    row["runtime"]["phases"][phase_id] = value
+                self.owner.update_work(work_id, change)
+
+            store_phase(intent)
             try:
                 try:
-                    if operation not in ("begin", "settle", "recover", "action", "recover_action"):
+                    if operation not in ("begin", "settle", "recover", "action", "recover_action", "close_graph"):
                         self._check_cancel(work_id)
                     role_phase = _ROLE_PHASE.set(intent)
                     try:
@@ -532,17 +551,30 @@ class Engine:
                             self._assert_action_pending(payload)
                             result = self._phase_failure(payload, error)
                     else:
-                        result = self._phase_failure(payload, error)
+                        result = self._phase_failure({**payload, "role_prompt_possible": intent.get("role_prompt_possible")}, error)
                 self.assert_current(work_id)
             except DispatchFenced as error:
                 # A replaced generation has no authority to alter even its own old intent.
                 self._assert_generation(work_id)
                 fenced = {**intent, "state": "fenced", "fenced_at": self._now(), "reason": str(error)}
-                self.owner.update_work(work_id, lambda row: row["runtime"]["phases"].update({phase_id: fenced}))
+                store_phase(fenced)
                 raise
+            if operation == "produce":
+                result["assignment_generation"] = payload["assignment_generation"]
             receipt = {**intent, "state": "completed", "ended_at": self._now(), "result": result,
                        "result_digest": digest(result)}
-            self.owner.update_work(work_id, lambda row: row["runtime"]["phases"].update({phase_id: receipt}))
+            if "intent" in intent:
+                done = (result.get("done") or result).get("status")
+                outcome = result.get("node_outcome") or done
+                state = ("outcome_unknown" if outcome == "unknown" else
+                         "failed" if outcome in ("failed", "failure", "cancelled", "refused", "unmet") else "succeeded")
+                # Advisory review ambiguity is retained separately and cannot undo committed Work.
+                if operation == "review" and (self.owner.get_work(work_id).get("team_review") or {}).get("status") == "unknown":
+                    state = "outcome_unknown"
+                receipt["receipt"] = records.execution_receipt(intent["intent"], receipt["ended_at"], state, result)
+                if operation == "review" and state == "outcome_unknown":
+                    receipt["advisory"] = True
+            store_phase(receipt)
             return result
 
     def _dispatch(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -553,44 +585,56 @@ class Engine:
         team = work.get("team")
         hooks = self.owner.registry.teams.get(spec["target"]) if spec["target_kind"] == "team" else None
         officer = self.owner.registry.officers.get(spec["target"]) if spec["target_kind"] == "officer" else None
+        resolution = work["admission"]["receipt"]["resolution"]
         if operation == "begin":
             self._set_status(work_id, "running")
-            if hooks is not None:
-                team = self._admit_team(work_id, spec, hooks)
-            elif officer is None:
-                raise RuntimeError(f"executor {spec['target']} is not registered")
-            budget = (team or {}).get("budget") or {
-                "segments": 1, "producer_invocations": 1, "same_gap_repeats": 1}
-            return {"team": team is not None, "budget": budget}
+            return {"team": team is not None, "budget": resolution["budget"]}
         if operation == "compose":
             selected = self._compose(work_id, team) if team else [officer.name]
-            return {"done": asdict(selected)} if isinstance(selected, Done) else {"steps": selected}
+            if isinstance(selected, Done):
+                return {"done": asdict(selected)}
+            inventory, _ = work_graph.build(self.owner, work, selected)
+            accepted = {"steps": selected, "inventory": inventory}
+            key = records.core_digest(accepted)
+            self.assert_current(work_id)
+            self.owner.update_work(work_id, lambda row: row.update(accepted_graph=accepted))
+            return {"accepted_digest": key}
         if operation == "open":
-            steps = payload["steps"]
+            accepted = work["accepted_graph"]
+            steps = accepted["steps"]
+            if payload["accepted_digest"] != records.core_digest(accepted):
+                raise ValueError("accepted graph inventory changed before open")
             if team:
                 remaining = work.get("remaining_work") if work["segments"] else None
                 left = team["budget"]["producer_invocations"] - self._producers_used(work)
+                self._check_composition_budget(work, team, remaining, left)
                 problems = graph_problems({"steps": steps, "evaluation": "after_last"}, team, left, remaining)
-                if problems or len(work["segments"]) >= team["budget"]["segments"]:
-                    raise ValueError("Graph admission failed: " + "; ".join(problems or ["segment budget exhausted"]))
+                if problems:
+                    raise ValueError("Graph admission failed: " + "; ".join(problems))
             elif steps != [officer.name] or work["segments"]:
                 raise ValueError("Officer graph does not match its owner admission")
-            if team:
-                index = self._open_team_segment(work_id, team, steps)
-            else:
-                index = self._open_segment(work_id, steps, "director")
-            opened = self.owner.get_work(work_id)["segments"][index]
-            return {"segment": index, "graph_key": opened["runtime_topology"]["graph_key"]}
+            inventory, plan = work_graph.build(self.owner, work, steps)
+            if inventory != accepted["inventory"]:
+                raise ValueError("admitted graph or assignments changed before open")
+            return self._open_segment(work, steps, inventory, plan)
         if operation == "produce":
-            role = payload["role"]
-            if role not in work["segments"][segment]["graph"]["steps"]:
-                raise ValueError("producer is not assigned in this segment")
+            role = self._graph_role(work, payload)
+            if self._producers_used(work) > resolution["budget"]["producer_invocations"]:
+                raise ValueError("producer budget exhausted")
+            self._check_cancel(work_id)
             if team and team["pool"][role]["runtime"] == "model":
-                self._run_model_step(work_id, segment, role, team, hooks)
-            else:
-                fn = hooks["static"][role] if team else officer.step
-                self.run_static_step(work_id, segment, role, fn)
+                artifact = self._run_model_step(work_id, segment, role, team, hooks)
+                return {"node_outcome": "success" if artifact is not None else "failure", "dispatched": True}
+            fn = hooks["static"][role] if team else officer.step
+            self.run_static_step(work_id, segment, role, fn)
+            return {"node_outcome": "success", "dispatched": True}
+        if operation == "close_graph":
+            self._close_graph(work, payload)
             return {}
+        if operation in ("evaluate_static", "evaluate_model", "evaluate_commit", "commit", "review"):
+            current = self._bound_segment(work, payload)
+            if not current["checkpoint"] or current["checkpoint"]["effect_state"] == "unknown":
+                raise ValueError("evaluation and finalization require a definitely closed graph")
         if operation == "evaluate_static":
             artifact = self._team_result(work_id, team, hooks) if team else self.last_artifact(work)
             self._evaluation_static(work_id, segment, artifact)
@@ -605,7 +649,10 @@ class Engine:
             return {"assessment": assessment, "remaining": (
                 {**remaining, "public": public_remaining(current)} if remaining else None)}
         if operation == "commit":
-            artifact = self.owner.store.get_json_blob(work["segments"][segment]["evaluation_input"]["artifact_blob"])
+            assessment = current["records"].get("CompletionAssessment", [])
+            if not assessment or assessment[0]["completion_state"] != "complete" or work["run_record"]["unresolved_effect_ids"]:
+                raise ValueError("commit requires a complete independent assessment and settled effects")
+            artifact = self.owner.store.get_json_blob(current["evaluation_input"]["artifact_blob"])
             finish = hooks["finish"] if team else officer.finish
             self.assert_current(work_id)
             done = finish(EffectContext(self.owner, work, payload.get("request_id"), payload.get("actor")), artifact)
@@ -627,10 +674,14 @@ class Engine:
                     review = {"status": "unknown", "reason": "Worker stopped during TeamReview; not re-run",
                               "ratings": {}, "proposals": [], "recorded_at": self._now(), "invocation": None}
                     self.owner.update_work(work_id, lambda row: row.update(team_review=review))
+                    for original in unfinished:
+                        self._record_recovery_receipt(work, original, "outcome_unknown", advisory=True)
                 done = Done(**committed)
             elif unfinished:
                 self.owner.add_unknown("runtime_phase", {"work_id": work_id,
                                                        "phases": [p["phase_id"] for p in unfinished]})
+                for original in unfinished:
+                    self._record_recovery_receipt(work, original, "outcome_unknown")
                 done = Done(status="unknown", notice="Activity outcome unknown; retained intent is not re-run")
             else:
                 paths, uncertain = (self._commit_effect_evidence(work, commit)
@@ -651,6 +702,9 @@ class Engine:
                     done = Done(status="failed", notice="Embedding timed out; existing vectors kept; next run continues")
                 else:
                     done = Done(status="failed", notice="Activity timed out; nothing written")
+                original = phases.get(payload.get("failed_phase"), {})
+                if original.get("state") == "fenced":
+                    self._record_recovery_receipt(work, original, "outcome_unknown" if done.status == "unknown" else "failed")
             return self._done(work_id, done)
         if operation == "action":
             self._assert_action_pending(payload)
@@ -672,10 +726,108 @@ class Engine:
         if operation == "recover_action":
             with self.owner.store.lock("actions/" + payload["action_id"]):
                 self.assert_current(work_id)
+                original = work["runtime"]["phases"].get(payload["failed_phase"], {})
+                if original.get("state") == "completed" and original["result_digest"] == digest(original["result"]):
+                    return original["result"]
                 self.owner.record_action(work_id, payload.get("request_id"), payload["action"], "unknown", payload["action_id"])
                 self.owner.add_unknown("action", {"work_id": work_id, "action_id": payload["action_id"]})
+                self._record_recovery_receipt(work, original, "outcome_unknown")
                 return self._done(work_id, Done(status="unknown", notice="Action outcome unknown; not re-run"))
         raise ValueError(f"unknown runtime phase {operation}")
+
+    @staticmethod
+    def _bound_segment(work: dict, payload: dict) -> dict:
+        index = payload["segment"]
+        if index != len(work["segments"]) - 1 or index < 0:
+            raise ValueError("stale GraphSegment")
+        segment = work["segments"][index]
+        lineage = segment["segment"]
+        if (payload["segment_digest"] != lineage["segment_digest"] or
+                records.core_digest({k: v for k, v in lineage.items() if k != "segment_digest"}) != lineage["segment_digest"]):
+            raise ValueError("GraphSegment digest changed after open")
+        inventory = {k: segment["records"][k] for k in ("GraphSpec", "GraphNode", "GraphEdge", "GraphAssignment")}
+        if payload["accepted_digest"] != records.core_digest({"steps": segment["graph"]["steps"], "inventory": inventory}):
+            raise ValueError("executing graph inventory changed after open")
+        return segment
+
+    def _graph_role(self, work: dict, payload: dict) -> str:
+        segment = self._bound_segment(work, payload)
+        node = payload["node_id"]
+        role = next((name for name in segment["graph"]["steps"] if records.core_name(name) == node), None)
+        assignment = next((row for row in segment["records"]["GraphAssignment"] if row["node_id"] == node), None)
+        if role is None or assignment is None:
+            raise ValueError("no assigned producer for this node")
+        expected = work["admission"]["receipt"]["resolution"]["profiles"][role]
+        if (payload["handler_id"] != work_graph.handler(role)
+                or self.runtime.handlers.get(payload["handler_id"]) != payload["handler_version"]
+                or payload["handler_version"] != work_graph.HANDLER_VERSION
+                or assignment["assignment_generation"] != payload["assignment_generation"]
+                or assignment["executor_id"] != expected["selected"]
+                or payload["step"] != segment["graph"]["steps"].index(role) + 2 or payload["attempt"] != 1):
+            raise ValueError("producer handler, executor, generation or invocation identity changed")
+        return role
+
+    def _recover_node(self, work: dict, payload: dict) -> dict:
+        """Observe the original producer in place; never settle the Work before the graph closes."""
+        self._graph_role(work, payload)
+        original = {k: v for k, v in payload.items() if k not in ("failed_phase", "error", "abandon")}
+        original.update(operation="produce", phase_id=payload["failed_phase"])
+        phase = work["runtime"]["phases"].get(original["phase_id"], {})
+        if phase and phase["payload_digest"] != records.core_digest(original):
+            raise ValueError("producer recovery does not match the original effect")
+        if phase.get("state") == "completed" and phase["result_digest"] == digest(phase["result"]):
+            return phase["result"]
+        if phase.get("state") == "fenced" and not phase.get("role_prompt_possible"):
+            status = "failed"
+            notice = "Activity timed out; nothing written"
+            outcome = "failure"
+        else:
+            status = outcome = "unknown"
+            notice = "Activity outcome unknown; retained intent is not re-run"
+            self.owner.add_unknown("runtime_phase", {"work_id": work["work_id"], "phases": [original["phase_id"]]})
+        result = {"done": asdict(Done(status=status, notice=notice)), "node_outcome": outcome, "dispatched": True,
+                  "assignment_generation": payload["assignment_generation"]}
+        self._record_recovery_receipt(work, phase, "failed" if status == "failed" else "outcome_unknown")
+        return result
+
+    def _record_recovery_receipt(self, work: dict, phase: dict, outcome: str, *, advisory: bool = False) -> None:
+        if not phase.get("intent") or phase.get("receipt"):
+            return
+        receipt = records.execution_receipt(phase["intent"], self._now(), outcome)
+        # Do not suppress a late original receipt or recreate a missing intent.
+        def correlate(row):
+            current = row["runtime"]["phases"].get(phase["phase_id"])
+            if current == phase:
+                current["receipt"] = receipt
+                if advisory:
+                    current["advisory"] = True
+        self.assert_current(work["work_id"])
+        self.owner.update_work(work["work_id"], correlate)
+
+    def _close_graph(self, work: dict, payload: dict) -> None:
+        current = self._bound_segment(work, payload)
+        index, snapshot, disposition = payload["segment"], payload["snapshot"], payload["disposition"]
+        graph_run = current["segment"]["graph_run_id"]
+        effects = [{"intent": p["intent"], "receipt": p.get("receipt")}
+                   for p in work["runtime"]["phases"].values()
+                   if p.get("intent", {}).get("graph_run_id") == graph_run]
+        unresolved = [records.effect_id(work, phase_id) for phase_id in payload["unresolved_phases"]]
+        progress = {"progress": snapshot, "stop": disposition, "effects": effects, "unresolved_effect_ids": unresolved}
+        checkpoint = records.graph_checkpoint(work, index, progress)
+        core = records.adopted_core(self.owner.config.root)
+        records.validate(core, "GraphCheckpoint", checkpoint)
+        assessment = records.stopped_assessment(work, index, self._now()) if disposition else None
+        if assessment:
+            records.validate(core, "CompletionAssessment", assessment)
+        self.assert_current(work["work_id"])
+
+        def change(row):
+            segment = row["segments"][index]
+            segment.update(checkpoint=checkpoint, graph_progress=progress)
+            if assessment:
+                segment["records"]["CompletionAssessment"] = [assessment]
+
+        self.owner.update_work(work["work_id"], change)
 
     def run_static_step(
         self, work_id: str, segment: int, role: str, fn: Callable[[StepContext], dict[str, Any]]
@@ -718,18 +870,8 @@ class Engine:
     # ------------------------------------------------------------ evaluation
 
     def _evaluation_static(self, work_id: str, segment: int, artifact: Any) -> None:
-        """Retain the exact checkpoint and static judgments before semantic dispatch."""
+        """Prepare static judgments only after the actual graph checkpoint closed."""
         work = self.owner.get_work(work_id)
-        checkpoint = {
-            "artifact_digest": digest(artifact), "recorded_at": self._now(),
-            "graph_run_id": f"{work_id}.s{segment + 1}",
-            "graph_key": work["segments"][segment]["runtime_topology"]["graph_key"],
-            "runtime_binding_digest": work["runtime"]["binding_digest"],
-            "steps": [{"step_id": step["step_id"], "status": step["status"],
-                       "artifact": step.get("artifact"), "invocation": step.get("invocation")}
-                      for step in work["segments"][segment]["steps"]],
-        }
-        checkpoint["checkpoint_digest"] = digest(checkpoint)
         ctx = StepContext(self.owner, work)
         criteria = work["workspec"]["criteria"]
         failed = self._failed_step_criteria(work, segment)
@@ -759,7 +901,7 @@ class Engine:
         prepared = {"artifact_blob": self.owner.store.put_json_blob(artifact),
                     "judgments": judgments, "semantic_ids": semantic}
         self.owner.update_work(work_id, lambda row: row["segments"][segment].update(
-            checkpoint=checkpoint, evaluation_input=prepared))
+            evaluation_input=prepared))
 
     def _evaluation_model(self, work_id: str, segment: int) -> None:
         work = self.owner.get_work(work_id)
@@ -784,10 +926,16 @@ class Engine:
                       "judgments": judgments, "invocation": model["invocation"]}
         remaining = self._remaining_work(assessment, judgments, segment)
 
+        current.update(evaluation=evaluation, assessment=assessment)
+        core_inventory = records.evaluation_records(self.owner, work, segment, self._now())
+
         def change(record: dict[str, Any]) -> None:
-            record["segments"][segment].update(evaluation=evaluation, assessment=assessment)
+            segment_row = record["segments"][segment]
+            segment_row.update(evaluation=evaluation, assessment=assessment)
+            segment_row["records"].update(core_inventory)
             record["remaining_work"] = remaining
 
+        self.assert_current(work_id)
         self.owner.update_work(work_id, change)
         if work.get("team"):
             from .learning import on_assessment
@@ -931,14 +1079,22 @@ class Engine:
         runner = self.owner.runner
         self.assert_current(work_id)
         work = self.owner.get_work(work_id)
-        if digest(self.owner.catalog.roles()) != work["runtime"]["role_declarations_digest"]:
+        resolution = work["admission"]["receipt"]["resolution"]
+        declaration = resolution["role_declarations"][role]
+        if self.owner.catalog.role(role) != declaration:
             raise StepFailed(role, "admitted role declarations changed; revised admission required")
         invocation: dict[str, Any] | None = None
         try:
             if runner is None:
                 raise RoleUnavailable("no role runner is configured")
-            binding = roles.binding(self.owner.catalog, role, work_id, step_id, submission)
+            executor = resolution["model_bindings"][role]["selected"]
+            binding = roles.binding(self.owner.catalog, role, work_id, step_id, submission,
+                                    executor=executor, declaration=declaration)
             invocation = dict(runner.identity(binding))
+            brief = resolution["brief_digests"].get(role)
+            if brief is not None and invocation.get("soul_digest") != brief:
+                raise RoleUnavailable("admitted role brief changed; revised admission required")
+
             def role_window() -> None:
                 self._check_cancel(work_id)
                 self._assert_generation(work_id)
@@ -984,10 +1140,12 @@ class Engine:
     # ------------------------------------------------------------ Team flow
 
 
-    def _admit_team(self, work_id: str, spec: dict[str, Any], hooks: dict[str, Any]) -> dict[str, Any]:
-        """The admitted pool, Manager and budget for this Work, from the catalog target."""
-        target = self.owner.get_work(work_id)["runtime"]["capability_declaration"].get("target", {})
-        pool = {name: dict(entry) for name, entry in target.get("pool", {}).items()}
+    def _admit_team(self, spec: dict[str, Any], hooks: dict[str, Any], capability: dict) -> dict[str, Any]:
+        """Resolve the mode and producer pool before the Workflow starts."""
+        target = capability.get("target", {})
+        criteria = {criterion["id"] for criterion in spec["criteria"]}
+        pool = {name: {**entry, "addresses": [cid for cid in entry.get("addresses", []) if cid in criteria]}
+                for name, entry in target.get("pool", {}).items()}
         missing = [n for n, e in pool.items() if e.get("runtime") == "static" and n not in hooks.get("static", {})]
         if not target.get("manager") or not pool or missing or "finish" not in hooks:
             raise RuntimeError(f"Team {spec['target']} is not fully declared (manager, pool, static steps, finish)")
@@ -1003,12 +1161,24 @@ class Engine:
                 "same_gap_repeats": int(budget.get("same_gap_repeats", SAME_GAP_REPEATS)),
             },
         }
-        self.owner.update_work(work_id, lambda work: work.update(team=team))
         return team
 
     @staticmethod
     def _producers_used(work: dict[str, Any]) -> int:
-        return sum(len(segment["steps"]) for segment in work["segments"])
+        return sum(p["operation"] == "produce" and p.get("result", {}).get("dispatched", True)
+                   for p in work["runtime"]["phases"].values())
+
+    @staticmethod
+    def _check_composition_budget(work: dict, team: dict, remaining: dict | None, left: int) -> None:
+        budget = team["budget"]
+        if len(work["segments"]) >= budget["segments"] or left < 1:
+            raise ValueError("segment or producer budget exhausted")
+        if remaining:
+            latest = records.prefixed(remaining["gap_signature"])
+            repeats = sum(row["gap_signature"] == latest for segment in work["segments"]
+                          for row in segment["records"].get("RemainingWork", []))
+            if repeats > budget["same_gap_repeats"]:
+                raise ValueError("same-gap successor budget exhausted")
 
     def _team_view(self, work_id: str, team: dict[str, Any], phase: str) -> dict[str, Any]:
         """Tool ``team_view``: pool, budget, prior segments and RemainingWork. No note content."""
@@ -1050,6 +1220,7 @@ class Engine:
         index = len(work["segments"])
         remaining = work["remaining_work"] if index else None
         left = team["budget"]["producer_invocations"] - self._producers_used(work)
+        self._check_composition_budget(work, team, remaining, left)
 
         def tools(binding: roles.RoleBinding) -> dict[str, Callable[..., Any]]:
             return {
@@ -1057,9 +1228,18 @@ class Engine:
                 "feedback": lambda: self._feedback(binding.role),
             }
 
+        # Check the registered envelope before entering the Manager session. Errors in
+        # the Owner's definitions are not correctable Manager decisions.
+        work_graph.build(self.owner, work, list(team["pool"]))
+
+        def validate(payload):
+            problems = graph_problems(payload, team, left, remaining)
+            if not problems:
+                work_graph.build(self.owner, work, payload["steps"])
+            return bounded(problems)
+
         try:
-            session = self._invoke(team["manager"], f"s{index}-manager", work_id, "submit_graph", tools,
-                                   lambda payload: graph_problems(payload, team, left, remaining))
+            session = self._invoke(team["manager"], f"s{index}-manager", work_id, "submit_graph", tools, validate)
         except StepFailed as failure:
             status = "unknown" if isinstance(failure, StepUnknown) else "failed"
             self._note_composition(work_id, index, status, failure.invocation, [failure.reason])
@@ -1296,7 +1476,7 @@ def graph_problems(
     for key in payload:
         name = str(key).lower()
         if key not in ("steps", "evaluation") and ("eval" in name or name in EVAL_FIELDS):
-            raise AuthorityViolation(f"field {key!r} addresses the EvalOfficer")
+            raise AuthorityViolation("extra field attempts to direct the EvalOfficer")
     if "evaluation" in payload and payload["evaluation"] != "after_last":
         raise AuthorityViolation("the evaluation's position, instructions, inputs and route belong to the Owner")
     steps = payload.get("steps")
@@ -1306,16 +1486,16 @@ def graph_problems(
             if "eval" in text.lower():
                 raise AuthorityViolation("the EvalOfficer is placed by the Owner, not by the Manager")
     problems = []
-    unknown = sorted(str(key) for key in payload if key not in ("steps", "evaluation"))
-    if unknown:
-        problems.append(f"unknown fields: {', '.join(unknown)}")
+    if set(payload) - {"steps", "evaluation"}:
+        problems.append("only steps and evaluation fields are allowed")
     if "evaluation" not in payload:
         problems.append('evaluation must be "after_last"')
     if not isinstance(steps, list) or not steps or not all(isinstance(item, str) for item in steps):
         problems.append("steps must be a non-empty list of teammate IDs")
         return problems
     pool = team["pool"]
-    outside = [item for item in steps if item not in pool]
+    outside = [item if re.fullmatch(r"[a-z][a-z0-9_]{0,39}", item) else "invalid ID"
+               for item in steps[:LIST_LIMIT] if item not in pool]
     if outside:
         problems.append(f"not in the admitted pool: {', '.join(outside)} (pool: {', '.join(pool)})")
     if len(set(steps)) != len(steps):
@@ -1326,7 +1506,8 @@ def graph_problems(
         problems.append(f"{len(steps)} steps exceed the remaining producer budget of {left}")
     if remaining:
         gap = set(remaining["criteria"])
-        idle = [item for item in steps if item in pool and not gap & set(pool[item].get("addresses", []))]
+        idle = [item for item in steps if item in pool and item != team["final"]
+                and not gap & set(pool[item].get("addresses", []))]
         if idle:
             problems.append(
                 f"a successor addresses only RemainingWork ({', '.join(remaining['criteria'])}); "

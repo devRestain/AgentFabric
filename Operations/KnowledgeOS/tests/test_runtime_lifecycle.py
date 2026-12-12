@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import timedelta
 
-from conftest import conforming_note, enhance_scripts, evaluator_script, manager_script
+from conftest import conforming_note, enhance_scripts, evaluator_script, manager_script, replay_work
 from temporalio import activity
 from temporalio.client import Client
 
@@ -221,6 +221,13 @@ def test_RUN_11_fenced_model_phase_keeps_possible_prompt_unknown(make_kos, vault
     work = kos.get(f"/api/works/{receipt['work_id']}")[1]
     [phase] = [phase for phase in work["runtime"]["phases"].values() if phase.get("role_prompt_possible")]
     assert phase["state"] == "fenced" and "result" not in phase
+    [segment] = work["segments"]
+    assert segment["checkpoint"]["effect_state"] == "unknown"
+    assert segment["checkpoint"]["active_node_ids"] == ["synthesizer"]
+    assert phase["intent"]["effect_id"] in work["run_record"]["unresolved_effect_ids"]
+    [assessment] = segment["records"]["CompletionAssessment"]
+    assert not segment["evaluation"] and {c["outcome"] for c in assessment["criterion_outcomes"]} == {"not_run"}
+    replay_work(kos, receipt["work_id"])
     [unknown] = kos.get("/api/unknowns")[1]
     assert unknown["ref"]["phases"] == [phase["phase_id"]]
     assert len(runner.invoked("synthesizer")) == 1 and vault.snapshot() == before

@@ -14,7 +14,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import conforming_note, enhance_scripts, organize_scripts
+from conftest import assert_officer_graph, conforming_note, enhance_scripts, organize_scripts
 
 from knowledgeos.config import ConfigError
 
@@ -138,6 +138,7 @@ def test_SRC_5_embeds_changed_notes_once_and_drops_deleted_and_renamed(make_kos,
     vault.write(boat, note("boat harbor sail wind\n"))
 
     first = kos.run("index.embed", {})
+    assert_officer_graph(kos, first["work_id"], "embedding_officer")
     assert first["status"] == "completed", first
     assert first["outcome"] == {
         "embedded": 3, "unchanged": 0, "removed": 0, "failed": 0, "pending": 0, "model": "fake-embed",

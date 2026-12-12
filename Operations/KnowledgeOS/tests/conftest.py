@@ -480,6 +480,38 @@ def update_core_catalog(root: Path, catalog: dict) -> dict:
 _CORE_VALIDATORS: dict[str, Any] = {}
 
 
+def replay_work(kos, work_id: str, action_id: str | None = None):
+    """Replay the exact history fetched from this disposable Temporal binding."""
+    from temporalio.client import Client
+    from temporalio.langgraph import LangGraphPlugin
+    from temporalio.worker import Replayer
+
+    from knowledgeos.temporal_workflow import ActionWorkflow, WorkWorkflow
+
+    pin = kos.owner.get_work(work_id)["runtime"]
+    workflow_id = pin["workflow_id"] + (f":{action_id}" if action_id else "")
+
+    async def replay():
+        client = await Client.connect(pin["binding"]["address"], namespace=pin["binding"]["namespace"])
+        history = await client.get_workflow_handle(workflow_id).fetch_history()
+        await Replayer(workflows=[ActionWorkflow, WorkWorkflow], plugins=[LangGraphPlugin()]).replay_workflow(history)
+        return history
+
+    return asyncio.run(replay())
+
+
+def assert_officer_graph(kos, work_id, role):
+    status, core = kos.get(f"/api/works/{work_id}/core")
+    assert status == 200 and not core["unsupported"]
+    [graph] = core["GraphSpec"]
+    assert graph["node_ids"] == ["start", role, "terminal"]
+    [assignment] = core["GraphAssignment"]
+    assert assignment["role_id"] == role and assignment["selection_authority"] == "owner_officer"
+    [checkpoint] = core["GraphCheckpoint"]
+    assert checkpoint["completed_node_ids"] == sorted(graph["node_ids"])
+    return core
+
+
 def core_validate(name: str, record: Any) -> None:
     """Validate ``record`` against ``Core/schemas/<name>.schema.json`` (its declared draft, with
     format assertion as the Core serialization profile requires). Raises ``ValidationError``."""

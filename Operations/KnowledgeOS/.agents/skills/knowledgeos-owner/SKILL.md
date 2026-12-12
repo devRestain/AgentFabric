@@ -67,10 +67,13 @@ see the plan. It does not start the Owner or rewrite State. A moved Runtime
 `D_RUNTIME_PATH_CONVENTION_20261125`) is an owner-approved activation: new venv,
 updated `owner.json` paths, then step 5 again because the plist embeds absolute
 paths. The dedicated pi agent directory does not move with the venv.
-An SDK update changes the runtime binding. Before activation, confirm old Work
-and Action executions have finished under their original binding and agree on
-the disposition of pending previews. Do not repin records or rerun unknowns.
-The existing suite does not establish replay of old operating histories.
+A runtime binding update is not a history migration. With ingress and jobs
+paused, verify that no Work or Action is still running in the old Temporal
+namespace/queue and that State has no admitted/running request or unresolved
+in-flight dispatch. A stopped Owner is not drain proof. List pending C2 previews
+separately and ask the owner how to dispose of them under the old binding; never
+apply them under the new binding. Preserve terminal unknowns and retained
+responses. Work history `knowledgeos.work.v1` is not replayed by the `v2` worker.
 
 ## 2. `owner.json`
 
@@ -186,6 +189,18 @@ untouched. The non-refresh check tests local credential readiness, not model
 access. The console reports local configuration, not provider health; a live
 smoke needs separate approval and disposable bindings.
 
+### Swap a model binding
+
+`"$KOS" bindings check --config "$CFG"` reads only the source bindings and
+validates all roles and executors against KnowledgeOS's pi catalog. It needs
+neither a running Owner nor provider authentication. With explicit owner approval
+and only in the approved checkout, run `"$KOS" bindings set ROLE EXECUTOR [EXECUTOR ...]
+--config "$CFG"`, for example `bindings set classifier pi:gpt-6.1-sol:high`.
+The first executor is selected; later entries are eligible declarations, not
+fallbacks. Run `bindings check` again and report the changed role and digest.
+No reload or restart: already admitted Work keeps all exact executors for its
+entire run, including successors and TeamReview. This check is not a provider smoke.
+
 ## 5. LaunchAgent — `"$KOS" install service --config "$CFG" [--label L] [--plist P] [--dry-run]`
 
 macOS only (`launchctl`). `--dry-run` prints the plist and `launchctl` argv and
@@ -220,7 +235,7 @@ Thin Client settings, which the user owns.
 
 ## 7. Maintenance CLI — needs a running Owner
 
-All commands except `serve` and `install` call the running Owner over
+Maintenance commands other than `serve`, `install` and `bindings` call the running Owner over
 loopback; endpoint is `--endpoint URL`, else `--config` host and port, else
 `$KNOWLEDGEOS_ENDPOINT`, else `http://127.0.0.1:8765`. Exit 0 success, 1
 failed or unhealthy result, 2 usage, config or unreachable Owner. Invoke as

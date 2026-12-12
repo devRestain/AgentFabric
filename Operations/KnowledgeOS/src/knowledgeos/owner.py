@@ -19,19 +19,19 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, NoReturn
 
-from . import core_records, roles, semantic, system_one
+from operationkit.canonical import digest, sha256
+from operationkit.notify import render_notice
+
+from . import bindings, core_records, roles, semantic, system_one
 from .capabilities import Done, Refused, WorkDraft, build_registry
 from .catalog import Catalog
 from .config import OwnerConfig
 from .engine import Engine
+from .notice import HostNotify, NoticeEvidence, export_current, render_linked_notice, within_send_window
 from .policy import effective, strictest
 from .roles import RoleRunner
 from .search import Doc, SearchIndex
 from .store import NAME_RE, Store
-from operationkit.canonical import digest, sha256
-from operationkit.notify import render_notice
-
-from .notice import HostNotify, NoticeEvidence, export_current, render_linked_notice, within_send_window
 from .util import Clock, iso, new_id
 from .vault import Vault, VaultPathError
 
@@ -291,7 +291,11 @@ class Director:
         try:
             if owner.runner is None:
                 raise roles.RoleUnavailable("no role runner is configured")
-            binding = roles.binding(owner.catalog, "director", adm.request_id, "director", "submit_workspec")
+            snapshot = bindings.load(owner.catalog)
+            route = bindings.pin(snapshot, "director")
+            binding = roles.binding(owner.catalog, "director", adm.request_id, "director", "submit_workspec",
+                                    executor=route["selected"])
+            owner._update_receipt(adm.request_id, director_binding={**route, "digest": snapshot.digest})
             invocation = dict(owner.runner.identity(binding))
             targets = self._targets(text)
             view = self._catalog_view(text, adm.origin, targets)
@@ -656,6 +660,8 @@ class Owner:
                 self.update_work(work_id, lambda work: work.setdefault("actions", []).append(action_id))
         else:
             self.store.update("actions", action_id, lambda record: record.update(state=state, updated_at=now))
+            if work_id and self.get_work(work_id).get("admission"):
+                self.update_work(work_id, lambda work: None)
         return action_id
 
     def add_unknown(self, kind: str, ref: dict[str, Any], observed: str = "unknown") -> str:
@@ -756,7 +762,11 @@ class Owner:
         return self.store.get("works", work_id)
 
     def update_work(self, work_id: str, change: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
-        return self.store.update("works", work_id, change)
+        def update(work):
+            change(work)
+            core_records.update_run(self, work)
+
+        return self.store.update("works", work_id, update)
 
     def cancel_work(self, work_id: str) -> str:
         """Console cancellation: ``cancelled`` at once when waiting, else ``cancelling``."""
@@ -818,6 +828,8 @@ class Owner:
             "notice": None,
             "implementation": {"source_revision": self.identity},
         }
+        self.engine.admit(work, entry)
+        core_records.update_run(self, work)
         self.store.put("works", work_id, work)
         return work_id
 
@@ -997,7 +1009,10 @@ class Owner:
             elif record["status"] in ("received", "admitted", "running"):
                 work = self.get_work(record["work_id"]) if record.get("work_id") else None
                 if work is not None and work.get("runtime"):
-                    restart.append(record["request_id"])
+                    if work.get("admission"):
+                        restart.append(record["request_id"])
+                    else:
+                        log.warning("legacy Work %s retained; requires its original runtime", work["work_id"])
                 else:
                     self._settle(
                         record["request_id"],
@@ -1090,7 +1105,16 @@ class Owner:
         return sorted(self.store.list("unknowns"), key=lambda item: item["recorded_at"], reverse=True)
 
     def roles_view(self) -> list[dict[str, Any]]:
-        return [{"role": role, **declared} for role, declared in sorted(self.catalog.roles().items())]
+        try:
+            snapshot = bindings.load(self.catalog)
+        except (OSError, ValueError):
+            snapshot = None
+        result = []
+        for role, declared in sorted(self.catalog.roles().items()):
+            ref = bindings.pin(snapshot, role)["selected"] if snapshot else None
+            route, effort = bindings.EXECUTORS[ref] if ref else (None, None)
+            result.append({"role": role, **declared, "executor": ref, "model_route": route, "reasoning_effort": effort})
+        return result
 
     def search(self, body: dict[str, Any]) -> dict[str, Any]:
         """C3 for people (Thin Client, console): read-only, no receipt."""

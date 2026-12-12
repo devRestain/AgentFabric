@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from conftest import core_validate
+from conftest import assert_officer_graph, core_validate
 
 from knowledgeos.capabilities.c10_gateway import (
     INTAKE_ROUTE,
@@ -101,6 +101,7 @@ def test_GW_1_intake_commits_one_capture_and_replays_receipt(make_kos, vault, cl
     assert note.body == body["payload"]["text"]
     work = kos.get("/api/works/" + done["work_id"])[1]
     assert work["workspec"]["origin"] == "gateway" and work["actor"] == "operation/research"
+    assert_officer_graph(kos, done["work_id"], "owner")
     record = json.loads((tmp_path / "state/gateway" / f"{received['request_id']}.json").read_text())
     assert [(d["stage"], d["decision"]) for d in record["decisions"]] == [("admission", "allow"), ("effect", "allow")]
     assert (tmp_path / "state/requests" / f"{received['request_id']}.json").is_file()

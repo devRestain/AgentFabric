@@ -1,5 +1,5 @@
-"""``knowledgeos`` CLI (Blueprint §3.3). Except ``serve`` and source-distribution
-installation, commands call the running Owner over its loopback ExOps API.
+"""``knowledgeos`` CLI (Blueprint §3.3). Maintenance uses loopback ExOps;
+``serve``, ``install`` and ``bindings`` operate locally.
 
 Endpoint: ``--endpoint``, else the ``--config`` file's host and port, else
 ``$KNOWLEDGEOS_ENDPOINT``, else ``http://127.0.0.1:8765``.
@@ -21,7 +21,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .config import DEFAULT_PORT, ConfigError, load
+from . import bindings
+from .catalog import Catalog
+from .config import DEFAULT_PORT, ROOT, ConfigError, load
 
 TERMINAL = ("completed", "unmet", "failed", "refused", "cancelled", "unknown")
 
@@ -245,6 +247,17 @@ def cmd_install(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- parser
 
 
+def cmd_bindings(args: argparse.Namespace) -> int:
+    catalog = Catalog(load(args.config).root if args.config else ROOT)
+    try:
+        snapshot = (bindings.load(catalog) if args.binding_action == "check"
+                    else bindings.set_role(catalog, args.role, args.executors))
+    except (OSError, ValueError) as error:
+        raise CliError(str(error)) from error
+    _print_json({"digest": snapshot.digest, "roles": dict(snapshot.roles)})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--endpoint", help="Owner ExOps URL, e.g. http://127.0.0.1:8765")
@@ -271,6 +284,15 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true", help="print planned changes; write nothing")
     mode.add_argument("--apply", action="store_true", help="write the changes")
     standardize.set_defaults(handler=cmd_standardize)
+    bind = sub.add_parser("bindings", help="validate or change model selection for new Work")
+    bind_sub = bind.add_subparsers(dest="binding_action", required=True)
+    check = bind_sub.add_parser("check", help="read-only local validation, no provider calls")
+    set_role = bind_sub.add_parser("set", help="atomically set admitted executors in default-first order")
+    set_role.add_argument("role")
+    set_role.add_argument("executors", nargs="+")
+    for command in (check, set_role):
+        command.add_argument("--config", help="Owner config JSON (used only for the control root)")
+        command.set_defaults(handler=cmd_bindings)
     work = sub.add_parser("work", help="Work records")
     work_sub = work.add_subparsers(dest="work_command", required=True)
     export = work_sub.add_parser("export", parents=[common], help="print one Work record as JSON")
@@ -302,8 +324,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.handler is cmd_serve:
             return cmd_serve(args)
-        if args.handler is cmd_install:
-            return cmd_install(args)
+        if args.handler in (cmd_install, cmd_bindings):
+            return args.handler(args)
         return args.handler(args, Client(_endpoint(args)))
     except (CliError, ConfigError) as error:
         print(f"knowledgeos: {error}", file=sys.stderr)

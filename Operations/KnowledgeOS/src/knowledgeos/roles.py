@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from . import bindings
 from .catalog import Catalog
 
 MAX_SUBMISSIONS = 2
@@ -49,14 +50,15 @@ class RoleBinding:
     tools: tuple[str, ...]
     submission_tool: str | None
     reasoning_effort: str | None = None
+    executor: str | None = None
 
 
 def binding(
-    catalog: Catalog, role: str, work_id: str, step_id: str, submission: str | None = None
+    catalog: Catalog, role: str, work_id: str, step_id: str, submission: str | None = None,
+    *, executor: str | None = None, declaration: dict | None = None,
 ) -> RoleBinding:
-    """Bind a declared role to one Work step. ``submission`` picks the submission tool when
-    the role declares several (Managers: ``submit_graph`` or ``submit_team_review``)."""
-    declared = catalog.role(role)
+    """Use an Admission pin for Work; non-Work calls may take a fresh snapshot."""
+    declared = declaration if declaration is not None else catalog.role(role)
     if declared is None:
         raise RoleUnavailable(f"role {role} is not declared in config/roles.json")
     submissions = list(declared.get("submissions", ()))
@@ -64,15 +66,19 @@ def binding(
         submission = submissions[0]
     if submission not in submissions:
         raise RoleUnavailable(f"role {role} has no submission tool {submission}")
+    if executor is None:
+        executor = bindings.pin(bindings.load(catalog), role)["selected"]
+    route, effort = bindings.EXECUTORS[executor]
     return RoleBinding(
         work_id=work_id,
         step_id=step_id,
         role=role,
         profile=declared["profile"],
-        model_route=declared.get("model_route"),
+        model_route=route,
         tools=tuple(declared.get("tools", ())),
         submission_tool=submission,
-        reasoning_effort=declared.get("reasoning_effort"),
+        reasoning_effort=effort,
+        executor=executor,
     )
 
 
@@ -186,7 +192,8 @@ class ScriptedRunner:
             self.scripts[role] = fn
 
     def identity(self, binding: RoleBinding) -> dict[str, Any]:
-        return {"profile": binding.profile, "model_route": binding.model_route, "skill_digest": "scripted"}
+        return {"profile": binding.profile, "model_route": binding.model_route,
+                "thinking": binding.reasoning_effort, "executor": binding.executor, "skill_digest": "scripted"}
 
     def invoke(self, session: RoleSession) -> None:
         with self._lock:

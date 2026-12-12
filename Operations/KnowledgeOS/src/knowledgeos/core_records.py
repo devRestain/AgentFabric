@@ -1,8 +1,6 @@
-"""AgentFabric Core records compiled from Owner State (Blueprint §7).
+"""Core pins and records written at KnowledgeOS Admission and settlement (Blueprint §7).
 
-``config/core-adoption.json`` declares compatible Core profile ranges. Record pins come
-from the live Core release. Graph records describe the retained Temporal/LangGraph registration and
-owner assignments; unavailable or unbound records are never fabricated.
+New Work exports retained records. Older Work and HumanActionResponse bytes are not upgraded.
 
 Identifier and digest conventions (all recomputable from the Work record):
 - Core identifiers are lowercase dotted (``^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*``).
@@ -27,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
 from operationkit.canonical import canonical, sha256
 
 from . import OPERATION_ID
@@ -42,8 +41,9 @@ MAX_ID = 96
 MAX_SUMMARY = 512
 MAX_REFERENCES = 32
 CORE_TYPES = (
-    "WorkSpec", "GraphSpec", "GraphNode", "GraphEdge", "GraphAssignment", "GraphSegment",
-    "RunEvaluation", "CompletionAssessment", "RemainingWork", "ArtifactReference", "HumanActionResponse",
+    "WorkSpec", "WorkRun", "GraphSpec", "GraphNode", "GraphEdge", "GraphAssignment", "GraphSegment",
+    "GraphCheckpoint", "RunEvaluation", "CompletionAssessment", "RemainingWork", "ArtifactReference",
+    "ExecutionIntent", "ExecutionReceipt", "HumanActionResponse",
 )
 
 # ------------------------------------------------------------------ adoption pins
@@ -234,69 +234,147 @@ def classification(policy: str) -> str:
     return CLASSIFICATION.get(policy, "restricted")
 
 
-# ------------------------------------------------------------------ WorkSpec
+def validate(core: AdoptedCore, kind: str, record: dict) -> None:
+    Draft202012Validator(core.schema(kind)).validate(record)
+
+
+def work_pins(work: dict) -> dict:
+    spec = work["admission"]["spec"]
+    return {key: spec[key] for key in ("core_version", "core_digest", "schema_version", "semantic_version", "semantic_digest")}
+
+
+def run_binding(work: dict) -> dict:
+    spec = work["admission"]["spec"]
+    return {"work_run_id": f"{spec['work_id']}.run", "work_spec_revision": spec["work_spec_revision"],
+            "work_spec_digest": spec["spec_digest"]}
+
+
+def graph_run_id(work: dict, index: int) -> str:
+    return f"{work['admission']['spec']['work_id']}.s{index + 1}"
+
+
+def artifact(work: dict, artifact_id: str, data: bytes, *, policy: str | None = None) -> dict:
+    if policy is None:
+        policy = strictest([work["workspec"]["policy"], *(row.get("policy", DEFAULT_POLICY)
+                                                        for row in work.get("evidence", {}).values())])
+    return {"artifact_id": artifact_id, "availability": "unavailable", "classification": classification(policy),
+            "content_digest": prefixed(sha256(data)), "media_type": "application/json", "owner_operation_id": OPERATION_ID,
+            "size_bytes": len(data), "source_revision": work["implementation"]["source_revision"]}
+
+
+def graph_checkpoint(work: dict, index: int, progress: dict) -> dict:
+    segment = work["segments"][index]
+    graph = segment["records"]["GraphSpec"][0]
+    policy = work["admission"]["receipt"]["resolution"]["policy_revision"]
+    snapshot, disposition = progress["progress"], progress["stop"]
+    unknown = disposition == "unknown"
+    state = ("unknown" if unknown else "cancelled" if disposition == "cancelled"
+             else "failed" if disposition or snapshot["unrepaired_failed_node_ids"] else "completed")
+    row = {**work_pins(work), "owner_operation_id": OPERATION_ID, "graph_id": graph["graph_id"],
+           "graph_revision": graph["graph_revision"], "graph_digest": graph["graph_digest"],
+           "run_id": segment["segment"]["graph_run_id"], "state": state, "checkpoint_revision": 1,
+           "node_state_digest": core_digest(progress),
+           "edge_state_digest": core_digest(snapshot["traversals"]), "attempt_state_digest": core_digest(snapshot["attempts"]),
+           "assignment_generation": max(snapshot["assignment_generations"].values(), default=1),
+           "lock_digest": prefixed(work["runtime"]["binding_digest"]), "policy_revision": policy,
+           "completed_node_ids": snapshot["completed_node_ids"], "active_node_ids": snapshot["active_node_ids"],
+           "effect_state": "unknown" if unknown else "reconciled" if progress["effects"] else "not_applicable"}
+    return {**row, "checkpoint_digest": core_digest(row)}
+
+
+def effect_id(work: dict, phase_id: str) -> str:
+    return core_id(f"{run_binding(work)['work_run_id']}.{phase_id}", "effect")
+
+
+def execution_intent(work: dict, payload: dict, issued_at: str, expires_at: str) -> dict:
+    run = run_binding(work)["work_run_id"]
+    generation = work["runtime"]["generation"]
+    row = {"effect_id": effect_id(work, payload["phase_id"]), "work_run_id": run,
+           "content_digest": core_digest(payload), "generation": generation, "issued_at": issued_at,
+           "expires_at": expires_at, "owner_operation_id": OPERATION_ID,
+           "fencing_token": f"{run}.g{generation}"}
+    if payload["operation"] == "produce":
+        row["graph_run_id"] = graph_run_id(work, payload["segment"])
+    return row
+
+
+def execution_receipt(intent: dict, observed_at: str, outcome: str, result: dict | None = None) -> dict:
+    row = {key: value for key, value in intent.items() if key not in ("issued_at", "expires_at")}
+    row.update(observed_at=observed_at, outcome=outcome)
+    if result is not None:
+        row["result_digest"] = core_digest(result)
+    return row
+
+
+def update_run(owner, work: dict) -> None:
+    """Maintain the Core aggregate on the same write as its domain state."""
+    if not work.get("admission"):
+        return
+    spec, runtime = work["admission"]["spec"], work["runtime"]
+    generation = runtime["generation"]
+    previous = work.get("run_record", {})
+    segments = work["segments"]
+    active = segments[-1]["segment"]["graph_run_id"] if segments and not segments[-1]["checkpoint"] else None
+    status = work["status"]
+    state = {"awaiting_confirmation": "awaiting_human", "unknown": "blocked", "unmet": "blocked"}.get(status, status)
+    state = state if state in ("admitted", "running", "awaiting_human", "blocked", "completed", "cancelled") else "failed"
+    if runtime["cancel_requested"] and state == "running":
+        state = "cancelling"
+    pending = ([aid for aid in work["actions"] if (owner.store.get("actions", aid) or {}).get("state") == "received"]
+               if state in ("running", "awaiting_human", "cancelling") else [])
+    phases = list(runtime["phases"].values())
+    unresolved = {p["intent"]["effect_id"] for p in phases if p.get("intent") and not p.get("advisory") and (
+        (p.get("receipt") or {}).get("outcome") == "outcome_unknown" or
+        (status == "unknown" and p["state"] == "intent" and not p.get("receipt")))}
+    for segment in segments:
+        unresolved.update(segment.get("graph_progress", {}).get("unresolved_effect_ids", ()))
+    assessments = [row for segment in segments for row in segment["records"].get("CompletionAssessment", [])]
+    remaining = [row for segment in segments for row in segment["records"].get("RemainingWork", [])]
+    run = run_binding(work)
+    control = previous.get("control_revision", 0) + int(
+        not previous or (previous.get("active_graph_run_id"), previous["generation"], previous["state"],
+                         previous["pending_action_ids"]) != (active, generation, state, pending))
+    row = {**work_pins(work), **run, "owner_operation_id": OPERATION_ID, "work_id": spec["work_id"],
+           "revision": previous.get("revision", 0) + 1, "control_revision": control, "state": state,
+           "generation": generation, "fencing_token": f"{run['work_run_id']}.g{generation}",
+           "binding_reference": artifact(work, f"{run['work_run_id']}.binding", canonical(runtime["binding"]), policy="approve"),
+           "graph_run_ids": [s["segment"]["graph_run_id"] for s in segments], "segments_started": len(segments),
+           "profile_invocations": sum(p["operation"] == "produce" and p.get("result", {}).get("dispatched", True)
+                                      for p in phases),
+           "pending_action_ids": pending, "unresolved_effect_ids": sorted(unresolved),
+           "repeated_gap_count": 0}
+    if active:
+        row["active_graph_run_id"] = active
+    if remaining:
+        signature = remaining[-1]["gap_signature"]
+        row.update(last_gap_signature=signature,
+                   repeated_gap_count=max(0, sum(item["gap_signature"] == signature for item in remaining) - 1))
+    if assessments:
+        latest = assessments[-1]
+        row.update(latest_assessment_id=latest["assessment_id"], latest_assessment_digest=core_digest(latest))
+    if state == "completed":
+        if not assessments or assessments[-1]["completion_state"] != "complete" or pending or active or unresolved:
+            raise ValueError("completion requires accepted assessment and settled effects")
+        row["result_reference"] = work["result_reference"]
+    work["run_record"] = row
+
+
+# ------------------------------------------------------------------ Work records
 
 
 class _Unavailable(Exception):
     """A Core record KnowledgeOS cannot honestly compile from the recorded Work."""
 
 
-class _Compiler:
+class _SettlementRecords:
     def __init__(self, owner: Any, work: dict[str, Any]):
         self.owner = owner
         self.work = work
         self.spec = work["workspec"]
-        self.pins = pins(owner.config.root)
-        self.work_id = core_id(work["work_id"], "work")
-        self.run_id = f"{self.work_id}.run"
-        self.source_revision = (work.get("implementation") or {}).get("source_revision") or owner.identity
-        self.team = work.get("team") if self.spec.get("target_kind") == "team" else None
-        self.eval_pin = self.spec.get("evaluation") or {}
-        self.eval_id = core_name(self.eval_pin.get("role") or self.eval_pin.get("officer") or "EvalOfficer")
-        self._work_spec: dict[str, Any] | None = None
-
-    # identity of what was admitted ------------------------------------------
-
-    def capability_id(self) -> str:
-        return core_id(f"{OPERATION_ID}.{str(self.spec['capability']).lower()}", "capability")
-
-    def capability_version(self) -> str:
-        return semver(self.spec["capability_version"])
-
-    def capability_digest(self) -> str:
-        declared = {key: self.spec.get(key) for key in (
-            "capability", "capability_version", "target_kind", "target", "criteria", "budget", "evaluation")}
-        declared["pool"] = (self.team or {}).get("pool")
-        return core_digest(declared)
-
-    def roles(self) -> dict[str, dict[str, Any]]:
-        """Admitted executors: core id -> declaration."""
-        found: dict[str, dict[str, Any]] = {}
-        if self.spec["target_kind"] == "team":
-            found[core_name(self.team["manager"])] = {"role": self.team["manager"], "kind": "manager"}
-            for name, entry in self.team["pool"].items():
-                found[core_name(name)] = {"role": name, "kind": "teammate", **entry}
-        else:
-            found[core_name(self.spec["target"])] = {"role": self.spec["target"], "kind": "officer", "runtime": "static"}
-        found[self.eval_id] = {"role": self.eval_id, "kind": "evaluation", **self.eval_pin}
-        declarations = (self.work.get("runtime") or {}).get("role_declarations") or {}
-        for executor, declaration in found.items():
-            found[executor] = {**declarations.get(declaration["role"], {}), **declaration}
-        return found
-
-    def role_digest(self, declaration: dict[str, Any]) -> str:
-        return core_digest({"capability_digest": self.capability_digest(), "declaration": declaration,
-                            "source_revision": self.source_revision})
-
-    def profile(self, executor: str, declaration: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "capability_digest": self.capability_digest(),
-            "capability_id": self.capability_id(),
-            "capability_version": self.capability_version(),
-            "role_digest": self.role_digest(declaration),
-            "role_id": executor,
-            "role_version": self.capability_version(),
-        }
+        self.pins = work_pins(work)
+        self.work_id = work["admission"]["spec"]["work_id"]
+        self.source_revision = work["implementation"]["source_revision"]
+        self.eval_id = work["admission"]["receipt"]["resolution"]["definition"]["evaluator_role"]
 
     def criteria_ids(self) -> list[str]:
         return [core_id(criterion["id"], "criterion") for criterion in self.spec["criteria"]]
@@ -306,57 +384,11 @@ class _Compiler:
         policies += [entry.get("policy", DEFAULT_POLICY) for entry in (self.work.get("evidence") or {}).values()]
         return strictest(policies)
 
-    def work_spec(self) -> dict[str, Any]:
-        if self._work_spec is not None:
-            return self._work_spec
-        spec = self.spec
-        if not spec.get("criteria"):
-            raise _Unavailable("WorkSpec: the capability admitted no acceptance criteria")
-        if spec["target_kind"] == "team" and not self.team:
-            raise _Unavailable("WorkSpec: the Team pool is not admitted yet")
-        if spec["target_kind"] not in ("team", "officer"):
-            raise _Unavailable(f"WorkSpec: target kind {spec['target_kind']} has no Core form")
-        budget = (self.team or {}).get("budget") or spec.get("budget") or {}
-        inputs = spec.get("inputs") or []
-        record: dict[str, Any] = {
-            "acceptance_criteria": [
-                {"criterion_id": core_id(c["id"], "criterion"), "description": c.get("text") or c["id"]}
-                for c in spec["criteria"]
-            ],
-            "admission_receipt_id": core_id(self.work["request_id"], "request"),
-            "constraints": (
-                f"origin={spec.get('origin')}; strictest input ai_policy={spec.get('policy')}; "
-                f"{len(inputs)} admitted input snapshot(s); Vault effects only by the Owner with exact preimage"
-            ),
-            "continuation_policy": {
-                "max_profile_invocations": max(1, int(budget.get("producer_invocations", 1))),
-                "max_repeated_gap_assessments": max(1, int(budget.get("same_gap_repeats", 1))),
-                "max_segments": max(1, int(budget.get("segments", 1))),
-            },
-            **self.core_pins(),
-            "objective": f"{spec['capability']} {spec['command']} (mode {spec.get('mode')})",
-            "owner_operation_id": OPERATION_ID,
-            "target_kind": spec["target_kind"],
-            "target_name": core_name(spec["target"]),
-            "work_id": self.work_id,
-            "work_spec_revision": 1,
-        }
-        if inputs:
-            # Pin the admitted snapshot manifest using admission policy, not later evidence.
-            manifest = canonical(inputs)
-            record["input_references"] = [self.artifact(
-                f"{self.work_id}.inputs", sha256(manifest), len(manifest), "application/json",
-                policy=spec.get("policy") or DEFAULT_POLICY)]
-        record["spec_digest"] = core_digest(record)
-        self._work_spec = record
-        return record
-
     def core_pins(self) -> dict[str, str]:
         return dict(self.pins)
 
     def run_binding(self) -> dict[str, Any]:
-        spec = self.work_spec()
-        return {"work_run_id": self.run_id, "work_spec_revision": 1, "work_spec_digest": spec["spec_digest"]}
+        return run_binding(self.work)
 
     # artifacts -----------------------------------------------------------------
 
@@ -387,9 +419,11 @@ class _Compiler:
     def segment_references(self, index: int) -> list[dict[str, Any]]:
         segment = self.work["segments"][index]
         refs = [ref for step in segment["steps"] if (ref := self.step_reference(index, step))]
-        checkpoint = (segment.get("checkpoint") or {}).get("artifact_digest")
-        exact = [ref for ref in refs if checkpoint and ref["content_digest"] == prefixed(checkpoint)]
-        return (exact or refs)[-MAX_REFERENCES:]
+        prepared = (segment.get("evaluation_input") or {}).get("artifact_blob")
+        data = self.owner.store.get_blob(prepared) if prepared else None
+        if data is not None and data != b"null":
+            refs.append(artifact(self.work, f"{self.graph_run_id(index)}.evaluated", data))
+        return refs[-MAX_REFERENCES:]
 
     def output_references(self) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         """Reports and proposals this Work wrote, plus its TeamReview."""
@@ -446,78 +480,6 @@ class _Compiler:
     def graph_run_id(self, index: int) -> str:
         return f"{self.work_id}.s{index + 1}"
 
-    def graph_records(self, index: int) -> dict[str, list[dict[str, Any]]]:
-        segment = self.work["segments"][index]
-        runtime = self.work.get("runtime") or {}
-        binding = runtime.get("binding") or {}
-        topology = segment.get("runtime_topology")
-        if binding.get("engine_id") != "agentfabric.operation.temporal_langgraph" or not topology:
-            raise _Unavailable("segment has no retained Temporal/LangGraph registration")
-        if not SEMVER_RE.fullmatch(binding.get("engine_version", "")):
-            raise _Unavailable("installed engine release version is not a Core semver")
-        if runtime.get("binding_digest") != sha256(canonical(binding)):
-            raise _Unavailable("retained runtime binding digest does not match its bytes")
-        graph_id, revision = f"{self.work_id}.graph", index + 1
-        identity = {"graph_id": graph_id, "graph_revision": revision}
-        node_ids = topology["node_ids"]
-        nodes = [{**identity, "node_id": node, "node_kind": "task", "max_attempts": 1,
-                  "input_semantic_term_ids": [], "output_semantic_term_ids": []}
-                 for node in node_ids]
-        edges = [{**identity, "edge_id": f"edge.{number}", "source_node_id": source,
-                  "target_node_id": target, "condition": "always"}
-                 for number, (source, target) in enumerate(topology["edges"], 1)]
-        graph = {
-            **identity, **self.core_pins(), "profile": "graph_enabled",
-            "owner_operation_id": OPERATION_ID, "engine_id": binding["engine_id"],
-            # The GraphSpec dialect is versioned by Core, not by the installed Python package.
-            "engine_version": "1.0.0", "node_ids": node_ids,
-            "edge_ids": [edge["edge_id"] for edge in edges], "start_node_id": node_ids[0],
-            "max_steps": len(node_ids), "input_semantic_term_ids": [], "output_semantic_term_ids": [],
-        }
-        graph["graph_digest"] = core_digest(graph)
-        admitted = self.roles()
-        assignments = []
-        for node in node_ids:
-            executor = self.eval_id if node == "evaluation" else node
-            assignments.append({
-                **identity, **self.run_binding(), **self.profile(executor, admitted[executor]),
-                "admission_receipt_id": core_id(self.work["request_id"], "request"),
-                "assignment_generation": segment["runtime_generation"], "node_id": node,
-                "executor_id": executor, "owner_operation_id": OPERATION_ID,
-                "semantic_version": self.pins["semantic_version"],
-                "semantic_digest": self.pins["semantic_digest"],
-                "selection_authority": (
-                    "bounded_manager" if self.team and node != "evaluation" else "owner_officer"),
-            })
-        lineage = {
-            **identity, **self.core_pins(), **self.run_binding(), "graph_digest": graph["graph_digest"],
-            "graph_run_id": self.graph_run_id(index), "segment_index": index + 1,
-            "owner_operation_id": OPERATION_ID, "work_id": self.work_id,
-            "target_criterion_ids": self.criteria_ids(), "trigger_kind": "initial", "input_references": [],
-        }
-        if index:
-            evaluation = self.run_evaluation(index - 1)
-            assessment = self.completion(index - 1, evaluation) if evaluation else None
-            remaining = self.remaining(index - 1, assessment) if assessment else None
-            if remaining is None:
-                raise _Unavailable("successor has no exact admitted RemainingWork")
-            lineage.update(
-                predecessor_graph_run_id=self.graph_run_id(index - 1), trigger_kind="remaining_work",
-                trigger_reference_id=remaining["remaining_work_id"], trigger_digest=core_digest(remaining),
-                target_criterion_ids=remaining["unmet_criterion_ids"] + remaining["not_run_criterion_ids"],
-                input_references=self.segment_references(index - 1),
-            )
-        else:
-            blob = runtime.get("input_manifest_blob")
-            data = self.owner.store.get_blob(blob) if blob else None
-            if data is None:
-                raise _Unavailable("initial input manifest bytes are not retained")
-            lineage["input_references"] = [self.artifact(
-                f"{self.work_id}.inputs", sha256(data), len(data), "application/json")]
-        lineage["segment_digest"] = core_digest(lineage)
-        return {"GraphSpec": [graph], "GraphNode": nodes, "GraphEdge": edges,
-                "GraphAssignment": assignments, "GraphSegment": [lineage]}
-
     # evaluation ----------------------------------------------------------------
 
     def outcomes(self, index: int) -> dict[str, tuple[str, list[str]]]:
@@ -565,7 +527,7 @@ class _Compiler:
             **self.run_binding(),
         }
 
-    def completion(self, index: int, evaluation: dict[str, Any]) -> dict[str, Any] | None:
+    def completion(self, index: int, evaluation: dict[str, Any], assessed_at: str) -> dict[str, Any] | None:
         segment = self.work["segments"][index]
         if segment.get("assessment") is None:
             return None
@@ -583,7 +545,7 @@ class _Compiler:
             })
         complete = all(outcome == "satisfied" for outcome, _ in outcomes.values())
         return {
-            "assessed_at": segment["checkpoint"]["recorded_at"],
+            "assessed_at": assessed_at,
             "assessment_id": f"{self.graph_run_id(index)}.assessment",
             "assessor_id": "owner",
             "completion_state": "complete" if complete else "incomplete",
@@ -622,58 +584,68 @@ class _Compiler:
             **self.run_binding(),
         }
 
-    # all ---------------------------------------------------------------------
 
-    def compile(self) -> dict[str, Any]:
-        result: dict[str, Any] = {"work_id": self.work["work_id"], "pins": self.core_pins(),
-                                  **{name: [] for name in CORE_TYPES}, "unsupported": []}
-        for action_id in self.work.get("actions") or []:
-            action = self.owner.store.get("actions", action_id)
-            if action and action.get("response"):
-                result["HumanActionResponse"].append(action["response"])
-        try:
-            result["WorkSpec"].append(self.work_spec())
-        except (_Unavailable, ValueError, KeyError) as error:
-            result["unsupported"].append({"record": "WorkSpec", "reason": str(error)})
-            return result
-        for index in range(len(self.work["segments"])):
-            try:
-                for name, records in self.graph_records(index).items():
-                    result[name].extend(records)
-            except (_Unavailable, KeyError, ValueError) as error:
-                result["unsupported"].append({"record": "GraphSpec", "segment": index + 1, "reason": str(error)})
-            evaluation = self.run_evaluation(index)
-            if evaluation is None:
-                continue
-            result["RunEvaluation"].append(evaluation)
-            try:
-                assessment = self.completion(index, evaluation)
-            except _Unavailable as error:
-                result["unsupported"].append({"record": "CompletionAssessment", "reason": str(error)})
-                continue
-            if assessment is None:
-                continue
-            result["CompletionAssessment"].append(assessment)
-            remaining = self.remaining(index, assessment)
-            if remaining is not None:
-                result["RemainingWork"].append(remaining)
-        refs, missing = self.output_references()
-        result["ArtifactReference"].extend(refs)
-        result["unsupported"].extend(missing)
-        return result
+def stopped_assessment(work: dict, index: int, assessed_at: str) -> dict:
+    """No evaluator ran; record the Owner's unjudged partition, not a RunEvaluation."""
+    spec = work["admission"]["spec"]
+    return {**work_pins(work), **run_binding(work), "owner_operation_id": OPERATION_ID,
+            "work_id": spec["work_id"], "assessment_id": f"{graph_run_id(work, index)}.assessment",
+            "assessor_id": "owner", "assessed_at": assessed_at, "completion_state": "incomplete",
+            "criteria_revision": 1, "graph_run_ids": [graph_run_id(work, i) for i in range(index + 1)],
+            "criterion_outcomes": [{"criterion_id": c["criterion_id"], "outcome": "not_run",
+                                    "evaluation_ids": [], "evidence_references": []} for c in spec["acceptance_criteria"]]}
+
+
+def evaluation_records(owner: Any, work: dict, index: int, assessed_at: str) -> dict:
+    writer = _SettlementRecords(owner, work)
+    evaluation = writer.run_evaluation(index)
+    assessment = writer.completion(index, evaluation, assessed_at)
+    remaining = writer.remaining(index, assessment)
+    inventory = {"RunEvaluation": [evaluation], "CompletionAssessment": [assessment],
+                 "RemainingWork": [remaining] if remaining else []}
+    core = adopted_core(owner.config.root)
+    for kind, rows in inventory.items():
+        for row in rows:
+            validate(core, kind, row)
+    return inventory
+
+
+def output_references(owner: Any, work: dict) -> tuple[list[dict], list[dict]]:
+    return _SettlementRecords(owner, work).output_references()
 
 
 def compile_work(owner: Any, work: dict[str, Any]) -> dict[str, Any]:
     """Core records for one Work: ``{work_id, pins, <Core type>: [records], unsupported}``."""
-    return _Compiler(owner, work).compile()
+    result = {"work_id": work["work_id"], "pins": {}, **{name: [] for name in CORE_TYPES}, "unsupported": []}
+    for action_id in work.get("actions", []):
+        action = owner.store.get("actions", action_id)
+        if action and action.get("response"):
+            result["HumanActionResponse"].append(action["response"])
+    if not work.get("admission"):
+        result["unsupported"].append({"record": "work", "reason": "legacy Work: no retained Work 3 execution records"})
+        return result
+    result["pins"] = work_pins(work)
+    result["WorkSpec"].append(work["admission"]["spec"])
+    result["WorkRun"].append(work["run_record"])
+    for segment in work["segments"]:
+        result["GraphSegment"].append(segment["segment"])
+        if segment["checkpoint"]:
+            result["GraphCheckpoint"].append(segment["checkpoint"])
+        for kind, rows in segment["records"].items():
+            result[kind].extend(rows)
+    for phase in work["runtime"]["phases"].values():
+        if phase.get("intent"):
+            result["ExecutionIntent"].append(phase["intent"])
+        if phase.get("receipt"):
+            result["ExecutionReceipt"].append(phase["receipt"])
+    result["ArtifactReference"] = work.get("output_references", [])
+    result["unsupported"].extend(work.get("unsupported_records", []))
+    return result
 
 
 def work_spec(owner: Any, work: dict[str, Any]) -> dict[str, Any] | None:
-    """The Core WorkSpec of a Work, or None when it cannot be compiled honestly."""
-    try:
-        return _Compiler(owner, work).work_spec()
-    except (_Unavailable, ValueError, KeyError):
-        return None
+    """Read the exact admitted WorkSpec, never reconstruct one for legacy Work."""
+    return (work.get("admission") or {}).get("spec")
 
 
 # ------------------------------------------------------------------ human actions
@@ -729,6 +701,9 @@ def human_action_response(
         "target_digest": core_digest(target),
     }
     if spec is not None:
-        response.update(work_run_id=f"{spec['work_id']}.run", work_spec_revision=1,
-                        work_spec_digest=spec["spec_digest"], target_control_revision=1)
+        run = work["run_record"]
+        target.update(work_run_id=run["work_run_id"], control_revision=run["control_revision"],
+                      fencing_token=run["fencing_token"])
+        response.update(**run_binding(work), target_control_revision=run["control_revision"],
+                        target_digest=core_digest(target))
     return response

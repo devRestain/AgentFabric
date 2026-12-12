@@ -42,9 +42,10 @@ in `pyproject.toml`. A pin change edits all of them together, then `make lock`,
 `make image-build`, `make test`. Dependency changes go in `pyproject.toml`,
 then `make lock`; the live Runtime follows the lock only through an
 owner-authorized `knowledgeos-owner` step. For SDK changes, run the existing
-replay/compatibility tests and state their limits: inspecting new disposable
-histories and replaying requests is not evidence of replaying old production
-Temporal histories or safely switching runtime bindings. `ruff` is configured in
+replay/compatibility tests using the same pinned LangGraph plugin on Worker and
+Replayer. Replay histories fetched from the disposable Temporal server (success,
+successor, cancellation, recovery and Action). This is not old-history replay
+or evidence of safely switching a live runtime binding. `ruff` is configured in
 `pyproject.toml` and installed in the dev image, but no make target runs it.
 
 ## Slice procedure
@@ -57,9 +58,9 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
    deleting superseded text (Blueprint §0: current truth only, no history or
    evidence in the spec). Behavior and acceptance examples live in
    `docs/CAPABILITIES.md`; intent in `USER_FEATURE_SPEC.md`; system constraints
-   in `OBSIDIAN_VAULT_BLUEPRINT.md`; capability catalog, role routes and job
-   schedules in `config/capabilities/Cn.json`, `config/roles.json` (+ `roles/`)
-   and `config/jobs.json`. Resolve an implementation gap in code or test
+   in `OBSIDIAN_VAULT_BLUEPRINT.md`; use `config/capabilities/Cn.json` for
+   capabilities, `config/roles.json` and `roles/` for role definitions,
+   `config/role-bindings.json` for model selection, and `config/jobs.json` for schedules. Resolve an implementation gap in code or test
    infrastructure, never by weakening or deleting an acceptance example.
    Declare only implemented profiles and roles in format-2
    `config/core-adoption.json` using `^MAJOR.MINOR` ranges (see Blueprint §7).

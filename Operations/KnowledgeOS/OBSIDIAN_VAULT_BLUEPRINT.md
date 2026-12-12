@@ -206,28 +206,29 @@ Adding or removing a role, teammate or Team is a spec change, reviewed by the us
 
 ```mermaid
 flowchart LR
-    R[Request from Thin Client, CLI, job or Gateway] --> D[Director admits WorkSpec]
-    D -->|Officer target| F[Officer step]
-    D -->|Team target| M[Manager composes Graph]
-    M --> T[Teammate steps]
-    T --> E[EvalOfficer]
-    F --> E
+    R[Request from Thin Client, CLI, job or Gateway] --> D[Owner Admission pins WorkSpec and resolution]
+    D -->|Officer target| F[Fixed producer graph]
+    D -->|Team target| M[Manager proposes producer order]
+    M --> T[Validated Team graph]
+    T --> C[Close GraphCheckpoint]
+    F --> C
+    C --> E[Independent EvalOfficer]
     E -->|satisfied| O[Owner renders and writes result]
     E -->|unmet within budget| M
     E -->|unmet, budget exhausted| H[Shown to user for a new request]
     O --> V[TeamReview by Manager]
 ```
 
-- **WorkSpec.** Criteria come from the catalog per capability and mode. Models never author criteria. Every criterion names fields that exist in the submitted artifact and is assessable at the segment checkpoint.
-- **Graph.** The Manager proposes only ordered teammate IDs from the admitted pool and the evaluation position after the last producer. The Owner validates the proposal and builds the Core `GraphSpec`, `GraphAssignment` and `GraphSegment`. Teammate assignments use `selection_authority=bounded_manager`. The evaluation node uses `owner_officer` with the evaluator recorded in the Owner's Work resolution; Core `work` 2 has the Workflow invoke the EvalOfficer outside the graph, which the planned KnowledgeOS migration adopts. Any attempt to set its instructions, inputs, route, criteria or position, or to nominate it as a teammate, is an authority violation: no segment, no corrective turn, and the Work fails. An admitted segment never changes.
-- **Evaluation.** The Owner records the evidence checkpoint before evaluating. Static checks run first. The EvalOfficer model judges only semantic criteria, from criteria, check results and bounded artifact excerpts. The Owner may only lower a judgment when a static check failed for the same target, and it compiles `CompletionAssessment` and `RemainingWork`.
-- **Continuation.** An unmet assessment returns to the same Manager for a successor segment addressing only `RemainingWork` within budget. Defaults: 2 segments and 6 producer invocations for Teams; 1 segment for Officers. Every static or model teammate step consumes producer budget; a corrective turn does not. The same unmet criteria and targets at two successive checkpoints ends the Work unmet. A changed target or objective needs a new Director admission.
+- **Admission.** The Owner pins the canonical `WorkSpec`, exact input manifest, mode-specific criteria, resolved Team or Officer, registered handlers, executor bindings, runtime and budgets before starting Work. A Director selects an allowlisted command, not its authority. Models never author criteria.
+- **Graph.** Both Teams and Officers run immutable Core work 3 segments through OperationKit `graphrun` in Temporal. The Manager proposes only ordered teammate IDs; `evaluation: "after_last"` asserts that evaluation follows production, not a node. The Owner validates, persists and opens a sequential `start → tasks → terminal` graph with one assignment per producer, none for structural nodes. Officers always have one fixed task. Attempting to set EvalOfficer instructions, inputs, route, criteria or position, or nominating it as a teammate, fails without a corrective turn. Evaluation, guarded commit, TeamReview and human Actions stay outside the graph.
+- **Evaluation.** Persist the actual execution checkpoint first. The independent EvalOfficer is a separate role and session even when its model is shared. Static checks run first; the model judges only semantic criteria from authorized evidence, never Manager rationale. An invalid handoff follows an explicit failure edge and leaves its criteria unmet. Hard failure, cancellation or unknown stops new graph effects and leaves unjudged criteria not run. Only a complete independent assessment and settled effects permit the guarded commit. C2 preview still needs its exact separate human Action to apply.
+- **Continuation.** An unmet assessment returns to the same pinned Manager within budget, addressing only `RemainingWork` and retaining any required final producer. The successor binds the exact predecessor and RemainingWork digest. Only producer launches count toward the producer budget; structural nodes, composition, evaluation, review and corrections do not. Repeat identity uses the criteria revision and sorted unmet/unrun IDs. A changed target or objective needs new Admission.
 - **TeamReview.** After completion the Manager rates each producing teammate and records up to three teammate proposals, with considered status visible in the console. Proposals remain advisory TeamReview and role feedback, plus local `ExperienceSourceEvent` observations (`routine_progress`, `not_evaluated` for the proposal); they create no Candidate or outbox item. Advisory text may suggest role changes but never enacts them. Submission fields claiming authority to change roles, the catalog or an assessment are rejected without a corrective turn. The user changes the spec and catalog.
 - **Model submissions.** Ordinary validation failures receive one corrective turn with diagnostics. A second failure ends that step as failed and leaves its addressed criteria unmet; missing valid output is not sent to the EvalOfficer for certification. Authority violations by Manager Graph or TeamReview submissions or by the model Director are rejected immediately without a corrective turn.
 
 ### 4.4 Pi role invocations
 
-- `config/roles.json` fixes each role's ID, SOUL, model route, reasoning effort and allowed tools. Route settings do not change note policy. C11 defines transport isolation and settlement; see the owner skill for the login link and executable paths.
+- `config/roles.json` owns role definitions and tool grants; `config/role-bindings.json` owns model selection. Admission pins the selected exact harness/model/effort and eligible list. Rebinding affects new admissions only, never existing segments or successors. Model selection does not change note policy. C11 defines transport isolation and settlement; the owner skill owns setup and swapping procedures.
 - **Tools come from the Work binding, per role:**
   - Director: policy-filtered references to user-named notes and catalog view, plus a draft selecting an allowed standardization preview, organize or enhance command. The Owner supplies paths, digests and binding fields and performs static admission. The model cannot author criteria, budgets, target authority, WorkSpec, input bindings or routes; such attempts admit no Work and receive no corrective turn.
   - Managers: team view (admitted pool, budget, prior segments, RemainingWork), Graph submission and TeamReview submission. No note reading.
@@ -387,7 +388,7 @@ Effects are Vault writes, role invocations, notices and Gateway exports.
 | `exops` | `^1.0` | `gateway`, `health`, `notify` |
 | `experience` | `^1.0` | `producer` |
 | `interop` | `^1.0` | `envelope.sender`, `compact-http.receiver` |
-| `work` | `^2.0` | — |
+| `work` | `^3.0` | — |
 
 Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and the [contract-change skill](../../Core/.agents/skills/contract-change/SKILL.md) for profile-major adoption. Adoption ranges do not replace exact version and digest fields required in individual Core records. Exported engine, binding and evidence pins must describe the actual Temporal/LangGraph execution, not merely schema-valid labels.
 
@@ -395,7 +396,7 @@ Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and t
 |---|---|
 | identity_manifest | `OperationManifest` for `knowledgeos` with its instance ID and the required contract identity fields |
 | domain | The Vault contract (§5) and capabilities |
-| control_evaluation | Director-admitted `WorkSpec` with `target_kind=officer` (StandardizationOfficer, StewardshipOfficer, EmbeddingOfficer, DailyOfficer) or `target_kind=team` (Curation, Thinking). Manager-composed `GraphSpec` and `GraphSegment`. EvalOfficer `RunEvaluation`, then `CompletionAssessment` and `RemainingWork` compiled by the Owner |
+| control_evaluation | Admitted `WorkSpec` and resolution; retained `WorkRun`, accepted graph records, execution `GraphCheckpoint`, and independent `RunEvaluation`, `CompletionAssessment` and `RemainingWork` (§4.3) |
 | gateway | InterOps intake and bounded query (capability C10) |
 | policy_authority | Actors are the local user (Thin Client, console, CLI), `schedule/<job>` and authorized Operations. `PolicyDecision` is made at admission and at effect |
 | state_evidence | `ResourceReference` for notes, `ArtifactReference` for reports, proposals and TeamReview, `EvidenceObservation` for checks |
@@ -405,14 +406,14 @@ Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and t
 
 - **ExOps.** The Thin Client, console and CLI share one admission path. The backend binds loopback only, automatically checks Host and Origin, accepts JSON-only mutations, grants no cross-origin access and needs no login, account or token. GETs are observational: they never trigger Work, persist decisions, send notices or reconcile outcomes.
 - **Discord.** Use the Host/Owner split in §3.4 and the export and delivery fences defined by C8.
-- **Retention.** Follow the Core retention policy for detailed history, unprocessed requests and deduplication windows. Keep unresolved outcomes until resolved.
+- **Retention.** Follow the Core retention policy for detailed history, unprocessed requests and deduplication windows. Keep unresolved outcomes until resolved. Core export returns the exact retained records; legacy rows and stored human responses remain readable but unsupported execution export is explicit. The `knowledgeos.work.v2` worker does not replay `knowledgeos.work.v1` histories.
 
 ## 8. Engineering constraints
 
 1. Validate at admission and at effect commit. Inside a Work, a tool call checks only the Work binding and the policy of the resource it touches.
 2. Compute implementation identity once per process and record it per Work. Never rehash code or contracts per call.
 3. One capability catalog declares capabilities, modes, targets, criteria, budgets, teammate pools, step runtimes and tool grants. Role definitions (SOUL and instructions per role) live beside it. No second registry.
-4. One execution engine runs every Officer and Team Work, using Temporal for the durable Work lifecycle and LangGraph to execute admitted Graph segments. Role logic is an Owner handler or a bound pi invocation, never a separate pipeline.
+4. Temporal owns durability and OperationKit `graphrun` compiles each admitted producer graph without a LangGraph checkpointer. Each model role invocation is one Activity including correction, with Owner tool/effect fences; recovery observes rather than redispatches.
 5. State writes are per record or append-only. Nothing rewrites the whole State on a timer or per request.
 6. Cache immutable inputs, such as the catalog, roles and policy, by file identity, and reparse only on change.
 7. Each payload has one canonical serialization. Never embed duplicate copies.

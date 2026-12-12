@@ -362,20 +362,29 @@ class PiRunner:
         self._tokens: dict[str, Invocation] = {}
         self._live: dict[int, tuple[str, Invocation, Rpc, tempfile.TemporaryDirectory]] = {}
 
-    def _brief(self, binding: RoleBinding) -> str:
+    def _brief(self, role: str) -> str:
         doc = json.loads((self.root / "config/roles.json").read_text())
-        soul = doc["roles"][binding.role]["soul"]
+        soul = doc["roles"][role]["soul"]
         return "\n\n".join((self.root / name).read_text(encoding="utf-8") for name in (doc["common"], soul))
+
+    def runtime_pin(self) -> dict:
+        return {"transport": "pi-rpc-mcp", "pi_version": PI_VERSION, "settings": SETTINGS,
+                "files": {name: {"path": str(path), "digest": _digest(path.read_bytes()) if path.is_file() else None}
+                          for name, path in zip(("node", "cli", "shim"), (*map(Path, self.argv), SHIM), strict=True)}}
+
+    def brief_pin(self, role: str) -> str:
+        return _digest(self._brief(role).encode())
 
     def identity(self, binding: RoleBinding) -> dict[str, Any]:
         try:
-            brief = self._brief(binding).encode()
+            brief_digest = self.brief_pin(binding.role)
             shim = SHIM.read_bytes()
         except (KeyError, ValueError, OSError):
             raise RoleUnavailable("pi role brief or MCP shim is unreadable") from None
         return {"profile": binding.profile, "model_route": binding.model_route, "thinking": binding.reasoning_effort,
+                "executor": binding.executor,
                 "transport": "pi-rpc-mcp", "pi_version": PI_VERSION,
-                "soul_digest": _digest(brief), "bridge_digest": _digest(shim)}
+                "soul_digest": brief_digest, "bridge_digest": _digest(shim)}
 
     def readiness(self) -> str:
         if not all(Path(path).is_file() for path in self.argv):
@@ -439,8 +448,12 @@ class PiRunner:
             if version.returncode or version.stdout.strip() != PI_VERSION.encode():
                 raise RoleUnavailable(f"KnowledgeOS requires pi {PI_VERSION}")
             inv.check(full=True)
-            brief = self._brief(session.binding).encode()
-            session.context.setdefault("invocation", self.identity(session.binding))["soul_digest"] = _digest(brief)
+            brief = self._brief(session.role).encode()
+            identity = session.context.get("invocation")
+            if identity is None:
+                identity = session.context["invocation"] = self.identity(session.binding)
+            if identity.get("soul_digest") != _digest(brief):
+                raise RoleUnavailable("pi role brief changed before launch")
             brief_path = base / "role.md"
             mapping = "\n\nIn the instructions, the Owner tools use the `mcp__kos__` prefix in pi. "
             brief_path.write_bytes(brief + mapping.encode())
