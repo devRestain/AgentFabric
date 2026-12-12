@@ -37,6 +37,8 @@ the `owner.json` path. The LaunchAgent plist records the interpreter that ran
 
 ## 0. Preflight
 
+For the operating Mac's one-time Hermes-to-Work 3 transition, use the [Work 3 cutover prompt](../../prompts/owner-cutover-work3.md).
+
 1. Confirm which of steps 1–7 the owner authorized; leave the Owner and Host
    Temporal in the run state you found them unless told otherwise.
 2. Install only from the live checkout at the revision the owner approved,
