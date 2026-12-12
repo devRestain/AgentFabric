@@ -1,6 +1,7 @@
 # OperationKit Contract
 
 - OperationKit is the shared Python 3.12+ implementation library of the AgentFabric monorepo (`OperationKit/`), consumed by Operations (path dependency `../../OperationKit`) and `Sites/`. Keep it independent of Operations, State, runtime installations, and container images; never import Operations or `Core/` code. Read adopted Core files only through paths the caller passes (`core`); encode Core `work` rules as pure logic over record data (`work`).
+- Work v3 defaults to executor-based evaluator independence; `evaluator_independence: "role"` allows shared executors but requires Core identifiers for `evaluator_role` and the bound `manager_role` (Team) or `officer_role` (Officer), with the evaluator role distinct from the bound role and every task's `role_id`.
 - Keep OperationKit static: ship pure Python helpers under `src/operationkit` and packaged static assets with no daemons, state stores, lockfiles, Docker image lifecycle, or host dev dependencies.
 - Keep runtime and test imports standard-library-only, except `operationkit.graphrun` and `tests/graphrun/` may import Temporal and LangGraph in a consumer's pinned environment. No other library module imports `graphrun`; do not add packaging dependencies or extras.
 - Keep Owner admission, authorization grants, effect execution, credentials, profile persistence, and sessions in the owning Operation.

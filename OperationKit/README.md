@@ -23,6 +23,8 @@
 
 각 Operation은 ExOps 서버, canonical/digest 호출, InterOps 전송, Hermes profile 생성, Host Discord 알림 전송 보조, 위키 빌드에 이 라이브러리를 선택적으로 소비할 수 있습니다. Operation별 route·admission·effect 실행·자격 증명·tool 정책·프로필 저장은 소유 Operation에 남고, Sites/Operation 원고·생성된 HTML·Operation 전용 다이어그램은 `Sites/`에 둡니다.
 
+work v3 검증은 기본적으로 평가자의 실행기를 분리하며, `evaluator_independence: "role"`에서는 `evaluator_role`과 팀의 `manager_role` 또는 Officer의 `officer_role`이 Core 식별자여야 하고 평가자 역할이 바인딩된 역할 및 모든 태스크의 `role_id`와 다르면 실행기를 공유할 수 있습니다.
+
 `usage`가 호출하는 두 사용량 API는 문서화되지 않아 바뀔 수 있습니다. 호출자는 `pi auth print-bearer-token --provider <p>`로 새 토큰을 얻을 수 있습니다. 조회에 실패하면 `UsageUnavailable`을 사용량 판단 불가로 처리합니다.
 
 ## 역할별 모델 선택
