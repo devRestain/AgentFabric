@@ -27,7 +27,7 @@ _D_ID = re.compile(r"D-[1-9][0-9]*")
 
 
 def draft_content(draft: dict, team: dict) -> tuple[dict, str]:
-    """Normalize PF shorthands to draft fields accepted by Core work 2."""
+    """Normalize PF shorthands to draft fields accepted by Core work 3."""
     ref = draft.get("method_contract_ref")
     for method in team["methods"]:
         method_id = method["method_id"]
