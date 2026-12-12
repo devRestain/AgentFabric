@@ -24,6 +24,7 @@ itself into the test container.
 | `make image-build` | Builds `agentfabric-knowledgeos-dev:py3.12.8-uv0.8.14` (override `KNOWLEDGEOS_DEV_IMAGE`) from a tar of `Dockerfile`, `pyproject.toml`, `uv.lock` and `OperationKit/` | Run on a new machine and after any of those change. Needs Docker and network (base images; Temporal CLI 1.5.1 archive, checksum-verified). The image tag is machine-wide: a build from one worktree replaces the image every worktree uses. |
 | `make image-id` | Prints the image ID | For evidence. |
 | `make test [TESTS="…"]` | `python -m pytest -n auto` in the container | `TESTS` is space-separated node IDs or paths relative to `Operations/KnowledgeOS/` (`TESTS="tests/test_c2_standardize.py tests/test_c3_search.py::test_SRC_1_…"`); empty runs all of `tests/`. Container: no network, read-only root and read-only mounts of `Operations/KnowledgeOS`, `OperationKit`, `Core` and the `Host/notify` recipe; all capabilities dropped; `/tmp` tmpfs; `Vaults/KnowledgeHub/99_System` mounted read-only as `KNOWLEDGEOS_VAULT_SYSTEM` only when that directory exists. Tests cannot write into the source tree. Without that Vault directory `tests/test_mobile_capture.py` skips, so a green run then leaves the Vault `CaptureNote.js` contract unchecked: say so. |
+| `make test-real-pi` | Runs the pinned pi 1.8.0 loopback-provider tests on the host | Uses `.venv/bin/python` unless `REAL_PI_PYTHON` is set. See Real-environment smokes for setup. |
 | `make trace-check` | Runs `scripts/trace_check.py` in the container | Fails unless every acceptance ID (a `- **ID** ` line in `docs/CAPABILITIES.md`) has exactly one `docs/CAPABILITY_TRACE.md` row and no row lacks an acceptance example or says unimplemented/todo/tbd; each row must name an existing implementation `file::symbol` (`src/knowledgeos/**.py`, `thin-client/**`, `frontend/**`) and at least one existing top-level pytest function `tests/<file>.py::<function>`. Prints the counts, then all node IDs on the last line. |
 | `make lock` | `uv lock` with uv 0.8.14 in `ghcr.io/astral-sh/uv:0.8.14-python3.12-bookworm-slim`; mounts the Operation writable and `OperationKit` read-only | Rewrites `uv.lock`; needs network. Follow with `make image-build` and `make test`. |
 | `make state-check` | `python3 Core/tools/project_state.py PROJECT_STATE.md` on the host | No Docker. |
@@ -89,7 +90,8 @@ On the `Operations/KnowledgeOS` work branch (`branch-flow`).
    (`branch-flow` step 1).
 7. **Before handoff.** `git diff --check`, `make state-check` if the ledger
    changed, `make trace-check`, and `make test` (the whole suite; the traced
-   suite alone omits untraced tests). Then the `branch-flow` merge steps.
+   suite alone omits untraced tests). Before handing off pi role changes, also
+   run `make test-real-pi`. Then the `branch-flow` merge steps.
 
 ## Ontology changes
 
@@ -101,13 +103,20 @@ Before a substantive change in `Ontology/` (`TERMS.md`, `RELATIONS.md`,
 
 The suite scripts model roles and uses fake pi RPC, `launchctl` and Host Notify
 send fixtures. The default Host path test runs real offline `status` in a disposable
-layout (`docs/CAPABILITY_TRACE.md`). The dev image does not ship pi. Run the
-opt-in `real_pi` regression in a prepared test venv or with a read-only mount of
-Node and the pinned pi release into the network-disabled test container. Set
-`KOS_TEST_PI_NODE` and `KOS_TEST_PI_CLI` to absolute executable/entrypoint paths
-and run `python -m pytest -m real_pi tests/test_pi_roles.py` from the Operation.
-Only a loopback synthetic provider and disposable login fixture are used; never
-mount personal pi auth or configuration for this test. Prove live Ollama,
+layout (`docs/CAPABILITY_TRACE.md`). The dev image does not ship pi. For the
+required pi pre-handoff check, use the host test venv (`uv sync --frozen
+--no-install-project` with the project's Python and uv pins) and run
+`make test-real-pi`. It defaults to Node on `PATH` and the managed pi 1.8.0
+entrypoint; override `KOS_TEST_PI_NODE` and `KOS_TEST_PI_CLI` with absolute
+executable/entrypoint paths (not the managed shell launcher).
+
+The `real_pi` tests stay opt-in in the container. To run them there, mount a
+compatible Node binary and the pinned pi release read-only in the network-disabled
+container, ensure `libatomic.so.1` is available for Node 26 (Debian `libatomic1`),
+set the two path variables to the mounted paths, and run
+`python -m pytest -m real_pi tests/test_pi_roles.py`. Only a loopback synthetic
+provider and disposable login fixture are used; never mount personal pi auth or
+configuration for this test. Prove live Ollama,
 model routes, Discord and Obsidian composition only in a small smoke the owner asks
 for, against a disposable `owner.json` (its own `vault`, `state`, `runtime`
 under scratch space and a free `port`; never the live State or port 8765).

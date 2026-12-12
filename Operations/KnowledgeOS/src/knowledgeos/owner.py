@@ -296,15 +296,13 @@ class Director:
             targets = self._targets(text)
             view = self._catalog_view(text, adm.origin, targets)
 
-            def role_window() -> None:
-                if owner._closing:
-                    raise RuntimeError("Owner is shutting down")
-
+            # This admission is already active. Owner.close waits while pi drains under
+            # its own deadline; the ExOps tool bridge stays up during that drain.
             session = roles.RoleSession(
                 binding,
                 {"catalog_view": lambda: view, "feedback": lambda: owner.engine._feedback("director")},
                 lambda payload: self._draft_problems(adm, child_id, payload, view, targets, drafted),
-                context={"invocation": invocation, "role_window": role_window, "role_fence": role_window},
+                context={"invocation": invocation},
             )
             roles.run_session(owner.runner, session)
         except roles.RoleOutcomeUnknown as error:
@@ -328,12 +326,12 @@ class Director:
                                   f"Free text not admitted: {session.submission['refuse'].strip()}")
         derived = drafted["request"]
         try:
-            _, created = owner.submit(derived, actor=adm.actor, process=False)
+            _, created = owner.submit(derived, actor=adm.actor, director_derived=True)
         except Conflict:
             return self._unmapped(adm, "failed", "invalid", invocation, trail,
                                   f"Free text not admitted: derived request {child_id} exists with other content")
         if created:
-            owner._process(child_id)
+            owner._process(child_id, director_derived=True)
         child = owner.store.get("requests", child_id) or {}
         status = child.get("status") if child.get("status") in TERMINAL else "unknown"
         self._feedback(adm, "refused" if status == "refused" else "admitted", derived["command"], child.get("work_id"))
@@ -826,14 +824,14 @@ class Owner:
     # ------------------------------------------------------------ requests
 
     def submit(
-        self, request: dict[str, Any], actor: str | None = None, *, process: bool = True
+        self, request: dict[str, Any], actor: str | None = None, *, director_derived: bool = False
     ) -> tuple[dict[str, Any], bool]:
         """Commit a receipt and start processing. Returns ``(receipt, created)``.
 
         The same request ID with the same content returns the original receipt; with
         different content it raises ``Conflict``. The content digest includes the
-        capability version (Blueprint §6.6). ``process=False`` only commits the receipt: the
-        caller (the free-text Director) runs ``_process`` itself in its own worker.
+        capability version (Blueprint §6.6). Only the already-active free-text Director
+        may set ``director_derived`` and process its child inline, including during drain.
         """
         if not isinstance(request, dict):
             raise BadRequest("request must be a JSON object")
@@ -875,7 +873,7 @@ class Owner:
         }
         with self._admission_lock:
             with self.store.lock(f"requests/{request_id}"):
-                if self._closing:
+                if self._closing and not director_derived:
                     existing = self.store.get("requests", request_id)
                     if existing is None:
                         raise BadRequest("Owner is shutting down; new requests are not accepted")
@@ -887,7 +885,7 @@ class Owner:
                     if existing.get("digest") != record["digest"]:
                         raise Conflict(request_id)
                     return self.public_receipt(existing), False
-            if process:
+            if not director_derived:
                 self._executor.submit(self._process, request_id)
         return self.public_receipt(record), True
 
@@ -909,10 +907,11 @@ class Owner:
             fields["work_id"] = done.work_id
         self._update_receipt(request_id, **fields)
 
-    def _process(self, request_id: str) -> None:
+    def _process(self, request_id: str, *, director_derived: bool = False) -> None:
         with self._admission_lock:
             record = self.store.get("requests", request_id)
-            if self._closing or record is None or record["status"] not in ("received", "admitted", "running"):
+            if (self._closing and not director_derived) or not record or record["status"] not in (
+                    "received", "admitted", "running"):
                 return
             self._active_admissions += 1
         try:
