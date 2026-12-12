@@ -58,6 +58,76 @@ def build_graph(parents, rework):
 
 
 class ValidationTests(unittest.TestCase):
+    def test_productforge_executor_independence_is_still_the_default(self):
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit):
+                f = build_graph((-1,), (0,))
+                f.definition.update(manager_role="build.manager", evaluator_role="eval.officer")
+                if explicit:
+                    f.definition["evaluator_independence"] = "executor"
+                make_plan(f)
+                f.definition["evaluator_executor_id"] = f.definition["manager_executor_id"]
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                    ["resolved definition requires an independent evaluator_executor_id"], None))
+                f.definition["evaluator_executor_id"] = "worker"
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                    [f"{node}: evaluator cannot execute a graph task" for node in ("impl0", "review0", "integrate")], None))
+
+    def test_role_independence_allows_shared_executor_in_v3_only(self):
+        for target in ("team", "officer"):
+            with self.subTest(target=target):
+                f = sequential()
+                if target == "officer":
+                    f.officer()
+                bound = "officer" if target == "officer" else "manager"
+                sol = "pi.gpt-6-1-sol.high"
+                f.definition.update(evaluator_independence="role", evaluator_role="eval.officer",
+                                    evaluator_executor_id=sol)
+                f.definition[f"{bound}_role"] = "builder" if target == "officer" else "thinking.manager"
+                f.definition[f"{bound}_executor_id"] = sol
+                f.definition["candidate_executors"][0]["executor_id"] = sol
+                f.assignments[0]["executor_id"] = sol
+                make_plan(f)
+                self.assertEqual(f.errors(), ["resolved definition requires an independent evaluator_executor_id"])
+                f.definition[f"{bound}_role"] = f.definition["evaluator_role"]
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                    ["resolved definition requires an independent evaluator_role"], None))
+
+    def test_role_independence_forbids_evaluator_task_on_any_executor(self):
+        for evaluator in ("worker", "evaluator"):
+            with self.subTest(evaluator=evaluator):
+                f = sequential()
+                f.definition.update(evaluator_independence="role", manager_role="manager",
+                                    evaluator_role="builder", evaluator_executor_id=evaluator)
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                    ["build: evaluator role cannot execute a graph task"], None))
+                self.assertEqual(f.errors(), ["build: evaluator cannot execute a graph task"] if evaluator == "worker" else [])
+
+    def test_role_independence_collects_missing_or_invalid_identifiers(self):
+        for target in ("team", "officer"):
+            with self.subTest(target=target):
+                f = sequential()
+                if target == "officer":
+                    f.officer()
+                role_key = "officer_role" if target == "officer" else "manager_role"
+                f.definition.update(evaluator_independence="role")
+                errors = [f"resolved definition requires {role_key} to be an identifier",
+                          "resolved definition requires evaluator_role to be an identifier"]
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (errors, None))
+                f.definition.update({role_key: "Not a Core identifier", "evaluator_role": "a" * 97})
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (errors, None))
+                f.definition.update({role_key: "builder", "evaluator_role": "eval.officer", "evaluator_executor_id": None})
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                    ["resolved definition requires evaluator_executor_id to be an identifier"], None))
+
+    def test_unknown_independence_mode_is_rejected(self):
+        f = sequential()
+        for mode in ("profile", None, []):
+            with self.subTest(mode=mode):
+                f.definition["evaluator_independence"] = mode
+                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                    ["evaluator_independence must be executor or role"], None))
+
     def test_productforge_shapes(self):
         # BUILD: enumerate small rooted forests (chain, direct and nested fans,
         # shared join, one/multiple roots) with absent and both legal rework bounds.

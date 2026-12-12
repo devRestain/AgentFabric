@@ -8,4 +8,4 @@
 
 ## 구조와 소유권
 
-Operation ID는 `@OPERATION_ID@`다. 코드, 설정, canonical State와 결과는 이 Operation이 소유하며, 기본 State 위치는 `States/Operations/@OPERATION_ID@/`다. 모든 Operation이 지키는 공통 규칙은 Core의 `docs/OPERATION_RULES.md`에 있다. 채택한 Core 계약 범위는 `config/core-adoption.json`, 진행과 증거는 `PROJECT_STATE.md`가 기록한다.
+Operation ID는 `@OPERATION_ID@`다. 코드, 설정, canonical State와 결과는 이 Operation이 소유하며, 기본 State 위치는 `States/Operations/@OPERATION_ID@/`다. 모든 Operation이 지키는 공통 규칙은 Core의 `docs/OPERATION_RULES.md`에 있다. 채택한 Core 계약 범위는 `config/core-adoption.json`, 진행과 증거는 `PROJECT_STATE.md`가 기록한다. 모델 역할을 쓰는 Operation은 선택적으로 `config/role-bindings.json`에 모델 선택을 둘 수 있다(기본으로 생성하지 않음). Core의 `docs/EXECUTION_MODEL.md`를 참고한다.
