@@ -1,17 +1,16 @@
 from copy import deepcopy
-from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
 import json
-import random
 import unittest
 
 from operationkit.canonical import digest
 from operationkit.work import (
-    Progress, admission_receipt, admit_draft, advance, after_state, dispatch, graph_digest, restore, start,
-    validate_draft, validate_graph, verify_admission,
+    COMPILE_RULES_VERSION, admission_receipt, admit_draft, after_state, graph_digest,
+    validate_draft, validate_graph_v3, verify_admission,
 )
 
 
+ENGINE = "agentfabric.operation.temporal_langgraph"
 LIMITS = dict(max_graph_nodes=64, max_graph_edges=128, max_graph_steps=256,
               max_graph_attempts=5, max_graph_parallel_branches=8)
 PIN = "sha256:" + "1" * 64
@@ -19,7 +18,7 @@ PROFILE = dict(role_id="builder", role_version="1.0.0", role_digest=PIN,
                capability_id="build", capability_version="1.0.0", capability_digest=PIN)
 IDENTITY = dict(graph_id="example", graph_revision=1)
 EVIDENCE = {"artifact_id": "observation"}
-PINS = dict(core_version="1.0.0", core_digest=PIN, schema_version="2.0.0", semantic_version="1.0.0", semantic_digest=PIN)
+PINS = dict(core_version="1.0.0", core_digest=PIN, schema_version="3.0.0", semantic_version="1.0.0", semantic_digest=PIN)
 
 
 def draft(**fields):
@@ -30,12 +29,6 @@ def draft(**fields):
 def admit(content, **fields):
     return admit_draft(content, **dict(dict(work_id="work", owner_operation_id="owner", work_spec_revision=1,
                                            admission_receipt_id="admission", pins=PINS), **fields))
-
-
-def settle(progress, node, outcome="success", **kwargs):
-    if node in progress.ready_node_ids:
-        progress = dispatch(progress, node)
-    return advance(progress, node, outcome, **kwargs)
 
 
 class Fixture:
@@ -53,6 +46,7 @@ class Fixture:
                            **({"max_traversals": bound[0]} if bound else {}))
                       for i, (src, dst, condition, *bound) in enumerate(links)]
         self.graph = dict(IDENTITY, owner_operation_id="owner", start_node_id="begin", max_steps=30,
+                          engine_id=ENGINE, engine_version=COMPILE_RULES_VERSION,
                           node_ids=list(kinds), edge_ids=[edge["edge_id"] for edge in self.edges])
         self.assignments = [dict(IDENTITY, **PROFILE, node_id=name, owner_operation_id="owner", work_run_id="run",
                                  work_spec_revision=1, work_spec_digest=self.work["spec_digest"], assignment_generation=1,
@@ -64,7 +58,7 @@ class Fixture:
         return self.work, self.definition, self.graph, self.nodes, self.edges, self.assignments, self.limits
 
     def errors(self):
-        return validate_graph(*self.args())
+        return validate_graph_v3(*self.args())[0]
 
     def officer(self):
         self.work = admit(draft(target_kind="officer", target_name="build.officer"))
@@ -287,10 +281,11 @@ class ValidationTests(unittest.TestCase):
         no_start_kind.nodes.pop(0)
         no_start_kind.edges.pop(0)
         no_start_kind.graph.update(node_ids=["build", "end"], edge_ids=["e01"])
-        for f in (sequential(), officer, diamond(cap=2), diamond(cap=2, three=True), repair_loop(),
-                  no_start_kind, n_shape(), parallel_repair()):
+        for f in (sequential(), officer, diamond(cap=2), diamond(cap=2, three=True), repair_loop()):
             self.assertEqual(f.errors(), [])
-        self.assertEqual(start(*no_start_kind.args()).ready_node_ids, ("build",))
+        errors, plan = validate_graph_v3(*no_start_kind.args())
+        self.assertEqual(errors, [])
+        self.assertEqual(plan["tree"]["entry"], "build")
 
     def test_record_inventory_and_references(self):
         cases = (
@@ -317,9 +312,9 @@ class ValidationTests(unittest.TestCase):
                 self.assertIn(expected, "; ".join(f.errors()))
         args = sequential().args()
         args[2]["graph_digest"] = PIN
-        self.assertIn("graph_digest", "; ".join(validate_graph(*args)))
-        with self.assertRaisesRegex(ValueError, "invalid graph"):
-            start(*args)
+        errors, plan = validate_graph_v3(*args)
+        self.assertIn("graph_digest", "; ".join(errors))
+        self.assertIsNone(plan)
 
     def test_limits(self):
         for limit, value, expected in (
@@ -368,7 +363,7 @@ class ValidationTests(unittest.TestCase):
         cases = (
             ("fan-out", lambda f: (f.edges[2].update(source_node_id="join"), f.edges[4].update(condition="always"))),
             ("ambiguous failure", lambda f: [edge.update(condition="failure") for edge in f.edges[:2]]),
-            ("concurrently active", lambda f: (f.nodes[3].pop("join_policy"), f.nodes[3].update(node_kind="task"))),
+            ("closing all-join", lambda f: (f.nodes[3].pop("join_policy"), f.nodes[3].update(node_kind="decision"))),
             ("join_policy", lambda f: f.nodes[3].pop("join_policy")),
             ("join_policy", lambda f: f.nodes[1].update(join_policy="all")),
             ("closing all-join", lambda f: f.edges[3].update(target_node_id="end")),
@@ -378,14 +373,6 @@ class ValidationTests(unittest.TestCase):
                 f = diamond()
                 mutate(f)
                 self.assertIn(expected, "; ".join(f.errors()))
-        for kind in ("decision", "human_gate", "terminal"):
-            f = diamond()
-            f.nodes[1]["node_kind"] = kind
-            # A terminal may not have an outgoing edge, either.
-            if kind == "terminal":
-                del f.edges[2]
-                f.graph["edge_ids"].remove("e02")
-            self.assertIn("parallel region", "; ".join(f.errors()))
         alternatives = Fixture(dict(begin="start", choice="decision", first="task", second="task", join="join", end="terminal"),
                                [("begin", "choice", "always"), ("choice", "first", "approved"), ("choice", "second", "rejected"),
                                 ("first", "join", "success"), ("second", "join", "success"), ("join", "end", "success")])
@@ -409,7 +396,7 @@ class ValidationTests(unittest.TestCase):
             f.edges.append(dict(IDENTITY, edge_id="back", source_node_id=source, target_node_id=target,
                                 condition="failure", max_traversals=1))
             if source == "begin":
-                f.edges[-1]["condition"] = "rejected"
+                f.edges[0]["condition"] = "success"  # Keep the back edge unambiguous.
             f.graph["edge_ids"].append("back")
             self.assertIn("within one branch or sequential part", "; ".join(f.errors()))
         f = repair_loop()
@@ -489,13 +476,16 @@ class ValidationTests(unittest.TestCase):
         ):
             args = sequential().args()
             mutate(args)
-            self.assertTrue(validate_graph(*args))
-            with self.assertRaisesRegex(ValueError, "invalid graph"):
-                start(*args)
-        self.assertTrue(validate_graph(None, None, None, None, None, None, None))
+            errors, plan = validate_graph_v3(*args)
+            self.assertTrue(errors)
+            self.assertIsNone(plan)
+        errors, plan = validate_graph_v3(None, None, None, None, None, None, None)
+        self.assertTrue(errors)
+        self.assertIsNone(plan)
 
     def test_parallel_dead_end_cannot_evade_a_join(self):
         f = parallel_repair(dead_end=True)
+        f.nodes[-1]["handler_id"] = "owner.gate"
         self.assertIn("fix: no path to closing all-join join", f.errors())
         f.edges[-1].update(source_node_id="other", target_node_id="fix", condition="failure")
         self.assertIn("fix: no path to closing all-join join", f.errors())
@@ -512,417 +502,3 @@ class ValidationTests(unittest.TestCase):
             self.assertNotEqual(graph_digest(changed, nodes, edges), expected)
         self.assertNotEqual(graph_digest(graph, [dict(nodes[0], max_attempts=2), *nodes[1:]], edges), expected)
         self.assertNotEqual(graph_digest(graph, nodes, [dict(edges[0], condition="failure"), *edges[1:]]), expected)
-
-
-class SchedulerTests(unittest.TestCase):
-    def test_sequential_and_frozen_snapshot(self):
-        f = sequential()
-        p = start(*f.args())
-        self.assertIsInstance(p, Progress)
-        self.assertEqual(p.ready_node_ids, ("begin",))
-        with self.assertRaises(FrozenInstanceError):
-            p.steps = 0
-        f.nodes[1]["max_attempts"] = 5   # The compiled admitted graph is immutable too.
-        with self.assertRaisesRegex(ValueError, "not active"):
-            advance(p, "build", "success")
-        with self.assertRaisesRegex(ValueError, "unknown outcome"):
-            advance(p, "begin", "unknown")
-        self.assertEqual((p.steps, p.attempts, p.active_node_ids), (0, (), ()))
-        with self.assertRaisesRegex(ValueError, "not active"):
-            advance(p, "begin", "success")
-        started = dispatch(p, "begin")
-        self.assertEqual((started.steps, started.attempts, started.active_node_ids), (1, (("begin", 1),), ("begin",)))
-        with self.assertRaisesRegex(ValueError, "not reserved"):
-            dispatch(started, "begin")
-        build = advance(started, "begin", "success")
-        self.assertEqual(settle(build, "build", "failure").status, "failed")
-        end = settle(build, "build")
-        done = settle(end, "end")
-        self.assertEqual((done.status, done.terminal_node_id, done.steps), ("completed", "end", 3))
-        self.assertEqual(done.completed_node_ids, {"begin", "build", "end"})
-        self.assertEqual(done.ready_node_ids, ())
-        self.assertEqual(p.ready_node_ids, ("begin",))
-
-    def test_fan_out_queue_all_join_and_global_cap(self):
-        for global_cap in (2, LIMITS["max_graph_parallel_branches"]):
-            f = diamond(cap=2, three=True)
-            f.limits["max_graph_parallel_branches"] = global_cap
-            p = settle(start(*f.args()), "begin")
-            self.assertEqual(p.ready_node_ids, ("alpha", "beta"))
-            self.assertEqual(p.queued_node_ids, ("gamma",))
-            p = settle(dispatch(p, "alpha"), "beta")
-            self.assertEqual(p.active_node_ids, ("alpha",))
-            self.assertEqual(p.ready_node_ids, ("gamma",))
-            p = settle(p, "gamma")
-            self.assertEqual(p.ready_node_ids, ())
-            p = advance(p, "alpha", "success")
-            self.assertEqual(p.ready_node_ids, ("join",))
-            self.assertEqual(settle(p, "join").ready_node_ids, ("end",))
-
-    def test_branch_failure_quiesces_siblings_then_follows_join_failure(self):
-        for recover in (False, True):
-            f = diamond(cap=2, three=True, recover=recover)
-            f.nodes[1]["max_attempts"] = 2
-            p = dispatch(settle(start(*f.args()), "begin"), "beta")
-            p = settle(p, "alpha", "failure")
-            self.assertEqual(p.ready_node_ids, ("gamma",))  # FIFO: a first failure can retry.
-            p = settle(p, "gamma")
-            self.assertEqual(p.ready_node_ids, ("alpha",))
-            p = settle(p, "alpha", "failure")
-            self.assertEqual(p.reconcile_node_ids, ("beta",))
-            self.assertEqual(p.ready_node_ids, ())
-            p = advance(p, "beta", "success")
-            self.assertEqual(p.reconcile_node_ids, ())
-            self.assertIn("beta", p.completed_node_ids)
-            if recover:
-                self.assertEqual(p.ready_node_ids, ("recovery",))
-                self.assertEqual(settle(p, "recovery").status, "completed")
-            else:
-                self.assertEqual(p.status, "failed")
-                self.assertIn("join has no failure edge", p.failure_reason)
-        f = diamond(cap=2, three=True, recover=True)
-        p = settle(settle(start(*f.args()), "begin"), "alpha", "failure")
-        self.assertEqual(p.queued_node_ids, ())  # gamma never starts
-        self.assertEqual(p.ready_node_ids, ("recovery",))  # beta's undispatched reservation was cancelled
-        self.assertEqual(p.reconcile_node_ids, ())
-        with self.assertRaisesRegex(ValueError, "not reserved"):
-            dispatch(p, "beta")
-
-    def test_repair_traversal_step_budgets_and_attempt_reset_each_visit(self):
-        for bound in ("max_traversals", "max_steps"):
-            with self.subTest(bound=bound):
-                f = repair_loop()
-                f.nodes[1]["max_attempts"] = 1
-                f.nodes[2]["max_attempts"] = 2
-                f.graph["max_steps"] = 30 if bound == "max_traversals" else 7
-                p = settle(start(*f.args()), "begin")
-                while p.ready_node_ids:
-                    node, = p.ready_node_ids
-                    p = settle(p, node, "failure" if node == "check" else "success")
-                self.assertEqual(p.status, "failed")
-                self.assertIn(bound, p.failure_reason)
-                self.assertEqual(dict(p.traversals), {"e03": 2})
-                self.assertEqual(p.steps, 10 if bound == "max_traversals" else 7)
-        p = settle(settle(start(*repair_loop().args()), "begin"), "fix")
-        self.assertEqual(settle(p, "check").ready_node_ids, ("end",))
-
-    def test_verification_succeeds_on_last_pass_without_an_exit_edge(self):
-        f = Fixture(dict(begin="start", impl="task", ver="task"),
-                    [("begin", "impl", "success"), ("impl", "ver", "success"),
-                     ("ver", "impl", "failure", 1)])
-        p = start(*f.args())
-        for node, outcome in (("begin", "success"), ("impl", "success"), ("ver", "failure"), ("impl", "success")):
-            p = settle(p, node, outcome)
-        self.assertEqual(p.failed_node_ids, {"ver"})
-        self.assertEqual(p.unrepaired_failed_node_ids, {"ver"})
-        p = restore(*f.args(), p.to_record())
-        done = settle(p, "ver", "success")
-        self.assertEqual((done.status, done.failure_reason), ("completed", None))
-        self.assertEqual(dict(done.traversals), {"e02": 1})
-        self.assertEqual(done.failed_node_ids, {"ver"})
-        self.assertEqual(done.unrepaired_failed_node_ids, set())
-        self.assertEqual(restore(*f.args(), done.to_record()), done)
-
-    def test_human_gate_approved_on_last_pass_without_an_exit_edge(self):
-        f = Fixture(dict(begin="start", impl="task", gate="human_gate"),
-                    [("begin", "impl", "success"), ("impl", "gate", "success"),
-                     ("gate", "impl", "rejected", 1)])
-        p = start(*f.args())
-        for node, outcome in (("begin", "success"), ("impl", "success"), ("gate", "rejected"), ("impl", "success")):
-            p = settle(p, node, outcome)
-        done = settle(p, "gate", "approved")
-        self.assertEqual((done.status, done.failure_reason), ("completed", None))
-        self.assertEqual(dict(done.traversals), {"e02": 1})
-        self.assertEqual(done.failed_node_ids, set())
-        failed = settle(p, "gate", "rejected")
-        self.assertEqual(failed.status, "failed")
-        self.assertIn("max_traversals", failed.failure_reason)
-
-    def test_nested_fan_out_and_branch_local_back_edge(self):
-        f = Fixture(dict(begin="start", outer="task", split="task", inner="task", other="task",
-                         inner_join="join", outer_join="join", end="terminal"),
-                    [("begin", "outer", "success"), ("begin", "split", "success"), ("split", "inner", "always"),
-                     ("split", "other", "always"), ("inner", "inner", "failure", 1), ("inner", "inner_join", "success"),
-                     ("other", "inner_join", "success"), ("inner_join", "outer_join", "success"),
-                     ("outer", "outer_join", "success"), ("outer_join", "end", "success")], parallel=True, cap=2)
-        p = dispatch(settle(start(*f.args()), "begin"), "outer")
-        p = settle(p, "split")
-        self.assertEqual(p.queued_node_ids, ("other",))
-        p = settle(p, "inner", "failure")
-        self.assertEqual(p.queued_node_ids, ("inner",))
-        p = settle(p, "other")
-        self.assertEqual(p.ready_node_ids, ("inner",))
-        self.assertEqual(p.waiting_node_ids, ("inner_join",))
-        self.assertEqual(dict(p.attempts).get("inner", 0), 0)
-        q = settle(p, "inner", "failure")
-        self.assertEqual(q.status, "draining")
-        self.assertEqual(q.reconcile_node_ids, ("outer",))
-        self.assertEqual(advance(q, "outer", "success").status, "failed")
-        p = settle(settle(p, "inner"), "inner_join")
-        self.assertEqual(p.active_node_ids, ("outer",))
-        self.assertEqual(advance(p, "outer", "success").ready_node_ids, ("outer_join",))
-
-    def test_exclusive_paths_merge_and_terminal_is_optional(self):
-        f = Fixture(dict(begin="start", gate="human_gate", yes="task", no="task", tail="task"),
-                    [("begin", "gate", "always"), ("gate", "yes", "approved"), ("gate", "no", "rejected"),
-                     ("yes", "tail", "success"), ("no", "tail", "success")])
-        gate = settle(start(*f.args()), "begin")
-        for outcome, chosen in (("approved", "yes"), ("rejected", "no")):
-            p = settle(gate, "gate", outcome)
-            self.assertEqual(p.ready_node_ids, (chosen,))
-            p = settle(p, chosen)
-            self.assertEqual(p.ready_node_ids, ("tail",))
-            p = settle(p, "tail")
-            self.assertEqual((p.status, p.terminal_node_id), ("completed", None))
-        f.edges[1]["condition"] = "always"
-        self.assertIn("ambiguous rejected", "; ".join(f.errors()))
-
-    def test_always_matches_failure_and_dead_fan_out_edges_do_not_block_join(self):
-        p = settle(start(*diamond().args()), "begin", "failure")
-        self.assertEqual(p.ready_node_ids, ("alpha",))
-        self.assertEqual(p.failed_node_ids, {"begin"})
-        self.assertEqual(settle(p, "alpha").ready_node_ids, ("join",))
-
-    def test_join_waits_for_live_predecessors_and_ignores_dead_alternatives(self):
-        f = Fixture(dict(begin="start", left="task", right="task", fix="task", exit="task", join="join"),
-                    [("begin", "left", "success"), ("begin", "right", "success"), ("left", "join", "success"),
-                     ("right", "fix", "failure"), ("right", "exit", "success"),
-                     ("fix", "join", "success"), ("exit", "join", "success")], parallel=True)
-        fork = settle(start(*f.args()), "begin")
-        p = settle(dispatch(fork, "right"), "left")
-        self.assertEqual(p.ready_node_ids, ())
-        self.assertEqual(advance(p, "right", "approved").ready_node_ids, ("join",))
-        for outcome, chosen in (("success", "exit"), ("failure", "fix")):
-            q = advance(p, "right", outcome)
-            self.assertEqual(q.ready_node_ids, (chosen,))
-            q = settle(q, chosen)
-            self.assertEqual(q.ready_node_ids, ("join",))
-            self.assertEqual(settle(q, "join").status, "completed")
-
-    def test_partial_join_keeps_remaining_branches_active(self):
-        f = Fixture(dict(begin="start", a="task", b="task", c="task", partial="join", all="join"),
-                    [("begin", "a", "success"), ("begin", "b", "success"), ("begin", "c", "success"),
-                     ("a", "partial", "success"), ("b", "partial", "success"),
-                     ("partial", "all", "success"), ("c", "all", "success")], parallel=True)
-        p = start(*f.args())
-        p = dispatch(settle(p, "begin"), "c")
-        for node in ("a", "b"):
-            p = settle(p, node)
-        self.assertEqual(p.ready_node_ids, ("partial",))
-        p = settle(p, "partial")
-        self.assertEqual(p.active_node_ids, ("c",))
-        self.assertEqual(advance(p, "c", "success").ready_node_ids, ("all",))
-
-    def test_join_waits_for_exhausted_repair_then_fails_or_handles_failure(self):
-        for recover in (False, True):
-            f = parallel_repair(recover=recover)
-            p = start(*f.args())
-            for node, outcome in (("begin", "success"), ("impl", "success"), ("other", "success"),
-                                  ("ver", "failure"), ("fix", "success"), ("ver", "failure")):
-                p = settle(p, node, outcome)
-            self.assertEqual(dict(p.traversals), {"e07": 1})
-            self.assertEqual(p.ready_node_ids, ("fix",))
-            p = dispatch(p, "fix")
-            self.assertEqual(p.active_node_ids, ("fix",))
-            self.assertEqual(p.waiting_node_ids, ("join",))
-            p = advance(p, "fix", "success")
-            self.assertEqual(p.active_node_ids, ())
-            self.assertIn("fix", p.failed_node_ids)
-            if recover:
-                self.assertEqual(p.ready_node_ids, ("gate",))
-                done = settle(p, "gate")
-                self.assertEqual(done.status, "completed")
-                self.assertEqual(done.failed_node_ids, {"ver", "fix", "join"})
-                self.assertEqual(done.unrepaired_failed_node_ids, {"ver", "fix", "join"})
-            else:
-                self.assertEqual(p.ready_node_ids, ())
-                self.assertEqual(p.status, "failed")
-                self.assertIn("max_traversals", p.failure_reason)
-                self.assertIn("fix", p.completed_node_ids)  # Its earlier success did not repair its later failure.
-                self.assertEqual(p.unrepaired_failed_node_ids, {"ver", "fix"})
-
-    def test_failure_and_always_handlers_run_only_after_attempts_are_exhausted(self):
-        for condition in ("always", "failure"):
-            with self.subTest(condition=condition):
-                f = sequential()
-                f.edges[1]["condition"] = condition
-                f.nodes[1]["max_attempts"] = 3
-                p = settle(start(*f.args()), "begin")
-                for attempt in range(1, 4):
-                    p = settle(p, "build", "failure")
-                    self.assertEqual(dict(p.attempts)["build"], attempt)
-                    if attempt < 3:
-                        self.assertEqual(p.ready_node_ids, ("build",))
-                        self.assertEqual(p.failed_node_ids, set())
-                self.assertEqual(p.ready_node_ids, ("end",))
-                p = settle(p, "end")
-                self.assertEqual((p.status, p.failure_reason, p.failed_node_ids), ("completed", None, {"build"}))
-
-    def test_join_always_handles_branch_failure_without_hiding_it(self):
-        f = diamond()
-        f.edges[-1]["condition"] = "always"
-        p = settle(settle(start(*f.args()), "begin"), "alpha", "failure")
-        self.assertEqual(p.ready_node_ids, ("end",))
-        self.assertNotIn("join", p.completed_node_ids)
-        p = settle(p, "end")
-        self.assertEqual((p.status, p.failure_reason, p.failed_node_ids), ("completed", None, {"alpha", "join"}))
-
-    def test_overlapping_dag_join_and_failure_drain(self):
-        f = n_shape()
-        fork = settle(start(*f.args()), "begin")
-        p = settle(dispatch(fork, "a"), "b")
-        self.assertEqual(p.waiting_node_ids, ("c",))
-        p = settle(p, "d")
-        self.assertEqual(p.waiting_node_ids, ("c", "join"))
-        p = settle(p, "a")
-        self.assertEqual(p.ready_node_ids, ("c",))
-        p = settle(p, "c")
-        self.assertEqual(p.ready_node_ids, ("join",))
-        self.assertEqual(settle(p, "join").ready_node_ids, ("end",))
-
-        f.edges[-1]["condition"] = "always"
-        p = settle(dispatch(settle(start(*f.args()), "begin"), "a"), "b")
-        p = settle(p, "d", "failure")
-        self.assertEqual(p.reconcile_node_ids, ("a",))
-        self.assertEqual(p.waiting_node_ids, ("join",))
-        self.assertEqual(advance(p, "a", "success").ready_node_ids, ("end",))
-
-    def test_officer_reroutes_first_and_next_invocation_before_dispatch(self):
-        f = sequential()
-        f.officer()
-        f.nodes[1]["max_attempts"] = 2
-        p = settle(start(*f.args()), "begin")
-        for generation in (2, 3):
-            p = p.with_assignment_generation("build", generation, selection_evidence_reference=EVIDENCE)
-            p = dispatch(p, "build")
-            with self.assertRaisesRegex(ValueError, "not eligible"):
-                p.with_assignment_generation("build", generation + 1, selection_evidence_reference=EVIDENCE)
-            p = advance(p, "build", "failure" if generation == 2 else "success", assignment_generation=generation)
-        self.assertEqual(p.ready_node_ids, ("end",))
-        self.assertEqual(dict(p.attempts)["build"], 2)
-
-    def test_randomized_join_barrier_invariant(self):
-        rng = random.Random(20260628)
-        for i in range(1200):
-            if i % 3 == 0:
-                f = parallel_repair(bound=rng.randint(1, 4), cap=rng.randint(2, 4), recover=bool(i % 2))
-            elif i % 3 == 1:
-                f = n_shape()
-                f.definition["max_parallel_branches"] = rng.randint(2, 4)
-            else:
-                f = diamond(cap=rng.randint(2, 4), three=True, recover=bool(i % 2))
-            for node in f.nodes:
-                if node["node_kind"] == "task":
-                    node["max_attempts"] = rng.randint(1, 3)
-            reachable = {node["node_id"]: {node["node_id"]} for node in f.nodes}
-            for edge in f.edges:
-                reachable[edge["source_node_id"]].add(edge["target_node_id"])
-            for via in reachable:
-                for source in reachable:
-                    if via in reachable[source]:
-                        reachable[source].update(reachable[via])
-            joins = [node["node_id"] for node in f.nodes if node["node_kind"] == "join"]
-            p = start(*f.args())
-            for _ in range(2 * f.graph["max_steps"] + 2):
-                reserved_or_active = set(p.ready_node_ids + p.active_node_ids)
-                live = reserved_or_active | set(p.queued_node_ids + p.waiting_node_ids)
-                for join in joins:
-                    if reachable[join] & reserved_or_active:
-                        self.assertFalse({key for key in live - {join} if join in reachable[key]}, (i, join, p))
-                if not reserved_or_active:
-                    self.assertIn(p.status, ("completed", "failed"))
-                    self.assertNotEqual(p.failure_reason, "join dependencies stalled")
-                    break
-                if p.ready_node_ids and (not p.active_node_ids or rng.choice((True, False))):
-                    p = dispatch(p, rng.choice(p.ready_node_ids))
-                else:
-                    node = rng.choice(p.active_node_ids)
-                    outcomes = ("success", "failure") if node in ("ver", "a", "b", "impl", "alpha") else ("success",)
-                    p = advance(p, node, rng.choice(outcomes))
-            else:
-                self.fail(f"run {i} exceeded its step budget")
-
-    def test_assignment_generation_is_per_node(self):
-        p = settle(start(*diamond(cap=2).args()), "begin")
-        p = dispatch(p, "alpha")
-        with self.assertRaisesRegex(ValueError, "not eligible"):
-            p.with_assignment_generation("alpha", 2, selection_evidence_reference=EVIDENCE)
-        with self.assertRaisesRegex(ValueError, "newer"):
-            p.with_assignment_generation("beta", 1, selection_evidence_reference=EVIDENCE)
-        with self.assertRaisesRegex(ValueError, "selection evidence"):
-            p.with_assignment_generation("beta", 2)
-        changed = p.with_assignment_generation("beta", 2, selection_evidence_reference=EVIDENCE)
-        self.assertEqual(dict(p.assignment_generations), {"alpha": 1, "beta": 1})
-        self.assertEqual(dict(changed.assignment_generations), {"alpha": 1, "beta": 2})
-        self.assertEqual(changed.ready_node_ids, ("beta",))
-        self.assertEqual((changed.steps, changed.attempts), (p.steps, p.attempts))
-        p = dispatch(advance(changed, "alpha", "success", assignment_generation=1), "beta")
-        with self.assertRaisesRegex(ValueError, "stale .*assignment_generation"):
-            advance(p, "beta", "success", assignment_generation=1)
-        self.assertEqual(advance(p, "beta", "success", assignment_generation=2).ready_node_ids, ("join",))
-
-    def test_no_reroute_for_started_team_tasks(self):
-        f = diamond(cap=2)
-        f.nodes[2]["max_attempts"] = 2
-        p = settle(start(*f.args()), "begin")
-        p = settle(p, "beta", "failure")
-        self.assertIn("beta", p.ready_node_ids)
-        with self.assertRaisesRegex(ValueError, "not eligible"):
-            p.with_assignment_generation("beta", 2, selection_evidence_reference=EVIDENCE)
-
-
-class PersistenceTests(unittest.TestCase):
-    def round_trip(self, f, progress):
-        record = progress.to_record()
-        loaded = json.loads(json.dumps(record, sort_keys=True))
-        work, definition, graph, nodes, edges, assignments, limits = f.args()
-        restored = restore(work, definition, graph, nodes[::-1], edges[::-1], assignments[::-1], limits, loaded)
-        self.assertEqual(restored, progress)
-        self.assertEqual(restored.to_record(), record)
-        self.assertEqual(digest(restored.to_record()), digest(record))
-        loaded["ready_node_ids"].append("changed")
-        self.assertEqual(restored.to_record(), record)
-        return restored
-
-    def test_continue_as_new_with_waiting_join_and_exhausted_back_edge(self):
-        f = parallel_repair(bound=1, recover=True)
-        p = start(*f.args())
-        for node, outcome in (("begin", "success"), ("impl", "success"), ("other", "success"),
-                              ("ver", "failure"), ("fix", "success"), ("ver", "failure")):
-            p = settle(p, node, outcome)
-        checkpoint = self.round_trip(f, dispatch(p, "fix"))
-        self.assertEqual(checkpoint.waiting_node_ids, ("join",))
-        self.assertEqual(checkpoint.active_node_ids, ("fix",))
-        p = dispatch(p, "fix")
-        for node, outcome in (("fix", "success"), ("gate", "success")):
-            checkpoint = self.round_trip(f, settle(checkpoint, node, outcome))
-            p = settle(p, node, outcome)
-            self.assertEqual(checkpoint, p)
-        self.assertEqual(checkpoint.status, "completed")
-
-    def test_checkpoint_carries_current_generations_reservations_and_drains(self):
-        f = diamond(cap=2, three=True, recover=True)
-        p = settle(start(*f.args()), "begin")
-        p = p.with_assignment_generation("alpha", 2, selection_evidence_reference=EVIDENCE)
-        with self.assertRaisesRegex(ValueError, "generations"):
-            restore(*f.args(), p.to_record())
-        f.assignments[0].update(assignment_generation=2, executor_id="backup", selection_authority="limit_reroute",
-                                selection_evidence_reference=EVIDENCE)
-        p = self.round_trip(f, p)
-        self.assertEqual(p.queued_node_ids, ("gamma",))
-        p = settle(dispatch(p, "beta"), "alpha", "failure", assignment_generation=2)
-        checkpoint = self.round_trip(f, p)
-        self.assertEqual(checkpoint.reconcile_node_ids, ("beta",))
-        self.assertEqual(checkpoint.waiting_node_ids, ("join",))
-        self.assertEqual(advance(checkpoint, "beta", "success"), advance(p, "beta", "success"))
-        for record in (dict(p.to_record(), version=1), dict(p.to_record(), active_node_ids=["unknown"]),
-                       dict(p.to_record(), unrepaired_failed_node_ids=["begin"])):
-            with self.assertRaisesRegex(ValueError, "invalid progress record"):
-                restore(*f.args(), record)
-        f.graph["max_steps"] += 1
-        with self.assertRaisesRegex(ValueError, "graph binding mismatch"):
-            restore(*f.args(), p.to_record())
-
-
-if __name__ == "__main__":
-    unittest.main()

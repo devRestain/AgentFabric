@@ -70,8 +70,8 @@ class BindingsTest(unittest.TestCase):
             bindings.roles["build_implement"] = (DEEP,)
 
     def test_knowledgeos_single_bindings_without_a_guide(self):
-        sol = "hermes:openai-codex/gpt-6.1-sol:high"
-        terra = "hermes:openai-codex/gpt-6.1-terra:high"
+        sol = "pi:openai-codex/gpt-6.1-sol:high"
+        terra = "pi:openai-codex/gpt-6.1-terra:high"
         bindings = parse_bindings(f'''{{"version": 1, "roles": {{
             "director": ["{sol}"], "classifier": ["{terra}"], "linker": ["{terra}"]
         }}}}''')

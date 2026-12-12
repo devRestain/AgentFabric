@@ -49,9 +49,10 @@ class HostProvisionTest(unittest.TestCase):
     def test_plan_derives_repo_root_and_creates_nothing(self):
         result = self._run_provision("--plan")
         self.assertEqual(result.returncode, 0, msg=result.stderr)
-        self.assertIn(f"temporal: {self.root / 'Runtimes/Temporal-runtime'}; install; no automatic startup", result.stdout)
-        self.assertIn(f"hermes: {self.root / 'Runtimes/Hermes-runtime'}; install; no automatic startup", result.stdout)
-        self.assertIn(f"notify: {self.root / 'Runtimes/Notify-runtime'}; install; no automatic startup", result.stdout)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"temporal: {self.root / 'Runtimes/Temporal-runtime'}; install; no automatic startup",
+            f"notify: {self.root / 'Runtimes/Notify-runtime'}; install; no automatic startup",
+        ])
         self.assertFalse((self.root / "Runtimes").exists())
         self.assertFalse((self.root / "States").exists())
 
@@ -61,8 +62,6 @@ class HostProvisionTest(unittest.TestCase):
 
         temporal_runtime = self.root / "Runtimes/Temporal-runtime"
         temporal_state = self.root / "States/System/Temporal"
-        hermes_runtime = self.root / "Runtimes/Hermes-runtime"
-        hermes_state = self.root / "States/System/Hermes"
         notify_runtime = self.root / "Runtimes/Notify-runtime"
         notify_state = self.root / "States/System/Notify"
 
@@ -84,10 +83,8 @@ class HostProvisionTest(unittest.TestCase):
         self.assertEqual(marker["root"], str(self.root))
         self.assertEqual(json.loads((temporal_state / ".host-provision.json").read_text()), marker)
 
-        for name in ("hermes_env.py", "launch.py", "bin/hermes", "no-system-packages/sudo", ".host-provision.json"):
-            self.assertTrue((hermes_runtime / name).is_file(), msg=name)
-        self.assertEqual(stat.S_IMODE((hermes_runtime / "bin/hermes").stat().st_mode), 0o700)
-        self.assertEqual((hermes_state / "config.yaml").read_text(), "cli:\n  expose_on_path: false\n")
+        self.assertEqual(set((self.root / "Runtimes").iterdir()), {temporal_runtime, notify_runtime})
+        self.assertEqual(set((self.root / "States/System").iterdir()), {temporal_state, notify_state})
 
         for name in ("notify.py", ".host-provision.json"):
             self.assertTrue((notify_runtime / name).is_file(), msg=name)
@@ -120,7 +117,6 @@ class HostProvisionTest(unittest.TestCase):
         self.assertEqual(planned.returncode, 0, msg=planned.stderr)
         self.assertIn("notify:", planned.stdout)
         self.assertNotIn("temporal:", planned.stdout)
-        self.assertNotIn("hermes:", planned.stdout)
         self.assertFalse((self.root / "Runtimes").exists())
 
         installed = self._run_provision("--component", "notify")

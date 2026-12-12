@@ -1,4 +1,4 @@
-"""Pure WorkSpec and GraphSpec helpers; the Operation owns admission and effects.
+"""Pure work v3 helpers; the Operation owns admission and effects.
 
 Callers must still validate the admitted WorkSpec against the live Core schema
 and size limit.
@@ -9,31 +9,23 @@ from __future__ import annotations
 from collections import Counter, deque
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import cache
-from itertools import combinations
 import re
-from types import MappingProxyType
 from typing import Any, Literal
 
 from .canonical import canonical, digest
 
 __all__ = ["validate_draft", "admit_draft", "admission_receipt", "verify_admission", "after_state",
-           "validate_graph", "graph_digest", "Progress", "start", "dispatch", "advance", "restore",
-           "validate_graph_v3", "COMPILE_RULES_VERSION", "RunBook", "GenerationBook"]
+           "graph_digest", "validate_graph_v3", "COMPILE_RULES_VERSION", "RunBook", "GenerationBook"]
 
 COMPILE_RULES_VERSION = "1.0.0"
 _GRAPHRUN_ENGINE = "agentfabric.operation.temporal_langgraph"
 _REFERENCE_ENGINE = "agentfabric.core.deterministic_graph"
 
 _Record = Mapping[str, Any]
-_Scope = tuple[tuple[str, frozenset[str]], ...]  # (split node ID, branch edges reaching this node)
-_Outcome = Literal["success", "failure", "approved", "rejected"]
-_Status = Literal["running", "draining", "completed", "failed"]
 _KINDS = ("start", "task", "decision", "human_gate", "join", "terminal")
 _OUTCOMES = ("success", "failure", "approved", "rejected")
-_PROGRESS_VERSION = 2
 _FORK = ("always", "success")
 _PROFILE_PIN = ("role_id", "role_version", "role_digest", "capability_id", "capability_version", "capability_digest")
 _SELECTION = {
@@ -331,34 +323,9 @@ def _assignments(work: _Record, definition: _Record, graph: _Record, nodes: Mapp
 @dataclass(frozen=True)
 class _Edge:
     id: str
-    source: str
     target: str
     condition: str
     max_traversals: int | None
-
-
-@dataclass(frozen=True)
-class _Node:
-    kind: str
-    max_attempts: int
-    outgoing: tuple[_Edge, ...]
-    scope: _Scope
-
-
-@dataclass(frozen=True)
-class _Plan:
-    nodes: Mapping[str, _Node]
-    joins: Mapping[str, str]  # split node -> its closing all-join
-    upstream: Mapping[str, frozenset[str]]  # inclusive, through any edge
-    binding_digest: str
-    max_steps: int
-    cap: int
-    generations: tuple[tuple[str, int], ...]
-    officer: bool
-
-
-def _matching(edges: Sequence[_Edge], outcome: _Outcome) -> tuple[_Edge, ...]:
-    return tuple(edge for edge in edges if edge.condition in ("always", outcome))
 
 
 def _walk(start_id: str, adjacent: Mapping[str, Sequence[str]], stop: str | None = None) -> frozenset[str]:
@@ -373,14 +340,14 @@ def _walk(start_id: str, adjacent: Mapping[str, Sequence[str]], stop: str | None
 
 
 def _forward_topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], parallel: bool, errors: list[str]):
-    incoming: dict[str, list[_Edge]] = {node_id: [] for node_id in nodes}
+    pending = dict.fromkeys(nodes, 0)
     forward = {key: tuple(edge for edge in edges if edge.max_traversals is None) for key, edges in outgoing.items()}
     forks: dict[str, frozenset[str]] = {}
     for node_id, edges in outgoing.items():
         for edge in forward[node_id]:
-            incoming[edge.target].append(edge)
+            pending[edge.target] += 1
         for outcome in _OUTCOMES:
-            matches = _matching(edges, outcome)
+            matches = [edge for edge in edges if edge.condition in ("always", outcome)]
             if len(matches) < 2:
                 continue
             if any(edge.max_traversals is not None for edge in matches):
@@ -394,7 +361,6 @@ def _forward_topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Ed
             else:
                 forks[node_id] = forks.get(node_id, frozenset()) | {edge.id for edge in matches}
 
-    pending = {key: len(edges) for key, edges in incoming.items()}
     queue = deque(sorted(key for key, count in pending.items() if count == 0))
     order = []
     while queue:
@@ -407,7 +373,7 @@ def _forward_topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Ed
     if len(order) != len(nodes):
         errors.append("forward edges must be acyclic; back edges require max_traversals")
         order.clear()
-    return forward, incoming, forks, order
+    return forward, forks, order
 
 
 def _reverse_edges(outgoing: dict[str, list[_Edge]]) -> dict[str, list[str]]:
@@ -418,98 +384,15 @@ def _reverse_edges(outgoing: dict[str, list[_Edge]]) -> dict[str, list[str]]:
     return reverse
 
 
-def _topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], start_id: str,
-              parallel: bool, errors: list[str]) -> tuple[dict[str, _Node], dict[str, str], dict[str, frozenset[str]]]:
-    forward, incoming, forks, order = _forward_topology(nodes, outgoing, parallel, errors)
-    if not order:
-        return {}, {}, {}
-    reverse = _reverse_edges(outgoing)
-    upstream = {key: _walk(key, reverse) for key in order}
-    for node_id in sorted(key for key in nodes if start_id not in upstream[key]):
-        errors.append(f"{node_id}: unreachable from start")
-
-    rank = {key: index for index, key in enumerate(order)}
-
-    @cache
-    def can_merge(left: _Edge, right: _Edge) -> bool:
-        # Trace two paths back to a co-firing fork without using a shared
-        # intermediate node (there the paths would already have merged).
-        if left.source == right.source:
-            fork = forks.get(left.source, ())
-            return left.id != right.id and left.id in fork and right.id in fork
-        if rank[left.source] > rank[right.source]:
-            left, right = right, left
-        return left.target != right.source and any(can_merge(left, edge) for edge in incoming[right.source])
-
-    concurrent = {key for key, parents in incoming.items() if any(can_merge(a, b) for a, b in combinations(parents, 2))}
-    for key in sorted(concurrent):
-        if nodes[key]["node_kind"] != "join":
-            errors.append(f"{key}: concurrently active incoming branches require an all-join")
-
-    adjacent = {key: tuple(edge.target for edge in edges) for key, edges in forward.items()}
-    descendants = {key: _walk(key, adjacent) for key in order}
-    scopes: dict[str, list[tuple[str, frozenset[str]]]] = {key: [] for key in nodes}
-    joins: dict[str, str] = {}
-    for split in order:
-        if split not in forks:
-            continue
-        branches = [edge for edge in forward[split] if edge.id in forks[split]]
-        common = frozenset.intersection(*(descendants[edge.target] for edge in branches))
-        candidates = [key for key in order if key in common and nodes[key]["node_kind"] == "join"]
-        # The earliest join covering every branch is not necessarily the first
-        # common descendant: a partial merge may have a sibling that bypasses it.
-        for join in candidates:
-            regions = {edge.id: _walk(edge.target, adjacent, stop=join) for edge in branches}
-            exposed = frozenset.union(*regions.values()) - upstream[join]
-            if not exposed:
-                joins[split] = join
-                break
-        else:
-            errors.append(f"{split}: fan-out has no closing all-join covering every region node")
-            join = candidates[-1] if candidates else None
-            regions = {edge.id: _walk(edge.target, adjacent, stop=join) for edge in branches}
-            if join is not None:
-                for key in sorted(frozenset.union(*regions.values()) - upstream[join]):
-                    errors.append(f"{key}: no path to closing all-join {join}")
-        if split in joins and joins[split] in upstream[split]:
-            errors.append(f"{split}: back edges must loop within one branch or sequential part, not over a fan-out")
-        for key in order:
-            group = frozenset(edge_id for edge_id, region in regions.items() if key in region)
-            if group:
-                scopes[key].append((split, group))
-
-    plan = {}
-    for key in order:
-        node = nodes[key]
-        if scopes[key] and node["node_kind"] not in ("task", "join"):
-            errors.append(f"{key}: parallel region may contain only task/join nodes")
-        plan[key] = _Node(node["node_kind"], node["max_attempts"], tuple(outgoing[key]), tuple(scopes[key]))
-    for node_id, edges in outgoing.items():
-        for edge in edges:
-            if edge.max_traversals is None:
-                continue
-            # A declared bound, not a topological index, identifies a back edge.
-            # Test the region between its endpoints along any connecting DAG path.
-            path_nodes = {key for key in descendants[edge.target] if node_id in descendants[key]}
-            path_nodes |= {key for key in descendants[node_id] if edge.target in descendants[key]}
-            if plan[edge.target].scope != plan[node_id].scope or edge.target in concurrent or any(
-                plan[key].scope != plan[node_id].scope for key in path_nodes
-            ):
-                errors.append(f"{edge.id}: back edge must loop within one branch or sequential part")
-    return plan, joins, upstream
-
-
 def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: Sequence[_Record],
                      edges: Sequence[_Record], assignments: Sequence[_Record],
-                     limits: Mapping[str, int], *, v3: bool = False,
-                     executing: bool = True) -> tuple[list[str], _Plan | dict | None]:
+                     limits: Mapping[str, int], *, executing: bool) -> tuple[list[str], dict[str, Any] | None]:
     errors: list[str] = []
-    if v3:
-        allowed = (_GRAPHRUN_ENGINE,) if executing else (_GRAPHRUN_ENGINE, _REFERENCE_ENGINE)
-        if graph.get("engine_id") not in allowed:
-            errors.append(f"work v3 engine_id must be {' or '.join(allowed)}")
-        if graph.get("engine_version") != COMPILE_RULES_VERSION:
-            errors.append(f"work v3 engine_version must be {COMPILE_RULES_VERSION}")
+    allowed = (_GRAPHRUN_ENGINE,) if executing else (_GRAPHRUN_ENGINE, _REFERENCE_ENGINE)
+    if graph.get("engine_id") not in allowed:
+        errors.append(f"work v3 engine_id must be {' or '.join(allowed)}")
+    if graph.get("engine_version") != COMPILE_RULES_VERSION:
+        errors.append(f"work v3 engine_version must be {COMPILE_RULES_VERSION}")
     keys = ("max_graph_nodes", "max_graph_edges", "max_graph_steps", "max_graph_attempts", "max_graph_parallel_branches")
     if any(type(limits.get(key)) is not int or limits[key] < 1 for key in keys):
         return ["limits must provide positive integers for " + ", ".join(keys)], None
@@ -526,7 +409,7 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
     evaluator = definition.get("evaluator_executor_id")
     if not _identifier(bound) or other_key in definition:
         errors.append(f"resolved definition requires {bound_key} and no {other_key}")
-    independence = definition.get("evaluator_independence", "executor") if v3 else "executor"
+    independence = definition.get("evaluator_independence", "executor")
     evaluator_role = None
     if independence == "role":
         role_key = "officer_role" if target_kind == "officer" else "manager_role"
@@ -568,7 +451,7 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
                 errors.append(f"missing or duplicate {key}: {record_id!r}")
                 continue
             index[record_id] = item
-            if v3 and not _identifier(record_id):
+            if not _identifier(record_id):
                 errors.append(f"{key} must be an identifier: {record_id!r}")
             if any(item.get(pin) != graph.get(pin) for pin in ("graph_id", "graph_revision")):
                 errors.append(f"{record_id}: {key} graph identity or revision does not match GraphSpec")
@@ -586,11 +469,10 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
             errors.append(f"{node_id}: invalid node_kind")
         if (node.get("join_policy") != "all" if kind == "join" else "join_policy" in node):
             errors.append(f"{node_id}: join_policy=all is required exactly on join nodes")
-        if v3:
-            if "handler_id" in node and not _identifier(node["handler_id"]):
-                errors.append(f"{node_id}: handler_id must be an identifier")
-            if executing and kind == "human_gate" and "handler_id" not in node:
-                errors.append(f"{node_id}: human_gate requires an Operation handler")
+        if "handler_id" in node and not _identifier(node["handler_id"]):
+            errors.append(f"{node_id}: handler_id must be an identifier")
+        if executing and kind == "human_gate" and "handler_id" not in node:
+            errors.append(f"{node_id}: human_gate requires an Operation handler")
         if not _integer(node.get("max_attempts"), limits["max_graph_attempts"]):
             errors.append(f"{node_id}: max_attempts exceeds limits or is not positive")
     outgoing: dict[str, list[_Edge]] = {key: [] for key in node_map}
@@ -609,408 +491,13 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
             errors.append(f"{edge_id}: invalid condition")
         if "max_traversals" in edge and not _integer(bound, 256):
             errors.append(f"{edge_id}: back edge max_traversals must be between 1 and 256")
-        outgoing[source].append(_Edge(edge_id, source, target, condition, bound))
+        outgoing[source].append(_Edge(edge_id, target, condition, bound))
     if errors:
         return errors, None
     if graph.get("graph_digest") != graph_digest(graph, nodes, edges):
         errors.append("GraphSpec graph_digest does not match its graph payload")
     _assignments(work, definition, graph, node_map, assignments, errors, evaluator_role=evaluator_role)
-    if v3:
-        return _compile_v3(graph, node_map, outgoing, assignments, start_id, cap, target_kind == "officer", errors)
-    plan, joins, upstream = _topology(node_map, outgoing, start_id, cap > 1, errors)
-    if errors:
-        return errors, None
-    binding_digest = digest({"work_spec_digest": work.get("spec_digest"), "graph_digest": graph["graph_digest"],
-                             "work_run_id": assignments[0]["work_run_id"] if assignments else None, "cap": cap})
-    return [], _Plan(MappingProxyType(plan), MappingProxyType(joins), MappingProxyType(upstream), binding_digest,
-                     graph["max_steps"], cap,
-                     tuple(sorted((item["node_id"], item["assignment_generation"]) for item in assignments)),
-                     target_kind == "officer")
-
-
-def _compile(work: _Record, definition: _Record, graph: _Record, nodes: Sequence[_Record],
-             edges: Sequence[_Record], assignments: Sequence[_Record],
-             limits: Mapping[str, int]) -> tuple[list[str], _Plan | None]:
-    try:
-        return _compile_records(work, definition, graph, nodes, edges, assignments, limits)
-    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
-        return [f"malformed graph records: {exc}"], None
-
-
-def validate_graph(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
-                   edges: Sequence[_Record], assignments: Sequence[_Record], limits: Mapping[str, int]) -> list[str]:
-    """Check graph semantics against an admitted WorkSpec and its owner resolution.
-
-    Pass an Operation-owned dict with matching target_kind and target_name,
-    manager_executor_id for a Team or officer_executor_id for an Officer,
-    and an independent evaluator_executor_id. candidate_executors is an array
-    of records with executor_id, role_id/version/digest and capability_id/version/digest
-    (six separate pin fields); repeat an executor to admit more than one Profile.
-    max_parallel_branches is optional: absent or 1 is sequential, and only Teams
-    may set it above 1, within the Core branch limit. The evaluator cannot be
-    assigned to any task. Officer tasks share one exact Profile and use the
-    bound executor except for recorded limit reroutes.
-
-    Pass current assignments, not history. The Operation verifies evidence,
-    executor admission and Profile continuity with the previous assignment.
-    Splits require closing all-joins. Bounded edges stay within a branch or
-    sequential part. Malformed records produce errors; this is not a schema
-    validator or an admission decision.
-    """
-    errors, _ = _compile(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits)
-    return errors
-
-
-@dataclass(frozen=True)
-class Progress:
-    """Immutable snapshot: ready nodes are reserved; active nodes are dispatched.
-
-    Dispatch after limit checks, then advance only on a settled outcome. An
-    unresolved invocation stays active. Completed and failed IDs are historical:
-    a node can occur in both sets across visits. For the run outcome, a binding
-    reads status for graph termination and unrepaired_failed_node_ids for recorded
-    failures not followed by success or approval of the same node. Handling a
-    failure elsewhere can complete the graph without clearing that node's failure.
-    The adapter owns effect identity, checkpoints, checkpoint integrity and the
-    PAUSE/CUTOVER/CANCEL barriers.
-    """
-
-    _plan: _Plan = field(repr=False)
-    status: _Status = "running"
-    ready_node_ids: tuple[str, ...] = ()
-    active_node_ids: tuple[str, ...] = ()
-    queued_node_ids: tuple[str, ...] = ()
-    reconcile_node_ids: tuple[str, ...] = ()
-    completed_node_ids: frozenset[str] = frozenset()
-    failed_node_ids: frozenset[str] = frozenset()
-    unrepaired_failed_node_ids: frozenset[str] = frozenset()
-    steps: int = 0
-    attempts: tuple[tuple[str, int], ...] = ()
-    traversals: tuple[tuple[str, int], ...] = ()
-    terminal_node_id: str | None = None
-    failure_reason: str | None = None
-    _arrivals: tuple[tuple[str, frozenset[str]], ...] = field(default=(), repr=False)
-    _drains: tuple[str, ...] = field(default=(), repr=False)  # closing join IDs
-    _started_tasks: frozenset[str] = field(default=frozenset(), repr=False)
-
-    @property
-    def waiting_node_ids(self) -> tuple[str, ...]:
-        """Joins waiting on dependencies or on sibling reconciliation."""
-        return tuple(key for key, _ in self._arrivals) + self._drains
-
-    def to_record(self) -> dict[str, Any]:
-        """Return a detached, versioned JSON record for a checkpoint or history rollover."""
-        return {
-            "version": _PROGRESS_VERSION, "binding_digest": self._plan.binding_digest,
-            "status": self.status, "steps": self.steps, "terminal_node_id": self.terminal_node_id,
-            "failure_reason": self.failure_reason,
-            "ready_node_ids": list(self.ready_node_ids), "active_node_ids": list(self.active_node_ids),
-            "queued_node_ids": list(self.queued_node_ids), "reconcile_node_ids": list(self.reconcile_node_ids),
-            "completed_node_ids": sorted(self.completed_node_ids), "failed_node_ids": sorted(self.failed_node_ids),
-            "unrepaired_failed_node_ids": sorted(self.unrepaired_failed_node_ids),
-            "attempts": dict(self.attempts), "traversals": dict(self.traversals),
-            "assignment_generations": dict(self.assignment_generations),
-            "arrivals": {key: sorted(edges) for key, edges in self._arrivals},
-            "drains": list(self._drains), "started_tasks": sorted(self._started_tasks),
-        }
-
-    @property
-    def assignment_generations(self) -> tuple[tuple[str, int], ...]:
-        """The current generation of each task's assignment."""
-        return self._plan.generations
-
-    def with_assignment_generation(self, node_id: str, generation: int, *,
-                                   selection_evidence_reference: _Record | None = None) -> Progress:
-        """Fence to a new Operation-admitted assignment without losing reservations.
-
-        The Operation persists the replacement assignment and its evidence, and
-        verifies its executor and Profile pins. Team tasks cannot reroute after
-        their first dispatch; Officers can reroute their next invocation.
-        """
-        generations = dict(self.assignment_generations)
-        if node_id not in generations or not _integer(generation, 2147483647) or generation <= generations[node_id]:
-            raise ValueError(f"{node_id}: reroute requires a newer task assignment generation")
-        if self.status != "running" or node_id in self.active_node_ids or (
-            node_id in self._started_tasks and (not self._plan.officer or node_id not in self.ready_node_ids)
-        ):
-            raise ValueError(f"{node_id}: assignment is not eligible for a reroute")
-        if not isinstance(selection_evidence_reference, Mapping) or not selection_evidence_reference:
-            raise ValueError(f"{node_id}: reroute requires selection evidence")
-        generations[node_id] = generation
-        plan = replace(self._plan, generations=tuple(sorted(generations.items())))
-        return replace(self, _plan=plan)
-
-
-class _Turn:
-    """Scratch state for one pure transition; never shared between snapshots."""
-
-    def __init__(self, progress: Progress):
-        self.previous = progress
-        self.plan = progress._plan
-        self.active = list(progress.active_node_ids)
-        self.ready = list(progress.ready_node_ids)
-        self.queue = deque(progress.queued_node_ids)
-        self.arrivals = dict(progress._arrivals)
-        self.drains = list(progress._drains)
-        self.completed = set(progress.completed_node_ids)
-        self.failed = set(progress.failed_node_ids)
-        self.unrepaired_failed = set(progress.unrepaired_failed_node_ids)
-        self.attempts = Counter(dict(progress.attempts))
-        self.traversals = Counter(dict(progress.traversals))
-        self.steps = progress.steps
-        self.terminal = progress.terminal_node_id
-        self.failure = progress.failure_reason
-
-    def _quiescing(self, node_id: str) -> bool:
-        return self.failure is not None or any(node_id in self.plan.upstream[join] for join in self.drains)
-
-    def _fail(self, reason: str) -> None:
-        self.ready.clear()
-        self.failure = reason
-        self.queue.clear()
-        self.arrivals.clear()
-        self.drains.clear()
-
-    def _branch_failure(self, node_id: str, reason: str) -> None:
-        scope = self.plan.nodes[node_id].scope
-        if not scope:
-            self._fail(f"{node_id}: {reason}")
-            return
-        split = scope[-1][0]
-        join = self.plan.joins[split]
-        if not _matching(self.plan.nodes[join].outgoing, "failure"):
-            self._fail(f"{node_id}: {reason}; join {join} has no failure edge")
-            return
-        # In an overlapping DAG region, every prerequisite of the failed join
-        # is a sibling for reconciliation purposes, even across split boundaries.
-        upstream = self.plan.upstream[join]
-        self.ready = [key for key in self.ready if key not in upstream]
-        self.queue = deque(key for key in self.queue if key not in upstream)
-        self.arrivals = {key: value for key, value in self.arrivals.items() if key not in upstream}
-        self.drains = [key for key in self.drains if key not in upstream]
-        self.drains.append(join)
-
-    def _enqueue(self, node_id: str) -> None:
-        self.attempts.pop(node_id, None)  # A new visit, unlike retry.
-        self.queue.append(node_id)
-
-    def _take(self, edge: _Edge) -> bool:
-        if edge.max_traversals is not None:
-            if self.traversals[edge.id] >= edge.max_traversals:
-                return False
-            self.traversals[edge.id] += 1
-        if self._quiescing(edge.target):
-            return True
-        if self.plan.nodes[edge.target].kind == "join":
-            self.arrivals[edge.target] = self.arrivals.get(edge.target, frozenset()) | {edge.id}
-        else:
-            self._enqueue(edge.target)
-        return True
-
-    def _has_live_predecessor(self, join: str) -> bool:
-        upstream = self.plan.upstream[join]
-        return any(key in upstream for key in (*self.active, *self.ready, *self.queue)) or any(
-            key != join and key in upstream for key in (*self.arrivals, *self.drains)
-        )
-
-    def _release_joins(self) -> None:
-        # Once no other live node can reach this barrier, every untaken incoming
-        # edge is dead. Include arcs whose traversal budgets have been exhausted:
-        # a still-live predecessor must settle (and may fail) before release.
-        for join in tuple(self.arrivals):
-            if not self._has_live_predecessor(join):
-                del self.arrivals[join]
-                self._enqueue(join)
-
-    def _mark_failed(self, node_id: str) -> None:
-        self.failed.add(node_id)
-        self.unrepaired_failed.add(node_id)
-
-    def _mark_completed(self, node_id: str, outcome: _Outcome) -> None:
-        self.completed.add(node_id)
-        if outcome in ("success", "approved"):
-            self.unrepaired_failed.discard(node_id)
-
-    def _route_failure(self, node_id: str, reason: str) -> None:
-        self._mark_failed(node_id)
-        handlers = _matching(self.plan.nodes[node_id].outgoing, "failure")
-        if not handlers:
-            self._branch_failure(node_id, reason)
-        for edge in handlers:
-            if not self._take(edge):
-                self._branch_failure(node_id, f"{edge.id} exceeded max_traversals")
-                break
-
-    def resolve(self, node_id: str, outcome: _Outcome) -> None:
-        self.active.remove(node_id)
-        if self._quiescing(node_id):
-            if outcome == "failure":
-                self._mark_failed(node_id)
-            else:
-                self._mark_completed(node_id, outcome)
-            return  # Reconciled sibling; never follow its outgoing edges.
-        node = self.plan.nodes[node_id]
-        if outcome == "failure":
-            if self.attempts[node_id] < node.max_attempts:
-                self.queue.append(node_id)
-            else:
-                self._route_failure(node_id, "node failed after max_attempts")
-            return
-        for edge in _matching(node.outgoing, outcome):
-            if not self._take(edge):
-                self._route_failure(node_id, f"{edge.id} exceeded max_traversals")
-                break
-        else:
-            self._mark_completed(node_id, outcome)
-            if node.kind == "terminal":
-                self.terminal = node_id
-
-    def finish(self) -> Progress:
-        while self.failure is None:
-            join = next((key for key in self.drains if not self._has_live_predecessor(key)), None)
-            if join is not None and self.steps + len(self.ready) < self.plan.max_steps:
-                self.drains.remove(join)
-                self.steps += 1  # A failed barrier consumes a step but invokes no handler.
-                self._route_failure(join, "branch failed")
-                continue
-            self._release_joins()
-            if self.steps >= self.plan.max_steps and (join is not None or self.queue):
-                node_id = join if join is not None else self.queue[0]
-                self._mark_failed(node_id)
-                self._fail(f"{node_id}: exceeded max_steps")
-                break
-            if not self.queue or len(self.active) + len(self.ready) >= self.plan.cap or (
-                self.steps + len(self.ready) >= self.plan.max_steps
-            ):
-                break
-            self.ready.append(self.queue.popleft())
-        if self.failure is None and not (self.active or self.ready or self.queue) and (self.arrivals or self.drains):
-            self._fail("join dependencies stalled")
-        reconcile = tuple(key for key in self.active if self._quiescing(key))
-        status: _Status = "running"
-        if self.failure is not None:
-            status = "draining" if self.active else "failed"
-        elif not (self.active or self.ready or self.queue):
-            status = "completed"
-        return replace(self.previous, status=status, ready_node_ids=tuple(self.ready),
-                       active_node_ids=tuple(self.active), queued_node_ids=tuple(self.queue), reconcile_node_ids=reconcile,
-                       completed_node_ids=frozenset(self.completed), failed_node_ids=frozenset(self.failed),
-                       unrepaired_failed_node_ids=frozenset(self.unrepaired_failed),
-                       steps=self.steps, attempts=tuple(sorted(self.attempts.items())),
-                       traversals=tuple(sorted(self.traversals.items())), terminal_node_id=self.terminal,
-                       failure_reason=self.failure, _arrivals=tuple(sorted(self.arrivals.items())), _drains=tuple(self.drains))
-
-
-def start(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
-          edges: Sequence[_Record], assignments: Sequence[_Record], limits: Mapping[str, int]) -> Progress:
-    """Validate as in validate_graph and reserve the start node, or raise ValueError."""
-    errors, plan = _compile(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits)
-    if plan is None:
-        raise ValueError("invalid graph: " + "; ".join(errors))
-    return _Turn(Progress(plan, queued_node_ids=(graph_spec["start_node_id"],))).finish()
-
-
-def dispatch(progress: Progress, node_id: str) -> Progress:
-    """Mark a reserved node started, consuming one attempt and one step."""
-    if node_id not in progress.ready_node_ids:
-        raise ValueError(f"node is not reserved: {node_id!r}")
-    attempts = dict(progress.attempts)
-    attempts[node_id] = attempts.get(node_id, 0) + 1
-    started_tasks = progress._started_tasks
-    if progress._plan.nodes[node_id].kind == "task":
-        started_tasks = started_tasks | {node_id}
-    return replace(progress, ready_node_ids=tuple(key for key in progress.ready_node_ids if key != node_id),
-                   active_node_ids=(*progress.active_node_ids, node_id), attempts=tuple(sorted(attempts.items())),
-                   steps=progress.steps + 1, _started_tasks=started_tasks)
-
-
-def advance(progress: Progress, node_id: str, outcome: _Outcome, *, assignment_generation: int | None = None) -> Progress:
-    """Settle a dispatched node and return the next snapshot and reservations.
-
-    A failed outcome retries before following a failure or always edge. Attempts
-    reset on a new visit, including loop reentry; steps and traversals are run-wide.
-    Ready order is FIFO by arrival, with fan-out ties ordered by edge ID. A failed
-    region drains before its closing join handles failure or the GraphRun fails.
-
-    Pass assignment_generation to compare against this task's pin rather than
-    a graph-wide generation. The adapter owns reroute admission, attempt identity
-    and stale-result fencing if it supplies only an already-fenced outcome.
-    """
-    if outcome not in _OUTCOMES:
-        raise ValueError(f"unknown outcome: {outcome!r}")
-    if node_id not in progress.active_node_ids:
-        raise ValueError(f"node is not active: {node_id!r}")
-    if assignment_generation is not None and (type(assignment_generation) is not int or
-            dict(progress.assignment_generations).get(node_id) != assignment_generation):
-        raise ValueError(f"stale or unexpected assignment_generation for {node_id!r}")
-    turn = _Turn(progress)
-    turn.resolve(node_id, outcome)
-    return turn.finish()
-
-
-def restore(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
-            edges: Sequence[_Record], assignments: Sequence[_Record], limits: Mapping[str, int], record: _Record) -> Progress:
-    """Restore a trusted checkpoint without dispatching or settling anything.
-
-    Supply the same admitted graph, WorkSpec, owner resolution and limits, but
-    the *current* assignment inventory, including any reroutes. Checkpoint
-    authentication and the owner journal of attempts and effects belong to the
-    Operation. Version 1 cannot distinguish repaired from unrepaired failures.
-    """
-    errors, plan = _compile(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits)
-    if plan is None:
-        raise ValueError("invalid graph: " + "; ".join(errors))
-    try:
-        if type(record["version"]) is not int or record["version"] != _PROGRESS_VERSION:
-            raise ValueError("checkpoint version mismatch")
-        if record["binding_digest"] != plan.binding_digest:
-            raise ValueError("graph binding mismatch")
-        generations = record["assignment_generations"]
-        if generations != dict(plan.generations) or any(type(value) is not int for value in generations.values()):
-            raise ValueError("checkpoint assignment generations do not match current assignments")
-        progress = Progress(
-            plan, status=record["status"], steps=record["steps"], terminal_node_id=record["terminal_node_id"],
-            failure_reason=record["failure_reason"], ready_node_ids=tuple(record["ready_node_ids"]),
-            active_node_ids=tuple(record["active_node_ids"]), queued_node_ids=tuple(record["queued_node_ids"]),
-            reconcile_node_ids=tuple(record["reconcile_node_ids"]), completed_node_ids=frozenset(record["completed_node_ids"]),
-            failed_node_ids=frozenset(record["failed_node_ids"]),
-            unrepaired_failed_node_ids=frozenset(record["unrepaired_failed_node_ids"]),
-            attempts=tuple(sorted(record["attempts"].items())),
-            traversals=tuple(sorted(record["traversals"].items())), _started_tasks=frozenset(record["started_tasks"]),
-            _arrivals=tuple(sorted((key, frozenset(value)) for key, value in record["arrivals"].items())),
-            _drains=tuple(record["drains"]),
-        )
-        live = (*progress.ready_node_ids, *progress.active_node_ids, *progress.queued_node_ids, *progress.waiting_node_ids)
-        bounds = {edge.id: edge.max_traversals for node in plan.nodes.values() for edge in node.outgoing
-                  if edge.max_traversals is not None}
-        incoming = {key: set() for key, _ in progress._arrivals}
-        for node in plan.nodes.values():
-            for edge in node.outgoing:
-                if edge.target in incoming:
-                    incoming[edge.target].add(edge.id)
-        live_set = set(live)
-        known = live_set | progress.completed_node_ids | progress.failed_node_ids
-        if (
-            progress.to_record() != record or progress.status not in ("running", "completed", "draining", "failed")
-            or len(live_set) != len(live) or not known <= plan.nodes.keys()
-            or not progress.unrepaired_failed_node_ids <= progress.failed_node_ids
-            or not (progress.failed_node_ids - progress.unrepaired_failed_node_ids) <= progress.completed_node_ids
-            or not progress._started_tasks <= dict(plan.generations).keys()
-            or not set(progress.reconcile_node_ids) <= set(progress.active_node_ids)
-            or not all(plan.nodes[key].kind == "join" for key in progress.waiting_node_ids)
-            or (progress.terminal_node_id is not None and plan.nodes[progress.terminal_node_id].kind != "terminal")
-            or (progress.failure_reason is not None and not isinstance(progress.failure_reason, str))
-            or any(not edges or not edges <= incoming[key] for key, edges in progress._arrivals)
-            or type(progress.steps) is not int or not 0 <= progress.steps <= plan.max_steps - len(progress.ready_node_ids)
-            or len(progress.active_node_ids) + len(progress.ready_node_ids) > plan.cap
-            or not set(progress.active_node_ids) <= dict(progress.attempts).keys()
-            or any(not _integer(value, plan.nodes[key].max_attempts) for key, value in progress.attempts)
-            or any(not _integer(value, bounds[key]) for key, value in progress.traversals)
-        ):
-            raise ValueError("malformed progress state")
-    except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"invalid progress record: {exc}") from exc
-    return progress
+    return _compile_v3(graph, node_map, outgoing, assignments, start_id, cap, target_kind == "officer", errors)
 
 
 def validate_graph_v3(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
@@ -1018,7 +505,9 @@ def validate_graph_v3(work_spec: _Record, resolved_definition: _Record, graph_sp
                       executing: bool = True) -> tuple[list[str], dict[str, Any] | None]:
     """Return (correction messages, None) or ([], detached JSON plan).
 
-    Like validate_graph, this checks semantics over Core-schema-checked records.
+    This checks semantics over Core-schema-checked records, not admission.
+    Pass current assignments, not history; the Operation checks evidence,
+    executor admission and Profile continuity across assignments.
     evaluator_independence defaults to "executor". In "role" mode, the
     resolution must also supply evaluator_role and manager_role (Team) or
     officer_role (Officer) as Core identifiers. The evaluator role must differ
@@ -1029,13 +518,13 @@ def validate_graph_v3(work_spec: _Record, resolved_definition: _Record, graph_sp
     """
     try:
         return _compile_records(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits,
-                                v3=True, executing=executing)
+                                executing=executing)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
         return [f"malformed graph records: {exc}"], None
 
 
 def _compile_v3(graph, nodes, outgoing, assignments, start_id, cap, officer, errors):
-    forward, _, forks, order = _forward_topology(nodes, outgoing, cap > 1, errors)
+    forward, forks, order = _forward_topology(nodes, outgoing, cap > 1, errors)
     if errors:
         return errors, None
     adjacent = {key: tuple(edge.target for edge in edges) for key, edges in forward.items()}

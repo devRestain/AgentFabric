@@ -1,5 +1,13 @@
 # Core release notes
 
+## Core 1.6.0 — `work` 3.1.0
+
+KnowledgeOS and ProductForge now declare `^3.0`. The minor bump removes major
+2 from `previous_majors`, so `^2.x` adoption ranges are no longer accepted.
+The major 3 record shapes and execution rules are unchanged. Retained major 2
+records are for offline inspection with the frozen major 2 contracts from Git
+history, not for replay or automatic migration.
+
 ## Core 1.5.0 — `work` 3.0.0
 
 Work graphs now use series-parallel branches compiled to LangGraph subgraphs.

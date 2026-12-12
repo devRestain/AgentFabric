@@ -1,13 +1,15 @@
 """Only graphrun and its tests may import Temporal and LangGraph.
 
-The v3 work tests and graphrun tests may also import sibling stdlib fixtures
-and the v2 oracle from test_work and test_work_v3.
+The work and graphrun tests may import sibling stdlib fixtures.
 """
 
 import ast
+import importlib.util
 import sys
 import unittest
 from pathlib import Path
+
+from operationkit import work
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = ROOT / "src" / "operationkit"
@@ -28,7 +30,7 @@ class BoundaryTest(unittest.TestCase):
             if path == SRC_ROOT / "graphrun.py" or path.is_relative_to(TESTS_ROOT / "graphrun"):
                 allowed |= {"langgraph", "temporalio"}
             if path == TESTS_ROOT / "test_work_v3.py" or path.is_relative_to(TESTS_ROOT / "graphrun"):
-                allowed |= {"test_work", "test_work_v3"}  # shared stdlib fixtures and the v2 oracle
+                allowed |= {"test_work", "test_work_v3"}
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -54,6 +56,13 @@ class BoundaryTest(unittest.TestCase):
                     continue
                 with self.subTest(file=path.relative_to(ROOT).as_posix()):
                     self.assertFalse(any("graphrun" in name.split(".") for name in imports))
+
+    def test_retired_kit_interfaces_are_unavailable(self):
+        self.assertIsNone(importlib.util.find_spec("operationkit.hermes"))
+        for name in ("Progress", "start", "dispatch", "advance", "restore", "validate_graph"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(work, name))
+                self.assertNotIn(name, work.__all__)
 
     def test_all_python_files_compile_cleanly(self):
         for path in python_files():
