@@ -28,8 +28,10 @@ from .policy import effective, strictest
 from .roles import RoleRunner
 from .search import Doc, SearchIndex
 from .store import NAME_RE, Store
-from operationkit.canonical import digest
+from operationkit.canonical import digest, sha256
+from operationkit.notify import render_notice
 
+from .notice import HostNotify, NoticeEvidence, export_current
 from .util import Clock, iso, new_id
 from .vault import Vault, VaultPathError
 
@@ -505,7 +507,8 @@ class Owner:
         self.config = config
         self.runner = runner
         self.clock = clock or Clock()
-        self.notifier = notifier
+        self.notifier = notifier  # Injected transport for isolated tests; owner config cannot select it.
+        self.host_notify = HostNotify(self)
         # Runs before any Workflow starts or resumes, e.g. Host Temporal clock alignment.
         self.before_work = before_work
         self.identity = implementation_identity()
@@ -667,37 +670,67 @@ class Owner:
 
     def post_notice(
         self, kind: str, title: str, links: Iterable[str] = (), item_id: str | None = None,
-        *, lines: Iterable[str] = (), counts: dict[str, int] | None = None,
-    ) -> dict:
-        """Record a notice in the outbox, then deliver it once through the notifier.
+        *, evidence: NoticeEvidence, guard: Callable[[], None] | None = None,
+        lines: Iterable[str] = (), counts: dict[str, int] | None = None,
+    ) -> dict | None:
+        """Record a current intent and send at most once, never reusing stale bytes."""
+        binding, export = evidence.binding, evidence.snapshot()
 
-        A delivery whose outcome cannot be observed stays ``unknown`` and is never re-sent.
-        """
+        def check_current() -> tuple[bool, bool]:
+            if guard is not None:
+                guard()
+            route_changed = binding is not None and self.host_notify.binding()[0] != binding
+            fresh = export_current(self, export)
+            if guard is not None and self.engine.runtime is not None:
+                # Reads of the route and Vault may themselves outlive the Activity window.
+                self.engine.runtime.assert_activity_window()
+            return fresh, route_changed
+
         notice_id = new_id("notice")
-        notice = {
-            "notice_id": notice_id,
-            "kind": kind,
-            "title": title,
-            "links": list(links),
-            "item_id": item_id,
-            "lines": list(lines),
-            "counts": counts or {},
-            "created_at": iso(self.clock.now()),
-            "delivery": "pending" if self.notifier else "unconfigured",
-        }
-        self.store.put("notices", notice_id, notice)
-        if self.notifier is None:
+        notice = {"notice_id": notice_id, "kind": kind, "item_id": item_id,
+                  "created_at": iso(self.clock.now()), "delivery": "pending", "binding": binding}
+        content = {"title": title, "links": list(links), "lines": list(lines), "counts": counts or {}}
+        text = render_notice(content).encode("utf-8")
+        fresh, route_changed = check_current()
+        if not fresh:
+            return None  # No content or intent recorded; a new current observation is eligible.
+        unavailable = "binding_changed" if route_changed else evidence.unavailable
+        if unavailable:
+            notice.update(delivery="not_delivered", receipt={"notice_id": notice_id,
+                          "outcome": "not_delivered", "reason": unavailable})
+            self.store.put("notices", notice_id, notice)
             return notice
+        notice.update(content, export=export, payload_digest=sha256(text))
+        self.store.put("notices", notice_id, notice)
         self.store.update("notices", notice_id, lambda record: record.update(delivery="delivering"))
         try:
-            result = self.notifier(notice)
-            state = "delivered" if result in (None, True, "delivered") else "not_delivered" if result == "not_delivered" else "unknown"
+            fresh, route_changed = check_current()
         except Exception:
-            log.exception("notice %s delivery outcome unknown", notice_id)
-            state = "unknown"
-        if state == "unknown":
+            self.settle_notice(notice_id, {"outcome": "not_delivered", "reason": "dispatch_fenced"})
+            raise
+        if not fresh or route_changed:
+            return self.settle_notice(notice_id, {"outcome": "not_delivered",
+                                      "reason": "binding_changed" if fresh else "export_changed"})
+        try:
+            if self.notifier:
+                result = self.notifier({key: notice[key] for key in (
+                    "notice_id", "kind", "title", "links", "item_id", "lines", "counts", "created_at", "delivery")})
+                receipt = {"outcome": "delivered" if result in (None, True, "delivered") else
+                           "not_delivered" if result == "not_delivered" else "unknown"}
+            else:
+                receipt = self.host_notify.send(binding, notice_id, text)
+        except Exception:
+            log.warning("notice %s delivery outcome unknown", notice_id)
+            receipt = {"outcome": "unknown", "reason": "transport_exception"}
+        return self.settle_notice(notice_id, receipt)
+
+    def settle_notice(self, notice_id: str, receipt: dict) -> dict:
+        if receipt["outcome"] == "unknown" and not any(
+                row["kind"] == "notice" and row["ref"].get("notice_id") == notice_id
+                for row in self.store.list("unknowns")):
             self.add_unknown("notice", {"notice_id": notice_id})
-        return self.store.update("notices", notice_id, lambda record: record.update(delivery=state))
+        return self.store.update("notices", notice_id, lambda record: record.update(
+            delivery=receipt["outcome"], receipt={**receipt, "notice_id": notice_id}))
 
     # ------------------------------------------------------------ Works
 
@@ -976,7 +1009,7 @@ class Owner:
         dependencies = {
             "search_semantic": "ready" if self.index.semantic_ready() else "unavailable",
             "system_one": self.system_one.status() if self.system_one else "unconfigured",
-            "notifier": "configured" if self.notifier else "unconfigured",
+            "notifier": "configured" if self.notifier else self.host_notify.binding()[1] or "configured",
             "lemnosisland": "unconfigured",
             "role_runner": "configured" if self.runner else "unconfigured",
         }
@@ -1021,7 +1054,18 @@ class Owner:
         return summaries[:limit]
 
     def notices(self) -> list[dict[str, Any]]:
-        return sorted(self.store.list("notices"), key=lambda item: item["created_at"], reverse=True)
+        current_binding = self.host_notify.binding()[0] if not self.notifier else None
+        result = []
+        for notice in self.store.list("notices"):
+            view = {key: notice[key] for key in ("notice_id", "kind", "item_id", "created_at", "delivery", "receipt")
+                    if key in notice}
+            if (notice.get("binding") == current_binding and export_current(self, notice.get("export", {}))
+                    and notice.get("receipt", {}).get("reason") not in ("dispatch_fenced", "export_changed", "binding_changed")):
+                view.update({key: notice[key] for key in ("title", "links", "lines", "counts") if key in notice})
+            elif notice.get("kind") == "daily":
+                view.pop("item_id", None)  # The internal daily key contains a Vault note ID.
+            result.append(view)
+        return sorted(result, key=lambda item: item["created_at"], reverse=True)
 
     def unknowns(self) -> list[dict[str, Any]]:
         return sorted(self.store.list("unknowns"), key=lambda item: item["recorded_at"], reverse=True)

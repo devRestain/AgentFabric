@@ -102,7 +102,7 @@ def _value(value: Any) -> str:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     from .exops import create_server
-    from .hermes import host_from_config, notifier_from_config
+    from .hermes import host_from_config
     from .owner import Owner
     from .roles import HermesRunner
 
@@ -116,7 +116,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         before_work = host_clock_sync(config)
     host = host_from_config(config)
     runner = HermesRunner(host, config.runtime, config.endpoint) if host else None
-    owner = Owner(config, runner=runner, notifier=notifier_from_config(config, host), before_work=before_work)
+    owner = Owner(config, runner=runner, before_work=before_work)
     try:
         exops = create_server(owner).start()
     except BaseException:

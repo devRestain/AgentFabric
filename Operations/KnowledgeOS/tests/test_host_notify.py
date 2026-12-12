@@ -1,0 +1,329 @@
+"""Host Notify boundary acceptance. The materialized CLI fixture never uses a network."""
+
+import json
+import subprocess
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+from conftest import conforming_note
+from operationkit.canonical import sha256
+from test_c8_notify import eventually
+from test_c12_daily import MORNING, TODAY, _daily
+
+from knowledgeos import owner as owner_module, temporal_runtime
+from knowledgeos.notice import HostNotify
+from knowledgeos.owner import Owner
+from knowledgeos.store import Store
+
+
+@pytest.fixture
+def host(tmp_path, monkeypatch):
+    repo = tmp_path / "host"
+    runtime = repo / "Runtimes/Notify-runtime"
+    runtime.mkdir(parents=True)
+    credential = repo / "States/System/Notify/bots/knowledgeos.json"
+    credential.parent.mkdir(parents=True)
+    credential.write_text('{"token":"fixture-only"}')
+    credential.chmod(0o600)
+    route_file = tmp_path / "route.json"
+    route = dict(route="owner-notices", audience="private-owner", operation="knowledgeos",
+                 channel="123456789", generation=1, credential_sha256=sha256(credential.read_bytes()))
+
+    def write_route(**changes):
+        route_file.write_text(json.dumps({**route, **changes}))
+        route_file.chmod(0o600)
+
+    write_route()
+    capture = runtime / "calls.jsonl"
+    response_file = runtime / "response.json"
+
+    def response(code, body=None, **fields):
+        receipt = dict(success=True, status=200, message_id="321", error=None, retry_after=None)
+        response_file.write_text(json.dumps([code, body if body is not None else json.dumps({**receipt, **fields})]))
+
+    response(0)
+    script = runtime / "notify.py"
+    script.write_text('''import json
+import sys
+from pathlib import Path
+root = Path(__file__).parent
+with (root / "calls.jsonl").open("a") as calls:
+    calls.write(json.dumps({"argv": sys.argv[1:], "body": sys.stdin.read()}) + "\\n")
+code, stdout = json.loads((root / "response.json").read_text())
+print(stdout)
+raise SystemExit(code)
+''')
+
+    original = HostNotify.__init__
+
+    def isolated(self, owner):
+        original(self, owner)
+        self.repo, self.runtime = repo, runtime
+
+    monkeypatch.setattr(HostNotify, "__init__", isolated)
+    return SimpleNamespace(credential=credential, route_file=route_file, script=script,
+                           write_route=write_route, response=response,
+                           settings={"C8": {"notify_route_file": str(route_file)}},
+                           calls=lambda: [json.loads(row) for row in capture.read_text().splitlines()]
+                           if capture.exists() else [])
+
+
+def prepare(vault, clock, kind):
+    if kind == "digest":
+        path = "00_Inbox/Review fixture.md"
+        content = conforming_note("capture", "unprocessed")
+    elif kind == "alert":
+        path = "40_Knowledge/Ideas/Review fixture.md"
+        content = conforming_note("idea", "seed", body="<<<<<<< ours\nA\n=======\nB\n>>>>>>> theirs\n")
+    else:
+        clock.set(MORNING)
+        path = TODAY
+        content = _daily("## 할 일\n- [ ] Review fixture #task\n")
+    return path, content
+
+
+def trigger(kos, vault, path, content, kind):
+    vault.write(path, content)
+    if kind != "alert":
+        command = "digest.run" if kind == "digest" else "daily.run"
+        result = kos.run(command, {}, actor=f"schedule/{kind}")
+        assert result["status"] == "completed", result
+        return result
+    # The observer, not a GET or test invocation of alert_scan, creates the intent.
+    eventually(lambda: any(n["kind"] == "alert" and n.get("receipt") for n in kos.owner.store.list("notices")))
+    return None
+
+
+def notice_for(kos, kind):
+    [notice] = [n for n in kos.get("/api/notices")[1] if n["kind"] == kind]
+    return notice
+
+
+@pytest.mark.parametrize(("code", "body", "fields", "expected"), [
+    (0, None, {}, "delivered"),
+    (1, None, dict(success=False, status=403, message_id=None, error="private error"), "not_delivered"),
+    (1, None, dict(success=False, status=429, message_id=None, error="private error", retry_after=1.25),
+     "not_delivered"),
+    (2, "", {}, "not_delivered"),
+    (3, None, dict(success=False, status=503, message_id=None, error="private error"), "unknown"),
+    (0, "lost receipt", {}, "unknown"),
+    (1, None, {}, "unknown"),  # Contradictory failure exit and success payload.
+    (0, None, dict(skipped=True), "unknown"),
+])
+def test_NTF_3_host_classifies_one_receipt(host, vault, clock, make_kos, code, body, fields, expected):
+    host.response(code, body, **fields)
+    kos = make_kos(settings=host.settings)
+    result = trigger(kos, vault, *prepare(vault, clock, "digest"), "digest")
+    notice = notice_for(kos, "digest")
+    notice_id = notice["notice_id"]
+    assert result["outcome"]["notice_id"] == notice_id
+    assert notice["delivery"] == notice["receipt"]["outcome"] == expected
+    assert notice["receipt"]["notice_id"] == notice_id and "private error" not in json.dumps(notice)
+    if expected == "delivered":
+        assert notice["receipt"]["message_id"] == "321"
+    if fields.get("status") == 429:
+        assert notice["receipt"]["retry_after"] == 1.25
+    [sent] = host.calls()
+    assert sent["argv"] == ["send", "--operation", "knowledgeos", "--channel", "123456789", "--idempotency-key", notice_id]
+    retained = kos.owner.store.get("notices", notice_id)
+    assert retained["payload_digest"] == sha256(sent["body"].encode())
+    assert "Review fixture" in sent["body"] and "fixture-only" not in json.dumps(retained)
+    assert retained["binding"].keys() == {"operation", "route", "audience", "destination", "generation",
+                                         "binding_revision", "route_revision"}
+    export = retained["export"]
+    assert datetime.fromisoformat(export["observed_at"]) < datetime.fromisoformat(export["expires_at"])
+    assert "export" not in notice and "binding" not in notice
+    assert [u["ref"]["notice_id"] for u in kos.get("/api/unknowns")[1]] == (
+        [notice_id] if expected == "unknown" else [])
+
+
+@pytest.mark.parametrize(("problem", "expected"), [
+    ("no setting", "unconfigured"), ("old channel", "legacy_config"),
+    ("missing route", "route_unavailable"), ("wrong operation", "route_unavailable"),
+    ("bad channel", "route_unavailable"), ("audience", "route_unavailable"),
+    ("missing host", "host_unavailable"), ("missing credential", "binding_unavailable"),
+    ("wrong credential", "binding_unavailable"), ("non-private credential", "binding_unavailable"),
+])
+def test_NTF_8_missing_or_wrong_route_or_binding_never_spawns(host, vault, clock, make_kos, problem, expected):
+    settings = host.settings
+    if problem == "no setting":
+        settings = {}
+    elif problem == "old channel":
+        settings = {"C8": {"discord_channel": "123:456"}}
+    elif problem == "missing route":
+        host.route_file.unlink()
+    elif problem == "wrong operation":
+        host.write_route(operation="productforge")
+    elif problem == "bad channel":
+        host.write_route(channel="123:456")
+    elif problem == "audience":
+        host.write_route(audience="public")
+    elif problem == "missing host":
+        host.script.unlink()
+    elif problem == "missing credential":
+        host.credential.unlink()
+    elif problem == "wrong credential":
+        host.credential.write_text('{"token":"some-other-bot"}')
+    else:
+        host.credential.chmod(0o644)
+    kos = make_kos(settings=settings)
+    trigger(kos, vault, *prepare(vault, clock, "digest"), "digest")
+    notice = notice_for(kos, "digest")
+    assert not host.calls() and notice["delivery"] == "not_delivered"
+    assert notice["receipt"]["reason"] == kos.get("/api/health")[1]["dependencies"]["notifier"] == expected
+    assert "Review fixture" not in json.dumps(kos.owner.store.list("notices"))
+
+
+@pytest.mark.parametrize("kind", ["digest", "alert", "daily"])
+@pytest.mark.parametrize("change", ["channel", "bot", "policy", "expiry"])
+def test_NTF_8_each_producer_fences_stale_bytes_after_intent(host, vault, clock, make_kos, monkeypatch, kind, change):
+    path, content = prepare(vault, clock, kind)
+    original = Store.update
+    mutations = []
+
+    def update(store, table, key, patch):
+        row = original(store, table, key, patch)
+        if table == "notices" and row["kind"] == kind and row["delivery"] == "delivering":
+            mutations.append(key)
+            if change == "channel":
+                host.write_route(channel="9876", generation=2)
+            elif change == "bot":
+                host.credential.write_text('{"token":"changed"}')
+                host.write_route(credential_sha256=sha256(host.credential.read_bytes()), generation=2)
+            elif change == "policy":
+                vault.write(path, content.replace("ai_policy: approve", "ai_policy: deny"))
+            else:
+                clock.advance(minutes=2)
+        return row
+
+    monkeypatch.setattr(Store, "update", update)
+    kos = make_kos(settings=host.settings)
+    trigger(kos, vault, path, content, kind)
+    notice = notice_for(kos, kind)
+    assert mutations == [notice["notice_id"]] and host.calls() == []
+    assert notice["delivery"] == "not_delivered"
+    assert notice["receipt"]["reason"] == ("binding_changed" if change in ("channel", "bot") else "export_changed")
+    assert not {"title", "lines", "links", "counts"} & notice.keys()
+    assert kos.owner.store.get("notices", notice["notice_id"])["binding"]["generation"] == 1
+
+
+def test_NTF_8_output_source_revoked_before_recording_is_not_recorded(host, vault, clock, make_kos, monkeypatch):
+    path = "40_Knowledge/Ideas/Source.md"
+    note = conforming_note("idea", "seed")
+    vault.write(path, note)
+    report = "01_AI_Review/Reports/Review fixture.md"
+    vault.write(report, conforming_note("report", "complete", extra='inputs: ["[[40_Knowledge/Ideas/Source]]"]\n'))
+    original = Owner.post_notice
+    called = []
+
+    def post(owner, kind, *args, **kwargs):
+        if kind == "digest":
+            called.append(kind)
+            vault.write(path, note.replace("ai_policy: approve", "ai_policy: deny"))
+        return original(owner, kind, *args, **kwargs)
+
+    monkeypatch.setattr(Owner, "post_notice", post)
+    kos = make_kos(settings=host.settings)
+    result = kos.run("digest.run", {}, actor="schedule/digest")
+    assert result["status"] == "completed" and called == ["digest"]
+    assert result["outcome"]["counts"] == {} and result["outcome"]["notice_id"] is None
+    assert kos.owner.store.list("notices") == [] and host.calls() == []
+
+
+def test_NTF_7_work_dispatch_cannot_outlive_final_export_check(host, vault, clock, make_kos, monkeypatch):
+    now = [temporal_runtime.awake_clock()]
+    monkeypatch.setattr(temporal_runtime, "awake_clock", lambda: now[0])
+    original = owner_module.export_current
+    expired = []
+
+    def check(owner, evidence):
+        fresh = original(owner, evidence)
+        deadline = getattr(temporal_runtime._WINDOW, "deadline", None)
+        if deadline is not None and any(n["delivery"] == "delivering" for n in owner.store.list("notices")):
+            expired.append(fresh)
+            now[0] = deadline + 1
+        return fresh
+
+    monkeypatch.setattr(owner_module, "export_current", check)
+    kos = make_kos(settings=host.settings)
+    path, content = prepare(vault, clock, "digest")
+    vault.write(path, content)
+    result = kos.run("digest.run", {}, actor="schedule/digest")
+    notice = notice_for(kos, "digest")
+    assert expired == [True] and host.calls() == []
+    assert notice["delivery"] == "not_delivered" and notice["receipt"]["reason"] == "dispatch_fenced"
+    assert result["status"] == "failed" and result["outcome"]["notice_id"] == notice["notice_id"]
+    assert kos.owner.store.get("digest", "cursor") is None
+
+
+@pytest.mark.parametrize("change", ["policy", "expiry", "generation"])
+def test_NTF_8_notice_read_rechecks_delivered_content_without_sending(host, vault, clock, make_kos, change):
+    kos = make_kos(settings=host.settings)
+    path, content = prepare(vault, clock, "digest")
+    trigger(kos, vault, path, content, "digest")
+    original = notice_for(kos, "digest")
+    assert "Review fixture" in json.dumps(original) and original["delivery"] == "delivered"
+    if change == "policy":
+        vault.write(path, content.replace("ai_policy: approve", "ai_policy: deny"))
+    elif change == "generation":
+        host.write_route(generation=2)
+    else:
+        clock.advance(minutes=2)
+    view = notice_for(kos, "digest")
+    assert view["receipt"] == original["receipt"]
+    assert not {"title", "lines", "links", "counts"} & view.keys()
+    assert len(host.calls()) == 1
+
+
+@pytest.mark.parametrize("kind", ["digest", "alert", "daily"])
+def test_NTF_3_uncertain_host_delivery_is_not_retried_on_reboot(host, vault, clock, make_kos, kind):
+    host.response(3, "")
+    kos = make_kos(settings=host.settings)
+    result = trigger(kos, vault, *prepare(vault, clock, kind), kind)
+    notice = notice_for(kos, kind)
+    assert notice["delivery"] == "unknown"
+    kos.close()
+    restarted = make_kos(settings=host.settings)
+    if kind == "digest":
+        assert restarted.submit("digest.run", {}, actor="schedule/digest", request_id=result["request_id"]) == (200, result)
+    elif kind == "daily":
+        assert restarted.run("daily.run", {})["outcome"]["notice_id"] == notice["notice_id"]
+    else:
+        assert restarted.run("digest.run", {}, actor="schedule/digest")["status"] == "completed"
+    assert notice_for(restarted, kind)["notice_id"] == notice["notice_id"]
+    assert sum(call["argv"][-1] == notice["notice_id"] for call in host.calls()) == 1
+    assert len([u for u in restarted.get("/api/unknowns")[1] if u["ref"].get("notice_id") == notice["notice_id"]]) == 1
+
+
+def test_NTF_3_restart_settles_interrupted_intents_without_dispatch(host, make_kos):
+    kos = make_kos(settings=host.settings)
+    for state in ("pending", "delivering"):
+        kos.owner.store.put("notices", state, {"notice_id": state, "kind": "digest", "created_at": "2026-11-21",
+                                               "item_id": f"digest/{state}", "delivery": state, "title": "legacy data"})
+    kos.close()
+    for _ in range(2):
+        restarted = make_kos(settings=host.settings)
+        assert {n["receipt"]["reason"] for n in restarted.get("/api/notices")[1]} == {"interrupted"}
+        assert all("title" not in n and n["delivery"] == "unknown" for n in restarted.get("/api/notices")[1])
+        assert sorted(u["ref"]["notice_id"] for u in restarted.get("/api/unknowns")[1]) == ["delivering", "pending"]
+        assert host.calls() == []
+        restarted.close()
+
+
+def test_NTF_3_timeout_is_unknown_even_without_a_receipt(host, vault, clock, make_kos, monkeypatch):
+    original = subprocess.run
+    attempts = []
+
+    def run(argv, **kwargs):
+        if str(host.script) not in argv:
+            return original(argv, **kwargs)
+        attempts.append(argv[-1])
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", run)
+    kos = make_kos(settings=host.settings)
+    trigger(kos, vault, *prepare(vault, clock, "digest"), "digest")
+    notice = notice_for(kos, "digest")
+    assert attempts == [notice["notice_id"]]
+    assert notice["receipt"]["reason"] == "host_timeout" and notice["delivery"] == "unknown"

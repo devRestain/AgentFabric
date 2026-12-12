@@ -126,7 +126,7 @@ knowledgeos health | vault-check | index rebuild|verify|embed
 knowledgeos standardize PATH --dry-run|--apply
 knowledgeos job run standardize|embed|curate|daily|digest  # 실행 결과 영수증까지 따라가 보고
 knowledgeos reconcile UNKNOWN_ID --resolution applied|not_applied --yes
-knowledgeos install profiles --config owner.json [--dry-run]  # Hermes 역할 profile과 발송 전용 kos-ops profile 설치
+knowledgeos install profiles --config owner.json [--dry-run]  # Hermes 역할 profile 설치 (Discord와 별개)
 knowledgeos install service --config owner.json [--dry-run]   # Owner LaunchAgent 등록(--label, --plist 선택)
 ```
 
@@ -165,7 +165,7 @@ docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
 
 `daily`는 매일 07:00 이전 날짜의 허용된 미완료 일정·할 일을 오늘의 `10_Journal/Daily/YYYY-MM-DD.md`로 인계하고, 원본 항목의 체크박스만 `[>]`로 표시합니다. 오늘 노트의 기존 줄은 보존하며, 없는 날만 `ai_policy: approve`로 메모·할 일·일정·하루 정리 네 구역의 노트를 만듭니다. 데일리 노트에는 AI 제안을 만들지 않습니다. 알릴 할 일이 있으면 하루 한 번 Discord 할 일 알림을 보내며, 현재 `approve` 노트의 할 일 이름만 날짜·메타데이터·링크 없이 공개합니다.
 
-Discord 즉시 알림은 충돌·해결되지 않은 효과의 결과 불명만 보냅니다. 실패·차단·놓친 작업은 즉시 알리지 않습니다. 08:00 `digest`는 제안·새 보고서·오래된 포착·확인 대기·주의 항목 등 확인할 것이 있을 때만 보내며, 자동 규격화 내역이나 다시 볼 노트·실패 작업만으로는 보내지 않습니다. 실패 작업 이름은 다른 확인거리가 있는 요약에만 한 줄로 덧붙입니다.
+Discord 즉시 알림은 충돌·해결되지 않은 효과의 결과 불명만 보냅니다. 실패·차단·놓친 작업은 즉시 알리지 않습니다. 08:00 `digest`는 제안·새 보고서·오래된 포착·확인 대기·주의 항목 등 확인할 것이 있을 때만 보내며, 자동 규격화 내역이나 다시 볼 노트·실패 작업만으로는 보내지 않습니다. 실패 작업 이름은 다른 확인거리가 있는 요약에만 한 줄로 덧붙입니다. 발송에는 Hermes 대신 Host Notify의 KnowledgeOS 전용 봇과 비공개 경로를 사용합니다. 소유자 설정은 [운영 스킬의 `owner.json` 안내](.agents/skills/knowledgeos-owner/SKILL.md#2-ownerjson)를 따릅니다.
 
 C9 Experience 후보의 수신기는 계획된 Operation LemnosIsland(`lemnosisland`)입니다. 수신기를 사용할 수 있을 때만 비공개 `owner.json`의 `settings.C9`에 `lemnosisland_socket`과 `lemnosisland_credential_file`을 절대 경로로 설정합니다. 자격 증명은 Git과 Vault 밖에 두고, `lemnosisland_timeout_seconds`의 기본값은 5초입니다. 수신기가 없어도 KnowledgeOS 기능은 계속 동작합니다.
 
@@ -213,4 +213,6 @@ knowledgeos install service --config owner.json             # ~/Library/LaunchAg
 
 ## 검증 범위
 
-테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes와 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 계획된 LemnosIsland 수신기와의 실제 연동, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.
+실행 의존성은 `pyproject.toml`과 `uv.lock`에 고정합니다: Temporal SDK 1.37.0, Temporal LangGraph 1.0.0, LangGraph 1.2.24, langchain-core 1.8.5. 기존 재생·호환성 테스트가 검증 범위의 전부이며, 운영에서 이전 SDK가 남긴 Workflow·Action History 재생이나 전환 안전성은 보장하지 않습니다. 이전 runtime binding을 우회하지 않습니다.
+
+테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes, Host Notify와 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 계획된 LemnosIsland 수신기와의 실제 연동, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.

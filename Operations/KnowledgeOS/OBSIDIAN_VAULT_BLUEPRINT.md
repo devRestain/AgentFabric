@@ -46,7 +46,8 @@ Out of scope:
 | `Operations/KnowledgeOS/` | KnowledgeOS | Source, spec, capability catalog, role definitions, scheduled-job declarations, Thin Client, console, tests | Git |
 | `States/Operations/knowledgeos/` | KnowledgeOS | Request receipts, Work records, input snapshots, autofix change log, notice and Experience outboxes, the derived semantic vector index (`semantic/`) | Losable; never the only copy of user knowledge |
 | `Runtimes/knowledgeos-runtime/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
-| Hermes KnowledgeOS profile homes under `States/System/Hermes/` | Host | Per-role model credential reference, skills, memory and sessions; the operations profile's Discord bot token | Host-owned; credentials are never copied |
+| Hermes KnowledgeOS profile homes under `States/System/Hermes/` | Host | Per-role model credential reference, skills, memory and sessions | Host-owned; credentials are never copied |
+| Host Notify bot binding | Host | Private per-Operation Discord credential; independent of model profiles | Host-owned; see the owner skill for the route binding |
 
 Principle: **anything the user would miss lives in the Vault.** State holds only operational records. Losing State loses in-flight Work, undo shortcuts and pending notices, never accepted knowledge. Nothing from State, Runtime or Hermes homes is written into the Vault, so none of it is pushed to GitHub.
 
@@ -117,7 +118,7 @@ A maintenance interface for the operator:
 - Vault check (invalid YAML, conflict markers, duplicate IDs).
 - Manual scheduled-job triggering through `job run`, following the admitted execution receipt.
 - Batch standardization with `--dry-run` and `--apply`.
-- Installation and sync of role profiles and the outbound-only `kos-ops` profile from source declarations.
+- Installation and sync of model role profiles from source declarations.
 - Installation of the Owner's on-demand macOS LaunchAgent (`install service`; `--dry-run` prints the plist and `launchctl` argv and writes nothing). It loads the service without starting it.
 - Reconciliation.
 - Work export.
@@ -126,7 +127,7 @@ Every mutating command uses the same Owner admission and effect rules as the oth
 
 ### 3.4 Discord
 
-One KnowledgeOS-specific bot delivers actionable-only review digests and conflict or unresolved-effect alerts (capability C8), plus the morning daily-note task reminder (C12). Failed, blocked and missed jobs never send immediate alerts; a quiet digest sends nothing. It is outbound only: the `kos-ops` profile is installed parked (`gateway.parked`), so a Hermes gateway starts neither a Discord adapter nor cron for it, and delivery uses `hermes -p kos-ops send` alone. Links in a notice open Obsidian or the console. A message, reaction or reply never changes anything.
+The repository's materialized Host Notify CLI binds one separate, outbound-only KnowledgeOS bot identity. Host owns credentials and transport; the Owner authorizes the private destination and current content, and journals intent and outcome under C8 and C12. There is no Discord gateway, command or approval surface. Links only open Obsidian or the console.
 
 ### 3.5 Mobile
 
@@ -196,7 +197,7 @@ Each step has a fixed runtime, `static` (Owner code) or `model` (a Hermes role p
 | DailyOfficer | Officer (capability C12) | static | Today's daily note, unfinished-item handoff and the morning task reminder |
 | EvalOfficer | EvalOfficer | static checks always; model (`kos-eval`) for semantic criteria | Assessments for every Work |
 | Scheduler | Owner service | Static; slots from `config/jobs.json`, runs only while the Owner runs | Triggering declared jobs |
-| Notifier | Host service | Delivery through the operations profile `kos-ops` | Delivery |
+| Notifier | Host Notify CLI | One outbound send under the KnowledgeOS bot binding | Delivery |
 | System One | Owner service | OpenAI Decisions API (`gpt-6-luna`) called directly by the Owner; no Hermes profile | Typed closed-set answers (`choice`, `predicate`): C2 rule 9, the `system_one` role tool of the C1 and C4 model teammates, C3 neighbor vetting, C5 status proposals, the C11 free-text prefilter. Never writes, authors text or decides `ai_policy`/`sensitivity` |
 
 Search (capability C3) is a service the Owner provides to people and to roles through tools. It is not a role; only keeping its vector index current is Officer work (EmbeddingOfficer).
@@ -239,7 +240,6 @@ flowchart LR
 - **Disabled everywhere:** terminal, file, browser, web, code execution, delegation, messaging and cron-management tools.
 - **Evidence handles.** Read tools return short per-Work handles such as `e7`, each naming a bounded body chunk of at most 40 lines with its exact bytes and locator. Selected inputs disclose the admitted snapshot; other notes disclose their current bytes at read time. Every disclosure rechecks the current file and policy and fails closed. Roles cite handles, and the Owner expands them into exact citations. Models never type paths, IDs or digests that the Owner can compute.
 - **Invocation.** The Owner invokes a role session bound to one Work and step. The binding, not model input, decides the Work, readable notes and permitted submissions.
-- **The `kos-ops` profile** runs no model and no scheduler. It only sends Discord notices for the Owner and holds the KnowledgeOS Discord bot token.
 
 ### 4.5 Self-improvement
 
@@ -411,7 +411,7 @@ Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and t
 | human_observability | Console `StatusSnapshot` and `GraphRunSnapshot`, Thin Client outcomes, Discord `AlertEvent`. `HumanActionRequest` and `HumanActionResponse` record apply, reject, undo and console actions, distinguishing received, applied and unknown |
 
 - **ExOps.** The Thin Client, console and CLI share one admission path. The backend binds loopback only, automatically checks Host and Origin, accepts JSON-only mutations, grants no cross-origin access and needs no login, account or token. GETs are observational: they never trigger Work, persist decisions, send notices or reconcile outcomes.
-- **Discord.** KnowledgeOS has its own bot identity. The host-owned `kos-ops` profile holds the token. KnowledgeOS owns actionable-only notice content, routing and outcomes (C8 review digests and conflict/unknown-effect alerts; C12 daily reminders). A message, reaction or link visit never approves anything.
+- **Discord.** Use the Host/Owner split in §3.4 and the export and delivery fences defined by C8.
 - **Retention.** Follow the Core retention policy for detailed history, unprocessed requests and deduplication windows. Keep unresolved outcomes until resolved.
 
 ## 8. Engineering constraints

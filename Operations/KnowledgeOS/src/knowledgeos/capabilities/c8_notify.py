@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import threading
 from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
-from operationkit.canonical import canonical, digest
+from operationkit.canonical import digest
 
 from ..capabilities import Registry, WorkDraft
+from ..notice import NoticeEvidence
 from ..policy import approved, effective
 from ..util import iso
 from .c5_stewardship import attention, check, lifecycle_targets
@@ -34,29 +34,34 @@ def console_link(owner, section: str) -> str:
     return owner.config.endpoint + "/#" + section
 
 
-def _shareable(owner, paths):
-    """Recheck current policy at the last disclosure boundary, not the cached title."""
+def _shareable(owner, paths, evidence, *, require_all=False):
+    """Collect titles with exact approved bytes, including proposal/report sources."""
     result = []
     for path in paths:
         note = owner.vault.read(path)
         if note is None or not approved(effective(note)):
             continue
+        sources = []
         if note.type in ("proposal", "report"):
-            sources = list(note.list_value("inputs"))
+            links = list(note.list_value("inputs"))
             target = note.data.get("target_path")
             if target:
-                sources.append(f"[[{target.removesuffix('.md')}]]")
-            safe = True
-            for link in sources:
-                destination = owner.vault.resolve_link(link.removeprefix("[[").removesuffix("]]"))
+                links.append(f"[[{target.removesuffix('.md')}]]")
+            for link in links:
+                name = link.removeprefix("[[").removesuffix("]]")
+                destination = owner.vault.resolve_link(name)
                 source = owner.vault.read(destination) if destination else None
                 if source is None or not approved(effective(source)):
-                    safe = False
                     break
-            if not safe:
+                sources.append((name, source))
+            if len(sources) != len(links):
                 continue
-        result.append((note.title, obsidian_link(owner, path)))
-    return result
+        result.append((note, sources))
+    if require_all and len(result) != len(paths):
+        return []
+    for note, sources in result:
+        evidence.include(note, sources)
+    return [(note.title, obsidian_link(owner, note.path)) for note, _ in result]
 
 
 def alert_scan(owner, *, guard=None) -> None:
@@ -75,10 +80,9 @@ def alert_scan(owner, *, guard=None) -> None:
             key = digest(item["item_id"])
             if owner.store.get("alerts", key):
                 continue
-            notes = _shareable(owner, item["paths"])
-            if item["paths"] and (
-                not notes or (item["kind"] == "unknown" and len(notes) != len(item["paths"]))
-            ):
+            evidence = NoticeEvidence(owner)
+            notes = _shareable(owner, item["paths"], evidence, require_all=item["kind"] == "unknown")
+            if item["paths"] and not notes:
                 continue
             titles = ", ".join(title for title, _ in notes)
             subject = titles or item["title"]
@@ -91,25 +95,28 @@ def alert_scan(owner, *, guard=None) -> None:
                 guard()
             owner.store.put("alerts", key, {"item_id": item["item_id"], "at": iso(owner.clock.now())})
             try:
-                if guard is not None:
-                    guard()
+                notice = owner.post_notice("alert", title, links, item_id=item["item_id"],
+                                           evidence=evidence, guard=guard)
             except BaseException:
-                # No delivery was attempted; a later scan may still send this alert.
-                (owner.store.root / "alerts" / f"{key}.json").unlink(missing_ok=True)
+                if not any(n.get("item_id") == item["item_id"] for n in owner.store.list("notices")):
+                    # No durable intent was created; a later scan may still send this alert.
+                    (owner.store.root / "alerts" / f"{key}.json").unlink(missing_ok=True)
                 raise
-            owner.post_notice("alert", title, links, item_id=item["item_id"])
+            if notice is None:
+                (owner.store.root / "alerts" / f"{key}.json").unlink(missing_ok=True)
 
 
 def send_digest(owner, request_id: str, *, guard=None) -> dict:
     with owner.store.lock("C8.digest"):
-        existing = next((n for n in owner.notices() if n.get("item_id") == f"digest/{request_id}"), None)
+        existing = next((n for n in owner.store.list("notices") if n.get("item_id") == f"digest/{request_id}"), None)
         if existing:
             return {"notice_id": existing["notice_id"], "counts": existing.get("counts", {})}
         alert_scan(owner, guard=guard)
         previous = owner.store.get("digest", "cursor") or {"at": None}
         paths = {"proposals": [], "stale_proposals": [], "reports": [],
                  "inbox_older_3_days": [], "revisit": []}
-        now = owner.clock.now()
+        evidence = NoticeEvidence(owner)
+        now = evidence.observed_at
         for path, doc in owner.index.refresh().items():
             if doc.policy == "deny" or owner.vault.system(path):
                 continue
@@ -144,7 +151,7 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
                   "inbox_older_3_days": "3일 넘은 포착", "revisit": "다시 볼 노트"}
         counts, lines, links = {}, [], []
         for section, candidates in paths.items():
-            shared = _shareable(owner, candidates)
+            shared = _shareable(owner, candidates, evidence)
             counts[section] = len(shared)
             if shared:
                 lines.append(f"{labels[section]}: {len(shared)} — " + ", ".join(title for title, _ in shared))
@@ -159,10 +166,8 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
         for item in items:
             if item["kind"] not in ("conflict", "duplicate_id", "invalid_yaml", "unknown"):
                 continue
-            shared = _shareable(owner, item["paths"])
-            if item["paths"] and (
-                not shared or (item["kind"] == "unknown" and len(shared) != len(item["paths"]))
-            ):
+            shared = _shareable(owner, item["paths"], evidence, require_all=item["kind"] == "unknown")
+            if item["paths"] and not shared:
                 continue
             if item["kind"] == "unknown":
                 unknown_groups[(item["unknown_kind"], item["unknown_label"])] += 1
@@ -185,10 +190,12 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
             if failed_jobs:
                 lines.append("자동 작업 점검 필요: " + ", ".join(failed_jobs))
             links.append(console_link(owner, "attention"))
-            if guard is not None:
-                guard()
             notice = owner.post_notice("digest", "KnowledgeOS 검토 요약", list(dict.fromkeys(links)),
-                                       item_id=f"digest/{request_id}", lines=lines, counts=counts)
+                                       item_id=f"digest/{request_id}", lines=lines, counts=counts,
+                                       evidence=evidence, guard=guard)
+            if notice is None or notice.get("receipt", {}).get("reason") == "export_changed":
+                # Do not report stale counts or advance the cursor on a stale scan.
+                return {"notice_id": notice["notice_id"] if notice else None, "counts": {}}
             notice_id = notice["notice_id"]
         if guard is not None:
             guard()
@@ -197,24 +204,9 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
 
 
 def start(owner) -> None:
-    command = owner.setting("C8", "notifier_command", [])
-    if owner.notifier is None and command:
-        if not isinstance(command, list) or any(not isinstance(arg, str) or not arg for arg in command):
-            raise ValueError("C8.notifier_command must be an argv list")
-
-        def deliver(notice):
-            try:
-                result = subprocess.run(command, input=canonical(notice), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        timeout=owner.setting("C8", "notifier_timeout_seconds", 10), check=False)
-            except (OSError, subprocess.TimeoutExpired):
-                return "unknown"
-            return "delivered" if result.returncode == 0 else "not_delivered" if result.returncode == 3 else "unknown"
-
-        owner.notifier = deliver
-    for notice in owner.notices():
+    for notice in owner.store.list("notices"):
         if notice["delivery"] in ("pending", "delivering"):
-            owner.store.update("notices", notice["notice_id"], lambda n: n.update(delivery="unknown"))
-            owner.add_unknown("notice", {"notice_id": notice["notice_id"]})
+            owner.settle_notice(notice["notice_id"], {"outcome": "unknown", "reason": "interrupted"})
     stop = threading.Event()
     wake = threading.Event()
 
