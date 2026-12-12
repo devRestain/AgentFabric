@@ -1,12 +1,10 @@
-"""Host provisioning for shared Temporal, scoped Hermes, and Discord notify transport. No service is started by installation."""
+"""Provision shared Temporal and Discord notify transport without starting services."""
 from __future__ import annotations
 
 import argparse
-import ctypes
 import hashlib
 import json
 import os
-import platform
 import secrets
 import shlex
 import shutil
@@ -16,27 +14,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-from hermes_env import hermes_environment
-
-HERMES_COMMIT = "bf0203a794a07aac3ff764972ab9087baa4e4f4e"
-HERMES_REPOSITORY = "https://github.com/NousResearch/hermes-agent.git"
 ASSETS = Path(__file__).absolute().parent
 REPO_ROOT = ASSETS.parent
 MARKER = ".host-provision.json"
 OWNER = "AgentFabric Host provisioning"
-COMPONENTS = ("temporal", "hermes", "notify")
 RUNTIME_DIRECTORIES = {
     "temporal": "Runtimes/Temporal-runtime",
-    "hermes": "Runtimes/Hermes-runtime",
     "notify": "Runtimes/Notify-runtime",
 }
 STATE_DIRECTORIES = {
     "temporal": "States/System/Temporal",
-    "hermes": "States/System/Hermes",
     "notify": "States/System/Notify",
 }
-TEMPORAL_FILES = ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", "service.py")
-NOTIFY_FILES = ("notify.py",)
+RECIPE_FILES = {
+    "temporal": ("compose.yaml", "setup-postgres.sh", "dynamicconfig.yaml", "service.py"),
+    "notify": ("notify.py",),
+}
 
 
 def state_directory(component, target):
@@ -90,42 +83,12 @@ def create_file(path, content, mode=0o600):
         os.unlink(temporary)
 
 
-def run(command, **kwargs):
-    subprocess.run([str(argument) for argument in command], check=True, **kwargs)
+def run(command):
+    subprocess.run(command, check=True)
 
 
-def git_output(source, *args, env=None):
-    return subprocess.check_output(["git", "-C", str(source), *args], text=True, env=env).strip()
-
-
-def generated_files(component, target):
-    if component == "temporal":
-        return {name: (ASSETS / "temporal" / name).read_bytes() for name in TEMPORAL_FILES}
-    if component == "notify":
-        return {name: (ASSETS / "notify" / name).read_bytes() for name in NOTIFY_FILES}
-    # Resolve the wrapper relative to itself, not the caller's cwd; paths may contain spaces.
-    wrapper = """#!/bin/sh
-set -eu
-runtime=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-exec python3 -B "$runtime/launch.py" "$@"
-"""
-    launcher = """import os
-from pathlib import Path
-import sys
-from hermes_env import hermes_environment
-root = Path(__file__).absolute().parent
-os.execve(str(root / 'hermes-agent/.hermes/bin/hermes'),
-          [str(root / 'hermes-agent/.hermes/bin/hermes'), *sys.argv[1:]],
-          hermes_environment(root))
-"""
-    files = {"hermes_env.py": (ASSETS / "hermes_env.py").read_bytes(), "launch.py": launcher.encode(),
-             "bin/hermes": wrapper.encode()}
-    # Upstream PM can auto-repair Linux libatomic through host package managers.
-    # Preflight diagnoses missing libraries; these subprocess-local guards forbid repair.
-    refusal = b"#!/bin/sh\nprintf '%s\\n' 'System package installation is disabled in this scoped Hermes runtime; preinstall prerequisites explicitly.' >&2\nexit 2\n"
-    for command in ("sudo", "apt-get", "dnf", "yum", "zypper", "pacman", "apk", "brew"):
-        files["no-system-packages/" + command] = refusal
-    return files
+def generated_files(component):
+    return {name: (ASSETS / component / name).read_bytes() for name in RECIPE_FILES[component]}
 
 
 def receipt(component, root, files):
@@ -172,88 +135,27 @@ def preflight(component, target, identity, files):
         safe_path(bots)
         if bots.exists() and stat.S_IMODE(bots.stat().st_mode) != 0o700:
             fail(f"Notify bots directory must be private (chmod 700): {bots}")
-    else:
-        for name in ("hermes-agent", "tools", "cache", "bootstrap-python"):
-            safe_path(target / name)
-        safe_path(state / "private-home")
-        safe_path(state / "config.yaml", directory=False)
-        source = target / "hermes-agent"
-        if source.exists() and any(source.iterdir()):
-            safe_path(source / ".git")
-            if not (source / ".git").is_dir():
-                fail(f"Unrecognized interrupted checkout: {source}")
-            env = hermes_environment(target)
-            remotes = git_output(source, "remote", env=env).splitlines()
-            if remotes and (remotes != ["origin"] or git_output(source, "remote", "get-url", "origin", env=env) != HERMES_REPOSITORY):
-                fail("Existing Hermes repository origin differs")
-            head = subprocess.run(["git", "-C", str(source), "rev-parse", "--verify", "HEAD"],
-                                  env=env, text=True, capture_output=True)
-            if head.returncode == 0:
-                if not remotes or head.stdout.strip() != HERMES_COMMIT:
-                    fail("Existing Hermes checkout is not the pinned repository/commit")
-                if git_output(source, "status", "--porcelain", "--untracked-files=no", env=env):
-                    fail("Existing Hermes tracked source changed; no reset or overwrite is performed")
 
 
-def prerequisites(components):
-    for component in components:
-        if component == "notify":
-            continue
-        required = ("docker",) if component == "temporal" else ("git", "tar")
-        for executable in required:
-            if not shutil.which(executable):
-                fail(f"Preinstall {executable}; host provisioning never installs host prerequisites")
-        if component == "temporal":
-            run(["docker", "compose", "version"])
-            run(["docker", "info", "--format", "{{.OSType}}"])
-        else:
-            if platform.system() not in ("Darwin", "Linux") or platform.machine() not in ("arm64", "aarch64", "x86_64", "AMD64"):
-                fail("Hermes provisioning supports macOS and glibc Linux on arm64/x86_64 only")
-            if platform.system() == "Linux":
-                if platform.libc_ver()[0] != "glibc":
-                    fail("Hermes provisioning requires glibc Linux (musl/native Windows are not supported)")
-                for library in ("libatomic.so.1", "libstdc++.so.6", "libgcc_s.so.1"):
-                    try:
-                        ctypes.CDLL(library)
-                    except OSError:
-                        fail(f"Preinstall native dependency {library}; no system package installation is allowed")
-
-
-def install_hermes(target):
-    env = hermes_environment(target)
-    for directory in (target / "tools", target / "cache", state_directory("hermes", target) / "private-home"):
-        directory.mkdir(mode=0o700, exist_ok=True)
-    source = target / "hermes-agent"
-    if not (source / ".git").exists():
-        # Init/fetch leaves a recognizable repository when the transfer is interrupted.
-        run(["git", "init", source], env=env)
-    if not git_output(source, "remote", env=env):
-        run(["git", "-C", source, "remote", "add", "origin", HERMES_REPOSITORY], env=env)
-    head = subprocess.run(["git", "-C", str(source), "rev-parse", "--verify", "HEAD"],
-                          env=env, capture_output=True, text=True)
-    if head.returncode:
-        run(["git", "-C", source, "fetch", "--depth", "1", "origin", HERMES_COMMIT], env=env)
-        run(["git", "-C", source, "checkout", "--detach", HERMES_COMMIT], env=env)
-    # Upstream PM bootstraps its independently locked runtime from a host interpreter,
-    # verifies tool artifacts and owns the all-extra application generation.
-    run([sys.executable, "-B", "-m", "pm.cli", "install", "--without", "agent-browser", "--without", "cua-driver"], cwd=source, env=env)
-    run([sys.executable, "-I", "-B", "-X", "utf8", "hermes_cli/source_completion.py", "--source", source], cwd=source, env=env)
-    if not (source / ".hermes/bin/hermes").is_file():
-        fail("Upstream completion did not publish the checkout-local Hermes launcher")
+def temporal_prerequisites():
+    if not shutil.which("docker"):
+        fail("Preinstall docker; host provisioning never installs host prerequisites")
+    run(["docker", "compose", "version"])
+    run(["docker", "info", "--format", "{{.OSType}}"])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--component", choices=("all", *COMPONENTS), default="all")
+    parser.add_argument("--component", choices=("all", *RUNTIME_DIRECTORIES), default="all")
     parser.add_argument("--prepare", action="store_true", help="Materialize private recipes only; no Docker/network/install")
     parser.add_argument("--plan", action="store_true", help="Read-only preflight and readable plan; no dependencies needed")
     args = parser.parse_args()
     root = validate_repo_root(REPO_ROOT)
-    components = COMPONENTS if args.component == "all" else (args.component,)
+    components = RUNTIME_DIRECTORIES if args.component == "all" else (args.component,)
     selected = []
     for component in components:
         target = root / RUNTIME_DIRECTORIES[component]
-        files = generated_files(component, target)
+        files = generated_files(component)
         identity = receipt(component, root, files)
         preflight(component, target, identity, files)
         selected.append((component, target, files, identity))
@@ -261,9 +163,9 @@ def main():
         print(f"{component}: {target}; {'already installed' if (target / '.installed').exists() else 'prepare' if args.prepare else 'install'}; no automatic startup")
     if args.plan:
         return
-    pending = [component for component, target, _, _ in selected if not (target / ".installed").exists()]
-    if not args.prepare:
-        prerequisites(pending)
+    if not args.prepare and any(component == "temporal" and not (target / ".installed").exists()
+                                for component, target, _, _ in selected):
+        temporal_prerequisites()
     os.umask(0o077)
     for component, target, files, identity in selected:
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -272,27 +174,20 @@ def main():
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
         create_file(state / MARKER, (json.dumps(identity, sort_keys=True) + "\n").encode())
         for name, data in files.items():
-            executable = name == "bin/hermes" or name.startswith("no-system-packages/")
             # Container UID 1000 must read these nonsecret individual bind mounts.
             public_bind_file = component == "temporal" and name in ("setup-postgres.sh", "dynamicconfig.yaml")
-            mode = 0o644 if public_bind_file else 0o700 if executable else 0o600
-            create_file(target / name, data, mode)
+            create_file(target / name, data, 0o644 if public_bind_file else 0o600)
         if component == "temporal":
             create_file(state / "credentials.json", (json.dumps({"password": secrets.token_hex(32)}) + "\n").encode())
             (state / "postgres").mkdir(mode=0o700, exist_ok=True)
             print("Temporal control: python3 " + shlex.quote(str(target / "service.py")) + " {start|stop|status}")
-        elif component == "notify":
+        else:
             (state / "bots").mkdir(mode=0o700, exist_ok=True)
             print("Notify CLI: python3 " + shlex.quote(str(target / "notify.py")) + " {send|thread|status}")
-        else:
-            create_file(state / "config.yaml", b"cli:\n  expose_on_path: false\n")
-            print("Hermes CLI: " + shlex.quote(str(target / "bin/hermes")))
         if args.prepare or (target / ".installed").exists():
             continue
         if component == "temporal":
             run([sys.executable, "-B", target / "service.py", "pull"])
-        elif component == "hermes":
-            install_hermes(target)
         # notify performs no network call and starts nothing; materialization completes install.
         create_file(target / ".installed", b"complete\n")
 

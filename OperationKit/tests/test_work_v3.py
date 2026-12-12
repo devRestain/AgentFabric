@@ -3,9 +3,7 @@ import unittest
 from itertools import product
 
 from operationkit.work import COMPILE_RULES_VERSION, RunBook, validate_graph_v3
-from test_work import EVIDENCE, Fixture, diamond, n_shape, parallel_repair, sequential
-
-ENGINE = "agentfabric.operation.temporal_langgraph"
+from test_work import ENGINE, EVIDENCE, Fixture, diamond, n_shape, parallel_repair, sequential
 
 
 def fixture(kinds, links, *, start="begin", handlers=None, **options):
@@ -18,13 +16,8 @@ def fixture(kinds, links, *, start="begin", handlers=None, **options):
     return f
 
 
-def v3_args(f):
-    f.graph.update(engine_id=ENGINE, engine_version=COMPILE_RULES_VERSION)
-    return f.args()
-
-
 def make_plan(f):
-    errors, plan = validate_graph_v3(*v3_args(f))
+    errors, plan = validate_graph_v3(*f.args())
     if errors:
         raise AssertionError(errors)
     return plan
@@ -67,13 +60,13 @@ class ValidationTests(unittest.TestCase):
                     f.definition["evaluator_independence"] = "executor"
                 make_plan(f)
                 f.definition["evaluator_executor_id"] = f.definition["manager_executor_id"]
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                self.assertEqual(validate_graph_v3(*f.args()), (
                     ["resolved definition requires an independent evaluator_executor_id"], None))
                 f.definition["evaluator_executor_id"] = "worker"
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                self.assertEqual(validate_graph_v3(*f.args()), (
                     [f"{node}: evaluator cannot execute a graph task" for node in ("impl0", "review0", "integrate")], None))
 
-    def test_role_independence_allows_shared_executor_in_v3_only(self):
+    def test_role_independence_allows_shared_executor(self):
         for target in ("team", "officer"):
             with self.subTest(target=target):
                 f = sequential()
@@ -88,9 +81,8 @@ class ValidationTests(unittest.TestCase):
                 f.definition["candidate_executors"][0]["executor_id"] = sol
                 f.assignments[0]["executor_id"] = sol
                 make_plan(f)
-                self.assertEqual(f.errors(), ["resolved definition requires an independent evaluator_executor_id"])
                 f.definition[f"{bound}_role"] = f.definition["evaluator_role"]
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                self.assertEqual(validate_graph_v3(*f.args()), (
                     ["resolved definition requires an independent evaluator_role"], None))
 
     def test_role_independence_forbids_evaluator_task_on_any_executor(self):
@@ -99,9 +91,8 @@ class ValidationTests(unittest.TestCase):
                 f = sequential()
                 f.definition.update(evaluator_independence="role", manager_role="manager",
                                     evaluator_role="builder", evaluator_executor_id=evaluator)
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                self.assertEqual(validate_graph_v3(*f.args()), (
                     ["build: evaluator role cannot execute a graph task"], None))
-                self.assertEqual(f.errors(), ["build: evaluator cannot execute a graph task"] if evaluator == "worker" else [])
 
     def test_role_independence_collects_missing_or_invalid_identifiers(self):
         for target in ("team", "officer"):
@@ -113,11 +104,11 @@ class ValidationTests(unittest.TestCase):
                 f.definition.update(evaluator_independence="role")
                 errors = [f"resolved definition requires {role_key} to be an identifier",
                           "resolved definition requires evaluator_role to be an identifier"]
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (errors, None))
+                self.assertEqual(validate_graph_v3(*f.args()), (errors, None))
                 f.definition.update({role_key: "Not a Core identifier", "evaluator_role": "a" * 97})
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (errors, None))
+                self.assertEqual(validate_graph_v3(*f.args()), (errors, None))
                 f.definition.update({role_key: "builder", "evaluator_role": "eval.officer", "evaluator_executor_id": None})
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                self.assertEqual(validate_graph_v3(*f.args()), (
                     ["resolved definition requires evaluator_executor_id to be an identifier"], None))
 
     def test_unknown_independence_mode_is_rejected(self):
@@ -125,7 +116,7 @@ class ValidationTests(unittest.TestCase):
         for mode in ("profile", None, []):
             with self.subTest(mode=mode):
                 f.definition["evaluator_independence"] = mode
-                self.assertEqual(validate_graph_v3(*v3_args(f)), (
+                self.assertEqual(validate_graph_v3(*f.args()), (
                     ["evaluator_independence must be executor or role"], None))
 
     def test_productforge_shapes(self):
@@ -188,7 +179,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_non_sp_and_invalid_records_have_exact_corrections(self):
         def error(f, *expected):
-            self.assertEqual(validate_graph_v3(*v3_args(f)), (list(expected), None))
+            self.assertEqual(validate_graph_v3(*f.args()), (list(expected), None))
 
         error(n_shape(), "begin: branches overlap before closing all-join join: c")
         f = diamond()
@@ -219,7 +210,6 @@ class ValidationTests(unittest.TestCase):
 
     def test_engine_version_and_digest_fences(self):
         f = sequential()
-        v3_args(f)
         f.graph["engine_version"] = "2.0.0"
         self.assertEqual(validate_graph_v3(*f.args()), (["work v3 engine_version must be 1.0.0"], None))
         f.graph.update(engine_id="agentfabric.core.deterministic_graph", engine_version=COMPILE_RULES_VERSION)
@@ -227,12 +217,28 @@ class ValidationTests(unittest.TestCase):
         errors, plan = validate_graph_v3(*f.args(), executing=False)
         self.assertEqual(errors, [])
         self.assertEqual(plan["engine_id"], f.graph["engine_id"])
-        args = v3_args(f)
+        f.graph["engine_id"] = ENGINE
+        args = f.args()
         f.graph["graph_digest"] = "wrong"
         self.assertEqual(validate_graph_v3(*args), (["GraphSpec graph_digest does not match its graph payload"], None))
 
 
 class BookTests(unittest.TestCase):
+    def test_exhausted_rejection_back_edge_takes_failure_route(self):
+        f = fixture(dict(begin="start", build="task", check="decision", recovery="terminal"),
+                    [("begin", "build", "success"), ("build", "check", "success"),
+                     ("check", "build", "rejected", 1), ("check", "recovery", "failure")])
+        book = RunBook(make_plan(f))
+        for node, outcome, target in (("begin", "success", "build"), ("build", "success", "check"),
+                                      ("check", "rejected", "build"), ("build", "success", "check"),
+                                      ("check", "rejected", "recovery")):
+            book.reserve(node, new_visit=True)
+            self.assertEqual(book.settle(node, outcome), [target])
+        record = book.to_record()
+        self.assertEqual(record["traversals"], {f.edges[2]["edge_id"]: 1})
+        self.assertEqual(record["failed_node_ids"], ["check"])
+        self.assertIsNone(record["failure_reason"])
+
     def test_reroute_eligibility_and_fencing(self):
         for officer in (False, True):
             with self.subTest(officer=officer):

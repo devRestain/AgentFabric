@@ -1,6 +1,6 @@
 ---
 name: operationkit-change
-description: Change the shared OperationKit library safely (stdlib except optional graphrun for Temporal and LangGraph) — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, hermes, notify, wiki, wiki_svg, wiki_assets, tests).
+description: Change the shared OperationKit library safely (stdlib except optional graphrun for Temporal and LangGraph) — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, work, notify, wiki, wiki_svg, wiki_assets, tests).
 ---
 
 # OperationKit Change
@@ -27,7 +27,6 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `exops` | authority to admit a request or execute another Owner's effect |
 | `sites` | directory listing, serving source trees, State or credentials |
 | `interops` | retries, receipt storage, Experience logic |
-| `hermes` | provider calls, account setup, installs, ACP processes/sessions |
 | `notify` | subprocess execution, network calls, bot tokens, delivery state or retries |
 | `wiki` | domain specification, wiki sources, ownership of Operation diagrams |
 | `wiki_svg` | system/feature/workflow diagrams of a specific Operation |
@@ -77,11 +76,11 @@ make -C OperationKit test PYTHON=python3.12
 The target runs `unittest` with `PYTHONDONTWRITEBYTECODE=1` and
 `PYTHONPATH=OperationKit/src`; it needs no Docker. `TESTS` defaults to `tests`
 (`discover -v -s tests`); a narrowed `TESTS` is for iteration only — finish with
-the full run. Test files: `test_arch_graph`, `test_boundary`, `test_core`, `test_exops`, `test_limits`, `test_work`,
-`test_hermes`, `test_interops`, `test_notify`, `test_sites`, `test_wiki`, `test_work_v3`.
+the full run.
 `graphrun` is not exercised by the default target or root `make check`;
 run `make -C OperationKit test-graphrun PYTHON=<consumer venv python>` for
-interpreter or compile-rule changes, using ProductForge's pinned environment.
+changes to `work` graph validation, compile rules, or the interpreter, using
+ProductForge's pinned environment.
 
 Changing an export, framing or validation boundary (public names, frame
 format/size limits, HMAC checks, Host/Origin or JSON checks, manifest path
@@ -97,9 +96,9 @@ root:
 
 | Consumer | Command | Notes |
 |---|---|---|
-| Sites (`build_sites.py`, `knowledgeos/_adapter.py`, `_diagrams.py`; any `wiki*` change) | `make -C Sites test` then `make -C Sites check` | host-only; `check` fails when generated output is stale — regenerate in the `Sites/_shared` unit (`make -C Sites build`), then follow `operation-wiki` |
-| KnowledgeOS (`operationkit.canonical`, `exops`, `sites`, `interops`, `hermes`) | `make -C Operations/KnowledgeOS test` | needs Docker and the `KnowledgeOS` dev image |
-| ProductForge (`operationkit.core`, `models`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
+| Sites (`build_sites.py`, `knowledgeos/_adapter.py`, `_diagrams.py`; any `wiki*` change) | `make -C Sites test` then `make -C Sites check` | host-only; verifies frozen publication. Do not regenerate frozen namespaces without explicit owner approval (`operation-wiki`). |
+| KnowledgeOS (`operationkit.canonical`, `exops`, `interops`, `models`, `notify`, `sites`, `work`, optional `graphrun`) | `make -C Operations/KnowledgeOS test` | needs Docker and the `KnowledgeOS` dev image |
+| ProductForge (`operationkit.canonical`, `core`, `limits`, `models`, `notify`, `usage`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
 | KnowledgeOS image | `make -C Operations/KnowledgeOS image-build` | the image copies `OperationKit` (`Dockerfile` `COPY OperationKit`) and `uv sync`s it from `pyproject.toml`; rebuild when OperationKit packaging or dependencies change, before `test`; runs `docker build` — only where Docker use is permitted |
 | Anything else | `make -s check` at the root | host-only aggregate (Core, Operations, OperationKit, Host, Sites); runs no Operation container suite |
 
