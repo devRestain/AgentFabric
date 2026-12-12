@@ -1,6 +1,7 @@
 # KnowledgeOS Owner 업데이트 실행 프롬프트
 
 이미 Owner가 설치된 **macOS 로컬 실행 머신**에서 사용하는 agent용 프롬프트다. 개발 서버에서 실행하거나, 최초 설치·State 마이그레이션을 대신하는 용도가 아니다.
+이전 Hermes 바인딩에서 Work 3으로 옮기는 운영 Mac은 [일회성 전환 프롬프트](owner-cutover-work3.md)를 사용한다.
 
 ## 재사용 방법
 
