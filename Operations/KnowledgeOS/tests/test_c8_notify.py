@@ -307,8 +307,9 @@ def test_unknown_ref_paths_privacy_applies_before_attention_digest_and_alert(mak
         assert attention[0]["paths"] == paths
         alerts = [notice for notice in sent if notice["kind"] == "alert"]
         assert len(alerts) == 1
-        assert len(alerts[0]["links"]) == len(paths)
-        assert all(link.startswith("obsidian://") for link in alerts[0]["links"])
+        console, *notes = alerts[0]["links"]
+        assert console == kos.owner.config.endpoint + "/#unknowns"
+        assert len(notes) == len(paths) and all(link.startswith("obsidian://") for link in notes)
         assert len([notice for notice in sent if notice["kind"] == "digest"]) == 1
     else:
         assert receipt["outcome"]["notice_id"] is None and sent == []
@@ -347,8 +348,8 @@ def test_digest_commit_resumed_after_timeout_cannot_send_notice_or_advance_curso
         assert release.wait(20), "test did not resume the timed-out digest commit"
         return result
 
-    def delayed_shareable(owner, paths):
-        result = original_shareable(owner, paths)
+    def delayed_shareable(owner, paths, *args, **kwargs):
+        result = original_shareable(owner, paths, *args, **kwargs)
         entered.set()
         assert release.wait(20), "test did not resume the timed-out digest scan"
         return result
@@ -528,11 +529,12 @@ def test_digest_pending_work_uses_console_link_without_disclosing_note(make_kos,
     assert len(sent) == 1
 
 
-def test_notifier_command_exit_codes(make_kos, vault):
+def test_legacy_custom_notifier_is_refused_without_running_it(make_kos, vault, tmp_path):
     vault.write("00_Inbox/Review me.md", conforming_note("capture", "unprocessed"))
-    for exit_code, expected in ((0, "delivered"), (3, "not_delivered"), (2, "unknown")):
-        kos = make_kos(settings={"C8": {"notifier_command": [sys.executable, "-c", f"import json,sys; n=json.load(sys.stdin); assert n['kind']=='digest'; sys.exit({exit_code})"]}})
-        receipt = digest(kos)
-        notice = next(n for n in kos.get("/api/notices")[1] if n["notice_id"] == receipt["outcome"]["notice_id"])
-        assert notice["delivery"] == expected
-        kos.close()
+    output = tmp_path / "dispatched"
+    kos = make_kos(settings={"C8": {"notifier_command": [sys.executable, "-c",
+        f"from pathlib import Path; Path({str(output)!r}).touch()"]}})
+    receipt = digest(kos)
+    notice = next(n for n in kos.get("/api/notices")[1] if n["notice_id"] == receipt["outcome"]["notice_id"])
+    assert notice["delivery"] == "not_delivered" and notice["receipt"]["reason"] == "legacy_config"
+    assert not output.exists()

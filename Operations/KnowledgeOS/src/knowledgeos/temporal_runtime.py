@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import threading
 import tomllib
+from asyncio import sleep
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from importlib import metadata
@@ -25,6 +26,7 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.langgraph import LangGraphPlugin
+from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import Worker
 
 from . import runtime_clock
@@ -39,6 +41,9 @@ from .temporal_workflow import ActionWorkflow, WorkWorkflow, topology
 _WINDOW = threading.local()
 WINDOW_MARGIN_SECONDS = 1.0
 SERVER_FENCE_SECONDS = 1.0
+SERVER_FENCE_ATTEMPTS = 2
+SERVER_FENCE_BACKOFF = 0.05
+TRANSIENT_FENCE_ERRORS = {RPCStatusCode.CANCELLED, RPCStatusCode.DEADLINE_EXCEEDED, RPCStatusCode.UNAVAILABLE}
 
 
 def awake_clock() -> float:
@@ -89,7 +94,7 @@ class TemporalRuntime:
                 "edges": [list(pair) for pair in sorted(registered.edges)
                           if pair[0] in registered.nodes and pair[1] in registered.nodes],
             }
-        libraries = ("temporalio", "temporalio-langgraph", "langgraph")
+        libraries = ("temporalio", "temporalio-langgraph", "langgraph", "langchain-core")
         source = hashlib.sha256()
         package = Path(__file__).resolve().parent
         for path in sorted(package.rglob("*.py")):
@@ -245,32 +250,55 @@ class TemporalRuntime:
             self._shutdown_task = asyncio.create_task(self.worker.shutdown())
         await self._shutdown_task
 
-    async def _activity_started(self, info) -> bool:
-        response = await self.client.workflow_service.describe_workflow_execution(
-            DescribeWorkflowExecutionRequest(
-                namespace=self.namespace,
-                execution=WorkflowExecution(workflow_id=info.workflow_id, run_id=info.workflow_run_id)),
-            timeout=timedelta(seconds=SERVER_FENCE_SECONDS))
-        return any(p.activity_id == info.activity_id and p.attempt == info.attempt
-                   and p.state == PendingActivityState.PENDING_ACTIVITY_STATE_STARTED
-                   for p in response.pending_activities)
+    async def _activity_started(self, info, deadline: float) -> bool:
+        request = DescribeWorkflowExecutionRequest(
+            namespace=self.namespace,
+            execution=WorkflowExecution(workflow_id=info.workflow_id, run_id=info.workflow_run_id))
+        for attempt in range(SERVER_FENCE_ATTEMPTS):
+            remaining = deadline - awake_clock()
+            if remaining <= 0:
+                raise TimeoutError("server fence read budget expired")
+            try:
+                response = await self.client.workflow_service.describe_workflow_execution(
+                    request, retry=False, timeout=timedelta(seconds=min(SERVER_FENCE_SECONDS, remaining)))
+            except RPCError as error:
+                if error.status == RPCStatusCode.NOT_FOUND:
+                    return False
+                if (error.status not in TRANSIENT_FENCE_ERRORS or attempt + 1 == SERVER_FENCE_ATTEMPTS
+                        or deadline - awake_clock() <= SERVER_FENCE_BACKOFF):
+                    raise
+                await sleep(SERVER_FENCE_BACKOFF)
+                continue
+            return any(p.activity_id == info.activity_id and p.attempt == info.attempt
+                       and p.state == PendingActivityState.PENDING_ACTIVITY_STATE_STARTED
+                       for p in response.pending_activities)
+
+    @staticmethod
+    def assert_activity_window() -> None:
+        """Recheck the local Activity window without another blocking server read."""
+        if activity.in_activity():
+            deadline = getattr(_WINDOW, "deadline", None)
+            if activity.is_cancelled() or (deadline is not None and awake_clock() >= deadline):
+                raise DispatchFenced("Activity dispatch window closed; stale effects/commits are fenced")
 
     def assert_activity_current(self) -> None:
         if not activity.in_activity():
             return
+        self.assert_activity_window()
         deadline = getattr(_WINDOW, "deadline", None)
-        if activity.is_cancelled() or (deadline is not None and awake_clock() >= deadline):
-            raise DispatchFenced("Activity dispatch window closed; stale effects/commits are fenced")
-        # Heartbeat-free Activities cannot learn server timeouts from is_cancelled(). A bounded
-        # server read fences server-ahead clock jumps too. There remains a check/write race;
-        # this is not an atomic lease on the Vault or index.
-        future = asyncio.run_coroutine_threadsafe(self._activity_started(activity.info()), self._loop)
+        # Only the read may retry. Heartbeat-free Activities cannot learn server timeouts from
+        # is_cancelled(). This is still a check/write boundary, not an atomic lease.
+        read_deadline = awake_clock() + SERVER_FENCE_SECONDS * SERVER_FENCE_ATTEMPTS + 0.25
+        if deadline is not None:
+            read_deadline = min(deadline, read_deadline)
+        future = asyncio.run_coroutine_threadsafe(self._activity_started(activity.info(), read_deadline), self._loop)
         try:
-            current = future.result(timeout=SERVER_FENCE_SECONDS + 0.25)
+            current = future.result(timeout=max(0, read_deadline - awake_clock()))
         except Exception as error:
             future.cancel()
             raise DispatchFenced("Activity server fence unavailable; no effect or commit admitted") from error
-        if not current or (deadline is not None and awake_clock() >= deadline):
+        self.assert_activity_window()
+        if not current:
             raise DispatchFenced("Activity is no longer STARTED on the server; stale effects/commits are fenced")
 
     def prepare_shutdown(self) -> None:

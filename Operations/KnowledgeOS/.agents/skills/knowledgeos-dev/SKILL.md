@@ -23,7 +23,7 @@ itself into the test container.
 |---|---|---|
 | `make image-build` | Builds `agentfabric-knowledgeos-dev:py3.12.8-uv0.8.14` (override `KNOWLEDGEOS_DEV_IMAGE`) from a tar of `Dockerfile`, `pyproject.toml`, `uv.lock` and `OperationKit/` | Run on a new machine and after any of those change. Needs Docker and network (base images; Temporal CLI 1.5.1 archive, checksum-verified). The image tag is machine-wide: a build from one worktree replaces the image every worktree uses. |
 | `make image-id` | Prints the image ID | For evidence. |
-| `make test [TESTS="…"]` | `python -m pytest -n auto` in the container | `TESTS` is space-separated node IDs or paths relative to `Operations/KnowledgeOS/` (`TESTS="tests/test_c2_standardize.py tests/test_c3_search.py::test_SRC_1_…"`); empty runs all of `tests/`. Container: no network, read-only root and read-only mounts of `Operations/KnowledgeOS`, `OperationKit`, `Core`; all capabilities dropped; `/tmp` tmpfs; `Vaults/KnowledgeHub/99_System` mounted read-only as `KNOWLEDGEOS_VAULT_SYSTEM` only when that directory exists. Tests cannot write into the source tree. Without that Vault directory `tests/test_mobile_capture.py` skips, so a green run then leaves the Vault `CaptureNote.js` contract unchecked: say so. |
+| `make test [TESTS="…"]` | `python -m pytest -n auto` in the container | `TESTS` is space-separated node IDs or paths relative to `Operations/KnowledgeOS/` (`TESTS="tests/test_c2_standardize.py tests/test_c3_search.py::test_SRC_1_…"`); empty runs all of `tests/`. Container: no network, read-only root and read-only mounts of `Operations/KnowledgeOS`, `OperationKit`, `Core` and the `Host/notify` recipe; all capabilities dropped; `/tmp` tmpfs; `Vaults/KnowledgeHub/99_System` mounted read-only as `KNOWLEDGEOS_VAULT_SYSTEM` only when that directory exists. Tests cannot write into the source tree. Without that Vault directory `tests/test_mobile_capture.py` skips, so a green run then leaves the Vault `CaptureNote.js` contract unchecked: say so. |
 | `make trace-check` | Runs `scripts/trace_check.py` in the container | Fails unless every acceptance ID (a `- **ID** ` line in `docs/CAPABILITIES.md`) has exactly one `docs/CAPABILITY_TRACE.md` row and no row lacks an acceptance example or says unimplemented/todo/tbd; each row must name an existing implementation `file::symbol` (`src/knowledgeos/**.py`, `thin-client/**`, `frontend/**`) and at least one existing top-level pytest function `tests/<file>.py::<function>`. Prints the counts, then all node IDs on the last line. |
 | `make lock` | `uv lock` with uv 0.8.14 in `ghcr.io/astral-sh/uv:0.8.14-python3.12-bookworm-slim`; mounts the Operation writable and `OperationKit` read-only | Rewrites `uv.lock`; needs network. Follow with `make image-build` and `make test`. |
 | `make state-check` | `python3 Core/tools/project_state.py PROJECT_STATE.md` on the host | No Docker. |
@@ -40,7 +40,10 @@ and uv images, the Makefile image tag and `lock` image, and `requires-python`
 in `pyproject.toml`. A pin change edits all of them together, then `make lock`,
 `make image-build`, `make test`. Dependency changes go in `pyproject.toml`,
 then `make lock`; the live Runtime follows the lock only through an
-owner-authorized `knowledgeos-owner` step. `ruff` is configured in
+owner-authorized `knowledgeos-owner` step. For SDK changes, run the existing
+replay/compatibility tests and state their limits: inspecting new disposable
+histories and replaying requests is not evidence of replaying old production
+Temporal histories or safely switching runtime bindings. `ruff` is configured in
 `pyproject.toml` and installed in the dev image, but no make target runs it.
 
 ## Slice procedure
@@ -96,8 +99,9 @@ Before a substantive change in `Ontology/` (`TERMS.md`, `RELATIONS.md`,
 
 ## Real-environment smokes
 
-The suite scripts model roles and uses fake Hermes, `launchctl` and transport
-fixtures (`docs/CAPABILITY_TRACE.md`). Real Hermes, Ollama, model routes,
+The suite scripts model roles and uses fake Hermes, `launchctl` and Host Notify
+send fixtures; the default Host path test runs real offline `status` in a disposable
+layout (`docs/CAPABILITY_TRACE.md`). Real Hermes, Ollama, model routes,
 Discord and Obsidian composition is proved only by a small smoke the owner asks
 for, against a disposable `owner.json` (its own `vault`, `state`, `runtime`
 under scratch space and a free `port`; never the live State or port 8765).

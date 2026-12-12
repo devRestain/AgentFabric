@@ -19,6 +19,7 @@ RUN_TEST_CONTAINER = docker run --rm --network none --read-only --cap-drop ALL \
 	--mount "type=bind,src=$(REPO_ROOT)/Operations/KnowledgeOS,dst=/workspace/Operations/KnowledgeOS,readonly" \
 	--mount "type=bind,src=$(REPO_ROOT)/OperationKit,dst=/workspace/OperationKit,readonly" \
 	--mount "type=bind,src=$(REPO_ROOT)/Core,dst=/workspace/Core,readonly" \
+	--mount "type=bind,src=$(REPO_ROOT)/Host/notify,dst=/workspace/Host/notify,readonly" \
 	$(VAULT_SYSTEM_ARGS) \
 	--workdir /workspace/Operations/KnowledgeOS "$(KNOWLEDGEOS_DEV_IMAGE)"
 
