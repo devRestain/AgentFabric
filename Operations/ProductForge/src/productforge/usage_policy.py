@@ -70,7 +70,7 @@ def _observe(provider: str, *, auth_path: Path | None, now: datetime, runner, op
 def _assess(executors: _Executors, *, auth_path: Path | None = None, now: datetime | None = None,
             runner=None, opener=None, configured: registry.Registry | None = None) -> dict[str, limits.Decision]:
     if configured is None:
-        configured = registry.load_registry()
+        configured = registry.load_definitions()
     refs = executors if isinstance(executors, Mapping) else {ref: ref for ref in executors}
     providers = {key: _provider(ref, configured) for key, ref in refs.items()}
     observed_at = datetime.now(UTC) if now is None else now

@@ -129,6 +129,9 @@ def test_admit_and_verify_pinned_record(example):
     assert snapshot["model_guide_digest"].startswith("sha256:")
     assert resolution["team"] == snapshot
     assert resolution["team_digest"] == team_digest == core.core_digest(snapshot)
+    assert resolution["role_bindings"] == {"version": 1, "roles": {role: list(refs) for role, refs in reg.bindings.roles.items()}}
+    assert resolution["role_bindings_digest"] == reg.bindings.digest
+    assert resolution["definition"]["role_bindings"]["build_manager"] == ["pi:gpt-6.2-sol:high"]
     for ref, pin in zip(spec["input_references"], e.draft["input_references"], strict=True):
         assert ref["content_digest"] == core.core_digest(pin)
         assert ref["size_bytes"] == len(canonical(pin))
@@ -152,6 +155,7 @@ def test_team_snapshot_changes_with_team_role_or_guide(example):
     _, role_changed = admission.team_snapshot(reg)
     guide = example.op / "config/model-guide.md"
     guide.write_bytes(guide.read_bytes() + b"\nAnother note.\n")
+    reg = registry.load_registry(op_root=example.op)
     _, guide_changed = admission.team_snapshot(reg)
     reg.teams["build"]["max_parallel_branches"] = 1
     _, cap_changed = admission.team_snapshot(reg)

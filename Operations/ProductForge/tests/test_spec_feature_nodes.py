@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -406,6 +407,23 @@ async def test_find_fix_enforces_the_issue_cap_in_code_and_flags_edits_without_i
 
 def review_result(verdict: str = "pass", findings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {"summary": HEAD_SUMMARY, "verdict": verdict, "findings": findings or [], "needs_human": False, "questions": []}
+
+
+@pytest.mark.asyncio
+async def test_feature_review_launch_uses_the_admitted_executor(tmp_path, fake_hc_cls):
+    repo = make_repo(tmp_path)
+    root = tmp_path / "root"
+    op = root / "Operations/ProductForge"
+    for name in ("config", "souls", "worker-skills"):
+        shutil.copytree(ex.operation_root() / name, op / name)
+    (op / ex.BINDINGS_FILE).unlink()
+    state = make_state(repo)
+    state["role_bindings"] = {"spec_issue_review": ["claude:sonnet-5.5:xhigh", "claude:sonnet-5.5:high"]}
+    hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
+                     on_send=writer(root, state, "feature_review", 1, review_result(), None))
+    out = await nodes.run_feature_review(state, hc=hc, root=root)
+    assert out["verdict"] == "pass"
+    assert hc.prepared[0].executor == "claude:sonnet-5.5:xhigh"
 
 
 @pytest.mark.asyncio

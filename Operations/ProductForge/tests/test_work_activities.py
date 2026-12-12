@@ -114,6 +114,28 @@ async def test_compose_activity_offline(compose_fixture, fake_hc_cls, monkeypatc
     assert len(hc.launched) == 1
 
 
+@pytest.mark.asyncio
+async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture, fake_hc_cls):
+    example, params, valid = compose_fixture
+    before, after = registry.rebind_roles(example.op, {"build_manager": ["pi:gpt-6.2-sol:xhigh"]})
+    assert after.digest != before.digest
+    new_id = admit(example, f"pf.{PROJECT}.b2")["work_id"]
+    newer = await work_activities.run_load_admission(work_activities.WorkRunInput(new_id, 1), root=example.root)
+    assert newer["definition"]["manager_executor_id"] == "pi.gpt-6-2-sol.xhigh"
+    assert admission.show(new_id, root=example.root)["receipt"]["resolution"]["role_bindings_digest"] == after.digest
+
+    # Running the first Work does not depend on a readable live bindings file.
+    (example.op / "config/role-bindings.json").unlink()
+    (example.op / "config/model-guide.md").unlink()
+    loaded = await work_activities.run_load_admission(work_activities.WorkRunInput(WORK_ID, 1), root=example.root)
+    assert loaded["definition"]["manager_executor_id"] == "pi.gpt-6-2-sol.high"
+    directory = build_method.segment_dir(WORK_ID, 1, 1, example.root)
+    hc = fake_pane(fake_hc_cls, directory, [valid])
+    result = await work_activities.run_compose_graph(params, root=example.root, hc=hc)
+    assert result["outcome"] == "composed"
+    assert hc.prepared[0].executor == "pi:gpt-6.2-sol:high"
+
+
 @pytest.mark.parametrize("state,action", [(None, "wait"), ("running", "wait"), ("completed", "ready"),
                                           ("failed", "return_to_director"), ("blocked", "return_to_director"),
                                           ("cancelled", "return_to_director"), ("unknown", "return_to_director")])

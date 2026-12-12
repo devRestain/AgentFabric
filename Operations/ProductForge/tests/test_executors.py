@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 
 import pytest
+from operationkit import models
 
 from productforge import executors as ex
 from productforge.config import operation_root
@@ -194,8 +196,11 @@ def test_new_model_and_harness_are_config_only(tmp_path: Path) -> None:
         "argv": ["newcli", "--model", "{model}", "--reasoning", "{effort}", "--system", "{brief}"],
         "models": {"nova": "nova-2"}, "efforts": ["high"],
     }
-    raw["roles"]["build_implement"]["executors"] = ["pi:gpt-6.3-sol:high", "newcli:nova:high"]
     _write(op, raw)
+    path = op / ex.BINDINGS_FILE
+    bindings = json.loads(path.read_text())
+    bindings["roles"]["build_implement"] = ["pi:gpt-6.3-sol:high", "newcli:nova:high"]
+    path.write_text(json.dumps(bindings))
     reg = ex.load_registry(op_root=op)
     assert ex.resolve("build_implement", registry=reg, root=tmp_path).argv[-3:] == (
         "openai-codex/gpt-6.3-sol", "--thinking", "high")
@@ -204,11 +209,7 @@ def test_new_model_and_harness_are_config_only(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("mutate,message", [
-    (lambda r: r["roles"]["build_implement"].update(executors=["antigravity:neon"]), "is not <harness>"),
-    (lambda r: r["roles"]["build_implement"].update(executors=["nocli:neon:high"]), "unknown harness"),
-    (lambda r: r["roles"]["build_implement"].update(executors=["antigravity:argon:high"]), "no model alias"),
-    (lambda r: r["roles"]["build_implement"].update(executors=["antigravity:neon:max"]), "no effort"),
-    (lambda r: r["roles"]["build_review"]["executors"].append("claude:sonnet-5.5:high"), "duplicate executor"),
+    (lambda r: r["roles"]["build_implement"].update(executors=["antigravity:neon:high"]), "belong in config/role-bindings.json"),
     (lambda r: r["roles"]["build_implement"].update(souls="souls/worker.md"), "list of paths"),
     (lambda r: r["roles"]["build_implement"].update(souls=["souls/missing.md"]), "missing souls/missing.md"),
     (lambda r: r["roles"]["build_implement"].update(souls=["../AGENTS.md"]), "Operation-relative path"),
@@ -237,6 +238,63 @@ def test_invalid_registries_are_refused(tmp_path: Path, mutate, message: str) ->
     _write(op, raw)
     with pytest.raises(ex.RegistryError, match=message):
         ex.load_registry(op_root=op)
+
+
+@pytest.mark.parametrize("refs,message", [
+    (["antigravity:neon"], "invalid executor key"),
+    (["nocli:neon:high"], "not admitted"),
+    (["antigravity:argon:high"], "not admitted"),
+    (["antigravity:neon:max"], "not admitted"),
+    (["claude:sonnet-5.5:high"] * 2, "duplicate executor"),
+])
+def test_invalid_model_bindings_are_refused(tmp_path, refs, message):
+    op, _ = _copy_registry(tmp_path)
+    path = op / ex.BINDINGS_FILE
+    bindings = json.loads(path.read_text())
+    bindings["roles"]["build_implement"] = refs
+    path.write_text(json.dumps(bindings))
+    with pytest.raises(ex.RegistryError, match=message):
+        ex.load_registry(op_root=op)
+
+
+def test_cli_bindings_check_and_atomic_multi_role_set(tmp_path, monkeypatch, capsys):
+    op, raw = _copy_registry(tmp_path)
+    monkeypatch.setattr(ex, "operation_root", lambda: op)
+    path = op / ex.BINDINGS_FILE
+    before = models.load_bindings(path)
+    assert ex.main(["bindings", "check"]) == 0
+    assert capsys.readouterr().out.strip() == before.digest
+
+    del raw["harnesses"]["claude"]["models"]["opus-5.5"]
+    raw["harnesses"]["claude"]["models"]["new-opus"] = "new-opus"
+    _write(op, raw)
+    ref = "claude:new-opus:high"
+    assert ex.main(["bindings", "set", "build_eval", ref]) == 1
+    assert "not admitted" in capsys.readouterr().err
+    assert models.load_bindings(path) == before
+    assert ex.main(["bindings", "set", "build_eval", ref, "--and", "spec_macro_review", ref]) == 0
+    after = models.load_bindings(path)
+    assert capsys.readouterr().out.strip() == f"{before.digest} -> {after.digest}"
+    assert after.roles == {**before.roles, "build_eval": (ref,), "spec_macro_review": (ref,)}
+    assert ex.main(["bindings", "check"]) == 0
+
+
+@pytest.mark.parametrize("args,message", [
+    (["build_manager", "pi:gpt-6.2-sol:high", "pi:gpt-6.2-sol:xhigh"], "exactly one executor"),
+    (["spec_macro_review", "claude:opus-5.5:high", "claude:opus-5.5:xhigh"], "exactly one executor"),
+    (["build_eval", "pi:gpt-6.2-sol:high"], "evaluator executors must be disjoint"),
+    (["spec_macro_review", "pi:gpt-6.2-sol:high"], "disjoint.*internal roles"),
+    (["build_review", "claude:opus-5.5:xhigh"], "not profiled in the guide"),
+    (["system1", "pi:gpt-6.2-sol:high"], "unknown model role"),
+])
+def test_cli_bindings_set_rejects_invalid_policy_without_writing(tmp_path, monkeypatch, capsys, args, message):
+    op, _ = _copy_registry(tmp_path)
+    monkeypatch.setattr(ex, "operation_root", lambda: op)
+    path = op / ex.BINDINGS_FILE
+    before = path.read_bytes()
+    assert ex.main(["bindings", "set", *args]) == 1
+    assert path.read_bytes() == before
+    assert re.search(message, capsys.readouterr().err)
 
 
 def test_cli_check_reports_roles(capsys) -> None:

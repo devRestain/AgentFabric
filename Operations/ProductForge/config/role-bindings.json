@@ -1,0 +1,37 @@
+{
+  "roles": {
+    "build_eval": [
+      "claude:opus-5.5:high"
+    ],
+    "build_implement": [
+      "antigravity:hydrogen:high",
+      "antigravity:neon:medium",
+      "pi:gpt-6.2-sol:high",
+      "antigravity:neon:xhigh",
+      "pi:gpt-6.2-sol:xhigh"
+    ],
+    "build_integrate": [
+      "pi:gpt-6.2-sol:high"
+    ],
+    "build_manager": [
+      "pi:gpt-6.2-sol:high"
+    ],
+    "build_review": [
+      "claude:sonnet-5.5:high",
+      "claude:sonnet-5.5:xhigh"
+    ],
+    "spec_draft_full": [
+      "antigravity:neon:xhigh"
+    ],
+    "spec_feature_fixer": [
+      "pi:gpt-6.2-sol:high"
+    ],
+    "spec_issue_review": [
+      "claude:sonnet-5.5:high"
+    ],
+    "spec_macro_review": [
+      "claude:opus-5.5:high"
+    ]
+  },
+  "version": 1
+}

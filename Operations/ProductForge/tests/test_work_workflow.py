@@ -860,8 +860,10 @@ async def test_admission_failure_records_and_notifies(failure, temporal_env, exa
     scenario = Scenario(example, "single", fake_hc_cls)
     admitted = admission.show(WORK_ID, root=example.root)
     if failure == "drifted_registry":
-        guide = example.op / "config/model-guide.md"
-        guide.write_text(guide.read_text() + "\nA changed guide.\n")
+        path = example.op / "config/registry.json"
+        changed = json.loads(path.read_bytes())
+        changed["teams"]["build"]["max_parallel_branches"] = 1
+        path.write_bytes(canonical(changed))
     elif failure == "dirty_checkout":
         (example.checkout / "untracked.txt").write_text("preserve this")
     elif failure == "missing_spec":
