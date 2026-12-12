@@ -1,6 +1,6 @@
 # OperationKit
 
-`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 구현 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 소비하며, 정적 `Core/`의 일부가 아니고 어떤 Operation, `Core/` 코드, 서드파티 패키지도 import하지 않습니다. 별도 데몬·상태 저장소·잠금 파일·사용자 계정·로그인 화면·전용 컨테이너 이미지를 만들지 않습니다. Python 3.12 이상에서 실행되며 런타임과 테스트 모두 표준 라이브러리만 사용합니다. 패키지 빌드 메타데이터에만 Hatchling을 선언합니다.
+`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 3.12+ 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 사용하며, 어떤 Operation이나 `Core/` 코드도 import하지 않습니다. 런타임과 테스트는 표준 라이브러리만 사용합니다. 유일한 예외인 `operationkit.graphrun`과 `tests/graphrun/`은 사용 Operation이 고정한 `temporalio`, `temporalio-langgraph`, `langgraph` 환경에서 실행합니다. 라이브러리에 별도 의존성이나 extra, 데몬, 상태 저장소, 잠금 파일, 컨테이너 이미지를 추가하지 않습니다.
 
 ## 내용과 책임
 
@@ -11,7 +11,8 @@
 | `limits` | 제공자 사용량 관찰값 해석, 한도에 따른 진행·우회·대기·판단 불가 결정과 그 기록 | 네트워크 호출, 토큰, subprocess, 저장, 재시도 |
 | `models` | Markdown 모델 가이드 해석과 레지스트리 대조, 확정된 작업 특성·비용에 따른 후보 순위 및 `allow`일 때만 사용 결정 | 후보 실행 권한 부여, 작업 특성 추론, 모델 호출 |
 | `usage` | 호출자가 넘긴 토큰으로 Anthropic·Codex 사용량 조회와 관찰값 변환, 명시한 pi `auth.json`에서 액세스 자격 증명 읽기 | 기본 자격 증명 경로 탐색, 토큰 갱신, 저장, 재시도 |
-| `work` | WorkSpec 초안 검증·승인본 조립, Operation 로컬 승인 영수증 조립·식별자 및 digest 확인, Work 선후관계 판단, GraphSpec 검증·digest·실행 순서 계산 | Temporal·LangGraph import, I/O, 승인 여부의 판단, 효과 실행 |
+| `work` | WorkSpec·승인 영수증 검증과 조립, Work 선후관계 판단, GraphSpec 검증·digest, v2 `Progress`, v3 실행 계획과 실행 기록 계산 | Temporal·LangGraph import, I/O, 승인 여부의 판단, 효과 실행 |
+| `graphrun` (선택) | 검증된 work v3 계획을 Temporal Workflow 안에서 LangGraph로 실행, 실행 기록과 Mermaid 도식 생성 | LangGraph 체크포인터, 효과 실행·영수증 저장, 할당 승인 |
 | `exops` | Req, Router, 로컬 HTTP 서버, Host/Origin·JSON 경계 | 요청을 승인하거나 다른 Owner의 효과를 실행하는 권한 |
 | `sites` | 생성된 `export-manifest.json`에 명시된 파일만 GET/HEAD 제공 | 디렉터리 목록, 소스 원본 전체 공개, State·자격 증명 제공 |
 | `interops` | 크기 제한·HMAC 프레이밍, 단일 Unix socket 교환, 명시적 발신자 grant 검사 | 재시도, 영수증 저장, Experience 구현 |
@@ -26,7 +27,7 @@
 
 ## 설치와 검증
 
-Python 3.12+ 표준 라이브러리(`unittest`)만으로 전체 테스트를 실행합니다.
+기본 테스트는 Python 3.12+ 표준 라이브러리(`unittest`)만으로 실행합니다. `graphrun` 테스트는 아래 별도 명령으로 실행합니다.
 
 ```sh
 # OperationKit/ 안에서 전체 검증
@@ -40,6 +41,9 @@ make test TESTS='tests/test_exops.py tests/test_sites.py tests/test_interops.py 
 
 # 다른 Python 인터프리터 지정
 make test PYTHON=python3.12
+
+# 사용 Operation의 고정 환경에서만 실행 (모노레포 루트)
+make -C OperationKit test-graphrun PYTHON=/path/to/consumer/venv/bin/python
 ```
 
 모노레포 안의 Operation은 `pyproject.toml`에서 `../../OperationKit` 경로 의존성으로 이 패키지를 참조하며, OperationKit은 어떤 Operation에도 의존하지 않습니다.
