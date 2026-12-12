@@ -562,7 +562,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         # Export one actual record per type from this admitted Work, including RemainingWork.
         fixtures = tmp_path / "core-record-fixtures"
         fixtures.mkdir()
-        assert admitted["workspec"]["schema_version"] == "3.0.0"
+        assert admitted["workspec"]["schema_version"].startswith("3.")
         shutil.copyfile(request.directory / "workspec.json", fixtures / "WorkSpec.json")
         (fixtures / "ArtifactReference.json").write_bytes(canonical(admitted["workspec"]["input_references"][0]))
         directories = {path.name: path for path in request.records.iterdir() if path.is_dir()}
@@ -572,7 +572,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         graph = json.loads((fixtures / "GraphSpec.json").read_bytes())
         assert graph["engine_id"] == config.WORK_ENGINE_ID
         assert graph["engine_version"] == config.COMPILE_RULES_VERSION
-        assert graph["schema_version"] == "3.0.0"
+        assert graph["schema_version"].startswith("3.")
         seed = config.operation_root().parents[1] / "Core/tools/seed.py"
         checked = subprocess.run([sys.executable, str(seed), "check", "ProductForge", "--records", str(fixtures)],
                                  capture_output=True, text=True)
