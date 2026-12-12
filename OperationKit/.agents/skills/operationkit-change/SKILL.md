@@ -97,8 +97,8 @@ root:
 | Consumer | Command | Notes |
 |---|---|---|
 | Sites (`build_sites.py`, `knowledgeos/_adapter.py`, `_diagrams.py`; any `wiki*` change) | `make -C Sites test` then `make -C Sites check` | host-only; verifies frozen publication. Do not regenerate frozen namespaces without explicit owner approval (`operation-wiki`). |
-| KnowledgeOS (`operationkit.canonical`, `exops`, `sites`, `interops`, `models`, `work`, optional `graphrun`) | `make -C Operations/KnowledgeOS test` | needs Docker and the `KnowledgeOS` dev image |
-| ProductForge (`operationkit.core`, `models`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
+| KnowledgeOS (`operationkit.canonical`, `exops`, `interops`, `models`, `notify`, `sites`, `work`, optional `graphrun`) | `make -C Operations/KnowledgeOS test` | needs Docker and the `KnowledgeOS` dev image |
+| ProductForge (`operationkit.canonical`, `core`, `limits`, `models`, `notify`, `usage`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
 | KnowledgeOS image | `make -C Operations/KnowledgeOS image-build` | the image copies `OperationKit` (`Dockerfile` `COPY OperationKit`) and `uv sync`s it from `pyproject.toml`; rebuild when OperationKit packaging or dependencies change, before `test`; runs `docker build` — only where Docker use is permitted |
 | Anything else | `make -s check` at the root | host-only aggregate (Core, Operations, OperationKit, Host, Sites); runs no Operation container suite |
 
