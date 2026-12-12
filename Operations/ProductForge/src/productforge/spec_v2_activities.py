@@ -1872,6 +1872,7 @@ async def run_outline(
         project=project,
         hc=hc,
         executor_ref=params.executor_ref,
+        role_bindings=params.role_bindings,
         slot=True,
         slot_root=resolved_root,
     )
@@ -2202,6 +2203,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         slot=True,
         slot_root=resolved_root,
         executor_ref=params.executor_ref,
+        role_bindings=params.role_bindings,
     )
     await _assert_review_snapshot(worktree, project, params)
     return {**result, "pins": params.pins}

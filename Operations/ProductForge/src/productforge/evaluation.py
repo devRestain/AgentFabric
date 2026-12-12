@@ -227,7 +227,8 @@ Write only JSON to {result}, with a short Korean summary, and stop.
     token = schemas.eval_target_criteria.set(frozenset(row["id"] for row in criteria))
     try:
         evaluated = await run_interactive_node(
-            role=params["evaluator_role"], executor_ref=params["executor_ref"], node="eval_review", prompt=prompt,
+            role=params["evaluator_role"], executor_ref=params["executor_ref"], role_bindings=params["role_bindings"],
+            node="eval_review", prompt=prompt,
             result_path=result, workflow_id=workflow_id, round_num=segment, cwd=checkout, run_dir=directory,
             project=project, hc=hc, slot=True, slot_root=root,
         )

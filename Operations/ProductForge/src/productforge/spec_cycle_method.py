@@ -319,6 +319,7 @@ class CycleMethod:
                 **project, workflow_id=workflow.info().workflow_id, cycle=cycle, commit=snapshot["commit"],
                 digest=snapshot["digest"], feature_summary=features, merged=merged, pins=plan["pins"],
                 source=plan["source"], scope=plan["scope"], executor_ref=run.definition["executor_refs"][executor],
+                role_bindings=run.definition["role_bindings"],
                 assessment_context={"work_id": run.spec["work_id"], "work_spec_digest": run.spec["spec_digest"],
                                     "acceptance_criteria": run.spec["acceptance_criteria"],
                                     "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},

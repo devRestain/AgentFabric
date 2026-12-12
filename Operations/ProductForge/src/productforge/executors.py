@@ -21,6 +21,7 @@ harness's own skill discovery is switched off; nothing else is loadable.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 import fnmatch
 import json
@@ -33,6 +34,7 @@ from typing import Any
 
 from operationkit import models
 from productforge.config import executors_path, operation_root, repo_root
+from productforge.models import RoleBindings
 
 _REF = re.compile(r"\A([a-z][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*):([a-z]+)\Z")
 LOCAL_REF = re.compile(r"productforge:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:v[1-9][0-9]*")
@@ -364,13 +366,14 @@ def load_bindings(registry: Registry) -> models.Bindings:
 
 
 def with_bindings(registry: Registry, bindings: models.Bindings, *, guide: models.Guide | None = None,
-                  guide_roles: frozenset[str] | None = None) -> Registry:
+                  guide_roles: frozenset[str] | None = None, model_roles: Collection[str] | None = None) -> Registry:
     admitted = admitted_executors(registry)
-    if problems := models.check_bindings(bindings, roles=registry.roles, admitted=admitted,
+    names = registry.roles if model_roles is None else model_roles
+    if problems := models.check_bindings(bindings, roles=names, admitted=admitted,
                                          guide=guide, guide_roles=guide_roles):
         raise RegistryError(f"{BINDINGS_FILE}: " + "; ".join(problems))
     return replace(registry, roles={name: replace(role, executors=tuple(admitted[ref] for ref in models.resolve(bindings, name)))
-                                    for name, role in registry.roles.items()})
+                                    for name, role in registry.roles.items() if name in names})
 
 
 def load_registry(path: Path | None = None, op_root: Path | None = None) -> Registry:
@@ -472,9 +475,11 @@ def resolve(
     return _launch(reg, role, executor, root)
 
 
-def resolve_admitted(role_name: str, executor_ref: str, *, harness: str | None = None,
-                     root: Path | None = None) -> Launch:
-    """Resolve an already-authorized Work executor without re-reading role bindings."""
+def resolve_admitted(role_name: str, executor_ref: str, *, role_bindings: RoleBindings,
+                     harness: str | None = None, root: Path | None = None) -> Launch:
+    """Resolve an executor from the admitted role's selections, never from live bindings."""
+    if executor_ref not in role_bindings.get(role_name, ()):
+        raise RegistryError(f"Admitted role {role_name!r} has no matching executor {executor_ref!r}")
     reg = load_definitions(op_root=None if root is None else root / "Operations/ProductForge")
     executor = admitted_executors(reg).get(executor_ref)
     if executor is None or harness not in (None, executor.harness):

@@ -80,26 +80,22 @@ def team_snapshot(reg: registry.Registry, team: str = "build") -> tuple[dict, st
     if team not in reg.teams:
         raise ValueError(f"unknown Team {team!r}")
     entry = reg.teams[team]
-    candidates = entry["candidate_roles"]
-    names = (entry["evaluator_role"], *candidates, *registry._internal_roles(reg.executors, candidates))
+    names = registry.team_role_names(reg.executors, entry)
     snapshot = {"registry_version": reg.version, "team": deepcopy(entry)}
-    names = (entry["manager_role"], *names,
-             *(method[key] for method in entry.get("methods", [])
-               for key in ("evaluator_role", "fallback_evaluator_role") if key in method))
     if "method" in entry:
         snapshot["model_guide_digest"] = reg.model_guide.digest
     snapshot["roles"] = {name: deepcopy(reg.executors.role_entries[name]) for name in names}
     return snapshot, core.core_digest(snapshot)
 
 
-def registry_from_resolution(resolution: dict, op_root: Path) -> registry.Registry:
+def registry_from_resolution(resolution: dict, op_root: Path, team: str) -> registry.Registry:
     """Recheck current definitions using the receipt's immutable selections and guide."""
     if "role_bindings" not in resolution:
-        raise ValueError("Admission predates role binding snapshots; admit the Work again")
+        raise ValueError("Admission predates role binding snapshots; admit the Work under a new work_id")
     bindings = models.parse_bindings(json.dumps(resolution["role_bindings"]))
     if bindings.digest != resolution.get("role_bindings_digest"):
         raise ValueError("Admitted role bindings do not match their digest")
-    return registry.load_registry(op_root=op_root, bindings=bindings, guide_text=resolution["model_guide"])
+    return registry.load_registry(op_root=op_root, bindings=bindings, guide_text=resolution["model_guide"], team=team)
 
 
 def _gh(*args: str) -> Any:
@@ -412,9 +408,10 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
     spec_pin, target_pin, sha = _pins(content, spec_team=name == "spec")
     specs = (base / "Vaults/Specs").resolve()
     contract = core.load_adopted_core(base / "Core", op_root / "config/core-adoption.json")
+    bindings = registry.scope_bindings(reg.bindings, team["roles"])
     resolution = {"project": project, "team": team, "team_digest": team_digest,
-                  "role_bindings": {"version": 1, "roles": dict(reg.bindings.roles)},
-                  "role_bindings_digest": reg.bindings.digest, "model_guide": reg.guide_text,
+                  "role_bindings": {"version": 1, "roles": dict(bindings.roles)},
+                  "role_bindings_digest": bindings.digest, "model_guide": reg.guide_text,
                   "specs_repo": str(specs), "input_pins": {"specs": spec_pin}}
     if name == "spec":
         if target is not None:

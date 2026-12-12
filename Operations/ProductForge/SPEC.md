@@ -35,8 +35,11 @@ CLIs; they are not an owner-facing control surface.
 [Executors](config/executors.json) owns harnesses, role SOULs and skills, and local and API role bindings.
 [Role bindings](config/role-bindings.json) owns ordered model selections; the [Team registry](config/registry.json)
 owns Team definitions, and the [model guide](config/model-guide.md) owns executor fit.
-Admission records the binding snapshot and its digest for both SPEC and BUILD. Rebinding affects
-new Work only; running Work uses its admitted selections and model guide. Activities
+Admission records the ordered model selections and digest for the admitted Team's Manager,
+candidates (including composite internals) and evaluators. Rebinding affects new Work only;
+already admitted Work uses its pinned selections and model guide. The harness must still admit
+every executor in that Team's snapshot; unrelated role additions and alias removals do not
+invalidate the snapshot. Activities
 render one role brief from the bound SOULs and skills, name prohibited skills, and disable harness
 skill discovery. The Worker writes role files before launch. See `productforge-runtime` for
 executor operations and `blacksmith-profile` for Director setup.
@@ -646,7 +649,11 @@ not an Officer. `productforge-build` supplies the Director procedure.
    The cited REQ sections, ACs and Verify text come from the Specs pin; in `layered` this includes
    the linked `details/` files for each cited REQ (including links through another detail file).
    Missing detail fails preparation. The Manager emits graph data only, or returns questions
-   when the admitted work is blocked. Composition uses the bindings pinned at Admission (§2).
+   when the admitted work is blocked. At run binding and composition, BUILD rechecks the Team
+   digest and compares only executor selections with the admitted definition (§2). SOUL text,
+   skill text and capability prompt or schema edits alone do not invalidate Admission; BUILD
+   composes with current profiles and checks those profile pins at node dispatch. SPEC still
+   compares its full resolved definition with the Admission copy.
 3. **Method `build` v1:** at most 12 scoped implement nodes, each followed by exactly one
    independent review of its exact output. A review node has one graph attempt; rework is only
    via a failure edge back to its implementation, with at most two traversals. Review success
@@ -772,7 +779,13 @@ files fail closed):
   proceed only on a successful empty result. Any bump to the compile-rules version, LangGraph or
   temporalio-langgraph pins requires the same quiesce. Work 2 `WorkRunWorkflow` histories are
   intentionally not replayable by the work 3 Worker; this swap does not migrate histories or State.
-  Re-admit any unstarted Work whose receipt predates role binding snapshots before dispatching it.
+  If an unstarted Work's receipt predates role binding snapshots, keep the old receipt and
+  re-admit the draft under a new `work_id`. Do not dispatch the old ID. If an execution already
+  exists but is still waiting to run, use the existing [cancel and close procedure](.agents/skills/productforge-runtime/SKILL.md#4-inspect-a-workflow)
+  with owner authorization; if no execution exists, leave the old receipt undispatched as
+  superseded. For dependents that name the old ID in `after_work_ids`, cancel and close any
+  waiting executions and leave receipt-only dependents undispatched. Re-admit the dependent
+  drafts under new IDs referencing the replacement predecessors; never edit an admitted dependency list.
 
 ### Director workflow completion
 

@@ -137,6 +137,14 @@ def test_exact_review_executor_can_select_either_claude_effort(tmp_path: Path) -
         ex.resolve("build_review", executor_ref="claude:opus-5.5:high", root=tmp_path)
 
 
+def test_resolve_admitted_checks_role_membership() -> None:
+    ref = "claude:opus-5.5:high"
+    bindings = {"build_eval": [ref], "build_review": ["claude:sonnet-5.5:high"]}
+    assert ex.resolve_admitted("build_eval", ref, role_bindings=bindings).executor == ref
+    with pytest.raises(ex.RegistryError, match="build_review.*no matching executor"):
+        ex.resolve_admitted("build_review", ref, role_bindings=bindings)
+
+
 def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
     reg = ex.load_registry()
     launch = ex.resolve("build_implement", registry=reg, root=tmp_path)
