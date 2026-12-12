@@ -1,4 +1,4 @@
-"""Work 2 history protocol: run admitted Core work 3 segments; keep effects in Activities."""
+"""Workflow history protocol v2 runs admitted Core work 3 segments with effects in Activities."""
 
 from __future__ import annotations
 

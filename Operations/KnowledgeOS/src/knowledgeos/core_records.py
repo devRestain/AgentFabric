@@ -527,10 +527,7 @@ class _SettlementRecords:
             **self.run_binding(),
         }
 
-    def completion(self, index: int, evaluation: dict[str, Any], assessed_at: str) -> dict[str, Any] | None:
-        segment = self.work["segments"][index]
-        if segment.get("assessment") is None:
-            return None
+    def completion(self, index: int, evaluation: dict[str, Any], assessed_at: str) -> dict[str, Any]:
         outcomes = self.outcomes(index)
         refs = evaluation["evidence_references"]
         criterion_outcomes = []
@@ -586,7 +583,7 @@ class _SettlementRecords:
 
 
 def stopped_assessment(work: dict, index: int, assessed_at: str) -> dict:
-    """No evaluator ran; record the Owner's unjudged partition, not a RunEvaluation."""
+    """No judgments settled; record the Owner's unjudged partition, not a RunEvaluation."""
     spec = work["admission"]["spec"]
     return {**work_pins(work), **run_binding(work), "owner_operation_id": OPERATION_ID,
             "work_id": spec["work_id"], "assessment_id": f"{graph_run_id(work, index)}.assessment",
@@ -596,13 +593,14 @@ def stopped_assessment(work: dict, index: int, assessed_at: str) -> dict:
                                     "evaluation_ids": [], "evidence_references": []} for c in spec["acceptance_criteria"]]}
 
 
-def evaluation_records(owner: Any, work: dict, index: int, assessed_at: str) -> dict:
+def evaluation_records(owner: Any, work: dict, index: int, assessed_at: str, *, stopped: bool = False) -> dict:
     writer = _SettlementRecords(owner, work)
     evaluation = writer.run_evaluation(index)
     assessment = writer.completion(index, evaluation, assessed_at)
-    remaining = writer.remaining(index, assessment)
-    inventory = {"RunEvaluation": [evaluation], "CompletionAssessment": [assessment],
-                 "RemainingWork": [remaining] if remaining else []}
+    inventory = {"RunEvaluation": [evaluation], "CompletionAssessment": [assessment]}
+    if not stopped:
+        remaining = writer.remaining(index, assessment)
+        inventory["RemainingWork"] = [remaining] if remaining else []
     core = adopted_core(owner.config.root)
     for kind, rows in inventory.items():
         for row in rows:
