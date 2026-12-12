@@ -1,14 +1,14 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=bbf2ba9cbcc93dfff446538158b714e88e956cf1 dirty=true updated=2026-12-12T12:06:04Z
+/checkpoint revision=db3ab9425e2832a7ec91df61b071f5f57244d9de dirty=true updated=2026-12-12T14:32:44Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
 /goal phase=history id=SPEC_FLOW state=cancelled action="Supersede before completion the goal to mature specs by levels with Dialogue-pane steering classify change lanes with the System 1 tool and open Manager-driven Specs PRs"
 /goal phase=current id=SPEC_REDESIGN state=active action="Implement revision 2 with an owner adapter Manager Outline then Cycle stages with parallel feature loops generated STATUS per-feature Discord threads and wake through hc child notes"
 /goal phase=history id=CORE_100_ADOPTION state=complete action="Adopt Core 1.0.0 with kernel and exops notify ranges and replace copied common rules with the Core reference"
-/goal phase=next id=CORE_PROFILE_GROWTH state=planned action="Adopt the work profile by porting the temporal-langgraph workflows then introduce interop experience and the remaining exops roles when implemented"
+/goal phase=next id=CORE_PROFILE_GROWTH state=planned action="Keep the adopted work 3 profile and introduce interop experience and the remaining exops roles when implemented"
 /accept id=FOUNDATION.A1 state=pass action="Specify modes graphs gates roles runtime binding notices and effects" evidence=E_SPEC
 /accept id=FOUNDATION.A2 state=pass action="Create Vaults/Specs as a local Git repository with its AGENTS layout ID record and approval rules" evidence=E_SPECS_REPO
 /accept id=FOUNDATION.A3 state=pass action="Author the spec-git skill for project branches task worktrees under Tmp/worktrees/Vaults/Specs and direct PRs to main" evidence=E_SPECS_REPO

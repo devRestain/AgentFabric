@@ -28,15 +28,3 @@
 | pi:gpt-6.2-sol:xhigh | risky-change, cross-cutting, design-judgment | small-edit, docs-text | medium | 틀리면 비싼 변경, 정밀한 추론 |
 | claude:sonnet-5.5:high | review-light | review-deep | high | 작업 검토의 기본 |
 | claude:sonnet-5.5:xhigh | review-deep | review-light | high | 크거나 위험한 diff 검토 |
-
-## 모델별 메모
-
-표로 담기 어려운 인상, 겪어 본 강점과 약점, 피하고 싶은 상황을 적습니다.
-
-### antigravity:hydrogen:high
-
-### antigravity:neon:medium / xhigh
-
-### pi:gpt-6.2-sol:high / xhigh
-
-### claude:sonnet-5.5:high / xhigh
