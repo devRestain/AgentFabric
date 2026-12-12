@@ -1,4 +1,8 @@
-"""Verify the stdlib boundary and its single optional integration exception."""
+"""Only graphrun and its tests may import Temporal and LangGraph.
+
+The v3 work tests and graphrun tests may also import sibling stdlib fixtures
+and the v2 oracle from test_work and test_work_v3.
+"""
 
 import ast
 import sys
