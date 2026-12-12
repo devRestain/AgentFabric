@@ -253,21 +253,31 @@ class TemporalTests(unittest.IsolatedAsyncioTestCase):
         actual, _ = await self.scenario(diamond(three=True), {"alpha": ["failure"]}, {"alpha": 1}, cap=1)
         self.assertEqual([row[0] for row in actual["start"]], ["begin", "alpha"])
 
-    async def test_distinct_join_without_failure_route_propagates_without_invocation(self):
+    async def test_differential_v2_nested_join_without_failure_route(self):
         f = fixture(dict(begin="start", split="task", other="task", successor="task", a="task", b="task",
                          inner="join", outer="join", recover="terminal"),
                     [("begin", "split", "success"), ("begin", "other", "success"), ("split", "a", "success"),
                      ("split", "b", "success"), ("a", "inner", "success"), ("b", "inner", "success"),
                      ("inner", "outer", "success"), ("other", "successor", "success"), ("successor", "outer", "success"),
                      ("outer", "recover", "failure")], parallel=True)
-        actual, _ = await self.scenario(f, {"a": ["failure"]}, {"a": 2, "b": 5, "other": 20})
+        script, durations = {"a": ["failure"]}, {"a": 2, "b": 5, "other": 20}
+        actual, _ = await self.scenario(f, script, durations)
         record = actual["record"]
-        self.assertEqual(record["failed_node_ids"], ["a", "outer"])
-        self.assertEqual(record["steps"], 7)  # 5 invocations, failed outer barrier, recovery
-        self.assertEqual(record["terminal_node_id"], "recover")
-        self.assertNotIn("successor", record["attempts"])
-        self.assertNotIn("inner", record["attempts"])
-        self.assertNotIn("outer", record["attempts"])
+        v2 = oracle(f, script, durations)
+        self.assertEqual((v2["status"], v2["failure_reason"], v2["unrepaired_failed_node_ids"]),
+                         ("failed", "a: node failed after max_attempts; join inner has no failure edge", ["a"]))
+
+        # Expected divergence: v2 fails the GraphRun; v3 escalates to the outer
+        # barrier and takes its failure edge, without repairing the branch failure.
+        expected = {key: v2[key] for key in record}
+        expected.update(status="completed", failure_reason=None, terminal_node_id="recover",
+                        steps=v2["steps"] + 2,  # failed outer barrier and recovery node
+                        completed_node_ids=sorted([*v2["completed_node_ids"], "recover"]),
+                        failed_node_ids=["a", "outer"], unrepaired_failed_node_ids=["a", "outer"],
+                        attempts=dict(v2["attempts"], recover=1))
+        self.assertEqual(record, expected)
+        for node_id in ("successor", "inner", "outer"):
+            self.assertNotIn(node_id, record["attempts"])
 
     async def test_stop_modes_drain_sibling_effect_and_keep_first_stop(self):
         for mode, steps, active, reason in (

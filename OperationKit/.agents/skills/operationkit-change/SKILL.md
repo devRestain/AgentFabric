@@ -1,6 +1,6 @@
 ---
 name: operationkit-change
-description: Change the shared stdlib-only OperationKit library safely — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, hermes, notify, wiki, wiki_svg, wiki_assets, tests).
+description: Change the shared OperationKit library safely (stdlib except optional graphrun for Temporal and LangGraph) — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, hermes, notify, wiki, wiki_svg, wiki_assets, tests).
 ---
 
 # OperationKit Change
