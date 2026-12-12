@@ -16,9 +16,12 @@ escaped pipes (``\|``) are supported. The digest is ``sha256:<hex>`` of the
 exact UTF-8 text, including prose and original line endings. The Operation's
 registry, not the guide, is the authority on which executors are allowed.
 
-The separate role bindings file is UTF-8 JSON. Version 1 maps model roles to
-ordered lists of exact executor keys, first as default. Its digest is
-``sha256:<hex>`` of canonical JSON; key order and whitespace do not affect it.
+The optional owner-editable ``config/role-bindings.json`` is UTF-8 JSON, e.g.
+``{"version":1,"roles":{"review":["harness:model:effort"]}}``. The top-level
+keys are exactly ``version`` (integer 1) and ``roles``. Each model role maps
+to a non-empty, ordered list of distinct executor keys, first as default.
+Rebind writes sorted keys, two-space indentation and a trailing newline. The
+``sha256:<hex>`` digest uses canonical JSON, independent of key order and whitespace.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ import re
 import stat
 import tempfile
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -280,13 +283,16 @@ class Bindings:
 def _binding_problems(
     entries: Mapping[str, object], *, roles: Iterable[str] | None = None,
     admitted: Iterable[str] | None = None, guide: Guide | None = None,
+    guide_roles: Iterable[str] | None = None,
 ) -> list[str]:
     expected = None if roles is None else set(roles)
     allowed = None if admitted is None else set(admitted)
     profiled = None if guide is None else {profile.executor for profile in guide.executors}
+    scoped = None if guide is None or guide_roles is None else set(guide_roles)
     problems = []
     for role, refs in entries.items():
         where = f"role {role!r}"
+        required_profiles = profiled if scoped is None or role in scoped else None
         if not isinstance(role, str) or not _ROLE_NAME.fullmatch(role):
             problems.append(f"{where}: invalid role name")
         if expected is not None and role not in expected:
@@ -306,17 +312,17 @@ def _binding_problems(
                 continue
             if allowed is not None and ref not in allowed:
                 problems.append(f"{where}: executor {ref!r} is not admitted")
-            if profiled is not None and ref not in profiled:
+            if required_profiles is not None and ref not in required_profiles:
                 problems.append(f"{where}: executor {ref!r} is not profiled in the guide")
     if expected is not None:
         problems.extend(f"unbound model role {role!r}" for role in sorted(expected - entries.keys()))
     return problems
 
 
-def _pack_bindings(entries: Mapping[str, Sequence[str]]) -> tuple[Bindings, bytes]:
+def _pack_bindings(entries: Mapping[str, Sequence[str]]) -> Bindings:
     roles = {role: tuple(refs) for role, refs in entries.items()}
     data = canonical({"version": 1, "roles": roles})
-    return Bindings(MappingProxyType(roles), "sha256:" + sha256(data)), data
+    return Bindings(MappingProxyType(roles), "sha256:" + sha256(data))
 
 
 def parse_bindings(text: str) -> Bindings:
@@ -333,7 +339,7 @@ def parse_bindings(text: str) -> Bindings:
 
     try:
         raw = json.loads(text, object_pairs_hook=unique_object)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise BindingsError([f"invalid bindings JSON: {error}"]) from error
     if not isinstance(raw, dict):
         raise BindingsError(["bindings must be a JSON object"])
@@ -348,40 +354,65 @@ def parse_bindings(text: str) -> Bindings:
         problems.extend(_binding_problems(entries))
     if problems:
         raise BindingsError(problems)
-    return _pack_bindings(entries)[0]
+    return _pack_bindings(entries)
 
 
 def load_bindings(path: str | Path) -> Bindings:
     """Read role bindings from an explicit UTF-8 path."""
-    return parse_bindings(Path(path).read_text(encoding="utf-8"))
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise BindingsError([f"invalid bindings UTF-8: {error}"]) from error
+    return parse_bindings(text)
 
 
 def check_bindings(
     bindings: Bindings, *, roles: Iterable[str], admitted: Iterable[str], guide: Guide | None = None,
+    guide_roles: Iterable[str] | None = None,
 ) -> list[str]:
-    """Report all problems against the Operation's model roles and admitted executor keys."""
-    return _binding_problems(bindings.roles, roles=roles, admitted=admitted, guide=guide)
+    """Report problems against the Operation's roles and admitted executor keys.
+
+    If a guide is supplied, require profiles for all roles unless guide_roles
+    limits coverage to a subset. Admission checks still apply to every role.
+    """
+    return _binding_problems(bindings.roles, roles=roles, admitted=admitted, guide=guide, guide_roles=guide_roles)
 
 
 def rebind(
-    path: str | Path, role: str, executors: Sequence[str], *, roles: Iterable[str],
-    admitted: Iterable[str], guide: Guide | None = None,
+    path: str | Path, updates: Mapping[str, Sequence[str]], *, roles: Iterable[str],
+    admitted: Iterable[str], guide: Guide | None = None, guide_roles: Iterable[str] | None = None,
+    validate: Callable[[Bindings], Iterable[str]] | None = None,
 ) -> tuple[Bindings, Bindings]:
-    """Validate and atomically replace the file; return before and after snapshots."""
-    path = Path(path)
+    """Validate all updates together and return the before and after snapshots.
+
+    Apply the same checks as check_bindings, then reject any problems that
+    validate(after) reports before writing. Replace the resolved file atomically;
+    a directory sync error can surface after the replacement is visible.
+    """
+    path = Path(path).resolve(strict=True)
     before = load_bindings(path)
-    entries = {**before.roles, role: executors}
-    if problems := _binding_problems(entries, roles=roles, admitted=admitted, guide=guide):
+    entries = {**before.roles, **updates}
+    if problems := _binding_problems(entries, roles=roles, admitted=admitted, guide=guide, guide_roles=guide_roles):
         raise BindingsError(problems)
-    after, data = _pack_bindings(entries)
+    after = _pack_bindings(entries)
+    if validate is not None and (problems := list(validate(after))):
+        raise BindingsError(problems)
+    data = json.dumps({"version": 1, "roles": dict(after.roles)}, ensure_ascii=False, sort_keys=True, indent=2)
     mode = stat.S_IMODE(path.stat().st_mode)
     file = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
     temporary = Path(file.name)
     try:
         with file:
-            file.write(data)
-        temporary.chmod(mode)
-        os.replace(temporary, path)
+            file.write((data + "\n").encode("utf-8"))
+            file.flush()
+            os.fchmod(file.fileno(), mode)
+            os.fsync(file.fileno())
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.replace(temporary, path)
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         temporary.unlink(missing_ok=True)
     return before, after

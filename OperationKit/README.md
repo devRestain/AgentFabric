@@ -29,9 +29,7 @@ work v3 검증은 기본적으로 평가자의 실행기를 분리하며, `evalu
 
 ## 역할별 모델 선택
 
-소유자는 `config/role-bindings.json`에서 모델 역할별 실행기 목록을 편집한다. 예: `{"version":1,"roles":{"review":["harness:model:effort"]}}`. 첫 항목이 기본값이며, 역할의 SOUL·스킬·도구·실행 방식과 모델을 쓰지 않는 역할의 정의는 Operation에 남는다. Operation은 자체 CLI에서 허용된 실행기 목록을 넘겨 설정을 검사한다.
-
-Operation은 Admission에서 바인딩을 해석하고 선택한 실행기를 할당의 `executor_id`에 기록한다. 바인딩 변경은 새 Work에만 적용된다. 실행 중인 Work는 승인된 실행기를 유지하며 설정 파일을 다시 읽지 않는다.
+역할 바인딩 파일 형식은 [`operationkit.models` 모듈 docstring](src/operationkit/models.py), Admission과 Work 실행 중의 바인딩 규칙은 [Core 실행 모델](../Core/docs/EXECUTION_MODEL.md#work-and-immutable-segments)을 참고하세요.
 
 ## 설치와 검증
 
