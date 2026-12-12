@@ -320,8 +320,9 @@ The Work interpreter records usage observations and waits on Temporal timers for
 not-yet-started assignment within the same admitted role in model-guide order, retaining the new
 assignment generation and its evidence. Unknown usage or a provider-limit error is not
 availability: provider calls wait and re-observe with backoff from 5 to 30 minutes, up to 6 hours
-per decision point, then return work to the Director if still blocked. See
-[`usage_policy.py`](src/productforge/usage_policy.py) for provider classifications and limits.
+per decision point, then return work to the Director if still blocked. A node waiting on usage
+occupies a parallel slot. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
+classifications and limits.
 Definite failures can take failure edges; an unknown outcome stays unresolved, not safe to retry.
 
 ### SPEC admission and binding
