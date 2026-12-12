@@ -50,7 +50,7 @@ from knowledgeos.util import SEOUL
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "real_pi: optional pi 1.8.0 and loopback synthetic provider integration")
+    config.addinivalue_line("markers", "real_pi: optional pi 1.10.0 and loopback synthetic provider integration")
 
 
 def cli_call(*args: str) -> tuple[int, str, str]:
