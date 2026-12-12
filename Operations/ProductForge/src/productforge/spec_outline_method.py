@@ -62,7 +62,7 @@ def _has_commit(result: dict) -> bool:
 
 async def _settled(segment, node, _eid, result, success) -> None:
     if not success:
-        segment.stop = TechnicalStop(f"Outline {node} failed: {result.get('summary', 'missing result evidence')}")
+        segment.halt(TechnicalStop(f"Outline {node} failed: {result.get('summary', 'missing result evidence')}"))
         return
     if node == "migrate":
         segment.run.method_data["migration"] = {"layout": _inputs(segment.run)["layout_migration"],

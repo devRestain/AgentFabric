@@ -61,7 +61,7 @@ def rules_text(spec: dict, definition: dict) -> str:
     return f"""## Build method v1
 - Use 1–{max_tasks(spec)} implement nodes, each with one independent review node whose `reviews` names that implement node.
 - Connect each implement to its own review with `success`. Set `max_attempts: 1` on each review. Rework requires a `failure` edge from that review back to its implement with `max_traversals` from 1 to {_MAX_REWORK}. No other bounded edges.
-- Serialize prerequisites with a `success` edge from a review to a dependent implement. A review with no dependent implements must reach integrate directly via `success`. We insert an all-join before integrate: all parallel branches must converge there, with only task nodes between fan-out and the join. The join waits until every incoming forward edge has been taken or can no longer be taken; integration requires every implementation to have passed review.
+- Serialize prerequisites with a `success` edge from a review to a dependent implement. Each implement has at most one prerequisite review. A review with no dependent implements must reach integrate directly via `success`. We insert an all-join before integrate: all parallel branches must converge there and must stay disjoint until then (series-parallel). Integration requires every implementation to have passed review.
 - Use one integrate node, executor `{_integrator(definition)}`, followed by one check node via `success`. Check is mechanical: use `executor_id: null`. Check has no outgoing edges.
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
 - Give implements non-empty edit scopes relative to the target checkout (trailing `/` for directories). Keep overlapping scopes in dependency order. Use only segment criterion ids; the implement tasks must collectively cover all of them.
@@ -206,6 +206,9 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
             continue
         forward[src].append(dst)
         incoming[dst] += 1
+    for iid in impls:
+        if incoming[iid] > 1:
+            errors.append(f"{iid}: each implement has at most one prerequisite review (series-parallel)")
     for rid in reviews:
         iid = nodes[rid].get("reviews")
         if iid in impls and rid not in forward[iid]:
@@ -293,7 +296,8 @@ def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_ru
     for kind, rows in (("GraphSpec", [graph]), ("GraphNode", nodes), ("GraphEdge", edges), ("GraphAssignment", assignments)):
         for row in rows:
             records.validate_record(kind, row, contract)
-    if errors := work.validate_graph(spec, definition, graph, nodes, edges, assignments, limits):
+    errors, _ = work.validate_graph_v3(spec, definition, graph, nodes, edges, assignments, limits)
+    if errors:
         raise BuildMethodError(errors)
     return {"graph_spec": graph, "nodes": nodes, "edges": edges, "assignments": assignments, "tasks": tasks}
 
@@ -400,10 +404,9 @@ async def _settled(segment, nid: str, eid: str, result: dict, success: bool) -> 
     needs_spec = result.get("needs_spec", False)
     if needs_spec:
         run.questions.extend(result["questions"])
-        if not isinstance(segment.stop, TechnicalStop):
-            segment.stop = DirectorStop(result["summary"])
+        segment.halt(DirectorStop(result["summary"]))
     elif handler == "integrate" and result.get("cleanup_blocked"):
-        segment.stop = TechnicalStop("Integration cleanup blocked; the branch lock is retained")
+        segment.halt(TechnicalStop("Integration cleanup blocked; the branch lock is retained"))
     node, step = _STAGE[handler]
     await run.notice(node, key=f"{node}:{eid}", step=step, steps=5, task=nid,
                      status="needs_spec" if needs_spec else "pass" if success else "fail",

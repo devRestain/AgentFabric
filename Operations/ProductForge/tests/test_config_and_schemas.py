@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
+from operationkit.work import COMPILE_RULES_VERSION
 
 from productforge.config import (
     executors_path,
@@ -49,6 +50,8 @@ def test_runtime_binding_and_worker_defaults(tmp_path: Path) -> None:
     assert binding.namespace == "productforge"
     assert binding.task_queue == "productforge"
     assert binding.checkpointer == "in_memory"
+    assert binding.engine_id == "agentfabric.operation.temporal_langgraph"
+    assert binding.compile_rules_version == COMPILE_RULES_VERSION
     assert binding.packages == {
         "temporalio": "1.37.0",
         "temporalio-langgraph": "1.0.0",
@@ -80,6 +83,16 @@ def test_runtime_binding_and_worker_defaults(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="in_memory"):
         load_runtime_binding(bad_binding)
+
+
+@pytest.mark.parametrize("field", ["engine_id", "compile_rules_version"])
+def test_runtime_binding_rejects_mismatched_compile_pin(tmp_path, field):
+    raw = json.loads(runtime_binding_path().read_text())
+    raw[field] = "0.0.0"
+    path = tmp_path / "binding.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match=field):
+        load_runtime_binding(path)
 
 
 def test_id_validation() -> None:

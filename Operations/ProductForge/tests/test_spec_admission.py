@@ -16,6 +16,7 @@ from operationkit.canonical import canonical
 from temporalio import activity
 from temporalio.client import WorkflowExecutionStatus
 from temporalio.exceptions import ApplicationError
+from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 from productforge import admission, branch_locks, config, gate, spec_v2_activities, specs, work_activities as actions, work_records
@@ -381,7 +382,8 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
     queue = "spec-project-lock"
     registered = [notify, starting, lock, actions.load_work_admission, actions.write_work_state, actions.write_work_usage,
                   usage, writer, check, commit_v2_spec_activity, render_status_activity, commit_v2_records_activity]
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=registered):
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=registered,
+                      plugins=[LangGraphPlugin(graphs={})]):
         first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, outline_work.input,
                                                         id=outline_work.workflow_id, task_queue=queue)
         await asyncio.wait_for(first_has_lock.wait(), timeout=8)
@@ -510,7 +512,8 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
                   actions.write_work_state, actions.write_work_usage]
     request = _Work(work_id, 1)
     queue = f"spec-cycle-admit-collect-{needs_continuation}"
-    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow], activities=registered):
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
+                      activities=registered, plugins=[LangGraphPlugin(graphs={})]):
         result = await temporal_env.client.execute_workflow(WorkRunWorkflow.run, request.input,
                                                              id=request.workflow_id, task_queue=queue)
         assert result["outcome"] == "complete" and result["segments"] == (2 if needs_continuation else 1)
@@ -537,12 +540,17 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         # Export one actual record per type from this admitted Work, including RemainingWork.
         fixtures = tmp_path / "core-record-fixtures"
         fixtures.mkdir()
+        assert admitted["workspec"]["schema_version"] == "3.0.0"
         shutil.copyfile(request.directory / "workspec.json", fixtures / "WorkSpec.json")
         (fixtures / "ArtifactReference.json").write_bytes(canonical(admitted["workspec"]["input_references"][0]))
         directories = {path.name: path for path in request.records.iterdir() if path.is_dir()}
         assert directories.keys() == work_records._ID_FIELDS.keys()
         for kind, directory in directories.items():
             shutil.copyfile(sorted(directory.glob("*.json"))[0], fixtures / f"{kind}.json")
+        graph = json.loads((fixtures / "GraphSpec.json").read_bytes())
+        assert graph["engine_id"] == config.WORK_ENGINE_ID
+        assert graph["engine_version"] == config.COMPILE_RULES_VERSION
+        assert graph["schema_version"] == "3.0.0"
         seed = config.operation_root().parents[1] / "Core/tools/seed.py"
         checked = subprocess.run([sys.executable, str(seed), "check", "ProductForge", "--records", str(fixtures)],
                                  capture_output=True, text=True)

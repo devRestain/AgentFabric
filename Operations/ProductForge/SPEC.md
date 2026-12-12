@@ -307,14 +307,16 @@ dependencies or semantic equivalence of free prose.
 
 ## 5. Graphs and workflows
 
-SPEC and BUILD use the [Core work 2 execution model](../../Core/docs/EXECUTION_MODEL.md).
-The native Temporal `WorkRunWorkflow` takes a Work ID and admitted revision and interprets the
-registered method's graph data. Temporal owns durability, retries and waits; registered Activities
-perform effects. Only the internal `spec_feature` child graph uses LangGraph (`StateGraph` via
-`temporalio-langgraph`, with `InMemorySaver`).
+SPEC and BUILD use the [Core work 3 execution model](../../Core/docs/EXECUTION_MODEL.md).
+The native Temporal `WorkRunWorkflow` takes a Work ID and admitted revision. For each segment,
+`operationkit.graphrun` compiles the validated, series-parallel GraphSpec into a fresh LangGraph
+`StateGraph` with no checkpointer. Parallel branches run as subgraphs within the admitted cap;
+a branch's successor need not wait for slower siblings. ProductForge binds registered handlers,
+retains the compiled Mermaid drawing as segment evidence, and evaluates the checkpoint outside
+the graph. Temporal owns durability, retries and waits; registered Activities perform effects.
+The internal `spec_feature` child still uses its registered LangGraph with `InMemorySaver`.
 
-OperationKit schedules dependency-ready nodes in stable order within the Team cap. The Work
-interpreter records usage observations and waits on Temporal timers for resets or reroutes a
+The Work interpreter records usage observations and waits on Temporal timers for resets or reroutes a
 not-yet-started assignment within the same admitted role in model-guide order, retaining the new
 assignment generation and its evidence. Unknown usage or a provider-limit error is not
 availability: provider calls wait and re-observe with backoff from 5 to 30 minutes, up to 6 hours
@@ -761,7 +763,12 @@ files fail closed):
   first adopts the surviving pane or its existing valid result.
   Deterministic input errors are not retried; an unreconciled effect may still stop the run.
   Activity retry does not grant additional graph attempts.
-- **Deployment:** deploy changed graph code only with no active workflows.
+- **Deployment:** before swapping the Worker, stop new dispatch and let active workflows finish
+  or reconcile them under the old Worker. Check the ProductForge namespace with
+  `temporal workflow list --address 127.0.0.1:7233 --namespace productforge --query 'ExecutionStatus="Running"'`;
+  proceed only on a successful empty result. Any bump to the compile-rules version, LangGraph or
+  temporalio-langgraph pins requires the same quiesce. Work 2 `WorkRunWorkflow` histories are
+  intentionally not replayable by the work 3 Worker; this swap does not migrate histories or State.
 
 ### Director workflow completion
 

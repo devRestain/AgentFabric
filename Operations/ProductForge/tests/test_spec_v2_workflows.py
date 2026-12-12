@@ -14,7 +14,9 @@ import pytest
 import pytest_asyncio
 from operationkit import core, work
 from temporalio import activity, workflow
-from temporalio.exceptions import ApplicationError
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
@@ -120,6 +122,8 @@ class StubFeatures:
         self.skip_edits: set[str] = set()
         self.move_tip: set[str] = set()
         self.required_overlap = 0
+        self.hold = False
+        self.started = asyncio.Event()
         self.release = asyncio.Event()
         self.active = self.peak = 0
 
@@ -128,7 +132,10 @@ class StubFeatures:
         self.inputs.append(params)
         self.active += 1
         self.peak = max(self.peak, self.active)
+        self.started.set()
         try:
+            if self.hold:
+                await self.release.wait()
             if self.required_overlap:
                 if self.active >= self.required_overlap:
                     self.release.set()
@@ -271,7 +278,8 @@ class CycleHarness:
 
     def worker(self) -> Worker:
         return Worker(self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
-                      activities=[*PARENT_ACTIVITIES, *self.work_activities(), self.notice, self.review, self.child.run])
+                      activities=[*PARENT_ACTIVITIES, *self.work_activities(), self.notice, self.review, self.child.run],
+                      plugins=[LangGraphPlugin(graphs={})])
 
     def params(self, number: int, *, outline_approval="D-2", scope=None, source=None, segments=1, **kwargs) -> WorkRunInput:
         serial = int(core.core_digest(self.queue).split(":")[1][:10], 16) + number
@@ -351,7 +359,7 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
     started = [event.start_child_workflow_execution_initiated_event_attributes.workflow_id for event in history.events
                if event.HasField("start_child_workflow_execution_initiated_event_attributes")]
     assert len(started) == len(child_ids) and set(started) == child_ids
-    await Replayer(workflows=[WorkRunWorkflow]).replay_workflow(history)
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -498,7 +506,7 @@ async def test_new_feature_pass_changes_the_gap_and_allows_third_cycle(temporal_
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_composite_waits_for_all_internal_executors_and_honors_stricter_dispatch_cap(temporal_env, tmp_path):
+async def test_composite_waits_for_all_internal_executors_and_honors_stricter_cap(temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
     harness = CycleHarness(temporal_env, repo, "cycle-usage-waits")
     definition = harness.definition
@@ -540,6 +548,54 @@ async def test_technical_child_failure_is_unresolved_without_relaunch_or_merge(t
     assert checkpoint["state"] == "unknown" and "feature.auth" in checkpoint["active_node_ids"]
     [unknown] = [r for r in records["ExecutionReceipt"] if r["outcome"] == "outcome_unknown"]
     assert records["WorkRun"][-1]["unresolved_effect_ids"] == [unknown["effect_id"]]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_cancel_drains_started_child_and_stops_waiting_branch(temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth", "search"])
+    harness = CycleHarness(temporal_env, repo, "cycle-cancel")
+    harness.child.hold = True
+    params = harness.params(1)
+    before = git(repo, "rev-parse", "HEAD")
+
+    def usage(index, refs):
+        return dict.fromkeys(refs, {"kind": "allow" if index == 1 else "unknown"})
+
+    harness.usage = usage
+
+    async def timer_event(handle, name):
+        # The time-skipping server does not long-poll open histories for these events.
+        async with asyncio.timeout(8):
+            while True:
+                if any(event.HasField(name) for event in (await handle.fetch_history()).events):
+                    return
+                await asyncio.sleep(0.02)
+
+    async with harness.worker():
+        handle = await temporal_env.client.start_workflow(WorkRunWorkflow.run, params,
+                                                          id=harness.queue, task_queue=harness.queue)
+        try:
+            await asyncio.wait_for(harness.child.started.wait(), timeout=8)
+            await timer_event(handle, "timer_started_event_attributes")
+            await handle.cancel()
+            await timer_event(handle, "timer_canceled_event_attributes")
+        finally:
+            harness.child.release.set()
+        with pytest.raises(WorkflowFailureError) as error:
+            await asyncio.wait_for(handle.result(), timeout=8)
+    assert isinstance(error.value.cause, CancelledError)
+    assert len(harness.child.inputs) == 1 and not harness.reviews
+    assert git(repo, "rev-parse", "HEAD") == before
+    rows = harness.records[params.work_id]
+    [checkpoint] = rows["GraphCheckpoint"]
+    done = f"feature.{harness.child.inputs[0].feature}"
+    waiting = {"feature.auth", "feature.search"} - {done}
+    assert set(checkpoint["active_node_ids"]) == waiting
+    assert set(checkpoint["completed_node_ids"]) == {"prepare", done}
+    assert checkpoint["effect_state"] == "reconciled"
+    assert all(row["outcome"] == "succeeded" for row in rows["ExecutionReceipt"])
+    assert rows["WorkRun"][-1]["state"] == "cancelled"
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(await handle.fetch_history())
 
 
 def legacy_cycle(repo: Path, cycle: int, approval: str, *, features: dict | None = None,

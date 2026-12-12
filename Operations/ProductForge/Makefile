@@ -16,3 +16,6 @@ sync:
 
 test:
 	"$(UV_PROJECT_ENVIRONMENT)/bin/pytest" $(TESTS)
+ifeq ($(strip $(TESTS)),)
+	$(MAKE) -C ../../OperationKit test-graphrun PYTHON="$(abspath $(UV_PROJECT_ENVIRONMENT))/bin/python"
+endif

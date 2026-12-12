@@ -55,8 +55,11 @@ refusal intact. Never repair ownership markers or delete Host State here.
 
 ## 2. Sync the Operation environment
 
-Before changing an environment used by a live worker, inspect and coordinate
-its stop at a safe boundary. For an authorized sync in this root:
+Before changing an environment used by a live Worker, inspect and coordinate
+its stop at a safe boundary. For a Worker swap, run the running-execution
+query in `SPEC.md` §8 after stopping dispatch and before changing the Worker
+or its environment; stop if the query fails or returns any executions. For
+an authorized sync in this root:
 
 ```sh
 UV_PROJECT_ENVIRONMENT="$R/Runtimes/productforge/.venv" \
