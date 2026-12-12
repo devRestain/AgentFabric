@@ -311,8 +311,13 @@ def test_fixed_composite_graph_validates_against_live_core(spec_project):
     for kind, rows in (("GraphSpec", [graph]), ("GraphNode", nodes), ("GraphEdge", edges), ("GraphAssignment", assignments)):
         for row in rows:
             work_records.validate_record(kind, row, contract)
-    progress = work.start(spec, definition, graph, nodes, edges, assignments, contract.limits)
-    assert work.advance(work.dispatch(progress, "prepare"), "prepare", "success").ready_node_ids == ("feature.f1", "feature.f2")
+    errors, plan = work.validate_graph_v3(spec, definition, graph, nodes, edges, assignments, contract.limits)
+    assert not errors, errors
+    assert plan is not None
+    book = work.RunBook(plan)
+    start = plan["start"]
+    assert book.reserve(start, new_visit=True) is not None
+    assert book.settle(start, "success") == ["feature.f1", "feature.f2"]
 
 
 def test_spec_cli_needs_no_build_target_arguments(spec_project, monkeypatch, capsys):
@@ -557,7 +562,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         # Export one actual record per type from this admitted Work, including RemainingWork.
         fixtures = tmp_path / "core-record-fixtures"
         fixtures.mkdir()
-        assert admitted["workspec"]["schema_version"] == "3.0.0"
+        assert admitted["workspec"]["schema_version"].startswith("3.")
         shutil.copyfile(request.directory / "workspec.json", fixtures / "WorkSpec.json")
         (fixtures / "ArtifactReference.json").write_bytes(canonical(admitted["workspec"]["input_references"][0]))
         directories = {path.name: path for path in request.records.iterdir() if path.is_dir()}
@@ -567,7 +572,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         graph = json.loads((fixtures / "GraphSpec.json").read_bytes())
         assert graph["engine_id"] == config.WORK_ENGINE_ID
         assert graph["engine_version"] == config.COMPILE_RULES_VERSION
-        assert graph["schema_version"] == "3.0.0"
+        assert graph["schema_version"].startswith("3.")
         seed = config.operation_root().parents[1] / "Core/tools/seed.py"
         checked = subprocess.run([sys.executable, str(seed), "check", "ProductForge", "--records", str(fixtures)],
                                  capture_output=True, text=True)

@@ -37,11 +37,7 @@ hc get blacksmith --json             # if listed
   `director/blacksmith/blacksmith` to `~/.local/bin/blacksmith`, backing up a
   differing launcher. Never print auth contents or use the shared link for
   a probe login/logout.
-- The retired Hermes profile stays on disk and is not launched. For the
-  owner-authorized cutover, stop it before preserving records (including
-  SQLite WAL data) in untracked scratch storage; exclude `auth.json`, `.env`
-  and caches. Do not delete the profile before the separately approved
-  retirement step (#51 stage 4).
+- The Hermes blacksmith profile was retired and removed.
 
 ## 2. Launch resources and guard
 
