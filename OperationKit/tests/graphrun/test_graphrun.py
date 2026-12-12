@@ -1,7 +1,6 @@
 import asyncio
 from collections import deque
 from datetime import timedelta
-from heapq import heappop, heappush
 from importlib.metadata import version
 from pathlib import Path
 import random
@@ -18,7 +17,6 @@ from temporalio.worker import Replayer, Worker
 
 with workflow.unsafe.imports_passed_through():
     from operationkit.graphrun import NodeOutcome, compile_segment
-    from operationkit.work import advance, dispatch, start
     from test_work import EVIDENCE, diamond, repair_loop, sequential
     from test_work_v3 import build_graph, fixture, make_plan
 
@@ -103,19 +101,17 @@ def fork_chains(*, recover=False, cap=3):
                     ("join", "end", "success"), *([("join", "recovery", "failure")] if recover else [])], cap=cap)
 
 
-def oracle(f, scripts, durations):
-    scripts = {key: deque(value) for key, value in scripts.items()}
-    pending, serial, time = [], 0, 0
-    p = start(*f.args())
-    while p.ready_node_ids or pending:
-        for node_id in p.ready_node_ids:
-            p = dispatch(p, node_id)
-            heappush(pending, (time + durations.get(node_id, 0), serial, node_id))
-            serial += 1
-        time, _, node_id = heappop(pending)
-        outcome = scripts[node_id].popleft() if scripts.get(node_id) else "success"
-        p = advance(p, node_id, outcome)
-    return p.to_record()
+def expected_record(f, *, steps, completed, attempts=None, traversals=None, terminal="end",
+                    failure=None, failed=(), unrepaired=()):
+    attempts = dict.fromkeys(completed, 1) | (attempts or {})
+    generations = {a["node_id"]: a["assignment_generation"] for a in f.assignments}
+    return {
+        "status": "failed" if failure else "completed", "failure_reason": failure,
+        "terminal_node_id": terminal, "steps": steps, "attempts": attempts, "traversals": traversals or {},
+        "assignment_generations": generations, "started_tasks": sorted(generations.keys() & attempts.keys()),
+        "active_node_ids": [], "completed_node_ids": sorted(completed),
+        "failed_node_ids": sorted(failed), "unrepaired_failed_node_ids": sorted(unrepaired),
+    }
 
 
 def random_graph(rng, index):
@@ -155,8 +151,7 @@ def random_graph(rng, index):
     f = fixture(kinds, links, parallel=True)
     f.graph["max_steps"] = 256
     script = {}
-    # Repairs remain within budget; controlled unhandled failures below use
-    # separated finish times so FIFO vs immediate retries do not affect parity.
+    # These scripted failures all take a local repair path within its bound.
     for src, _, condition, *bound in links:
         if condition == "failure" and rng.randrange(2):
             script[src] = ["failure"] * rng.randint(1, bound[0]) + ["success"]
@@ -209,26 +204,57 @@ class TemporalTests(unittest.IsolatedAsyncioTestCase):
             await Replayer(workflows=[GraphRunTestWorkflow], plugins=[self.plugin]).replay_workflow(history)
         return result, history
 
-    async def test_differential_v2_progress(self):
-        sequential_retry = sequential()
-        sequential_retry.nodes[1]["max_attempts"] = 3
-        exhausted = repair_loop()
-        exhausted.graph["max_steps"] = 6
-        scenarios = [(sequential_retry, {"build": ["failure", "failure", "success"]}, {}),
-                     (repair_loop(), {"check": ["failure"] * 5 + ["success"]}, {}),
-                     (exhausted, {"check": ["failure"] * 40}, {}),
-                     (repair_loop(), {"check": ["failure"] * 40}, {})]
+    async def test_retry_repair_and_budget_outcomes(self):
+        retry = sequential()
+        retry.nodes[1]["max_attempts"] = 3
+        actual, _ = await self.scenario(retry, {"build": ["failure", "failure", "success"]})
+        self.assertEqual(actual["record"], expected_record(
+            retry, steps=5, completed=("begin", "build", "end"), attempts={"build": 3}))
+
+        repair = repair_loop()
+        actual, _ = await self.scenario(repair, {"check": ["failure"] * 5 + ["success"]})
+        self.assertEqual(actual["record"], expected_record(repair, steps=10, completed=("begin", "fix", "check", "end"),
+                                                          traversals={"e03": 1}, failed=("check",)))
+        for max_steps, steps, attempts, traversals, failure in (
+            (6, 6, 4, {}, "check: exceeded max_steps"),
+            (30, 19, 5, {"e03": 2}, "check: e03 exceeded max_traversals"),
+        ):
+            with self.subTest(failure=failure):
+                f = repair_loop()
+                f.graph["max_steps"] = max_steps
+                actual, _ = await self.scenario(f, {"check": ["failure"] * 40})
+                self.assertEqual(actual["record"], expected_record(
+                    f, steps=steps, completed=("begin", "fix"), attempts={"check": attempts},
+                    traversals=traversals, terminal=None, failure=failure, failed=("check",), unrepaired=("check",)))
+
+    async def test_branch_failure_with_and_without_barrier_recovery(self):
         for recover in (False, True):
-            scenarios.append((fork_chains(recover=recover), {"alpha": ["failure"]}, {"alpha": 2, "beta": 10}))
+            with self.subTest(recover=recover):
+                f = fork_chains(recover=recover)
+                actual, _ = await self.scenario(f, {"alpha": ["failure"]}, {"alpha": 2, "beta": 10})
+                failed = ("alpha", "join") if recover else ("alpha",)
+                self.assertEqual(actual["record"], expected_record(
+                    f, steps=5 if recover else 3, completed=("begin", "beta", "recovery") if recover else ("begin", "beta"),
+                    attempts={"alpha": 1}, terminal="recovery" if recover else None,
+                    failure=None if recover else "alpha: node failed after max_attempts; join join has no failure edge",
+                    failed=failed, unrepaired=failed))
+
+    async def test_seeded_nested_graph_outcomes(self):
         rng = random.Random(143)
-        scenarios += [random_graph(rng, index) for index in range(16)]
-        keys = ("completed_node_ids", "failed_node_ids", "unrepaired_failed_node_ids", "active_node_ids", "started_tasks",
-                "attempts", "traversals", "steps", "status", "terminal_node_id", "failure_reason", "assignment_generations")
-        for i, (f, script, durations) in enumerate(scenarios):
-            with self.subTest(index=i):
+        # Golden step counts and repair traversals for every seeded graph.
+        for index, (steps, traversals) in enumerate([
+            (7, {}), (13, {"e02": 2}), (37, {"e10": 1, "e15": 1, "e19": 3, "e25": 1}),
+            (29, {"e20": 1, "e23": 1}), (49, {"e21": 2, "e35": 1, "e38": 2}),
+            (24, {"e05": 1, "e12": 2}), (23, {"e10": 3}), (9, {}), (20, {"e06": 2}), (11, {}),
+            (35, {"e06": 1, "e10": 1, "e14": 2, "e21": 1}), (56, {"e08": 3, "e26": 2, "e33": 1}),
+            (40, {"e07": 1, "e15": 2, "e19": 2}), (21, {"e03": 3, "e08": 1}),
+            (31, {"e13": 1, "e29": 1}), (39, {"e19": 1, "e25": 2}),
+        ]):
+            with self.subTest(index=index):
+                f, script, durations = random_graph(rng, index)
                 actual, _ = await self.scenario(f, script, durations)
-                expected = oracle(f, script, durations)
-                self.assertEqual({key: actual["record"][key] for key in keys}, {key: expected[key] for key in keys})
+                self.assertEqual(actual["record"], expected_record(
+                    f, steps=steps, completed=f.graph["node_ids"], traversals=traversals, failed=script))
 
     async def test_branch_successor_does_not_wait_for_slow_sibling(self):
         actual, _ = await self.scenario(fork_chains(), durations={"alpha": 20, "beta": 2}, mermaid=True)
@@ -253,7 +279,7 @@ class TemporalTests(unittest.IsolatedAsyncioTestCase):
         actual, _ = await self.scenario(diamond(three=True), {"alpha": ["failure"]}, {"alpha": 1}, cap=1)
         self.assertEqual([row[0] for row in actual["start"]], ["begin", "alpha"])
 
-    async def test_differential_v2_nested_join_without_failure_route(self):
+    async def test_nested_join_without_failure_route_escalates_to_outer_join(self):
         f = fixture(dict(begin="start", split="task", other="task", successor="task", a="task", b="task",
                          inner="join", outer="join", recover="terminal"),
                     [("begin", "split", "success"), ("begin", "other", "success"), ("split", "a", "success"),
@@ -263,19 +289,11 @@ class TemporalTests(unittest.IsolatedAsyncioTestCase):
         script, durations = {"a": ["failure"]}, {"a": 2, "b": 5, "other": 20}
         actual, _ = await self.scenario(f, script, durations)
         record = actual["record"]
-        v2 = oracle(f, script, durations)
-        self.assertEqual((v2["status"], v2["failure_reason"], v2["unrepaired_failed_node_ids"]),
-                         ("failed", "a: node failed after max_attempts; join inner has no failure edge", ["a"]))
-
-        # Expected divergence: v2 fails the GraphRun; v3 escalates to the outer
-        # barrier and takes its failure edge, without repairing the branch failure.
-        expected = {key: v2[key] for key in record}
-        expected.update(status="completed", failure_reason=None, terminal_node_id="recover",
-                        steps=v2["steps"] + 2,  # failed outer barrier and recovery node
-                        completed_node_ids=sorted([*v2["completed_node_ids"], "recover"]),
-                        failed_node_ids=["a", "outer"], unrepaired_failed_node_ids=["a", "outer"],
-                        attempts=dict(v2["attempts"], recover=1))
-        self.assertEqual(record, expected)
+        # The inner barrier spends no step; the outer failure route spends one
+        # and reaches recovery without repairing the branch failure.
+        self.assertEqual(record, expected_record(
+            f, steps=7, completed=("begin", "split", "b", "other", "recover"), attempts={"a": 1},
+            terminal="recover", failed=("a", "outer"), unrepaired=("a", "outer")))
         for node_id in ("successor", "inner", "outer"):
             self.assertNotIn(node_id, record["attempts"])
 

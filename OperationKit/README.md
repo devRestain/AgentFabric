@@ -11,17 +11,16 @@
 | `limits` | 제공자 사용량 관찰값 해석, 한도에 따른 진행·우회·대기·판단 불가 결정과 그 기록 | 네트워크 호출, 토큰, subprocess, 저장, 재시도 |
 | `models` | 모델 역할 바인딩 검증·교체·조회, Markdown 모델 가이드 해석과 레지스트리 대조, 확정된 작업 특성·비용에 따른 후보 순위 및 `allow`일 때만 사용 결정 | 후보 실행 권한 부여, 작업 특성 추론, 모델 호출 |
 | `usage` | 호출자가 넘긴 토큰으로 Anthropic·Codex 사용량 조회와 관찰값 변환, 명시한 pi `auth.json`에서 액세스 자격 증명 읽기 | 기본 자격 증명 경로 탐색, 토큰 갱신, 저장, 재시도 |
-| `work` | WorkSpec·승인 영수증 검증과 조립, Work 선후관계 판단, GraphSpec 검증·digest, v2 `Progress`, v3 실행 계획과 실행 기록 계산 | Temporal·LangGraph import, I/O, 승인 여부의 판단, 효과 실행 |
+| `work` | WorkSpec·승인 영수증 검증과 조립, Work 선후관계 판단, work v3 GraphSpec 검증·digest, 실행 계획과 실행 기록 계산 | Temporal·LangGraph import, I/O, 승인 여부의 판단, 효과 실행 |
 | `graphrun` (선택) | 검증된 work v3 계획을 Temporal Workflow 안에서 LangGraph로 실행, 실행 기록과 Mermaid 도식 생성 | LangGraph 체크포인터, 효과 실행·영수증 저장, 할당 승인 |
 | `exops` | Req, Router, 로컬 HTTP 서버, Host/Origin·JSON 경계 | 요청을 승인하거나 다른 Owner의 효과를 실행하는 권한 |
 | `sites` | 생성된 `export-manifest.json`에 명시된 파일만 GET/HEAD 제공 | 디렉터리 목록, 소스 원본 전체 공개, State·자격 증명 제공 |
 | `interops` | 크기 제한·HMAC 프레이밍, 단일 Unix socket 교환, 명시적 발신자 grant 검사 | 재시도, 영수증 저장, Experience 구현 |
-| `hermes` | 순수 profile/settings/model route 검증·매핑 | provider 호출, 계정 설정, 설치, ACP 프로세스·세션 |
 | `notify` | 순수 알림 텍스트 렌더링(≤2000자, 절단 표시), Host `notify.py`(`send`·`thread`) 인자 구성, 종료 코드·영수증 분류 | subprocess 실행, 네트워크 호출, 토큰·상태 저장, 재시도 |
 | `wiki` | 범용 Operation 위키 렌더링과 `SpecificationExtension`·`diagrams` 주입 경계 | 도메인 명세나 위키 원본, Operation 전용 다이어그램의 소유권 |
 | `wiki_svg` | `SvgCanvas` 및 정적 `wiki.css` 클래스 기반 범용 SVG 레이아웃 기본 요소 | 특정 Operation의 시스템·기능·워크플로 다이어그램 |
 
-각 Operation은 ExOps 서버, canonical/digest 호출, InterOps 전송, Hermes profile 생성, Host Discord 알림 전송 보조, 위키 빌드에 이 라이브러리를 선택적으로 소비할 수 있습니다. Operation별 route·admission·effect 실행·자격 증명·tool 정책·프로필 저장은 소유 Operation에 남고, Sites/Operation 원고·생성된 HTML·Operation 전용 다이어그램은 `Sites/`에 둡니다.
+각 Operation은 ExOps 서버, canonical/digest 호출, InterOps 전송, Work 검증·실행 계획, Host Discord 알림 전송 보조, 위키 빌드에 이 라이브러리를 선택적으로 소비할 수 있습니다. Operation별 route·admission·effect 실행·자격 증명·tool 정책·프로필 저장은 소유 Operation에 남고, Sites/Operation 원고·생성된 HTML·Operation 전용 다이어그램은 `Sites/`에 둡니다.
 
 work v3 검증은 기본적으로 평가자의 실행기를 분리하며, `evaluator_independence: "role"`에서는 `evaluator_role`과 팀의 `manager_role` 또는 Officer의 `officer_role`이 Core 식별자여야 하고 평가자 역할이 바인딩된 역할 및 모든 태스크의 `role_id`와 다르면 실행기를 공유할 수 있습니다.
 
@@ -43,7 +42,7 @@ make test
 make -C OperationKit test
 
 # 특정 테스트 파일만 실행
-make test TESTS='tests/test_exops.py tests/test_sites.py tests/test_interops.py tests/test_hermes.py'
+make test TESTS='tests/test_exops.py tests/test_sites.py tests/test_interops.py tests/test_work.py'
 
 # 다른 Python 인터프리터 지정
 make test PYTHON=python3.12
