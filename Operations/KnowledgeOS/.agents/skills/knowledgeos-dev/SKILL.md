@@ -99,10 +99,16 @@ Before a substantive change in `Ontology/` (`TERMS.md`, `RELATIONS.md`,
 
 ## Real-environment smokes
 
-The suite scripts model roles and uses fake Hermes, `launchctl` and Host Notify
-send fixtures; the default Host path test runs real offline `status` in a disposable
-layout (`docs/CAPABILITY_TRACE.md`). Real Hermes, Ollama, model routes,
-Discord and Obsidian composition is proved only by a small smoke the owner asks
+The suite scripts model roles and uses fake pi RPC, `launchctl` and Host Notify
+send fixtures. The default Host path test runs real offline `status` in a disposable
+layout (`docs/CAPABILITY_TRACE.md`). The dev image does not ship pi. Run the
+opt-in `real_pi` regression in a prepared test venv or with a read-only mount of
+Node and the pinned pi release into the network-disabled test container. Set
+`KOS_TEST_PI_NODE` and `KOS_TEST_PI_CLI` to absolute executable/entrypoint paths
+and run `python -m pytest -m real_pi tests/test_pi_roles.py` from the Operation.
+Only a loopback synthetic provider and disposable login fixture are used; never
+mount personal pi auth or configuration for this test. Prove live Ollama,
+model routes, Discord and Obsidian composition only in a small smoke the owner asks
 for, against a disposable `owner.json` (its own `vault`, `state`, `runtime`
 under scratch space and a free `port`; never the live State or port 8765).
 Commands: `knowledgeos-owner`; plugin and GUI: `knowledgeos-obsidian`. Without
@@ -111,16 +117,16 @@ an authorized smoke, record the item as `not_run`.
 ## Evidence kinds
 
 One `/evidence` record per observed scope. A source change alone leaves the live
-Runtime, Hermes profiles, LaunchAgent and plugin unchanged.
+Runtime, pi login link, LaunchAgent and plugin unchanged.
 
 | Class | KnowledgeOS observations (as `PROJECT_STATE.md` already records them) |
 |---|---|
 | `static` | `make trace-check`, `make state-check`, `git diff --check`, spec review |
-| `runtime` | `make test` (scripted roles, fake Hermes/`launchctl`, a disposable real Temporal dev server and LangGraph); a disposable Owner exercised in a browser |
+| `runtime` | `make test` (scripted roles, fake pi/`launchctl`, a disposable real Temporal dev server and LangGraph); a disposable Owner exercised in a browser |
 | `artifact` | `make image-build` / `make image-id`; Vault file hashes compared before and after |
 | `semantic` | A resolved contract or spec conflict |
-| `deployment` | Runtime venv install, Hermes profile install, LaunchAgent registration, plugin payload install |
-| `external_service` | Real Hermes sessions and model routes, Ollama embeddings, System One, Discord delivery |
+| `deployment` | Runtime venv install, pi login link setup, LaunchAgent registration, plugin payload install |
+| `external_service` | Live pi model routes, Ollama embeddings, System One, Discord delivery |
 | `device` | Real Obsidian GUI, iPhone, Shortcuts |
 
 A passing suite is never deployment, external-service or device evidence.
@@ -129,5 +135,5 @@ State what was not run.
 ## Report
 
 List per class the exact commands and outcomes, the checks left `not_run`, and
-which live surfaces (Runtime, profiles, LaunchAgent, plugin, Vault settings) the
+which live surfaces (Runtime, pi login link, LaunchAgent, plugin, Vault settings) the
 change makes stale until the owner authorizes the matching skill.

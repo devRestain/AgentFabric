@@ -3,12 +3,9 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
-from test_hermes_adapter import cli_call, fake_calls, fake_config, make_fake
-
-from knowledgeos.config import ROOT, load
+from conftest import cli_call
 
 
 def test_JOB_1_cli_job_run_reports_trigger_and_actual_child_execution(kos, vault):
@@ -53,50 +50,9 @@ def test_SUR_4_cli_reconcile_requires_yes_and_preserves_original_unknown(tmp_pat
     assert kos.cli(*args, "--yes")[0] == 1  # no second resolution or producer replay
 
 
-def outside_runtime(tmp_path: Path):
-    return {path.relative_to(tmp_path).as_posix(): (path.read_bytes(), path.stat().st_mtime_ns)
-            for path in tmp_path.rglob("*") if path.is_file() and not path.is_relative_to(tmp_path / "runtime")}
-
-
-def test_SUR_5_install_dry_run_only_generates_inside_runtime(tmp_path, vault):
-    binary = make_fake(tmp_path)
-    config_file = fake_config(tmp_path, binary, vault.root, port=8765)
-    before = outside_runtime(tmp_path)
-    code, output, error = cli_call("install", "profiles", "--dry-run", "--config", str(config_file))
-    assert code == 0, (output, error)
-    report = json.loads(output)
-    assert report["target"] == "profiles" and report["dry_run"] is True
-    assert outside_runtime(tmp_path) == before
-    assert not (tmp_path / "hermes-home").exists() and fake_calls(binary) == []
-    distributions = tmp_path / "runtime/hermes/distributions"
-    assert list(distributions.glob("*/distribution.yaml"))
-    assert "needs credential" in output
-    roles = json.loads((ROOT / "config/roles.json").read_text())["roles"]
-    assert {path.name for path in distributions.iterdir()} == {entry["profile"] for entry in roles.values()}
-
-
-def test_SUR_5_install_target_jobs_no_longer_exists(tmp_path, vault):
-    binary = make_fake(tmp_path)
-    config_file = fake_config(tmp_path, binary, vault.root)
+@pytest.mark.parametrize("target", ["jobs", "profiles"])
+def test_removed_install_targets_are_rejected_without_writes(tmp_path, target):
     with pytest.raises(SystemExit) as refused:
-        cli_call("install", "jobs", "--config", str(config_file))
+        cli_call("install", target, "--config", str(tmp_path / "owner.json"))
     assert refused.value.code == 2
-    assert fake_calls(binary) == [] and not (tmp_path / "runtime/hermes").exists()
-
-
-def test_SUR_5_install_profiles_leaves_legacy_ops_profile_untouched(tmp_path, vault):
-    binary = make_fake(tmp_path)
-    config_file = fake_config(tmp_path, binary, vault.root)
-    home = Path(load(config_file).settings["hermes"]["home"]) / "profiles/kos-ops"
-    home.mkdir(parents=True)
-    (home / ".env").write_text("fixture, not a credential")
-    (home / "gateway.parked").write_text("parked")
-    for action in ("install", "update"):
-        code, output, error = cli_call("install", "profiles", "--config", str(config_file))
-        assert code == 0, (output, error)
-        report = json.loads(output)
-        assert not {"operations", "scheduler", "jobs"} & report.keys()
-        assert all(entry["action"] == action and entry["profile"] != "kos-ops" for entry in report["profiles"])
-    assert (home / ".env").read_text() == "fixture, not a credential"
-    assert (home / "gateway.parked").read_text() == "parked"
-    assert not any("kos-ops" in row["argv"] or "cron" in row["argv"] for row in fake_calls(binary, "start"))
+    assert not list(tmp_path.iterdir())

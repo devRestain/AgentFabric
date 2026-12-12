@@ -295,11 +295,16 @@ class Director:
             invocation = dict(owner.runner.identity(binding))
             targets = self._targets(text)
             view = self._catalog_view(text, adm.origin, targets)
+
+            def role_window() -> None:
+                if owner._closing:
+                    raise RuntimeError("Owner is shutting down")
+
             session = roles.RoleSession(
                 binding,
                 {"catalog_view": lambda: view, "feedback": lambda: owner.engine._feedback("director")},
                 lambda payload: self._draft_problems(adm, child_id, payload, view, targets, drafted),
-                context={"invocation": invocation},
+                context={"invocation": invocation, "role_window": role_window, "role_fence": role_window},
             )
             roles.run_session(owner.runner, session)
         except roles.RoleOutcomeUnknown as error:

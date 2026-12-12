@@ -49,6 +49,17 @@ from operationkit.canonical import canonical, digest, sha256
 from knowledgeos.util import SEOUL
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_pi: optional pi 1.8.0 and loopback synthetic provider integration")
+
+
+def cli_call(*args: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(args))
+    return code, out.getvalue(), err.getvalue()
+
+
 class FakeClock:
     """A clock tests control. Starts at the current second so fresh files look fresh."""
 
@@ -311,10 +322,7 @@ class Kos:
 
     def cli(self, *args: str) -> tuple[int, str, str]:
         """Run the ``knowledgeos`` CLI in-process against this Owner."""
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main([*args, "--endpoint", self.endpoint])
-        return code, out.getvalue(), err.getvalue()
+        return cli_call(*args, "--endpoint", self.endpoint)
 
 
 @pytest.fixture

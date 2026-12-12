@@ -9,7 +9,8 @@ from operationkit.exops import ExOpsServer, ExposurePolicy, Handler, Req, build_
 from operationkit.sites import PublishedSite
 
 from .owner import BadRequest, Conflict, Owner
-from .roles import HermesRunner, ToolDenied, tool_manifest
+from .pi_roles import PiRunner
+from .roles import binding
 from .store import StoreError
 
 
@@ -33,40 +34,20 @@ def _bad(error: Exception) -> tuple[int, dict[str, str]]:
 
 def _role_tools(owner: Owner, req: Req) -> Any:
     body = req.body or {}
-    token = body.get("token")
     runner = owner.runner
-    session = runner.session_for(token) if isinstance(runner, HermesRunner) and isinstance(token, str) else None
-    if session is None:
+    if not isinstance(runner, PiRunner):
         return 403, {"error": "invalid or expired role binding"}
-    if req.path.endswith("/list"):
-        if set(body) != {"token"}:
-            return 400, {"error": "expected token only"}
-        return {"tools": tool_manifest(session)}
-    if set(body) != {"token", "tool", "args"} or not isinstance(body.get("tool"), str) or not isinstance(body.get("args"), dict):
-        return 400, {"error": "expected token, tool and args object"}
-    tool, args = body["tool"], body["args"]
-    schema = next((item["inputSchema"] for item in tool_manifest(session) if item["name"] == tool), None)
-    if schema is not None:
-        props = schema["properties"]
-        if set(args) - set(props) or any(key not in args for key in schema["required"]):
-            return 400, {"error": "invalid tool arguments"}
-        for name, value in args.items():
-            kind = props[name]["type"]
-            valid = (isinstance(value, str) if kind == "string" else isinstance(value, dict) if kind == "object"
-                     else isinstance(value, int) and not isinstance(value, bool))
-            if not valid or (kind == "integer" and not 1 <= value <= 20):
-                return 400, {"error": f"invalid argument {name}"}
-    try:
-        return session.call(tool, **args)
-    except ToolDenied as error:
-        return 403, {"error": str(error)}
+    return runner.role_tools(body, listing=req.path.endswith("/list"))
 
 
 def _roles(owner: Owner, req: Req) -> Any:
     entries = owner.roles_view()
-    if isinstance(owner.runner, HermesRunner):
-        return [{**entry, **owner.runner.profile_state(entry["profile"])} for entry in entries]
-    return entries
+    runner = owner.runner
+    if isinstance(runner, PiRunner):
+        readiness = runner.readiness()
+        return [{**entry, **runner.identity(binding(owner.catalog, entry["role"], "", "", entry["submissions"][0])),
+                 "readiness": readiness} for entry in entries]
+    return [{**entry, "readiness": "unconfigured"} for entry in entries]
 
 
 CORE_ROUTES: list[tuple[str, str, Handler]] = [

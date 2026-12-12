@@ -12,6 +12,7 @@ from conftest import conforming_note, enhance_scripts, evaluator_script, manager
 from temporalio import activity
 from temporalio.client import Client
 
+from knowledgeos import temporal_runtime
 from knowledgeos.roles import RoleOutcomeUnknown
 from knowledgeos.util import iso
 
@@ -199,6 +200,30 @@ def test_runtime_unknown_model_result_is_retained_without_reinvocation(make_kos,
     unknowns = restarted.get("/api/unknowns")[1]
     assert any(row["ref"].get("work_id") == unknown["work_id"] and row["resolution"] is None
                for row in unknowns)
+
+
+def test_RUN_11_fenced_model_phase_keeps_possible_prompt_unknown(make_kos, vault, runner, monkeypatch):
+    vault.write(IDEA, conforming_note("idea", "seed", body="Tools shape how we think.\n"))
+    before = vault.snapshot()
+    enhance_scripts(runner, graph=("retriever", "synthesizer"))
+    now = [time.monotonic()]
+    monkeypatch.setattr(temporal_runtime, "awake_clock", lambda: now[0])
+
+    def late(session):
+        session.context["role_prompt"]()  # same point as a successful pi pipe write
+        now[0] += 1000
+        raise RoleOutcomeUnknown("model outcome no longer observable")
+
+    runner.script("synthesizer", late)
+    kos = make_kos()
+    receipt = kos.run("enhance", {"mode": "develop", "path": IDEA})
+    assert receipt["status"] == "unknown", receipt
+    work = kos.get(f"/api/works/{receipt['work_id']}")[1]
+    [phase] = [phase for phase in work["runtime"]["phases"].values() if phase.get("role_prompt_possible")]
+    assert phase["state"] == "fenced" and "result" not in phase
+    [unknown] = kos.get("/api/unknowns")[1]
+    assert unknown["ref"]["phases"] == [phase["phase_id"]]
+    assert len(runner.invoked("synthesizer")) == 1 and vault.snapshot() == before
 
 
 def test_runtime_unknown_external_delivery_is_not_replayed_on_restart(make_kos, vault, clock):

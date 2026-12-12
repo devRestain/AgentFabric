@@ -25,10 +25,11 @@
 
 - Build in the delivery-order slices of `docs/CAPABILITIES.md`; finish one slice end to end before starting the next.
 - Use container Python 3.12.8 and uv 0.8.14 (`mise.toml`) for project tooling.
-- Keep tests fast, parallel-safe and behavioral; prove real Hermes, Ollama, model-route and Obsidian composition through small smokes in the real environment.
+- Keep tests fast, parallel-safe and behavioral. pi 1.8.0 RPC cannot query active tools; enforce the exact launch allowlist and scoped Owner grant, and verify declarations against a synthetic provider on the pinned binary (CAPABILITIES C11). Do not add a verifier extension.
+- Real model routes, Ollama and Obsidian composition require separately authorized smokes.
 
 ## Skills
 
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-dev/SKILL.md` (`knowledgeos-dev`): changing KnowledgeOS behavior, specs, tests, the capability trace, dependencies, Ontology or the ledger; container make targets and pre-handoff checks.
-- `Operations/KnowledgeOS/.agents/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized live Runtime install, `owner.json`, Temporal namespace, Hermes profiles, Owner LaunchAgent, Owner start and stop, and the maintenance CLI.
+- `Operations/KnowledgeOS/.agents/skills/knowledgeos-owner/SKILL.md` (`knowledgeos-owner`): owner-authorized live Runtime install, `owner.json`, Temporal namespace, pi login and agent directory, Owner LaunchAgent, Owner start and stop, and the maintenance CLI.
 - `Operations/KnowledgeOS/.agents/skills/knowledgeos-obsidian/SKILL.md` (`knowledgeos-obsidian`): owner-authorized Thin Client deployment, Mac and iPhone profile maintenance, Apple Shortcuts and device handoff checks.

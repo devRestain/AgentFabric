@@ -1,6 +1,6 @@
 ---
 name: knowledgeos-owner
-description: Owner-authorized live host operation of KnowledgeOS — install or refresh the Runtime venv, write owner.json, create the Temporal namespace, install Hermes role profiles and the Owner LaunchAgent (dry-run first), start and stop the Owner, and run the maintenance CLI (health, vault-check, index, standardize, job run, reconcile, work export) with what each changes. Use only when the owner asks for live KnowledgeOS Runtime, Owner, profile or maintenance work; source work and tests belong to knowledgeos-dev.
+description: Owner-authorized live host operation of KnowledgeOS — install or refresh the Runtime venv, write owner.json, create the Temporal namespace, bind the owner's pi login and install the Owner LaunchAgent (dry-run first), start and stop the Owner, and run the maintenance CLI (health, vault-check, index, standardize, job run, reconcile, work export) with what each changes. Use only when the owner asks for live KnowledgeOS Runtime, Owner, profile or maintenance work; source work and tests belong to knowledgeos-dev.
 ---
 
 # KnowledgeOS Owner Operations
@@ -11,7 +11,7 @@ State, Runtime and credentials stay outside Git and the Vault; source Core
 adoption is separate from live State migration and Runtime activation; ExOps is
 loopback-only. The root `AGENTS.md` owns Git and worktree isolation. This skill
 is the procedure and grants no authority: each step below that installs,
-starts or stops, writes Runtime, State or the Hermes home, creates a Temporal
+starts or stops, writes Runtime, State or the pi login binding, creates a Temporal
 namespace, runs a job (models, Discord, Vault writes) or records a
 reconciliation needs an owner request that names it. "Install the Runtime" does
 not authorize a start. Source changes and tests use `knowledgeos-dev`;
@@ -22,10 +22,10 @@ Obsidian plugin, profile and device work uses `knowledgeos-obsidian`.
 | What | Where |
 |---|---|
 | Source (editable install target) | `Operations/KnowledgeOS/`, `OperationKit/` in the live checkout |
-| Runtime | `Runtimes/knowledgeos-runtime/`: `.venv`, `logs/`, `hermes/distributions/`; `owner.json` (the Owner binding config) is kept here and is whatever path you pass as `--config` |
+| Runtime | `Runtimes/knowledgeos-runtime/`: `.venv`, `logs/`, `owner.json` (the path passed as `--config`) |
 | State | `States/Operations/knowledgeos/` |
 | Vault | `Vaults/KnowledgeHub/` (a separate repository) |
-| Hermes home | `settings.hermes.home`, else `$HERMES_HOME`, else `~/.hermes` |
+| pi agent directory | `Runtimes/knowledgeos/harness/pi/`, with only the owner's login linked from their pi configuration |
 | Host Temporal | `Runtimes/Temporal-runtime/service.py` (Host unit; `Host/.agents/skills/host-provision/SKILL.md`), frontend `127.0.0.1:7233` |
 | Owner / ExOps | `127.0.0.1:8765` unless `owner.json` `port` says otherwise |
 
@@ -65,8 +65,8 @@ pytest/ruff; `knowledgeos` and `operationkit` install editable
 see the plan. It does not start the Owner or rewrite State. A moved Runtime
 (`Runtimes/knowledgeos/` → `Runtimes/knowledgeos-runtime/`,
 `D_RUNTIME_PATH_CONVENTION_20261125`) is an owner-approved activation: new venv,
-updated `owner.json` paths, then steps 4 and 5 again, because generated
-distributions live under the Runtime and the plist embeds absolute paths.
+updated `owner.json` paths, then step 5 again because the plist embeds absolute
+paths. The dedicated pi agent directory does not move with the venv.
 An SDK update changes the runtime binding. Before activation, confirm old Work
 and Action executions have finished under their original binding and agree on
 the disposition of pending previews. Do not repin records or rerun unknowns.
@@ -87,7 +87,7 @@ default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
   "runtime": "/abs/Runtimes/knowledgeos-runtime",
   "settings": {
     "runtime": {"address": "127.0.0.1:7233", "namespace": "knowledgeos"},
-    "hermes": {"binary": "<hermes binary>", "home": "/abs/hermes-home"}
+    "pi": {"node": "/abs/node", "cli": "/abs/pi-1.8.0/dist/bundle/cli.js"}
   }
 }
 ```
@@ -95,7 +95,7 @@ default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
 | Setting | Meaning |
 |---|---|
 | `runtime.address`, `namespace` | Host Temporal frontend (default `127.0.0.1:7233`, `knowledgeos`); also `task_queue`, `connect_timeout_seconds` (10), `activity_timeout_seconds` (120; one model step must finish inside one Activity) |
-| `hermes.binary` | Enables Hermes; `install profiles` refuses without it. Also `home` (absolute), `python`, `pythonpath`, `setup_timeout_seconds` (120), `turn_timeout_seconds` (1800), `command_timeout_seconds` (120) |
+| `pi.node`, `pi.cli` | Absolute Node executable and pi 1.8.0 CLI entrypoint (not the managed shell launcher). Omit `settings.pi` for no model runner; model steps then fail visibly. |
 | `C3.semantic` | `ollama_url` (loopback only) and `model`; blank disables semantic search |
 | `C7` | `scheduler_enabled` (true), `startup_delay_minutes` (3), `tick_seconds` (30) |
 | `C8.notify_route_file` | Absolute path to the private notice route below; unset means no sends |
@@ -111,8 +111,7 @@ The owner places the independent KnowledgeOS bot's token in Host's private
 `States/System/Notify/bots/knowledgeos.json` and uses the materialized
 `Runtimes/Notify-runtime/notify.py status` for an offline Host permission/format
 check. This does not prove Discord identity, destination permissions or delivery.
-Leave the old Hermes `kos-ops` profile parked and untouched. Do not copy its
-credentials. Remove old `C8.discord_channel`, `C8.notifier_command` and
+Remove old `C8.discord_channel`, `C8.notifier_command` and
 `C8.notifier_timeout_seconds` keys before enabling the new route; old destination
 or command settings disable transport rather than falling back.
 
@@ -162,18 +161,29 @@ The image is the digest pin of `Host/temporal/compose.yaml`; a non-ARM64 Docker
 host needs working ARM64 emulation (Host README). `README.md` says its own
 change did not run this command: report the real outcome.
 
-## 4. Hermes profiles — `"$KOS" install profiles --config "$CFG" [--dry-run]`
+## 4. pi login and agent directory
 
-Run `--dry-run` first and show the report. Both modes regenerate
-`<runtime>/hermes/distributions/<profile>/` from `config/roles.json` and
-`roles/` (one profile per model role). Without `--dry-run` it then runs
-`hermes profile install <dir> --name <profile> -y` for a new profile or
-`hermes profile update <profile> --force-config -y` for an existing one in the
-Hermes home: declared configuration wins, profile-owned memories, skills and
-credentials stay. With `--dry-run` Hermes is not invoked (`status: planned`).
-Credentials are never installed: each entry reports `present`, `borrowed` or
-`needs credential`; the owner supplies missing ones. Exit 1 if any profile
-failed.
+With the Owner stopped and only on the owner's request, validate the configured
+absolute executables and link the existing owner pi login. The owner signs in
+with `pi --agent-dir "$HOME/.pi/agent" auth login openai-codex` if needed; do not
+log in or out through the shared link. Never print or copy credentials.
+
+```sh
+"$PI_NODE" "$PI_CLI" --version   # the paths in settings.pi; must be 1.8.0
+PI_AGENT="$R/Runtimes/knowledgeos/harness/pi"
+install -d -m 700 "$PI_AGENT"
+ln -s "$HOME/.pi/agent/auth.json" "$PI_AGENT/auth.json"   # first install only, never overwrite
+PI_OFFLINE=1 "$PI_NODE" "$PI_CLI" --agent-dir "$PI_AGENT" auth check --provider openai-codex --no-refresh
+```
+
+An existing link must already point to the exact owner login path; stop on
+anything else. Use a dedicated real directory with no personal settings or
+`models.json`/prompt overrides. The Owner generates its own `settings.json`
+and `mcp.json` on invocation. Remove obsolete private `settings.hermes` only
+as part of the approved cutover; leave old profile files and Host Hermes
+untouched. The non-refresh check tests local credential readiness, not model
+access. The console reports local configuration, not provider health; a live
+smoke needs separate approval and disposable bindings.
 
 ## 5. LaunchAgent — `"$KOS" install service --config "$CFG" [--label L] [--plist P] [--dry-run]`
 
@@ -184,8 +194,8 @@ writes nothing; run it first. Without it: writes the plist (default
 then `launchctl bootstrap gui/<uid> <plist>` (replacing a loaded service of the
 same label), and ends loaded but not running (`RunAtLoad` and `KeepAlive` off).
 The plist runs `<interpreter> -m knowledgeos.cli serve --config <CFG>
---start-host-temporal` with `PATH` (Hermes binary directory first),
-`PYTHONPATH` and `HERMES_HOME`; no credentials. The label must match
+--start-host-temporal` with `PATH` for Host tooling; no pi environment or
+credentials. The label must match
 `[A-Za-z0-9][A-Za-z0-9._-]*`; a non-default label needs the same label in the
 Thin Client settings, which the user owns.
 
@@ -243,7 +253,7 @@ unknown.
 ## Report
 
 State separately, with exact commands and outcomes: `deployment` (venv,
-profiles, LaunchAgent), `runtime` (`health` output summary),
-`external_service` (Hermes, Ollama, Discord, System One calls actually made),
+pi login link, LaunchAgent), `runtime` (`health` output summary),
+`external_service` (pi model routes, Ollama, Discord, System One calls actually made),
 what stayed `not_run`, the files changed by path, and whether the Owner and Host
 Temporal are running or stopped at the end.
