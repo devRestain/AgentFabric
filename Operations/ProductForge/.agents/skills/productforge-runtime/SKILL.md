@@ -73,7 +73,21 @@ it instead of filling in code. Stop on failed sync and retain its error.
 
 ### Executors and harness files
 
-Check `config/executors.json` and the generated files on this host:
+To swap a model, edit `config/role-bindings.json` or replace a role's ordered
+executor list with `bindings set`. For example:
+
+```sh
+"$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors bindings set \
+  build_eval claude:opus-5.5:xhigh --and spec_macro_review claude:opus-5.5:xhigh
+"$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors bindings check
+```
+
+Omit `--and` for one role; repeat it to validate and apply several changes
+atomically. Build implement and review selections must match the model guide's
+coverage. Run `bindings check` after either edit path; it does not inspect
+installed files. Swaps affect newly admitted Work only.
+
+Check `config/executors.json` and the generated files on this host separately:
 
 ```sh
 "$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors check

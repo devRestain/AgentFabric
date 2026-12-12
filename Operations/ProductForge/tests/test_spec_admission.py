@@ -483,6 +483,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     # The shared test namespace needs distinct child IDs across both cases.
     work_id, admitted = _admit(e, _draft(e, "spec_cycle"), work_id=f"pf.{PROJECT}.b{2 + needs_continuation}")
     definition = admitted["receipt"]["resolution"]["definition"]
+    (e.root / "Operations/ProductForge/config/role-bindings.json").unlink()
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
     monkeypatch.setattr(spec_v2_activities, "repo_root", lambda: e.root)
     child = StubFeatures()
@@ -519,6 +520,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         assert result["outcome"] == "complete" and result["segments"] == (2 if needs_continuation else 1)
         await request.collect(temporal_env.client)
     assert len(evaluator_calls) == result["segments"]
+    assert child.inputs and all(params.role_bindings == definition["role_bindings"] for params in child.inputs)
     assessment = json.loads((request.directory.parent / result["assessment_ref"]).read_text())
     assert {row["outcome"] for row in assessment["criterion_outcomes"]} == {"satisfied"}
     assert {row["criterion_id"] for row in assessment["criterion_outcomes"]} == set(_CYCLE_IDS)

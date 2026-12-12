@@ -74,14 +74,14 @@ def test_invalid_teams_are_refused(op, mutate, message):
 
 @pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.5:xhigh"])
 def test_evaluator_cannot_share_an_executor_with_manager_or_any_candidate(op, ref):
-    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["build_eval"].update(executors=[ref]))
+    _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(build_eval=[ref]))
     with pytest.raises(registry.RegistryError, match="evaluator executors must be disjoint"):
         registry.load_registry(op_root=op)
 
 
 @pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.5:high", "antigravity:neon:xhigh"])
 def test_spec_evaluator_is_independent_of_graph_and_internal_providers(op, ref):
-    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["spec_macro_review"].update(executors=[ref]))
+    _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(spec_macro_review=[ref]))
     with pytest.raises(registry.RegistryError, match="disjoint.*internal roles"):
         registry.load_registry(op_root=op)
 
@@ -134,17 +134,16 @@ def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
 def test_distinct_executor_refs_must_not_collapse_to_the_same_core_id(op):
     def add_alias(doc):
         doc["harnesses"]["pi"]["models"]["gpt-6-2-sol"] = "different-model"
-        doc["roles"]["build_integrate"].update(executors=["pi:gpt-6-2-sol:high"])
 
     _edit_json(op / "config/executors.json", add_alias)
+    _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(build_integrate=["pi:gpt-6-2-sol:high"]))
     with pytest.raises(registry.RegistryError, match="both map to"):
         registry.load_registry(op_root=op)
 
 
 def test_model_guide_exposes_profiles_for_manager_selection(op):
     # A distinct integration executor still does not need a guide row.
-    _edit_json(op / "config/executors.json", lambda doc: doc["roles"]["build_integrate"].update(
-        executors=["pi:gpt-6.2-sol:max"]))
+    _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(build_integrate=["pi:gpt-6.2-sol:max"]))
     reg = registry.load_registry(op_root=op)
     profiles = {profile.executor: profile for profile in reg.model_guide.executors}
     assert set(profiles) == {e.ref for role in ("build_implement", "build_review")
@@ -154,8 +153,8 @@ def test_model_guide_exposes_profiles_for_manager_selection(op):
 
 
 @pytest.mark.parametrize("replacement,message", [
-    ("", "missing guide row for registry executor 'claude:sonnet-5.5:high'"),
-    ("claude:opus-5.5:high", "guide executor 'claude:opus-5.5:high' is not in the registry candidates"),
+    ("", "executor 'claude:sonnet-5.5:high' is not profiled in the guide"),
+    ("claude:opus-5.5:high", "executor 'claude:sonnet-5.5:high' is not profiled in the guide"),
     ("invalid", "invalid executor key"),
 ])
 def test_invalid_model_guides_are_refused(op, replacement, message):

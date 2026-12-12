@@ -32,8 +32,11 @@ CLIs; they are not an owner-facing control surface.
 
 ### Executor registry and skill binding
 
-[Executors](config/executors.json) owns harnesses and role bindings, the [Team registry](config/registry.json)
-owns Team definitions, and the [model guide](config/model-guide.md) owns executor fit. Activities
+[Executors](config/executors.json) owns harnesses, role SOULs and skills, and local and API role bindings.
+[Role bindings](config/role-bindings.json) owns ordered model selections; the [Team registry](config/registry.json)
+owns Team definitions, and the [model guide](config/model-guide.md) owns executor fit.
+Admission records the binding snapshot and its digest for both SPEC and BUILD. Rebinding affects
+new Work only; running Work uses its admitted selections and model guide. Activities
 render one role brief from the bound SOULs and skills, name prohibited skills, and disable harness
 skill discovery. The Worker writes role files before launch. See `productforge-runtime` for
 executor operations and `blacksmith-profile` for Director setup.
@@ -342,8 +345,8 @@ Definite failures can take failure edges; an unknown outcome stays unresolved, n
 - Admission canonicalizes the method-specific criteria below and refuses any other criterion set
   or more than Core's 64 criteria. Cycle also refuses if the complete assessment would exceed
   Core's record byte limit. `productforge.admission criteria` previews the draft fields at the
-  exact pin without allocating a Work. The pinned [Team](config/registry.json) and [executor](config/executors.json) definitions own
-  bindings. The `spec` Manager is deterministic (`productforge.spec-method.v1`): the method
+  exact pin without allocating a Work. Admission pins executor selections as described in §2.
+  The `spec` Manager is deterministic (`productforge.spec-method.v1`): the method
   instantiates fixed nodes and `operation_fixed` assignments, without a model composition pane.
   The interpreter excludes concurrent effects on the same Specs project with a project lock
   and rechecks the exact admitted branch head after acquiring it; an intervening commit stops
@@ -643,8 +646,7 @@ not an Officer. `productforge-build` supplies the Director procedure.
    The cited REQ sections, ACs and Verify text come from the Specs pin; in `layered` this includes
    the linked `details/` files for each cited REQ (including links through another detail file).
    Missing detail fails preparation. The Manager emits graph data only, or returns questions
-   when the admitted work is blocked. Use the [Team registry](config/registry.json) and
-   [executor registry](config/executors.json) for bindings.
+   when the admitted work is blocked. Composition uses the bindings pinned at Admission (§2).
 3. **Method `build` v1:** at most 12 scoped implement nodes, each followed by exactly one
    independent review of its exact output. A review node has one graph attempt; rework is only
    via a failure edge back to its implementation, with at most two traversals. Review success
@@ -770,6 +772,7 @@ files fail closed):
   proceed only on a successful empty result. Any bump to the compile-rules version, LangGraph or
   temporalio-langgraph pins requires the same quiesce. Work 2 `WorkRunWorkflow` histories are
   intentionally not replayable by the work 3 Worker; this swap does not migrate histories or State.
+  Re-admit any unstarted Work whose receipt predates role binding snapshots before dispatching it.
 
 ### Director workflow completion
 

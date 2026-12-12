@@ -145,10 +145,12 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
         if admitted["verification_errors"]:
             return _return(admitted["verification_errors"])
         spec, resolution = admitted["workspec"], admitted["receipt"]["resolution"]
-        reg = registry.load_registry(op_root=base / "Operations/ProductForge")
+        reg = admission.registry_from_resolution(resolution, base / "Operations/ProductForge")
         if admission.team_snapshot(reg)[1] != resolution["team_digest"]:
             return _return(["admitted Team digest differs from the current registry"])
         definition = registry.resolve_team(spec["target_name"], build_method.CAPABILITIES, registry=reg)
+        if definition != resolution["definition"]:
+            return _return(["admitted BUILD profiles differ from the current Team definition"])
         contract = work_records.load_core(base)
         criteria = _stage_criteria(params, spec, contract)
         target = resolution["target"]
@@ -250,7 +252,7 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
         raise ValueError("Invalid admission: " + "; ".join(admitted["verification_errors"]))
     spec, receipt = admitted["workspec"], admitted["receipt"]
     resolution = receipt["resolution"]
-    reg = registry.load_registry(op_root=base / "Operations/ProductForge")
+    reg = admission.registry_from_resolution(resolution, base / "Operations/ProductForge")
     team = spec["target_name"]
     if admission.team_snapshot(reg, team)[1] != resolution["team_digest"]:
         raise ValueError("Admitted Team digest differs from the current registry")
@@ -264,9 +266,9 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     pins = work_records.live_pins(contract)
     if any(spec[key] != value for key, value in pins.items()):
         raise ValueError("Admitted WorkSpec pins differ from the live Core contract")
+    if definition != resolution["definition"]:
+        raise ValueError(f"Admitted {team.upper()} profiles differ from the current Team definition")
     if team == "spec":
-        if definition != resolution["definition"]:
-            raise ValueError("Admitted SPEC profiles differ from the current Team definition")
         pin = resolution["input_pins"]["specs"]["ref"]
         return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
                 "project": resolution["project"], "target": resolution["target"], "reroute_order": [],
@@ -529,9 +531,11 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
     target = params["target"]
     executor_ref = params.get("executor_ref")
     if assignment := params["assignment"]:
-        reg = registry.load_registry(op_root=None if root is None else root / "Operations/ProductForge")
-        pins = registry.profile_pins(reg, assignment["role_id"], handler, build_method.CAPABILITIES[handler])
-        if (registry.executor_id(executor_ref) != assignment["executor_id"]
+        reg = await _admitted_registry(params["work_id"], params["work_spec_revision"], root)
+        role = assignment["role_id"]
+        pins = registry.profile_pins(reg, role, handler, build_method.CAPABILITIES[handler])
+        if (executor_ref not in models.resolve(reg.bindings, role)
+                or registry.executor_id(executor_ref) != assignment["executor_id"]
                 or any(assignment[key] != value for key, value in pins.items())):
             raise ValueError("Executor or profile no longer matches its assignment")
     directive = (build_method.CAPABILITIES[handler].prompt_template.format(**task)
@@ -624,10 +628,18 @@ async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcC
     return {**evaluated, "questions": questions, "evidence_references": [ref]}
 
 
+async def _admitted_registry(work_id: str, revision: int, root: Path | None = None) -> registry.Registry:
+    base = config.repo_root() if root is None else root
+    admitted = await asyncio.to_thread(admission.show, work_id, root=base, revision=revision)
+    if admitted["verification_errors"]:
+        raise ValueError("Invalid admission: " + "; ".join(admitted["verification_errors"]))
+    return admission.registry_from_resolution(admitted["receipt"]["resolution"], base / "Operations/ProductForge")
+
+
 @activity.defn
 async def evaluate(params: dict) -> dict:
     try:
-        reg = registry.load_registry()
+        reg = await _admitted_registry(params["work_id"], params["work_spec_revision"])
         current = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
         if (current["evaluator_role"], current["evaluator_role_digest"], current["executor_refs"][current["evaluator_executor_id"]]) != (
             params["evaluator_role"], params["evaluator_role_digest"], params["executor_ref"],

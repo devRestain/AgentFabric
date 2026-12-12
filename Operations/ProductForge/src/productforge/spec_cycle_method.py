@@ -109,6 +109,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         adjustments=plan["adjustments"] if run_detail else [], decisions=plan["feature_decisions"][fid],
         review_baseline=plan["review_baselines"].get(fid, ""), outline_approval=inputs["outline_approval"],
         source=plan["source"], evidence=plan["evidence"][fid], scope=_project_child_scope(scope, fid),
+        role_bindings=segment.run.definition["role_bindings"],
     ))
 
 

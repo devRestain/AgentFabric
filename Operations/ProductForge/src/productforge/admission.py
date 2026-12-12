@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import jsonschema
-from operationkit import core, work
+from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
 from productforge import config, registry, spec_admission, work_records
 from productforge.acceptance import load_spec_files, parse_acceptance
@@ -87,9 +87,19 @@ def team_snapshot(reg: registry.Registry, team: str = "build") -> tuple[dict, st
              *(method[key] for method in entry.get("methods", [])
                for key in ("evaluator_role", "fallback_evaluator_role") if key in method))
     if "method" in entry:
-        snapshot["model_guide_digest"] = core.prefixed(sha256((reg.executors.op_root / "config/model-guide.md").read_bytes()))
+        snapshot["model_guide_digest"] = reg.model_guide.digest
     snapshot["roles"] = {name: deepcopy(reg.executors.role_entries[name]) for name in names}
     return snapshot, core.core_digest(snapshot)
+
+
+def registry_from_resolution(resolution: dict, op_root: Path) -> registry.Registry:
+    """Recheck current definitions using the receipt's immutable selections and guide."""
+    if "role_bindings" not in resolution:
+        raise ValueError("Admission predates role binding snapshots; admit the Work again")
+    bindings = models.parse_bindings(json.dumps(resolution["role_bindings"]))
+    if bindings.digest != resolution.get("role_bindings_digest"):
+        raise ValueError("Admitted role bindings do not match their digest")
+    return registry.load_registry(op_root=op_root, bindings=bindings, guide_text=resolution["model_guide"])
 
 
 def _gh(*args: str) -> Any:
@@ -403,6 +413,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
     specs = (base / "Vaults/Specs").resolve()
     contract = core.load_adopted_core(base / "Core", op_root / "config/core-adoption.json")
     resolution = {"project": project, "team": team, "team_digest": team_digest,
+                  "role_bindings": {"version": 1, "roles": dict(reg.bindings.roles)},
+                  "role_bindings_digest": reg.bindings.digest, "model_guide": reg.guide_text,
                   "specs_repo": str(specs), "input_pins": {"specs": spec_pin}}
     if name == "spec":
         if target is not None:
@@ -426,6 +438,9 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         resolution["definition"] = registry.resolve_team(name, SPEC_CAPABILITIES, method_id=method_id, registry=reg)
         resolution["method_inputs"] = inputs
     else:
+        from productforge.build_method import CAPABILITIES
+
+        resolution["definition"] = registry.resolve_team(name, CAPABILITIES, registry=reg)
         resolution["target"] = _target(target, target_pin, project, base, _git_root(specs))
         resolution["input_pins"]["target"] = target_pin
         _criteria(draft, specs, project, sha)
