@@ -103,7 +103,9 @@ use `NODE=park`, `STATUS=parked` or `NODE=resume`, `STATUS=resumed`. Omit
 ### Preflight and attach
 
 For each top-level workflow, run this preflight in blacksmith's own shell
-before dispatch; if Temporal is missing, stop and report it:
+before dispatch; if Temporal is missing, stop and report it. If no live
+ProductForge worker exists, start exactly one as blacksmith's child with
+`productforge-runtime` §3 before continuing:
 
 ```sh
 TEMPORAL=$(command -v temporal)
