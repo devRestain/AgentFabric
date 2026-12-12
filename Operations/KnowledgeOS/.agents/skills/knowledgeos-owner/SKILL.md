@@ -184,8 +184,10 @@ An existing link must already point to the exact owner login path; stop on
 anything else. Use a dedicated real directory with no personal settings or
 `models.json`/prompt overrides. The Owner generates its own `settings.json`
 and `mcp.json` on invocation. Remove obsolete private `settings.hermes` only
-as part of the approved cutover; leave old profile files and Host Hermes
-untouched. The non-refresh check tests local credential readiness, not model
+as part of the approved cutover. Before removing the old Hermes role profiles
+and the Host Hermes install, hand their conversation records to LemnosIsland as
+confidential L0 copies (its `AGENTS.md` owns the rule), then retire Hermes with the
+host-provision skill's manual retirement note. The non-refresh check tests local credential readiness, not model
 access. The console reports local configuration, not provider health; a live
 smoke needs separate approval and disposable bindings.
 
