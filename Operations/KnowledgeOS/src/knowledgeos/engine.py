@@ -543,8 +543,9 @@ class Engine:
                         raise RuntimeError("stale Owner worker generation; no phase write admitted")
                     phases = row["runtime"]["phases"]
                     # Recovery can settle an advisory review while the original holds the Work lock.
+                    # A fence may close the dispatch, but must not replace the receipt or review.
                     retained = phases.get(phase_id, {})
-                    if operation == "review" and retained.get("advisory"):
+                    if operation == "review" and retained.get("advisory") and value["state"] != "fenced":
                         raise DispatchFenced("TeamReview already settled; no late result admitted")
                     evidence = {key: retained[key] for key in ("receipt", "advisory") if key in retained}
                     phases[phase_id] = {**value, **evidence}
@@ -574,28 +575,28 @@ class Engine:
                     else:
                         result = self._phase_failure({**payload, "role_prompt_possible": intent.get("role_prompt_possible")}, error)
                 self.assert_current(work_id)
+                review = result.pop("team_review", None) if operation == "review" else None
+                if operation == "produce":
+                    result["assignment_generation"] = payload["assignment_generation"]
+                receipt = {**intent, "state": "completed", "ended_at": self._now(), "result": result,
+                           "result_digest": digest(result)}
+                if "intent" in intent:
+                    done = (result.get("done") or result).get("status")
+                    outcome = result.get("node_outcome") or done
+                    state = ("outcome_unknown" if outcome == "unknown" else
+                             "failed" if outcome in ("failed", "failure", "cancelled", "refused", "unmet") else "succeeded")
+                    # Advisory review ambiguity is retained separately and cannot undo committed Work.
+                    if review is not None and review["status"] == "unknown":
+                        state = "outcome_unknown"
+                        receipt["advisory"] = True
+                    receipt["receipt"] = records.execution_receipt(intent["intent"], receipt["ended_at"], state, result)
+                settled = store_phase(receipt, review=review)
             except DispatchFenced as error:
                 # A replaced generation has no authority to alter even its own old intent.
                 self._assert_generation(work_id)
                 fenced = {**intent, "state": "fenced", "fenced_at": self._now(), "reason": str(error)}
                 store_phase(fenced)
                 raise
-            review = result.pop("team_review", None) if operation == "review" else None
-            if operation == "produce":
-                result["assignment_generation"] = payload["assignment_generation"]
-            receipt = {**intent, "state": "completed", "ended_at": self._now(), "result": result,
-                       "result_digest": digest(result)}
-            if "intent" in intent:
-                done = (result.get("done") or result).get("status")
-                outcome = result.get("node_outcome") or done
-                state = ("outcome_unknown" if outcome == "unknown" else
-                         "failed" if outcome in ("failed", "failure", "cancelled", "refused", "unmet") else "succeeded")
-                # Advisory review ambiguity is retained separately and cannot undo committed Work.
-                if review is not None and review["status"] == "unknown":
-                    state = "outcome_unknown"
-                    receipt["advisory"] = True
-                receipt["receipt"] = records.execution_receipt(intent["intent"], receipt["ended_at"], state, result)
-            settled = store_phase(receipt, review=review)
             if review is not None:
                 from .learning import on_team_review
 
