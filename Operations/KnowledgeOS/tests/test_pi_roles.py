@@ -284,7 +284,7 @@ def test_RUN_10_pi_does_not_treat_prose_as_submission_or_correct_authority_viola
 def test_RUN_11_pi_loss_or_bad_event_remains_unknown_without_resending(mode, runner_factory, role_server, tmp_path):
     runner = runner_factory(mode)
     role_server(runner)
-    session = role(seconds=1.5)
+    session = role()
     with pytest.raises(RoleOutcomeUnknown, match="not repeated") as error:
         run_session(runner, session)
     assert "secret fixture" not in str(error.value)
@@ -316,7 +316,7 @@ def test_RUN_11_pi_timeout_aborts_and_reaps_owned_process(mode, runner_factory, 
     runner = runner_factory(mode, director_timeout_seconds=60)
     role_server(runner)
     with pytest.raises(RoleOutcomeUnknown, match="window closed"):
-        run_session(runner, role(seconds=1.5))
+        run_session(runner, role())
     if mode == "hang":
         assert len(calls(tmp_path, "abort")) == 1
     [opened] = calls(tmp_path, "open")

@@ -29,6 +29,8 @@ def test_RUN_14_bindings_check_and_atomic_set_validate_the_harness_catalog(core_
     code, changed, err = cli_call("bindings", "set", "classifier", SOL, TERRA, "--config", cfg)
     assert code == 0 and not err and json.loads(changed)["roles"]["classifier"] == [SOL, TERRA]
     assert json.loads(changed)["digest"] != json.loads(out)["digest"]
+    assert path.read_bytes() == original.replace(
+        f'"classifier": [\n      "{TERRA}"'.encode(), f'"classifier": [\n      "{SOL}",\n      "{TERRA}"'.encode())
 
 
 def test_RUN_14_rebinding_during_composition_keeps_admitted_executor(make_kos, core_checkout, vault, runner, tmp_path):

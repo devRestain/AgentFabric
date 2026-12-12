@@ -193,13 +193,18 @@ smoke needs separate approval and disposable bindings.
 
 `"$KOS" bindings check --config "$CFG"` reads only the source bindings and
 validates all roles and executors against KnowledgeOS's pi catalog. It needs
-neither a running Owner nor provider authentication. With explicit owner approval
-and only in the approved checkout, run `"$KOS" bindings set ROLE EXECUTOR [EXECUTOR ...]
---config "$CFG"`, for example `bindings set classifier pi:gpt-6.1-sol:high`.
+neither a running Owner nor provider authentication. A swap is a repository
+change. With explicit owner approval, edit `config/role-bindings.json` in a
+working checkout or run `knowledgeos bindings set ROLE EXECUTOR [EXECUTOR ...]
+--config <working-config>` with the config's `root` pointing to that checkout's
+`Operations/KnowledgeOS/`, for example `bindings set classifier pi:gpt-6.1-sol:high`.
 The first executor is selected; later entries are eligible declarations, not
-fallbacks. Run `bindings check` again and report the changed role and digest.
-No reload or restart: already admitted Work keeps all exact executors for its
-entire run, including successors and TeamReview. This check is not a provider smoke.
+fallbacks. Run `bindings check` against the working checkout, report the changed
+role and digest, and commit through the normal `branch-flow` / PR process. The
+deploy checkout pulls the approved revision through `owner-update`, which stops
+on a dirty checkout. Never edit bindings or run `bindings set` there.
+Already admitted Work keeps its exact executors, including successors and
+TeamReview. This check is not a provider smoke.
 
 ## 5. LaunchAgent — `"$KOS" install service --config "$CFG" [--label L] [--plist P] [--dry-run]`
 

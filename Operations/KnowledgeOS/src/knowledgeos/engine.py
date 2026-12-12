@@ -259,14 +259,25 @@ class Engine:
             return self._locks.setdefault(work_id, threading.Lock())
 
     @contextmanager
-    def _phase_lock(self, work_id: str, operation: str, abandon: bool):
+    def _phase_lock(self, work_id: str, payload: dict):
         lock = self._work_lock(work_id)
-        recovering = operation in ("recover", "recover_node", "recover_action")
-        acquired = lock.acquire(timeout=0.05) if recovering else lock.acquire()
-        if not acquired and not abandon:
-            raise PhaseStillRunning("Original phase still running; recovery has not dispatched")
+        operation = payload["operation"]
+        closing_unknown = operation == "close_graph" and payload["unresolved_phases"]
+        settling_unknown = False
+        if operation == "settle" and payload["done"]["status"] == "unknown":
+            segments = self.owner.get_work(work_id)["segments"]
+            settling_unknown = bool(segments and segments[-1].get("graph_progress", {}).get("unresolved_effect_ids"))
+        if closing_unknown or settling_unknown:
+            # The producer was already classified as unknown. Close the graph, then settle
+            # the Work without waiting on the same original Activity again.
+            acquired = lock.acquire(blocking=False)
+        elif operation in ("recover", "recover_node", "recover_action"):
+            acquired = lock.acquire(timeout=0.05)
+            if not acquired and not payload.get("abandon"):
+                raise PhaseStillRunning("Original phase still running; recovery has not dispatched")
+        else:
+            acquired = lock.acquire()
         try:
-            # Only bounded abandonment can inspect retained intent without owning the lock.
             yield
         finally:
             if acquired:
@@ -388,12 +399,12 @@ class Engine:
             raise Refused(f"no Work {work_id}")
         if work["status"] in TERMINAL_WORK:
             raise Refused(f"Work {work_id} is already {work['status']}")
-        if not work.get("admission"):
-            raise Refused("legacy Work requires disposition under its original runtime binding")
         if work["status"] == "awaiting_confirmation":
             with self._work_lock(work_id):
                 self._set_status(work_id, "cancelled", notice="cancelled; nothing written")
             return "cancelled"
+        if not work.get("admission"):
+            raise Refused("legacy Work requires disposition under its original runtime binding")
         self.runtime.pin(work_id)
         self._cancel.add(work_id)
         self.owner.update_work(work_id, lambda record: record["runtime"].update(cancel_requested=True))
@@ -418,6 +429,8 @@ class Engine:
             refs, unsupported = records.output_references(self.owner, work)
             self.owner.store.put_blob(committed)
             fields.update(result_reference=result, output_references=[result, *refs], unsupported_records=unsupported)
+        elif status in ("cancelled", "failed", "unknown"):
+            self._record_stopped_evaluation(work_id)
         self._set_status(work_id, status, **fields)
         self._cancel.discard(work_id)
         return asdict(done)
@@ -481,7 +494,7 @@ class Engine:
         work_id, operation = payload["work_id"], payload["operation"]
         phase_id = payload.get("phase_id", operation + "." + str(payload.get("segment", 0)))
         payload = {**payload, "phase_id": phase_id}
-        with self._phase_lock(work_id, operation, payload.get("abandon", False)):
+        with self._phase_lock(work_id, payload):
             work = self.owner.get_work(work_id)
             pin = (work or {}).get("runtime") or {}
             if pin.get("binding_digest") != payload["binding_digest"] or payload["binding_digest"] != self.runtime.binding_digest:
@@ -528,7 +541,12 @@ class Engine:
                 def change(row):
                     if row["runtime"]["generation"] != intent["generation"]:
                         raise RuntimeError("stale Owner worker generation; no phase write admitted")
-                    row["runtime"]["phases"][phase_id] = value
+                    phases = row["runtime"]["phases"]
+                    # Observe-only recovery can record the outcome while the original still
+                    # holds the Work lock. A late fence or completion cannot replace it.
+                    retained = phases.get(phase_id, {})
+                    evidence = {key: retained[key] for key in ("receipt", "advisory") if key in retained}
+                    phases[phase_id] = {**value, **evidence}
                 self.owner.update_work(work_id, change)
 
             store_phase(intent)
@@ -794,10 +812,11 @@ class Engine:
         if not phase.get("intent") or phase.get("receipt"):
             return
         receipt = records.execution_receipt(phase["intent"], self._now(), outcome)
-        # Do not suppress a late original receipt or recreate a missing intent.
+        # The original can fence between observation and this write. Correlate by exact
+        # intent, without replacing an existing receipt or recreating a missing intent.
         def correlate(row):
-            current = row["runtime"]["phases"].get(phase["phase_id"])
-            if current == phase:
+            current = row["runtime"]["phases"].get(phase["phase_id"], {})
+            if current.get("intent") == phase["intent"] and not current.get("receipt"):
                 current["receipt"] = receipt
                 if advisory:
                     current["advisory"] = True
@@ -868,6 +887,42 @@ class Engine:
         return None
 
     # ------------------------------------------------------------ evaluation
+
+    def _record_stopped_evaluation(self, work_id: str) -> None:
+        """Keep settled judgments when Work stops after a graph closes, without opening a successor."""
+        work = self.owner.get_work(work_id)
+        if not work.get("admission") or not work["segments"]:
+            return
+        index = len(work["segments"]) - 1
+        current = work["segments"][index]
+        if not current["checkpoint"] or "CompletionAssessment" in current["records"]:
+            return
+        phases = work["runtime"]["phases"]
+        static_phase = phases.get(f"s{index}.evaluate_static", {})
+        model_receipt = phases.get(f"s{index}.evaluate_model", {}).get("receipt") or {}
+        prepared = current.get("evaluation_input", {}) if static_phase.get("state") == "completed" else {}
+        static = prepared.get("judgments", [])
+        model = current.get("evaluation_model", {}) if model_receipt.get("outcome") == "succeeded" else {}
+        judgments = static + self._lower(model.get("judgments", []), [j for j in static if j["runtime"] == "static"])
+        if judgments:
+            evaluation = {"officer": work["workspec"].get("evaluation", {}), "invocation": model.get("invocation"),
+                          **(current.get("evaluation") or {}), "judgments": judgments}
+            current["evaluation"] = evaluation
+            inventory = records.evaluation_records(self.owner, work, index, self._now(), stopped=True)
+        else:
+            evaluation = current.get("evaluation")
+            assessment = records.stopped_assessment(work, index, self._now())
+            records.validate(records.adopted_core(self.owner.config.root), "CompletionAssessment", assessment)
+            inventory = {"CompletionAssessment": [assessment]}
+        self.assert_current(work_id)
+
+        def record(row):
+            segment = row["segments"][index]
+            if "CompletionAssessment" not in segment["records"]:
+                segment["evaluation"] = evaluation
+                segment["records"].update(inventory)
+
+        self.owner.update_work(work_id, record)
 
     def _evaluation_static(self, work_id: str, segment: int, artifact: Any) -> None:
         """Prepare static judgments only after the actual graph checkpoint closed."""
@@ -1040,6 +1095,7 @@ class Engine:
         except StepFailed as failure:
             status = "unknown" if isinstance(failure, StepUnknown) else "failed"
             failed = {"officer": pin, "status": status, "error": failure.reason, "invocation": failure.invocation}
+            self.assert_current(work_id)
             self.owner.update_work(work_id, lambda record: record["segments"][segment].update(evaluation=failed))
             raise
         invocation = session.context["invocation"]

@@ -973,7 +973,7 @@ class Owner:
     def _recover(self) -> None:
         """Reconcile exact Vault intents and reattach Temporal-bound execution.
 
-        Legacy unbound in-flight records remain unknown; external calls are never replayed.
+        Unbound in-flight records remain unknown; old runtime pins cannot be reattached.
         """
         open_intents: dict[str, dict[str, Any]] = {}
         for entry in self.store.read_stream("effects"):
@@ -1012,7 +1012,8 @@ class Owner:
                     if work.get("admission"):
                         restart.append(record["request_id"])
                     else:
-                        log.warning("legacy Work %s retained; requires its original runtime", work["work_id"])
+                        self._settle(record["request_id"], Done(status="failed", notice=(
+                            "request failed: recorded runtime binding changed; revised admission is required")))
                 else:
                     self._settle(
                         record["request_id"],
