@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=complete
-/checkpoint revision=bd5d4982e6235a81e83a4cb1c679e14fbf1bb670 dirty=true updated=2026-12-11T10:54:09Z
+/checkpoint revision=c5415d52cf0713b92196079062fb7c3d9af2f636 dirty=true updated=2026-12-12T06:44:53Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -22,7 +22,7 @@
 /goal phase=history id=KNOWLEDGEOS_VAULT_USABILITY_REDESIGN state=complete action="Rework templates capture names Bases visuals and Mac and phone Note Toolbars for inline-title use while preserving view names filters and Owner policy"
 /goal phase=history id=KNOWLEDGEOS_PHONE_NAVIGATOR_STYLE state=complete action="Adopt Notebook Navigator and Style Settings on the phone profile for iPhone 17 and densify Mobile.md while preserving Mac settings and Owner policy"
 /goal phase=history id=KNOWLEDGEOS_DASHBOARDS_AND_TOOLBAR_DIAGNOSIS state=complete action="Clean Tasks and Weekly Review dashboards to inline-title work-first layout and diagnose the stale iPhone Note Toolbar display"
-/goal phase=current id=KNOWLEDGEOS_THREE_SHORTCUT_PHONE_VALIDATION state=complete action="Transfer the three signed clients capture receiver and phone configuration through the owner selected route and validate actual iPhone import and execution"
+/goal phase=history id=KNOWLEDGEOS_THREE_SHORTCUT_PHONE_VALIDATION state=complete action="Transfer the three signed clients capture receiver and phone configuration through the owner selected route and validate actual iPhone import and execution"
 /goal phase=next id=KNOWLEDGEOS_ISSUE12_SLEEP_HEARTBEAT state=planned action="Verify sleep assertions DarkWake behavior and heartbeat points on the operating Mac then hold an idle sleep assertion during each Work and heartbeat long model and embedding Activities as issue 12 specifies"
 /accept id=KNOWLEDGEOS_THREE_SHORTCUT_PHONE_VALIDATION.IMPORT state=pass action="Import the three signed clients on the owner iPhone and use KOS Capture" evidence=E_THREE_SHORTCUT_PHONE_RUNTIME
 /accept id=KNOWLEDGEOS_THREE_SHORTCUT_PHONE_VALIDATION.SYNC state=pass action="Use KOS Pull and KOS Push for actual Vault pull and push from the owner iPhone" evidence=E_THREE_SHORTCUT_DELIVERY
@@ -392,6 +392,7 @@
 /goal phase=history id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK state=complete action="Align the Host Temporal Docker VM clock with the host before each Work after a host suspend and apply it on the operating Mac"
 /goal phase=history id=KNOWLEDGEOS_CORE_100_ADOPTION state=complete action="Adopt Core 1.0.0 profile ranges route C9 experience to the planned LemnosIsland receiver and retire Sites wiki duties without live activation"
 /goal phase=history id=KNOWLEDGEOS_WORK_20_RECORDS state=complete action="Emit work 2.0 WorkSpecs that name the admitted Team or Officer and adopt the work 2 range ahead of the full pi and interpreter migration"
+/goal phase=current id=KNOWLEDGEOS_PI_WORK3 state=active action="Align runtime pins move notices to Host Notify bound the liveness fence then run roles on pi and Work on Core work 3 for one owner pulled cutover"
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.SOURCE state=pass action="Verify Host sync-clock and Owner pre-Work alignment through isolated Host and Operation tests with an exact SUR-11 trace" evidence=E_ISSUE14_TESTS
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.LIVE_STEP state=pass action="Reconcile the installed Temporal recipe and step a lagging operating VM clock back to the host" evidence=E_ISSUE14_LIVE_STEP
 /accept id=KNOWLEDGEOS_ISSUE14_HOST_CLOCK.OWNER_ALIGNMENT state=pass action="Restart the operating Owner and observe its first Work align the VM clock before starting" evidence=E_ISSUE14_OWNER_ALIGNMENT
@@ -416,4 +417,13 @@
 /evidence id=E_WORK_20_TESTS class=runtime result=pass source=unretained observed="Pass the container suite with 395 passed 4 skipped for unmounted Vault fixtures and trace check 92 of 92 after the WorkSpec change"
 /decision id=D_WORK_20_LOCKSTEP state=accepted action="Carry only the WorkSpec output change in the structure stream so main stays releasable and leave the pi interpreter OperationKit graph digest and outside-graph evaluation migration to the KnowledgeOS stream" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_WORK_20_RETAINED state=accepted action="Re-project older Works in the work 2 shape on request with new spec digests and keep stored HumanActionResponse records unchanged as history" source=https://github.com/devRestain/AgentFabric/issues/58
+/accept id=KNOWLEDGEOS_PI_WORK3.SDK_PINS state=pass action="Pin temporalio 1.37.0 temporalio-langgraph 1.0.0 langgraph 1.2.24 and langchain-core 1.8.5 through the pinned lock and rebuilt image" evidence=E_K3A_SUITE
+/accept id=KNOWLEDGEOS_PI_WORK3.HOST_NOTIFY state=pass action="Send Work observer and daily notices through the Host Notify boundary with route binding policy and stale bytes fences and classified receipts" evidence=E_K3A_SUITE
+/accept id=KNOWLEDGEOS_PI_WORK3.FENCE_RETRY state=pass action="Retry only a transient liveness read once inside the Activity window and keep definite negatives closed" evidence=E_K3A_SUITE
+/accept id=KNOWLEDGEOS_PI_WORK3.PI_ROLES state=not_run action="Run the nine roles as pi RPC subprocesses with only Owner tools and models pinned through role bindings" evidence=none
+/accept id=KNOWLEDGEOS_PI_WORK3.WORK3 state=not_run action="Run Teams and Officers on Core work 3 through OperationKit graphrun with evaluation outside the graph and records from the executed graph" evidence=none
+/accept id=KNOWLEDGEOS_PI_WORK3.CUTOVER state=not_run action="Hand the owner one pull and restart procedure covering drain Core 1.5.0 Runtime refresh pi login notify credentials and C9 key rename" evidence=none
+/evidence id=E_K3A_SUITE class=runtime result=pass source="tests/test_host_notify.py;tests/test_runtime_recovery.py;uv.lock" observed="Pass the containerized KnowledgeOS suite with 449 passed and 4 Vault fixture skips plus trace-check and state-check after the pin notify and fence changes"
+/decision id=D_HOST_NOTIFY_TRANSPORT state=accepted action="Replace the Hermes notice transport with Host Notify using a private KnowledgeOS bot route and an owner declared bot revision without reading Host credentials" source=https://github.com/devRestain/AgentFabric/issues/18
+/decision id=D_PI_WORK3_SCOPE state=accepted action="Bundle issues 17 18 and 30 with pi roles and Core work 3 into one owner pulled cutover and keep issue 12 and Hermes host teardown out of scope" source=user_request
 /handoff state=ready action="Freeze the queued experience entries before updating the operating Mac checkout to Core 1.0.0 then refresh the Runtime and rename the C9 owner settings and decide with the owner whether deferred issue 12 heartbeat and battery DarkWake job deferral remain needed given real mid-step sleeps now settle failed with nothing written and keep Owner restarts and live State changes behind owner approval"
