@@ -1,6 +1,6 @@
 """C11 Owner lifecycle: the ``install service`` LaunchAgent and the Thin Client start/stop surface.
 
-``launchctl`` is a fake executable on PATH that records its argv. No real launchd, Hermes,
+``launchctl`` is a fake executable on PATH that records its argv. No real launchd,
 Obsidian, model or credential is used.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from test_c11_thin_client import assert_passed, run_node
-from test_hermes_adapter import cli_call, fake_config, make_fake
+from conftest import cli_call
 
 from knowledgeos import cli
 from knowledgeos.config import ROOT
@@ -47,7 +47,6 @@ def launchctl(tmp_path, monkeypatch):
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("HERMES_HOME", raising=False)
 
     def calls() -> list[list[str]]:
         path = directory / "calls.jsonl"
@@ -63,14 +62,18 @@ def snapshot(root: Path) -> dict[str, bytes | None]:
     return {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None for path in root.rglob("*")}
 
 
-def source_tree() -> str:
-    return str(Path(cli.__file__).resolve().parents[1])
+def fake_config(tmp_path, vault):
+    config_file = tmp_path / "owner.json"
+    config_file.write_text(json.dumps({
+        "vault": str(vault), "state": str(tmp_path / "state"), "runtime": str(tmp_path / "runtime"),
+        "settings": {"pi": {"node": str(tmp_path / "bin/node"), "cli": str(tmp_path / "pi/cli.js")}},
+    }))
+    return config_file
 
 
 def test_SUR_7_install_service_dry_run_prints_plist_and_argv_and_writes_nothing(tmp_path, vault, launchctl):
     calls, _ = launchctl
-    binary = make_fake(tmp_path)
-    config_file = fake_config(tmp_path, binary, vault.root)
+    config_file = fake_config(tmp_path, vault.root)
     before = snapshot(tmp_path)
     code, output, error = cli_call("install", "service", "--dry-run", "--config", str(config_file))
     assert code == 0, (output, error)
@@ -89,10 +92,10 @@ def test_SUR_7_install_service_dry_run_prints_plist_and_argv_and_writes_nothing(
     assert plist["StandardOutPath"] == str(runtime / "logs/owner.out.log")
     assert plist["StandardErrorPath"] == str(runtime / "logs/owner.err.log")
     environment = plist["EnvironmentVariables"]
-    assert environment["HERMES_HOME"] == str(tmp_path / "hermes-home")
+    assert set(environment) == {"PATH"}
     entries = environment["PATH"].split(os.pathsep)
-    assert entries[0] == str(binary.parent) and "/usr/bin" in entries and len(entries) == len(set(entries))
-    assert environment["PYTHONPATH"] == source_tree()
+    assert entries[0] == str(tmp_path / "fake-launchctl") and "/usr/bin" in entries
+    assert len(entries) == len(set(entries)) and str(tmp_path / "bin") not in entries
     uid = os.getuid()
     assert [step["argv"] for step in report["launchctl"]] == [
         ["launchctl", "bootout", f"gui/{uid}/{LABEL}"],
@@ -104,7 +107,7 @@ def test_SUR_7_install_service_dry_run_prints_plist_and_argv_and_writes_nothing(
 
 def test_SUR_7_install_service_writes_plist_and_loads_it_without_starting(tmp_path, vault, launchctl):
     calls, set_codes = launchctl
-    config_file = fake_config(tmp_path, make_fake(tmp_path), vault.root)
+    config_file = fake_config(tmp_path, vault.root)
     plist_path = tmp_path / "agents/test.owner.plist"
     args = ("install", "service", "--config", str(config_file), "--plist", str(plist_path), "--label", "test.owner")
     uid = os.getuid()
@@ -134,7 +137,7 @@ def test_SUR_7_install_service_writes_plist_and_loads_it_without_starting(tmp_pa
 
 def test_SUR_7_install_service_failures_are_reported_not_hidden(tmp_path, vault, launchctl, monkeypatch):
     calls, set_codes = launchctl
-    config_file = fake_config(tmp_path, make_fake(tmp_path), vault.root)
+    config_file = fake_config(tmp_path, vault.root)
     plist_path = tmp_path / "agents/owner.plist"
     args = ("install", "service", "--config", str(config_file), "--plist", str(plist_path))
 
@@ -153,8 +156,6 @@ def test_SUR_7_install_service_failures_are_reported_not_hidden(tmp_path, vault,
     plist_path.unlink()
     code, _, error = cli_call("install", "service", "--config", str(config_file), "--plist", str(plist_path), "--label", "bad/label")
     assert code == 2 and "label" in error
-    code, _, error = cli_call("install", "profiles", "--config", str(config_file), "--label", "x")
-    assert code == 2 and "install service" in error
     assert not plist_path.exists() and len(calls()) == before_calls
 
     empty = tmp_path / "no-launchctl"
@@ -165,28 +166,24 @@ def test_SUR_7_install_service_failures_are_reported_not_hidden(tmp_path, vault,
     assert not plist_path.exists()
 
 
-def test_SUR_7_install_service_without_hermes_takes_home_from_the_environment(tmp_path, vault, launchctl, monkeypatch):
-    config_file = tmp_path / "owner.json"
-    config_file.write_text(json.dumps({
-        "vault": str(vault.root), "state": str(tmp_path / "state"), "runtime": str(tmp_path / "runtime"), "root": str(ROOT),
-    }))
-    args = ("install", "service", "--dry-run", "--config", str(config_file))
-
-    code, output, error = cli_call(*args)
+def test_SUR_7_install_service_does_not_inherit_harness_environment(tmp_path, vault, launchctl, monkeypatch):
+    config_file = fake_config(tmp_path, vault.root)
+    for key in ("HERMES_HOME", "PI_CODING_AGENT_DIR", "OPENAI_API_KEY", "PYTHONPATH"):
+        monkeypatch.setenv(key, "must-not-reach-plist")
+    code, output, error = cli_call("install", "service", "--dry-run", "--config", str(config_file))
     assert code == 0, (output, error)
-    assert "HERMES_HOME" not in json.loads(output)["plist"]["EnvironmentVariables"]
-
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "env-home"))
-    code, output, error = cli_call(*args)
-    assert code == 0, (output, error)
-    assert json.loads(output)["plist"]["EnvironmentVariables"]["HERMES_HOME"] == str(tmp_path / "env-home")
+    assert set(json.loads(output)["plist"]["EnvironmentVariables"]) == {"PATH"}
+    assert "must-not-reach-plist" not in output
 
 
 def test_SUR_6_owner_serve_stops_cleanly_on_sigterm(tmp_path, vault, temporal_settings):
     config_file = tmp_path / "owner.json"
     config_file.write_text(json.dumps({
         "vault": str(vault.root), "state": str(tmp_path / "state"), "runtime": str(tmp_path / "runtime"),
-        "root": str(ROOT), "port": 0, "settings": {"runtime": dict(temporal_settings)},
+        "root": str(ROOT), "port": 0, "settings": {
+            "runtime": dict(temporal_settings),
+            "pi": {"node": str(tmp_path / "absent-node"), "cli": str(tmp_path / "absent-pi.js")},
+        },
     }))
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
     process = subprocess.Popen([sys.executable, "-m", "knowledgeos.cli", "serve", "--config", str(config_file)],
@@ -197,6 +194,9 @@ def test_SUR_6_owner_serve_stops_cleanly_on_sigterm(tmp_path, vault, temporal_se
         client = cli.Client(line.strip().split()[-1], timeout=5)
         status, health = client.call("GET", "/api/health")
         assert status == 200 and health["healthy"] is True
+        status, entries = client.call("GET", "/api/roles")
+        assert status == 200 and len(entries) == 9
+        assert {entry["readiness"] for entry in entries} == {"pi_paths_missing"}
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=30) == 0
         with pytest.raises(cli.CliError):

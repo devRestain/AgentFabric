@@ -49,6 +49,17 @@ from operationkit.canonical import canonical, digest, sha256
 from knowledgeos.util import SEOUL
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_pi: optional pi 1.10.0 and loopback synthetic provider integration")
+
+
+def cli_call(*args: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(args))
+    return code, out.getvalue(), err.getvalue()
+
+
 class FakeClock:
     """A clock tests control. Starts at the current second so fresh files look fresh."""
 
@@ -311,10 +322,7 @@ class Kos:
 
     def cli(self, *args: str) -> tuple[int, str, str]:
         """Run the ``knowledgeos`` CLI in-process against this Owner."""
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main([*args, "--endpoint", self.endpoint])
-        return code, out.getvalue(), err.getvalue()
+        return cli_call(*args, "--endpoint", self.endpoint)
 
 
 @pytest.fixture
@@ -470,6 +478,38 @@ def update_core_catalog(root: Path, catalog: dict) -> dict:
 
 
 _CORE_VALIDATORS: dict[str, Any] = {}
+
+
+def replay_work(kos, work_id: str, action_id: str | None = None):
+    """Replay the exact history fetched from this disposable Temporal binding."""
+    from temporalio.client import Client
+    from temporalio.langgraph import LangGraphPlugin
+    from temporalio.worker import Replayer
+
+    from knowledgeos.temporal_workflow import ActionWorkflow, WorkWorkflow
+
+    pin = kos.owner.get_work(work_id)["runtime"]
+    workflow_id = pin["workflow_id"] + (f":{action_id}" if action_id else "")
+
+    async def replay():
+        client = await Client.connect(pin["binding"]["address"], namespace=pin["binding"]["namespace"])
+        history = await client.get_workflow_handle(workflow_id).fetch_history()
+        await Replayer(workflows=[ActionWorkflow, WorkWorkflow], plugins=[LangGraphPlugin()]).replay_workflow(history)
+        return history
+
+    return asyncio.run(replay())
+
+
+def assert_officer_graph(kos, work_id, role):
+    status, core = kos.get(f"/api/works/{work_id}/core")
+    assert status == 200 and not core["unsupported"]
+    [graph] = core["GraphSpec"]
+    assert graph["node_ids"] == ["start", role, "terminal"]
+    [assignment] = core["GraphAssignment"]
+    assert assignment["role_id"] == role and assignment["selection_authority"] == "owner_officer"
+    [checkpoint] = core["GraphCheckpoint"]
+    assert checkpoint["completed_node_ids"] == sorted(graph["node_ids"])
+    return core
 
 
 def core_validate(name: str, record: Any) -> None:

@@ -24,7 +24,6 @@ In scope:
 - An organization of Director, Teams (a Manager with teammates), Officers and an EvalOfficer, each with exclusive responsibilities.
 - Scheduled jobs run by the Owner itself while it runs.
 - Discord notices.
-- Self-improvement of each Hermes role profile.
 - AgentFabric Core conformance.
 
 Follow-up (§9): M1 has three locally signed iOS Shortcut assets (`KOS 캡처`, `KOS Pull`, `KOS Push`) ready through the existing routes with static/reference proof; iPhone import and execution remain unrun. M2 mobile requests and M3 GitHub Actions remain reserved. All processing still happens in the Mac KnowledgeOS.
@@ -45,11 +44,11 @@ Out of scope:
 | `Vaults/KnowledgeHub/` | User (canonical) | Notes, attachments, templates, Bases, KnowledgeOS reports and proposals | Backed up through the user's GitHub private repository |
 | `Operations/KnowledgeOS/` | KnowledgeOS | Source, spec, capability catalog, role definitions, scheduled-job declarations, Thin Client, console, tests | Git |
 | `States/Operations/knowledgeos/` | KnowledgeOS | Request receipts, Work records, input snapshots, autofix change log, notice and Experience outboxes, the derived semantic vector index (`semantic/`) | Losable; never the only copy of user knowledge |
-| `Runtimes/knowledgeos-runtime/` | Host | Python environment, Owner binding config, LaunchAgent logs, generated Hermes distributions | Rebuildable |
-| Hermes KnowledgeOS profile homes under `States/System/Hermes/` | Host | Per-role model credential reference, skills, memory and sessions | Host-owned; credentials are never copied |
-| Host Notify bot binding | Host | Private per-Operation Discord credential; independent of model profiles | Host-owned; see the owner skill for the route binding |
+| `Runtimes/knowledgeos-runtime/` | Host | Python environment, Owner binding config, LaunchAgent logs | Rebuildable |
+| `Runtimes/knowledgeos/harness/pi/` | Host | Dedicated pi agent directory, generated settings and MCP config, private ephemeral invocation folders; `auth.json` links to the owner's pi login | Rebuildable; credentials are never copied |
+| Host Notify bot binding | Host | Private per-Operation Discord credential; independent of model roles | Host-owned; see the owner skill for the route binding |
 
-Principle: **anything the user would miss lives in the Vault.** State holds only operational records. Losing State loses in-flight Work, undo shortcuts and pending notices, never accepted knowledge. Nothing from State, Runtime or Hermes homes is written into the Vault, so none of it is pushed to GitHub.
+Principle: **anything the user would miss lives in the Vault.** State holds only operational records. Losing State loses in-flight Work, undo shortcuts and pending notices, never accepted knowledge. Nothing from State, Runtime or the pi home is written into the Vault, so none of it is pushed to GitHub.
 
 ## 3. Surfaces
 
@@ -98,11 +97,11 @@ The user freely installs, removes, updates and configures themes, CSS snippets a
 An Operation-owned HTML/JavaScript page under `frontend/`, served by the KnowledgeOS ExOps backend on loopback.
 
 - **Observe:**
-  - Work list and detail: WorkSpec, Graph segments, role invocations with profile, model route and skill digest, evaluations, RemainingWork, TeamReview.
+  - Work list and detail: WorkSpec, Graph segments, role invocations with role ID, model route and runner pins, evaluations, RemainingWork, TeamReview.
   - Scheduled job runs.
   - Unknown outcomes.
   - Attention items that Bases cannot express (capability C5).
-  - Notice log, Experience outbox, role-profile map with learning ledgers, and health with observation time.
+  - Notice log, Experience outbox, role routes and configuration readiness, and health with observation time.
 - **Administer**, through the same ExOps admission as every client:
   - Cancel a running Work.
   - Pause or resume a scheduled job.
@@ -118,7 +117,6 @@ A maintenance interface for the operator:
 - Vault check (invalid YAML, conflict markers, duplicate IDs).
 - Manual scheduled-job triggering through `job run`, following the admitted execution receipt.
 - Batch standardization with `--dry-run` and `--apply`.
-- Installation and sync of model role profiles from source declarations.
 - Installation of the Owner's on-demand macOS LaunchAgent (`install service`; `--dry-run` prints the plist and `launchctl` argv and writes nothing). It loads the service without starting it.
 - Reconciliation.
 - Work export.
@@ -175,7 +173,7 @@ Every object owns exactly one responsibility and nothing else. If a duty fits tw
 | **Scheduler** | Triggering declared jobs | Deciding what a job does |
 | **Notifier** | Delivering composed notices | Composing notice content |
 
-Each step has a fixed runtime, `static` (Owner code) or `model` (a Hermes role profile). A step whose output the Owner could compute or verify byte for byte is `static`. Models contribute only judgment.
+Each step has a fixed runtime, `static` (Owner code) or `model` (an isolated pi RPC invocation). A step whose output the Owner could compute or verify byte for byte is `static`. Models contribute only judgment.
 
 ### 4.2 Roster
 
@@ -198,7 +196,7 @@ Each step has a fixed runtime, `static` (Owner code) or `model` (a Hermes role p
 | EvalOfficer | EvalOfficer | static checks always; model (`kos-eval`) for semantic criteria | Assessments for every Work |
 | Scheduler | Owner service | Static; slots from `config/jobs.json`, runs only while the Owner runs | Triggering declared jobs |
 | Notifier | Host Notify CLI | One outbound send under the KnowledgeOS bot binding | Delivery |
-| System One | Owner service | OpenAI Decisions API (`gpt-6-luna`) called directly by the Owner; no Hermes profile | Typed closed-set answers (`choice`, `predicate`): C2 rule 9, the `system_one` role tool of the C1 and C4 model teammates, C3 neighbor vetting, C5 status proposals, the C11 free-text prefilter. Never writes, authors text or decides `ai_policy`/`sensitivity` |
+| System One | Owner service | OpenAI Decisions API (`gpt-6-luna`) called directly by the Owner; outside pi | Typed closed-set answers (`choice`, `predicate`): C2 rule 9, the `system_one` role tool of the C1 and C4 model teammates, C3 neighbor vetting, C5 status proposals, the C11 free-text prefilter. Never writes, authors text or decides `ai_policy`/`sensitivity` |
 
 Search (capability C3) is a service the Owner provides to people and to roles through tools. It is not a role; only keeping its vector index current is Officer work (EmbeddingOfficer).
 
@@ -208,29 +206,29 @@ Adding or removing a role, teammate or Team is a spec change, reviewed by the us
 
 ```mermaid
 flowchart LR
-    R[Request from Thin Client, CLI, job or Gateway] --> D[Director admits WorkSpec]
-    D -->|Officer target| F[Officer step]
-    D -->|Team target| M[Manager composes Graph]
-    M --> T[Teammate steps]
-    T --> E[EvalOfficer]
-    F --> E
+    R[Request from Thin Client, CLI, job or Gateway] --> D[Owner Admission pins WorkSpec and resolution]
+    D -->|Officer target| F[Fixed producer graph]
+    D -->|Team target| M[Manager proposes producer order]
+    M --> T[Validated Team graph]
+    T --> C[Close GraphCheckpoint]
+    F --> C
+    C --> E[Independent EvalOfficer]
     E -->|satisfied| O[Owner renders and writes result]
     E -->|unmet within budget| M
     E -->|unmet, budget exhausted| H[Shown to user for a new request]
     O --> V[TeamReview by Manager]
 ```
 
-- **WorkSpec.** Criteria come from the catalog per capability and mode. Models never author criteria. Every criterion names fields that exist in the submitted artifact and is assessable at the segment checkpoint.
-- **Graph.** The Manager proposes only ordered teammate IDs from the admitted pool and the evaluation position after the last producer. The Owner validates the proposal and builds the Core `GraphSpec`, `GraphAssignment` and `GraphSegment`. Teammate assignments use `selection_authority=bounded_manager`. The evaluation node uses `owner_officer` with the evaluator recorded in the Owner's Work resolution; Core `work` 2 has the Workflow invoke the EvalOfficer outside the graph, which the planned KnowledgeOS migration adopts. Any attempt to set its instructions, inputs, route, criteria or position, or to nominate it as a teammate, is an authority violation: no segment, no corrective turn, and the Work fails. An admitted segment never changes.
-- **Evaluation.** The Owner records the evidence checkpoint before evaluating. Static checks run first. The EvalOfficer model judges only semantic criteria, from criteria, check results and bounded artifact excerpts. The Owner may only lower a judgment when a static check failed for the same target, and it compiles `CompletionAssessment` and `RemainingWork`.
-- **Continuation.** An unmet assessment returns to the same Manager for a successor segment addressing only `RemainingWork` within budget. Defaults: 2 segments and 6 producer invocations for Teams; 1 segment for Officers. Every static or model teammate step consumes producer budget; a corrective turn does not. The same unmet criteria and targets at two successive checkpoints ends the Work unmet. A changed target or objective needs a new Director admission.
+- **Admission.** The Owner pins the canonical `WorkSpec`, exact input manifest, mode-specific criteria, resolved Team or Officer, registered handlers, executor bindings, runtime and budgets before starting Work. A Director selects an allowlisted command, not its authority. Models never author criteria.
+- **Graph.** Both Teams and Officers run immutable Core work 3 segments through OperationKit `graphrun` in Temporal. The Manager proposes only ordered teammate IDs; `evaluation: "after_last"` asserts that evaluation follows production, not a node. The Owner validates, persists and opens a sequential `start → tasks → terminal` graph with one assignment per producer, none for structural nodes. Officers always have one fixed task. Attempting to set EvalOfficer instructions, inputs, route, criteria or position, or nominating it as a teammate, fails without a corrective turn. Evaluation, guarded commit, TeamReview and human Actions stay outside the graph.
+- **Evaluation.** Persist the actual execution checkpoint first. The independent EvalOfficer is a separate role and session even when its model is shared. Static checks run first; the model judges only semantic criteria from authorized evidence, never Manager rationale. An invalid handoff follows an explicit failure edge and leaves its criteria unmet. Hard failure, cancellation or unknown stops new graph effects and leaves unjudged criteria not run. Only a complete independent assessment and settled effects permit the guarded commit. C2 preview still needs its exact separate human Action to apply.
+- **Continuation.** An unmet assessment returns to the same pinned Manager within budget, addressing only `RemainingWork` and retaining any required final producer. The successor binds the exact predecessor and RemainingWork digest. Only producer launches count toward the producer budget; structural nodes, composition, evaluation, review and corrections do not. Repeat identity uses the criteria revision and sorted unmet/unrun IDs. A changed target or objective needs new Admission.
 - **TeamReview.** After completion the Manager rates each producing teammate and records up to three teammate proposals, with considered status visible in the console. Proposals remain advisory TeamReview and role feedback, plus local `ExperienceSourceEvent` observations (`routine_progress`, `not_evaluated` for the proposal); they create no Candidate or outbox item. Advisory text may suggest role changes but never enacts them. Submission fields claiming authority to change roles, the catalog or an assessment are rejected without a corrective turn. The user changes the spec and catalog.
 - **Model submissions.** Ordinary validation failures receive one corrective turn with diagnostics. A second failure ends that step as failed and leaves its addressed criteria unmet; missing valid output is not sent to the EvalOfficer for certification. Authority violations by Manager Graph or TeamReview submissions or by the model Director are rejected immediately without a corrective turn.
 
-### 4.4 Hermes role profiles
+### 4.4 Pi role invocations
 
-- Each model role has its own Hermes profile (§4.2). Its model route is fixed in profile configuration. An unavailable model or credential fails the step visibly; there is no silent reroute.
-- `config/roles.json` fixes the routes and profile options: `classifier`, `linker` and `connector` use `openai-codex/gpt-6.1-terra`; Director, Managers, EvalOfficer, `challenger` and `synthesizer` use `openai-codex/gpt-6.1-sol`. Every model role uses `reasoning_effort: high`, mapped under `agent` in generated profiles. The classifier has no local `base_url`, `ollama_num_ctx` or model fallback. These route settings do not change note policy.
+- `config/roles.json` owns role definitions and tool grants; `config/role-bindings.json` owns model selection. Admission pins the selected exact harness/model/effort and eligible list. Rebinding affects new admissions only, never existing segments or successors. Model selection does not change note policy. C11 defines transport isolation and settlement; the owner skill owns setup and swapping procedures.
 - **Tools come from the Work binding, per role:**
   - Director: policy-filtered references to user-named notes and catalog view, plus a draft selecting an allowed standardization preview, organize or enhance command. The Owner supplies paths, digests and binding fields and performs static admission. The model cannot author criteria, budgets, target authority, WorkSpec, input bindings or routes; such attempts admit no Work and receive no corrective turn.
   - Managers: team view (admitted pool, budget, prior segments, RemainingWork), Graph submission and TeamReview submission. No note reading.
@@ -241,17 +239,13 @@ flowchart LR
 - **Evidence handles.** Read tools return short per-Work handles such as `e7`, each naming a bounded body chunk of at most 40 lines with its exact bytes and locator. Selected inputs disclose the admitted snapshot; other notes disclose their current bytes at read time. Every disclosure rechecks the current file and policy and fails closed. Roles cite handles, and the Owner expands them into exact citations. Models never type paths, IDs or digests that the Owner can compute.
 - **Invocation.** The Owner invokes a role session bound to one Work and step. The binding, not model input, decides the Work, readable notes and permitted submissions.
 
-### 4.5 Self-improvement
+### 4.5 Feedback and Experience
 
-- Each role profile updates its own skills and memory autonomously through Hermes native learning. Background review and the skill curator are enabled, and changes are recorded in each profile's skill ledger.
-- Profiles never share skills or memory. Learning stays inside one responsibility.
-- Learning never widens permissions; tools come only from the Work binding.
-- Role-specific feedback drives learning:
+- Role sessions do not retain skills or memory. Owner-owned role feedback is readable through the Work binding:
   - The `classifier` and `linker` see which of their proposed changes the user applied, unchecked or rejected.
   - The `synthesizer` sees report edits, promotion or deletion.
   - Managers see assessments and their own TeamReview history.
   - The EvalOfficer sees cases where the user rejected a result it rated satisfied.
-- Each Work records, per invoked role, the profile name, model route and a skill-set digest taken once at session start.
 - At the Fabric level, the Owner sends references-only Experience candidates to the planned LemnosIsland (`lemnosisland`) receiver, and only for evidenced, Core-eligible lifecycle events (capability C9). Every TeamReview proposal stays a local `routine_progress` SourceEvent with `evaluation_state=not_evaluated` for the proposal, alongside TeamReview, role feedback and console visibility; it creates neither an `ExperienceCandidate` nor an outbox item. Local observations are bounded and expire under C9 retention, not retained as a permanent promotion queue. A later actual correction, failure, policy denial or other eligible event has its own evidence and SourceEvent/Candidate; it is not automatic promotion of the earlier proposal, and no such promotion is promised. KnowledgeOS adopts a promoted capability only through an explicit, version- and digest-pinned configuration change.
 
 ## 5. Vault contract
@@ -324,7 +318,7 @@ Body wikilinks are ordinary associations. Typed relation properties exist only w
 - Output inherits the strictest policy among the focal or target note and every note read in the Work, including notes not ultimately cited: in practice `approve`; a source becoming `deny` mid-Work fails closed.
 - Policy is checked against current content immediately before disclosure. A moved, deleted or newly restricted source fails closed. Request origin and model location never widen eligibility.
 - Discord digests and immediate alerts may disclose only `approve` note titles and links, never body text. The C12 daily reminder may additionally disclose open-item text from currently `approve` notes; other notes are never read or mentioned.
-- System One follows the same `approve`-only rule. Its credential is a host-owned 0600 file outside Git and the Vault, and no secret reaches Hermes subprocesses.
+- System One follows the same `approve`-only rule. Its credential is a host-owned 0600 file outside Git and the Vault, and it is never passed to pi.
 - Core classification maps `approve` to `internal` and `deny` or unknown values to `restricted`.
 
 ### 5.5 Identity and references
@@ -394,7 +388,7 @@ Effects are Vault writes, role invocations, notices and Gateway exports.
 | `exops` | `^1.0` | `gateway`, `health`, `notify` |
 | `experience` | `^1.0` | `producer` |
 | `interop` | `^1.0` | `envelope.sender`, `compact-http.receiver` |
-| `work` | `^2.0` | — |
+| `work` | `^3.0` | — |
 
 Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and the [contract-change skill](../../Core/.agents/skills/contract-change/SKILL.md) for profile-major adoption. Adoption ranges do not replace exact version and digest fields required in individual Core records. Exported engine, binding and evidence pins must describe the actual Temporal/LangGraph execution, not merely schema-valid labels.
 
@@ -402,7 +396,7 @@ Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and t
 |---|---|
 | identity_manifest | `OperationManifest` for `knowledgeos` with its instance ID and the required contract identity fields |
 | domain | The Vault contract (§5) and capabilities |
-| control_evaluation | Director-admitted `WorkSpec` with `target_kind=officer` (StandardizationOfficer, StewardshipOfficer, EmbeddingOfficer, DailyOfficer) or `target_kind=team` (Curation, Thinking). Manager-composed `GraphSpec` and `GraphSegment`. EvalOfficer `RunEvaluation`, then `CompletionAssessment` and `RemainingWork` compiled by the Owner |
+| control_evaluation | Admitted `WorkSpec` and resolution; retained `WorkRun`, accepted graph records, execution `GraphCheckpoint`, and independent `RunEvaluation`, `CompletionAssessment` and `RemainingWork` (§4.3) |
 | gateway | InterOps intake and bounded query (capability C10) |
 | policy_authority | Actors are the local user (Thin Client, console, CLI), `schedule/<job>` and authorized Operations. `PolicyDecision` is made at admission and at effect |
 | state_evidence | `ResourceReference` for notes, `ArtifactReference` for reports, proposals and TeamReview, `EvidenceObservation` for checks |
@@ -412,20 +406,20 @@ Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and t
 
 - **ExOps.** The Thin Client, console and CLI share one admission path. The backend binds loopback only, automatically checks Host and Origin, accepts JSON-only mutations, grants no cross-origin access and needs no login, account or token. GETs are observational: they never trigger Work, persist decisions, send notices or reconcile outcomes.
 - **Discord.** Use the Host/Owner split in §3.4 and the export and delivery fences defined by C8.
-- **Retention.** Follow the Core retention policy for detailed history, unprocessed requests and deduplication windows. Keep unresolved outcomes until resolved.
+- **Retention.** Follow the Core retention policy for detailed history, unprocessed requests and deduplication windows. Keep unresolved outcomes until resolved. Core export returns the exact retained records; legacy rows and stored human responses remain readable but unsupported execution export is explicit. The `knowledgeos.work.v2` worker does not replay `knowledgeos.work.v1` histories.
 
 ## 8. Engineering constraints
 
 1. Validate at admission and at effect commit. Inside a Work, a tool call checks only the Work binding and the policy of the resource it touches.
 2. Compute implementation identity once per process and record it per Work. Never rehash code or contracts per call.
 3. One capability catalog declares capabilities, modes, targets, criteria, budgets, teammate pools, step runtimes and tool grants. Role definitions (SOUL and instructions per role) live beside it. No second registry.
-4. One execution engine runs every Officer and Team Work, using Temporal for the durable Work lifecycle and LangGraph to execute admitted Graph segments. Role logic is a handler or a profile, never a separate pipeline.
+4. Temporal owns durability and OperationKit `graphrun` compiles each admitted producer graph without a LangGraph checkpointer. Each model role invocation is one Activity including correction, with Owner tool/effect fences; recovery observes rather than redispatches.
 5. State writes are per record or append-only. Nothing rewrites the whole State on a timer or per request.
 6. Cache immutable inputs, such as the catalog, roles and policy, by file identity, and reparse only on change.
 7. Each payload has one canonical serialization. Never embed duplicate copies.
 8. Reads never write. Client settings are per-device conveniences, never authority.
 9. Tests exercise public interfaces (ExOps API, role tools, job entrypoints, CLI) on disposable Vault fixtures, with scripted role responses for model steps. They assert behavior, not internal structure. The suite runs in minutes and is safe to parallelize.
-10. Prove composition with real dependencies (Hermes profiles, the Owner scheduler, model routes, plugin loading in Obsidian) through small smokes in the real environment. Record source, runtime and device evidence separately in `PROJECT_STATE.md`.
+10. Prove composition with real dependencies (the Owner scheduler, pi model routes, plugin loading in Obsidian) through small smokes in the real environment. Record source, runtime and device evidence separately in `PROJECT_STATE.md`.
 
 ## 9. Open questions and follow-ups
 

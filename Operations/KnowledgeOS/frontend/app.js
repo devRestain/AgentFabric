@@ -431,8 +431,8 @@
     else {
       invSec.append(table(invocations, [
         ["역할", i => pick(i, "role", "role_id", "teammate")], ["세그먼트", i => pick(i, "segment_index", "segment")],
-        ["Profile", i => pick(i, "profile", "hermes_profile")], ["모델 route", i => pick(i, "model_route", "route", "model")],
-        ["Skill digest", i => short(pick(i, "skill_digest", "skills_digest"))], ["상태", i => badge(pick(i, "status", "outcome", "state"))],
+        ["역할 ID", i => pick(i, "profile")], ["모델 route", i => pick(i, "model_route")],
+        ["pi", i => pick(i, "pi_version")], ["상태", i => badge(pick(i, "status", "outcome", "state"))],
         ["턴", i => pick(i, "turns", "turn_count")], ["시작", i => time(pick(i, "started_at"))], ["종료", i => time(pick(i, "ended_at", "completed_at"))],
         ["진단", i => pick(i, "diagnostics", "error", "notice")],
       ]), raw(invocations));
@@ -714,30 +714,15 @@
     }
     if (!list) { replace("roles-body", unavailable(res, "역할 정보")); return; }
     if (!list.length) { replace("roles-body", empty("역할 없음")); return; }
-    const ledgers = isObj(res.data) && isObj(res.data.ledgers) ? res.data.ledgers : {};
     replace("roles-body", ...list.map(role => {
-      const name = pick(role, "role", "role_id", "id", "name");
-      const profile = pick(role, "profile", "hermes_profile");
-      const route = pick(role, "model_route", "route", "model");
       const details = el("details", undefined, "role");
       const head = el("summary");
-      head.append(el("strong", fmt(name)), el("span", ` · ${fmt(profile)} · ${fmt(route)}`, "muted"));
-      if (role.local === true) head.append(el("span", " 🔒 로컬", "muted"));
+      head.append(el("strong", fmt(role.role)), el("span", ` · ${fmt(role.model_route)}`, "muted"));
       details.append(head, facts([
-        ["Profile", profile], ["모델 route", route], ["로컬 route", role.local], ["도구", pick(role, "tools", "tool_grants")],
-        ["Skill digest", short(pick(role, "skill_digest", "skills_digest"))], ["SOUL digest", short(pick(role, "soul_digest"))],
+        ["역할 ID", role.profile], ["모델 route", role.model_route], ["추론 수준", role.reasoning_effort],
+        ["pi", role.pi_version], ["로컬 구성 상태", role.readiness], ["도구", role.tools],
+        ["SOUL digest", short(role.soul_digest)], ["MCP shim digest", short(role.bridge_digest)],
       ]));
-      const ledgerSource = pick(role, "ledger", "learning_ledger", "skill_ledger", "learning") ?? ledgers[name] ?? ledgers[profile];
-      const ledger = ledgerSource === undefined ? null : listOf(Array.isArray(ledgerSource) ? ledgerSource : isObj(ledgerSource) ? ledgerSource : [], "entries", "changes");
-      details.append(el("h3", "학습 기록"));
-      if (ledger === null) details.append(empty("사용 불가 (unavailable)"));
-      else if (!ledger.length) details.append(empty("기록 없음"));
-      else details.append(table(ledger, [
-        ["시각", l => time(pick(l, "at", "recorded_at", "time", "created_at"))], ["Skill", l => pick(l, "skill", "name", "path")],
-        ["변경", l => pick(l, "action", "change", "kind", "event")], ["Digest", l => short(pick(l, "digest", "skill_digest", "sha256"))],
-        ["요약", l => pick(l, "summary", "note", "reason")],
-      ]));
-      details.append(raw(role));
       return details;
     }));
   }

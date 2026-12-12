@@ -19,19 +19,19 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, NoReturn
 
-from . import core_records, roles, semantic, system_one
+from operationkit.canonical import digest, sha256
+from operationkit.notify import render_notice
+
+from . import bindings, core_records, roles, semantic, system_one
 from .capabilities import Done, Refused, WorkDraft, build_registry
 from .catalog import Catalog
 from .config import OwnerConfig
 from .engine import Engine
+from .notice import HostNotify, NoticeEvidence, export_current, render_linked_notice, within_send_window
 from .policy import effective, strictest
 from .roles import RoleRunner
 from .search import Doc, SearchIndex
 from .store import NAME_RE, Store
-from operationkit.canonical import digest, sha256
-from operationkit.notify import render_notice
-
-from .notice import HostNotify, NoticeEvidence, export_current, render_linked_notice, within_send_window
 from .util import Clock, iso, new_id
 from .vault import Vault, VaultPathError
 
@@ -291,10 +291,17 @@ class Director:
         try:
             if owner.runner is None:
                 raise roles.RoleUnavailable("no role runner is configured")
-            binding = roles.binding(owner.catalog, "director", adm.request_id, "director", "submit_workspec")
+            snapshot = bindings.load(owner.catalog)
+            route = bindings.pin(snapshot, "director")
+            binding = roles.binding(owner.catalog, "director", adm.request_id, "director", "submit_workspec",
+                                    executor=route["selected"])
+            owner._update_receipt(adm.request_id, director_binding={**route, "digest": snapshot.digest})
             invocation = dict(owner.runner.identity(binding))
             targets = self._targets(text)
             view = self._catalog_view(text, adm.origin, targets)
+
+            # This admission is already active. Owner.close waits while pi drains under
+            # its own deadline; the ExOps tool bridge stays up during that drain.
             session = roles.RoleSession(
                 binding,
                 {"catalog_view": lambda: view, "feedback": lambda: owner.engine._feedback("director")},
@@ -323,12 +330,12 @@ class Director:
                                   f"Free text not admitted: {session.submission['refuse'].strip()}")
         derived = drafted["request"]
         try:
-            _, created = owner.submit(derived, actor=adm.actor, process=False)
+            _, created = owner.submit(derived, actor=adm.actor, director_derived=True)
         except Conflict:
             return self._unmapped(adm, "failed", "invalid", invocation, trail,
                                   f"Free text not admitted: derived request {child_id} exists with other content")
         if created:
-            owner._process(child_id)
+            owner._process(child_id, director_derived=True)
         child = owner.store.get("requests", child_id) or {}
         status = child.get("status") if child.get("status") in TERMINAL else "unknown"
         self._feedback(adm, "refused" if status == "refused" else "admitted", derived["command"], child.get("work_id"))
@@ -653,6 +660,8 @@ class Owner:
                 self.update_work(work_id, lambda work: work.setdefault("actions", []).append(action_id))
         else:
             self.store.update("actions", action_id, lambda record: record.update(state=state, updated_at=now))
+            if work_id and self.get_work(work_id).get("admission"):
+                self.update_work(work_id, lambda work: None)
         return action_id
 
     def add_unknown(self, kind: str, ref: dict[str, Any], observed: str = "unknown") -> str:
@@ -753,7 +762,11 @@ class Owner:
         return self.store.get("works", work_id)
 
     def update_work(self, work_id: str, change: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
-        return self.store.update("works", work_id, change)
+        def update(work):
+            change(work)
+            core_records.update_run(self, work)
+
+        return self.store.update("works", work_id, update)
 
     def cancel_work(self, work_id: str) -> str:
         """Console cancellation: ``cancelled`` at once when waiting, else ``cancelling``."""
@@ -815,20 +828,22 @@ class Owner:
             "notice": None,
             "implementation": {"source_revision": self.identity},
         }
+        self.engine.admit(work, entry)
+        core_records.update_run(self, work)
         self.store.put("works", work_id, work)
         return work_id
 
     # ------------------------------------------------------------ requests
 
     def submit(
-        self, request: dict[str, Any], actor: str | None = None, *, process: bool = True
+        self, request: dict[str, Any], actor: str | None = None, *, director_derived: bool = False
     ) -> tuple[dict[str, Any], bool]:
         """Commit a receipt and start processing. Returns ``(receipt, created)``.
 
         The same request ID with the same content returns the original receipt; with
         different content it raises ``Conflict``. The content digest includes the
-        capability version (Blueprint §6.6). ``process=False`` only commits the receipt: the
-        caller (the free-text Director) runs ``_process`` itself in its own worker.
+        capability version (Blueprint §6.6). Only the already-active free-text Director
+        may set ``director_derived`` and process its child inline, including during drain.
         """
         if not isinstance(request, dict):
             raise BadRequest("request must be a JSON object")
@@ -870,7 +885,7 @@ class Owner:
         }
         with self._admission_lock:
             with self.store.lock(f"requests/{request_id}"):
-                if self._closing:
+                if self._closing and not director_derived:
                     existing = self.store.get("requests", request_id)
                     if existing is None:
                         raise BadRequest("Owner is shutting down; new requests are not accepted")
@@ -882,7 +897,7 @@ class Owner:
                     if existing.get("digest") != record["digest"]:
                         raise Conflict(request_id)
                     return self.public_receipt(existing), False
-            if process:
+            if not director_derived:
                 self._executor.submit(self._process, request_id)
         return self.public_receipt(record), True
 
@@ -904,10 +919,11 @@ class Owner:
             fields["work_id"] = done.work_id
         self._update_receipt(request_id, **fields)
 
-    def _process(self, request_id: str) -> None:
+    def _process(self, request_id: str, *, director_derived: bool = False) -> None:
         with self._admission_lock:
             record = self.store.get("requests", request_id)
-            if self._closing or record is None or record["status"] not in ("received", "admitted", "running"):
+            if (self._closing and not director_derived) or not record or record["status"] not in (
+                    "received", "admitted", "running"):
                 return
             self._active_admissions += 1
         try:
@@ -957,7 +973,7 @@ class Owner:
     def _recover(self) -> None:
         """Reconcile exact Vault intents and reattach Temporal-bound execution.
 
-        Legacy unbound in-flight records remain unknown; external calls are never replayed.
+        Unbound in-flight records remain unknown; old runtime pins cannot be reattached.
         """
         open_intents: dict[str, dict[str, Any]] = {}
         for entry in self.store.read_stream("effects"):
@@ -993,7 +1009,11 @@ class Owner:
             elif record["status"] in ("received", "admitted", "running"):
                 work = self.get_work(record["work_id"]) if record.get("work_id") else None
                 if work is not None and work.get("runtime"):
-                    restart.append(record["request_id"])
+                    if work.get("admission"):
+                        restart.append(record["request_id"])
+                    else:
+                        self._settle(record["request_id"], Done(status="failed", notice=(
+                            "request failed: recorded runtime binding changed; revised admission is required")))
                 else:
                     self._settle(
                         record["request_id"],
@@ -1086,7 +1106,16 @@ class Owner:
         return sorted(self.store.list("unknowns"), key=lambda item: item["recorded_at"], reverse=True)
 
     def roles_view(self) -> list[dict[str, Any]]:
-        return [{"role": role, **declared} for role, declared in sorted(self.catalog.roles().items())]
+        try:
+            snapshot = bindings.load(self.catalog)
+        except (OSError, ValueError):
+            snapshot = None
+        result = []
+        for role, declared in sorted(self.catalog.roles().items()):
+            ref = bindings.pin(snapshot, role)["selected"] if snapshot else None
+            route, effort = bindings.EXECUTORS[ref] if ref else (None, None)
+            result.append({"role": role, **declared, "executor": ref, "model_route": route, "reasoning_effort": effort})
+        return result
 
     def search(self, body: dict[str, Any]) -> dict[str, Any]:
         """C3 for people (Thin Client, console): read-only, no receipt."""

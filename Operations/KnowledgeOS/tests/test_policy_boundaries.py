@@ -18,9 +18,8 @@ ASK_SENTINEL = "ASK_BOUNDARY_SENTINEL_829"
 
 
 @pytest.fixture
-def gateway_control(tmp_path):
-    control = tmp_path / "control"
-    shutil.copytree(ROOT / "config", control / "config")
+def gateway_control(core_checkout):
+    control = core_checkout
     shutil.copytree(ROOT / "roles", control / "roles")
     # Exercise gateway Work policy through public admission without changing production
     # routing: this disposable catalog admits organize for the test Operation as well.

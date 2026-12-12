@@ -7,7 +7,7 @@ import json
 import threading
 import time
 
-from conftest import conforming_note, connector_script, enhance_scripts
+from conftest import conforming_note, connector_script, enhance_scripts, replay_work
 
 from knowledgeos.config import ROOT
 from knowledgeos.owner import TERMINAL
@@ -222,7 +222,12 @@ def test_SUR_4_console_cancel_of_running_team_work_is_received_then_applied(kos,
     assert action["state"] == "applied" and action["request_id"] == received["request_id"]
 
     assert kos.wait(enhance_id)["status"] == "cancelled"
-    assert kos.get(f"/api/works/{work_id}")[1]["status"] == "cancelled"
+    work = kos.get(f"/api/works/{work_id}")[1]
+    assert work["status"] == "cancelled"
+    [segment] = work["segments"]
+    assert segment["checkpoint"]["state"] == "cancelled"
+    assert "synthesizer" not in segment["graph_progress"]["progress"]["started_tasks"]
+    replay_work(kos, work_id)
     assert kos.runner.invoked("synthesizer") == [] and kos.runner.invoked("eval_officer") == []
     assert report_files(vault) == [] and vault.snapshot() == before
 

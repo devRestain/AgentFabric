@@ -1,5 +1,5 @@
-"""``knowledgeos`` CLI (Blueprint §3.3). Except ``serve`` and source-distribution
-installation, commands call the running Owner over its loopback ExOps API.
+"""``knowledgeos`` CLI (Blueprint §3.3). Maintenance uses loopback ExOps;
+``serve``, ``install`` and ``bindings`` operate locally.
 
 Endpoint: ``--endpoint``, else the ``--config`` file's host and port, else
 ``$KNOWLEDGEOS_ENDPOINT``, else ``http://127.0.0.1:8765``.
@@ -21,7 +21,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .config import DEFAULT_PORT, ConfigError, load
+from . import bindings
+from .catalog import Catalog
+from .config import DEFAULT_PORT, ROOT, ConfigError, load
 
 TERMINAL = ("completed", "unmet", "failed", "refused", "cancelled", "unknown")
 
@@ -102,9 +104,8 @@ def _value(value: Any) -> str:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     from .exops import create_server
-    from .hermes import host_from_config
     from .owner import Owner
-    from .roles import HermesRunner
+    from .pi_roles import from_config
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     config = load(args.config)
@@ -114,8 +115,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
         start_host_temporal(config)
         before_work = host_clock_sync(config)
-    host = host_from_config(config)
-    runner = HermesRunner(host, config.runtime, config.endpoint) if host else None
+    runner = from_config(config)
     owner = Owner(config, runner=runner, before_work=before_work)
     try:
         exops = create_server(owner).start()
@@ -228,37 +228,34 @@ def cmd_reconcile(args: argparse.Namespace, client: Client) -> int:
 
 
 def cmd_install(args: argparse.Namespace) -> int:
-    from .hermes import host_from_config, install_profiles
+    from . import service
 
     if not args.config:
-        raise CliError("installation requires --config (Runtime, control root and settings.hermes)")
+        raise CliError("installation requires --config")
     config = load(args.config)
-    if args.target != "service" and (args.plist or args.label):
-        raise CliError("--plist and --label apply only to `install service`")
-    if args.target == "service":
-        from . import service
-
-        try:
-            report = service.install(
-                config, Path(args.config).expanduser().resolve(), label=args.label or service.LABEL,
-                plist=Path(args.plist) if args.plist else None, dry_run=args.dry_run,
-            )
-        except (service.ServiceError, OSError) as error:
-            raise CliError(f"cannot install the Owner service: {error}") from error
-        _print_json(report)
-        return 0 if report["ok"] else 1
-    host = host_from_config(config)
-    if host is None:
-        raise CliError("installation requires settings.hermes.binary")
     try:
-        report = install_profiles(config, host, dry_run=args.dry_run)
-    except OSError as error:
-        raise CliError(f"cannot generate distribution: {error}") from error
+        report = service.install(
+            config, Path(args.config).expanduser().resolve(), label=args.label or service.LABEL,
+            plist=Path(args.plist) if args.plist else None, dry_run=args.dry_run,
+        )
+    except (service.ServiceError, OSError) as error:
+        raise CliError(f"cannot install the Owner service: {error}") from error
     _print_json(report)
     return 0 if report["ok"] else 1
 
 
 # ---------------------------------------------------------------- parser
+
+
+def cmd_bindings(args: argparse.Namespace) -> int:
+    catalog = Catalog(load(args.config).root if args.config else ROOT)
+    try:
+        snapshot = (bindings.load(catalog) if args.binding_action == "check"
+                    else bindings.set_role(catalog, args.role, args.executors))
+    except (OSError, ValueError) as error:
+        raise CliError(str(error)) from error
+    _print_json({"digest": snapshot.digest, "roles": dict(snapshot.roles)})
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -287,6 +284,15 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true", help="print planned changes; write nothing")
     mode.add_argument("--apply", action="store_true", help="write the changes")
     standardize.set_defaults(handler=cmd_standardize)
+    bind = sub.add_parser("bindings", help="validate or change model selection for new Work")
+    bind_sub = bind.add_subparsers(dest="binding_action", required=True)
+    check = bind_sub.add_parser("check", help="read-only local validation, no provider calls")
+    set_role = bind_sub.add_parser("set", help="atomically set admitted executors in default-first order")
+    set_role.add_argument("role")
+    set_role.add_argument("executors", nargs="+")
+    for command in (check, set_role):
+        command.add_argument("--config", help="Owner config JSON (used only for the control root)")
+        command.set_defaults(handler=cmd_bindings)
     work = sub.add_parser("work", help="Work records")
     work_sub = work.add_subparsers(dest="work_command", required=True)
     export = work_sub.add_parser("export", parents=[common], help="print one Work record as JSON")
@@ -303,13 +309,10 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--yes", action="store_true", help="confirm this observation (never reruns the effect)")
     reconcile.set_defaults(handler=cmd_reconcile)
     install = sub.add_parser(
-        "install", parents=[common], help="install Hermes profiles or the Owner LaunchAgent from source"
+        "install", parents=[common], help="install the Owner LaunchAgent from source"
     )
-    install.add_argument("target", choices=["profiles", "service"])
-    install.add_argument(
-        "--dry-run", action="store_true",
-        help="profiles: generate only under Runtime, do not invoke Hermes; service: print plist and argv, write nothing",
-    )
+    install.add_argument("target", choices=["service"])
+    install.add_argument("--dry-run", action="store_true", help="print plist and argv, write nothing")
     install.add_argument("--label", help="service: launchd label (default com.agentfabric.knowledgeos.owner)")
     install.add_argument("--plist", help="service: plist path (default ~/Library/LaunchAgents/<label>.plist)")
     install.set_defaults(handler=cmd_install)
@@ -321,8 +324,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.handler is cmd_serve:
             return cmd_serve(args)
-        if args.handler is cmd_install:
-            return cmd_install(args)
+        if args.handler in (cmd_install, cmd_bindings):
+            return args.handler(args)
         return args.handler(args, Client(_endpoint(args)))
     except (CliError, ConfigError) as error:
         print(f"knowledgeos: {error}", file=sys.stderr)

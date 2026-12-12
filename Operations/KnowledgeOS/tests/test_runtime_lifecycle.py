@@ -8,11 +8,15 @@ import threading
 import time
 from datetime import timedelta
 
-from conftest import conforming_note, enhance_scripts, evaluator_script, manager_script
+import pytest
+from conftest import conforming_note, enhance_scripts, evaluator_script, manager_script, replay_work
+from test_c11_surfaces import wait_until
 from temporalio import activity
 from temporalio.client import Client
 
+from knowledgeos import core_records, temporal_runtime
 from knowledgeos.roles import RoleOutcomeUnknown
+from knowledgeos.store import Store
 from knowledgeos.util import iso
 
 IDEA = "40_Knowledge/Ideas/Restartable idea.md"
@@ -60,6 +64,75 @@ def test_runtime_receipt_precedes_evaluation_and_report_application(make_kos, va
     assert completed["status"] == "completed", completed
     assert vault.path(completed["outcome"]["report"]).is_file()
     assert len(list(vault.path(REPORTS).glob("*.md"))) == 1
+
+
+@pytest.mark.parametrize("stop", ["cancelled", "unknown"])
+def test_stopped_evaluation_retains_judged_and_not_run_criteria(make_kos, vault, runner, stop):
+    vault.write(IDEA, conforming_note("idea", "seed", body="Tools shape how we think.\n"))
+    before = vault.snapshot()
+    enhance_scripts(runner, graph=("retriever", "synthesizer"))
+    evaluating, release = threading.Event(), threading.Event()
+
+    def evaluate(session):
+        evaluating.set()
+        assert release.wait(15), "test did not release evaluation"
+        if stop == "unknown":
+            raise RoleOutcomeUnknown("evaluation response lost after dispatch")
+        session.context["role_fence"]()
+        pytest.fail("cancelled EvalOfficer continued past its fence")
+
+    runner.script("eval_officer", evaluate)
+    kos = make_kos()
+    try:
+        status, submitted = kos.submit("enhance", {"mode": "develop", "path": IDEA})
+        assert status == 202 and evaluating.wait(10)
+        request_path = f"/api/requests/{submitted['request_id']}"
+        work_id = kos.get(request_path)[1]["work_id"]
+        work_path = f"/api/works/{work_id}"
+        checkpoint = kos.get(work_path)[1]["segments"][0]["checkpoint"]
+        assert checkpoint["state"] == "completed"
+        if stop == "cancelled":
+            status, cancel = kos.submit("work.cancel", {"work_id": work_id})
+            assert status == 202
+            wait_until(lambda: kos.get(work_path)[1]["runtime"]["cancel_requested"])
+    finally:
+        release.set()
+    assert kos.wait(submitted["request_id"])["status"] == stop
+    if stop == "cancelled":
+        assert kos.wait(cancel["request_id"])["outcome"]["state"] == "applied"
+    status, exported = kos.get(work_path + "/core")
+    assert status == 200 and exported["GraphCheckpoint"] == [checkpoint]
+    [assessment] = exported["CompletionAssessment"]
+    assert assessment["completion_state"] == "incomplete"
+    assert exported["WorkRun"][0]["latest_assessment_id"] == assessment["assessment_id"]
+    outcomes = {item["criterion_id"]: item for item in assessment["criterion_outcomes"]}
+    work = kos.get(work_path)[1]
+    for criterion in work["workspec"]["criteria"]:
+        item = outcomes.pop(core_records.core_id(criterion["id"], "criterion"))
+        if criterion["runtime"] == "static":
+            assert item["outcome"] == "satisfied" and item["evaluation_ids"] and item["evidence_references"]
+        else:
+            assert item["outcome"] == "not_run" and item["evaluation_ids"] == item["evidence_references"] == []
+    assert outcomes == {} and exported["RemainingWork"] == []
+    assert "commit.0" not in work["runtime"]["phases"] and vault.snapshot() == before
+
+
+@pytest.mark.parametrize("old_status", ["admitted", "running"])
+def test_startup_settles_legacy_request_failed_without_reattachment(make_kos, vault, tmp_path, monkeypatch, old_status):
+    vault.write(IDEA, conforming_note("idea", "seed"))
+    before = vault.snapshot()
+    store = Store(tmp_path / "state")
+    request_id, work_id = "request-legacy", "work-legacy"
+    work = {"work_id": work_id, "status": old_status, "runtime": {"binding_digest": "old-binding", "generation": 1}}
+    store.put("works", work_id, work)
+    store.put("requests", request_id, {"request_id": request_id, "work_id": work_id, "status": old_status})
+    pin_calls = []
+    monkeypatch.setattr(temporal_runtime.TemporalRuntime, "pin", lambda _, work_id: pin_calls.append(work_id))
+    kos = make_kos()
+    receipt = kos.wait(request_id)
+    assert receipt["status"] == "failed" and "recorded runtime binding changed" in receipt["notice"]
+    assert receipt["work_id"] == work_id and store.get("works", work_id) == work
+    assert pin_calls == [] and vault.snapshot() == before and kos.get("/api/unknowns")[1] == []
 
 
 def test_runtime_different_state_roots_use_isolated_stable_queues(make_kos, vault, tmp_path, temporal_settings):
@@ -199,6 +272,37 @@ def test_runtime_unknown_model_result_is_retained_without_reinvocation(make_kos,
     unknowns = restarted.get("/api/unknowns")[1]
     assert any(row["ref"].get("work_id") == unknown["work_id"] and row["resolution"] is None
                for row in unknowns)
+
+
+def test_RUN_11_fenced_model_phase_keeps_possible_prompt_unknown(make_kos, vault, runner, monkeypatch):
+    vault.write(IDEA, conforming_note("idea", "seed", body="Tools shape how we think.\n"))
+    before = vault.snapshot()
+    enhance_scripts(runner, graph=("retriever", "synthesizer"))
+    now = [time.monotonic()]
+    monkeypatch.setattr(temporal_runtime, "awake_clock", lambda: now[0])
+
+    def late(session):
+        session.context["role_prompt"]()  # same point as a successful pi pipe write
+        now[0] += 1000
+        raise RoleOutcomeUnknown("model outcome no longer observable")
+
+    runner.script("synthesizer", late)
+    kos = make_kos()
+    receipt = kos.run("enhance", {"mode": "develop", "path": IDEA})
+    assert receipt["status"] == "unknown", receipt
+    work = kos.get(f"/api/works/{receipt['work_id']}")[1]
+    [phase] = [phase for phase in work["runtime"]["phases"].values() if phase.get("role_prompt_possible")]
+    assert phase["state"] == "fenced" and "result" not in phase
+    [segment] = work["segments"]
+    assert segment["checkpoint"]["effect_state"] == "unknown"
+    assert segment["checkpoint"]["active_node_ids"] == ["synthesizer"]
+    assert phase["intent"]["effect_id"] in work["run_record"]["unresolved_effect_ids"]
+    [assessment] = segment["records"]["CompletionAssessment"]
+    assert not segment["evaluation"] and {c["outcome"] for c in assessment["criterion_outcomes"]} == {"not_run"}
+    replay_work(kos, receipt["work_id"])
+    [unknown] = kos.get("/api/unknowns")[1]
+    assert unknown["ref"]["phases"] == [phase["phase_id"]]
+    assert len(runner.invoked("synthesizer")) == 1 and vault.snapshot() == before
 
 
 def test_runtime_unknown_external_delivery_is_not_replayed_on_restart(make_kos, vault, clock):

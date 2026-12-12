@@ -25,6 +25,10 @@ def suspended_seconds() -> float:
     return 0.0
 
 
+class Cancelled(Exception):
+    """The Owner observed a cancellation for this Work."""
+
+
 class DispatchFenced(RuntimeError):
     """The current generation's Activity may no longer dispatch or commit."""
 

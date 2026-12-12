@@ -16,20 +16,31 @@ def retained_unknown(tmp_path):
     return record
 
 
-def test_SUR_4_cancel_waiting_preview_records_applied_and_writes_nothing(kos, vault, tmp_path):
+@pytest.mark.parametrize("legacy", [False, True], ids=["admitted", "legacy-unpinned"])
+def test_SUR_4_cancel_waiting_preview_records_applied_and_writes_nothing(kos, vault, tmp_path, legacy):
     path = "40_Knowledge/Ideas/Waiting.md"
     sha = vault.write(path, "A raw idea.\n")
     preview = kos.run("standardize.preview", {"paths": [path], "digests": {path: sha}})
     assert preview["status"] == "completed"
     work_id = preview["work_id"]
-    assert kos.get("/api/works/" + work_id)[1]["status"] == "awaiting_confirmation"
+    work = kos.owner.get_work(work_id)
+    assert work["status"] == "awaiting_confirmation"
+    if legacy:
+        for key in ("admission", "runtime", "run_record"):
+            del work[key]
+        kos.owner.store.put("works", work_id, work)
+        # A legacy preview cannot be applied under the new runtime, but can be cancelled.
+        assert kos.run("standardize.confirm", {"preview_id": work_id})["status"] == "refused"
     before = vault.snapshot()
     status, received = kos.submit("work.cancel", {"work_id": work_id})
     assert status == 202 and received["status"] == "received"
     cancelled = kos.wait(received["request_id"])
     assert cancelled["status"] == "completed"
     assert cancelled["outcome"]["status"] == "cancelled" and cancelled["outcome"]["state"] == "applied"
-    assert kos.get("/api/works/" + work_id)[1]["status"] == "cancelled"
+    work = kos.get("/api/works/" + work_id)[1]
+    assert work["status"] == "cancelled"
+    if legacy:
+        assert not {"admission", "runtime", "run_record"} & work.keys()
     action = json.loads((tmp_path / "state/actions" / f"{cancelled['outcome']['action_id']}.json").read_text())
     assert action["action"] == "work.cancel" and action["state"] == "applied"
     assert action["request_id"] == received["request_id"] and action["work_id"] == work_id
