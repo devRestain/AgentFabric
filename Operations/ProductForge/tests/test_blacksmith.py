@@ -260,3 +260,18 @@ for (const command of [
   }
 }
 ''')
+
+
+def test_skill_front_matter_parses_as_yaml() -> None:
+    """pi drops a skill whose front matter is not valid YAML (for example an unquoted ': ')."""
+    yaml = pytest.importorskip("yaml")
+    root = Path(__file__).resolve().parents[1]
+    files = sorted((root / ".agents/skills").glob("*/SKILL.md")) + sorted((root / "worker-skills").glob("*/SKILL.md"))
+    assert files
+    for file in files:
+        text = file.read_text(encoding="utf-8")
+        assert text.startswith("---\n"), file
+        meta = yaml.safe_load(text[4:text.index("\n---", 4)])
+        assert isinstance(meta, dict), file
+        assert meta.get("name") == file.parent.name, file
+        assert isinstance(meta.get("description"), str) and meta["description"].strip(), file
