@@ -307,8 +307,9 @@ def test_unknown_ref_paths_privacy_applies_before_attention_digest_and_alert(mak
         assert attention[0]["paths"] == paths
         alerts = [notice for notice in sent if notice["kind"] == "alert"]
         assert len(alerts) == 1
-        assert len(alerts[0]["links"]) == len(paths)
-        assert all(link.startswith("obsidian://") for link in alerts[0]["links"])
+        console, *notes = alerts[0]["links"]
+        assert console == kos.owner.config.endpoint + "/#unknowns"
+        assert len(notes) == len(paths) and all(link.startswith("obsidian://") for link in notes)
         assert len([notice for notice in sent if notice["kind"] == "digest"]) == 1
     else:
         assert receipt["outcome"]["notice_id"] is None and sent == []

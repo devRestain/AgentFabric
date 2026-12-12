@@ -374,7 +374,8 @@ def test_server_fence_failure_is_closed_and_bounded(make_kos, vault, monkeypatch
 
 
 @pytest.mark.parametrize(("scenario", "expected_calls", "committed"), [
-    ("transient", 2, True), ("permanent", 1, False), ("negative", 1, False),
+    ("cancelled", 2, True), ("transient_unavailable", 2, True),
+    ("permanent", 1, False), ("negative", 1, False),
     ("deadline", 1, False), ("unavailable", 2, False),
     ("short_budget", 1, False), ("expired_during_backoff", 1, False),
 ])
@@ -414,7 +415,8 @@ def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
                 now[0] += 1
                 raise RPCError("deadline exceeded", RPCStatusCode.DEADLINE_EXCEEDED, b"")
             if scenario == "unavailable" or len(calls) == 1:
-                raise RPCError("temporarily unavailable", RPCStatusCode.UNAVAILABLE, b"")
+                code = RPCStatusCode.CANCELLED if scenario == "cancelled" else RPCStatusCode.UNAVAILABLE
+                raise RPCError("transient read error", code, b"")
             candidate = False
         return await original(request, **kwargs)
 
@@ -441,7 +443,7 @@ def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
     assert all(request == calls[0][0] for request, _ in calls)
     if scenario in ("deadline", "expired_during_backoff"):
         assert calls[0][1]["timeout"] == timedelta(seconds=0.5)
-    if scenario in ("transient", "unavailable", "expired_during_backoff"):
+    if scenario in ("cancelled", "transient_unavailable", "unavailable", "expired_during_backoff"):
         [delay] = delays
         assert 0 < delay <= 0.1
     else:

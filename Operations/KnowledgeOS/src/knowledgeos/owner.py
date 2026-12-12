@@ -31,7 +31,7 @@ from .store import NAME_RE, Store
 from operationkit.canonical import digest, sha256
 from operationkit.notify import render_notice
 
-from .notice import HostNotify, NoticeEvidence, export_current, render_digest, within_send_window
+from .notice import HostNotify, NoticeEvidence, export_current, render_linked_notice, within_send_window
 from .util import Clock, iso, new_id
 from .vault import Vault, VaultPathError
 
@@ -673,35 +673,40 @@ class Owner:
         *, evidence: NoticeEvidence, guard: Callable[[], None] | None = None,
         lines: Iterable[str] = (), counts: dict[str, int] | None = None,
     ) -> tuple[dict | None, str | None]:
-        """Return the recorded notice, or a stale-export reason if dropped before intent."""
+        """Return the recorded notice, or the reason it was dropped before intent."""
         binding, export = evidence.binding, evidence.snapshot()
 
-        def check_current() -> tuple[str | None, bool]:
+        def check_current(*, check_status: bool) -> tuple[str | None, str | None]:
             if not within_send_window(self, export):
-                return "export_expired", False
+                return "export_expired", None
             if guard is not None:
                 guard()
-            route_changed = binding is not None and self.host_notify.binding()[0] != binding
+            binding_issue = None
+            if binding is not None:
+                current_binding, reason = self.host_notify.binding(check_status=check_status)
+                if current_binding != binding:
+                    binding_issue = reason if reason in ("host_unavailable", "binding_unavailable") else "binding_changed"
             if not within_send_window(self, export):
-                return "export_expired", route_changed
+                return "export_expired", binding_issue
             current = export_current(self, export)
             if guard is not None and self.engine.runtime is not None:
                 # Reads of the route and Vault may themselves outlive the Activity window.
                 self.engine.runtime.assert_activity_window()
             if not within_send_window(self, export):
-                return "export_expired", route_changed
-            return (None if current else "export_changed"), route_changed
+                return "export_expired", binding_issue
+            return (None if current else "export_changed"), binding_issue
 
         content = {"title": title, "links": list(links), "lines": list(lines), "counts": counts or {}}
-        text = (render_digest(content) if kind == "digest" else render_notice(content)).encode("utf-8")
-        stale, route_changed = check_current()
-        if stale:
-            log.warning("notice dropped before intent: kind=%s reason=%s", kind, stale)
-            return None, stale
+        text = (render_linked_notice(content) if kind in ("alert", "digest") else render_notice(content)).encode("utf-8")
+        stale, binding_issue = check_current(check_status=True)
+        if stale or binding_issue == "host_unavailable":
+            reason = stale or binding_issue
+            log.warning("notice dropped before intent: kind=%s reason=%s", kind, reason)
+            return None, reason
         notice_id = new_id("notice")
         notice = {"notice_id": notice_id, "kind": kind, "item_id": item_id,
                   "created_at": iso(self.clock.now()), "delivery": "pending", "binding": binding}
-        unavailable = "binding_changed" if route_changed else evidence.unavailable
+        unavailable = binding_issue or evidence.unavailable
         if unavailable:
             notice.update(delivery="not_delivered", receipt={"notice_id": notice_id,
                           "outcome": "not_delivered", "reason": unavailable})
@@ -711,13 +716,14 @@ class Owner:
         self.store.put("notices", notice_id, notice)
         self.store.update("notices", notice_id, lambda record: record.update(delivery="delivering"))
         try:
-            stale, route_changed = check_current()
+            # Recheck local pins; Host send itself validates ownership and bot readiness.
+            stale, binding_issue = check_current(check_status=False)
         except Exception:
             self.settle_notice(notice_id, {"outcome": "not_delivered", "reason": "dispatch_fenced"})
             raise
-        if stale or route_changed:
+        if stale or binding_issue:
             return self.settle_notice(notice_id, {"outcome": "not_delivered",
-                                      "reason": "export_changed" if stale else "binding_changed"}), None
+                                      "reason": "export_changed" if stale else binding_issue}), None
         try:
             if self.notifier:
                 result = self.notifier({key: notice[key] for key in (
@@ -1067,7 +1073,8 @@ class Owner:
             view = {key: notice[key] for key in ("notice_id", "kind", "item_id", "created_at", "delivery", "receipt")
                     if key in notice}
             if (notice.get("binding") == current_binding
-                    and notice.get("receipt", {}).get("reason") not in ("dispatch_fenced", "export_changed", "binding_changed")
+                    and notice.get("receipt", {}).get("reason") not in (
+                        "dispatch_fenced", "export_changed", "binding_changed", "host_unavailable")
                     and export_current(self, notice.get("export", {}))):
                 view.update({key: notice[key] for key in ("title", "links", "lines", "counts") if key in notice})
             elif notice.get("kind") == "daily":

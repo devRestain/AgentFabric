@@ -144,29 +144,65 @@ def test_NTF_3_host_classifies_one_receipt(host, vault, clock, make_kos, code, b
         [notice_id] if expected == "unknown" else [])
 
 
-@pytest.mark.parametrize("count", [8, 12])
-def test_NTF_9_korean_proposal_digest_keeps_console_and_whole_links(host, vault, make_kos, count):
-    paths = [f"01_AI_Review/Proposals/다음분기운영계획검토제안서 {i:02}.md" for i in range(count)]
-    for path in paths:
-        vault.write(path, conforming_note("proposal", "open"))
-    kos = make_kos(settings=host.settings)
-    result = kos.run("digest.run", {}, actor="schedule/digest")
-    assert result["status"] == "completed" and result["outcome"]["counts"]["proposals"] == count
-    [sent] = host.calls()
-    body = sent["body"]
+def assert_whole_links(body, console, expected, *, overflow):
     first, *lines = body.splitlines()
-    assert first == kos.owner.config.endpoint + "/#attention"
-    expected = {obsidian_link(kos.owner, path) for path in paths}
-    listed = [line for line in lines if line.startswith("obsidian:")]
+    assert first == console
+    listed = [line for line in lines if line.startswith(("obsidian:", "http:", "https:"))]
     assert len(body) <= MAX_MESSAGE_CHARS and "[truncated]" not in body
     assert listed and len(set(listed)) == len(listed) and set(listed) <= expected
-    if count == 12:
-        assert len(listed) < count
-        assert lines[-1] == f"외 {count - len(listed)}건"
-        assert f"검토할 제안: {count}" in lines
+    if overflow:
+        assert len(listed) < len(expected)
+        assert lines[-1] == f"외 {len(expected) - len(listed)}건"
     else:
         assert set(listed) == expected and not any(line.startswith("외 ") for line in lines)
-        assert any("다음분기운영계획검토제안서" in line for line in lines)
+    return lines
+
+
+@pytest.mark.parametrize(("count", "long_title"), [(8, False), (12, False), (12, True)])
+def test_NTF_9_korean_proposal_digest_keeps_console_and_whole_links(host, vault, make_kos, count, long_title):
+    paths = [f"01_AI_Review/Proposals/다음분기운영계획검토제안서 {i:02}.md" for i in range(count)]
+    for i, path in enumerate(paths):
+        extra = f"title: {'검토' * MAX_MESSAGE_CHARS}\n" if long_title and i == 0 else ""
+        vault.write(path, conforming_note("proposal", "open", extra=extra))
+    kos = make_kos(settings=host.settings)
+    for command, total in (("index.embed", 10), ("organize.auto", 6), ("digest.run", 3)):
+        request_id = "request-" + command.replace(".", "-")
+        kos.owner.store.put("requests", request_id, {"request_id": request_id, "command": command})
+        for _ in range(total):
+            kos.owner.add_unknown("runtime_phase", {"request_id": request_id, "phase": "s0.compose"})
+    for _ in range(2):
+        kos.owner.add_unknown("notice", {})
+
+    result = kos.run("digest.run", {}, actor="schedule/digest")
+    assert result["status"] == "completed" and result["outcome"]["counts"]["proposals"] == count
+    assert result["outcome"]["counts"]["attention"] == 21
+    [sent] = host.calls()
+    endpoint = kos.owner.config.endpoint
+    expected = {obsidian_link(kos.owner, path) for path in paths} | {endpoint + "/#unknowns"}
+    lines = assert_whole_links(sent["body"], endpoint + "/#attention", expected, overflow=count == 12)
+    assert lines.count(endpoint + "/#unknowns") == 1
+    [attention] = [line for line in lines if line.startswith("확인 필요: 21")]
+    for label in ("자동 임베딩 10", "자동 정리 6", "검토 요약 3", "알림 전송 2"):
+        assert attention.count(label) == 1
+    [proposals] = [line for line in lines if line.startswith(f"검토할 제안: {count}")]
+    if long_title:
+        assert proposals == f"검토할 제안: {count}"
+    else:
+        assert "다음분기운영계획검토제안서" in proposals
+
+
+@pytest.mark.parametrize("count", [8, 12])
+def test_NTF_9_korean_alert_keeps_console_and_whole_links(host, vault, make_kos, count):
+    paths = [f"40_Knowledge/Ideas/다음분기운영계획검토제안서 {i:02}.md" for i in range(count)]
+    for path in paths:
+        vault.write(path, conforming_note("idea", "seed"))
+    kos = make_kos(settings=host.settings)
+    kos.owner.add_unknown("effect", {"paths": paths})
+    eventually(lambda: any(n.get("receipt") for n in kos.owner.store.list("notices")))
+    [sent] = host.calls()
+    lines = assert_whole_links(sent["body"], kos.owner.config.endpoint + "/#unknowns",
+                               {obsidian_link(kos.owner, path) for path in paths}, overflow=count == 12)
+    assert lines[0].startswith("Unknown:") and "다음분기운영계획검토제안서" in lines[0]
 
 
 def test_NTF_8_default_host_path_reads_real_offline_status(core_checkout, tmp_path, make_kos):
@@ -273,15 +309,61 @@ def test_NTF_8_route_changed_during_offline_status_is_fenced(host, vault, clock,
 
     def run(argv, **kwargs):
         result = original(argv, **kwargs)
-        if (str(host.script) in argv and argv[-1] == "status"
-                and any(n["delivery"] == "delivering" for n in kos.owner.store.list("notices"))):
+        if str(host.script) in argv and argv[-1] == "status":
+            assert kos.owner.store.list("notices") == []
             host.write_route(channel="9876", generation=2)
         return result
 
     monkeypatch.setattr(subprocess, "run", run)
     trigger(kos, vault, *prepare(vault, clock, "digest"), "digest")
     assert host.calls() == []
-    assert notice_for(kos, "digest")["receipt"]["reason"] == "binding_changed"
+    [notice] = kos.owner.store.list("notices")
+    assert notice["receipt"]["reason"] == "binding_changed"
+    assert "export" not in notice and "title" not in notice
+
+
+@pytest.mark.parametrize("kind", ["alert", "daily", "digest"])
+def test_NTF_8_status_timeout_before_intent_allows_later_attempt(host, vault, clock, make_kos, monkeypatch, caplog, kind):
+    kos = make_kos(settings=host.settings)
+    path, content = prepare(vault, clock, kind)
+    original = subprocess.run
+    status_reads = []
+
+    def run(argv, **kwargs):
+        if str(host.script) in argv and argv[-1] == "status":
+            status_reads.append(argv)
+            if len(status_reads) == 1:
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    message = f"notice dropped before intent: kind={kind} reason=host_unavailable"
+    if kind == "alert":
+        vault.write(path, content)
+        eventually(lambda: message in caplog.messages)
+        # Wait for the observer to release the unattempted claim.
+        with kos.owner.store.lock("C8.alerts"):
+            assert kos.owner.store.list("alerts") == []
+    else:
+        result = trigger(kos, vault, path, content, kind)
+        assert result["outcome"]["notice_reason"] == "host_unavailable"
+        assert result["outcome"]["notice_id"] is None
+    assert message in caplog.messages
+    assert len(status_reads) == 1 and kos.owner.store.list("notices") == [] and host.calls() == []
+    assert kos.owner.store.get("digest", "cursor") is None
+
+    if kind == "alert":
+        kos.close()
+        kos = make_kos(settings=host.settings)
+        eventually(lambda: any(n.get("receipt") for n in kos.owner.store.list("notices")))
+    else:
+        result = kos.run(f"{kind}.run", {}, actor=f"schedule/{kind}")
+        assert result["status"] == "completed" and result["outcome"]["notice_id"] is not None
+    assert len(status_reads) == 2  # Once per attempt, including the successful dispatch.
+    [notice] = kos.owner.store.list("notices")
+    assert notice["kind"] == kind and notice["delivery"] == "delivered"
+    [sent] = host.calls()
+    assert sent["argv"][-1] == notice["notice_id"]
 
 
 def test_NTF_8_output_source_revoked_before_recording_is_not_recorded(host, vault, make_kos, monkeypatch, caplog):
