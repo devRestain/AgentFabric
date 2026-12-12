@@ -311,8 +311,13 @@ def test_fixed_composite_graph_validates_against_live_core(spec_project):
     for kind, rows in (("GraphSpec", [graph]), ("GraphNode", nodes), ("GraphEdge", edges), ("GraphAssignment", assignments)):
         for row in rows:
             work_records.validate_record(kind, row, contract)
-    progress = work.start(spec, definition, graph, nodes, edges, assignments, contract.limits)
-    assert work.advance(work.dispatch(progress, "prepare"), "prepare", "success").ready_node_ids == ("feature.f1", "feature.f2")
+    errors, plan = work.validate_graph_v3(spec, definition, graph, nodes, edges, assignments, contract.limits)
+    assert not errors, errors
+    assert plan is not None
+    book = work.RunBook(plan)
+    start = plan["start"]
+    assert book.reserve(start, new_visit=True) is not None
+    assert book.settle(start, "success") == ["feature.f1", "feature.f2"]
 
 
 def test_spec_cli_needs_no_build_target_arguments(spec_project, monkeypatch, capsys):
