@@ -31,7 +31,8 @@ class NoticeEvidence:
     def __init__(self, owner):
         self.owner = owner
         self.observed_at = owner.clock.now()
-        self.binding, self.unavailable = (None, None) if owner.notifier else owner.host_notify.binding()
+        self.binding, self.unavailable = ((None, None) if owner.notifier
+                                          else owner.host_notify.binding(check_status=False))
         self.notes = {}
         self.links = {}
 
@@ -69,25 +70,33 @@ def export_current(owner, evidence: dict) -> bool:
         return False
 
 
-def render_digest(content: dict) -> str:
+def render_linked_notice(content: dict) -> str:
     """Keep the primary console link first, never slicing a line or link."""
     console, *links = content["links"]
-    heading = [console, content["title"]]
-    lines = content["lines"]
+    lines = [content["title"], *content["lines"]]
     limit = host_notify.MAX_MESSAGE_CHARS
-    full = "\n".join([*heading, *lines, *links])
+    full = "\n".join([console, *lines, *links])
     if len(full) <= limit:
         return full
 
-    parts = heading.copy()
-    size = sum(len(part) for part in parts) + len(parts) - 1
+    parts = [console]
+    size = len(console)
     omitted = len(links)
-    # On overflow keep the section counts, without the potentially unbounded title lists.
+    line_limit = limit - (len(f"\n외 {omitted}건") if omitted else 0)
+    summaries = []
     for line in lines:
         summary = line.partition(" — ")[0]
-        if size + 1 + len(summary) + len(f"\n외 {omitted}건") <= limit:
-            parts.append(summary)
+        if size + 1 + len(summary) <= line_limit:
+            summaries.append((line, summary))
             size += 1 + len(summary)
+    # Reserve the section counts first, then keep full titles and labels wherever they fit.
+    for line, summary in summaries:
+        extra = len(line) - len(summary)
+        if size + extra <= line_limit:
+            parts.append(line)
+            size += extra
+        else:
+            parts.append(summary)
     for link in links:
         footer = f"\n외 {omitted - 1}건" if omitted > 1 else ""
         if size + 1 + len(link) + len(footer) <= limit:
@@ -118,8 +127,8 @@ class HostNotify:
         self.owner = owner
         self.runtime = owner.config.root.parents[1] / "Runtimes/Notify-runtime"
 
-    def binding(self) -> tuple[dict | None, str | None]:
-        """Check Host readiness and pin the owner-declared bot revision, not credential bytes."""
+    def binding(self, *, check_status: bool = True) -> tuple[dict | None, str | None]:
+        """Pin the route, script and declared bot revision; optionally check Host readiness."""
         owner = self.owner
         if owner.setting("C8", "notifier_command") or owner.setting("C8", "discord_channel"):
             return None, "legacy_config"
@@ -147,22 +156,24 @@ class HostNotify:
         try:
             script_path = self.runtime / "notify.py"
             script = _read_file(script_path)
-            status = subprocess.run([sys.executable, "-I", "-B", str(script_path), "status"],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    timeout=STATUS_TIMEOUT, check=False, env={})
+            if check_status:
+                status = subprocess.run([sys.executable, "-I", "-B", str(script_path), "status"],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        timeout=STATUS_TIMEOUT, check=False, env={})
+                if status.returncode != 0 or _read_file(script_path) != script:
+                    return None, "host_unavailable"
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return None, "host_unavailable"
-        if status.returncode != 0:
-            return None, "host_unavailable"
-        # Current Host status reports configured Operations, not bot identity or revision.
-        if f"- {OPERATION_ID}".encode() not in status.stdout.splitlines():
-            return None, "binding_unavailable"
-        try:
-            # Do not use route bytes that changed while the offline subprocess ran.
-            if _read_file(path, private=True) != raw:
+        if check_status:
+            try:
+                # Do not use route bytes that changed while the offline subprocess ran.
+                if _read_file(path, private=True) != raw:
+                    return None, "route_unavailable"
+            except (OSError, ValueError):
                 return None, "route_unavailable"
-        except (OSError, ValueError):
-            return None, "route_unavailable"
+            # Host status reports configured Operations, not bot identity or revision.
+            if f"- {OPERATION_ID}".encode() not in status.stdout.splitlines():
+                return None, "binding_unavailable"
         return {"operation": OPERATION_ID, "route": ROUTE, "audience": AUDIENCE, "destination": route["channel"],
                 "generation": route["generation"], "route_revision": sha256(raw),
                 "binding_revision": digest([OPERATION_ID, sha256(script), route["bot_revision"]])}, None

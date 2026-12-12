@@ -84,12 +84,11 @@ def alert_scan(owner, *, guard=None) -> None:
             notes = _shareable(owner, item["paths"], evidence, require_all=item["kind"] == "unknown")
             if item["paths"] and not notes:
                 continue
-            titles = ", ".join(title for title, _ in notes)
-            subject = titles or item["title"]
-            if item["kind"] == "unknown":
-                subject = item["title"] + (f": {titles}" if titles else "")
-            title = f"{item['kind'].replace('_', ' ').capitalize()}: {subject}"
-            links = [link for _, link in notes] or [console_link(owner, "unknowns")]
+            title = "Conflict" if item["kind"] == "conflict" else f"Unknown: {item['title']}"
+            if notes:
+                title += " — " + ", ".join(title for title, _ in notes)
+            section = "unknowns" if item["kind"] == "unknown" else "attention"
+            links = [console_link(owner, section), *(link for _, link in notes)]
             # Claim before delivery, including unknown delivery. It is never retransmitted.
             if guard is not None:
                 guard()
@@ -190,12 +189,12 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
             # Failed jobs are supplemental context, never a reason to send a notice.
             if failed_jobs:
                 lines.append("자동 작업 점검 필요: " + ", ".join(failed_jobs))
-            notice, stale = owner.post_notice("digest", "KnowledgeOS 검토 요약",
-                                              list(dict.fromkeys(console_links + links)),
-                                              item_id=f"digest/{request_id}", lines=lines, counts=counts,
-                                              evidence=evidence, guard=guard)
+            notice, reason = owner.post_notice("digest", "KnowledgeOS 검토 요약",
+                                               list(dict.fromkeys(console_links + links)),
+                                               item_id=f"digest/{request_id}", lines=lines, counts=counts,
+                                               evidence=evidence, guard=guard)
             if notice is None:
-                return {"notice_id": None, "counts": {}, "notice_reason": stale}
+                return {"notice_id": None, "counts": {}, "notice_reason": reason}
             if notice.get("receipt", {}).get("reason") == "export_changed":
                 # Do not report stale counts or advance the cursor on a stale scan.
                 return {"notice_id": notice["notice_id"], "counts": {}}
