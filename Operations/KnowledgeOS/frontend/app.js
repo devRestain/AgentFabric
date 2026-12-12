@@ -675,7 +675,7 @@
     if (!list.length) { replace("notices-body", empty("알림 없음")); return; }
     replace("notices-body", table(list, [
       ["시각", n => time(pick(n, "created_at", "at", "recorded_at"))], ["종류", n => pick(n, "kind", "type", "category")],
-      ["제목", n => pick(n, "title", "subject", "summary")], ["전달", n => badge(pick(n, "delivery_state", "status", "outcome", "state"))],
+      ["제목", n => pick(n, "title", "subject", "summary")], ["전달", n => badge(pick(n, "delivery", "delivery_state", "status", "outcome", "state"))],
       ["항목", n => pick(n, "item_id", "dedupe_key", "item_ids")], ["내용", n => pick(n, "text", "lines", "counts")],
       ["ID", n => short(pick(n, "notice_id", "id"))],
     ]), raw(res.data));

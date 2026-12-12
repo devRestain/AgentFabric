@@ -6,7 +6,6 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-import yaml
 from test_hermes_adapter import cli_call, fake_calls, fake_config, make_fake
 
 from knowledgeos.config import ROOT, load
@@ -73,8 +72,7 @@ def test_SUR_5_install_dry_run_only_generates_inside_runtime(tmp_path, vault):
     assert list(distributions.glob("*/distribution.yaml"))
     assert "needs credential" in output
     roles = json.loads((ROOT / "config/roles.json").read_text())["roles"]
-    assert len(list(distributions.iterdir())) == len(roles) + 1
-    assert (distributions / "kos-ops/gateway.parked").is_file()
+    assert {path.name for path in distributions.iterdir()} == {entry["profile"] for entry in roles.values()}
 
 
 def test_SUR_5_install_target_jobs_no_longer_exists(tmp_path, vault):
@@ -86,24 +84,19 @@ def test_SUR_5_install_target_jobs_no_longer_exists(tmp_path, vault):
     assert fake_calls(binary) == [] and not (tmp_path / "runtime/hermes").exists()
 
 
-def test_SUR_5_install_profiles_provisions_the_outbound_only_ops_profile(tmp_path, vault):
+def test_SUR_5_install_profiles_leaves_legacy_ops_profile_untouched(tmp_path, vault):
     binary = make_fake(tmp_path)
     config_file = fake_config(tmp_path, binary, vault.root)
-    code, output, error = cli_call("install", "profiles", "--config", str(config_file))
-    assert code == 0, (output, error)
-    report = json.loads(output)
-    assert report["operations"]["profile"] == "kos-ops" and report["operations"]["action"] == "install"
-    assert report["operations"]["status"] == "done" and report["operations"]["credential"] == "needs credential"
-    assert all(entry["profile"] != "kos-ops" for entry in report["profiles"])
-    assert "scheduler" not in report and "jobs" not in report
     home = Path(load(config_file).settings["hermes"]["home"]) / "profiles/kos-ops"
-    assert (home / "gateway.parked").is_file()
-    settings = yaml.safe_load((home / "config.yaml").read_text())
-    assert settings["platform_toolsets"] == {"cli": [], "acp": []} and "model" not in settings
-    assert settings["skills"]["ledger"] is False and settings["curator"]["enabled"] is False
-    assert not (home / "cron").exists() and not (home / "scripts").exists()
-    assert not (home / "auth.json").exists() and not (home / ".env").exists()
-    assert not [row for row in fake_calls(binary, "start") if "cron" in row["argv"]]
-    code, output, error = cli_call("install", "profiles", "--config", str(config_file))
-    assert code == 0, (output, error)
-    assert json.loads(output)["operations"]["action"] == "update"
+    home.mkdir(parents=True)
+    (home / ".env").write_text("fixture, not a credential")
+    (home / "gateway.parked").write_text("parked")
+    for action in ("install", "update"):
+        code, output, error = cli_call("install", "profiles", "--config", str(config_file))
+        assert code == 0, (output, error)
+        report = json.loads(output)
+        assert not {"operations", "scheduler", "jobs"} & report.keys()
+        assert all(entry["action"] == action and entry["profile"] != "kos-ops" for entry in report["profiles"])
+    assert (home / ".env").read_text() == "fixture, not a credential"
+    assert (home / "gateway.parked").read_text() == "parked"
+    assert not any("kos-ops" in row["argv"] or "cron" in row["argv"] for row in fake_calls(binary, "start"))

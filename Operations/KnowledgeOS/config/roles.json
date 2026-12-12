@@ -1,6 +1,5 @@
 {
   "common": "roles/COMMON.md",
-  "operations_profile": {"profile": "kos-ops", "model_route": null, "purpose": "outbound Discord delivery and the bot token"},
   "roles": {
     "director": {
       "profile": "kos-director",

@@ -15,6 +15,7 @@ from conftest import conforming_note
 from temporalio.api.enums.v1 import PendingActivityState
 from temporalio.client import Client
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.service import RPCError, RPCStatusCode
 
 from knowledgeos import semantic, temporal_runtime, temporal_workflow
 from knowledgeos.capabilities import c2_standardize, c12_daily
@@ -356,12 +357,12 @@ def test_server_fence_failure_is_closed_and_bounded(make_kos, vault, monkeypatch
             failing[0] = True
         return original_dispatch(engine, payload)
 
-    async def probe(info):
+    async def probe(info, deadline):
         if failing[0] and info.activity_id == "commit.0":
             if failure == "unavailable":
                 raise OSError("scripted server unavailable")
             await asyncio.Event().wait()
-        return await original_probe(info)
+        return await original_probe(info, deadline)
 
     monkeypatch.setattr(Engine, "_dispatch", dispatch)
     monkeypatch.setattr(runtime, "_activity_started", probe)
@@ -369,6 +370,88 @@ def test_server_fence_failure_is_closed_and_bounded(make_kos, vault, monkeypatch
     assert receipt["status"] == "failed", receipt
     assert vault.snapshot() == before
     assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "fenced"
+    assert kos.get("/api/unknowns")[1] == []
+
+
+@pytest.mark.parametrize(("scenario", "expected_calls", "committed"), [
+    ("cancelled", 2, True), ("transient_unavailable", 2, True),
+    ("permanent", 1, False), ("negative", 1, False),
+    ("deadline", 1, False), ("unavailable", 2, False),
+    ("short_budget", 1, False), ("expired_during_backoff", 1, False),
+])
+def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
+        make_kos, vault, monkeypatch, scenario, expected_calls, committed):
+    from temporalio.api.workflowservice.v1 import DescribeWorkflowExecutionResponse
+
+    vault.write(CAPTURE, "A capture without frontmatter.\n")
+    before = vault.snapshot()
+    now = [time.monotonic()]
+    monkeypatch.setattr(temporal_runtime, "awake_clock", lambda: now[0])
+    kos = make_kos(settings={"runtime": {"activity_timeout_seconds": 5}})
+    service = kos.owner.engine.runtime.client.workflow_service
+    original = service.describe_workflow_execution
+    candidate = False
+    calls = []
+    delays = []
+
+    async def sleep(seconds):
+        delays.append(seconds)
+        now[0] += 1 if scenario == "expired_during_backoff" else seconds
+
+    monkeypatch.setattr(temporal_runtime, "sleep", sleep)
+
+    async def describe(request, **kwargs):
+        nonlocal candidate
+        if candidate:
+            calls.append((request, kwargs))
+            if scenario == "negative":
+                candidate = False
+                return DescribeWorkflowExecutionResponse()
+            if scenario == "permanent":
+                candidate = False
+                raise RPCError("permanent refusal", RPCStatusCode.PERMISSION_DENIED, b"")
+            if scenario == "deadline":
+                candidate = False
+                now[0] += 1
+                raise RPCError("deadline exceeded", RPCStatusCode.DEADLINE_EXCEEDED, b"")
+            if scenario == "unavailable" or len(calls) == 1:
+                code = RPCStatusCode.CANCELLED if scenario == "cancelled" else RPCStatusCode.UNAVAILABLE
+                raise RPCError("transient read error", code, b"")
+            candidate = False
+        return await original(request, **kwargs)
+
+    original_dispatch = Engine._dispatch
+
+    def dispatch(engine, payload):
+        nonlocal candidate
+        if payload["operation"] == "commit":
+            if scenario in ("deadline", "expired_during_backoff"):
+                now[0] = temporal_runtime._WINDOW.deadline - 0.5
+            elif scenario == "short_budget":
+                now[0] = temporal_runtime._WINDOW.deadline - temporal_runtime.SERVER_FENCE_BACKOFF / 2
+            candidate = True
+            try:
+                return original_dispatch(engine, payload)
+            finally:
+                candidate = False
+        return original_dispatch(engine, payload)
+
+    monkeypatch.setattr(service, "describe_workflow_execution", describe)
+    monkeypatch.setattr(Engine, "_dispatch", dispatch)
+    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
+    assert len(calls) == expected_calls and all(not options["retry"] for _, options in calls)
+    assert all(request == calls[0][0] for request, _ in calls)
+    if scenario in ("deadline", "expired_during_backoff"):
+        assert calls[0][1]["timeout"] == timedelta(seconds=0.5)
+    if scenario in ("cancelled", "transient_unavailable", "unavailable", "expired_during_backoff"):
+        [delay] = delays
+        assert 0 < delay <= 0.1
+    else:
+        assert delays == []
+    assert receipt["status"] == ("completed" if committed else "failed"), receipt
+    assert (vault.snapshot() != before) == committed
+    assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == (
+        "completed" if committed else "fenced")
     assert kos.get("/api/unknowns")[1] == []
 
 

@@ -1,15 +1,13 @@
-"""Hermes host adapters (Blueprint §4.4, §4.5; capabilities C8, C9).
+"""Hermes role adapters (Blueprint §4.4, §4.5; capability C9).
 
 - ``HermesHost``: the configured ``hermes`` binary and Hermes home (``settings.hermes``).
 - ``AcpClient``: a small ACP client (JSON-RPC 2.0, one JSON message per line over stdio) for
   ``hermes -p <profile> acp``. ``roles.HermesRunner`` drives it; a role's tools reach the Owner
   only through the per-session ``kos`` MCP server (``knowledgeos.mcp_shim``).
 - Installation from source declarations: ``config/roles.json`` + ``roles/`` become one Hermes
-  profile distribution per role plus the model-free ``kos-ops`` distribution that only sends
-  Discord notices. Distributions are generated under Runtime and installed with
+  profile distribution per role. Distributions are generated under Runtime and installed with
   ``hermes profile install|update``. Credentials are never installed; the report says
   ``present`` (profile-local), ``borrowed`` (root pool for the role's provider) or ``needs credential``.
-- ``SendNotifier``: C8 delivery through ``hermes -p kos-ops send`` (outbound only).
 
 ``settings.hermes`` keys: ``binary`` (enables Hermes), ``home`` (absolute Hermes root; default
 ``$HERMES_HOME`` or ``~/.hermes``), ``python`` and ``pythonpath`` (how Hermes starts the shim;
@@ -23,7 +21,6 @@ import contextlib
 import hashlib
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -38,12 +35,10 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .catalog import Catalog
 from .config import LOOPBACK_HOSTS, ConfigError, OwnerConfig
 from operationkit.canonical import sha256
 from operationkit.hermes import distribution_manifest, model_settings, profile_settings, soul_document
 
-OPS_PROFILE = "kos-ops"
 PACKAGE_PARENT = str(Path(__file__).resolve().parents[1])
 # Blueprint §4.4 "disabled everywhere" plus every other built-in toolset except the learning
 # ones (memory, skills), which §4.5 needs. Platform toolsets are also an explicit empty list.
@@ -53,8 +48,6 @@ DISABLED_TOOLSETS = (
 )
 SAFE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM", "SHELL")
 ROLE_OWNED = ["SOUL.md", "config.yaml", "distribution.yaml"]  # skills stay profile-owned (§4.5)
-OPS_OWNED = ["config.yaml", "distribution.yaml", "gateway.parked"]
-CHANNEL_RE = re.compile(r"^\d+(?::\d+)?$")
 LEDGER = ".curator_ledger.jsonl"
 LEDGER_ROWS = 20
 TAIL_CHARS = 400
@@ -162,7 +155,7 @@ def credential(home: Path, *, root: Path | None = None, provider: str | None = N
 
     - ``not required``: the route is a loopback endpoint (a local Ollama server).
     - ``present``: profile-local ``auth.json`` carries the role's provider (``credential_pool``
-      entry or ``providers`` state), or a non-empty ``.env`` exists (``kos-ops`` Discord token).
+      entry or ``providers`` state), or a non-empty ``.env`` exists.
     - ``borrowed``: the profile has none for the provider, so Hermes 0.22.5 reads the root
       Hermes home's ``auth.json`` pool for it (``read_credential_pool`` fallback, applied only
       when the profile has zero entries for the provider; refreshes write through to root).
@@ -451,8 +444,7 @@ def role_files(config: OwnerConfig, role: str, declared: dict[str, Any], common:
 
 
 def install_profiles(config: OwnerConfig, host: HermesHost, *, dry_run: bool = False) -> dict[str, Any]:
-    """Generate and install one profile per model role in ``config/roles.json``, then the
-    ``kos-ops`` profile that only sends Discord notices."""
+    """Generate and install one profile per model role in ``config/roles.json``."""
     document = _roles_document(config)
     common = (config.root / document["common"]).read_text(encoding="utf-8")
     entries = []
@@ -464,80 +456,5 @@ def install_profiles(config: OwnerConfig, host: HermesHost, *, dry_run: bool = F
         entry["credential"] = credential(host.profile_dir(declared["profile"]), root=host.home, provider=provider,
                                          base_url=declared.get("base_url"))
         entries.append(entry)
-    operations = _install_operations(config, host, document, dry_run)
     return {"target": "profiles", "dry_run": dry_run, "hermes_home": str(host.home), "profiles": entries,
-            "operations": operations,
-            "ok": all(entry["status"] != "failed" for entry in [*entries, operations])}
-
-
-def _install_operations(config: OwnerConfig, host: HermesHost, document: dict[str, Any], dry_run: bool) -> dict[str, Any]:
-    """The ``kos-ops`` profile runs no model and no scheduler. It is parked so its Discord token
-    cannot start an inbound adapter; the Owner only calls ``hermes -p kos-ops send``."""
-    profile = (document.get("operations_profile") or {}).get("profile")
-    if not isinstance(profile, str) or not profile:
-        raise ConfigError("config/roles.json needs operations_profile.profile")
-    files = {"config.yaml": _yaml(profile_settings(learning=False, disabled_toolsets=DISABLED_TOOLSETS), "config/roles.json"),
-             "gateway.parked": "KnowledgeOS outbound-only: the gateway stays parked; the Owner only runs `hermes -p kos-ops send`.\n"}
-    target = _distributions(config) / profile
-    _write_tree(target, _distribution(profile, "KnowledgeOS outbound Discord delivery (no model)", OPS_OWNED, files))
-    entry = _install(host, profile, target, dry_run)
-    entry["credential"] = credential(host.profile_dir(profile), model=False)
-    return entry
-
-
-# ---------------------------------------------------------------- notifier
-
-
-def render_notice(notice: dict[str, Any]) -> str:
-    """Plain text of a composed notice: title, lines, links. Nothing is added or decided."""
-    parts = [notice.get("title"), *notice.get("lines", []), *notice.get("links", [])]
-    return "\n".join(str(part) for part in parts if part)
-
-
-def send_outcome(returncode: int, stdout: bytes) -> str:
-    """Exit 0 with Hermes success/skipped is delivered; exit 1 with a parsed failure
-    is not delivered; malformed, contradictory or missing receipts are unknown."""
-    text = stdout.decode("utf-8", "replace").strip()
-    payload: Any = None
-    for candidate in (text, text.splitlines()[-1] if text else ""):
-        try:
-            payload = json.loads(candidate)
-            break
-        except ValueError:
-            continue
-    if not isinstance(payload, dict):
-        return "unknown"
-    if returncode == 0 and (payload.get("success") is True or payload.get("skipped") is True) and not payload.get("error"):
-        return "delivered"
-    if returncode == 1 and payload.get("success") is not True and (payload.get("error") or payload.get("success") is False):
-        return "not_delivered"
-    return "unknown"
-
-
-class SendNotifier:
-    """The Owner's notifier (``owner.post_notice``) through ``hermes -p kos-ops send``. One
-    attempt per notice; Owner settles unknown deliveries and never re-sends them."""
-
-    def __init__(self, host: HermesHost, channel: str, *, timeout: float = 10.0, profile: str = OPS_PROFILE):
-        if not CHANNEL_RE.match(channel):
-            raise ConfigError("C8.discord_channel must be a numeric Discord channel ID, optionally :<thread ID>")
-        self.host = host
-        self.timeout = timeout
-        self.argv = host.argv("send", "--to", f"discord:{channel}", "--json", "--file", "-", profile=profile)
-
-    def __call__(self, notice: dict[str, Any]) -> str:
-        try:
-            result = self.host.run(self.argv, data=render_notice(notice).encode("utf-8"), timeout=self.timeout)
-        except (OSError, subprocess.TimeoutExpired):
-            return "unknown"
-        return send_outcome(result.returncode, result.stdout)
-
-
-def notifier_from_config(config: OwnerConfig, host: HermesHost | None) -> SendNotifier | None:
-    """The default C8 notifier: Hermes ``send`` to ``C8.discord_channel`` unless a custom
-    ``C8.notifier_command`` is configured (C8 runs that one itself)."""
-    settings = {**Catalog(config.root).settings("C8"), **config.settings.get("C8", {})}
-    channel = settings.get("discord_channel")
-    if settings.get("notifier_command") or host is None or not channel:
-        return None
-    return SendNotifier(host, str(channel), timeout=float(settings.get("notifier_timeout_seconds", 10)))
+            "ok": all(entry["status"] != "failed" for entry in entries)}
