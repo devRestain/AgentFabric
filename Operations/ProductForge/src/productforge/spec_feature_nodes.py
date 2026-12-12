@@ -1435,6 +1435,7 @@ async def _run_node(
         slot=True,
         slot_root=root,
         executor_ref=_admitted_executor(state, role),
+        role_bindings=state.get("role_bindings"),
     )
 
 

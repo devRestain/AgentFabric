@@ -3,9 +3,10 @@ from dataclasses import replace
 import json
 
 import pytest
+from operationkit import core
 from operationkit.canonical import canonical, sha256
 
-from productforge import admission, build_method, config, registry, work_activities, work_records
+from productforge import admission, build_method, config, evaluation, registry, work_activities, work_records
 from productforge.hc_client import make_pane_name
 from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
 from test_build_method import graph_output
@@ -115,25 +116,117 @@ async def test_compose_activity_offline(compose_fixture, fake_hc_cls, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture, fake_hc_cls):
+async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture, fake_hc_cls, monkeypatch):
     example, params, valid = compose_fixture
-    before, after = registry.rebind_roles(example.op, {"build_manager": ["pi:gpt-6.2-sol:xhigh"]})
-    assert after.digest != before.digest
+    old_worker = "antigravity:hydrogen:high"
+    old_evaluator = "claude:opus-5.5:high"
+    valid["nodes"][0]["executor_id"] = registry.executor_id(old_worker)
+    path = example.op / "config/model-guide.md"
+    path.write_text("".join(line for line in path.read_text().splitlines(keepends=True) if old_worker not in line))
+    old_selections = admission.show(WORK_ID, root=example.root)["receipt"]["resolution"]["role_bindings"]["roles"]
+    registry.rebind_roles(example.op, {
+        "build_manager": ["pi:gpt-6.2-sol:xhigh"], "build_eval": ["claude:opus-5.5:xhigh"],
+        "build_implement": [ref for ref in old_selections["build_implement"] if ref != old_worker],
+    })
     new_id = admit(example, f"pf.{PROJECT}.b2")["work_id"]
     newer = await work_activities.run_load_admission(work_activities.WorkRunInput(new_id, 1), root=example.root)
     assert newer["definition"]["manager_executor_id"] == "pi.gpt-6-2-sol.xhigh"
-    assert admission.show(new_id, root=example.root)["receipt"]["resolution"]["role_bindings_digest"] == after.digest
+    assert old_worker not in newer["definition"]["role_bindings"]["build_implement"]
+    assert newer["definition"]["role_bindings"]["build_eval"] == ["claude:opus-5.5:xhigh"]
 
-    # Running the first Work does not depend on a readable live bindings file.
-    (example.op / "config/role-bindings.json").unlink()
-    (example.op / "config/model-guide.md").unlink()
     loaded = await work_activities.run_load_admission(work_activities.WorkRunInput(WORK_ID, 1), root=example.root)
-    assert loaded["definition"]["manager_executor_id"] == "pi.gpt-6-2-sol.high"
     directory = build_method.segment_dir(WORK_ID, 1, 1, example.root)
     hc = fake_pane(fake_hc_cls, directory, [valid])
     result = await work_activities.run_compose_graph(params, root=example.root, hc=hc)
     assert result["outcome"] == "composed"
     assert hc.prepared[0].executor == "pi:gpt-6.2-sol:high"
+
+    node = next(row for row in result["nodes"] if row["node_id"] == "task1")
+    assignment = next(row for row in result["assignments"] if row["node_id"] == "task1")
+    node_params = dict(work_id=WORK_ID, work_spec_revision=1, node=node, assignment=assignment,
+                       executor_ref=old_worker, effect_id="pf.example.impl", project=PROJECT, segment=1,
+                       target=loaded["target"], context=loaded["context"], base_commit=loaded["target_base"],
+                       dependencies={}, rework_findings=[])
+    # The ref matches the assignment's ID and is a valid harness key, but isn't bound to this role.
+    unbound = "pi:gpt-6.2-sol:max"
+    with pytest.raises(ValueError, match="Executor or profile no longer matches its assignment"):
+        await work_activities.run_work_node(dict(node_params, executor_ref=unbound,
+            assignment=dict(assignment, executor_id=registry.executor_id(unbound))), root=example.root)
+    assert not config.run_dir(node_params["effect_id"], example.root).exists()
+
+    def worker_answer(*_):
+        path = config.results_dir(node_params["effect_id"], example.root) / "worker-pf.example.impl_r1.json"
+        path.write_bytes(canonical(dict(summary="명세 확인이 필요합니다.", commits=[], checks=[], needs_spec=True,
+                                        questions=[{"text": "Which limit?", "requirement": "REQ-100", "blocking": True}])))
+
+    worker = fake_hc_cls(boot_status={"state": "idle"}, on_send=worker_answer)
+    node_result = await work_activities.run_work_node(node_params, root=example.root, hc=worker)
+    assert node_result["needs_spec"] and worker.prepared[0].executor == old_worker
+
+    # Exercise the real evaluate Activity, including its admitted evaluator guard and launch.
+    write(example.checkout, "AGENTS.md", "Pinned target guidance")
+    eval_id = "pf.example.eval"
+    criteria = list(loaded["context"]["criteria"].values())
+    answer = {"summary": "검증 증거를 평가했습니다.", "findings": [],
+              "judgments": [{"ac": row["id"], "status": "not_run", "reason": "No implementation"} for row in criteria]}
+    judge = fake_hc_cls(boot_status={"state": "idle"}, on_send=lambda *_: (
+        config.run_dir(eval_id, example.root) / "eval-officer.json").write_bytes(canonical(answer)))
+    monkeypatch.setattr(config, "repo_root", lambda: example.root)
+    monkeypatch.setattr(evaluation, "run_interactive_node", _bind_fake(evaluation.run_interactive_node, judge))
+    assessed = await work_activities.evaluate(dict(
+        work_id=WORK_ID, work_spec_revision=1, target=loaded["target"], project=PROJECT, segment=1, effect_id=eval_id,
+        executor_ref=old_evaluator, evaluator_role="build_eval", evaluator_role_digest=loaded["definition"]["evaluator_role_digest"],
+        integration_head=loaded["target_base"], initial_head=loaded["target_base"], checkpoint_digest="sha256:" + "a" * 64,
+        graph_state="failed", graph_evidence=[], criteria=criteria, admitted_criteria=loaded["spec"]["acceptance_criteria"],
+        spec_sha=example.draft["input_references"][0]["ref"].removeprefix("Specs@"),
+        requirement_sections=loaded["context"]["requirements"],
+    ))
+    assert assessed["judgments"] == answer["judgments"]
+    assert judge.prepared[0].executor == old_evaluator
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("problem", ["pre_snapshot", "digest", "definition"])
+async def test_binding_receipt_refusals(compose_fixture, fake_hc_cls, problem):
+    example, params, _ = compose_fixture
+    receipt_path = config.work_revision_dir(WORK_ID, 1, example.root) / "receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    resolution = receipt["resolution"]
+    if problem == "pre_snapshot":
+        del resolution["role_bindings"], resolution["role_bindings_digest"], resolution["definition"]["role_bindings"]
+        error = "Admission predates role binding snapshots"
+    elif problem == "digest":
+        resolution["role_bindings_digest"] = "sha256:" + "0" * 64
+        error = "Admitted role bindings do not match their digest"
+    else:
+        resolution["definition"]["role_bindings"]["build_manager"] = ["pi:gpt-6.2-sol:xhigh"]
+        error = "BUILD executor selections differ from the current Team definition"
+    receipt["resolution_digest"] = core.core_digest(resolution)
+    receipt_path.write_bytes(canonical(receipt))
+    assert admission.show(WORK_ID, root=example.root)["verification_errors"] == []
+    with pytest.raises(ValueError, match=error):
+        await work_activities.run_load_admission(work_activities.WorkRunInput(WORK_ID, 1), root=example.root)
+    hc = fake_hc_cls()
+    result = await work_activities.run_compose_graph(params, root=example.root, hc=hc)
+    assert result["outcome"] == "return_to_director" and error in result["errors"][0]
+    assert not hc.launched
+
+
+@pytest.mark.asyncio
+async def test_build_recomposes_with_current_profiles(compose_fixture, fake_hc_cls):
+    example, params, valid = compose_fixture
+    before = admission.show(WORK_ID, root=example.root)["receipt"]["resolution"]["definition"]
+    soul = example.op / "souls/worker.md"
+    soul.write_bytes(soul.read_bytes() + b"\nUpdated worker guidance.\n")
+    # Composition doesn't need the live bindings or guide, even when profiles change.
+    (example.op / "config/role-bindings.json").unlink()
+    (example.op / "config/model-guide.md").unlink()
+    loaded = await work_activities.run_load_admission(work_activities.WorkRunInput(WORK_ID, 1), root=example.root)
+    assert loaded["definition"]["manager_role_digest"] != before["manager_role_digest"]
+    hc = fake_pane(fake_hc_cls, build_method.segment_dir(WORK_ID, 1, 1, example.root), [valid])
+    composed = await work_activities.run_compose_graph(params, root=example.root, hc=hc)
+    assert composed["outcome"] == "composed"
+    assert composed["resolved_definition"] == loaded["definition"]
 
 
 @pytest.mark.parametrize("state,action", [(None, "wait"), ("running", "wait"), ("completed", "ready"),

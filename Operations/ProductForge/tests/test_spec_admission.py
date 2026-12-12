@@ -276,10 +276,24 @@ def test_cycle_budget_uses_pinned_history_across_works_and_resets_only_on_first_
     assert partial["workspec"]["continuation_policy"]["max_segments"] == 2
 
 
+@pytest.mark.asyncio
+async def test_spec_admission_still_rechecks_full_definition(spec_project):
+    e = spec_project
+    work_id, _ = _admit(e, _draft(e))
+    soul = e.op / "souls/worker.md"
+    soul.write_bytes(soul.read_bytes() + b"\nUpdated worker guidance.\n")
+    with pytest.raises(ValueError, match="SPEC profiles differ from the current Team definition"):
+        await actions.run_load_admission(WorkRunInput(work_id, 1), root=e.root)
+
+
 def test_fixed_composite_graph_validates_against_live_core(spec_project):
     e = spec_project
     work_id, admitted = _admit(e, _draft(e, "spec_cycle"))
-    spec, definition = admitted["workspec"], admitted["receipt"]["resolution"]["definition"]
+    resolution = admitted["receipt"]["resolution"]
+    spec, definition = admitted["workspec"], resolution["definition"]
+    assert resolution["role_bindings"]["roles"].keys() == {
+        "spec_draft_full", "spec_feature_fixer", "spec_issue_review", "spec_macro_review",
+    }
     contract = work_records.load_core(e.root)
     pins = work_records.live_pins(contract)
     graph_key = {"graph_id": "cycle-probe", "graph_revision": 1}
@@ -501,6 +515,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     async def review(params: IntegratedReviewActivityInput) -> dict:
         evaluator_calls.append(params)
         assert params.executor_ref == definition["executor_refs"][definition["evaluator_executor_id"]]
+        assert params.role_bindings == definition["role_bindings"]
         assert params.digest == gate.spec_digest(e.spec_checkout / PROJECT)
         assert params.commit == git(e.spec_checkout, "rev-parse", "HEAD")
         findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "medium",

@@ -644,6 +644,7 @@ async def run_interactive_node(
     command: list[str] | None = None,
     harness: str | None = None,
     executor_ref: str | None = None,
+    role_bindings: pf_executors.RoleBindings | None = None,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
     check_files: bool | None = None,
@@ -676,7 +677,8 @@ async def run_interactive_node(
     launch = None
     if command is None:
         if executor_ref is not None:
-            launch = pf_executors.resolve_admitted(role, executor_ref, harness=harness, root=slot_root)
+            launch = pf_executors.resolve_admitted(role, executor_ref, role_bindings=role_bindings or {},
+                                                   harness=harness, root=slot_root)
         else:
             launch = pf_executors.resolve(role, harness)
     resolved_cmd = list(command) if command is not None else list(launch.argv)

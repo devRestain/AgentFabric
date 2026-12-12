@@ -39,7 +39,8 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
     return {**_checkout(run), "workflow_id": workflow.info().workflow_id, "round": inputs["round"],
             "attempt": run.segment, "directions": inputs["directions"], "scope": inputs["scope"],
             "prior_failures": run.method_data.get("mechanical_failures", []),
-            "executor_ref": run.definition["executor_refs"][assignment["executor_id"]]}
+            "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
+            "role_bindings": run.definition["role_bindings"]}
 
 
 async def _write_start(segment) -> None:

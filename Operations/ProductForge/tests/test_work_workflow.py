@@ -270,7 +270,8 @@ class Scenario:
         if self.case == "evaluator_restart":
             hc = self.lose_response(hc) if activity.info().attempt == 1 else self.resume_pane
         try:
-            return await actions.run_work_evaluation(params, root=root, hc=hc)
+            return await actions.run_work_evaluation(dict(params, role_bindings=self.definition["role_bindings"]),
+                                                     root=root, hc=hc)
         except ProviderLimitError as error:
             raise actions._build_error(error) from None
 
