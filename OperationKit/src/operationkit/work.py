@@ -20,7 +20,12 @@ from typing import Any, Literal
 from .canonical import canonical, digest
 
 __all__ = ["validate_draft", "admit_draft", "admission_receipt", "verify_admission", "after_state",
-           "validate_graph", "graph_digest", "Progress", "start", "dispatch", "advance", "restore"]
+           "validate_graph", "graph_digest", "Progress", "start", "dispatch", "advance", "restore",
+           "validate_graph_v3", "COMPILE_RULES_VERSION", "RunBook", "GenerationBook"]
+
+COMPILE_RULES_VERSION = "1.0.0"
+_GRAPHRUN_ENGINE = "agentfabric.operation.temporal_langgraph"
+_REFERENCE_ENGINE = "agentfabric.core.deterministic_graph"
 
 _Record = Mapping[str, Any]
 _Scope = tuple[tuple[str, frozenset[str]], ...]  # (split node ID, branch edges reaching this node)
@@ -364,15 +369,11 @@ def _walk(start_id: str, adjacent: Mapping[str, Sequence[str]], stop: str | None
     return frozenset(seen)
 
 
-def _topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], start_id: str,
-              parallel: bool, errors: list[str]) -> tuple[dict[str, _Node], dict[str, str], dict[str, frozenset[str]]]:
+def _forward_topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], parallel: bool, errors: list[str]):
     incoming: dict[str, list[_Edge]] = {node_id: [] for node_id in nodes}
-    reverse: dict[str, list[str]] = {node_id: [] for node_id in nodes}
     forward = {key: tuple(edge for edge in edges if edge.max_traversals is None) for key, edges in outgoing.items()}
     forks: dict[str, frozenset[str]] = {}
     for node_id, edges in outgoing.items():
-        for edge in edges:
-            reverse[edge.target].append(node_id)
         for edge in forward[node_id]:
             incoming[edge.target].append(edge)
         for outcome in _OUTCOMES:
@@ -402,8 +403,24 @@ def _topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], st
                 queue.append(edge.target)
     if len(order) != len(nodes):
         errors.append("forward edges must be acyclic; back edges require max_traversals")
-        return {}, {}, {}
+        order.clear()
+    return forward, incoming, forks, order
 
+
+def _reverse_edges(outgoing: dict[str, list[_Edge]]) -> dict[str, list[str]]:
+    reverse: dict[str, list[str]] = {node_id: [] for node_id in outgoing}
+    for node_id, edges in outgoing.items():
+        for edge in edges:
+            reverse[edge.target].append(node_id)
+    return reverse
+
+
+def _topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], start_id: str,
+              parallel: bool, errors: list[str]) -> tuple[dict[str, _Node], dict[str, str], dict[str, frozenset[str]]]:
+    forward, incoming, forks, order = _forward_topology(nodes, outgoing, parallel, errors)
+    if not order:
+        return {}, {}, {}
+    reverse = _reverse_edges(outgoing)
     upstream = {key: _walk(key, reverse) for key in order}
     for node_id in sorted(key for key in nodes if start_id not in upstream[key]):
         errors.append(f"{node_id}: unreachable from start")
@@ -481,8 +498,15 @@ def _topology(nodes: Mapping[str, _Record], outgoing: dict[str, list[_Edge]], st
 
 def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: Sequence[_Record],
                      edges: Sequence[_Record], assignments: Sequence[_Record],
-                     limits: Mapping[str, int]) -> tuple[list[str], _Plan | None]:
+                     limits: Mapping[str, int], *, v3: bool = False,
+                     executing: bool = True) -> tuple[list[str], _Plan | dict | None]:
     errors: list[str] = []
+    if v3:
+        allowed = (_GRAPHRUN_ENGINE,) if executing else (_GRAPHRUN_ENGINE, _REFERENCE_ENGINE)
+        if graph.get("engine_id") not in allowed:
+            errors.append(f"work v3 engine_id must be {' or '.join(allowed)}")
+        if graph.get("engine_version") != COMPILE_RULES_VERSION:
+            errors.append(f"work v3 engine_version must be {COMPILE_RULES_VERSION}")
     keys = ("max_graph_nodes", "max_graph_edges", "max_graph_steps", "max_graph_attempts", "max_graph_parallel_branches")
     if any(type(limits.get(key)) is not int or limits[key] < 1 for key in keys):
         return ["limits must provide positive integers for " + ", ".join(keys)], None
@@ -525,6 +549,8 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
                 errors.append(f"missing or duplicate {key}: {record_id!r}")
                 continue
             index[record_id] = item
+            if v3 and not _identifier(record_id):
+                errors.append(f"{key} must be an identifier: {record_id!r}")
             if any(item.get(pin) != graph.get(pin) for pin in ("graph_id", "graph_revision")):
                 errors.append(f"{record_id}: {key} graph identity or revision does not match GraphSpec")
         listed = graph.get(key + "s", ())
@@ -541,6 +567,11 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
             errors.append(f"{node_id}: invalid node_kind")
         if (node.get("join_policy") != "all" if kind == "join" else "join_policy" in node):
             errors.append(f"{node_id}: join_policy=all is required exactly on join nodes")
+        if v3:
+            if "handler_id" in node and not _identifier(node["handler_id"]):
+                errors.append(f"{node_id}: handler_id must be an identifier")
+            if executing and kind == "human_gate" and "handler_id" not in node:
+                errors.append(f"{node_id}: human_gate requires an Operation handler")
         if not _integer(node.get("max_attempts"), limits["max_graph_attempts"]):
             errors.append(f"{node_id}: max_attempts exceeds limits or is not positive")
     outgoing: dict[str, list[_Edge]] = {key: [] for key in node_map}
@@ -565,6 +596,8 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
     if graph.get("graph_digest") != graph_digest(graph, nodes, edges):
         errors.append("GraphSpec graph_digest does not match its graph payload")
     _assignments(work, definition, graph, node_map, assignments, errors)
+    if v3:
+        return _compile_v3(graph, node_map, outgoing, assignments, start_id, cap, target_kind == "officer", errors)
     plan, joins, upstream = _topology(node_map, outgoing, start_id, cap > 1, errors)
     if errors:
         return errors, None
@@ -959,3 +992,307 @@ def restore(work_spec: _Record, resolved_definition: _Record, graph_spec: _Recor
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"invalid progress record: {exc}") from exc
     return progress
+
+
+def validate_graph_v3(work_spec: _Record, resolved_definition: _Record, graph_spec: _Record, nodes: Sequence[_Record],
+                      edges: Sequence[_Record], assignments: Sequence[_Record], limits: Mapping[str, int], *,
+                      executing: bool = True) -> tuple[list[str], dict[str, Any] | None]:
+    """Return (correction messages, None) or ([], detached JSON plan).
+
+    Like validate_graph, this checks semantics over Core-schema-checked records.
+    executing=False admits the deterministic engine only for reference plans;
+    only the Temporal/LangGraph engine can be compiled for execution. The
+    Operation checks that all referenced handlers (including gates) are registered.
+    """
+    try:
+        return _compile_records(work_spec, resolved_definition, graph_spec, nodes, edges, assignments, limits,
+                                v3=True, executing=executing)
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
+        return [f"malformed graph records: {exc}"], None
+
+
+def _compile_v3(graph, nodes, outgoing, assignments, start_id, cap, officer, errors):
+    forward, _, forks, order = _forward_topology(nodes, outgoing, cap > 1, errors)
+    if errors:
+        return errors, None
+    adjacent = {key: tuple(edge.target for edge in edges) for key, edges in forward.items()}
+    reverse = _reverse_edges(outgoing)
+    descendants = {key: _walk(key, adjacent) for key in order}
+    scopes = {key: () for key in order}  # ordered branch edge IDs, outermost first
+    closing = {}
+    branches = {}
+    for key in sorted(nodes):
+        if start_id not in _walk(key, reverse):
+            errors.append(f"{key}: unreachable from start")
+    for split in order:
+        if split not in forks:
+            continue
+        entries = [edge for edge in forward[split] if edge.id in forks[split]]
+        common = frozenset.intersection(*(descendants[edge.target] for edge in entries))
+        candidates = [key for key in order if key in common and nodes[key]["node_kind"] == "join"]
+        for join in candidates:
+            regions = [_walk(edge.target, adjacent, stop=join) for edge in entries]
+            # A bounded repair arc can be the way back to a path to the join,
+            # but it may not be used to rescue an escape into another region.
+            def can_exit(region):
+                return _walk(join, {key: tuple(n for n in reverse[key] if n in region)
+                                    for key in (*region, join)})
+
+            exposed = set().union(*(region - can_exit(region) for region in regions))
+            if not exposed:
+                break
+        else:
+            errors.append(f"{split}: fan-out has no closing all-join covering every region node")
+            if candidates:
+                errors.extend(f"{key}: no path to closing all-join {join}" for key in sorted(exposed))
+            continue
+        counts = Counter(key for region in regions for key in region)
+        if overlap := sorted(key for key, count in counts.items() if count > 1):
+            errors.append(f"{split}: branches overlap before closing all-join {join}: {', '.join(overlap)}")
+            continue
+        closing[split] = join
+        branches[split] = entries
+        for edge, region in zip(entries, regions):
+            for key in region:
+                scopes[key] += (edge.id,)
+    if errors:
+        return errors, None
+
+    branch_join = {edge.id: closing[split] for split, entries in branches.items() for edge in entries}
+    for split, join in closing.items():
+        scope = scopes[split]
+        # A nested split may close here or at the current branch's own exit.
+        if scopes[join] != scope and (not scope or branch_join[scope[-1]] != join):
+            errors.append(f"{split}: closing all-join {join} crosses a branch boundary")
+    for source in sorted(outgoing):
+        scope = scopes[source]
+        for edge in outgoing[source]:
+            target, dest = edge.target, scopes[edge.target]
+            if edge.max_traversals is not None:
+                # Equal endpoint scopes alone miss a loop around an entire fork.
+                across = any(scopes[key] != scope for a, b in ((source, target), (target, source))
+                             for key in descendants[a] if b in descendants[key])
+                if scope != dest or target in closing.values() or across:
+                    errors.append(f"{edge.id}: back edge must loop within one branch or sequential part")
+            elif scope != dest and not (
+                edge.id in branch_join and dest == (*scope, edge.id)
+                or scope and target == branch_join[scope[-1]]
+            ):
+                errors.append(f"{edge.id}: edge crosses a branch boundary ({source} -> {target})")
+    if errors:
+        return errors, None
+
+    def layer(entry, scope=(), exit_id=None):
+        local = [key for key in order if scopes[key] == scope]
+        return {"entry": entry, "exit": exit_id, "nodes": local, "forks": {
+            key: {"join": closing[key], "branches": [
+                {"edge_id": edge.id, **layer(edge.target, (*scope, edge.id), closing[key])}
+                for edge in branches[key]
+            ]} for key in local if key in closing
+        }}
+
+    return [], {
+        "engine_id": graph["engine_id"], "engine_version": graph["engine_version"],
+        "start": start_id, "max_steps": graph["max_steps"], "cap": cap, "officer": officer,
+        "generations": {item["node_id"]: item["assignment_generation"]
+                        for item in sorted(assignments, key=lambda item: item["node_id"])},
+        "tree": layer(start_id),
+        "nodes": {key: {"kind": nodes[key]["node_kind"], "max_attempts": nodes[key]["max_attempts"],
+                        "handler_id": nodes[key].get("handler_id"), "handler_version": nodes[key].get("handler_version"),
+                        "edges": [{"id": edge.id, "target": edge.target, "condition": edge.condition,
+                                   "max_traversals": edge.max_traversals} for edge in outgoing[key]],
+                        "joins": list(dict.fromkeys(branch_join[bid] for bid in scopes[key]))} for key in order},
+    }
+
+
+class GenerationBook:
+    """Fence current task assignments without granting admission or checking Profile continuity."""
+
+    def __init__(self, run: RunBook):
+        self._run = run
+        self._current = dict(run.plan["generations"])
+
+    def get(self, node_id: str) -> int | None:
+        return self._current.get(node_id)
+
+    def to_record(self) -> dict[str, int]:
+        return dict(self._current)
+
+    def reroute(self, node_id: str, gen: int, evidence: _Record) -> None:
+        current = self.get(node_id)
+        if current is None or not _integer(gen, 2147483647) or gen <= current:
+            raise ValueError(f"{node_id}: reroute requires a newer task assignment generation")
+        run = self._run
+        if run.quiescing(node_id) or node_id in run.active or (node_id in run.started_tasks and (
+            not run.plan["officer"] or node_id not in run.reserved
+        )):
+            raise ValueError(f"{node_id}: assignment is not eligible for a reroute")
+        if not isinstance(evidence, Mapping) or not evidence:
+            raise ValueError(f"{node_id}: reroute requires selection evidence")
+        self._current[node_id] = gen
+
+    def fence(self, node_id: str, gen: int) -> None:
+        if type(gen) is not int or self.get(node_id) != gen:
+            raise ValueError(f"stale or unexpected assignment_generation for {node_id!r}")
+
+
+class RunBook:
+    """Synchronous v3 counters and routing decisions, with no scheduling or I/O.
+
+    The interpreter owns visitation, concurrency and barrier waits. A reservation
+    owns a step ticket before dispatch; a not_started outcome releases its count
+    but never reuses its ticket. There is no restore inside a Workflow run.
+    """
+
+    def __init__(self, plan: _Record):
+        self.plan = plan
+        self.generations = GenerationBook(self)
+        self.steps = self._ticket = 0
+        self.attempts: Counter[str] = Counter()
+        self.traversals: Counter[str] = Counter()
+        self.reserved: set[str] = set()
+        self.active: set[str] = set()
+        self.started_tasks: set[str] = set()
+        self.completed: set[str] = set()
+        self.failed: set[str] = set()
+        self.unrepaired: set[str] = set()
+        self.stopped_joins: set[str] = set()
+        self.terminal: str | None = None
+        self.failure_reason: str | None = None
+        self.stop: Exception | str | None = None
+        self._finished = False
+
+    def halt(self, reason: Exception | str) -> None:
+        if self.stop is None and not self._finished:
+            self.stop = reason
+            self.failure_reason = self.failure_reason or str(reason)
+
+    def quiescing(self, node_id: str) -> bool:
+        return self._finished or self.failure_reason is not None or any(
+            join in self.stopped_joins for join in self.plan["nodes"][node_id]["joins"]
+        )
+
+    def _step(self, node_id: str) -> bool:
+        if self.steps >= self.plan["max_steps"]:
+            self._mark_failed(node_id)
+            self.failure_reason = f"{node_id}: exceeded max_steps"
+            return False
+        self.steps += 1
+        self._ticket += 1
+        return True
+
+    def reserve(self, node_id: str, *, new_visit: bool) -> tuple[int, int] | None:
+        if self.quiescing(node_id):
+            return None
+        if new_visit:
+            self.attempts.pop(node_id, None)
+        if not self._step(node_id):
+            return None
+        self.attempts[node_id] += 1
+        self.reserved.add(node_id)
+        return self._ticket, self.attempts[node_id]
+
+    def mark_started(self, node_id: str) -> None:
+        """Mark the reservation dispatched; assignment changes are now fenced."""
+        self.reserved.discard(node_id)
+        self.active.add(node_id)
+        if self.generations.get(node_id) is not None:
+            self.started_tasks.add(node_id)
+
+    def _mark_failed(self, node_id: str) -> None:
+        self.failed.add(node_id)
+        self.unrepaired.add(node_id)
+
+    def _edges(self, node_id: str, outcome: str) -> list[dict]:
+        return [edge for edge in self.plan["nodes"][node_id]["edges"] if edge["condition"] in ("always", outcome)]
+
+    def _branch_failure(self, node_id: str, reason: str) -> None:
+        # Escalate across handler-less failed barriers immediately, without
+        # counting them as invocations. LangGraph still drains in-flight work.
+        for join in reversed(self.plan["nodes"][node_id]["joins"]):
+            self.stopped_joins.add(join)
+            if self._edges(join, "failure"):
+                return
+            reason += f"; join {join} has no failure edge"
+        self.failure_reason = f"{node_id}: {reason}"
+
+    def _route(self, node_id: str, outcome: str, reason: str) -> list[str]:
+        matches = self._edges(node_id, outcome)
+        for edge in matches:
+            key, bound = edge["id"], edge["max_traversals"]
+            if bound is not None:
+                if self.traversals[key] >= bound:
+                    reason = f"{key} exceeded max_traversals"
+                    if outcome != "failure":
+                        return self._route(node_id, "failure", reason)
+                    matches = []
+                    break
+                self.traversals[key] += 1
+        if outcome == "failure":
+            self._mark_failed(node_id)
+            if not matches:
+                self._branch_failure(node_id, reason)
+        else:
+            self._mark_completed(node_id, outcome)
+            if self.plan["nodes"][node_id]["kind"] == "terminal":
+                self.terminal = node_id
+        return [edge["target"] for edge in matches]
+
+    def failed_barrier(self, node_id: str) -> list[str]:
+        """A drained join with a failure route consumes one step, but no attempt."""
+        if self.quiescing(node_id) or not self._step(node_id):
+            return []
+        return self._route(node_id, "failure", "branch failed")
+
+    def _mark_completed(self, node_id: str, outcome: str) -> None:
+        self.completed.add(node_id)
+        if outcome in ("success", "approved"):
+            self.unrepaired.discard(node_id)
+
+    def settle(self, node_id: str, outcome: str, *, generation: int | None = None,
+               stop: Exception | str | None = None) -> list[str] | None:
+        """Record an attempt; return targets, or None to retry the same visit."""
+        if generation is not None:
+            self.generations.fence(node_id, generation)
+        if outcome == "not_started":
+            if node_id not in self.reserved:
+                raise ValueError(f"{node_id}: not_started after dispatch")
+            self.reserved.remove(node_id)
+            self.steps -= 1
+            self.attempts[node_id] -= 1
+            if not self.attempts[node_id]:
+                del self.attempts[node_id]
+            self.active.add(node_id)  # unresolved, not a started task
+            self.halt(stop if stop is not None else f"{node_id}: not_started")
+            return []
+        if outcome not in (*_OUTCOMES, "unknown"):
+            raise ValueError(f"{node_id}: invalid node outcome: {outcome!r}")
+        self.mark_started(node_id)
+        if outcome == "unknown":
+            self.halt(stop if stop is not None else f"{node_id}: unknown")
+            return []
+        self.active.remove(node_id)
+        if stop is not None:
+            self.halt(stop)
+        if self.quiescing(node_id):
+            if outcome == "failure":
+                self._mark_failed(node_id)
+            else:
+                self._mark_completed(node_id, outcome)
+            return []
+        if outcome == "failure" and self.attempts[node_id] < self.plan["nodes"][node_id]["max_attempts"]:
+            return None
+        return self._route(node_id, outcome, "node failed after max_attempts")
+
+    def finish(self) -> None:
+        self._finished = True
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "status": "failed" if self.failure_reason is not None else "completed" if self._finished else "running",
+            "failure_reason": self.failure_reason, "terminal_node_id": self.terminal, "steps": self.steps,
+            "attempts": dict(sorted(self.attempts.items())), "traversals": dict(sorted(self.traversals.items())),
+            "assignment_generations": self.generations.to_record(), "started_tasks": sorted(self.started_tasks),
+            "active_node_ids": sorted(self.active), "completed_node_ids": sorted(self.completed),
+            "failed_node_ids": sorted(self.failed), "unrepaired_failed_node_ids": sorted(self.unrepaired),
+        }
