@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import threading
 import tomllib
+from asyncio import sleep
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from importlib import metadata
@@ -41,6 +42,7 @@ _WINDOW = threading.local()
 WINDOW_MARGIN_SECONDS = 1.0
 SERVER_FENCE_SECONDS = 1.0
 SERVER_FENCE_ATTEMPTS = 2
+SERVER_FENCE_BACKOFF = 0.05
 TRANSIENT_FENCE_ERRORS = {RPCStatusCode.CANCELLED, RPCStatusCode.DEADLINE_EXCEEDED, RPCStatusCode.UNAVAILABLE}
 
 
@@ -262,8 +264,10 @@ class TemporalRuntime:
             except RPCError as error:
                 if error.status == RPCStatusCode.NOT_FOUND:
                     return False
-                if error.status not in TRANSIENT_FENCE_ERRORS or attempt + 1 == SERVER_FENCE_ATTEMPTS:
+                if (error.status not in TRANSIENT_FENCE_ERRORS or attempt + 1 == SERVER_FENCE_ATTEMPTS
+                        or deadline - awake_clock() <= SERVER_FENCE_BACKOFF):
                     raise
+                await sleep(SERVER_FENCE_BACKOFF)
                 continue
             return any(p.activity_id == info.activity_id and p.attempt == info.attempt
                        and p.state == PendingActivityState.PENDING_ACTIVITY_STATE_STARTED

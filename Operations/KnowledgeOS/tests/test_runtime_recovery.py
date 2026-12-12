@@ -376,6 +376,7 @@ def test_server_fence_failure_is_closed_and_bounded(make_kos, vault, monkeypatch
 @pytest.mark.parametrize(("scenario", "expected_calls", "committed"), [
     ("transient", 2, True), ("permanent", 1, False), ("negative", 1, False),
     ("deadline", 1, False), ("unavailable", 2, False),
+    ("short_budget", 1, False), ("expired_during_backoff", 1, False),
 ])
 def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
         make_kos, vault, monkeypatch, scenario, expected_calls, committed):
@@ -390,6 +391,13 @@ def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
     original = service.describe_workflow_execution
     candidate = False
     calls = []
+    delays = []
+
+    async def sleep(seconds):
+        delays.append(seconds)
+        now[0] += 1 if scenario == "expired_during_backoff" else seconds
+
+    monkeypatch.setattr(temporal_runtime, "sleep", sleep)
 
     async def describe(request, **kwargs):
         nonlocal candidate
@@ -406,7 +414,7 @@ def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
                 now[0] += 1
                 raise RPCError("deadline exceeded", RPCStatusCode.DEADLINE_EXCEEDED, b"")
             if scenario == "unavailable" or len(calls) == 1:
-                raise RPCError("operation was canceled", RPCStatusCode.CANCELLED, b"")
+                raise RPCError("temporarily unavailable", RPCStatusCode.UNAVAILABLE, b"")
             candidate = False
         return await original(request, **kwargs)
 
@@ -415,8 +423,10 @@ def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
     def dispatch(engine, payload):
         nonlocal candidate
         if payload["operation"] == "commit":
-            if scenario == "deadline":
+            if scenario in ("deadline", "expired_during_backoff"):
                 now[0] = temporal_runtime._WINDOW.deadline - 0.5
+            elif scenario == "short_budget":
+                now[0] = temporal_runtime._WINDOW.deadline - temporal_runtime.SERVER_FENCE_BACKOFF / 2
             candidate = True
             try:
                 return original_dispatch(engine, payload)
@@ -429,8 +439,13 @@ def test_RUN_5_server_fence_retries_only_transient_reads_within_window(
     receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
     assert len(calls) == expected_calls and all(not options["retry"] for _, options in calls)
     assert all(request == calls[0][0] for request, _ in calls)
-    if scenario == "deadline":
+    if scenario in ("deadline", "expired_during_backoff"):
         assert calls[0][1]["timeout"] == timedelta(seconds=0.5)
+    if scenario in ("transient", "unavailable", "expired_during_backoff"):
+        [delay] = delays
+        assert 0 < delay <= 0.1
+    else:
+        assert delays == []
     assert receipt["status"] == ("completed" if committed else "failed"), receipt
     assert (vault.snapshot() != before) == committed
     assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == (

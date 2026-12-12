@@ -31,7 +31,7 @@ from .store import NAME_RE, Store
 from operationkit.canonical import digest, sha256
 from operationkit.notify import render_notice
 
-from .notice import HostNotify, NoticeEvidence, export_current
+from .notice import HostNotify, NoticeEvidence, export_current, render_digest, within_send_window
 from .util import Clock, iso, new_id
 from .vault import Vault, VaultPathError
 
@@ -672,45 +672,52 @@ class Owner:
         self, kind: str, title: str, links: Iterable[str] = (), item_id: str | None = None,
         *, evidence: NoticeEvidence, guard: Callable[[], None] | None = None,
         lines: Iterable[str] = (), counts: dict[str, int] | None = None,
-    ) -> dict | None:
-        """Record a current intent and send at most once, never reusing stale bytes."""
+    ) -> tuple[dict | None, str | None]:
+        """Return the recorded notice, or a stale-export reason if dropped before intent."""
         binding, export = evidence.binding, evidence.snapshot()
 
-        def check_current() -> tuple[bool, bool]:
+        def check_current() -> tuple[str | None, bool]:
+            if not within_send_window(self, export):
+                return "export_expired", False
             if guard is not None:
                 guard()
             route_changed = binding is not None and self.host_notify.binding()[0] != binding
-            fresh = export_current(self, export)
+            if not within_send_window(self, export):
+                return "export_expired", route_changed
+            current = export_current(self, export)
             if guard is not None and self.engine.runtime is not None:
                 # Reads of the route and Vault may themselves outlive the Activity window.
                 self.engine.runtime.assert_activity_window()
-            return fresh, route_changed
+            if not within_send_window(self, export):
+                return "export_expired", route_changed
+            return (None if current else "export_changed"), route_changed
 
+        content = {"title": title, "links": list(links), "lines": list(lines), "counts": counts or {}}
+        text = (render_digest(content) if kind == "digest" else render_notice(content)).encode("utf-8")
+        stale, route_changed = check_current()
+        if stale:
+            log.warning("notice dropped before intent: kind=%s reason=%s", kind, stale)
+            return None, stale
         notice_id = new_id("notice")
         notice = {"notice_id": notice_id, "kind": kind, "item_id": item_id,
                   "created_at": iso(self.clock.now()), "delivery": "pending", "binding": binding}
-        content = {"title": title, "links": list(links), "lines": list(lines), "counts": counts or {}}
-        text = render_notice(content).encode("utf-8")
-        fresh, route_changed = check_current()
-        if not fresh:
-            return None  # No content or intent recorded; a new current observation is eligible.
         unavailable = "binding_changed" if route_changed else evidence.unavailable
         if unavailable:
             notice.update(delivery="not_delivered", receipt={"notice_id": notice_id,
                           "outcome": "not_delivered", "reason": unavailable})
             self.store.put("notices", notice_id, notice)
-            return notice
+            return notice, None
         notice.update(content, export=export, payload_digest=sha256(text))
         self.store.put("notices", notice_id, notice)
         self.store.update("notices", notice_id, lambda record: record.update(delivery="delivering"))
         try:
-            fresh, route_changed = check_current()
+            stale, route_changed = check_current()
         except Exception:
             self.settle_notice(notice_id, {"outcome": "not_delivered", "reason": "dispatch_fenced"})
             raise
-        if not fresh or route_changed:
+        if stale or route_changed:
             return self.settle_notice(notice_id, {"outcome": "not_delivered",
-                                      "reason": "binding_changed" if fresh else "export_changed"})
+                                      "reason": "export_changed" if stale else "binding_changed"}), None
         try:
             if self.notifier:
                 result = self.notifier({key: notice[key] for key in (
@@ -722,7 +729,7 @@ class Owner:
         except Exception:
             log.warning("notice %s delivery outcome unknown", notice_id)
             receipt = {"outcome": "unknown", "reason": "transport_exception"}
-        return self.settle_notice(notice_id, receipt)
+        return self.settle_notice(notice_id, receipt), None
 
     def settle_notice(self, notice_id: str, receipt: dict) -> dict:
         if receipt["outcome"] == "unknown" and not any(
@@ -1059,8 +1066,9 @@ class Owner:
         for notice in self.store.list("notices"):
             view = {key: notice[key] for key in ("notice_id", "kind", "item_id", "created_at", "delivery", "receipt")
                     if key in notice}
-            if (notice.get("binding") == current_binding and export_current(self, notice.get("export", {}))
-                    and notice.get("receipt", {}).get("reason") not in ("dispatch_fenced", "export_changed", "binding_changed")):
+            if (notice.get("binding") == current_binding
+                    and notice.get("receipt", {}).get("reason") not in ("dispatch_fenced", "export_changed", "binding_changed")
+                    and export_current(self, notice.get("export", {}))):
                 view.update({key: notice[key] for key in ("title", "links", "lines", "counts") if key in notice})
             elif notice.get("kind") == "daily":
                 view.pop("item_id", None)  # The internal daily key contains a Vault note ID.

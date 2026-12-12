@@ -95,8 +95,8 @@ def alert_scan(owner, *, guard=None) -> None:
                 guard()
             owner.store.put("alerts", key, {"item_id": item["item_id"], "at": iso(owner.clock.now())})
             try:
-                notice = owner.post_notice("alert", title, links, item_id=item["item_id"],
-                                           evidence=evidence, guard=guard)
+                notice, _ = owner.post_notice("alert", title, links, item_id=item["item_id"],
+                                              evidence=evidence, guard=guard)
             except BaseException:
                 if not any(n.get("item_id") == item["item_id"] for n in owner.store.list("notices")):
                     # No durable intent was created; a later scan may still send this alert.
@@ -150,6 +150,7 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
         labels = {"proposals": "검토할 제안", "stale_proposals": "오래된 제안", "reports": "새 보고서",
                   "inbox_older_3_days": "3일 넘은 포착", "revisit": "다시 볼 노트"}
         counts, lines, links = {}, [], []
+        console_links = [console_link(owner, "attention")]
         for section, candidates in paths.items():
             shared = _shareable(owner, candidates, evidence)
             counts[section] = len(shared)
@@ -160,7 +161,7 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
                                 for work in owner.store.list("works"))
         if counts["pending"]:
             lines.append(f"확인 대기 작업: {counts['pending']}")
-            links.append(console_link(owner, "works"))
+            console_links.append(console_link(owner, "works"))
         decisions = []
         unknown_groups = Counter()
         for item in items:
@@ -178,7 +179,7 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
         counts["attention"] = len(decisions) + sum(unknown_groups.values())
         decisions.extend(f"{label} {count}" for (_, label), count in sorted(unknown_groups.items()))
         if unknown_groups:
-            links.append(console_link(owner, "unknowns"))
+            console_links.append(console_link(owner, "unknowns"))
         if decisions:
             lines.append(f"확인 필요: {counts['attention']} — " + "; ".join(decisions))
         failed_jobs = sorted({item["job"] for item in items
@@ -189,13 +190,15 @@ def send_digest(owner, request_id: str, *, guard=None) -> dict:
             # Failed jobs are supplemental context, never a reason to send a notice.
             if failed_jobs:
                 lines.append("자동 작업 점검 필요: " + ", ".join(failed_jobs))
-            links.append(console_link(owner, "attention"))
-            notice = owner.post_notice("digest", "KnowledgeOS 검토 요약", list(dict.fromkeys(links)),
-                                       item_id=f"digest/{request_id}", lines=lines, counts=counts,
-                                       evidence=evidence, guard=guard)
-            if notice is None or notice.get("receipt", {}).get("reason") == "export_changed":
+            notice, stale = owner.post_notice("digest", "KnowledgeOS 검토 요약",
+                                              list(dict.fromkeys(console_links + links)),
+                                              item_id=f"digest/{request_id}", lines=lines, counts=counts,
+                                              evidence=evidence, guard=guard)
+            if notice is None:
+                return {"notice_id": None, "counts": {}, "notice_reason": stale}
+            if notice.get("receipt", {}).get("reason") == "export_changed":
                 # Do not report stale counts or advance the cursor on a stale scan.
-                return {"notice_id": notice["notice_id"] if notice else None, "counts": {}}
+                return {"notice_id": notice["notice_id"], "counts": {}}
             notice_id = notice["notice_id"]
         if guard is not None:
             guard()

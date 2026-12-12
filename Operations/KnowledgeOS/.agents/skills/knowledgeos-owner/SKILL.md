@@ -127,17 +127,19 @@ confirming the bot identity and private channel membership:
   "audience": "private-owner",
   "channel": "123456789012345678",
   "generation": 1,
-  "credential_sha256": "<64 lowercase hex characters>"
+  "bot_revision": "bot-v1"
 }
 ```
 
 `channel` is a single numeric string: for an existing thread, use its thread
-ID **as the channel ID**, not `parent:thread`. Pin the SHA-256 of the exact Host
-credential file bytes (for example, the first field of `shasum -a 256` of that
-file, calculated privately by the owner); it is not the token. Keep the route
-and pin private. Replace the route atomically and increment `generation` when
-changing destination, audience membership or credentials. Remove the route to
-revoke sends. A route or credential change does not resend retained notices.
+ID **as the channel ID**, not `parent:thread`. `bot_revision` is a non-secret
+owner label (1–64 ASCII letters, digits, `.`, `_` or `-`, starting with a letter
+or digit), never a token or token hash. Host status cannot detect a bot change;
+remove the route before rotating credentials, then publish it atomically with a
+new `bot_revision` and incremented `generation`. Also increment `generation`
+for destination or audience changes. Removing the route revokes sends; route
+changes do not resend retained notices. Notices raised while delivery is
+unconfigured are not sent later when the route is enabled.
 `/api/health` reports only local notifier readiness; a real Discord smoke
 requires separate authorization with a disposable Vault and private channel.
 

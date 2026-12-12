@@ -242,7 +242,7 @@ def _task_name(text: str) -> str:
     return " ".join(TASK_FIELDS.sub("", TASK_TAG.sub("", text)).split())
 
 
-def _reminder(owner: Owner, path: str, day: str, guard: Callable[[], None]) -> str | None:
+def _reminder(owner: Owner, path: str, day: str, guard: Callable[[], None]) -> dict:
     with owner.store.lock(f"C12.{day}"):
         evidence = NoticeEvidence(owner)
         # A note deleted and recreated for the same day is a new handoff.
@@ -251,12 +251,12 @@ def _reminder(owner: Owner, path: str, day: str, guard: Callable[[], None]) -> s
         previous = next(
             (notice for notice in owner.store.list("notices") if notice.get("item_id") == item_id), None)
         if previous is not None:
-            return previous["notice_id"]
+            return {"notice_id": previous["notice_id"]}
         template = owner.setting("C12", "reminder")
         tasks = []
         if current is not None:
             if _skip(current):
-                return None
+                return {}
             evidence.include(current)  # The day's identity also scopes deduplication.
             for item in _scan(current)[0]:
                 if name := _task_name(item["text"]):
@@ -283,7 +283,7 @@ def _reminder(owner: Owner, path: str, day: str, guard: Callable[[], None]) -> s
                     evidence.include(note)
                     tasks.append((name, label))
         if not tasks:
-            return None
+            return {}
         lines = [template[label or "item"].format(name=name) for name, label in tasks[:20]]
         if len(tasks) > 20:
             lines.append(template["more"].format(count=len(tasks) - 20))
@@ -291,9 +291,9 @@ def _reminder(owner: Owner, path: str, day: str, guard: Callable[[], None]) -> s
         today = date.fromisoformat(day)
         title = template["greeting"].format(
             month=today.month, day=today.day, weekday="월화수목금토일"[today.weekday()], count=len(tasks))
-        notice = owner.post_notice("daily", title, [], item_id=item_id, lines=lines,
-                                   evidence=evidence, guard=guard)
-        return notice["notice_id"] if notice else None
+        notice, stale = owner.post_notice("daily", title, [], item_id=item_id, lines=lines,
+                                          evidence=evidence, guard=guard)
+        return {"notice_id": notice["notice_id"]} if notice else {"notice_reason": stale}
 
 
 def finish(ctx: EffectContext, artifact: dict[str, Any]) -> Done:
@@ -324,5 +324,5 @@ def finish(ctx: EffectContext, artifact: dict[str, Any]) -> Done:
     else:
         outcome["not_applied"].append(path)
     ctx._guard()
-    outcome["notice_id"] = _reminder(owner, path, artifact["date"], ctx._guard)
+    outcome.update(_reminder(owner, path, artifact["date"], ctx._guard))
     return Done(outcome=outcome)

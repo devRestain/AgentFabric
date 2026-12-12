@@ -215,4 +215,4 @@ knowledgeos install service --config owner.json             # ~/Library/LaunchAg
 
 실행 의존성은 `pyproject.toml`과 `uv.lock`에 고정합니다: Temporal SDK 1.37.0, Temporal LangGraph 1.0.0, LangGraph 1.2.24, langchain-core 1.8.5. 기존 재생·호환성 테스트가 검증 범위의 전부이며, 운영에서 이전 SDK가 남긴 Workflow·Action History 재생이나 전환 안전성은 보장하지 않습니다. 이전 runtime binding을 우회하지 않습니다.
 
-테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes, Host Notify와 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 계획된 LemnosIsland 수신기와의 실제 연동, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.
+테스트는 실제 Temporal 개발 서버와 LangGraph를 사용하지만, 모델 역할은 스크립트 대역이고 Hermes, Host Notify 발송과 `launchctl`은 가짜 실행 파일이며 시계는 조작 가능한 가짜입니다. Host Notify의 `status`는 임시 디렉터리에서 실제 명령으로 오프라인 검증합니다. 실제 모델 호출, Hermes profile 설치, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, 계획된 LemnosIsland 수신기와의 실제 연동, Obsidian GUI는 별도로 확인해야 하며, 그 결과는 `PROJECT_STATE.md`에 따로 기록합니다.
