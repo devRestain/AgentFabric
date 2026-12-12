@@ -40,6 +40,7 @@ from .temporal_workflow import ActionWorkflow, WorkWorkflow, topology
 # ``started_time`` is never compared with the host wall clock.
 _WINDOW = threading.local()
 WINDOW_MARGIN_SECONDS = 1.0
+ROLE_SETTLEMENT_MARGIN_SECONDS = 1.0  # allow abort/reap and record the outcome before the local fence
 SERVER_FENCE_SECONDS = 1.0
 SERVER_FENCE_ATTEMPTS = 2
 SERVER_FENCE_BACKOFF = 0.05
@@ -280,6 +281,13 @@ class TemporalRuntime:
             deadline = getattr(_WINDOW, "deadline", None)
             if activity.is_cancelled() or (deadline is not None and awake_clock() >= deadline):
                 raise DispatchFenced("Activity dispatch window closed; stale effects/commits are fenced")
+
+    @staticmethod
+    def role_deadline() -> float:
+        deadline = getattr(_WINDOW, "deadline", None)
+        if deadline is None:
+            raise DispatchFenced("Work role requires a bounded Activity window")
+        return deadline - ROLE_SETTLEMENT_MARGIN_SECONDS
 
     def assert_activity_current(self) -> None:
         if not activity.in_activity():

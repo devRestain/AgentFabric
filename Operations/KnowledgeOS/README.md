@@ -158,7 +158,7 @@ docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
 
 모델 경로와 추론 수준은 `config/roles.json`에서 관리합니다. 역할 호출마다 pi 1.8.0이 새 세션을 열고, 해당 작업에 허용된 Owner 도구만 씁니다. 소유자 pi 로그인과 `Runtimes/knowledgeos/harness/pi/` 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#4-pi-login-and-agent-directory)을 따릅니다. 역할은 스킬·기억을 자동 갱신하지 않으며, Owner가 기록한 피드백과 LemnosIsland용 Experience는 그대로 유지합니다.
 
-모델 단계 하나는 Temporal Activity 하나 안에서 끝나야 합니다. 기본 Activity 시간(`settings.runtime.activity_timeout_seconds`)은 120초이며, 실제 호스트 `owner.json`은 이 값을 600초로 설정합니다.
+Work의 모델 호출은 정정 턴까지 Temporal Activity 하나에 들어갑니다. 기본 Activity 시간은 120초이며, 실제 호스트 `owner.json`은 600초로 설정합니다. 모델은 정리와 결과 기록에 필요한 시간을 남기고 멈춥니다. Work 시작 전 자유 요청을 해석하는 Director는 별도 제한을 사용합니다. 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#2-ownerjson)을 참고하세요.
 
 예약 작업은 Owner가 켜져 있는 동안 Owner 안에서만 실행됩니다. Owner가 시작되고 `startup_delay_minutes`(기본 3분)가 지나면 꺼져 있는 동안 놓친 작업을 한 번씩 실행하고, 이후에는 정해진 시각에 실행합니다. `settings.C7`의 `scheduler_enabled`(기본 true)·`startup_delay_minutes`·`tick_seconds`(기본 30)로 조정합니다.
 

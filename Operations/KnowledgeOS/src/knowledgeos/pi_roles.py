@@ -4,6 +4,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
+import math
 import os
 import re
 import secrets
@@ -21,10 +23,14 @@ from .config import ConfigError, OwnerConfig
 from .evidence import Unavailable
 from .mcp_shim import LOST, MAX_RESULT
 from .roles import RoleBinding, RoleOutcomeUnknown, RoleSession, RoleUnavailable, ToolDenied, tool_manifest
-from .runtime_clock import awake_clock
+from .runtime_clock import Cancelled, awake_clock
 
+log = logging.getLogger(__name__)
 PI_VERSION = "1.8.0"
 PROVIDER = "openai-codex"
+DIRECTOR_TIMEOUT_SECONDS = 600
+# pi includes its absolute cwd in the prompt. Don't use checkout, HOME or ambient TMPDIR.
+INVOCATION_TMP = Path("/tmp")
 SETTINGS = {"retry": {"enabled": False, "provider": {"maxRetries": 0}}, "compaction": {"enabled": False},
             "cacheWarming": "off", "defaultProjectTrust": "never", "transport": "sse"}
 MAX_LINE = 2 * 1024 * 1024
@@ -82,12 +88,14 @@ class Invocation:
         return awake_clock() >= self.deadline
 
     def check(self, *, full: bool = False) -> None:
-        if not self.open or self.expired():
+        if not self.open:
             raise Interrupted("pi invocation window closed")
         guard = self.session.context.get("role_fence" if full else "role_window")
         if guard is not None:
             try:
                 guard()
+            except Cancelled:
+                raise
             except Exception:  # noqa: BLE001 - treat failure of any Owner fence as closed
                 raise Interrupted("Owner fence closed") from None
         if self.expired() or not self.open:
@@ -96,9 +104,7 @@ class Invocation:
     def watch(self) -> None:
         # A burst of token deltas should not reread the Work for every event.
         now = awake_clock()
-        if not self.open or now >= self.deadline:
-            raise Interrupted("pi invocation window closed")
-        if now >= self.next_window_check:
+        if now >= self.next_window_check or now >= self.deadline:
             self.check()
             self.next_window_check = now + TICK
 
@@ -140,6 +146,7 @@ class Invocation:
         if queued is None:
             return
         name, args, future = queued
+        assert name in self.manifest, "Owner must not execute an ungranted role tool"
         self.check(full=True)
         try:
             if name == self.session.binding.submission_tool:
@@ -154,7 +161,10 @@ class Invocation:
                 result = (400, {"error": "tool result exceeds the role transport budget"})
         except (ToolDenied, Unavailable):
             result = (403, {"error": "tool or evidence not granted to this step"})
-        except Exception:  # noqa: BLE001 - Owner callable boundary; do not persist raw errors
+        except Cancelled:
+            raise
+        except Exception as error:  # noqa: BLE001 - do not log raw errors or tool data
+            log.warning("Unexpected Owner role tool error (%s)", type(error).__name__)
             # An Owner service may already have been invoked. Do not invite a repeat.
             raise Interrupted("Owner tool outcome could not be observed") from None
         self.check(full=True)  # still on the Activity thread, with the original deadline
@@ -296,12 +306,25 @@ def provider_failure(message: dict[str, Any]) -> str | None:
     text = message.get("errorMessage")
     if not isinstance(text, str):
         return None
-    text = text[:4096].lower()
-    if re.search(r"^(?:http\s+)?429\b|rate[ _-]?limit|usage[ _-]?(?:limit|not[ _-]included)|insufficient[ _-]quota", text):
+    # pi 1.8.0 Codex SSE normally returns only error.message (or a friendly usage-limit
+    # string), losing the HTTP status and code. Match definite refusals, not arbitrary errors.
+    text = text[:4096].strip().lower()
+    if re.match(r"(?:you have hit your chatgpt usage limit|rate limit (?:reached|exceeded)|"
+                r"insufficient quota|(?:http\s+)?429\b)", text):
         return "pi provider limit reached"
-    if re.search(r"^(?:http\s+)?(?:401|403|404|502|503|529)\b|(?:provider|service) unavailable|server overloaded|"
-                 r"model not found|no api key|\bno credentials\b|invalid api key|failed to extract accountid", text):
-        return "pi provider, model or credential unavailable"
+    if re.match(r"(?:oauth refresh failed for openai-codex:|(?:your )?access token has expired|"
+                r"no api key found|failed to extract accountid from token|invalid api key|(?:http\s+)?401\b)", text):
+        return "pi provider credential unavailable"
+    if re.match(r"(?:you do not have access\b|insufficient permissions\b|(?:http\s+)?403\b)", text):
+        return "pi provider permission denied"
+    if re.match(r"(?:the (?:requested )?model .{1,250} does not exist\b|"
+                r"the ['`][^'`\r\n]+['`] model is not supported\b|model not found\b|(?:http\s+)?404\b)", text):
+        return "pi provider model unavailable"
+    if re.match(r"(?:your input exceeds the context window\b|this model's maximum context length\b|"
+                r"context length exceeded\b)", text):
+        return "pi provider context limit reached"
+    if re.match(r"(?:(?:provider|service) unavailable\b|server overloaded\b|(?:http\s+)?503\b)", text):
+        return "pi provider unavailable"
     return None
 
 
@@ -328,13 +351,13 @@ class PiRunner:
     """RPC supervision plus a per-invocation grant for the existing stdio MCP shim."""
 
     def __init__(self, *, node: Path, cli: Path, agent_dir: Path, auth_source: Path,
-                 root: Path, owner_url: str = "", timeout: float = 120):
+                 root: Path, owner_url: str = "", director_timeout_seconds: float = DIRECTOR_TIMEOUT_SECONDS):
         self.argv = [str(node.resolve()), str(cli.resolve())]
         self.agent_dir = agent_dir
         self.auth_source = auth_source
         self.root = root
         self.owner_url = owner_url
-        self.timeout = timeout
+        self.director_timeout_seconds = director_timeout_seconds
         self._lock = threading.Lock()
         self._tokens: dict[str, Invocation] = {}
         self._live: dict[int, tuple[str, Invocation, Rpc, tempfile.TemporaryDirectory]] = {}
@@ -388,7 +411,11 @@ class PiRunner:
         effort = session.binding.reasoning_effort
         if not self.owner_url or not slash or provider != PROVIDER or not model or not effort:
             raise RoleUnavailable("pi Owner endpoint or exact role route/thinking is not configured")
-        inv = Invocation(session, awake_clock() + self.timeout)
+        deadline = (awake_clock() + self.director_timeout_seconds if session.role == "director"
+                    else session.context.get("role_deadline"))
+        if deadline is None:
+            raise RoleUnavailable("Work role requires an Activity deadline")
+        inv = Invocation(session, deadline)
         if not inv.manifest or any(not re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in inv.manifest):
             raise RoleUnavailable("pi Owner tool allowlist is empty or invalid")
         token = secrets.token_urlsafe(32)
@@ -397,7 +424,9 @@ class PiRunner:
         try:
             inv.check(full=True)
             self._prepare()
-            scratch = tempfile.TemporaryDirectory(prefix="invocation-", dir=self.agent_dir)
+            if INVOCATION_TMP.resolve().is_relative_to(self.root.resolve().parents[1]):
+                raise RoleUnavailable("pi invocation cwd must be outside the checkout")
+            scratch = tempfile.TemporaryDirectory(prefix="kos-role-", dir=INVOCATION_TMP)
             base = Path(scratch.name)
             cwd = base / "cwd"
             cwd.mkdir(mode=0o700)
@@ -441,6 +470,9 @@ class PiRunner:
                 if rpc.poll() is not None:
                     raise Interrupted("unexpected pi event before the role prompt")
             return token, inv, rpc, scratch
+        except Cancelled:
+            self._close(token, inv, rpc, scratch, abort=True)
+            raise
         except (OSError, ValueError, KeyError, subprocess.SubprocessError, Interrupted):
             self._close(token, inv, rpc, scratch, abort=False)
             raise RoleUnavailable("pi could not prepare the bound session") from None
@@ -472,7 +504,7 @@ class PiRunner:
         with self._lock:
             live = self._live.pop(id(session), None)
         token, inv, rpc, scratch = live or self._open(session)
-        keep, clean = False, False
+        keep, clean, cancelled = False, False, False
         rpc.prompt_sent = False
         try:
             inv.check(full=True)
@@ -486,6 +518,9 @@ class PiRunner:
             self._turn(inv, rpc, prompt)
             clean = True
             keep = not live and not session.accepted and not session.failed
+        except Cancelled:
+            cancelled = True
+            raise
         except Interrupted as error:
             if rpc.prompt_sent:
                 raise RoleOutcomeUnknown(f"{error}; prompt not repeated") from None
@@ -495,7 +530,7 @@ class PiRunner:
                 with self._lock:
                     self._live[id(session)] = token, inv, rpc, scratch
             else:
-                self._close(token, inv, rpc, scratch, abort=rpc.prompt_sent and not clean)
+                self._close(token, inv, rpc, scratch, abort=cancelled or (rpc.prompt_sent and not clean))
 
     @staticmethod
     def _turn(inv: Invocation, rpc: Rpc, prompt: str) -> None:
@@ -516,7 +551,7 @@ class PiRunner:
         if rpc.receive()["type"] != "agent_start":
             raise Interrupted("expected pi agent_start")
         last: dict[str, Any] | None = None
-        assistant_open, ended, denied = False, False, False
+        assistant_open, ended = False, False
         tools: dict[str, str] = {}
         allowed = {_tool_name(name) for name in inv.manifest}
         while True:
@@ -536,8 +571,8 @@ class PiRunner:
                             outcome["approximate_reset_minutes"] = int(hint[1])
                         raise RoleUnavailable(failure)
                     raise Interrupted("pi provider outcome could not be determined")
-                if denied or stop == "length":
-                    raise RoleUnavailable("pi requested an ungranted tool" if denied else "pi output limit reached")
+                if stop == "length":
+                    raise RoleUnavailable("pi output limit reached")
                 if stop != "stop":
                     raise Interrupted("pi did not report a completed assistant stop")
                 usage["complete"] = accounted
@@ -574,13 +609,14 @@ class PiRunner:
                 call, name = event.get("toolCallId"), event.get("toolName")
                 if not isinstance(call, str) or not isinstance(name, str):
                     raise Interrupted("malformed pi tool event")
-                denied |= name not in allowed
                 if kind == "tool_execution_start" and call not in tools:
                     tools[call] = name
                 elif kind == "tool_execution_update" and tools.get(call) == name:
                     pass
                 elif kind == "tool_execution_end" and tools.get(call) == name:
                     tools.pop(call)
+                    # pi reports start/end even for unknown tools. Actual Owner execution
+                    # is bounded by Invocation's checked manifest, not by these events.
                     result = event.get("result")
                     if event.get("isError") is True and name in allowed:
                         content = result.get("content") if isinstance(result, dict) else None
@@ -610,11 +646,17 @@ def from_config(config: OwnerConfig) -> PiRunner | None:
     settings = config.settings.get("pi")
     if settings is None:
         return None
-    if (not isinstance(settings, dict) or set(settings) != {"node", "cli"}
-            or any(not isinstance(path, str) or not Path(path).is_absolute() for path in settings.values())):
+    if (not isinstance(settings, dict) or settings.keys() - {"node", "cli", "director_timeout_seconds"}
+            or any(not isinstance(path := settings.get(key), str) or not Path(path).is_absolute()
+                   for key in ("node", "cli"))):
         raise ConfigError("settings.pi requires absolute node and cli paths")
+    timeout = settings.get("director_timeout_seconds", DIRECTOR_TIMEOUT_SECONDS)
+    if type(timeout) not in (int, float) or not 0 < timeout < math.inf:
+        raise ConfigError("settings.pi.director_timeout_seconds must be positive and finite")
     directory = config.root.parents[1] / "Runtimes/knowledgeos/harness/pi"
-    if any(directory.resolve().is_relative_to(path) for path in (config.vault, config.state)):
-        raise ConfigError("pi agent directory must be outside Vault and State")
+    if any(directory.resolve().is_relative_to(path) or INVOCATION_TMP.resolve().is_relative_to(path)
+           for path in (config.vault, config.state)):
+        raise ConfigError("pi agent and invocation directories must be outside Vault and State")
     return PiRunner(node=Path(settings["node"]), cli=Path(settings["cli"]), agent_dir=directory,
-                    auth_source=Path.home() / ".pi/agent/auth.json", root=config.root, owner_url=config.endpoint)
+                    auth_source=Path.home() / ".pi/agent/auth.json", root=config.root, owner_url=config.endpoint,
+                    director_timeout_seconds=timeout)

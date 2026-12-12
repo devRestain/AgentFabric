@@ -20,7 +20,7 @@ from .capabilities import Done, Refused
 from .evidence import Evidence
 from .notes import Note, parse
 from .roles import AuthorityViolation, RoleOutcomeUnknown, RoleSession, RoleUnavailable
-from .runtime_clock import DispatchFenced, PhaseStillRunning
+from .runtime_clock import Cancelled, DispatchFenced, PhaseStillRunning
 from .util import iso
 from .vault import PreimageMismatch
 
@@ -184,10 +184,6 @@ class ActionEffects(EffectContext):
         action = self.owner.store.get("actions", self.action_id)
         if not action or action.get("state") != "received" or action.get("request_id") != self.request_id:
             raise Refused("human action is no longer pending; no effect admitted")
-
-
-class Cancelled(Exception):
-    pass
 
 
 class StepFailed(Exception):
@@ -961,10 +957,12 @@ class Engine:
 
             session = RoleSession(binding, tools(binding), validate, context={
                 "invocation": invocation, "role_window": role_window, "role_fence": role_fence,
-                "role_prompt": role_prompt,
+                "role_prompt": role_prompt, "role_deadline": self.runtime.role_deadline(),
             })
             roles.run_session(runner, session)
             self.assert_current(work_id)
+        except (Cancelled, DispatchFenced):
+            raise
         except RoleOutcomeUnknown as error:
             raise StepUnknown(role, str(error), invocation) from error
         except RoleUnavailable as error:
