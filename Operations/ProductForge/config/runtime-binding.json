@@ -1,6 +1,6 @@
 {
   "engine_id": "agentfabric.operation.temporal_langgraph",
-  "engine_version": "1.0.0",
+  "compile_rules_version": "1.0.0",
   "python": "3.12",
   "packages": {
     "temporalio": "1.37.0",

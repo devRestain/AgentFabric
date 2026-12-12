@@ -261,7 +261,7 @@ def test_resolved_team_accepts_exact_role_and_capability_pins_in_core_graph():
         {"target_kind": "team", "target_name": "build", "objective": "Build an example",
          "acceptance_criteria": [{"criterion_id": "done", "description": "It works"}]},
         work_id="example", work_spec_revision=1, owner_operation_id="productforge", admission_receipt_id="admission",
-        pins=dict(core_version="1.0.0", core_digest=pin, schema_version="2.0.0", semantic_version="1.0.0", semantic_digest=pin),
+        pins=dict(core_version="1.0.0", core_digest=pin, schema_version="3.0.0", semantic_version="1.0.0", semantic_digest=pin),
     )
     identity = dict(graph_id="example.graph", graph_revision=1)
     nodes = [dict(identity, node_id=name, node_kind=kind, max_attempts=1)
@@ -269,6 +269,7 @@ def test_resolved_team_accepts_exact_role_and_capability_pins_in_core_graph():
     edges = [dict(identity, edge_id=f"e{n}", source_node_id=src, target_node_id=dst, condition="success")
              for n, (src, dst) in enumerate([("implement", "integrate"), ("integrate", "done")])]
     graph = dict(identity, owner_operation_id="productforge", start_node_id="implement", max_steps=4,
+                 engine_id="agentfabric.operation.temporal_langgraph", engine_version=work.COMPILE_RULES_VERSION,
                  node_ids=[node["node_id"] for node in nodes], edge_ids=[edge["edge_id"] for edge in edges])
     graph["graph_digest"] = work.graph_digest(graph, nodes, edges)
     assignments = [dict(
@@ -283,7 +284,8 @@ def test_resolved_team_accepts_exact_role_and_capability_pins_in_core_graph():
     for assignment in assignments:
         Draft202012Validator(_assignment_schema()).validate(assignment)
     limits = dict(max_graph_nodes=8, max_graph_edges=8, max_graph_steps=8, max_graph_attempts=2, max_graph_parallel_branches=4)
-    assert work.validate_graph(spec, definition, graph, nodes, edges, assignments, limits) == []
-    assert work.start(spec, definition, graph, nodes, edges, assignments, limits).ready_node_ids == ("implement",)
+    errors, plan = work.validate_graph_v3(spec, definition, graph, nodes, edges, assignments, limits)
+    assert not errors and plan["start"] == "implement"
     assignments[0]["capability_digest"] = pin
-    assert any("pins do not match" in error for error in work.validate_graph(spec, definition, graph, nodes, edges, assignments, limits))
+    errors, plan = work.validate_graph_v3(spec, definition, graph, nodes, edges, assignments, limits)
+    assert plan is None and any("pins do not match" in error for error in errors)

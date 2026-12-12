@@ -270,7 +270,7 @@ class CycleMethod:
         return {"graph_spec": records.graph_spec(run.pins, **ids, start_node_id="prepare", max_steps=len(nodes),
                                                  nodes=nodes, edges=edges),
                 "nodes": nodes, "edges": edges, "assignments": assignments, "target_criterion_ids": criteria,
-                "dispatch_cap": inputs.get("max_parallel"), "data": {"plan": plan, "cycle": cycle}}
+                "cap": inputs.get("max_parallel"), "data": {"plan": plan, "cycle": cycle}}
 
     async def evaluate(self, run, segment, checkpoint: dict) -> Evaluation:
         if checkpoint["state"] != "completed":
