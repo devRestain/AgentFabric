@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +21,7 @@ ROUTE = "owner-notices"
 AUDIENCE = "private-owner"
 TTL = timedelta(minutes=1)
 HOST_TIMEOUT = 20  # Host's one HTTP attempt has a 15 s timeout.
+STATUS_TIMEOUT = 2  # Offline Host readiness check, not a delivery attempt.
 FILE_LIMIT = 64 * 1024
 
 
@@ -47,19 +49,54 @@ class NoticeEvidence:
         }
 
 
+def within_send_window(owner, evidence: dict) -> bool:
+    now = owner.clock.now()
+    return datetime.fromisoformat(evidence["observed_at"]) <= now < datetime.fromisoformat(evidence["expires_at"])
+
+
 def export_current(owner, evidence: dict) -> bool:
+    """Check retained evidence, independent of the send-only time window."""
     try:
-        for path, expected in evidence["note_revisions"].items():
+        notes, links = evidence["note_revisions"], evidence["link_targets"]
+        if not isinstance(notes, dict) or not isinstance(links, dict):
+            return False
+        for path, expected in notes.items():
             note = owner.vault.read(path)
             if note is None or not approved(effective(note)) or [note.sha] != expected:
                 return False
-        for link, paths in evidence["link_targets"].items():
-            if [owner.vault.resolve_link(link)] != paths:
-                return False
-        return (datetime.fromisoformat(evidence["observed_at"]) <= owner.clock.now()
-                < datetime.fromisoformat(evidence["expires_at"]))
+        return all([owner.vault.resolve_link(link)] == paths for link, paths in links.items())
     except (OSError, KeyError, TypeError, ValueError):
         return False
+
+
+def render_digest(content: dict) -> str:
+    """Keep the primary console link first, never slicing a line or link."""
+    console, *links = content["links"]
+    heading = [console, content["title"]]
+    lines = content["lines"]
+    limit = host_notify.MAX_MESSAGE_CHARS
+    full = "\n".join([*heading, *lines, *links])
+    if len(full) <= limit:
+        return full
+
+    parts = heading.copy()
+    size = sum(len(part) for part in parts) + len(parts) - 1
+    omitted = len(links)
+    # On overflow keep the section counts, without the potentially unbounded title lists.
+    for line in lines:
+        summary = line.partition(" — ")[0]
+        if size + 1 + len(summary) + len(f"\n외 {omitted}건") <= limit:
+            parts.append(summary)
+            size += 1 + len(summary)
+    for link in links:
+        footer = f"\n외 {omitted - 1}건" if omitted > 1 else ""
+        if size + 1 + len(link) + len(footer) <= limit:
+            parts.append(link)
+            size += 1 + len(link)
+            omitted -= 1
+    if omitted:
+        parts.append(f"외 {omitted}건")
+    return "\n".join(parts)
 
 
 def _read_file(path: Path, *, private: bool = False) -> bytes:
@@ -79,12 +116,10 @@ def _read_file(path: Path, *, private: bool = False) -> bytes:
 class HostNotify:
     def __init__(self, owner):
         self.owner = owner
-        self.repo = owner.config.root.parents[1]
-        self.runtime = self.repo / "Runtimes/Notify-runtime"
+        self.runtime = owner.config.root.parents[1] / "Runtimes/Notify-runtime"
 
     def binding(self) -> tuple[dict | None, str | None]:
-        """Read current owner route and match the exact Host credential revision, without
-        parsing, retaining or forwarding credentials. Only Host uses the token itself."""
+        """Check Host readiness and pin the owner-declared bot revision, not credential bytes."""
         owner = self.owner
         if owner.setting("C8", "notifier_command") or owner.setting("C8", "discord_channel"):
             return None, "legacy_config"
@@ -104,24 +139,33 @@ class HostNotify:
                     or type(route.get("generation")) is not int or route["generation"] < 1
                     or not isinstance(route.get("channel"), str)
                     or not host_notify.CHANNEL_ID_RE.fullmatch(route["channel"])
-                    or not isinstance(route.get("credential_sha256"), str)
-                    or not re.fullmatch(r"[0-9a-f]{64}", route["credential_sha256"])):
+                    or not isinstance(route.get("bot_revision"), str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", route["bot_revision"])):
                 raise ValueError("invalid private notice route")
         except (OSError, TypeError, ValueError, RuntimeError):
             return None, "route_unavailable"
         try:
-            script = _read_file(self.runtime / "notify.py")
-        except (OSError, ValueError):
+            script_path = self.runtime / "notify.py"
+            script = _read_file(script_path)
+            status = subprocess.run([sys.executable, "-I", "-B", str(script_path), "status"],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    timeout=STATUS_TIMEOUT, check=False, env={})
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             return None, "host_unavailable"
-        try:
-            credential = self.repo / f"States/System/Notify/bots/{OPERATION_ID}.json"
-            if sha256(_read_file(credential, private=True)) != route["credential_sha256"]:
-                raise ValueError("credential revision mismatch")
-        except (OSError, ValueError):
+        if status.returncode != 0:
+            return None, "host_unavailable"
+        # Current Host status reports configured Operations, not bot identity or revision.
+        if f"- {OPERATION_ID}".encode() not in status.stdout.splitlines():
             return None, "binding_unavailable"
+        try:
+            # Do not use route bytes that changed while the offline subprocess ran.
+            if _read_file(path, private=True) != raw:
+                return None, "route_unavailable"
+        except (OSError, ValueError):
+            return None, "route_unavailable"
         return {"operation": OPERATION_ID, "route": ROUTE, "audience": AUDIENCE, "destination": route["channel"],
                 "generation": route["generation"], "route_revision": sha256(raw),
-                "binding_revision": digest([OPERATION_ID, sha256(script), route["credential_sha256"]])}, None
+                "binding_revision": digest([OPERATION_ID, sha256(script), route["bot_revision"]])}, None
 
     def send(self, binding: dict, notice_id: str, text: bytes) -> dict:
         argv = host_notify.notice_argv(self.runtime, binding["operation"], binding["destination"], notice_id)

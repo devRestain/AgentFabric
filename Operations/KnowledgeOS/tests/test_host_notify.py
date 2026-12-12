@@ -1,17 +1,21 @@
 """Host Notify boundary acceptance. The materialized CLI fixture never uses a network."""
 
 import json
+import shutil
 import subprocess
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from conftest import conforming_note
 from operationkit.canonical import sha256
+from operationkit.notify import MAX_MESSAGE_CHARS
 from test_c8_notify import eventually
 from test_c12_daily import MORNING, TODAY, _daily
 
 from knowledgeos import owner as owner_module, temporal_runtime
+from knowledgeos.capabilities.c8_notify import obsidian_link
 from knowledgeos.notice import HostNotify
 from knowledgeos.owner import Owner
 from knowledgeos.store import Store
@@ -22,13 +26,11 @@ def host(tmp_path, monkeypatch):
     repo = tmp_path / "host"
     runtime = repo / "Runtimes/Notify-runtime"
     runtime.mkdir(parents=True)
-    credential = repo / "States/System/Notify/bots/knowledgeos.json"
-    credential.parent.mkdir(parents=True)
-    credential.write_text('{"token":"fixture-only"}')
-    credential.chmod(0o600)
+    status_file = runtime / "configured-operation"
+    status_file.write_text("knowledgeos")
     route_file = tmp_path / "route.json"
     route = dict(route="owner-notices", audience="private-owner", operation="knowledgeos",
-                 channel="123456789", generation=1, credential_sha256=sha256(credential.read_bytes()))
+                 channel="123456789", generation=1, bot_revision="bot-v1")
 
     def write_route(**changes):
         route_file.write_text(json.dumps({**route, **changes}))
@@ -48,6 +50,10 @@ def host(tmp_path, monkeypatch):
 import sys
 from pathlib import Path
 root = Path(__file__).parent
+if sys.argv[1:] == ["status"]:
+    print("Configured operations:")
+    print(f"- {(root / 'configured-operation').read_text()}")
+    raise SystemExit(0)
 with (root / "calls.jsonl").open("a") as calls:
     calls.write(json.dumps({"argv": sys.argv[1:], "body": sys.stdin.read()}) + "\\n")
 code, stdout = json.loads((root / "response.json").read_text())
@@ -59,10 +65,10 @@ raise SystemExit(code)
 
     def isolated(self, owner):
         original(self, owner)
-        self.repo, self.runtime = repo, runtime
+        self.runtime = runtime
 
     monkeypatch.setattr(HostNotify, "__init__", isolated)
-    return SimpleNamespace(credential=credential, route_file=route_file, script=script,
+    return SimpleNamespace(status_file=status_file, route_file=route_file, script=script,
                            write_route=write_route, response=response,
                            settings={"C8": {"notify_route_file": str(route_file)}},
                            calls=lambda: [json.loads(row) for row in capture.read_text().splitlines()]
@@ -128,7 +134,7 @@ def test_NTF_3_host_classifies_one_receipt(host, vault, clock, make_kos, code, b
     assert sent["argv"] == ["send", "--operation", "knowledgeos", "--channel", "123456789", "--idempotency-key", notice_id]
     retained = kos.owner.store.get("notices", notice_id)
     assert retained["payload_digest"] == sha256(sent["body"].encode())
-    assert "Review fixture" in sent["body"] and "fixture-only" not in json.dumps(retained)
+    assert "Review fixture" in sent["body"] and "bot-v1" not in json.dumps(retained)
     assert retained["binding"].keys() == {"operation", "route", "audience", "destination", "generation",
                                          "binding_revision", "route_revision"}
     export = retained["export"]
@@ -138,12 +144,66 @@ def test_NTF_3_host_classifies_one_receipt(host, vault, clock, make_kos, code, b
         [notice_id] if expected == "unknown" else [])
 
 
+@pytest.mark.parametrize("count", [8, 12])
+def test_NTF_9_korean_proposal_digest_keeps_console_and_whole_links(host, vault, make_kos, count):
+    paths = [f"01_AI_Review/Proposals/다음분기운영계획검토제안서 {i:02}.md" for i in range(count)]
+    for path in paths:
+        vault.write(path, conforming_note("proposal", "open"))
+    kos = make_kos(settings=host.settings)
+    result = kos.run("digest.run", {}, actor="schedule/digest")
+    assert result["status"] == "completed" and result["outcome"]["counts"]["proposals"] == count
+    [sent] = host.calls()
+    body = sent["body"]
+    first, *lines = body.splitlines()
+    assert first == kos.owner.config.endpoint + "/#attention"
+    expected = {obsidian_link(kos.owner, path) for path in paths}
+    listed = [line for line in lines if line.startswith("obsidian:")]
+    assert len(body) <= MAX_MESSAGE_CHARS and "[truncated]" not in body
+    assert listed and len(set(listed)) == len(listed) and set(listed) <= expected
+    if count == 12:
+        assert len(listed) < count
+        assert lines[-1] == f"외 {count - len(listed)}건"
+        assert f"검토할 제안: {count}" in lines
+    else:
+        assert set(listed) == expected and not any(line.startswith("외 ") for line in lines)
+        assert any("다음분기운영계획검토제안서" in line for line in lines)
+
+
+def test_NTF_8_default_host_path_reads_real_offline_status(core_checkout, tmp_path, make_kos):
+    repo = core_checkout.parents[1]
+    runtime = repo / "Runtimes/Notify-runtime"
+    bots = repo / "States/System/Notify/bots"
+    runtime.mkdir(parents=True)
+    bots.mkdir(parents=True, mode=0o700)
+    source = Path(__file__).resolve().parents[3] / "Host/notify/notify.py"
+    shutil.copyfile(source, runtime / "notify.py")
+    marker = json.dumps({"owner": "AgentFabric Host provisioning", "root": str(repo), "component": "notify"})
+    for folder in (runtime, bots.parent):
+        (folder / ".host-provision.json").write_text(marker)
+    route = tmp_path / "route.json"
+    route.write_text(json.dumps({"route": "owner-notices", "audience": "private-owner", "operation": "knowledgeos",
+                                 "channel": "123456789", "generation": 1, "bot_revision": "bot-v1"}))
+    route.chmod(0o600)
+    kos = make_kos(root=core_checkout, settings={"C8": {"notify_route_file": str(route)}})
+
+    def readiness():
+        return kos.get("/api/health")[1]["dependencies"]["notifier"]
+
+    assert readiness() == "binding_unavailable"
+    credential = bots / "knowledgeos.json"
+    credential.write_text('{"token":"fixture-only"}')
+    credential.chmod(0o600)
+    assert readiness() == "configured"
+    credential.chmod(0o644)
+    assert readiness() == "binding_unavailable"
+
+
 @pytest.mark.parametrize(("problem", "expected"), [
     ("no setting", "unconfigured"), ("old channel", "legacy_config"),
     ("missing route", "route_unavailable"), ("wrong operation", "route_unavailable"),
     ("bad channel", "route_unavailable"), ("audience", "route_unavailable"),
-    ("missing host", "host_unavailable"), ("missing credential", "binding_unavailable"),
-    ("wrong credential", "binding_unavailable"), ("non-private credential", "binding_unavailable"),
+    ("missing host", "host_unavailable"), ("missing bot", "binding_unavailable"),
+    ("wrong revision format", "route_unavailable"), ("missing revision", "route_unavailable"),
 ])
 def test_NTF_8_missing_or_wrong_route_or_binding_never_spawns(host, vault, clock, make_kos, problem, expected):
     settings = host.settings
@@ -161,12 +221,12 @@ def test_NTF_8_missing_or_wrong_route_or_binding_never_spawns(host, vault, clock
         host.write_route(audience="public")
     elif problem == "missing host":
         host.script.unlink()
-    elif problem == "missing credential":
-        host.credential.unlink()
-    elif problem == "wrong credential":
-        host.credential.write_text('{"token":"some-other-bot"}')
+    elif problem == "missing bot":
+        host.status_file.write_text("productforge")
+    elif problem == "wrong revision format":
+        host.write_route(bot_revision="not a revision")
     else:
-        host.credential.chmod(0o644)
+        host.write_route(bot_revision=None)
     kos = make_kos(settings=settings)
     trigger(kos, vault, *prepare(vault, clock, "digest"), "digest")
     notice = notice_for(kos, "digest")
@@ -189,8 +249,7 @@ def test_NTF_8_each_producer_fences_stale_bytes_after_intent(host, vault, clock,
             if change == "channel":
                 host.write_route(channel="9876", generation=2)
             elif change == "bot":
-                host.credential.write_text('{"token":"changed"}')
-                host.write_route(credential_sha256=sha256(host.credential.read_bytes()), generation=2)
+                host.write_route(bot_revision="bot-v2")
             elif change == "policy":
                 vault.write(path, content.replace("ai_policy: approve", "ai_policy: deny"))
             else:
@@ -208,7 +267,24 @@ def test_NTF_8_each_producer_fences_stale_bytes_after_intent(host, vault, clock,
     assert kos.owner.store.get("notices", notice["notice_id"])["binding"]["generation"] == 1
 
 
-def test_NTF_8_output_source_revoked_before_recording_is_not_recorded(host, vault, clock, make_kos, monkeypatch):
+def test_NTF_8_route_changed_during_offline_status_is_fenced(host, vault, clock, make_kos, monkeypatch):
+    kos = make_kos(settings=host.settings)
+    original = subprocess.run
+
+    def run(argv, **kwargs):
+        result = original(argv, **kwargs)
+        if (str(host.script) in argv and argv[-1] == "status"
+                and any(n["delivery"] == "delivering" for n in kos.owner.store.list("notices"))):
+            host.write_route(channel="9876", generation=2)
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    trigger(kos, vault, *prepare(vault, clock, "digest"), "digest")
+    assert host.calls() == []
+    assert notice_for(kos, "digest")["receipt"]["reason"] == "binding_changed"
+
+
+def test_NTF_8_output_source_revoked_before_recording_is_not_recorded(host, vault, make_kos, monkeypatch, caplog):
     path = "40_Knowledge/Ideas/Source.md"
     note = conforming_note("idea", "seed")
     vault.write(path, note)
@@ -228,7 +304,29 @@ def test_NTF_8_output_source_revoked_before_recording_is_not_recorded(host, vaul
     result = kos.run("digest.run", {}, actor="schedule/digest")
     assert result["status"] == "completed" and called == ["digest"]
     assert result["outcome"]["counts"] == {} and result["outcome"]["notice_id"] is None
+    assert result["outcome"]["notice_reason"] == "export_changed"
+    assert "notice dropped before intent: kind=digest reason=export_changed" in caplog.messages
     assert kos.owner.store.list("notices") == [] and host.calls() == []
+
+
+def test_NTF_8_expired_daily_is_dropped_before_checking_vault_evidence(host, vault, clock, make_kos, monkeypatch, caplog):
+    original = Owner.post_notice
+
+    def post(owner, kind, *args, **kwargs):
+        clock.advance(minutes=2)
+        return original(owner, kind, *args, **kwargs)
+
+    def check(*args):
+        pytest.fail("expired send rechecked Vault evidence")
+
+    monkeypatch.setattr(Owner, "post_notice", post)
+    monkeypatch.setattr(owner_module, "export_current", check)
+    kos = make_kos(settings=host.settings)
+    result = trigger(kos, vault, *prepare(vault, clock, "daily"), "daily")
+    assert result["outcome"]["notice_id"] is None and result["outcome"]["notice_reason"] == "export_expired"
+    assert "notice dropped before intent: kind=daily reason=export_expired" in caplog.messages
+    assert "Review fixture" not in caplog.text
+    assert kos.get("/api/notices")[1] == [] and host.calls() == []
 
 
 def test_NTF_7_work_dispatch_cannot_outlive_final_export_check(host, vault, clock, make_kos, monkeypatch):
@@ -258,21 +356,29 @@ def test_NTF_7_work_dispatch_cannot_outlive_final_export_check(host, vault, cloc
 
 
 @pytest.mark.parametrize("change", ["policy", "expiry", "generation"])
-def test_NTF_8_notice_read_rechecks_delivered_content_without_sending(host, vault, clock, make_kos, change):
+def test_NTF_8_notice_read_rechecks_delivered_content_without_sending(host, vault, clock, make_kos, monkeypatch, change):
     kos = make_kos(settings=host.settings)
     path, content = prepare(vault, clock, "digest")
     trigger(kos, vault, path, content, "digest")
     original = notice_for(kos, "digest")
     assert "Review fixture" in json.dumps(original) and original["delivery"] == "delivered"
+    clock.advance(minutes=2)
+    assert notice_for(kos, "digest") == original
     if change == "policy":
         vault.write(path, content.replace("ai_policy: approve", "ai_policy: deny"))
     elif change == "generation":
         host.write_route(generation=2)
-    else:
-        clock.advance(minutes=2)
+
+        def check(*args):
+            pytest.fail("a mismatched binding rechecked Vault evidence")
+
+        monkeypatch.setattr(owner_module, "export_current", check)
     view = notice_for(kos, "digest")
     assert view["receipt"] == original["receipt"]
-    assert not {"title", "lines", "links", "counts"} & view.keys()
+    if change == "expiry":
+        assert view == original
+    else:
+        assert not {"title", "lines", "links", "counts"} & view.keys()
     assert len(host.calls()) == 1
 
 
@@ -316,7 +422,7 @@ def test_NTF_3_timeout_is_unknown_even_without_a_receipt(host, vault, clock, mak
     attempts = []
 
     def run(argv, **kwargs):
-        if str(host.script) not in argv:
+        if str(host.script) not in argv or argv[-1] == "status":
             return original(argv, **kwargs)
         attempts.append(argv[-1])
         raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
