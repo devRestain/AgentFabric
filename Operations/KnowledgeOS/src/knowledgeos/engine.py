@@ -8,6 +8,7 @@ import re
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ EVAL_ROLE = "eval_officer"
 EVAL_FIELDS = {"instruction", "instructions", "input", "inputs", "route", "model_route", "prompt", "criteria", "position"}
 TEXT_LIMIT = 600
 LIST_LIMIT = 50
+_ROLE_PHASE: ContextVar[dict[str, Any] | None] = ContextVar("role_phase", default=None)
 
 
 def bounded(value: Any) -> Any:
@@ -519,7 +521,11 @@ class Engine:
                 try:
                     if operation not in ("begin", "settle", "recover", "action", "recover_action"):
                         self._check_cancel(work_id)
-                    result = self._dispatch(payload)
+                    role_phase = _ROLE_PHASE.set(intent)
+                    try:
+                        result = self._dispatch(payload)
+                    finally:
+                        _ROLE_PHASE.reset(role_phase)
                 except DispatchFenced:
                     raise
                 except Exception as error:  # noqa: BLE001 - Registry boundary; retain failure receipts.
@@ -616,7 +622,8 @@ class Engine:
         if operation == "recover":
             phases = work["runtime"]["phases"]
             unfinished = [p for p in phases.values()
-                          if p["state"] == "intent" and p["operation"] not in ("recover", "settle", "recover_action")]
+                          if (p["state"] == "intent" and p["operation"] not in ("recover", "settle", "recover_action"))
+                          or (p["state"] == "fenced" and p.get("role_prompt_possible"))]
             commit = phases.get(f"commit.{segment}", {})
             committed = commit.get("result", {}).get("done") if commit.get("state") == "completed" else None
             if committed:
@@ -936,7 +943,26 @@ class Engine:
                 raise RoleUnavailable("no role runner is configured")
             binding = roles.binding(self.owner.catalog, role, work_id, step_id, submission)
             invocation = dict(runner.identity(binding))
-            session = RoleSession(binding, tools(binding), validate, context={"invocation": invocation})
+            def role_window() -> None:
+                self._check_cancel(work_id)
+                self._assert_generation(work_id)
+                self.runtime.assert_activity_window()
+
+            def role_fence() -> None:
+                role_window()
+                self.assert_current(work_id)
+                self._check_cancel(work_id)
+
+            def role_prompt() -> None:
+                # The durable generic intent already covers process loss before a receipt. When
+                # closing it as fenced, preserve whether pi may have accepted a prompt.
+                if (phase := _ROLE_PHASE.get()) is not None:
+                    phase["role_prompt_possible"] = True
+
+            session = RoleSession(binding, tools(binding), validate, context={
+                "invocation": invocation, "role_window": role_window, "role_fence": role_fence,
+                "role_prompt": role_prompt,
+            })
             roles.run_session(runner, session)
             self.assert_current(work_id)
         except RoleOutcomeUnknown as error:

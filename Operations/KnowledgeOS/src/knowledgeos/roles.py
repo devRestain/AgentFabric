@@ -8,17 +8,14 @@ submission that claims authority the role does not have (``AuthorityViolation``)
 rejected at once, without a corrective turn.
 
 ``ScriptedRunner`` drives sessions from per-role Python callables in tests.
-``HermesRunner`` exposes the same bound tools over a per-session MCP transport.
+The pi runner exposes the same bound tools over per-invocation MCP.
 """
 
 from __future__ import annotations
 
-import secrets
-import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Protocol
 
 from .catalog import Catalog
@@ -51,6 +48,7 @@ class RoleBinding:
     model_route: str | None
     tools: tuple[str, ...]
     submission_tool: str | None
+    reasoning_effort: str | None = None
 
 
 def binding(
@@ -74,6 +72,7 @@ def binding(
         model_route=declared.get("model_route"),
         tools=tuple(declared.get("tools", ())),
         submission_tool=submission,
+        reasoning_effort=declared.get("reasoning_effort"),
     )
 
 
@@ -152,7 +151,7 @@ class RoleRunner(Protocol):
     def invoke(self, session: RoleSession) -> None: ...
 
     def identity(self, binding: RoleBinding) -> dict[str, Any]:
-        """Profile name, model route and skill-set digest, taken once at session start."""
+        """Safe role and runner pins, taken once at session start."""
         ...
 
 
@@ -247,148 +246,3 @@ def tool_manifest(session: RoleSession) -> list[dict[str, Any]]:
                             "additionalProperties": False},
         })
     return result
-
-
-class HermesRunner:
-    """One Hermes ACP process per role step, including its single corrective turn.
-
-    The token table belongs to this Owner's runner; no token, Work identifier or scope
-    supplied by a model can change its binding. Tokens expire at the step boundary.
-    """
-
-    def __init__(self, host, runtime: Path, owner_url: str = ""):
-        self.host = host
-        self.runtime = Path(runtime)
-        self.owner_url = owner_url
-        self._guard = threading.Lock()
-        self._sessions: dict[str, RoleSession] = {}
-        self._live: dict[int, tuple[Any, str, str, Path]] = {}
-
-    def identity(self, binding: RoleBinding) -> dict[str, Any]:
-        from .hermes import skill_digest
-
-        home = self.host.profile_dir(binding.profile)
-        if not home.is_dir():
-            raise RoleUnavailable(f"profile {binding.profile} is not installed")
-        return {"profile": binding.profile, "model_route": binding.model_route,
-                "skill_digest": skill_digest(home / "skills")}
-
-    def profile_state(self, profile: str) -> dict[str, Any]:
-        from .hermes import profile_state
-
-        return profile_state(self.host, profile)
-
-    def session_for(self, token: str) -> RoleSession | None:
-        with self._guard:
-            return self._sessions.get(token)
-
-    @staticmethod
-    def _client_request(method: str, params: dict[str, Any]) -> dict[str, Any]:
-        # No filesystem/terminal capabilities are advertised. Permission is only granted
-        # for our session-local MCP server, never for a built-in or another integration.
-        if method != "session/request_permission":
-            raise LookupError(method)
-        call = params.get("toolCall", {})
-        title = str(call.get("title", "")).lower()
-        if "kos" in title:
-            for option in params.get("options", []):
-                if option.get("kind") == "allow_once":
-                    return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
-        return {"outcome": {"outcome": "cancelled"}}
-
-    def _open(self, session: RoleSession) -> tuple[Any, str, str, Path]:
-        from .hermes import AcpClient, AcpError, AcpLost
-
-        if not self.owner_url:
-            raise RoleUnavailable("Owner ExOps URL is not bound")
-        token = secrets.token_urlsafe(32)
-        workdir = self.runtime / "hermes" / "works" / session.binding.work_id
-        workdir.mkdir(parents=True, exist_ok=True)
-        cwd = Path(tempfile.mkdtemp(prefix=session.binding.step_id + "-", dir=workdir))
-        with self._guard:
-            self._sessions[token] = session
-        client = None
-        try:
-            client = AcpClient(self.host.argv("acp", profile=session.binding.profile),
-                               cwd=cwd, env=self.host.env(), on_request=self._client_request)
-            client.request("initialize", {"protocolVersion": 1, "clientInfo": {"name": "knowledgeos", "version": "1"},
-                                         "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
-                                                                "terminal": False}}, self.host.setup_timeout)
-            env = [{"name": "KOS_OWNER_URL", "value": self.owner_url},
-                   {"name": "KOS_BINDING", "value": token}]
-            if self.host.pythonpath:
-                env.append({"name": "PYTHONPATH", "value": self.host.pythonpath})
-            opened = client.request("session/new", {
-                "cwd": str(cwd),
-                "mcpServers": [{"name": "kos", "command": self.host.python,
-                                "args": ["-m", "knowledgeos.mcp_shim"], "env": env}],
-            }, self.host.setup_timeout)
-            session_id = opened.get("sessionId")
-            if not isinstance(session_id, str) or not session_id:
-                raise RoleUnavailable("Hermes session/new returned no sessionId")
-            return client, session_id, token, cwd
-        except (OSError, AcpError, AcpLost, RoleUnavailable) as error:
-            with self._guard:
-                self._sessions.pop(token, None)
-            if client is not None:
-                client.kill()
-            self._remove_cwd(cwd)
-            raise RoleUnavailable(f"{session.binding.profile}: {error}") from error
-
-    @staticmethod
-    def _remove_cwd(cwd: Path) -> None:
-        # Never delete files left by Hermes: the directory was empty at admission.
-        try:
-            cwd.rmdir()
-            cwd.parent.rmdir()
-        except OSError:
-            pass
-
-    def _close(self, live: tuple[Any, str, str, Path], *, kill: bool = False) -> None:
-        client, _, token, cwd = live
-        with self._guard:
-            self._sessions.pop(token, None)
-        if kill:
-            client.kill()
-        else:
-            client.close()
-        self._remove_cwd(cwd)
-
-    def invoke(self, session: RoleSession) -> None:
-        from .hermes import AcpError, AcpLost
-
-        with self._guard:
-            live = self._live.pop(id(session), None)
-        live = live or self._open(session)
-        client, session_id, _, _ = live
-        keep = False
-        try:
-            instruction = (
-                f"Perform your bound {session.role} step. Read your context/view tool and feedback first. "
-                f"Use only the tools offered by this session. Submit through {session.binding.submission_tool}; "
-                "final response text is not a submission. Your installed SOUL and COMMON rules apply."
-            )
-            if session.corrective:
-                instruction = "Correct the rejected submission in this same bound step. Diagnostics:\n" + "\n".join(session.corrective)
-            try:
-                result = client.request("session/prompt", {"sessionId": session_id,
-                                        "prompt": [{"type": "text", "text": instruction}]}, self.host.turn_timeout)
-            except AcpError as error:
-                if error.unknown:
-                    raise RoleOutcomeUnknown(str(error)) from error
-                raise RoleUnavailable(str(error)) from error
-            except AcpLost as error:
-                client.notify("session/cancel", {"sessionId": session_id})
-                raise RoleOutcomeUnknown(f"{error}; prompt not re-sent") from error
-            stop = result.get("stopReason", result.get("stop_reason"))
-            if stop != "end_turn":
-                raise RoleUnavailable(f"{session.binding.profile} stopped with {stop!r}, not end_turn")
-            if client.returncode not in (None, 0):
-                raise RoleUnavailable(f"{session.binding.profile} exited {client.returncode}")
-            keep = not session.accepted and not session.failed and not session.corrective
-        finally:
-            if keep:
-                with self._guard:
-                    self._live[id(session)] = live
-            else:
-                self._close(live, kill=not keep and not session.accepted)

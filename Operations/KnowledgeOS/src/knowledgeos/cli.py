@@ -102,9 +102,8 @@ def _value(value: Any) -> str:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     from .exops import create_server
-    from .hermes import host_from_config
     from .owner import Owner
-    from .roles import HermesRunner
+    from .pi_roles import from_config
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     config = load(args.config)
@@ -114,8 +113,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
         start_host_temporal(config)
         before_work = host_clock_sync(config)
-    host = host_from_config(config)
-    runner = HermesRunner(host, config.runtime, config.endpoint) if host else None
+    runner = from_config(config)
     owner = Owner(config, runner=runner, before_work=before_work)
     try:
         exops = create_server(owner).start()
@@ -228,32 +226,18 @@ def cmd_reconcile(args: argparse.Namespace, client: Client) -> int:
 
 
 def cmd_install(args: argparse.Namespace) -> int:
-    from .hermes import host_from_config, install_profiles
+    from . import service
 
     if not args.config:
-        raise CliError("installation requires --config (Runtime, control root and settings.hermes)")
+        raise CliError("installation requires --config")
     config = load(args.config)
-    if args.target != "service" and (args.plist or args.label):
-        raise CliError("--plist and --label apply only to `install service`")
-    if args.target == "service":
-        from . import service
-
-        try:
-            report = service.install(
-                config, Path(args.config).expanduser().resolve(), label=args.label or service.LABEL,
-                plist=Path(args.plist) if args.plist else None, dry_run=args.dry_run,
-            )
-        except (service.ServiceError, OSError) as error:
-            raise CliError(f"cannot install the Owner service: {error}") from error
-        _print_json(report)
-        return 0 if report["ok"] else 1
-    host = host_from_config(config)
-    if host is None:
-        raise CliError("installation requires settings.hermes.binary")
     try:
-        report = install_profiles(config, host, dry_run=args.dry_run)
-    except OSError as error:
-        raise CliError(f"cannot generate distribution: {error}") from error
+        report = service.install(
+            config, Path(args.config).expanduser().resolve(), label=args.label or service.LABEL,
+            plist=Path(args.plist) if args.plist else None, dry_run=args.dry_run,
+        )
+    except (service.ServiceError, OSError) as error:
+        raise CliError(f"cannot install the Owner service: {error}") from error
     _print_json(report)
     return 0 if report["ok"] else 1
 
@@ -303,13 +287,10 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--yes", action="store_true", help="confirm this observation (never reruns the effect)")
     reconcile.set_defaults(handler=cmd_reconcile)
     install = sub.add_parser(
-        "install", parents=[common], help="install Hermes profiles or the Owner LaunchAgent from source"
+        "install", parents=[common], help="install the Owner LaunchAgent from source"
     )
-    install.add_argument("target", choices=["profiles", "service"])
-    install.add_argument(
-        "--dry-run", action="store_true",
-        help="profiles: generate only under Runtime, do not invoke Hermes; service: print plist and argv, write nothing",
-    )
+    install.add_argument("target", choices=["service"])
+    install.add_argument("--dry-run", action="store_true", help="print plist and argv, write nothing")
     install.add_argument("--label", help="service: launchd label (default com.agentfabric.knowledgeos.owner)")
     install.add_argument("--plist", help="service: plist path (default ~/Library/LaunchAgents/<label>.plist)")
     install.set_defaults(handler=cmd_install)
