@@ -1,8 +1,8 @@
 # OperationKit Contract
 
-- OperationKit is the shared Python 3.12+ standard-library-only implementation library of the AgentFabric monorepo (`OperationKit/`), consumed by Operations (path dependency `../../OperationKit`) and `Sites/`. Keep it independent of Operations, State, runtime installations, and container images; OperationKit never imports Operations, `Core/` code or third-party packages. It may read an Operation's adopted Core files only through paths the caller passes (`core`), and it encodes Core `work` rules only as pure functions over record data (`work`).
+- OperationKit is the shared Python 3.12+ implementation library of the AgentFabric monorepo (`OperationKit/`), consumed by Operations (path dependency `../../OperationKit`) and `Sites/`. Keep it independent of Operations, State, runtime installations, and container images; never import Operations or `Core/` code. Read adopted Core files only through paths the caller passes (`core`); encode Core `work` rules as pure logic over record data (`work`).
 - Keep OperationKit static: ship pure Python helpers under `src/operationkit` and packaged static assets with no daemons, state stores, lockfiles, Docker image lifecycle, or host dev dependencies.
-- Keep both runtime and test imports strictly Python 3.12+ standard-library-only.
+- Keep runtime and test imports standard-library-only, except `operationkit.graphrun` and `tests/graphrun/` may import Temporal and LangGraph in a consumer's pinned environment. No other library module imports `graphrun`; do not add packaging dependencies or extras.
 - Keep Owner admission, authorization grants, effect execution, credentials, profile persistence, and sessions in the owning Operation.
 - `usage` may query provider usage with caller-supplied credentials or read an explicitly supplied pi auth file. The owning Operation obtains credentials, manages refresh and records State. `limits` only parses observations and decides allow, reroute, wait or unknown.
 - `models` ranks registry-approved candidates using already-thresholded traits. Only `allow` permits use; the guide never grants authority. Its only I/O is reading an explicit guide path.
@@ -11,7 +11,7 @@
 - Use a local HTTP listener behind privately configured Tailscale Serve. Do not activate Serve/Funnel or add login accounts or token infrastructure.
 - Keep exact Host/Origin and JSON mutation checks for private Owner APIs; static educational assets do not require Origin checks.
 - Preserve canonical JSON bytes and uncertain InterOps outcomes. Never retry requests or reinterpret transport success as owner admission.
-- OperationKit tests run with `unittest` and never require Docker, `pytest`, or external packages.
+- OperationKit tests use `unittest`, never Docker or `pytest`. Only the separate `test-graphrun` suite requires the consumer's pinned packages.
 - Keep `README.md` Korean and this `AGENTS.md` concise English; follow the root `AGENTS.md` Git workflow.
 
 ## Skills
