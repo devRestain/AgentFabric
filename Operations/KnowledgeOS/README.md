@@ -156,7 +156,7 @@ docker run --rm --platform linux/arm64 --network "$HOST_TEMPORAL_NETWORK" \
 
 `ai_policy`는 `approve`(기본)와 `deny` 두 값입니다. 빠졌거나 비면 `approve`, 퇴역값을 포함한 알 수 없는 값은 `deny`입니다. `approve`만 모든 자동화·모델·예약 작업에 쓰며, 보고서가 아닌 허용 노트만 승인된 수신자에게 Gateway로 내보냅니다. `sensitivity: confidential`은 이 허용 여부를 바꾸지 않습니다. 정책 결정은 사용자만 하며, KnowledgeOS는 C2 규칙 6의 빠진 값 기본 `approve`와 새로 생성하는 노트의 기본·상속 정책만 씁니다.
 
-모델 경로와 추론 수준은 `config/roles.json`에서 관리합니다. 역할 호출마다 pi 1.8.0이 새 세션을 열고, 해당 작업에 허용된 Owner 도구만 씁니다. 소유자 pi 로그인과 `Runtimes/knowledgeos/harness/pi/` 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#4-pi-login-and-agent-directory)을 따릅니다. 역할은 스킬·기억을 자동 갱신하지 않으며, Owner가 기록한 피드백과 LemnosIsland용 Experience는 그대로 유지합니다.
+모델 경로와 추론 수준은 `config/roles.json`에서 관리합니다. 역할 호출마다 pi 1.10.0이 새 세션을 열고, 해당 작업에 허용된 Owner 도구만 씁니다. 소유자 pi 로그인과 `Runtimes/knowledgeos/harness/pi/` 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#4-pi-login-and-agent-directory)을 따릅니다. 역할은 스킬·기억을 자동 갱신하지 않으며, Owner가 기록한 피드백과 LemnosIsland용 Experience는 그대로 유지합니다.
 
 Work의 모델 호출은 정정 턴까지 Temporal Activity 하나에 들어갑니다. 기본 Activity 시간은 120초이며, 실제 호스트 `owner.json`은 600초로 설정합니다. 모델은 정리와 결과 기록에 필요한 시간을 남기고 멈춥니다. Work 시작 전 자유 요청을 해석하는 Director는 별도 제한을 사용합니다. 설정은 [운영 스킬](.agents/skills/knowledgeos-owner/SKILL.md#2-ownerjson)을 참고하세요.
 
@@ -214,4 +214,4 @@ knowledgeos install service --config owner.json             # ~/Library/LaunchAg
 
 실행 의존성은 `pyproject.toml`과 `uv.lock`에 고정합니다: Temporal SDK 1.37.0, Temporal LangGraph 1.0.0, LangGraph 1.2.24, langchain-core 1.8.5. 기존 재생·호환성 테스트가 검증 범위의 전부이며, 운영에서 이전 SDK가 남긴 Workflow·Action History 재생이나 전환 안전성은 보장하지 않습니다. 이전 runtime binding을 우회하지 않습니다.
 
-테스트는 실제 Temporal 개발 서버와 LangGraph, 스크립트 모델 역할, 가짜 pi RPC·Host Notify 발송·`launchctl`과 조작 가능한 시계를 사용합니다. 별도 `real_pi` 테스트는 실제 pi 1.8.0의 도구 노출을 루프백 대역 제공자로 검사합니다. Host Notify의 `status`도 임시 디렉터리에서 오프라인 검증합니다. 실제 모델 호출, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, LemnosIsland 연동 및 Obsidian GUI는 별도 검증이 필요합니다.
+테스트는 실제 Temporal 개발 서버와 LangGraph, 스크립트 모델 역할, 가짜 pi RPC·Host Notify 발송·`launchctl`과 조작 가능한 시계를 사용합니다. 별도 `real_pi` 테스트는 실제 pi 1.10.0의 도구 노출을 루프백 대역 제공자로 검사합니다. Host Notify의 `status`도 임시 디렉터리에서 오프라인 검증합니다. 실제 모델 호출, 예약 작업의 실제 시각 실행, launchd 등록과 Owner 시작·중지, Discord 전송, LemnosIsland 연동 및 Obsidian GUI는 별도 검증이 필요합니다.

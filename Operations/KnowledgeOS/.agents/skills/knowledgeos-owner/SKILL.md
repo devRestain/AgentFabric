@@ -87,7 +87,7 @@ default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
   "runtime": "/abs/Runtimes/knowledgeos-runtime",
   "settings": {
     "runtime": {"address": "127.0.0.1:7233", "namespace": "knowledgeos"},
-    "pi": {"node": "/abs/node", "cli": "/abs/pi-1.8.0/dist/bundle/cli.js", "director_timeout_seconds": 600}
+    "pi": {"node": "/abs/node", "cli": "/abs/pi-1.10.0/dist/bundle/cli.js", "director_timeout_seconds": 600}
   }
 }
 ```
@@ -95,7 +95,7 @@ default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
 | Setting | Meaning |
 |---|---|
 | `runtime.address`, `namespace` | Host Temporal frontend (default `127.0.0.1:7233`, `knowledgeos`); also `task_queue`, `connect_timeout_seconds` (10), `activity_timeout_seconds` (120; Work model invocations stop before this window closes to allow cleanup and settlement) |
-| `pi.node`, `pi.cli` | Absolute Node executable and pi 1.8.0 CLI entrypoint (not the managed shell launcher). Omit `settings.pi` for no model runner; model steps then fail visibly. |
+| `pi.node`, `pi.cli` | Absolute Node executable and pi 1.10.0 CLI entrypoint (not the managed shell launcher). Omit `settings.pi` for no model runner; model steps then fail visibly. |
 | `pi.director_timeout_seconds` | Positive wall-clock budget for the free-text Director outside Work (default 600), shared by both turns and used during graceful drain. |
 | `C3.semantic` | `ollama_url` (loopback only) and `model`; blank disables semantic search |
 | `C7` | `scheduler_enabled` (true), `startup_delay_minutes` (3), `tick_seconds` (30) |
@@ -170,7 +170,7 @@ with `pi --agent-dir "$HOME/.pi/agent" auth login openai-codex` if needed; do no
 log in or out through the shared link. Never print or copy credentials.
 
 ```sh
-"$PI_NODE" "$PI_CLI" --version   # the paths in settings.pi; must be 1.8.0
+"$PI_NODE" "$PI_CLI" --version   # the paths in settings.pi; must be 1.10.0
 PI_AGENT="$R/Runtimes/knowledgeos/harness/pi"
 install -d -m 700 "$PI_AGENT"
 ln -s "$HOME/.pi/agent/auth.json" "$PI_AGENT/auth.json"   # first install only, never overwrite

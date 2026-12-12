@@ -49,6 +49,8 @@ REFUSALS = {
 }
 REFRESH_BODY = json.dumps({"error": {"code": "refresh_token_expired", "message": "Your refresh token has expired."}})
 REFRESH_ERROR = "OAuth refresh failed for openai-codex: OpenAI Codex token refresh failed (401): " + REFRESH_BODY
+LOGGED_OUT_ERROR = ("No API key found for openai-codex.\n\n"
+                    "Use /login to log into a provider via OAuth or API key. See:\n")
 LIMIT_ERROR = "You have hit your ChatGPT usage limit. Try again in ~2 min."
 TRANSPORT_ERROR = "fetch failed: other side closed (UND_ERR_SOCKET)"
 
@@ -64,7 +66,7 @@ def fake_pi_main(errors):
     base = Path(__file__).parent
     mode = (base / "mode").read_text()
     if "--version" in sys.argv:
-        print("9.0.0" if mode == "version" else "1.8.0")
+        print("9.0.0" if mode == "version" else "1.10.0")
         return
 
     def log(event, **props):
@@ -109,8 +111,7 @@ def fake_pi_main(errors):
         if mode == "loss_before_ack":
             os._exit(0)
         if mode in ("reject", "logged_out"):
-            error = ("No API key found for openai-codex.\n\nUse /login to log into a provider via OAuth or API key."
-                     if mode == "logged_out" else "secret fixture")
+            error = errors.get(mode, "secret fixture")
             emit("response", id=request_id, command=kind, success=False, error=error)
             continue
         if mode == "misordered":
@@ -192,7 +193,8 @@ def runner_factory(tmp_path):
             (tmp_path / "mode").write_text(mode)
             cli = tmp_path / "fake_pi.py"
             errors = {mode: spec[2] for mode, spec in REFUSALS.items()}
-            errors.update(limit=LIMIT_ERROR, refresh=REFRESH_ERROR, ambiguous=TRANSPORT_ERROR)
+            errors.update(limit=LIMIT_ERROR, refresh=REFRESH_ERROR, ambiguous=TRANSPORT_ERROR,
+                          logged_out=LOGGED_OUT_ERROR + "  /pinned/pi/docs/providers.md\n  /pinned/pi/docs/models.md")
             cli.write_text(inspect.getsource(fake_pi_main) + f"\nfake_pi_main({errors!r})\n")
             node = Path(sys.executable)
         agent_dir = tmp_path / "agent"
@@ -292,7 +294,7 @@ def test_RUN_11_pi_loss_or_bad_event_remains_unknown_without_resending(mode, run
 
 
 @pytest.mark.parametrize(("mode", "message", "prompts"), [
-    ("version", "requires pi 1.8.0", 0), ("model", "expected idle", 0), ("thinking", "expected idle", 0),
+    ("version", "requires pi 1.10.0", 0), ("model", "expected idle", 0), ("thinking", "expected idle", 0),
     ("reject", "before acceptance", 1), ("logged_out", "before acceptance", 1), ("limit", "limit reached", 1),
     ("refresh", "credential unavailable", 1),
     *((mode, spec[3], 1) for mode, spec in REFUSALS.items() if spec[3]),
@@ -477,7 +479,7 @@ def test_SUR_4_role_tools_keep_exops_loopback_json_checks(runner_factory, role_s
         assert error.value.code == expected
     code, entries = client.call("GET", "/api/roles")
     assert code == 200 and len(entries) == 9
-    assert all(entry["readiness"] == "configured" and entry["pi_version"] == "1.8.0" for entry in entries)
+    assert all(entry["readiness"] == "configured" and entry["pi_version"] == "1.10.0" for entry in entries)
     assert "auth.json" not in str(entries) and "ledger" not in str(entries)
 
 
@@ -490,7 +492,7 @@ def real_pi_provider(runner_factory, role_server, tmp_path):
     cli = os.environ.get("KOS_TEST_PI_CLI")
     node = os.environ.get("KOS_TEST_PI_NODE")
     if not cli or not node:
-        pytest.skip("use make test-real-pi for the offline pi 1.8.0 integration")
+        pytest.skip("use make test-real-pi for the offline pi 1.10.0 integration")
     received = []
     replies = []
 
@@ -631,9 +633,18 @@ def test_RUN_11_pinned_pi_refusals_and_ambiguous_errors(real_pi_provider, mode, 
     else:
         replies.append(mode)
     if mode == "logged_out":
-        with pytest.raises(RoleUnavailable, match="before acceptance"):
+        response = pi_roles.Rpc.response
+
+        def observe_response(rpc, kind, call_id):
+            event = response(rpc, kind, call_id)
+            if kind == "prompt":
+                assert event["success"] is False and event["error"].startswith(LOGGED_OUT_ERROR)
+            return event
+
+        monkeypatch.setattr(pi_roles.Rpc, "response", observe_response)
+        with pytest.raises(RoleUnavailable, match="before acceptance") as error:
             run_session(runner, session)
-        assert received == [] and seen == []
+        assert LOGGED_OUT_ERROR not in str(error.value) and received == [] and seen == []
     elif mode in ("ambiguous", "server_error"):
         with pytest.raises(RoleOutcomeUnknown, match="not repeated"):
             run_session(runner, session)
@@ -676,8 +687,13 @@ def test_RUN_12_pinned_pi_declares_exact_owner_tools_and_does_not_retry_provider
         assert "_MUST_NOT_LOAD" not in json.dumps(body) and str(ROOT.parents[1]) not in json.dumps(body)
         prompt_fields = [body.get("instructions")] + [item for item in body["input"] if item.get("role") == "developer"]
         prompt = json.dumps(prompt_fields)
-        for filename in ("roles/COMMON.md", "roles/kos-classifier/SOUL.md"):
-            assert json.dumps((ROOT / filename).read_text().strip())[1:-1] in prompt
+        brief = "\n\n".join((ROOT / filename).read_text() for filename in (
+            "roles/COMMON.md", "roles/kos-classifier/SOUL.md"))
+        assert json.dumps(brief)[1:-1] in prompt
+        assert "<codemode>" not in prompt
+        assert "<model>" in prompt and "</model>" in prompt
+        model_section = prompt.split("<model>", 1)[1].split("</model>", 1)[0]
+        assert model in model_section and "provider: openai-codex" in model_section
         if model == "gpt-6.1-terra":
             assert bool(additional) is not wrong
             assert any(item.get("role") == "developer" and item.get("content") for item in body["input"])

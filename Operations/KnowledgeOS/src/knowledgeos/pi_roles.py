@@ -26,7 +26,7 @@ from .roles import RoleBinding, RoleOutcomeUnknown, RoleSession, RoleUnavailable
 from .runtime_clock import Cancelled, awake_clock
 
 log = logging.getLogger(__name__)
-PI_VERSION = "1.8.0"
+PI_VERSION = "1.10.0"
 PROVIDER = "openai-codex"
 DIRECTOR_TIMEOUT_SECONDS = 600
 # pi includes its absolute cwd in the prompt. Don't use checkout, HOME or ambient TMPDIR.
@@ -306,7 +306,7 @@ def provider_failure(message: dict[str, Any]) -> str | None:
     text = message.get("errorMessage")
     if not isinstance(text, str):
         return None
-    # pi 1.8.0 Codex SSE normally returns only error.message (or a friendly usage-limit
+    # pi 1.10.0 Codex SSE normally returns only error.message (or a friendly usage-limit
     # string), losing the HTTP status and code. Match definite refusals, not arbitrary errors.
     text = text[:4096].strip().lower()
     if re.match(r"(?:you have hit your chatgpt usage limit|rate limit (?:reached|exceeded)|"
