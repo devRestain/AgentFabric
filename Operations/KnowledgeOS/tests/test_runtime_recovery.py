@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
-from conftest import conforming_note, enhance_scripts, replay_work
+from conftest import conforming_note, enhance_scripts, manager_script, replay_work
 from test_c11_surfaces import wait_until
 from temporalio import activity
 from temporalio.api.enums.v1 import PendingActivityState
@@ -404,20 +404,61 @@ def test_recover_failed_commit_done_does_not_duplicate_unknown(make_kos, vault, 
     assert _work(kos, receipt)["runtime"]["phases"]["commit.0"]["state"] == "completed"
 
 
-def test_recover_completed_commit_preserves_review_only_unknown(make_kos, vault):
-    vault.write(CAPTURE, "A capture without frontmatter.\n")
+@pytest.mark.parametrize("late_error", [None, RuntimeError, RoleOutcomeUnknown])
+def test_recover_completed_commit_preserves_review_only_unknown(make_kos, vault, runner, late_error):
+    vault.write(IDEA, conforming_note("idea", "seed"))
+    graph = ("retriever", "synthesizer")
+    enhance_scripts(runner, graph=graph)
+    complete_manager = manager_script(graph=graph)
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def manager(session):
+        complete_manager(session)
+        if session.binding.submission_tool == "submit_team_review":
+            assert session.accepted
+            calls.append(session.binding.step_id)
+            entered.set()
+            assert release.wait(20), "test did not release TeamReview after recovery"
+            if late_error:
+                raise late_error("late review result")
+
+    runner.script("thinking_manager", manager)
     kos = make_kos()
-    receipt = kos.run("standardize.batch", {"path": CAPTURE, "apply": True})
-    work_id = receipt["work_id"]
-    # Durable crash fixture: the commit is complete but the advisory review lost its receipt.
-    kos.owner.update_work(work_id, lambda row: row["runtime"]["phases"].update({
-        "review.0": {"phase_id": "review.0", "operation": "review", "state": "intent"}}))
-    runtime = kos.owner.engine.runtime
-    result = kos.owner.engine.activity({**runtime.payload(work_id, None, None), "operation": "recover"})
-    assert result["status"] == "completed"
-    assert result["outcome"] == receipt["outcome"]
-    assert kos.owner.get_work(work_id)["team_review"]["status"] == "unknown"
+    engine = kos.owner.engine
+    try:
+        status, admitted = kos.submit("enhance", {"mode": "develop", "path": IDEA})
+        assert status == 202 and entered.wait(10), admitted
+        status, running = kos.get(f"/api/requests/{admitted['request_id']}")
+        assert status == 200
+        work_id = running["work_id"]
+        work = _work(kos, running)
+        committed = work["runtime"]["phases"]["commit.0"]["result"]["done"]
+        assert committed["status"] == "completed"
+        assert work["runtime"]["phases"]["review.0"]["state"] == "intent"
+        # Force observe-only recovery past the Work lock while the original is still
+        # live. Use a distinct ID from the Workflow's own recovery and no timeout race.
+        payload = engine.runtime.payload(work_id, admitted["request_id"], None)
+        result = engine.activity({**payload, "operation": "recover", "phase_id": "test-recover.0", "abandon": True})
+        assert result == {**committed, "work_id": work_id}
+        recovered = _work(kos, running)
+        advisory = recovered["runtime"]["phases"]["review.0"]
+        assert advisory["advisory"] and advisory["receipt"]["outcome"] == "outcome_unknown"
+        assert recovered["team_review"]["status"] == "unknown"
+    finally:
+        release.set()
+
+    receipt = kos.wait(admitted["request_id"])
+    work = _work(kos, receipt)
+    assert receipt["status"] == work["status"] == "completed"
+    assert receipt["outcome"] == committed["outcome"]
+    assert work["team_review"] == recovered["team_review"]
+    assert work["runtime"]["phases"]["review.0"]["receipt"] == advisory["receipt"]
+    assert work["run_record"]["unresolved_effect_ids"] == []
     assert kos.get("/api/unknowns")[1] == []
+    assert not any(row["kind"] == "team_review" for row in kos.owner.store.read_stream("feedback"))
+    assert not any(row["signal"] == "teamreview_proposal" for row in kos.get("/api/experience")[1])
+    assert calls == ["review"]
 
 
 def test_generation_stale_worker_cannot_write_even_a_fenced_receipt(make_kos, vault, monkeypatch):
