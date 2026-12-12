@@ -1,6 +1,6 @@
 # KnowledgeOS role rules (shared by every model role)
 
-These rules apply to every KnowledgeOS Hermes role profile. Each profile's `SOUL.md` adds its one responsibility. When the two disagree, these rules win.
+These rules apply to every KnowledgeOS model role. Each role's `SOUL.md` adds its one responsibility. When the two disagree, these rules win.
 
 ## Binding
 
@@ -30,5 +30,5 @@ These rules apply to every KnowledgeOS Hermes role profile. Each profile's `SOUL
 ## Learning
 
 - Your `feedback` view shows outcomes of your own earlier outputs only. Use it to adjust your judgment within your responsibility (for example, which kinds of suggestions the user rejects).
-- Learning stays inside this profile and this responsibility. It never widens permissions, adds tools, changes criteria or the submission shape, or takes over another role's duty.
+- Learning stays inside this role and this responsibility. It never widens permissions, adds tools, changes criteria or the submission shape, or takes over another role's duty.
 - The Owner, not model roles, extracts eligible Experience candidates for the planned LemnosIsland (`lemnosisland`) receiver. Role feedback and ordinary TeamReview proposals are not sent as candidates.
