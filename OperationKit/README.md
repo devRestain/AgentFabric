@@ -9,7 +9,7 @@
 | `canonical` | Operation 공통 canonical JSON, SHA-256 | 새 상태나 다른 해시 규약 |
 | `core` | 호출한 쪽이 넘긴 경로에서 채택한 Core 파일 읽기: manifest 변조 검사, 형식 2 범위·직전 major 확인, profile별 pin, schema·limits 조회 | `Core/` 코드 import, 넘기지 않은 경로 읽기 |
 | `limits` | 제공자 사용량 관찰값 해석, 한도에 따른 진행·우회·대기·판단 불가 결정과 그 기록 | 네트워크 호출, 토큰, subprocess, 저장, 재시도 |
-| `models` | Markdown 모델 가이드 해석과 레지스트리 대조, 확정된 작업 특성·비용에 따른 후보 순위 및 `allow`일 때만 사용 결정 | 후보 실행 권한 부여, 작업 특성 추론, 모델 호출 |
+| `models` | 모델 역할 바인딩 검증·교체·조회, Markdown 모델 가이드 해석과 레지스트리 대조, 확정된 작업 특성·비용에 따른 후보 순위 및 `allow`일 때만 사용 결정 | 후보 실행 권한 부여, 작업 특성 추론, 모델 호출 |
 | `usage` | 호출자가 넘긴 토큰으로 Anthropic·Codex 사용량 조회와 관찰값 변환, 명시한 pi `auth.json`에서 액세스 자격 증명 읽기 | 기본 자격 증명 경로 탐색, 토큰 갱신, 저장, 재시도 |
 | `work` | WorkSpec·승인 영수증 검증과 조립, Work 선후관계 판단, GraphSpec 검증·digest, v2 `Progress`, v3 실행 계획과 실행 기록 계산 | Temporal·LangGraph import, I/O, 승인 여부의 판단, 효과 실행 |
 | `graphrun` (선택) | 검증된 work v3 계획을 Temporal Workflow 안에서 LangGraph로 실행, 실행 기록과 Mermaid 도식 생성 | LangGraph 체크포인터, 효과 실행·영수증 저장, 할당 승인 |
@@ -23,7 +23,15 @@
 
 각 Operation은 ExOps 서버, canonical/digest 호출, InterOps 전송, Hermes profile 생성, Host Discord 알림 전송 보조, 위키 빌드에 이 라이브러리를 선택적으로 소비할 수 있습니다. Operation별 route·admission·effect 실행·자격 증명·tool 정책·프로필 저장은 소유 Operation에 남고, Sites/Operation 원고·생성된 HTML·Operation 전용 다이어그램은 `Sites/`에 둡니다.
 
+work v3 검증은 기본적으로 평가자의 실행기를 분리하며, `evaluator_independence: "role"`에서는 `evaluator_role`과 팀의 `manager_role` 또는 Officer의 `officer_role`이 Core 식별자여야 하고 평가자 역할이 바인딩된 역할 및 모든 태스크의 `role_id`와 다르면 실행기를 공유할 수 있습니다.
+
 `usage`가 호출하는 두 사용량 API는 문서화되지 않아 바뀔 수 있습니다. 호출자는 `pi auth print-bearer-token --provider <p>`로 새 토큰을 얻을 수 있습니다. 조회에 실패하면 `UsageUnavailable`을 사용량 판단 불가로 처리합니다.
+
+## 역할별 모델 선택
+
+소유자는 `config/role-bindings.json`에서 모델 역할별 실행기 목록을 편집한다. 예: `{"version":1,"roles":{"review":["harness:model:effort"]}}`. 첫 항목이 기본값이며, 역할의 SOUL·스킬·도구·실행 방식과 모델을 쓰지 않는 역할의 정의는 Operation에 남는다. Operation은 자체 CLI에서 허용된 실행기 목록을 넘겨 설정을 검사한다.
+
+Operation은 Admission에서 바인딩을 해석하고 선택한 실행기를 할당의 `executor_id`에 기록한다. 바인딩 변경은 새 Work에만 적용된다. 실행 중인 Work는 승인된 실행기를 유지하며 설정 파일을 다시 읽지 않는다.
 
 ## 설치와 검증
 

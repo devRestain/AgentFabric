@@ -261,7 +261,7 @@ def graph_digest(graph_spec: _Record, nodes: Sequence[_Record], edges: Sequence[
 
 
 def _assignments(work: _Record, definition: _Record, graph: _Record, nodes: Mapping[str, _Record],
-                 assignments: Sequence[_Record], errors: list[str]) -> None:
+                 assignments: Sequence[_Record], errors: list[str], *, evaluator_role: str | None = None) -> None:
     # The input inventory contains only current assignments, not history.
     candidates: dict[str, set[tuple[str, ...]]] = {}
     for candidate in definition["candidate_executors"]:
@@ -295,7 +295,10 @@ def _assignments(work: _Record, definition: _Record, graph: _Record, nodes: Mapp
             errors.append(f"{node_id}: assignment must identify its WorkRun")
         executor = assignment.get("executor_id")
         profile = tuple(assignment.get(key) for key in _PROFILE_PIN)
-        if executor == definition["evaluator_executor_id"]:
+        if evaluator_role is not None:
+            if assignment.get("role_id") == evaluator_role:
+                errors.append(f"{node_id}: evaluator role cannot execute a graph task")
+        elif executor == definition["evaluator_executor_id"]:
             errors.append(f"{node_id}: evaluator cannot execute a graph task")
         if executor not in candidates:
             errors.append(f"{node_id}: executor is not a resolved candidate")
@@ -523,7 +526,23 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
     evaluator = definition.get("evaluator_executor_id")
     if not _identifier(bound) or other_key in definition:
         errors.append(f"resolved definition requires {bound_key} and no {other_key}")
-    if not _identifier(evaluator) or evaluator == bound:
+    independence = definition.get("evaluator_independence", "executor") if v3 else "executor"
+    evaluator_role = None
+    if independence == "role":
+        role_key = "officer_role" if target_kind == "officer" else "manager_role"
+        bound_role = definition.get(role_key)
+        evaluator_role = definition.get("evaluator_role")
+        if not _identifier(evaluator):
+            errors.append("resolved definition requires evaluator_executor_id to be an identifier")
+        if not _identifier(bound_role):
+            errors.append(f"resolved definition requires {role_key} to be an identifier")
+        if not _identifier(evaluator_role):
+            errors.append("resolved definition requires evaluator_role to be an identifier")
+        elif evaluator_role == bound_role:
+            errors.append("resolved definition requires an independent evaluator_role")
+    elif independence != "executor":
+        errors.append("evaluator_independence must be executor or role")
+    elif not _identifier(evaluator) or evaluator == bound:
         errors.append("resolved definition requires an independent evaluator_executor_id")
     if not isinstance(definition.get("candidate_executors"), (list, tuple)):
         errors.append("resolved definition requires a candidate_executors array")
@@ -595,7 +614,7 @@ def _compile_records(work: _Record, definition: _Record, graph: _Record, nodes: 
         return errors, None
     if graph.get("graph_digest") != graph_digest(graph, nodes, edges):
         errors.append("GraphSpec graph_digest does not match its graph payload")
-    _assignments(work, definition, graph, node_map, assignments, errors)
+    _assignments(work, definition, graph, node_map, assignments, errors, evaluator_role=evaluator_role)
     if v3:
         return _compile_v3(graph, node_map, outgoing, assignments, start_id, cap, target_kind == "officer", errors)
     plan, joins, upstream = _topology(node_map, outgoing, start_id, cap > 1, errors)
@@ -1000,6 +1019,10 @@ def validate_graph_v3(work_spec: _Record, resolved_definition: _Record, graph_sp
     """Return (correction messages, None) or ([], detached JSON plan).
 
     Like validate_graph, this checks semantics over Core-schema-checked records.
+    evaluator_independence defaults to "executor". In "role" mode, the
+    resolution must also supply evaluator_role and manager_role (Team) or
+    officer_role (Officer) as Core identifiers. The evaluator role must differ
+    from the bound role and every task's role_id; executor IDs may be shared.
     executing=False admits the deterministic engine only for reference plans;
     only the Temporal/LangGraph engine can be compiled for execution. The
     Operation checks that all referenced handlers (including gates) are registered.
