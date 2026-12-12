@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.4.0",
+  "core_release_version": "1.5.0",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -106,8 +106,10 @@
       }
     },
     "work": {
-      "version": "2.1.0",
-      "previous_majors": [],
+      "version": "3.0.0",
+      "previous_majors": [
+        2
+      ],
       "status": "optional",
       "summary": "Owner-admitted Work, graphs, segments, run evaluation, completion and remaining-work records for durable execution.",
       "roles": [],
@@ -5517,6 +5519,25 @@
             "properties": {
               "engine_id": {
                 "const": "agentfabric.core.deterministic_graph"
+              }
+            },
+            "required": [
+              "engine_id"
+            ]
+          },
+          "then": {
+            "properties": {
+              "engine_version": {
+                "const": "1.0.0"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "engine_id": {
+                "const": "agentfabric.operation.temporal_langgraph"
               }
             },
             "required": [
@@ -11975,7 +11996,7 @@
       "workflow_worker_owner": "Operation",
       "host_service": "self_hosted_Temporal_and_PostgreSQL",
       "client": "scoped_transport_not_domain_authority",
-      "langgraph": "registered_node_functions_and_interpreter_execute_admitted_GraphSpec_data_with_in_memory_checkpointer_only",
+      "langgraph": "the_registered_interpreter_compiles_each_admitted_segment_GraphSpec_into_a_fresh_LangGraph_StateGraph_from_registered_handlers_without_generated_code_and_runs_it_inside_the_Operation's_Temporal_Workflow_with_no_checkpointer;_Temporal_is_the_durability_authority",
       "profile_granularity": "recoverable_model_tool_and_owner_commit_Activities",
       "journal_transaction": "owner_only_no_atomic_transaction_with_Temporal",
       "unknown_effect": "reconcile_before_retry_or_replacement",
@@ -11985,15 +12006,16 @@
       "immutability": "after_admission_and_segment_start",
       "lineage": "GraphSegment",
       "composition": "registered_data_only_no_generated_code;_for_a_Team_the_bound_Manager_composes_each_segment's_GraphSpec_data_or_the_Operation's_versioned_method_fixes_it;_for_an_Officer_the_Operation_supplies_registered_graph_data;_the_Operation_validates_every_GraphSpec_before_admission",
-      "parallel_topology": "bounded_fan_out_and_all_join_within_one_GraphRun_when_the_resolved_Team_definition_allows_parallel_branches;_Officer_graphs_are_sequential",
-      "edges": "a_back_edge_is_exactly_an_edge_that_declares_max_traversals;_every_other_edge_is_forward;_at_most_one_forward_edge_fires_per_node_outcome_except_a_bounded_parallel_start_or_task_fan_out;_always_matches_every_outcome",
-      "fan_out": "only_a_start_or_task_node_may_have_several_forward_always_or_success_edges_and_only_when_the_resolved_Team_definition_allows_parallel_branches;_Officer_graphs_and_Teams_without_a_parallel_cap_allow_one_forward_edge_per_outcome",
-      "join": "a_node_where_concurrently_active_branches_merge_must_be_a_join_with_join_policy_all_that_waits_until_every_incoming_forward_edge_is_taken_or_can_no_longer_be_taken_in_this_run;_mutually_exclusive_paths_may_merge_into_any_node",
-      "parallel_region": "between_a_fan_out_and_the_join_where_all_its_branches_have_merged_only_task_and_join_nodes_appear;_decision_human_gate_and_terminal_nodes_appear_only_where_no_branch_is_active;_forward_edges_form_a_DAG",
-      "loops": "back_edges_stay_within_one_branch_or_sequential_part_and_are_bounded_by_their_max_traversals;_node_attempts_are_bounded_by_max_attempts_and_all_steps_by_max_steps;_exceeding_any_bound_fails_that_node",
-      "end": "start_node_id_is_required;_terminal_nodes_are_optional_and_a_GraphRun_ends_when_no_node_is_ready_or_active",
-      "branch_limit": "max_graph_parallel_branches_bounds_concurrently_running_nodes_per_GraphRun_and_a_Team_definition_may_set_a_lower_cap;_excess_ready_nodes_queue",
-      "branch_failure": "a_branch_fails_when_a_node_exhausts_attempts_without_a_handled_failure_edge;_the_first_branch_failure_stops_new_effects_in_sibling_branches_in_flight_effects_complete_or_reconcile_and_the_join_takes_its_failure_edge_or_fails_the_GraphRun",
+      "engine": "an_executing_GraphSpec_uses_engine_id_agentfabric.operation.temporal_langgraph_and_engine_version_1.0.0_for_the_AgentFabric_compile_rules_not_an_SDK_version;_agentfabric.core.deterministic_graph_is_admitted_only_for_non_executing_reference_and_tests",
+      "edges": "a_back_edge_is_exactly_an_edge_that_declares_max_traversals;_all_other_edges_are_forward_and_form_a_DAG;_at_most_one_forward_edge_fires_per_node_outcome_except_a_bounded_parallel_start_or_task_fan_out;_always_matches_every_outcome_subject_to_the_closing_join_failure_rule",
+      "series_parallel": "a_start_or_task_fan_out_along_several_forward_always_or_success_edges_requires_a_Team_with_a_parallel_cap;_Officer_graphs_and_Teams_without_a_parallel_cap_are_sequential;_branches_stay_disjoint_until_the_join_that_closes_them;_a_join_with_join_policy_all_may_close_several_nested_fan_outs_at_once_and_nested_fan_outs_may_also_have_distinct_joins;_no_edge_connects_two_branches_of_one_fan_out_or_leaves_a_branch_except_into_a_join_that_closes_it;_a_join_with_one_incoming_edge_and_no_fan_out_is_valid",
+      "branch_subgraphs": "each_branch_compiles_to_a_LangGraph_subgraph_so_a_branch_node_can_start_when_its_own_predecessor_finishes_without_waiting_for_siblings",
+      "branch_exits_and_failure": "every_path_in_a_branch_reaches_its_closing_join;_a_node_that_exhausts_its_attempts_without_a_handled_failure_edge_ends_its_branch_as_failed;_the_first_branch_failure_stops_new_effects_in_every_branch_feeding_the_same_closing_join_and_in_flight_effects_complete_or_reconcile;_the_join_takes_its_failure_edge_when_any_branch_failed_else_its_success_or_always_edge;_a_failed_join_with_no_failure_edge_fails_the_GraphRun_or_ends_its_enclosing_branch_as_failed",
+      "loops": "back_edges_stay_within_one_branch_or_sequential_part_as_LangGraph_cycles_bounded_by_max_traversals;_exceeding_a_traversal_or_step_bound_fails_the_node",
+      "attempts_and_steps": "retry_a_failed_node_immediately_with_at_most_max_attempts_invocations_before_taking_its_failure_edge;_max_steps_counts_node_invocations_per_GraphRun;_differences_in_effect_identity_and_order_from_work_2_FIFO_retries_are_intentional",
+      "branch_limit": "max_graph_parallel_branches_bounds_concurrently_running_task_nodes_per_GraphRun_and_a_Team_definition_may_set_a_lower_cap;_excess_task_nodes_wait",
+      "node_kinds": "any_node_with_handler_id_invokes_its_registered_handler_regardless_of_kind;_a_join_handler_runs_after_the_barrier;_a_barrier_failed_by_a_branch_runs_no_handler_and_consumes_a_step_only_if_it_has_a_failure_edge_else_it_is_not_marked_failed;_decision_routes_approved_rejected_success_or_failure_by_conditional_edges;_human_gate_runs_through_the_Operation_handler_which_waits_for_a_Temporal_Signal_or_Update_and_returns_approved_or_rejected;_an_Operation_without_such_a_handler_must_not_admit_human_gate;_no_LangGraph_interrupt_is_used;_terminal_and_handlerless_start_and_join_are_structural",
+      "end": "start_node_id_is_required;_terminal_nodes_are_optional_and_a_GraphRun_ends_when_no_node_remains_to_run_or_is_active",
       "branch_effects": "each_branch_node_keeps_its_own_assignment_attempts_and_effect_identity;_branches_write_only_their_own_workspace_and_integration_is_a_task_after_the_join;_PAUSE_CUTOVER_and_CANCEL_stop_new_effects_in_every_branch",
       "assignments": "every_task_node_has_exactly_one_current_GraphAssignment;_start_join_decision_human_gate_and_terminal_nodes_have_none",
       "digest": "graph_digest_is_sha256_of_canonical_JSON_{graph:GraphSpec_without_graph_digest,nodes:[GraphNode_sorted_by_node_id],edges:[GraphEdge_sorted_by_edge_id]}",

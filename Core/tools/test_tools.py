@@ -265,6 +265,16 @@ class ValidatorTest(unittest.TestCase):
             ({"continuation_policy": {"max_segments": 2}},
              "/continuation_policy: missing required property 'max_profile_invocations'"))
 
+    def test_work_graph_spec_engine_version(self):
+        graph = dict(graph_id="graph", graph_revision=1, graph_digest=DIGEST, owner_operation_id="demo",
+                     profile="graph_enabled", start_node_id="start", node_ids=["start", "task"],
+                     edge_ids=["start-to-task"], input_semantic_term_ids=[], output_semantic_term_ids=[],
+                     max_steps=2, core_digest=DIGEST, engine_version="1.0.0")
+        for engine in ("agentfabric.operation.temporal_langgraph", "agentfabric.core.deterministic_graph"):
+            with self.subTest(engine=engine):
+                self.check_cases("GraphSpec", graph | {"engine_id": engine},
+                                 ({"engine_version": "1.0.1"}, "/engine_version: must equal '1.0.0'"))
+
     def test_work_graph_assignment_selection_authority(self):
         assignment = dict(graph_id="graph", graph_revision=1, assignment_generation=1, node_id="task",
                           owner_operation_id="demo", executor_id="worker", role_id="role",

@@ -692,6 +692,25 @@
             }
           }
         }
+      },
+      {
+        "if": {
+          "properties": {
+            "engine_id": {
+              "const": "agentfabric.operation.temporal_langgraph"
+            }
+          },
+          "required": [
+            "engine_id"
+          ]
+        },
+        "then": {
+          "properties": {
+            "engine_version": {
+              "const": "1.0.0"
+            }
+          }
+        }
       }
     ],
     "HumanActionRequest": [
