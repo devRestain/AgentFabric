@@ -1341,9 +1341,9 @@ that carries a `replacement` may be applied as given when it is right.
 # --- Provider node runner -----------------------------------------------------------------
 
 
-def _node_harness(role: str) -> str:
-    reg = pf_executors.load_registry()
-    return pf_executors.select(reg.roles[role]).harness
+def _admitted_executor(state: SpecFeatureState, role: str) -> str | None:
+    bindings = state.get("role_bindings")
+    return bindings[role][0] if bindings is not None else None
 
 
 
@@ -1434,6 +1434,8 @@ async def _run_node(
         check_files=False,
         slot=True,
         slot_root=root,
+        executor_ref=_admitted_executor(state, role),
+        role_bindings=state.get("role_bindings"),
     )
 
 
@@ -1809,7 +1811,11 @@ async def run_feature_review(
         else None
     )
     pin = review_pin(ctx, mode=mode, diff_base=diff_base, files=files, extra=pin_extra)
-    await bind_review_pin(ws, pin, harness=_node_harness(NODE_ROLES["feature_review"]), hc=hc_client, root=root)
+    role = NODE_ROLES["feature_review"]
+    executor_ref = _admitted_executor(state, role)
+    if executor_ref is None:
+        executor_ref = pf_executors.select(pf_executors.load_registry().roles[role]).ref
+    await bind_review_pin(ws, pin, harness=executor_ref.split(":", 1)[0], hc=hc_client, root=root)
     evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     prompt = build_review_prompt(
         ctx=ctx,

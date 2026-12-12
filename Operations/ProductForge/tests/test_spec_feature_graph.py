@@ -192,7 +192,11 @@ async def run_child(env: WorkflowEnvironment, repo: Path, script: Script, **chan
     _counter["n"] += 1
     params = SpecFeatureInput(
         project=PROJECT, feature=FID, cycle=2, worktree=str(repo), branch="wt-demo",
-        base_commit=git(repo, "rev-parse", "HEAD"), **changes,
+        base_commit=git(repo, "rev-parse", "HEAD"),
+        role_bindings={"spec_draft_full": ["antigravity:neon:xhigh"],
+                       "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
+                       "spec_issue_review": ["claude:sonnet-5.5:high"]},
+        **changes,
     )
     tq = f"tq-feature-{_counter['n']}"
     async with Worker(

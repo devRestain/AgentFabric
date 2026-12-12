@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NotRequired, TypedDict
 
 OPERATION_ID = "productforge"
 SPEC_FEATURE_GRAPH_NAME = "spec_feature"
+RoleBindings = Mapping[str, Sequence[str]]
 
 
 @dataclass
@@ -88,6 +90,7 @@ class RunWorkerTaskInput:
     directive: str = ""
     rework_findings: list[dict[str, Any]] = field(default_factory=list)
     dependency_heads: dict[str, str] = field(default_factory=dict)
+    role_bindings: RoleBindings | None = None
 
 
 @dataclass
@@ -107,6 +110,7 @@ class RunTaskReviewInput:
     requirement_sections: dict[str, str] = field(default_factory=dict)
     executor_ref: str | None = None
     directive: str = ""
+    role_bindings: RoleBindings | None = None
 
 
 # --- Revision 2 spec workflows (SPEC.md sections 3-5) ---
@@ -150,6 +154,7 @@ class SpecFeatureInput:
     source: dict[str, Any] = field(default_factory=dict)  # validated {repo, commit, paths} or {}
     evidence: list[str] = field(default_factory=list)  # allowed evidence paths under source
     scope: dict[str, Any] = field(default_factory=dict)  # projected child scope plan or {}
+    role_bindings: dict[str, list[str]] = field(default_factory=dict)  # Admission selections for internal providers
 
 
 class SpecFeatureState(TypedDict):
@@ -201,3 +206,4 @@ class SpecFeatureState(TypedDict):
     results_dir: str
     node_log: list[dict[str, Any]]
     scope: NotRequired[dict[str, Any]]
+    role_bindings: NotRequired[dict[str, list[str]]]

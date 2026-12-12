@@ -644,6 +644,7 @@ async def run_interactive_node(
     command: list[str] | None = None,
     harness: str | None = None,
     executor_ref: str | None = None,
+    role_bindings: pf_executors.RoleBindings | None = None,
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
     check_files: bool | None = None,
@@ -673,11 +674,13 @@ async def run_interactive_node(
       launch until the pane is cleaned up; a live pane holding a lease counts as occupied and
       is re-adopted on reconcile. Waiting for a slot heartbeats and is not a failure.
     """
-    launch = None if command is not None else pf_executors.resolve(
-        role, harness, executor_ref=executor_ref,
-        **({"registry": pf_executors.load_registry(op_root=slot_root / "Operations/ProductForge"), "root": slot_root}
-           if slot_root is not None and executor_ref is not None else {}),
-    )
+    launch = None
+    if command is None:
+        if executor_ref is not None:
+            launch = pf_executors.resolve_admitted(role, executor_ref, role_bindings=role_bindings or {},
+                                                   harness=harness, root=slot_root)
+        else:
+            launch = pf_executors.resolve(role, harness)
     resolved_cmd = list(command) if command is not None else list(launch.argv)
     hc_client = hc or HcClient()
     attempt = _activity_attempt()
@@ -707,7 +710,7 @@ async def run_interactive_node(
         slot_max = (
             launch.max_panes
             if launch is not None and launch.harness == slot_harness
-            else pf_executors.load_registry().harnesses[slot_harness].max_panes
+            else pf_executors.load_definitions().harnesses[slot_harness].max_panes
         )
 
     def _release() -> None:

@@ -458,7 +458,8 @@ class BuildMethod:
         graph_id = segment.graph_id
         eid = effect_id(f"{graph_id}.eval")
         params = dict(effect_id=eid, project=run.admitted["project"], target=run.admitted["target"],
-                      work_id=run.params.work_id, integration_head=run.head, initial_head=run.initial_head,
+                      work_id=run.params.work_id, work_spec_revision=run.params.work_spec_revision,
+                      integration_head=run.head, initial_head=run.initial_head,
                       checkpoint_digest=checkpoint["checkpoint_digest"], graph_state=checkpoint["state"],
                       graph_evidence=segment.evidence, criteria=criteria, admitted_criteria=admitted,
                       previously_satisfied=[], segment=run.segment, evaluator_role=run.definition["evaluator_role"],

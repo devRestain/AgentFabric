@@ -477,7 +477,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
     hc = fake_hc_cls(boot_status={"state": "idle", "app": "pi"}, on_send=answer)
     kwargs = dict(workflow_id="pf.demo.conflict", project="demo", segment=1, target=target, base_commit=base,
                   approved=attempts, executor_ref="pi:gpt-6.2-sol:high", directive="Resolve only the conflict.",
-                  lock_owner=owner, hc=hc)
+                  role_bindings={"build_integrate": ["pi:gpt-6.2-sol:high"]}, lock_owner=owner, hc=hc)
     directory = config.run_dir(kwargs["workflow_id"], root)
     if mode in retry_modes:
         send = hc.send
