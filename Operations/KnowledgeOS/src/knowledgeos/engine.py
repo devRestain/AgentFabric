@@ -537,17 +537,21 @@ class Engine:
                         raise ValueError(f"admitted {operation} invocation budget exhausted")
             if operation == "commit":
                 intent["journal_offset"] = len(self.owner.store.read_stream("effects"))
-            def store_phase(value):
+            def store_phase(value, *, review=None):
                 def change(row):
                     if row["runtime"]["generation"] != intent["generation"]:
                         raise RuntimeError("stale Owner worker generation; no phase write admitted")
                     phases = row["runtime"]["phases"]
-                    # Observe-only recovery can record the outcome while the original still
-                    # holds the Work lock. A late fence or completion cannot replace it.
+                    # Recovery can settle an advisory review while the original holds the Work lock.
+                    # A fence may close the dispatch, but must not replace the receipt or review.
                     retained = phases.get(phase_id, {})
+                    if operation == "review" and retained.get("advisory") and value["state"] != "fenced":
+                        raise DispatchFenced("TeamReview already settled; no late result admitted")
                     evidence = {key: retained[key] for key in ("receipt", "advisory") if key in retained}
                     phases[phase_id] = {**value, **evidence}
-                self.owner.update_work(work_id, change)
+                    if review is not None:
+                        row["team_review"] = review
+                return self.owner.update_work(work_id, change)
 
             store_phase(intent)
             try:
@@ -571,28 +575,36 @@ class Engine:
                     else:
                         result = self._phase_failure({**payload, "role_prompt_possible": intent.get("role_prompt_possible")}, error)
                 self.assert_current(work_id)
+                review = result.pop("team_review", None) if operation == "review" else None
+                if operation == "produce":
+                    result["assignment_generation"] = payload["assignment_generation"]
+                receipt = {**intent, "state": "completed", "ended_at": self._now(), "result": result,
+                           "result_digest": digest(result)}
+                if "intent" in intent:
+                    done = (result.get("done") or result).get("status")
+                    outcome = result.get("node_outcome") or done
+                    state = ("outcome_unknown" if outcome == "unknown" else
+                             "failed" if outcome in ("failed", "failure", "cancelled", "refused", "unmet") else "succeeded")
+                    # Advisory review ambiguity is retained separately and cannot undo committed Work.
+                    if review is not None and review["status"] == "unknown":
+                        state = "outcome_unknown"
+                        receipt["advisory"] = True
+                    receipt["receipt"] = records.execution_receipt(intent["intent"], receipt["ended_at"], state, result)
+                settled = store_phase(receipt, review=review)
             except DispatchFenced as error:
                 # A replaced generation has no authority to alter even its own old intent.
                 self._assert_generation(work_id)
                 fenced = {**intent, "state": "fenced", "fenced_at": self._now(), "reason": str(error)}
                 store_phase(fenced)
                 raise
-            if operation == "produce":
-                result["assignment_generation"] = payload["assignment_generation"]
-            receipt = {**intent, "state": "completed", "ended_at": self._now(), "result": result,
-                       "result_digest": digest(result)}
-            if "intent" in intent:
-                done = (result.get("done") or result).get("status")
-                outcome = result.get("node_outcome") or done
-                state = ("outcome_unknown" if outcome == "unknown" else
-                         "failed" if outcome in ("failed", "failure", "cancelled", "refused", "unmet") else "succeeded")
-                # Advisory review ambiguity is retained separately and cannot undo committed Work.
-                if operation == "review" and (self.owner.get_work(work_id).get("team_review") or {}).get("status") == "unknown":
-                    state = "outcome_unknown"
-                receipt["receipt"] = records.execution_receipt(intent["intent"], receipt["ended_at"], state, result)
-                if operation == "review" and state == "outcome_unknown":
-                    receipt["advisory"] = True
-            store_phase(receipt)
+            if review is not None:
+                from .learning import on_team_review
+
+                manager = settled["team"]["manager"]
+                if review["status"] == "unknown":
+                    self.owner.add_unknown("role_invocation", {"work_id": work_id, "role": manager,
+                                                               "step": "team_review"})
+                on_team_review(self.owner, work_id, manager, review)
             return result
 
     def _dispatch(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -676,8 +688,7 @@ class Engine:
             done = finish(EffectContext(self.owner, work, payload.get("request_id"), payload.get("actor")), artifact)
             return {"done": asdict(done)}
         if operation == "review":
-            self._team_review(work_id, team)
-            return {}
+            return {"team_review": self._team_review(work_id, team)}
         if operation == "settle":
             return self._done(work_id, Done(**payload["done"]))
         if operation == "recover":
@@ -689,11 +700,7 @@ class Engine:
             committed = commit.get("result", {}).get("done") if commit.get("state") == "completed" else None
             if committed:
                 if unfinished and all(p["operation"] == "review" for p in unfinished):
-                    review = {"status": "unknown", "reason": "Worker stopped during TeamReview; not re-run",
-                              "ratings": {}, "proposals": [], "recorded_at": self._now(), "invocation": None}
-                    self.owner.update_work(work_id, lambda row: row.update(team_review=review))
-                    for original in unfinished:
-                        self._record_recovery_receipt(work, original, "outcome_unknown", advisory=True)
+                    self._recover_team_review(work, unfinished)
                 done = Done(**committed)
             elif unfinished:
                 self.owner.add_unknown("runtime_phase", {"work_id": work_id,
@@ -808,7 +815,7 @@ class Engine:
         self._record_recovery_receipt(work, phase, "failed" if status == "failed" else "outcome_unknown")
         return result
 
-    def _record_recovery_receipt(self, work: dict, phase: dict, outcome: str, *, advisory: bool = False) -> None:
+    def _record_recovery_receipt(self, work: dict, phase: dict, outcome: str) -> None:
         if not phase.get("intent") or phase.get("receipt"):
             return
         receipt = records.execution_receipt(phase["intent"], self._now(), outcome)
@@ -818,10 +825,27 @@ class Engine:
             current = row["runtime"]["phases"].get(phase["phase_id"], {})
             if current.get("intent") == phase["intent"] and not current.get("receipt"):
                 current["receipt"] = receipt
-                if advisory:
-                    current["advisory"] = True
         self.assert_current(work["work_id"])
         self.owner.update_work(work["work_id"], correlate)
+
+    def _recover_team_review(self, work: dict, phases: list[dict]) -> None:
+        """Settle the advisory receipt and review together, against the original intent."""
+        now = self._now()
+
+        def settle(row):
+            pin = row["runtime"]
+            if pin["generation"] != work["runtime"]["generation"]:
+                raise RuntimeError("stale Owner worker generation; no review settlement admitted")
+            for phase in phases:
+                current = pin["phases"].get(phase["phase_id"], {})
+                if current.get("intent") != phase["intent"] or current.get("receipt"):
+                    continue
+                current.update(receipt=records.execution_receipt(phase["intent"], now, "outcome_unknown"), advisory=True)
+                row["team_review"] = {"status": "unknown", "reason": "Worker stopped during TeamReview; not re-run",
+                                      "ratings": {}, "proposals": [], "recorded_at": now, "invocation": None}
+
+        self.assert_current(work["work_id"])
+        self.owner.update_work(work["work_id"], settle)
 
     def _close_graph(self, work: dict, payload: dict) -> None:
         current = self._bound_segment(work, payload)
@@ -1451,8 +1475,8 @@ class Engine:
             return latest.get(team["final"])
         return latest or None
 
-    def _team_review(self, work_id: str, team: dict[str, Any]) -> None:
-        """Advisory TeamReview by the Manager. It changes no role, catalog entry or assessment."""
+    def _team_review(self, work_id: str, team: dict[str, Any]) -> dict[str, Any]:
+        """Collect the Manager's advisory review for settlement with the Activity receipt."""
         work = self.owner.get_work(work_id) or {}
         required: list[str] = []
         allowed: list[str] = []
@@ -1474,11 +1498,8 @@ class Engine:
             session = self._invoke(team["manager"], "review", work_id, "submit_team_review", tools,
                                    lambda payload: review_problems(payload, required, allowed))
         except StepFailed as failure:
-            unknown = isinstance(failure, StepUnknown)
-            if unknown:
-                self.owner.add_unknown("role_invocation", {"work_id": work_id, "role": failure.role,
-                                                           "step": "team_review"})
-            review = {"status": "unknown" if unknown else "failed", "reason": failure.reason, "ratings": {},
+            review = {"status": "unknown" if isinstance(failure, StepUnknown) else "failed",
+                      "reason": failure.reason, "ratings": {},
                       "proposals": [], "recorded_at": self._now(), "invocation": failure.invocation}
         else:
             if session.accepted:
@@ -1496,10 +1517,7 @@ class Engine:
             else:
                 review = {"status": "failed", "reason": rejected(session), "ratings": {},
                           "proposals": [], "recorded_at": self._now(), "invocation": session.context["invocation"]}
-        self.owner.update_work(work_id, lambda record: record.update(team_review=review))
-        from .learning import on_team_review
-
-        on_team_review(self.owner, work_id, team["manager"], review)
+        return review
 
 
 # ---------------------------------------------------------------- Owner validation
