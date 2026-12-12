@@ -1,7 +1,7 @@
 /state version=1
 /project id=knowledgeos
 /status value=complete
-/checkpoint revision=4e5a5e7ac5ae22a2bde1ae50f1bdd6dbb51d0410 dirty=true updated=2026-12-12T12:03:30Z
+/checkpoint revision=c53af5d51ff1cb06ce695a5ec710604729322735 dirty=true updated=2026-12-12T12:48:00Z
 /goal phase=history id=KNOWLEDGEOS_SPEC_REBASE state=complete action="Replace the execution centered specs with a living specification of the five capabilities roles surfaces and mobile follow ups"
 /goal phase=history id=KNOWLEDGEOS_LEGACY_RETIREMENT state=complete action="Stop archive and delete the previous KnowledgeOS implementation State Runtime Hermes profiles and synthetic Vault assets"
 /goal phase=history id=KNOWLEDGEOS_CAPABILITY_IMPLEMENTATION state=complete action="Implement every CAPABILITIES acceptance example with public interface focused tests and an exact capability trace while preserving Core"
@@ -434,4 +434,4 @@
 /decision id=D_ROLE_MODE_INDEPENDENCE state=accepted action="Admit the shared Sol Managers and EvalOfficer under role mode evaluator independence so a cheap rebind can separate models later" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_ROLE_BINDINGS state=accepted action="Keep role model selection in config role-bindings pinned at Admission and change it only through a committed repository change" source=user_request
 /decision id=D_LRN2_RETIRED state=accepted action="Retire Hermes native self learning as an intentional capability removal while Owner feedback TeamReview and the LemnosIsland outbox remain" source=https://github.com/devRestain/AgentFabric/issues/51
-/handoff state=ready action="Pull main on the stopped operating Mac after all PRs merge then verify no running knowledgeos workflows and settle or close legacy previews keep the frozen copy of queued experience entries rename the C9 hermestrace settings to lemnosisland keys refresh the Runtime venv install pi 1.10.0 and link the pi login place the Host Notify bot credential route file and bot_revision then start the Owner and observe one scheduled night"
+/handoff state=ready action="Pull main on the stopped operating Mac after all PRs merge then verify no running knowledgeos workflows and settle or close legacy previews keep the frozen copy of queued experience entries preserve the Hermes role profile records for LemnosIsland then retire Mac Hermes rename the C9 hermestrace settings to lemnosisland keys refresh the Runtime venv install pi 1.10.0 and link the pi login place the Host Notify bot credential route file and bot_revision then start the Owner and observe one scheduled night"
