@@ -316,6 +316,8 @@ def _binding_problems(
                 problems.append(f"{where}: executor {ref!r} is not profiled in the guide")
     if expected is not None:
         problems.extend(f"unbound model role {role!r}" for role in sorted(expected - entries.keys()))
+    if scoped is not None:
+        problems.extend(f"guide role {role!r} is not bound" for role in sorted(scoped - entries.keys()))
     return problems
 
 

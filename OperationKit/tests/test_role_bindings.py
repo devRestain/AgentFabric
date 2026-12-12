@@ -57,6 +57,9 @@ class BindingsTest(unittest.TestCase):
             f"role 'spec_macro_review': executor {OPUS!r} is not profiled in the guide",
             f"role 'build_eval': executor {OPUS!r} is not profiled in the guide",
         ])
+        self.assertEqual(check_bindings(
+            bindings, roles=PF_ROLES, admitted=PF_ADMITTED, guide=PF_GUIDE, guide_roles=["build_implemnt"],
+        ), ["guide role 'build_implemnt' is not bound"])
         self.assertEqual(resolve(bindings, "build_implement"), tuple(PF_ENTRIES["build_implement"]))
         self.assertEqual(resolve(bindings, "build_review"), tuple(PF_ENTRIES["build_review"]))
         self.assertEqual(resolve(bindings, "build_eval"), (OPUS,))
