@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import re
 from copy import deepcopy
-from dataclasses import dataclass
-from math import isfinite
+from dataclasses import dataclass, field
 from pathlib import Path
 from shlex import quote
-from typing import Any, Never
+from typing import Any
 
+from ._json import strict_loads
 from .canonical import digest, sha256
 
 _NUMBER = r"(0|[1-9][0-9]*)"
@@ -59,26 +58,6 @@ def semver(version: Any) -> str:
     return ".".join((parts + ["0", "0"])[:3])
 
 
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate object key {key!r}")
-        result[key] = value
-    return result
-
-
-def _nonfinite(token: str) -> Never:
-    raise ValueError(f"non-finite JSON number {token!r}")
-
-
-def _finite_float(token: str) -> float:
-    value = float(token)
-    if not isfinite(value):
-        _nonfinite(token)
-    return value
-
-
 def _read_object(path: Path, expected_hash: str | None = None) -> dict:
     try:
         if path.is_symlink() or not path.is_file():
@@ -86,8 +65,7 @@ def _read_object(path: Path, expected_hash: str | None = None) -> dict:
         raw = path.read_bytes()
         if expected_hash is not None and sha256(raw) != expected_hash:
             raise AdoptionError(f"{path} differs from the live Core manifest")
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
-                           parse_constant=_nonfinite, parse_float=_finite_float)
+        value = strict_loads(raw.decode("utf-8"))
     except AdoptionError:
         raise
     except (OSError, ValueError, RecursionError) as error:
@@ -123,12 +101,16 @@ class AdoptedCore:
     _hashes: dict[str, str]
     _profiles: dict[str, tuple[str, frozenset[str]]]
     _common_pins: dict[str, str]
-    _limits: dict[str, Any]
+    _catalog: dict[str, Any] = field(repr=False)
 
     @property
     def limits(self) -> dict[str, Any]:
         """Return a copy of the live catalog's limits mapping."""
-        return deepcopy(self._limits)
+        return deepcopy(self._catalog["limits"])
+
+    def catalog(self) -> dict[str, Any]:
+        """Return a defensive copy of the catalog verified at adoption time."""
+        return deepcopy(self._catalog)
 
     def _profile(self, profile: str) -> tuple[str, frozenset[str]]:
         if not isinstance(profile, str) or profile not in self._profiles:
@@ -252,7 +234,7 @@ def _load(root: Path, adoption: dict) -> AdoptedCore:
     limits = catalog["limits"]
     if not isinstance(limits, dict):
         raise AdoptionError("Core catalog limits must be an object")
-    return AdoptedCore(root, hashes, selected, common_pins, limits)
+    return AdoptedCore(root, hashes, selected, common_pins, catalog)
 
 
 def load_adopted_core(core_root: Path, adoption_path: Path) -> AdoptedCore:
