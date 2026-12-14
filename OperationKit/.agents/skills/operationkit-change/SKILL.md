@@ -1,6 +1,6 @@
 ---
 name: operationkit-change
-description: Change the shared OperationKit library safely (stdlib except optional graphrun for Temporal and LangGraph) — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, work, notify, wiki, wiki_svg, wiki_assets, tests).
+description: Change the shared OperationKit library safely (stdlib except optional graphrun for Temporal and LangGraph) — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, versions, work, notify, wiki, wiki_svg, wiki_assets, tests).
 ---
 
 # OperationKit Change
@@ -31,6 +31,7 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `wiki` | domain specification, wiki sources, ownership of Operation diagrams |
 | `wiki_svg` | system/feature/workflow diagrams of a specific Operation |
 | `core` | importing `Core/` code, reading paths the caller did not pass, caching across adoptions |
+| `versions` | a schema engine, historical schema lookup, fallback, State or retries |
 | `limits` | network calls, tokens, subprocesses, persistence or retries |
 | `work` | Temporal/LangGraph imports, I/O, admission or effect execution |
 | `graphrun` (optional) | ownership of effects, admissions, journals or checkpointers; imports by other library modules |
