@@ -64,6 +64,21 @@ def _read_exact(connection: socket.socket, count: int) -> bytes:
     return bytes(chunks)
 
 
+class StrictDecodeError(ValueError):
+    """An authenticated frame failed strict decoding; carries no frame content."""
+
+
+def _strict_object(body: bytes) -> dict[str, Any]:
+    try:
+        value = strict_loads(body)
+    except (ValueError, RecursionError):
+        value = None
+    # Raised outside the handler so no payload-bearing exception is chained.
+    if not isinstance(value, dict):
+        raise StrictDecodeError("InterOps frame must contain an object with unique keys and finite numbers")
+    return value
+
+
 def send_frame(connection: socket.socket, secret: bytes, body: bytes) -> None:
     if not 2 <= len(body) <= MAX_FRAME:
         raise ValueError("invalid InterOps frame length")
@@ -80,7 +95,9 @@ def receive_frame(connection: socket.socket, secret: bytes, *, strict: bool = Fa
     body = _read_exact(connection, length)
     if not hmac.compare_digest(signature, hmac.new(secret, body, hashlib.sha256).digest()):
         raise ValueError("invalid InterOps frame signature")
-    value = strict_loads(body) if strict else json.loads(body)
+    if strict:
+        return _strict_object(body)
+    value = json.loads(body)
     if not isinstance(value, dict):
         raise ValueError("InterOps frame must contain an object")
     return value
