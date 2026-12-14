@@ -146,11 +146,23 @@ class AdoptedCoreTest(unittest.TestCase):
                 with self.assertRaisesRegex(AdoptionError, diagnostic):
                     self.load()
 
-    def test_rejects_tampered_catalog_on_fresh_load(self):
-        self.load()
-        self.catalog_path.write_bytes(self.catalog_path.read_bytes() + b"\n")
+    def test_catalog_returns_an_isolated_copy_of_the_verified_snapshot(self):
+        adopted = self.load()
+        snapshot = adopted.catalog()
+        self.assertEqual(snapshot, self.catalog)
+        snapshot["semantic_bundle"]["terms"].append("unverified")
+        snapshot["limits"]["max_graph_nodes"] = 1
+        self.assertEqual(adopted.catalog(), self.catalog)
+        self.assertEqual(adopted.limits["max_graph_nodes"], 64)
+
+        self.bundle["terms"].append("new term")
+        self.write_json(self.catalog_path, self.catalog)
+        self.assertEqual(adopted.catalog()["semantic_bundle"]["terms"], ["예시"])
         with self.assertRaisesRegex(AdoptionError, "differs from the live Core manifest"):
             self.load()
+        self.freeze()
+        self.assertEqual(self.load().catalog(), self.catalog)
+        self.assertEqual(adopted.catalog()["semantic_bundle"]["terms"], ["예시"])
 
     def test_rejects_tampered_schema_on_next_read(self):
         adopted = self.load()
