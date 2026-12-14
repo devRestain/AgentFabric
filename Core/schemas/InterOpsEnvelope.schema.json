@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:interop:InterOpsEnvelope:1.1.1",
+  "$id": "urn:agentfabric:core:schema:interop:InterOpsEnvelope:1.1.2",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -799,7 +799,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Core",
     "profile": "interop",
-    "profile_version": "1.1.1",
+    "profile_version": "1.1.2",
     "source_of_truth": "contracts/catalog.json",
     "stability": "stable",
     "unknown_field_policy": "reject"

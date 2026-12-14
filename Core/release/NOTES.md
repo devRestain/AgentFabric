@@ -1,5 +1,12 @@
 # Core release notes
 
+## Core 1.8.3 — `interop` 1.1.2
+
+The `interop` patch states that a receiver may accept earlier patch as well as
+minor versions of the current major whose schemas it still installs. Record
+shapes, adoption ranges and the effective-request digest projection are
+unchanged.
+
 ## Core 1.8.2 — `interop` 1.1.1 and `experience` 1.1.1
 
 The `interop` patch clarifies marker checks, per-binding acceptance of installed
