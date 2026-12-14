@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:experience:ExperienceSourceEvent:1.1.0",
+  "$id": "urn:agentfabric:core:schema:experience:ExperienceSourceEvent:1.1.1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -427,7 +427,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "experience",
-    "profile_version": "1.1.0",
+    "profile_version": "1.1.1",
     "source_of_truth": "contracts/catalog.json",
     "stability": "stable",
     "unknown_field_policy": "reject"
