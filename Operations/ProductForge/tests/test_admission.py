@@ -456,5 +456,9 @@ def test_cli_admit_show_and_refuse_duplicate(example, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["work_id"] == SAMPLE_ID
     assert admission.main(["show", SAMPLE_ID]) == 0
     assert json.loads(capsys.readouterr().out)["verification_errors"] == []
+    assert admission.main(["show", SAMPLE_ID, "--revision", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["verification_errors"] == []
+    assert admission.main(["show", SAMPLE_ID, "--revision", "2"]) == 1
+    assert "no admitted Work" in capsys.readouterr().err
     assert admission.main(args) == 1
     assert "overwrite" in capsys.readouterr().err
