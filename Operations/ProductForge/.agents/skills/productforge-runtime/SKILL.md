@@ -114,13 +114,17 @@ shared name is machine-wide, not per project; provider panes are not workers.
   do not launch another because a provider is idle or a result wait times out.
 - A live shell or unrelated process named `pf-worker` is a conflict, not a
   working worker. Do not send a command into it or kill it to acquire the name.
-- A finished worker is read for its exit/error first. Remove its retained hc
-  record only when ownership is established and restart is authorized.
+- A finished worker is read for its exit/error first; report it. The Director
+  is authorized to remove that finished record and start the worker below as
+  part of its dispatch preflight; it does not wait for a separate approval.
 - Ambiguous ownership, another worker under a different name, a detached
   worker or a start timeout requires reconciliation before launch. Never
   conclude absence solely from one failed `hc get` or stale poller record.
 
-Only after confirming no live ProductForge worker remains:
+Only after confirming no live ProductForge worker remains, start it from
+blacksmith's own shell so blacksmith is its `hc` parent (`--outlive-parent`
+keeps running workflows served when blacksmith restarts). Do not start it with
+`--no-parent` or from another session:
 
 ```bash
 shell=$(getent passwd "$(id -un)" | cut -d: -f7)

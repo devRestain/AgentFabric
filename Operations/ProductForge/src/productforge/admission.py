@@ -522,6 +522,7 @@ def main(argv: list[str] | None = None) -> int:
     preview.add_argument("--project", required=True)
     inspect = commands.add_parser("show", help="read and verify the stored admission")
     inspect.add_argument("work_id")
+    inspect.add_argument("--revision", type=int, default=_REVISION)
     try:
         args = parser.parse_args(argv)
         if args.command == "admit":
@@ -544,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "criteria":
             print(json.dumps(spec_criteria(_read(args.draft), args.project), ensure_ascii=False))
         else:
-            record = show(args.work_id)
+            record = show(args.work_id, revision=args.revision)
             print(json.dumps(record, ensure_ascii=False))
             if record["verification_errors"]:
                 return 1
