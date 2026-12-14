@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.8.2",
+  "core_release_version": "1.8.3",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -42,7 +42,7 @@
       }
     },
     "interop": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
@@ -374,7 +374,7 @@
     "experience_delivery": {
       "binding": "envelope",
       "payload_schema_version": "The exact owning-profile schema version of the referenced payload. For experience.candidate, the envelope payload_schema_version and the candidate schema_version must both be present and equal. Other payload types omit payload_schema_version until their owning profile defines it.",
-      "validation": "The receiver validates the candidate with that exact schema (profile, version, type), never by trying several schemas. The receiver owner declares accepted exact payload versions per binding: its current version, earlier minors of the current major whose schemas it still installs, and exact versions of the immediate previous major only during an owner-approved window. There is no capabilities probe or fallback.",
+      "validation": "The receiver validates the candidate with that exact schema (profile, version, type), never by trying several schemas. The receiver owner declares accepted exact payload versions per binding: its current version, earlier versions (minor or patch) of the current major whose schemas it still installs, and exact versions of the immediate previous major only during an owner-approved window. There is no capabilities probe or fallback.",
       "refusal": "A missing marker, mismatched markers, or an unknown or unaccepted version gives a definite UNSUPPORTED_CONTRACT refusal: no admission and no admission receipt. The sender holds the candidate visibly with its identity, bytes and digest unchanged. After the owner changes the binding or a codec, only an explicit owner action may submit that same candidate, with the same idempotency key and a newly pinned envelope. No automatic downgrade, re-encode, re-ID or resend.",
       "provenance": "On marked delivery the existing required core_version and core_digest are origin provenance, not an equality check against the receiver's whole live Core. Scoped profile and semantic pins and the byte digests are the operative checks.",
       "effective_request_digest": "The effective-request digest projection is unchanged. For experience.candidate, payload_schema_version is bound by its equality to the candidate marker inside payload_digest, not by a new projected field. Existing request digests stay unchanged.",
