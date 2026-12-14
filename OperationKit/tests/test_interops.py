@@ -8,10 +8,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from operationkit.canonical import canonical, digest, sha256
 from operationkit.interops import (
     MAX_FRAME,
+    StrictDecodeError,
     Unavailable,
     exchange,
     load_secret,
@@ -81,25 +83,38 @@ class InterOpsTest(unittest.TestCase):
             self.assertEqual(receive_frame(right, SECRET, strict=True), value)
 
     def test_strict_decode_rejects_values_still_accepted_by_default(self):
-        for body, diagnostic, expected in (
-            (b'{"data":{"n":1,"n":2}}', "duplicate object key 'n'", {"data": {"n": 2}}),
-            (b'{"n":NaN}', "non-finite JSON number 'NaN'", None),
-            (b'{"n":Infinity}', "non-finite JSON number 'Infinity'", {"n": math.inf}),
-            (b'{"n":-Infinity}', "non-finite JSON number '-Infinity'", {"n": -math.inf}),
-            (b'{"n":1e400}', "non-finite JSON number '1e400'", {"n": math.inf}),
+        for body, expected in (
+            (b'{"data":{"n":1,"n":2}}', {"data": {"n": 2}}),
+            (b'{"n":NaN}', None),
+            (b'{"n":Infinity}', {"n": math.inf}),
+            (b'{"n":-Infinity}', {"n": -math.inf}),
+            (b'{"n":1e400}', {"n": math.inf}),
         ):
             with self.subTest(body=body):
                 left, right = socket.socketpair()
                 with left, right:
                     send_frame(left, SECRET, body)
-                    with self.assertRaisesRegex(ValueError, diagnostic):
+                    with self.assertRaises(StrictDecodeError) as caught:
                         receive_frame(right, SECRET, strict=True)
+                    self.assertEqual(
+                        str(caught.exception),
+                        "InterOps frame must contain an object with unique keys and finite numbers",
+                    )
+                    self.assertIsNone(caught.exception.__context__)
                     send_frame(left, SECRET, body)
                     value = receive_frame(right, SECRET)
                     if expected is None:
                         self.assertTrue(math.isnan(value["n"]))
                     else:
                         self.assertEqual(value, expected)
+
+    def test_strict_decode_maps_parser_recursion_to_the_refusal_error(self):
+        left, right = socket.socketpair()
+        with left, right:
+            send_frame(left, SECRET, b"{}")
+            with patch("operationkit.interops.strict_loads", side_effect=RecursionError):
+                with self.assertRaises(StrictDecodeError):
+                    receive_frame(right, SECRET, strict=True)
 
     def test_bad_signature_and_nonobject_frame_rejected(self):
         for body, signature, diagnostic in (
@@ -164,7 +179,7 @@ class InterOpsTest(unittest.TestCase):
                 worker.start()
                 request = canonical({"method": "admit"})
                 self.assertEqual(exchange(path, SECRET, request), {"ok": True})
-                with self.assertRaisesRegex(ValueError, "duplicate object key 'ok'"):
+                with self.assertRaises(StrictDecodeError):
                     exchange(path, SECRET, request, strict=True)
                 worker.join(timeout=5)
                 self.assertFalse(worker.is_alive())
