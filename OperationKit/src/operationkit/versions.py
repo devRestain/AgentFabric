@@ -58,6 +58,8 @@ class SchemaRegistry:
 
         An unsupported marker raises UnsupportedContract before calling any
         validator. A fresh schema dict keeps callback mutations out of the registry.
+        The result is the validator's own: a caller whose validator returns an
+        error list must treat a non-empty result as rejection.
         """
         accepted = frozenset(accepted_versions)
         if _exact_version(marker) and marker in accepted:
@@ -66,6 +68,10 @@ class SchemaRegistry:
                 schema, validator = entry
                 return validator(deepcopy(schema), record)
         raise UnsupportedContract(profile, record_type, marker, accepted)
+
+    def versions(self, profile: str, record_type: str) -> frozenset[str]:
+        """Exact versions registered for a type, so a caller can check its declared set at startup."""
+        return frozenset(version for (owner, version, kind) in self.__entries if (owner, kind) == (profile, record_type))
 
 
 class SchemaRegistryBuilder:

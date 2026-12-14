@@ -45,6 +45,13 @@ class SchemaRegistryTest(unittest.TestCase):
                 self.assertEqual(error.accepted_versions, frozenset(accepted))
         self.validator.assert_not_called()
 
+    def test_versions_lists_exact_registered_versions_per_type(self):
+        self.builder.register("experience", "1.4.0", "Example", {}, self.validator)
+        registry = self.builder.build()
+        self.assertEqual(registry.versions("experience", "Example"), frozenset({"1.4.0", "2.0.0"}))
+        self.assertEqual(registry.versions("experience", "Other"), frozenset())
+        self.assertEqual(self.registry.versions("experience", "Example"), frozenset({"2.0.0"}))
+
     def test_profile_and_record_type_are_part_of_the_key(self):
         for profile, record_type in (("interop", "Example"), ("experience", "Other")):
             with self.subTest(profile=profile, record_type=record_type), self.assertRaises(UnsupportedContract):
