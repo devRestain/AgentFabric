@@ -14,7 +14,9 @@ Keep the latest 100 detailed history records by owner commit order. Unprocessed 
 
 ## Interop and experience: transport and receipt
 
-`Transport` submits with a stable key and absolute expiry. The stable `envelope` binding carries the full `InterOpsEnvelope` over authenticated framing. The draft `compact-http` binding carries a signed subset over owner loopback HTTP: the recipient checks sender identity and a per-peer HMAC-SHA256 over canonical `{method, route, body}`, then maps fields per `interop_policy.bindings`. Neither binding replaces recipient policy or payload validation. Query receiver admission before retrying uncertain delivery.
+`Transport` submits with a stable key and absolute expiry. The stable `envelope` binding carries the full `InterOpsEnvelope` over authenticated framing. The draft `compact-http` binding carries a signed subset over owner loopback HTTP: the recipient checks sender identity and a per-peer HMAC-SHA256 over canonical `{method, route, body}`, then maps fields per `interop_policy.bindings`. Neither binding replaces recipient policy or payload validation. Query receiver admission when delivery is uncertain.
+
+For versioned Experience delivery over `envelope`, configure the receiver's exact accepted codecs on the binding; do not infer them from Core adoption ranges. Follow [the catalog](../contracts/catalog.json)'s `interop_policy.experience_delivery` for marker validation and `experience_policy.delivery_versioning` for queue recovery.
 
 `ReceiverStore` atomically commits candidate identity, content digest and correlated receipt. Same key and content replay the receipt; changed effective content conflicts. Recover from the durable receiver store, and reject new admissions at capacity rather than evicting unreviewed candidates. Review, promotion and consumer adoption are separate decisions.
 
