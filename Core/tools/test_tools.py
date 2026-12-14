@@ -15,13 +15,41 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from schema import generate
+from release import canonical, digest, load_catalog
+from schema import generate, version_parts
 from validator import validate
 
 CORE = Path(__file__).resolve().parents[1]
 DIGEST = "sha256:" + "a" * 64
 RESOURCE = dict(availability="unknown", classification="internal", logical_id="demo.artifact",
                 owner_operation_id="demo", resource_kind="artifact")
+ENVELOPE = dict(action="read", classification="internal", contract_version="1.0.0",
+                core_digest=DIGEST, core_version="1.6.0", hop_count=0.0, idempotency_key="msg-1",
+                issued_at="2024-02-29T10:11:12.123+09:30", message_id="msg",
+                message_kind="information_request", payload_digest=DIGEST, payload_reference_id="query",
+                payload_size_bytes=42, payload_type="information.query", purpose="status",
+                recipient_operation_id="target", request_id="req", resource_id="snapshot",
+                resource_kind="operation", resource_owner_operation_id="target", revision=1,
+                schema_version="1.0.0", scope="status", semantic_digest=DIGEST, semantic_term_ids=[],
+                semantic_version="1.1.0", sender_operation_id="demo", sender_principal_id="demo.agent",
+                ttl_seconds=60)
+EXPERIENCE_OBSERVATION = dict(
+    category="failure", classification="internal", evaluation_state="fail", evidence_references=[],
+    occurred_at="2024-02-29T10:11:12Z", outcome_state="failed", owner_operation_id="demo",
+    semantic_term_ids=["agentfabric.core.experience_candidate"],
+    source_record=dict(content_digest=DIGEST, owner_operation_id="demo", record_id="record",
+                       record_kind="graph_checkpoint", source_revision="rev"))
+CANDIDATE = EXPERIENCE_OBSERVATION | dict(
+    candidate_fingerprint=DIGEST, candidate_id="candidate", core_digest=DIGEST, core_version="1.6.0",
+    extractor_version="1.0.0", idempotency_key="exp-1", observation_summary="Observed failure",
+    redaction_policy_version="policy", semantic_digest=DIGEST, semantic_version="1.1.0",
+    source_event_id="event", source_revision="rev")
+EXPERIENCE_ENVELOPE = ENVELOPE | dict(
+    action="submit", hop_count=0, idempotency_key=CANDIDATE["idempotency_key"],
+    message_kind="standard_submission", payload_digest=digest(CANDIDATE),
+    payload_reference_id=CANDIDATE["candidate_id"], payload_size_bytes=len(canonical(CANDIDATE)),
+    payload_type="experience.candidate", purpose="experience_submission", resource_kind="exchange",
+    resource_id="exchange.target.experience", scope="experience", semantic_term_ids=CANDIDATE["semantic_term_ids"])
 
 
 class ToolsTest(unittest.TestCase):
@@ -172,7 +200,8 @@ class ValidatorTest(unittest.TestCase):
     def check_cases(self, name, record, *cases):
         schema = self.schema(name)
         pins = {key: DIGEST if field["x-agentfabric-pin"] == "semantic_bundle.digest" else "9.8.7"
-                for key, field in schema["properties"].items() if "x-agentfabric-pin" in field}
+                for key, field in schema["properties"].items()
+                if key in schema["required"] and "x-agentfabric-pin" in field}
         valid = pins | record
         self.assertEqual(validate(schema, valid), [])
         for changes, prefix in cases:
@@ -194,14 +223,7 @@ class ValidatorTest(unittest.TestCase):
     def test_interops_envelope(self):
         self.check_cases(
             "InterOpsEnvelope",
-            dict(action="read", classification="internal", core_digest=DIGEST, hop_count=0.0,
-                 idempotency_key="msg-1", issued_at="2024-02-29T10:11:12.123+09:30",
-                 message_id="msg", message_kind="information_request", payload_digest=DIGEST,
-                 payload_reference_id="query", payload_size_bytes=42, payload_type="information.query",
-                 purpose="status", recipient_operation_id="target", request_id="req",
-                 resource_id="snapshot", resource_kind="operation", resource_owner_operation_id="target",
-                 revision=1, scope="status", semantic_term_ids=[], sender_operation_id="demo",
-                 sender_principal_id="demo.agent", ttl_seconds=60),
+            ENVELOPE,
             ({"hop_count": True}, "/hop_count: expected type integer"),
             ({"hop_count": 2}, "/hop_count: number must be at most"),
             ({"issued_at": "2025-02-29T10:11:12Z"}, "/issued_at: expected RFC 3339"),
@@ -216,22 +238,78 @@ class ValidatorTest(unittest.TestCase):
                          ({"retry_disposition": "never"}, "/retry_disposition: must equal"))
 
     def test_experience_candidate(self):
-        source = dict(content_digest=DIGEST, owner_operation_id="demo", record_id="record",
-                      record_kind="graph_checkpoint", source_revision="rev")
-        term = "agentfabric.core.experience_candidate"
         self.check_cases(
-            "ExperienceCandidate",
-            dict(candidate_fingerprint=DIGEST, candidate_id="candidate", category="failure",
-                 classification="internal", core_digest=DIGEST, evaluation_state="fail",
-                 evidence_references=[], extractor_version="1.0.0", idempotency_key="exp-1",
-                 observation_summary="Observed failure", occurred_at="2024-02-29T10:11:12Z",
-                 outcome_state="failed", owner_operation_id="demo", redaction_policy_version="policy",
-                 semantic_term_ids=[term], source_event_id="event", source_record=source,
-                 source_revision="rev"),
-            ({"source_record": source | {"record_kind": "other"}}, "/source_record/record_kind:"),
-            ({"semantic_term_ids": [term, term]}, "/semantic_term_ids/1: duplicates item 0"),
+            "ExperienceCandidate", CANDIDATE,
+            ({"source_record": CANDIDATE["source_record"] | {"record_kind": "other"}},
+             "/source_record/record_kind:"),
+            ({"semantic_term_ids": CANDIDATE["semantic_term_ids"] * 2}, "/semantic_term_ids/1: duplicates item 0"),
             ({"semantic_term_ids": []}, "/semantic_term_ids: item count must be at least"),
             ({"category": "cancellation"}, ": missing required property 'source_run_id'"))
+
+    def test_experience_delivery_markers_are_optional_and_bounded(self):
+        at = CANDIDATE["occurred_at"]
+        correlation = dict(candidate_id="candidate", owner_operation_id="demo",
+                           recipient_operation_id="target", idempotency_key="exp-1",
+                           payload_digest=EXPERIENCE_ENVELOPE["payload_digest"])
+        records = {
+            "InterOpsEnvelope": EXPERIENCE_ENVELOPE,
+            "ExperienceCandidate": CANDIDATE,
+            "ExperienceSourceEvent": EXPERIENCE_OBSERVATION | dict(event_id="event"),
+            "ExperienceOutboxEntry": correlation | dict(
+                outbox_id="outbox", delivery_state="pending", priority=1, attempt_count=0,
+                created_at=at, next_attempt_at=at, expires_at=at, retention_until=at),
+            "ExperienceDeliveryReceipt": correlation | dict(
+                receipt_id="receipt", disposition="admitted", admission_level="owner_durable",
+                received_at=at, source_revision="rev"),
+        }
+        reference = self.schema("InterOpsEnvelope")["properties"]["schema_version"]
+        pin = reference | {"x-agentfabric-field": reference["x-agentfabric-field"] | {"requiredness": "optional"}}
+        for name, record in records.items():
+            with self.subTest(name=name):
+                schema = self.schema(name)
+                field = "schema_version"
+                expected = pin
+                if name == "InterOpsEnvelope":
+                    field = "payload_schema_version"
+                    expected = {k: v for k, v in pin.items() if k not in ("x-agentfabric-pin", "x-agentfabric-error")}
+                self.assertEqual(schema["properties"][field], expected)
+                self.assertNotIn(field, schema["required"])
+                self.assertEqual(validate(schema, record), [])
+                self.assertEqual(validate(schema, record | {field: "1.1.0"}), [])
+                for bad, reason in (("1.1", "does not match pattern"), ("1.1.0\n", "does not match pattern"),
+                                    (1, "expected type string"), ("1." + "1" * 30 + ".0", "string length must be at most")):
+                    self.assertTrue(any(error.startswith(f"/{field}: {reason}")
+                                        for error in validate(schema, record | {field: bad})), (field, bad))
+
+    def test_experience_effective_request_digest_projection_is_unchanged(self):
+        fields = load_catalog()["digest_policy"]["effective_request_fields"]
+        self.assertNotIn("payload_schema_version", fields)
+        # Golden digest computed with the frozen InterOps 1.0 projection.
+        self.assertEqual(digest({name: EXPERIENCE_ENVELOPE[name] for name in fields}),
+                         "sha256:be3747fd1af582461c049ab915d1ffa6eb33d151579d9ca125681e739dde3fe1")
+
+    def test_exact_schema_selection_with_a_changed_shape(self):
+        # Treat today's generated candidate schema as the previous major in this fixture.
+        previous = self.schema("ExperienceCandidate")
+        profile = "experience"
+        kind = "ExperienceCandidate"
+        version = previous["x-agentfabric-contract"]["profile_version"]
+        current_version = f"{version_parts(version)[0] + 1}.0.0"
+        current = previous | {
+            "$id": f"urn:agentfabric:core:schema:{profile}:{kind}:{current_version}",
+            "x-agentfabric-contract": previous["x-agentfabric-contract"] | {"profile_version": current_version},
+            "properties": previous["properties"] | {"delivery_context": {"type": "string"}},
+            "required": [*previous["required"], "delivery_context"],
+        }
+        schemas = {(profile, version, kind): previous, (profile, current_version, kind): current}
+        old_record = CANDIDATE | {"schema_version": version}
+        new_record = CANDIDATE | {"schema_version": current_version, "delivery_context": "test"}
+        for record in (old_record, new_record):
+            self.assertEqual(validate(schemas[profile, record["schema_version"], kind], record), [])
+        self.assertEqual(validate(schemas[profile, current_version, kind], old_record),
+                         [": missing required property 'delivery_context'"])
+        self.assertEqual(validate(schemas[profile, version, kind], new_record),
+                         ["/delivery_context: additional property is not allowed"])
 
     def test_work_spec(self):
         criterion = dict(criterion_id="criterion", description="Record a result")

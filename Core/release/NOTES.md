@@ -1,5 +1,14 @@
 # Core release notes
 
+## Core 1.8.0 — `interop` 1.1.0 and `experience` 1.1.0
+
+Both profiles take additive minor bumps for exact delivery schema markers.
+Existing records, adoption ranges, and the effective-request digest projection
+are unchanged. Core owns `payload_schema_version` as a release pin, like the
+adjacent version pins; it names the payload's profile, not the envelope's.
+See [Common ports](../docs/COMMON_PORTS.md#interop-and-experience-transport-and-receipt)
+for binding guidance.
+
 ## Core 1.6.0 — `work` 3.1.0
 
 KnowledgeOS and ProductForge now declare `^3.0`. The minor bump removes major

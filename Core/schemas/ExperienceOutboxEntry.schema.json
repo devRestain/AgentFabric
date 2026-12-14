@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:experience:ExperienceOutboxEntry:1.0.0",
+  "$id": "urn:agentfabric:core:schema:experience:ExperienceOutboxEntry:1.1.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Owner-persisted bounded delivery intent with at-least-once retry state",
@@ -207,6 +207,19 @@
         "requiredness": "required",
         "semantic_term": "agentfabric.core.interop_message"
       }
+    },
+    "schema_version": {
+      "maxLength": 32,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.release_pin"
+      },
+      "x-agentfabric-pin": "profile_version"
     }
   },
   "required": [
@@ -230,7 +243,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "experience",
-    "profile_version": "1.0.0",
+    "profile_version": "1.1.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "stable",
     "unknown_field_policy": "reject"

@@ -3781,6 +3781,21 @@
     },
     {
       "bounds": {
+        "max_length": 32,
+        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+        "pin_error": "UNSUPPORTED_CONTRACT",
+        "pin_source": "profile_version"
+      },
+      "contract": "ExperienceCandidate",
+      "field": "schema_version",
+      "owner": "Core",
+      "privacy": "public",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.release_pin",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
         "max_length": 71,
         "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
         "pin_error": "SEMANTIC_PROFILE_UNKNOWN",
@@ -4012,6 +4027,21 @@
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.operation_identity",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "max_length": 32,
+        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+        "pin_error": "UNSUPPORTED_CONTRACT",
+        "pin_source": "profile_version"
+      },
+      "contract": "ExperienceDeliveryReceipt",
+      "field": "schema_version",
+      "owner": "Core",
+      "privacy": "public",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.release_pin",
       "source": "contracts/catalog.json"
     },
     {
@@ -4260,6 +4290,21 @@
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.interop_message",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "max_length": 32,
+        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+        "pin_error": "UNSUPPORTED_CONTRACT",
+        "pin_source": "profile_version"
+      },
+      "contract": "ExperienceOutboxEntry",
+      "field": "schema_version",
+      "owner": "Core",
+      "privacy": "public",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.release_pin",
       "source": "contracts/catalog.json"
     },
     {
@@ -4649,6 +4694,21 @@
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.operation_identity",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "max_length": 32,
+        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+        "pin_error": "UNSUPPORTED_CONTRACT",
+        "pin_source": "profile_version"
+      },
+      "contract": "ExperienceSourceEvent",
+      "field": "schema_version",
+      "owner": "Core",
+      "privacy": "public",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.release_pin",
       "source": "contracts/catalog.json"
     },
     {
@@ -7711,6 +7771,19 @@
       "privacy": "internal",
       "requiredness": "required",
       "semantic_term": "agentfabric.core.logical_resource",
+      "source": "contracts/catalog.json"
+    },
+    {
+      "bounds": {
+        "max_length": 32,
+        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])"
+      },
+      "contract": "InterOpsEnvelope",
+      "field": "payload_schema_version",
+      "owner": "Core",
+      "privacy": "public",
+      "requiredness": "optional",
+      "semantic_term": "agentfabric.core.release_pin",
       "source": "contracts/catalog.json"
     },
     {
