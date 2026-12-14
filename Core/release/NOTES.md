@@ -1,5 +1,14 @@
 # Core release notes
 
+## Core 1.8.2 — `interop` 1.1.1 and `experience` 1.1.1
+
+The `interop` patch clarifies marker checks, per-binding acceptance of installed
+same-major minors and the owner-only path after a definite refusal. The
+`experience` patch clarifies per-binding receipt codecs, query-only recovery
+for unknown deliveries and replay of retained receipts before version checks.
+Record shapes, adoption ranges and the effective-request digest projection are
+unchanged.
+
 ## Core 1.8.0 — `interop` 1.1.0 and `experience` 1.1.0
 
 Both profiles take additive minor bumps for exact delivery schema markers.

@@ -281,6 +281,19 @@ class ValidatorTest(unittest.TestCase):
                     self.assertTrue(any(error.startswith(f"/{field}: {reason}")
                                         for error in validate(schema, record | {field: bad})), (field, bad))
 
+    def test_experience_delivery_policies_are_available_in_the_catalog(self):
+        catalog = load_catalog()
+        policies = (
+            ("interop_policy", "experience_delivery", ("payload_schema_version", "validation", "refusal", "requiredness")),
+            ("experience_policy", "delivery_versioning", ("receipt", "delivering_or_unknown", "settled_or_duplicate")),
+        )
+        for section, policy, required_keys in policies:
+            for key in required_keys:
+                with self.subTest(section=section, policy=policy, key=key):
+                    text = catalog[section][policy][key]
+                    self.assertIsInstance(text, str)
+                    self.assertTrue(text.strip())
+
     def test_experience_effective_request_digest_projection_is_unchanged(self):
         fields = load_catalog()["digest_policy"]["effective_request_fields"]
         self.assertNotIn("payload_schema_version", fields)
