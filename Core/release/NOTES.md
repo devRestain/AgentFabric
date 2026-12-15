@@ -1,5 +1,30 @@
 # Core release notes
 
+## Core 1.8.3 — `interop` 1.1.2
+
+The `interop` patch states that a receiver may accept earlier patch as well as
+minor versions of the current major whose schemas it still installs. Record
+shapes, adoption ranges and the effective-request digest projection are
+unchanged.
+
+## Core 1.8.2 — `interop` 1.1.1 and `experience` 1.1.1
+
+The `interop` patch clarifies marker checks, per-binding acceptance of installed
+same-major minors and the owner-only path after a definite refusal. The
+`experience` patch clarifies per-binding receipt codecs, query-only recovery
+for unknown deliveries and replay of retained receipts before version checks.
+Record shapes, adoption ranges and the effective-request digest projection are
+unchanged.
+
+## Core 1.8.0 — `interop` 1.1.0 and `experience` 1.1.0
+
+Both profiles take additive minor bumps for exact delivery schema markers.
+Existing records, adoption ranges, and the effective-request digest projection
+are unchanged. Core owns `payload_schema_version` as a release pin, like the
+adjacent version pins; it names the payload's profile, not the envelope's.
+See [Common ports](../docs/COMMON_PORTS.md#interop-and-experience-transport-and-receipt)
+for binding guidance.
+
 ## Core 1.6.0 — `work` 3.1.0
 
 KnowledgeOS and ProductForge now declare `^3.0`. The minor bump removes major

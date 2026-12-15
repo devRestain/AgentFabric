@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `canonical` | Operation 공통 canonical JSON, SHA-256 | 새 상태나 다른 해시 규약 |
 | `core` | 호출한 쪽이 넘긴 경로에서 채택한 Core 파일 읽기: manifest 변조 검사, 형식 2 범위·직전 major 확인, profile별 pin, schema·limits 조회 | `Core/` 코드 import, 넘기지 않은 경로 읽기 |
+| `versions` | `(profile, version, record_type)` 기준 불변 스키마 레지스트리. 호출자가 허용하고 등록한 정확한 버전의 검증 함수만 한 번 호출하며, 그 외에는 `UNSUPPORTED_CONTRACT` | JSON Schema 검증 엔진, 이전 버전 스키마 검색, 다른 버전으로 재검증 |
 | `limits` | 제공자 사용량 관찰값 해석, 한도에 따른 진행·우회·대기·판단 불가 결정과 그 기록 | 네트워크 호출, 토큰, subprocess, 저장, 재시도 |
 | `models` | 모델 역할 바인딩 검증·교체·조회, Markdown 모델 가이드 해석과 레지스트리 대조, 확정된 작업 특성·비용에 따른 후보 순위 및 `allow`일 때만 사용 결정 | 후보 실행 권한 부여, 작업 특성 추론, 모델 호출 |
 | `usage` | 호출자가 넘긴 토큰으로 Anthropic·Codex 사용량 조회와 관찰값 변환, 명시한 pi `auth.json`에서 액세스 자격 증명 읽기 | 기본 자격 증명 경로 탐색, 토큰 갱신, 저장, 재시도 |

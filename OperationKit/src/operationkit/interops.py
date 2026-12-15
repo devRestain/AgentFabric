@@ -17,6 +17,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from ._json import strict_loads
 from .canonical import digest
 
 MAX_FRAME = 32768
@@ -63,6 +64,21 @@ def _read_exact(connection: socket.socket, count: int) -> bytes:
     return bytes(chunks)
 
 
+class StrictDecodeError(ValueError):
+    """An authenticated frame failed strict decoding; carries no frame content."""
+
+
+def _strict_object(body: bytes) -> dict[str, Any]:
+    try:
+        value = strict_loads(body)
+    except (ValueError, RecursionError):
+        value = None
+    # Raised outside the handler so no payload-bearing exception is chained.
+    if not isinstance(value, dict):
+        raise StrictDecodeError("InterOps frame must contain an object with unique keys and finite numbers")
+    return value
+
+
 def send_frame(connection: socket.socket, secret: bytes, body: bytes) -> None:
     if not 2 <= len(body) <= MAX_FRAME:
         raise ValueError("invalid InterOps frame length")
@@ -70,7 +86,8 @@ def send_frame(connection: socket.socket, secret: bytes, body: bytes) -> None:
     connection.sendall(struct.pack("!I", len(body)) + signature + body)
 
 
-def receive_frame(connection: socket.socket, secret: bytes) -> dict[str, Any]:
+def receive_frame(connection: socket.socket, secret: bytes, *, strict: bool = False) -> dict[str, Any]:
+    """Authenticate and decode one object; strict mode rejects duplicate keys and non-finite numbers."""
     length = struct.unpack("!I", _read_exact(connection, 4))[0]
     if not 2 <= length <= MAX_FRAME:
         raise ValueError("invalid InterOps frame length")
@@ -78,14 +95,18 @@ def receive_frame(connection: socket.socket, secret: bytes) -> dict[str, Any]:
     body = _read_exact(connection, length)
     if not hmac.compare_digest(signature, hmac.new(secret, body, hashlib.sha256).digest()):
         raise ValueError("invalid InterOps frame signature")
+    if strict:
+        return _strict_object(body)
     value = json.loads(body)
     if not isinstance(value, dict):
         raise ValueError("InterOps frame must contain an object")
     return value
 
 
-def exchange(socket_path: Path, secret: bytes, body: bytes, *, timeout: float = 5.0) -> dict[str, Any]:
-    """One exchange; only ``Unavailable`` proves nothing was sent."""
+def exchange(
+    socket_path: Path, secret: bytes, body: bytes, *, timeout: float = 5.0, strict: bool = False,
+) -> dict[str, Any]:
+    """Send once and decode the reply (strictly if requested); only ``Unavailable`` proves nothing was sent."""
     if not 2 <= len(body) <= MAX_FRAME:
         raise ValueError("invalid InterOps frame length")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -95,4 +116,4 @@ def exchange(socket_path: Path, secret: bytes, body: bytes, *, timeout: float = 
         except OSError as error:
             raise Unavailable(str(error)) from error
         send_frame(connection, secret, body)
-        return receive_frame(connection, secret)
+        return receive_frame(connection, secret, strict=strict)

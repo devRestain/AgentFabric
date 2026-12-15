@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.6.0",
+  "core_release_version": "1.8.3",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -42,7 +42,7 @@
       }
     },
     "interop": {
-      "version": "1.0.0",
+      "version": "1.1.2",
       "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
@@ -68,7 +68,7 @@
       }
     },
     "experience": {
-      "version": "1.0.0",
+      "version": "1.1.1",
       "previous_majors": [],
       "status": "optional",
       "summary": "Experience source events, candidates, delivery and receipts toward the experience authority, and capability promotion.",
@@ -371,6 +371,15 @@
     },
     "correlation_context": "trusted_owner_request_record_full_envelope_revalidated_no_body_stub",
     "payload_reference_boundary": "metadata_only_payload_bytes_and_domain_intent_must_be_validated_by_c03_owner_adapter",
+    "experience_delivery": {
+      "binding": "envelope",
+      "payload_schema_version": "The exact owning-profile schema version of the referenced payload. For experience.candidate, the envelope payload_schema_version and the candidate schema_version must both be present and equal. Other payload types omit payload_schema_version until their owning profile defines it.",
+      "validation": "The receiver validates the candidate with that exact schema (profile, version, type), never by trying several schemas. The receiver owner declares accepted exact payload versions per binding: its current version, earlier versions (minor or patch) of the current major whose schemas it still installs, and exact versions of the immediate previous major only during an owner-approved window. There is no capabilities probe or fallback.",
+      "refusal": "A missing marker, mismatched markers, or an unknown or unaccepted version gives a definite UNSUPPORTED_CONTRACT refusal: no admission and no admission receipt. The sender holds the candidate visibly with its identity, bytes and digest unchanged. After the owner changes the binding or a codec, only an explicit owner action may submit that same candidate, with the same idempotency key and a newly pinned envelope. No automatic downgrade, re-encode, re-ID or resend.",
+      "provenance": "On marked delivery the existing required core_version and core_digest are origin provenance, not an equality check against the receiver's whole live Core. Scoped profile and semantic pins and the byte digests are the operative checks.",
+      "effective_request_digest": "The effective-request digest projection is unchanged. For experience.candidate, payload_schema_version is bound by its equality to the candidate marker inside payload_digest, not by a new projected field. Existing request digests stay unchanged.",
+      "requiredness": "Markers are optional in the record schemas in this minor; making them required in the schemas needs a later major. Experience receivers require them at admission."
+    },
     "expiry_clock": "owner_supplied_timezone_aware_now_or_utc_system_clock",
     "max_future_clock_skew_seconds": 0,
     "purpose_payload_types": {
@@ -3940,6 +3949,16 @@
           "term": "agentfabric.core.interop_message"
         },
         {
+          "name": "payload_schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin"
+        },
+        {
           "name": "payload_reference_id",
           "type": "string",
           "requiredness": "required",
@@ -7463,6 +7482,18 @@
       "description": "Bounded owner-committed lifecycle event; it is an observation rather than a lesson",
       "fields": [
         {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
+        {
           "name": "owner_operation_id",
           "type": "string",
           "requiredness": "required",
@@ -7862,6 +7893,18 @@
           "term": "agentfabric.core.release_pin"
         },
         {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
+        {
           "name": "capability_pins",
           "type": "array",
           "requiredness": "optional",
@@ -7964,6 +8007,18 @@
       "unknown_fields": "reject",
       "description": "Owner-persisted bounded delivery intent with at-least-once retry state",
       "fields": [
+        {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
         {
           "name": "outbox_id",
           "type": "string",
@@ -8158,6 +8213,18 @@
       "unknown_fields": "reject",
       "description": "Correlated receiver admission receipt; owner_durable denotes committed recipient State, not review or promotion",
       "fields": [
+        {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
         {
           "name": "receipt_id",
           "type": "string",
@@ -11927,6 +11994,13 @@
   },
   "experience_policy": {
     "version": "1.0.0",
+    "delivery_versioning": {
+      "schema_version": "For ExperienceSourceEvent, ExperienceCandidate, ExperienceOutboxEntry and ExperienceDeliveryReceipt, schema_version names the exact Experience profile version whose schema the writer used to serialize and validate that record. The codec that produced the bytes writes it; never copy a version from the live Core or infer it from another record. The marker stays schema-optional until a later major.",
+      "receipt": "The receiver writes an admission receipt with an exact Experience version declared on the binding for this peer: its current writer version, unless the binding pins an earlier receipt codec that it installs. The receipt's own schema_version names the codec that wrote it, not the candidate marker. The sender declares the exact receipt versions it accepts on the binding; these define the expected receipt codecs. An unmarked or unaccepted receipt leaves the delivery unknown, never admitted or refused. A retained receipt replays in the version it was written.",
+      "pending_without_dispatch": "With proof of no dispatch, preserve original candidate bytes, identity, digest and provenance. Validate with the original codec and pin the compatible envelope, absolute expiry and request digest before dispatch; hold visibly if unsupported. Do not convert, re-ID or re-time the candidate. Quarantine when the original codec cannot be established.",
+      "delivering_or_unknown": "Without proof of no dispatch, query only with the original binding/peer, key, request digest, candidate identity, payload digest and expected receipt codecs. Retain these across restart and eviction until owner reconciliation; a query miss, a refused or failed query, or expiry is not proof of no effect. Never reconstruct or resubmit the request. A definite UNSUPPORTED_CONTRACT reply to the original submission is not this state; follow interop_policy.experience_delivery.refusal.",
+      "settled_or_duplicate": "Commit candidate identity and content, request scope and digest, and exact receipt atomically before acknowledgment. Authorized exact duplicates and queries replay the retained receipt unchanged; changed effective content for the same key scope or candidate identity conflicts. Queries never admit. Duplicate lookup precedes the accepted-version check, so a retained receipt still replays."
+    },
     "cancellation": {
       "category": "cancellation",
       "outcome_state": "aborted",

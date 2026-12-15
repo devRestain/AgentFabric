@@ -1,16 +1,19 @@
 import hashlib
 import hmac
 import json
+import math
 import socket
 import struct
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from operationkit.canonical import canonical, digest, sha256
 from operationkit.interops import (
     MAX_FRAME,
+    StrictDecodeError,
     Unavailable,
     exchange,
     load_secret,
@@ -73,26 +76,57 @@ class InterOpsTest(unittest.TestCase):
             load_secret(tmp_path)
 
     def test_authenticated_frame_round_trip(self):
+        value = {"method": "query_admission", "value": 1.5}
         left, right = socket.socketpair()
-        try:
-            send_frame(left, SECRET, canonical({"method": "query_admission"}))
-            self.assertEqual(receive_frame(right, SECRET), {"method": "query_admission"})
-        finally:
-            left.close()
-            right.close()
+        with left, right:
+            send_frame(left, SECRET, canonical(value))
+            self.assertEqual(receive_frame(right, SECRET, strict=True), value)
+
+    def test_strict_decode_rejects_values_still_accepted_by_default(self):
+        for body, expected in (
+            (b'{"data":{"n":1,"n":2}}', {"data": {"n": 2}}),
+            (b'{"n":NaN}', None),
+            (b'{"n":Infinity}', {"n": math.inf}),
+            (b'{"n":-Infinity}', {"n": -math.inf}),
+            (b'{"n":1e400}', {"n": math.inf}),
+        ):
+            with self.subTest(body=body):
+                left, right = socket.socketpair()
+                with left, right:
+                    send_frame(left, SECRET, body)
+                    with self.assertRaises(StrictDecodeError) as caught:
+                        receive_frame(right, SECRET, strict=True)
+                    self.assertEqual(
+                        str(caught.exception),
+                        "InterOps frame must contain an object with unique keys and finite numbers",
+                    )
+                    self.assertIsNone(caught.exception.__context__)
+                    send_frame(left, SECRET, body)
+                    value = receive_frame(right, SECRET)
+                    if expected is None:
+                        self.assertTrue(math.isnan(value["n"]))
+                    else:
+                        self.assertEqual(value, expected)
+
+    def test_strict_decode_maps_parser_recursion_to_the_refusal_error(self):
+        left, right = socket.socketpair()
+        with left, right:
+            send_frame(left, SECRET, b"{}")
+            with patch("operationkit.interops.strict_loads", side_effect=RecursionError):
+                with self.assertRaises(StrictDecodeError):
+                    receive_frame(right, SECRET, strict=True)
 
     def test_bad_signature_and_nonobject_frame_rejected(self):
-        for body, signature in [(b"{}", b"x" * 32), (b"[]", None)]:
-            with self.subTest(body=body, signature=signature):
+        for body, signature, diagnostic in (
+            (b'{"n":NaN}', b"x" * 32, "signature"), (b"[]", None, "must contain an object"),
+        ):
+            with self.subTest(body=body):
                 left, right = socket.socketpair()
-                try:
+                with left, right:
                     sig = signature or hmac.new(SECRET, body, hashlib.sha256).digest()
                     left.sendall(struct.pack("!I", len(body)) + sig + body)
-                    with self.assertRaises(ValueError):
-                        receive_frame(right, SECRET)
-                finally:
-                    left.close()
-                    right.close()
+                    with self.assertRaisesRegex(ValueError, diagnostic):
+                        receive_frame(right, SECRET, strict=True)
 
     def test_invalid_frame_length_rejected_without_reading_payload(self):
         for length in [0, 1, MAX_FRAME + 1]:
@@ -132,24 +166,25 @@ class InterOpsTest(unittest.TestCase):
 
                 def peer():
                     try:
-                        connection, _ = listener.accept()
-                        with connection:
-                            connection.settimeout(3)
-                            seen.append(receive_frame(connection, SECRET))
-                            send_frame(connection, SECRET, canonical({"ok": True, "result": {"receipt": "owner-only"}}))
+                        for _ in range(2):
+                            connection, _ = listener.accept()
+                            with connection:
+                                connection.settimeout(3)
+                                seen.append(receive_frame(connection, SECRET))
+                                send_frame(connection, SECRET, b'{"ok":false,"ok":true}')
                     except Exception as error:
                         errors.append(error)
 
                 worker = threading.Thread(target=peer, daemon=True)
                 worker.start()
-                self.assertEqual(
-                    exchange(path, SECRET, canonical({"method": "admit"})),
-                    {"ok": True, "result": {"receipt": "owner-only"}},
-                )
+                request = canonical({"method": "admit"})
+                self.assertEqual(exchange(path, SECRET, request), {"ok": True})
+                with self.assertRaises(StrictDecodeError):
+                    exchange(path, SECRET, request, strict=True)
                 worker.join(timeout=5)
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(errors, [])
-                self.assertEqual(seen, [{"method": "admit"}])
+                self.assertEqual(seen, [{"method": "admit"}] * 2)
 
     def test_interops_does_not_require_domain_payload_names(self):
         value = {"method": "admit", "payload": {"resource": "research.note"}}
