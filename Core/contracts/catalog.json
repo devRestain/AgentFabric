@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.10.0",
+  "core_release_version": "1.10.2",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -42,7 +42,7 @@
       }
     },
     "interop": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
@@ -70,7 +70,7 @@
       }
     },
     "experience": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "previous_majors": [],
       "status": "optional",
       "summary": "Experience source events, candidates, delivery and receipts toward the experience authority, and capability promotion.",
@@ -476,7 +476,7 @@
           "receiver": "Ingest verified producer mailboxes and publish the private hub; only LemnosIsland writes hub data."
         },
         "frame": "Read the exact Git blob, not a checkout. Each file is canonical UTF-8 JSON with exactly two keys, envelope (full InterOpsEnvelope) and payload (record); no BOM, trailing newline, duplicate keys or non-finite numbers. payload_size_bytes and envelope payload_digest cover canonical payload bytes.",
-        "authentication": "Select the binding by pinned repo identity and ref, not envelope text. Verify SSH transport and commit signatures locally against an owner-pinned fingerprint registry, never author text, host badges or repo-supplied trust. Bind the verified fingerprint, principal, Operation, instance and repo to the permitted path. Use active PrincipalBinding identity and allowed_submission_recipients where applicable, plus explicit sender, recipient and action grants. allowed_request_kinds grants no mailbox authority. A retired key authorizes only its pinned last_trusted_commit and ancestors.",
+        "authentication": "Select the binding by pinned repo identity and ref, not envelope text. Verify SSH transport and commit signatures locally against an owner-pinned fingerprint registry, never author text, host badges or repo-supplied trust. Commit signatures are SSH signatures only; any other format is unauthorized. Bind the verified fingerprint, principal, Operation, instance and repo to the permitted path. Use active PrincipalBinding identity and allowed_submission_recipients where applicable, plus explicit sender, recipient and action grants. allowed_request_kinds grants no mailbox authority. A retired key authorizes only its pinned last_trusted_commit and ancestors.",
         "limits": {
           "max_payload_bytes": 65536,
           "max_frame_bytes": 69632,
@@ -575,10 +575,10 @@
         "history": {
           "ref": "refs/heads/main",
           "chain": "Pin stable repo identity and verified owner genesis. Walk subsequent commits on one single-parent fast-forward chain; no merges or rewinds.",
-          "data": "Only authorized home instances (LemnosIsland on the hub) add regular non-executable files in authorized data paths. No edits, deletes, renames, symlinks or gitlinks. Each data commit has at most max_commit_items additions and max_commit_bytes total exact blob bytes; per-frame and payload bounds also apply.",
+          "data": "Only authorized home instances (LemnosIsland on the hub) add regular non-executable files in authorized data paths. No edits, deletes, renames, symlinks or gitlinks. A data commit adds at least one file. Each data commit has at most max_commit_items additions and max_commit_bytes total exact blob bytes. Frame size is a commit-level (halting) limit; the payload bound is a per-item frame check.",
           "maintenance": "Only the pinned owner signer may add, edit or delete regular non-executable .github/** files and README.md; no data in the same commit. Never read runtime configuration from them.",
           "halt": "Unauthorized, structurally invalid or over-limit commits halt at the last trusted checkpoint and raise a local alert, not a signed result. Pass budgets leave valid work pending.",
-          "quarantine": "Only the owner may list full OIDs per repo in quarantined_commits. Skip listed commits' effects and continue verifying linear descendants. Keep prior trusted blob references and occupied paths; do not accept quarantined trees or their additions. Not a signer grant, rewind or merge bypass."
+          "quarantine": "Only the owner may list full OIDs per repo in quarantined_commits. A listed commit must still be the single-parent child on the chain; a signature or authority failure in it does not halt. Its additions are never accepted, and every descendant is fully verified. Keep prior trusted blob references and occupied paths. Not a signer grant, rewind or merge bypass."
         },
         "expiry": "Set issued_at when selecting a candidate for publication, not while queued. On first admission expire at now >= issued_at + ttl_seconds; refuse candidate clocks ahead by more than max_future_clock_skew_seconds instead of the global skew. Hub frames are historical publications, not expiring requests.",
         "observation": "Observe the verified pinned remote before any repeat push. Reachable exact commit or matching authorized paths and bytes prove publication, not admission. Unobserved is not absent. Only verified absence permits a repeat attempt of the same immutable intent; no direct-lane query, lease or retry rules.",
@@ -12548,7 +12548,7 @@
       "settled_or_duplicate": "Commit candidate identity and content, request scope and digest, and exact receipt atomically before acknowledgment. Authorized exact duplicates and queries replay the retained receipt unchanged; changed effective content for the same key scope or candidate identity conflicts. Queries never admit. Duplicate lookup precedes the accepted-version check, so a retained receipt still replays."
     },
     "mailbox": {
-      "content": "Require source_instance_id and content on git-mailbox. Keep observation_summary and include the complete nonempty redacted observation and all evidence relied on. Each distinct inline artifact_id has one matching same-owner ArtifactReference with availability unavailable, media_type text/plain, no export_capability_id, and digest and size of the exact UTF-8 text. The reference describes the redacted snapshot; source_record pins the origin, not a lookup instruction. Candidate and evidence must be public or internal; no confidential, restricted or Hermes L0 content. Oversize or unsafe accounts stay local; no truncation, splitting or pointer-only fallback. Direct bindings remain references-only.",
+      "content": "Require source_instance_id and content on git-mailbox. Keep observation_summary and include the complete nonempty redacted observation and all evidence relied on. Each distinct inline artifact_id has one matching same-owner ArtifactReference with availability unavailable, media_type text/plain, no export_capability_id, and digest and size of the exact UTF-8 text. Inline artifact_ids are unique, and evidence_references holds exactly one entry for each and no others. The reference describes the redacted snapshot; source_record pins the origin, not a lookup instruction. Candidate and evidence must be public or internal; no confidential, restricted or Hermes L0 content. Oversize or unsafe accounts stay local; no truncation, splitting or pointer-only fallback. Direct bindings remain references-only.",
       "bounds": "Apply interop_policy.bindings.git-mailbox.limits, not direct candidate or queue byte/count limits, TTL, lease, retry or deduplication limits. Queue and intent stay Operation-owned; do not repurpose ExperienceOutboxEntry.",
       "result": "LemnosIsland signs a coded rejection or owner-durable admission tied to the pinned source repo, exact source path and original blob digest. Result path producer and instance match producer_operation_id and source_instance_id. Check a nested admission receipt with its exact pinned Experience codec and match source key, candidate ID, owner, recipient, source revision and payload digest. No candidate text or diagnostic strings. Temporary resource or tool failure, untrusted history and unbounded inputs get no signed per-item result.",
       "dedupe": "Apply git-mailbox per-path replay first. Only admissions consume digest_policy.idempotency_scope_fields and (repo_id, instance_id, candidate_id) uniqueness. Keep the unchanged effective-request digest for audit. Refusals retain per-path results, not admission uniqueness.",
