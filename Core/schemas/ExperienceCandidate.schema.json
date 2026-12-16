@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:experience:ExperienceCandidate:1.1.1",
+  "$id": "urn:agentfabric:core:schema:experience:ExperienceCandidate:1.2.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -105,6 +105,74 @@
         "privacy": "internal",
         "requiredness": "required",
         "semantic_term": "agentfabric.core.evidence_availability"
+      }
+    },
+    "content": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "maxLength": 96,
+                "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+                "type": "string",
+                "x-agentfabric-field": {
+                  "owner": "Operation",
+                  "privacy": "internal",
+                  "requiredness": "required",
+                  "semantic_term": "agentfabric.core.artifact_reference"
+                }
+              },
+              "text": {
+                "maxLength": 65536,
+                "type": "string",
+                "x-agentfabric-field": {
+                  "owner": "Operation",
+                  "privacy": "internal",
+                  "requiredness": "required",
+                  "semantic_term": "agentfabric.core.evidence_availability"
+                }
+              }
+            },
+            "required": [
+              "artifact_id",
+              "text"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.evidence_availability"
+          }
+        },
+        "observation": {
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.experience_candidate"
+          }
+        }
+      },
+      "required": [
+        "evidence",
+        "observation"
+      ],
+      "type": "object",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.experience_candidate"
       }
     },
     "core_digest": {
@@ -581,7 +649,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "experience",
-    "profile_version": "1.1.1",
+    "profile_version": "1.2.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "stable",
     "unknown_field_policy": "reject"

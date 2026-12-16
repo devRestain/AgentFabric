@@ -1,5 +1,14 @@
 # Core release notes
 
+## Core 1.10.0 — `interop` 1.2.0 and `experience` 1.2.0
+
+These minor releases add the draft Git mailbox binding, optional inline
+candidate content, and draft result and capability-distribution records.
+Existing direct lanes keep their routes and bounds despite the wider envelope
+schema. Existing record meanings, adoption ranges, the effective-request digest
+projection, and the semantic bundle are unchanged. This release does not adopt
+the binding in any Operation.
+
 ## Core 1.8.3 — `interop` 1.1.2
 
 The `interop` patch states that a receiver may accept earlier patch as well as

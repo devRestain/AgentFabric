@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:experience:CapabilityAdoptionLock:1.1.1",
+  "$id": "urn:agentfabric:core:schema:experience:CapabilityAdoptionLock:1.2.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Consumer-owned explicit activation pin with retained producer, review, evidence, and C05 target provenance",
@@ -314,7 +314,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "experience",
-    "profile_version": "1.1.1",
+    "profile_version": "1.2.0",
     "source_of_truth": "contracts/catalog.json",
     "stability": "draft",
     "unknown_field_policy": "reject"

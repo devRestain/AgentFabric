@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.8.3",
+  "core_release_version": "1.10.0",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -42,7 +42,7 @@
       }
     },
     "interop": {
-      "version": "1.1.2",
+      "version": "1.2.0",
       "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
@@ -50,7 +50,9 @@
         "envelope.sender",
         "envelope.receiver",
         "compact-http.sender",
-        "compact-http.receiver"
+        "compact-http.receiver",
+        "git-mailbox.sender",
+        "git-mailbox.receiver"
       ],
       "owns": [
         "/interop_policy",
@@ -68,7 +70,7 @@
       }
     },
     "experience": {
-      "version": "1.1.1",
+      "version": "1.2.0",
       "previous_majors": [],
       "status": "optional",
       "summary": "Experience source events, candidates, delivery and receipts toward the experience authority, and capability promotion.",
@@ -97,6 +99,7 @@
         "CapabilityRelease": "draft",
         "ExperienceCandidate": "stable",
         "ExperienceDeliveryReceipt": "stable",
+        "ExperienceMailboxResult": "draft",
         "ExperienceOutboxEntry": "stable",
         "ExperienceQueueMetrics": "draft",
         "ExperienceSourceEvent": "stable",
@@ -380,6 +383,27 @@
       "effective_request_digest": "The effective-request digest projection is unchanged. For experience.candidate, payload_schema_version is bound by its equality to the candidate marker inside payload_digest, not by a new projected field. Existing request digests stay unchanged.",
       "requiredness": "Markers are optional in the record schemas in this minor; making them required in the schemas needs a later major. Experience receivers require them at admission."
     },
+    "experience_delivery_mailbox": {
+      "binding": "git-mailbox",
+      "payload_schema_version": "Envelope schema_version and contract_version must both equal the exact interop codec version. Envelope payload_schema_version and payload schema_version must both equal the exact Experience codec version. The nested admission receipt names its own exact Experience codec.",
+      "validation": "Validate each record with its exact installed and binding-pinned codec (profile, version, type): current, explicitly accepted earlier minor or patch versions of that major, or exact versions of the immediate previous major during an owner-approved window. No probe, fallback or downgrade.",
+      "refusal": "Attributable missing, mismatched or unsupported markers give UNSUPPORTED_CONTRACT with no admission receipt. Hold the original candidate visibly, with bytes, identity and digest unchanged. See experience_policy.mailbox.result for signed results.",
+      "remediation": "Only explicit owner action may publish revision n+1, after a correlated signed rejection for n with UNSUPPORTED_CONTRACT or EXPIRED, or if n was added by a commit on the receiver owner's quarantined_commits list. The receiver verifies that basis, the same exact candidate bytes, ID, key and computed payload digest, and no prior admission for the candidate or key. Pin new interop markers, issued_at and path-derived message and request IDs; the payload marker still equals the preserved candidate marker. Hold if original bytes or identity cannot be established or the exact payload codec still fails. No rewrite, re-encode, re-ID, automatic downgrade or reissue.",
+      "provenance": "Core release pins are origin provenance, not equality checks against the recipient's whole Core. Exact profile and semantic version, digest and term pins, and byte digests are operative.",
+      "effective_request_digest": "The projection is unchanged. payload_schema_version is bound by equality to the payload marker inside payload_digest, not by a new projected field.",
+      "requiredness": "Enforce markers on this binding even where schemas leave them optional for legacy records."
+    },
+    "direct_binding_rules": {
+      "bindings": [
+        "envelope",
+        "compact-http"
+      ],
+      "limit_sources": {
+        "payload_size_bytes": "/limits/max_payload_bytes",
+        "ttl_seconds": "/limits/max_ttl_seconds"
+      },
+      "routing": "Apply the existing interop_policy.payload_profiles and purpose_payload_types allowlists. Refuse mailbox_publication and mailbox-only purposes even with the widened schema. The global expiry, skew and retention rules still apply."
+    },
     "expiry_clock": "owner_supplied_timezone_aware_now_or_utc_system_clock",
     "max_future_clock_skew_seconds": 0,
     "purpose_payload_types": {
@@ -443,6 +467,167 @@
           "correlation_id": "response_only_from_body.request_id_else_receiver_receipt_id",
           "payload": "body.payload_validated_by_the_receiving_owner",
           "unmapped": "receiver_fills_or_omits_every_other_envelope_field_and_never_trusts_body_identity_alone"
+        }
+      },
+      "git-mailbox": {
+        "stability": "draft",
+        "roles": {
+          "sender": "Publish candidates to the Operation's private mailbox and read the verified hub.",
+          "receiver": "Ingest verified producer mailboxes and publish the private hub; only LemnosIsland writes hub data."
+        },
+        "frame": "Read the exact Git blob, not a checkout. Each file is canonical UTF-8 JSON with exactly two keys, envelope (full InterOpsEnvelope) and payload (record); no BOM, trailing newline, duplicate keys or non-finite numbers. payload_size_bytes and envelope payload_digest cover canonical payload bytes.",
+        "authentication": "Select the binding by pinned repo identity and ref, not envelope text. Verify SSH transport and commit signatures locally against an owner-pinned fingerprint registry, never author text, host badges or repo-supplied trust. Bind the verified fingerprint, principal, Operation, instance and repo to the permitted path. Use active PrincipalBinding identity and allowed_submission_recipients where applicable, plus explicit sender, recipient and action grants. allowed_request_kinds grants no mailbox authority. A retired key authorizes only its pinned last_trusted_commit and ancestors.",
+        "limits": {
+          "max_payload_bytes": 65536,
+          "max_frame_bytes": 69632,
+          "max_ttl_seconds": 2592000,
+          "max_future_clock_skew_seconds": 300,
+          "max_commit_items": 64,
+          "max_commit_bytes": 4456448
+        },
+        "tuple_requirements": {
+          "resource_owner_operation_id": "lemnosisland",
+          "hop_count": 0,
+          "omit_fields": [
+            "correlation_id"
+          ],
+          "classifications": [
+            "public",
+            "internal"
+          ]
+        },
+        "routing": "The tuples are exhaustive; binding validators must match one as well as validating schemas. producer means the authenticated Operation assigned to the mailbox. Candidate recipient is lemnosisland; result recipient is its producer_operation_id; capability recipient is the explicit recipient_op in its release path.",
+        "tuples": [
+          {
+            "message_kind": "standard_submission",
+            "purpose": "experience_submission",
+            "payload_type": "experience.candidate",
+            "action": "submit",
+            "sender": "producer",
+            "resource_kind": "exchange",
+            "scope": "experience",
+            "resource_id": "exchange.lemnosisland.experience"
+          },
+          {
+            "message_kind": "mailbox_publication",
+            "purpose": "experience_delivery_result",
+            "payload_type": "experience.mailbox-result",
+            "action": "export",
+            "sender": "lemnosisland",
+            "resource_kind": "exchange",
+            "scope": "experience",
+            "resource_id": "exchange.lemnosisland.experience"
+          },
+          {
+            "message_kind": "mailbox_publication",
+            "purpose": "capability_distribution",
+            "payload_type": "experience.semantic-assertion",
+            "action": "export",
+            "sender": "lemnosisland",
+            "resource_kind": "exchange",
+            "scope": "capability",
+            "resource_id": "exchange.lemnosisland.capability"
+          },
+          {
+            "message_kind": "mailbox_publication",
+            "purpose": "capability_distribution",
+            "payload_type": "experience.semantic-assertion-review",
+            "action": "export",
+            "sender": "lemnosisland",
+            "resource_kind": "exchange",
+            "scope": "capability",
+            "resource_id": "exchange.lemnosisland.capability"
+          },
+          {
+            "message_kind": "mailbox_publication",
+            "purpose": "capability_distribution",
+            "payload_type": "experience.capability-release",
+            "action": "export",
+            "sender": "lemnosisland",
+            "resource_kind": "exchange",
+            "scope": "capability",
+            "resource_id": "exchange.lemnosisland.capability"
+          },
+          {
+            "message_kind": "mailbox_publication",
+            "purpose": "capability_distribution",
+            "payload_type": "experience.capability-promotion-receipt",
+            "action": "export",
+            "sender": "lemnosisland",
+            "resource_kind": "exchange",
+            "scope": "capability",
+            "resource_id": "exchange.lemnosisland.capability"
+          }
+        ],
+        "paths": {
+          "candidate": "instances/<instance_id>/candidates/<yyyy>/<mm>/<candidate_id>/r<revision>.json",
+          "result": "receipts/<producer_op>/<instance_id>/<hex-path-digest>.json",
+          "release": "releases/<recipient_op>/<capability_id>/<capability_version>/<kind>/<record_id>.json",
+          "release_kinds": {
+            "experience.semantic-assertion": "assertion",
+            "experience.semantic-assertion-review": "review",
+            "experience.capability-release": "release",
+            "experience.capability-promotion-receipt": "promotion"
+          },
+          "candidate_checks": "Use lowercase Core ID segments and the UTC year and month of occurred_at. Candidate owner, instance and ID match authenticated origin and path; copy candidate classification and key to the envelope. Envelope revision equals the path revision (decimal without leading zeros, initially 1).",
+          "hub_checks": "Use revision 1 and max_ttl_seconds on every hub frame. Check result paths and original publications per experience_policy.mailbox.result and release paths and closures per experience_policy.mailbox.distribution."
+        },
+        "history": {
+          "ref": "refs/heads/main",
+          "chain": "Pin stable repo identity and verified owner genesis. Walk subsequent commits on one single-parent fast-forward chain; no merges or rewinds.",
+          "data": "Only authorized home instances (LemnosIsland on the hub) add regular non-executable files in authorized data paths. No edits, deletes, renames, symlinks or gitlinks. Each data commit has at most max_commit_items additions and max_commit_bytes total exact blob bytes; per-frame and payload bounds also apply.",
+          "maintenance": "Only the pinned owner signer may add, edit or delete regular non-executable .github/** files and README.md; no data in the same commit. Never read runtime configuration from them.",
+          "halt": "Unauthorized, structurally invalid or over-limit commits halt at the last trusted checkpoint and raise a local alert, not a signed result. Pass budgets leave valid work pending.",
+          "quarantine": "Only the owner may list full OIDs per repo in quarantined_commits. Skip listed commits' effects and continue verifying linear descendants. Keep prior trusted blob references and occupied paths; do not accept quarantined trees or their additions. Not a signer grant, rewind or merge bypass."
+        },
+        "expiry": "Set issued_at when selecting a candidate for publication, not while queued. On first admission expire at now >= issued_at + ttl_seconds; refuse candidate clocks ahead by more than max_future_clock_skew_seconds instead of the global skew. Hub frames are historical publications, not expiring requests.",
+        "observation": "Observe the verified pinned remote before any repeat push. Reachable exact commit or matching authorized paths and bytes prove publication, not admission. Unobserved is not absent. Only verified absence permits a repeat attempt of the same immutable intent; no direct-lane query, lease or retry rules.",
+        "idempotency": "Publication identity is (repo_id, path) with SHA-256 of exact blob bytes. After authentication and route checks but before codec or age reinterpretation, same path and bytes replay the stored outcome; different bytes are conflict and a history violation.",
+        "retention": {
+          "overrides": [
+            "/retention_policy/unprocessed_request_lifetime_seconds",
+            "/retention_policy/deduplication_seconds"
+          ],
+          "rule": "Retain history and minimum identity, digest and result indexes for the stream lifetime. Keep admitted bytes or an exact durable archive link, and unresolved publications until a correlated final result. TTL neither erases blobs nor proves non-delivery. No in-place erasure or compaction; a new repo epoch needs an owner plan preserving audit and dedup continuity."
+        },
+        "id_derivation": {
+          "notation": "J(x) is canonical JSON, D(b) is sha256: plus lowercase SHA-256 hex, and T(b) its first 32 hex digits without the prefix. L(repo,path) is UTF-8 of repo_id + LF + repo_relative_path, with a stable owner-pinned newline-free repo_id, not a URL. Use exact bytes without normalization.",
+          "candidate_id": "candidate. + T(J([owner_operation_id, source_instance_id, source_event_id, source_revision])) using immutable producer provenance",
+          "candidate_key": "submission. + candidate_id; copy to the envelope and retain on remediation",
+          "candidate_fingerprint": "D(J(candidate without candidate_id, idempotency_key and candidate_fingerprint)), including inline content",
+          "message_id": "msg. + T(L(writing repo,path))",
+          "request_id": "req. + T(L(writing repo,path))",
+          "hub_key": "publication. + T(L(writing repo,path))",
+          "result_id": "result. + T(L(source repo,candidate path))",
+          "receipt_id": "receipt. + T(L(source repo,candidate path))",
+          "candidate_path_digest": "D(UTF-8(candidate path)); its full unprefixed hex is hex-path-digest in the hub path",
+          "submission_digest": "D(exact source frame bytes)",
+          "payload_reference_id": {
+            "experience.candidate": "candidate_id",
+            "experience.mailbox-result": "result_id",
+            "experience.semantic-assertion": "assertion_id",
+            "experience.semantic-assertion-review": "review_id",
+            "experience.capability-release": "capability_id",
+            "experience.capability-promotion-receipt": "receipt_id"
+          },
+          "semantic_term_ids": {
+            "experience.candidate": "copy candidate's sorted unique allowed Core term IDs",
+            "experience.mailbox-result": [
+              "agentfabric.core.interop_message"
+            ],
+            "experience.semantic-assertion": [
+              "agentfabric.core.semantic_assertion"
+            ],
+            "experience.semantic-assertion-review": [
+              "agentfabric.core.assertion_review"
+            ],
+            "experience.capability-release": [
+              "agentfabric.core.capability_release"
+            ],
+            "experience.capability-promotion-receipt": [
+              "agentfabric.core.capability_release"
+            ]
+          }
         }
       }
     }
@@ -1918,6 +2103,27 @@
       "description": "Separately attributed candidate claim tied to one source revision, evidence set, and semantic interpretation",
       "fields": [
         {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
+        {
+          "name": "claim",
+          "type": "string",
+          "requiredness": "optional",
+          "min_length": 1,
+          "max_length": 65536,
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.semantic_assertion"
+        },
+        {
           "name": "assertion_id",
           "type": "string",
           "requiredness": "required",
@@ -2051,6 +2257,17 @@
       "unknown_fields": "reject",
       "description": "Append-only scoped review of one exact attributed assertion; withdrawal is another record and never deletes history",
       "fields": [
+        {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
         {
           "name": "review_id",
           "type": "string",
@@ -3297,6 +3514,17 @@
       "description": "LemnosIsland publication or revocation of a reviewed capability release; consumer adoption is a separate lock",
       "fields": [
         {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 32,
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
+        {
           "name": "receipt_id",
           "type": "string",
           "requiredness": "required",
@@ -3386,6 +3614,38 @@
       "unknown_fields": "reject",
       "description": "Immutable content-pinned capability release with exact semantic closure and retained C06 provenance",
       "fields": [
+        {
+          "name": "release_content",
+          "type": "string",
+          "requiredness": "optional",
+          "min_length": 1,
+          "max_length": 65536,
+          "owner": "CapabilityPublisher",
+          "privacy": "internal",
+          "term": "agentfabric.core.capability_release"
+        },
+        {
+          "name": "promotion_scope",
+          "type": "string",
+          "requiredness": "optional",
+          "enum": [
+            "operation",
+            "global"
+          ],
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.capability_release"
+        },
+        {
+          "name": "target_operation_id",
+          "type": "string",
+          "requiredness": "optional",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.operation_identity"
+        },
         {
           "name": "capability_id",
           "type": "string",
@@ -3596,6 +3856,42 @@
           "owner": "CapabilityPublisher",
           "privacy": "internal",
           "term": "agentfabric.core.capability_release"
+        }
+      ],
+      "constraints": [
+        {
+          "if": {
+            "required": [
+              "promotion_scope"
+            ],
+            "properties": {
+              "promotion_scope": {
+                "const": "operation"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "target_operation_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "target_operation_id"
+            ]
+          },
+          "then": {
+            "required": [
+              "promotion_scope"
+            ],
+            "properties": {
+              "promotion_scope": {
+                "const": "operation"
+              }
+            }
+          }
         }
       ]
     },
@@ -3855,7 +4151,8 @@
             "standard_submission",
             "information_request",
             "task_request",
-            "correlated_response"
+            "correlated_response",
+            "mailbox_publication"
           ],
           "owner": "Core",
           "privacy": "internal",
@@ -3912,7 +4209,9 @@
             "consultation",
             "domain_task",
             "experience_submission",
-            "human_control"
+            "human_control",
+            "experience_delivery_result",
+            "capability_distribution"
           ],
           "owner": "OriginOperation",
           "privacy": "internal",
@@ -4062,7 +4361,7 @@
           "type": "integer",
           "requiredness": "required",
           "minimum": 1,
-          "maximum": 43200,
+          "maximum": 2592000,
           "owner": "OriginOperation",
           "privacy": "internal",
           "term": "agentfabric.core.interop_message"
@@ -4092,7 +4391,7 @@
           "type": "integer",
           "requiredness": "required",
           "minimum": 0,
-          "maximum": 16384,
+          "maximum": 65536,
           "owner": "OriginOperation",
           "privacy": "internal",
           "term": "agentfabric.core.interop_message"
@@ -7681,6 +7980,58 @@
       "description": "Owner-attributed lifecycle observation; candidate admission is not truth, a lesson or promotion",
       "fields": [
         {
+          "name": "content",
+          "type": "object",
+          "requiredness": "optional",
+          "unknown_fields": "reject",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.experience_candidate",
+          "fields": [
+            {
+              "name": "observation",
+              "type": "string",
+              "requiredness": "required",
+              "min_length": 1,
+              "max_length": 65536,
+              "owner": "Operation",
+              "privacy": "internal",
+              "term": "agentfabric.core.experience_candidate"
+            },
+            {
+              "name": "evidence",
+              "type": "array",
+              "requiredness": "required",
+              "max_items": 8,
+              "unknown_fields": "reject",
+              "owner": "Operation",
+              "privacy": "internal",
+              "term": "agentfabric.core.evidence_availability",
+              "fields": [
+                {
+                  "name": "artifact_id",
+                  "type": "string",
+                  "requiredness": "required",
+                  "max_length": 96,
+                  "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+                  "owner": "Operation",
+                  "privacy": "internal",
+                  "term": "agentfabric.core.artifact_reference"
+                },
+                {
+                  "name": "text",
+                  "type": "string",
+                  "requiredness": "required",
+                  "max_length": 65536,
+                  "owner": "Operation",
+                  "privacy": "internal",
+                  "term": "agentfabric.core.evidence_availability"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "name": "candidate_id",
           "type": "string",
           "requiredness": "required",
@@ -8328,6 +8679,187 @@
           "owner": "Operation",
           "privacy": "internal",
           "term": "agentfabric.core.snapshot_freshness"
+        }
+      ]
+    },
+    "ExperienceMailboxResult": {
+      "owner": "LemnosIsland",
+      "unknown_fields": "reject",
+      "description": "Final result for one authenticated git-mailbox submission path and exact source blob; no diagnostics or candidate text",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 32,
+          "owner": "Core",
+          "privacy": "public",
+          "term": "agentfabric.core.release_pin",
+          "pin_source": "profile_version",
+          "pin_error": "UNSUPPORTED_CONTRACT"
+        },
+        {
+          "name": "result_id",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.interop_message"
+        },
+        {
+          "name": "producer_operation_id",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.operation_identity"
+        },
+        {
+          "name": "source_instance_id",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "owner": "Operation",
+          "privacy": "internal",
+          "term": "agentfabric.core.instance_identity"
+        },
+        {
+          "name": "candidate_path_digest",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 71,
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.interop_message"
+        },
+        {
+          "name": "submission_digest",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 71,
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.interop_message"
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "requiredness": "required",
+          "max_length": 40,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z(?![\\s\\S])",
+          "format": "date-time",
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.snapshot_freshness"
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "requiredness": "required",
+          "enum": [
+            "admitted",
+            "rejected"
+          ],
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.interop_message"
+        },
+        {
+          "name": "receipt",
+          "type": "object",
+          "requiredness": "optional",
+          "record_type": "ExperienceDeliveryReceipt",
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.interop_message"
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "requiredness": "optional",
+          "enum": [
+            "UNSUPPORTED_CONTRACT",
+            "DIGEST_MISMATCH",
+            "SEMANTIC_PROFILE_UNKNOWN",
+            "FORBIDDEN",
+            "SCOPE_DENIED",
+            "INVALID_PAYLOAD",
+            "EXPIRED",
+            "HOP_LIMIT",
+            "IDEMPOTENCY_CONFLICT",
+            "SECRET_DETECTED"
+          ],
+          "owner": "LemnosIsland",
+          "privacy": "internal",
+          "term": "agentfabric.core.interop_message"
+        }
+      ],
+      "constraints": [
+        {
+          "if": {
+            "required": [
+              "disposition"
+            ],
+            "properties": {
+              "disposition": {
+                "const": "admitted"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "receipt"
+            ],
+            "not": {
+              "required": [
+                "code"
+              ]
+            },
+            "properties": {
+              "receipt": {
+                "required": [
+                  "schema_version"
+                ],
+                "properties": {
+                  "disposition": {
+                    "const": "admitted"
+                  },
+                  "admission_level": {
+                    "const": "owner_durable"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "disposition"
+            ],
+            "properties": {
+              "disposition": {
+                "const": "rejected"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "code"
+            ],
+            "not": {
+              "required": [
+                "receipt"
+              ]
+            }
+          }
         }
       ]
     },
@@ -11509,14 +12041,28 @@
     "Transport": {
       "owner": "sending_operation",
       "send": "submit_bounded_authenticated_envelope_with_absolute_expiry_and_stable_key",
-      "uncertain_delivery": "query_receiver_admission_before_retry"
+      "uncertain_delivery": "query_receiver_admission_before_retry",
+      "bindings": {
+        "git-mailbox": {
+          "definition": "interop_policy.bindings.git-mailbox",
+          "send": "Publish to the pinned append-only ref under the git-mailbox role and limits.",
+          "uncertain_delivery": "Use git-mailbox observation, not direct-lane admission query or lease."
+        }
+      }
     },
     "ReceiverStore": {
       "owner": "receiving_operation",
       "admit": "commit_candidate_content_digest_and_correlated_receipt_atomically_before_acknowledgement",
       "duplicate": "same_effective_content_same_receipt_changed_content_conflict",
       "recover": "reconstruct_admission_from_durable_owner_store",
-      "adoption": "separate_receiver_domain_decision"
+      "adoption": "separate_receiver_domain_decision",
+      "bindings": {
+        "git-mailbox": {
+          "definition": "experience_policy.mailbox",
+          "admit": "Commit the final decision and exact result outbox atomically before advancing the cursor. Advance only once the verified commit is accounted for.",
+          "recover": "Before deciding a path read the verified hub. An existing matching signed result is authoritative: import it, never recompute it; restore admitted content from the exact trusted source mailbox blob. If the hub is unavailable or conflicts, defer or halt rather than mint a result."
+        }
+      }
     },
     "WorkControl": {
       "owner": "operation",
@@ -12000,6 +12546,17 @@
       "pending_without_dispatch": "With proof of no dispatch, preserve original candidate bytes, identity, digest and provenance. Validate with the original codec and pin the compatible envelope, absolute expiry and request digest before dispatch; hold visibly if unsupported. Do not convert, re-ID or re-time the candidate. Quarantine when the original codec cannot be established.",
       "delivering_or_unknown": "Without proof of no dispatch, query only with the original binding/peer, key, request digest, candidate identity, payload digest and expected receipt codecs. Retain these across restart and eviction until owner reconciliation; a query miss, a refused or failed query, or expiry is not proof of no effect. Never reconstruct or resubmit the request. A definite UNSUPPORTED_CONTRACT reply to the original submission is not this state; follow interop_policy.experience_delivery.refusal.",
       "settled_or_duplicate": "Commit candidate identity and content, request scope and digest, and exact receipt atomically before acknowledgment. Authorized exact duplicates and queries replay the retained receipt unchanged; changed effective content for the same key scope or candidate identity conflicts. Queries never admit. Duplicate lookup precedes the accepted-version check, so a retained receipt still replays."
+    },
+    "mailbox": {
+      "content": "Require source_instance_id and content on git-mailbox. Keep observation_summary and include the complete nonempty redacted observation and all evidence relied on. Each distinct inline artifact_id has one matching same-owner ArtifactReference with availability unavailable, media_type text/plain, no export_capability_id, and digest and size of the exact UTF-8 text. The reference describes the redacted snapshot; source_record pins the origin, not a lookup instruction. Candidate and evidence must be public or internal; no confidential, restricted or Hermes L0 content. Oversize or unsafe accounts stay local; no truncation, splitting or pointer-only fallback. Direct bindings remain references-only.",
+      "bounds": "Apply interop_policy.bindings.git-mailbox.limits, not direct candidate or queue byte/count limits, TTL, lease, retry or deduplication limits. Queue and intent stay Operation-owned; do not repurpose ExperienceOutboxEntry.",
+      "result": "LemnosIsland signs a coded rejection or owner-durable admission tied to the pinned source repo, exact source path and original blob digest. Result path producer and instance match producer_operation_id and source_instance_id. Check a nested admission receipt with its exact pinned Experience codec and match source key, candidate ID, owner, recipient, source revision and payload digest. No candidate text or diagnostic strings. Temporary resource or tool failure, untrusted history and unbounded inputs get no signed per-item result.",
+      "dedupe": "Apply git-mailbox per-path replay first. Only admissions consume digest_policy.idempotency_scope_fields and (repo_id, instance_id, candidate_id) uniqueness. Keep the unchanged effective-request digest for audit. Refusals retain per-path results, not admission uniqueness.",
+      "retention": "Use interop_policy.bindings.git-mailbox.retention; private analysis caches have separate Operation retention.",
+      "distribution": "Only LemnosIsland publishes the reviewed closure of assertions, reviews, release and promotion. Require marked records, safe claim and non-executable release_content, and promotion_scope. Match the path kind and record_id (the binding's payload_reference_id), capability tuple and scope to the payloads. Every record in a closure has the same explicit recipient. Operation scope requires target_operation_id equal to the recipient; global scope omits it, requires owner review, and copies identical payload bytes to each named recipient, with no wildcard. Authorize the whole hub audience for every item; paths are not access control. Never publish raw candidate or evidence text to the hub.",
+      "release_identity": "Persist the release tuple and assertion, review and promotion IDs before publication. One immutable release per capability ID and version; changed records never reuse an immutable slot. Revocation appends a distinct promotion receipt for that tuple. The release source_candidate_id anchors the release; its assertions pin the other sources.",
+      "release_digests": "Using J and D from the binding: value_digest = D(UTF-8(claim)); assertion_digest = D(J(assertion)); release payload_digest = D(UTF-8(release_content)); capability_digest = D(J(release without capability_digest)); promotion review_digest = D(J(exact referenced review records in review_id order)). Envelope payload_digest always covers the whole record.",
+      "adoption": "CapabilityAdoptionLock stays consumer-local, never a hub payload. Require separate human approval of the exact release, scope and target under the existing pins and recheck verified publication and revocation. Publication grants no authority and does not automatically adopt or install anything."
     },
     "cancellation": {
       "category": "cancellation",
