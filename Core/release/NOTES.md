@@ -1,5 +1,13 @@
 # Core release notes
 
+## Core 1.10.2 — `interop` 1.2.1 and `experience` 1.2.1
+
+The `interop` patch clarifies SSH-only commit signatures, owner quarantine on
+linear history, nonempty data commits, and commit-level frame limits versus
+per-item payload limits. The `experience` patch clarifies the one-to-one
+pairing of inline evidence and artifact references. Valid records, schema
+constraints, and adoption ranges are unchanged.
+
 ## Core 1.10.0 — `interop` 1.2.0 and `experience` 1.2.0
 
 These minor releases add the draft Git mailbox binding, optional inline
