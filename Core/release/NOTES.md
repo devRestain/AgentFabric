@@ -1,5 +1,12 @@
 # Core release notes
 
+## Core 1.10.3 — `interop` 1.2.2
+
+The `interop` patch states that a quarantined mailbox commit's signature,
+paths, changes and data limits are not enforced and cannot halt, matching
+the existing rule that its additions are never accepted. Record shapes,
+adoption ranges and the effective-request digest projection are unchanged.
+
 ## Core 1.10.2 — `interop` 1.2.1 and `experience` 1.2.1
 
 The `interop` patch clarifies SSH-only commit signatures, owner quarantine on

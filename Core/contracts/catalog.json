@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.10.2",
+  "core_release_version": "1.10.3",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -42,7 +42,7 @@
       }
     },
     "interop": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
@@ -578,7 +578,7 @@
           "data": "Only authorized home instances (LemnosIsland on the hub) add regular non-executable files in authorized data paths. No edits, deletes, renames, symlinks or gitlinks. A data commit adds at least one file. Each data commit has at most max_commit_items additions and max_commit_bytes total exact blob bytes. Frame size is a commit-level (halting) limit; the payload bound is a per-item frame check.",
           "maintenance": "Only the pinned owner signer may add, edit or delete regular non-executable .github/** files and README.md; no data in the same commit. Never read runtime configuration from them.",
           "halt": "Unauthorized, structurally invalid or over-limit commits halt at the last trusted checkpoint and raise a local alert, not a signed result. Pass budgets leave valid work pending.",
-          "quarantine": "Only the owner may list full OIDs per repo in quarantined_commits. A listed commit must still be the single-parent child on the chain; a signature or authority failure in it does not halt. Its additions are never accepted, and every descendant is fully verified. Keep prior trusted blob references and occupied paths. Not a signer grant, rewind or merge bypass."
+          "quarantine": "Only the owner may list full OIDs per repo in quarantined_commits. A listed commit must still be the single-parent child on the chain; its signature, paths, changes and data limits are not enforced and cannot halt. Its additions are never accepted, and every descendant is fully verified. Keep prior trusted blob references and occupied paths. Not a signer grant, rewind or merge bypass."
         },
         "expiry": "Set issued_at when selecting a candidate for publication, not while queued. On first admission expire at now >= issued_at + ttl_seconds; refuse candidate clocks ahead by more than max_future_clock_skew_seconds instead of the global skew. Hub frames are historical publications, not expiring requests.",
         "observation": "Observe the verified pinned remote before any repeat push. Reachable exact commit or matching authorized paths and bytes prove publication, not admission. Unobserved is not absent. Only verified absence permits a repeat attempt of the same immutable intent; no direct-lane query, lease or retry rules.",
