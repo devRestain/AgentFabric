@@ -27,6 +27,7 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `exops` | authority to admit a request or execute another Owner's effect |
 | `sites` | directory listing, serving source trees, State or credentials |
 | `interops` | retries, receipt storage, Experience logic |
+| `mailbox` | subprocesses outside `_mailbox_cli`, ambient config, owned credentials, journals, scheduling, admission, or adoption |
 | `notify` | subprocess execution, network calls, bot tokens, delivery state or retries |
 | `wiki` | domain specification, wiki sources, ownership of Operation diagrams |
 | `wiki_svg` | system/feature/workflow diagrams of a specific Operation |
@@ -41,7 +42,7 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
   generated HTML and Operation diagrams stay in `Sites/`. If a change needs
   either, stop and move that part to its owner.
 - Preserve canonical JSON bytes, exact Host/Origin and JSON mutation checks, and
-  uncertain InterOps outcomes (no retry, no transport-success-as-admission). An
+  uncertain InterOps outcomes (no direct-lane retry, no transport-success-as-admission). An
   intentional change to any of them is an interface change: treat every
   consumer as affected.
 - `README.md` stays Korean; update it only if it now states something false.
