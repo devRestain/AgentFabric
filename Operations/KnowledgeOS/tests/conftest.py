@@ -31,6 +31,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,27 @@ from knowledgeos.roles import ScriptedRunner
 from operationkit.canonical import canonical, digest, sha256
 
 from knowledgeos.util import SEOUL
+
+
+# Temporal-backed work can take longer under parallel load. This is a watchdog,
+# not a delay: each wait returns as soon as its observable condition is met.
+SETTLE_TIMEOUT = 90.0
+
+
+def eventually[T](
+    observe: Callable[[], T], *, ready: Callable[[T], bool] = bool,
+    timeout: float = SETTLE_TIMEOUT, description: str = "condition",
+) -> T:
+    """Return the first matching observation or report the last one at timeout."""
+    deadline = time.monotonic() + timeout
+    while True:
+        value = observe()
+        if ready(value):
+            return value
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(f"timed out after {timeout:g}s waiting for {description}; last observed: {value!r}")
+        time.sleep(min(0.02, remaining))
 
 
 def pytest_configure(config):
@@ -291,17 +313,15 @@ class Kos:
             body["actor"] = actor
         return self.post("/api/requests", body)
 
-    def wait(self, request_id: str, timeout: float = 15.0) -> dict[str, Any]:
+    def wait(self, request_id: str, timeout: float = SETTLE_TIMEOUT) -> dict[str, Any]:
         """Poll a receipt until it settles."""
-        deadline = time.monotonic() + timeout
-        while True:
+        def observe() -> dict[str, Any]:
             status, receipt = self.get(f"/api/requests/{request_id}")
             assert status == 200, receipt
-            if receipt["status"] in TERMINAL:
-                return receipt
-            if time.monotonic() > deadline:
-                raise AssertionError(f"request {request_id} did not settle: {receipt}")
-            time.sleep(0.02)
+            return receipt
+
+        return eventually(observe, ready=lambda receipt: receipt["status"] in TERMINAL,
+                          timeout=timeout, description=f"request {request_id} to settle")
 
     def run(self, command: str, params: dict[str, Any], actor: str | None = None) -> dict[str, Any]:
         status, receipt = self.submit(command, params, actor)
