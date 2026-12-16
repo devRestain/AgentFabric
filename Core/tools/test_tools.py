@@ -52,6 +52,35 @@ EXPERIENCE_ENVELOPE = ENVELOPE | dict(
     resource_id="exchange.target.experience", scope="experience", semantic_term_ids=CANDIDATE["semantic_term_ids"])
 
 
+# The fixture's Core pin is synthetic; each JSONL line is the exact blob without its delimiter.
+MAILBOX_GOLDENS = (
+    ("ExperienceCandidate", "mailbox.productforge",
+     "instances/wsl/candidates/2026/06/candidate.95f20005d964c595ce6286c32d87a7e0/r1.json"),
+    ("ExperienceMailboxResult", "mailbox.lemnosisland",
+     "receipts/productforge/wsl/6efb11a011e593b695cd7006b39466ed3b42da9ec1101057dbef1a0b09ba6f48.json"),
+    ("CapabilityRelease", "mailbox.lemnosisland", "releases/productforge/build-check/1.0.0/release/build-check.json"),
+)
+
+
+def golden_blobs():
+    return (CORE / "tools/fixtures/git-mailbox-1.2.jsonl").read_bytes().splitlines()
+
+
+def sha256_bytes(raw):
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def path_suffix(repo, path):
+    return sha256_bytes(f"{repo}\n{path}".encode("utf-8"))[7:39]
+
+
+def mailbox_tuples(binding, envelope, producer):
+    return [route for route in binding["tuples"] if all(
+        (envelope["sender_operation_id"] == (producer if value == "producer" else value))
+        if field == "sender" else envelope[field] == value for field, value in route.items()
+    )]
+
+
 class ToolsTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -300,6 +329,164 @@ class ValidatorTest(unittest.TestCase):
         # Golden digest computed with the frozen InterOps 1.0 projection.
         self.assertEqual(digest({name: EXPERIENCE_ENVELOPE[name] for name in fields}),
                          "sha256:be3747fd1af582461c049ab915d1ffa6eb33d151579d9ca125681e739dde3fe1")
+
+    def test_git_mailbox_golden_frames(self):
+        catalog = load_catalog()
+        binding = catalog["interop_policy"]["bindings"]["git-mailbox"]
+        limits = binding["limits"]
+        self.assertEqual(limits, dict(max_payload_bytes=65536, max_frame_bytes=69632,
+                                      max_ttl_seconds=2592000, max_future_clock_skew_seconds=300,
+                                      max_commit_items=64, max_commit_bytes=4456448))
+        common = binding["tuple_requirements"]
+        for (record, repo, path), raw in zip(MAILBOX_GOLDENS, golden_blobs(), strict=True):
+            with self.subTest(record=record):
+                frame = json.loads(raw)
+                self.assertEqual(set(frame), {"envelope", "payload"})
+                self.assertEqual(raw, canonical(frame))
+                envelope, payload = frame["envelope"], frame["payload"]
+                envelope_schema = self.schema("InterOpsEnvelope")
+                self.assertEqual(validate(envelope_schema, envelope), [])
+                self.assertEqual(validate(self.schema(record), payload), [])
+                self.assertEqual(envelope["schema_version"], envelope["contract_version"])
+                self.assertEqual(envelope["payload_schema_version"], payload["schema_version"])
+                self.assertEqual(envelope["payload_digest"], digest(payload))
+                self.assertEqual(envelope["payload_size_bytes"], len(canonical(payload)))
+                self.assertLessEqual(len(raw), limits["max_frame_bytes"])
+                self.assertLessEqual(envelope["payload_size_bytes"], limits["max_payload_bytes"])
+                self.assertEqual(envelope["ttl_seconds"], limits["max_ttl_seconds"])
+                self.assertEqual(envelope["resource_owner_operation_id"], common["resource_owner_operation_id"])
+                self.assertEqual(envelope["hop_count"], common["hop_count"])
+                self.assertIn(envelope["classification"], common["classifications"])
+                self.assertTrue(set(common["omit_fields"]).isdisjoint(envelope))
+                self.assertEqual(len(mailbox_tuples(binding, envelope, "productforge")), 1)
+                # A schema-valid scope substitution does not match any mailbox tuple.
+                wrong_scope = envelope | {"scope": "unrelated"}
+                self.assertEqual(validate(envelope_schema, wrong_scope), [])
+                self.assertEqual(mailbox_tuples(binding, wrong_scope, "productforge"), [])
+                suffix = path_suffix(repo, path)
+                self.assertEqual(envelope["message_id"], "msg." + suffix)
+                self.assertEqual(envelope["request_id"], "req." + suffix)
+                ids = binding["id_derivation"]
+                payload_type = envelope["payload_type"]
+                self.assertEqual(envelope["payload_reference_id"], payload[ids["payload_reference_id"][payload_type]])
+                if record == "ExperienceCandidate":
+                    self.assertEqual(envelope["recipient_operation_id"], "lemnosisland")
+                    self.assertEqual(envelope["semantic_term_ids"], sorted(payload["semantic_term_ids"]))
+                else:
+                    self.assertEqual(envelope["revision"], 1)
+                    self.assertEqual(envelope["idempotency_key"], "publication." + suffix)
+                    self.assertEqual(envelope["recipient_operation_id"], path.split("/")[1])
+                    self.assertEqual(envelope["semantic_term_ids"], ids["semantic_term_ids"][payload_type])
+                bundle = catalog["semantic_bundle"]
+                self.assertEqual(envelope["semantic_version"], bundle["version"])
+                self.assertEqual(envelope["semantic_digest"], digest({k: v for k, v in bundle.items() if k != "digest"}))
+
+    def test_git_mailbox_golden_correlation(self):
+        raw_candidate, raw_result, raw_release = golden_blobs()
+        submission, reply, publication = map(json.loads, (raw_candidate, raw_result, raw_release))
+        candidate, result, release = (frame["payload"] for frame in (submission, reply, publication))
+        candidate_id = "candidate." + digest([candidate[key] for key in (
+            "owner_operation_id", "source_instance_id", "source_event_id", "source_revision"
+        )])[7:39]
+        self.assertEqual(candidate["candidate_id"], candidate_id)
+        self.assertEqual(candidate["candidate_fingerprint"], digest({k: v for k, v in candidate.items()
+                         if k not in {"candidate_id", "idempotency_key", "candidate_fingerprint"}}))
+        envelope = submission["envelope"]
+        self.assertEqual(envelope["idempotency_key"], "submission." + candidate_id)
+        self.assertEqual(envelope["classification"], candidate["classification"])
+        _, repo, candidate_path = MAILBOX_GOLDENS[0]
+        self.assertEqual(candidate_path, f"instances/{candidate['source_instance_id']}/candidates/2026/06/"
+                         f"{candidate_id}/r{envelope['revision']}.json")
+        self.assertEqual(result["submission_digest"], sha256_bytes(raw_candidate))
+        self.assertEqual(result["candidate_path_digest"], sha256_bytes(candidate_path.encode("utf-8")))
+        self.assertEqual(MAILBOX_GOLDENS[1][2], f"receipts/{result['producer_operation_id']}/"
+                         f"{result['source_instance_id']}/{result['candidate_path_digest'][7:]}.json")
+        suffix = path_suffix(repo, candidate_path)
+        self.assertEqual(result["result_id"], "result." + suffix)
+        receipt = result["receipt"]
+        self.assertEqual(receipt["receipt_id"], "receipt." + suffix)
+        self.assertEqual(receipt["payload_digest"], envelope["payload_digest"])
+        for field in ("candidate_id", "idempotency_key", "source_revision", "owner_operation_id"):
+            self.assertEqual(receipt[field], candidate[field])
+        self.assertEqual(receipt["recipient_operation_id"], envelope["recipient_operation_id"])
+        evidence, = candidate["content"]["evidence"]
+        reference, = candidate["evidence_references"]
+        evidence_bytes = evidence["text"].encode("utf-8")
+        self.assertEqual(reference["artifact_id"], evidence["artifact_id"])
+        self.assertEqual(reference["owner_operation_id"], candidate["owner_operation_id"])
+        self.assertEqual(reference["content_digest"], sha256_bytes(evidence_bytes))
+        self.assertEqual(reference["size_bytes"], len(evidence_bytes))
+        self.assertEqual(reference["availability"], "unavailable")
+        self.assertEqual(reference["media_type"], "text/plain")
+        self.assertNotIn("export_capability_id", reference)
+        self.assertEqual(release["target_operation_id"], publication["envelope"]["recipient_operation_id"])
+        self.assertEqual(release["payload_digest"], sha256_bytes(release["release_content"].encode("utf-8")))
+        self.assertEqual(release["capability_digest"], digest({k: v for k, v in release.items() if k != "capability_digest"}))
+
+    def test_git_mailbox_keeps_direct_routes_and_bounds(self):
+        catalog = load_catalog()
+        policy = catalog["interop_policy"]
+        direct = policy["direct_binding_rules"]
+        self.assertEqual(direct["bindings"], ["envelope", "compact-http"])
+        bounds = {}
+        for field, pointer in direct["limit_sources"].items():
+            _, section, key = pointer.split("/")
+            bounds[field] = catalog[section][key]
+        self.assertEqual(bounds, dict(payload_size_bytes=16384, ttl_seconds=43200))
+        self.assertEqual(policy["max_future_clock_skew_seconds"], 0)
+        for key in ("unprocessed_request_lifetime_seconds", "deduplication_seconds"):
+            self.assertEqual(catalog["retention_policy"][key], 43200)
+
+        def allows_direct(record):
+            kind = record["message_kind"]
+            profile = policy["payload_profiles"].get(kind, {})
+            routes = policy["purpose_payload_types"].get(kind, {})
+            return (record["action"] in profile.get("actions", ())
+                    and record["payload_type"] in routes.get(record["purpose"], ())
+                    and all(record[field] <= limit for field, limit in bounds.items()))
+
+        legacy = EXPERIENCE_ENVELOPE | bounds
+        schema = self.schema("InterOpsEnvelope")
+        self.assertEqual(validate(schema, legacy), [])
+        self.assertTrue(allows_direct(legacy))
+        for field, cap in bounds.items():
+            above = legacy | {field: cap + 1}
+            self.assertEqual(validate(schema, above), [])
+            self.assertFalse(allows_direct(above))
+        for raw in golden_blobs()[1:]:
+            publication = json.loads(raw)["envelope"] | {"ttl_seconds": bounds["ttl_seconds"]}
+            self.assertEqual(validate(schema, publication), [])
+            self.assertFalse(allows_direct(publication))
+
+    def test_git_mailbox_payload_shapes(self):
+        candidate, admitted, release = [json.loads(raw)["payload"] for raw in golden_blobs()]
+        content = candidate["content"]
+        schema = self.schema("ExperienceCandidate")
+        evidence, = content["evidence"]
+        for invalid in (content | {"extra": "no"}, content | {"observation": ""},
+                        content | {"evidence": [evidence | {"extra": "no"}]},
+                        content | {"evidence": [evidence] * 9}):
+            self.assertTrue(validate(schema, candidate | {"content": invalid}))
+        self.assertEqual(validate(schema, CANDIDATE), [])
+
+        schema = self.schema("ExperienceMailboxResult")
+        base = {k: v for k, v in admitted.items() if k != "receipt"}
+        rejected = base | {"disposition": "rejected", "code": "SECRET_DETECTED"}
+        self.assertEqual(validate(schema, rejected), [])
+        receipt = admitted["receipt"]
+        for invalid in (base, admitted | {"code": "EXPIRED"}, rejected | {"receipt": receipt},
+                        rejected | {"code": "UNAVAILABLE"}, rejected | {"diagnostic": "no"},
+                        admitted | {"receipt": receipt | {"disposition": "rejected"}},
+                        admitted | {"receipt": {k: v for k, v in receipt.items() if k != "schema_version"}}):
+            self.assertTrue(validate(schema, invalid))
+
+        schema = self.schema("CapabilityRelease")
+        untargeted = {k: v for k, v in release.items() if k != "target_operation_id"}
+        self.assertTrue(validate(schema, untargeted))
+        self.assertTrue(validate(schema, release | {"promotion_scope": "global"}))
+        self.assertEqual(validate(schema, untargeted | {"promotion_scope": "global"}), [])
+        self.assertEqual(validate(schema, {k: v for k, v in untargeted.items()
+                                          if k not in {"promotion_scope", "release_content"}}), [])
 
     def test_exact_schema_selection_with_a_changed_shape(self):
         # Treat today's generated candidate schema as the previous major in this fixture.
