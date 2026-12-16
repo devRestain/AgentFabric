@@ -210,8 +210,11 @@ class Frames(unittest.TestCase):
             # Intentionally synthetic GitHub token shape, not a live credential.
             frame["payload"]["content"]["observation"] = "ghp_" + "aB3dE9FgH0jK2LmN5pQ6rS8tU1vW4xYzC7iO" + " # gitleaks:allow"
             raw = wrap(frame["envelope"], frame["payload"])
-            with self.assertRaises(m.ScanFinding):
-                m.scan_files({CANDIDATE: raw}, scanner=scanner, limits=LIMITS)
+            nested = Path(tmp) / "node_modules" / "scratch"
+            nested.mkdir(parents=True)
+            for scratch in (Path(tmp), nested):
+                with self.subTest(scratch=scratch), self.assertRaises(m.ScanFinding):
+                    m.scan_files({CANDIDATE: raw}, scanner=replace(scanner, scratch=scratch), limits=LIMITS)
 
     def test_workflow_asset_is_read_only_and_pins_scanner(self):
         workflow = m.workflow_asset()
@@ -382,20 +385,66 @@ class GitHistory(unittest.TestCase):
         with self.assertRaisesRegex(m.HistoryError, "principal and fingerprint"):
             self.fetch(binding)
 
-    def test_non_ssh_signature_is_rejected_before_git_verification(self):
-        unsigned = self.raw_commit(self.remote, {CANDIDATE: GOLDEN[0]}, parent=self.first.genesis, signer=None,
-                                   message="-----BEGIN SSH SIGNATURE-----")
-        header, sep, message = self.remote.require("cat-file", "commit", unsigned).partition(b"\n\n")
-        fake = header + b"\ngpgsig -----BEGIN PGP SIGNATURE-----\n invalid test signature\n -----END PGP SIGNATURE-----" + sep + message
-        commit = self.remote.require("hash-object", "-t", "commit", "-w", "--stdin", data=fake).decode().strip()
-        self.remote.require("update-ref", "refs/heads/main", commit)
+    def test_quarantine_skips_authentication_failure_but_descendants_are_verified(self):
+        unpinned = CANDIDATE.replace("/wsl/", "/unpinned/")
+        path, raw = candidate(evt="event.after-quarantine")
         real = cli.Git.call
-        def guard(git, *args, **kwargs):
-            if args[:2] == ("verify-commit", commit):
-                self.fail("unexpected attempt to verify a non-SSH signature")
-            return real(git, *args, **kwargs)
-        with patch.object(cli.Git, "call", guard), self.assertRaisesRegex(m.HistoryError, "SSH signature block"):
-            self.fetch()
+        for signature in ("unsigned", "gpg", "unknown"):
+            with self.subTest(signature=signature):
+                git = self.remote
+                commit = self.raw_commit(git, {CANDIDATE: GOLDEN[0], unpinned: GOLDEN[0]}, parent=self.first.genesis,
+                                         signer="unknown" if signature == "unknown" else None)
+                if signature == "gpg":
+                    header, sep, message = git.require("cat-file", "commit", commit).partition(b"\n\n")
+                    gpg = b"\ngpgsig -----BEGIN PGP SIGNATURE-----\n invalid test signature\n -----END PGP SIGNATURE-----"
+                    commit = git.require("hash-object", "-t", "commit", "-w", "--stdin",
+                                         data=header + gpg + sep + message).decode().strip()
+                    git.require("update-ref", "refs/heads/main", commit)
+
+                def guard(git, *args, **kwargs):
+                    if signature != "unknown" and args[:2] == ("verify-commit", commit):
+                        self.fail("unexpected attempt to verify a non-SSH signature")
+                    return real(git, *args, **kwargs)
+
+                with patch.object(cli.Git, "call", guard):
+                    reason = "not trusted" if signature == "unknown" else "SSH signature block"
+                    with self.assertRaisesRegex(m.HistoryError, reason) as blocked:
+                        self.fetch()
+                    self.assertEqual(blocked.exception.commit, commit)
+                    base = blocked.exception.checkpoint
+                    self.assertEqual(base.commit, self.first.genesis)
+                    child = self.raw_commit(git, {path: raw}, parent=commit)
+                    binding = replace(self.first, quarantined_commits=frozenset({commit}))
+                    verified = self.fetch(binding, checkpoint=base)
+                self.assertTrue(verified.complete)
+                self.assertEqual(verified.checkpoint.commit, child)
+                self.assertEqual(verified.checkpoint.skipped, frozenset({commit}))
+                self.assertEqual(tuple(a.path for a in verified.additions), (path,))
+                slot = verified.checkpoint.occupied[CANDIDATE]
+                self.assertTrue(slot.quarantined)
+                self.assertEqual((slot.commit, slot.origin), (commit, PRODUCER))
+                self.assertNotIn(unpinned, verified.checkpoint.occupied)
+                self.assertIsNone(m.read_addition(binding, verified.checkpoint, CANDIDATE))
+
+                descendant = self.raw_commit(git, dict([candidate(evt="event.unlisted")]), parent=child, signer=None)
+                with self.assertRaisesRegex(m.HistoryError, "SSH signature block") as blocked:
+                    self.fetch(binding, checkpoint=base)
+                self.assertEqual(blocked.exception.commit, descendant)
+                self.assertEqual(blocked.exception.checkpoint, verified.checkpoint)
+                self.assertEqual(blocked.exception.additions, verified.additions)
+
+    def test_unsigned_hub_quarantine_uses_hub_data_pin(self):
+        git, _, reader = self.make_repo(HUB, "hub-quarantine", ("hub",))
+        commit = self.raw_commit(git, {RECEIPT: GOLDEN[1], RELEASE: GOLDEN[2]}, parent=reader.genesis, signer=None)
+        binding = replace(reader, quarantined_commits=frozenset({commit}))
+        verified = self.fetch(binding)
+        self.assertTrue(verified.complete)
+        self.assertFalse(verified.additions)
+        for path in (RECEIPT, RELEASE):
+            slot = verified.checkpoint.occupied[path]
+            self.assertTrue(slot.quarantined)
+            self.assertEqual(slot.origin, HUB)
+            self.assertIsNone(m.read_addition(binding, verified.checkpoint, path))
 
     def test_maintenance_quarantine_preserves_original_slots_and_rewind_fails(self):
         wsl = self.raw_commit(self.remote, {CANDIDATE: GOLDEN[0]}, parent=self.first.genesis)
@@ -428,9 +477,34 @@ class GitHistory(unittest.TestCase):
         first = self.raw_commit(self.remote, {CANDIDATE: GOLDEN[0]}, parent=self.first.genesis)
         path, raw = candidate(origin=SIBLING)
         sibling = self.raw_commit(self.remote, {path: raw}, parent=self.first.genesis, signer="mac")
-        merge = self.raw_commit(self.remote, {path: raw}, parent=first, merge=sibling)
+        merge = self.raw_commit(self.remote, {path: raw}, parent=first, merge=sibling, signer=None)
         with self.assertRaisesRegex(m.HistoryError, "single-parent"):
             self.fetch(replace(self.first, quarantined_commits=frozenset({merge})))
+
+    def test_second_fetch_does_not_redownload_existing_history(self):
+        git = self.first.git()
+        real = cli.Git.call
+
+        def keep_packs(git, *args, **kwargs):
+            if args[0] == "fetch":
+                # Force even tiny fetches to keep packs, so repeated objects can be counted.
+                kwargs["extra_config"] = ("fetch.unpackLimit=1",)
+            return real(git, *args, **kwargs)
+
+        def packed_objects():
+            stats = dict(line.split(": ") for line in git.require("count-objects", "-v").decode().splitlines())
+            return int(stats["in-pack"])
+
+        self.raw_commit(self.remote, {CANDIDATE: GOLDEN[0]}, parent=self.first.genesis)
+        with patch.object(cli.Git, "call", keep_packs):
+            first = self.fetch()
+            before = packed_objects()
+            self.assertGreater(before, 3)
+            last = self.raw_commit(self.remote, {"README.md": b"incremental"}, parent=first.tip, signer="owner")
+            second = self.fetch(checkpoint=first.checkpoint)
+        self.assertTrue(second.complete)
+        self.assertEqual(second.tip, last)
+        self.assertEqual(packed_objects() - before, 3)  # New commit, root tree and README blob only.
 
     def test_overlimit_halts_but_pass_budget_defers_whole_commits(self):
         path, raw = candidate(evt="event.2")
@@ -545,7 +619,8 @@ class GitHistory(unittest.TestCase):
         self.assertEqual(json.loads(second.raw)["payload"], json.loads(source.raw)["payload"])
 
     def test_quarantine_remediation_without_signed_result(self):
-        quarantined = self.raw_commit(self.remote, {CANDIDATE: GOLDEN[0], "bad.txt": b"invalid"}, parent=self.first.genesis)
+        quarantined = self.raw_commit(self.remote, {CANDIDATE: GOLDEN[0], "bad.txt": b"invalid"},
+                                      parent=self.first.genesis, signer=None)
         binding = replace(self.first, quarantined_commits=frozenset({quarantined}))
         path, old_time = candidate(revision=2)
         approval = m.Remediation(lambda *_: False, owner_approved=True)

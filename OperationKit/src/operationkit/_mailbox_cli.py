@@ -237,9 +237,10 @@ class Gitleaks:
             inputs.mkdir()
             for index, data in enumerate(files):
                 (inputs / f"input-{index}.txt").write_bytes(data)
+            # Do not expose the scratch path to gitleaks' default path allowlists.
             status, _ = _run([str(self.binary), "dir", "--config", str(config), "--gitleaks-ignore-path",
                               str(ignored), "--ignore-gitleaks-allow", "--redact=100", "--exit-code=3",
-                              "--no-banner", str(inputs)], cwd=root, timeout=self.timeout)
+                              "--no-banner", "inputs"], cwd=root, timeout=self.timeout)
             if status not in (0, 3):
                 raise ToolError("gitleaks scan failed")
             return status == 0
