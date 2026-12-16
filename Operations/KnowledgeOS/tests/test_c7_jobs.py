@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from datetime import datetime, timedelta
 
+from conftest import eventually
+
 from knowledgeos.notes import parse
 from knowledgeos.util import SEOUL
 
@@ -13,16 +15,13 @@ def run_job(kos, name):
     trigger = kos.run("job.run", {"job": name}, actor=f"schedule/{name}")
     assert trigger["status"] == "completed", trigger
     child = kos.wait(trigger["outcome"]["request_id"])
-    deadline = time.monotonic() + 5
-    while True:
-        status, jobs = kos.get("/api/jobs")
-        assert status == 200
-        job = next(job for job in jobs if job["job"] == name)
-        run = next(run for run in job["runs"] if run["run_id"] == trigger["outcome"]["run_id"])
-        if run["status"] == child["status"]:
-            return child, job
-        assert time.monotonic() < deadline, job
-        time.sleep(0.02)
+    run_id = trigger["outcome"]["run_id"]
+    job = eventually(
+        lambda: job_state(kos, name),
+        ready=lambda job: any(run["run_id"] == run_id and run["status"] == child["status"] for run in job["runs"]),
+        description=f"{name} run {run_id} to reflect child status {child['status']}",
+    )
+    return child, job
 
 
 def test_JOB_1_second_standardize_job_writes_nothing(kos, vault):
@@ -93,21 +92,13 @@ SCHEDULED = {"C7": {"scheduler_enabled": True, "tick_seconds": 0.05}}
 
 
 def job_state(kos, name):
-    return next(job for job in kos.get("/api/jobs")[1] if job["job"] == name)
+    status, jobs = kos.get("/api/jobs")
+    assert status == 200, jobs
+    return next(job for job in jobs if job["job"] == name)
 
 
 def runs(kos, name):
     return job_state(kos, name)["runs"]
-
-
-def eventually(check, timeout=10.0):
-    deadline = time.monotonic() + timeout
-    while True:
-        value = check()
-        if value:
-            return value
-        assert time.monotonic() < deadline, "condition not reached"
-        time.sleep(0.02)
 
 
 def quiet(seconds=0.4):
