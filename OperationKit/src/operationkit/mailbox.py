@@ -116,7 +116,10 @@ def _limits(limits: Limits) -> tuple[int, int, int]:
 
 @dataclass(frozen=True, slots=True)
 class Occupied:
-    """Original (never replaced) path occupancy. Quarantined entries are not publications."""
+    """Original (never replaced) path occupancy.
+
+    Quarantined entries are not publications; their origin may identify only a registry slot.
+    """
     commit: str
     blob: str
     mode: str
@@ -216,21 +219,26 @@ def _blob(git: cli.Git, oid: str, size: int) -> bytes:
     return raw
 
 
-def _authenticate(binding: Binding, git: cli.Git, commit: str, parent: str | None) -> Signer:
-    _oid(commit)
+def _check_parent(git: cli.Git, commit: str, parent: str | None) -> list[bytes]:
     size = _object_size(git, commit)
     if size > 128 * 1024:
         raise MailboxError("Git commit metadata exceeds the local verification bound")
     raw = git.require("cat-file", "commit", commit, max_output=size)
     header, sep, _ = raw.partition(b"\n\n")
+    if not sep:
+        raise MailboxError("invalid Git commit header")
     lines = header.split(b"\n")
-    sigs = [i for i, line in enumerate(lines) if line.startswith((b"gpgsig ", b"gpgsig-"))]
-    if (not sep or len(sigs) != 1 or lines[sigs[0]] != _SIGNATURE
-            or not any(line == b" -----END SSH SIGNATURE-----" for line in _continuation(lines, sigs[0]))):
-        raise MailboxError("Git commit does not carry a recognized SSH signature block")
     parents = [line[7:] for line in lines if line.startswith(b"parent ")]
     if parents != ([parent.encode("ascii")] if parent else []):
         raise MailboxError("Git commit is not the expected single-parent child")
+    return lines
+
+
+def _authenticate(binding: Binding, git: cli.Git, commit: str, lines: list[bytes]) -> Signer:
+    sigs = [i for i, line in enumerate(lines) if line.startswith((b"gpgsig ", b"gpgsig-"))]
+    if (len(sigs) != 1 or lines[sigs[0]] != _SIGNATURE
+            or not any(line == b" -----END SSH SIGNATURE-----" for line in _continuation(lines, sigs[0]))):
+        raise MailboxError("Git commit does not carry a recognized SSH signature block")
     code, _ = git.call("verify-commit", commit)
     if code:
         raise MailboxError("Git SSH signature is not trusted")
@@ -269,26 +277,46 @@ def _entry_size(binding: Binding, git: cli.Git, entry: Occupied) -> int:
     return size
 
 
+def _quarantined_additions(binding: Binding, git: cli.Git, commit: str, parent: str | None,
+                           occupied: Mapping[str, Occupied], signer: Signer | None) -> dict[str, Occupied]:
+    added = {}
+    for change in _changes(git, commit, parent):
+        path = change.path
+        if change.status != "A" or path in occupied:
+            continue
+        try:
+            parts = data_path(path, binding.operation_id)
+        except MailboxError:
+            continue
+        # With no authenticated signer, use the registry only to identify the slot's origin.
+        source = signer or next((s for s in binding.signers if s.role == "data"
+                                 and (binding.operation_id == HUB or s.instance == parts[0])), None)
+        if source is not None:
+            added[path] = Occupied(commit, change.blob, change.mode, binding.origin(source), quarantined=True)
+    return added
+
+
 def _verify(binding: Binding, git: cli.Git, commit: str, parent: str | None,
             occupied: Mapping[str, Occupied]) -> tuple[dict[str, Occupied], dict[str, int]]:
-    signer = _authenticate(binding, git, commit, parent)
+    lines = _check_parent(git, commit, parent)
+    quarantine = commit in binding.quarantined_commits
+    try:
+        signer = _authenticate(binding, git, commit, lines)
+    except MailboxError:
+        if not quarantine:
+            raise
+        signer = None
+    if quarantine:
+        return _quarantined_additions(binding, git, commit, parent, occupied, signer), {}
+    assert signer is not None
     if parent is None and (commit != binding.genesis or signer.role != "owner"):
         raise MailboxError("mailbox genesis is not signed by the pinned owner")
-    quarantine = commit in binding.quarantined_commits
+    origin = binding.origin(signer)
     added, sizes = {}, {}
     max_items, max_bytes, _ = _limits(binding.limits)
     total = 0
     for change in _changes(git, commit, parent):
         path = change.path
-        entry = Occupied(commit, change.blob, change.mode, binding.origin(signer), quarantine)
-        if quarantine:
-            if change.status == "A" and path not in occupied:
-                try:
-                    data_path(path, binding.operation_id)
-                except MailboxError:
-                    continue
-                added[path] = entry
-            continue
         if signer.role == "owner":
             if (not _maintenance(path) or change.status not in {"A", "M", "D"}
                     or change.old_mode not in {"000000", "100644"} or change.mode not in {"000000", "100644"}):
@@ -301,12 +329,13 @@ def _verify(binding: Binding, git: cli.Git, commit: str, parent: str | None,
             raise MailboxError("Git signer is not authorized for the candidate instance path")
         if len(added) >= max_items:
             raise MailboxError("Git data commit exceeds adopted item limit")
+        entry = Occupied(commit, change.blob, change.mode, origin)
         size = _entry_size(binding, git, entry)
         total += size
         if total > max_bytes:
             raise MailboxError("Git data commit exceeds adopted byte limit")
         added[path], sizes[path] = entry, size
-    if not quarantine and signer.role == "data" and not added:
+    if signer.role == "data" and not added:
         raise MailboxError("empty Git data commit")
     return added, sizes
 
@@ -350,6 +379,8 @@ def fetch_verified(binding: Binding, *, checkpoint: Checkpoint | None, budget: P
                     "--no-auto-maintenance", "--", cli.remote_arg(binding.remote), f"{_REF}:{incoming}",
                     remote=binding.remote)
         tip = _oid(git.require("rev-parse", "--verify", incoming, max_output=64).decode("ascii").strip())
+        # Keep the last fetched tip for negotiation only; trust still comes from the checkpoint.
+        git.require("update-ref", "--no-deref", "refs/mailbox/seen", tip)
     finally:
         git.require("update-ref", "--no-deref", "-d", incoming)
     base = checkpoint.commit if checkpoint else binding.genesis

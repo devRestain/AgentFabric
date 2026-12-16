@@ -14,9 +14,11 @@ owning Operation. A verified Git signer and route are not admission authority.
   the repo ID, `main` genesis, signer fingerprints, exact principals, instances
   and roles. For SSH, provide an explicit `ssh://user@host/repo`, pinned `known_hosts`,
   dedicated transport identity and the installed `operationkit-mailbox-ssh`
-  launcher. Use trusted tool paths and disjoint host-key, signer and key files,
-  outside the mailbox store. Filesystem remotes are for disposable trusted
-  fixtures. Serialize each store's use and give it caller-owned staging quotas.
+  launcher. The `known_hosts` path cannot contain spaces, including macOS
+  `~/Library/Application Support`. Use trusted tool paths and disjoint host-key,
+  signer and key files outside the mailbox store. Filesystem remotes are for
+  disposable trusted fixtures. Serialize each store's use and give it caller-owned
+  staging quotas.
 - **Ingest:** `fetch_verified` verifies a single-parent chain and returns original
   blob bytes and the next checkpoint. `HistoryError` stops before the failed
   commit; tool failure is not absence. A pass budget can leave valid commits
@@ -53,8 +55,10 @@ owning Operation. A verified Git signer and route are not admission authority.
 
 ## Secret scanner and CI asset
 
-Use gitleaks **8.24.3**. Verify the downloaded archive before installing the
-binary or adding it to a tool-enabled test's `PATH`. SHA-256 values from the
+Use the gitleaks **8.24.3** release archive binary, not the container image:
+`Gitleaks` expects `8.24.3`, but the image reports `v8.24.3`. Verify the archive
+before installing the binary or adding it to a tool-enabled test's `PATH`.
+SHA-256 values from the
 [release checksum file](https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_checksums.txt):
 
 | Archive suffix (`gitleaks_8.24.3_…`) | SHA-256 |
