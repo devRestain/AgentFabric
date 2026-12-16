@@ -12,7 +12,8 @@
 - Serve Sites from its explicit emitted-file manifest, never a repository source directory or an Operation's State or credentials.
 - Use a local HTTP listener behind privately configured Tailscale Serve. Do not activate Serve/Funnel or add login accounts or token infrastructure.
 - Keep exact Host/Origin and JSON mutation checks for private Owner APIs; static educational assets do not require Origin checks.
-- Preserve canonical JSON bytes and uncertain InterOps outcomes. Never retry requests or reinterpret transport success as owner admission.
+- Preserve canonical JSON bytes and uncertain InterOps outcomes. Never retry direct-lane requests or reinterpret transport success as owner admission.
+- `mailbox` may invoke pinned Git, OpenSSH and gitleaks via `_mailbox_cli` only, on explicit caller inputs in an isolated bare object store. No background work, ambient Git/SSH config, trust from mailbox files, credential storage or admission. The only same-run retry is mailbox publication re-parenting after definite non-fast-forward and verified absence.
 - OperationKit tests use `unittest`, never Docker or `pytest`. Only the separate `test-graphrun` suite requires the consumer's pinned packages.
 - Keep `README.md` Korean and this `AGENTS.md` concise English; follow the root `AGENTS.md` Git workflow.
 

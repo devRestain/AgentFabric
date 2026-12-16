@@ -5,6 +5,9 @@ description = "Shared stdlib AgentFabric helpers, with optional graphrun using T
 requires-python = ">=3.12"
 dependencies = []
 
+[project.scripts]
+operationkit-mailbox-ssh = "operationkit._mailbox_cli:_ssh_main"
+
 [build-system]
 requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
