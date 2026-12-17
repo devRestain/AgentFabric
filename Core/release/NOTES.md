@@ -1,5 +1,29 @@
 # Core release notes
 
+## Core 1.10.3 — `interop` 1.2.2
+
+The `interop` patch states that a quarantined mailbox commit's signature,
+paths, changes and data limits are not enforced and cannot halt, matching
+the existing rule that its additions are never accepted. Record shapes,
+adoption ranges and the effective-request digest projection are unchanged.
+
+## Core 1.10.2 — `interop` 1.2.1 and `experience` 1.2.1
+
+The `interop` patch clarifies SSH-only commit signatures, owner quarantine on
+linear history, nonempty data commits, and commit-level frame limits versus
+per-item payload limits. The `experience` patch clarifies the one-to-one
+pairing of inline evidence and artifact references. Valid records, schema
+constraints, and adoption ranges are unchanged.
+
+## Core 1.10.0 — `interop` 1.2.0 and `experience` 1.2.0
+
+These minor releases add the draft Git mailbox binding, optional inline
+candidate content, and draft result and capability-distribution records.
+Existing direct lanes keep their routes and bounds despite the wider envelope
+schema. Existing record meanings, adoption ranges, the effective-request digest
+projection, and the semantic bundle are unchanged. This release does not adopt
+the binding in any Operation.
+
 ## Core 1.8.3 — `interop` 1.1.2
 
 The `interop` patch states that a receiver may accept earlier patch as well as

@@ -1,0 +1,119 @@
+# Copy into the owner-signed mailbox genesis. This is a post-push shape/scan
+# check, not a receiver trust decision or a substitute for the sender scan.
+name: Mailbox checks
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check pushed commits and scan exact blobs
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_NO_REPLACE_OBJECTS: '1'
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          fail() { echo 'Mailbox shape, limit, or secret check failed.' >&2; exit 1; }
+          [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$AFTER" =~ ^[0-9a-f]{40}$ ]] || fail
+          tmp=$(mktemp -d "$RUNNER_TEMP/mailbox.XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir "$tmp/ignore" "$tmp/inputs"
+          printf '[extend]\nuseDefault = true\n' > "$tmp/gitleaks.toml"
+          printf '%s  %s\n' '27630a96d6c55755cc37620f3933d5cab94b1eb78a726a32e11212972525d76e' "$tmp/gitleaks.toml" | sha256sum --check --status
+          curl --fail --silent --show-error --location --proto '=https' --max-time 60 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz \
+            --output "$tmp/gitleaks.tar.gz"
+          printf '%s  %s\n' '9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c' "$tmp/gitleaks.tar.gz" | sha256sum --check --status
+          tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp" gitleaks
+          if [[ "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
+            git rev-list --first-parent --reverse "$AFTER" -- > "$tmp/range"
+            previous=''
+          else
+            git merge-base --is-ancestor "$BEFORE" "$AFTER" || fail
+            git rev-list --first-parent --reverse "$BEFORE..$AFTER" -- > "$tmp/range"
+            previous=$BEFORE
+          fi
+          id='[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*'
+          ver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          candidate="^instances/$id/candidates/[0-9]{4}/(0[1-9]|1[0-2])/candidate\.[0-9a-f]{32}/r[1-9][0-9]*\.json$"
+          result="^receipts/$id/$id/[0-9a-f]{64}\.json$"
+          release="^releases/$id/$id/$ver/(assertion|review|release|promotion)/$id\.json$"
+          maintenance='^(README\.md|\.github/.+)$'
+          entry() { git --literal-pathspecs ls-tree --format='%(objectmode) %(objectname)' "$1" -- "$2"; }
+          regular='^100644 [0-9a-f]{40}$'
+          while IFS= read -r commit; do
+            parent_line=$(git rev-list --parents -n 1 "$commit" --)
+            if [[ -z "$previous" ]]; then
+              [[ "$parent_line" == "$commit" ]] || fail
+              git diff-tree --root --no-commit-id --no-renames -r --name-status -z "$commit" -- > "$tmp/changes"
+            else
+              [[ "$parent_line" == "$commit $previous" ]] || fail
+              git diff --no-renames --no-ext-diff --no-textconv --name-status -z "$previous" "$commit" -- > "$tmp/changes"
+            fi
+            kind='' count=0 total=0 input=0
+            while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+              if [[ "$path" =~ $candidate || "$path" =~ $result || "$path" =~ $release ]]; then
+                [[ -n "$previous" && "$status" == A && "$kind" != maintenance ]] || fail
+                kind=data
+                new=$(entry "$commit" "$path")
+                [[ "$new" =~ $regular ]] || fail
+                oid=${new#100644 }
+                size=$(git cat-file -s "$oid")
+                (( count+=1, total+=size, count<=64 && total<=4456448 && size<=69632 )) || fail
+                input=$((input + 1))
+                frame="$tmp/inputs/input-$input.txt"
+                git cat-file blob "$oid" > "$frame"
+                jq -se '
+                  def version: type == "string" and test("^(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)){2}$");
+                  length == 1 and (.[0] |
+                    type == "object" and (keys == ["envelope", "payload"]) and
+                    (.envelope | type == "object") and (.payload | type == "object") and
+                    (.envelope.schema_version | version) and (.payload.schema_version | version) and
+                    .envelope.schema_version == .envelope.contract_version and
+                    .envelope.payload_schema_version == .payload.schema_version and
+                    (.envelope.payload_size_bytes | type == "number" and floor == . and . > 0 and . <= 65536) and
+                    (.envelope.payload_digest | type == "string" and test("^sha256:[a-f0-9]{64}$")) and
+                    (if .payload.receipt != null then (.payload.receipt.schema_version | version) else true end))
+                ' "$frame" >/dev/null 2>&1 || fail
+                jq -rc '.. | strings | @base64' "$frame" > "$tmp/strings" 2>/dev/null || fail
+                while IFS= read -r text; do
+                  input=$((input + 1))
+                  printf '%s' "$text" | base64 --decode > "$tmp/inputs/input-$input.txt" || fail
+                done < "$tmp/strings"
+              elif [[ "$path" =~ $maintenance ]]; then
+                [[ "$kind" != data ]] || fail
+                kind=maintenance
+                case "$status" in
+                  A) mode=$(entry "$commit" "$path"); [[ "$mode" =~ $regular ]] || fail ;;
+                  M) old=$(entry "$previous" "$path"); new=$(entry "$commit" "$path")
+                     [[ "$old" =~ $regular && "$new" =~ $regular ]] || fail ;;
+                  D) mode=$(entry "$previous" "$path"); [[ "$mode" =~ $regular ]] || fail ;;
+                  *) fail ;;
+                esac
+              else
+                fail
+              fi
+            done < "$tmp/changes"
+            if [[ "$kind" == data ]]; then
+              env -i PATH=/usr/bin:/bin HOME="$tmp" "$tmp/gitleaks" dir --config "$tmp/gitleaks.toml" \
+                --gitleaks-ignore-path "$tmp/ignore" --ignore-gitleaks-allow --redact=100 \
+                --no-banner "$tmp/inputs" >/dev/null 2>&1 || fail
+              rm -f -- "$tmp/inputs/"*
+            fi
+            previous=$commit
+          done < "$tmp/range"
+          [[ "$previous" == "$AFTER" ]] || fail

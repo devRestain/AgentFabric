@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:experience:CapabilityLock:1.1.1",
+  "$id": "urn:agentfabric:core:schema:experience:CapabilityLock:1.2.1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Consumer-owned exact immutable capability and the Core versions used by a run",
@@ -141,7 +141,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Operation",
     "profile": "experience",
-    "profile_version": "1.1.1",
+    "profile_version": "1.2.1",
     "source_of_truth": "contracts/catalog.json",
     "stability": "draft",
     "unknown_field_policy": "reject"

@@ -14,7 +14,9 @@ Keep the latest 100 detailed history records by owner commit order. Unprocessed 
 
 ## Interop and experience: transport and receipt
 
-`Transport` submits with a stable key and absolute expiry. The stable `envelope` binding carries the full `InterOpsEnvelope` over authenticated framing. The draft `compact-http` binding carries a signed subset over owner loopback HTTP: the recipient checks sender identity and a per-peer HMAC-SHA256 over canonical `{method, route, body}`, then maps fields per `interop_policy.bindings`. Neither binding replaces recipient policy or payload validation. Query receiver admission before retrying uncertain delivery.
+On the direct lanes, `Transport` submits with a stable key and absolute expiry. The stable `envelope` binding carries the full `InterOpsEnvelope` over authenticated framing. The draft `compact-http` binding carries a signed subset over owner loopback HTTP: the recipient checks sender identity and a per-peer HMAC-SHA256 over canonical `{method, route, body}`, then maps fields per `interop_policy.bindings`. Neither binding replaces recipient policy or payload validation. Query receiver admission before retrying uncertain direct delivery.
+
+For the draft `git-mailbox` binding, follow [the catalog](../contracts/catalog.json)'s `interop_policy.bindings.git-mailbox`, `interop_policy.experience_delivery_mailbox` and `experience_policy.mailbox`. Schema validation alone does not check the binding.
 
 For versioned Experience delivery over `envelope`, configure the receiver's accepted payload versions and the sender's accepted receipt versions on the binding; do not infer them from Core adoption ranges. Follow [the catalog](../contracts/catalog.json)'s `interop_policy.experience_delivery` for marker validation and `experience_policy.delivery_versioning` for queue recovery.
 

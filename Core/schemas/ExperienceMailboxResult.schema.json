@@ -1,0 +1,359 @@
+{
+  "$id": "urn:agentfabric:core:schema:experience:ExperienceMailboxResult:1.2.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "disposition": {
+            "const": "admitted"
+          }
+        },
+        "required": [
+          "disposition"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "code"
+          ]
+        },
+        "properties": {
+          "receipt": {
+            "properties": {
+              "admission_level": {
+                "const": "owner_durable"
+              },
+              "disposition": {
+                "const": "admitted"
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          }
+        },
+        "required": [
+          "receipt"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "disposition": {
+            "const": "rejected"
+          }
+        },
+        "required": [
+          "disposition"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "receipt"
+          ]
+        },
+        "required": [
+          "code"
+        ]
+      }
+    }
+  ],
+  "description": "Final result for one authenticated git-mailbox submission path and exact source blob; no diagnostics or candidate text",
+  "properties": {
+    "candidate_path_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "LemnosIsland",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "code": {
+      "enum": [
+        "UNSUPPORTED_CONTRACT",
+        "DIGEST_MISMATCH",
+        "SEMANTIC_PROFILE_UNKNOWN",
+        "FORBIDDEN",
+        "SCOPE_DENIED",
+        "INVALID_PAYLOAD",
+        "EXPIRED",
+        "HOP_LIMIT",
+        "IDEMPOTENCY_CONFLICT",
+        "SECRET_DETECTED"
+      ],
+      "maxLength": 24,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "LemnosIsland",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "decided_at": {
+      "format": "date-time",
+      "maxLength": 40,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "LemnosIsland",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.snapshot_freshness"
+      }
+    },
+    "disposition": {
+      "enum": [
+        "admitted",
+        "rejected"
+      ],
+      "maxLength": 8,
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "LemnosIsland",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "producer_operation_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.operation_identity"
+      }
+    },
+    "receipt": {
+      "additionalProperties": false,
+      "properties": {
+        "admission_level": {
+          "enum": [
+            "owner_durable"
+          ],
+          "maxLength": 13,
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.evidence_availability"
+          }
+        },
+        "candidate_id": {
+          "maxLength": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.experience_candidate"
+          }
+        },
+        "disposition": {
+          "enum": [
+            "admitted",
+            "rejected"
+          ],
+          "maxLength": 8,
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.interop_message"
+          }
+        },
+        "idempotency_key": {
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.interop_message"
+          }
+        },
+        "owner_operation_id": {
+          "maxLength": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.operation_identity"
+          }
+        },
+        "payload_digest": {
+          "maxLength": 71,
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.interop_message"
+          }
+        },
+        "receipt_id": {
+          "maxLength": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.interop_message"
+          }
+        },
+        "received_at": {
+          "format": "date-time",
+          "maxLength": 40,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.snapshot_freshness"
+          }
+        },
+        "recipient_operation_id": {
+          "maxLength": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.operation_identity"
+          }
+        },
+        "schema_version": {
+          "maxLength": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+          "x-agentfabric-field": {
+            "owner": "Core",
+            "privacy": "public",
+            "requiredness": "optional",
+            "semantic_term": "agentfabric.core.release_pin"
+          },
+          "x-agentfabric-pin": "profile_version"
+        },
+        "source_revision": {
+          "maxLength": 96,
+          "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+          "type": "string",
+          "x-agentfabric-field": {
+            "owner": "Operation",
+            "privacy": "internal",
+            "requiredness": "required",
+            "semantic_term": "agentfabric.core.snapshot_freshness"
+          }
+        }
+      },
+      "required": [
+        "admission_level",
+        "candidate_id",
+        "disposition",
+        "idempotency_key",
+        "owner_operation_id",
+        "payload_digest",
+        "receipt_id",
+        "received_at",
+        "recipient_operation_id",
+        "source_revision"
+      ],
+      "type": "object",
+      "x-agentfabric-field": {
+        "owner": "LemnosIsland",
+        "privacy": "internal",
+        "requiredness": "optional",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "result_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "LemnosIsland",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    },
+    "schema_version": {
+      "maxLength": 32,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-error": "UNSUPPORTED_CONTRACT",
+      "x-agentfabric-field": {
+        "owner": "Core",
+        "privacy": "public",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.release_pin"
+      },
+      "x-agentfabric-pin": "profile_version"
+    },
+    "source_instance_id": {
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "Operation",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.instance_identity"
+      }
+    },
+    "submission_digest": {
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string",
+      "x-agentfabric-field": {
+        "owner": "LemnosIsland",
+        "privacy": "internal",
+        "requiredness": "required",
+        "semantic_term": "agentfabric.core.interop_message"
+      }
+    }
+  },
+  "required": [
+    "candidate_path_digest",
+    "decided_at",
+    "disposition",
+    "producer_operation_id",
+    "result_id",
+    "schema_version",
+    "source_instance_id",
+    "submission_digest"
+  ],
+  "title": "ExperienceMailboxResult",
+  "type": "object",
+  "x-agentfabric-contract": {
+    "catalog_id": "agentfabric.core.contract-catalog",
+    "owner": "LemnosIsland",
+    "profile": "experience",
+    "profile_version": "1.2.1",
+    "source_of_truth": "contracts/catalog.json",
+    "stability": "draft",
+    "unknown_field_policy": "reject"
+  }
+}

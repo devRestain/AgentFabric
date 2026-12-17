@@ -1,5 +1,5 @@
 {
-  "$id": "urn:agentfabric:core:schema:interop:InterOpsEnvelope:1.1.2",
+  "$id": "urn:agentfabric:core:schema:interop:InterOpsEnvelope:1.2.2",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -505,7 +505,8 @@
         "standard_submission",
         "information_request",
         "task_request",
-        "correlated_response"
+        "correlated_response",
+        "mailbox_publication"
       ],
       "maxLength": 19,
       "type": "string",
@@ -550,7 +551,7 @@
       }
     },
     "payload_size_bytes": {
-      "maximum": 16384,
+      "maximum": 65536,
       "minimum": 0,
       "type": "integer",
       "x-agentfabric-field": {
@@ -577,9 +578,11 @@
         "consultation",
         "domain_task",
         "experience_submission",
-        "human_control"
+        "human_control",
+        "experience_delivery_result",
+        "capability_distribution"
       ],
-      "maxLength": 21,
+      "maxLength": 26,
       "type": "string",
       "x-agentfabric-field": {
         "owner": "OriginOperation",
@@ -751,7 +754,7 @@
       }
     },
     "ttl_seconds": {
-      "maximum": 43200,
+      "maximum": 2592000,
       "minimum": 1,
       "type": "integer",
       "x-agentfabric-field": {
@@ -799,7 +802,7 @@
     "catalog_id": "agentfabric.core.contract-catalog",
     "owner": "Core",
     "profile": "interop",
-    "profile_version": "1.1.2",
+    "profile_version": "1.2.2",
     "source_of_truth": "contracts/catalog.json",
     "stability": "stable",
     "unknown_field_policy": "reject"
