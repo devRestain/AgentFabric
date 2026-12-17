@@ -67,7 +67,11 @@ missing or invalid result stays unresolved. Do not run a timer until the live ch
 
 ## Journal operations
 
-**Integration placeholder:** insert the journal owner's backup, restore and trust-rebuild procedure here.
+Quiesce the sender and hold `experience/sender.lock` for a consistent private backup or restore of `sender.sqlite3` and both bare stores.
+
+- Preserve all objects and refs, including `refs/mailbox/retained/*`. Never prune unresolved objects or reset the journal.
+- A trust rebuild must preserve the original occupancy, quarantine, dedup and result indexes and the exact retained bytes.
+- For a restore or an instance handoff, fence the old writer first. Restore the matching DB and stores together, with the same instance and eligibility fence. Reconcile both pinned `main` refs before resuming writes.
 
 ## Example systemd user schedule (not installed)
 
