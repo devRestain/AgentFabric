@@ -16,6 +16,7 @@ import pytest
 from operationkit.mailbox import Binding, Frame, Gitleaks, MailboxError, Origin
 from operationkit.versions import UnsupportedContract
 
+import productforge
 from productforge import config, experience, work_records
 from productforge.experience_types import Cursor, ExitCode, Report, RunState, ScanResult
 
@@ -122,12 +123,14 @@ def stubs(monkeypatch):
 
     def read_status(state_dir):
         calls.append(("status", state_dir))
-        return Report(RunState.OK, ExitCode.OK)  # Stub for a missing journal; no certified counts.
+        return Report(RunState.DEFERRED, ExitCode.DEFERRED, reasons=(("no_snapshot", 1),))
 
     sources.load_policy, sources.scan_sources, sources.extract = load_policy, scan_sources, _forbid
     delivery.daily, delivery.read_status = daily, read_status
-    monkeypatch.setitem(sys.modules, sources.__name__, sources)
-    monkeypatch.setitem(sys.modules, delivery.__name__, delivery)
+    for module in (sources, delivery):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+        # `from productforge import ...` prefers a submodule already on the package.
+        monkeypatch.setattr(productforge, module.__name__.split(".")[-1], module, raising=False)
     for obj, name in ((Binding, "git"), (Gitleaks, "available"), (Gitleaks, "__call__"), (subprocess, "Popen")):
         monkeypatch.setattr(obj, name, _forbid)
 
@@ -286,9 +289,10 @@ def test_daily_passes_settings_and_emits_safe_summary(checkout, stubs, capsys, m
 
 def test_status_is_local_and_missing_snapshot_is_not_absence(checkout, stubs, capsys):
     path = _write_binding(checkout, _binding(checkout))
-    assert experience.main(["status"]) == ExitCode.OK
+    assert experience.main(["status"]) == ExitCode.DEFERRED
     data = json.loads(capsys.readouterr().out)
     assert data["observed_at"] is None and "unresolved" not in data
+    assert data["reasons"] == {"no_snapshot": 1}
     assert stubs[0] == [("policy", _POLICY), ("status", path.parent)]
     assert list(path.parent.iterdir()) == [path]
 

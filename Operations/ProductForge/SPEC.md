@@ -856,6 +856,12 @@ conduct boundary, §7 for PR authority and §10 for notice authority.
 
 ## 13. Experience export
 
+The independent sender provides only an operator one-shot (`daily`) and a read-only local snapshot
+(`status`). Absent or disabled binding creates no State or effects; invalid enabled configuration
+fails closed before opening a journal or store, accessing keys or connecting. Adoption declares
+sender and producer support, not activation. The [operator runbook](docs/experience-mailbox.md)
+owns activation and scheduling procedure.
+
 ### Eligible proof
 
 Only a **settled BUILD evaluation failure** or a **terminal BUILD Verify-evidence command timeout**
@@ -939,6 +945,7 @@ Experience. Correlate an exact original verified source and signed result by rep
 digest, checking local pins and grants. For admission, also validate the exact nested receipt codec
 and owner-durable disposition, key, candidate, owner, recipient, source revision and payload digest.
 Keep verified result slots and exact correlated result/receipt bytes; missing, invalid or mismatched
-results stay unresolved, not rejected. Publication is not admission. No direct-lane queries,
+results stay unresolved, not rejected. The local report counts correlated admissions and coded
+refusals without exposing record content. Publication is not admission. No direct-lane queries,
 releases, automatic reset, expiry deletion or eviction. Retain held and unresolved bytes, lifetime
 history and indexes, and admitted bytes or an exact durable archive link.

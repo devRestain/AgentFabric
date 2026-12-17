@@ -519,7 +519,9 @@ class Journal:
                 oldest = at if oldest is None else min(oldest, at)
             is_held = state.startswith("held_") or row["changed"] or (state == "published" and reason is not None)
             held += is_held
-            if reason:
+            if state == "admitted":
+                reasons["admitted"] += 1
+            elif reason:
                 reasons[f"rejected({reason})" if state == "rejected" else reason] += 1
             if row["changed"] and reason != "proof_changed":
                 reasons["proof_changed"] += 1

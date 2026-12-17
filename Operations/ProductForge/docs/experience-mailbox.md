@@ -52,6 +52,8 @@ Run with the absolute venv Python from the primary checkout and `umask 077`. `st
 local journal snapshot without creating a lock or journal, opening an object store, reconciling
 or contacting a remote. `observed_at` dates the snapshot; `null` means no snapshot, not verified
 absence. An unresolved age is relative to the snapshot; inspect its timestamp for staleness.
+`reasons` includes cumulative `admitted` and `rejected(CODE)` counts for correlated results;
+`awaiting_result` means publication was verified but a result has not yet been correlated.
 
 After separate owner authorization, run one `daily` for the live round trip. Check its local
 report and later confirm exact signed result correlation. A successful push is not admission; a
@@ -67,7 +69,8 @@ missing or invalid result stays unresolved. Do not run a timer until the live ch
 
 ## Journal operations
 
-Quiesce the sender and hold `experience/sender.lock` for a consistent private backup or restore of `sender.sqlite3` and both bare stores.
+Quiesce the sender and hold `experience/sender.lock` for a consistent private backup or restore
+of `sender.sqlite3` and both bare stores.
 
 - Preserve all objects and refs, including `refs/mailbox/retained/*`. Never prune unresolved objects or reset the journal.
 - A trust rebuild must preserve the original occupancy, quarantine, dedup and result indexes and the exact retained bytes.

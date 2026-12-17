@@ -189,8 +189,10 @@ def _verified_source(s):
     return home.additions[0]
 
 
-def _result(s, source, *, rejected=False, marker=None, wrong_digest=False, wrong_receipt=False):
+def _result(s, source, *, rejected=False, marker=None, wrong_digest=False, wrong_receipt=False, when=None):
     e, p = (json.loads(GOLDEN[1])[name] for name in ("envelope", "payload"))
+    if when is not None:
+        e["issued_at"] = p["decided_at"] = p["receipt"]["received_at"] = fmt(when)
     path = m.result_path(HOME.operation_id, HOME.instance, source.path)
     token, hub_token = m.path_token(HOME.repo_id, source.path), m.path_token(HUB.repo_id, path)
     candidate = json.loads(source.raw)["payload"]
