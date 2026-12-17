@@ -8,6 +8,18 @@
         "notify"
       ]
     },
+    "experience": {
+      "range": "^1.2",
+      "roles": [
+        "producer"
+      ]
+    },
+    "interop": {
+      "range": "^1.2",
+      "roles": [
+        "git-mailbox.sender"
+      ]
+    },
     "work": {
       "range": "^3.0"
     }

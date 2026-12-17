@@ -3,7 +3,7 @@
 ## Definition and ownership boundary
 
 - `productforge` turns specifications into verified, integrated software for AgentFabric Operations and external programs. This directory is its source and authoring boundary. Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and the adopted roles in `config/core-adoption.json`.
-- ProductForge owns the separate specifications repository `Vaults/Specs`, run State under `States/Operations/productforge/`, and its outbound notices. Host owns the shared Temporal service and notice transport. The target owner retains authority over target source, State and releases.
+- ProductForge owns the separate specifications repository `Vaults/Specs`, run State under `States/Operations/productforge/`, its outbound notices and its Experience sender. Host owns the shared Temporal service and notice transport. LemnosIsland owns the Experience hub and admission. The target owner retains authority over target source, State and releases.
 
 ## Document ownership
 
@@ -11,7 +11,10 @@ Put each rule in its owner below; link to it instead of restating it.
 
 | Owner | Responsibility |
 |---|---|
-| `SPEC.md` | Normative behavior: modes and priority, input classes, change levels, scope, readiness, workflows, records, notices and role duties. State code-enforced workflow caps, budgets and thresholds here once. |
+| `SPEC.md` | Normative behavior: modes and priority, input classes, change levels, scope, readiness, workflows, records, notices, Experience export and role duties. State code-enforced workflow caps, budgets and thresholds here once. |
+| `docs/experience-mailbox.md` | Operator procedure for the private Experience binding, journal and schedule. |
+| `src/productforge/experience*.py` | Experience entry point and binding, source proof and extraction, and journal and transport, respectively in `experience.py`, `experience_sources.py` and `experience_delivery.py`; `experience_types.py` defines their interface. |
+| `config/experience-redaction.json` | Exact redaction vocabulary, templates and extraction versions. |
 | `src/productforge/` | Executable behavior; `admission.py` owns Work admission, `spec_admission.py` the SPEC draft checks, `work.py` the Director CLI, `work_workflow.py` the `operationkit.graphrun` consumer and effect adapter, and `work_records.py` Core record persistence. |
 | `src/productforge/work_method.py`, `work_methods.py` | Method interface and closed dispatch table, respectively. |
 | `src/productforge/build_method.py`, `spec_outline_method.py`, `spec_cycle_method.py` | Method-specific graph instantiation, dispatch handlers, evaluation and post-step. |
@@ -44,6 +47,7 @@ Put each rule in its owner below; link to it instead of restating it.
 ## Development invariants
 
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work. Run live workflows only from the primary checkout, using `Runtimes/productforge/.venv`; use an isolated test environment and State in task worktrees, never the live State.
+- Keep the Experience sender independent of workflow, Worker, provider, notice and ingress code. Keep mailbox binding, credentials and journal private; no live access or timer configuration as part of source verification.
 - Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600 in a private directory); `productforge-runtime` owns entry and rotation. Host owns the outbound bot credential at `States/System/Notify/bots/productforge.json`; follow `host-provision` for its setup. Keep credentials out of tracked files, env files, logs and reports.
 - Keep the legacy Sites namespace frozen. Use `branch-flow` on `dev/productforge` for source work, not for `Vaults/Specs` or external targets.
 - Before handoff run root `make check`, `make -C Operations/ProductForge test`, `git diff --check` and applicable skill checks. Report unrun checks; earlier runs are not evidence for changes.
