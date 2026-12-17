@@ -1,0 +1,397 @@
+{
+  "format_version": 1,
+  "extractor_version": "1.0.0",
+  "redaction_policy_version": "productforge.experience.v1",
+  "semantic_term_ids": [
+    "agentfabric.core.evidence_availability",
+    "agentfabric.core.experience_candidate",
+    "agentfabric.core.run_evaluation",
+    "agentfabric.core.run_outcome"
+  ],
+  "attempt_count_basis": "Matched settled evaluate dispatches with digest-verified results, including contiguous provider-limit predecessors; excludes Temporal retries and skipped intents. Missing or ambiguous dispatch evidence defers proof.",
+  "required_facts": {
+    "team_id": {
+      "type": "string",
+      "enum": [
+        "build"
+      ]
+    },
+    "method_id": {
+      "type": "string",
+      "enum": [
+        "build"
+      ]
+    },
+    "method_version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "evaluator_role_id": {
+      "type": "string",
+      "enum": [
+        "build_eval"
+      ]
+    },
+    "evaluator_executor_id": {
+      "type": "string",
+      "enum": [
+        "claude.opus-5-5.high"
+      ]
+    },
+    "segment_index": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "segments_started": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "effect_kind": {
+      "type": "string",
+      "enum": [
+        "evaluate"
+      ]
+    },
+    "effect_generation": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "evaluation_attempts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "checkpoint_record_id": {
+      "type": "string",
+      "pattern": "checkpoint\\.[0-9a-f]{64}"
+    },
+    "classification": {
+      "type": "string",
+      "enum": [
+        "internal"
+      ]
+    }
+  },
+  "optional_facts": {
+    "prior_satisfied": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 64
+    },
+    "prior_unmet": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 64
+    },
+    "prior_not_run": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 64
+    }
+  },
+  "location": {
+    "text": "Team {team_id}; method {method_id} v{method_version}; evaluator role {evaluator_role_id}, executor {evaluator_executor_id}. Final segment {segment_index} of {segments_started} started; {effect_kind} generation {effect_generation}; {evaluation_attempts} settled evaluation dispatch(es), including any provider-limit predecessors, not Temporal retries.",
+    "placeholders": [
+      "team_id",
+      "method_id",
+      "method_version",
+      "evaluator_role_id",
+      "evaluator_executor_id",
+      "segment_index",
+      "segments_started",
+      "effect_kind",
+      "effect_generation",
+      "evaluation_attempts"
+    ]
+  },
+  "prior": {
+    "text": "Previous segment only: {prior_satisfied} satisfied, {prior_unmet} unmet, {prior_not_run} not run. These counts are not the current evaluation.",
+    "placeholders": [
+      "prior_satisfied",
+      "prior_unmet",
+      "prior_not_run"
+    ]
+  },
+  "output_fields": {
+    "/": {
+      "type": "object"
+    },
+    "/candidate_id": {
+      "type": "string"
+    },
+    "/owner_operation_id": {
+      "type": "string",
+      "enum": [
+        "productforge"
+      ]
+    },
+    "/source_event_id": {
+      "type": "string"
+    },
+    "/source_revision": {
+      "type": "string"
+    },
+    "/source_instance_id": {
+      "type": "string"
+    },
+    "/observation_summary": {
+      "type": "string"
+    },
+    "/candidate_fingerprint": {
+      "type": "string"
+    },
+    "/idempotency_key": {
+      "type": "string"
+    },
+    "/extractor_version": {
+      "type": "string"
+    },
+    "/redaction_policy_version": {
+      "type": "string"
+    },
+    "/core_version": {
+      "type": "string"
+    },
+    "/core_digest": {
+      "type": "string"
+    },
+    "/schema_version": {
+      "type": "string"
+    },
+    "/semantic_version": {
+      "type": "string"
+    },
+    "/semantic_digest": {
+      "type": "string"
+    },
+    "/source_record/record_id": {
+      "type": "string"
+    },
+    "/source_record/source_revision": {
+      "type": "string"
+    },
+    "/source_record/content_digest": {
+      "type": "string"
+    },
+    "/occurred_at": {
+      "type": "string"
+    },
+    "/content/observation": {
+      "type": "string"
+    },
+    "/content/evidence/*/artifact_id": {
+      "type": "string"
+    },
+    "/content/evidence/*/text": {
+      "type": "string"
+    },
+    "/evidence_references/*/artifact_id": {
+      "type": "string"
+    },
+    "/evidence_references/*/source_revision": {
+      "type": "string",
+      "enum": [
+        "r1"
+      ]
+    },
+    "/evidence_references/*/content_digest": {
+      "type": "string"
+    },
+    "/semantic_term_ids/*": {
+      "type": "string"
+    },
+    "/source_record": {
+      "type": "object"
+    },
+    "/content": {
+      "type": "object"
+    },
+    "/content/evidence/*": {
+      "type": "object"
+    },
+    "/evidence_references/*": {
+      "type": "object"
+    },
+    "/content/evidence": {
+      "type": "array"
+    },
+    "/evidence_references": {
+      "type": "array"
+    },
+    "/semantic_term_ids": {
+      "type": "array"
+    },
+    "/classification": {
+      "type": "string",
+      "enum": [
+        "internal"
+      ]
+    },
+    "/source_record/owner_operation_id": {
+      "type": "string",
+      "enum": [
+        "productforge"
+      ]
+    },
+    "/source_record/record_kind": {
+      "type": "string",
+      "enum": [
+        "graph_checkpoint"
+      ]
+    },
+    "/evidence_references/*/classification": {
+      "type": "string",
+      "enum": [
+        "internal"
+      ]
+    },
+    "/evidence_references/*/owner_operation_id": {
+      "type": "string",
+      "enum": [
+        "productforge"
+      ]
+    },
+    "/evidence_references/*/availability": {
+      "type": "string",
+      "enum": [
+        "unavailable"
+      ]
+    },
+    "/evidence_references/*/media_type": {
+      "type": "string",
+      "enum": [
+        "text/plain"
+      ]
+    },
+    "/evidence_references/*/size_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65536
+    }
+  },
+  "categories": {
+    "failure": {
+      "required_facts": {},
+      "output_fields": {
+        "/category": {
+          "type": "string",
+          "enum": [
+            "failure"
+          ]
+        },
+        "/outcome_state": {
+          "type": "string",
+          "enum": [
+            "failed"
+          ]
+        },
+        "/evaluation_state": {
+          "type": "string",
+          "enum": [
+            "not_evaluated"
+          ]
+        }
+      },
+      "summary": {
+        "text": "BUILD evaluation failed definitively; no assessment for the final segment.",
+        "placeholders": []
+      },
+      "observation": {
+        "text": "The collected WorkRun closed as failed. The final segment closed before evaluation; its final evaluation dispatch settled as a definite failure, with no provider-limit marker and no current CompletionAssessment. The cause and the status of individual criteria are not established.",
+        "placeholders": []
+      },
+      "evidence": {
+        "text": "A final-segment evaluation intent, matched failed receipt and digest-bound result prove definite failure. No assessment was recorded for this segment. Occurrence time is the receipt observation time.",
+        "placeholders": []
+      }
+    },
+    "timeout": {
+      "required_facts": {
+        "verify_deadline_seconds": {
+          "type": "integer",
+          "enum": [
+            900
+          ]
+        },
+        "timed_out_verify_commands": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "verify_commands": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "is_verify": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "timed_out_satisfied": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "timed_out_unmet": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "timed_out_not_run": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        }
+      },
+      "output_fields": {
+        "/category": {
+          "type": "string",
+          "enum": [
+            "timeout"
+          ]
+        },
+        "/outcome_state": {
+          "type": "string",
+          "enum": [
+            "timed_out"
+          ]
+        },
+        "/evaluation_state": {
+          "type": "string",
+          "enum": [
+            "fail",
+            "unknown"
+          ]
+        }
+      },
+      "summary": {
+        "text": "Verify command evidence timed out in the final BUILD segment; the WorkRun returned blocked.",
+        "placeholders": []
+      },
+      "observation": {
+        "text": "In the closed segment, {timed_out_verify_commands} of {verify_commands} Verify command attempt(s) reached the {verify_deadline_seconds}-second command deadline (Verify evidence: {is_verify}). Among the affected criteria, {timed_out_satisfied} were satisfied, {timed_out_unmet} unmet and {timed_out_not_run} not run. At least one affected criterion remained unmet or not run. This was not a WorkRun or service timeout and does not establish the sole cause of the gap.",
+        "placeholders": [
+          "timed_out_verify_commands",
+          "verify_commands",
+          "verify_deadline_seconds",
+          "is_verify",
+          "timed_out_satisfied",
+          "timed_out_unmet",
+          "timed_out_not_run"
+        ]
+      },
+      "evidence": {
+        "text": "The successful evaluation dispatch pins the Verify bundle, command evidence, checkpoint and integration head. The closed-segment evaluation and assessment agree with digest-linked RemainingWork on the observed gaps. Occurrence time is the receipt observation time, not the command expiry.",
+        "placeholders": []
+      }
+    }
+  }
+}
