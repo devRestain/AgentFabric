@@ -103,16 +103,19 @@ def test_offline_sender_and_signed_results(local_sender, monkeypatch, capsys, in
                 _command("daily", capsys)
         assert _local_tip(local.home) == local.home.genesis
         same_day = _command("daily", capsys)
-        assert same_day["reasons"] == {"daily_slot_used": 1}
+        assert same_day["exit_code"] == ExitCode.DEFERRED and same_day["reasons"] == {"daily_slot_used": 1}
         assert _local_tip(local.home) == local.home.genesis
         clock[0] += timedelta(days=1)
 
     sent = _command("daily", capsys)
     assert sent.get("last_observation") == "published", sent
+    assert sent["state"] == "ok" and sent["exit_code"] == ExitCode.OK
     actual = passed[-1]
     assert sent["ready"] == sent["held"] == sent["deferred_sources"] == 0
     assert sent["source_sweep_complete"] is True
     assert sent["unresolved"] == 2 and sent["reasons"] == {"awaiting_result": 2}
+    assert _command("status", capsys) == sent
+    assert _command("daily", capsys) == sent  # Idle poll before any hub result exists.
     home = mailbox.fetch_verified(actual.home, checkpoint=None)
     assert home.complete and home.tip == sent["home_checkpoint"]
     assert actual.home.git().require("rev-list", f"{actual.home.genesis}..{home.tip}").decode().splitlines() == [home.tip]

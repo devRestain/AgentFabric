@@ -868,8 +868,9 @@ Only a **settled BUILD evaluation failure** or a **terminal BUILD Verify-evidenc
 qualifies. The Work revision must have a valid admission time at or after the instance's immutable
 UTC `eligible_from` in local `experience/binding.json`; no backfill. Read owned immutable regular
 files, not symlinks or result-supplied paths: admission, start, collected result, Work records and
-evidence. Missing or invalid proof stays local; uncollected Work is not an error. Never use STATUS,
-summary, chat, log, notice or arbitrary provider output as proof.
+evidence. Missing or invalid proof stays local; uncollected Work and terminal outcomes that never
+qualify are skipped, not deferred. Never use STATUS, summary, chat, log, notice or arbitrary
+provider output as proof.
 
 - **Failure / `failed`:** the verified collected outcome and final WorkRun are `failed`, at least
   one segment started, and there is no active graph or unresolved effect. Match the exact final
@@ -929,9 +930,11 @@ commits, 256 items and 17 MiB; a partial pass cannot prove absence. Use adopted 
 frames, payloads, TTL and skew; verification bounds do not bound fetch disk usage.
 
 Observe any active intent before selecting the oldest ready candidates by occurrence time and ID.
-Check exact codecs, local pins and grants, and scan each frame; hold a finding and defer a tool
-failure. Build the Core submission tuple using the UTC occurrence month and revision `r1`; pin
-issue time at selection and use the adopted maximum TTL. Reserve one batch slot per UTC day with
+Without an active intent, re-verify home from the trusted checkpoint if a home alert is set before
+correlating results or selecting a batch; a failed fetch leaves the alert in place. Check exact codecs,
+local pins and grants, and scan each frame; hold a finding and defer a tool failure. Build the Core
+submission tuple using the UTC occurrence month and revision `r1`; pin issue time at selection and
+use the adopted maximum TTL. Reserve one batch slot per UTC day with
 the intent, including before retrying an older one; observation alone does not reserve it. Skip
 backward dates and do not catch up missed days. Prepare and sign on a fully verified base and
 persist before pushing, including the replacement base/OID before the one permitted re-parent
@@ -945,7 +948,10 @@ Experience. Correlate an exact original verified source and signed result by rep
 digest, checking local pins and grants. For admission, also validate the exact nested receipt codec
 and owner-durable disposition, key, candidate, owner, recipient, source revision and payload digest.
 Keep verified result slots and exact correlated result/receipt bytes; missing, invalid or mismatched
-results stay unresolved, not rejected. The local report counts correlated admissions and coded
-refusals without exposing record content. Publication is not admission. No direct-lane queries,
-releases, automatic reset, expiry deletion or eviction. Retain held and unresolved bytes, lifetime
-history and indexes, and admitted bytes or an exact durable archive link.
+results stay unresolved, not rejected. The local report counts correlated admissions, coded
+refusals and verified publications awaiting a result without exposing record content. An expected
+`awaiting_result` alone is OK (exit 0) in `daily` and `status`; operational deferrals such as
+unobserved publication, tool failures or pending sources exit 4 unless a hold takes precedence.
+Publication is not admission. No direct-lane queries, releases, automatic reset, expiry deletion
+or eviction. Retain held and unresolved bytes, lifetime history and indexes, and admitted bytes or
+an exact durable archive link.

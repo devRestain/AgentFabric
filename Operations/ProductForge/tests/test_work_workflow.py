@@ -4,7 +4,7 @@ import argparse
 import asyncio
 from collections import Counter
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -23,7 +23,9 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
-from productforge import admission, build_method, config, evaluation, registry, work as work_cli, work_activities as actions, work_records as records
+from productforge import admission, build_method, config, evaluation, experience_sources, registry
+from productforge import work as work_cli, work_activities as actions, work_records as records
+from productforge.experience_types import Candidate, Category, Cursor, EvaluationState
 from productforge.git_ops import ensure_task_worktree, has_merge_in_progress, is_worktree_clean
 from productforge.hc_client import PaneOutputError, ProviderLimitError, make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
@@ -32,6 +34,7 @@ from productforge import work_workflow
 from productforge.work_workflow import WorkRunWorkflow
 from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
 from test_build_method import graph_output
+from test_experience_sources import ORIGIN, pins_for, policy  # pytest fixture
 from test_work_records import WORK_ID, copy_core
 
 QUESTION = {"requirement": "REQ-1", "text": "Which behavior should be kept?", "blocking": True}
@@ -242,6 +245,9 @@ class Scenario:
             if self.case == "evaluator_limit" and len(self.evaluations) == 1:
                 (directory / "eval-officer.json").write_bytes(canonical({"error": {"type": "rate_limit_error"}}))
                 return
+            if self.case == "evaluation_failed":
+                (directory / "eval-officer.json").write_bytes(b'{}')  # Invalid even after correction.
+                return
             bundle = json.loads((directory / "evidence.json").read_bytes())
             assert bundle["checkpoint_digest"] == params["checkpoint_digest"]
             patch = (directory / "integrated.patch").read_text()
@@ -249,13 +255,16 @@ class Scenario:
             assert ("+VERSION" in patch) != exhausted
             assert bundle["graph_state"] == ("failed" if exhausted else "completed")
             for entry in bundle["command_evidence"]:
-                regressed = self.case == "regression" and params["segment"] == 2 and entry["ac"] == "AC-1-2"
-                assert entry["exit_code"] == (1 if exhausted or regressed else 0)
+                if self.case == "verify_timeout":
+                    assert entry["timed_out"] is True and entry["runner_error"] is None
+                else:
+                    regressed = self.case == "regression" and params["segment"] == 2 and entry["ac"] == "AC-1-2"
+                    assert entry["exit_code"] == (1 if exhausted or regressed else 0)
             graph_results = [json.loads(Path(entry["result_file"]).read_bytes())
                              for entry in bundle["graph_evidence"] if entry["handler"] in ("review", "check")]
             assert any(row.get("verdict") == "pass" for row in graph_results) != exhausted
             assert any(row.get("checks_passed") for row in graph_results) != exhausted
-            gap = exhausted or self.case in ("repeat", "no_continuation") or (
+            gap = exhausted or self.case in ("repeat", "no_continuation", "verify_timeout") or (
                 self.case in ("continue", "regression") and params["segment"] == 1)
             regression = self.case == "regression" and params["segment"] == 2
             judgments = [{"ac": row["id"],
@@ -272,7 +281,7 @@ class Scenario:
         try:
             return await actions.run_work_evaluation(dict(params, role_bindings=self.definition["role_bindings"]),
                                                      root=root, hc=hc)
-        except ProviderLimitError as error:
+        except (ValueError, PaneOutputError, ProviderLimitError) as error:
             raise actions._build_error(error) from None
 
     @activity.defn(name="notify")
@@ -299,7 +308,8 @@ def prepare(example, case):
         i = next(i for i, row in enumerate(lines) if row.startswith("| antigravity:hydrogen:high |"))
         lines[i], lines[i + 1] = lines[i + 1], lines[i]
         path.write_text("".join(lines))
-    acceptance = "- AC-1-1: Keep 한글.\n  - Verify: `test -f src/1.py` exits zero.\n"
+    verify = "sleep 30" if case == "verify_timeout" else "test -f src/1.py"
+    acceptance = f"- AC-1-1: Keep 한글.\n  - Verify: `{verify}` exits zero.\n"
     if case in ("continue", "regression"):
         verify = "grep -q 'VERSION = 1' src/1.py" if case == "regression" else "test -r src/1.py"
         acceptance += f"- AC-1-2: Keep the checkout readable.\n  - Verify: `{verify}` exits zero.\n"
@@ -888,9 +898,15 @@ async def test_admission_failure_records_and_notifies(failure, temporal_env, exa
 
 
 @pytest.mark.asyncio(loop_scope="module")
-@pytest.mark.parametrize("case,number", [("single", 2), ("needs_spec", 3), ("invalid", 4)])
-async def test_director_commands(case, number, temporal_env, example, fake_hc_cls, monkeypatch, capsys):
+@pytest.mark.parametrize("case,number", [("single", 2), ("needs_spec", 3), ("invalid", 4),
+                                         ("evaluation_failed", 5), ("verify_timeout", 6)])
+async def test_director_commands(case, number, temporal_env, example, fake_hc_cls, monkeypatch, capsys, policy):
     prepare(example, case)
+    experience_case = case in ("evaluation_failed", "verify_timeout")
+    if experience_case:
+        pins = pins_for(policy)
+    if case == "verify_timeout":
+        monkeypatch.setattr(evaluation, "COMMAND_TIMEOUT_SECONDS", 1)
     queue = f"director-{case}"
     # Distinct workflow IDs within the same disposable Temporal namespace.
     work_id = f"{WORK_ID[:-1]}{number}"
@@ -1005,6 +1021,28 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
     connections = calls["connect"]
     assert json.loads(await command("collect")) == summary
     assert calls["result"] == 1 and calls["connect"] == connections
+
+    if experience_case:
+        failure = case == "evaluation_failed"
+        assert summary["outcome"] == ("failed" if failure else "return_to_director")
+        assert expected["segments"] == 1 and len(scenario.evaluations) == 1
+        receipt = json.loads((run_dir / "receipt.json").read_bytes())
+        fence = datetime.fromisoformat(receipt["admitted_at"])
+        scanned = experience_sources.scan_sources(example.root, Cursor(), eligible_from=fence, max_proofs=10)
+        assert scanned.complete and not scanned.deferred
+        proof, = scanned.proofs
+        assert proof.identity[0] == f"{work_id}.r1"
+        assert proof.category is (Category.FAILURE if failure else Category.TIMEOUT)
+        assert proof.evaluation is (EvaluationState.NOT_EVALUATED if failure else EvaluationState.FAIL)
+        candidate = experience_sources.extract(proof, ORIGIN, pins, policy)
+        assert isinstance(candidate, Candidate)
+        payload = json.loads(candidate.candidate_bytes)
+        assert payload["category"] == proof.category.value and payload["evaluation_state"] == proof.evaluation.value
+        assert payload["source_record"]["content_digest"] == proof.checkpoint.digest
+        assert work_id.encode() not in candidate.candidate_bytes
+        if not failure:
+            assert dict(proof.facts)["timed_out_verify_commands"] == 1
+            assert b"sleep 30" not in candidate.candidate_bytes
 
 
 def test_director_rejects_invalid_cli_input_before_connect(monkeypatch, capsys):

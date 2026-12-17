@@ -198,7 +198,7 @@ class _Source:
         _require("active_graph_run_id" not in row and not row["unresolved_effect_ids"])
         return row.get("latest_assessment_id") == final["latest_assessment_id"]
 
-    def attempts(self, base: str, graph: str, final: dict) -> tuple[int, dict, dict, dict]:
+    def attempts(self, base: str, graph: str, final: dict) -> tuple[int, dict, dict, dict] | None:
         # evaluate defaults to generation 1. The retry IDs are siblings of the
         # base ID (not nested in the previous retry); each predecessor must be
         # a settled provider-limit dispatch, never an intent-only or skipped run.
@@ -207,7 +207,12 @@ class _Source:
         while True:
             effect = _attempt_id(base, attempt)
             key = f"{effect}.{generation}"
-            intent = self.record("ExecutionIntent", key)
+            try:
+                intent = self.record("ExecutionIntent", key)
+            except FileNotFoundError:
+                if attempt == 0:
+                    return None  # The closed segment never dispatched evaluation.
+                raise
             expected = dict(effect_id=effect, generation=generation, fencing_token=final["fencing_token"],
                             work_run_id=final["work_run_id"], graph_run_id=graph)
             _joined(intent, **expected)
@@ -390,7 +395,10 @@ def _verify_timeout(source: _Source, spec: dict, final: dict, collected: dict, c
         return None
     for row in assessment["criterion_outcomes"]:
         _joined(row, evidence_references=refs, evaluation_ids=[base])
-    _remaining(source, graph, assessment, outcomes)
+    try:
+        _remaining(source, graph, assessment, outcomes)
+    except FileNotFoundError:
+        return None  # A Director stop can finish evaluation without writing RemainingWork.
     return EvaluationState.FAIL if by_state["unmet"] else EvaluationState.UNKNOWN, {
         "verify_deadline_seconds": 900, "timed_out_verify_commands": len(timed_out), "verify_commands": commands,
         "is_verify": True, **{f"timed_out_{state}": by_state[state] for state in _STATES},
@@ -428,8 +436,10 @@ def _source(source: _Source, work_id: str, revision: int, eligible_from: datetim
             **_spec_pin(spec))
     graphs = final["graph_run_ids"]
     segments = final["segments_started"]
-    _require("active_graph_run_id" not in final and not final["unresolved_effect_ids"] and
-             type(collected["segments"]) is int and collected["segments"] == segments == len(graphs) and segments >= 1)
+    if final["unresolved_effect_ids"]:
+        return None
+    _require("active_graph_run_id" not in final and type(collected["segments"]) is int
+             and collected["segments"] == segments == len(graphs) and segments >= 1)
     graph = graphs[-1]
     _require(graph == _run_id(f"{run_id}.s{segments}"))
     if not failure and final.get("latest_assessment_id") != _run_id(f"{graph}.assessment"):
@@ -448,7 +458,10 @@ def _source(source: _Source, work_id: str, revision: int, eligible_from: datetim
     _require(cp["state"] in ("completed", "failed") and not cp.get("active_node_ids") and cp["effect_state"] != "unknown")
 
     base = _evaluate_id(graph)
-    tries, settled, result, artifact = source.attempts(base, graph, final)
+    attempts = source.attempts(base, graph, final)
+    if attempts is None:
+        return None
+    tries, settled, result, artifact = attempts
     facts = _binding_facts(receipt, spec)
     if failure:
         if not (settled["outcome"] == "failed" and result.get("failed") is True):
@@ -531,7 +544,7 @@ def scan_sources(root: Path, cursor: Cursor, *, eligible_from: datetime, max_pro
                     except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                         deferred.append(_private_id(key))
                     except OSError as error:
-                        if error.errno != errno.ELOOP:
+                        if error.errno not in (errno.ELOOP, errno.EISDIR, errno.EACCES, errno.EPERM):
                             raise
                         deferred.append(_private_id(key))
                     else:

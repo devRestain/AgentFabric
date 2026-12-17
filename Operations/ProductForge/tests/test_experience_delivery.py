@@ -17,7 +17,7 @@ from operationkit.versions import SchemaRegistryBuilder
 
 from productforge import experience_delivery as d
 from productforge.experience_types import (
-    Candidate, CandidatePins, Category, Cursor, EvaluationState, Hold, InlineEvidence, Proof, PublicationState,
+    Candidate, CandidatePins, Category, Cursor, EvaluationState, ExitCode, Hold, InlineEvidence, Proof, PublicationState,
     RecordPin, RedactionPolicy, RunState, ScanResult, Settings,
 )
 
@@ -322,6 +322,74 @@ def test_no_writes_for_corrupt_row_or_moved_fence(settings, monkeypatch):
     assert (settings.state_dir / "sender.sqlite3").read_bytes() == before
 
 
+@pytest.mark.parametrize("stores_exist", [False, True])
+def test_empty_journal_is_fresh_only_without_stores(signed, stores_exist):
+    s, _, _ = signed
+    s.state_dir.mkdir(mode=0o700)
+    db = s.state_dir / "sender.sqlite3"
+    db.touch(mode=0o600)
+    if stores_exist:
+        s.home.directory.parent.mkdir(mode=0o700)
+        assert d.read_status(s.state_dir).reasons == (("corrupt_journal", 1),)
+        assert _run(s, Sources(_proof(1))).reasons == (("corrupt_journal", 1),)
+        assert db.stat().st_size == 0 and _local_tip(s.home) == s.home.genesis
+    else:
+        assert d.read_status(s.state_dir).reasons == (("no_snapshot", 1),)
+        assert db.stat().st_size == 0 and not (s.state_dir / "sender.lock").exists()
+        report = _run(s, Sources(_proof(1)))
+        assert report.exit_code is ExitCode.OK and report.last_observation is PublicationState.PUBLISHED
+        assert db.stat().st_size > 0 and _local_tip(s.home) != s.home.genesis
+
+
+def test_home_alert_recovers_after_first_activation_signers_fix(signed, tmp_path):
+    s, _, _ = signed
+    trust = tmp_path / "home-allowed-signers"
+    trust.touch(mode=0o600)
+    settings = replace(s, home=replace(s.home, allowed_signers=trust))
+    sources = Sources(_proof(1))
+    for when in (T0, T0 + DAY):
+        held = _run(settings, sources, when=when)
+        assert held.exit_code is ExitCode.HELD and held.reasons == (("home_history", 1),)
+        assert held.ready == 1 and held.home_checkpoint is None and held.last_batch_day is None
+        assert _db_read(settings, lambda j: j.active()) is None
+        assert _local_tip(s.home) == s.home.genesis
+
+    trust.write_bytes(s.home.allowed_signers.read_bytes())
+    when = T0 + 2 * DAY
+    report = _run(replace(settings, clock=lambda: when), sources, when=when)
+    assert report.exit_code is ExitCode.OK and report.reasons == (("awaiting_result", 1),)
+    assert report.last_observation is PublicationState.PUBLISHED and report.ready == 0
+    assert s.home.genesis != _local_tip(s.home) == report.home_checkpoint
+
+
+def test_home_alert_recovers_after_restoring_store_from_matching_backup(signed, tmp_path):
+    s, _, signer = signed
+    published = _run(s, Sources(_proof(1)))
+    source = _verified_source(s)
+    backup = tmp_path / "home-store-backup"
+    # Quiesced fixture: preserve the store, including the retained objects, at the journal's checkpoint.
+    s.home.directory.rename(backup)
+    path, raw = _result(s, source)
+    decision = _push_result(s, signer, path, raw)
+
+    when = T0 + DAY
+    settings = replace(s, clock=lambda: when)
+    new = Sources(_proof(2))
+    held = _run(settings, new, when=when)
+    assert held.exit_code is ExitCode.HELD and dict(held.reasons) == {"missing_store": 1, "awaiting_result": 1}
+    assert held.ready == 1 and held.hub_checkpoint == decision
+    assert _local_tip(s.home) == held.home_checkpoint == published.home_checkpoint
+    assert _db_read(s, lambda j: j.active()) is None
+
+    backup.rename(s.home.directory)
+    report = _run(settings, new, when=when)
+    assert report.exit_code is ExitCode.OK and dict(report.reasons) == {"admitted": 1, "awaiting_result": 1}
+    assert report.ready == 0 and report.unresolved == 1
+    assert _local_tip(s.home) == report.home_checkpoint != published.home_checkpoint
+    retained, = _db_read(s, lambda j: [row["result"] for _, row in j._rows("admitted")])
+    assert retained["path"] == path and d._bytes(retained["bytes"]) == raw
+
+
 @pytest.mark.parametrize("outcome", ["admitted", "rejected", "bad_digest", "bad_receipt", "old_receipt", "no_grant"])
 def test_signed_round_trip_and_exact_results(signed, outcome):
     s, _, signer = signed
@@ -349,6 +417,23 @@ def test_signed_round_trip_and_exact_results(signed, outcome):
     else:
         assert report.state is RunState.HELD and report.unresolved == 1
         assert _db_read(s, lambda j: list(j._rows("admitted", "rejected"))) == []
+
+
+@pytest.mark.parametrize("pending", ["scanner_unavailable", "sources_pending"])
+def test_awaiting_result_does_not_mask_operational_deferral(signed, pending):
+    s, _, _ = signed
+    _run(s, Sources(_proof(1)))
+    when = T0 + DAY
+
+    def unavailable(_):
+        raise RuntimeError("scanner unavailable")
+
+    settings = replace(s, clock=lambda: when, scanner=unavailable if pending == "scanner_unavailable" else s.scanner)
+    sources = Sources(_proof(2), complete=True) if pending == "scanner_unavailable" else Sources(complete=False)
+    report = _run(settings, sources, when=when)
+    assert report.state is RunState.DEFERRED and report.exit_code is ExitCode.DEFERRED
+    assert dict(report.reasons) == {"awaiting_result": 1, pending: 1}
+    assert d.read_status(s.state_dir) == report
 
 
 def test_queue_cap_drains_only_after_result_and_sweep_restarts(signed, monkeypatch):
@@ -477,6 +562,7 @@ def test_lost_ack_hub_before_home_recovery_and_no_resend(signed, monkeypatch):
         patch.setattr(m, "observe_publication", lambda *a, **kw: m.Observation("unobserved") if pushed else original_observe(*a, **kw))
         first = _run(s, Sources(_proof(1)))
     assert first.last_observation is PublicationState.UNOBSERVED and len(pushed) == 1
+    assert first.exit_code is ExitCode.DEFERRED and first.reasons == (("home_unobserved", 1),)
     path, raw = _result(s, _verified_source(s))
     _push_result(s, signer, path, raw)
 

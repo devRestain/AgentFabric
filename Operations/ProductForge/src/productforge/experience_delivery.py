@@ -318,11 +318,16 @@ def _account(key: str, value: Any) -> dict:
     return row
 
 
-def _private(path: Path, *, directory: bool) -> None:
+def _private(path: Path, *, directory: bool) -> os.stat_result:
     info = path.lstat()
     mode = stat.S_ISDIR if directory else stat.S_ISREG
     if not mode(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise CorruptJournal("journal and stores must be private and not symlinks")
+    return info
+
+
+def _empty_first_init(path: Path) -> bool:
+    return _private(path, directory=False).st_size == 0 and not (path.parent / "stores").exists(follow_symlinks=False)
 
 
 def _stamp(kind: str, key: str, raw: bytes) -> str:
@@ -540,7 +545,7 @@ class Journal:
         home, hub = (self._get("meta", name) for name in ("home", "hub"))
         if held or blocked:
             state, exit_code = RunState.HELD, ExitCode.HELD
-        elif transient or self.active() or unresolved > ready:
+        elif transient or self.active() or unresolved > ready + awaiting:
             state, exit_code = RunState.DEFERRED, ExitCode.DEFERRED
         else:
             state, exit_code = RunState.OK, ExitCode.OK
@@ -565,8 +570,7 @@ def _open_writer(s: Settings) -> Iterator[Journal]:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path = s.state_dir / _DB
         try:
-            _private(path, directory=False)
-            fresh = False
+            fresh = _empty_first_init(path)
         except FileNotFoundError:
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             fresh = True
@@ -617,20 +621,23 @@ def read_status(state_dir: Path) -> Report:
     path = state_dir / _DB
     try:
         _private(state_dir, directory=True)
-        _private(path, directory=False)
-        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-            db.execute("BEGIN")
-            journal = Journal(db)
-            _audit(journal)
-            return journal.report()
+        if not _empty_first_init(path):
+            with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+                db.execute("BEGIN")
+                journal = Journal(db)
+                _audit(journal)
+                return journal.report()
     except FileNotFoundError:
-        return _simple(RunState.DEFERRED, ExitCode.DEFERRED, "no_snapshot")
+        pass
     except CorruptJournal:
         return _simple(RunState.HELD, ExitCode.HELD, "corrupt_journal", held=1)
     except sqlite3.Error as exc:
         return _sqlite_error(exc)
     except OSError:
         return _simple(RunState.DEFERRED, ExitCode.DEFERRED, "journal_unavailable")
+    return _simple(RunState.DEFERRED, ExitCode.DEFERRED, "no_snapshot")
+
+
 def _wire(row: dict, s: Settings, codecs: Codec, now: datetime) -> tuple[str, m.Frame]:
     stored = row["candidate"]
     payload = _bytes(stored["bytes"])
@@ -1028,6 +1035,11 @@ class _Pass:
                 self.results(poll=True, index_only=True)  # Index early results even if home observation is lost.
             if home and active:
                 self.reconcile(active)
+            if home and j.active() is None and j._get("meta", "home_alert"):
+                fetched = self.fetch("home", s.home)  # Re-verify from the trusted checkpoint.
+                if fetched is not None:
+                    with j.db:
+                        j.save_checkpoint("home", fetched.checkpoint)
             if hub:
                 self.results(poll=not active)
             if home and not j._get("meta", "home_alert"):
