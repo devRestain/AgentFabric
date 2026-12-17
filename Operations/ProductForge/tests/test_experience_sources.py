@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -323,9 +324,9 @@ def test_unsafe_local_classification_holds_without_relabeling(worktree, resoluti
 
 @pytest.mark.parametrize("mutation", ["result_only", "synthetic", "uncollected", "wrong_revision", "wrong_receipt",
     "bad_digest", "unknown", "provider_limit", "missing_predecessor", "skipped_intent", "active_graph", "unresolved",
-    "symlink_file", "symlink_dir", "fifo", "bad_admission_time", "missing_start"])
+    "undispatched", "symlink_file", "symlink_dir", "fifo", "bad_admission_time", "missing_start"])
 def test_no_failure_from_incomplete_or_ineligible_work(worktree, resolution, mutation):
-    files = fixture(worktree, resolution, retries=1)
+    files = fixture(worktree, resolution, retries=0 if mutation == "undispatched" else 1)
     def update(key, **fields):
         write(files[key], json.loads(files[key].read_bytes()) | fields)
 
@@ -361,6 +362,9 @@ def test_no_failure_from_incomplete_or_ineligible_work(worktree, resolution, mut
         update("final", active_graph_run_id="pf.other.graph")
     elif mutation == "unresolved":
         update("final", unresolved_effect_ids=["pf.other.effect"])
+    elif mutation == "undispatched":
+        for name in ("intent0", "receipt0", "artifact0"):
+            files[name].unlink()
     elif mutation in ("symlink_file", "symlink_dir"):
         path = files["artifact1"] if mutation == "symlink_file" else files["artifact1"].parent
         replacement = worktree / "test-not-state"
@@ -376,7 +380,7 @@ def test_no_failure_from_incomplete_or_ineligible_work(worktree, resolution, mut
         files["start"].unlink()
     result = scan(worktree)
     assert not result.proofs
-    if mutation not in ("uncollected", "synthetic"):
+    if mutation not in ("uncollected", "synthetic", "unresolved", "undispatched"):
         assert result.deferred and all("private-project" not in value for value in result.deferred)
     else:
         assert not result.deferred
@@ -421,6 +425,37 @@ def test_no_timeout_without_final_verify_and_linked_gap(worktree, resolution, mu
         settled = json.loads(files["receipt0"].read_bytes())
         write(files["receipt0"], settled | {"result_digest": digest(files["artifact0"].read_bytes())})
     assert not scan(worktree).proofs
+
+
+def test_blocked_verify_timeout_without_remaining_work_is_not_deferred(worktree, resolution):
+    files = fixture(worktree, resolution, kind="timeout", prior=True)
+    collected = json.loads(files["collected"].read_bytes())
+    write(files["collected"], collected | {"questions": [{"requirement": "REQ-1", "text": SENSITIVE,
+                                                          "blocking": True, "raised_by": "build_eval"}]})
+    files["remaining"].unlink()
+    result = scan(worktree)
+    assert result.complete and not result.proofs and not result.deferred
+
+
+@pytest.mark.parametrize("error", [errno.EISDIR, errno.EACCES, errno.EPERM])
+def test_file_read_error_defers_only_affected_revision(worktree, resolution, monkeypatch, error):
+    first = fixture(worktree, resolution)
+    fixture(worktree, resolution, revision=2)
+    unreadable = first["artifact0"].relative_to(config.state_root(worktree))
+    read = sources._read
+
+    def fail_one_revision(fd, path):
+        if path == unreadable:
+            raise OSError(error, "fixture cannot read record")
+        return read(fd, path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sources, "_read", fail_one_revision)
+        result = scan(worktree)
+    assert result.complete and result.cursor.json_text == '["pf.private-project.b1",2]'
+    assert len(result.deferred) == 1 and "private-project" not in result.deferred[0]
+    assert [p.identity[0] for p in result.proofs] == ["pf.private-project.b1.r2"]
+    assert [p.identity[0] for p in scan(worktree).proofs] == ["pf.private-project.b1.r1", "pf.private-project.b1.r2"]
 
 
 def test_fence_sweep_late_proofs_lower_keys_and_capacity(worktree, resolution):

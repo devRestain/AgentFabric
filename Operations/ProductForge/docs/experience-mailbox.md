@@ -44,7 +44,10 @@ installed adopted Core; `seed.py check` verifies profile conformance, not this h
 live access. After approval, set `enabled: true` and run `status` from the intended checkout/venv
 before considering `daily`. Status does not test remote access, keys or the scanner. If it reports
 `config_error`, check the fence, exact policy bytes, adoption, and trust and grants against this
-table before trying again. Never work around a codec or policy hold by editing queued bytes.
+table before trying again. Before the first `daily`, use the pinned `ssh_keygen` tool (`-lf` on the
+configured signing key) to compare its SHA-256 fingerprint with the pinned home data signer for the
+configured principal and instance. Do not run `daily` if they differ. Never work around a codec or
+policy hold by editing queued bytes.
 
 ## Inspect and run
 
@@ -61,10 +64,10 @@ missing or invalid result stays unresolved. Do not run a timer until the live ch
 
 | Exit | Meaning |
 |---:|---|
-| `0` | Normal completion or `disabled`; inspect the reported state. |
+| `0` | Normal completion, including `awaiting_result` with no other pending reason, or `disabled`. Inspect the reported state and counts. |
 | `2` | Usage: only `daily` and `status`. |
 | `3` | Invalid or incomplete configuration; does not initialize the journal/stores, use keys or connect. |
-| `4` | Deferred or unknown operational outcome. Do not infer absence or push manually. |
+| `4` | Operational deferral (e.g. unobserved publication, tool failure or sources pending). Do not infer absence or push manually. |
 | `5` | Permanent hold or trusted-history alert; investigate using the safe reason code. Takes precedence over operational deferral. |
 
 ## Journal operations
@@ -80,7 +83,8 @@ of `sender.sqlite3` and both bare stores.
 
 After approval, adapt these examples to absolute paths in the owner checkout and venv. Confirm the
 user manager works on the WSL host (if applicable), with the intended linger/login behavior and
-private network reachability. Check `status` separately; the timer runs only `daily`.
+private network reachability. Check `status` separately; the timer runs only `daily`. Waiting for
+a result alone is a successful oneshot; investigate exit 4 rather than marking it as success.
 
 `productforge-experience.service`:
 
