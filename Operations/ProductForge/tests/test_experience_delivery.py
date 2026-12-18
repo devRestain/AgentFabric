@@ -59,8 +59,10 @@ def codecs(core):
 
     registry = SchemaRegistryBuilder.from_adopted_core(core, types, validator).build()
     exact = {name: (core.profile_version(profile),) for name, profile in types.items()}
-    assert exact == {"InterOpsEnvelope": ("1.2.2",), "ExperienceCandidate": ("1.2.1",),
-                     "ExperienceMailboxResult": ("1.2.1",), "ExperienceDeliveryReceipt": ("1.2.1",)}
+    interop_version = (core.profile_version("interop"),)
+    experience_version = (core.profile_version("experience"),)
+    assert exact == {"InterOpsEnvelope": interop_version, "ExperienceCandidate": experience_version,
+                     "ExperienceMailboxResult": experience_version, "ExperienceDeliveryReceipt": experience_version}
     return lambda profile, name, version, value: registry.validate(profile, name, version, exact[name], value)
 
 
@@ -485,7 +487,7 @@ def test_preflight_does_not_publish(signed, failure):
     assert report.last_batch_day is None
     if failure in ("finding", "tool"):
         assert b"Test returned exit 1.\nBuild was not published." in seen[0]
-        assert json.loads(seen[0][0])["payload"]["schema_version"] == "1.2.1"
+        assert json.loads(seen[0][0])["payload"]["schema_version"] == s.pins.schema_version
     if failure == "tool":
         assert report.unresolved == 1 and report.ready == 1 and report.state is RunState.DEFERRED
     else:
