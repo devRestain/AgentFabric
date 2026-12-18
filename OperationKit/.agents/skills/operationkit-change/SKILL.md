@@ -17,8 +17,9 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
   `tests/graphrun/`, which may import Temporal and LangGraph in the consumer's
   pinned environment. Never import an Operation or `Core/` code; never add
   `pytest`, a dependency or an extra (`pyproject.toml` keeps `dependencies = []`).
-- Add no daemon, state store, lockfile, Docker image lifecycle or host dev
-  dependency.
+- Add no library-owned daemon, State, lockfile, Docker image lifecycle or host
+  dev dependency. Keep Experience persistence inside explicitly supplied
+  Operation State; see `OperationKit/docs/MAILBOX.md` for the sender boundary.
 - Keep each module to its job; push everything else back to its owner:
 
 | Module | Must not take on |
@@ -28,6 +29,7 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `sites` | directory listing, serving source trees, State or credentials |
 | `interops` | retries, receipt storage, Experience logic |
 | `mailbox` | subprocesses outside `_mailbox_cli`, ambient config, owned credentials, journals, scheduling, admission, or adoption |
+| `experience` | Work discovery, source proof, Operation imports, policies other than caller-pinned disclosure, scheduling, admission, or credential/notice transport ownership |
 | `notify` | subprocess execution, network calls, bot tokens, delivery state or retries |
 | `wiki` | domain specification, wiki sources, ownership of Operation diagrams |
 | `wiki_svg` | system/feature/workflow diagrams of a specific Operation |
@@ -100,7 +102,7 @@ root:
 |---|---|---|
 | Sites (`build_sites.py`, `knowledgeos/_adapter.py`, `_diagrams.py`; any `wiki*` change) | `make -C Sites test` then `make -C Sites check` | host-only; verifies frozen publication. Do not regenerate frozen namespaces without explicit owner approval (`operation-wiki`). |
 | KnowledgeOS (`operationkit.canonical`, `exops`, `interops`, `models`, `notify`, `sites`, `work`, optional `graphrun`) | `make -C Operations/KnowledgeOS test` | needs Docker and the `KnowledgeOS` dev image |
-| ProductForge (`operationkit.canonical`, `core`, `limits`, `models`, `notify`, `usage`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
+| ProductForge (`operationkit.canonical`, `core`, `limits`, `mailbox`, `models`, `notify`, `usage`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
 | KnowledgeOS image | `make -C Operations/KnowledgeOS image-build` | the image copies `OperationKit` (`Dockerfile` `COPY OperationKit`) and `uv sync`s it from `pyproject.toml`; rebuild when OperationKit packaging or dependencies change, before `test`; runs `docker build` — only where Docker use is permitted |
 | Anything else | `make -s check` at the root | host-only aggregate (Core, Operations, OperationKit, Host, Sites); runs no Operation container suite |
 

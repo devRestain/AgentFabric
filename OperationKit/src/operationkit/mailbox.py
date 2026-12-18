@@ -15,20 +15,20 @@ from uuid import uuid4
 from . import _mailbox_cli as cli
 from ._mailbox_cli import GitTools, Gitleaks, SSHRemote, ToolError, init_store
 from ._mailbox_frames import (
-    HUB, RESULT, Codec, Frame, Limits, MailboxError, Origin, Tuples, candidate_path, candidate_slot,
-    check_age, data_path, decode_frame, digest, encode_frame, limit, parse, path_token, result_path, route, utc,
+    DEFAULT_REF, HUB, Codec, Frame, Limits, MailboxError, Origin, Tuples, _id, candidate_path, candidate_slot,
+    check_age, data_path, decode_frame, digest, encode_frame, limit, parse, path_token, route, shared_codec, stream_ref, utc,
 )
 
 __all__ = [
     "Addition", "Binding", "Checkpoint", "CorrelatedResult", "Frame", "GitTools", "Gitleaks", "HistoryError",
     "MailboxError", "Observation", "Occupied", "Origin", "PassBudget", "Prepared", "PublishResult", "Remediation",
     "Reparent", "SSHRemote", "ScanFinding", "Signer", "SigningKey", "ToolError", "VerifiedFetch", "candidate_path",
+    "candidate_path_digest",
     "check_age", "decode_frame", "encode_frame", "fetch_verified", "init_store", "inspect_submission", "path_token",
     "prepare_commit", "publish", "observe_publication", "read_addition", "read_hub", "read_results", "result_path",
     "scan_files", "verify_commit", "verify_remediation", "workflow_asset",
 ]
 
-_REF = "refs/heads/main"
 _OID = re.compile(r"[0-9a-f]{40}")
 _RAW_DIFF = re.compile(rb":([0-7]{6}) ([0-7]{6}) [0-9a-f]{40} ([0-9a-f]{40}) ([AMDT])")
 _SIGNATURE = b"gpgsig -----BEGIN SSH SIGNATURE-----"
@@ -73,9 +73,13 @@ class Binding:
     limits: Limits
     budget: PassBudget
     quarantined_commits: frozenset[str] = frozenset()
+    ref: str = DEFAULT_REF
 
     def __post_init__(self) -> None:
         _oid(self.genesis)
+        stream = stream_ref(self.ref)
+        if stream and (stream[0] != self.operation_id or re.search(r"://|^[^/@ ]+@[^/: ]+:|^[A-Za-z][A-Za-z0-9+.-]*:", self.repo_id)):
+            raise ValueError("mailbox ref or logical stream ID disagrees with binding")
         cli.remote_arg(self.remote)
         if not self.directory.is_absolute() or not self.allowed_signers.is_absolute():
             raise ValueError("mailbox store and allowed signers require absolute paths")
@@ -85,13 +89,16 @@ class Binding:
             Origin(self.repo_id, self.operation_id, signer.principal, signer.instance)
             if (signer.repo != self.repo_id or signer.role not in {"data", "owner"}
                     or not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", signer.fingerprint)
-                    or signer.fingerprint in seen):
+                    or signer.fingerprint in seen
+                    or (stream and stream[1] and signer.role == "data" and signer.instance != stream[1])):
                 raise ValueError("invalid mailbox signer pin")
             seen.add(signer.fingerprint)
             if signer.last_trusted_commit is not None:
                 _oid(signer.last_trusted_commit)
         if not any(s.role == "owner" for s in signers):
             raise ValueError("mailbox requires a pinned owner signer")
+        if stream and len([s for s in signers if s.role == "data" and s.last_trusted_commit is None]) != 1:
+            raise ValueError("shared mailbox requires exactly one active writer")
         quarantined = frozenset(map(_oid, self.quarantined_commits))
         if self.genesis in quarantined:
             raise ValueError("mailbox genesis cannot be quarantined")
@@ -142,8 +149,10 @@ class Checkpoint:
     commit: str
     occupied: Mapping[str, Occupied] = field(repr=False)
     skipped: frozenset[str] = frozenset()
+    ref: str = DEFAULT_REF
 
     def __post_init__(self) -> None:
+        stream_ref(self.ref)
         object.__setattr__(self, "occupied", MappingProxyType(dict(self.occupied)))
         object.__setattr__(self, "skipped", frozenset(self.skipped))
 
@@ -168,6 +177,13 @@ class PassBudget:
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 1 for value in (self.commits, self.items, self.bytes)):
             raise ValueError("mailbox pass budgets must be positive integers")
+
+
+class _PassMeter:
+    """Share verification work across all fetches of a sender pass."""
+
+    def __init__(self, budget: PassBudget):
+        self.commits, self.items, self.bytes = budget.commits, budget.items, budget.bytes
 
 
 class HistoryError(MailboxError):
@@ -280,13 +296,17 @@ def _entry_size(binding: Binding, git: cli.Git, entry: Occupied) -> int:
 def _quarantined_additions(binding: Binding, git: cli.Git, commit: str, parent: str | None,
                            occupied: Mapping[str, Occupied], signer: Signer | None) -> dict[str, Occupied]:
     added = {}
+    stream = stream_ref(binding.ref)
     for change in _changes(git, commit, parent):
+        cli.check_time()
         path = change.path
         if change.status != "A" or path in occupied:
             continue
         try:
             parts = data_path(path, binding.operation_id)
         except MailboxError:
+            continue
+        if stream and stream[1] is not None and parts[0] != stream[1]:
             continue
         # With no authenticated signer, use the registry only to identify the slot's origin.
         source = signer or next((s for s in binding.signers if s.role == "data"
@@ -311,11 +331,14 @@ def _verify(binding: Binding, git: cli.Git, commit: str, parent: str | None,
     assert signer is not None
     if parent is None and (commit != binding.genesis or signer.role != "owner"):
         raise MailboxError("mailbox genesis is not signed by the pinned owner")
+    if parent is not None and signer.role == "owner" and binding.ref != DEFAULT_REF:
+        raise MailboxError("owner maintenance is root-only on shared mailbox refs")
     origin = binding.origin(signer)
     added, sizes = {}, {}
     max_items, max_bytes, _ = _limits(binding.limits)
     total = 0
     for change in _changes(git, commit, parent):
+        cli.check_time()
         path = change.path
         if signer.role == "owner":
             if (not _maintenance(path) or change.status not in {"A", "M", "D"}
@@ -344,7 +367,7 @@ def _checkpoint(binding: Binding, checkpoint: Checkpoint | None) -> None:
     if checkpoint is None:
         return
     _oid(checkpoint.commit)
-    if (checkpoint.repo_id != binding.repo_id or checkpoint.genesis != binding.genesis
+    if ((checkpoint.repo_id, checkpoint.genesis, checkpoint.ref) != (binding.repo_id, binding.genesis, binding.ref)
             or not checkpoint.skipped <= binding.quarantined_commits):
         raise MailboxError("mailbox checkpoint belongs to different repo pins or quarantine history")
 
@@ -361,11 +384,12 @@ def verify_commit(binding: Binding, commit: str, *, checkpoint: Checkpoint | Non
     if commit in binding.quarantined_commits:
         skipped.add(commit)
     additions = tuple(Addition(path, entries[path], _blob(git, entries[path].blob, size)) for path, size in sizes.items())
-    return Checkpoint(binding.repo_id, binding.genesis, commit, occupied, frozenset(skipped)), additions
+    return Checkpoint(binding.repo_id, binding.genesis, commit, occupied, frozenset(skipped), binding.ref), additions
 
 
-def fetch_verified(binding: Binding, *, checkpoint: Checkpoint | None, budget: PassBudget | None = None) -> VerifiedFetch:
-    """Fetch main to an isolated ref; verify linear ancestry and return only whole commits.
+def fetch_verified(binding: Binding, *, checkpoint: Checkpoint | None, budget: PassBudget | None = None,
+                   _meter: _PassMeter | None = None) -> VerifiedFetch:
+    """Fetch the exact pinned ref; verify linear ancestry and return only whole commits.
 
     The checkpoint and its index are trusted caller data. On HistoryError its partial
     checkpoint/additions identify the last trusted boundary, not the remote tip.
@@ -373,23 +397,33 @@ def fetch_verified(binding: Binding, *, checkpoint: Checkpoint | None, budget: P
     """
     _checkpoint(binding, checkpoint)
     git = binding.git()
+    budget = budget or binding.budget
+    if _meter is not None and not _meter.commits:
+        raise ToolError("mailbox verification budget spent")
     incoming = "refs/mailbox/incoming/" + uuid4().hex
     try:
         git.require("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-                    "--no-auto-maintenance", "--", cli.remote_arg(binding.remote), f"{_REF}:{incoming}",
+                    "--no-auto-maintenance", "--", cli.remote_arg(binding.remote), f"{binding.ref}:{incoming}",
                     remote=binding.remote)
         tip = _oid(git.require("rev-parse", "--verify", incoming, max_output=64).decode("ascii").strip())
         # Keep the last fetched tip for negotiation only; trust still comes from the checkpoint.
         git.require("update-ref", "--no-deref", "refs/mailbox/seen", tip)
-    finally:
+    except BaseException:
+        # Best effort within the deadline; the exclusive owner can discard stale staging.
+        try:
+            git.require("update-ref", "--no-deref", "-d", incoming)
+        except (ToolError, OSError):
+            pass
+        raise
+    else:
         git.require("update-ref", "--no-deref", "-d", incoming)
     base = checkpoint.commit if checkpoint else binding.genesis
     if not git.ancestor(base, tip):
         raise HistoryError("mailbox remote history rewound or diverged", commit=tip, checkpoint=checkpoint)
-    budget = budget or binding.budget
     span = f"{base}..{tip}"
     n = int(git.require("rev-list", "--first-parent", "--count", span, "--", max_output=32))
-    take = min(n, budget.commits - int(checkpoint is None))
+    commits = min(budget.commits, _meter.commits) if _meter is not None else budget.commits
+    take = min(n, commits - int(checkpoint is None))
     chain = git.require("rev-list", "--first-parent", "--reverse", f"--max-count={take}",
                         f"--skip={n - take}", span, "--").decode("ascii").splitlines() if take else []
     if checkpoint is None:
@@ -407,19 +441,27 @@ def fetch_verified(binding: Binding, *, checkpoint: Checkpoint | None, budget: P
     total = 0
 
     def snapshot() -> Checkpoint | None:
-        return Checkpoint(binding.repo_id, binding.genesis, last, occupied, frozenset(skipped)) if last else None
+        return Checkpoint(binding.repo_id, binding.genesis, last, occupied, frozenset(skipped), binding.ref) if last else None
 
     for oid in chain:
+        if _meter is not None:
+            _meter.commits -= 1
         try:
             entries, sizes = _verify(binding, git, oid, last, occupied)
-            if len(retained) + len(sizes) > budget.items or total + sum(sizes.values()) > budget.bytes:
+            size = sum(sizes.values())
+            if len(retained) + len(sizes) > budget.items or total + size > budget.bytes:
                 break
+            if _meter is not None:
+                if _meter.items < len(sizes) or _meter.bytes < size:
+                    break
+                _meter.items -= len(sizes)
+                _meter.bytes -= size
             additions = [Addition(path, entries[path], _blob(git, entries[path].blob, size)) for path, size in sizes.items()]
         except MailboxError as exc:
             raise HistoryError(str(exc), commit=oid, checkpoint=snapshot(), additions=tuple(retained)) from None
         occupied.update(entries)
         retained.extend(additions)
-        total += sum(sizes.values())
+        total += size
         last = oid
         if oid in binding.quarantined_commits:
             skipped.add(oid)
@@ -465,8 +507,12 @@ def scan_files(files: Mapping[str, bytes], *, scanner: Scanner, limits: Limits) 
         inputs.append(raw)
         inputs.extend(_strings(frame.envelope))
         inputs.extend(_strings(frame.payload))
+    _scan(tuple(inputs), scanner)
+
+
+def _scan(inputs: tuple[bytes, ...], scanner: Scanner) -> None:
     try:
-        clean = scanner(tuple(inputs))
+        clean = scanner(inputs)
     except Exception:
         raise ToolError("mailbox scanner failed") from None
     if clean is False:
@@ -501,10 +547,32 @@ class CorrelatedResult:
     frame: Frame = field(repr=False)
 
 
+def candidate_path_digest(source_path: str, *, source: Binding | None = None) -> str:
+    """Hash the exact candidate path, adding the logical stream ID for shared refs."""
+    instance, *_ = candidate_slot(source_path)
+    stream = stream_ref(source.ref) if source else None
+    if stream and stream[1] != instance:
+        raise MailboxError("candidate path is not on the pinned producer ref")
+    return digest((f"{source.repo_id}\n{source_path}" if stream else source_path).encode("utf-8"))
+
+
+def result_path(producer: str, instance: str, source_path: str, *, source: Binding | None = None) -> str:
+    if candidate_slot(source_path)[0] != instance or (source and source.operation_id != producer):
+        raise MailboxError("result route differs from the pinned candidate route")
+    slot = candidate_path_digest(source_path, source=source).removeprefix("sha256:")
+    return f"receipts/{_id(producer)}/{_id(instance)}/{slot}.json"
+
+
+def _source_pin(binding: Binding, origin: Origin) -> None:
+    if (origin.repo_id, origin.operation_id) != (binding.repo_id, binding.operation_id) or not any(
+            s.role == "data" and binding.origin(s) == origin for s in binding.signers):
+        raise MailboxError("verified source is not from the pinned producer stream", code="FORBIDDEN")
+
+
 def _correlate(publication: Addition, source: Addition, original: Frame, *, codecs: Codec,
-               tuples: Tuples, limits: Limits, scanner: Scanner) -> CorrelatedResult:
+               tuples: Tuples, limits: Limits, scanner: Scanner, binding: Binding | None = None) -> CorrelatedResult:
     origin = source.entry.origin
-    expected = result_path(origin.operation_id, origin.instance, source.path)
+    expected = result_path(origin.operation_id, origin.instance, source.path, source=binding)
     token = path_token(origin.repo_id, source.path)
     frame = read_hub(publication, codecs=codecs, tuples=tuples, limits=limits, scanner=scanner)
     p = frame.payload
@@ -523,28 +591,38 @@ def _correlate(publication: Addition, source: Addition, original: Frame, *, code
 
 
 def read_results(additions: Iterable[Addition], intents: Iterable[Addition], *, codecs: Codec,
-                 tuples: Tuples, limits: Limits, scanner: Scanner) -> tuple[CorrelatedResult, ...]:
-    """Match verified hub results to verified source paths and exact original frames."""
+                 tuples: Tuples, limits: Limits, scanner: Scanner,
+                 source: Binding | None = None) -> tuple[CorrelatedResult, ...]:
+    """Match verified hub results to one pinned source stream (legacy layout when omitted)."""
+    shared = source is not None and source.ref != DEFAULT_REF
+    if shared:
+        codecs = shared_codec(codecs)
     sources: dict[str, Addition] = {}
-    for source in intents:
-        origin = source.entry.origin
-        path = result_path(origin.operation_id, origin.instance, source.path)
-        other = sources.setdefault(path, source)
-        if (other.entry.origin.repo_id, other.raw) != (origin.repo_id, source.raw):
+    for intent in intents:
+        origin = intent.entry.origin
+        if source is not None:
+            _source_pin(source, origin)
+        path = result_path(origin.operation_id, origin.instance, intent.path, source=source)
+        other = sources.setdefault(path, intent)
+        if (other.entry.origin.repo_id, other.raw) != (origin.repo_id, intent.raw):
             raise MailboxError("ambiguous source mailbox result correlation")
     results: dict[str, CorrelatedResult] = {}
     for publication in additions:
-        source = sources.get(publication.path)
-        if source is None:
+        intent = sources.get(publication.path)
+        if intent is None:
             continue
         prior = results.get(publication.path)
         if prior:
             if prior.publication != publication:
                 raise MailboxError("conflicting verified results at one hub path")
             continue
-        original = inspect_submission(source, tuples=tuples, limits=limits)
-        results[publication.path] = _correlate(publication, source, original, codecs=codecs, tuples=tuples,
-                                                limits=limits, scanner=scanner)
+        original = inspect_submission(intent, tuples=source.tuples if source else tuples,
+                                      limits=source.limits if source else limits)
+        if shared:
+            original = decode_frame(intent.raw, origin=intent.entry.origin, path=intent.path, codecs=codecs,
+                                    tuples=source.tuples, limits=source.limits)
+        results[publication.path] = _correlate(publication, intent, original, codecs=codecs, tuples=tuples,
+                                               limits=limits, scanner=scanner, binding=source)
     return tuple(results.values())
 
 
@@ -582,9 +660,11 @@ def _validate_revision(binding: Binding, checkpoint: Checkpoint, path: str, curr
         return
     if remediation.prior_result is None:
         raise MailboxError("candidate remediation requires a signed refusal")
-    result = _correlate(remediation.prior_result, Addition(prior_path, entry, raw), original,
-                        codecs=codecs, tuples=binding.tuples, limits=binding.limits, scanner=scanner)
-    if result.frame.payload["disposition"] != "rejected" or result.frame.payload["code"] not in {"EXPIRED", "UNSUPPORTED_CONTRACT"}:
+    results = read_results((remediation.prior_result,), (Addition(prior_path, entry, raw),),
+                           codecs=codecs, tuples=binding.tuples, limits=binding.limits, scanner=scanner, source=binding)
+    if not results:
+        raise MailboxError("signed refusal is not in the pinned result slot", code="DIGEST_MISMATCH")
+    if results[0].frame.payload["disposition"] != "rejected" or results[0].frame.payload["code"] not in {"EXPIRED", "UNSUPPORTED_CONTRACT"}:
         raise MailboxError("signed result does not permit candidate remediation")
 
 
@@ -594,8 +674,9 @@ def verify_remediation(binding: Binding, checkpoint: Checkpoint, addition: Addit
     _checkpoint(binding, checkpoint)
     inspect_submission(addition, tuples=binding.tuples, limits=binding.limits)
     origin = addition.entry.origin
-    if origin.repo_id != binding.repo_id or origin.operation_id != binding.operation_id:
-        raise MailboxError("candidate remediation belongs to a different mailbox")
+    _source_pin(binding, origin)
+    if binding.ref != DEFAULT_REF:
+        codecs = shared_codec(codecs)
     frame = decode_frame(addition.raw, origin=origin, path=addition.path, tuples=binding.tuples,
                          limits=binding.limits, codecs=codecs)
     _validate_revision(binding, checkpoint, addition.path, frame, origin, remediation, codecs=codecs, scanner=scanner)
@@ -636,6 +717,8 @@ def prepare_commit(binding: Binding, base: VerifiedFetch, files: Mapping[str, by
     if not eligible or len({s.instance for s in eligible}) != 1:
         raise MailboxError("no unambiguous active mailbox origin for signing key")
     origin = binding.origin(eligible[0])
+    if binding.ref != DEFAULT_REF:
+        codecs = shared_codec(codecs)
     for path, raw in files.items():
         if path in base.checkpoint.occupied:
             raise MailboxError("mailbox publication path already occupied")
@@ -689,32 +772,37 @@ class Observation:
 
 
 def observe_publication(binding: Binding, prepared: Prepared, *, checkpoint: Checkpoint | None,
-                        budget: PassBudget | None = None) -> Observation:
+                        budget: PassBudget | None = None, _meter: _PassMeter | None = None) -> Observation:
     """Only a fully verified remote ref can show presence, absence, or conflict."""
-    if prepared.origin.repo_id != binding.repo_id or not prepared.files:
+    if (prepared.origin.repo_id, prepared.origin.operation_id) != (binding.repo_id, binding.operation_id) or not prepared.files:
         raise MailboxError("publication intent belongs to a different or empty mailbox")
     try:
-        fetched = fetch_verified(binding, checkpoint=checkpoint, budget=budget)
-        if not fetched.complete:
-            return Observation("unobserved", fetched, reason="mailbox verification pass budget exhausted")
-        git = binding.git()
-        found = []
-        for path, raw in prepared.files:
-            entry = fetched.checkpoint.occupied.get(path)
-            if entry is None:
-                continue
-            if (entry.quarantined or entry.origin != prepared.origin or _entry_size(binding, git, entry) != len(raw)
-                    or _blob(git, entry.blob, len(raw)) != raw):
-                return Observation("conflict", fetched)
-            found.append(entry)
-        if len(found) == len(prepared.files):
-            mode = "exact_commit" if all(entry.commit == prepared.commit for entry in found) else "matching_paths"
-            return Observation("published", fetched, mode)
-        return Observation("conflict" if found else "absent", fetched)
+        fetched = fetch_verified(binding, checkpoint=checkpoint, budget=budget, **({"_meter": _meter} if _meter else {}))
+        return _observe_verified(binding, prepared, fetched)
     except HistoryError as exc:
         return Observation("unobserved", reason=str(exc), blocked_commit=exc.commit)
     except (MailboxError, ToolError, OSError):
         return Observation("unobserved", reason="mailbox ref or verified objects unavailable")
+
+
+def _observe_verified(binding: Binding, prepared: Prepared, fetched: VerifiedFetch) -> Observation:
+    _checkpoint(binding, fetched.checkpoint)
+    if not fetched.complete:
+        return Observation("unobserved", fetched, reason="mailbox verification pass budget exhausted")
+    git = binding.git()
+    found = []
+    for path, raw in prepared.files:
+        entry = fetched.checkpoint.occupied.get(path)
+        if entry is None:
+            continue
+        if (entry.quarantined or entry.origin != prepared.origin or _entry_size(binding, git, entry) != len(raw)
+                or _blob(git, entry.blob, len(raw)) != raw):
+            return Observation("conflict", fetched)
+        found.append(entry)
+    if len(found) == len(prepared.files):
+        mode = "exact_commit" if all(entry.commit == prepared.commit for entry in found) else "matching_paths"
+        return Observation("published", fetched, mode)
+    return Observation("conflict" if found else "absent", fetched)
 
 
 @dataclass(frozen=True, slots=True)
@@ -737,11 +825,11 @@ def _push(binding: Binding, prepared: Prepared) -> bool:
     """Return True only for a definite non-fast-forward (never for timeout/unknown)."""
     try:
         code, raw = binding.git().call("push", "--porcelain", "--no-verify", "--no-follow-tags", "--", cli.remote_arg(binding.remote),
-                                       f"{_oid(prepared.commit)}:{_REF}", remote=binding.remote)
+                                       f"{_oid(prepared.commit)}:{binding.ref}", remote=binding.remote)
     except ToolError:
         return False
     lines = (line.split(b"\t") for line in raw.splitlines())
-    refspec = f"{prepared.commit}:{_REF}".encode("ascii")
+    refspec = f"{prepared.commit}:{binding.ref}".encode("ascii")
     return code != 0 and any(len(fields) == 3 and fields[:2] == [b"!", refspec]
                              and fields[2] in (b"[rejected] (non-fast-forward)", b"[rejected] (fetch first)")
                              for fields in lines)
