@@ -277,7 +277,9 @@ def test_daily_passes_settings_and_emits_safe_summary(checkout, stubs, capsys, m
     assert journal.read_cursor() == Cursor('"next"')
     assert settings.budget == settings.home.budget == settings.hub.budget
     assert (settings.budget.commits, settings.budget.items, settings.budget.bytes) == (128, 256, 17 * 1024 * 1024)
-    assert (settings.envelope_schema_version, settings.pins.schema_version) == ("1.2.2", "1.2.1")
+    core = work_records.load_core(checkout)
+    assert settings.envelope_schema_version == core.profile_version("interop")
+    assert settings.pins.schema_version == core.profile_version("experience")
     assert settings.policy_digest == raw["policy_digest"]
     assert settings.policy.raw == _POLICY
     assert settings.home.directory == path.parent / "stores/home.git"
@@ -297,8 +299,8 @@ def test_status_is_local_and_missing_snapshot_is_not_absence(checkout, stubs, ca
     assert list(path.parent.iterdir()) == [path]
 
 
-def _receipt():
-    return dict(schema_version="1.2.1", receipt_id="receipt.r1", idempotency_key="submission.candidate.c1",
+def _receipt(schema_version):
+    return dict(schema_version=schema_version, receipt_id="receipt.r1", idempotency_key="submission.candidate.c1",
                 candidate_id="candidate.c1", owner_operation_id="productforge", recipient_operation_id="lemnosisland",
                 source_revision="r1", payload_digest="sha256:" + "a" * 64, received_at="2031-02-03T04:00:00Z",
                 disposition="admitted", admission_level="owner_durable")
@@ -306,13 +308,19 @@ def _receipt():
 
 def test_exact_codecs_validate_format_and_do_not_fallback(checkout):
     core = work_records.load_core(checkout)
-    exact = (("interop", "InterOpsEnvelope", "1.2.2"), ("experience", "ExperienceCandidate", "1.2.1"),
-             ("experience", "ExperienceMailboxResult", "1.2.1"), ("experience", "ExperienceDeliveryReceipt", "1.2.1"))
+    interop_version = core.profile_version("interop")
+    experience_version = core.profile_version("experience")
+    exact = (
+        ("interop", "InterOpsEnvelope", interop_version),
+        ("experience", "ExperienceCandidate", experience_version),
+        ("experience", "ExperienceMailboxResult", experience_version),
+        ("experience", "ExperienceDeliveryReceipt", experience_version),
+    )
     verify = experience.build_codecs_factory(core, exact=exact)()
-    receipt = _receipt()
-    assert verify("experience", "ExperienceDeliveryReceipt", "1.2.1", receipt) is None
+    receipt = _receipt(experience_version)
+    assert verify("experience", "ExperienceDeliveryReceipt", experience_version, receipt) is None
     with pytest.raises(MailboxError, match="^mailbox schema rejected record$"):
-        verify("experience", "ExperienceDeliveryReceipt", "1.2.1", receipt | {"received_at": "2031-02-31T04:00:00Z"})
+        verify("experience", "ExperienceDeliveryReceipt", experience_version, receipt | {"received_at": "2031-02-31T04:00:00Z"})
     for profile, kind, version in exact:
         with pytest.raises(MailboxError, match="^mailbox schema rejected record$"):
             verify(profile, kind, version, {})
@@ -320,7 +328,7 @@ def test_exact_codecs_validate_format_and_do_not_fallback(checkout):
             with pytest.raises(UnsupportedContract):
                 verify(profile, kind, marker, {})
     with pytest.raises(UnsupportedContract):
-        verify("interop", "ExperienceDeliveryReceipt", "1.2.1", receipt)
+        verify("interop", "ExperienceDeliveryReceipt", experience_version, receipt)
     with pytest.raises(UnsupportedContract):
         experience.build_codecs_factory(core, exact=(("experience", "ExperienceDeliveryReceipt", "1.0.0"),))
     with pytest.raises(ValueError, match="one exact codec"):
@@ -346,7 +354,7 @@ def _frame(settings, origin, *, result=False):
                     sender_operation_id=origin.operation_id, sender_principal_id=origin.principal,
                     recipient_operation_id="productforge" if result else "lemnosisland",
                     core_version="0.0.0", core_digest="sha256:" + "b" * 64)
-    payload = {"receipt": _receipt()} if result else dict(pins)
+    payload = {"receipt": _receipt(settings.pins.schema_version)} if result else dict(pins)
     return Frame(envelope, payload, b"", b"")
 
 
