@@ -11,14 +11,24 @@ owning Operation. A verified Git signer and route are not admission authority.
 - **Pin:** Initialize each caller-owned, private bare object store with
   `init_store`. Use absolute trusted tool and `allowed_signers` paths; configure
   a failing executable (such as `/usr/bin/false`) for non-SSH verification. Pin
-  the repo ID, `main` genesis, signer fingerprints, exact principals, instances
-  and roles. For SSH, provide an explicit `ssh://user@host/repo`, pinned `known_hosts`,
-  dedicated transport identity and the installed `operationkit-mailbox-ssh`
+  physical repository, full ref, distinct opaque logical `repo_id`, genesis,
+  signer fingerprints, exact principals, instances and roles. Each store, trust
+  registry, checkpoint and quarantine list belongs to one stream. For SSH,
+  provide an explicit `ssh://user@host/repo`, pinned `known_hosts`, dedicated
+  transport identity and the installed `operationkit-mailbox-ssh`
   launcher. The `known_hosts` path cannot contain spaces, including macOS
   `~/Library/Application Support`. Use trusted tool paths and disjoint host-key,
   signer and key files outside the mailbox store. Filesystem remotes are for
   disposable trusted fixtures. Serialize each store's use and give it caller-owned
-  staging quotas.
+  staging quotas; a fetch's verification budget does not bound its Git pack.
+- **Layout:** The default `refs/heads/main` retains its existing logical ID,
+  checkpoint/intent bytes in legacy callers, and path-only result slots. Shared
+  refs use `refs/heads/mailbox/<operation_id>/<instance_id>` for producers and
+  `refs/heads/hub` for LemnosIsland. The owner creates them at the same pinned
+  signed genesis; no later owner maintenance is trusted on shared refs. Protect
+  the registered branches against rewinds and deletion, require linear signed
+  commits, and do not trust host badges or any sibling ref. Install and pin exact
+  shared-layout codecs (InterOp ≥1.3.0 and Experience ≥1.2.1).
 - **Ingest:** `fetch_verified` verifies a single-parent chain and returns original
   blob bytes and the next checkpoint. `HistoryError` stops before the failed
   commit; tool failure is not absence. A pass budget can leave valid commits
@@ -26,7 +36,11 @@ owning Operation. A verified Git signer and route are not admission authority.
   commits are accounted for. Preserve the original index, including quarantined
   slots; a quarantine change behind the cursor requires a rebuild. `read_addition`
   reads a previously accepted blob even if a quarantined tree removed that path.
-  Check attributed route via `inspect_submission` and consult the exact path and
+  Persist `Checkpoint.ref` for shared streams; never treat a missing field as
+  shared. `Origin` and `Prepared` are unchanged; pin the full stream separately
+  beside a persisted intent, and check it on observation, retry and reparent.
+  `inspect_submission` is routing, not exact codec verification: use a
+  shared-layout codec for receiver-side frame decoding. Consult the exact path and
   blob replay index before invoking `decode_frame` with first-admission time.
   Use `scan_files` before admitting new candidates. Keep the audit request digest
   via `interops.request_digest` with the adopted projection. The Operation owns
@@ -39,12 +53,15 @@ owning Operation. A verified Git signer and route are not admission authority.
   history, scan failure and expiry hold. Persist publishing status only after
   `published` evidence, not from a Git exit code. The optional `Reparent` callback
   must durably save the replacement OID before the single bounded second push.
-  The Operation owns selection, expiry resolution, backpressure, daily fences
-  and persistence. Protect remote `main` against rewinds/deletion; verification
-  does not replace the remote's ref rules during the observe/push interval.
+  Verification does not replace the remote's ref rules during the observe/push
+  interval.
 - **Results and remediation:** Pass additions only from the configured verified
-  source and verified hub. `read_results` correlates an exact source repo, path,
-  frame digest and, for admission, the nested receipt. Missing or mismatched
+  source and verified hub. For a shared producer supply its `Binding` as
+  `source=` to `candidate_path_digest`, `result_path` and `read_results`. The
+  slot digest includes the logical stream ID and a LF before the exact path;
+  never try both slot algorithms. `read_results` checks the source stream,
+  exact path, frame digest, result ID and, for admission, the independent exact
+  nested receipt pins. Missing or mismatched
   results leave intents unresolved. A sender revision needs explicit owner
   action, a correlated signed `EXPIRED`/`UNSUPPORTED_CONTRACT` result or a pinned
   quarantine, and original candidate bytes. Receivers use `verify_remediation`
@@ -52,6 +69,71 @@ owning Operation. A verified Git signer and route are not admission authority.
   returns `False` only when neither uniqueness scope has admitted the candidate.
   `read_hub` validates individual signed release frames, not closure, adoption,
   or revocation policy.
+
+## Event-triggered sender
+
+Use `operationkit.experience.Sender` in the owning Operation after committing a
+source event, and `flush(deadline=…)` at natural retry points. There is no CLI,
+background worker, timer or Work scan. The `Adapter` supplies proof from the
+known locator and a digest-checked closed disclosure policy. Capture supplies
+only an opaque key (≤512 UTF-8 bytes), `sha256:` source digest, UTC fence basis
+and opaque locator (≤4096 UTF-8 bytes). Extraction returns `Defer` only for
+locator-specific incomplete proof; raise on global outages. The locator is held
+and removed from the inbox after three actual extraction deferrals. Do not
+expose raw facts through keys, diagnostics or notices. The scanner is defense
+in depth, not permission to disclose an Operation's content.
+
+The caller supplies its absolute private `experience/` directory (0700) and an
+owner-local `binding.json` (0600, no symlinks, ≤128 KiB). Format 2 fields:
+
+| Field | Value |
+|---|---|
+| `format`, `enabled`, `eligible_from` | `2`, boolean, immutable UTC activation fence from owner approval; no backfill. |
+| `instance_id`, `policy_digest` | Core instance ID, lowercase SHA-256 hex of the exact policy file at `Settings.policy_path`. |
+| `repository` | `repo_id` (physical identity), `url` (SSH), `genesis`, `known_hosts`, `identity` (absolute producer key handle). |
+| `home`, `hub` | Distinct logical `repo_id`, exact `ref`, absolute `allowed_signers`, `signers`, `quarantined_commits`. Each signer pins `fingerprint`, `principal`, `instance`, `role`, and optionally `last_trusted_commit`. Same owner pins at genesis, distinct stream signer trust files. |
+| `signing` | `principal`, `key` (same absolute handle as `repository.identity`), `committer_email`. No hub key on the sender. |
+| `codecs` | Explicit `[profile, record_type, exact_version]` triples for `InterOpsEnvelope`, `ExperienceCandidate`, `ExperienceMailboxResult`, and `ExperienceDeliveryReceipt`. Include adopted exact pins, plus any explicitly installed historical pins needed for replay. |
+| `tools` | Absolute `git`, `ssh`, `ssh_keygen`, `fail_program`, `launcher`, `gitleaks` paths, and positive finite `git_timeout`, `scan_timeout` seconds. |
+| `principals`, `grants` | Adopted `PrincipalBinding` records and exact candidate/result grants (`sender_operation_id`, `recipient_operation_id`, `action`, `purpose`). |
+| `trigger_seconds` | Optional 10–60 s, default 30 s; clamped to the caller deadline. |
+
+Missing/disabled binding does nothing. A valid enabled header permits durable
+locator capture before full validation; a later `config_error` keeps that
+locator. A bad header cannot capture it. On unconfirmed capture repair the
+reported failure and replay **the same known retained locator**, not a scan or
+an altered activation fence. Capture uses short SQLite transactions
+(`synchronous=FULL`, busy wait ≤50 ms and remaining time); contention on the
+nonblocking transport lock does not block inbox inserts. The one pass shares
+verification work across both streams (128 commits, 256 items, 17 MiB), with
+backpressure at 512 inbox locators and 512 unresolved candidates. One active
+intent is reconciled before selecting one oldest-ready batch. A no-push
+settlement may leave room for selection. Reserve `min(5 s, initial budget/3)`
+for independent notice delivery and `min(2 s, notice reserve)` for post-push
+observation. Git/SSH and scanner invocations use the remaining absolute
+monotonic budget, with process-group termination and reaping on timeout.
+Callbacks must cooperate with their deadlines. A push timeout is not absence.
+
+`status()` reads the last timestamped local report without recovery or effects;
+missing means unknown. `admitted`/`rejected(CODE)` count distinct correlated
+results, not published pushes. Hold integrity or privacy violations; ordinary
+persistent failures alert after three actual consecutive failures. Config and
+capture failure use the independent notice path immediately, deduplicated per
+code and UTC day. Honor the notice deadline and return true only for confirmed
+(or retained duplicate) delivery.
+
+Do not reuse legacy sender State or run old writers concurrently. Back up the
+journal (including inbox), trust and both bare stores quiescent; retain exact
+published and admitted evidence, not only the latest tip. Before upgrading
+Core, drain publications and account for results or install and pin exact
+historical codecs. Interrupted transport may leave known staging refs and Git
+locks; Kit only discards those under the exclusive sender lock, after validating
+the store. Only a marked, object-free partial initialization with no checkpoint
+or intent can be rebuilt automatically. Missing retained objects, bad store
+configuration and changed stream pins require owner restore, not a reset. For
+wrong-signer history pin only the exact offending OID on each affected verifier
+and re-verify; quarantine behind a checkpoint requires owner rebuild. Never
+rewind a ref or reuse an occupied slot.
 
 ## Secret scanner and CI asset
 

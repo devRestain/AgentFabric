@@ -13,6 +13,7 @@ from operationkit.canonical import canonical, sha256
 from operationkit.versions import UnsupportedContract
 
 GOLDEN = (Path(__file__).parent / "fixtures" / "mailbox_golden.jsonl").read_bytes().splitlines()
+SHARED = (Path(__file__).parent / "fixtures" / "mailbox_shared_golden.jsonl").read_bytes().splitlines()
 CANDIDATE = "instances/wsl/candidates/2026/06/candidate.95f20005d964c595ce6286c32d87a7e0/r1.json"
 RECEIPT = "receipts/productforge/wsl/6efb11a011e593b695cd7006b39466ed3b42da9ec1101057dbef1a0b09ba6f48.json"
 RELEASE = "releases/productforge/build-check/1.0.0/release/build-check.json"
@@ -39,6 +40,14 @@ def codecs(profile, name, version, record):
         raise UnsupportedContract(profile, name, version, frozenset({"1.2.0"}))
     if record["schema_version"] != version:
         raise AssertionError("not selecting the exact marker")
+
+
+def shared_codecs(profile, name, version, record):
+    expected = "1.3.0" if profile == "interop" else "1.2.1"
+    if version != expected:
+        raise UnsupportedContract(profile, name, version, frozenset({expected}))
+    if record.get("schema_version") != version:
+        raise AssertionError("not selecting the exact shared marker")
 
 
 def clean(_):
@@ -242,7 +251,7 @@ class Frames(unittest.TestCase):
 
 
 @unittest.skipUnless(all(shutil.which(t) for t in ("git", "ssh-keygen", "false")), "Git and OpenSSH required")
-class GitHistory(unittest.TestCase):
+class SignedRepos(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         git, ssh, fail = (Path(shutil.which(t)).absolute() for t in ("git", "ssh-keygen", "false"))
@@ -320,6 +329,76 @@ class GitHistory(unittest.TestCase):
 
     def publish(self, prepared, *, binding=None, checkpoint=None, **kwargs):
         return m.publish(binding or self.first, prepared, checkpoint=checkpoint, clock=lambda: NOW, **kwargs)
+
+    def shared(self):
+        genesis = self.first.genesis
+        home = replace(self.first, repo_id="mailbox.productforge.wsl", ref="refs/heads/mailbox/productforge/wsl",
+                       signers=tuple(replace(s, repo="mailbox.productforge.wsl") for s in self.first.signers if s.instance != "mac"))
+        hub = replace(self.second, repo_id=HUB.repo_id, ref="refs/heads/hub", operation_id=HUB.operation_id,
+                      signers=(replace(self.first.signers[0], repo=HUB.repo_id),
+                               m.Signer(self.fingerprints["hub"], HUB.principal, HUB.instance, HUB.repo_id)))
+        for ref in (home.ref, hub.ref, "refs/heads/mailbox/productforge/mac"):
+            self.remote.require("update-ref", ref, genesis)
+        return home, hub
+
+
+class GitHistory(SignedRepos):
+    def test_shared_signed_streams_and_exact_result_slots(self):
+        home, hub = self.shared()
+        initial = self.fetch(home)
+        self.assertEqual(initial.checkpoint.ref, home.ref)
+        self.assertEqual(self.fetch(hub).tip, initial.tip)
+        self.assertNotIn("ref", m.Origin.__dataclass_fields__)
+        for invalid in ("main", "refs/heads/feature", "refs/heads/mailbox/productforge/mac", "refs/heads/hub",
+                        "refs/heads/mailbox/lemnosisland/wsl", "refs/heads/mailbox/productforge/wsl.lock"):
+            with self.subTest(ref=invalid), self.assertRaises(ValueError):
+                replace(home, ref=invalid)
+        with self.assertRaises(m.MailboxError):
+            self.fetch(home, checkpoint=replace(initial.checkpoint, ref="refs/heads/main"))
+        with self.assertRaisesRegex(m.MailboxError, "predates the shared layout"):
+            self.prepare(binding=home, base=initial, files={CANDIDATE: candidate(origin=home.origin(home.signers[1]))[1]},
+                         codecs=lambda *_: None)
+        intent = self.prepare(binding=home, base=initial, files={CANDIDATE: SHARED[0]}, codecs=shared_codecs)
+        sent = self.publish(intent, binding=home, checkpoint=initial.checkpoint)
+        self.assertEqual(sent.observation.status, "published")
+        self.assertEqual(self.fetch(hub).tip, home.genesis)
+        source, = sent.observation.verified.additions
+        slot = "receipts/productforge/wsl/0c152bdb5b010437fd1b297370eb22ffaeea4f563260cdf238c8af461e2c63de.json"
+        self.assertEqual(m.result_path("productforge", "wsl", CANDIDATE, source=home), slot)
+        self.assertEqual(m.result_path("productforge", "wsl", CANDIDATE), RECEIPT)
+        self.assertEqual(m.candidate_path_digest(CANDIDATE, source=home), "sha256:" + slot.split("/")[-1][:-5])
+        wrong_id = replace(home, repo_id="other.logical.id", signers=tuple(replace(s, repo="other.logical.id") for s in home.signers))
+        self.assertNotEqual(m.result_path("productforge", "wsl", CANDIDATE, source=wrong_id), slot)
+        initial_hub = self.fetch(hub)
+        result = self.prepare(binding=hub, base=initial_hub, signing=self.hub_signing,
+                              files={slot: SHARED[1], RELEASE: SHARED[3]}, codecs=shared_codecs)
+        arrived = self.publish(result, binding=hub, checkpoint=initial_hub.checkpoint)
+        args = dict(codecs=shared_codecs, scanner=clean, **CODEC_ARGS)
+        matched, = m.read_results(arrived.observation.verified.additions, (source,), source=home, **args)
+        self.assertEqual(matched.frame.raw, SHARED[1])
+        refusal, = m.read_results((replace(matched.publication, raw=SHARED[2]),), (source,), source=home, **args)
+        self.assertEqual(refusal.frame.payload["code"], "EXPIRED")
+        with self.assertRaisesRegex(m.MailboxError, "pinned producer stream"):
+            m.read_results(arrived.observation.verified.additions, (source,), source=wrong_id, **args)
+        self.assertEqual(m.read_results(arrived.observation.verified.additions, (source,), **args), ())
+        self.assertEqual(m.read_results((replace(matched.publication, path=RECEIPT),), (source,), source=home, **args), ())
+
+    def test_shared_does_not_trust_sibling_tip_or_post_root_owner(self):
+        home, hub = self.shared()
+        genesis = self.fetch(home).checkpoint
+        bad = self.raw_commit(self.remote, {"README.md": b"owner maintenance"}, parent=home.genesis, signer="owner")
+        # Legacy main may advance. Neither shared stream observes main as evidence.
+        self.assertEqual(self.fetch(home, checkpoint=genesis).tip, home.genesis)
+        self.assertEqual(self.fetch(self.first).tip, bad)
+        self.remote.require("update-ref", home.ref, bad)
+        with self.assertRaisesRegex(m.HistoryError, "root-only"):
+            self.fetch(home, checkpoint=genesis)
+        fixed = replace(home, quarantined_commits=frozenset({bad}))
+        self.assertEqual(self.fetch(fixed, checkpoint=genesis).checkpoint.skipped, {bad})
+        self.remote.require("update-ref", "-d", home.ref)
+        self.assertEqual(self.fetch(hub).tip, hub.genesis)
+        with self.assertRaises(m.ToolError):
+            self.fetch(home, checkpoint=genesis)
 
     def test_two_independent_instances_signed_blobs_and_result_replay(self):
         genesis = self.fetch()
