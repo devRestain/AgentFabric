@@ -382,6 +382,25 @@ class Delivery(SignedRepos):
         self.assertEqual(self.notice.call_count, 2)
         self.assertNotEqual(self.notice.call_args.args[0].incident_id, first.incident_id)
 
+    def test_second_mismatched_result_notifies_while_first_stays_bad(self):
+        def publish_result(key):
+            self.assertEqual(self.sender.record(ref(key)).delivery.home_observation, "published")
+            source, = (a for a in self.fetch(self.home).additions if json.loads(a.raw)["payload"]["source_event_id"] == key)
+            self.verify_hub_result(source)
+
+        failure = m.MailboxError("synthetic invalid correlation", code="FORBIDDEN")
+        publish_result("event.1")
+        with patch.object(m, "read_results", side_effect=failure):
+            self.flush()
+        self.notice.assert_called_once()
+        first = self.notice.call_args.args[0]
+        publish_result("event.2")
+        with patch.object(m, "read_results", side_effect=failure):
+            self.flush()
+            self.flush()
+        self.assertEqual(self.notice.call_count, 2)
+        self.assertNotEqual(self.notice.call_args.args[0].incident_id, first.incident_id)
+
     def test_lost_ack_indexes_hub_before_home_and_no_duplicate(self):
         real_fetch = m.fetch_verified
         real_push = m._push
