@@ -205,8 +205,12 @@ def build_codec(core: AdoptedCore, *, exact: Iterable[CodecPin],
 _KEYS = frozenset("""password passwd pwd secret token api_key apikey api-key access_token refresh_token
 client_secret authorization github_token gh_token anthropic_api_key openai_api_key typesafe_api_key
 aws_access_key_id aws_secret_access_key secret_key private_key session_token secret_access_key pgpassword""".split())
-_ASSIGNMENT = re.compile(r'''(?<![a-zA-Z0-9_\-'"\\])(?P<q>['"]?)(?P<key>[a-zA-Z0-9_-]+)(?P=q)[ \t]*(?P<op>[=:])[ \t]*''')
-_EMAIL = re.compile(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+")
+_ASSIGNMENT = re.compile(r'''(?<![a-zA-Z0-9_\-])(?P<q>(?:(?<!\\)\\*['"])?)(?P<key>[a-zA-Z0-9_-]+)(?P=q)[ \t]*(?P<op>[=:])[ \t]*''')
+_LINE_DELIMITER = re.compile(r"[\r\n,;}\]]")
+_TOKEN_DELIMITER = re.compile(r"[\s,;}\]]")
+_CONTINUATION = re.compile(r"[ \t]*\\[ \t]*(?:\r?\n|$)")
+# Consume a whole non-email word once rather than retrying at each character.
+_EMAIL = re.compile(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)?")
 
 
 def _mask_assignments(text: str) -> str:
@@ -214,34 +218,46 @@ def _mask_assignments(text: str) -> str:
     end = 0
     while match := _ASSIGNMENT.search(text, end):
         key = match["key"].lower()
-        suffixes = {key, *(key[i + 1:] for i, c in enumerate(key) if c in "_-")}
+        suffixes = {name for name in _KEYS if key == name or key.endswith(("_" + name, "-" + name))}
         start = match.end()
-        if not suffixes & _KEYS:
+        if not suffixes:
             pieces.append(text[end:start])
             end = start
             continue
-        closing = ""
-        if text[start:start + 1] in ("'", '"'):
-            closing = text[start]
-            stop = start + 1
-            while stop < len(text) and text[stop] not in "\r\n" and text[stop] != closing:
+        head = text[max(0, match.start() - 2):match.start()]
+        outer = head[-1] if not match["q"] and head.endswith(("'", '"')) else ""
+        if match["q"].startswith("\\") or head.endswith(('\\"', "\\'")):
+            raise ValueError("escaped secret assignment")
+        first = text[start:start + 1]
+        if match["op"] == "=" and first in ("=", ">"):
+            raise ValueError("ambiguous secret assignment operator")
+        closing = first if first in ("'", '"') else ""
+        quote = closing or outer
+        after = None
+        if quote:
+            stop = start + bool(closing)
+            while stop < len(text) and text[stop] not in "\r\n" and text[stop] != quote:
                 if text[stop] == "\\":
                     stop += 1
                     if stop >= len(text) or text[stop] in "\r\n":
-                        break
+                        raise ValueError("continued secret assignment")
                 stop += 1
-            if stop >= len(text) or text[stop] != closing:
-                raise ValueError("unterminated or continued secret assignment")
-            stop += 1
-            if stop < len(text) and text[stop] not in " \t\r\n,;}]":
+            if stop >= len(text) or text[stop] != quote or stop == start:
+                raise ValueError("unterminated or empty quoted secret assignment")
+            after = stop + 1
+            if closing:
+                stop = after
+                if outer and text[after:after + 1] == outer:
+                    after += 1
+            if after < len(text) and text[after] not in " \t\r\n,;}]":
                 raise ValueError("concatenated secret assignment")
         else:
-            delimiter = r"[\r\n,;}]" if match["op"] == ":" or "authorization" in suffixes else r"[\s,;}]"
-            part = re.split(delimiter, text[start:], maxsplit=1)[0]
-            if not part or any(c in part for c in "'\"\\"):
+            delimiter = _LINE_DELIMITER if match["op"] == ":" or "authorization" in suffixes else _TOKEN_DELIMITER
+            boundary = delimiter.search(text, start)
+            stop = boundary.start() if boundary else len(text)
+            if stop == start or any(c in text[start:stop] for c in "'\"\\"):
                 raise ValueError("missing or ambiguous secret assignment value")
-            stop = start + len(part)
-        if re.match(r"[ \t]*\\[ \t]*(?:\r?\n|$)", text[stop:]):
+        if _CONTINUATION.match(text, stop if after is None else after):
             raise ValueError("continued secret assignment")
         pieces.extend((text[end:start], closing, "<SECRET>", closing))
         end = stop
@@ -264,8 +280,8 @@ def mask_text(text: str, *, roots: tuple[tuple[Path, str], ...] = ()) -> str:
         prefixes[raw] = label
     if prefixes:
         options = "|".join(map(re.escape, sorted(prefixes, key=lambda p: (-len(p), p))))
-        text = re.sub(r"(?<![\w./~%+\-])(?:" + options + r")(?![\w.~%+\-])", lambda r: prefixes[r[0]], text)
-    return _EMAIL.sub("<EMAIL>", text)
+        text = re.sub(r"(?:(?<![\w./~%+\-])|(?<=file://)|(?<=-[IL]))(?:" + options + r")(?![\w~%+\-]|\.[\w.])", lambda r: prefixes[r[0]], text)
+    return _EMAIL.sub(lambda r: "<EMAIL>" if r[1] else r[0], text)
 
 
 _BUDGET = m.PassBudget(128, 256, 17 * 1024 * 1024)
@@ -1031,8 +1047,12 @@ class _Pass:
                     break
                 except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
                     value = Hold("invalid_account")
+                except Exception:
+                    self._failed("account", "account_unavailable")
+                    break
                 else:
                     self._recovered("scanner")
+                    self._recovered("account")
             elif not isinstance(value, (Skip, Hold, Defer)):
                 value = Hold("invalid_account")
             with self.tx():
@@ -1053,7 +1073,7 @@ class _Pass:
                     j.tally("@held")
                     j.tally(code)
                     j.failure("disclosure" if code in ("SECRET_DETECTED", "mask_hold", "FORBIDDEN") else "extraction_hold",
-                              code, immediate=True)
+                              code, immediate=True, occurrence=True)
                 elif isinstance(value, Skip):
                     event["disposition"] = "skipped"
                 else:
@@ -1066,7 +1086,7 @@ class _Pass:
                         if j.get("changed", proof_key) is None:
                             j.put("changed", proof_key, "proof_changed")
                             j.tally("proof_changed")
-                        j.failure("proof_integrity", "proof_changed", immediate=True)
+                        j.failure("proof_integrity", "proof_changed", immediate=True, occurrence=True)
                 j.put("event", key, event)
                 j.delete("inbox", key)
 
@@ -1110,7 +1130,7 @@ class _Pass:
                 j.delete("incident", "publication")
             elif got.status == "conflict":
                 j.end_intent(intent, state="held_uncertain", reason="publication_conflict")
-                j.failure("publication_integrity", "publication_conflict", immediate=True)
+                j.failure("publication_integrity", "publication_conflict", immediate=True, occurrence=True)
         return got.status
 
     def _gates(self, key: str, row: dict, frame: m.Frame) -> None:
@@ -1202,7 +1222,7 @@ class _Pass:
             code = jn._kit_code(exc, age=absent)
             with self.tx():
                 j.end_intent(intent, state="held_unsent" if absent else "held_uncertain", reason=code)
-                j.failure("publication_integrity", code, immediate=True)
+                j.failure("publication_integrity", code, immediate=True, occurrence=True)
 
     def select(self, base: m.VerifiedFetch) -> jn._Intent | None:
         s, j = self.s, self.j
@@ -1220,7 +1240,7 @@ class _Pass:
                 if path in base.checkpoint.occupied or path in files:
                     with self.tx():
                         j.save_proof(key, row | {"status": "held_uncertain", "reason": "publication_conflict"})
-                        j.failure("publication_integrity", "publication_conflict", immediate=True)
+                        j.failure("publication_integrity", "publication_conflict", immediate=True, occurrence=True)
                     continue
                 if size + len(frame.raw) > s.home.limits["max_commit_bytes"]:
                     break
@@ -1232,7 +1252,7 @@ class _Pass:
                 code = jn._kit_code(exc)
                 with self.tx():
                     j.save_proof(key, row | {"status": "held_unsent", "reason": code})
-                    j.failure("disclosure", code, immediate=True)
+                    j.failure("disclosure", code, immediate=True, occurrence=True)
                 continue
             except (m.ToolError, OSError):
                 if files and monotonic() >= scan_until:
@@ -1259,7 +1279,7 @@ class _Pass:
                 code = jn._kit_code(exc, age=True)
                 for key in paths.values():
                     j.save_proof(key, j.get("proof", key) | {"status": "held_unsent", "reason": code})
-                j.failure("prepare_integrity", code, immediate=True)
+                j.failure("prepare_integrity", code, immediate=True, occurrence=True)
             return
         intent = jn._Intent(prepared.commit, s.policy_pin, paths, ((base.checkpoint, prepared),))
         with self.tx():
@@ -1276,10 +1296,12 @@ class _Pass:
             return
         updates = []
         failure = None
+        complete = False
         if (home is not None and not j.meta("home_alert") and
                 (not j.meta("hub_alert") or (fetched is not None and fetched.complete))):
             intents = {}
-            for key, row in j.rows("proof", "published", "held_uncertain"):
+            # Release SQLite's read lock before running Git or the scanner.
+            for key, row in list(j.rows("proof", "published", "held_uncertain")):
                 if monotonic() >= self.tool_deadline:
                     break
                 if row["intent"] is None:
@@ -1320,6 +1342,7 @@ class _Pass:
                 updates.append((key, row | {"status": p["disposition"], "reason": p.get("code"), "source": asdict(source.entry),
                                            "result": {"path": slot, "entry": asdict(result.entry), "bytes": jn._b64(result.raw)}}))
             else:
+                complete = True
                 self._recovered("results")
         # No Git, validation or scanning inside this writer transaction. The
         # checkpoint and its accounted results commit at the same boundary.
@@ -1330,6 +1353,8 @@ class _Pass:
                 j.save_proof(key, row)
             if failure is not None:
                 j.failure("result_integrity", failure, immediate=True)
+            elif complete:
+                j.delete("incident", "result_integrity")
 
     def report(self) -> FlushReport:
         j, s = self.j, self.s

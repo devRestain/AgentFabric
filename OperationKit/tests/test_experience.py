@@ -15,6 +15,7 @@ from operationkit import _mailbox_cli as cli
 from operationkit import experience as e
 from operationkit import mailbox as m
 from operationkit.canonical import canonical, sha256
+from operationkit.core import load_adopted_core
 from operationkit.versions import SchemaRegistryBuilder, UnsupportedContract
 from test_mailbox import (
     HUB, NOW, SHARED, SignedRepos, candidate, d, for_path, shared_codecs, wrap,
@@ -25,24 +26,13 @@ SAMPLE = json.loads(SHARED[0])["payload"]
 FENCE = NOW - timedelta(days=1)
 
 
-class FixtureCore:
-    def profile_version(self, profile):
-        return {"interop": "1.3.0", "experience": "1.2.1"}[profile]
-
-    def catalog(self):
-        catalog = json.loads((CORE / "contracts/catalog.json").read_bytes())
-        mailbox = catalog["interop_policy"]["bindings"]["git-mailbox"]
-        mailbox["streams"] = {"hub_ref": "refs/heads/hub", "producer_ref": "refs/heads/mailbox/<operation_id>/<instance_id>"}
-        return catalog
-
-    def schema(self, kind):
-        value = json.loads((CORE / f"schemas/{kind}.schema.json").read_bytes())
-        profile = value["x-agentfabric-contract"]["profile"]
-        value["$id"] = f"urn:agentfabric:core:schema:{profile}:{kind}:{self.profile_version(profile)}"
-        return value
-
-    def pins(self, _profile):
-        return {k: SAMPLE[k] for k in ("core_version", "core_digest", "semantic_version", "semantic_digest", "schema_version")}
+def fixture_core(root):
+    adoption = root / "core-adoption.json"
+    adoption.write_bytes(canonical({"format": 2, "kernel": "^1.0", "profiles": {
+        "interop": {"range": "^1.3", "roles": ["git-mailbox.sender"]},
+        "experience": {"range": "^1.2", "roles": ["producer"]},
+    }}))
+    return load_adopted_core(CORE, adoption)
 
 
 def validate(_schema, _record):
@@ -72,6 +62,13 @@ class Helpers(unittest.TestCase):
             ('my_token=sample PRIVATE_KEY=sample', 'my_token=<SECRET> PRIVATE_KEY=<SECRET>'),
             ("NPM_TOKEN='a\\\' b'", "NPM_TOKEN='<SECRET>'"),
             ('DB_PASSWORD=""', 'DB_PASSWORD="<SECRET>"'),
+            ('echo "password=sample"', 'echo "password=<SECRET>"'),
+            ("env 'DB_PASSWORD=sample' run", "env 'DB_PASSWORD=<SECRET>' run"),
+            ('-H "Authorization: Bearer sample" url', '-H "Authorization: <SECRET>" url'),
+            ('["--client_secret=sample"]', '["--client_secret=<SECRET>"]'),
+            ('''echo "password='sample with spaces'"''', '''echo "password='<SECRET>'"'''),
+            ('file:///home/local/a -I/home/local/include -L/home/local/tree/lib /home/local/tree.',
+             'file://<HOME>/a -I<HOME>/include -L<WORKTREE>/lib <WORKTREE>.'),
             ('/home/local/tree/a /home/local/treehouse /home/localized /other/home/local p@domain.test',
              '<WORKTREE>/a <HOME>/treehouse /home/localized /other/home/local <EMAIL>'),
         )
@@ -79,12 +76,22 @@ class Helpers(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(e.mask_text(raw, roots=roots), expected)
         for raw in ('password="unterminated', 'secret=', 'token="x"continued', 'pwd=x\\\ncontinued',
-                    'token=x \\\ncontinued', "client_secret=ab'c", 'Authorization:'):
+                    'token=x \\\ncontinued', "client_secret=ab'c", 'Authorization:',
+                    'password == "x"', 'password => "x"', '{\\"token\\": \\"x\\"}', '"password=x',
+                    '"password=x"continued', '''"password='x'"continued''', '"password=x\\\ncontinued"'):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 e.mask_text(raw)
 
+    def test_long_unbroken_text_is_not_masked(self):
+        text = 'a' * 65536
+        self.assertEqual(e.mask_text(text), text)
+
+    def test_shared_golden_is_copied_from_core(self):
+        golden = Path(__file__).parent / "fixtures/mailbox_shared_golden.jsonl"
+        self.assertEqual(golden.read_bytes(), (CORE / "tools/fixtures/git-mailbox-1.3.jsonl").read_bytes())
+
     def test_codec_selects_only_explicit_current_and_historical(self):
-        core = FixtureCore()
+        core = fixture_core(Path(self.enterContext(TemporaryDirectory())))
         current = Mock(return_value=None)
         history = Mock(return_value=None)
         registry = SchemaRegistryBuilder()
@@ -94,7 +101,7 @@ class Helpers(unittest.TestCase):
         codecs = e.build_codec(core, exact=pins, validator=current, historical=registry)
         for v in ("1.3.0", "1.3.1"):
             codecs("interop", "InterOpsEnvelope", v, {})
-        current.assert_called_once()
+        current.assert_called_once_with(core.schema("InterOpsEnvelope"), {})
         history.assert_called_once_with({"old": True}, {})
         for v in (None, "1.3", "1.3.2", "1.2.2"):
             with self.assertRaises(UnsupportedContract):
@@ -209,7 +216,8 @@ class Delivery(SignedRepos):
         self.policy.write_bytes(b"{}")
         self.binding = self.state / "binding.json"
         self.now = NOW
-        self.settings = e.Settings("productforge", self.state, self.policy, FixtureCore, validate, lambda: self.now)
+        self.core = fixture_core(self.root)
+        self.settings = e.Settings("productforge", self.state, self.policy, lambda: self.core, validate, lambda: self.now)
         self.adapter = Mock(spec=e.Adapter)
         self.adapter.load_policy.return_value = e.Policy("2.0.0", "redaction.v2", {})
         self.adapter.capture.side_effect = lambda value, **_: value
@@ -249,7 +257,7 @@ class Delivery(SignedRepos):
                                                      "identity": str(self.keys["wsl"])},
                 "home": home, "hub": hub, "signing": {"principal": self.signing.principal, "key": str(self.signing.key),
                                                     "committer_email": self.signing.committer_email},
-                "codecs": [[p, k, FixtureCore().profile_version(p)] for p, k in e._CODECS],
+                "codecs": [[p, k, self.core.profile_version(p)] for p, k in e._CODECS],
                 "tools": {"git": str(self.tools.git), "ssh": str(self.tools.ssh_keygen), "ssh_keygen": str(self.tools.ssh_keygen),
                           "fail_program": str(self.tools.fail_program), "launcher": str(self.tools.fail_program),
                           "gitleaks": str(self.tools.fail_program), "git_timeout": 10, "scan_timeout": 5},
@@ -303,15 +311,20 @@ class Delivery(SignedRepos):
             self.assertLessEqual(cli._deadline.get(), monotonic() + 28)
             return original(binding, prepared)
 
+        self.adapter.extract.side_effect = lambda r, **_: account(r.key, 'echo "password=sample" && HTTP_AUTHORIZATION=Bearer sample')
         with patch.object(m, "_push", side_effect=check):
             result = self.sender.record(ref())
         self.assertEqual(result.state, e.CaptureState.CAPTURED)
         self.assertEqual(result.delivery.home_observation, "published", result)
         self.assertEqual(result.delivery.awaiting_result, 1)
         addition, = self.fetch(self.home).additions
-        evidence, = json.loads(addition.raw)["payload"]["content"]["evidence"]
-        self.assertEqual(evidence["text"].splitlines()[-1], '[{"exit_code":null,"stderr_tail":"HTTP_AUTHORIZATION=<SECRET>","stdout_tail":""}]')
-        self.assertTrue(any(b"HTTP_AUTHORIZATION=<SECRET>" in c.args[0] for c in self.scanner.call_args_list))
+        payload = json.loads(addition.raw)["payload"]
+        self.assertEqual({k: payload[k] for k in self.core.pins("experience")}, self.core.pins("experience"))
+        evidence, = payload["content"]["evidence"]
+        masked = 'echo "password=<SECRET>" && HTTP_AUTHORIZATION=<SECRET>'
+        self.assertEqual(json.loads(evidence["text"].splitlines()[-1]),
+                         [{"exit_code": None, "stderr_tail": masked, "stdout_tail": ""}])
+        self.assertTrue(any(masked.encode() in c.args[0] for c in self.scanner.call_args_list))
         slot, raw = self.verify_hub_result(addition)
         before = self.sender.status()
         self.assertEqual(before, result.delivery)
@@ -322,6 +335,52 @@ class Delivery(SignedRepos):
             _, row = next(j.rows("proof", "admitted"))
             self.assertEqual((row["result"]["path"], jn._bytes(row["result"]["bytes"])), (slot, raw))
         self.assertEqual(dict(self.sender.record(ref()).delivery.reasons).get("admitted"), 1)
+
+    def test_capture_can_commit_during_hub_correlation(self):
+        for key in ("event.1", "event.2"):
+            self.assertEqual(self.sender.record(ref(key)).delivery.home_observation, "published")
+        first, _ = self.fetch(self.home).additions
+        self.verify_hub_result(first)
+        read_results = m.read_results
+        captures = []
+
+        def correlate(*args, **kwargs):
+            captures.append(self.sender.record(ref("event.during-correlation")))
+            return read_results(*args, **kwargs)
+
+        with patch.object(m, "read_results", side_effect=correlate):
+            self.assertEqual(dict(self.flush().reasons).get("admitted"), 1)
+        captured, = captures
+        self.assertEqual((captured.state, captured.delivery.state), (e.CaptureState.CAPTURED, e.State.BUSY))
+        with self.journal() as j:
+            _, pins = next(j.rows("inbox"))
+            self.assertEqual(pins["key"], "event.during-correlation")
+
+    def test_result_integrity_notice_resets_only_after_completed_clean_correlation(self):
+        def publish_result(key):
+            self.assertEqual(self.sender.record(ref(key)).delivery.home_observation, "published")
+            source, = (a for a in self.fetch(self.home).additions if json.loads(a.raw)["payload"]["source_event_id"] == key)
+            self.verify_hub_result(source)
+
+        publish_result("event.1")
+        failure = m.MailboxError("synthetic invalid correlation", code="FORBIDDEN")
+        with patch.object(m, "read_results", side_effect=failure):
+            for _ in range(2):
+                self.assertEqual(dict(self.flush().reasons).get("FORBIDDEN"), 1)
+        self.notice.assert_called_once()
+        first = self.notice.call_args.args[0]
+        with patch.object(m, "read_results", side_effect=m.ToolError("temporarily unavailable")):
+            self.assertIn("result_unavailable", dict(self.flush().reasons))
+        with self.journal() as j:
+            self.assertEqual(j.get("incident", "result_integrity")["id"], first.incident_id)
+        self.assertEqual(dict(self.flush().reasons).get("admitted"), 1)
+        with self.journal() as j:
+            self.assertIsNone(j.get("incident", "result_integrity"))
+        publish_result("event.2")
+        with patch.object(m, "read_results", side_effect=failure):
+            self.assertEqual(dict(self.flush().reasons).get("FORBIDDEN"), 1)
+        self.assertEqual(self.notice.call_count, 2)
+        self.assertNotEqual(self.notice.call_args.args[0].incident_id, first.incident_id)
 
     def test_lost_ack_indexes_hub_before_home_and_no_duplicate(self):
         real_fetch = m.fetch_verified
@@ -367,12 +426,19 @@ class Delivery(SignedRepos):
             queued = self.sender.record(ref())
         self.assertEqual(queued.delivery.ready, 1)
 
-        class NewCore(FixtureCore):
-            def profile_version(self, profile):
-                return "1.3.1" if profile == "interop" else super().profile_version(profile)
+        # Stub only the hypothetical next InterOp codec; history uses the real frozen schema.
+        new_core = Mock(wraps=self.core)
+        new_core.profile_version.side_effect = lambda p: "1.3.1" if p == "interop" else self.core.profile_version(p)
 
-        registry = SchemaRegistryBuilder.from_adopted_core(FixtureCore(), ("InterOpsEnvelope",), validate)
-        self.sender = e.Sender(replace(self.settings, load_core=NewCore, historical_codecs=lambda: registry), self.adapter)
+        def schema(kind):
+            value = self.core.schema(kind)
+            if kind == "InterOpsEnvelope":
+                value["$id"] = value["$id"].removesuffix("1.3.0") + "1.3.1"
+            return value
+
+        new_core.schema.side_effect = schema
+        registry = SchemaRegistryBuilder.from_adopted_core(self.core, ("InterOpsEnvelope",), validate)
+        self.sender = e.Sender(replace(self.settings, load_core=lambda: new_core, historical_codecs=lambda: registry), self.adapter)
         self.settings_data["codecs"].append(["interop", "InterOpsEnvelope", "1.3.1"])
         self.write_binding()
         report = self.flush()
@@ -431,6 +497,29 @@ class Delivery(SignedRepos):
         self.assertIn("home_unobserved", dict(failed.delivery.reasons))
         self.assertEqual(self.notice.call_count, 3)
         self.assertTrue(self.notice.call_args.args[0].incident_id.startswith("experience.capture."))
+
+    def test_unexpected_adapter_check_failure_notifies_without_blocking_results(self):
+        self.assertEqual(self.sender.record(ref()).delivery.home_observation, "published")
+        source, = self.fetch(self.home).additions
+        self.verify_hub_result(source)
+        self.adapter.check.side_effect = RuntimeError("private diagnostic")
+        first = self.sender.record(ref("event.pending"))
+        self.assertEqual(first.state, e.CaptureState.CAPTURED)
+        self.assertIn("account_unavailable", dict(first.delivery.reasons))
+        self.assertEqual(dict(first.delivery.reasons).get("admitted"), 1)
+        self.flush()
+        self.notice.assert_not_called()
+        self.flush()
+        self.notice.assert_called_once()
+        alert = self.notice.call_args.args[0]
+        self.assertEqual((alert.code, alert.consecutive_failures), ("account_unavailable", 3))
+        with self.journal() as j:
+            self.assertEqual(next(j.rows("inbox"))[1]["deferrals"], 0)
+        self.adapter.check.side_effect = None
+        self.assertEqual(self.flush().home_observation, "published")
+        with self.journal() as j:
+            self.assertIsNone(j.get("incident", "account"))
+            self.assertEqual(j.count("inbox"), 0)
 
     def test_definite_nff_reparents_exact_bytes_after_durable_update(self):
         real = m._push
@@ -498,6 +587,25 @@ class Delivery(SignedRepos):
         with self.journal() as j:
             self.assertEqual(j.count("inbox"), 0)
         self.assertEqual(self.notice.call_args.args[0].code, "proof_deferrals_exhausted")
+
+    def test_each_confirmed_disclosure_hold_notifies_again_for_a_new_event(self):
+        self.adapter.extract.side_effect = lambda r, **_: account(r.key, '"password=unterminated')
+        self.notice.return_value = False
+        first = self.sender.record(ref())
+        self.assertEqual((first.delivery.state, first.delivery.held), (e.State.HELD, 1))
+        alert = self.notice.call_args.args[0]
+        self.assertEqual(alert.code, "mask_hold")
+        self.notice.return_value = True
+        self.flush()
+        self.assertEqual(self.notice.call_args.args[0], alert)
+        second = self.sender.record(ref("event.next"))
+        self.assertEqual((second.delivery.state, second.delivery.held), (e.State.HELD, 2))
+        next_alert = self.notice.call_args.args[0]
+        self.assertEqual((next_alert.code, next_alert.consecutive_failures), ("mask_hold", 1))
+        self.assertNotEqual(next_alert.incident_id, alert.incident_id)
+        self.flush()
+        self.assertEqual(self.notice.call_count, 3)
+        self.assertEqual(self.fetch(self.home).tip, self.home.genesis)
 
     def test_scanner_findings_and_oversize_are_whole_event_holds(self):
         self.scanner.return_value = False
