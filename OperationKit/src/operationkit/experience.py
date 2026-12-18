@@ -1296,6 +1296,7 @@ class _Pass:
             return
         updates = []
         failure = None
+        fresh = False  # A newly mismatched slot starts a new incident even when the code repeats.
         complete = False
         if (home is not None and not j.meta("home_alert") and
                 (not j.meta("hub_alert") or (fetched is not None and fetched.complete))):
@@ -1333,6 +1334,7 @@ class _Pass:
                     code = jn._kit_code(exc)
                     if row["status"] == "published" and row["reason"] != code:
                         updates.append((key, row | {"reason": code}))
+                        fresh = True
                     failure = code
                     continue
                 except (m.ToolError, OSError):
@@ -1352,7 +1354,7 @@ class _Pass:
             for key, row in updates:
                 j.save_proof(key, row)
             if failure is not None:
-                j.failure("result_integrity", failure, immediate=True)
+                j.failure("result_integrity", failure, immediate=True, occurrence=fresh)
             elif complete:
                 j.delete("incident", "result_integrity")
 
