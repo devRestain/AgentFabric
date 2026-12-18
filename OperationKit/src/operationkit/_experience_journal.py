@@ -453,9 +453,9 @@ class Journal:
             self.save_proof(key, row)
         self.set("active", None)
 
-    def failure(self, condition: str, code: str, *, immediate: bool = False) -> None:
+    def failure(self, condition: str, code: str, *, immediate: bool = False, occurrence: bool = False) -> None:
         old = self.get("incident", condition)
-        if old is None or old["code"] != code:
+        if old is None or old["code"] != code or (occurrence and old["sent"]):
             old = {"id": "experience." + uuid4().hex, "code": code, "count": 0, "sent": False, "immediate": immediate}
         old["count"] += 1
         old["immediate"] |= immediate

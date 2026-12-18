@@ -332,11 +332,11 @@ class SignedRepos(unittest.TestCase):
 
     def shared(self):
         genesis = self.first.genesis
-        home = replace(self.first, repo_id="mailbox.productforge.wsl", ref="refs/heads/mailbox/productforge/wsl",
-                       signers=tuple(replace(s, repo="mailbox.productforge.wsl") for s in self.first.signers if s.instance != "mac"))
-        hub = replace(self.second, repo_id=HUB.repo_id, ref="refs/heads/hub", operation_id=HUB.operation_id,
-                      signers=(replace(self.first.signers[0], repo=HUB.repo_id),
-                               m.Signer(self.fingerprints["hub"], HUB.principal, HUB.instance, HUB.repo_id)))
+        home = replace(self.first, repo_id="shared.productforge.wsl", ref="refs/heads/mailbox/productforge/wsl",
+                       signers=tuple(replace(s, repo="shared.productforge.wsl") for s in self.first.signers if s.instance != "mac"))
+        hub = replace(self.second, repo_id="shared.lemnosisland", ref="refs/heads/hub", operation_id=HUB.operation_id,
+                      signers=(replace(self.first.signers[0], repo="shared.lemnosisland"),
+                               m.Signer(self.fingerprints["hub"], HUB.principal, HUB.instance, "shared.lemnosisland")))
         for ref in (home.ref, hub.ref, "refs/heads/mailbox/productforge/mac"):
             self.remote.require("update-ref", ref, genesis)
         return home, hub
@@ -363,7 +363,7 @@ class GitHistory(SignedRepos):
         self.assertEqual(sent.observation.status, "published")
         self.assertEqual(self.fetch(hub).tip, home.genesis)
         source, = sent.observation.verified.additions
-        slot = "receipts/productforge/wsl/0c152bdb5b010437fd1b297370eb22ffaeea4f563260cdf238c8af461e2c63de.json"
+        slot = "receipts/productforge/wsl/b21c4ba752d9a252edd13c51814b161aac045e46065f48b2014d1da32e723f50.json"
         self.assertEqual(m.result_path("productforge", "wsl", CANDIDATE, source=home), slot)
         self.assertEqual(m.result_path("productforge", "wsl", CANDIDATE), RECEIPT)
         self.assertEqual(m.candidate_path_digest(CANDIDATE, source=home), "sha256:" + slot.split("/")[-1][:-5])
@@ -376,7 +376,13 @@ class GitHistory(SignedRepos):
         args = dict(codecs=shared_codecs, scanner=clean, **CODEC_ARGS)
         matched, = m.read_results(arrived.observation.verified.additions, (source,), source=home, **args)
         self.assertEqual(matched.frame.raw, SHARED[1])
-        refusal, = m.read_results((replace(matched.publication, raw=SHARED[2]),), (source,), source=home, **args)
+        alt = replace(home, repo_id="shared-alt.productforge.wsl",
+                      signers=tuple(replace(s, repo="shared-alt.productforge.wsl") for s in home.signers))
+        body = json.loads(SHARED[0])
+        for_path(body["envelope"], alt.repo_id, CANDIDATE)
+        other = m.Addition(CANDIDATE, replace(source.entry, origin=alt.origin(alt.signers[1])), canonical(body))
+        refused = m.result_path("productforge", "wsl", CANDIDATE, source=alt)
+        refusal, = m.read_results((replace(matched.publication, path=refused, raw=SHARED[2]),), (other,), source=alt, **args)
         self.assertEqual(refusal.frame.payload["code"], "EXPIRED")
         with self.assertRaisesRegex(m.MailboxError, "pinned producer stream"):
             m.read_results(arrived.observation.verified.additions, (source,), source=wrong_id, **args)
