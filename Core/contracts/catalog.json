@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.10.3",
+  "core_release_version": "1.11.0",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -42,7 +42,7 @@
       }
     },
     "interop": {
-      "version": "1.2.2",
+      "version": "1.3.0",
       "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
@@ -472,11 +472,20 @@
       "git-mailbox": {
         "stability": "draft",
         "roles": {
-          "sender": "Publish candidates to the Operation's private mailbox and read the verified hub.",
-          "receiver": "Ingest verified producer mailboxes and publish the private hub; only LemnosIsland writes hub data."
+          "sender": "Publish candidates on the instance's pinned producer stream and read the verified hub stream.",
+          "receiver": "Ingest pinned verified producer streams and publish the hub stream; only LemnosIsland writes hub data."
         },
         "frame": "Read the exact Git blob, not a checkout. Each file is canonical UTF-8 JSON with exactly two keys, envelope (full InterOpsEnvelope) and payload (record); no BOM, trailing newline, duplicate keys or non-finite numbers. payload_size_bytes and envelope payload_digest cover canonical payload bytes.",
-        "authentication": "Select the binding by pinned repo identity and ref, not envelope text. Verify SSH transport and commit signatures locally against an owner-pinned fingerprint registry, never author text, host badges or repo-supplied trust. Commit signatures are SSH signatures only; any other format is unauthorized. Bind the verified fingerprint, principal, Operation, instance and repo to the permitted path. Use active PrincipalBinding identity and allowed_submission_recipients where applicable, plus explicit sender, recipient and action grants. allowed_request_kinds grants no mailbox authority. A retired key authorizes only its pinned last_trusted_commit and ancestors.",
+        "authentication": "Select by pinned physical repository, full ref and logical repo_id, not envelope text. Verify SSH transport and commit signatures locally against the owner-pinned fingerprint registry for the stream, never author text, host badges or repo-supplied trust. Commit signatures are SSH signatures only; any other format is unauthorized. Bind the verified fingerprint, principal, Operation, instance and stream to the permitted ref and path. Use active PrincipalBinding identity and allowed_submission_recipients where applicable, plus explicit sender, recipient and action grants. allowed_request_kinds grants no mailbox authority. A retired key authorizes only its pinned last_trusted_commit and ancestors.",
+        "streams": {
+          "producer_ref": "refs/heads/mailbox/<operation_id>/<instance_id>",
+          "hub_ref": "refs/heads/hub",
+          "identity": "A stream is a pinned physical repository and exact full ref. One repository may host multiple streams. A shared-layout stream is pinned to hub_ref or an exact producer_ref; a default-ref stream is pinned to history.ref. No other ref is valid. The owner assigns one distinct stable opaque repo_id per stream and every party pins the same value. It is nonempty without NUL, CR or LF and is not a URL. If no ref is configured, use history.ref and the existing repo_id unchanged.",
+          "writers": "The owner creates shared-layout refs at the same pinned owner-signed root. Thereafter only the bound sender instance appends on its producer ref and only the bound LemnosIsland writer appends on hub. The producer's lowercase Core Operation and instance IDs in the ref must agree with verified signer and path pins; operation_id is never lemnosisland in producer_ref. No post-genesis owner commits on shared-layout refs; default-ref rules are unchanged.",
+          "selection": "Pin the repository, full ref, writer set and genesis out of band. Verify an independent single-parent fast-forward chain per stream. Ignore all refs outside the pinned set. Scope checkpoints, quarantine, path occupancy, observation and retention to that stream. A missing or unverifiable ref is not evidence of absence.",
+          "hosting": "Use one active ruleset covering the shared repository's registered branch patterns: require signed commits and linear history; prohibit non-fast-forward updates and deletion. Branch creation is owner-only policy. Hosting rules are defense in depth; only local ref, signature and path checks confer authority. Repository access, not path or branch names, defines the read audience.",
+          "envelope_codec": "Shared-layout refs require an explicitly installed and pinned InterOp codec at or after 1.3.0 that supports this layout; enforce the existing exact-version policy without probing. Default-ref layouts retain the existing codec rules."
+        },
         "limits": {
           "max_payload_bytes": 65536,
           "max_frame_bytes": 69632,
@@ -574,33 +583,33 @@
         },
         "history": {
           "ref": "refs/heads/main",
-          "chain": "Pin stable repo identity and verified owner genesis. Walk subsequent commits on one single-parent fast-forward chain; no merges or rewinds.",
-          "data": "Only authorized home instances (LemnosIsland on the hub) add regular non-executable files in authorized data paths. No edits, deletes, renames, symlinks or gitlinks. A data commit adds at least one file. Each data commit has at most max_commit_items additions and max_commit_bytes total exact blob bytes. Frame size is a commit-level (halting) limit; the payload bound is a per-item frame check.",
-          "maintenance": "Only the pinned owner signer may add, edit or delete regular non-executable .github/** files and README.md; no data in the same commit. Never read runtime configuration from them.",
+          "chain": "Pin the stream and verify the owner genesis. Walk that stream's single-parent fast-forward chain; no merges or rewinds. Apply streams.writers for a shared layout.",
+          "data": "Only a writer authorized for the pinned stream adds regular non-executable files in authorized data paths. No edits, deletes, renames, symlinks or gitlinks. A data commit adds at least one file. Each data commit has at most max_commit_items additions and max_commit_bytes total exact blob bytes. Frame size is a commit-level (halting) limit; the payload bound is a per-item frame check.",
+          "maintenance": "Only the pinned owner signer may add, edit or delete regular non-executable .github/** files and README.md; no data in the same commit. Never read runtime configuration from them. On shared-layout refs this exception applies only to the common genesis.",
           "halt": "Unauthorized, structurally invalid or over-limit commits halt at the last trusted checkpoint and raise a local alert, not a signed result. Pass budgets leave valid work pending.",
-          "quarantine": "Only the owner may list full OIDs per repo in quarantined_commits. A listed commit must still be the single-parent child on the chain; its signature, paths, changes and data limits are not enforced and cannot halt. Its additions are never accepted, and every descendant is fully verified. Keep prior trusted blob references and occupied paths. Not a signer grant, rewind or merge bypass."
+          "quarantine": "Only the owner may list full OIDs per pinned stream in quarantined_commits. A listed commit must still be the single-parent child on the chain; its signature, paths, changes and data limits are not enforced and cannot halt. Its additions are never accepted, and every descendant is fully verified. Keep prior trusted blob references and occupied paths. Not a signer grant, rewind or merge bypass."
         },
         "expiry": "Set issued_at when selecting a candidate for publication, not while queued. On first admission expire at now >= issued_at + ttl_seconds; refuse candidate clocks ahead by more than max_future_clock_skew_seconds instead of the global skew. Hub frames are historical publications, not expiring requests.",
-        "observation": "Observe the verified pinned remote before any repeat push. Reachable exact commit or matching authorized paths and bytes prove publication, not admission. Unobserved is not absent. Only verified absence permits a repeat attempt of the same immutable intent; no direct-lane query, lease or retry rules.",
-        "idempotency": "Publication identity is (repo_id, path) with SHA-256 of exact blob bytes. After authentication and route checks but before codec or age reinterpretation, same path and bytes replay the stored outcome; different bytes are conflict and a history violation.",
+        "observation": "Observe the verified tip of the exact pinned remote ref before any repeat push. Reachable exact commit or matching authorized paths and bytes prove publication, not admission. Unobserved is not absent. Only verified absence permits a repeat attempt of the same immutable intent; no direct-lane query, lease or retry rules.",
+        "idempotency": "Publication identity is (logical stream repo_id, path) with SHA-256 of exact blob bytes. After authentication and route checks but before codec or age reinterpretation, same path and bytes replay the stored outcome; different bytes are conflict and a history violation.",
         "retention": {
           "overrides": [
             "/retention_policy/unprocessed_request_lifetime_seconds",
             "/retention_policy/deduplication_seconds"
           ],
-          "rule": "Retain history and minimum identity, digest and result indexes for the stream lifetime. Keep admitted bytes or an exact durable archive link, and unresolved publications until a correlated final result. TTL neither erases blobs nor proves non-delivery. No in-place erasure or compaction; a new repo epoch needs an owner plan preserving audit and dedup continuity."
+          "rule": "Retain history and minimum identity, digest and result indexes for the stream lifetime. Keep admitted bytes or an exact durable archive link, and unresolved publications until a correlated final result. TTL neither erases blobs nor proves non-delivery. No in-place erasure or compaction; a new stream or repository epoch needs an owner plan preserving audit and dedup continuity."
         },
         "id_derivation": {
-          "notation": "J(x) is canonical JSON, D(b) is sha256: plus lowercase SHA-256 hex, and T(b) its first 32 hex digits without the prefix. L(repo,path) is UTF-8 of repo_id + LF + repo_relative_path, with a stable owner-pinned newline-free repo_id, not a URL. Use exact bytes without normalization.",
+          "notation": "J(x) is canonical JSON, D(b) is sha256: plus lowercase SHA-256 hex, and T(b) its first 32 hex digits without the prefix. L(repo,path) is UTF-8 of the pinned logical stream repo_id + LF + exact repo-relative path. Use exact bytes without normalization. Legacy default-ref L bytes are unchanged.",
           "candidate_id": "candidate. + T(J([owner_operation_id, source_instance_id, source_event_id, source_revision])) using immutable producer provenance",
           "candidate_key": "submission. + candidate_id; copy to the envelope and retain on remediation",
           "candidate_fingerprint": "D(J(candidate without candidate_id, idempotency_key and candidate_fingerprint)), including inline content",
-          "message_id": "msg. + T(L(writing repo,path))",
-          "request_id": "req. + T(L(writing repo,path))",
-          "hub_key": "publication. + T(L(writing repo,path))",
-          "result_id": "result. + T(L(source repo,candidate path))",
-          "receipt_id": "receipt. + T(L(source repo,candidate path))",
-          "candidate_path_digest": "D(UTF-8(candidate path)); its full unprefixed hex is hex-path-digest in the hub path",
+          "message_id": "msg. + T(L(writing stream repo_id,path))",
+          "request_id": "req. + T(L(writing stream repo_id,path))",
+          "hub_key": "publication. + T(L(writing stream repo_id,path))",
+          "result_id": "result. + T(L(source stream repo_id,candidate path))",
+          "receipt_id": "receipt. + T(L(source stream repo_id,candidate path))",
+          "candidate_path_digest": "For a default-ref source, D(UTF-8(candidate path)). For a shared-layout source, D(L(source stream repo_id,candidate path)). Its full unprefixed hex is hex-path-digest in the hub path. Select by the pinned source binding, never by result text or trying both.",
           "submission_digest": "D(exact source frame bytes)",
           "payload_reference_id": {
             "experience.candidate": "candidate_id",

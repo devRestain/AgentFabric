@@ -1,6 +1,6 @@
 # OperationKit
 
-`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 3.12+ 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 사용하며, 어떤 Operation이나 `Core/` 코드도 import하지 않습니다. 런타임과 테스트는 표준 라이브러리만 사용합니다. 유일한 예외인 `operationkit.graphrun`과 `tests/graphrun/`은 사용 Operation이 고정한 `temporalio`, `temporalio-langgraph`, `langgraph` 환경에서 실행합니다. 라이브러리에 별도 의존성이나 extra, 데몬, 상태 저장소, 잠금 파일, 컨테이너 이미지를 추가하지 않습니다.
+`OperationKit`은 AgentFabric 모노레포(`OperationKit/`)의 공용 Python 3.12+ 라이브러리입니다. 각 Operation(`../../OperationKit` 경로 의존성)과 `Sites/`가 선택적으로 사용하며, 어떤 Operation이나 `Core/` 코드도 import하지 않습니다. 런타임과 테스트는 표준 라이브러리만 사용합니다. 유일한 예외인 `operationkit.graphrun`과 `tests/graphrun/`은 사용 Operation이 고정한 `temporalio`, `temporalio-langgraph`, `langgraph` 환경에서 실행합니다. 라이브러리는 별도 의존성, extra, 데몬, 자체 상태 저장소, 컨테이너 이미지를 두지 않습니다. Experience 송신 저널과 Git 저장소는 호출자가 명시한 비공개 Operation 디렉터리에만 둡니다.
 
 ## 내용과 책임
 
@@ -18,6 +18,7 @@
 | `sites` | 생성된 `export-manifest.json`에 명시된 파일만 GET/HEAD 제공 | 디렉터리 목록, 소스 원본 전체 공개, State·자격 증명 제공 |
 | `interops` | 크기 제한·HMAC 프레이밍, 단일 Unix socket 교환, 명시적 발신자 grant 검사 | 재시도, 영수증 저장, Experience 구현 |
 | [`mailbox`](docs/MAILBOX.md) | Experience용 Git 프레임, 서명 이력 검증, 비밀 검사, 발행 관찰과 결과 대조 | 자격 증명 저장, 스케줄링, 수락·채택 결정 |
+| [`experience`](docs/MAILBOX.md) | 이벤트를 로컬에 기록하고 호출 시에만 발행·재시도·결과 대조, 공개 전 마스킹·비밀 검사 | 이벤트 탐색, 스케줄링, 수신·채택 결정, 알림 전송 소유권 |
 | `notify` | 순수 알림 텍스트 렌더링(≤2000자, 절단 표시), Host `notify.py`(`send`·`thread`) 인자 구성, 종료 코드·영수증 분류 | subprocess 실행, 네트워크 호출, 토큰·상태 저장, 재시도 |
 | `wiki` | 범용 Operation 위키 렌더링과 `SpecificationExtension`·`diagrams` 주입 경계 | 도메인 명세나 위키 원본, Operation 전용 다이어그램의 소유권 |
 | `wiki_svg` | `SvgCanvas` 및 정적 `wiki.css` 클래스 기반 범용 SVG 레이아웃 기본 요소 | 특정 Operation의 시스템·기능·워크플로 다이어그램 |

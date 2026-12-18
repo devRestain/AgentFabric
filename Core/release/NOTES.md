@@ -1,5 +1,15 @@
 # Core release notes
 
+## Core 1.11.0 — `interop` 1.3.0
+
+One Git mailbox repository can now host independent producer and hub refs
+from a common owner-signed root. Each stream pins its exact ref and logical
+`repo_id`; shared-layout result slots hash that ID with the source path,
+not the path alone. The shared layout requires an explicitly pinned codec
+that supports it. Default-ref mailboxes keep their existing IDs, slots and
+codec rules. Record shapes, direct bindings and their effective-request
+digest projection, adoption ranges, and the `experience` profile are unchanged.
+
 ## Core 1.10.3 — `interop` 1.2.2
 
 The `interop` patch states that a quarantined mailbox commit's signature,
