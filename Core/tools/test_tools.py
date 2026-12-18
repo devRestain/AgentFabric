@@ -62,16 +62,34 @@ MAILBOX_GOLDENS = (
 )
 
 
-def golden_blobs():
-    return (CORE / "tools/fixtures/git-mailbox-1.2.jsonl").read_bytes().splitlines()
+SHARED_SOURCE = "shared.productforge.wsl"
+# An independently pinned stream (a different repository or epoch) with the same candidate path.
+OTHER_SHARED_SOURCE = "shared-alt.productforge.wsl"
+SHARED_HUB = "shared.lemnosisland"
+SHARED_MAILBOX_GOLDENS = (
+    ("ExperienceCandidate", SHARED_SOURCE, MAILBOX_GOLDENS[0][2]),
+    ("ExperienceMailboxResult", SHARED_HUB,
+     "receipts/productforge/wsl/b21c4ba752d9a252edd13c51814b161aac045e46065f48b2014d1da32e723f50.json"),
+    ("ExperienceMailboxResult", SHARED_HUB,
+     "receipts/productforge/wsl/b4ff8c017931a6468baadfd5c04ccd19a2609ffbe08a1782526c7ded80442fa2.json"),
+    ("CapabilityRelease", SHARED_HUB, MAILBOX_GOLDENS[2][2]),
+)
+
+
+def golden_blobs(version="1.2"):
+    return (CORE / f"tools/fixtures/git-mailbox-{version}.jsonl").read_bytes().splitlines()
 
 
 def sha256_bytes(raw):
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
+def stream_path_digest(repo, path):
+    return sha256_bytes(repo.encode("utf-8") + b"\n" + path.encode("utf-8"))
+
+
 def path_suffix(repo, path):
-    return sha256_bytes(f"{repo}\n{path}".encode("utf-8"))[7:39]
+    return stream_path_digest(repo, path)[7:39]
 
 
 def mailbox_tuples(binding, envelope, producer):
@@ -331,6 +349,16 @@ class ValidatorTest(unittest.TestCase):
                          "sha256:be3747fd1af582461c049ab915d1ffa6eb33d151579d9ca125681e739dde3fe1")
 
     def test_git_mailbox_golden_frames(self):
+        self.check_mailbox_golden_frames(MAILBOX_GOLDENS, golden_blobs(), "1.2.0", "1.2.0")
+
+    def test_git_mailbox_shared_golden_frames(self):
+        binding = load_catalog()["interop_policy"]["bindings"]["git-mailbox"]
+        self.assertEqual(binding["history"]["ref"], "refs/heads/main")
+        self.assertEqual(binding["streams"]["producer_ref"], "refs/heads/mailbox/<operation_id>/<instance_id>")
+        self.assertEqual(binding["streams"]["hub_ref"], "refs/heads/hub")
+        self.check_mailbox_golden_frames(SHARED_MAILBOX_GOLDENS, golden_blobs("1.3"), "1.3.0", "1.2.1")
+
+    def check_mailbox_golden_frames(self, goldens, blobs, interop_version, experience_version):
         catalog = load_catalog()
         binding = catalog["interop_policy"]["bindings"]["git-mailbox"]
         limits = binding["limits"]
@@ -338,8 +366,8 @@ class ValidatorTest(unittest.TestCase):
                                       max_ttl_seconds=2592000, max_future_clock_skew_seconds=300,
                                       max_commit_items=64, max_commit_bytes=4456448))
         common = binding["tuple_requirements"]
-        for (record, repo, path), raw in zip(MAILBOX_GOLDENS, golden_blobs(), strict=True):
-            with self.subTest(record=record):
+        for (record, repo, path), raw in zip(goldens, blobs, strict=True):
+            with self.subTest(record=record, path=path):
                 frame = json.loads(raw)
                 self.assertEqual(set(frame), {"envelope", "payload"})
                 self.assertEqual(raw, canonical(frame))
@@ -347,9 +375,11 @@ class ValidatorTest(unittest.TestCase):
                 envelope_schema = self.schema("InterOpsEnvelope")
                 self.assertEqual(validate(envelope_schema, envelope), [])
                 self.assertEqual(validate(self.schema(record), payload), [])
-                self.assertEqual(envelope["schema_version"], envelope["contract_version"])
-                self.assertEqual(envelope["payload_schema_version"], payload["schema_version"])
-                self.assertEqual(envelope["payload_digest"], digest(payload))
+                self.assertEqual(envelope["contract_version"], interop_version)
+                self.assertEqual(envelope["schema_version"], interop_version)
+                self.assertEqual(envelope["payload_schema_version"], experience_version)
+                self.assertEqual(payload["schema_version"], experience_version)
+                self.assertEqual(envelope["payload_digest"], sha256_bytes(canonical(payload)))
                 self.assertEqual(envelope["payload_size_bytes"], len(canonical(payload)))
                 self.assertLessEqual(len(raw), limits["max_frame_bytes"])
                 self.assertLessEqual(envelope["payload_size_bytes"], limits["max_payload_bytes"])
@@ -423,6 +453,79 @@ class ValidatorTest(unittest.TestCase):
         self.assertEqual(release["payload_digest"], sha256_bytes(release["release_content"].encode("utf-8")))
         self.assertEqual(release["capability_digest"], digest({k: v for k, v in release.items() if k != "capability_digest"}))
 
+    def test_git_mailbox_shared_golden_correlation(self):
+        raw_candidate, raw_admitted, raw_rejected, raw_release = golden_blobs("1.3")
+        submission, admitted, rejected, publication = map(json.loads, (raw_candidate, raw_admitted, raw_rejected, raw_release))
+        candidate = submission["payload"]
+        envelope = submission["envelope"]
+        _, repo, path = SHARED_MAILBOX_GOLDENS[0]
+        provenance = [candidate[field] for field in (
+            "owner_operation_id", "source_instance_id", "source_event_id", "source_revision")]
+        candidate_id = "candidate." + digest(provenance)[7:39]
+        self.assertEqual(candidate["candidate_id"], candidate_id)
+        self.assertEqual(candidate["candidate_id"], json.loads(golden_blobs()[0])["payload"]["candidate_id"])
+        self.assertEqual(candidate["idempotency_key"], "submission." + candidate_id)
+        self.assertEqual(candidate["idempotency_key"], envelope["idempotency_key"])
+        self.assertEqual(candidate["classification"], envelope["classification"])
+        self.assertEqual(candidate["candidate_fingerprint"], digest({k: v for k, v in candidate.items()
+                         if k not in {"candidate_id", "idempotency_key", "candidate_fingerprint"}}))
+        self.assertEqual(path, f"instances/{candidate['source_instance_id']}/candidates/{candidate['occurred_at'][:4]}/"
+                         f"{candidate['occurred_at'][5:7]}/{candidate['candidate_id']}/r{envelope['revision']}.json")
+
+        # A second pin for the same path uses the same candidate bytes and identity,
+        # but different transfer and result IDs. Correlate the rejection to that blob.
+        other_suffix = path_suffix(OTHER_SHARED_SOURCE, path)
+        other_envelope = envelope | {"message_id": "msg." + other_suffix, "request_id": "req." + other_suffix}
+        for field in ("message_id", "request_id"):
+            self.assertNotEqual(envelope[field], other_envelope[field])
+        other_blob = canonical({"envelope": other_envelope, "payload": candidate})
+        result, refusal = admitted["payload"], rejected["payload"]
+        self.assertNotEqual(result["result_id"], refusal["result_id"])
+
+        def matches_slot(payload, slot, source_repo):
+            expected = stream_path_digest(source_repo, path)
+            return (payload["candidate_path_digest"] == expected
+                    and slot == f"receipts/{candidate['owner_operation_id']}/{candidate['source_instance_id']}/"
+                                f"{expected[7:]}.json")
+
+        admitted_slot, rejected_slot = (golden[2] for golden in SHARED_MAILBOX_GOLDENS[1:3])
+        for payload, slot, source_repo, blob in ((result, admitted_slot, repo, raw_candidate),
+                                                 (refusal, rejected_slot, OTHER_SHARED_SOURCE, other_blob)):
+            with self.subTest(slot=slot):
+                self.assertTrue(matches_slot(payload, slot, source_repo))
+                self.assertEqual(payload["result_id"], "result." + path_suffix(source_repo, path))
+                self.assertEqual(payload["submission_digest"], sha256_bytes(blob))
+                self.assertEqual(payload["producer_operation_id"], candidate["owner_operation_id"])
+                self.assertEqual(payload["source_instance_id"], candidate["source_instance_id"])
+        self.assertNotEqual(admitted_slot, rejected_slot)
+        self.assertFalse(matches_slot(result, admitted_slot, OTHER_SHARED_SOURCE))
+        self.assertFalse(matches_slot(result, rejected_slot, repo))
+        legacy_slot = MAILBOX_GOLDENS[1][2]
+        legacy_result = result | {"candidate_path_digest": sha256_bytes(path.encode("utf-8"))}
+        self.assertEqual(validate(self.schema("ExperienceMailboxResult"), legacy_result), [])
+        self.assertFalse(matches_slot(legacy_result, legacy_slot, repo))
+
+        self.assertEqual(result["disposition"], "admitted")
+        receipt = result["receipt"]
+        self.assertEqual(validate(self.schema("ExperienceDeliveryReceipt"), receipt), [])
+        self.assertEqual(receipt["schema_version"], "1.2.1")
+        self.assertEqual(receipt["admission_level"], "owner_durable")
+        self.assertEqual(receipt["receipt_id"], "receipt." + path_suffix(repo, path))
+        self.assertNotEqual(receipt["receipt_id"], "receipt." + other_suffix)
+        self.assertEqual(receipt["payload_digest"], envelope["payload_digest"])
+        for field in ("candidate_id", "idempotency_key", "source_revision", "owner_operation_id"):
+            self.assertEqual(receipt[field], candidate[field])
+        self.assertEqual(receipt["recipient_operation_id"], envelope["recipient_operation_id"])
+        self.assertEqual(refusal["disposition"], "rejected")
+        self.assertEqual(refusal["code"], "EXPIRED")
+        self.assertNotIn("receipt", refusal)
+
+        release = publication["payload"]
+        self.assertEqual(release["source_candidate_id"], candidate["candidate_id"])
+        self.assertEqual(release["target_operation_id"], publication["envelope"]["recipient_operation_id"])
+        self.assertEqual(release["payload_digest"], sha256_bytes(release["release_content"].encode("utf-8")))
+        self.assertEqual(release["capability_digest"], digest({k: v for k, v in release.items() if k != "capability_digest"}))
+
     def test_git_mailbox_keeps_direct_routes_and_bounds(self):
         catalog = load_catalog()
         policy = catalog["interop_policy"]
@@ -453,7 +556,7 @@ class ValidatorTest(unittest.TestCase):
             above = legacy | {field: cap + 1}
             self.assertEqual(validate(schema, above), [])
             self.assertFalse(allows_direct(above))
-        for raw in golden_blobs()[1:]:
+        for raw in (*golden_blobs()[1:], *golden_blobs("1.3")[1:]):
             publication = json.loads(raw)["envelope"] | {"ttl_seconds": bounds["ttl_seconds"]}
             self.assertEqual(validate(schema, publication), [])
             self.assertFalse(allows_direct(publication))
