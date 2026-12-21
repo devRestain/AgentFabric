@@ -66,7 +66,7 @@ def spec_digest(project_dir: Path) -> str:
     return _digest(_files(project_dir / "spec"))
 
 
-def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -> bool:
+def _check_specs(files: list[tuple[str, bytes]], failures: list[str], *, allow_empty: bool = False) -> bool:
     """Check requirement grammar, returning whether any REQ or AC lacks coverage."""
     requirements: dict[str, list[str]] = {}
     criteria: dict[str, bool] = {}
@@ -136,7 +136,7 @@ def _check_specs(files: list[tuple[str, bytes]], failures: list[str]) -> bool:
                 criterion = None
         if fence is not None:
             failures.append(f"spec/{name}: unclosed code fence")
-    if not requirements:
+    if not requirements and not allow_empty:
         failures.append("spec/: no requirements found")
     ac_gap = False
     for requirement, children in requirements.items():
@@ -167,7 +167,7 @@ def _text_scalar(value: str) -> str:
     return value
 
 
-def _check_question(name: str, content: bytes, failures: list[str]) -> None:
+def _check_question(name: str, content: bytes, failures: list[str], *, unrelated: set[str] = frozenset()) -> None:
     location = f"questions/{name}"
     try:
         if not re.fullmatch(rf"Q-{_ID}\.md", name):
@@ -213,7 +213,8 @@ def _check_question(name: str, content: bytes, failures: list[str]) -> None:
     except (ValueError, UnicodeDecodeError) as error:
         failures.append(f"{location}: {error}")
         return
-    if fields["blocking"] == "true" and fields["status"] == "open":
+    if (fields["blocking"] == "true" and fields["status"] == "open"
+            and _text_scalar(fields["requirement"]) not in unrelated):
         failures.append(f"{location}: open blocking question ({fields['requirement']})")
 
 
@@ -222,7 +223,8 @@ def feature_criterion_id(feature: str) -> str:
 
 
 def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
-             open_high_issues: int, outline_approved: bool, include_criteria: bool = False) -> dict:
+             open_high_issues: int, outline_approved: bool, include_criteria: bool = False,
+             required_feature_passes: list[str] | None = None, reached_features: list[str] | None = None) -> dict:
     """Check the five readiness conditions; optionally return their failure evidence by criterion.
 
     Missing/malformed inputs fail closed. Requirement, structure and digest
@@ -240,6 +242,8 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     structure_failures: list[str] = []
     digest = ""
     features: list[str] | None = None
+    stub_features: set[str] = set()
+    unrelated: set[str] = set()
     if project_dir.is_symlink():
         message = f"{project_dir.name}: project directory must not be a symbolic link"
         structure_failures.append(message)
@@ -254,30 +258,52 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             verify_failures.append(message)
         else:
             digest = _digest(files)
-            _check_specs(files, verify_failures)
             structure_failures.extend(specs._outline_failures(files))
+            stubs = set()
             try:
                 contents = dict(files)
                 layout = specs.spec_layout_from_names(contents)
                 index = specs.parse_feature_map_text(
                     contents[specs.feature_map_path(layout)].decode("utf-8"), layout)
                 features = [feature["id"] for feature in index["features"]]
+                stubs = specs.pointer_only_requirements(files)
+                stub_features = {fid for fid in features if specs.feature_requirements_path(layout, fid) in stubs}
+                if reached_features is not None:
+                    # Pass membership alone cannot classify verify-only preservation questions.
+                    if (not isinstance(reached_features, list) or not isinstance(required_feature_passes, list)
+                            or any(not isinstance(fid, str) for fid in reached_features + required_feature_passes)
+                            or len(set(reached_features)) != len(reached_features)
+                            or not set(required_feature_passes) <= set(reached_features)):
+                        project_failures.append("invalid admitted question reach")
+                    elif not structure_failures:
+                        for fid in set(features) - set(reached_features):
+                            text = contents[specs.feature_requirements_path(layout, fid)].decode("utf-8")
+                            unrelated.update(match[1] for _, line in specs._markdown(text.splitlines())[0]
+                                             if (match := _REQ.fullmatch(line)))
             except (KeyError, ValueError):
                 pass  # already reported by the structure checks
+            _check_specs(files, verify_failures, allow_empty=bool(stubs) and stub_features == set(features or ()))
         questions = project_dir / "questions"
         if questions.exists() or questions.is_symlink():
             try:
                 for name, content in _files(questions):
-                    _check_question(name, content, questions_failures)
+                    _check_question(name, content, questions_failures, unrelated=unrelated)
             except (OSError, ValueError) as error:
                 questions_failures.append(f"questions/: {error}")
     if features is None:
         project_failures.append("feature results cannot be matched without a valid feature map")
     elif not isinstance(feature_results, dict):
         project_failures.append("feature results are missing or invalid")
+    elif required_feature_passes is not None and (
+         not isinstance(required_feature_passes, list)
+         or any(not isinstance(fid, str) or fid not in features or fid in stub_features
+                for fid in required_feature_passes)
+         or len(set(required_feature_passes)) != len(required_feature_passes)):
+        project_failures.append("required_feature_passes must name distinct mapped features with real criteria")
     else:
-        for feature in features:
-            verdict = feature_results.get(feature, "no result")
+        required = features if required_feature_passes is None else required_feature_passes
+        for feature in required:
+            verdict = "pointer only" if feature in stub_features else feature_results.get(feature, "no result")
             feature_failures[feature_criterion_id(feature)] = [] if verdict == "pass" else [
                 f"feature {feature}: not passed ({verdict})",
             ]

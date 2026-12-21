@@ -8,10 +8,11 @@ import re
 import subprocess
 from typing import TypedDict
 
+from productforge import specs
 from productforge.config import validate_project_id
 from productforge.specs import (
     _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
-    feature_requirements_path, parse_feature_map_text, spec_layout_from_names,
+    feature_requirements_path, spec_layout_from_names,
 )
 
 _ID = r"[1-9][0-9]*"
@@ -40,6 +41,60 @@ def _verification(value: str) -> tuple[str | None, str]:
     return None, value
 
 
+def authority_map(files: list[tuple[str, bytes]]) -> dict | None:
+    """Return the opted-in layered map, without tightening legacy map readers."""
+    content = dict(files).get("map.md")
+    if content is None or "목표 권위".encode() not in content:
+        return None
+    text = content.decode("utf-8")
+    if not any(re.match(r"\s*\|\s*기능\s*\|", line) and "목표 권위" in [cell.strip() for cell in line.split("|")]
+               for _, line in _markdown(text.splitlines())[0]):
+        return None
+    return specs.parse_feature_map_text(text, "layered")
+
+
+def pointer_stub(text: str) -> bool:
+    """A stub points back to its feature index, where the target locator lives."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    return (len(lines) == 2 and re.fullmatch(r"# \S.*", lines[0]) is not None
+            and re.fullmatch(r"\[[^\[\]]+\]\(index\.md\)", lines[1]) is not None)
+
+
+class _MarkdownTree:
+    """Project-tree reader over the ordinary Markdown blobs already loaded at a pin."""
+
+    def __init__(self, contents: dict[str, bytes]):
+        self.files = {f"spec/{path}": data for path, data in contents.items()}
+
+    def blob(self, path: str) -> bytes:
+        if path not in self.files:
+            raise ValueError(f"{path}: missing ordinary Markdown blob")
+        return self.files[path]
+
+
+def acceptance_sources(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+    """For an opted-in map, only mapped requirements can define acceptance."""
+    index = authority_map(files)
+    if index is None:
+        return files
+    contents = dict(files)
+    sources = []
+    for row in index["features"]:
+        name = feature_requirements_path("layered", row["id"])
+        content = contents.get(name)
+        if content is None:
+            raise ValueError(f"spec/{name}: missing ordinary requirements file")
+        if pointer_stub(content.decode("utf-8")):
+            authority = specs.feature_authority(_MarkdownTree(contents), row["id"])
+            if not authority or authority["authority"] != "target" or not authority.get("locator"):
+                raise ValueError(f"spec/{name}: pointer requires a validated target locator")
+            continue
+        if not any(_REQ.fullmatch(line) for _, line in _markdown(content.decode("utf-8").splitlines())[0]):
+            raise ValueError(f"spec/{name}: expected requirements or a validated target pointer")
+        sources.append((name, content))
+    return sources
+
+
 def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     """Parse gate.py's Markdown grammar, rejecting ambiguous/incomplete records.
 
@@ -49,7 +104,8 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
     criteria: dict[str, Criterion] = {}
     requirements: dict[str, list[str]] = {}
     problems: list[str] = []
-    for name, content in files:
+    sources = acceptance_sources(files)
+    for name, content in sources:
         if not name.endswith(".md"):
             continue
         try:
@@ -117,7 +173,7 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
                 criterion = None
         if fence is not None:
             problems.append(f"spec/{name}: unclosed code fence")
-    if not requirements:
+    if not requirements and (sources or authority_map(files) is None):
         problems.append("spec/: no requirements found")
     for requirement, children in requirements.items():
         if not children:
@@ -269,7 +325,7 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
     features: dict[str, str] = {}  # layered requirements path -> feature id
     layered = spec_layout_from_names(contents) == "layered"
     if layered:
-        feature_map = parse_feature_map_text(contents["map.md"].decode("utf-8"), "layered")
+        feature_map = specs.parse_feature_map_text(contents["map.md"].decode("utf-8"), "layered")
         features = {feature_requirements_path("layered", item["id"]): item["id"]
                     for item in feature_map["features"]}
     sources: dict[str, str] = {}
@@ -330,7 +386,7 @@ def load_spec_files(specs_repo: Path, sha: str, project: str) -> list[tuple[str,
         raise ValueError("sha: expected a full 40-hex commit SHA")
 
     def git(*args: str) -> bytes:
-        result = subprocess.run(["git", "-C", str(specs_repo), *args],
+        result = subprocess.run(["git", "--no-replace-objects", "-C", str(specs_repo), *args],
                                 stdin=subprocess.DEVNULL, capture_output=True, check=False)
         if result.returncode:
             raise ValueError("Cannot read Specs commit: " + result.stderr.decode("utf-8", errors="replace").strip())

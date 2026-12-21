@@ -265,22 +265,32 @@ def compute_scoped_cycle_plan(*, all_features: Sequence[str], verify_map: Mappin
                               edit_features: set[str], edit_issues_by_feature: Mapping[str, Sequence[str]],
                               ac_gap_features: Sequence[str], carried_findings: Sequence[dict],
                               changed_features: Iterable[str], answered_map: Mapping[str, Sequence[str]],
-                              valid_passed: Iterable[str]) -> dict:
-    """Compute bounded Detail/verify scopes and record out-of-scope gaps without launching unrelated features."""
+                              valid_passed: Iterable[str], reached_features: Iterable[str] | None = None) -> dict:
+    """Compute scopes and gaps; a slice alone limits gap accounting to its approved reach."""
     verify_scope = [fid for fid in all_features if fid in verify_map]
     verify_set = set(verify_scope)
     detail_scope = [fid for fid in all_features if fid in edit_features]
-    detail_reasons = {fid: [str(issue) for issue in edit_issues_by_feature[fid]] for fid in detail_scope}
+    detail_reasons = {fid: [str(issue) for issue in (edit_issues_by_feature[fid] if reached_features is None
+                                                   else edit_issues_by_feature.get(fid, ()))] for fid in detail_scope}
+    reached = None if reached_features is None else set(reached_features)
+    if reached is not None and (edit_features | verify_set) - reached:
+        raise ValueError("slice Cycle reach must contain all admitted edits and reviews")
+    relevant = set(all_features) if reached is None else reached
     valid_set = set(valid_passed)
     changed_set = set(changed_features)
     carried_feature_set = {str(item.get("feature") or "") for item in carried_findings if item.get("feature")}
     scope_gaps = {
-        "ac_gaps": [fid for fid in ac_gap_features if fid not in edit_features],
-        "carried_findings": [fid for fid in all_features if fid in carried_feature_set and fid not in verify_set],
-        "answered": [fid for fid in all_features if fid in answered_map and fid not in edit_features],
-        "changed_features": [fid for fid in all_features if fid in changed_set and fid not in verify_set],
-        "unpassed_features": [fid for fid in all_features if fid not in verify_set and fid not in valid_set],
+        "ac_gaps": [fid for fid in ac_gap_features if (reached is None or fid in relevant) and fid not in edit_features],
+        "carried_findings": [fid for fid in all_features if fid in relevant & carried_feature_set and fid not in verify_set],
+        "answered": [fid for fid in all_features if fid in relevant and fid in answered_map and fid not in edit_features],
+        "changed_features": [fid for fid in all_features if fid in relevant & changed_set and fid not in verify_set],
+        # A preservation-only feature is not a pass obligation; the selected
+        # reviews themselves are enforced by the scoped readiness gate.
+        "unpassed_features": [fid for fid in all_features if fid not in verify_set and fid not in valid_set]
+        if reached is None else [],
     }
+    if reached is not None and any(not finding.get("feature") for finding in carried_findings):
+        scope_gaps["carried_findings"].append("")  # unclassified findings cannot be ruled out
     return {
         "detail_scope": detail_scope,
         "detail_reasons": detail_reasons,

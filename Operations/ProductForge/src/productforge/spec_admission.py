@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from operationkit import core
-from productforge import gate, spec_boundary, spec_scope, specs
+from productforge import gate, slice_plan, spec_boundary, spec_scope, specs
 from productforge.models import OPERATION_ID
 from productforge.source_pin import REGULAR_FILE_MODES, _git
 
@@ -104,22 +104,26 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
     expected = {"round", "directions", "layout_migration"} if outline else {
         "cycle", "outline_approval", "adjustments", "features", "review_budget", "issue_cap", "max_parallel",
     }
-    if not isinstance(data, dict) or data.keys() - (expected | {"mode", "scope"}):
+    if not isinstance(data, dict) or data.keys() - (expected | {"mode", "scope", "scope_ref"}):
         raise ValueError(f"constraints contain fields not allowed by {method_id}")
     mode = data.get("mode")
     if mode not in (("full", "scoped") if outline else ("full", "scoped", "micro")):
         raise ValueError(f"constraints.mode is not valid for {method_id}")
     _positive(data, "round" if outline else "cycle")
+    has_ref = "scope_ref" in data
+    if has_ref and (mode == "full" or "scope" in data or "features" in data
+                    or not isinstance(data["scope_ref"], str) or not _D_ID.fullmatch(data["scope_ref"])):
+        raise ValueError("scope_ref requires a scoped mode and a D ID, without inline scope or features")
     scope = {} if data.get("scope", {}) == {} else spec_boundary.validate_scope(data["scope"])
     if scope and (mode == "full" or scope["base_commit"] != pin):
         raise ValueError("scope requires a scoped mode and scope.base_commit equal to the Specs pin")
-    if mode == "micro" and scope.get("mode") != "micro":
+    if mode == "micro" and not has_ref and scope.get("mode") != "micro":
         raise ValueError("micro mode requires a micro scope")
     if outline:
         migration = data.get("layout_migration", "")
         if migration not in ("", "layered") or (migration and mode != "full"):
             raise ValueError("layout_migration must be 'layered' for a full Outline or absent")
-        if mode == "scoped" and not scope:
+        if mode == "scoped" and not (scope or has_ref):
             raise ValueError("scoped Outline requires scope")
         _ids(data, "directions", _D_ID)
     else:
@@ -127,7 +131,7 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
         _ids(data, "adjustments", _D_ID)
         if scope and features:
             raise ValueError("Cycle accepts scope or features, not both")
-        if mode != "full" and not (scope or features):
+        if mode != "full" and not (scope or features or has_ref):
             raise ValueError("scoped Cycle requires scope or features")
         for key in ("review_budget", "issue_cap"):
             if key in data:
@@ -138,6 +142,7 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
 class _ProjectTree:
     def __init__(self, repo: Path, project: str, pin: str):
         self.repo = repo
+        self.project = project
         prefix = f"{project}/"
         self.files = {}
         for entry in _git(repo, "--no-replace-objects", "ls-tree", "-rz", pin, "--", project, check=True).stdout.split(b"\0"):
@@ -167,21 +172,56 @@ class _ProjectTree:
             yield int(match[1]), name, self.blob(path)
 
 
+def project_directions(tree: _ProjectTree) -> list[dict]:
+    return [specs._parse_direction(name, number, specs._decode(name, blob))
+            for number, name, blob in sorted(tree.records("directions", "D"))]
+
+
+def project_spec_files(tree: _ProjectTree) -> list[tuple[str, bytes]]:
+    return [(path.removeprefix("spec/"), tree.blob(path)) for path in sorted(tree.files) if path.startswith("spec/")]
+
+
 def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str, pin: str,
-                            *, graph_node_limit: int, criteria_limit: int, parallel_limit: int) -> tuple[dict, list[str], int]:
+                            *, graph_node_limit: int, criteria_limit: int, parallel_limit: int,
+                            slice_cap: int | None = None) -> tuple[dict, list[str], int]:
     """Return validated inputs, reserved feature IDs and the consumed cycle budget at the pin."""
     inputs = _inputs(method_id, data, pin)
     tree = _ProjectTree(repo, project, pin)
-    directions = [specs._parse_direction(name, number, specs._decode(name, blob))
-                  for number, name, blob in sorted(tree.records("directions", "D"))]
+    directions = project_directions(tree)
     cycle = method_id == "spec_cycle"
+    plan = None
+    if "scope_ref" in inputs:
+        row = slice_plan.select_plan(directions, inputs["scope_ref"], stage="cycle" if cycle else "outline")
+        plan = row["slice_plan"]
+        slice_plan.check_cap(plan, slice_cap)
+        scope = slice_plan.normalize_scope(plan, pin)
+        if (inputs["mode"] == "micro") != (scope["mode"] == "micro"):
+            raise ValueError("micro method mode and slice spec_scope mode must agree")
+        inputs.update(scope=scope, slice={"scope_ref": row["id"], "plan": plan, "cap": slice_cap})
+        if cycle and plan["spec_adds"]:
+            raise ValueError("exact structural additions belong to slice Outline, not Cycle")
+        if inputs.get("layout_migration"):
+            raise ValueError("Slice Outline does not migrate layouts")
+        for path in plan["spec_adds"]:
+            if (path in tree.files or any(slice_plan.under(path, existing) or slice_plan.under(existing, path)
+                                          for existing in tree.files)):
+                raise ValueError(f"spec_adds path is already occupied at the Specs pin: {path}")
+        reach = set(plan["edited_features"]) | set(plan["verify_only_features"]) | plan["transfers"].keys()
+        if len(reach) + 3 > graph_node_limit or len(reach) + len(_CRITERIA["spec_cycle"]) > criteria_limit:
+            raise ValueError("slice exceeds the existing Cycle graph or criteria limit")
     scope = inputs["scope"]
     layout = specs.spec_layout_from_names(path.removeprefix("spec/") for path in tree.files if path.startswith("spec/"))
     known = []
-    if cycle or (scope and scope["verify"]):
-        name = f"spec/{specs.feature_map_path(layout)}"
-        index = specs.parse_feature_map_text(specs._decode(name, tree.blob(name)), layout)
+    map_path = f"spec/{specs.feature_map_path(layout)}"
+    if not plan and not cycle and layout == "layered" and map_path in tree.files:
+        raw = tree.blob(map_path)
+        if "목표 권위".encode() in raw and specs.parse_feature_map_text(specs._decode(map_path, raw), layout).get("slice"):
+            raise ValueError("opted-in slice Outline requires scope_ref")
+    if cycle or (scope and scope["verify"] and not plan) or (plan and map_path in tree.files):
+        index = specs.parse_feature_map_text(specs._decode(map_path, tree.blob(map_path)), layout)
         known = [row["id"] for row in index["features"]]
+        if cycle and bool(plan) != bool(index.get("slice")):
+            raise ValueError("scoped slice Cycle requires an opted-in layered map and scope_ref")
     if scope:
         grouped = defaultdict(list)
         for edit in scope["edits"]:
@@ -192,10 +232,16 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
             text = specs._decode(path, tree.blob(path))
             spec_boundary.check_text_scope(text, text, edits)
     requested = inputs.get("features", []) or (list(scope["verify"]) if scope else [])
-    if unknown := set(requested) - set(known):
+    unknown = set(requested) - set(known)
+    if unknown and (cycle or not plan or unknown - (set(plan["edited_features"]) | plan["transfers"].keys())):
         raise ValueError(f"unknown feature(s) at the Specs pin: {sorted(unknown)}")
     if not cycle:
-        pending = [row["id"] for row in directions if row["kind"] == "outline_revise" and row["status"] == "confirmed"]
+        pending = [row["id"] for row in directions if row["kind"] == "outline_revise" and row["status"] == "confirmed"
+                   and not slice_plan.cycle_amendment(row)]
+        if plan and set(pending) != {inputs["scope_ref"]}:
+            raise ValueError("slice Outline must apply only its one confirmed direction")
+        if not plan and any(row["id"] in pending and "slice_plan" in row for row in directions):
+            raise ValueError("confirmed slice Outline requires scope_ref")
         if "directions" in inputs and set(inputs["directions"]) != set(pending):
             raise ValueError("Outline directions must name the confirmed unapplied outline_revise records")
         if inputs.get("layout_migration"):
@@ -218,6 +264,21 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         raise ValueError("Cycle requires a feature map with at least one feature")
     # Without an exact Scope, legacy preparation may also select changed or carried features.
     cycle_candidates = list(scope["verify"]) if scope else known
+    if plan:
+        files = project_spec_files(tree)
+        stub_features = {fid for fid in known if specs.feature_requirements_path(layout, fid)
+                         in specs.pointer_only_requirements(files)}
+        changed = set(plan["edited_features"]) | plan["transfers"].keys()
+        if changed - set(cycle_candidates) or changed & stub_features:
+            raise ValueError("slice Cycle needs actual planned passes for all edited/transferring features")
+        if stub_features & set(cycle_candidates):
+            raise ValueError("pointer-only preservation belongs in preserve, not the feature pass map")
+        for fid, transfer in plan["transfers"].items():
+            if specs.feature_authority(tree, fid)["authority"] != transfer:
+                raise ValueError(f"transfer intent does not match the feature map: {fid}")
+        # Only selected passes are Work criteria; preservation without a pass remains in the plan.
+        inputs["required_feature_passes"] = cycle_candidates
+        inputs["reached_features"] = sorted(reach)
     if len(cycle_candidates) + len(_CRITERIA[method_id]) > criteria_limit:
         raise ValueError(f"Cycle acceptance_criteria exceed the {criteria_limit}-criteria limit")
     if len(cycle_candidates) + 3 > graph_node_limit:

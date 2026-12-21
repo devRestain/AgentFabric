@@ -112,6 +112,8 @@ class SpecFeatureWorkflow:
         }
         if scope:
             initial_state["scope"] = dict(scope)
+            if params.first_scoped_review:
+                initial_state["first_scoped_review"] = True
 
         start_node = feature_start_notice_node(initial_state)
         await feature_notify(
