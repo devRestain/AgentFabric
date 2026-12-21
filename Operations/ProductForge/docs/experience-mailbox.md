@@ -1,123 +1,94 @@
-# ProductForge Experience mailbox operations
+# ProductForge Experience mailbox runbook
 
-The [specification](../SPEC.md#13-experience-export) owns what can leave ProductForge, when it
-can be sent and what a result proves. This runbook is for the operator, not the Director or a
-user-facing workflow. `python -m productforge.experience daily|status` is an operator/timer-only
-entry point pending the owner's decision to refine the existing no-CLI decision. Do not activate
-it until that decision, the exact redaction digest/private audience and the UTC activation fence
-and cadence have been approved. It needs no Temporal or Worker.
+ProductForge uses the common [OperationKit sender](../../../OperationKit/docs/MAILBOX.md#event-triggered-sender)
+from the existing Work commands. [SPEC §13](../SPEC.md#13-experience-export) owns
+trigger and disclosure policy. This procedure is for the owner on the primary
+checkout and runtime, not for development worktrees. No sender CLI, timer or
+background process is needed.
 
-## Prepare a binding
+## Prepare the private binding
 
-1. Verify offline first. Separately authorize any disposable GitHub check before touching a
-   remote. Use private, append-only home and hub repositories at `refs/heads/main`, with signed,
-   linear history and no force-push, deletion or bypass. Pin each owner-signed genesis. The owner
-   can include [OperationKit's read-only workflow asset](../../../OperationKit/docs/MAILBOX.md#secret-scanner-and-ci-asset)
-   in genesis; CI is not signature verification or admission. Only LemnosIsland writes the hub.
-2. Use separate SSH transport identities for home write and hub read-only. Provision a distinct
-   machine commit-signing key. Pin the exact host keys and allowed signer fingerprints, trust
-   files and tools independently of the remote. Verify the installed Gitleaks archive and binary
-   version **8.24.3** using the linked Kit instructions; its scan config is fixed in Kit. Stage
-   the verification stores and scratch on a private filesystem with a quota and pass deadline;
-   a bounded verification pass does not bound bytes fetched by Git.
-3. In the primary checkout's `States/Operations/productforge/experience/` (private directory,
-   mode `0700`), prepare a regular owner-local `binding.json` with mode `0600`. Start with
-   `{"format":1,"enabled":false}`. Keep the file, credential paths and keys out of Git, logs and
-   reports. Do not use environment variables or alternate roots to select production State.
-   Before activation, fill these fields and review locally; replace the binding atomically rather
-   than editing it while a pass can read it.
+1. Use one private GitHub repository. Review the disclosure audience against
+   **everyone with repository access**; branch or path names do not limit reads.
+   The owner creates `refs/heads/mailbox/productforge/<instance_id>` and
+   `refs/heads/hub` from the same data-free, owner-signed genesis. Only this
+   ProductForge instance appends to its producer ref; only LemnosIsland appends
+   to hub. Follow the [Kit owner checklist](../../../OperationKit/docs/MAILBOX.md#owner-checklist-github-access-and-new-writers)
+   for one active ruleset covering `hub` and `mailbox/*/*`: owner-only creation,
+   linear history, no force pushes or deletions. Leave **Require signed commits**
+   off. Independently pin the remote, refs and signers; GitHub's Verified badge
+   does not authorize a writer or candidate.
+2. **Key model:** register one SSH authentication key per machine on the machine
+   GitHub account. Share that transport identity across local instances on that
+   machine. Each instance has a separate local-only signing key; do not register
+   it on GitHub. Pin its public fingerprint and principal in the receiver's
+   stream registry. ProductForge pins the owner and its producer signer on home,
+   and the owner and LemnosIsland signer on hub. No hub signing key on senders;
+   isolate the hub credentials and State from unsandboxed producer commands.
+3. Prepare `States/Operations/productforge/experience/` (`0700`) and its
+   `binding.json` (regular owner-local `0600` file, no symlinks). Follow the
+   [format 2 field table](../../../OperationKit/docs/MAILBOX.md#event-triggered-sender)
+   for the physical repository ID, SSH URL, host-key file and genesis; distinct
+   logical IDs, exact refs and signer registries for home and hub; tools and time
+   bounds; and exact adopted InterOp and Experience codecs. Set
+   `repository.identity` to the shared machine authentication handle and
+   `signing.key` to this instance's separate local-only signing key.
+   Match the logical stream IDs with LemnosIsland out of band. Use the pinned
+   Gitleaks release from the same Kit guide. Do not reuse the old sender State.
+4. Use adopted `PrincipalBinding` records for the producer and hub, and pin
+   `productforge → lemnosisland / submit / experience_submission` and
+   `lemnosisland → productforge / export / experience_delivery_result`. Check
+   the independent ProductForge main-channel notice route in SPEC §10. Set
+   `policy_digest` to the lowercase SHA-256 hex of the exact
+   [redaction file](../config/experience-redaction.json); the empty default
+   project allowlist exports nothing. Each owner-approved policy edit requires
+   a re-pin. Set the immutable UTC `eligible_from` to the owner-approved
+   admission fence; never move it back to recover missed Work.
 
-| JSON field | Value |
-|---|---|
-| `format`, `enabled` | Integer `1` and a Boolean. Absent binding or `false` does not start the sender. |
-| `eligible_from`, `policy_digest`, `instance_id` | Approved UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`, optional fractional seconds or `+00:00`), raw lowercase SHA-256 hex of `config/experience-redaction.json` (no `sha256:` prefix), and the opaque home instance label. Do not move the fence to backfill. |
-| `tools` | Absolute paths `git`, `ssh`, `ssh_keygen`, `fail_program` (e.g. `/usr/bin/false`), `launcher` (the installed `operationkit-mailbox-ssh`), `gitleaks`; positive numeric `git_timeout` and `scan_timeout` in seconds. |
-| `home`, `hub` | Each: distinct opaque `repo_id`, explicit `url` of form `ssh://user@host/repo`, full 40-hex `genesis`, absolute `allowed_signers`, `known_hosts` (space-free) and `identity` paths outside the stores; `signers` array and `quarantined_commits` array of full 40-hex commit OIDs (empty if none). The ref is fixed, not a binding field. |
-| `home.signers[]`, `hub.signers[]` | Each: SSH `fingerprint` (`SHA256:` form), exact opaque `principal` and `instance`, `role` (`owner` for genesis/maintenance, `data` for publication), and optional `last_trusted_commit` (full OID for a retired key). The enclosing mailbox supplies repo and Operation identity. |
-| `signing` | `principal` matching a non-retired home data signer for `instance_id`, absolute `key` handle, and `committer_email`. Kit verifies the actual signed object against the trusted pins before a push. |
-| `principals[]` | Core `PrincipalBinding` records: `principal_id`, `principal_kind` (`ordinary_operation` for ProductForge and `foundation_operation` for LemnosIsland), `operation_id`, `active`, `allowed_request_kinds`, `allowed_submission_recipients`. The active home data principal must allow submission to `lemnosisland`; the hub needs an active data principal. `allowed_request_kinds` is not a mailbox grant. |
-| `grants[]` | Exact `sender_operation_id`, `recipient_operation_id`, `action`, `purpose` rows: `productforge` → `lemnosisland`, `submit`, `experience_submission`; and `lemnosisland` → `productforge`, `export`, `experience_delivery_result`. No wildcard. |
+## Activate in order
 
-Use `sha256sum` on the policy file in the intended checkout and compare its digest to what the owner
-approved. A whitespace-only edit changes the digest. Trust, codec and semantic checks use the
-installed adopted Core; `seed.py check` verifies profile conformance, not this host binding or
-live access. After approval, set `enabled: true` and run `status` from the intended checkout/venv
-before considering `daily`. Status does not test remote access, keys or the scanner. If it reports
-`config_error`, check the fence, exact policy bytes, adoption, and trust and grants against this
-table before trying again. Before the first `daily`, use the pinned `ssh_keygen` tool (`-lf` on the
-configured signing key) to compare its SHA-256 fingerprint with the pinned home data signer for the
-configured principal and instance. Do not run `daily` if they differ. Never work around a codec or
-policy hold by editing queued bytes.
+1. **Disposable smoke — passed on 2026-12-21.** On the disposable `ExpSmoke`
+   GitHub repository, the common sender used one shared machine authentication
+   handle and distinct local-only signing keys to publish and correlate
+   synthetic hub results. It recovered a simulated lost acknowledgement without
+   another push and refused another instance's signing key before pushing.
+   This did not exercise production admission or live ProductForge/LemnosIsland
+   correlation; the owner-authorized round trip is still required.
+2. **Owner-authorized round trip.** Once the binding is viable and LemnosIsland
+   admission is ready, restrict the test to the approved canary project and
+   one eligible Work admission at or after the fence. Enable only for that
+   authorized test; stop unrelated Work triggers during it. Compare the local
+   snapshot before and after collection and subsequent Work triggers. Require a
+   verified publication and the intended correlated admission, not just a push
+   acknowledgement. Unknown/stale status or a coded rejection is not success;
+   reconcile the same canary rather than creating another.
+3. **Enable routine use** only after the owner accepts that proof and approves
+   the project allowlist. Ensure any old scheduled writer is off and preserve
+   its evidence. Do not sweep historical Work or re-enable the old writer.
 
-## Inspect and run
+## Observe and recover
 
-Run with the absolute venv Python from the primary checkout and `umask 077`. `status` reads a
-local journal snapshot without creating a lock or journal, opening an object store, reconciling
-or contacting a remote. `observed_at` dates the snapshot; `null` means no snapshot, not verified
-absence. An unresolved age is relative to the snapshot; inspect its timestamp for staleness.
-`reasons` includes cumulative `admitted` and `rejected(CODE)` counts for correlated results;
-`awaiting_result` means publication was verified but a result has not yet been correlated.
+From the authorized runtime, this reads the last local snapshot without writing
+State, reaching GitHub or retrying an intent:
 
-After separate owner authorization, run one `daily` for the live round trip. Check its local
-report and later confirm exact signed result correlation. A successful push is not admission; a
-missing or invalid result stays unresolved. Do not run a timer until the live check is accepted.
-
-| Exit | Meaning |
-|---:|---|
-| `0` | Normal completion, including `awaiting_result` with no other pending reason, or `disabled`. Inspect the reported state and counts. |
-| `2` | Usage: only `daily` and `status`. |
-| `3` | Invalid or incomplete configuration; does not initialize the journal/stores, use keys or connect. |
-| `4` | Operational deferral (e.g. unobserved publication, tool failure or sources pending). Do not infer absence or push manually. |
-| `5` | Permanent hold or trusted-history alert; investigate using the safe reason code. Takes precedence over operational deferral. |
-
-## Journal operations
-
-Quiesce the sender and hold `experience/sender.lock` for a consistent private backup or restore
-of `sender.sqlite3` and both bare stores.
-
-- Preserve all objects and refs, including `refs/mailbox/retained/*`. Never prune unresolved objects or reset the journal.
-- A trust rebuild must preserve the original occupancy, quarantine, dedup and result indexes and the exact retained bytes.
-- For a restore or an instance handoff, fence the old writer first. Restore the matching DB and stores together, with the same instance and eligibility fence. Reconcile both pinned `main` refs before resuming writes.
-
-## Example systemd user schedule (not installed)
-
-After approval, adapt these examples to absolute paths in the owner checkout and venv. Confirm the
-user manager works on the WSL host (if applicable), with the intended linger/login behavior and
-private network reachability. Check `status` separately; the timer runs only `daily`. Waiting for
-a result alone is a successful oneshot; investigate exit 4 rather than marking it as success.
-
-`productforge-experience.service`:
-
-```ini
-[Unit]
-Description=ProductForge Experience daily mailbox pass
-
-[Service]
-Type=oneshot
-WorkingDirectory=/absolute/path/to/AgentFabric
-ExecStart=/absolute/path/to/venv/bin/python -m productforge.experience daily
-UMask=0077
-TimeoutStartSec=10min
+```sh
+Runtimes/productforge/.venv/bin/python -c 'from productforge.experience import sender; r = sender().status(); print(r.state, r.observed_at, r.home_observation, r.awaiting_result, dict(r.reasons))'
 ```
 
-`productforge-experience.timer`:
+Use `observed_at` to judge freshness. An absent or stale snapshot is unknown,
+not zero deliveries. `published` concerns the producer ref only;
+`admitted`/`rejected(CODE)` count verified hub dispositions independently.
+For an unconfirmed capture, repair the cause and re-run the existing `work
+collect <work_id> --revision <revision>` on the **same known retained Work**.
+This is an explicit recovery, not substitute Work or a historical scan.
 
-```ini
-[Unit]
-Description=ProductForge Experience UTC schedule
-
-[Timer]
-OnCalendar=*-*-* 02:15:00 UTC
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-Only after authorization, install these as user units, run `systemctl --user daemon-reload` and
-`systemctl --user enable --now productforge-experience.timer`. `Persistent=true` can trigger a
-missed invocation on startup; the sender still permits only the current UTC day's slot. Verify
-the timer with `systemctl --user list-timers productforge-experience.timer`, and disable it with
-`systemctl --user disable --now productforge-experience.timer` when suspending the schedule; stop
-and check the one-shot separately before any journal maintenance. Neither timer deployment nor a
-live hub round trip is verified by offline tests.
+For a wrong signer, compare the observed tip, last trusted OID and first-parent
+chain; coordinate with the owner to pin only the exact offending commit in
+`quarantined_commits` on every affected verifier (including hub writer and hub
+readers for hub). Re-verify on the next trigger; preserve occupied slots and
+original blobs. Structural faults or quarantine behind a verified checkpoint
+require owner restore or rebuild, not a rewind, slot reuse or auto-reset.
+Back up the journal (including inbox), trust and both bare stores together while
+quiescent. Follow the [Kit recovery and upgrade guidance](../../../OperationKit/docs/MAILBOX.md#event-triggered-sender)
+for restore and codec changes. ProductForge supplies no historical codec
+registry: drain and account for outstanding frames before upgrading Core.

@@ -15,7 +15,7 @@
       ]
     },
     "interop": {
-      "range": "^1.2",
+      "range": "^1.3",
       "roles": [
         "git-mailbox.sender"
       ]

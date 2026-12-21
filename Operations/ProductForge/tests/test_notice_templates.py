@@ -156,8 +156,25 @@ def test_every_tracked_template_has_an_event_sample() -> None:
     third = {selected_key(manager_notice(node, status)) for node, status in MANAGER_EVENTS}
     waiting = {selected_key(sample_notice(node="work_wait", phase=phase, status=status))
                for phase, status in WAIT_EVENTS}
-    assert templates == first | second | third | waiting | {"default"}
-    assert not first & second and not third & (first | second) and not waiting & (first | second | third)
+    experience = {selected_key(experience_notice(status)) for status in ("config", "capture", "delivery")}
+    groups = (first, second, third, waiting, experience, {"default"})
+    assert templates == set().union(*groups)
+    assert len(templates) == sum(map(len, groups))
+
+
+def experience_notice(status):
+    return sample_notice(node="experience", phase="end", status=status, project="", task="policy_digest_mismatch",
+                         workflow_id="experience", round=3, facts={}, summary="", links=[])
+
+
+@pytest.mark.parametrize("status", ["config", "capture", "delivery"])
+def test_experience_notices_show_only_safe_codes_and_counts(status, caplog):
+    notice = experience_notice(status)
+    assert not nt.is_muted(notice)
+    text = nt.render(notice)
+    assert re.search("[가-힣]", text) and notice.task in text and notice.detail not in text
+    assert ("3회" in text) == (status == "delivery")
+    assert not caplog.records
 
 
 @pytest.mark.parametrize("phase,status", WAIT_EVENTS)

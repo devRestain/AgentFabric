@@ -169,9 +169,12 @@ nonexistent workflow. For an owner-authorized BUILD stop, cancel the Workflow
 rather than terminating it so it can reconcile in-flight effects and release
 its branch lock before closing.
 
-For Director wait panes, collection and restart reconciliation, see
-`productforge-mode` §5. Do not operate Activity-owned provider panes as
-Director wait panes.
+For Director preflight, wait panes, collection and restart reconciliation, see
+`productforge-mode` §5. The existing Work start and collect commands run the
+bounded Experience hooks in SPEC §13; inspection does not trigger delivery.
+Use the [Experience runbook](../../../docs/experience-mailbox.md) for owner
+activation, read-only observation and capture recovery. Do not operate
+Activity-owned provider panes as Director wait panes.
 
 ## 5. Stop only the requested process
 

@@ -748,14 +748,14 @@ files fail closed):
   task worktrees and corresponding task branches only when their exact recorded tips remain
   merged in the integration branch. Unmerged, dirty, locked, changed or unrelated checkouts and
   branches are not forcibly removed. Cleanup outcomes are reported separately from the BUILD result.
-- **Experience mailboxes:** separate private append-only Git transport, not a target repository,
-  Specs PR or approval surface (§13).
+- **Experience mailbox:** one private append-only Git repository with separate producer and hub
+  refs, not a target repository, Specs PR or approval surface (§13).
 
 ## 8. Runtime binding
 
 - **Temporal:** use the Host service and [runtime binding](config/runtime-binding.json).
-- **Experience:** the independent sender uses the local binding and activation fence in §13.
-  See the [operator runbook](docs/experience-mailbox.md) for configuration and entry-point status.
+- **Experience:** Work CLI hooks use the common sender and local activation fence (§13).
+  See the [operator runbook](docs/experience-mailbox.md) for configuration and activation.
 - **Worker & provider panes:** ProductForge Worker runs in its own `hc` terminal. Registered
   Activities run provider nodes in fresh interactive panes, never one-shot print modes, with
   commands resolved from the executor registry. Provider panes run with `hc run --bg --no-notify --outlive-parent --name <name> -- <cmd>`
@@ -815,9 +815,9 @@ Activity and delivered via `Runtimes/Notify-runtime/notify.py` through `operatio
 Status-only (linking PRs), no controls; unknown outcomes reconcile.
 
 - **Main channel** (`States/Operations/productforge/notify.json`, `{"channel": "<id>"}`, `0600`):
-  project- and cycle-level notices only — outline written/revised, cycle start/end (passed,
-  exhausted, merged counts; integrated verdict), stop reasons, PR link, build segment notices, and
-  park/resume.
+  project- and cycle-level notices — outline written/revised, cycle start/end (passed,
+  exhausted, merged counts; integrated verdict), stop reasons, PR link, build segment notices and
+  park/resume — and Operation-level Experience alerts (§13).
 - **Cycle-specific feature threads:** one public thread per `(project, cycle, feature)`, created
   on the first deliverable feature notice of that cycle. The starter and thread creation use the
   same identity for retries within a cycle; host-wide locking serializes creation. Older mappings
@@ -856,11 +856,20 @@ conduct boundary, §7 for PR authority and §10 for notice authority.
 
 ## 13. Experience export
 
-The independent sender provides only an operator one-shot (`daily`) and a read-only local snapshot
-(`status`). Absent or disabled binding creates no State or effects; invalid enabled configuration
-fails closed before opening a journal or store, accessing keys or connecting. Adoption declares
-sender and producer support, not activation. The [operator runbook](docs/experience-mailbox.md)
-owns activation and scheduling procedure.
+`work collect` calls the common sender after it verifies and retains the result, prints the
+normal JSON and flushes stdout. This includes re-collecting a retained result. A valid admitted
+collect attempt without a verified result only services the backlog; a valid but ineligible result
+creates no candidate and still services it. `work start` services the backlog for BUILD and SPEC
+once local checks pass and before Temporal dispatch. Invalid input or admission triggers nothing.
+Each call is bounded and awaited without altering Work output, exit status or outcome. The sender
+never runs in a Worker, workflow or wait pane. There is no sender CLI, schedule or background sweep.
+
+Absent or disabled binding creates no sender State or effects. An enabled valid header permits
+capture of the exact retained locator before full validation; a later configuration error keeps
+that locator but does not open transport stores, use keys or connect. A bad header cannot capture.
+Recover unconfirmed capture by re-collecting only the same known retained Work. Adoption declares
+support, not activation. The [operator runbook](docs/experience-mailbox.md) owns configuration,
+read-only observation and the owner-approved activation order.
 
 ### Eligible proof
 
@@ -869,8 +878,8 @@ qualifies. The Work revision must have a valid admission time at or after the in
 UTC `eligible_from` in local `experience/binding.json`; no backfill. Read owned immutable regular
 files, not symlinks or result-supplied paths: admission, start, collected result, Work records and
 evidence. Missing or invalid proof stays local; uncollected Work and terminal outcomes that never
-qualify are skipped, not deferred. Never use STATUS, summary, chat, log, notice or arbitrary
-provider output as proof.
+qualify are skipped, not deferred. Never use STATUS, the outer Work summary, chat, a log, a notice
+or arbitrary provider output as eligibility proof.
 
 - **Failure / `failed`:** the verified collected outcome and final WorkRun are `failed`, at least
   one segment started, and there is no active graph or unresolved effect. Match the exact final
@@ -903,55 +912,44 @@ generation, and proved count of recorded evaluation attempts (including settled 
 not internal retries). Timeout adds Verify/deadline and timed-out/total command counts. Preserve
 states, units, uncertainty and evidence; a previous segment's counts are not a current result.
 
-Only structured internal content, no relabeling, LLM, free input text, Specs, diffs, commands,
-paths/URLs, identifying names, owner words, chat, prompts, logs, output, models, secrets, personal
-data or Hermes L0. It reveals timing, roles and workload patterns, not textual causes or requirements.
-Use domain-separated opaque checkpoint, event and evidence IDs, never a Work-derived ID seed; omit
-`source_run_id`. Freeze the canonical candidate with its policy/extractor pins and Core-derived ID,
-key and fingerprint. Include a nonempty summary (≤512 characters), complete observation and up to
-8 unique inline text snapshots. Each snapshot has one same-owner `text/plain` `unavailable`
-reference with exact UTF-8 size and digest and no export capability. Check safe classification on
-candidate and every reference. Hold if any material qualification or evidence cannot fit safely;
-no truncation, splitting, pointer-only substitute or silent re-extraction.
+Export is `internal` only, without relabeling, and only for the exact project in the admission
+receipt when it appears in `allowed_projects` (empty by default). The single inline settlement
+snapshot contains only the structured facts and these designated source fields:
 
-Sweep deterministically and revisit late, missing and lower-key work. Atomically account for source
-pins, immutable candidate or hold and cursor, deduplicating by owner, instance, WorkRun and final
-revision. Replay never replaces bytes; changed proof pins at the same identity hold. At 512 unresolved
-candidates (including uncertain holds), pause source accounting, not reconciliation or results.
-Proven-unsent terminal holds and correlated results free capacity, not retention.
+- **Verify timeout:** for each timed-out command, ordered by AC ID, include the exact AC ID and
+  admitted text, command, recorded exit code (including `null`) and `stdout_tail`/`stderr_tail`,
+  including empty tails. These are the **last ≤4000 characters recorded by Verify; earlier output
+  is neither included nor relied on**. Join the bundle, original evidence and receipt digests with
+  exact typed fields and the admitted AC, without executing commands or re-reading Specs.
+- **Evaluate failure:** include only the settled evaluate result artifact's summary from the cause
+  message, never the outer Work result or evaluator prose. It is diagnostic, not proof of cause or
+  failed criteria. Invalid evaluator output wrapped by `Schema validation failed at ` or
+  `failed schema validation after corrective prompt` stays local because it can quote model values.
 
-### Daily transport and retention
+Mask secret-like assignments, pinned home/worktree path prefixes and emails deterministically.
+Scan each sanitized field and the exact frame with pinned Gitleaks. A finding, unsafe mask or proof,
+wrong classification or oversized candidate holds the whole event. Do not truncate recorded
+fields, split the account or substitute pointers. The scanner does not prove content is harmless
+for the approved audience. Exclude transcripts, owner words/chat, diffs, unrelated logs and other
+raw source fields. Omit `source_run_id`; the checkpoint reference is provenance, not fetch authority.
+The single exact UTF-8 snapshot has one same-owner `text/plain`, `unavailable` reference with its
+size and digest. Check the complete assembled payload against the closed policy before freezing.
 
-Under one process lock: collect locally, reconcile, read results, select at most one batch, then
-read results again. The private journal and isolated home/hub stores keep whole verified checkpoint
-and original slot indexes (including quarantine), one active intent with exact bytes, base, signed
-objects and lineage, and correlated results. Verification budgets per binding and call are 128
-commits, 256 items and 17 MiB; a partial pass cannot prove absence. Use adopted mailbox limits for
-frames, payloads, TTL and skew; verification bounds do not bound fetch disk usage.
+### Transport, results and alerts
 
-Observe any active intent before selecting the oldest ready candidates by occurrence time and ID.
-Without an active intent, re-verify home from the trusted checkpoint if a home alert is set before
-correlating results or selecting a batch; a failed fetch leaves the alert in place. Check exact codecs,
-local pins and grants, and scan each frame; hold a finding and defer a tool failure. Build the Core
-submission tuple using the UTC occurrence month and revision `r1`; pin issue time at selection and
-use the adopted maximum TTL. Reserve one batch slot per UTC day with
-the intent, including before retrying an older one; observation alone does not reserve it. Skip
-backward dates and do not catch up missed days. Prepare and sign on a fully verified base and
-persist before pushing, including the replacement base/OID before the one permitted re-parent
-push. Only verified absence permits retry of unchanged, still eligible bytes. Known publication is
-not aged; partial or different slots conflict, unknown outcomes do not permit push, and missing
-prepared objects or unsupported codecs hold rather than re-time or re-encode. A corrupt journal
-holds without changes or publication.
+The [common sender](../../OperationKit/docs/MAILBOX.md#event-triggered-sender) owns durable locator
+capture, freeze and deduplication, bounded transport, result correlation and evidence retention.
+Only push unchanged intent bytes after verified absence, and never infer absence from timeout or
+partial history. Known publication is not admission; only the verified LemnosIsland hub supplies
+an exact correlated admission or coded rejection. No direct-lane queries, expiry deletion,
+eviction or automatic lineage repair. Retain exact proof and delivery evidence.
 
-Poll the pinned LemnosIsland hub even if idle or at capacity. Only it writes hub data and admits
-Experience. Correlate an exact original verified source and signed result by repo, path and frame
-digest, checking local pins and grants. For admission, also validate the exact nested receipt codec
-and owner-durable disposition, key, candidate, owner, recipient, source revision and payload digest.
-Keep verified result slots and exact correlated result/receipt bytes; missing, invalid or mismatched
-results stay unresolved, not rejected. The local report counts correlated admissions, coded
-refusals and verified publications awaiting a result without exposing record content. An expected
-`awaiting_result` alone is OK (exit 0) in `daily` and `status`; operational deferrals such as
-unobserved publication, tool failures or pending sources exit 4 unless a hold takes precedence.
-Publication is not admission. No direct-lane queries, releases, automatic reset, expiry deletion
-or eviction. Retain held and unresolved bytes, lifetime history and indexes, and admitted bytes or
-an exact durable archive link.
+Send status-only Experience alerts through the independent ProductForge notice route (§10): codes
+and counts only, no Work/project identifiers or source or tool output. Configuration and capture
+failures alert immediately with `experience.<config|capture>.<code>.<UTC yyyy-mm-dd>`; confirmed
+notices deduplicate per code and UTC day. Other persistent failures alert after three actual
+consecutive failures; integrity, privacy and history alerts are immediate. An unknown notice
+outcome retries with the same identity, within the sender's reserved budget.
+
+After **20 correlated admissions**, review usefulness with the owner. This review is not an
+activation gate.

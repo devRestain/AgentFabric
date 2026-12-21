@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=db3ab9425e2832a7ec91df61b071f5f57244d9de dirty=true updated=2026-12-12T14:32:44Z
+/checkpoint revision=aed5ee7225ce7b09db3915d57e1b28c415e2556b dirty=true updated=2026-12-21T08:39:09Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -210,12 +210,16 @@
 /decision id=D_SPEC_PUBLISH_TERMINAL state=accepted action="Publish recorded cycle commits to the draft Specs PR in order after the Work reaches a terminal state while per-cycle notices still go out from each segment" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_LANGGRAPH_INTERPRETER state=accepted action="Replace the self-built Work scheduler with LangGraph StateGraphs compiled per segment through OperationKit graphrun on the Core work 3 series-parallel model while ProductForge keeps admission effects records and evaluation" source=https://github.com/devRestain/AgentFabric/issues/58
 /decision id=D_ROLE_BINDINGS state=accepted action="Keep role model selection in config role-bindings pinned at Admission for the admitted Team and change it only through a committed repository change" source=user_request
-/evidence id=E_XP_OFFLINE_TESTS class=runtime result=pass source="tests/test_experience_sources.py;tests/test_experience_delivery.py;tests/test_experience_cli.py;tests/test_experience_integration.py;tests/test_work_workflow.py;config/core-adoption.json" observed="Pass the offline Experience suites with local bare repositories disposable SSH signing keys a fake fail-closed scanner and the pinned gitleaks 8.24.3 tests and recover home alerts after a trust fix or store restore and pass seed check with interop git-mailbox sender and experience producer"
+/evidence id=E_XP_OFFLINE_TESTS class=runtime result=pass source="tests/test_experience_sources.py;tests/test_experience_delivery.py;tests/test_experience_cli.py;tests/test_experience_integration.py;tests/test_work_workflow.py;config/core-adoption.json" observed="Pass the offline Experience suites through the OperationKit common sender with designated raw fields guarded work collect and work start hooks local signed home and synthetic hub repositories and the pinned gitleaks 8.24.3 tests and pass seed check with interop git-mailbox sender and experience producer"
 /accept id=CORE_PROFILE_GROWTH.XP1 state=pass action="Verify Experience eligibility provenance and safe content offline" evidence=E_XP_OFFLINE_TESTS
 /accept id=CORE_PROFILE_GROWTH.XP2 state=pass action="Verify durable mailbox publication recovery and result correlation offline" evidence=E_XP_OFFLINE_TESTS
 /accept id=CORE_PROFILE_GROWTH.XP3 state=pass action="Check disabled defaults exact codec pins and sender producer conformance" evidence=E_XP_OFFLINE_TESTS
 /accept id=CORE_PROFILE_GROWTH.XP_LIVE state=not_run action="Observe an owner authorized ProductForge mailbox publication and correlated live hub result" evidence=none
-/decision id=D_XP_REDACTION state=pending action="Approve structured internal Experience content for the private mailbox audience and review usefulness after 20 correlated admissions" source=SPEC.md
-/decision id=D_XP_ACTIVATION state=pending action="Authorize the source fence and cadence after disposable mailbox verification and one owner authorized round trip without backfill" source=SPEC.md
-/decision id=D_XP_OPERATOR_ENTRY state=pending action="Refine D_NO_CLI to permit only a private Experience operator and timer entry point" source=SPEC.md
+/decision id=D_XP_REDACTION state=rejected action="Approve structured internal Experience content for the private mailbox audience and review usefulness after 20 correlated admissions" source=SPEC.md
+/decision id=D_XP_ACTIVATION state=accepted action="Authorize the source fence after disposable mailbox verification and one owner authorized round trip without backfill" source=SPEC.md
+/decision id=D_XP_OPERATOR_ENTRY state=rejected action="Refine D_NO_CLI to permit only a private Experience operator and timer entry point" source=SPEC.md
+/decision id=D_XP_CONTENT_RAW state=accepted action="Send structured facts plus designated raw fields AC text command exit code recorded output tails and masked error summary for allowed projects holding the whole event on any mask scan or size finding" source=user_request
+/decision id=D_XP_SINGLE_REPO state=accepted action="Exchange Experience through one private repository with one branch per sender instance and a hub branch written only by LemnosIsland" source=user_request
+/decision id=D_XP_EVENT_TRIGGER state=accepted action="Send each Experience when work collect records it and retry at the next work start through the OperationKit common sender with no daemon timer or CLI and keep D_NO_CLI unchanged" source=user_request
+/decision id=D_XP_KEYS state=accepted action="Register one GitHub authentication key per machine and keep each instance signing key local and pinned in the receiver registry" source=user_request
 /handoff state=incomplete action="Publish the Specs layered layout policy after owner authorization then let blacksmith run the knowledgeos layered migration test set and review the impact report before wiring it into verification"
