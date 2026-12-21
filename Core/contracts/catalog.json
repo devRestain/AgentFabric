@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.11.0",
+  "core_release_version": "1.12.0",
   "profiles": {
     "kernel": {
       "version": "1.1.0",
@@ -42,7 +42,7 @@
       }
     },
     "interop": {
-      "version": "1.3.0",
+      "version": "1.4.0",
       "previous_majors": [],
       "status": "optional",
       "summary": "Authenticated Operation-to-Operation requests: explicit grants, purposes, payload types, one hop, expiry, correlation and receipts before responses.",
@@ -476,14 +476,14 @@
           "receiver": "Ingest pinned verified producer streams and publish the hub stream; only LemnosIsland writes hub data."
         },
         "frame": "Read the exact Git blob, not a checkout. Each file is canonical UTF-8 JSON with exactly two keys, envelope (full InterOpsEnvelope) and payload (record); no BOM, trailing newline, duplicate keys or non-finite numbers. payload_size_bytes and envelope payload_digest cover canonical payload bytes.",
-        "authentication": "Select by pinned physical repository, full ref and logical repo_id, not envelope text. Verify SSH transport and commit signatures locally against the owner-pinned fingerprint registry for the stream, never author text, host badges or repo-supplied trust. Commit signatures are SSH signatures only; any other format is unauthorized. Bind the verified fingerprint, principal, Operation, instance and stream to the permitted ref and path. Use active PrincipalBinding identity and allowed_submission_recipients where applicable, plus explicit sender, recipient and action grants. allowed_request_kinds grants no mailbox authority. A retired key authorizes only its pinned last_trusted_commit and ancestors.",
+        "authentication": "Select by pinned physical repository, full ref and logical repo_id, not envelope text. Verify SSH transport against pinned host trust. Instances on a machine may share its transport identity; it grants no stream authority. Verify commit signatures locally against the owner-pinned fingerprint registry for the stream, never author text, host badges or repo-supplied trust. Commit signatures are SSH signatures only; any other format is unauthorized. Bind the verified fingerprint, principal, Operation, instance and stream to the permitted ref and path. Use active PrincipalBinding identity and allowed_submission_recipients where applicable, plus explicit sender, recipient and action grants. allowed_request_kinds grants no mailbox authority. A retired key authorizes only its pinned last_trusted_commit and ancestors.",
         "streams": {
           "producer_ref": "refs/heads/mailbox/<operation_id>/<instance_id>",
           "hub_ref": "refs/heads/hub",
           "identity": "A stream is a pinned physical repository and exact full ref. One repository may host multiple streams. A shared-layout stream is pinned to hub_ref or an exact producer_ref; a default-ref stream is pinned to history.ref. No other ref is valid. The owner assigns one distinct stable opaque repo_id per stream and every party pins the same value. It is nonempty without NUL, CR or LF and is not a URL. If no ref is configured, use history.ref and the existing repo_id unchanged.",
           "writers": "The owner creates shared-layout refs at the same pinned owner-signed root. Thereafter only the bound sender instance appends on its producer ref and only the bound LemnosIsland writer appends on hub. The producer's lowercase Core Operation and instance IDs in the ref must agree with verified signer and path pins; operation_id is never lemnosisland in producer_ref. No post-genesis owner commits on shared-layout refs; default-ref rules are unchanged.",
           "selection": "Pin the repository, full ref, writer set and genesis out of band. Verify an independent single-parent fast-forward chain per stream. Ignore all refs outside the pinned set. Scope checkpoints, quarantine, path occupancy, observation and retention to that stream. A missing or unverifiable ref is not evidence of absence.",
-          "hosting": "Use one active ruleset covering the shared repository's registered branch patterns: require signed commits and linear history; prohibit non-fast-forward updates and deletion. Branch creation is owner-only policy. Hosting rules are defense in depth; only local ref, signature and path checks confer authority. Repository access, not path or branch names, defines the read audience.",
+          "hosting": "Use one active ruleset covering the shared repository's registered branch patterns: require linear history and prohibit force pushes and deletion. Branch creation is owner-only policy. Host-side signature checks are optional defense in depth; without them, signing keys need not be registered with the host. Only local ref, signature and path checks confer stream authority. Repository access, not path or branch names, defines the read audience.",
           "envelope_codec": "Shared-layout refs require an explicitly installed and pinned InterOp codec at or after 1.3.0 that supports this layout; enforce the existing exact-version policy without probing. Default-ref layouts retain the existing codec rules."
         },
         "limits": {
