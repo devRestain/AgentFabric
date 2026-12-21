@@ -109,10 +109,14 @@ verification work across both streams (128 commits, 256 items, 17 MiB), with
 backpressure at 512 inbox locators and 512 unresolved candidates. One active
 intent is reconciled before selecting one oldest-ready batch. A no-push
 settlement may leave room for selection. Reserve `min(5 s, initial budget/3)`
-for independent notice delivery and `min(2 s, notice reserve)` for post-push
-observation. Git/SSH and scanner invocations use the remaining absolute
-monotonic budget, with process-group termination and reaping on timeout.
-Callbacks must cooperate with their deadlines. A push timeout is not absence.
+for independent notice delivery. Within the transport budget, stop pushes
+`min(6 s, initial budget/3)` before the tool deadline to leave time for
+post-push observation, without shortening the durable capture deadline or
+using the notice reserve. In a disposable GitHub smoke run, successful SSH
+fetches took about 2 s, pushes about 2.8 s, and sender triggers about 15 s.
+Git/SSH and scanner invocations use the remaining absolute monotonic budget,
+with process-group termination and reaping on timeout. Callbacks must
+cooperate with their deadlines. A push timeout is not absence.
 
 `status()` reads the last timestamped local report without recovery or effects;
 missing means unknown. `admitted`/`rejected(CODE)` count distinct correlated

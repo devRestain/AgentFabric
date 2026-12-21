@@ -108,8 +108,13 @@ class Helpers(unittest.TestCase):
                 codecs("interop", "InterOpsEnvelope", v, {})
         with self.assertRaises(UnsupportedContract):
             e.build_codec(core, exact=pins, validator=current)
-        self.assertEqual(e._deadlines({}, 100.0, 130.0), (125.0, 2.0, 130.0))
+
+    def test_deadline_split_preserves_capture_and_notice_budgets(self):
+        # A generous caller deadline still uses the 30 s binding default.
+        self.assertEqual(e._deadlines({}, 100.0, 160.0), (125.0, 6.0, 130.0))
+        # A short caller deadline shrinks both reserves without moving the final deadline.
         self.assertEqual(e._deadlines({}, 100.0, 103.0), (102.0, 1.0, 103.0))
+        self.assertEqual(e._deadlines({}, 100.0, 99.0), (99.0, 0.0, 99.0))
 
     def test_tool_deadline_and_interrupt_reap_child(self):
         with TemporaryDirectory() as root:

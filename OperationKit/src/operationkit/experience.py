@@ -294,6 +294,7 @@ _POLICY_BYTES = 256 * 1024
 _LOCATOR_BYTES = 4096
 _LOCATORS_PER_PASS = 64
 _DEFAULT_TRIGGER_SECONDS = 30.0
+_POST_PUSH_OBSERVATION_SECONDS = 6.0  # Within transport, separate from the notice reserve.
 _LOG = logging.getLogger(__name__)
 
 
@@ -762,8 +763,9 @@ def _deadlines(raw: dict, start: float, caller: float) -> tuple[float, float, fl
     except Exception:
         budget = _DEFAULT_TRIGGER_SECONDS  # Keep capture available for an otherwise valid header.
     final = min(caller, start + budget)
-    reserve = min(5.0, max(0.0, final - start) / 3)
-    return final - reserve, min(2.0, reserve), final
+    share = max(0.0, final - start) / 3
+    notice = min(5.0, share)
+    return final - notice, min(_POST_PUSH_OBSERVATION_SECONDS, share), final
 
 
 def _pin(journal: jn.Journal, key: str, value: object, deadline: float) -> None:
