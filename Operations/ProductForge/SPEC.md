@@ -712,8 +712,11 @@ not an Officer. `productforge-build` supplies the Director procedure.
    transfer or target change contract; otherwise join the explicitly named final REQs to their ACs.
    Preserve-only BUILD checks must join ACs owned by a touched feature without granting neighbor
    writes. Reject a subset or arbitrary old criteria. The BUILD base may be a clean descendant of
-   the Outline source pin only if the declared source-root trees are identical. An authoritative
-   pure fix needs the default pin and uses its exact active Specs pin, without a slice plan.
+   the Outline source pin only if the declared source-root trees are identical. In a slice Admission
+   receipt, spec Work stores `authority_snapshot` and `source` directly under `resolution.method_inputs`,
+   while BUILD stores them at `resolution.authority_snapshot` and `resolution.method_inputs.slice.source`,
+   respectively. An authoritative pure fix needs the default pin and uses its exact active Specs pin,
+   without a slice plan.
 2. **Run binding and composition:** `WorkRunWorkflow` takes only `{work_id, work_spec_revision}`.
    It reloads and verifies the admission, rechecks the target and binds the run to that revision.
    A Work stays `admitted` until its predecessors complete and it acquires the integration branch
