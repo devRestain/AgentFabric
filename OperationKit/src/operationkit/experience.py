@@ -294,6 +294,7 @@ _POLICY_BYTES = 256 * 1024
 _LOCATOR_BYTES = 4096
 _LOCATORS_PER_PASS = 64
 _DEFAULT_TRIGGER_SECONDS = 30.0
+_POST_PUSH_OBSERVATION_SECONDS = 6.0  # Within transport, separate from the notice reserve.
 _LOG = logging.getLogger(__name__)
 
 
@@ -568,10 +569,9 @@ def _assemble(settings: Settings, adapter: Adapter, raw: dict) -> _Configured:
     signer = _object(raw["signing"], "principal key committer_email")
     signing = m.SigningKey(_id(signer["principal"]), _path(signer["key"]), _string(signer["committer_email"]))
     origin = m.Origin(home.repo_id, operation, signing.principal, instance)
-    if signing.key != remote.identity or not any(home.origin(s) == origin and s.role == "data"
-                                                and s.last_trusted_commit is None for s in home.signers):
-        raise ValueError("signing key handle must be the bound producer identity")
-    trust = (remote.known_hosts, remote.identity, home.allowed_signers, hub.allowed_signers)
+    if not any(home.origin(s) == origin and s.role == "data" and s.last_trusted_commit is None for s in home.signers):
+        raise ValueError("signing principal must be the bound producer identity")
+    trust = (remote.known_hosts, remote.identity, signing.key, home.allowed_signers, hub.allowed_signers)
     if len(set(trust)) != len(trust) or any(p.is_relative_to(state / s) for p in trust for s in ("stores", "scratch")):
         raise ValueError("unsafe trust/identity path")
     scanner = m.Gitleaks(_path(tool["gitleaks"]), state / "scratch", _number(tool["scan_timeout"]))
@@ -762,8 +762,9 @@ def _deadlines(raw: dict, start: float, caller: float) -> tuple[float, float, fl
     except Exception:
         budget = _DEFAULT_TRIGGER_SECONDS  # Keep capture available for an otherwise valid header.
     final = min(caller, start + budget)
-    reserve = min(5.0, max(0.0, final - start) / 3)
-    return final - reserve, min(2.0, reserve), final
+    share = max(0.0, final - start) / 3
+    notice = min(5.0, share)
+    return final - notice, min(_POST_PUSH_OBSERVATION_SECONDS, share), final
 
 
 def _pin(journal: jn.Journal, key: str, value: object, deadline: float) -> None:

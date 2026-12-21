@@ -1,9 +1,9 @@
 {
-  "core_release_version": "1.11.0",
+  "core_release_version": "1.12.0",
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "e3b8526ebc773ca35e5130488f3fbafcb9b8b744326d9a406419717cb8844166"
+      "sha256": "43e5521aa534f4057447d84a2c59a379c4eb8aaeb4f1f65536339d6916f84d9b"
     },
     {
       "path": "contracts/source_ownership.json",
@@ -143,7 +143,7 @@
     },
     {
       "path": "schemas/InterOpsEnvelope.schema.json",
-      "sha256": "e752c4de54c6dc3f10051e1b679388ebd808350e0da1f289b8d526671cd5a4e6"
+      "sha256": "c7d3cc5dd3da72696fd92ecfe10875faae7faed84ded10c544fcda6e3896b393"
     },
     {
       "path": "schemas/OperationManifest.schema.json",
@@ -155,7 +155,7 @@
     },
     {
       "path": "schemas/PrincipalBinding.schema.json",
-      "sha256": "3c515a0b90c85dea1dc8414f1eaa38457e441c5d0549ada4cc2ff04205506f52"
+      "sha256": "be2ce2c8f9c5a34b72549481da5556657ff77d5da5be2f46cfe730cdb75ea6f8"
     },
     {
       "path": "schemas/ProcessObservation.schema.json",
@@ -223,9 +223,9 @@
       "version": "1.2.1"
     },
     "interop": {
-      "digest": "sha256:d127109adab9aa2b3058c049bfd81ea0d4816654ac4f722708553e84d8209671",
+      "digest": "sha256:430880874c70fd676414f275906c1b7366fc7a767888f64252cc2b23eda9d26b",
       "status": "optional",
-      "version": "1.3.0"
+      "version": "1.4.0"
     },
     "kernel": {
       "digest": "sha256:116cb2c99d8e4c3c55e9f3d8c847ad3eec5232580abb4b1a0e7343b6ed6314e5",
@@ -243,5 +243,5 @@
       "version": "3.1.0"
     }
   },
-  "release_digest": "sha256:e4af183f6c388ef756879be8f27b7b9378605f1a09c33874d672c636cc934b09"
+  "release_digest": "sha256:dc9ef55fa0e81cb325a94dcdb0f420e562497a648ce421d4483f3081755beb03"
 }
