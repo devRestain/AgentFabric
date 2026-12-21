@@ -1195,7 +1195,10 @@ def build_review_prompt(
     layer_block = f"{_LAYERED_REVIEW_SCOPE}\n" if ctx.layered else ""
     diff_line = f"\n`ctx/review.diff`: {diff_stat}\n" if mode == "diff" else ""
     if scoped_mode:
-        mode_block = _REVIEW_SCOPED_DIFF
+        mode_block = (_REVIEW_SCOPED_DIFF if mode == "diff" else
+                      "Review the entire selected feature against the approved intent and pinned evidence. "
+                      "Check approved plan items as well. Do not review other features, request broader writes, "
+                      "or treat missing required evidence as a pass.")
         notes: list[str] = []
         if review_only:
             notes.append(
@@ -1747,12 +1750,14 @@ async def run_feature_review(
     diff_stat = ""
     review_only = False
     if scoped_mode:
-        diff_base = str(state.get("review_baseline") or scope_base)
-        computed = await _build_review_diff(ctx, diff_base)
-        if computed is None:
-            _fail_fast(ValueError(f"Scoped review baseline {diff_base!r} is unavailable"))
-        mode = "diff"
-        diff_text, diff_stat = computed
+        first_full = review_num == 1 and state.get("first_scoped_review", False)
+        diff_base = "" if first_full else str(state.get("review_baseline") or scope_base)
+        if not first_full:
+            computed = await _build_review_diff(ctx, diff_base)
+            if computed is None:
+                _fail_fast(ValueError(f"Scoped review baseline {diff_base!r} is unavailable"))
+            mode = "diff"
+            diff_text, diff_stat = computed
         review_only = not scoped_edits
         items = scoped_edits if review_num == 1 else _reviewer_items(state.get("findings", []))
         items_label = (
@@ -1775,7 +1780,7 @@ async def run_feature_review(
                     "verify_reason": verify_reason,
                 }
             ),
-            "review.diff": diff_text,
+            **({"review.diff": diff_text} if mode == "diff" else {}),
         }
     else:
         diff_base = str(state.get("diff_base", ""))

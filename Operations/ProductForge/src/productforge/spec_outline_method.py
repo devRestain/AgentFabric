@@ -40,7 +40,8 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
             "attempt": run.segment, "directions": inputs["directions"], "scope": inputs["scope"],
             "prior_failures": run.method_data.get("mechanical_failures", []),
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
-            "role_bindings": run.definition["role_bindings"]}
+            "role_bindings": run.definition["role_bindings"],
+            **({"slice_plan": inputs["slice_plan"], "source": inputs["source"]} if inputs.get("scope_ref") else {})}
 
 
 async def _write_start(segment) -> None:
@@ -54,7 +55,10 @@ def _commit_inputs(segment, _node, _assignment, _eid) -> dict:
     run = segment.run
     inputs = _inputs(run)
     return {**_checkout(run), "mode": "outline", "node": _write_key(run), "round": inputs["round"],
-            "scope": inputs["scope"], "base_commit": inputs["scope"].get("base_commit", "")}
+            "scope": inputs["scope"], "base_commit": inputs["scope"].get("base_commit", ""),
+            **({"spec_adds": inputs["slice_plan"]["spec_adds"], "discard": any(
+                q["blocking"] for q in segment.results["write"]["questions"]
+            )} if inputs.get("scope_ref") else {})}
 
 
 def _has_commit(result: dict) -> bool:
@@ -118,6 +122,8 @@ class OutlineMethod:
 
     async def instantiate(self, run) -> dict:
         stages = [("write", "task", _WRITE), ("commit", "decision", "spec_outline_commit")]
+        if _inputs(run).get("scope_ref") and _inputs(run).get("layout_migration"):
+            raise TechnicalStop("Slice Outline does not migrate layouts")
         if run.remaining is None and _inputs(run).get("layout_migration"):
             stages.insert(0, ("migrate", "start", "spec_outline_migrate"))
         graph_key = {"graph_id": effect_id(f"{run.run_id}.s{run.segment}.graph"), "graph_revision": 1}
