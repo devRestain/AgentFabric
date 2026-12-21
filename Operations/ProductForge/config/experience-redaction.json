@@ -1,7 +1,8 @@
 {
-  "format_version": 1,
-  "extractor_version": "1.0.0",
-  "redaction_policy_version": "productforge.experience.v1",
+  "format_version": 2,
+  "extractor_version": "2.0.0",
+  "redaction_policy_version": "productforge.experience.v2",
+  "allowed_projects": [],
   "semantic_term_ids": [
     "agentfabric.core.evidence_availability",
     "agentfabric.core.experience_candidate",
@@ -306,6 +307,7 @@
         "text": "The collected WorkRun closed as failed. The final segment closed before evaluation; its final evaluation dispatch settled as a definite failure, with no provider-limit marker and no current CompletionAssessment. The cause and the status of individual criteria are not established.",
         "placeholders": []
       },
+      "row_label": "The recorded cause message is diagnostic only; it does not establish cause or criteria status.",
       "evidence": {
         "text": "A final-segment evaluation intent, matched failed receipt and digest-bound result prove definite failure. No assessment was recorded for this segment. Occurrence time is the receipt observation time.",
         "placeholders": []
@@ -388,6 +390,7 @@
           "timed_out_not_run"
         ]
       },
+      "row_label": "For each row, stdout_tail and stderr_tail are the last ≤4000 characters recorded by Verify; earlier output is neither included nor relied on.",
       "evidence": {
         "text": "The successful evaluation dispatch pins the Verify bundle, command evidence, checkpoint and integration head. The closed-segment evaluation and assessment agree with digest-linked RemainingWork on the observed gaps. Occurrence time is the receipt observation time, not the command expiry.",
         "placeholders": []
