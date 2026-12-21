@@ -13,10 +13,11 @@ background process is needed.
    The owner creates `refs/heads/mailbox/productforge/<instance_id>` and
    `refs/heads/hub` from the same data-free, owner-signed genesis. Only this
    ProductForge instance appends to its producer ref; only LemnosIsland appends
-   to hub. Protect the registered `hub` and `mailbox/*/*` branch patterns with
-   one active ruleset: owner-only creation, signed commits, linear history, no
-   non-fast-forward updates or deletions. Independently pin the remote, refs and
-   signers; GitHub's Verified badge does not authorize a writer or candidate.
+   to hub. Follow the [Kit owner checklist](../../../OperationKit/docs/MAILBOX.md#owner-checklist-github-access-and-new-writers)
+   for one active ruleset covering `hub` and `mailbox/*/*`: owner-only creation,
+   linear history, no force pushes or deletions. Leave **Require signed commits**
+   off. Independently pin the remote, refs and signers; GitHub's Verified badge
+   does not authorize a writer or candidate.
 2. **Key model:** register one SSH authentication key per machine on the machine
    GitHub account. Share that transport identity across local instances on that
    machine. Each instance has a separate local-only signing key; do not register
@@ -28,8 +29,10 @@ background process is needed.
    `binding.json` (regular owner-local `0600` file, no symlinks). Follow the
    [format 2 field table](../../../OperationKit/docs/MAILBOX.md#event-triggered-sender)
    for the physical repository ID, SSH URL, host-key file and genesis; distinct
-   logical IDs, exact refs and signer registries for home and hub; signing,
-   tools and time bounds; and exact adopted InterOp and Experience codecs.
+   logical IDs, exact refs and signer registries for home and hub; tools and time
+   bounds; and exact adopted InterOp and Experience codecs. Set
+   `repository.identity` to the shared machine authentication handle and
+   `signing.key` to this instance's separate local-only signing key.
    Match the logical stream IDs with LemnosIsland out of band. Use the pinned
    Gitleaks release from the same Kit guide. Do not reuse the old sender State.
 4. Use adopted `PrincipalBinding` records for the producer and hub, and pin
@@ -42,23 +45,15 @@ background process is needed.
    a re-pin. Set the immutable UTC `eligible_from` to the owner-approved
    admission fence; never move it back to recover missed Work.
 
-**Activation blocker:** the current Kit format-2 implementation requires
-`signing.key` to equal `repository.identity`. The disposable GitHub smoke also
-observed the signed-commit ruleset rejecting a commit signed with a key not
-registered on GitHub. Those constraints do not support the approved separate-key
-model. Keep the binding absent or disabled until the owner has a verified
-configuration that meets both trust and hosting requirements. Do not substitute
-shared signing keys, register instance signing keys, or relax rules as an
-operator workaround.
-
 ## Activate in order
 
-1. **Disposable smoke — done for the earlier key setup.** Synthetic local
-   signature/ref checks and GitHub delivery/refusals, lost acknowledgement,
-   disclosure holds and quarantine recovery were exercised. This is not proof
-   of the approved key model, live ProductForge/LemnosIsland correlation or
-   activation. Verify the approved key setup on disposable infrastructure
-   after resolving the blocker above.
+1. **Disposable smoke — passed on 2026-12-21.** On the disposable `ExpSmoke`
+   GitHub repository, the common sender used one shared machine authentication
+   handle and distinct local-only signing keys to publish and correlate
+   synthetic hub results. It recovered a simulated lost acknowledgement without
+   another push and refused another instance's signing key before pushing.
+   This did not exercise production admission or live ProductForge/LemnosIsland
+   correlation; the owner-authorized round trip is still required.
 2. **Owner-authorized round trip.** Once the binding is viable and LemnosIsland
    admission is ready, restrict the test to the approved canary project and
    one eligible Work admission at or after the fence. Enable only for that

@@ -215,7 +215,8 @@ for graph in sys.argv[1:]:
     assert json.loads(real[1])[1].startswith("pf-run.sha256-")
 
 
-def test_sources_import_without_work_runtime():
+@pytest.mark.parametrize("module", ["productforge.experience_sources", "productforge.experience"])
+def test_experience_import_without_work_runtime(module):
     subprocess.run([sys.executable, "-I", "-c", """
 import sys
 class Guard:
@@ -226,8 +227,15 @@ class Guard:
         ):
             raise AssertionError(name)
 sys.meta_path.insert(0, Guard())
-import productforge.experience_sources
-"""], check=True)
+__import__(sys.argv[1])
+assert 'temporalio' not in sys.modules
+""", module], check=True)
+
+
+def test_tail_limit_matches_verify():
+    from productforge import evaluation
+
+    assert sources._TAIL_CHARACTERS == evaluation.TAIL_CHARACTERS
 
 
 def test_unsafe_local_classification_holds_without_relabeling(worktree, resolution):
