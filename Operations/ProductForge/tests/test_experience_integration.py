@@ -33,7 +33,7 @@ def signed_binding(root, composed):
     state = composed.settings.state_dir
     adopted = composed.settings.load_core()
     keys = {}
-    for role in ("owner", "productforge", "lemnosisland"):
+    for role in ("owner", "productforge", "lemnosisland", "transport"):
         path = root / f"{role}.key"
         subprocess.run([ssh, "-q", "-t", "ed25519", "-N", "", "-f", str(path)], cwd=root, check=True)
         public = path.with_suffix(".key.pub")
@@ -65,7 +65,7 @@ def signed_binding(root, composed):
     private(state / "binding.json", dict(format=2, enabled=True, eligible_from=NOW.isoformat(), instance_id="wsl",
         policy_digest=sha256(composed.settings.policy_path.read_bytes()),
         repository=dict(repo_id="test.private", url="ssh://git@fixture.invalid/private.git", genesis=genesis,
-                        known_hosts=str(root / "hosts"), identity=str(sender.path)),
+                        known_hosts=str(root / "hosts"), identity=str(keys["transport"].path)),
         home=stream("productforge", "refs/heads/mailbox/productforge/wsl", sender),
         hub=stream("lemnosisland", "refs/heads/hub", hub),
         signing=dict(principal=sender.principal, key=str(sender.path), committer_email="sender@example.invalid"),
