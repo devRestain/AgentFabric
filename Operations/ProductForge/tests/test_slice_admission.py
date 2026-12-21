@@ -1,0 +1,342 @@
+"""Q1 fixtures: pinned plans, exact Admission, readiness and authority intent."""
+
+from copy import deepcopy
+import json
+
+import pytest
+
+from productforge import admission, gate, modes, slice_plan, spec_admission, spec_impact, spec_scope, specs, status
+from test_admission import PROJECT, FakeGh, admit, example, git, init
+from test_spec_admission import _commit, _direction, _draft, _put, spec_project
+from test_specs import cycle_record
+from test_specs_layered import LAYERED, snapshot
+
+REPO = "devRestain/AgentFabric"
+COMPONENT = "Operations/Example"
+REQS = "spec/features/search/requirements.md"
+LOCATOR = {"path": f"{COMPONENT}/SPEC.md", "section": "Search"}
+
+
+def _json_section(heading, value):
+    return f"\n## {heading}\n```json\n{json.dumps(value, ensure_ascii=False, indent=2)}\n```\n"
+
+
+def _direction_plan(checkout, n, plan, *, state="confirmed"):
+    _direction(checkout, n, "outline_revise", state)
+    path = checkout / PROJECT / f"directions/D-{n}.md"
+    path.write_text(path.read_text() + _json_section("Slice plan", plan))
+
+
+def _plan(commit, *, first=False):
+    return {
+        "slice_id": "D-3", "source": {"repo": REPO, "component_root": COMPONENT, "commit": commit, "read_roots": []},
+        "change": [{"feature": "search", "description": "Change search carefully, according to the owner. " * 12}],
+        "preserve": [{"feature": "save-note", "invariant": "Save still writes a note.",
+                      "evidence": {"path": f"{COMPONENT}/SPEC.md", "section": "Save"}, "requirements": ["REQ-100"]}],
+        "exclude": ["Unrelated indexing changes"], "edited_features": ["search"], "verify_only_features": ["save-note"],
+        "transfers": {}, "spec_scope": {"mode": "focused", "edits": [] if first else [
+            {"path": REQS, "start": 3, "end": 4, "issue": "Change search"}],
+            "verify": {} if first else {"search": "New outcome and neighbor preservation"}},
+        "spec_adds": [], "target_paths": [f"{COMPONENT}/SPEC.md", f"{COMPONENT}/src/example.py"],
+    }
+
+
+def _write_opted(checkout, *, intent="target"):
+    for name, body in LAYERED.items():
+        if name == "map.md":
+            body = body.replace("| 설명 |", "| 설명 | 목표 권위 |").replace("|---|---|---|---|", "|---|---|---|---|---|")
+            body = body.replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |")
+            body = body.replace("메모를 저장합니다. |", "메모를 저장합니다. | target |")
+        elif name == "features/search/index.md":
+            body += _json_section("Target locator", LOCATOR)
+        elif name == "features/search/requirements.md" and intent == "target":
+            body = body.replace("\n\n", "\n\n## Change contract\n\nThis review covers only the current slice.\n\n", 1)
+        elif name == "features/save-note/index.md":
+            body += _json_section("Target locator", {**LOCATOR, "section": "Save"})
+        elif name == "features/save-note/requirements.md":
+            body = "# Saving\n\n[대상 권위](index.md)\n"
+        _put(checkout, f"spec/{name}", body)
+
+
+def _target(e):
+    init(e.root / ".fixture-git", "main")  # prepare Git config without staging the fixture's Core/Specs files
+    (e.root / ".fixture-git/.git").rename(e.root / ".git")
+    target = e.root / COMPONENT
+    target.mkdir(parents=True)
+    (target / "AGENTS.md").write_text("# Operation fixture\n")
+    (target / "SPEC.md").write_text("# Behavior\n\n## Search\n\nFind a note.\n\n## Save\n\nWrite a note.\n")
+    git(e.root, "config", "remote.origin.url", f"https://github.com/{REPO}.git")
+    git(e.root, "add", "--", COMPONENT)
+    git(e.root, "commit", "-qm", "Target default")
+    tip = git(e.root, "rev-parse", "HEAD")
+    worktree = e.root / "Tmp/worktrees" / COMPONENT
+    git(e.root, "worktree", "add", "-b", COMPONENT, str(worktree), tip)
+    e.target = {"kind": "agentfabric", "repo": str(e.root), "integration_worktree": str(worktree),
+                "integration_branch": COMPONENT, "task_branch_prefix": f"wt/{COMPONENT}/",
+                "worktree_root": str(e.root / "Tmp/worktrees")}
+    e.tip = tip
+    return tip
+
+
+class SliceGh:
+    def __init__(self, tip, approve=None):
+        self.tip = tip
+        self.branch = "main"
+        self.approve = approve
+        self.calls = []
+        self.resolve = True
+        self.target_prs = []
+        self.target_pr = {}
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        prefix = f"repos/{REPO}"
+        if args == (prefix,):
+            return {"full_name": REPO, "default_branch": self.branch}
+        if args == (f"{prefix}/branches/main",):
+            return {"name": "main", "commit": {"sha": self.tip}}
+        if args == (f"{prefix}/commits/{self.tip}",):
+            return {"sha": self.tip} if self.resolve else {}
+        if "state=all" in args or args[-1] == f"{prefix}/commits/{self.tip}/pulls":
+            return [self.target_prs]
+        if args == (f"{prefix}/pulls/33",):
+            return self.target_pr
+        assert self.approve is not None, args
+        return self.approve(*args)
+
+
+def _merged_build(example, *, intent="target"):
+    e = example
+    tip = _target(e)
+    branch = e.root / "Tmp/spec-fixture"
+    git(e.specs, "worktree", "add", "-b", PROJECT, str(branch), e.main)
+    _write_opted(branch, intent=intent)
+    plan = _plan(tip)
+    if intent == "specs":
+        plan["transfers"] = {"search": "specs"}
+    _direction_plan(branch, 3, plan, state="applied")
+    _direction(branch, 4, "outline_approve", "confirmed")
+    cycle_base = _commit(branch)
+    digest = gate.spec_digest(branch / PROJECT)
+    record = cycle_record(decision="converged", digest=digest, approval="D-4", results={"search": "pass"})
+    record["base_commit"] = cycle_base
+    record["inputs"]["slice"] = {"slice_id": "D-3", "direction_id": "D-3", "scope_ref": "D-3",
+                                 "specs_commit": cycle_base, "source_commit": tip, "evidence": [LOCATOR["path"]]}
+    _put(branch, "cycles/C-1.md", specs.render_cycle_record(record, date="2026-12-10T12:00:00Z"))
+    e.pin = _commit(branch)
+    e.merge = git(e.specs, "commit-tree", f"{e.pin}^{{tree}}", "-p", e.merge, "-p", e.pin, "-m", "Merge slice")
+    git(e.specs, "update-ref", "refs/heads/main", e.merge)
+    files = snapshot(branch / PROJECT)
+    from productforge.acceptance import parse_acceptance
+    criteria = parse_acceptance([(REQS.removeprefix("spec/"), files[REQS.removeprefix("spec/")])])
+    e.draft.update(constraints='{"change_level":"outline","scope_ref":"D-3"}', acceptance_criteria=[
+        {"criterion_id": cid.lower(), "description": f"{cid}: {record['text']}"} for cid, record in criteria.items()
+    ], input_references=[{"kind": "specs", "ref": f"Specs@{e.pin}"},
+                         {"kind": "target", "repo": str(e.root), "commit": tip},
+                         {"kind": "target_default", "repo": str(e.root), "branch": "main", "commit": tip}])
+    e.gh = SliceGh(tip, FakeGh(e.pin, e.merge))
+    return e, plan
+
+
+def test_slice_build_pins_source_scope_criteria_and_effective_default(example):
+    e, plan = _merged_build(example, intent="specs")
+    admitted = admit(e)
+    shown = admission.show(admitted["work_id"], root=e.root)
+    res = shown["receipt"]["resolution"]
+    assert shown["verification_errors"] == []
+    assert res["slice"]["plan"] == plan
+    assert res["slice"]["cap"] == 3
+    assert res["slice"]["scope"]["base_commit"] == e.pin
+    assert res["authority_snapshot"]["commit"] == e.tip
+    assert res["authority_snapshot"]["features"]["search"] == {"authority": "target", "locator": LOCATOR}
+    assert res["specs_approval"]["merge_commit"] == e.merge
+    assert len(e.gh.approve.calls) == 3
+    assert shown["workspec"]["input_references"][2]["source_revision"] == e.tip
+
+
+@pytest.mark.parametrize("case,error", [
+    ("missing", "exactly one target_default"), ("stale", "current tip"), ("branch", "default branch"),
+    ("bad_lookup", "exact target default-branch commit"), ("wrong_repository", "verified AgentFabric"),
+    ("subset", "exact approved AC set"), ("outside_base", "ancestor of the integration base"),
+])
+def test_build_rejects_invalid_snapshot_or_criteria(example, case, error):
+    e, _ = _merged_build(example)
+    if case == "missing":
+        e.draft["input_references"].pop()
+    elif case == "stale":
+        e.gh.tip = "f" * 40
+    elif case == "branch":
+        e.gh.branch = "next"
+    elif case == "bad_lookup":
+        e.gh.resolve = False
+    elif case == "wrong_repository":
+        git(e.root, "config", "remote.origin.url", "https://github.com/elsewhere/notfabric.git")
+    elif case == "subset":
+        e.draft["acceptance_criteria"].pop()
+    else:
+        git(e.root, "commit", "-qm", "Main advanced", "--allow-empty")
+        e.gh.tip = git(e.root, "rev-parse", "HEAD")
+        e.draft["input_references"][-1]["commit"] = e.gh.tip
+    with pytest.raises(ValueError, match=error):
+        admit(e)
+
+
+def test_scoped_outline_resolves_large_plan_without_outline_or_live_source(spec_project):
+    e = spec_project
+    tip = _target(e)
+    git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
+    plan = _plan(tip, first=True)
+    plan["spec_adds"] = ["spec/map.md", "spec/index.md", REQS]
+    _direction_plan(e.spec_checkout, 3, plan)
+    e.head = _commit(e.spec_checkout)
+    assert len(json.dumps(plan)) > 512
+    assert modes.derive_mode(e.spec_checkout, PROJECT)["next_action"] == "outline_round"
+    draft = _draft(e, mode="scoped", scope_ref="D-3")
+    result = admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip))
+    res = admission.show(result["work_id"], root=e.root)["receipt"]["resolution"]["method_inputs"]
+    assert res["slice"] == {"scope_ref": "D-3", "plan": plan, "cap": 3}
+    assert res["scope"] == {"mode": "focused", "base_commit": e.head, "edits": [], "verify": {}}
+    assert res["source"] == {"repo": str(e.root), "commit": tip, "paths": [COMPONENT]}
+
+
+def test_cycle_amendment_reserves_selected_feature_only(spec_project):
+    e = spec_project
+    tip = _target(e)
+    git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
+    _write_opted(e.spec_checkout)
+    _direction_plan(e.spec_checkout, 3, _plan(tip, first=True), state="applied")
+    _direction_plan(e.spec_checkout, 4, _plan(tip))
+    _direction(e.spec_checkout, 5, "outline_approve", "confirmed")
+    e.head = _commit(e.spec_checkout)
+    data = {"mode": "scoped", "cycle": 1, "scope_ref": "D-4"}
+    reopened, features, consumed = spec_admission.validate_project_inputs(
+        data, "spec_cycle", e.specs, PROJECT, e.head, graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
+    assert features == reopened["required_feature_passes"] == ["search"] and consumed == 0
+    assert reopened["scope"]["base_commit"] == e.head
+    assert reopened["outline_approval"] == "D-5"
+    assert slice_plan.load_plan(e.specs, PROJECT, e.head, scope_ref="D-4") == _plan(tip)
+    with pytest.raises(ValueError, match="stale"):
+        slice_plan.load_plan(e.specs, PROJECT, e.head, scope_ref="D-3")
+    with pytest.raises(ValueError, match="without inline"):
+        spec_admission.validate_project_inputs(dict(data, scope={}), "spec_cycle", e.specs, PROJECT, e.head,
+                                               graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
+
+
+def test_map_stub_readers_and_actual_pass(tmp_path):
+    _write_opted(tmp_path)
+    project = tmp_path / PROJECT
+    assert specs.outline_check(project) == []
+    assert specs.feature_authority(project, "search") == {"authority": "target", "locator": LOCATOR}
+    assert specs.feature_authority(project, "unmapped") is None
+    assert specs.feature_requirements(project, "save-note") == []
+    assert specs.pointer_only_requirements(list(snapshot(project).items())) == {"features/save-note/requirements.md"}
+    spec_impact.compile_graph(list(snapshot(project).items()))
+    digest = gate.spec_digest(project)
+    fields = dict(integrated={"verdict": "pass", "digest": digest}, feature_results={"search": "pass"},
+                  open_high_issues=0, outline_approved=True)
+    scoped = gate.check_v2(project, required_feature_passes=["search"], **fields)
+    assert scoped == {"ready": True, "failures": [], "digest": digest}
+    assert not gate.check_v2(project, required_feature_passes=["search", "search"], **fields)["ready"]
+    assert not gate.check_v2(project, required_feature_passes=["unknown"], **fields)["ready"]
+    assert not gate.check_v2(project, required_feature_passes=["save-note"], **fields)["ready"]
+    assert "목표 권위" in status.render(project, source_commit="pin", observed_at="2026-12-10T13:00:00Z")
+    _put(tmp_path, "spec/features/save-note/requirements.md", "# Stub\n\n[대상 권위](index.md)\n\n- AC-1-1: stray\n")
+    assert not specs.pointer_only_requirements(list(snapshot(project).items()))
+    assert specs.outline_check(project)
+    assert not gate.check_v2(project, required_feature_passes=["search"], **fields)["ready"]
+
+
+def test_cap_counts_union_not_verify_only_and_limits_gaps():
+    plan = _plan("a" * 40)
+    plan["transfers"] = {"search": "target", "share": "specs", "score": "specs"}
+    plan["verify_only_features"].append("preview")
+    plan["preserve"].append(dict(plan["preserve"][0], feature="preview"))
+    assert slice_plan.validate_plan(plan) is plan
+    slice_plan.check_cap(plan, 3)
+    plan["transfers"]["publish"] = "specs"
+    with pytest.raises(ValueError, match="Split into separately mergeable slices"):
+        slice_plan.check_cap(plan, 3)
+    scope = spec_scope.compute_scoped_cycle_plan(
+        all_features=["search", "unrelated"], verify_map={"search": "changed"}, edit_features={"search"},
+        edit_issues_by_feature={"search": ["change"]}, ac_gap_features=[], carried_findings=[], changed_features=[],
+        answered_map={}, valid_passed=[], reached_features=["search"])
+    assert scope["detail_scope"] == scope["verify_scope"] == ["search"]
+    assert not any(scope["scope_gaps"].values())
+
+
+@pytest.mark.parametrize("case", ["unknown", "bad_source", "duplicate", "write_neighbor", "traversal", "specs_hash"])
+def test_bad_plan(case):
+    plan = _plan("a" * 40)
+    if case == "unknown":
+        plan["surplus"] = True
+    elif case == "bad_source":
+        plan["source"]["commit"] = "main"
+    elif case == "duplicate":
+        plan["target_paths"].append(plan["target_paths"][0])
+    elif case == "write_neighbor":
+        plan["spec_adds"] = ["spec/features/save-note/details/other.md"]
+    elif case == "traversal":
+        plan["target_paths"] = [f"{COMPONENT}/../Other/spec.md"]
+    else:
+        plan["spec_scope"]["base_commit"] = "a" * 40
+    with pytest.raises(ValueError):
+        slice_plan.validate_plan(plan)
+
+
+def test_candidate_not_effective_until_owner_merge_then_next_slice(example):
+    e, plan = _merged_build(example, intent="specs")
+    candidate_checkout = e.target["integration_worktree"]
+    from pathlib import Path
+
+    path = Path(candidate_checkout) / LOCATOR["path"]
+    ref = {"repo": "devRestain/SpecHub", "project": PROJECT, "feature": "search",
+           "ref": f"Specs@{e.pin}", "path": REQS}
+    path.write_text("# Behavior\n\n## Search\n\n```specs-reference\n" + json.dumps(ref)
+                    + "\n```\n\n## Save\n\nWrite a note.\n")
+    git(candidate_checkout, "add", "--", LOCATOR["path"])
+    git(candidate_checkout, "commit", "-qm", "Promotion candidate")
+    candidate = git(candidate_checkout, "rev-parse", "HEAD")
+    tree = spec_admission._ProjectTree(e.specs, PROJECT, e.pin)
+    assert admission._authority_snapshot(e.root, e.tip, e.specs, tree, PROJECT, plan, e.gh)["features"]["search"]["authority"] == "target"
+    next_plan = dict(plan, slice_id="D-6")
+    with pytest.raises(ValueError, match="one verified target PR"):
+        admission._previous_slice(e.root, e.tip, e.specs, PROJECT, tree, next_plan, e.gh)
+
+    merged = git(e.root, "commit-tree", f"{candidate}^{{tree}}", "-p", e.tip, "-p", candidate, "-m", "Owner merged")
+    git(e.root, "update-ref", "refs/heads/main", merged, e.tip)
+    e.gh.tip = merged
+    pr = {"number": 33, "merged": True, "state": "closed", "merge_commit_sha": merged,
+          "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/D-3@{e.pin}",
+          "merged_by": {"login": "devRestain", "type": "User"},
+          "base": {"ref": "main", "repo": {"full_name": REPO}}}
+    e.gh.target_prs = [pr]
+    e.gh.target_pr = dict(pr, merged_by={"login": "bot", "type": "Bot"})
+    with pytest.raises(ValueError, match="verified owner merge"):
+        admission._authority_snapshot(e.root, merged, e.specs, tree, PROJECT, plan, e.gh)
+    e.gh.target_pr = pr
+    active = admission._authority_snapshot(e.root, merged, e.specs, tree, PROJECT, plan, e.gh)
+    assert active["features"]["search"] == {"authority": "specs", **ref, "locator": LOCATOR,
+                                            "activation_commit": merged}
+    admission._previous_slice(e.root, merged, e.specs, PROJECT, tree, next_plan, e.gh)
+
+
+def test_second_same_ref_merged_approval_uses_exact_historical_head(example):
+    e = example
+    e2_pin = git(e.specs, "commit-tree", f"{e.pin}^{{tree}}", "-p", e.pin, "-m", "Second slice")
+    e2_merge = git(e.specs, "commit-tree", f"{e.pin}^{{tree}}", "-p", e.merge, "-p", e2_pin, "-m", "Merge second")
+    git(e.specs, "update-ref", "refs/heads/main", e2_merge)
+    first, second = FakeGh(e.pin, e.merge), FakeGh(e2_pin, e2_merge)
+    second.pr["number"] = 8
+    second.reviews[0]["id"] = 21
+
+    def fake(*args):
+        if "state=closed" in args:
+            return [[{"number": p.pr["number"], "head": deepcopy(p.pr["head"])} for p in (first, second)]]
+        if args[-1].endswith("/8/reviews"):
+            return [second.reviews]
+        if args[-1].endswith("/8"):
+            return second.pr
+        return first(*args)
+
+    assert admission.merged_approval(e.specs, PROJECT, e.pin, fake)["number"] == 7
+    assert admission.merged_approval(e.specs, PROJECT, e2_pin, fake)["number"] == 8

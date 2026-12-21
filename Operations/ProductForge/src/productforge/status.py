@@ -92,7 +92,8 @@ def _approval_lines(mode: dict, directions: list[dict]) -> list[str]:
     return lines
 
 
-def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
+def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict], *,
+                   state: dict | None, authority_snapshot: dict | None) -> list[str]:
     if not (project_dir / "spec" / "index.md").exists():
         return ["아직 아웃라인이 없습니다."]
     try:
@@ -103,8 +104,18 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
             title = specs._title(specs._spec_file(project_dir, "index.md").splitlines()) or title
     except ValueError as error:
         return ["기능 지도를 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.", "", f"- {specs._inline(str(error))}"]
+    sliced = bool(index.get("slice"))
     lines = [f"제목: {specs._inline(title)}", "",
-             "| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |", "|---|---|---|---|---|"]
+             "| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |" + (" 목표 권위 |" if sliced else ""),
+             "|---|---|---|---|---|" + ("---|" if sliced else "")]
+    latest_slice = {}
+    if sliced:
+        for direction in directions:
+            if direction["status"] == "applied" and "slice_plan" in direction:
+                for fid in direction["slice_plan"]["transfers"]:
+                    latest_slice[fid] = direction
+    merged_at = state.get("merged_at") if state and state["state"] == "merged" else None
+    states = []
     for feature in index["features"]:
         feature_id = feature["id"]
         try:
@@ -121,8 +132,18 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
                 outcome = f"C-{cycle['cycle']} 재검증 대기"
         low, high = feature["band"]
         lines.append(f"| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or '아직 검증 전'} | "
-                     f"{_cell(feature['summary'])} |")
-    return lines
+                     f"{_cell(feature['summary'])} |" + (f" `{feature['authority']}` |" if sliced else ""))
+        if sliced and feature_id in latest_slice:
+            direction = latest_slice[feature_id]
+            active = (authority_snapshot or {}).get("features", {}).get(feature_id, {}).get("authority")
+            if merged_at and feature_id in direction.get("abandoned", ()):
+                states.append(f"- `{feature_id}`: 권위 이전 철회 ({direction['id']})")
+            elif merged_at and active in {"specs", "target"} and active != feature["authority"]:
+                pending = "승격" if feature["authority"] == "specs" else "강등"
+                states.append(f"- `{feature_id}`: {pending} 대기 ({merged_at})")
+            elif active is None:
+                states.append(f"- `{feature_id}`: 기본 브랜치의 현재 권위가 확인되지 않았습니다.")
+    return lines + (["", *states] if states else [])
 
 
 def _cycle_lines(cycles: list[dict]) -> list[str]:
@@ -211,7 +232,8 @@ def _brief_lines(project_dir: Path) -> tuple[list[str], str]:
     return ["- 아이디어 정리 문서(`brief.md`): 있음"], note
 
 
-def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict | None = None) -> str:
+def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict | None = None,
+           authority_snapshot: dict | None = None) -> str:
     """Return STATUS.md text; pr is {state, draft, approved[, url, merged_at]} or None."""
     project_dir = Path(project_dir)
     if (not isinstance(source_commit, str) or not source_commit
@@ -253,7 +275,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     sections = [
         ("현재 단계", stage),
         ("아웃라인 승인", _approval_lines(mode, directions)),
-        ("기능 목록", _feature_lines(project_dir, cycles)),
+        ("기능 목록", _feature_lines(project_dir, cycles, directions, state=state, authority_snapshot=authority_snapshot)),
         ("사이클 결과", _cycle_lines(cycles)),
         ("열린 질문", _question_lines(questions)),
         ("대기 중인 조정", _adjustment_lines(mode, directions, cycles)),
