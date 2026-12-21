@@ -15,6 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from productforge import system_one
+from productforge.acceptance import acceptance_sources, authority_map
 from productforge.config import repo_root, state_root, validate_project_id
 from productforge.executors import api_role
 
@@ -176,14 +177,14 @@ def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
     return list(requirements.values())
 
 
-def _cli_state(args: argparse.Namespace) -> dict:
+def _cli_state(args: argparse.Namespace, *, with_authority: bool = False) -> dict | tuple[dict, bool]:
     from productforge.acceptance import load_spec_files, parse_acceptance
 
     validate_project_id(args.project)
     if not re.fullmatch(r"[0-9a-fA-F]{40}", args.spec_sha):
         raise ValueError("spec-sha must be a 40-hex commit id")
     files = load_spec_files(args.specs_root, args.spec_sha, args.project)
-    requirements = _requirements(files)
+    requirements = _requirements(acceptance_sources(files))
     criteria = parse_acceptance(files)
     req_ids = {value for group in args.req for value in group} if args.req else {item["id"] for item in requirements}
     ac_ids = {value for group in args.ac for value in group} if args.ac else {
@@ -193,12 +194,13 @@ def _cli_state(args: argparse.Namespace) -> dict:
         raise ValueError("unknown cited requirement or acceptance criterion")
     if any(criteria[key]["req"] not in req_ids for key in ac_ids):
         raise ValueError("cited acceptance criterion is outside the selected requirements")
-    return {
+    state = {
         "request": args.request_file.read_text(encoding="utf-8"),
         "requirements": [item for item in requirements if item["id"] in req_ids],
         "criteria": [{key: item[key] for key in ("id", "text", "verify")}
                      for identifier, item in criteria.items() if identifier in ac_ids],
     }
+    return (state, authority_map(files) is not None) if with_authority else state
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -213,7 +215,12 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--specs-root", type=Path, default=repo_root() / "Vaults" / "Specs")
     args = parser.parse_args(argv)
     try:
-        result = asyncio.run(classify(_cli_state(args)))
+        state, opted_in = _cli_state(args, with_authority=True)
+        result = asyncio.run(classify(state))
+        # This CLI reads only a Specs pin. The map records destination, not effective authority.
+        if opted_in and result["change_level"] == "none":
+            result.update(change_level="detail", ask_user=True,
+                          reasons_ko=["대상의 기본 브랜치에서 규범 기준을 확인하기 전에는 명세 변경 없는 작업으로 분류하지 않습니다."])
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except Exception as error:
