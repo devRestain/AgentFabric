@@ -30,6 +30,12 @@ BASE_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
 
 Re-read the approved hunks at that pin. If the approved spec changed, re-plan
 and re-confirm. Check any prior passes required by the scope contract before dispatch.
+For a slice, verify the S-D20 hold and the prior disposition (`spec-git`), then use
+`scope_ref` in place of inline `scope` (see `SPEC.md` §5). Use the confirmed initiating
+D record for Outline (or abandonment revision); Cycle uses the applied initiating record
+or latest confirmed amendment. Verify the resolved source, cap, authority and plan in
+`admission show`. If evidence is missing, allow a bounded Outline investigation or return
+to the owner; never send a whole checkout or widen the scope after admission.
 
 ## 2. Draft and admit
 
@@ -64,7 +70,7 @@ Number Outline rounds from 1, above retained admitted rounds for that project
 Outline `directions` and Cycle `outline_approval` to have Admission resolve them
 at the pin; compare them to the confirmed records. Do not apply part of a mixed
 `adjust` without agreement on the whole direction. For owner-confirmed Cycle
-bounds, see `SPEC.md` §5. Do not add paths, alternative briefs or source pins.
+bounds, see `SPEC.md` §5. Do not add paths, alternative briefs or direct source pins to the draft.
 If Admission refuses an exhausted budget, follow `SPEC.md` §5 and the `HALTED`
 route in `productforge-mode`; do not change a running Work.
 
@@ -122,7 +128,9 @@ For Outline, report `status`,
 `commit`, `failures`, `summary`, `proposals` and any unapplied directions. For
 Cycle, read every `C-<n>.md` bound to this run in cycle order, match the final one
 to the collected result and approval, and report scopes, review/merge results,
-partial adjustments, gate evidence and retained task branches. Check that returned
+partial adjustments, gate evidence and retained task branches. For each slice compare the
+recorded D blob, source and evidence manifest to the admitted plan and exact digest; require
+real selected passes and supported preservation. Do not publish a stale approval basis. Check that returned
 questions have corresponding committed Q records; do not duplicate them or repair
 contradictory evidence by hand.
 
@@ -137,7 +145,9 @@ start another Work; route terminal stops through the derived mode.
 
 ## 6. Mark ready only on convergence
 
-For `READY` at the pushed head, use `spec-git` step 4 and `SPEC.md` §§6–7. Otherwise
-leave the PR draft. Re-derive mode, report the observed head and PR URL, and end
+For `READY` at the pushed head, use `spec-git` step 4 and `SPEC.md` §§6–7. For an
+approved withdrawal request, use step 4's separate abandonment review path; do not start
+Cycle or BUILD against the restoration. Otherwise leave the PR draft. Re-derive mode,
+report the observed head and PR URL, and end
 the turn. After the owner merges, sync via `spec-git` step 5. Report checks,
 unknowns and actual effects. Follow `SPEC.md` §10 and `spec-git` for notices.

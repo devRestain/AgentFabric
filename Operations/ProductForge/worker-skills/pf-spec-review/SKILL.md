@@ -26,6 +26,12 @@ read-only review; do not run Git. Follow the mode named by the prompt:
   blockers only (never expect edits outside admitted ranges); in review-only or
   `micro` runs, no follow-up `fix` runs and failures never broaden scope.
 
+For a first scoped slice review, a full read of the selected feature is allowed, but keep
+write, dependency and findings scope fixed. A target change contract is not a cumulative norm;
+check the change and each reached preservation against pinned evidence. A promotion requires the
+full post-change norm, still-applicable acceptance and explicit behavior replacements. No pass
+on missing or conflicting evidence; report an evidence request or owner question, not wider work.
+
 In layered features, note when text added or changed in this run packs more
 than one behavior into an AC or keeps concrete facts outside `details/`, and
 when `index.md` no longer matches the requirements. These layer and L1/L2

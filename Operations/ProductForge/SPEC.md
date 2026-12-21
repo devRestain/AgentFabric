@@ -82,7 +82,12 @@ boundary rules are default; owner may change):
 | 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed, the `spec/` digest changed after convergence, or an `adjust` is queued. | Reconcile active Work first; its segments continue internally (§5). New Cycle Work requires owner confirmation when entering from a new proposal or exiting `HALTED`. |
 | 10 | `INTAKE` | No `spec/index.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose Outline Work. |
 
-See §11 for the workflow boundary before a mode transition or project switch.
+See §11 for the workflow boundary before a mode transition or project switch. A slice uses these
+same stages, not a new project mode. Serialize slices for a canonical target: do not start the next
+slice until the preceding candidate is owner-merged into the verified default branch or withdrawn
+and its restored intent reviewed (§7). A Cycle plan amendment is not an unapplied Outline write;
+confirm it before the current `outline_approve`. Unknown disposition, authority drift or scope
+expansion stops the affected work. Propose independently mergeable slices rather than widening.
 
 ### Manager router
 
@@ -125,7 +130,11 @@ the request, requirement titles and cited criteria (never target program output)
 via a truth table and returns a `change_level` of `none`, `detail` or `outline`. An unsettled answer
 (probability in `[0.3, 0.7]`) that can change the outcome yields the largest possible level and
 sets `ask_user`. The owner confirms the level. Any spec change needs fresh human approval on
-GitHub.
+GitHub. In a slice, apply this rule to behavior governed by an effective approved spec, not
+historical target change contracts. If every touched feature is already SpecHub-authoritative,
+proceed as an ordinary SpecHub-authoritative change in the slice envelope, with no promotion
+step. A pure fix cites the active pin and leaves references and trace unchanged. Otherwise apply
+authority per feature; lack of a full baseline does not force a whole-product Outline.
 
 ## 4. Specifications repository
 
@@ -208,6 +217,23 @@ Vaults/Specs/
   (`gate._check_specs`) scans all `.md` files under `spec/` unchanged.
 - **Retired for new runs:** `levels/`, `steering/` and `changes/` (existing records stay as history).
 
+### Opt-in sliced map and feature authority
+
+Keep one project per canonical `(repo, component_root)` from its first confirmed slice. Existing
+projects and map readers remain unchanged unless explicitly opted in. The sliced layered map
+appends a fifth column `목표 권위` (`specs` or `target`) to the existing four: it records destination,
+not activation. Map touched features as needed; unmapped continued behavior stays target-owned.
+Neither map coverage nor any project-level marker certifies whole-product coverage.
+
+For a `target` row, put one `## Target locator` fenced `json` block in its feature index:
+`{"path":"Operations/Example/SPEC.md","section":"Search"}` (use `symbol` instead of `section`
+for source/test evidence where undocumented). Paths are repository-relative. A target requirements
+file is either one title plus a link to `index.md` (no REQs), or current change-only terms under a
+`## Change contract` label with the existing REQ/AC/Verify grammar. A `specs` row carries the full
+current norm and uses stable feature IDs and disjoint REQ bands. Do not copy shared rules or treat
+an old change contract as the current norm. Greenfield full-baseline projects still use their
+approved Specs workflow. Effective authority and transfers for continued targets follow §7.
+
 ### Optional read-only impact graph
 
 Existing Markdown, including unannotated legacy projects, stays valid. The impact report builds a
@@ -281,6 +307,22 @@ dependencies or semantic equivalence of free prose.
   `outline_revise`/`outline_approve`/`park`/`resume`; `queued` marks waiting `adjust` directions;
   `applied` marks workflow-consumed `outline_revise` or `adjust` directions. Both headings are
   required; `## Directives` may be empty only for `outline_approve`, `park` and `resume`.
+  A slice `outline_revise` adds one `## Slice plan` section with a single fenced UTF-8 `json`
+  `SlicePlan` (32 KiB max). Its keys are:
+  - `slice_id`: initiating D ID; `source`: `{repo, component_root, commit, read_roots}` (canonical
+    identity, exact lowercase commit and declared repo-relative read roots, not machine paths).
+  - `change[]`: `{feature, description, requirements?}`; `preserve[]`:
+    `{feature, invariant, evidence, requirements?}`; `exclude[]`: descriptions. Evidence supplies a
+    pinned `path` and one `line`, `section` or `symbol`. `requirements` names exact `REQ-<n>` IDs.
+  - `edited_features[]`, `verify_only_features[]`, `transfers` (feature → `specs|target`),
+    `spec_scope` (existing `{mode, edits, verify}` without `base_commit`), `spec_adds[]` (exact
+    project-relative new paths), `target_paths[]` (exact repo-relative BUILD files; both sides of
+    a rename). IDs, paths and entries must be distinct where applicable; verify-only gets no writes.
+  The initial confirmed plan is the Outline envelope. Cycle and BUILD use the applied initiator or
+  the latest confirmed amendment with the same slice ID and target. Amend the record by adding a D
+  record, never rewriting the confirmed plan. Abandonment uses a confirmed `outline_revise` with
+  the original slice ID and a second fenced `json` block under `## Slice abandonment` listing all
+  restored feature IDs (§7); it is not a Cycle/BUILD plan.
 - **`cycles/C-<n>.md`** (numeric `<n>` order, written by the Cycle method): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
   outline approval, carried inputs, per-feature results (`pass`, `budget_exhausted`, `needs_human`,
@@ -289,7 +331,10 @@ dependencies or semantic equivalence of free prose.
   gate result and continuation decision (`continue`, `converged` or `stop` with reason).
   New keys are optional so older records still validate and render:
   - `inputs`: `carry_source_questions` (Q IDs), `excluded_findings` (count), `answered` (rows of
-    `question`, `requirement`, `feature`, `adr`) and `source` (`repo`, `commit`, `paths`).
+    `question`, `requirement`, `feature`, `adr`) and legacy `source` (`repo`, `commit`, `paths`).
+    Slice Cycles instead retain `inputs.slice = {slice_id, direction_id, plan_blob, specs_commit,
+    source, evidence}`: exact approved D blob, Specs base, plan source identity/pin and per-feature
+    evidence manifests (repo-relative path → `{blob, lines}`).
     `inputs.carried_from` may cross approvals; `inputs.adjustments` records first attempts for the
     budget. `detail.commit` is the cycle base; `detail.changed_features` combines pre-cycle edits
     and merged features whose Detail ran. Optional `detail.scope`, `reasons`, `skipped` and
@@ -309,7 +354,10 @@ dependencies or semantic equivalence of free prose.
   shows `재검증 대기` when a later recorded change invalidates verification without a newer pass. STATUS is regenerated at the end of every workflow and whenever
   `blacksmith` writes a record. Review evidence pins the `spec/` digest, so record and `STATUS.md`
   commits outside `spec/` never invalidate a review. Generated STATUS is not readiness or
-  approval authority.
+  approval authority. For slices it separates the map's destination from the observed default-branch
+  authority and shows dated pending transfers from exact reviewed Specs-merge facts; reviewed
+  abandonment is shown separately. Without observations, render authority as unknown rather than
+  inferring it from the map, a candidate or PR state alone.
 
 ## 5. Graphs and workflows
 
@@ -418,6 +466,32 @@ An exact `scope` sets the edit and verification boundaries:
   layer-separation `adjust` with `features: [<named features>]` (never as `micro` or `focused`).
   After `outline_approve` on a revised or scoped outline, build a new narrow cycle scope rather
   than assuming all features, except for the authorized full verification after migration.
+
+### Slice execution (`scope_ref`)
+
+- A scoped draft names a D ID instead of inline scope (e.g.
+  `{"mode":"scoped","cycle":1,"scope_ref":"D-12"}`); the two are mutually exclusive. Admission
+  reads the plan from the ordinary Git blob at the exact Specs pin, injects `scope.base_commit`, and
+  pins cap, plan, normalized scope, verified authority and the local resolution of the source.
+  The independently configured cap defaults to 3 distinct edited or transferred features;
+  preservation-only checks do not count but stay bounded by agreed reach and existing graph and
+  criteria limits. No other ArtifactReference or Core format is required.
+- A first Outline may start without a Specs baseline. Confirm the change, preserve (with evidence),
+  exclude and where (target docs/code/tests/trace, spec files/hunks and REQs) with the owner. Use
+  only exact `spec_adds` and planned spans, not a layout migration or full fallback. Before or during
+  drafting, a writer may request one read-only investigation per attempt (`feature`, `question`,
+  exact `paths`). A trusted Activity stages bounded regular blobs at the source commit in a separate
+  read-only context; only structured cited findings, disagreement and unknowns return to the writer.
+  No target commands, writes, credentials, State/Vault reads or widening. Provisional edits stay
+  uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
+  This is not OS isolation and is distinct from #55's direct-launch investigation.
+- Cycle binds the approved Outline and selected `verify` passes. It may start with a full review
+  of a selected feature without a reusable baseline, without increasing write scope. Exact structural
+  adds belong to Outline. Do not run `find_fix` or invent passes for neighbors. Staged preservation
+  evidence and its verdicts are independent of a stub's nonexistent criteria. Pin integrated review
+  to the actual merged digest, owner direction, source and evidence manifest. Reuse a pass only on
+  a matching feature/band, dependencies, decisions, plan/source and evidence; a relevant gap or
+  unclassified blocker stops and requires reconfirmation, never implicit widening.
 
 ### Outline method (`spec_outline` v1)
 
@@ -631,7 +705,15 @@ not an Officer. `productforge-build` supplies the Director procedure.
    `max_tasks` may lower the method's implement-node limit.
    Admission resolves the Team and target locally, pins the live Core contract, and publishes the
    immutable draft, validated WorkSpec and resolution receipt together. Changed acceptance or
-   authorization must go through Admission again.
+   authorization must go through Admission again. Slice BUILD additionally names the confirmed
+   `scope_ref` and a `{kind:"target_default",repo,branch:"main",commit}` pin. Verify the current
+   remote default tip and local ancestry to the clean integration base; resync and re-pin if needed.
+   Require exact scoped convergence at the reviewed Specs head. Take all final AC/Verify for each
+   transfer or target change contract; otherwise join the explicitly named final REQs to their ACs.
+   Preserve-only BUILD checks must join ACs owned by a touched feature without granting neighbor
+   writes. Reject a subset or arbitrary old criteria. The BUILD base may be a clean descendant of
+   the Outline source pin only if the declared source-root trees are identical. An authoritative
+   pure fix needs the default pin and uses its exact active Specs pin, without a slice plan.
 2. **Run binding and composition:** `WorkRunWorkflow` takes only `{work_id, work_spec_revision}`.
    It reloads and verifies the admission, rechecks the target and binds the run to that revision.
    A Work stays `admitted` until its predecessors complete and it acquires the integration branch
@@ -643,7 +725,8 @@ not an Officer. `productforge-build` supplies the Director procedure.
    longer running, the integration checkout is clean with no merge in progress, and hc shows no live
    integrator pane for that run. Record reclamation or why it is blocked. After acquiring the lock, re-read the
    integration head and require it to descend from the admitted base; include predecessor result
-   references in the new GraphSegment's inputs.
+   references in the new GraphSegment's inputs. A slice or authoritative pure fix instead requires
+   the exact admitted base for its first segment; continuations use the recorded accepted head.
    For each segment the Team's bound Manager receives the admitted objective, target summary,
    eligible executors, usage decisions and any carried gaps/findings.
    The cited REQ sections, ACs and Verify text come from the Specs pin; in `layered` this includes
@@ -674,7 +757,12 @@ not an Officer. `productforge-build` supplies the Director procedure.
    graph executor. ProductForge compiles the
    bounded graph into Core `GraphSpec`, nodes, edges and assignments, and validates the method
    and OperationKit graph before execution. One corrective prompt is allowed; a still invalid
-   graph returns to the Director without task execution.
+   graph returns to the Director without task execution. For a slice, task scopes name exact
+   admitted target paths. ProductForge inserts an assignment-free aggregate decision directly
+   after integrate, before the Manager check. Compare the entire candidate diff to the original
+   admitted base (including merges and continuations), and verify docs, trace, pinned criteria and
+   handoff (§7). On a pure fix against the active pin, the same decision guards against repinning.
+   A mechanical failure blocks acceptance and publication.
 4. **Evaluation and continuation:** after each segment closes, code runs the command Verifies
    for all admitted criteria on the current integration head. Each check and command Verify runs
    in the target worktree with plain `bash -c`, resolving tools from the environment the Worker
@@ -725,6 +813,11 @@ files fail closed):
    file is reachable from `spec/index.md`, each `REQ-<n>` belongs to one feature inside its band,
    and the current outline has a confirmed `outline_approve`.
 
+For a slice, only the admitted mapped feature obligations need current passes; a preservation-only
+invariant needs supported evidence, not a synthetic feature pass. Only a question positively
+classified outside the admitted reach can be excluded. Structural/grammar checks still run across
+the project, and independent integrated review and exact digest/approval equality still apply.
+
 ## 7. Targets and Git
 
 - **Specifications repository (`Vaults/Specs`):**
@@ -750,6 +843,39 @@ files fail closed):
   branches are not forcibly removed. Cleanup outcomes are reported separately from the BUILD result.
 - **Experience mailbox:** one private append-only Git repository with separate producer and hub
   refs, not a target repository, Specs PR or approval surface (§13).
+
+### Slice activation and withdrawal
+
+A slice has two distinct PRs. The approved Specs merge records intent and the reviewed head for
+BUILD; it and the target integration/stream head do **not** activate authority. The target PR cites
+source and base, exact Specs head, feature/REQ/AC, docs/trace and checks. Include one body line
+`ProductForge-Slice: devRestain/SpecHub/<project>/<slice-id>@<reviewed-head-sha>`. Recheck the
+actual reviewed candidate and basis immediately before publication and merge. A stale basis needs
+re-pin, owner confirmation and verification, not just ancestry. Only an observed owner merge into
+the verified default branch can activate or replace the reference. A missing or conflicting former
+pin is drift, not a return to local authority.
+
+- **Promotion:** inventory the full observable post-change behavior of the touched feature,
+  preserving still-valid examples, failures/recovery, limits, dependency and privacy rules. Distinguish
+  actual, intended and disputed behavior; send contradictions to Q/ADR. Preserve stable IDs only
+  where meaning is unchanged; map local handles to exact accepted criteria without copying prose.
+- **Same implementation PR:** in the AgentFabric Operation update its spec docs and trace with the
+  behavior. A promoted primary heading contains only a `specs-reference` fence with JSON
+  `{repo,project,feature,ref,path}` and optional resolving local links. `ref` is `Specs@<sha>`;
+  `path` is `<project>/spec/features/<fid>/requirements.md` in that repository. Other target docs
+  link locally to the primary section, not to mutable SpecHub main. In a separate Markdown trace
+  file put a `specs-trace` fence `{feature,aliases}` with local handles mapped to arrays of AC IDs.
+  Require an offline target-side section/alias check; routine checks must not need private Specs.
+  BUILD checks ordinary Git blobs, ownership, exact AC joins and unaffected sections at the pinned
+  trees. Independent review and the owner still check conflicting prose and retired handles.
+- **Demotion:** the approved change contract or feature index links the previous requirements blob
+  at `https://github.com/<repo>/blob/<old-sha>/<path>`. Restore the local normative section, REQ,
+  acceptance/verification and trace in the implementation PR, and remove the reference. Until the
+  owner merge, the old Specs pin remains active. The old Specs text stays in history.
+- **Abandonment:** if unmerged, close the candidate PR if opened and verify the candidate cannot
+  later enter the integration branch or stream. Restore map intent and matching requirements or
+  pointer through the narrowly scoped abandonment Outline (§4) and a small, separately reviewed
+  Specs PR. It cannot be admitted as BUILD. If the implementation merged, use a new transfer.
 
 ## 8. Runtime binding
 
@@ -848,11 +974,21 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   switch only with no workflow running; otherwise propose waiting or ask for an explicit owner
   stop. Park and resume require confirmed direction records. See `productforge-mode` §4 for the
   session switch and record procedure.
+- **S-D20 rollout hold:** readers can land first; slice authoring, admission and publication wait
+  for both the ProductForge release and the separate owner-reviewed SpecHub `_contract` merge.
+  Admission requires `<!-- productforge-slice-contract:v1 -->` in the committed root `AGENTS.md`
+  at local Specs main matching observed SpecHub main. A draft `_contract` branch, local edits or an
+  unverified tip cannot enable writes. Follow the quiescent swap (§8), including source/skill sync,
+  an empty running/waiting workflow listing, and reconciliation of unstarted receipts and effects
+  under the old runtime; never rewrite old receipts or cancel work to force the swap.
 
 ## 12. Not in scope
 
 A Web console and recovery from operator-error restarts. See the Director SOUL for the single-project
-conduct boundary, §7 for PR authority and §10 for notice authority.
+conduct boundary, §7 for PR authority and §10 for notice authority. External slice admission is
+blocked by #50 before any source staging or command execution until enforceable worker and Verify
+read/write, process, credential and network isolation is verified. An external BUILD adapter,
+branch name, read-only staging directory or prompt is not that boundary.
 
 ## 13. Experience export
 

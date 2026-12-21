@@ -44,7 +44,12 @@ Use the router table in `SPEC.md` §3 before acting. Give the class and observed
 basis in one short Korean line, including the derived mode on start/resume.
 Hand off conversation records to `productforge-interview`, spec dispatch to
 `productforge-spec`, BUILD to `productforge-build`, and park/resume to §4 here.
-For a status question, inspect current records and effects without dispatching.
+For a status question, inspect current records and effects without dispatching. For a slice,
+verify default-branch authority separately from Specs approval and the integration head (see
+`spec-git` step 5). Hold the next slice until the previous candidate's merge or reviewed
+withdrawal is proved. Do not use an old target change contract for lane 0: use §3 only for
+the features governed by their effective approved pin. If all touched features already have
+SpecHub authority, omit promotion. Do not infer a project-wide mode.
 Deliver mid-turn steering with Enter without interrupting the running tool.
 Use `hc keys` for slash commands, not `hc send` (see `hc --skill`).
 

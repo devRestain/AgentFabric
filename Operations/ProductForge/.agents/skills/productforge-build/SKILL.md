@@ -41,6 +41,13 @@ admission requirements. For example, a no-spec-change fix:
 }
 ```
 
+For a slice add `scope_ref` to `constraints` and one `target_default` input reference
+(§5) separate from the integration pin. Join acceptance to the exact AC/Verify set at the
+reviewed head, including preservation and transfer obligations. Verify the receipt's original
+base, paths and effective feature snapshot. A pure fix against an already authoritative slice
+feature uses its active Specs pin and the default pin, without `scope_ref`. No external slice
+admission until #50.
+
 Pass the prepared checkout as CLI options, not as draft control records.
 `TARGET_KIND` is `agentfabric` or `external`; `WORKTREE_ROOT` is the root for
 that target's worktrees. The task prefix defaults to `wt/<integration-branch>/`.
@@ -86,7 +93,11 @@ check the actual clean integration HEAD against the collected SHA and inspect th
 check/review evidence and changed paths against the admitted scope. Missing or
 contradictory evidence stops publication. For AgentFabric finish the target's
 `branch-flow` integration, checks and publication steps; for an external target
-follow its Git/PR rules. Cite the approved pin, REQ/ACs and verification in the
+follow its Git/PR rules. For slices verify the aggregate decision's proof is for the exact
+candidate (including the target spec/trace, offline target checks and independent review),
+then recheck the diff and basis at publication and at handoff for owner merge. In the PR include
+the body marker in `SPEC.md` §7 for later disposition observation. Do not report activation
+from the integration head or the Specs merge. Cite the approved pin, REQ/ACs and verification in the
 implementation PR. Report the observed link, then follow [SPEC.md §7](../../../SPEC.md#7-targets-and-git)
 and the target's Git procedure after the human merge.
 

@@ -73,6 +73,16 @@ update the directives, UTC date and status only to reflect the conversation.
 Do not edit confirmed, queued or applied directions. For migration or layer
 separation directions, explain the applicable §5 route before confirmation.
 
+For opted-in work, run the S-D20 preflight in `spec-git` before writing slice records.
+Confirm the canonical target, initiating source pin, and scope with four views: change,
+preserved invariants with citations, exclusions, and exact edit/add/target paths and REQ joins.
+Embed the plan in the initiating `outline_revise` using `SPEC.md` §4. After Outline, record
+any Cycle spans and verify reasons in a new confirmed D record under the same slice ID,
+then confirm the current outline. A preservation-only feature is not an extra write. On
+cap overflow propose independently mergeable slices, not fewer required checks. For withdrawal,
+prove the candidate cannot land, then record the restoration as an abandonment Outline (§7),
+not an `adjust`.
+
 Apply §1. Continue the conversation for a draft; for confirmed revisions,
 approvals or queued adjusts, hand off to `productforge-spec` §1.
 

@@ -17,6 +17,17 @@ report each in `directives_applied`. Fix all listed failures on a corrective
 round. Under `scope`, touch only the planned existing files and preserve
 unplanned sections/files verbatim.
 
+### Slice Outline (only with an admitted envelope)
+
+Use the supplied plan and effective default-branch snapshot, not the integration tree as
+norm. Draft only the reached change and preservation; keep unrelated behavior target-owned.
+Use the fifth `목표 권위` column as destination and `## Target locator`/change contract or
+pointer stub as specified in `SPEC.md` §4. Do not change a verify-only feature. Use only named
+additions or spans. If evidence is missing, return `{investigate:{feature,question,paths},summary}`
+once per attempt with paths inside the source envelope. Do not read target files directly.
+On resume use only structured findings, cite their exact Git evidence, and return a blocking
+question for contradictions or growth. Do not commit provisional edits yourself.
+
 ### Layout and mechanical structure (`layered` for new projects)
 
 New projects (with no `spec/` yet) use the **`layered`** layout:
