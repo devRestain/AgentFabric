@@ -101,7 +101,8 @@ def _reachable(start: str, forward: dict[str, list[str]]) -> set[str]:
 
 def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], definition: dict,
                          guide: models.Guide, decisions: dict[str, str], target: Path,
-                         target_prefix: str | None = None, target_paths: frozenset[str] | None = None) -> list[str]:
+                         target_prefix: str | None = None, target_paths: frozenset[str] | None = None,
+                         protect_authority: bool = False) -> list[str]:
     """Return deterministic, verbatim correction messages for schema-checked data."""
     errors = []
     nodes: dict[str, dict] = {}
@@ -126,7 +127,7 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
         if nid in nodes:
             errors.append(f"{nid}: duplicate node_id")
             continue
-        if nid in (_START, _JOIN) or (target_paths is not None and nid == _AGGREGATE):
+        if nid in (_START, _JOIN) or ((protect_authority or target_paths is not None) and nid == _AGGREGATE):
             errors.append(f"{nid}: reserved node_id")
         nodes[nid] = node
         grouped[handler].append(nid)
@@ -238,11 +239,13 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
 def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_run_id: str, segment_index: int,
                   definition: dict, guide: models.Guide, decisions: dict[str, str], target: Path,
                   contract: core.AdoptedCore, selection_evidence_reference: dict | None = None,
-                  target_prefix: str | None = None, target_paths: frozenset[str] | None = None) -> dict:
+                  target_prefix: str | None = None, target_paths: frozenset[str] | None = None,
+                  protect_authority: bool = False) -> dict:
     """Compile schema-checked Manager data, with no writes before both validations pass."""
     errors = validate_build_graph(output, spec=spec, criterion_ids=criterion_ids, definition=definition,
                                   guide=guide, decisions=decisions, target=target, target_prefix=target_prefix,
-                                  target_paths=target_paths)
+                                  target_paths=target_paths, protect_authority=protect_authority)
+    aggregate = protect_authority or target_paths is not None
     if errors:
         raise BuildMethodError(errors)
     pins = records.live_pins(contract)
@@ -283,12 +286,12 @@ def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_ru
         if dst == integrator and src in dependent_reviews:
             # Already a prerequisite of the barrier through a dependent implement.
             continue
-        if src == integrator and target_paths is not None:
+        if src == integrator and aggregate:
             src = _AGGREGATE
         arcs.append((src, _JOIN if dst == integrator else dst, edge["condition"], edge.get("max_traversals")))
     nodes.append(records.graph_node(**graph_key, node_id=_JOIN, node_kind="join", join_policy="all"))
     arcs.append((_JOIN, integrator, "success", None))
-    if target_paths is not None:
+    if aggregate:
         nodes.append(records.graph_node(**graph_key, node_id=_AGGREGATE, node_kind="decision",
                                         handler_id="productforge.slice_check", handler_version=_VERSION, max_attempts=1))
         arcs.append((integrator, _AGGREGATE, "success", None))

@@ -10,10 +10,9 @@ from temporalio import workflow
 
 from productforge import registry, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
-from productforge.models import SpecSnapshotInput
+from productforge.models import SpecFeatureInput, SpecSnapshotInput
 from productforge.spec_feature_graph import (
     CommitV2RecordsInput,
-    CycleFeatureInput,
     IntegratedReviewActivityInput,
     MarkDirectionsInput,
     MergePassedFeaturesInput,
@@ -75,8 +74,10 @@ async def _effect(run, name: str, params, eid: str, *, graph_id=None, options=_M
     if isinstance(params, PrepareCycleInput) and not params.scope_ref:
         payload.pop("scope_ref")
         payload.pop("slice_plan")
-    if isinstance(params, ReadinessGateV2Input) and params.required_feature_passes is None:
-        payload.pop("required_feature_passes")
+    if isinstance(params, (ReadinessGateV2Input, RenderStatusInput)):
+        for key in ("required_feature_passes", "reached_features", "authority_snapshot"):
+            if payload.get(key) is None:
+                payload.pop(key, None)
     effect = await run.start_effect(name, payload, eid, graph_id=graph_id, activity_options=options)
     result, _, ref = await run.settle(*effect, lambda _: True)
     if result is None or result.get("failed"):
@@ -105,7 +106,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
     scope = plan["scope"]
     wt = segment.results["prepare"]["worktrees"][fid]
     run_detail = fid in (plan["detail_scope"] if scope else plan["detail_reasons"])
-    payload = asdict(CycleFeatureInput(
+    payload = asdict(SpecFeatureInput(
         project=segment.run.admitted["project"], feature=fid, cycle=segment.data["cycle"],
         worktree=wt["worktree"], branch=wt["branch"], base_commit=plan["base_commit"],
         carried_findings=[f for f in plan["carried_findings"] if f.get("feature") == fid or (not scope and not f.get("feature"))],
@@ -248,7 +249,7 @@ class CycleMethod:
         plan, ref = await _effect(run, "v2_prepare_cycle", PrepareCycleInput(
             **_checkout(run), cycle=cycle, outline_approval=inputs["outline_approval"], adjustments=adjustments,
             features=inputs.get("features", []), scope=inputs["scope"],
-            **({"scope_ref": inputs["scope_ref"], "slice_plan": inputs["slice_plan"],
+            **({"scope_ref": inputs["scope_ref"], "slice_plan": inputs["slice"]["plan"],
                 "source": inputs["source"]} if inputs.get("scope_ref") else {}),
         ), effect_id(f"{graph_id}.plan"), options=_PREPARE)
         if plan["base_commit"] != run.head or not plan["outline_approved"]:
@@ -355,7 +356,7 @@ class CycleMethod:
                                     "acceptance_criteria": run.spec["acceptance_criteria"],
                                     "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},
                 slice_context=({"pins": plan["slice"], "manifest": plan["slice_manifest"],
-                                "plan": run.admitted["context"]["method_inputs"]["slice_plan"]} if plan.get("slice") else {}),
+                                "plan": run.admitted["context"]["method_inputs"]["slice"]["plan"]} if plan.get("slice") else {}),
             ))
             if not plan.get("slice"):
                 params.pop("slice_context")
@@ -378,7 +379,7 @@ class CycleMethod:
         assessment = await mechanical("v2_readiness_gate", ReadinessGateV2Input(
             **project, integrated={key: integrated[key] for key in ("verdict", "digest")}, feature_results=effective,
             open_high_issues=high, outline_approved=plan["outline_approved"], include_criteria=True,
-            expected_commit=snapshot["commit"], required_feature_passes=required,
+            expected_commit=snapshot["commit"], required_feature_passes=required, reached_features=plan.get("reached_features"),
         ), "gate")
         if assessment["digest"] != snapshot["digest"]:
             raise TechnicalStop("Readiness gate did not check the merged spec snapshot")
@@ -406,7 +407,7 @@ class CycleMethod:
         outcomes = {key: "unmet" if messages else "satisfied" for key, messages in failures.items()}
         if skipped:
             outcomes["gate-integrated-review"] = "not_run"
-        reason = "outline" if outline else "question" if blocking else ""
+        reason = "outline" if outline else "question" if blocking else "no_progress" if reached_gaps else ""
         work_summary = summary if all(value == "satisfied" for value in outcomes.values()) else (
             "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
             else "사이클 승인 조건이 남았습니다."
@@ -465,7 +466,8 @@ class CycleMethod:
         applied = [did for did, status in domain["adjustments"].items() if status["status"] == "applied"]
         if applied:
             await write("v2_mark_directions_applied", MarkDirectionsInput(**project, directions=applied), "directions")
-        await write("v2_render_status", RenderStatusInput(**project, source_commit=record["final_commit"], observed_at=observed_at), "status")
+        await write("v2_render_status", RenderStatusInput(**project, source_commit=record["final_commit"], observed_at=observed_at,
+                    authority_snapshot=run.admitted["context"]["method_inputs"].get("authority_snapshot")), "status")
         commit = await write("v2_commit_records", CommitV2RecordsInput(**project, label="cycle-records", round=cycle), "commit")
         run.head = commit["commit"]
         run.data.setdefault("applied_adjustments", []).extend(applied)

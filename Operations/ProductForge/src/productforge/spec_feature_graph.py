@@ -19,11 +19,7 @@ from productforge.graph import (
     NOTIFY_TIMEOUT,
     SPEC_NODE_ACTIVITY_METADATA,
 )
-from productforge.models import NotifyInput, SpecFeatureInput, SpecFeatureState
-
-
-class CycleFeatureState(SpecFeatureState, total=False):
-    first_scoped_review: bool
+from productforge.models import NotifyInput, SpecFeatureState
 
 
 # --- Revision 2 Activity input models (pure dataclasses, Temporal-workflow-safe) ---
@@ -48,6 +44,7 @@ class OutlineActivityInput:
 
 
     slice_plan: dict[str, Any] = field(default_factory=dict)
+    authority_snapshot: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -120,6 +117,7 @@ class RenderStatusInput:
     source_commit: str
     observed_at: str
     pr: dict[str, Any] | None = None
+    authority_snapshot: dict[str, Any] | None = None
 
 
 @dataclass
@@ -148,13 +146,6 @@ class PrepareCycleInput:
 
     scope_ref: str = ""
     slice_plan: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class CycleFeatureInput(SpecFeatureInput):
-    """Slice feature review may start full without enabling unscoped writes."""
-
-    first_scoped_review: bool = False
 
 
 @dataclass
@@ -252,6 +243,7 @@ class ReadinessGateV2Input:
     include_criteria: bool = False
     expected_commit: str = ""
     required_feature_passes: list[str] | None = None
+    reached_features: list[str] | None = None
 
 
 @dataclass
@@ -794,7 +786,7 @@ def build_spec_feature_graph(
     node_meta = dict(activity_metadata or SPEC_NODE_ACTIVITY_METADATA)
     node_meta["execute_in"] = "activity"
 
-    g: StateGraph[CycleFeatureState, Any, Any, Any] = StateGraph(CycleFeatureState)
+    g: StateGraph[SpecFeatureState, Any, Any, Any] = StateGraph(SpecFeatureState)
     g.add_node("detail", detail_fn, metadata=dict(node_meta))
     g.add_node("commit_detail", commit_detail_node, metadata={"execute_in": "workflow"})
     g.add_node("find_fix", find_fix_fn, metadata=dict(node_meta))

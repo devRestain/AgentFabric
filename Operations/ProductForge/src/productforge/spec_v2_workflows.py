@@ -13,10 +13,8 @@ with workflow.unsafe.imports_passed_through():
     from langgraph.checkpoint.memory import InMemorySaver
     from temporalio.langgraph import graph
 
-from productforge.models import SPEC_FEATURE_GRAPH_NAME
-from productforge.spec_feature_graph import (
-    CycleFeatureInput, CycleFeatureState, FeatureSourceMapInput, feature_notify, feature_start_notice_node,
-)
+from productforge.models import SPEC_FEATURE_GRAPH_NAME, SpecFeatureInput, SpecFeatureState
+from productforge.spec_feature_graph import FeatureSourceMapInput, feature_notify, feature_start_notice_node
 
 SHORT_ACTIVITY_TIMEOUT = timedelta(seconds=30)
 SHORT_ACTIVITY_RETRY = RetryPolicy(
@@ -44,7 +42,7 @@ class SpecFeatureWorkflow:
     """
 
     @workflow.run
-    async def run(self, params: CycleFeatureInput) -> dict[str, Any]:
+    async def run(self, params: SpecFeatureInput) -> dict[str, Any]:
         scope = _require_scope_dict(params.scope)
         if not params.role_bindings:
             raise ApplicationError("Feature Work needs admitted role bindings", non_retryable=True)
@@ -64,7 +62,7 @@ class SpecFeatureWorkflow:
                 params.review_baseline if params.review_baseline and not params.run_detail else ""
             )
 
-        initial_state: CycleFeatureState = {
+        initial_state: SpecFeatureState = {
             "workflow_id": wf_id,
             "project": params.project,
             "feature": params.feature,
@@ -114,7 +112,7 @@ class SpecFeatureWorkflow:
         }
         if scope:
             initial_state["scope"] = dict(scope)
-            if getattr(params, "first_scoped_review", False):
+            if params.first_scoped_review:
                 initial_state["first_scoped_review"] = True
 
         start_node = feature_start_notice_node(initial_state)

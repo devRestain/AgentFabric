@@ -1,0 +1,348 @@
+"""Offline slice lifecycle across the real Admission, SPEC parent and BUILD boundaries."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pytest
+from temporalio import activity
+
+from productforge import acceptance, admission, build_activities, config, spec_feature_nodes, specs, status, work_activities, worker
+from productforge import spec_v2_activities as activities
+from productforge.models import NotifyInput, WorkRunInput
+from productforge.work_workflow import WorkRunWorkflow
+from test_admission import PROJECT, FakeGh, example, git
+from test_build_slice import block
+from test_slice_admission import COMPONENT, LOCATOR, REPO, REQS, SliceGh, _direction_plan, _json_section, _plan, _slice_contract, _target
+from test_spec_admission import _commit, _direction, _draft, _put, spec_project
+from test_spec_v2_workflows import temporal_env
+from test_specs_layered import LAYERED
+from test_work_records import copy_core
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+TRACE = f"{COMPONENT}/TRACE.md"
+
+
+class ProviderFacts(SliceGh):
+    def __init__(self, default, specs_main):
+        super().__init__(default, specs_main=specs_main)
+        self.approvals = {}
+        self.targets = {}
+
+    def __call__(self, *args):
+        url = args[-1]
+        if "state=closed" in args:
+            return [[{"number": n, "head": facts.pr["head"]} for n, facts in self.approvals.items()]]
+        for number, facts in self.approvals.items():
+            if url == f"repos/devRestain/SpecHub/pulls/{number}/reviews":
+                return [deepcopy(facts.reviews)]
+            if url == f"repos/devRestain/SpecHub/pulls/{number}":
+                return deepcopy(facts.pr)
+        if url.startswith(f"repos/{REPO}/pulls/"):
+            return deepcopy(self.targets[int(url.rsplit('/', 1)[1])])
+        if "state=all" in args:
+            return [list(self.targets.values())]
+        if url.endswith("/pulls") and f"repos/{REPO}/commits/" in url:
+            sha = url.split("/")[-2]
+            return [[pr for pr in self.targets.values() if pr["merge_commit_sha"] == sha]]
+        return super().__call__(*args)
+
+
+def record_merge(repo, base, head, label):
+    sha = git(repo, "commit-tree", f"{head}^{{tree}}", "-p", base, "-p", head, "-m", label)
+    git(repo, "update-ref", "refs/heads/main", sha, base)
+    return sha
+
+
+def files_for_outline(intent, round_num, previous=None):
+    # Only the touched feature is mapped; Save is a read-only target invariant.
+    files = {name: text for name, text in LAYERED.items()
+             if not name.startswith("features/") or name == "features/search/index.md"}
+    files["map.md"] = "\n".join(line for line in files["map.md"].splitlines() if "save-note" not in line) + "\n"
+    files["map.md"] = (files["map.md"].replace("| 설명 |", "| 설명 | 목표 권위 |")
+                       .replace("|---|---|---|---|", "|---|---|---|---|---|")
+                       .replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |"))
+    files["features/search/index.md"] += _json_section("Target locator", LOCATOR)
+    req = "## REQ-100: 검색\n\n- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n"
+    prefix = "## Change contract\n\n이번 변경만 검토합니다.\n\n" if intent == "target" else ""
+    if previous:
+        prefix += f"[이전 요구사항](https://github.com/devRestain/SpecHub/blob/{previous}/{PROJECT}/{REQS})\n\n"
+    files[REQS.removeprefix("spec/")] = f"# 검색\n\n{prefix}{req}\n검토 범위 {round_num}.\n"
+    return files, req
+
+
+async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
+    e = example
+    copy_core(e.root)
+    tip = _target(e)
+    contract = _slice_contract(e)
+    gh = ProviderFacts(tip, contract)
+    checkout = e.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
+    checkout.parent.mkdir(parents=True)
+    git(e.specs, "worktree", "add", "-b", PROJECT, str(checkout), contract)
+    git(checkout, "rm", "-r", "--", f"{PROJECT}/spec")
+    _put(checkout, "brief.md", "# 이어서 개발\n\n기존 동작을 보존합니다. https://example.invalid/issue/54\n")
+    _commit(checkout)
+    assert not (checkout / PROJECT / "spec").exists()
+    target_wt = Path(e.target["integration_worktree"])
+    queue = "slice-e2e"
+
+    @activity.defn(name="notify")
+    async def notify(params: NotifyInput) -> dict:
+        assert params.project == PROJECT
+        return {"outcome": "delivered"}
+
+    @activity.defn(name="observe_usage")
+    async def usage(refs: dict) -> dict:
+        return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
+
+    async def feature_pane(*, node, cwd, **kwargs):
+        assert node == "feature_review"
+        scope = json.loads((cwd / "ctx/scope.json").read_text())
+        assert scope["review_only"] and scope["review_baseline"] == ""
+        assert (cwd / "work/requirements.md").exists()
+        return {"summary": "확인했습니다.", "verdict": "pass", "findings": [], "needs_human": False, "questions": []}
+
+    monkeypatch.setattr(worker, "notify_activity", notify)
+    monkeypatch.setattr(worker, "observe_usage", usage)
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    monkeypatch.setattr(activities, "repo_root", lambda: e.root)
+    monkeypatch.setattr(spec_feature_nodes, "HcClient", fake_hc_cls)
+    monkeypatch.setattr(spec_feature_nodes, "run_interactive_node", feature_pane)
+    history = []
+    next_direction = 1
+    outline_number = 0
+
+    async def execute(method, **constraints):
+        e.head = git(checkout, "rev-parse", "HEAD")
+        draft = _draft(e, method, mode="scoped", **constraints)
+        fields = admission.spec_criteria(draft, PROJECT, root=e.root)
+        draft.pop("continuation_policy", None)
+        admitted = admission.admit({**draft, **fields}, PROJECT, root=e.root, gh=gh)
+        result = await temporal_env.client.execute_workflow(
+            WorkRunWorkflow.run, WorkRunInput(admitted["work_id"], admitted["revision"]),
+            id=admitted["work_id"], task_queue=queue,
+        )
+        assert result["outcome"] == "complete", result
+        return result
+
+    async def outline(plan, direction_number, files, *, investigate=False):
+        nonlocal outline_number
+        outline_number += 1
+        calls = []
+
+        async def pane(role, node, prompt, result_path, *, cwd, **kwargs):
+            calls.append(node)
+            if node.startswith("slice_investigation"):
+                assert [p.relative_to(cwd).as_posix() for p in cwd.rglob("*.md")] == [LOCATOR["path"]]
+                assert not (cwd / LOCATOR["path"]).stat().st_mode & 0o222
+                return {"summary": "확인했습니다.", "findings": [{"behavior": "Save writes a note", "kind": "docs",
+                         "path": LOCATOR["path"], "line": 9}], "missing": [], "disagreements": []}
+            if investigate and not node.endswith("-resume"):
+                return {"summary": "확인하겠습니다.", "investigate": {"feature": "save-note", "question": "저장 동작은?",
+                        "paths": [LOCATOR["path"]]}}
+            if investigate:
+                assert "Save writes a note" in prompt
+            changed = []
+            for name, text in files.items():
+                path = cwd / PROJECT / "spec" / name
+                if not path.exists() or path.read_text() != text:
+                    _put(cwd, f"spec/{name}", text)
+                    changed.append(f"{PROJECT}/spec/{name}")
+            return {"summary": "정리했습니다.", "files": changed, "needs_human": False, "questions": [],
+                    "directives_applied": [{"directive": f"D-{direction_number}/D1", "applied": True, "note": "반영"}],
+                    "proposals": []}
+
+        monkeypatch.setattr(activities, "run_interactive_node", pane)
+        result = await execute("spec_outline", round=outline_number, scope_ref=f"D-{direction_number}")
+        assert result["status"] == "outlined" and specs.outline_check(checkout / PROJECT) == []
+        assert any(node.startswith("slice_investigation") for node in calls) == investigate
+        assert specs.parse_directions(checkout / PROJECT)[-1]["status"] == "applied"
+
+    def plan_for(direction, files, intent=None):
+        plan = _plan(gh.tip, first=True)
+        plan["slice_id"] = f"D-{direction}"
+        plan["target_paths"].append(TRACE)
+        plan["transfers"] = {"search": intent} if intent else {}
+        plan["change"][0]["requirements"] = ["REQ-100"]
+        for name, text in files.items():
+            path = checkout / PROJECT / "spec" / name
+            if not path.exists():
+                plan["spec_adds"].append(f"spec/{name}")
+            elif path.read_text() != text:
+                plan["spec_scope"]["edits"].append({"path": f"spec/{name}", "start": 1,
+                    "end": len(path.read_text().splitlines()), "issue": "Owner-confirmed fixture revision"})
+        if plan["spec_scope"]["edits"]:
+            plan["spec_scope"]["verify"] = {"search": "Check revised search behavior"}
+        return plan
+
+    def approve_specs():
+        pin = git(checkout, "rev-parse", "HEAD")
+        merge = record_merge(e.specs, gh.specs_main, pin, "Owner merges reviewed Specs")
+        facts = FakeGh(pin, merge)
+        number = 7 + len(gh.approvals)
+        facts.pr["number"] = number
+        gh.approvals[number] = facts
+        gh.specs_main = merge
+        git(checkout, "reset", "--keep", merge)
+        return pin, facts
+
+    async def spec_round(intent, *, transfer=None, previous=None, investigate=False):
+        nonlocal next_direction
+        number = next_direction
+        next_direction += 3
+        files, req = files_for_outline(intent, number, previous)
+        plan = plan_for(number, files, transfer)
+        _direction_plan(checkout, number, plan)
+        _commit(checkout)
+        await outline(plan, number, files, investigate=investigate)
+        plan["spec_adds"] = []
+        plan["spec_scope"] = {"mode": "focused", "edits": [], "verify": {"search": "Verify the change and preserve Save"}}
+        _direction_plan(checkout, number + 1, plan)
+        _direction(checkout, number + 2, "outline_approve", "confirmed")
+        _commit(checkout)
+
+        async def review(*args, node, prompt, **kwargs):
+            assert node == "slice_integrated_review" and LOCATOR["path"] in prompt
+            return {"summary": "검토했습니다.", "digest": kwargs["expected_digest"], "verdict": "pass", "findings": [],
+                    "preservation": [{"obligation": 1, "status": "supported", "path": LOCATOR["path"], "line": 9, "note": "Save"}]}
+
+        monkeypatch.setattr(activities, "run_interactive_node", review)
+        result = await execute("spec_cycle", cycle=len(history) + 1, scope_ref=f"D-{number + 1}")
+        assert result["decision"] == "converged"
+        record = specs.parse_cycles(checkout / PROJECT)[-1]
+        assert record["gate"]["ready"] and set(record["features"]) == {"search"}
+        assert record["inputs"]["slice"]["source"] == plan["source"]
+        assert record["inputs"]["slice"]["evidence"]["save-note"].keys() == {LOCATOR["path"]}
+        pin, facts = approve_specs()
+        history.append(pin)
+        return plan, pin, facts, req, f"D-{number + 1}"
+
+    async def build(round_result, *, authority, activate=True, stale=False):
+        plan, pin, facts, restored_req, ref = round_result
+        acs = acceptance.parse_acceptance(acceptance.load_spec_files(e.specs, pin, PROJECT))
+        draft = dict(e.draft, constraints=json.dumps({"change_level": "detail", "scope_ref": ref}),
+                     input_references=[{"kind": "specs", "ref": f"Specs@{pin}"},
+                                       {"kind": "target", "repo": str(e.root), "commit": gh.tip},
+                                       {"kind": "target_default", "repo": str(e.root), "branch": "main", "commit": gh.tip}],
+                     acceptance_criteria=[{"criterion_id": cid.lower(), "description": f"{cid}: {row['text']}"}
+                                          for cid, row in acs.items()])
+        if stale:
+            original = facts.reviews[0]["commit_id"]
+            facts.reviews[0]["commit_id"] = "a" * 40
+            with pytest.raises(ValueError, match="current human approval"):
+                admission.admit(draft, PROJECT, root=e.root, target=e.target, gh=gh)
+            facts.reviews[0]["commit_id"] = original
+            facts.reviews.append(dict(facts.reviews[0], id=100, state="CHANGES_REQUESTED"))
+            with pytest.raises(ValueError, match="current human approval"):
+                admission.admit(draft, PROJECT, root=e.root, target=e.target, gh=gh)
+            facts.reviews.pop()
+        admitted = admission.admit(draft, PROJECT, root=e.root, target=e.target, gh=gh)
+        loaded = await work_activities.run_load_admission(WorkRunInput(admitted["work_id"], 1), root=e.root)
+        snapshot = loaded["context"]["slice"]["authority_snapshot"]
+        assert snapshot["features"]["search"]["authority"] == authority
+        assert loaded["context"]["slice"]["plan"]["transfers"] == plan["transfers"]
+        dest = plan["transfers"].get("search", authority)
+        content = (block("specs-reference", repo="devRestain/SpecHub", project=PROJECT, feature="search",
+                         ref=f"Specs@{pin}", path=f"{PROJECT}/{REQS}") if dest == "specs"
+                   else f"문서를 찾습니다. 변경 {ref}.\n\n" + restored_req.replace("## REQ-", "### REQ-"))
+        (target_wt / LOCATOR["path"]).write_text(f"# Behavior\n\n## Search\n\n{content}\n## Save\n\nWrite a note.\n")
+        (target_wt / TRACE).write_text(f"# Trace {ref}\n\n" + block("specs-trace", feature="search", aliases={"SEARCH": list(acs)}))
+        git(target_wt, "add", "--", LOCATOR["path"], TRACE)
+        git(target_wt, "commit", "-qm", "Implementation candidate")
+        head = git(target_wt, "rev-parse", "HEAD")
+        checked = await work_activities.run_work_node({"node": {"handler_id": "productforge.slice_check"}, "assignment": None,
+                    "target": loaded["target"], "context": loaded["context"], "integration_head": head, "project": PROJECT})
+        assert checked["checks_passed"], checked
+        refs, traces = build_activities.target_handoffs(e.root, head, COMPONENT)
+        assert ("search" in refs) == (dest == "specs") and "search" in traces
+        n = 33 + len(gh.targets)
+        pr = {"number": n, "merged": False, "state": "open", "merge_commit_sha": None, "head": {"sha": head},
+              "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/{plan['slice_id']}@{pin}",
+              "base": {"ref": "main", "repo": {"full_name": REPO}}}
+        gh.targets[n] = pr
+        tree = admission.spec_admission._ProjectTree(e.specs, PROJECT, pin)
+        later = dict(plan, slice_id=f"D-{next_direction}")
+        actual = admission._authority_snapshot(e.root, gh.tip, e.specs, tree, PROJECT, plan, gh)
+        assert actual == snapshot
+        if plan["transfers"]:
+            observed = admission.observe_slice_status(e.root, e.specs, PROJECT, gh.specs_main, gh)
+            rendered = status.render(checkout / PROJECT, source_commit=gh.specs_main,
+                                     observed_at="2026-12-12T12:00:00Z", authority_snapshot=observed)
+            pending = "승격" if dest == "specs" else "강등"
+            assert f"{pending} 대기 ({facts.pr['merged_at']})" in rendered
+        with pytest.raises(ValueError, match="not owner-merged"):
+            admission._previous_slice(e.root, gh.tip, e.specs, PROJECT, tree, later, gh)
+        if activate:
+            old = gh.tip
+            gh.tip = record_merge(e.root, old, head, "Owner merges implementation")
+            pr.update(merged=True, state="closed", merge_commit_sha=gh.tip, merged_by={"login": "devRestain", "type": "User"})
+            git(target_wt, "reset", "--keep", gh.tip)
+            active = admission._authority_snapshot(e.root, gh.tip, e.specs, tree, PROJECT, plan, gh)["features"]["search"]
+            assert active["authority"] == dest
+            if dest == "specs":
+                assert active["ref"] == f"Specs@{pin}" and active["activation_commit"] == gh.tip
+        return pr
+
+    async with worker.create_worker(temporal_env.client, task_queue=queue):
+        await build(await spec_round("target", investigate=True), authority="target", stale=True)
+        promotion = await spec_round("specs", transfer="specs")
+        await build(promotion, authority="target")
+        # S-D19: every touched feature is already SpecHub-authoritative. Save is
+        # preservation-only and does not cause a promotion step.
+        ordinary = await spec_round("specs")
+        await build(ordinary, authority="specs")
+        await build(await spec_round("target", transfer="target", previous=ordinary[1]), authority="specs")
+        abandoned = await spec_round("specs", transfer="specs")
+        pr = await build(abandoned, authority="target", activate=False)
+        pr["state"] = "closed"
+        git(target_wt, "reset", "--keep", gh.tip)
+        git(e.root, "update-ref", "refs/heads/dev/example", gh.tip)
+        files, _ = files_for_outline("target", next_direction)
+        plan = plan_for(next_direction, files, "target")
+        plan["slice_id"] = abandoned[0]["slice_id"]
+        _direction_plan(checkout, next_direction, plan)
+        path = checkout / PROJECT / f"directions/D-{next_direction}.md"
+        path.write_text(path.read_text() + _json_section("Slice abandonment", ["search"]))
+        _commit(checkout)
+        await outline(plan, next_direction, files)
+        approve_specs()
+        observed = admission.observe_slice_status(e.root, e.specs, PROJECT, gh.specs_main, gh)
+        rendered = status.render(checkout / PROJECT, source_commit=gh.specs_main,
+                                 observed_at="2026-12-12T12:00:00Z", authority_snapshot=observed)
+        assert f"권위 이전 철회 (D-{next_direction})" in rendered
+        next_direction += 1
+        await spec_round("target")  # next admission accepts the verified withdrawal
+
+
+async def test_legacy_full_and_inline_work_inputs_unchanged(spec_project):
+    e = spec_project
+    for draft in (_draft(e), _draft(e, mode="scoped", scope={"mode": "focused", "base_commit": e.head,
+                  "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "Edit heading"}], "verify": {}})):
+        row = admission.admit(draft, PROJECT, root=e.root, gh=e.gh)
+        shown = admission.show(row["work_id"], root=e.root)
+        assert not shown["verification_errors"]
+        resolution = shown["receipt"]["resolution"]
+        assert "slice" not in resolution["method_inputs"] and "slice_contract_commit" not in resolution
+    assert e.gh.calls == []
+
+
+async def test_slice_cap_counts_three_edits_or_transfers_not_preservation(spec_project):
+    e = spec_project
+    tip = _target(e)
+    gh = SliceGh(tip, specs_main=_slice_contract(e))
+    git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
+    plan = _plan(tip, first=True)
+    plan["spec_adds"] = ["spec/index.md"]
+    plan["transfers"] = {"search": "specs", "index": "specs", "retrieve": "specs"}
+    _direction_plan(e.spec_checkout, 3, plan)
+    e.head = _commit(e.spec_checkout)
+    row = admission.admit(_draft(e, mode="scoped", scope_ref="D-3"), PROJECT, root=e.root, gh=gh)
+    shown = admission.show(row["work_id"], root=e.root)
+    assert shown["receipt"]["resolution"]["method_inputs"]["slice"]["cap"] == 3
+    plan["slice_id"] = "D-4"
+    plan["transfers"]["publish"] = "specs"
+    _direction_plan(e.spec_checkout, 4, plan)
+    e.head = _commit(e.spec_checkout)
+    with pytest.raises(ValueError, match="4 edited/transferring features; cap is 3"):
+        admission.admit(_draft(e, mode="scoped", scope_ref="D-4"), PROJECT, root=e.root, gh=gh)

@@ -1,4 +1,4 @@
-"""Fixture Git histories for the slice-only BUILD boundary (Q1 receipt/reader doubles)."""
+"""Fixture Git histories and committed map/locator inputs for the BUILD boundary."""
 
 from copy import deepcopy
 from types import SimpleNamespace
@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from productforge import acceptance, admission, build_activities, build_method, lanes, specs, work_activities
+from productforge import acceptance, build_activities, build_method, lanes, work_activities
 from productforge.work_method import DirectorStop
 from productforge.work_records import load_core
 from temporalio.exceptions import ApplicationError
@@ -20,7 +20,7 @@ DOC = f"{COMPONENT}/SPEC.md"
 TRACE = f"{COMPONENT}/TRACE.md"
 CODE = f"{COMPONENT}/code.py"
 NEIGHBOR = f"{COMPONENT}/neighbor.py"
-LOCATOR = {"path": DOC, "heading": "Search"}
+LOCATOR = {"path": DOC, "section": "Search"}
 SPEC_REPO = "devRestain/SpecHub"
 REQ_PATH = "spec/features/search/requirements.md"
 MAIN_DOC = "# Demo\n\n## Search\n\nSearch is case insensitive.\n\n## Other\n\nDo not change this section.\n"
@@ -51,7 +51,7 @@ def block(kind, **row):
 
 
 def reference(spec_pin, **changes):
-    row = {"repo": SPEC_REPO, "project": "demo", "feature": "search", "pin": spec_pin, "path": f"demo/{REQ_PATH}"}
+    row = {"repo": SPEC_REPO, "project": "demo", "feature": "search", "ref": spec_pin, "path": f"demo/{REQ_PATH}"}
     return block("specs-reference", **(row | changes))
 
 
@@ -63,21 +63,16 @@ def trace(**aliases):
     return block("specs-trace", feature="search", aliases=aliases or {"SEARCH-1": ["AC-10-1"]})
 
 
+def map_md(intent):
+    return ("# Map\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 | 목표 권위 |\n|---|---|---|---|---|\n"
+            f"| `search` | [Search](features/search/index.md) | REQ-10..REQ-19 | Search | {intent} |\n")
+
+
+FEATURE_INDEX = "# Search\n\n## Target locator\n```json\n" + json.dumps(LOCATOR) + "\n```\n"
+
+
 @pytest.fixture
-def slice_case(tmp_path, monkeypatch):
-    # Only Q1-owned parsers are doubled. Git reads, exact blobs and both target
-    # histories are real; nothing observes or mutates a provider or live repo.
-    def parse_map(text, layout):
-        assert layout == "layered"
-        return {"features": [{"id": "search", "file": "features/search/index.md", "band": [10, 19],
-                              "authority": "target" if "| target |" in text else "specs"}]}
-
-    def feature_authority(tree, fid):
-        row, = parse_map(tree.blob("spec/map.md").decode(), "layered")["features"]
-        return {"authority": row["authority"], "locator": LOCATOR} if row["id"] == fid else None
-
-    monkeypatch.setattr(specs, "parse_feature_map_text", parse_map)
-    monkeypatch.setattr(specs, "feature_authority", feature_authority, raising=False)
+def slice_case(tmp_path):
     repos = tmp_path / "target", tmp_path / "specs"
     for repo in repos:
         repo.mkdir()
@@ -87,8 +82,8 @@ def slice_case(tmp_path, monkeypatch):
     target_repo, spec_repo = repos
     base = commit(target_repo, {DOC: MAIN_DOC, CODE: "# Base", NEIGHBOR: "# Preserve"})
     git(target_repo, "update-ref", "refs/heads/main", base)
-    files = {"demo/spec/map.md": "# Map\n\n| 기능 | 목표 권위 |\n| specs |\n", f"demo/{REQ_PATH}": REQ,
-             "demo/spec/features/search/index.md": "# Search\n"}
+    files = {"demo/spec/map.md": map_md("specs"), f"demo/{REQ_PATH}": REQ,
+             "demo/spec/features/search/index.md": FEATURE_INDEX}
     pin = "Specs@" + commit(spec_repo, files)
     snapshot = {"repo": "devRestain/AgentFabric", "branch": "main", "commit": base,
                 "features": {"search": {"authority": "target", "locator": LOCATOR},
@@ -128,8 +123,9 @@ def test_promotion_pending_then_default_branch_activation_and_pure_fix(slice_cas
     git(repo, "update-ref", f"refs/heads/{COMPONENT}", owner_merge, head)
     handoff = next_context["slice"]
     handoff["base_commit"] = handoff["authority_snapshot"]["commit"] = owner_merge
-    handoff["authority_snapshot"]["features"]["search"].update(authority="specs", pin=context["pin"])
-    handoff["plan"]["transfers"] = {}
+    handoff["authority_snapshot"]["features"]["search"].update(authority="specs", ref=context["pin"])
+    handoff["plan"] = None
+    del handoff["authority_snapshot"]["features"]["neighbor"]
     handoff["pure_fix"] = True
     fixed = commit(repo, {CODE: "# Fixed"})
     assert candidate(target, next_context, fixed)["changed_paths"] == [CODE]
@@ -145,7 +141,7 @@ def test_withdrawn_promotion_does_not_change_authority(slice_case):
 
     # Q1 supplies owner-confirmed abandonment and a new admission. The old
     # approved promotion is history, not effective authority for the next slice.
-    context["pin"] = "Specs@" + commit(spec_repo, {"demo/spec/map.md": "# Map\n\n| 기능 | 목표 권위 |\n| target |\n"})
+    context["pin"] = "Specs@" + commit(spec_repo, {"demo/spec/map.md": map_md("target")})
     handoff = context["slice"]
     handoff["base_commit"] = withdrawn
     handoff["plan"]["transfers"] = {}
@@ -159,11 +155,11 @@ def test_demote_exact_active_contract(slice_case):
     promoted = commit(repo, {DOC: candidate_doc(reference(old_pin)), TRACE: trace()})
     git(repo, "update-ref", "refs/heads/main", promoted)
     previous = f"https://github.com/{SPEC_REPO}/blob/{old_pin.removeprefix('Specs@')}/demo/{REQ_PATH}"
-    context["pin"] = "Specs@" + commit(spec_repo, {"demo/spec/map.md": "# Map\n\n| 기능 | 목표 권위 |\n| target |\n",
+    context["pin"] = "Specs@" + commit(spec_repo, {"demo/spec/map.md": map_md("target"),
                                                    f"demo/{REQ_PATH}": f"{REQ}\n[Previous requirements]({previous})\n"})
     handoff = context["slice"]
     handoff["base_commit"] = handoff["authority_snapshot"]["commit"] = promoted
-    handoff["authority_snapshot"]["features"]["search"].update(authority="specs", pin=old_pin)
+    handoff["authority_snapshot"]["features"]["search"].update(authority="specs", ref=old_pin)
     handoff["plan"]["transfers"]["search"] = "target"
     norm = "Search is case insensitive.\n\n" + REQ.replace("## ", "### ", 1)
     head = commit(repo, {DOC: MAIN_DOC.replace("Search is case insensitive.\n", norm), TRACE: "# Local trace\n\n" + trace()})
@@ -187,7 +183,7 @@ def test_demote_exact_active_contract(slice_case):
 def test_reject_bad_aggregate_candidate(slice_case, fault, match):
     repo, _, target, context = slice_case
     ref = reference(context["pin"])
-    mapping = {"repo": {"repo": "elsewhere/Specs"}, "pin": {"pin": "Specs@" + "a" * 40},
+    mapping = {"repo": {"repo": "elsewhere/Specs"}, "pin": {"ref": "Specs@" + "a" * 40},
                "feature": {"feature": "other"}, "project": {"project": "wrong"},
                "requirements": {"path": "demo/spec/other.md"}}
     if fault in mapping:
@@ -237,12 +233,12 @@ async def test_mechanical_node_and_exact_head(slice_case):
         await work_activities.work_integration_head({"target": dict(target, slice_require_exact_base=True), "target_base": base})
 
 
-def test_receipt_binds_slice_to_original_base_and_full_ac_verify(slice_case, monkeypatch):
+def test_receipt_binds_slice_to_original_base_and_full_ac_verify(slice_case):
     _, _, target, context = slice_case
     handoff = context["slice"]
-    original = admission.constraints
-    monkeypatch.setattr(admission, "constraints", lambda value: json.loads(value) if value and "scope_ref" in value else original(value))
-    resolution = {"method_inputs": {"scope_ref": "D-1", "slice": handoff["plan"]}, "target": target, "project": "demo",
+    binding = {"scope_ref": "D-1", "plan": handoff["plan"], "specs_commit": context["pin"].removeprefix("Specs@"),
+               "criteria": {cid.upper(): row for cid, row in context["criteria"].items()}}
+    resolution = {"method_inputs": {"scope_ref": "D-1", "slice": binding}, "target": target, "project": "demo",
                   "specs_repo": handoff["specs_repo"], "authority_snapshot": handoff["authority_snapshot"],
                   "specs_approval": handoff["specs_approval"], "input_pins": {
                       "specs": {"ref": context["pin"]}, "target": {"commit": handoff["base_commit"]}}}
@@ -297,15 +293,13 @@ def test_compiler_inserts_aggregate_before_manager_check_and_requires_exact_path
     assert any("exact admitted slice path" in error for error in build_method.validate_build_graph(graph, **method, target_paths=paths))
 
 
-def test_only_validated_pointer_requirements_can_be_empty(slice_case, monkeypatch):
-    files = [("map.md", "| 기능 | 목표 권위 |\n| target |\n".encode()), ("features/search/index.md", b"# Search"),
+def test_only_validated_pointer_requirements_can_be_empty():
+    files = [("map.md", map_md("target").encode()), ("features/search/index.md", FEATURE_INDEX.encode()),
              ("features/search/requirements.md", b"# Search\n\n[Target locator](index.md)\n")]
     assert acceptance.parse_acceptance(files) == {}
     assert lanes._requirements(acceptance.acceptance_sources(files)) == []
-    with monkeypatch.context() as missing:
-        missing.setattr(specs, "feature_authority", lambda tree, fid: {"authority": "target", "locator": None})
-        with pytest.raises(ValueError, match="validated target locator"):
-            acceptance.parse_acceptance(files)
+    with pytest.raises(ValueError, match="Target locator|validated target locator"):
+        acceptance.parse_acceptance([files[0], (files[1][0], b"# Search"), files[2]])
     with pytest.raises(ValueError, match="validated target pointer"):
         acceptance.parse_acceptance(files[:-1] + [(files[-1][0], b"# Search\n\nUnvalidated prose")])
     with pytest.raises(ValueError, match="malformed AC"):

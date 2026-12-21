@@ -41,7 +41,8 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
             "prior_failures": run.method_data.get("mechanical_failures", []),
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
             "role_bindings": run.definition["role_bindings"],
-            **({"slice_plan": inputs["slice_plan"], "source": inputs["source"]} if inputs.get("scope_ref") else {})}
+            **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"],
+                "authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})}
 
 
 async def _write_start(segment) -> None:
@@ -56,7 +57,7 @@ def _commit_inputs(segment, _node, _assignment, _eid) -> dict:
     inputs = _inputs(run)
     return {**_checkout(run), "mode": "outline", "node": _write_key(run), "round": inputs["round"],
             "scope": inputs["scope"], "base_commit": inputs["scope"].get("base_commit", ""),
-            **({"spec_adds": inputs["slice_plan"]["spec_adds"], "discard": any(
+            **({"spec_adds": inputs["slice"]["plan"]["spec_adds"], "discard": any(
                 q["blocking"] for q in segment.results["write"]["questions"]
             )} if inputs.get("scope_ref") else {})}
 
@@ -209,7 +210,8 @@ class OutlineMethod:
         if outlined and directions:
             await _effect(run, segment, "mark_directions_applied", {**checkout, "directions": directions})
         observed_at = workflow.now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        await _effect(run, segment, "render_status", {**checkout, "source_commit": run.head, "observed_at": observed_at})
+        await _effect(run, segment, "render_status", {**checkout, "source_commit": run.head, "observed_at": observed_at,
+                      **({"authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})})
         result, _ = await _effect(run, segment, "commit_records", {**checkout, "label": "outline-records",
                                                                   "round": inputs["round"]}, _has_commit)
         run.head = result["commit"]

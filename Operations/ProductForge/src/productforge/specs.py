@@ -1368,15 +1368,24 @@ def _validate_input_extensions(inputs: dict) -> None:
             for key, pattern in patterns.items():
                 _require(bool(re.fullmatch(pattern, answer[key])), f"{where}.{key} must match {pattern}")
     if "slice" in inputs:
-        from productforge.slice_plan import D_ID, SHA
+        from productforge.slice_plan import D_ID, REPO, SHA, relative_path
 
-        binding = _mapping(inputs["slice"], ("slice_id", "direction_id", "scope_ref", "specs_commit",
-                                             "source_commit", "evidence"), "inputs.slice")
-        for key, pattern in (("slice_id", D_ID), ("direction_id", D_ID), ("scope_ref", D_ID),
-                             ("specs_commit", SHA), ("source_commit", SHA)):
-            _require(isinstance(binding[key], str) and bool(pattern.fullmatch(binding[key])), f"inputs.slice.{key} is invalid")
-        _strings(binding["evidence"], "inputs.slice.evidence")
-        _require(len(binding["evidence"]) == len(set(binding["evidence"])), "inputs.slice.evidence must be unique")
+        where = "inputs.slice"
+        binding = _mapping(inputs["slice"], ("slice_id", "direction_id", "plan_blob", "specs_commit",
+                                             "source", "evidence"), where)
+        for key, pattern in (("slice_id", D_ID), ("direction_id", D_ID), ("specs_commit", SHA), ("plan_blob", SHA)):
+            _require(isinstance(binding[key], str) and bool(pattern.fullmatch(binding[key])), f"{where}.{key} is invalid")
+        source = _mapping(binding["source"], ("repo", "component_root", "commit", "read_roots"), f"{where}.source")
+        _string_fields(source, ("repo", "component_root", "commit"), f"{where}.source")
+        _strings(source["read_roots"], f"{where}.source.read_roots")
+        _require(REPO.fullmatch(source["repo"]) and SHA.fullmatch(source["commit"])
+                 and all(map(relative_path, [source["component_root"], *source["read_roots"]])), f"{where}.source is invalid")
+        for fid, paths in _keyed(binding["evidence"], f"{where}.evidence", _FEATURE_ID).items():
+            _require(isinstance(paths, dict), f"{where}.evidence.{fid} must map paths to blobs")
+            for path, entry in paths.items():
+                row = _mapping(entry, ("blob", "lines"), f"{where}.evidence.{fid}")
+                _require(relative_path(path) and isinstance(row["blob"], str) and SHA.fullmatch(row["blob"])
+                         and type(row["lines"]) is int and row["lines"] >= 0, f"{where}.evidence.{fid} has an invalid blob entry")
     if "source" in inputs:
         source = _mapping(inputs["source"], ("repo", "commit", "paths"), "inputs.source")
         _string_fields(source, ("repo", "commit"), "inputs.source")

@@ -136,27 +136,28 @@ async def test_first_cycle_limits_reviews_and_readiness_to_admitted_features(tmp
     neighbor = _feature_inputs(segment, "feature.save-note", None, None)
     assert neighbor["first_scoped_review"] and not neighbor["run_detail"] and not neighbor["scope"]["edits"]
 
-    def gate(project, **kwargs):  # Q1 interface test double.
-        assert project == wt / "demo"
-        return kwargs
-
-    monkeypatch.setattr(activities, "_load_gate_module", lambda: SimpleNamespace(check_v2=gate))
-    requirement = ReadinessGateV2Input(str(wt), "demo", None, {"search": "pass", "save-note": "not_run"},
+    integrated = {"verdict": "pass", "digest": spec_digest(wt / "demo")}
+    requirement = ReadinessGateV2Input(str(wt), "demo", integrated, {"search": "pass", "save-note": "not_run"},
                                        0, True, expected_commit=base, required_feature_passes=["search"])
-    assert (await activities.readiness_gate_v2_activity(requirement))["required_feature_passes"] == ["search"]
+    assert (await activities.readiness_gate_v2_activity(requirement))["ready"]
     requirement.required_feature_passes = None
-    assert "required_feature_passes" not in await activities.readiness_gate_v2_activity(requirement)
+    assert not (await activities.readiness_gate_v2_activity(requirement))["ready"]
 
 
-async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(monkeypatch):
+async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tmp_path, monkeypatch):
     monkeypatch.setattr(spec_cycle_method.workflow, "info", lambda: SimpleNamespace(workflow_id="wf"))
+    wt = _init_v2_specs_repo(tmp_path / "specs")
+    _git(wt, "rm", "-r", "demo/spec")
+    make_layered(wt)
+    head = _commit(wt, "demo/spec")
+    digest = spec_digest(wt / "demo")
     pins = {"direction_id": "D-1"}
     plan = {"scope": {"verify": {"search": "change"}}, "source": {}, "slice": pins, "slice_manifest": {},
-            "all_features": ["search", "unrelated"], "required_feature_passes": ["search"], "verify_scope": ["search"],
+            "all_features": ["search", "save-note"], "required_feature_passes": ["search"], "verify_scope": ["search"],
             "detail_scope": ["search"], "valid_passed_features": [], "adjustments": [], "scope_gaps": {},
             "existing_open_blocking_questions": [], "pins": {}, "outline_approved": True}
     criteria = ["gate-structure", "gate-no-blocking-question", "gate-integrated-review"]
-    integrated = {"verdict": "pass", "digest": "pinned", "findings": [], "pins": {}, "slice": pins, "summary": "검토했습니다."}
+    integrated = {"verdict": "pass", "digest": digest, "findings": [], "pins": {}, "slice": pins, "summary": "검토했습니다."}
     calls = []
 
     async def start_effect(name, params, _eid, **kwargs):
@@ -167,17 +168,17 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(mo
     async def resume_limited(*args, **kwargs):
         return integrated, None, {"test": "review"}
 
-    async def mechanical(run, name, params, eid, **kwargs):  # Q1 gate interface double.
+    async def mechanical(run, name, params, eid, **kwargs):
         assert name == "v2_readiness_gate"
-        assert params.required_feature_passes == ["search"] and params.feature_results == {"search": "pass", "unrelated": "not_run"}
-        return {"digest": "pinned", "ready": True, "failures": [], "criterion_failures": dict.fromkeys(criteria, [])}, {}
+        assert params.required_feature_passes == ["search"] and params.feature_results == {"search": "pass", "save-note": "not_run"}
+        return await activities.readiness_gate_v2_activity(params), {}
 
     async def noop(*args, **kwargs):
         return {}
 
     monkeypatch.setattr(spec_cycle_method, "_effect", mechanical)
-    run = SimpleNamespace(admitted={"project": "demo", "target": {"integration_worktree": "fixture"},
-                                    "context": {"method_inputs": {"slice_plan": {}}}},
+    run = SimpleNamespace(admitted={"project": "demo", "target": {"integration_worktree": str(wt)},
+                                    "context": {"method_inputs": {"slice": {"plan": {}}}}},
                           spec={"work_id": "w", "spec_digest": "d", "acceptance_criteria": [{"criterion_id": c} for c in criteria]},
                           definition={"evaluator_executor_id": "eval", "fallback_evaluator_executor_id": "gate",
                                       "executor_refs": {"eval": "pinned"}, "role_bindings": {}}, usage_refs=[],
@@ -185,7 +186,7 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(mo
                           start_effect=start_effect, resume_limited=resume_limited, retain_evidence=noop)
     segment = SimpleNamespace(run=run, data={"plan": plan, "cycle": 1, "features": {"search": {"result": "pass"}},
                     "outputs": {"search": {"questions": [], "outline_proposals": [], "evidence_requests": []}}},
-                    results={"snapshot": {"commit": "pinned", "digest": "pinned"}, "merge": {"merged": ["search"]}},
+                    results={"snapshot": {"commit": head, "digest": digest}, "merge": {"merged": ["search"]}},
                     evidence=[{"node_id": "snapshot", "result_reference": {}}], graph_id="cycle")
     checkpoint = {"state": "completed", "checkpoint_digest": "checkpoint"}
     done = await spec_cycle_method.METHOD.evaluate(run, segment, checkpoint)

@@ -19,7 +19,7 @@ from typing import Any
 import jsonschema
 from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
-from productforge import config, gate, registry, slice_plan, spec_admission, specs as spec_format, work_records
+from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, specs as spec_format, work_records
 from productforge.acceptance import load_spec_files, parse_acceptance
 from productforge.models import OPERATION_ID as _OWNER
 from productforge.source_pin import _git
@@ -198,7 +198,7 @@ def merged_approval(specs: Path, project: str, pin: str, gh: Gh) -> dict:
     if review["state"] != "APPROVED" or review.get("commit_id") != pin:
         raise ValueError("Specs PR lacks a current human approval at the pinned head")
     return {"repository": _SPECS_REMOTE, "number": pr["number"], "merge_commit": merge,
-            "review_id": review["id"], "reviewer": review["user"]["login"]}
+            "review_id": review["id"], "reviewer": review["user"]["login"], "merged_at": pr["merged_at"]}
 
 
 def _absolute(value: Any, field: str) -> Path:
@@ -398,6 +398,23 @@ def _criteria(draft: dict, specs: Path, project: str, sha: str, *, approved: dic
         raise ValueError("slice BUILD acceptance_criteria must be the exact approved AC set")
 
 
+SLICE_CONTRACT_MARKER = "<!-- productforge-slice-contract:v1 -->"
+
+
+def require_slice_contract(repo: Path, gh: Gh) -> str:
+    """Only the owner repository's observed main can enable slice writes."""
+    observed = gh(f"repos/{_SPECS_REMOTE}/branches/main")
+    commit = observed.get("commit") if isinstance(observed, dict) else None
+    tip = commit.get("sha") if isinstance(commit, dict) else None
+    if (not isinstance(tip, str) or not _SHA.fullmatch(tip) or observed.get("name") != "main"
+            or _git(repo, "--no-replace-objects", "rev-parse", "--verify", "refs/heads/main").stdout != f"{tip}\n".encode()):
+        raise ValueError("S-D20: sync Specs main with the verified SpecHub main before slice writes")
+    entry = _tree_entries(repo, tip, "AGENTS.md").get("AGENTS.md", (None, None))
+    if entry[0] != "100644" or SLICE_CONTRACT_MARKER not in _git_text(repo, "cat-file", "blob", entry[1]).splitlines():
+        raise ValueError("S-D20: slice writes are disabled until the SpecHub _contract merges to main")
+    return tip
+
+
 def _cap(base: Path) -> int:
     value = _read(base / "Operations/ProductForge/config/slice.json")
     if not isinstance(value, dict) or value.keys() != {"max_features"}:
@@ -414,12 +431,15 @@ def _require_component_paths(plan: slice_plan.SlicePlan, repo: Path, commit: str
             raise ValueError(f"target_paths entry is not an ordinary file or permitted addition: {path}")
 
 
-def _reference_merge(repo: Path, default: str, path: str, block: str, gh: Gh) -> str:
+def _reference_merge(repo: Path, default: str, path: str, ref: dict, gh: Gh) -> str:
     """Find the default first-parent revision that introduced this exact reference."""
+    from productforge.build_activities import _handoff_blocks
+
     introduced = None
     for rev in _git_text(repo, "log", "--first-parent", "--full-history", "--format=%H", default, "--", path).splitlines():
         mode, _ = _tree_entries(repo, rev, path).get(path, (None, None))
-        if mode not in {"100644", "100755"} or block not in _target_blob(repo, rev, path):
+        if mode not in {"100644", "100755"} or not any(
+                kind == "specs-reference" and row == ref for kind, _, row in _handoff_blocks(_target_blob(repo, rev, path), path)):
             break
         introduced = rev
     if introduced is None or len(_git_text(repo, "rev-list", "--parents", "-n", "1", introduced, "--").split()) != 3:
@@ -436,8 +456,10 @@ def _reference_merge(repo: Path, default: str, path: str, block: str, gh: Gh) ->
         pr = gh(f"{api}/pulls/{number}")
         if not isinstance(pr, dict) or pr.get("number") != number:
             raise ValueError("invalid PR facts for target reference activation")
-        merger, base = pr.get("merged_by"), pr.get("base")
-        if (pr.get("merged") is True and pr.get("merge_commit_sha") == introduced
+        merger, base, body = pr.get("merged_by"), pr.get("base"), pr.get("body")
+        markers = [line for line in body.splitlines() if line.startswith("ProductForge-Slice:")] if isinstance(body, str) else []
+        citation = rf"ProductForge-Slice: {re.escape(_SPECS_REMOTE)}/{re.escape(ref['project'])}/D-[1-9][0-9]*@{ref['ref'].removeprefix('Specs@')}"
+        if (len(markers) == 1 and re.fullmatch(citation, markers[0]) and pr.get("merged") is True and pr.get("merge_commit_sha") == introduced
                 and isinstance(merger, dict) and merger.get("type") == "User"
                 and str(merger.get("login", "")).casefold() == _HUMAN_REVIEWER.casefold()
                 and isinstance(base, dict) and base.get("ref") == "main" and isinstance(base.get("repo"), dict)
@@ -453,78 +475,28 @@ def _authority_snapshot(repo: Path, default: str, spec_repo: Path, tree: spec_ad
     """Read touched features' authority exclusively from the verified target default tree."""
     component = plan["source"]["component_root"]
     ids = set(plan["edited_features"]) | set(plan["verify_only_features"]) | plan["transfers"].keys()
+    from productforge import build_activities as build
+
     references = {}
-    indexed = _tree_entries(repo, default, component, recursive=True)
-    candidates = _git(repo, "--no-replace-objects", "grep", "-l", "-z", "-F", "-e", "```specs-reference",
-                      default, "--", component)
-    if candidates.returncode not in {0, 1}:
-        raise ValueError("could not locate Specs references in the verified default tree")
-    prefix = f"{default}:"
-    for entry in candidates.stdout.split(b"\0"):
-        if not entry:
-            continue
-        path = entry.decode("utf-8", errors="surrogateescape").removeprefix(prefix)
-        mode, oid = indexed.get(path, (None, None))
-        if mode not in {"100644", "100755"} or not path.endswith(".md"):
-            continue
-        raw = _git(repo, "--no-replace-objects", "cat-file", "blob", oid, check=True).stdout
-        if b"```specs-reference" not in raw:
-            continue
-        text = raw.decode("utf-8")
-        lines = text.splitlines()
-        fence = None
-        visible_headings = []
-        for index, line in enumerate(lines):
-            marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
-            if fence is not None:
-                if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
-                    fence = None
-                continue
-            if marker is None:
-                if re.fullmatch(r"#{1,6} \S.*", line):
-                    visible_headings.append((index, line))
-                continue
-            fence = marker[1]
-            if line != "```specs-reference":
-                continue
-            try:
-                end = lines.index("```", index + 1)
-            except ValueError:
-                raise ValueError(f"{path}: unclosed specs-reference") from None
-            ref = slice_plan.decode_json("\n".join(lines[index + 1:end]))
-            if not isinstance(ref, dict) or ref.keys() != {"repo", "project", "feature", "ref", "path"}:
-                raise ValueError(f"{path}: invalid structured specs-reference")
-            fid = ref["feature"]
-            if not isinstance(fid, str) or not slice_plan.FID.fullmatch(fid):
-                raise ValueError(f"{path}: invalid specs-reference feature")
-            if fid not in ids:
-                continue
-            if fid in references:
-                raise ValueError(f"{fid}: ambiguous effective authority on default branch")
-            pin = _SPEC_REF.fullmatch(ref["ref"]) if isinstance(ref["ref"], str) else None
-            req_path = f"spec/{spec_format.feature_requirements_path('layered', fid)}"
-            if (ref["repo"] != _SPECS_REMOTE or ref["project"] != project or ref["path"] != req_path or not pin
-                    or _git_text(spec_repo, "cat-file", "-t", pin[1]) != "commit"
-                    or not _ancestor(spec_repo, pin[1], "refs/heads/main")):
-                raise ValueError(f"{fid}: invalid effective Specs reference on default branch")
-            effective = spec_admission._ProjectTree(spec_repo, project, pin[1])
-            intent = spec_format.feature_authority(effective, fid)
-            if not intent or intent["authority"] != "specs" or not parse_acceptance(
-                    [(req_path.removeprefix("spec/"), effective.blob(req_path))]):
-                raise ValueError(f"{fid}: effective reference must resolve to normative Specs criteria")
-            if not visible_headings:
-                raise ValueError(f"{path}: Specs reference must belong to a primary section")
-            start, heading = visible_headings[-1]
-            level, section = heading.split(" ", 1)
-            stop = next((i for i in range(end + 1, len(lines))
-                         if re.fullmatch(rf"#{{1,{len(level)}}} \S.*", lines[i])), len(lines))
-            for remaining in lines[start + 1:index] + lines[end + 1:stop]:
-                if remaining.strip() and not re.fullmatch(r"(?:- )?\[[^\]]+\]\([^()\s]+\)", remaining):
-                    raise ValueError(f"{path}: competing prose in effective Specs reference section")
-            block = "\n".join(lines[index:end + 1])
-            activation = _reference_merge(repo, default, path, block, gh)
-            references[fid] = {"authority": "specs", **ref, "locator": {"path": path, "section": section},
-                               "activation_commit": activation}
+    entries = build._tree(repo, default, component)
+    refs, traces = build._handoff_docs(repo, entries)
+    for fid in sorted(ids & refs.keys()):
+        locator, ref = refs[fid]
+        pin = _SPEC_REF.fullmatch(ref["ref"]) if isinstance(ref.get("ref"), str) else None
+        if not pin or not _ancestor(spec_repo, pin[1], "refs/heads/main"):
+            raise ValueError(f"{fid}: invalid effective Specs reference on default branch")
+        build._reference(repo, entries, locator, fid, ref, specs_repo=_SPECS_REMOTE,
+                         project=project, pin=ref["ref"], component=component)
+        effective = spec_admission._ProjectTree(spec_repo, project, pin[1])
+        intent = spec_format.feature_authority(effective, fid)
+        if not intent or intent["authority"] != "specs":
+            raise ValueError(f"{fid}: effective reference must resolve to normative Specs criteria")
+        criteria = build._feature_acceptance(load_spec_files(spec_repo, pin[1], project), fid)
+        if not criteria or fid not in traces:
+            raise ValueError(f"{fid}: effective reference needs normative criteria and target trace")
+        build._aliases(traces[fid], fid, criteria)
+        activation = _reference_merge(repo, default, locator["path"], ref, gh)
+        references[fid] = {"authority": "specs", **ref, "locator": locator, "activation_commit": activation}
     features = {}
     for fid in sorted(ids):
         if fid in references:
@@ -579,13 +551,57 @@ def _check_slice_owner(spec_repo: Path, project: str, plan: slice_plan.SlicePlan
                 raise ValueError(f"slice target already belongs to Specs project {match[1]}")
 
 
+def _direction_approval(repo: Path, project: str, path: str, oid: str, gh: Gh) -> dict:
+    """Find the reviewed project head whose owner merge introduced this exact D blob."""
+    intro = None
+    for commit in _git_text(repo, "log", "--first-parent", "--full-history", "--format=%H", "main", "--", path).splitlines():
+        if _tree_entries(repo, commit, path).get(path, (None, None))[1] != oid:
+            break
+        intro = commit
+    parents = _git_text(repo, "rev-list", "--parents", "-n", "1", intro, "--").split() if intro else []
+    if len(parents) != 3 or _tree_entries(repo, parents[2], path).get(path, (None, None))[1] != oid:
+        raise ValueError(f"{path}: slice direction lacks an exact reviewed Specs merge")
+    facts = merged_approval(repo, project, parents[2], gh)
+    if facts["merge_commit"] != intro:
+        raise ValueError(f"{path}: slice direction does not match its reviewed Specs merge")
+    return dict(facts, pin=parents[2])
+
+
+def observe_slice_status(repo: Path, spec_repo: Path, project: str, pin: str, gh: Gh) -> dict | None:
+    """Observe target authority and per-direction approval dates for a pinned STATUS view."""
+    tree = spec_admission._ProjectTree(spec_repo, project, pin)
+    directions = spec_admission.project_directions(tree)
+    planned = [row for row in directions if "slice_plan" in row and row["status"] in {"confirmed", "applied"}]
+    if not planned:
+        return None
+    plan = planned[-1]["slice_plan"]
+    require_slice_contract(spec_repo, gh)
+    default = _verified_default(repo, gh)
+    _source_inputs(plan, repo, default)
+    main = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main")
+    if "spec/map.md" not in tree.files:
+        return None
+    index = spec_format.parse_feature_map_text(tree.blob("spec/map.md").decode("utf-8"), "layered")
+    basis = dict(plan, edited_features=[row["id"] for row in index["features"]], verify_only_features=[], transfers={})
+    snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, basis, gh)
+    approvals = {}
+    for row in planned:
+        path = f"directions/{row['id']}.md"
+        if row["slice_plan"]["transfers"] and tree.files[path] == main.files.get(path):
+            approvals[row["id"]] = _direction_approval(spec_repo, project, f"{project}/{path}", tree.files[path][1], gh)
+    return dict(snapshot, specs_approvals=approvals)
+
+
 def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tree: spec_admission._ProjectTree,
-                    plan: slice_plan.SlicePlan, gh: Gh) -> None:
-    """Prove that the immediately prior scope has a disposition before starting another."""
+                    plan: slice_plan.SlicePlan, gh: Gh, *, abandonment: dict | None = None) -> None:
+    """Prove prior disposition, or withdrawal before writing an abandonment Outline."""
     directions = spec_admission.project_directions(tree)
     prior = [row for row in directions if "slice_plan" in row and row["status"] in {"confirmed", "applied"}
-             and int(row["slice_plan"]["slice_id"][2:]) < int(plan["slice_id"][2:])]
+             and (row["slice_plan"]["slice_id"] == plan["slice_id"] and row["n"] < abandonment["n"] if abandonment else
+                  int(row["slice_plan"]["slice_id"][2:]) < int(plan["slice_id"][2:]))]
     if not prior:
+        if abandonment:
+            raise ValueError("abandonment must name a previously approved transfer")
         return
     previous = max(prior, key=lambda row: (int(row["slice_plan"]["slice_id"][2:]), row["n"]))
     previous_plan = previous["slice_plan"]
@@ -606,6 +622,8 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
         body = entry.get("body")
         if not isinstance(body, str) or not (citation := marker.search(body)):
             continue
+        if sum(line.startswith("ProductForge-Slice:") for line in body.splitlines()) != 1:
+            raise ValueError(f"previous slice {old_id} has ambiguous target PR citations")
         exact = spec_admission._ProjectTree(spec_repo, project, citation[1])
         if (not _ancestor(spec_repo, citation[1], "refs/heads/main")
                 or not any(item.get("slice_plan", {}).get("slice_id") == old_id
@@ -622,13 +640,21 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
                 or str(base["repo"].get("full_name", "")).casefold() != _TARGET_REMOTE.casefold()):
             raise ValueError("previous slice PR must target the verified default branch")
         matching.append((facts, exact, citation[1]))
-    if "abandoned" in previous:
-        if previous["status"] != "applied" or any(pr.get("state") != "closed" or pr.get("merged") is not False
-                                                   for pr, _, _ in matching):
+    restore = abandonment or (previous if "abandoned" in previous else None)
+    if restore:
+        if ((not abandonment and restore["status"] != "applied") or
+                any(pr.get("state") != "closed" or pr.get("merged") is not False for pr, _, _ in matching)):
             raise ValueError(f"previous slice {old_id} abandonment is not yet verified")
         branch = f"refs/heads/{component}"
         stream = f"refs/heads/dev/{component.split('/')[-1].lower()}"
-        paths = previous_plan["target_paths"]
+        _direction_approval(spec_repo, project, f"{project}/{direction_path}", approved_tree.files[direction_path][1], gh)
+        originals = [row for row in prior if row["slice_plan"]["slice_id"] == old_id and "abandoned" not in row]
+        if not originals or (abandonment and "abandoned" in previous):
+            raise ValueError(f"previous slice {old_id} has no outstanding transfer to abandon")
+        original = max(originals, key=lambda row: row["n"])["slice_plan"]
+        if set(restore["abandoned"]) != original["transfers"].keys():
+            raise ValueError(f"previous slice {old_id} abandonment must restore all and only the original transfers")
+        paths = original["target_paths"]
         default_files = _tree_entries(repo, default, *paths)
         for ref in (branch, stream):
             if _git(repo, "--no-replace-objects", "rev-parse", "--verify", ref).returncode != 0:
@@ -642,8 +668,11 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
                     or _git(repo, "--no-replace-objects", "cat-file", "-t", candidate).stdout != b"commit\n"
                     or any(_ancestor(repo, candidate, ref) for ref in (branch, stream))):
                 raise ValueError(f"previous slice {old_id} candidate may still ride a later target merge")
-        snapshot = _authority_snapshot(repo, default, spec_repo, approved_tree, project, previous_plan, gh)
-        if any(snapshot["features"][fid]["authority"] != intent for fid, intent in previous_plan["transfers"].items()):
+        restored = restore["slice_plan"]
+        snapshot = _authority_snapshot(repo, default, spec_repo, approved_tree, project, restored, gh)
+        if any(snapshot["features"][fid]["authority"] != intent or original["transfers"][fid] == intent
+               or (not abandonment and spec_format.feature_authority(approved_tree, fid)["authority"] != intent)
+               for fid, intent in restored["transfers"].items()):
             raise ValueError(f"previous slice {old_id} abandonment does not restore effective intent")
         return
     if len(matching) != 1:
@@ -664,20 +693,34 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
 
 
 def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
-                     files: list[tuple[str, bytes]]) -> None:
+                     files: list[tuple[str, bytes]], source: dict) -> None:
     cycles = [spec_format._parse_cycle_file(n, name, raw) for n, name, raw in tree.records("cycles", "C")]
     current = spec_format.current_outline_approval(spec_admission.project_directions(tree))
     latest = max(cycles, key=lambda rec: rec["cycle"], default=None)
     basis = latest.get("inputs", {}).get("slice", {}) if latest else {}
     plan = row["slice_plan"]
+    direction_path = f"directions/{row['id']}.md"
+    review = latest.get("integrated", {}).get("pins", {}) if latest else {}
+    final = latest.get("final_commit") if latest else None
     if (not latest or latest["decision"] != "converged" or latest["gate"]["ready"] is not True
             or latest["integrated"]["verdict"] != "pass" or not current or latest["outline_approval"] != current["id"]
             or latest["digest"] != gate._digest(files) or latest["integrated"]["digest"] != latest["digest"]
-            or basis.get("slice_id") != plan["slice_id"] or basis.get("scope_ref") != row["id"]
-            or basis.get("direction_id") != row["id"]
-            or basis.get("source_commit") != plan["source"]["commit"]
-            or basis.get("specs_commit") != latest["base_commit"] or not _ancestor(tree.repo, latest["base_commit"], pin)):
+            or basis.get("slice_id") != plan["slice_id"] or basis.get("direction_id") != row["id"]
+            or basis.get("plan_blob") != tree.files[direction_path][1] or basis.get("source") != plan["source"]
+            or review.get("outline_approval") != current["id"]
+            or any(review.get("directions", {}).get(did) != tree.files[f"directions/{did}.md"][1]
+                   for did in (row["id"], current["id"]))
+            or any(latest["features"].get(fid, {}).get("result") != "pass" for fid in plan["spec_scope"]["verify"])
+            or basis.get("specs_commit") != latest["base_commit"] or not final
+            or not _ancestor(tree.repo, latest["base_commit"], final) or not _ancestor(tree.repo, final, pin)):
         raise ValueError("slice BUILD requires exact scoped convergence at the approved Specs head")
+    reached = set(plan["edited_features"]) | set(plan["verify_only_features"]) | plan["transfers"].keys()
+    evidence = basis["evidence"]
+    if (evidence.keys() != reached or any(item["evidence"]["path"] not in evidence[item["feature"]] for item in plan["preserve"])
+            or any(source_pin.evidence_manifest(source, paths) != paths for paths in evidence.values())
+            or gate._digest(spec_admission.project_spec_files(spec_admission._ProjectTree(tree.repo, tree.project, final)))
+            != latest["digest"]):
+        raise ValueError("slice BUILD requires exact reviewed snapshot and preservation evidence")
 
 
 def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target: dict, base_pin: dict,
@@ -711,7 +754,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
     gate._check_specs(all_files, failures)
     if failures:
         raise ValueError("invalid slice specification: " + "; ".join(dict.fromkeys(failures)))
-    _converged_slice(tree, pin, row, all_files)
+    _converged_slice(tree, pin, row, all_files, source)
     features = set(plan["edited_features"]) | plan["transfers"].keys()
     snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, plan, gh)
     chosen = {}
@@ -732,7 +775,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
             raise ValueError(f"{fid}: plan names requirements outside the feature's final acceptance criteria")
         if fid not in plan["transfers"] and active == "specs" and not reqs:
             raise ValueError(f"{fid}: a cumulative Specs contract requires exact REQ obligations")
-        selected = {cid: dict(ac, feature=fid) for cid, ac in criteria.items()
+        selected = {cid: ac for cid, ac in criteria.items()
                     if not reqs or fid in plan["transfers"] or active == "target" or ac["req"] in reqs}
         if not selected or chosen.keys() & selected.keys():
             raise ValueError(f"{fid}: missing or duplicate exact acceptance obligations")
@@ -923,11 +966,14 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             plan = inputs["slice"]["plan"]
             if plan["source"]["repo"].casefold() != _TARGET_REMOTE.casefold():
                 raise ValueError("#50 blocks external slice Admission")
+            resolution["slice_contract_commit"] = require_slice_contract(specs, gh)
             default = _verified_default(base, gh)
             inputs["source"] = _source_inputs(plan, base, default)
             tree = spec_admission._ProjectTree(specs, project, sha)
             _check_slice_owner(specs, project, plan)
-            _previous_slice(base, default, specs, project, tree, plan, gh)
+            selected = slice_plan.select_plan(spec_admission.project_directions(tree), inputs["scope_ref"])
+            _previous_slice(base, default, specs, project, tree, plan, gh,
+                            abandonment=selected if "abandoned" in selected else None)
             inputs["authority_snapshot"] = _authority_snapshot(base, default, specs, tree, project, plan, gh)
         resolution["method_inputs"] = inputs
     else:
@@ -945,12 +991,15 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             resolution["input_pins"]["target_default"] = default_pin
             _criteria(draft, specs, project, sha)
         else:
+            if build_inputs["change_level"] == "none":
+                raise ValueError("an authoritative pure fix uses the active Specs pin without scope_ref")
+            resolution["slice_contract_commit"] = require_slice_contract(specs, gh)
             binding, snapshot, approved = _slice_build(
                 specs, project, sha, build_inputs["scope_ref"], resolution["target"], target_pin, default_pin, _cap(base), gh,
             )
             _criteria(draft, specs, project, sha, approved=approved)
             resolution["input_pins"]["target_default"] = default_pin
-            resolution["slice"] = binding
+            resolution["method_inputs"] = {"scope_ref": binding["scope_ref"], "slice": binding}
             resolution["authority_snapshot"] = snapshot
         resolution["specs_approval"] = merged_approval(specs, project, sha, gh)
     schema = contract.schema("WorkSpec")
@@ -1031,6 +1080,7 @@ def main(argv: list[str] | None = None) -> int:
     preview = commands.add_parser("criteria", help="preview SPEC criterion IDs and continuation cap at the draft pin")
     preview.add_argument("--draft", type=Path, required=True)
     preview.add_argument("--project", required=True)
+    commands.add_parser("slice-contract", help="observe whether SpecHub main permits slice writes")
     inspect = commands.add_parser("show", help="read and verify the stored admission")
     inspect.add_argument("work_id")
     inspect.add_argument("--revision", type=int, default=_REVISION)
@@ -1055,6 +1105,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(admit(draft, args.project, target=target, work_id=args.work_id), ensure_ascii=False))
         elif args.command == "criteria":
             print(json.dumps(spec_criteria(_read(args.draft), args.project), ensure_ascii=False))
+        elif args.command == "slice-contract":
+            print(json.dumps({"specs_main": require_slice_contract(config.repo_root() / "Vaults/Specs", _gh)}))
         else:
             record = show(args.work_id, revision=args.revision)
             print(json.dumps(record, ensure_ascii=False))

@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from productforge import admission, gate, modes, slice_plan, spec_admission, spec_impact, spec_scope, specs, status
+from productforge import admission, gate, modes, slice_plan, source_pin, spec_admission, spec_impact, spec_scope, specs, status
 from test_admission import PROJECT, FakeGh, admit, example, git, init
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
 from test_specs import cycle_record
@@ -78,18 +78,28 @@ def _target(e):
     return tip
 
 
+def _slice_contract(e):
+    (e.specs / "AGENTS.md").write_text(admission.SLICE_CONTRACT_MARKER + "\n")
+    git(e.specs, "add", "--", "AGENTS.md")
+    git(e.specs, "commit", "-qm", "Fixture contract enabled", "--", "AGENTS.md")
+    return git(e.specs, "rev-parse", "HEAD")
+
+
 class SliceGh:
-    def __init__(self, tip, approve=None):
+    def __init__(self, tip, approve=None, *, specs_main=None):
         self.tip = tip
         self.branch = "main"
         self.approve = approve
         self.calls = []
         self.resolve = True
+        self.specs_main = specs_main
         self.target_prs = []
         self.target_pr = {}
 
     def __call__(self, *args):
         self.calls.append(args)
+        if args == ("repos/devRestain/SpecHub/branches/main",):
+            return {"name": "main", "commit": {"sha": self.specs_main}}
         prefix = f"repos/{REPO}"
         if args == (prefix,):
             return {"full_name": REPO, "default_branch": self.branch}
@@ -108,8 +118,9 @@ class SliceGh:
 def _merged_build(example, *, intent="target"):
     e = example
     tip = _target(e)
+    e.merge = _slice_contract(e)
     branch = e.root / "Tmp/spec-fixture"
-    git(e.specs, "worktree", "add", "-b", PROJECT, str(branch), e.main)
+    git(e.specs, "worktree", "add", "-b", PROJECT, str(branch), e.merge)
     _write_opted(branch, intent=intent)
     plan = _plan(tip)
     if intent == "specs":
@@ -119,9 +130,14 @@ def _merged_build(example, *, intent="target"):
     cycle_base = _commit(branch)
     digest = gate.spec_digest(branch / PROJECT)
     record = cycle_record(decision="converged", digest=digest, approval="D-4", results={"search": "pass"})
-    record["base_commit"] = cycle_base
-    record["inputs"]["slice"] = {"slice_id": "D-3", "direction_id": "D-3", "scope_ref": "D-3",
-                                 "specs_commit": cycle_base, "source_commit": tip, "evidence": [LOCATOR["path"]]}
+    record["base_commit"] = record["final_commit"] = cycle_base
+    blobs = {did: git(branch, "rev-parse", f"{cycle_base}:{PROJECT}/directions/{did}.md") for did in ("D-3", "D-4")}
+    record["integrated"]["pins"] = {"outline_approval": "D-4", "outline_commit": cycle_base, "outline_digest": digest,
+                                     "brief": "", "directions": blobs, "decisions": {}}
+    evidence = source_pin.evidence_manifest({"repo": str(e.root), "commit": tip, "paths": [COMPONENT]}, [LOCATOR["path"]])
+    record["inputs"]["slice"] = {"slice_id": "D-3", "direction_id": "D-3", "specs_commit": cycle_base,
+                                 "plan_blob": blobs["D-3"],
+                                 "source": plan["source"], "evidence": {"search": {}, "save-note": evidence}}
     _put(branch, "cycles/C-1.md", specs.render_cycle_record(record, date="2026-12-10T12:00:00Z"))
     e.pin = _commit(branch)
     e.merge = git(e.specs, "commit-tree", f"{e.pin}^{{tree}}", "-p", e.merge, "-p", e.pin, "-m", "Merge slice")
@@ -134,7 +150,7 @@ def _merged_build(example, *, intent="target"):
     ], input_references=[{"kind": "specs", "ref": f"Specs@{e.pin}"},
                          {"kind": "target", "repo": str(e.root), "commit": tip},
                          {"kind": "target_default", "repo": str(e.root), "branch": "main", "commit": tip}])
-    e.gh = SliceGh(tip, FakeGh(e.pin, e.merge))
+    e.gh = SliceGh(tip, FakeGh(e.pin, e.merge), specs_main=e.merge)
     return e, plan
 
 
@@ -144,9 +160,10 @@ def test_slice_build_pins_source_scope_criteria_and_effective_default(example):
     shown = admission.show(admitted["work_id"], root=e.root)
     res = shown["receipt"]["resolution"]
     assert shown["verification_errors"] == []
-    assert res["slice"]["plan"] == plan
-    assert res["slice"]["cap"] == 3
-    assert res["slice"]["scope"]["base_commit"] == e.pin
+    binding = res["method_inputs"]["slice"]
+    assert binding["plan"] == plan
+    assert binding["cap"] == 3
+    assert binding["scope"]["base_commit"] == e.pin
     assert res["authority_snapshot"]["commit"] == e.tip
     assert res["authority_snapshot"]["features"]["search"] == {"authority": "target", "locator": LOCATOR}
     assert res["specs_approval"]["merge_commit"] == e.merge
@@ -192,7 +209,12 @@ def test_scoped_outline_resolves_large_plan_without_outline_or_live_source(spec_
     assert len(json.dumps(plan)) > 512
     assert modes.derive_mode(e.spec_checkout, PROJECT)["next_action"] == "outline_round"
     draft = _draft(e, mode="scoped", scope_ref="D-3")
-    result = admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip))
+    with pytest.raises(ValueError, match="S-D20.*_contract"):
+        admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip, specs_main=e.merge))
+    enabled = _slice_contract(e)
+    with pytest.raises(ValueError, match="S-D20.*sync"):
+        admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip, specs_main=e.merge))
+    result = admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip, specs_main=enabled))
     res = admission.show(result["work_id"], root=e.root)["receipt"]["resolution"]["method_inputs"]
     assert res["slice"] == {"scope_ref": "D-3", "plan": plan, "cap": 3}
     assert res["scope"] == {"mode": "focused", "base_commit": e.head, "edits": [], "verify": {}}
@@ -290,10 +312,13 @@ def test_candidate_not_effective_until_owner_merge_then_next_slice(example):
 
     path = Path(candidate_checkout) / LOCATOR["path"]
     ref = {"repo": "devRestain/SpecHub", "project": PROJECT, "feature": "search",
-           "ref": f"Specs@{e.pin}", "path": REQS}
+           "ref": f"Specs@{e.pin}", "path": f"{PROJECT}/{REQS}"}
     path.write_text("# Behavior\n\n## Search\n\n```specs-reference\n" + json.dumps(ref)
                     + "\n```\n\n## Save\n\nWrite a note.\n")
-    git(candidate_checkout, "add", "--", LOCATOR["path"])
+    trace = Path(candidate_checkout) / COMPONENT / "TRACE.md"
+    criteria = [row["criterion_id"].upper() for row in e.draft["acceptance_criteria"]]
+    trace.write_text("```specs-trace\n" + json.dumps({"feature": "search", "aliases": {"SEARCH": criteria}}) + "\n```\n")
+    git(candidate_checkout, "add", "--", LOCATOR["path"], str(trace))
     git(candidate_checkout, "commit", "-qm", "Promotion candidate")
     candidate = git(candidate_checkout, "rev-parse", "HEAD")
     tree = spec_admission._ProjectTree(e.specs, PROJECT, e.pin)

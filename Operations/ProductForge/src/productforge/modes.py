@@ -71,7 +71,9 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     newer_revisions = [item for item in directions
                        if item["kind"] == "outline_revise" and item["n"] > approved_n]
     approval = current_outline_approval(directions)
-    pending = [item for item in newer_revisions if item["status"] != "applied"]
+    from productforge.slice_plan import cycle_amendment
+
+    pending = [item for item in newer_revisions if item["status"] != "applied" and not cycle_amendment(item)]
     queued = [item for item in directions if item["kind"] == "adjust" and item["status"] == "queued"]
     latest = cycles[-1] if cycles else None
     under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None

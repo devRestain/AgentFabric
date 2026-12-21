@@ -182,6 +182,10 @@ def load_plan(repo: Path, project: str, pin: str, *, scope_ref: str) -> SlicePla
     return select_plan(project_directions(_ProjectTree(repo, project, pin)), scope_ref)["slice_plan"]
 
 
+def cycle_amendment(row: dict) -> bool:
+    return "slice_plan" in row and row["slice_plan"]["slice_id"] != row["id"] and "abandoned" not in row
+
+
 def select_plan(directions: list[dict], scope_ref: str, *, stage: str | None = None) -> dict:
     if not _matches(D_ID, scope_ref):
         raise ValueError("scope_ref must be a D ID, not a path")

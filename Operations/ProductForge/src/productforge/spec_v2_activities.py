@@ -1772,6 +1772,7 @@ async def _slice_outline_result(params, prompt, result_path, *, source, expected
     features = (set(params.slice_plan["edited_features"]) | set(params.slice_plan["verify_only_features"])
                 | set(params.slice_plan["transfers"]))
     context = (f"\n## Owner-confirmed slice envelope\n{json.dumps(params.slice_plan, ensure_ascii=False)}\n"
+               f"Effective default-branch authority: {json.dumps(params.authority_snapshot, ensure_ascii=False)}\n"
                "The approved additions are exact paths. Do not add or delete any other path; honor each edit span. "
                "Use the opted-in layered map with 목표 권위 and distinguish target change contracts from Specs norms. "
                "Do not read target source directly or execute target code. If needed before or during drafting, "
@@ -2192,7 +2193,7 @@ async def run_integrated_review(
         plan, manifest = slice_context["plan"], slice_context["manifest"]
         source = await asyncio.to_thread(source_pin.slice_source, plan, params.source)
         pins = slice_context["pins"]
-        if (pins["spec_commit"] != scope["base_commit"] or
+        if (pins["specs_commit"] != scope["base_commit"] or
                 pins["plan_blob"] != params.pins["directions"].get(pins["direction_id"])):
             raise ValueError("Slice integration review is not bound to the approved plan")
         node = "slice_integrated_review"
@@ -2509,6 +2510,7 @@ async def render_status_activity(params: RenderStatusInput) -> dict[str, Any]:
             source_commit=params.source_commit,
             observed_at=params.observed_at,
             pr=params.pr,
+            **({"authority_snapshot": params.authority_snapshot} if params.authority_snapshot is not None else {}),
         )
     )
     status_path = project_dir / "STATUS.md"
@@ -2999,7 +3001,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 evidence[fid] = list(manifests[fid])
             manifest = await asyncio.to_thread(source_pin.evidence_manifest, source, (p for paths in evidence.values() for p in paths))
             slice_context = {"slice_id": slice_plan["slice_id"], "direction_id": params.scope_ref, "plan_blob": plan_blob,
-                             "spec_commit": base_commit, "source": slice_plan["source"], "evidence": manifests}
+                             "specs_commit": base_commit, "source": slice_plan["source"], "evidence": manifests}
         else:
             for fid in all_features:
                 files = specs.feature_files(project_dir, fid)
@@ -3044,17 +3046,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 changed_features=changed,
                 answered_map=answered_map,
                 valid_passed=valid_passed,
+                **({"reached_features": reach} if slice_plan else {}),
             )
             detail_scope = scoped_plan["detail_scope"]
             detail_reasons = scoped_plan["detail_reasons"]
             verify_scope = scoped_plan["verify_scope"]
             scope_gaps = scoped_plan["scope_gaps"]
-            if slice_plan:
-                scope_gaps = {key: [fid for fid in fids if fid in reach] for key, fids in scope_gaps.items()
-                              if key != "unpassed_features"}
-                unclassified = [f for f in history["carried_findings"] if not f.get("feature")]
-                if unclassified:
-                    scope_gaps["unclassified_findings"] = ["shared"]
             carried_findings = []
             excluded_findings = history["excluded_findings"] + len(history["carried_findings"])
         else:
@@ -3096,7 +3093,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "all_features": all_features,
             "outline_approved": outline_approved,
             "existing_open_blocking_questions": blocking,
-            **({"required_feature_passes": required, "slice": slice_context, "slice_manifest": manifest,
+            **({"required_feature_passes": required, "reached_features": sorted(reach), "slice": slice_context, "slice_manifest": manifest,
                 "consumed_budget": consumed} if slice_plan else {}),
             "source": source,
             "scope": scope,
@@ -3277,7 +3274,7 @@ async def readiness_gate_v2_activity(params: ReadinessGateV2Input) -> dict[str, 
         open_high_issues=int(params.open_high_issues),
         outline_approved=bool(params.outline_approved),
         include_criteria=params.include_criteria,
-        **({"required_feature_passes": params.required_feature_passes}
+        **({"required_feature_passes": params.required_feature_passes, "reached_features": params.reached_features}
            if params.required_feature_passes is not None else {}),
     )
 
