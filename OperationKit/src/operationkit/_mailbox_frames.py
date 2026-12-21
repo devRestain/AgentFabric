@@ -109,10 +109,30 @@ def candidate_slot(path: str) -> tuple[str, str, str, str, int]:
     return _id(instance), year, month, candidate_id, int(rev)
 
 
-def result_path(producer: str, instance: str, source_path: str) -> str:
-    if candidate_slot(source_path)[0] != instance:
-        raise MailboxError("result instance differs from candidate path")
-    return f"receipts/{_id(producer)}/{_id(instance)}/{sha256(source_path.encode('utf-8'))}.json"
+DEFAULT_REF = "refs/heads/main"
+HUB_REF = "refs/heads/hub"
+_PRODUCER_REF = re.compile(rf"refs/heads/mailbox/({_ID})/({_ID})")
+
+
+def stream_ref(ref: str) -> tuple[str, str | None] | None:
+    if ref == DEFAULT_REF:
+        return None
+    if ref == HUB_REF:
+        return HUB, None
+    match = _PRODUCER_REF.fullmatch(ref) if isinstance(ref, str) and len(ref) <= 212 else None
+    if not match or match[1] == HUB or any(part.endswith(".lock") for part in match.groups()):
+        raise MailboxError("invalid pinned mailbox ref")
+    return _id(match[1]), _id(match[2])
+
+
+def shared_codec(codecs: Codec) -> Codec:
+    """Shared-layout floor, not a version lookup or compatibility range."""
+    def validate(profile: str, kind: str, version: str, record: dict[str, Any]) -> None:
+        minimum = (1, 3, 0) if profile == "interop" else (1, 2, 1)
+        if tuple(map(int, _marker(version).split("."))) < minimum:
+            raise MailboxError("codec predates the shared layout", code="UNSUPPORTED_CONTRACT")
+        return codecs(profile, kind, version, record)
+    return validate
 
 
 def data_path(path: str, operation: str) -> tuple[str, ...]:

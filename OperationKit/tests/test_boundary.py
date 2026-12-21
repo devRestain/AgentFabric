@@ -1,6 +1,6 @@
 """Only graphrun and its tests may import Temporal and LangGraph.
 
-The work and graphrun tests may import sibling stdlib fixtures.
+These tests may share explicitly listed sibling stdlib fixtures.
 """
 
 import ast
@@ -31,6 +31,8 @@ class BoundaryTest(unittest.TestCase):
                 allowed |= {"langgraph", "temporalio"}
             if path == TESTS_ROOT / "test_work_v3.py" or path.is_relative_to(TESTS_ROOT / "graphrun"):
                 allowed |= {"test_work", "test_work_v3"}
+            if path == TESTS_ROOT / "test_experience.py":
+                allowed |= {"test_mailbox"}
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
