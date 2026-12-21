@@ -14,21 +14,20 @@ owning Operation. A verified Git signer and route are not admission authority.
   physical repository, full ref, distinct opaque logical `repo_id`, genesis,
   signer fingerprints, exact principals, instances and roles. Each store, trust
   registry, checkpoint and quarantine list belongs to one stream. For SSH,
-  provide an explicit `ssh://user@host/repo`, pinned `known_hosts`, dedicated
-  transport identity and the installed `operationkit-mailbox-ssh`
-  launcher. The `known_hosts` path cannot contain spaces, including macOS
-  `~/Library/Application Support`. Use trusted tool paths and disjoint host-key,
-  signer and key files outside the mailbox store. Filesystem remotes are for
+  provide an explicit `ssh://user@host/repo`, pinned `known_hosts`, the machine's
+  transport identity and the installed `operationkit-mailbox-ssh` launcher.
+  The `known_hosts` path cannot contain spaces, including macOS
+  `~/Library/Application Support`. Use trusted tool paths and separate host-trust,
+  signer-trust, transport-key and signing-key files outside the mailbox stores
+  and scratch directory. Filesystem remotes are for
   disposable trusted fixtures. Serialize each store's use and give it caller-owned
   staging quotas; a fetch's verification budget does not bound its Git pack.
 - **Layout:** The default `refs/heads/main` retains its existing logical ID,
   checkpoint/intent bytes in legacy callers, and path-only result slots. Shared
   refs use `refs/heads/mailbox/<operation_id>/<instance_id>` for producers and
   `refs/heads/hub` for LemnosIsland. The owner creates them at the same pinned
-  signed genesis; no later owner maintenance is trusted on shared refs. Protect
-  the registered branches against rewinds and deletion, require linear signed
-  commits, and do not trust host badges or any sibling ref. Install and pin exact
-  shared-layout codecs (InterOp ≥1.3.0 and Experience ≥1.2.1).
+  signed genesis; no later owner maintenance is trusted on shared refs. Install
+  and pin exact shared-layout codecs (InterOp ≥1.3.0 and Experience ≥1.2.1).
 - **Ingest:** `fetch_verified` verifies a single-parent chain and returns original
   blob bytes and the next checkpoint. `HistoryError` stops before the failed
   commit; tool failure is not absence. A pass budget can leave valid commits
@@ -70,6 +69,32 @@ owning Operation. A verified Git signer and route are not admission authority.
   `read_hub` validates individual signed release frames, not closure, adoption,
   or revocation policy.
 
+## Owner checklist: GitHub access and new writers
+
+1. **Once per machine:** Register one SSH public key under the `IridiumScape`
+   machine account as an **Authentication** key. All instances on that machine
+   use its private key as their transport identity. For a new instance on an
+   existing machine, reuse that handle; do not register another key.
+2. **Once per repository:** Use one active ruleset for `mailbox/*/*` and `hub`:
+   require linear history, block force pushes and deletions, and keep branch
+   creation owner-only. Leave **Require signed commits** off. Verify the pinned
+   owner-signed genesis locally; registering the owner's signing key on GitHub
+   is optional. A GitHub “Verified” badge or repository write access grants no
+   stream authority. Repository access also determines who can read the data.
+3. **For each new writer:** Generate a separate SSH signing key locally (for
+   example, Ed25519 with `ssh-keygen -t ed25519 -f "$signing_key"`, using a
+   private absolute path and a key usable without prompts for unattended runs).
+   Every instance and the LemnosIsland hub writer has its own signing key. Do
+   not register these keys on GitHub. Give the owner only the signing public key.
+4. **Before enabling the writer:** The owner creates the exact ref at the pinned
+   signed genesis and pins the signer in the receiver's local trust for that
+   stream. In `allowed_signers` add `<principal> <key type> <base64 public key>`;
+   in the `Binding` registry pin the `SHA256:…` fingerprint from
+   `ssh-keygen -l -E sha256 -f "$signing_key.pub"` with the same principal,
+   instance, logical stream ID and `data` role. Do not reuse a data signer on
+   another stream. Pin the same stream and signer locally wherever it is
+   verified. Configure the writer's transport and signing handles separately.
+
 ## Event-triggered sender
 
 Use `operationkit.experience.Sender` in the owning Operation after committing a
@@ -90,9 +115,9 @@ owner-local `binding.json` (0600, no symlinks, ≤128 KiB). Format 2 fields:
 |---|---|
 | `format`, `enabled`, `eligible_from` | `2`, boolean, immutable UTC activation fence from owner approval; no backfill. |
 | `instance_id`, `policy_digest` | Core instance ID, lowercase SHA-256 hex of the exact policy file at `Settings.policy_path`. |
-| `repository` | `repo_id` (physical identity), `url` (SSH), `genesis`, `known_hosts`, `identity` (absolute producer key handle). |
+| `repository` | `repo_id` (physical identity), `url` (SSH), `genesis`, `known_hosts`, `identity` (absolute machine authentication key handle, shareable across sender bindings). |
 | `home`, `hub` | Distinct logical `repo_id`, exact `ref`, absolute `allowed_signers`, `signers`, `quarantined_commits`. Each signer pins `fingerprint`, `principal`, `instance`, `role`, and optionally `last_trusted_commit`. Same owner pins at genesis, distinct stream signer trust files. |
-| `signing` | `principal`, `key` (same absolute handle as `repository.identity`), `committer_email`. No hub key on the sender. |
+| `signing` | `principal`, `key` (absolute local signing key handle for this instance, separate from `repository.identity`), `committer_email`. No hub private signing key on the sender. |
 | `codecs` | Explicit `[profile, record_type, exact_version]` triples for `InterOpsEnvelope`, `ExperienceCandidate`, `ExperienceMailboxResult`, and `ExperienceDeliveryReceipt`. Include adopted exact pins, plus any explicitly installed historical pins needed for replay. |
 | `tools` | Absolute `git`, `ssh`, `ssh_keygen`, `fail_program`, `launcher`, `gitleaks` paths, and positive finite `git_timeout`, `scan_timeout` seconds. |
 | `principals`, `grants` | Adopted `PrincipalBinding` records and exact candidate/result grants (`sender_operation_id`, `recipient_operation_id`, `action`, `purpose`). |
@@ -109,10 +134,14 @@ verification work across both streams (128 commits, 256 items, 17 MiB), with
 backpressure at 512 inbox locators and 512 unresolved candidates. One active
 intent is reconciled before selecting one oldest-ready batch. A no-push
 settlement may leave room for selection. Reserve `min(5 s, initial budget/3)`
-for independent notice delivery and `min(2 s, notice reserve)` for post-push
-observation. Git/SSH and scanner invocations use the remaining absolute
-monotonic budget, with process-group termination and reaping on timeout.
-Callbacks must cooperate with their deadlines. A push timeout is not absence.
+for independent notice delivery. Within the transport budget, stop pushes
+`min(6 s, initial budget/3)` before the tool deadline to leave time for
+post-push observation, without shortening the durable capture deadline or
+using the notice reserve. In a disposable GitHub smoke run, successful SSH
+fetches took about 2 s, pushes about 2.8 s, and sender triggers about 15 s.
+Git/SSH and scanner invocations use the remaining absolute monotonic budget,
+with process-group termination and reaping on timeout. Callbacks must
+cooperate with their deadlines. A push timeout is not absence.
 
 `status()` reads the last timestamped local report without recovery or effects;
 missing means unknown. `admitted`/`rejected(CODE)` count distinct correlated

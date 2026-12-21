@@ -1,5 +1,13 @@
 # Core release notes
 
+## Core 1.12.0 — `interop` 1.4.0
+
+Git mailbox instances on a machine may share an SSH transport identity.
+Host-side signed-commit checks are optional; local verification of the pinned
+owner-signed genesis and each stream's signer authority is unchanged. The
+minor bump reflects `compat`'s requirement for binding policy changes. Record
+shapes, adoption ranges, and the effective-request digest projection are unchanged.
+
 ## Core 1.11.0 — `interop` 1.3.0
 
 One Git mailbox repository can now host independent producer and hub refs
