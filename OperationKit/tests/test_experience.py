@@ -18,7 +18,7 @@ from operationkit.canonical import canonical, sha256
 from operationkit.core import load_adopted_core
 from operationkit.versions import SchemaRegistryBuilder, UnsupportedContract
 from test_mailbox import (
-    HUB, NOW, SHARED, SignedRepos, candidate, d, for_path, shared_codecs, wrap,
+    HUB, NOW, SHARED, SIBLING, SignedRepos, candidate, d, for_path, wrap,
 )
 
 CORE = Path(__file__).resolve().parents[2] / "Core"
@@ -95,21 +95,27 @@ class Helpers(unittest.TestCase):
         current = Mock(return_value=None)
         history = Mock(return_value=None)
         registry = SchemaRegistryBuilder()
-        registry.register("interop", "1.3.1", "InterOpsEnvelope", {"old": True}, history)
-        registry.register("interop", "1.3.2", "InterOpsEnvelope", {"not-pinned": True}, history)
-        pins = (("interop", "InterOpsEnvelope", "1.3.0"), ("interop", "InterOpsEnvelope", "1.3.1"))
+        adopted = core.profile_version("interop")
+        registry.register("interop", "1.3.0", "InterOpsEnvelope", {"old": True}, history)
+        registry.register("interop", "1.3.1", "InterOpsEnvelope", {"not-pinned": True}, history)
+        pins = (("interop", "InterOpsEnvelope", adopted), ("interop", "InterOpsEnvelope", "1.3.0"))
         codecs = e.build_codec(core, exact=pins, validator=current, historical=registry)
-        for v in ("1.3.0", "1.3.1"):
+        for v in (adopted, "1.3.0"):
             codecs("interop", "InterOpsEnvelope", v, {})
         current.assert_called_once_with(core.schema("InterOpsEnvelope"), {})
         history.assert_called_once_with({"old": True}, {})
-        for v in (None, "1.3", "1.3.2", "1.2.2"):
+        for v in (None, "1.3", "1.3.1", "1.2.2"):
             with self.assertRaises(UnsupportedContract):
                 codecs("interop", "InterOpsEnvelope", v, {})
         with self.assertRaises(UnsupportedContract):
             e.build_codec(core, exact=pins, validator=current)
-        self.assertEqual(e._deadlines({}, 100.0, 130.0), (125.0, 2.0, 130.0))
+
+    def test_deadline_split_preserves_capture_and_notice_budgets(self):
+        # A generous caller deadline still uses the 30 s binding default.
+        self.assertEqual(e._deadlines({}, 100.0, 160.0), (125.0, 6.0, 130.0))
+        # A short caller deadline shrinks both reserves without moving the final deadline.
         self.assertEqual(e._deadlines({}, 100.0, 103.0), (102.0, 1.0, 103.0))
+        self.assertEqual(e._deadlines({}, 100.0, 99.0), (99.0, 0.0, 99.0))
 
     def test_tool_deadline_and_interrupt_reap_child(self):
         with TemporaryDirectory() as root:
@@ -228,10 +234,10 @@ class Delivery(SignedRepos):
         self.scanner = Mock(return_value=True)
         self.settings_data = self.make_binding()
         self.write_binding()
-        real_assemble = e._assemble
+        self.assemble = e._assemble
 
         def local(*args):
-            s = real_assemble(*args)
+            s = self.assemble(*args)
             return replace(s, home=replace(s.home, remote=self.remote.directory), hub=replace(s.hub, remote=self.remote.directory),
                            scanner=self.scanner)
 
@@ -254,7 +260,7 @@ class Delivery(SignedRepos):
         return {"format": 2, "enabled": True, "eligible_from": jn._time(FENCE), "policy_digest": sha256(b"{}"),
                 "instance_id": "wsl", "repository": {"repo_id": "test-private-mailbox", "url": "ssh://git@host.example/repo.git",
                                                      "genesis": self.home.genesis, "known_hosts": str(self.root / "hosts"),
-                                                     "identity": str(self.keys["wsl"])},
+                                                     "identity": str(self.root / "machine-auth")},
                 "home": home, "hub": hub, "signing": {"principal": self.signing.principal, "key": str(self.signing.key),
                                                     "committer_email": self.signing.committer_email},
                 "codecs": [[p, k, self.core.profile_version(p)] for p, k in e._CODECS],
@@ -281,6 +287,9 @@ class Delivery(SignedRepos):
     def verify_hub_result(self, source, *, rejection=None):
         body = json.loads(SHARED[2 if rejection else 1])
         p, env = body["payload"], body["envelope"]
+        p.update(self.core.pins("experience"))
+        env.update(self.core.pins("interop"), contract_version=self.core.profile_version("interop"),
+                   payload_schema_version=p["schema_version"])
         record = json.loads(source.raw)["payload"]
         token = m.path_token(self.home.repo_id, source.path)
         p.update(result_id="result." + token, submission_digest=d(source.raw),
@@ -288,15 +297,40 @@ class Delivery(SignedRepos):
         if rejection:
             p["code"] = rejection
         else:
-            p["receipt"].update(receipt_id="receipt." + token, candidate_id=record["candidate_id"],
+            p["receipt"].update(self.core.pins("experience"), receipt_id="receipt." + token, candidate_id=record["candidate_id"],
                                 idempotency_key=record["idempotency_key"], payload_digest=d(canonical(record)))
         slot = m.result_path("productforge", "wsl", source.path, source=self.home)
         env["payload_reference_id"] = p["result_id"]
         for_path(env, self.hub.repo_id, slot)
         raw = wrap(env, p)
-        intent = self.prepare({slot: raw}, binding=self.hub, signing=self.hub_signing, codecs=shared_codecs)
+        exact = [(p, k, self.core.profile_version(p)) for p, k in e._CODECS]
+        codecs = e.build_codec(self.core, exact=exact, validator=validate)
+        intent = self.prepare({slot: raw}, binding=self.hub, signing=self.hub_signing, codecs=codecs)
         self.assertEqual(self.publish(intent, binding=self.hub).observation.status, "published")
         return slot, raw
+
+    def test_two_sender_bindings_share_transport_but_not_signing_keys(self):
+        first = self.assemble(self.settings, self.adapter, self.settings_data)
+        other = json.loads(self.binding.read_bytes())
+        other["instance_id"] = SIBLING.instance
+        other["home"].update(repo_id="shared.productforge.mac", ref="refs/heads/mailbox/productforge/mac",
+                             allowed_signers=str(self.root / "mac-signers"))
+        other["home"]["signers"][1].update(fingerprint=self.fingerprints["mac"],
+                                           principal=SIBLING.principal, instance=SIBLING.instance)
+        other["signing"].update(principal=self.sibling.principal, key=str(self.sibling.key),
+                                committer_email=self.sibling.committer_email)
+        other["principals"][0]["principal_id"] = SIBLING.principal
+        other_settings = replace(self.settings, state_dir=self.root / "experience-mac")
+        second = self.assemble(other_settings, self.adapter, other)
+
+        self.assertEqual(first.home.remote, second.home.remote)
+        self.assertNotEqual(first.home.ref, second.home.ref)
+        self.assertNotEqual(first.home.signers[1].fingerprint, second.home.signers[1].fingerprint)
+        self.assertEqual((first.signing, second.signing), (self.signing, self.sibling))
+        for path in (other["repository"]["identity"], other["home"]["allowed_signers"],
+                     str(other_settings.state_dir / "scratch" / "key")):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "unsafe trust/identity path"):
+                self.assemble(other_settings, self.adapter, other | {"signing": other["signing"] | {"key": path}})
 
     def test_record_persists_before_push_and_status_is_snapshot(self):
         original = m._push
@@ -446,24 +480,27 @@ class Delivery(SignedRepos):
         self.assertEqual(queued.delivery.ready, 1)
 
         # Stub only the hypothetical next InterOp codec; history uses the real frozen schema.
+        adopted = self.core.profile_version("interop")
+        prefix, patch_version = adopted.rsplit(".", 1)
+        upgraded = f"{prefix}.{int(patch_version) + 1}"
         new_core = Mock(wraps=self.core)
-        new_core.profile_version.side_effect = lambda p: "1.3.1" if p == "interop" else self.core.profile_version(p)
+        new_core.profile_version.side_effect = lambda p: upgraded if p == "interop" else self.core.profile_version(p)
 
         def schema(kind):
             value = self.core.schema(kind)
             if kind == "InterOpsEnvelope":
-                value["$id"] = value["$id"].removesuffix("1.3.0") + "1.3.1"
+                value["$id"] = value["$id"].removesuffix(adopted) + upgraded
             return value
 
         new_core.schema.side_effect = schema
         registry = SchemaRegistryBuilder.from_adopted_core(self.core, ("InterOpsEnvelope",), validate)
         self.sender = e.Sender(replace(self.settings, load_core=lambda: new_core, historical_codecs=lambda: registry), self.adapter)
-        self.settings_data["codecs"].append(["interop", "InterOpsEnvelope", "1.3.1"])
+        self.settings_data["codecs"].append(["interop", "InterOpsEnvelope", upgraded])
         self.write_binding()
         report = self.flush()
         self.assertEqual(report.home_observation, "published", report)
         addition, = self.fetch(self.home).additions
-        self.assertEqual(json.loads(addition.raw)["envelope"]["schema_version"], "1.3.0")
+        self.assertEqual(json.loads(addition.raw)["envelope"]["schema_version"], adopted)
 
     def test_no_push_settlement_leaves_room_for_one_ready_batch(self):
         real = m.fetch_verified
