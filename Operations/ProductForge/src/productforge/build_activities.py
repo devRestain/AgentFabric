@@ -5,11 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import re
+import subprocess
+from urllib.parse import unquote, urlsplit
 
 from operationkit.canonical import canonical
 from temporalio import activity
 
-from productforge import branch_locks, config, work_records
+from productforge import branch_locks, config, specs, work_records
+from productforge.acceptance import authority_map, load_spec_files, parse_acceptance, requirement_sections
 from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
     GitInputError, current_branch, diff_between, ensure_task_worktree,
@@ -19,6 +23,7 @@ from productforge.git_ops import (
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.models import RoleBindings, RunTaskReviewInput, RunWorkerTaskInput
 from productforge.schemas import schema_json
+from productforge.source_pin import _git
 
 REQUIREMENT_PROMPT_MAX_CHARS = 60_000
 
@@ -29,10 +34,14 @@ def _heartbeat(payload: dict) -> None:
 
 
 def _requirement_context(sections: dict[str, str], req_ids: list[str], sha: str,
-                         run_dir: Path, node: str, segment: int) -> str:
+                         run_dir: Path, node: str, segment: int, *, slice_build: bool = False) -> str:
     selected = "\n".join(sections[req] for req in dict.fromkeys(req_ids))
-    authority = (f"## Normative Requirement Text\nThis text is the normative spec at `Specs@{sha}`. "
-                 "Use this supplied text; do not look for other spec copies.\n\n")
+    if slice_build:
+        authority = (f"## Approved Slice Requirements\nThese exact sections at `Specs@{sha}` govern this change. "
+                     "A target-owned feature's change contract does not replace the target's existing norm.\n\n")
+    else:
+        authority = (f"## Normative Requirement Text\nThis text is the normative spec at `Specs@{sha}`. "
+                     "Use this supplied text; do not look for other spec copies.\n\n")
     if len(selected) > REQUIREMENT_PROMPT_MAX_CHARS:
         path = run_dir / "requirements" / f"{node}_s{segment}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,7 +66,7 @@ async def assert_integration(target: dict, expected_head: str | None = None) -> 
 
 
 async def run_worker_task(params: RunWorkerTaskInput, *, hc: HcClient | None = None,
-                          root: Path | None = None) -> dict:
+                          root: Path | None = None, slice_context: dict | None = None) -> dict:
     """Prepare a task branch, run its pinned executor and verify commit scope."""
     project = config.validate_project_id(params.project)
     task = params.task
@@ -80,7 +89,9 @@ async def run_worker_task(params: RunWorkerTaskInput, *, hc: HcClient | None = N
     node = f"worker-{task_id}"
     result = config.results_dir(params.workflow_id, root) / f"{node}_r{params.segment}.json"
     requirements = _requirement_context(params.requirement_sections, task["req"], params.spec_sha,
-                                        directory, node, params.segment)
+                                        directory, node, params.segment, slice_build=slice_context is not None)
+    if slice_context is not None:
+        requirements += "\n\n## Admitted slice handoff\n" + json.dumps(slice_context, ensure_ascii=False)
     prompt = f"""# Implement {task_id} ({project}, segment {params.segment})
 
 {params.directive or task['goal']}
@@ -127,7 +138,7 @@ or report a genuine specification blocker with a blocking question.
 
 
 async def run_task_review(params: RunTaskReviewInput, *, hc: HcClient | None = None,
-                          root: Path | None = None) -> dict:
+                          root: Path | None = None, slice_context: dict | None = None) -> dict:
     """Review a pinned task diff, not the current contents of a movable branch."""
     project = config.validate_project_id(params.project)
     task, record = params.task, params.task_result
@@ -142,7 +153,11 @@ async def run_task_review(params: RunTaskReviewInput, *, hc: HcClient | None = N
     patch.parent.mkdir(parents=True, exist_ok=True)
     patch.write_text(diff, encoding="utf-8")
     requirements = _requirement_context(params.requirement_sections, task["req"], params.spec_sha,
-                                        directory, node, params.segment)
+                                        directory, node, params.segment, slice_build=slice_context is not None)
+    if slice_context is not None:
+        requirements += ("\n\n## Admitted slice handoff\n" + json.dumps(slice_context, ensure_ascii=False)
+                         + "\nReview normative completeness and conflicts beyond the mechanically checked reference section; "
+                           "check preservation and local spec/trace changes.")
     prompt = f"""# Review {task_id} ({project}, segment {params.segment})
 
 {params.directive or task['goal']}
@@ -331,6 +346,426 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
     await assert_integration(target, head)
     return {"integrate_ok": True, "integration_head": head, "merged_tasks": merged, "integrate_conflicts": conflicts,
             "summary": "검토를 통과한 변경만 통합했습니다.", "needs_spec": False, "questions": []}
+
+
+_SHA = re.compile(r"[0-9a-f]{40}")
+_REF = re.compile(r"Specs@[0-9a-f]{40}")
+_HEADING = re.compile(r"(#{1,6}) (\S.*?)\s*$")
+_REFERENCE = "specs-reference"
+_TRACE = "specs-trace"
+
+
+def slice_paths(plan: dict, component: str) -> frozenset[str]:
+    paths = plan["target_paths"]
+    if (not isinstance(paths, list) or not paths or any(not _path(path, component) for path in paths)
+            or len(paths) != len(set(paths))):
+        raise ValueError("Slice BUILD requires distinct exact target paths within the Operation")
+    return frozenset(paths)
+
+
+def _path(path: str, component: str) -> bool:
+    return (isinstance(path, str) and path.startswith(component + "/") and "\\" not in path
+            and all(part not in {"", ".", "..", ".git"} for part in path.split("/"))
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in path))
+
+
+def _tree_git(repo: Path, *args: str) -> bytes:
+    return _git(repo, "--no-replace-objects", *args, check=True).stdout
+
+
+def _commit(repo: Path, value: str) -> None:
+    if not isinstance(value, str) or not _SHA.fullmatch(value) or _tree_git(repo, "cat-file", "-t", value) != b"commit\n":
+        raise ValueError("Slice BUILD requires an exact Git commit")
+
+
+def _tree(repo: Path, head: str, component: str) -> dict[str, tuple[bytes, bytes]]:
+    entries = _tree_git(repo, "ls-tree", "-rz", "--full-tree", head, "--", component)
+    result = {}
+    for entry in entries.split(b"\0"):
+        if entry:
+            metadata, raw = entry.split(b"\t", 1)
+            name = raw.decode("utf-8", errors="surrogateescape")
+            mode, _, oid = metadata.split()
+            if name.startswith(component + "/"):
+                result[name] = (mode, oid)
+    return result
+
+
+def _ordinary(entries: dict, path: str) -> bool:
+    return entries.get(path, (None,))[0] in (b"100644", b"100755")
+
+
+def _document(repo: Path, entries: dict, path: str) -> str:
+    if not _ordinary(entries, path):
+        raise ValueError(f"{path}: expected an ordinary committed Markdown file")
+    return _tree_git(repo, "cat-file", "blob", entries[path][1].decode("ascii")).decode("utf-8")
+
+
+def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
+    return [(i - 1, len(match[1]), match[2]) for i, line in specs._markdown(lines)[0]
+            if (match := _HEADING.fullmatch(line.rstrip("\r\n")))]
+
+
+def _section(text: str, heading: str) -> tuple[int, int, list[str]]:
+    lines = text.splitlines(keepends=True)
+    headings = _headings(lines)
+    selected = [(pos, depth) for pos, depth, title in headings if title == heading]
+    if len(selected) != 1:
+        raise ValueError(f"Expected exactly one target heading: {heading!r}")
+    start, depth = selected[0]
+    end = next((pos for pos, lvl, _ in headings if pos > start and lvl <= depth), len(lines))
+    return start, end, lines
+
+
+def _unique_json(pairs: list) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate field in target handoff block")
+    return obj
+
+
+def _handoff_blocks(text: str):
+    """Read only top-level reserved fences; ignore example text inside other fences."""
+    lines = text.splitlines()
+    fence = kind = None
+    for i, line in enumerate(lines):
+        marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence is not None:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                if kind is not None:
+                    row = json.loads("\n".join(lines[start + 1:i]), object_pairs_hook=_unique_json)
+                    if (not isinstance(row, dict) or not isinstance(row.get("feature"), str)
+                            or not specs.FEATURE_ID_RE.fullmatch(row["feature"])):
+                        raise ValueError(f"Invalid {kind} feature")
+                    yield kind, start, row
+                fence = kind = None
+        elif marker:
+            fence, info = marker.groups()
+            if fence == "```" and info.strip() in {_REFERENCE, _TRACE}:
+                kind, start = info.strip(), i
+    if kind is not None:
+        raise ValueError(f"Unclosed {kind} block")
+
+
+def _handoff_docs(repo: Path, entries: dict) -> tuple[dict, dict]:
+    refs, traces = {}, {}
+    for path in sorted(entries):
+        if not path.endswith(".md") or not _ordinary(entries, path):
+            continue
+        blob = _tree_git(repo, "cat-file", "blob", entries[path][1].decode("ascii"))
+        if b"specs-reference" not in blob and b"specs-trace" not in blob:
+            continue
+        text = blob.decode("utf-8")
+        headings = _headings(text.splitlines())
+        for kind, index, row in _handoff_blocks(text):
+            fid = row["feature"]
+            output = refs if kind == _REFERENCE else traces
+            if fid in output:
+                raise ValueError(f"{fid}: ambiguous {kind} in target tree")
+            if kind == _REFERENCE:
+                heading = next((title for pos, _, title in reversed(headings) if pos < index), None)
+                if heading is None:
+                    raise ValueError(f"{path}: target reference requires a primary heading")
+                output[fid] = ({"path": path, "heading": heading}, row)
+            else:
+                output[fid] = (path, row)
+    return refs, traces
+
+
+def target_handoffs(repo: Path, commit: str, component: str) -> tuple[dict, dict]:
+    """Read target reference/trace blocks from a pinned commit, without access to Specs."""
+    _commit(repo, commit)
+    return _handoff_docs(repo, _tree(repo, commit, component))
+
+
+def _reference(repo: Path, entries: dict, locator: dict, fid: str, row: dict, *, specs_repo: str,
+               project: str, pin: str, component: str) -> None:
+    expected = {"repo": specs_repo, "project": project, "feature": fid, "pin": pin,
+                "path": f"{project}/spec/{specs.feature_requirements_path('layered', fid)}"}
+    if row != expected:
+        raise ValueError(f"{fid}: target reference must match the exact Specs repo/project/feature/pin/path")
+    path = locator["path"]
+    start, end, lines = _section(_document(repo, entries, path), locator["heading"])
+    fenced = False
+    for line in lines[start + 1:end]:
+        line = line.strip()
+        if not line:
+            continue
+        if line == f"```{_REFERENCE}":
+            fenced = True
+        elif line == "```" and fenced:
+            fenced = False
+        elif not fenced:
+            link = re.fullmatch(r"(?:- )?\[[^\[\]]+\]\(([^\s()]+)\)", line)
+            if not link:
+                raise ValueError(f"{fid}: primary reference section must contain only the reference and links")
+            url = urlsplit(link[1])
+            if url.scheme or url.netloc or url.query or url.path.startswith("/"):
+                raise ValueError(f"{fid}: primary reference links must be local")
+            try:
+                name = specs._resolve_link(path, unquote(url.path)) if url.path else path
+            except ValueError:
+                name = None
+            if not name or not _path(name, component) or not _ordinary(entries, name):
+                raise ValueError(f"{fid}: broken target reference link: {link[1]}")
+            if url.fragment:
+                def anchor(title: str) -> str:
+                    return re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+
+                if unquote(url.fragment) not in {anchor(title) for _, _, title in _headings(_document(repo, entries, name).splitlines())}:
+                    raise ValueError(f"{fid}: broken target reference anchor: {link[1]}")
+
+
+def _feature_acceptance(files: list[tuple[str, bytes]], fid: str) -> dict:
+    name = specs.feature_requirements_path("layered", fid)
+    try:
+        content = dict(files)[name]
+    except KeyError as error:
+        raise ValueError(f"{fid}: missing pinned requirements blob") from error
+    criteria = parse_acceptance([(name, content)])
+    index = authority_map(files)
+    feature = next((row for row in index["features"] if row["id"] == fid), None) if index is not None else None
+    if feature is None:
+        raise ValueError(f"{fid}: missing pinned authority row")
+    low, high = feature["band"]
+    if any(not low <= int(row["req"].removeprefix("REQ-")) <= high for row in criteria.values()):
+        raise ValueError(f"{fid}: pinned requirements outside the mapped REQ band")
+    if any(not row["expected"] for row in criteria.values()):
+        raise ValueError(f"{fid}: each approved Verify needs an expected outcome")
+    requirement_sections(files, list(dict.fromkeys(row["req"] for row in criteria.values())))
+    return criteria
+
+
+def _aliases(entry: tuple, fid: str, criteria: dict) -> dict[str, list[str]]:
+    _, row = entry
+    aliases = row.get("aliases")
+    if (row.keys() != {"feature", "aliases"} or not isinstance(aliases, dict) or not aliases
+            or any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", handle) or not isinstance(ids, list) or not ids
+                   or any(not isinstance(cid, str) or cid not in criteria for cid in ids) or len(set(ids)) != len(ids)
+                   for handle, ids in aliases.items())):
+        raise ValueError(f"{fid}: trace aliases must join local handles to exact acceptance IDs")
+    return aliases
+
+
+def _locator(locator: dict, component: str, *, section_required: bool) -> None:
+    if (not isinstance(locator, dict) or locator.keys() - {"path", "heading"} or not _path(locator.get("path"), component)
+            or ((section_required or "heading" in locator) and
+                (not locator["path"].endswith(".md") or not isinstance(locator.get("heading"), str) or not locator["heading"].strip()))):
+        raise ValueError("Expected a target locator with exact path and, for local norms, one heading")
+
+
+def _outside(text: str, headings: set[str]) -> str:
+    lines = text.splitlines(keepends=True)
+    spans = sorted(_section(text, heading)[:2] for heading in headings)
+    for i, (start, end) in enumerate(spans):
+        if i and start < spans[i - 1][1]:
+            raise ValueError("Target primary sections overlap")
+        lines[start:end] = [""] * (end - start)
+    return "".join(lines)
+
+
+def check_slice_candidate(target: dict, head: str, *, project: str, context: dict) -> dict:
+    """Inspect the original BUILD base, admitted default branch and exact candidate; never use gh."""
+    from productforge.spec_admission import _ProjectTree
+
+    handoff = context["slice"]
+    plan, snapshot = handoff["plan"], handoff["authority_snapshot"]
+    base, pin, approval = handoff["base_commit"], context["pin"], handoff["specs_approval"]
+    component = plan["source"]["component_root"]
+    if (target["kind"] != "agentfabric" or component != target["integration_branch"]
+            or not re.fullmatch(r"Operations/[a-zA-Z][a-zA-Z0-9_-]*", component)
+            or snapshot["repo"] != plan["source"]["repo"] or snapshot["branch"] != "main"):
+        raise ValueError("Slice BUILD requires the admitted AgentFabric Operation and its verified default branch")
+    paths = slice_paths(plan, component)
+    repo = Path(target["repo"])
+    default = snapshot["commit"]
+    for commit in (base, default, head):
+        _commit(repo, commit)
+    for older, newer in ((default, base), (base, head)):
+        if _git(repo, "--no-replace-objects", "merge-base", "--is-ancestor", older, newer).returncode:
+            raise ValueError("Slice candidate is not on the admitted target history")
+    diff = _tree_git(repo, "diff", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "--name-only", "-z", base, head, "--")
+    changed = set(filter(None, diff.decode("utf-8", errors="surrogateescape").split("\0")))
+    if outside := changed - paths:
+        raise ValueError("Slice aggregate diff outside admitted target paths: " + ", ".join(sorted(outside)))
+
+    repo_id = approval["repository"]
+    specs_repo = Path(handoff["specs_repo"])
+    if not _REF.fullmatch(pin) or not repo_id or not approval["number"] or not approval["review_id"]:
+        raise ValueError("Slice BUILD is missing its admitted Specs approval")
+    sha = pin.removeprefix("Specs@")
+    files = load_spec_files(specs_repo, sha, project)
+    tree = _ProjectTree(specs_repo, project, sha)
+    baseline, before, after = (_tree(repo, commit, component) for commit in (default, base, head))
+    active, active_trace = _handoff_docs(repo, baseline)
+    previous, previous_trace = _handoff_docs(repo, before)
+    candidate, traces = _handoff_docs(repo, after)
+    if previous != active:
+        raise ValueError("Integration base differs from admitted default-branch reference state")
+    touched = set(plan["edited_features"]) | plan["transfers"].keys()
+    verify_only = set(plan["verify_only_features"])
+    pure_fix = handoff["pure_fix"]
+    if not touched or touched & verify_only or (pure_fix and plan["transfers"]):
+        raise ValueError("Invalid touched, verify-only or transfer scope for Slice BUILD")
+    for fid in active.keys() | candidate.keys() | previous_trace.keys() | traces.keys():
+        if fid not in touched or pure_fix:
+            if active.get(fid) != candidate.get(fid):
+                raise ValueError(f"{fid}: unapproved target reference change")
+            if previous_trace.get(fid) != traces.get(fid):
+                raise ValueError(f"{fid}: unapproved target trace change")
+    outside_before, outside_after = {}, {}
+    admitted = {row["id"]: row for row in context["criteria"].values()}
+    covered = set()
+    for fid in sorted(touched | verify_only):
+        snapshot_row = snapshot["features"][fid]
+        former = snapshot_row["authority"]
+        locator = snapshot_row.get("locator")
+        if locator is not None:
+            _locator(locator, component, section_required=former == "specs")
+        if former == "specs":
+            old_pin = snapshot_row.get("pin")
+            if not isinstance(old_pin, str) or not _REF.fullmatch(old_pin) or fid not in active:
+                raise ValueError(f"{fid}: missing active reference at the admitted default branch")
+            if locator != active[fid][0]:
+                raise ValueError(f"{fid}: default-branch reference is at an unexpected locator")
+            _reference(repo, baseline, locator, fid, active[fid][1], specs_repo=repo_id,
+                       project=project, pin=old_pin, component=component)
+        elif former != "target" or fid in active:
+            raise ValueError(f"{fid}: default-branch authority contradicts the target tree")
+        if locator is not None:
+            doc = locator["path"]
+            if "heading" in locator:
+                old_text = _document(repo, baseline, doc)
+                b_start, b_end, b_lines = _section(old_text, locator["heading"])
+                i_start, i_end, i_lines = _section(_document(repo, before, doc), locator["heading"])
+                if b_lines[b_start:b_end] != i_lines[i_start:i_end]:
+                    raise ValueError(f"{fid}: integration base changed the default-branch norm")
+            elif baseline.get(doc) != before.get(doc):
+                raise ValueError(f"{fid}: integration base changed the pinned target evidence")
+        if fid in verify_only:
+            if locator is None:
+                raise ValueError(f"{fid}: verify-only feature needs a pinned locator")
+            if "heading" in locator:
+                c_start, c_end, c_lines = _section(_document(repo, after, doc), locator["heading"])
+                if b_lines[b_start:b_end] != c_lines[c_start:c_end]:
+                    raise ValueError(f"{fid}: verify-only primary section changed")
+            elif before.get(doc) != after.get(doc):
+                raise ValueError(f"{fid}: verify-only evidence path changed")
+            continue
+
+        intent = specs.feature_authority(tree, fid)
+        if intent is None or intent["authority"] not in ("target", "specs"):
+            raise ValueError(f"{fid}: slice writes require mapped authority intent")
+        destination = intent["authority"]
+        transfer = plan["transfers"].get(fid)
+        if transfer != (destination if destination != former else None):
+            raise ValueError(f"{fid}: unapproved or inconsistent authority transfer")
+        feature_acs = _feature_acceptance(files, fid)
+        selected = set(feature_acs) & admitted.keys()
+        if not selected or (transfer and selected != feature_acs.keys()) or any(feature_acs[cid] != admitted[cid] for cid in selected):
+            raise ValueError(f"{fid}: admitted criteria do not match the pinned feature obligations")
+        covered.update(selected)
+        if pure_fix:
+            if former != "specs" or snapshot_row["pin"] != pin:
+                raise ValueError(f"{fid}: pure fix requires an already-authoritative exact Specs pin")
+            _reference(repo, after, locator, fid, candidate[fid][1], specs_repo=repo_id,
+                       project=project, pin=pin, component=component)
+            c_start, c_end, c_lines = _section(_document(repo, after, doc), locator["heading"])
+            if b_lines[b_start:b_end] != c_lines[c_start:c_end]:
+                raise ValueError(f"{fid}: pure fix changed the active primary section")
+            continue
+
+        if destination == "specs":
+            if fid not in candidate:
+                raise ValueError(f"{fid}: candidate is missing the required Specs reference")
+            new_locator, row = candidate[fid]
+            if locator and "heading" in locator and locator != new_locator:
+                raise ValueError(f"{fid}: replace the local norm in its primary section")
+            _reference(repo, after, new_locator, fid, row, specs_repo=repo_id, project=project, pin=pin, component=component)
+            trace_criteria = feature_acs
+        else:
+            if fid in candidate:
+                raise ValueError(f"{fid}: target-owned feature must not retain a Specs reference")
+            new_locator = intent.get("locator")
+            _locator(new_locator, component, section_required=True)
+            if locator and "heading" in locator and locator != new_locator:
+                raise ValueError(f"{fid}: restore or update the local norm in its primary section")
+            doc = _document(repo, after, new_locator["path"])
+            start, end, lines = _section(doc, new_locator["heading"])
+            local = "".join(lines[start + 1:end])
+            if not local.strip() or not any(not line.lstrip().startswith(("[", "- [", "#", "```"))
+                                           for line in local.splitlines() if line.strip()):
+                raise ValueError(f"{fid}: missing local normative text")
+            if transfer:
+                requirements = specs.feature_requirements_path("layered", fid)
+                old_sha = old_pin.removeprefix("Specs@")
+                old_link = f"https://github.com/{repo_id}/blob/{old_sha}/{project}/spec/{requirements}"
+                pinned = dict(files)
+                source_links = (pinned.get(path, b"").decode("utf-8").splitlines() for path in
+                                (requirements, specs.feature_doc_path("layered", fid)))
+                if not any(target == old_link for lines in source_links
+                           for _, target in specs._link_targets(specs._markdown(lines)[0])):
+                    raise ValueError(f"{fid}: demotion must cite the exact previous Specs requirements")
+                # Local requirements are nested under the primary feature heading.
+                normalized = re.sub(r"(?m)^#{3,6}(?= REQ-)", "##", local)
+                trace_criteria = parse_acceptance([(new_locator["path"], normalized.encode())])
+                old_files = load_spec_files(specs_repo, old_sha, project)
+                old_acs = _feature_acceptance(old_files, fid)
+                if any(row != trace_criteria[cid] for cid, row in old_acs.items() if cid in trace_criteria):
+                    raise ValueError(f"{fid}: restored acceptance ID changed meaning")
+                if not old_acs.keys() <= trace_criteria.keys():
+                    old_aliases = _aliases(active_trace[fid], fid, old_acs) if fid in active_trace else {}
+                    new_aliases = _aliases(traces[fid], fid, trace_criteria) if fid in traces else {}
+                    replaced = {cid for handle, ids in old_aliases.items() for cid in ids
+                                if handle in new_aliases and set(new_aliases[handle]) <= feature_acs.keys()}
+                    if old_acs.keys() - trace_criteria.keys() - replaced:
+                        raise ValueError(f"{fid}: demotion omitted active acceptance without an approved replacement")
+            else:
+                trace_criteria = feature_acs
+
+        path = new_locator["path"]
+        if path not in changed or fid not in traces:
+            raise ValueError(f"{fid}: missing changed target spec or trace")
+        trace_path, _ = traces[fid]
+        if trace_path not in changed:
+            raise ValueError(f"{fid}: missing changed target trace")
+        aliases = _aliases(traces[fid], fid, trace_criteria)
+        expected_ids = trace_criteria.keys() if transfer else selected
+        if expected_ids - {cid for ids in aliases.values() for cid in ids}:
+            raise ValueError(f"{fid}: target trace omits acceptance obligations")
+        if fid in active_trace and set(active_trace[fid][1]["aliases"]) - aliases.keys():
+            raise ValueError(f"{fid}: target trace silently dropped a local handle")
+        outside_after.setdefault(path, set()).add(new_locator["heading"])
+        if locator and "heading" in locator:
+            outside_before.setdefault(locator["path"], set()).add(locator["heading"])
+
+    if covered != admitted.keys():
+        raise ValueError("Slice BUILD criteria outside touched feature ownership")
+    for path, headings in outside_after.items():
+        if any(trace_path == path for trace_path, _ in traces.values()):
+            raise ValueError(f"{path}: separate target spec and trace files are required")
+        original = _document(repo, before, path) if path in before else ""
+        current = _document(repo, after, path)
+        if _outside(original, outside_before.get(path, set())).rstrip("\r\n") != _outside(current, headings).rstrip("\r\n"):
+            raise ValueError(f"{path}: text outside the approved primary sections changed")
+    return {"base_commit": base, "integration_head": head, "changed_paths": sorted(changed), "specs_pin": pin}
+
+
+async def run_slice_check(target: dict, head: str, *, project: str, context: dict) -> dict:
+    evidence = None
+    try:
+        await assert_integration(target, head)
+        evidence = await asyncio.to_thread(check_slice_candidate, target, head, project=project, context=context)
+        await assert_integration(target, head)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
+        summary, passed = f"Slice BUILD check failed: {error}", False
+        evidence = None
+    else:
+        summary, passed = "통합 커밋의 슬라이스 범위와 권위 이관을 확인했습니다.", True
+    return {"checks_passed": passed, "summary": summary, "slice_evidence": evidence,
+            "checks": [{"scope": "slice", "command": "ProductForge: compare admitted Git trees and authority",
+                        "exit_code": 0 if passed else 1, "timed_out": False, "runner_error": None,
+                        "stdout_tail": "" if not passed else summary, "stderr_tail": "" if passed else summary[-TAIL_CHARACTERS:]}]}
 
 
 async def run_checks(target: dict, expected_head: str, commands: list[tuple[str, str]]) -> dict:
