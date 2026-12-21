@@ -329,6 +329,11 @@ def compile_graph(files: list[tuple[str, bytes]]) -> Graph:
         seen.add(name)
     layout = specs.spec_layout_from_names(seen)
     if layout == "layered":
+        contents = dict(ordered)
+        if "map.md" in contents and "목표 권위".encode() in contents["map.md"]:
+            # Opted-in snapshots must not turn malformed target stubs into an empty impact graph.
+            if failures := specs._outline_failures(ordered):
+                raise ValueError("\n".join(failures))
         for name in sorted(seen):
             if name == "contracts.md":
                 raise ValueError(

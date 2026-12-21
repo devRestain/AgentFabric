@@ -30,6 +30,7 @@ FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID}\Z")
 
 _ID = r"[1-9][0-9]*"
 _TABLE_HEADER = ["기능", "파일", "REQ 대역", "설명"]
+_AUTHORITY_HEADER = [*_TABLE_HEADER, "목표 권위"]
 _BAND = re.compile(rf"REQ-({_ID})\s*(?:\.\.|–|—|-|~)\s*REQ-({_ID})")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _MALFORMED_REQ = re.compile(r"\s*#{1,6}\s*REQ-")
@@ -313,15 +314,18 @@ def parse_feature_map_text(text: str, layout: Layout) -> dict:
     if len(tables) != 1:
         raise ValueError(f"{source}: '## 기능 지도' must contain exactly one table")
     rows = [_cells(line, source) for line in tables[0]]
-    if rows[0] != _TABLE_HEADER:
-        raise ValueError(f"{source}: table header must be '| {' | '.join(_TABLE_HEADER)} |'")
-    if (len(rows) < 2 or len(rows[1]) != 4
+    opted_in = layout == "layered" and rows[0] == _AUTHORITY_HEADER
+    if rows[0] != _TABLE_HEADER and not opted_in:
+        raise ValueError(f"{source}: table header must be '| {' | '.join(_TABLE_HEADER)} |'"
+                         + (" (optionally append 목표 권위)" if layout == "layered" else ""))
+    columns, count = (5, "five") if opted_in else (4, "four")
+    if (len(rows) < 2 or len(rows[1]) != columns
             or not all(re.fullmatch(r":?-+:?", cell) for cell in rows[1])):
-        raise ValueError(f"{source}: table header needs a four-column separator row")
+        raise ValueError(f"{source}: table header needs a {count}-column separator row")
     features: list[dict] = []
     for row in rows[2:]:
-        if len(row) != 4:
-            raise ValueError(f"{source}: feature row must have four cells: {' | '.join(row)}")
+        if len(row) != columns:
+            raise ValueError(f"{source}: feature row must have {count} cells: {' | '.join(row)}")
         identifier = re.fullmatch(r"`([^`]+)`", row[0])
         if not identifier or not FEATURE_ID_RE.fullmatch(identifier[1]):
             raise ValueError(f"{source}: feature id must be a kebab-case id in backticks: {row[0]}")
@@ -341,10 +345,15 @@ def parse_feature_map_text(text: str, layout: Layout) -> dict:
                 raise ValueError(f"{source}: REQ bands of {other['id']} and {fid} overlap")
         if not row[3]:
             raise ValueError(f"{source}: feature {fid} needs a one-line description")
-        features.append({"id": fid, "file": link[1], "band": [low, high], "summary": row[3]})
+        feature = {"id": fid, "file": link[1], "band": [low, high], "summary": row[3]}
+        if opted_in:
+            if row[4] not in {"target", "specs"}:
+                raise ValueError(f"{source}: feature {fid} 목표 권위 must be specs or target")
+            feature["authority"] = row[4]
+        features.append(feature)
     if not features:
         raise ValueError(f"{source}: feature table lists no feature")
-    return {"title": title, "features": features}
+    return {"title": title, "features": features, **({"slice": True} if opted_in else {})}
 
 
 def _parse_index_text(text: str) -> dict:
@@ -367,6 +376,87 @@ def parse_index(project_dir: Path) -> dict:
     """Read the title and feature map from the layout's map document."""
     layout = spec_layout(project_dir)
     return parse_feature_map_text(_spec_file(project_dir, feature_map_path(layout)), layout)
+
+
+def _json_block(text: str, heading: str) -> object:
+    from productforge.slice_plan import decode_json
+
+    lines = text.splitlines()
+    spans = _section_spans(lines, heading)
+    if len(spans) != 1:
+        raise ValueError(f"expected exactly one '## {heading}' section")
+    start, end = spans[0]
+    body = "\n".join(lines[start:end]).strip()
+    match = re.fullmatch(r"```json\n(.+)\n```", body, flags=re.DOTALL)
+    if not match:
+        raise ValueError(f"## {heading} must contain exactly one fenced JSON block")
+    return decode_json(match[1])
+
+
+def _target_locator(text: str, *, required: bool) -> dict | None:
+    from productforge.slice_plan import locator
+
+    if not required and not _section_spans(text.splitlines(), "Target locator"):
+        return None
+    return locator(_json_block(text, "Target locator"))
+
+
+def feature_authority(project_tree, fid: str) -> dict | None:
+    """Read intent from a project directory, pinned tree, or spec-relative blob snapshot."""
+    _check_feature_id(fid)
+    if hasattr(project_tree, "blob"):
+        layout = spec_layout_from_names(name.removeprefix("spec/") for name in project_tree.files
+                                        if name.startswith("spec/"))
+
+        def read(name):
+            return _decode(f"spec/{name}", project_tree.blob(f"spec/{name}"))
+    elif isinstance(project_tree, (Path, str)):
+        layout = spec_layout(Path(project_tree))
+
+        def read(name):
+            return _spec_file(Path(project_tree), name)
+    else:
+        items = list(project_tree.items() if isinstance(project_tree, dict) else project_tree)
+        contents = dict(items)
+        if len(contents) != len(items):
+            raise ValueError("ambiguous Spec snapshot: duplicate paths")
+        layout = spec_layout_from_names(contents)
+
+        def read(name):
+            if name not in contents or not isinstance(contents[name], bytes):
+                raise ValueError(f"spec/{name}: missing ordinary blob in snapshot")
+            return _decode(f"spec/{name}", contents[name])
+    index = parse_feature_map_text(read(feature_map_path(layout)), layout)
+    for row in index["features"]:
+        if row["id"] == fid and "authority" in row:
+            authority = row["authority"]
+            return {"authority": authority,
+                    "locator": _target_locator(read(row["file"]), required=authority == "target")}
+    return None
+
+
+def pointer_only_requirements(files: list[tuple[str, bytes]]) -> set[str]:
+    """Recognize only exact target stubs on a valid opted-in map with a valid locator."""
+    contents = dict(files)
+    if "map.md" not in contents:
+        return set()
+    index = parse_feature_map_text(_decode("spec/map.md", contents["map.md"]), "layered")
+    stubs = set()
+    for feature in index["features"]:
+        if feature.get("authority") != "target":
+            continue
+        fid = feature["id"]
+        path = feature_requirements_path("layered", fid)
+        if path not in contents or not _is_pointer_stub(_decode(path, contents[path]).splitlines()):
+            continue
+        overview = _decode(feature["file"], contents.get(feature["file"], b""))
+        _target_locator(overview, required=True)
+        stubs.add(path)
+    return stubs
+
+
+def _is_pointer_stub(lines: list[str]) -> bool:
+    return _title(lines) is not None and [line for line in lines[1:] if line.strip()] == ["[대상 권위](index.md)"]
 
 
 def _contract_section(index_lines: list[str], contracts_lines: list[str] | None) -> tuple[str, list[tuple[int, int]]]:
@@ -432,8 +522,7 @@ def feature_ac_gaps(project_dir: Path) -> list[str]:
     """List features with incomplete AC/Verify coverage in feature map order."""
     layout = spec_layout(project_dir)
     return [feature["id"] for feature in parse_index(project_dir)["features"]
-            if feature_text_has_ac_gap(
-                _spec_file(project_dir, feature_requirements_path(layout, feature["id"])))]
+            if feature_text_has_ac_gap(_spec_file(project_dir, feature_requirements_path(layout, feature["id"])))]
 
 
 def _check_feature_id(fid: str) -> None:
@@ -462,8 +551,15 @@ def feature_files(project_dir: Path, fid: str) -> list[tuple[str, bytes]]:
 def feature_requirements(project_dir: Path, fid: str) -> list[str]:
     """Return the REQ ids of the feature's requirements document in file order."""
     _check_feature_id(fid)
-    name = feature_requirements_path(spec_layout(project_dir), fid)
-    visible, unclosed = _markdown(_spec_file(project_dir, name).splitlines())
+    layout = spec_layout(project_dir)
+    name = feature_requirements_path(layout, fid)
+    lines = _spec_file(project_dir, name).splitlines()
+    if layout == "layered" and _is_pointer_stub(lines):
+        intent = feature_authority(project_dir, fid)
+        if not intent or intent["authority"] != "target":
+            raise ValueError(f"spec/{name}: pointer-only requirements need target intent and locator")
+        return []
+    visible, unclosed = _markdown(lines)
     if unclosed:
         raise ValueError(f"spec/{name}: unclosed code fence")
     requirements: list[str] = []
@@ -515,7 +611,8 @@ def _snapshot(project_dir: Path) -> list[tuple[str, bytes]]:
 
 def _scan_documents(documents: dict[str, list[str]], names: set[str], failures: list[str], *,
                     misplaced: Callable[[str, str, int], str | None],
-                    needs_requirement: re.Pattern, expected_link: str | None = None) -> dict[str, set[str]]:
+                    needs_requirement: re.Pattern, expected_link: str | None = None,
+                    pointer_stubs: frozenset[str] = frozenset()) -> dict[str, set[str]]:
     """Check fences, REQ headings and links of every document; return the link graph."""
     owners: dict[str, str] = {}
     graph: dict[str, set[str]] = {}
@@ -538,7 +635,8 @@ def _scan_documents(documents: dict[str, list[str]], names: set[str], failures: 
             problem = misplaced(name, requirement, n)
             if problem:
                 failures.append(f"{location}: {problem}")
-        if needs_requirement.fullmatch(name) and not any(_REQ.fullmatch(line) for _, line in visible):
+        if (needs_requirement.fullmatch(name) and name not in pointer_stubs
+                and not any(_REQ.fullmatch(line) for _, line in visible)):
             failures.append(f"spec/{name}: needs at least one '## REQ-<n>: <title>' heading")
         graph[name] = set()
         for number, target in _link_targets(visible):
@@ -687,15 +785,28 @@ def _layered_failures(documents: dict[str, list[str]], names: set[str]) -> list[
         except ValueError as error:
             failures.append(str(error))
     bands = {}
+    pointer_stubs = set()
     if index is not None:
         listed = set()
         for feature in index["features"]:
             fid = feature["id"]
             listed.add(fid)
             bands[feature_requirements_path("layered", fid)] = feature["band"]
-            for name in (feature_doc_path("layered", fid), feature_requirements_path("layered", fid)):
+            overview, requirements = feature_doc_path("layered", fid), feature_requirements_path("layered", fid)
+            for name in (overview, requirements):
                 if name not in names:
                     failures.append(f"spec/{name}: listed in the feature map but missing")
+            if "authority" in feature and overview in documents:
+                try:
+                    _target_locator("\n".join(documents[overview]), required=feature["authority"] == "target")
+                    if requirements in documents:
+                        req_lines = documents[requirements]
+                        if feature["authority"] == "target" and _is_pointer_stub(req_lines):
+                            pointer_stubs.add(requirements)
+                        elif feature["authority"] == "target" and not _has_section(req_lines, "Change contract"):
+                            failures.append(f"spec/{requirements}: target-owned requirements need a labelled Change contract or pointer stub")
+                except ValueError as error:
+                    failures.append(f"spec/{overview}: {error}")
         directories = {name.split("/")[1] for name in names
                        if name.startswith("features/") and name.count("/") > 1}
         for fid in sorted(directories - listed):
@@ -709,7 +820,7 @@ def _layered_failures(documents: dict[str, list[str]], names: set[str]) -> list[
         return None if index is None else _band_problem(name, requirement, n, bands)
 
     graph = _scan_documents(documents, names, failures, misplaced=misplaced,
-                            needs_requirement=requirements_files)
+                            needs_requirement=requirements_files, pointer_stubs=frozenset(pointer_stubs))
 
     for name in sorted(documents):
         overview = re.fullmatch(r"features/([^/]+)/index\.md", name)
@@ -974,7 +1085,28 @@ def _parse_direction(name: str, n: int, text: str) -> dict:
             raise ValueError("User words must be non-empty")
         directives: list[str] = []
         seen: set[str] = set()
-        for line in lines[markers[-1] + 1:]:
+        trailing = lines[markers[-1] + 1:]
+        plan = abandon = None
+        plan_markers = [index for index, line in enumerate(trailing) if line.rstrip() == "## Slice plan"]
+        if plan_markers:
+            from productforge.slice_plan import FID, validate_plan
+
+            plan_text = "\n".join(trailing[plan_markers[0]:])
+            if kind != "outline_revise":
+                raise ValueError("only outline_revise can carry a Slice plan")
+            plan = validate_plan(_json_block(plan_text, "Slice plan"))
+            if _section_spans(plan_text.splitlines(), "Slice abandonment"):
+                marker = _json_block(plan_text, "Slice abandonment")
+                if (not isinstance(marker, list) or not marker or len(marker) != len(plan["transfers"])
+                        or any(not isinstance(fid, str) or not FID.fullmatch(fid) for fid in marker)
+                        or set(marker) != plan["transfers"].keys() or plan["slice_id"] == f"D-{n}"):
+                    raise ValueError("Slice abandonment must name the original slice and restored features")
+                abandon = marker
+            headings = [line for _, line in _markdown(plan_text.splitlines())[0] if line.startswith("## ")]
+            if headings != ["## Slice plan", *(["## Slice abandonment"] if abandon else [])]:
+                raise ValueError("unexpected slice direction section")
+            trailing = trailing[:plan_markers[0]]
+        for line in trailing:
             if not line.strip():
                 continue
             match = re.fullmatch(rf"- (D{_ID}): (\S.*?)\s*", line)
@@ -988,7 +1120,8 @@ def _parse_direction(name: str, n: int, text: str) -> dict:
         message = str(error).removeprefix(f"{name}: ")
         raise ValueError(f"directions/{name}: {message}") from None
     return {"id": f"D-{n}", "n": n, "kind": kind, "status": status, "recorded_by": "blacksmith",
-            "date": date, "user_words": words, "directives": directives}
+            "date": date, "user_words": words, "directives": directives,
+            **({"slice_plan": plan} if plan is not None else {}), **({"abandoned": abandon} if abandon else {})}
 
 
 def _decode(location: str, content: bytes) -> str:
@@ -1234,6 +1367,16 @@ def _validate_input_extensions(inputs: dict) -> None:
             _string_fields(answer, tuple(patterns), where + " entry")
             for key, pattern in patterns.items():
                 _require(bool(re.fullmatch(pattern, answer[key])), f"{where}.{key} must match {pattern}")
+    if "slice" in inputs:
+        from productforge.slice_plan import D_ID, SHA
+
+        binding = _mapping(inputs["slice"], ("slice_id", "direction_id", "scope_ref", "specs_commit",
+                                             "source_commit", "evidence"), "inputs.slice")
+        for key, pattern in (("slice_id", D_ID), ("direction_id", D_ID), ("scope_ref", D_ID),
+                             ("specs_commit", SHA), ("source_commit", SHA)):
+            _require(isinstance(binding[key], str) and bool(pattern.fullmatch(binding[key])), f"inputs.slice.{key} is invalid")
+        _strings(binding["evidence"], "inputs.slice.evidence")
+        _require(len(binding["evidence"]) == len(set(binding["evidence"])), "inputs.slice.evidence must be unique")
     if "source" in inputs:
         source = _mapping(inputs["source"], ("repo", "commit", "paths"), "inputs.source")
         _string_fields(source, ("repo", "commit"), "inputs.source")
@@ -1311,7 +1454,7 @@ def _validate_cycle(record: object) -> dict:
              and bool(re.fullmatch(rf"D-{_ID}", record["outline_approval"])),
              "outline_approval must be D-<n>")
     inputs = _mapping(record["inputs"], ("carried_from", "findings", "adjustments"), "inputs",
-                      optional=("carry_source_questions", "excluded_findings", "answered", "source"))
+                      optional=("carry_source_questions", "excluded_findings", "answered", "source", "slice"))
     _require(isinstance(inputs["carried_from"], str)
              and bool(re.fullmatch(rf"(C-{_ID})?", inputs["carried_from"])),
              "inputs.carried_from must be C-<n> or empty")

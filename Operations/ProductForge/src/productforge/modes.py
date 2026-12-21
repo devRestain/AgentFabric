@@ -104,6 +104,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
                           "Spec PR is merged; BUILD requires an explicit owner request")
 
     if not index.exists():
+        if any(item["status"] == "confirmed" and "slice_plan" in item for item in pending):
+            return result("OUTLINE_REVIEW", "outline_round", "A confirmed slice can start without an existing outline")
         legacy = [name for name in ("levels", "steering") if (project_dir / name).exists()]
         reasons = ["No spec/index.md outline yet"]
         if legacy:
