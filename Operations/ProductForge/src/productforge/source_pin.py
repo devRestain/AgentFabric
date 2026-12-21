@@ -54,6 +54,8 @@ def _git_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_OPTIONAL_LOCKS"] = "0"
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_NO_LAZY_FETCH"] = "1"
     return env
 
 
@@ -435,6 +437,76 @@ def allowed_evidence(
         if path in files and path not in result:
             result.append(path)
     return result[: max(int(limit), 0)]
+
+
+# --------------------------------------------------------------------------- slice evidence
+
+
+def slice_source(plan: Mapping[str, Any], source: Mapping[str, Any]) -> dict[str, Any]:
+    """Join the immutable public envelope to Admission's local Git binding."""
+    envelope = plan["source"]
+    roots = list(dict.fromkeys([envelope["component_root"], *envelope["read_roots"]]))
+    src = validate_source(source)
+    if (not src or src["commit"] != envelope["commit"] or set(src["paths"]) != set(roots)
+            or _text(_git(src["repo"], "cat-file", "-t", src["commit"], check=True).stdout) != "commit"):
+        raise ValueError("Local source does not match the admitted slice source envelope")
+    return src
+
+
+def evidence_manifest(source: Mapping[str, Any], paths: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Resolve only explicitly requested, bounded UTF-8 regular blobs; never silently omit one."""
+    src = _normalize_shape(source)
+    wanted = list(dict.fromkeys(paths))
+    if len(wanted) > SOURCE_MAP_LIMIT:
+        raise ValueError("Slice evidence exceeds the file bound")
+    manifest = {}
+    total = 0
+    for path in wanted:
+        if clean_relpath(path) != path or not _under(path, src["paths"]):
+            raise ValueError(f"Evidence path is outside the admitted envelope: {path!r}")
+        raw = _git(src["repo"], "ls-tree", "-z", "--full-tree", src["commit"], "--", path, check=True).stdout
+        metadata, _, name = raw.removesuffix(b"\0").partition(b"\t")
+        fields = metadata.split()
+        if name != path.encode() or len(fields) != 3 or fields[0].decode() not in REGULAR_FILE_MODES:
+            raise ValueError(f"Missing regular evidence blob at the admitted pin: {path}")
+        oid = fields[2].decode()
+        size = int(_git(src["repo"], "cat-file", "-s", oid, check=True).stdout)
+        total += size
+        if size > 128 * 1024 or total > 512 * 1024:
+            raise ValueError("Slice evidence exceeds the byte bound")
+        data = _git(src["repo"], "cat-file", "blob", oid, check=True).stdout
+        text = data.decode("utf-8")
+        if "\0" in text:
+            raise ValueError(f"Binary slice evidence is not allowed: {path}")
+        manifest[path] = {"blob": oid, "lines": len(text.splitlines())}
+    return manifest
+
+
+def stage_slice_evidence(source: Mapping[str, Any], manifest: Mapping[str, Mapping], dest: Path) -> None:
+    """Write exactly the retained manifest into a provider context without Git metadata."""
+    if evidence_manifest(source, manifest) != manifest:
+        raise ValueError("Slice evidence no longer matches the retained manifest")
+    if dest.resolve() != dest.absolute():
+        raise ValueError("Slice evidence context cannot traverse symlinks")
+    dest.mkdir(parents=True, exist_ok=True)
+    expected = set(manifest)
+    for entry in dest.rglob("*"):
+        relative = entry.relative_to(dest).as_posix()
+        if entry.is_symlink() or not ((relative in expected and entry.is_file()) or (
+            entry.is_dir() and any(path.startswith(relative + "/") for path in expected)
+        )):
+            raise ValueError(f"Unexpected entry in slice evidence context: {relative}")
+    for path, entry in manifest.items():
+        target = dest / path
+        data = _git(source["repo"], "cat-file", "blob", entry["blob"], check=True).stdout
+        if target.exists():
+            if not target.is_file() or target.read_bytes() != data or target.stat().st_mode & 0o222:
+                raise ValueError(f"Changed slice evidence context: {path}")
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as fh:
+                fh.write(data)
+            target.chmod(0o444)
 
 
 # --------------------------------------------------------------------------- evidence copy
