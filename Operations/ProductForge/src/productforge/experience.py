@@ -12,7 +12,7 @@ from typing import Any
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 from operationkit.experience import Alert, Notify, Sender, Settings
 
-from productforge import config, notify, work_records
+from productforge import config, work_records
 from productforge.experience_sources import ProductForgeAdapter, WorkCollected
 from productforge.models import OPERATION_ID, NotifyInput
 
@@ -43,6 +43,8 @@ def _validate(schema: dict, record: Any) -> None:
 def _notify(alert: Alert, *, root: Path, deadline: float) -> bool:
     if monotonic() >= deadline:
         return False
+    from productforge import notify
+
     kind = alert.incident_id.removeprefix("experience.").partition(".")[0]
     notice = NotifyInput(notice_id=alert.incident_id, workflow_id="experience", node="experience",
                          round=alert.consecutive_failures, phase="end",
