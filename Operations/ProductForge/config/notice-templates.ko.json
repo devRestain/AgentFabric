@@ -122,7 +122,10 @@
     "pr.end.ready": "✅ ${project} 명세 병합 요청 검토 대기 · 사람의 승인이 필요합니다\n└ ${summary}\n? ${link}",
     "pr.end.open": "🔨 ${project} 구현 병합 요청 생성·갱신\n└ ${summary}\n? ${link}",
     "park.end": "⏸️ ${project} 프로젝트 보류\n└ ${summary}",
-    "resume.end": "▶️ ${project} 프로젝트 재개\n└ ${summary}"
+    "resume.end": "▶️ ${project} 프로젝트 재개\n└ ${summary}",
+    "experience.end.config": "⚠️ 경험 전송 설정을 확인해 주세요 (${task})",
+    "experience.end.capture": "⚠️ 경험 기록을 확인하지 못했습니다 (${task})",
+    "experience.end.delivery": "⚠️ 경험 전송 점검 필요 · 감지 ${round}회 (${task})"
   },
   "thread": {
     "starter": "🧵 ${project}/${feature} 사이클 ${cycle} 기능 스레드\n사이클 ${cycle}의 이 기능 검증 진행 알림은 이 메시지의 스레드에 올라옵니다.",

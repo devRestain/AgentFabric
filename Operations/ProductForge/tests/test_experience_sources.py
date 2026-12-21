@@ -1,7 +1,6 @@
 import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-import errno
 import hashlib
 import json
 from pathlib import Path
@@ -19,7 +18,6 @@ from operationkit.mailbox import Origin
 
 from productforge import admission, config, experience_sources as sources, registry, work_records as records
 from productforge.build_method import CAPABILITIES
-from productforge.experience_types import Candidate, CandidatePins, Category, Cursor, EvaluationState, Hold
 from test_admission import example  # pytest fixture
 from test_work_records import WORK_ID, copy_core
 
@@ -60,20 +58,6 @@ def resolution():
 def worktree(tmp_path):
     copy_core(tmp_path)
     return tmp_path
-
-
-@pytest.fixture
-def policy():
-    return sources.load_policy(POLICY_PATH.read_bytes())
-
-
-def pins_for(policy):
-    root = config.repo_root()
-    schema = json.loads((root / "Core/schemas/ExperienceCandidate.schema.json").read_bytes())
-    terms = tuple(json.loads(policy.raw)["semantic_term_ids"])
-    live = records.live_pins(records.load_core(root))
-    return CandidatePins(live["core_version"], live["core_digest"], schema["x-agentfabric-contract"]["profile_version"],
-                         live["semantic_version"], live["semantic_digest"], terms, 65536)
 
 
 def fixture(root, resolution, *, work_id="pf.private-project.b1", revision=1, admitted=NOW, kind="failure",
@@ -214,90 +198,6 @@ def fixture(root, resolution, *, work_id="pf.private-project.b1", revision=1, ad
     return files
 
 
-def scan(root, *, fence=NOW, cursor=Cursor(), cap=10):
-    return sources.scan_sources(root, cursor, eligible_from=fence, max_proofs=cap)
-
-
-def only_proof(root):
-    result = scan(root)
-    assert result.complete and not result.deferred
-    proof, = result.proofs
-    return proof
-
-
-def field_paths(value, parent=""):
-    result = {parent or "/"}
-    if type(value) is dict:
-        for key, item in value.items():
-            result |= field_paths(item, parent + "/" + key)
-    elif type(value) is list:
-        for item in value:
-            result |= field_paths(item, parent + "/*")
-    return result
-
-
-@pytest.mark.parametrize(("kind", "state", "expected"), [
-    ("failure", "unmet", EvaluationState.NOT_EVALUATED),
-    ("timeout", "unmet", EvaluationState.FAIL),
-    ("timeout", "not_run", EvaluationState.UNKNOWN),
-])
-def test_collected_closed_final_segment_and_wire_account(worktree, resolution, policy, kind, state, expected):
-    files = fixture(worktree, resolution, kind=kind, end_state=state, prior=True, retries=2)
-    # Even harmless changes to GraphCheckpoint serialization bind different raw bytes.
-    cp = files["checkpoint2"]
-    cp.write_bytes(cp.read_bytes() + b"\n")
-    proof = only_proof(worktree)
-    assert proof.evaluation is expected and proof.category == Category(kind)
-    assert proof.occurred_at == NOW + timedelta(seconds=3)
-    assert proof.identity == ("pf.private-project.b1.r1", 9)
-    assert proof.checkpoint.path == cp.relative_to(config.state_root(worktree)).as_posix()
-    assert proof.checkpoint.digest == digest(cp.read_bytes())
-    for pin in proof.records:
-        assert pin.digest == digest((config.state_root(worktree) / pin.path).read_bytes())
-    facts = dict(proof.facts)
-    assert {k: facts[k] for k in ("team_id", "method_id", "method_version", "evaluator_executor_id", "evaluator_role_id",
-                                "segment_index", "segments_started", "prior_satisfied", "prior_unmet", "prior_not_run",
-                                "effect_kind", "effect_generation", "evaluation_attempts")} == dict(
-        team_id="build", method_id="build", method_version=1, evaluator_executor_id=EXECUTOR, evaluator_role_id=ROLE,
-        segment_index=2, segments_started=2, prior_satisfied=1, prior_unmet=1, prior_not_run=0,
-        effect_kind="evaluate", effect_generation=1, evaluation_attempts=3)
-
-    pins = pins_for(policy)
-    candidate = sources.extract(proof, ORIGIN, pins, policy)
-    assert isinstance(candidate, Candidate)
-    assert candidate == sources.extract(only_proof(worktree), ORIGIN, pins, policy)
-    wire = json.loads(candidate.candidate_bytes)
-    assert canonical(wire) == candidate.candidate_bytes
-    assert wire["source_record"] == dict(owner_operation_id="productforge", record_kind="graph_checkpoint",
-        record_id="checkpoint." + hashlib.sha256(b"checkpoint\0" + cp.read_bytes()).hexdigest(), source_revision="r1",
-        content_digest=proof.checkpoint.digest)
-    event = "event." + hashlib.sha256(b"event\0" + canonical([proof.checkpoint.digest, 9, ORIGIN.instance])).hexdigest()
-    ident = "candidate." + hashlib.sha256(canonical(["productforge", ORIGIN.instance, event, "r1"])).hexdigest()[:32]
-    assert (candidate.event_id, candidate.candidate_id, wire["source_event_id"]) == (event, ident, event)
-    assert wire["idempotency_key"] == "submission." + ident
-    identity_fields = {"candidate_id", "idempotency_key", "candidate_fingerprint"}
-    assert wire["candidate_fingerprint"] == digest(canonical({k: v for k, v in wire.items() if k not in identity_fields}))
-    assert wire["outcome_state"] == ("failed" if kind == "failure" else "timed_out")
-    assert wire["evaluation_state"] == expected
-    assert wire["classification"] == "internal" and "source_run_id" not in wire
-    assert "Previous segment only: 1 satisfied, 1 unmet, 0 not run" in wire["content"]["observation"]
-    if kind == "timeout":
-        assert "1 of 1 Verify command" in wire["content"]["observation"] and "900-second command deadline" in wire["content"]["observation"]
-        assert "sole cause" in wire["content"]["observation"]
-    snapshot, = wire["content"]["evidence"]
-    ref, = wire["evidence_references"]
-    assert snapshot["artifact_id"] == "evidence." + hashlib.sha256(b"evidence\0" + canonical([event, "settlement"])).hexdigest()
-    assert ref == dict(artifact_id=snapshot["artifact_id"], source_revision="r1", owner_operation_id="productforge",
-                       media_type="text/plain", content_digest=digest(snapshot["text"].encode("utf-8")),
-                       size_bytes=len(snapshot["text"].encode("utf-8")), classification="internal", availability="unavailable")
-    vocab = json.loads(policy.raw)
-    assert field_paths(wire) == vocab["output_fields"].keys() | vocab["categories"][kind]["output_fields"].keys()
-    forbidden = (SENSITIVE, "private-project", "/not/a/path", "ac-1-1", "AC-1-1", "stdout", "eval.limit", HEAD)
-    assert all(term.encode() not in candidate.candidate_bytes for term in forbidden)
-    schema = json.loads((config.repo_root() / "Core/schemas/ExperienceCandidate.schema.json").read_bytes())
-    jsonschema.Draft202012Validator(schema, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER).validate(wire)
-
-
 def test_effect_ids_match_real_build_and_retry_conventions():
     # Real module loads only in the test subprocess, never in the extractor.
     graphs = ["pf.example.b1.r1.s1", "g" * 89, "g" * 96]
@@ -330,13 +230,11 @@ import productforge.experience_sources
 """], check=True)
 
 
-def test_unsafe_local_classification_holds_without_relabeling(worktree, resolution, policy):
+def test_unsafe_local_classification_holds_without_relabeling(worktree, resolution):
     files = fixture(worktree, resolution)
-    final = json.loads(files["final"].read_bytes())
-    final["binding_reference"]["classification"] = "confidential"
-    write(files["final"], final)
-    proof = only_proof(worktree)
-    assert sources.extract(proof, ORIGIN, pins_for(policy), policy).code == "unsafe_classification"
+    collected = json.loads(files["collected"].read_bytes())
+    write(files["collected"], collected | {"classification": "confidential"})
+    assert account_for(worktree, files) == kit.Hold("unsafe_classification")
 
 
 @pytest.mark.parametrize("mutation", ["result_only", "synthetic", "uncollected", "wrong_revision", "wrong_receipt",
@@ -344,6 +242,8 @@ def test_unsafe_local_classification_holds_without_relabeling(worktree, resoluti
     "undispatched", "symlink_file", "symlink_dir", "fifo", "bad_admission_time", "missing_start"])
 def test_no_failure_from_incomplete_or_ineligible_work(worktree, resolution, mutation):
     files = fixture(worktree, resolution, retries=0 if mutation == "undispatched" else 1)
+    event = collected_event(files["admission"], files["collected"])
+
     def update(key, **fields):
         write(files[key], json.loads(files[key].read_bytes()) | fields)
 
@@ -395,12 +295,13 @@ def test_no_failure_from_incomplete_or_ineligible_work(worktree, resolution, mut
         update("admission", admitted_at="2026-12-14T10:00:00")
     else:
         files["start"].unlink()
-    result = scan(worktree)
-    assert not result.proofs
-    if mutation not in ("uncollected", "synthetic", "unresolved", "undispatched"):
-        assert result.deferred and all("private-project" not in value for value in result.deferred)
+    result = account_for(worktree, files, event=event if mutation in ("uncollected", "bad_admission_time") else None)
+    if mutation in ("uncollected", "bad_admission_time"):
+        assert result == kit.Defer("retention_unverified")
+    elif mutation in ("synthetic", "unresolved", "undispatched", "unknown", "skipped_intent", "provider_limit"):
+        assert result == kit.Skip("not_eligible")
     else:
-        assert not result.deferred
+        assert result == kit.Defer("proof_pending")
 
 
 @pytest.mark.parametrize("mutation", ["bundle", "wrong_head", "wrong_checkpoint", "raw", "non_verify", "wrong_evaluation",
@@ -441,7 +342,8 @@ def test_no_timeout_without_final_verify_and_linked_gap(worktree, resolution, mu
         write(files["artifact0"], result)
         settled = json.loads(files["receipt0"].read_bytes())
         write(files["receipt0"], settled | {"result_digest": digest(files["artifact0"].read_bytes())})
-    assert not scan(worktree).proofs
+    result = account_for(worktree, files)
+    assert result == (kit.Skip("not_eligible") if mutation in ("recovered", "satisfied") else kit.Defer("proof_pending"))
 
 
 def test_blocked_verify_timeout_without_remaining_work_is_not_deferred(worktree, resolution):
@@ -450,81 +352,14 @@ def test_blocked_verify_timeout_without_remaining_work_is_not_deferred(worktree,
     write(files["collected"], collected | {"questions": [{"requirement": "REQ-1", "text": SENSITIVE,
                                                           "blocking": True, "raised_by": "build_eval"}]})
     files["remaining"].unlink()
-    result = scan(worktree)
-    assert result.complete and not result.proofs and not result.deferred
-
-
-@pytest.mark.parametrize("error", [errno.EISDIR, errno.EACCES, errno.EPERM])
-def test_file_read_error_defers_only_affected_revision(worktree, resolution, monkeypatch, error):
-    first = fixture(worktree, resolution)
-    fixture(worktree, resolution, revision=2)
-    unreadable = first["artifact0"].relative_to(config.state_root(worktree))
-    read = sources._read
-
-    def fail_one_revision(fd, path):
-        if path == unreadable:
-            raise OSError(error, "fixture cannot read record")
-        return read(fd, path)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(sources, "_read", fail_one_revision)
-        result = scan(worktree)
-    assert result.complete and result.cursor.json_text == '["pf.private-project.b1",2]'
-    assert len(result.deferred) == 1 and "private-project" not in result.deferred[0]
-    assert [p.identity[0] for p in result.proofs] == ["pf.private-project.b1.r2"]
-    assert [p.identity[0] for p in scan(worktree).proofs] == ["pf.private-project.b1.r1", "pf.private-project.b1.r2"]
-
-
-def test_fence_sweep_late_proofs_lower_keys_and_capacity(worktree, resolution):
-    early = fixture(worktree, resolution, work_id="pf.a.b1", admitted=NOW-timedelta(microseconds=1))
-    late = fixture(worktree, resolution, work_id="pf.b.b1", admitted=NOW+timedelta(microseconds=1))
-    higher = fixture(worktree, resolution, work_id="pf.z.b1")
-    pending = late["receipt0"].read_bytes()
-    late["receipt0"].unlink()
-    # The earlier admission is excluded even though its receipt observes a later occurrence.
-    assert early["collected"].exists() and higher["collected"].exists()
-    first = scan(worktree, cap=1)
-    assert not first.complete and len(first.deferred) == 1 and first.proofs[0].identity[0] == "pf.z.b1.r1"
-    assert scan(worktree, cap=0, cursor=first.cursor).cursor == first.cursor
-    write(late["receipt0"], None, raw=pending)
-    fixture(worktree, resolution, work_id="pf.ab.b1")
-    assert scan(worktree, cursor=first.cursor).proofs == ()
-    assert scan(worktree, cursor=first.cursor).complete
-    restarted = scan(worktree)
-    assert [p.identity[0] for p in restarted.proofs] == ["pf.ab.b1.r1", "pf.b.b1.r1", "pf.z.b1.r1"]
-    assert scan(worktree, fence=NOW+timedelta(microseconds=1)).proofs == (restarted.proofs[1],)
-    with pytest.raises(ValueError):
-        scan(worktree, fence=NOW.replace(tzinfo=None))
-    with pytest.raises(ValueError):
-        scan(worktree, cursor=Cursor(" null"))
-
-
-@pytest.mark.parametrize("invalid", ["undeclared_fact", "bad_type", "bad_enum", "bad_range", "inconsistent", "partial_prior",
-                                      "wrong_evaluation", "confidential", "restricted"])
-def test_reject_non_vocabulary_or_inconsistent_accounts(worktree, resolution, policy, invalid):
-    fixture(worktree, resolution, kind="timeout", prior=True)
-    proof = only_proof(worktree)
-    facts = dict(proof.facts)
-    changes = {"undeclared_fact": ("detail", SENSITIVE), "bad_type": ("timed_out_verify_commands", True),
-               "bad_enum": ("evaluator_executor_id", "pi.someone-else.high"), "bad_range": ("evaluation_attempts", 0),
-               "inconsistent": ("timed_out_unmet", 0), "confidential": ("classification", "confidential"),
-               "restricted": ("classification", "restricted")}
-    if invalid in changes:
-        key, value = changes[invalid]
-        facts[key] = value
-    elif invalid == "partial_prior":
-        del facts["prior_unmet"]
-    else:
-        proof = replace(proof, evaluation=EvaluationState.NOT_EVALUATED)
-    hold = sources.extract(replace(proof, facts=tuple(facts.items())), ORIGIN, pins_for(policy), policy)
-    assert isinstance(hold, Hold) and "private-project" not in hold.identity
-    assert hold.code == ("unsafe_classification" if invalid in ("confidential", "restricted") else "invalid_account")
+    assert account_for(worktree, files) == kit.Skip("not_eligible")
 
 
 @pytest.mark.parametrize("mutation", ["unknown_top_level", "missing_wire_field", "unknown_wire_field", "unknown_placeholder",
                                       "unused_placeholder", "format_conversion", "open_label", "invalid_fact_range", "duplicate_json_key"])
-def test_strict_policy_load(policy, mutation):
-    doc = json.loads(policy.raw)
+def test_strict_policy_load(mutation):
+    raw = POLICY_PATH.read_bytes()
+    doc = json.loads(raw)
     if mutation == "unknown_top_level":
         doc["additional"] = True
     elif mutation == "missing_wire_field":
@@ -541,27 +376,9 @@ def test_strict_policy_load(policy, mutation):
         doc["required_facts"]["evaluator_role_id"] = {"type": "string", "pattern": ".*"}
     elif mutation == "invalid_fact_range":
         doc["required_facts"]["segment_index"]["minimum"] = True
-    data = canonical(doc) if mutation != "duplicate_json_key" else b'{"format_version":1,' + policy.raw.lstrip()[1:]
+    data = canonical(doc) if mutation != "duplicate_json_key" else b'{"format_version":1,' + raw.lstrip()[1:]
     with pytest.raises(ValueError, match="invalid Experience redaction policy"):
-        sources.load_policy(data)
-
-
-def test_multibyte_snapshots_are_exact_or_held_whole(worktree, resolution, policy):
-    fixture(worktree, resolution)
-    proof, pins = only_proof(worktree), pins_for(policy)
-    doc = json.loads(policy.raw)
-    text = "검증 증거 " * 20
-    doc["categories"]["failure"]["evidence"]["text"] = text
-    policy = sources.load_policy(canonical(doc))
-    candidate = sources.extract(proof, ORIGIN, pins, policy)
-    assert isinstance(candidate, Candidate)
-    refs = json.loads(candidate.candidate_bytes)["evidence_references"]
-    assert refs[0]["size_bytes"] == len(text.encode()) > len(text)
-    assert refs[0]["content_digest"] == digest(text.encode())
-    assert sources.extract(proof, ORIGIN, replace(pins, max_payload_bytes=len(candidate.candidate_bytes) - 1), policy).code == "account_too_large"
-    doc["categories"]["failure"]["evidence"]["text"] = "검" * 25000
-    hold = sources.extract(proof, ORIGIN, pins, sources.load_policy(canonical(doc)))
-    assert isinstance(hold, Hold) and hold.code == "account_too_large"
+        sources.ProductForgeAdapter().load_policy(data)
 
 
 def collected_event(receipt, result):
@@ -583,6 +400,12 @@ def capture(adapter, files):
 
 def extract_account(adapter, ref, policy, *, instance=ORIGIN.instance):
     return adapter.extract(ref, instance_id=instance, policy=policy, deadline=monotonic() + 10)
+
+
+def account_for(root, files, *, event=None):
+    adapter = sources.ProductForgeAdapter(root)
+    ref = (capture(adapter, files) if event is None else adapter.capture(event, deadline=monotonic() + 10))
+    return extract_account(adapter, ref, configured_policy(adapter)) if isinstance(ref, kit.EventRef) else ref
 
 
 def wire_config(policy, scanner):

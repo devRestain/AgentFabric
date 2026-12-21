@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-import errno
+from enum import StrEnum
 import json
 import os
 from pathlib import Path
@@ -17,16 +17,10 @@ from time import monotonic
 
 from operationkit import core, experience as kit, work
 from operationkit.canonical import canonical, sha256
-from operationkit.mailbox import Origin
 
 from productforge import config, work_records
-from productforge.experience_types import (
-    Candidate, CandidatePins, Category, Cursor, EvaluationState, Hold, InlineEvidence,
-    Proof, RecordPin, RedactionPolicy, ScanResult,
-)
 from productforge.models import OPERATION_ID
 
-_REVISION = re.compile(r"r([1-9][0-9]{0,9})")
 _DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _ID = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)*")
@@ -48,6 +42,35 @@ class WorkCollected:
     revision: int
     result_digest: str  # sha256: digest of exact results/temporal.json bytes
     admitted_at: datetime
+
+
+class Category(StrEnum):
+    FAILURE = "failure"
+    TIMEOUT = "timeout"
+
+
+class EvaluationState(StrEnum):
+    NOT_EVALUATED = "not_evaluated"
+    FAIL = "fail"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class RecordPin:
+    path: str
+    digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class Proof:
+    final_revision: int
+    category: Category
+    occurred_at: datetime
+    evaluation: EvaluationState
+    checkpoint: RecordPin = field(repr=False)
+    checkpoint_revision: int
+    records: tuple[RecordPin, ...] = field(repr=False)
+    facts: tuple[tuple[str, str | int | bool], ...] = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,8 +163,8 @@ def _read(root_fd: int, path: Path) -> _Read:
     return _Read(_object(raw), raw, RecordPin(path.as_posix(), _digest(raw)))
 
 
-def _time_left(deadline: float | None) -> None:
-    if deadline is not None and monotonic() >= deadline:
+def _time_left(deadline: float) -> None:
+    if monotonic() >= deadline:
         raise TimeoutError("Experience proof deadline reached")
 
 
@@ -170,7 +193,7 @@ def _check_digest(row: dict, field: str) -> None:
 
 
 class _Source:
-    def __init__(self, fd: int, directory: Path, contract: core.AdoptedCore, *, deadline: float | None = None):
+    def __init__(self, fd: int, directory: Path, contract: core.AdoptedCore, *, deadline: float):
         self.fd, self.directory, self.contract = fd, directory, contract
         self.deadline = deadline
         self.pins: dict[str, RecordPin] = {}
@@ -234,7 +257,7 @@ class _Source:
         _require("active_graph_run_id" not in row and not row["unresolved_effect_ids"])
         return row.get("latest_assessment_id") == final["latest_assessment_id"]
 
-    def attempts(self, base: str, graph: str, final: dict, *, common: bool) -> tuple[int, dict, dict, dict] | None:
+    def attempts(self, base: str, graph: str, final: dict) -> tuple[int, dict, dict, dict] | None:
         # evaluate defaults to generation 1. The retry IDs are siblings of the
         # base ID (not nested in the previous retry); each predecessor must be
         # a settled provider-limit dispatch, never an intent-only or skipped run.
@@ -249,25 +272,23 @@ class _Source:
             try:
                 intent = self.record("ExecutionIntent", key)
             except FileNotFoundError:
-                if attempt == 0 or common:
-                    # An intent-less dispatch (including a further .limitN) is not
-                    # a settled evaluation. An orphan receipt is incomplete proof.
-                    for outcome in ("failed", "succeeded", "outcome_unknown"):
-                        try:
-                            self.record("ExecutionReceipt", f"{key}.{outcome}")
-                        except FileNotFoundError:
-                            continue
-                        raise ValueError("evaluation receipt without intent")
+                # An intent-less dispatch (including a further .limitN) is not
+                # a settled evaluation. An orphan receipt is incomplete proof.
+                for outcome in ("failed", "succeeded", "outcome_unknown"):
                     try:
-                        self.open(artifact_path)
+                        self.record("ExecutionReceipt", f"{key}.{outcome}")
                     except FileNotFoundError:
-                        return None
-                    raise ValueError("evaluation result without intent")
-                raise
+                        continue
+                    raise ValueError("evaluation receipt without intent")
+                try:
+                    self.open(artifact_path)
+                except FileNotFoundError:
+                    return None
+                raise ValueError("evaluation result without intent")
             expected = dict(effect_id=effect, generation=generation, fencing_token=final["fencing_token"],
                             work_run_id=final["work_run_id"], graph_run_id=graph)
             _joined(intent, **expected)
-            if common and content_digest is not None:
+            if content_digest is not None:
                 _joined(intent, content_digest=content_digest)
             content_digest = intent["content_digest"]
             outcomes = ("failed", "succeeded", "outcome_unknown")
@@ -281,10 +302,8 @@ class _Source:
                 receipts.append(receipt)
             _require(len(receipts) == 1)
             receipt = receipts[0]
-            if common and (receipt["outcome"] == "outcome_unknown" or
-                           (receipt["outcome"] == "failed" and "result_digest" not in receipt)):
+            if receipt["outcome"] == "outcome_unknown" or (receipt["outcome"] == "failed" and "result_digest" not in receipt):
                 return None  # Explicitly unknown or the producer's skipped dispatch.
-            _require(receipt["outcome"] != "outcome_unknown")
             read = self.open(artifact_path)
             result = self.keep(read)
             _require(read.pin.digest == receipt["result_digest"])
@@ -383,8 +402,8 @@ def _remaining(source: _Source, graph: str, assessment: dict, outcomes: dict) ->
 
 
 def _verify_timeout(source: _Source, spec: dict, final: dict, collected: dict, checkpoint: dict,
-                    base: str, result: dict, result_ref: dict, executor: str, *, project: str | None,
-                    worktree: Path | None) -> tuple[EvaluationState, dict, _Rows] | None:
+                    base: str, result: dict, result_ref: dict, executor: str, *, project: str,
+                    worktree: Path) -> tuple[EvaluationState, dict, _Rows] | None:
     # The evaluate Activity input retains the *base* effect_id through .limitN
     # dispatches. Its evidence bundle and Evaluation ID therefore use the base.
     graph = checkpoint["run_id"]
@@ -417,17 +436,16 @@ def _verify_timeout(source: _Source, spec: dict, final: dict, collected: dict, c
         # Join exact typed data, never consult either record's evidence_file path.
         _joined(raw, **{k: observation[k] for k in ("ac", "command", "status", "exit_code")})
         command = observation["command"]
-        if project is not None:
-            _joined(raw, project=project, worktree=str(worktree),
-                    **{k: observation[k] for k in ("stdout_tail", "stderr_tail")})
-            _require(type(observation["exit_code"]) in (int, type(None)))
-            for stream in ("stdout", "stderr"):
-                tail = observation[f"{stream}_tail"]
-                _require(type(tail) is str and len(tail) <= _TAIL_CHARACTERS)
-                if command is not None:
-                    _require(type(raw[stream]) is str and raw[stream][-_TAIL_CHARACTERS:] == tail)
-                else:
-                    _require(tail == "" and observation["exit_code"] is None)
+        _joined(raw, project=project, worktree=str(worktree),
+                **{k: observation[k] for k in ("stdout_tail", "stderr_tail")})
+        _require(type(observation["exit_code"]) in (int, type(None)))
+        for stream in ("stdout", "stderr"):
+            tail = observation[f"{stream}_tail"]
+            _require(type(tail) is str and len(tail) <= _TAIL_CHARACTERS)
+            if command is not None:
+                _require(type(raw[stream]) is str and raw[stream][-_TAIL_CHARACTERS:] == tail)
+            else:
+                _require(tail == "" and observation["exit_code"] is None)
         criterion = raw["criterion"]
         _joined(criterion, id=ac, command=command)
         _require(type(criterion["text"]) is str and descriptions[ac.lower()] == f"{ac}: {criterion['text']}")
@@ -441,9 +459,8 @@ def _verify_timeout(source: _Source, spec: dict, final: dict, collected: dict, c
         if observation["timed_out"]:
             _require(observation["runner_error"] is None)
             timed_out.add(ac.lower())
-            if project is not None:
-                rows.append(dict(ac=ac, text=criterion["text"], command=command, exit_code=observation["exit_code"],
-                                 stdout_tail=observation["stdout_tail"], stderr_tail=observation["stderr_tail"]))
+            rows.append(dict(ac=ac, text=criterion["text"], command=command, exit_code=observation["exit_code"],
+                             stdout_tail=observation["stdout_tail"], stderr_tail=observation["stderr_tail"]))
     _require({ac.lower() for ac in seen} == criteria and seen == digests.keys())
     if not timed_out:
         return None
@@ -468,12 +485,7 @@ def _verify_timeout(source: _Source, spec: dict, final: dict, collected: dict, c
         return None
     for row in assessment["criterion_outcomes"]:
         _joined(row, evidence_references=refs, evaluation_ids=[base])
-    try:
-        _remaining(source, graph, assessment, outcomes)
-    except FileNotFoundError:
-        if project is None:
-            return None  # Legacy sweep cannot distinguish absent proof from a Director stop.
-        raise
+    _remaining(source, graph, assessment, outcomes)
     facts = {"verify_deadline_seconds": 900, "timed_out_verify_commands": len(timed_out), "verify_commands": commands,
              "is_verify": True, **{f"timed_out_{state}": by_state[state] for state in _STATES}}
     return (EvaluationState.FAIL if by_state["unmet"] else EvaluationState.UNKNOWN, facts,
@@ -502,33 +514,15 @@ def _potential(collected: dict, spec: dict) -> bool:
             (spec["target_kind"], spec["target_name"]) == ("team", "build"))
 
 
-def _source(source: _Source, work_id: str, revision: int, eligible_from: datetime,
-            *, retained: tuple[dict, dict, dict] | None = None) -> Proof | _Settlement | None:
+def _source(source: _Source, work_id: str, revision: int, retained: tuple[dict, dict, dict],
+            project: str) -> _Settlement | None:
     directory = source.directory / f"r{revision}"
-    project = worktree = None
-    if retained is None:  # Temporary #84 caller; it exports facts only.
-        try:
-            collected = source.read(directory / "results/temporal.json")
-        except FileNotFoundError:
-            return None  # Normal: Director has not collected this revision.
-        if collected["outcome"] not in ("failed", "return_to_director") or collected["segments"] == 0:
-            return None
-        receipt = source.read(directory / "receipt.json")
-        if _timestamp(receipt["admitted_at"]) < eligible_from:
-            return None
-        spec = source.read(directory / "workspec.json")
-        if (spec["target_kind"], spec["target_name"]) != ("team", "build"):
-            return None
-    else:
-        collected, spec, receipt = retained
+    collected, spec, receipt = retained
     outcome = collected["outcome"]
     for ref in spec.get("input_references", ()):
         source.classify(ref)
-    _joined(spec, work_id=work_id, work_spec_revision=revision, owner_operation_id=OPERATION_ID)
-    _require(not work.verify_admission(spec, receipt))
     start = source.read(directory / "temporal-start.json")
     _require(all(isinstance(start[key], str) and start[key] for key in ("workflow_id", "run_id")))
-    _joined(collected, work_id=work_id)
     run_id = _run_id(f"{work_id}.r{revision}")
     final = source.final_run(run_id)
     failure = outcome == "failed"
@@ -540,28 +534,24 @@ def _source(source: _Source, work_id: str, revision: int, eligible_from: datetim
         return None
     _require("active_graph_run_id" not in final and type(collected["segments"]) is int
              and collected["segments"] == segments == len(graphs) and segments >= 1)
-    if retained is not None:
-        resolution = receipt["resolution"]
-        project = config.validate_project_id(resolution["project"])
-        worktree = Path(resolution["target"]["integration_worktree"])
-        _require(worktree.is_absolute() and worktree != Path(worktree.anchor) and ".." not in worktree.parts)
-        _joined(start, workflow_id=f"pf-{work_id}-r{revision}")
-        binding_ref = final["binding_reference"]
-        artifact_id = core.core_id(f"{run_id}.binding", "pf-artifact")
-        binding = source.open(source.directory / "artifacts" / f"{artifact_id}.r1.json")
-        _require(binding_ref == work_records.artifact_reference(artifact_id, "r1", binding.raw))
-        _joined(source.keep(binding), workflow_id=start["workflow_id"], temporal_run_id=start["run_id"],
-                receipt_digest=core.core_digest(receipt))
-        expected = (_record_path(Path(), "CompletionAssessment", final["latest_assessment_id"]).as_posix()
-                    if "latest_assessment_id" in final else None)
-        _joined(collected, assessment_ref=expected)
+    worktree = Path(receipt["resolution"]["target"]["integration_worktree"])
+    _require(worktree.is_absolute() and worktree != Path(worktree.anchor) and ".." not in worktree.parts)
+    _joined(start, workflow_id=f"pf-{work_id}-r{revision}")
+    binding_ref = final["binding_reference"]
+    artifact_id = core.core_id(f"{run_id}.binding", "pf-artifact")
+    binding = source.open(source.directory / "artifacts" / f"{artifact_id}.r1.json")
+    _require(binding_ref == work_records.artifact_reference(artifact_id, "r1", binding.raw))
+    _joined(source.keep(binding), workflow_id=start["workflow_id"], temporal_run_id=start["run_id"],
+            receipt_digest=core.core_digest(receipt))
+    expected = (_record_path(Path(), "CompletionAssessment", final["latest_assessment_id"]).as_posix()
+                if "latest_assessment_id" in final else None)
+    _joined(collected, assessment_ref=expected)
     graph = graphs[-1]
     _require(graph == _run_id(f"{run_id}.s{segments}"))
-    if not failure and (final.get("latest_assessment_id") != _run_id(f"{graph}.assessment") or
-                        (retained is not None and collected["questions"])):
+    if not failure and (final.get("latest_assessment_id") != _run_id(f"{graph}.assessment") or collected["questions"]):
         return None  # No current evaluation, or evaluation returned for a Director decision.
     base = _evaluate_id(graph)
-    attempts = source.attempts(base, graph, final, common=retained is not None)
+    attempts = source.attempts(base, graph, final)
     if attempts is None:
         return None
     tries, settled, result, artifact = attempts
@@ -579,7 +569,6 @@ def _source(source: _Source, work_id: str, revision: int, eligible_from: datetim
     _require(cp["state"] in ("completed", "failed") and not cp.get("active_node_ids") and cp["effect_state"] != "unknown")
 
     facts = _binding_facts(receipt, spec)
-    rows = ()
     if failure:
         if not (settled["outcome"] == "failed" and result.get("failed") is True):
             return None
@@ -589,12 +578,11 @@ def _source(source: _Source, work_id: str, revision: int, eligible_from: datetim
             pass
         else:
             return None
-        if retained is not None:
-            # _Run.settle produces precisely this failure artifact from
-            # ApplicationError.message, never from the outer Work result.
-            _shape(result, ("failed", "summary"))
-            _require(type(result["summary"]) is str)
-            rows = ((("cause_message", result["summary"]),),)
+        # _Run.settle produces precisely this failure artifact from
+        # ApplicationError.message, never from the outer Work result.
+        _shape(result, ("failed", "summary"))
+        _require(type(result["summary"]) is str)
+        rows = ((("cause_message", result["summary"]),),)
         category, evaluation = Category.FAILURE, EvaluationState.NOT_EVALUATED
     else:
         if settled["outcome"] != "succeeded" or result.get("failed", False) is not False:
@@ -609,78 +597,10 @@ def _source(source: _Source, work_id: str, revision: int, eligible_from: datetim
                  segment_index=segments, segments_started=segments, effect_kind="evaluate",
                  effect_generation=settled["generation"], evaluation_attempts=tries,
                  checkpoint_record_id=_label("checkpoint", checkpoint.raw), classification=source.classification)
-    proof = Proof((run_id, final["revision"]), category, _timestamp(settled["observed_at"]), evaluation,
+    proof = Proof(final["revision"], category, _timestamp(settled["observed_at"]), evaluation,
                   checkpoint.pin, cp["checkpoint_revision"], tuple(sorted(source.pins.values(), key=lambda p: p.path)),
                   tuple(sorted(facts.items())))
-    return proof if retained is None else _Settlement(proof, rows, worktree)
-
-
-def _private_id(identity: tuple[str, int]) -> str:
-    return _label("local", canonical(identity))
-
-
-def _cursor(value: Cursor) -> tuple[str, int] | None:
-    raw = value.json_text.encode("utf-8")
-    key = _json(raw)
-    _require(canonical(key) == raw)
-    if key is None:
-        return None
-    _require(isinstance(key, list) and len(key) == 2 and type(key[1]) is int and 1 <= key[1] <= _MAX_REVISION)
-    config.work_dir(key[0])  # Validate the private Work key, without reading State.
-    return key[0], key[1]
-
-
-def scan_sources(root: Path, cursor: Cursor, *, eligible_from: datetime, max_proofs: int) -> ScanResult:
-    """Visit higher keys in this sweep; missing/invalid proofs are retried next sweep."""
-    eligible_from, after = _utc(eligible_from), _cursor(cursor)
-    _require(type(max_proofs) is int and max_proofs >= 0)
-    if max_proofs == 0:
-        return ScanResult((), cursor, (), False)
-    proofs, deferred = [], []
-    work_root = config.work_root(root).relative_to(root)
-    state_root = config.state_root(root).relative_to(root)
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    contract = None
-    try:
-        for work_id in _names(fd, work_root):
-            if not config.WORK_ID_RE.fullmatch(work_id) or (after and work_id < after[0]):
-                continue
-            try:
-                directory = config.work_dir(work_id, root).relative_to(config.state_root(root))
-            except ValueError:
-                continue
-            work_dir = work_root / work_id
-            try:
-                names = _names(fd, work_dir)
-            except NotADirectoryError:
-                # The owned Work name exists but isn't a real directory.
-                deferred.append(_private_id((work_id, 0)))
-                continue
-            revisions = sorted(int(match[1]) for name in names if (match := _REVISION.fullmatch(name)))
-            for revision in revisions:
-                key = work_id, revision
-                if revision > _MAX_REVISION or (after is not None and key <= after):
-                    continue
-                if contract is None:
-                    contract = work_records.load_core(root)
-                with _directory(fd, state_root) as state_fd:
-                    try:
-                        proof = _source(_Source(state_fd, directory, contract), work_id, revision, eligible_from)
-                    except (FileNotFoundError, NotADirectoryError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                        deferred.append(_private_id(key))
-                    except OSError as error:
-                        if error.errno not in (errno.ELOOP, errno.EISDIR, errno.EACCES, errno.EPERM):
-                            raise
-                        deferred.append(_private_id(key))
-                    else:
-                        if proof is not None:
-                            proofs.append(proof)
-                cursor = Cursor(canonical(key).decode("utf-8"))
-                if len(proofs) == max_proofs:
-                    return ScanResult(tuple(proofs), cursor, tuple(deferred), False)
-        return ScanResult(tuple(proofs), cursor, tuple(deferred), True)
-    finally:
-        os.close(fd)
+    return _Settlement(proof, rows, worktree)
 
 
 _JSON_TYPES = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict}
@@ -758,31 +678,25 @@ def _paths(value, path: str = ""):
             yield from _paths(child, f"{path}/*")
 
 
-def _payload(*, owner: str, instance: str, event: str, source_revision: str, checkpoint_id: str,
-             checkpoint_digest: str, occurred_at: str, category: str, evaluation: str, summary: str,
-             observation: str, evidence: tuple[InlineEvidence, ...], pins: CandidatePins,
-             extractor_version: str, policy_version: str) -> dict:
-    identity = [owner, instance, event, source_revision]
-    candidate_id = "candidate." + sha256(canonical(identity))[:32]
-    references = []
-    for item in evidence:
-        text = item.text.encode("utf-8")
-        references.append(dict(artifact_id=item.artifact_id, owner_operation_id=owner, source_revision="r1",
-                               media_type="text/plain", content_digest=_digest(text), size_bytes=len(text),
-                               classification="internal", availability="unavailable"))
-    body = dict(owner_operation_id=owner, source_instance_id=instance, source_event_id=event,
-                source_revision=source_revision,
-                source_record=dict(owner_operation_id=owner, record_kind="graph_checkpoint", record_id=checkpoint_id,
-                                   source_revision=source_revision, content_digest=checkpoint_digest),
-                category=category, classification="internal", observation_summary=summary, occurred_at=occurred_at,
-                outcome_state="failed" if category == Category.FAILURE else "timed_out", evaluation_state=evaluation,
-                content=dict(observation=observation, evidence=[dict(artifact_id=e.artifact_id, text=e.text) for e in evidence]),
-                evidence_references=references, extractor_version=extractor_version, redaction_policy_version=policy_version,
-                core_version=pins.core_version, core_digest=pins.core_digest, schema_version=pins.schema_version,
-                semantic_version=pins.semantic_version, semantic_digest=pins.semantic_digest,
-                semantic_term_ids=list(pins.semantic_term_ids))
-    return dict(body, candidate_id=candidate_id, idempotency_key="submission." + candidate_id,
-                candidate_fingerprint=core.core_digest(body))
+def _wire_example(category: str, evaluation: str, terms: list, version: str, policy_id: str) -> dict:
+    # A synthetic shape for validating the closed policy at load time. Only Kit
+    # assembles real payloads; Adapter.check validates those before freezing.
+    digest = "sha256:" + "0" * 64
+    artifact = "evidence." + "0" * 64
+    candidate = "candidate." + "0" * 32
+    return dict(candidate_id=candidate, candidate_fingerprint=digest, idempotency_key="submission." + candidate,
+                owner_operation_id=OPERATION_ID, source_instance_id="opaque", source_event_id="event." + "0" * 64,
+                source_revision="r1", source_record=dict(owner_operation_id=OPERATION_ID,
+                    record_kind="graph_checkpoint", record_id="checkpoint." + "0" * 64, source_revision="r1",
+                    content_digest=digest), category=category, classification="internal", observation_summary="Example",
+                occurred_at="2026-01-01T00:00:00Z", outcome_state="failed" if category == Category.FAILURE else "timed_out",
+                evaluation_state=evaluation, content=dict(observation="Example",
+                    evidence=[dict(artifact_id=artifact, text="Example")]),
+                evidence_references=[dict(artifact_id=artifact, owner_operation_id=OPERATION_ID, source_revision="r1",
+                    media_type="text/plain", content_digest=digest, size_bytes=7, classification="internal",
+                    availability="unavailable")], extractor_version=version, redaction_policy_version=policy_id,
+                core_version="0.0.0", core_digest=digest, schema_version="0.0.0", semantic_version="0.0.0",
+                semantic_digest=digest, semantic_term_ids=terms)
 
 
 def _wire_rules(policy: dict, category: dict) -> dict:
@@ -833,33 +747,13 @@ def _policy(raw: bytes) -> dict:
         wire_rules = _wire_rules(policy, entry)
         for rule in wire_rules.values():
             _rule(rule)
-        # Exercise the same wire builder when loading the policy so a missing
-        # field or invalid fixed metadata fails before the journal is opened.
         evaluations = ("not_evaluated",) if category == Category.FAILURE else ("fail", "unknown")
         for evaluation in evaluations:
-            example = _payload(owner=OPERATION_ID, instance="opaque", event="event." + "0" * 64,
-                               source_revision="r1", checkpoint_id="checkpoint." + "0" * 64,
-                               checkpoint_digest="sha256:" + "0" * 64, occurred_at="2026-01-01T00:00:00Z",
-                               category=category, evaluation=evaluation, summary="Example", observation="Example",
-                               evidence=(InlineEvidence("evidence." + "0" * 64, "Example"),),
-                               pins=CandidatePins("0.0.0", "sha256:" + "0" * 64, "0.0.0", "0.0.0",
-                                                  "sha256:" + "0" * 64, tuple(terms), 65536),
-                               extractor_version=version, policy_version=policy_id)
-            _check_wire(wire_rules, example)
+            _check_wire(wire_rules, _wire_example(category, evaluation, terms, version, policy_id))
     return policy
 
 
 _POLICY_ERRORS = (ValueError, KeyError, TypeError, AttributeError, re.error, RecursionError, OverflowError)
-
-
-def load_policy(raw: bytes) -> RedactionPolicy:
-    """Fail closed on undeclared vocabulary; keep the exact approved bytes."""
-    try:
-        _require(type(raw) is bytes)
-        policy = _policy(raw)
-        return RedactionPolicy(raw, policy["extractor_version"], policy["redaction_policy_version"])
-    except _POLICY_ERRORS:
-        raise ValueError("invalid Experience redaction policy") from None
 
 
 def _consistent(proof: Proof, facts: dict) -> None:
@@ -892,8 +786,8 @@ def _facts(proof: Proof, parsed: dict, entry: dict) -> dict:
         _value(permitted[name], value)
     _consistent(proof, facts)
     _require(proof.checkpoint in proof.records and type(proof.checkpoint_revision) is int and
-             1 <= proof.checkpoint_revision <= _MAX_REVISION and type(proof.identity[1]) is int and
-             1 <= proof.identity[1] <= _MAX_REVISION)
+             1 <= proof.checkpoint_revision <= _MAX_REVISION and type(proof.final_revision) is int and
+             1 <= proof.final_revision <= _MAX_REVISION)
     return facts
 
 
@@ -902,49 +796,6 @@ def _observation(parsed: dict, entry: dict, facts: dict) -> str:
     if _PRIOR <= facts.keys():
         parts.append(_render(parsed["prior"], facts))
     return " ".join(parts)
-
-
-def extract(proof: Proof, origin: Origin, pins: CandidatePins, policy: RedactionPolicy) -> Candidate | Hold:
-    """Build the complete redacted account, without reading files or invoking tools."""
-    identity = _private_id(proof.identity)
-    try:
-        parsed = _policy(policy.raw)
-        _require(policy.extractor_version == parsed["extractor_version"] and
-                 policy.redaction_policy_version == parsed["redaction_policy_version"])
-        entry = parsed["categories"][proof.category]
-        if dict(proof.facts).get("classification") != "internal":
-            return Hold("unsafe_classification", identity)
-        facts = _facts(proof, parsed, entry)
-        _require(origin.operation_id == OPERATION_ID and not config.WORK_ID_RE.match(origin.instance) and
-                 tuple(parsed["semantic_term_ids"]) == pins.semantic_term_ids)
-        _require(all(_VERSION.fullmatch(v) and len(v) <= 32 for v in
-                     (pins.core_version, pins.semantic_version, pins.schema_version)) and
-                 all(_DIGEST.fullmatch(d) for d in (pins.core_digest, pins.semantic_digest, proof.checkpoint.digest)))
-        occurred_at = _utc(proof.occurred_at)
-        source_revision = f"r{proof.checkpoint_revision}"
-        event = _label("event", canonical([proof.checkpoint.digest, proof.identity[1], origin.instance]))
-        summary = _render(entry["summary"], facts)
-        evidence = (InlineEvidence(_label("evidence", canonical([event, "settlement"])), _render(entry["evidence"], facts)),)
-        observation = _observation(parsed, entry, facts)
-        _require(type(pins.max_payload_bytes) is int and pins.max_payload_bytes > 0)
-        if not summary.strip() or not observation.strip() or any(not e.text.strip() for e in evidence):
-            return Hold("invalid_account", identity)
-        if len(summary) > 512 or len(observation) > 65536 or any(len(e.text) > 65536 for e in evidence):
-            return Hold("account_too_large", identity)
-        payload = _payload(owner=origin.operation_id, instance=origin.instance, event=event, source_revision=source_revision,
-                           checkpoint_id=facts["checkpoint_record_id"], checkpoint_digest=proof.checkpoint.digest,
-                           occurred_at=occurred_at.isoformat().replace("+00:00", "Z"), category=str(proof.category),
-                           evaluation=str(proof.evaluation), summary=summary, observation=observation, evidence=evidence,
-                           pins=pins, extractor_version=policy.extractor_version, policy_version=policy.redaction_policy_version)
-        _require(payload["classification"] == "internal" and all(ref["classification"] == "internal" for ref in
-                                                                 payload["evidence_references"]))
-        data = canonical(payload)
-        if len(data) > min(pins.max_payload_bytes, 65536):
-            return Hold("account_too_large", identity)
-        _check_wire(_wire_rules(parsed, entry), payload)
-        return Candidate(event, payload["candidate_id"], occurred_at, data, evidence)
-    except _POLICY_ERRORS:
-        return Hold("invalid_account", identity)
 
 
 @contextmanager
@@ -992,7 +843,7 @@ def _account(settlement: _Settlement, instance: str, parsed: dict) -> kit.Accoun
     else:
         _require(len(rows) == facts["timed_out_verify_commands"])
     _require(len(instance) <= 96 and _ID.fullmatch(instance) is not None and not config.WORK_ID_RE.fullmatch(instance))
-    event = _label("event", canonical([proof.checkpoint.digest, proof.identity[1], instance]))
+    event = _label("event", canonical([proof.checkpoint.digest, proof.final_revision, instance]))
     home = Path.home()
     roots = ((settlement.worktree, "<WORKTREE>"),)
     if home != settlement.worktree and home != Path(home.anchor):
@@ -1071,7 +922,7 @@ class ProductForgeAdapter:
                 parsed = policy.compiled
                 if project not in parsed["allowed_projects"]:
                     return kit.Skip("project_not_allowed")
-                settlement = _source(source, work_id, revision, ref.eligible_at, retained=retained)
+                settlement = _source(source, work_id, revision, retained, project)
             _time_left(deadline)
         except TimeoutError:
             raise

@@ -20,6 +20,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from operationkit import notify as ok_notify
@@ -57,8 +58,8 @@ NOTIFY_LOCK_POLL_SECS = 0.05
 THREAD_LOCK_NAME = "notify-threads.lock"
 MANAGER_NODES = ("pr", "park", "resume")
 MANAGER_WORKFLOW_ID = "manager"
-# Outbox identities owned by feature thread creation; a Manager notice must not take them.
-RESERVED_NOTICE_PREFIXES = ("thread-start:", "thread-create:")
+# Outbox identities owned by feature thread creation and the Experience sender.
+RESERVED_NOTICE_PREFIXES = ("thread-start:", "thread-create:", "experience.")
 EVENT_EXIT_CODES = {"delivered": 0, "muted": 0, "not_delivered": 1, "unconfigured": 1, "unknown": 3}
 
 
@@ -76,29 +77,24 @@ def _append_outbox(path: Path, record: dict[str, Any]) -> None:
         fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def _find_delivered_outcome(path: Path, notice_id: str) -> dict[str, Any] | None:
+def _find_delivered_outcome(path: Path, notice_id: str, *, deadline: float | None = None) -> dict[str, Any] | None:
     """Scan outbox.jsonl for a prior delivered outcome with the exact notice_id."""
     if not path.is_file():
         return None
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        with path.open(encoding="utf-8") as lines:
+            for line in lines:
+                if deadline is not None and monotonic() >= deadline:
+                    break
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if (isinstance(rec, dict) and rec.get("kind") == "outcome"
+                        and rec.get("notice_id") == notice_id and rec.get("outcome") == "delivered"):
+                    return rec
     except OSError:
-        return None
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if (
-            isinstance(rec, dict)
-            and rec.get("kind") == "outcome"
-            and rec.get("notice_id") == notice_id
-            and rec.get("outcome") == "delivered"
-        ):
-            return rec
+        pass
     return None
 
 
@@ -445,22 +441,27 @@ async def deliver_notice(
     root: Path | None = None,
     python: str = sys.executable,
     timeout: float = NOTIFY_SUBPROCESS_TIMEOUT_SECS,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     """Append intent and outcome to outbox.jsonl and deliver via Host notify.py.
 
     A notice with `thread` set goes to that (project, cycle, feature) Discord thread,
     which is created on first use; it never falls back to the main channel. A missing route
     file or Host notify runtime records `unconfigured` and never raises. A previously
-    delivered notice_id is deduplicated without resending.
+    delivered notice_id is deduplicated without resending. An optional absolute
+    monotonic deadline can shorten the default delivery budget for all Host calls.
     """
     attempt = _activity_attempt()
-    deadline = asyncio.get_running_loop().time() + NOTIFY_DELIVERY_BUDGET_SECS
+    budget = NOTIFY_DELIVERY_BUDGET_SECS
+    if deadline is not None:
+        budget = min(budget, deadline - monotonic())
+    host_deadline = asyncio.get_running_loop().time() + budget
     outbox = outbox_path(root)
     route_file = notify_route_path(root)
     runtime_dir = notify_runtime_dir(root)
 
     # Idempotent reconciliation: skip resend if this notice_id is already delivered.
-    existing = _find_delivered_outcome(outbox, notice.notice_id)
+    existing = _find_delivered_outcome(outbox, notice.notice_id, deadline=deadline)
     if existing is not None:
         logger.info("notify already delivered notice_id=%s", notice.notice_id)
         return {
@@ -471,6 +472,10 @@ async def deliver_notice(
             "message_id": existing.get("message_id"),
             "attempt": attempt,
         }
+
+    if deadline is not None and not _has_time(host_deadline):
+        return {"notice_id": notice.notice_id, "workflow_id": notice.workflow_id, "outcome": "not_delivered",
+                "reason": "delivery time budget exhausted", "message_id": None, "attempt": attempt}
 
     muted = is_muted(notice)
     rendered = None if muted else format_notice_text(notice)
@@ -526,7 +531,7 @@ async def deliver_notice(
     if notice.thread:
         target, outcome, reason = await _feature_thread(
             notice, root=root, channel=channel, python=python,
-            deadline=deadline, timeout=timeout, attempt=attempt,
+            deadline=host_deadline, timeout=timeout, attempt=attempt,
         )
         if target is None:
             return finish(outcome=outcome, reason=reason)
@@ -542,7 +547,7 @@ async def deliver_notice(
     except ValueError as exc:
         return finish(outcome="unconfigured", reason=str(exc))
 
-    return finish(channel=target, **await _send(argv, rendered, deadline, timeout))
+    return finish(channel=target, **await _send(argv, rendered, host_deadline, timeout))
 
 
 @activity.defn(name="notify")

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import suppress
 from dataclasses import asdict
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -14,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from time import monotonic
 
 from operationkit import core
 from operationkit.canonical import canonical
@@ -159,14 +162,14 @@ class _Work:
             break
         raise ValueError("Temporal start input does not match the admitted Work revision")
 
-    async def collect(self, client: Client) -> None:
+    async def collect(self, client: Client) -> bytes:
         observed, run_id = await self.describe(client)
         if observed["status"] != WorkflowExecutionStatus.COMPLETED.name:
             raise ValueError(f"{self.workflow_id} is {observed['status']}; no result collected")
         result = await client.get_workflow_handle(self.workflow_id, run_id=run_id).result(follow_runs=False)
-        self.retain_result(result, run_id)
+        return self.retain_result(result, run_id)
 
-    def retain_result(self, result: dict, run_id: str | None) -> None:
+    def retain_result(self, result: dict, run_id: str | None) -> bytes:
         if not isinstance(result, dict) or result.get("work_id") != self.work_id:
             raise ValueError("Temporal result does not match the Work ID")
         outcome, segments, head, questions = (result.get(key) for key in ("outcome", "segments", "integration_head", "questions"))
@@ -189,9 +192,9 @@ class _Work:
             if (outcome != "failed" or segments or head or questions or result.get("assessment_ref") is not None
                     or not result["summary"].strip() or run_id is None):
                 raise ValueError("no WorkRun record for the admitted revision")
-            self.publish_result(result, run_id)
+            retained = self.publish_result(result, run_id)
             self.print_result(result, run_id, work_run_record=False, unresolved_effect_ids=None)
-            return
+            return retained
 
         admitted = self.load_admission()
         contract = work_records.load_core(self.root)
@@ -263,17 +266,20 @@ class _Work:
             except (OSError, ValueError) as error:
                 report["question_map_error"] = str(error)
         # Retain the verified result before any cleanup. Collect can resume an interrupted cleanup.
-        self.publish_result(result, binding["temporal_run_id"])
+        retained = self.publish_result(result, binding["temporal_run_id"])
         if outcome == "complete" and spec["target_name"] == "build":
             try:
                 report["task_cleanup"] = self.cleanup_tasks(final, contract, resolution["target"], head)
             except (OSError, ValueError) as error:
                 report["task_cleanup_error"] = str(error)
         self.print_result(result, binding["temporal_run_id"], **report)
+        return retained
 
-    def publish_result(self, result: dict, run_id: str) -> None:
+    def publish_result(self, result: dict, run_id: str) -> bytes:
         work_records.publish_json(self.started, canonical({"workflow_id": self.workflow_id, "run_id": run_id}))
-        work_records.publish_json(self.result_file, canonical(result))
+        data = canonical(result)
+        work_records.publish_json(self.result_file, data)
+        return data
 
     def print_result(self, result: dict, run_id: str, **report) -> None:
         keys = ("outcome", "segments", "integration_head", "assessment_ref", "summary", "questions")
@@ -339,10 +345,44 @@ class _Work:
         return cleaned
 
 
+async def _experience_trigger(target: _Work, *, collect: bool = False, retained: bytes | None = None) -> None:
+    def run() -> None:
+        from operationkit.experience import MAX_TRIGGER_SECONDS
+        from productforge.experience import WorkCollected, sender
+
+        # Start already checked admission. Collect can also reach this hook
+        # before it has verified a WorkRun (e.g. a pre-graph result or no result).
+        admitted = target.load_admission() if collect else None
+        delivery = sender(target.root)
+        if retained is not None:
+            delivery.record(WorkCollected(target.work_id, target.revision, "sha256:" + sha256(retained).hexdigest(),
+                                          datetime.fromisoformat(admitted["receipt"]["admitted_at"])))
+        else:
+            delivery.flush(deadline=monotonic() + MAX_TRIGGER_SECONDS)
+
+    try:
+        if retained is not None:
+            sys.stdout.flush()
+        await asyncio.to_thread(run)
+    except Exception:
+        with suppress(OSError, ValueError):
+            print("Experience trigger unavailable", file=sys.stderr)
+
+
 async def _run(args: argparse.Namespace) -> None:
     target = _Work(args.work_id, args.revision)
-    if args.command == "collect" and os.path.lexists(target.result_file):
-        target.retain_result(_object(target.result_file), target.retained_run_id())
+    if args.command == "collect":
+        try:
+            if os.path.lexists(target.result_file):
+                retained = target.retain_result(_object(target.result_file), target.retained_run_id())
+            else:
+                binding = config.load_runtime_binding()
+                client = await Client.connect(binding.address, namespace=binding.namespace)
+                retained = await target.collect(client)
+        except Exception:
+            await _experience_trigger(target, collect=True)
+            raise
+        await _experience_trigger(target, collect=True, retained=retained)
         return
     if args.command == "start":
         if os.path.lexists(target.started) or os.path.lexists(target.result_file):
@@ -352,14 +392,14 @@ async def _run(args: argparse.Namespace) -> None:
         if temporal is None:
             raise ValueError("temporal CLI not found on PATH")
     binding = config.load_runtime_binding()
+    if args.command == "start":
+        await _experience_trigger(target)
     client = await Client.connect(binding.address, namespace=binding.namespace)
     if args.command == "start":
         await target.start(client, binding, os.path.abspath(temporal))
-    elif args.command == "status":
+    else:
         observed, _ = await target.describe(client)
         print(json.dumps(observed))
-    else:
-        await target.collect(client)
 
 
 def main(argv: list[str] | None = None) -> int:
