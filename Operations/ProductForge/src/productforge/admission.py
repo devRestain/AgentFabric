@@ -725,8 +725,6 @@ def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
 
 def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target: dict, base_pin: dict,
                  default_pin: dict, cap: int, gh: Gh) -> tuple[dict, dict, dict]:
-    if target["kind"] != "agentfabric":
-        raise ValueError("#50 blocks external slice Admission")
     repo, checkout = Path(target["repo"]), Path(target["integration_worktree"])
     if _absolute(default_pin["repo"], "target_default.repo") != repo:
         raise ValueError("target_default repo differs from the integration target")
@@ -803,8 +801,6 @@ def _opted_map(specs: Path, project: str, pin: str) -> dict | None:
 
 def _pure_fix(draft: dict, target: dict, target_pin: dict, default_pin: dict, specs: Path,
               project: str, pin: str, index: dict, gh: Gh) -> dict:
-    if target["kind"] != "agentfabric":
-        raise ValueError("an opted-in feature map requires scope_ref except for an authoritative pure fix")
     repo = Path(target["repo"])
     if _absolute(default_pin["repo"], "target_default.repo") != repo:
         raise ValueError("target_default repo differs from the integration target")
@@ -981,6 +977,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
 
         resolution["definition"] = registry.resolve_team(name, CAPABILITIES, registry=reg)
         resolution["target"] = _target(target, target_pin, project, base, _git_root(specs))
+        if default_pin is not None and resolution["target"]["kind"] != "agentfabric":
+            raise ValueError("#50 blocks external slice Admission")
         resolution["input_pins"]["target"] = target_pin
         if default_pin is None:
             _criteria(draft, specs, project, sha)

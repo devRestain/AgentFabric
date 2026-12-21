@@ -1,5 +1,6 @@
 """Offline slice lifecycle across the real Admission, SPEC parent and BUILD boundaries."""
 
+import asyncio
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -7,13 +8,17 @@ from pathlib import Path
 import pytest
 from temporalio import activity
 
-from productforge import acceptance, admission, build_activities, config, spec_feature_nodes, specs, status, work_activities, worker
+from productforge import acceptance, admission, build_activities, config, evaluation, spec_feature_nodes, specs, status, work_activities, worker
 from productforge import spec_v2_activities as activities
+from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.work_workflow import WorkRunWorkflow
-from test_admission import PROJECT, FakeGh, example, git
+from test_admission import PROJECT, FakeGh, admit, example, git
+from test_build_method import graph_output
 from test_build_slice import block
-from test_slice_admission import COMPONENT, LOCATOR, REPO, REQS, SliceGh, _direction_plan, _json_section, _plan, _slice_contract, _target
+from test_slice_admission import (
+    COMPONENT, LOCATOR, REPO, REQS, SliceGh, _direction_plan, _json_section, _merged_build, _plan, _slice_contract, _target,
+)
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
 from test_spec_v2_workflows import temporal_env
 from test_specs_layered import LAYERED
@@ -313,6 +318,90 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         assert f"권위 이전 철회 (D-{next_direction})" in rendered
         next_direction += 1
         await spec_round("target")  # next admission accepts the verified withdrawal
+
+
+@pytest.mark.parametrize("valid_candidate", [False, True], ids=["missing-trace", "valid-promotion"])
+async def test_slice_build_workflow_aggregate_gate(example, temporal_env, monkeypatch, fake_hc_cls, valid_candidate):
+    e, _ = _merged_build(example, intent="specs")
+    copy_core(e.root)
+    admitted = admit(e)
+    work_id = admitted["work_id"]
+    definition = admission.show(work_id, root=e.root)["receipt"]["resolution"]["definition"]
+    criteria = [row["criterion_id"] for row in e.draft["acceptance_criteria"]]
+    doc = LOCATOR["path"]
+    check = f"test -s {doc}"
+    graph = graph_output(definition)
+    graph["nodes"][0]["task"].update(scope=[doc, TRACE], check=check, criterion_ids=criteria)
+    graph["nodes"][-1]["task"]["check"] = check
+    notices = []
+
+    @activity.defn(name="notify")
+    async def notify(params: NotifyInput) -> dict:
+        notices.append(params)
+        return {"outcome": "delivered"}
+
+    @activity.defn(name="observe_usage")
+    async def usage(refs: dict) -> dict:
+        return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
+
+    async def pane(*, role, node, prompt, result_path, hc, **kwargs):
+        def answer(client, *_):
+            checkout = client.launched[0][1]
+            payload = {"summary": "확인했습니다.", "needs_spec": False, "questions": []}
+            if role == "build_manager":
+                payload = graph
+            elif role == "build_implement":
+                reference = block("specs-reference", repo="devRestain/SpecHub", project=PROJECT, feature="search",
+                                  ref=f"Specs@{e.pin}", path=f"{PROJECT}/{REQS}")
+                (checkout / doc).write_text((checkout / doc).read_text().replace("Find a note.\n", reference))
+                changed = [doc]
+                if valid_candidate:
+                    (checkout / TRACE).write_text(block("specs-trace", feature="search",
+                                                        aliases={"SEARCH": [cid.upper() for cid in criteria]}))
+                    changed.append(TRACE)
+                git(checkout, "add", "--", *changed)
+                git(checkout, "commit", "-qm", "Implement promotion candidate")
+                payload.update(commits=[git(checkout, "rev-parse", "HEAD")], checks=[])
+            elif role == "build_review":
+                payload.update(verdict="pass", findings=[])
+            else:
+                assert role == "build_eval"
+                bundle = json.loads((result_path.parent / "evidence.json").read_text())
+                aggregate, = [row for row in bundle["graph_evidence"] if row["handler"] == "slice_check"]
+                proof = json.loads(Path(aggregate["result_file"]).read_text())["slice_evidence"]
+                assert proof["integration_head"] == bundle["integration_head"] == git(checkout, "rev-parse", "HEAD")
+                payload.update(judgments=[{"ac": cid.upper(), "status": "met", "reason": "Verified candidate"}
+                                          for cid in criteria], findings=[])
+            result_path.write_text(json.dumps(payload, ensure_ascii=False))
+
+        assert hc is None
+        fake = fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=answer)
+        return await run_interactive_node(role, node, prompt, result_path, hc=fake, trust_settle_delay=0, **kwargs)
+
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    monkeypatch.setattr(worker, "notify_activity", notify)
+    monkeypatch.setattr(worker, "observe_usage", usage)
+    for module in (work_activities, build_activities, evaluation):
+        monkeypatch.setattr(module, "run_interactive_node", pane)
+
+    queue = "slice-build-gate"
+    async with worker.create_worker(temporal_env.client, task_queue=queue):
+        handle = await temporal_env.client.start_workflow(
+            WorkRunWorkflow.run, WorkRunInput(work_id, admitted["revision"]),
+            id=f"{work_id}-{valid_candidate}", task_queue=queue,
+        )
+        result = await asyncio.wait_for(handle.result(), timeout=30)
+
+    assert result["segments"] == 1
+    assert result["integration_head"] == git(e.target["integration_worktree"], "rev-parse", "HEAD") != e.tip
+    stages = [(n.task, n.status) for n in notices if n.phase == "end" and n.task in {"merge", "pf.slice-check", "check"}]
+    if valid_candidate:
+        assert result["outcome"] == "complete" and result["assessment_ref"], result
+        assert stages == [("merge", "pass"), ("pf.slice-check", "pass"), ("check", "pass")]
+    else:
+        assert result["outcome"] == "return_to_director" and result["assessment_ref"] is None, result
+        assert "missing changed target spec or trace" in result["summary"]
+        assert stages == [("merge", "pass"), ("pf.slice-check", "fail")]
 
 
 async def test_legacy_full_and_inline_work_inputs_unchanged(spec_project):
