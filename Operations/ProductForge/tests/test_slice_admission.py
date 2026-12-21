@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from productforge import admission, gate, modes, slice_plan, source_pin, spec_admission, spec_impact, spec_scope, specs, status
+from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_impact, spec_scope, specs, status
 from test_admission import PROJECT, FakeGh, admit, example, git, init
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
 from test_specs import cycle_record
@@ -122,7 +122,11 @@ def _merged_build(example, *, intent="target"):
     branch = e.root / "Tmp/spec-fixture"
     git(e.specs, "worktree", "add", "-b", PROJECT, str(branch), e.merge)
     _write_opted(branch, intent=intent)
+    requirements = branch / PROJECT / REQS
+    requirements.write_text(requirements.read_text().replace(
+        "`search title` 결과에 문서가 있습니다.", "제목으로 찾아 문서가 나오는지 확인합니다."))
     plan = _plan(tip)
+    plan["target_paths"].append(f"{COMPONENT}/TRACE.md")
     if intent == "specs":
         plan["transfers"] = {"search": "specs"}
     _direction_plan(branch, 3, plan, state="applied")
@@ -171,14 +175,33 @@ def test_slice_build_pins_source_scope_criteria_and_effective_default(example):
     assert shown["workspec"]["input_references"][2]["source_revision"] == e.tip
 
 
+def _forbid_source_resolution(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("external slice reached source resolution")
+
+    monkeypatch.setattr(admission, "_source_inputs", unexpected)
+
+
 @pytest.mark.parametrize("case,error", [
     ("missing", "exactly one target_default"), ("stale", "current tip"), ("branch", "default branch"),
     ("bad_lookup", "exact target default-branch commit"), ("wrong_repository", "verified AgentFabric"),
     ("subset", "exact approved AC set"), ("outside_base", "ancestor of the integration base"),
+    ("external_slice", "^#50 blocks external slice Admission$"),
+    ("external_pure_fix", "^#50 blocks external slice Admission$"),
 ])
-def test_build_rejects_invalid_snapshot_or_criteria(example, case, error):
-    e, _ = _merged_build(example)
-    if case == "missing":
+def test_build_rejects_invalid_snapshot_or_criteria(example, case, error, monkeypatch):
+    external_target = example.target
+    external_pin = example.draft["input_references"][1]
+    e, _ = _merged_build(example, intent="specs" if case == "external_pure_fix" else "target")
+    if case.startswith("external_"):
+        _forbid_source_resolution(monkeypatch)
+        e.target = external_target  # already on the valid pf/<project> integration branch
+        git(e.checkout, "update-ref", "refs/heads/main", external_pin["commit"])
+        e.draft["input_references"][1:] = [external_pin, dict(external_pin, kind="target_default", branch="main")]
+        if case == "external_pure_fix":
+            e.draft["constraints"] = '{"change_level":"none"}'
+        e.gh.specs_main = None  # #50 must refuse even before the contract lookup.
+    elif case == "missing":
         e.draft["input_references"].pop()
     elif case == "stale":
         e.gh.tip = "f" * 40
@@ -196,6 +219,24 @@ def test_build_rejects_invalid_snapshot_or_criteria(example, case, error):
         e.draft["input_references"][-1]["commit"] = e.gh.tip
     with pytest.raises(ValueError, match=error):
         admit(e)
+    if case.startswith("external_"):
+        assert not e.gh.calls
+        assert not config.work_root(e.root).exists()
+
+
+def test_spec_slice_refuses_external_plan_source(spec_project, monkeypatch):
+    _forbid_source_resolution(monkeypatch)
+    e = spec_project
+    git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
+    plan = _plan(git(e.checkout, "rev-parse", "HEAD"), first=True)
+    plan["source"]["repo"] = "elsewhere/External"
+    plan["spec_adds"] = ["spec/map.md", "spec/index.md", REQS]
+    _direction_plan(e.spec_checkout, 3, plan)
+    e.head = _commit(e.spec_checkout)
+    with pytest.raises(ValueError, match="^#50 blocks external slice Admission$"):
+        admission.admit(_draft(e, mode="scoped", scope_ref="D-3"), PROJECT, root=e.root, gh=e.gh)
+    assert not e.gh.calls
+    assert not config.work_root(e.root).exists()
 
 
 def test_scoped_outline_resolves_large_plan_without_outline_or_live_source(spec_project):
