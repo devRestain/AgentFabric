@@ -216,7 +216,7 @@
 /accept id=CORE_PROFILE_GROWTH.XP3 state=pass action="Check disabled defaults exact codec pins and sender producer conformance" evidence=E_XP_OFFLINE_TESTS
 /accept id=CORE_PROFILE_GROWTH.XP_LIVE state=not_run action="Observe an owner authorized ProductForge mailbox publication and correlated live hub result" evidence=none
 /decision id=D_XP_REDACTION state=rejected action="Approve structured internal Experience content for the private mailbox audience and review usefulness after 20 correlated admissions" source=SPEC.md
-/decision id=D_XP_ACTIVATION state=accepted action="Authorize the source fence and cadence after disposable mailbox verification and one owner authorized round trip without backfill" source=SPEC.md
+/decision id=D_XP_ACTIVATION state=accepted action="Authorize the source fence after disposable mailbox verification and one owner authorized round trip without backfill" source=SPEC.md
 /decision id=D_XP_OPERATOR_ENTRY state=rejected action="Refine D_NO_CLI to permit only a private Experience operator and timer entry point" source=SPEC.md
 /decision id=D_XP_CONTENT_RAW state=accepted action="Send structured facts plus designated raw fields AC text command exit code recorded output tails and masked error summary for allowed projects holding the whole event on any mask scan or size finding" source=user_request
 /decision id=D_XP_SINGLE_REPO state=accepted action="Exchange Experience through one private repository with one branch per sender instance and a hub branch written only by LemnosIsland" source=user_request
