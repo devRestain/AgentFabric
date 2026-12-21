@@ -12,9 +12,9 @@ Put each rule in its owner below; link to it instead of restating it.
 | Owner | Responsibility |
 |---|---|
 | `SPEC.md` | Normative behavior: modes and priority, input classes, change levels, scope, readiness, workflows, records, notices, Experience export and role duties. State code-enforced workflow caps, budgets and thresholds here once. |
-| `docs/experience-mailbox.md` | Operator procedure for the private Experience binding, journal and schedule. |
-| `src/productforge/experience*.py` | Experience entry point and binding, source proof and extraction, and journal and transport, respectively in `experience.py`, `experience_sources.py` and `experience_delivery.py`; `experience_types.py` defines their interface. |
-| `config/experience-redaction.json` | Exact redaction vocabulary, templates and extraction versions. |
+| `docs/experience-mailbox.md` | Private Experience binding, activation, observation, backup and recovery procedure. |
+| `src/productforge/experience.py`, `src/productforge/experience_sources.py` | Compose the common sender and supply its notice callback; capture and prove a known retained Work and check the disclosure, respectively. OperationKit owns the journal and delivery. |
+| `config/experience-redaction.json` | Exact project allowlist, redaction vocabulary, templates and extraction versions. |
 | `src/productforge/` | Executable behavior; `admission.py` owns Work admission, `spec_admission.py` the SPEC draft checks, `work.py` the Director CLI, `work_workflow.py` the `operationkit.graphrun` consumer and effect adapter, and `work_records.py` Core record persistence. |
 | `src/productforge/work_method.py`, `work_methods.py` | Method interface and closed dispatch table, respectively. |
 | `src/productforge/build_method.py`, `spec_outline_method.py`, `spec_cycle_method.py` | Method-specific graph instantiation, dispatch handlers, evaluation and post-step. |
@@ -47,7 +47,7 @@ Put each rule in its owner below; link to it instead of restating it.
 ## Development invariants
 
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work. Run live workflows only from the primary checkout, using `Runtimes/productforge/.venv`; use an isolated test environment and State in task worktrees, never the live State.
-- Keep the Experience sender independent of workflow, Worker, provider, notice and ingress code. Keep mailbox binding, credentials and journal private; no live access or timer configuration as part of source verification.
+- Invoke Experience only in the Work CLI hooks, using the supplied outbound notice adapter. No Worker, workflow, provider or ingress integration. Keep the binding, credentials and journal private; source verification never uses live State or transport.
 - Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600 in a private directory); `productforge-runtime` owns entry and rotation. Host owns the outbound bot credential at `States/System/Notify/bots/productforge.json`; follow `host-provision` for its setup. Keep credentials out of tracked files, env files, logs and reports.
 - Keep the legacy Sites namespace frozen. Use `branch-flow` on `dev/productforge` for source work, not for `Vaults/Specs` or external targets.
 - Before handoff run root `make check`, `make -C Operations/ProductForge test`, `git diff --check` and applicable skill checks. Report unrun checks; earlier runs are not evidence for changes.

@@ -112,6 +112,9 @@ TEMPORAL=$(command -v temporal)
 test -n "$TEMPORAL"
 ```
 
+The existing `productforge.work start` covers the Experience part of preflight;
+see `productforge-runtime` §4. Do not run a separate sender preflight.
+
 After start or when attaching to a known execution, derive its stable pane
 name (at most 32 characters from `[a-z0-9_-]`):
 
@@ -144,7 +147,9 @@ finished child and reattach to the same run. For an unsuccessful or unknown
 execution, retain history and pending evidence, report the observation and
 stop; do not start a substitute run. For a completed WorkRun, use the collector
 in `productforge-spec` §5 or `productforge-build` §4. Use a retained result
-rather than recollecting on a duplicate note. Verify the actual records, SHAs
+rather than recollecting on a duplicate note, unless the owner is following the
+[Experience capture recovery](../../../docs/experience-mailbox.md#observe-and-recover).
+Verify the actual records, SHAs
 and check evidence with the dispatch skill and reconcile
 which follow-ups already happened before acting. Remove only the finished
 wait pane you own (`hc rm "$WF_PANE"`) once results are retained. Re-derive

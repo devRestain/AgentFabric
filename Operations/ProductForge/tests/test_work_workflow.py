@@ -10,10 +10,12 @@ import json
 from pathlib import Path
 import shlex
 import shutil
+from time import monotonic
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from operationkit import core, models as model_guide
+from operationkit import core, experience as kit, models as model_guide
 from operationkit.canonical import canonical
 from temporalio import activity
 from temporalio.api.enums.v1 import EventType
@@ -23,9 +25,8 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
-from productforge import admission, build_method, config, evaluation, experience_sources, registry
+from productforge import admission, build_method, config, evaluation, experience, experience_sources, registry
 from productforge import work as work_cli, work_activities as actions, work_records as records
-from productforge.experience_types import Candidate, Category, Cursor, EvaluationState
 from productforge.git_ops import ensure_task_worktree, has_merge_in_progress, is_worktree_clean
 from productforge.hc_client import PaneOutputError, ProviderLimitError, make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
@@ -34,7 +35,7 @@ from productforge import work_workflow
 from productforge.work_workflow import WorkRunWorkflow
 from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
 from test_build_method import graph_output
-from test_experience_sources import ORIGIN, pins_for, policy  # pytest fixture
+from test_experience_sources import configured_policy, extract_account
 from test_work_records import WORK_ID, copy_core
 
 QUESTION = {"requirement": "REQ-1", "text": "Which behavior should be kept?", "blocking": True}
@@ -900,11 +901,8 @@ async def test_admission_failure_records_and_notifies(failure, temporal_env, exa
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("case,number", [("single", 2), ("needs_spec", 3), ("invalid", 4),
                                          ("evaluation_failed", 5), ("verify_timeout", 6)])
-async def test_director_commands(case, number, temporal_env, example, fake_hc_cls, monkeypatch, capsys, policy):
+async def test_director_commands(case, number, temporal_env, example, fake_hc_cls, monkeypatch, capsys):
     prepare(example, case)
-    experience_case = case in ("evaluation_failed", "verify_timeout")
-    if experience_case:
-        pins = pins_for(policy)
     if case == "verify_timeout":
         monkeypatch.setattr(evaluation, "COMMAND_TIMEOUT_SECONDS", 1)
     queue = f"director-{case}"
@@ -918,9 +916,38 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
     temporal = str(example.root / "tools with spaces/temporal")
     monkeypatch.setattr(work_cli.shutil, "which", lambda name: temporal if name == "temporal" else None)
     calls = Counter()
+    sequence, events = [], []
+    stdout = work_cli.sys.stdout
+    run_dir = config.work_revision_dir(work_id, 1, example.root)
+    result_file = run_dir / "results/temporal.json"
+
+    def flush_stdout():
+        stdout.flush()
+        sequence.append("stdout")
+
+    def record(event):
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        assert sequence[-1] == "stdout"
+        sequence.append("record")
+        assert event == experience_sources.WorkCollected(
+            work_id, 1, "sha256:" + sha256(result_file.read_bytes()).hexdigest(),
+            datetime.fromisoformat(json.loads((run_dir / "receipt.json").read_bytes())["admitted_at"]),
+        )
+        events.append(event)
+        raise RuntimeError("private fault must not be printed")
+
+    def flush(*, deadline):
+        assert 0 < deadline - monotonic() <= kit.MAX_TRIGGER_SECONDS
+        sequence.append("flush")
+        raise RuntimeError("private fault must not be printed")
+
+    monkeypatch.setattr(work_cli, "sys", SimpleNamespace(stdout=SimpleNamespace(flush=flush_stdout), stderr=work_cli.sys.stderr))
+    monkeypatch.setattr(experience, "sender", lambda root: SimpleNamespace(record=record, flush=flush))
 
     async def connect(address, *, namespace):
         assert (address, namespace) == (binding.address, binding.namespace)
+        sequence.append("connect")
         calls["connect"] += 1
         return temporal_env.client
 
@@ -935,11 +962,16 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
     monkeypatch.setattr(WorkflowHandle, "result", counted_result)
 
     async def command(name):
+        sequence.clear()
         await work_cli._run(argparse.Namespace(command=name, work_id=work_id, revision=1))
-        return capsys.readouterr().out
+        output = capsys.readouterr()
+        assert "private fault" not in output.err
+        return output.out
 
     assert json.loads(await command("status"))["status"] == "NOT_FOUND"
+    assert sequence == ["connect"]
     metadata, wake = (await command("start")).splitlines()
+    assert sequence == ["flush", "connect"]
     identity = json.loads(metadata)
     run_id = identity["run_id"]
     pane = "w-" + sha256(workflow_id.encode()).hexdigest()[:24]
@@ -952,15 +984,17 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
     with pytest.raises(ValueError, match="RUNNING"):
         await command("collect")
     assert calls["result"] == 0
+    assert sequence == ["connect", "flush"] and not events
 
-    run_dir = config.work_revision_dir(work_id, 1, example.root)
     start_file = run_dir / "temporal-start.json"
     started = start_file.read_bytes()
     with pytest.raises(ValueError, match="already started"):
         await command("start")
+    assert not sequence  # Local checks precede Experience and Temporal.
     start_file.unlink()
     with pytest.raises(ValueError, match="already started"):
         await command("start")  # the server rejects a running duplicate even without local start metadata
+    assert sequence == ["flush", "connect"]
 
     scenario = Scenario(example, case, fake_hc_cls)
     handle = temporal_env.client.get_workflow_handle(workflow_id, run_id=run_id)
@@ -971,7 +1005,6 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
         await command("start")  # reject a closed duplicate, too
     start_file.write_bytes(started)
 
-    result_file = run_dir / "results/temporal.json"
     if case == "single":
         assessment = run_dir.parent / expected["assessment_ref"]
         saved = assessment.read_bytes()
@@ -1000,6 +1033,7 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
         git(example.specs, "worktree", "add", "-b", PROJECT, str(specs_checkout), "main")
 
     summary = json.loads(await command("collect"))
+    assert sequence == ["connect", "stdout", "record"] and len(events) == 1
     if case == "single":
         assert summary["task_cleanup"] == [{"branch": task_branch, "status": "cleaned"}]
         assert not task_path.exists()
@@ -1021,28 +1055,19 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
     connections = calls["connect"]
     assert json.loads(await command("collect")) == summary
     assert calls["result"] == 1 and calls["connect"] == connections
+    assert sequence == ["stdout", "record"] and events[0] == events[-1]
 
-    if experience_case:
-        failure = case == "evaluation_failed"
-        assert summary["outcome"] == ("failed" if failure else "return_to_director")
-        assert expected["segments"] == 1 and len(scenario.evaluations) == 1
-        receipt = json.loads((run_dir / "receipt.json").read_bytes())
-        fence = datetime.fromisoformat(receipt["admitted_at"])
-        scanned = experience_sources.scan_sources(example.root, Cursor(), eligible_from=fence, max_proofs=10)
-        assert scanned.complete and not scanned.deferred
-        proof, = scanned.proofs
-        assert proof.identity[0] == f"{work_id}.r1"
-        assert proof.category is (Category.FAILURE if failure else Category.TIMEOUT)
-        assert proof.evaluation is (EvaluationState.NOT_EVALUATED if failure else EvaluationState.FAIL)
-        candidate = experience_sources.extract(proof, ORIGIN, pins, policy)
-        assert isinstance(candidate, Candidate)
-        payload = json.loads(candidate.candidate_bytes)
-        assert payload["category"] == proof.category.value and payload["evaluation_state"] == proof.evaluation.value
-        assert payload["source_record"]["content_digest"] == proof.checkpoint.digest
-        assert work_id.encode() not in candidate.candidate_bytes
-        if not failure:
-            assert dict(proof.facts)["timed_out_verify_commands"] == 1
-            assert b"sleep 30" not in candidate.candidate_bytes
+    if case in ("evaluation_failed", "verify_timeout"):
+        adapter = experience_sources.ProductForgeAdapter(example.root)
+        ref = adapter.capture(events[-1], deadline=monotonic() + 10)
+        assert isinstance(ref, kit.EventRef)
+        account = extract_account(adapter, ref, configured_policy(adapter, PROJECT))
+        if case == "evaluation_failed":
+            assert account == kit.Hold("model_quoting_failure")
+        else:
+            assert isinstance(account, kit.Account) and account.category == "timeout" and account.evaluation_state == "fail"
+            rows, = account.evidence
+            assert dict(rows.rows[0])["command"] == "sleep 30"
 
 
 def test_director_rejects_invalid_cli_input_before_connect(monkeypatch, capsys):
