@@ -14,7 +14,8 @@ import sys
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.specs import (
-    _utc, current_outline_approval, feature_map_path, parse_cycles, parse_directions, parse_questions, spec_layout,
+    _utc, current_outline_approval, feature_map_path, parse_cycles, parse_decisions, parse_directions,
+    parse_questions, spec_layout,
 )
 
 
@@ -153,7 +154,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         pr = json.loads(args.pr_json.read_text(encoding="utf-8")) if args.pr_json else None
-        print(json.dumps(derive_mode(args.specs_root, args.project, spec_pr=pr), ensure_ascii=False))
+        result = derive_mode(args.specs_root, args.project, spec_pr=pr)
+        # The Director runs this before acting, so live decisions return after a compaction or restart.
+        result["decisions"] = [{"id": item["id"], "source_question": item["source_question"], "decision": item["text"]}
+                               for item in parse_decisions(args.specs_root / args.project)
+                               if item["status"] == "accepted"]
+        print(json.dumps(result, ensure_ascii=False))
         return 0
     except (OSError, ValueError) as error:
         print(f"Mode derivation failed: {error}", file=sys.stderr)

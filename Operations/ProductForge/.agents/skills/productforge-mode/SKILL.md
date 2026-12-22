@@ -32,6 +32,12 @@ supply the new submission's state, initially `none` until its draft opens.
 "$PY" -m productforge.modes "$PROJECT" --specs-root "$PW" --pr-json "$PR_JSON"
 ```
 
+`decisions` lists the accepted ADRs. Run this command and read that list at session
+start, after a compaction and before proposing or starting work, together with the
+brief and the latest directions; open an ADR when its reasons matter. If a
+conversation summary disagrees with the records, the records win. If it mentions a
+decision that is not recorded, ask the owner.
+
 Use the returned `mode`, `next_action`, `reasons`, `cycle`, `outline_approval`,
 `pending_directions` and `queued_adjustments` with the priority table in
 `SPEC.md` §3. Report legacy-layout reasons without migrating or deleting
@@ -42,7 +48,7 @@ implementation PR hold without dispatching duplicate work.
 
 Use the router table in `SPEC.md` §3 before acting. Give the class and observed
 basis in one short Korean line, including the derived mode on start/resume.
-Hand off conversation records to `productforge-interview`, spec dispatch to
+Hand off exploration and conversation records to `productforge-interview`, spec dispatch to
 `productforge-spec`, BUILD to `productforge-build`, and park/resume to §4 here.
 For a status question, inspect current records and effects without dispatching. For `HALTED`,
 check the latest integrated record and allowance before proposing the owner-confirmed full-mode route

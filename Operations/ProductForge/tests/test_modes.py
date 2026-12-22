@@ -6,7 +6,7 @@ import pytest
 
 from productforge import modes, specs
 from productforge.gate import spec_digest
-from test_specs import STAMP, cycle_record, direction, make_project, question, write, write_cycle
+from test_specs import STAMP, cycle_record, decision, direction, make_project, question, write, write_cycle
 from test_specs_layered import make_layered
 
 
@@ -285,6 +285,39 @@ def test_invalid_project_and_links(tmp_path):
     (project / "spec/index.md").symlink_to(project / "index.md")
     with pytest.raises(ValueError, match="symbolic"):
         modes.derive_mode(tmp_path, "real")
+
+
+def test_cli_returns_live_decisions_without_the_conversation(project, tmp_path, capsys):
+    question(project, 1, status="answered", answer="로컬")
+    question(project, 2, status="answered", answer="둘 다")
+    decision(project, 1)
+    write(project, "decisions/ADR-2.md",
+          '---\nstatus: accepted\ncontext: "탐색"\ndecision: "읽기는 Obsidian, 결정은 \\"Herdr\\"에서 합니다."\n'
+          'consequences: "없음"\nsource_question: ../questions/Q-2.md\n---\n\n## 제외한 선택지\n- 웹 화면\n')
+    assert modes.main(["demo", "--specs-root", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["decisions"] == [
+        {"id": "ADR-1", "source_question": "Q-1", "decision": "로컬에 저장합니다."},
+        {"id": "ADR-2", "source_question": "Q-2",
+         "decision": '읽기는 Obsidian, 결정은 "Herdr"에서 합니다.'}]
+    old = project / "decisions/ADR-1.md"
+    accepted = old.read_text()
+    for status in ("superseded", "proposed"):
+        old.write_text(accepted.replace("status: accepted", f"status: {status}"))
+        assert modes.main(["demo", "--specs-root", str(tmp_path)]) == 0
+        assert [item["id"] for item in json.loads(capsys.readouterr().out)["decisions"]] == ["ADR-2"]
+    old.write_text(accepted.replace("decision: 로컬에 저장합니다.", 'decision: |\n  "로컬"'))
+    assert modes.main(["demo", "--specs-root", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["decisions"][0]["decision"] == '"로컬"'
+
+
+@pytest.mark.parametrize("pr", [NONE, DRAFT, OPEN, MERGED])
+def test_exploration_hold_stops_a_converged_project(project, pr):
+    approved(project)
+    write_cycle(project, 1, decision="converged", digest=spec_digest(project),
+                results={"search": "pass", "save-note": "pass"})
+    assert modes.derive_mode(project.parent, "demo", spec_pr=pr)["mode"] != "INTERVIEW"
+    question(project, 9)
+    assert modes.derive_mode(project.parent, "demo", spec_pr=pr)["mode"] == "INTERVIEW"
 
 
 def test_cli_reads_pr_and_never_writes(project, tmp_path, capsys):

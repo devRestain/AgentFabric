@@ -96,7 +96,8 @@ expansion stops the affected work. Propose independently mergeable slices rather
 
 | Class | Basis | Action |
 |---|---|---|
-| Maturing conversation | Idea lacks basis or reference | Intake conversation → write/update `brief.md` |
+| Maturing conversation | Idea lacks basis or reference | Exploration and intake conversation → write/update `brief.md` |
+| Exploration | Owner wants to think through an open product question | Hold with a blocking Q if the topic could change an existing spec → explore without starting Work → Q for open points, ADR for confirmed decisions → record the agreed route and release the hold |
 | Start outline | `brief.md` or sufficient issue exists, no outline yet | Propose Outline Work |
 | Outline revision | Outline not approved, or outline-level change | Record `outline_revise` verbatim → propose Outline round |
 | Outline approval | Explicit owner approval words | Record `outline_approve` → run the next Cycle |
@@ -354,6 +355,12 @@ dependencies or semantic equivalence of free prose.
 - **`questions/Q-<n>.md` & `decisions/ADR-<n>.md`:** unchanged formats (`blocking`, `requirement`,
   `raised_by`, `status`, `answer`; `status`, `context`, `decision`, `consequences`,
   `source_question`). Answered questions become ADRs cited by the spec while keeping `Q-<n>.md`.
+  Exploration uses the same records: a non-blocking Q holds an open point, and an ADR body may hold
+  the owner's words, excluded options, evidence and the condition for reopening. These records, not a
+  conversation or its summary, carry decisions across compaction and sessions.
+- **Investigation notes:** a window opened with the shared `investigation-window` skill keeps its brief
+  and note under `States/Operations/productforge/investigations/`. A note is evidence only. An ADR that
+  adopts its conclusion cites the source URLs and the note digest; other notes change no record.
 - **`STATUS.md`:** deterministically rendered by `productforge.status render` from records only
   (`brief.md`, directions, cycles, questions, decisions, feature files, PR link) with a static
   Korean template; never hand-written. Shows derived stage/mode, outline approval state, per-cycle
@@ -496,7 +503,7 @@ An exact `scope` sets the edit and verification boundaries:
   read-only context; only structured cited findings, disagreement and unknowns return to the writer.
   No target commands, writes, credentials, State/Vault reads or widening. Provisional edits stay
   uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
-  This is not OS isolation and is distinct from #55's direct-launch investigation.
+  This is not OS isolation and is distinct from the Director's investigation window (§4).
 - Cycle binds the approved Outline and selected `verify` passes. It may start with a full review
   of a selected feature without a reusable baseline, without increasing write scope. Exact structural
   adds belong to Outline. Do not run `find_fix` or invent passes for neighbors. Staged preservation
