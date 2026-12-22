@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Collection
 from dataclasses import dataclass, replace
+import fcntl
 import fnmatch
 import json
 import os
@@ -30,6 +31,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from operationkit import models
@@ -45,6 +47,7 @@ _ARGV_KEYS = frozenset({"home", "brief", "agent", "model", "effort", "role"})
 _PATH_KEYS = frozenset({"home", "agent", "role"})
 BRIEF_DIR = Path("Runtimes") / "productforge" / "harness" / "briefs"
 BINDINGS_FILE = Path("config/role-bindings.json")
+_ANTIGRAVITY_SETTINGS = "~/.gemini/antigravity-cli/settings.json"
 _WORKER_SOUL = "souls/worker.md"
 
 
@@ -493,6 +496,7 @@ def _launch(reg: Registry, role: Role, executor: Executor, root: Path | None) ->
     brief_path = base / BRIEF_DIR / f"{role.name}.md"
     brief_text = render_brief(reg, role.name)
     values = {
+        "root": str(base),
         "role": role.name,
         "agent": "pf-" + role.name.replace("_", "-"),
         "model": spec.models[executor.model],
@@ -562,6 +566,38 @@ def materialize(launch: Launch) -> list[Path]:
         path.symlink_to(target)
         changed.append(path)
     return changed
+
+
+def trust_workspace(launch: Launch, cwd: Path) -> bool:
+    """Trust the launch folder before agy starts; return whether its settings changed.
+
+    agy matches exact paths only, so a trusted parent does not cover new run folders. Without
+    usable settings nothing is written and the pane's trust dialog is handled instead.
+    """
+    if launch.harness != "antigravity":
+        return False
+    path = _host_path(_ANTIGRAVITY_SETTINGS).resolve()
+    try:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        trusted = settings.get("trustedWorkspaces", []) if isinstance(settings, dict) else None
+        folder = str(cwd.resolve())
+        if not isinstance(trusted, list) or folder in trusted:
+            return False
+        content = json.dumps({**settings, "trustedWorkspaces": [*trusted, folder]}, indent=2, ensure_ascii=False)
+        with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as draft:
+            draft.write(content + "\n")
+        os.replace(draft.name, path)
+        return True
+    finally:
+        os.close(directory)
 
 
 def drift(launch: Launch) -> list[str]:

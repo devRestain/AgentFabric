@@ -47,7 +47,7 @@ class FakeHc(HcClient):
     async def get(self, pane: str) -> dict[str, Any] | None:
         return dict(self.panes[pane]) if pane in self.panes else None
 
-    async def prepare_launch(self, launch) -> None:
+    async def prepare_launch(self, launch, cwd: Path) -> None:
         self.prepared.append(launch)
 
     async def run_bg(self, name: str, cwd: Path, command: list[str]) -> dict[str, Any]:
