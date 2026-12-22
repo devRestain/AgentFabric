@@ -15,7 +15,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from operationkit.canonical import canonical
-from productforge import source_pin, spec_boundary, spec_impact, spec_scope
+from productforge import integration_plan, source_pin, spec_boundary, spec_impact, spec_scope
 from productforge.work_records import publish_json
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
@@ -2420,6 +2420,41 @@ def _slice_preservation_paths(plan: Mapping[str, Any], source: Mapping[str, Any]
     return paths
 
 
+async def _reference_inventory(wt: Path, commit: str, paths: list[str], *, prefix: str = "") -> dict:
+    """Index regular committed blobs without loading reference bodies into workflow history."""
+    if not paths:
+        return {}
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Reference inventory requires an exact commit")
+    code, raw, err = await _run_git(wt, "ls-tree", "-rlz", commit, "--", *(f":(literal){p}" for p in paths))
+    if code:
+        raise ValueError(f"Reference inventory at {commit[:12]}: {_decode(err)}")
+    found = {}
+    for entry in filter(None, raw.split(b"\0")):
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, blob, size = meta.decode("ascii").split()
+        path = name.decode("utf-8")
+        if kind == "blob" and mode in ("100644", "100755") and path.startswith(prefix):
+            found[path.removeprefix(prefix)] = {"blob": blob, "size": int(size)}
+    return found
+
+
+@activity.defn(name="v2_feature_reference_tree")
+async def feature_reference_tree_activity(params: dict) -> dict:
+    """Resolve a passed child's feature tree or the admitted AgentFabric contract files."""
+    if "contracts" in params:
+        paths = params["contracts"]
+        if any(source_pin.clean_relpath(path) != path for path in paths):
+            _fail_fast(ValueError("Invalid contract reference path"))
+        return {"files": await _reference_inventory(repo_root(), params["commit"], paths)}
+    project = validate_project_id(params["project"])
+    fid = _validate_feature_id(params["feature"])
+    prefix = f"{project}/"
+    path = f"{prefix}spec/features/{fid}"
+    return {"files": await _reference_inventory(Path(params["worktree"]), params["commit"],
+                                                [path, path + ".md"], prefix=prefix)}
+
+
 async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = None) -> dict[str, Any]:
     """Pin admitted inputs, carry project history, and compute ordered Detail and verify scopes."""
     try:
@@ -2512,6 +2547,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if any(did not in queued for did in adjustments):
             raise ValueError("Cycle adjustments must name queued adjust directions")
         cycles = [rec for rec in specs.parse_cycles(project_dir) if rec["cycle"] < params.cycle]
+        managed = params.mode == "full" and not (scope or slice_plan or requested_features or index.get("slice"))
+        latest_reviewed = next((rec for rec in reversed(cycles) if rec["integrated"]["verdict"] != "skipped"), None)
         consumed, new_adjustments = spec_scope.cycle_budget_history(
             cycles, outline_approval=params.outline_approval, adjustments=adjustments,
         )
@@ -2530,9 +2567,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         bands = {feature["id"]: (int(feature["band"][0]), int(feature["band"][1])) for feature in index["features"]}
         questions = specs.parse_questions(project_dir)
         decisions = [adr for adr in specs.parse_decisions(project_dir) if adr["status"] == "accepted"]
-        answered_map, answered = spec_scope.map_answered_questions(
-            history["carry_source_questions"], questions, decisions, bands,
-        )
+        answer_ids = spec_scope.pending_answer_ids(cycles) if managed else history["carry_source_questions"]
+        answered_map, answered = spec_scope.map_answered_questions(answer_ids, questions, decisions, bands)
         ac_gap_features = specs.feature_ac_gaps(project_dir)
 
         outline_commit = await _introduced_at(wt, base_commit, f"{project}/directions/{params.outline_approval}.md") if approve_rec else ""
@@ -2636,6 +2672,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                         or previous_slice.get("evidence", {}).get(fid, {}) != manifests[fid]
                         or rec["outline_approval"] != params.outline_approval):
                     return False
+            if managed:
+                # A pass against a neighbor's older blob must not be reused after that text changes.
+                for ref in rec["features"][fid].get("references", []):
+                    if ref["path"].startswith("spec/") and (
+                        await _blob_id(wt, base_commit, f"{project}/{ref['path']}") != ref["blob"]
+                    ):
+                        return False
             if spec_scope.pass_is_valid(prior, **inputs):
                 return True
             if not prior["basis"] or not evidence[fid]:
@@ -2738,6 +2781,39 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             carried_findings = history["carried_findings"]
             excluded_findings = history["excluded_findings"]
 
+        management = {}
+        if managed:
+            answered_questions = {q["id"] for q in questions if q["status"] == "answered"} | {
+                adr["source_question"] for adr in decisions
+            }
+            # Only admitted D records can be allocated. Completed directives still count toward
+            # completion of those records, even when their other directives were split across cycles.
+            admitted_adjusts = [d for d in directions if d["id"] in adjustments]
+            rework = integration_plan.open_rework_items(
+                cycles, admitted_adjusts, all_features, carried_findings, ac_gaps=ac_gap_features, answers=answered,
+            )
+            carried_findings = [item for item in integration_plan.carry_deferred_own_items(cycles, carried_findings)
+                                if not item.get("feature") or item["feature"] in all_features]
+            inventory = await _reference_inventory(wt, base_commit, [f"{project}/spec"], prefix=f"{project}/")
+            obsolete = integration_plan.obsolete_directions(rework["directions"], inventory)
+            for row in obsolete:
+                rework["directions"].pop(row["id"])
+            owner_can_supersede = [did for did, row in rework["directions"].items()
+                                   if row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
+                                       cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
+            management = {"managed": True, "rework": rework, "obsolete_directions": obsolete, "consumed_budget": consumed,
+                          "owner_can_supersede": owner_can_supersede,
+                          "answered_questions": sorted(answered_questions), "reference_inventory": inventory,
+                          "feature_summaries": [{"feature": f["id"], "summary": f["summary"]} for f in index["features"]],
+                          "directive_progress": integration_plan.directive_progress(cycles),
+                          "owner_adjustments": admitted_adjusts,
+                          "passing_baselines": [fid for fid in all_features if any(
+                              row.get("result") == "pass" and fid in rec["merged"]
+                              for rec in cycles if (row := rec["features"].get(fid))
+                          )]}
+            if integration_plan.is_bootstrap(latest_reviewed):
+                management["bootstrap"] = True
+                new_adjustments = []
         blocking = _open_blocking_questions_on_disk(project_dir)
         if slice_plan:
             # Only a requirement in an unambiguous mapped band can classify a question as unrelated.
@@ -2751,6 +2827,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             blocking = [qid for qid in blocking if reached_question(qid)]
         return {
             **history,
+            **management,
             "carried_findings": carried_findings,
             "excluded_findings": excluded_findings,
             "base_commit": base_commit,

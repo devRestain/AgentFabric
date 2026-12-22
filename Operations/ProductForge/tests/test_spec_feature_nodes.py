@@ -7,14 +7,15 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from productforge import executors as ex
-from productforge import spec_feature_nodes as nodes
-from productforge import specs
-from productforge.models import SpecFeatureState
+from productforge import spec_feature_graph as graph, spec_feature_nodes as nodes, spec_v2_workflows, specs
+from productforge.models import SpecFeatureInput, SpecFeatureState
+from productforge.spec_v2_activities import feature_reference_tree_activity
 
 PROJECT = "demo"
 FID = "search"
@@ -1188,6 +1189,127 @@ FIND_RESULT = {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False, "que
 FIX_RESULT = {"summary": HEAD_SUMMARY, "addressed": [], "needs_human": False, "questions": []}
 ADVISORY = "readability of L1/L2 is advisory"
 LAYERS = "## Layers inside your feature"
+
+
+@pytest.mark.asyncio
+async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(tmp_path, fake_hc_cls, monkeypatch):
+    repo = make_layered_repo(tmp_path)
+    base = git(repo, "rev-parse", "HEAD")
+    path = "spec/features/auth/details/format.md"
+    rel = repo / PROJECT / path
+    rel.parent.mkdir()
+    rel.write_text("# 참조\n\nempty != null\n", encoding="utf-8")
+    auth_req = repo / PROJECT / "spec/features/auth/requirements.md"
+    auth_req.write_text(auth_req.read_text() + "\n- [형식](details/format.md)\n")
+    git(repo, "add", str(rel), str(auth_req))
+    git(repo, "commit", "-m", "verified predecessor")
+    verified = git(repo, "rev-parse", "HEAD")
+    files = (await feature_reference_tree_activity({"worktree": str(repo), "project": PROJECT,
+                                                   "feature": "auth", "commit": verified}))["files"]
+    pins = [{"path": name, "commit": verified, "blob": meta["blob"]} for name, meta in files.items()]
+    assert path in files and files[path]["size"] == len(rel.read_bytes())
+    consumer = repo / PROJECT / "spec/features/search/requirements.md"
+    consumer.write_text(consumer.read_text() + "\n- [인증 형식](../auth/details/format.md)\n")
+    git(repo, "add", str(consumer))
+    git(repo, "commit", "-m", "consumer link")
+    external = {"commit": "1" * 40, "items": [{"id": "rule", "path": "Core/rule.json", "pointer": "/rule"}]}
+    contract_calls = []
+
+    def stage_contracts(_repository, packet, destination):
+        assert packet == external
+        destination.mkdir()
+        staged = destination / "rule.json"
+        staged.write_text('"contract"')
+        staged.chmod(0o444)
+        contract_calls.append(destination)
+        return {"rule": staged}
+
+    monkeypatch.setattr(nodes.spec_references, "stage_contract_references", stage_contracts, raising=False)
+    direction = {"id": "I-1-1", "authority": {"kind": "feature", "path": path, "heading": "참조"},
+                 "references": [{"path": "rule", "heading": ""}], "rule": "빈 목록을 쓴다.",
+                 "changes": [], "resolves": [1], "check": "빈 값 표기를 비교한다.", "needs_owner": False, "question": ""}
+    state = make_state(repo, base_commit=base, goal="빈 값 정합성", directives=["D-3/D1"], adjustments=["D-3"],
+                       directions=[direction], contract_references=external,
+                       references=[*pins, {"path": "Core/rule.json", "commit": external["commit"], "blob": "2" * 40}])
+    ctx = await nodes.load_context(state)
+    assert any("broken link" in row["text"] for row in await nodes.structure_findings(ctx, base))
+    assert await nodes.structure_findings(ctx, base, pins) == []
+    root = tmp_path / "af"
+    responses = {
+        "detail": (nodes.run_feature_detail, detail_result()),
+        "fix": (nodes.run_feature_fix, FIX_RESULT),
+        "feature_review": (nodes.run_feature_review, {"summary": HEAD_SUMMARY, "verdict": "pass", "findings": [],
+                                                      "needs_human": False, "questions": []}),
+    }
+    for node, (run, result) in responses.items():
+        hc = fake_hc_cls(on_send=responder(root, state, node, result))
+        await run(state, hc=hc, root=root)
+        workspace = nodes.node_workspace(state["workflow_id"], node, 1, root=root).root
+        task = workspace / "ctx/task.json"
+        staged = workspace / "ctx/references" / path
+        assert json.loads(task.read_text())["directions"] == [direction]
+        assert task.stat().st_mode & 0o777 == staged.stat().st_mode & 0o777 == 0o444
+        assert staged.read_bytes() == rel.read_bytes()
+        assert not (workspace / "ctx/references/spec/features/search").exists()
+        directives = (workspace / "ctx/directions.md").read_text()
+        assert "D-3/D1" in directives and "D-3/D2" not in directives and "User words" not in directives
+        assert "empty, omitted and null" in prompt_of(root, state, node, 1)
+    assert len(contract_calls) == 3
+    assert "at least `medium`" in prompt_of(root, state, "feature_review", 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exceed_total", [False, True])
+async def test_managed_reference_overflow_is_a_feature_result_not_a_provider_call(tmp_path, exceed_total):
+    repo = make_repo(tmp_path)
+    paths = [f"spec/ref-{i}.md" for i in range(9 if exceed_total else 1)]
+    for path in paths:
+        (repo / PROJECT / path).write_bytes(b"a" * (128 * 1024 + (not exceed_total)))
+    git(repo, "add", "demo/spec")
+    git(repo, "commit", "-m", "reference size fixture")
+    commit = git(repo, "rev-parse", "HEAD")
+    refs = [{"commit": commit, "path": path, "blob": git(repo, "rev-parse", f"HEAD:{PROJECT}/{path}")} for path in paths]
+    state = make_state(repo, goal="관리 수정", references=refs)
+
+    class NoProvider:
+        async def get(self, _pane):
+            return None
+
+    out = await nodes.run_feature_detail(state, hc=NoProvider(), root=tmp_path / "af")
+    assert out["status"] == "scope_violation" and out["reviews"] == 0
+    assert "128 KiB per file or 1 MiB total" in out["findings"][-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_managed_review_only_runs_one_review_and_blocked_child_launches_no_graph(tmp_path, monkeypatch):
+    async def no_notice(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(graph, "feature_notify", no_notice)
+    monkeypatch.setattr(spec_v2_workflows, "feature_notify", no_notice)
+    monkeypatch.setattr(spec_v2_workflows.workflow, "info", lambda: SimpleNamespace(workflow_id="blocked"))
+    repo = make_repo(tmp_path)
+    own = {"severity": "medium", "requirement": "REQ-200", "text": "입력 규칙을 맞춘다."}
+    state = make_state(repo, review_only=True, run_detail=True, carried_findings=[own])
+    calls = []
+
+    async def review(_state):
+        calls.append("review")
+        return {"verdict": "fail", "findings": [own]}
+
+    async def unexpected(_state):
+        pytest.fail("review-only entered a writer")
+
+    compiled = graph.build_spec_feature_graph(detail_fn=unexpected, find_fix_fn=unexpected,
+                                               review_fn=review, fix_fn=unexpected).compile()
+    final = await compiled.ainvoke(state)
+    assert calls == ["review"] and final["reviews"] == 1 and final["status"] == "budget_exhausted"
+    monkeypatch.setattr(spec_v2_workflows, "graph", unexpected)
+    blocked = await spec_v2_workflows.SpecFeatureWorkflow().run(SpecFeatureInput(
+        PROJECT, FID, 2, str(repo), "fixture", state["base_commit"], carried_findings=[own],
+        role_bindings={"ignored": ["unused"]}, blocked_by=["auth"], goal="이어지는 작업",
+    ))
+    assert blocked["result"] == "prerequisite_failed" and blocked["findings"] == [own] and blocked["reviews"] == 0
 
 
 @pytest.mark.asyncio

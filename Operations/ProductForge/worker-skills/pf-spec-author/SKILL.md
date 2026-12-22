@@ -284,6 +284,12 @@ facts). Keep each layer to its job:
   re-inspect or rewrite unrelated text. Report each finding in
   `findings_status` with a note: `applied`, `already_resolved`, `obsolete` or
   `deferred`.
+- **Managed Detail (`ctx/task.json`):** act only on its goal, assigned directions,
+  own items and listed directive IDs (their text is in `ctx/directions.md`). Do not
+  change anything unassigned. Precedence is direction rule, verified predecessor
+  text, base text, then goal. Read only the staged `ctx/references/` copies, match
+  values exactly (including empty, omitted and null), and link to the owning
+  specification instead of restating the rule.
 - **Scoped Detail (`focused` / `micro`):** apply only the admitted plan edits
   in `ctx/scope.json` within their exact 1-based inclusive line ranges
   (`start`..`end` from `scope.base_commit`) on the target file(s) under `work/`.
