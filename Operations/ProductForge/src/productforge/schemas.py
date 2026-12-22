@@ -571,6 +571,9 @@ NODE_SCHEMAS["build_graph_v1"] = {
 # sending its one corrective turn. Scope the additional Manager validation
 # to this Activity's async context, not all provider nodes or concurrent runs.
 build_graph_validator: ContextVar[Callable[[dict], None] | None] = ContextVar("build_graph_validator", default=None)
+# Per-invocation check of the parsed object, before the node schema, at reconcile and after both
+# turns. A ValueError becomes the one corrective prompt; it must not modify the object.
+result_validator: ContextVar[Callable[[dict], None] | None] = ContextVar("result_validator", default=None)
 eval_target_criteria: ContextVar[frozenset[str] | None] = ContextVar("eval_target_criteria", default=None)
 
 
@@ -615,6 +618,8 @@ def validate_node_result(
     schema_name = resolve_schema_name(node)
     if not isinstance(data, dict):
         raise ValueError(f"Expected a JSON object for {node}, got {type(data).__name__}")
+    if validator := result_validator.get():
+        validator(data)
     legacy = schema_name == "integrated_review" and legacy_integrated_review.get()
     _validate_shape(_LEGACY_INTEGRATED_REVIEW if legacy else NODE_SCHEMAS[schema_name], data)
     _validate_summary(data["summary"])

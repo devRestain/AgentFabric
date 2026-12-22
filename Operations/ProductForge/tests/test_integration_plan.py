@@ -368,3 +368,23 @@ async def test_empty_new_cycle_fields_omitted_and_manager_packet_temporal_round_
                                    {"spec_manager": ["pi:test"]})
     decoded, = await default().decode(await default().encode([inputs]), [ComposeSpecCycleInput])
     assert decoded == inputs
+
+
+def test_result_validator_sees_the_parsed_result_before_the_schema(tmp_path):
+    from productforge import schemas
+
+    seen = []
+
+    def check(data):
+        seen.append(data)
+        raise ValueError("exact refusal")
+
+    path = tmp_path / "result.json"
+    path.write_text('{"directions": "malformed"}')
+    token = schemas.result_validator.set(check)
+    try:
+        assert schemas.load_and_validate_result("integrated_review", path) == (None, "exact refusal")
+    finally:
+        schemas.result_validator.reset(token)
+    assert seen == [{"directions": "malformed"}]
+    assert "Schema validation failed" in schemas.load_and_validate_result("integrated_review", path)[1]

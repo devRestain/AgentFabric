@@ -19,7 +19,7 @@ from productforge.graph import (
     NOTIFY_TIMEOUT,
     SPEC_NODE_ACTIVITY_METADATA,
 )
-from productforge.integration_plan import Direction, OpenDirection, Plan, Previous, ReworkItems
+from productforge.integration_plan import OpenDirection, Plan, Previous, ReviewDirection, ReworkItems
 from productforge.models import NotifyInput, SpecFeatureState
 from productforge.spec_references import ContractReferences
 
@@ -284,7 +284,7 @@ class IntegratedReviewOutput(TypedDict):
     findings: list[dict[str, Any]]
     pins: dict[str, Any]
     slice: NotRequired[dict[str, Any]]
-    directions: NotRequired[list[Direction]]
+    directions: NotRequired[list[ReviewDirection]]
     previous: NotRequired[list[Previous]]
     stop_reason: NotRequired[Literal["invalid_directions"]]
 

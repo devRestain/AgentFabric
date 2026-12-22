@@ -37,8 +37,9 @@ class Change(TypedDict):
     action: str
 
 
-class Direction(TypedDict):
-    id: str
+class ReviewDirection(TypedDict):
+    """Reviewer output; Cycle code assigns the id."""
+
     resolves: list[int]  # one-based finding numbers in the review that created the direction
     rule: str
     authority: Authority
@@ -47,6 +48,12 @@ class Direction(TypedDict):
     check: str
     needs_owner: bool
     question: str  # empty when needs_owner is false
+
+
+class Direction(ReviewDirection):
+    """Recorded direction."""
+
+    id: str
     question_id: NotRequired[str]  # written by the Cycle after review, never by the reviewer
 
 
