@@ -32,6 +32,8 @@ hc get blacksmith --json             # if listed
   `Operations/ProductForge/director/blacksmith/config.json` into
   `Runtimes/productforge/harness/blacksmith/settings.json`, preserving other
   keys. Read that file for the configured defaults.
+- It merges `config/harness/pi-trust.json` into `trust.json` there, so pi trusts
+  this checkout but not `Tmp/worktrees/External` or other projects.
 - It links `auth.json` in that agent directory to `~/.pi/agent/auth.json`
   (the owner's pi login, not a credential copy), and installs the tracked
   `director/blacksmith/blacksmith` to `~/.local/bin/blacksmith`, backing up a

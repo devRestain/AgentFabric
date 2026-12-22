@@ -1,4 +1,4 @@
-"""Check or apply the tracked blacksmith pi settings, auth link and launcher."""
+"""Check or apply the tracked blacksmith pi settings, project trust, auth link and launcher."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from productforge.config import repo_root
 
 SOURCE_DIR = Path("Operations/ProductForge/director/blacksmith")
 AGENT_DIR = Path("Runtimes/productforge/harness/blacksmith")
+TRUST_TEMPLATE = Path("Operations/ProductForge/config/harness/pi-trust.json")
 
 
 def live_root(af_root: Path | None) -> Path:
@@ -85,6 +86,20 @@ def _configure(
         for key, value in changed.items()
     ]
 
+    trust_path = agent / "trust.json"
+    trust = {
+        key.replace("{root}", str(root)): value
+        for key, value in json.loads((root / TRUST_TEMPLATE).read_text(encoding="utf-8")).items()
+    }
+    try:
+        saved_trust = _settings(trust_path)
+    except (ValueError, OSError) as error:
+        saved_trust = {}
+        blockers.append(f"{trust_path}: {error}")
+    trust_drift = any(saved_trust.get(key) is not value for key, value in trust.items())
+    if trust_drift:
+        problems.append(f"trust.json: {trust_path} lacks the tracked project trust")
+
     auth = agent / "auth.json"
     auth_drift = not auth.is_symlink() or auth.readlink() != auth_source
     if not auth_source.is_file():
@@ -121,6 +136,9 @@ def _configure(
     if changed:
         _write(settings_path, json.dumps({**current, **changed}, indent=2, ensure_ascii=False) + "\n", 0o600)
         done.extend(f"set {key}" for key in changed)
+    if trust_drift:
+        _write(trust_path, json.dumps({**saved_trust, **trust}, indent=2, ensure_ascii=False) + "\n", 0o600)
+        done.append(f"set project trust in {trust_path}")
     if auth_drift:
         agent.mkdir(parents=True, exist_ok=True)
         auth.unlink(missing_ok=True)

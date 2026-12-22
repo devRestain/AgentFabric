@@ -165,6 +165,8 @@ def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
     assert set(changed) == {path for path, _, _ in pi.files} | {pi.links[0][0]}
     settings = json.loads((tmp_path / "Runtimes/productforge/harness/pi/settings.json").read_text())
     assert settings["defaultProjectTrust"] == "never"
+    trust = json.loads((tmp_path / "Runtimes/productforge/harness/pi/trust.json").read_text())
+    assert trust == {str(tmp_path): True, str(tmp_path / "Tmp/worktrees/External"): False}
     assert (tmp_path / "Runtimes/productforge/harness/pi/auth.json").resolve() == target
     assert ex.drift(pi) == [] and ex.materialize(pi) == []
 
@@ -183,6 +185,30 @@ def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
     link.write_text("{}")
     with pytest.raises(RuntimeError, match="refusing to replace"):
         ex.materialize(pi)
+
+
+def test_agy_launch_folder_is_trusted_by_exact_path(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    agy = ex.resolve("spec_draft_full", root=tmp_path)
+    folder = tmp_path / "runs/작업 1"
+    folder.mkdir(parents=True)
+    settings = tmp_path / ".gemini/antigravity-cli/settings.json"
+    assert not ex.trust_workspace(agy, folder) and not settings.parent.exists()
+
+    settings.parent.mkdir(parents=True)
+    for unusable in ("not JSON", "[]", '{"trustedWorkspaces": "all"}'):
+        settings.write_text(unusable)
+        assert not ex.trust_workspace(agy, folder) and settings.read_text() == unusable
+
+    original = {"model": "owner choice", "trustedWorkspaces": [str(tmp_path)]}
+    settings.write_text(json.dumps(original))
+    assert not ex.trust_workspace(ex.resolve("spec_issue_review", root=tmp_path), folder)
+    assert json.loads(settings.read_text()) == original
+    assert ex.trust_workspace(agy, folder)
+    assert json.loads(settings.read_text()) == {**original, "trustedWorkspaces": [str(tmp_path), str(folder)]}
+    assert settings.stat().st_mode & 0o777 == 0o600
+    assert not ex.trust_workspace(agy, folder)
+    assert list(settings.parent.iterdir()) == [settings]
 
 
 def _copy_registry(tmp_path: Path) -> tuple[Path, dict]:

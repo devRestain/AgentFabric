@@ -19,6 +19,9 @@ def checkout(tmp_path: Path, monkeypatch):
     root = tmp_path / "Agent Fabric's checkout"
     source = root / bs.SOURCE_DIR
     shutil.copytree(bs.repo_root() / bs.SOURCE_DIR, source)
+    template = root / bs.TRUST_TEMPLATE
+    template.parent.mkdir(parents=True)
+    shutil.copy(bs.repo_root() / bs.TRUST_TEMPLATE, template)
     home = tmp_path / "home"
     shared_auth = home / ".pi/agent/auth.json"
     shared_auth.parent.mkdir(parents=True)
@@ -35,13 +38,15 @@ def test_check_apply_check(checkout, tmp_path: Path, capsys) -> None:
     assert bs.main(["check", *args]) == 1
     drift = capsys.readouterr().out
     assert all(name in drift for name in ("defaultProvider", "defaultModel", "defaultThinkingLevel",
-                                         "steeringMode", "defaultProjectTrust", "auth.json", "launcher"))
+                                         "steeringMode", "defaultProjectTrust", "trust.json", "auth.json", "launcher"))
     assert not agent.exists() and not bin_dir.exists()
 
     agent.mkdir()
     settings = agent / "settings.json"
     existing = {"defaultModel": "old-model", "compaction": {"reserveTokens": 123}, "quietStartup": True}
     settings.write_text(json.dumps(existing))
+    trust = agent / "trust.json"
+    trust.write_text(json.dumps({"/other": False, str(root): False}))
     old_auth = agent / "auth.json"
     old_auth.symlink_to(agent / "stale.json")
     bin_dir.mkdir()
@@ -56,6 +61,9 @@ def test_check_apply_check(checkout, tmp_path: Path, capsys) -> None:
     assert json.loads(settings.read_text()) == {
         **existing, "defaultModel": "gpt-6.2-sol", "defaultProvider": "openai-codex",
         "defaultThinkingLevel": "high", "steeringMode": "one-at-a-time", "defaultProjectTrust": "never",
+    }
+    assert json.loads(trust.read_text()) == {
+        "/other": False, str(root): True, str(root / "Tmp/worktrees/External"): False,
     }
     assert old_auth.readlink() == shared_auth
     assert shared_auth.read_text() == "{}\n"
