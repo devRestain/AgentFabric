@@ -37,7 +37,7 @@ async def test_build_detects_usage_error_from_hc_status(tmp_path, fake_hc_cls):
     with pytest.raises(hc_client.ProviderLimitError, match="usage limit"):
         await run_interactive_node("build_review", "build_review", "Review", tmp_path / "result.json",
                                    workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
-                                   command=["fake-provider"], executor_ref="claude:sonnet-5.5:high", hc=hc)
+                                   command=["fake-provider"], executor_ref="claude:sonnet-5.6:high", hc=hc)
     pane, *_ = hc.launched[0]
     assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
 

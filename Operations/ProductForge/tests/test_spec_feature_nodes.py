@@ -418,12 +418,12 @@ async def test_feature_review_launch_uses_the_admitted_executor(tmp_path, fake_h
         shutil.copytree(ex.operation_root() / name, op / name)
     (op / ex.BINDINGS_FILE).unlink()
     state = make_state(repo)
-    state["role_bindings"] = {"spec_issue_review": ["claude:sonnet-5.5:xhigh", "claude:sonnet-5.5:high"]}
+    state["role_bindings"] = {"spec_issue_review": ["claude:sonnet-5.6:xhigh", "claude:sonnet-5.6:high"]}
     hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
                      on_send=writer(root, state, "feature_review", 1, review_result(), None))
     out = await nodes.run_feature_review(state, hc=hc, root=root)
     assert out["verdict"] == "pass"
-    assert hc.prepared[0].executor == "claude:sonnet-5.5:xhigh"
+    assert hc.prepared[0].executor == "claude:sonnet-5.6:xhigh"
 
 
 @pytest.mark.asyncio

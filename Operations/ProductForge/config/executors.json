@@ -48,7 +48,9 @@
       "models": {
         "gpt-6.2-sol": "openai-codex/gpt-6.2-sol",
         "sonnet-5.5": "anthropic/claude-sonnet-5-5",
-        "opus-5.5": "anthropic/claude-opus-5-5"
+        "opus-5.5": "anthropic/claude-opus-5-5",
+        "sonnet-5.6": "anthropic/claude-sonnet-5-6",
+        "opus-5.6": "anthropic/claude-opus-5-6"
       },
       "efforts": [
         "minimal",
@@ -92,7 +94,9 @@
       ],
       "models": {
         "sonnet-5.5": "claude-sonnet-5-5",
-        "opus-5.5": "claude-opus-5-5"
+        "opus-5.5": "claude-opus-5-5",
+        "sonnet-5.6": "claude-sonnet-5-6",
+        "opus-5.6": "claude-opus-5-6"
       },
       "efforts": [
         "low",

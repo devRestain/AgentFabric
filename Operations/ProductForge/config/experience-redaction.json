@@ -38,7 +38,8 @@
     "evaluator_executor_id": {
       "type": "string",
       "enum": [
-        "claude.opus-5-5.high"
+        "claude.opus-5-5.high",
+        "claude.opus-5-6.high"
       ]
     },
     "segment_index": {

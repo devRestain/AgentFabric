@@ -72,14 +72,14 @@ def test_invalid_teams_are_refused(op, mutate, message):
         registry.load_registry(op_root=op)
 
 
-@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.5:xhigh"])
+@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.6:xhigh"])
 def test_evaluator_cannot_share_an_executor_with_manager_or_any_candidate(op, ref):
     _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(build_eval=[ref]))
     with pytest.raises(registry.RegistryError, match="evaluator executors must be disjoint"):
         registry.load_registry(op_root=op)
 
 
-@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.5:high", "antigravity:neon:xhigh"])
+@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.6:high", "antigravity:neon:xhigh"])
 def test_spec_evaluator_is_independent_of_graph_and_internal_providers(op, ref):
     _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(spec_macro_review=[ref]))
     with pytest.raises(registry.RegistryError, match="disjoint.*internal roles"):
@@ -111,7 +111,7 @@ def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
                    for method in ("spec_outline", "spec_cycle")]
     assert reg.executors.deterministic_roles["spec_method"] == "productforge:spec-method:v1"
     assert definitions[0]["evaluator_executor_id"] == "productforge.outline-check.v1"
-    assert definitions[1]["evaluator_executor_id"] == "claude.opus-5-5.high"
+    assert definitions[1]["evaluator_executor_id"] == "claude.opus-5-6.high"
     assert definitions[1]["fallback_evaluator_executor_id"] == "productforge.readiness-gate.v1"
     assert definitions[1]["executor_refs"]["productforge.readiness-gate.v1"] == "productforge:readiness-gate:v1"
     assert "fallback_evaluator_executor_id" not in definitions[0]
@@ -121,7 +121,7 @@ def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
         assert ref["executor_refs"][ref["manager_executor_id"]] == "productforge:spec-method:v1"
         assert "model_guide_digest" not in ref
         composite = "productforge.spec-feature-loop.v1"
-        assert ref["composite_executors"] == {composite: ["antigravity.neon.xhigh", "pi.gpt-6-2-sol.high", "claude.sonnet-5-5.high"]}
+        assert ref["composite_executors"] == {composite: ["antigravity.neon.xhigh", "pi.gpt-6-2-sol.high", "claude.sonnet-5-6.high"]}
         candidate = next(row for row in ref["candidate_executors"] if row["executor_id"] == composite)
         assert candidate["role_id"] == "spec_feature_loop"
     assert definitions[0]["definition_digest"] != definitions[1]["definition_digest"]
@@ -148,21 +148,21 @@ def test_model_guide_exposes_profiles_for_manager_selection(op):
     profiles = {profile.executor: profile for profile in reg.model_guide.executors}
     assert set(profiles) == {e.ref for role in ("build_implement", "build_review")
                              for e in reg.executors.roles[role].executors}
-    assert profiles["claude:sonnet-5.5:xhigh"].good_for == {"review-deep"}
+    assert profiles["claude:sonnet-5.6:xhigh"].good_for == {"review-deep"}
     assert reg.model_guide.traits["review-deep"]
 
 
 @pytest.mark.parametrize("replacement,message", [
-    ("", "executor 'claude:sonnet-5.5:high' is not profiled in the guide"),
-    ("claude:opus-5.5:high", "executor 'claude:sonnet-5.5:high' is not profiled in the guide"),
+    ("", "executor 'claude:sonnet-5.6:high' is not profiled in the guide"),
+    ("claude:opus-5.6:high", "executor 'claude:sonnet-5.6:high' is not profiled in the guide"),
     ("invalid", "invalid executor key"),
 ])
 def test_invalid_model_guides_are_refused(op, replacement, message):
     path = op / "config/model-guide.md"
     text = path.read_text()
-    prefix = "| claude:sonnet-5.5:high |"
+    prefix = "| claude:sonnet-5.6:high |"
     row = next(line for line in text.splitlines() if line.startswith(prefix))
-    new_row = row.replace("claude:sonnet-5.5:high", replacement) + "\n" if replacement else ""
+    new_row = row.replace("claude:sonnet-5.6:high", replacement) + "\n" if replacement else ""
     path.write_text(text.replace(row + "\n", new_row))
     with pytest.raises(registry.RegistryError, match=message):
         registry.load_registry(op_root=op)
@@ -178,7 +178,7 @@ def test_executor_ids_match_the_live_core_schema():
     validate_id = Draft202012Validator(_assignment_schema()["properties"]["executor_id"]).validate
     for ref, expected in {
         "pi:gpt-6.2-sol:high": "pi.gpt-6-2-sol.high",
-        "claude:opus-5.5:high": "claude.opus-5-5.high",
+        "claude:opus-5.6:high": "claude.opus-5-6.high",
         "antigravity:neon:xhigh": "antigravity.neon.xhigh",
         "productforge:spec-feature-loop:v1": "productforge.spec-feature-loop.v1",
         "productforge:spec-method:v1": "productforge.spec-method.v1",
@@ -208,11 +208,11 @@ def test_pins_and_definition_digest_are_exact_and_stable(op):
         "capability_version": "1.2.3",
         "capability_digest": "sha256:" + digest({"prompt_template": cap.prompt_template, "schema": cap.schema}),
     }
-    assert [review_high["executor_id"], review_xhigh["executor_id"]] == ["claude.sonnet-5-5.high", "claude.sonnet-5-5.xhigh"]
-    assert review_high == dict(review_xhigh, executor_id="claude.sonnet-5-5.high")
+    assert [review_high["executor_id"], review_xhigh["executor_id"]] == ["claude.sonnet-5-6.high", "claude.sonnet-5-6.xhigh"]
+    assert review_high == dict(review_xhigh, executor_id="claude.sonnet-5-6.high")
     assert resolved["manager_executor_id"] == "pi.gpt-6-2-sol.high"
-    assert resolved["evaluator_executor_id"] == "claude.opus-5-5.high"
-    assert resolved["executor_refs"][review_xhigh["executor_id"]] == "claude:sonnet-5.5:xhigh"
+    assert resolved["evaluator_executor_id"] == "claude.opus-5-6.high"
+    assert resolved["executor_refs"][review_xhigh["executor_id"]] == "claude:sonnet-5.6:xhigh"
     assert resolved["model_guide_digest"] == "sha256:" + sha256((op / "config/model-guide.md").read_bytes())
     assert resolved["definition_digest"] == "sha256:" + digest({k: v for k, v in resolved.items() if k != "definition_digest"})
     _edit_json(op / "config/registry.json", lambda doc: doc.update(teams={"build": dict(reversed(list(reg.teams["build"].items())))}))
