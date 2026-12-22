@@ -1,10 +1,10 @@
-.PHONY: check core operations operationkit host sites
+.PHONY: check core operations operationkit host sites skills
 
 PYTHON ?= python3
 export PYTHONDONTWRITEBYTECODE = 1
 
 # Host-only checks (Python 3.12+, no Docker). Operation suites run from their own directories.
-check: core operations operationkit host sites
+check: core operations operationkit host sites skills
 
 # Core contract identity, generated files, profile compatibility and the Core tools.
 core:
@@ -24,3 +24,7 @@ host:
 
 sites:
 	$(MAKE) -C Sites test check PYTHON=$(PYTHON)
+
+# Scripts shipped with the repository-wide skills.
+skills:
+	$(PYTHON) -m unittest discover -s .agents/skills/investigation-window/scripts

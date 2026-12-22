@@ -43,6 +43,7 @@
 Skills are procedures; policy and authority stay in the AGENTS files. Each lives at `<component>/.agents/skills/<name>/SKILL.md` (the harness-neutral Agent Skills layout). Harnesses discover `.agents/skills` from the session cwd up to the repository root; the harness-specific root files named under Harness roles also register every component's skills for sessions started at the root. Otherwise read them by path.
 
 - `.agents/skills/branch-flow/SKILL.md` (`branch-flow`): any change — streams, work branches, task worktrees and subagents, merges into a stream, the automatic push and stream→`main` PR, cleanup, and the sync after the owner merges a PR.
+- `.agents/skills/investigation-window/SKILL.md` (`investigation-window`): opening, checking and closing a separate window for external research or independent reasoning during an owner conversation.
 - `.agents/skills/operation-wiki/SKILL.md` (`operation-wiki`): deprecated with the Sites freeze; only an owner-approved regeneration of a frozen `Sites/<id>/` namespace.
 - `Sites/.agents/skills/sites-publish/SKILL.md` (`sites-publish`): serving or tailnet-publishing Sites, and `Sites/_shared` changes.
 - `Core/.agents/skills/operation-seed/SKILL.md` (`operation-seed`): initializing an environment, creating, adopting profiles for or checking an Operation, adapting seeded documents, opting into Ontology templates.
@@ -59,6 +60,7 @@ Skills are procedures; policy and authority stay in the AGENTS files. Each lives
 
 - Default harness: development and everyday sessions from the repository root.
 - Orchestrator harness: holds owner conversations, starts registered workflows, never runs work loops itself.
+- Investigation window: a helper that the session holding the owner conversation starts directly. It shares that session's purpose with a separate context, has no authority and writes only its own folder; each Operation owns how a conclusion is adopted.
 - Worker harness: started by a workflow with an isolated configuration directory and only its role's skills.
 - No harness runs autonomous self-improvement or memory extensions; growth belongs to LemnosIsland.
 - Every harness discovers skills from `.agents/skills`; harness-specific root files only register paths.
