@@ -119,20 +119,20 @@ async def test_compose_activity_offline(compose_fixture, fake_hc_cls, monkeypatc
 async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture, fake_hc_cls, monkeypatch):
     example, params, valid = compose_fixture
     old_worker = "antigravity:hydrogen:high"
-    old_evaluator = "claude:opus-5.5:high"
+    old_evaluator = "claude:opus-5.6:high"
     valid["nodes"][0]["executor_id"] = registry.executor_id(old_worker)
     path = example.op / "config/model-guide.md"
     path.write_text("".join(line for line in path.read_text().splitlines(keepends=True) if old_worker not in line))
     old_selections = admission.show(WORK_ID, root=example.root)["receipt"]["resolution"]["role_bindings"]["roles"]
     registry.rebind_roles(example.op, {
-        "build_manager": ["pi:gpt-6.2-sol:xhigh"], "build_eval": ["claude:opus-5.5:xhigh"],
+        "build_manager": ["pi:gpt-6.2-sol:xhigh"], "build_eval": ["claude:opus-5.6:xhigh"],
         "build_implement": [ref for ref in old_selections["build_implement"] if ref != old_worker],
     })
     new_id = admit(example, f"pf.{PROJECT}.b2")["work_id"]
     newer = await work_activities.run_load_admission(work_activities.WorkRunInput(new_id, 1), root=example.root)
     assert newer["definition"]["manager_executor_id"] == "pi.gpt-6-2-sol.xhigh"
     assert old_worker not in newer["definition"]["role_bindings"]["build_implement"]
-    assert newer["definition"]["role_bindings"]["build_eval"] == ["claude:opus-5.5:xhigh"]
+    assert newer["definition"]["role_bindings"]["build_eval"] == ["claude:opus-5.6:xhigh"]
 
     loaded = await work_activities.run_load_admission(work_activities.WorkRunInput(WORK_ID, 1), root=example.root)
     directory = build_method.segment_dir(WORK_ID, 1, 1, example.root)

@@ -19,14 +19,14 @@ def test_owner_assignment_is_registered() -> None:
     expected = {
         "spec_draft_full": ["antigravity:neon:xhigh"],
         "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
-        "spec_issue_review": ["claude:sonnet-5.5:high"],
-        "spec_macro_review": ["claude:opus-5.5:high"],
+        "spec_issue_review": ["claude:sonnet-5.6:high"],
+        "spec_macro_review": ["claude:opus-5.6:high"],
         "build_implement": ["antigravity:hydrogen:high", "antigravity:neon:medium", "pi:gpt-6.2-sol:high",
                             "antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
         "build_manager": ["pi:gpt-6.2-sol:high"],
         "build_integrate": ["pi:gpt-6.2-sol:high"],
-        "build_review": ["claude:sonnet-5.5:high", "claude:sonnet-5.5:xhigh"],
-        "build_eval": ["claude:opus-5.5:high"],
+        "build_review": ["claude:sonnet-5.6:high", "claude:sonnet-5.6:xhigh"],
+        "build_eval": ["claude:opus-5.6:high"],
     }
     assert {name: [e.ref for e in role.executors] for name, role in reg.roles.items()} == expected
     assert "dialogue" not in reg.roles
@@ -60,7 +60,7 @@ def test_argv_per_harness(tmp_path: Path) -> None:
         "--model", "openai-codex/gpt-6.2-sol", "--thinking", "high",
     )
     review = ex.resolve("build_review", root=tmp_path)
-    assert review.argv[-4:] == ("--model", "claude-sonnet-5-5", "--effort", "high")
+    assert review.argv[-4:] == ("--model", "claude-sonnet-5-6", "--effort", "high")
     assert "--strict-mcp-config" in review.argv and "Bash,Read,Edit,Write,Glob,Grep" in review.argv
     agy = ex.resolve("build_implement", root=tmp_path)
     assert agy.argv == ("agy", "--model", "gemini-4-hydrogen-high", "--agent", "pf-build-implement",
@@ -71,7 +71,7 @@ def test_argv_per_harness(tmp_path: Path) -> None:
     claude = ex.resolve("spec_macro_review", root=tmp_path)
     assert claude.argv[:3] == ("claude", "--dangerously-skip-permissions", "--disable-slash-commands")
     assert claude.argv[claude.argv.index("--append-system-prompt-file") + 1].endswith("briefs/spec_macro_review.md")
-    assert claude.argv[-4:] == ("--model", "claude-opus-5-5", "--effort", "high")
+    assert claude.argv[-4:] == ("--model", "claude-opus-5-6", "--effort", "high")
     with pytest.raises(KeyError, match="no 'claude' executor"):
         ex.resolve("build_implement", "claude", root=tmp_path)
     with pytest.raises(RuntimeError, match="uses an API"):
@@ -130,16 +130,16 @@ def test_worker_soul_precedes_the_skill_brief_for_every_role(tmp_path: Path, rol
 
 def test_exact_review_executor_can_select_either_claude_effort(tmp_path: Path) -> None:
     high = ex.resolve("build_review", "claude", root=tmp_path)
-    assert high.executor == "claude:sonnet-5.5:high"
-    xhigh = ex.resolve("build_review", executor_ref="claude:sonnet-5.5:xhigh", root=tmp_path)
-    assert xhigh.executor == "claude:sonnet-5.5:xhigh" and xhigh.argv[-2:] == ("--effort", "xhigh")
+    assert high.executor == "claude:sonnet-5.6:high"
+    xhigh = ex.resolve("build_review", executor_ref="claude:sonnet-5.6:xhigh", root=tmp_path)
+    assert xhigh.executor == "claude:sonnet-5.6:xhigh" and xhigh.argv[-2:] == ("--effort", "xhigh")
     with pytest.raises(KeyError, match="no matching executor"):
-        ex.resolve("build_review", executor_ref="claude:opus-5.5:high", root=tmp_path)
+        ex.resolve("build_review", executor_ref="claude:opus-5.6:high", root=tmp_path)
 
 
 def test_resolve_admitted_checks_role_membership() -> None:
-    ref = "claude:opus-5.5:high"
-    bindings = {"build_eval": [ref], "build_review": ["claude:sonnet-5.5:high"]}
+    ref = "claude:opus-5.6:high"
+    bindings = {"build_eval": [ref], "build_review": ["claude:sonnet-5.6:high"]}
     assert ex.resolve_admitted("build_eval", ref, role_bindings=bindings).executor == ref
     with pytest.raises(ex.RegistryError, match="build_review.*no matching executor"):
         ex.resolve_admitted("build_review", ref, role_bindings=bindings)
@@ -253,7 +253,7 @@ def test_invalid_registries_are_refused(tmp_path: Path, mutate, message: str) ->
     (["nocli:neon:high"], "not admitted"),
     (["antigravity:argon:high"], "not admitted"),
     (["antigravity:neon:max"], "not admitted"),
-    (["claude:sonnet-5.5:high"] * 2, "duplicate executor"),
+    (["claude:sonnet-5.6:high"] * 2, "duplicate executor"),
 ])
 def test_invalid_model_bindings_are_refused(tmp_path, refs, message):
     op, _ = _copy_registry(tmp_path)
@@ -273,7 +273,7 @@ def test_cli_bindings_check_and_atomic_multi_role_set(tmp_path, monkeypatch, cap
     assert ex.main(["bindings", "check"]) == 0
     assert capsys.readouterr().out.strip() == before.digest
 
-    del raw["harnesses"]["claude"]["models"]["opus-5.5"]
+    del raw["harnesses"]["claude"]["models"]["opus-5.6"]
     raw["harnesses"]["claude"]["models"]["new-opus"] = "new-opus"
     _write(op, raw)
     ref = "claude:new-opus:high"
@@ -289,10 +289,10 @@ def test_cli_bindings_check_and_atomic_multi_role_set(tmp_path, monkeypatch, cap
 
 @pytest.mark.parametrize("args,message", [
     (["build_manager", "pi:gpt-6.2-sol:high", "pi:gpt-6.2-sol:xhigh"], "exactly one executor"),
-    (["spec_macro_review", "claude:opus-5.5:high", "claude:opus-5.5:xhigh"], "exactly one executor"),
+    (["spec_macro_review", "claude:opus-5.6:high", "claude:opus-5.6:xhigh"], "exactly one executor"),
     (["build_eval", "pi:gpt-6.2-sol:high"], "evaluator executors must be disjoint"),
     (["spec_macro_review", "pi:gpt-6.2-sol:high"], "disjoint.*internal roles"),
-    (["build_review", "claude:opus-5.5:xhigh"], "not profiled in the guide"),
+    (["build_review", "claude:opus-5.6:xhigh"], "not profiled in the guide"),
     (["system1", "pi:gpt-6.2-sol:high"], "unknown model role"),
 ])
 def test_cli_bindings_set_rejects_invalid_policy_without_writing(tmp_path, monkeypatch, capsys, args, message):
@@ -310,7 +310,7 @@ def test_cli_check_reports_roles(capsys) -> None:
     out = capsys.readouterr().out
     assert "build_implement: antigravity:hydrogen:high, antigravity:neon:medium, pi:gpt-6.2-sol:high" in out
     assert "spec_draft_full: antigravity:neon:xhigh | use pf-spec-author" in out
-    assert "spec_macro_review: claude:opus-5.5:high | use pf-spec-macro-review" in out
+    assert "spec_macro_review: claude:opus-5.6:high | use pf-spec-macro-review" in out
     assert "pf-worker" not in out
     assert "dialogue" not in out
     assert "system1: typesafe jev-1.14.0" in out

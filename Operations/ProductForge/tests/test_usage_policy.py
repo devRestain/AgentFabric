@@ -15,8 +15,8 @@ from productforge import usage_policy as policy
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
 FIVE_HOUR_RESET = NOW + timedelta(hours=1)
 WEEKLY_RESET = NOW + timedelta(days=2)
-CLAUDE = "claude:sonnet-5.5:high"
-PI_CLAUDE = "pi:opus-5.5:high"
+CLAUDE = "claude:sonnet-5.6:high"
+PI_CLAUDE = "pi:opus-5.6:high"
 CODEX = "pi:gpt-6.2-sol:high"
 ANTIGRAVITY = "antigravity:neon:xhigh"
 TOKEN = "fake-fresh-token-never-printed"
