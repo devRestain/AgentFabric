@@ -246,6 +246,7 @@ def round_trip(row):
 def test_bootstrap_budget_one_work_from_real_c6():
     c5, c6 = cycle(5), cycle(6)
     assert is_bootstrap(c6) and not is_bootstrap(None)
+    assert not is_bootstrap({**c6, "integrated": {**c6["integrated"], "verdict": "pass"}})
     c7, c8, c9 = [next_record(c6, n) for n in (7, 8, 9)]
     c7["inputs"]["bootstrap"] = True
     assert not is_bootstrap(round_trip(c7))

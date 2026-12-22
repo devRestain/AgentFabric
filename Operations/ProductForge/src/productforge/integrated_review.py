@@ -16,7 +16,7 @@ from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.git_ops import head_commit, is_ancestor, resolve_commit
 from productforge.hc_client import HcClient, PaneOutputError, run_interactive_node
-from productforge.integration_plan import FEATURE_ID
+from productforge.integration_plan import FEATURE_ID, obsolete_directions
 from productforge.schemas import (
     legacy_integrated_review, legacy_integrated_review_schema_json, schema_json, validate_node_result,
 )
@@ -63,7 +63,9 @@ async def _direction_review_files(worktree: Path, project: str, params: Integrat
     if gate._digest(snapshot) != params.digest:
         raise ValueError("Integration spec digest no longer matches the review digest")
     files = {f"spec/{name}": data for name, data in snapshot}
-    for path in _pinned_intent_paths(params.pins):
+    for path, blob in _pinned_intent_paths(params.pins).items():
+        if path == "brief.md" and not blob:  # intake is optional
+            continue
         data = await _git_blob(worktree, params.commit, f"{project}/{path}")
         if data is None:
             raise ValueError(f"{path}: pinned intent file is missing")
@@ -338,11 +340,17 @@ async def run_integrated_review(
 
     contracts = {}
     answers = {}
+    removed = []
     if full_review:
+        for path in (result_path, result_path.with_suffix(".direction-core.json"), r_dir / "launches.jsonl",
+                     r_dir / "prompts" / f"{node}_r{params.cycle}.md"):
+            if path.resolve() != path:
+                raise ValueError("Integrated review State must not traverse symlinks")
         review_files = await _direction_review_files(worktree, project, params)
         features = _review_features(review_files)
         if params.directions:
             answers = await _review_answers(worktree, params, review_files)
+            removed = [row["id"] for row in obsolete_directions(params.directions, review_files)]
         if params.contract_references:
             contract_dir = r_dir / f"integrated-review-{params.cycle}" / "contracts"
             if contract_dir.resolve().is_relative_to(worktree.resolve()):
@@ -585,7 +593,8 @@ After writing `{result_path}`, stop immediately and reply "Done.".
             raise ValueError("Missing or failed preservation evidence cannot pass integration review")
         if any(row["feature"] and row["feature"] not in _slice_reach(plan) for row in result["findings"]):
             raise ValueError("Integrated review widened the slice findings")
-    return {**result, "pins": params.pins, **({"slice": slice_context["pins"]} if slice_context else {})}
+    return {**result, "pins": params.pins, **({"slice": slice_context["pins"]} if slice_context else {}),
+            **({"removed_directions": removed} if removed else {})}
 
 
 async def _assert_review_snapshot(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> None:

@@ -19,6 +19,7 @@ from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
 from productforge.models import MigrateLayoutInput, SpecFeatureState
 from productforge.spec_feature_graph import (
+    CommitV2RecordsInput,
     EnsureFeatureWorktreeInput,
     IntegratedReviewActivityInput,
     OutlineActivityInput,
@@ -34,6 +35,22 @@ from productforge.spec_v2_activities import (
     run_outline,
     write_spec_questions_activity,
 )
+
+
+@pytest.mark.asyncio
+async def test_managed_record_commit_retry_cannot_adopt_a_later_head(tmp_path):
+    repo = _init_v2_specs_repo(tmp_path / "specs")
+    parent = await head_commit(repo)
+    record = repo / "demo/cycles/C-1.md"
+    record.parent.mkdir()
+    record.write_text("cycle test fixture\n", encoding="utf-8")
+    params = CommitV2RecordsInput(str(repo), "demo", "cycle-records", 1, expected_parent=parent)
+    committed = await v2act.commit_v2_records_activity(params)
+    assert committed["commit"] != parent
+    assert await v2act.commit_v2_records_activity(params) == committed
+    _git(repo, "commit", "--allow-empty", "-m", "Intervening commit")
+    with pytest.raises(ValueError, match="Integration HEAD moved"):
+        await v2act.commit_v2_records_activity(params)
 
 
 def _git(cwd: Path, *args: str) -> str:

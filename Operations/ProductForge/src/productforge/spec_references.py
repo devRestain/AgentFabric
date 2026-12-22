@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import stat
 import subprocess
+from tempfile import NamedTemporaryFile
 from typing import NotRequired, TypedDict
 
 from productforge import source_pin
@@ -18,6 +20,7 @@ CONFIG_PATH = "Operations/ProductForge/config/spec-references.json"
 SOURCE_REF = "refs/heads/main"
 MAX_ITEM_BYTES = 128 * 1024
 MAX_TOTAL_BYTES = 512 * 1024
+_MAX_SOURCE_BYTES = 4 * 1024 * 1024  # bound Git reads before parsing/extracting an excerpt
 
 
 class ContractReference(TypedDict):
@@ -77,7 +80,7 @@ def _git(repository: Path, *args: str) -> bytes:
         raise ValueError(f"Contract references: git {args[0]} failed: {error}") from error
 
 
-def _blob(repository: Path, commit: str, path: str, *, limit: int | None = None) -> bytes | None:
+def _blob(repository: Path, commit: str, path: str, *, limit: int = _MAX_SOURCE_BYTES) -> bytes | None:
     entry = _git(repository, "ls-tree", "-z", "--full-tree", commit, "--", path)
     if not entry:
         return None
@@ -85,7 +88,7 @@ def _blob(repository: Path, commit: str, path: str, *, limit: int | None = None)
     mode, kind, oid = info.decode("ascii").split()
     if name != path.encode() or kind != "blob" or mode not in source_pin.REGULAR_FILE_MODES:
         raise ValueError(f"{path}: expected a regular blob at {commit}")
-    if limit is not None and int(_git(repository, "cat-file", "-s", oid)) > limit:
+    if int(_git(repository, "cat-file", "-s", oid)) > limit:
         raise ValueError(f"{path}: reference exceeds {limit} bytes")
     return _git(repository, "cat-file", "blob", oid)
 
@@ -114,7 +117,7 @@ def _reference_files(repository: Path, references: ContractReferences) -> dict[s
         ref_id, path = item["id"], item["path"]
         try:
             excerpt = "pointer" in item
-            data = _blob(repository, references["commit"], path, limit=None if excerpt else MAX_ITEM_BYTES)
+            data = _blob(repository, references["commit"], path, limit=_MAX_SOURCE_BYTES if excerpt else MAX_ITEM_BYTES)
             if data is None:
                 raise ValueError(f"missing pinned path {path!r}")
             text = data.decode("utf-8")
@@ -146,6 +149,26 @@ def pin_contract_references(repository: Path, project: str) -> ContractReference
     return references
 
 
+def _publish_reference(path: Path, data: bytes) -> None:
+    if not path.exists():
+        # A crash may leave a pending file, but never in the validated evidence directory.
+        with NamedTemporaryFile(prefix=".contract-pending-", dir=path.parent.parent) as pending:
+            pending.write(data)
+            pending.flush()
+            os.fchmod(pending.fileno(), 0o444)
+            os.fsync(pending.fileno())
+            try:
+                os.link(pending.name, path)
+            except FileExistsError:
+                pass  # A concurrent retry may have published the same evidence.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as published:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o222
+                or info.st_size != len(data) or published.read(len(data) + 1) != data):
+            raise ValueError(f"Changed contract reference evidence: {path.name}")
+
+
 def stage_contract_references(repository: Path, references: ContractReferences, destination: Path) -> dict[str, Path]:
     """Stage exactly the admitted (or assigned subset of) references, retaining identical files on retry."""
     if (not isinstance(references, dict) or set(references) != {"commit", "items"}
@@ -175,14 +198,7 @@ def stage_contract_references(repository: Path, references: ContractReferences, 
             if path.name not in names or not stat.S_ISREG(mode) or mode & 0o222:
                 raise ValueError(f"Unexpected contract reference evidence: {path.name}")
         for name, data in files.values():
-            path = destination / name
-            if path.exists():
-                if path.stat().st_size != len(data) or path.read_bytes() != data:
-                    raise ValueError(f"Changed contract reference evidence: {name}")
-            else:
-                with path.open("xb") as target:
-                    target.write(data)
-                    path.chmod(0o444)
+            _publish_reference(destination / name, data)
     except (OSError, RuntimeError) as error:
         raise ValueError(f"Could not stage contract references: {error}") from error
     return {ref_id: destination / name for ref_id, (name, _) in files.items()}

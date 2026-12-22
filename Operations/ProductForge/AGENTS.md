@@ -18,6 +18,7 @@ Put each rule in its owner below; link to it instead of restating it.
 | `src/productforge/` | Executable behavior; `admission.py` owns Work admission, `spec_admission.py` the SPEC draft checks, `work.py` the Director CLI, `work_workflow.py` the `operationkit.graphrun` consumer and effect adapter, and `work_records.py` Core record persistence. |
 | `src/productforge/work_method.py`, `work_methods.py` | Method interface and closed dispatch table, respectively. |
 | `src/productforge/build_method.py`, `spec_outline_method.py`, `spec_cycle_method.py` | Method-specific graph instantiation, dispatch handlers, evaluation and post-step. |
+| `src/productforge/spec_manager.py`, `integration_plan.py`, `integrated_review.py` | Cycle allocation invocation, plan and direction invariants, and independent integrated review, respectively. |
 | `AGENTS.md` | Definitions, document ownership and development invariants. |
 | `README.md` | Korean human orientation and links. |
 | `PROJECT_STATE.md` | Goals, acceptance, evidence, decisions and handoff. |
@@ -38,7 +39,8 @@ Put each rule in its owner below; link to it instead of restating it.
 | `config/harness/` | Harness-specific launch configuration and role adapters used by the executor registry. |
 | `config/runtime-binding.json` | Temporal endpoint, namespace, task queue, engine and runtime version pins. |
 | `config/core-adoption.json` | Adopted Core profile roles, version ranges and listeners. |
-| `config/registry.json` | Teams: Manager, candidates, evaluator, caps, method and continuation. |
+| `config/registry.json` | Teams: fixed and per-method Managers, candidates, evaluators, caps, methods and continuation. |
+| `config/spec-references.json` | Project-to-contract selectors for admission; `src/productforge/spec_references.py` owns pinning and staging. |
 | `config/slice.json` | Slice feature cap, independent of the Team digest. |
 | `src/productforge/slice_plan.py` | Pinned SlicePlan grammar, selection and cap accounting. |
 | `config/model-guide.md` | Model traits and executor fit. |

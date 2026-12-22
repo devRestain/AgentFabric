@@ -25,6 +25,7 @@ from productforge.spec_references import ContractReferences
 
 
 SPEC_CYCLE_COMPOSE_ACTIVITY = "v2_compose_spec_cycle"
+SPEC_REFERENCE_TREE_ACTIVITY = "v2_feature_reference_tree"
 
 
 # --- Revision 2 Activity input models (pure dataclasses, Temporal-workflow-safe) ---
@@ -133,12 +134,7 @@ class CommitV2RecordsInput:
     project: str
     label: str
     round: int
-
-
-class SpecCycleMethodInputs(TypedDict):
-    """Integration addition to existing admitted Cycle method inputs (absent when unconfigured)."""
-
-    contract_references: NotRequired[ContractReferences]
+    expected_parent: str = field(default="", metadata={"omit_empty": True})
 
 
 class ComposeFeatureSummary(TypedDict):
@@ -286,6 +282,7 @@ class IntegratedReviewOutput(TypedDict):
     slice: NotRequired[dict[str, Any]]
     directions: NotRequired[list[ReviewDirection]]
     previous: NotRequired[list[Previous]]
+    removed_directions: NotRequired[list[str]]
     stop_reason: NotRequired[Literal["invalid_directions"]]
 
 

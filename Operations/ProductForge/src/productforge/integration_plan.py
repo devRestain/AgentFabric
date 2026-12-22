@@ -176,7 +176,7 @@ def obsolete_directions(directions: Mapping[str, OpenDirection], paths: Iterable
 
 def is_bootstrap(latest_record: Mapping | None) -> bool:
     """Tell Admission/prepare whether the latest integrated C permits a free review-only segment."""
-    return bool(latest_record and latest_record["integrated"]["verdict"] != "skipped"
+    return bool(latest_record and latest_record["integrated"]["verdict"] == "fail"
                 and "directions" not in latest_record["integrated"]
                 and latest_record.get("stop_reason") != "invalid_directions"
                 and not latest_record["inputs"].get("bootstrap"))

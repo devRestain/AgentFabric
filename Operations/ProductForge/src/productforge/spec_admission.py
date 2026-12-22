@@ -143,7 +143,8 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
 
 
 def unfiltered_full_cycle(inputs: dict) -> bool:
-    return inputs["mode"] == "full" and "features" not in inputs and not inputs.get("scope") and "slice" not in inputs
+    return (inputs.get("mode") == "full" and "features" not in inputs
+            and not inputs.get("scope") and "scope_ref" not in inputs)
 
 
 class _ProjectTree:

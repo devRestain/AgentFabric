@@ -296,14 +296,6 @@ class CycleHarness:
         self.manager.append(params)
         return self.allocations[params.cycle]
 
-    def enable_managed(self):
-        # I1 owns production executor resolution and registration; model its admitted seam.
-        self.definition = {**self.definition, "method_manager_executor_id": "manager-fixture",
-                           "method_manager_role": "spec_manager",
-                           "executor_refs": {**self.definition["executor_refs"], "manager-fixture": "pi:fixture:high"},
-                           "role_bindings": {**self.definition["role_bindings"], "spec_manager": ["pi:fixture:high"]},
-                           "continuation": {**self.definition["continuation"], "max_repeated_gaps": 3}}
-
     def worker(self) -> Worker:
         return Worker(self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
                       activities=[*PARENT_ACTIVITIES, *self.work_activities(), self.notice, self.review, self.child.run, self.compose],
@@ -429,14 +421,14 @@ def test_managed_directive_status_retains_prior_completion_and_uses_only_merged_
                      "directives": {"D1": "not_needed", "D2": "applied", "D3": "applied"}}
 
 
-def test_managed_review_cannot_close_deferred_directions_and_invalid_directions_still_have_a_record():
+def test_managed_review_closes_deferred_resolved_directions_and_keeps_invalid_results_open():
     old = {"id": "I-1-1", "status": "partial", "note": "기존 기록"}
     plan = {"rework": {"directions": {old["id"]: old}}, "obsolete_directions": [],
             "allocation": {"deferred": [{"item": old["id"], "reason": "다음 사이클"}]}}
     integrated = {"verdict": "pass"}
     review = {"directions": [], "previous": [{**old, "status": "resolved"}]}
-    assert _review_progress(plan, review, integrated, [], 2) == ({old["id"]}, False, False)
-    assert integrated == {"verdict": "fail", "directions": [], "previous": [old]}
+    assert _review_progress(plan, review, integrated, [], 2) == (set(), False, False)
+    assert integrated == {"verdict": "pass", "directions": [], "previous": review["previous"]}
     invalid = {"stop_reason": "invalid_directions"}
     assert _review_progress(plan, invalid, integrated, [], 2) == ({old["id"]}, False, True)
     assert integrated["directions"] == [] and integrated["previous"] == [old]
@@ -472,11 +464,11 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
                "text": "값이 일치하지 않습니다."}
     harness.integrated_findings_by_cycle = {1: [finding], 2: [finding]}
     harness.review_extensions = {2: {"directions": [managed_direction()]},
-                                 3: {"directions": [], "previous": [{"id": "I-2-1", "status": "resolved", "note": "재검토"}]}}
+                                 3: {"directions": [], "previous": [{"id": "I-2-1",
+                                       "status": "resolved" if producer_passes else "unresolved", "note": "재검토"}]}}
     async with harness.worker():
         await harness.cycle(1)
         direction(repo, "D-3", "adjust", "queued")
-        harness.enable_managed()
         harness.allocations[3] = {"plan": {
             "assignments": [{"feature": fid, "goal": "규칙을 맞춥니다.", "directions": ["I-2-1"],
                              "adjustments": ["D-3/D1"] if fid == "auth" else []} for fid in ["search", "auth"]],
@@ -493,9 +485,9 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
     assert only.feature == "search" and only.review_only and not only.run_detail and only.carried_findings == [finding]
     [compose] = harness.manager
     assert compose.cycle == 3 and compose.remaining_segments == 1
-    assert compose.role_bindings == {"spec_manager": ["pi:fixture:high"]}
+    assert compose.role_bindings == {"spec_manager": harness.definition["role_bindings"]["spec_manager"]}
     assert compose.relation_groups == [["auth", "search"]]
-    assert any(set(row) == {"manager-fixture"} for row in harness.usage_requests)
+    assert any(set(row) == {harness.definition["method_manager_executor_id"]} for row in harness.usage_requests)
     producer, consumer = [child for child in harness.child.inputs if child.cycle == 3]
     assert (producer.feature, consumer.feature) == ("auth", "search")
     assert producer.directives == ["D-3/D1"] and not consumer.directives and not consumer.adjustments
@@ -525,7 +517,6 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
 async def test_integrated_direction_writes_q_and_stops_without_manager(temporal_env, tmp_path):
     repo = project(tmp_path, ["search", "auth"], layered=True)
     harness = CycleHarness(temporal_env, repo, "managed-owner-question")
-    harness.enable_managed()
     harness.integrated_findings = [{"severity": "medium", "level": "detail", "feature": "search",
                                    "requirement": "REQ-100", "text": "어느 값인가요?"}]
     harness.review_extensions[1] = {"directions": [managed_direction(question="어느 값으로 할까요?")]}

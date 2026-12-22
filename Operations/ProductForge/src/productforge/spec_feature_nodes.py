@@ -670,6 +670,14 @@ class ReferenceWorkspaceError(ValueError):
     """The planned evidence cannot be shown intact within the feature's bounds."""
 
 
+def _check_task_state(ws: NodeWorkspace, state: SpecFeatureState) -> None:
+    if state.get("goal") or state.get("review_only"):
+        for path in (ws.root, ws.work_dir, ws.result_path, ws.root / "ctx/references", ws.root / "ctx/task.json",
+                     review_pin_path(ws), review_pin_path(ws).with_suffix(".tmp")):
+            if path.resolve() != path:
+                raise ReferenceWorkspaceError("Feature task State must not traverse symlinks")
+
+
 async def _stage_task_references(ws: NodeWorkspace, ctx: FeatureContext, state: SpecFeatureState) -> None:
     if not (state.get("goal") or state.get("review_only")):
         return
@@ -693,7 +701,9 @@ async def _stage_task_references(ws: NodeWorkspace, ctx: FeatureContext, state: 
     total = 0
     for ref in spec_pins:
         path, commit = ref["path"], ref["commit"]
-        if (source_pin.clean_relpath(path) != path or not path.startswith("spec/") or ".git" in path.split("/")
+        if (source_pin.clean_relpath(path) != path or ".git" in path.lower().split("/")
+                or not (path.startswith("spec/") or (commit == state["base_commit"] and (
+                    path == "brief.md" or re.fullmatch(r"(?:directions/D|decisions/ADR|questions/Q)-[1-9][0-9]*\.md", path))))
                 or not _FULL_SHA_RE.fullmatch(commit)):
             raise ReferenceWorkspaceError(f"Invalid pinned spec reference: {path}")
         rel = f"{ctx.project}/{path}"
@@ -740,6 +750,7 @@ async def prepare_workspace(
     hc: HcClient,
 ) -> list[str]:
     """Build (or keep) the node workspace and return the evidence files it holds."""
+    _check_task_state(ws, state)
     source = dict(state.get("source") or {})
     expected = frozenset(state.get("evidence") or [])
     if await _needs_rebuild(ws, hc):
@@ -1010,7 +1021,7 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
         "Read `ctx/task.json`; only the listed work is assigned. `ctx/references/` and `ctx/task.json` are read-only. "
         "Use the direction rule first, then the verified predecessor text, then base text, and the goal last. "
         "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
-        "of restating its contract; never link to a workspace copy. The staged spec paths are under `ctx/references/spec/`, "
+        "of restating its contract; never link to a workspace copy. Pinned project paths are under `ctx/references/`, "
         "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths."
         f"{judgement}\n"
     )
@@ -1961,8 +1972,9 @@ async def run_feature_review(
     executor_ref = _admitted_executor(state, role)
     if executor_ref is None:
         executor_ref = pf_executors.select(pf_executors.load_registry().roles[role]).ref
-    await bind_review_pin(ws, pin, harness=executor_ref.split(":", 1)[0], hc=hc_client, root=root)
     try:
+        _check_task_state(ws, state)
+        await bind_review_pin(ws, pin, harness=executor_ref.split(":", 1)[0], hc=hc_client, root=root)
         evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
     except ReferenceWorkspaceError as exc:
         return _reference_failure(state, exc)

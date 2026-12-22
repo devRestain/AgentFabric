@@ -42,7 +42,8 @@ def test_worker_registers_workflows_activities_and_one_langgraph_plugin(monkeypa
     monkeypatch.setattr(worker, "LangGraphPlugin", plugin_factory)
     worker.create_worker(object(), task_queue="q", spec_feature_graph=graph)
     assert plugins == registered["plugins"] == [{"graphs": {worker.SPEC_FEATURE_GRAPH_NAME: graph}}]
-    assert worker.migrate_outline_layout_activity in registered["activities"]
+    assert {worker.migrate_outline_layout_activity, worker.compose_spec_cycle_activity,
+            worker.feature_reference_tree_activity} <= set(registered["activities"])
     assert set(registered["workflows"]) == {worker.WorkRunWorkflow, worker.SpecFeatureWorkflow}
     assert {worker.observe_usage, worker.compose_graph, worker.evaluate, worker.execute_work_node,
             worker.write_work_state, worker.load_work_admission} <= set(registered["activities"])

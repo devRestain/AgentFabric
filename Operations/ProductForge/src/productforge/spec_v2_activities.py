@@ -35,6 +35,7 @@ from productforge.integrated_review import run_integrated_review
 from productforge.models import MigrateLayoutInput
 from productforge.schemas import _validate_writer_files, schema_json, validate_node_result
 from productforge.spec_feature_graph import (
+    SPEC_REFERENCE_TREE_ACTIVITY,
     CommitV2RecordsInput,
     CommitV2SpecInput,
     EnsureFeatureWorktreeInput,
@@ -2207,7 +2208,30 @@ async def render_status_activity(params: RenderStatusInput) -> dict[str, Any]:
 
 @activity.defn(name="v2_commit_records")
 async def commit_v2_records_activity(params: CommitV2RecordsInput) -> dict[str, Any]:
-    """Commit record files outside `<project>/spec/`."""
+    """Commit record files outside `<project>/spec/`, or adopt the exact committed Cycle on retry."""
+    if params.expected_parent:
+        wt = Path(params.worktree)
+        project = validate_project_id(params.project)
+        parent = params.expected_parent
+        if (params.label != "cycle-records" or not re.fullmatch(r"[0-9a-f]{40}", parent)
+                or type(params.round) is not int or params.round < 1):
+            _fail_fast(ValueError("Invalid managed Cycle record commit pin"))
+        record = f"{project}/cycles/C-{params.round}.md"
+        head = await head_commit(wt)
+        if head != parent:
+            code, history, _ = await _run_git(wt, "--no-replace-objects", "log", "-1", "--format=%P%n%s", head, "--")
+            expected = f"{parent}\nspec({project}): cycle-records {params.round}"
+            diff, paths, _ = await _run_git(wt, "--no-replace-objects", "diff", "--name-only", "-z", parent, head, "--")
+            changed = sorted(part.decode("utf-8") for part in paths.split(b"\0") if part)
+            if code or diff or _decode(history) != expected or record not in changed or not all(
+                _is_allowed_record_path(project, path) for path in changed
+            ):
+                _fail_fast(ValueError("Integration HEAD moved before committing the managed Cycle records"))
+            await _require_clean(wt)
+            return {"committed": True, "commit": head, "files": changed}
+        entry = wt / record
+        if entry.resolve() != entry or not entry.is_file():
+            _fail_fast(ValueError("Managed Cycle record is missing or not a regular file"))
     return await commit_v2_record_changes(
         params.worktree,
         params.project,
@@ -2426,7 +2450,7 @@ async def _reference_inventory(wt: Path, commit: str, paths: list[str], *, prefi
         return {}
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Reference inventory requires an exact commit")
-    code, raw, err = await _run_git(wt, "ls-tree", "-rlz", commit, "--", *(f":(literal){p}" for p in paths))
+    code, raw, err = await _run_git(wt, "--no-replace-objects", "ls-tree", "-rlz", commit, "--", *(f":(literal){p}" for p in paths))
     if code:
         raise ValueError(f"Reference inventory at {commit[:12]}: {_decode(err)}")
     found = {}
@@ -2439,7 +2463,7 @@ async def _reference_inventory(wt: Path, commit: str, paths: list[str], *, prefi
     return found
 
 
-@activity.defn(name="v2_feature_reference_tree")
+@activity.defn(name=SPEC_REFERENCE_TREE_ACTIVITY)
 async def feature_reference_tree_activity(params: dict) -> dict:
     """Resolve a passed child's feature tree or the admitted AgentFabric contract files."""
     if "contracts" in params:
@@ -2794,7 +2818,11 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             )
             carried_findings = [item for item in integration_plan.carry_deferred_own_items(cycles, carried_findings)
                                 if not item.get("feature") or item["feature"] in all_features]
-            inventory = await _reference_inventory(wt, base_commit, [f"{project}/spec"], prefix=f"{project}/")
+            intent_paths = ["brief.md", *(f"directions/{did}.md" for did in pins["directions"]),
+                            *(f"decisions/{aid}.md" for aid in pins["decisions"]),
+                            *(f"questions/{qid}.md" for qid in sorted(answered_questions))]
+            inventory = await _reference_inventory(wt, base_commit, [f"{project}/{path}" for path in ["spec", *intent_paths]],
+                                                   prefix=f"{project}/")
             obsolete = integration_plan.obsolete_directions(rework["directions"], inventory)
             for row in obsolete:
                 rework["directions"].pop(row["id"])

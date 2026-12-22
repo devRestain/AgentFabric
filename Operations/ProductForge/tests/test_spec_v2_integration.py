@@ -255,6 +255,9 @@ async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, cap
     for name in ("config", "souls", "worker-skills"):
         shutil.copytree(pf_config.operation_root() / name, tmp_path / "Operations/ProductForge" / name)
     copy_core(tmp_path)
+    git(tmp_path, "init", "-b", "main")
+    git(tmp_path, "-c", "user.name=Test Author", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "--allow-empty", "-m", "AgentFabric pin without contract references")
     (tmp_path / "Vaults").mkdir()
     checkout = tmp_path / "Tmp/worktrees/Vaults/Specs/demo"
     checkout.parent.mkdir(parents=True)

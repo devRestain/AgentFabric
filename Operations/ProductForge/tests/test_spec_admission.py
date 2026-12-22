@@ -23,7 +23,7 @@ from productforge import admission, branch_locks, config, gate, spec_references,
 from productforge import work_activities as actions
 from productforge.hc_client import make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
-from productforge.spec_feature_graph import IntegratedReviewActivityInput
+from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, IntegratedReviewActivityInput
 from productforge.spec_v2_activities import commit_v2_records_activity, commit_v2_spec_activity, render_status_activity
 from productforge.work import _Work
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
@@ -593,6 +593,8 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     # The shared test namespace needs distinct child IDs across both cases.
     work_id, admitted = _admit(e, _draft(e, "spec_cycle"), work_id=f"pf.{PROJECT}.b{2 + needs_continuation}")
     definition = admitted["receipt"]["resolution"]["definition"]
+    cycle_bindings = {role: refs for role, refs in definition["role_bindings"].items()
+                      if role != definition["method_manager_role"]}
     (e.root / "Operations/ProductForge/config/role-bindings.json").unlink()
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
     monkeypatch.setattr(spec_v2_activities, "repo_root", lambda: e.root)
@@ -611,7 +613,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     async def review(params: IntegratedReviewActivityInput) -> dict:
         evaluator_calls.append(params)
         assert params.executor_ref == definition["executor_refs"][definition["evaluator_executor_id"]]
-        assert params.role_bindings == definition["role_bindings"]
+        assert params.role_bindings == cycle_bindings
         assert params.digest == gate.spec_digest(e.spec_checkout / PROJECT)
         assert params.commit == git(e.spec_checkout, "rev-parse", "HEAD")
         findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "medium",
@@ -619,7 +621,13 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         return {"digest": params.digest, "verdict": "fail" if findings else "pass", "pins": params.pins,
                 "findings": findings, "summary": "검토 완료"}
 
-    registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, child.run,
+    @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)
+    async def compose(params: ComposeSpecCycleInput) -> dict:
+        assert params.cycle == 2 and list(params.rework["own_items"]) == ["f1"]
+        return {"plan": {"assignments": [{"feature": "f1", "goal": "검증 기준 보완", "directions": [], "adjustments": []}],
+                         "deferred": [], "summary": "기능 기준을 보완합니다."}, "errors": []}
+
+    registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, compose, child.run,
                   actions.load_work_admission, actions.work_integration_head, actions.work_branch_lock,
                   actions.write_work_state, actions.write_work_usage]
     request = _Work(work_id, 1)
@@ -631,7 +639,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         assert result["outcome"] == "complete" and result["segments"] == (2 if needs_continuation else 1)
         await request.collect(temporal_env.client)
     assert len(evaluator_calls) == result["segments"]
-    assert child.inputs and all(params.role_bindings == definition["role_bindings"] for params in child.inputs)
+    assert child.inputs and all(params.role_bindings == cycle_bindings for params in child.inputs)
     assessment = json.loads((request.directory.parent / result["assessment_ref"]).read_text())
     assert {row["outcome"] for row in assessment["criterion_outcomes"]} == {"satisfied"}
     assert {row["criterion_id"] for row in assessment["criterion_outcomes"]} == set(_CYCLE_IDS)

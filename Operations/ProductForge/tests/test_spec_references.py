@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,28 @@ def test_pin_rejects_invalid_or_oversize_items(repository, text, pointer, messag
     config(repository, [item])
     with pytest.raises(ValueError, match=message):
         pin_contract_references(repository, "demo")
+
+
+def test_interrupted_publish_leaves_no_partial_reference(repository, tmp_path, monkeypatch):
+    put(repository, "rules.md", "# Rules\n")
+    config(repository, [{"id": "rules", "path": "rules.md"}])
+    pin = pin_contract_references(repository, "demo")
+    dest = tmp_path / "evidence"
+    # Model a temp file left by a killed process and an interruption just before link.
+    put(tmp_path, ".contract-pending-crashed", "partial")
+
+    def interrupt(source, target):
+        assert Path(source).read_bytes() == b"# Rules\n"
+        assert Path(source).stat().st_mode & 0o777 == 0o444
+        assert not Path(target).exists()
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "link", interrupt)
+        with pytest.raises(ValueError, match="interrupted"):
+            stage_contract_references(repository, pin, dest)
+    assert not list(dest.iterdir())
+    assert stage_contract_references(repository, pin, dest)["rules"].read_bytes() == b"# Rules\n"
 
 
 def test_item_and_total_inclusive_limits(repository):
