@@ -23,7 +23,10 @@ FACT_FIELDS = frozenset({
     "cycle", "features_total", "features_run", "features_passed", "features_exhausted",
     "merged", "review", "review_budget", "decision", "stop_reason", "failures", "feature",
 })
-ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {"bar", "summary", "elapsed", "stop_reason_label", "link"}
+ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {
+    "bar", "summary", "elapsed", "stop_reason_label", "link", "open_directions", "remaining_cycles", "goals",
+    "deferrals", "compose_errors", "obsolete_directions",
+}
 THREAD_FIELDS = frozenset({"project", "cycle", "feature"})
 OPTIONAL_LABELS = frozenset({"stop_reason"})
 # A template line with this prefix is dropped when one of its values is absent or invalid.
@@ -152,10 +155,52 @@ def _elapsed(forms: dict[str, str], facts: dict[str, Any]) -> str:
     return Template(forms["hours"]).substitute(hours=minutes // 60, minutes=minutes % 60)
 
 
+def _short(value: str, limit: int) -> str:
+    text = " ".join("".join(ch for ch in part if ch.isprintable()) for part in value.split()).strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _plan_lines(rows: object, key: str, text: str) -> str:
+    if not isinstance(rows, list):
+        return ""
+    return "\n- ".join(f"{_short(row[key], 64)}: {_short(row[text], 80)}" for row in rows
+                     if isinstance(row, dict) and all(isinstance(row.get(name), str) for name in (key, text)))
+
+
+def _cycle_details(notice: NotifyInput) -> dict[str, str | int]:
+    if notice.phase != "end" or notice.node not in {"cycle_done", "compose"} or not notice.detail:
+        return {}
+    try:
+        detail = json.loads(notice.detail)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(detail, dict):
+        return {}
+    if notice.node == "compose":
+        errors = detail.get("errors")
+        if isinstance(errors, list):
+            if lines := "\n".join(f"- {_short(error, 180)}" for error in errors if isinstance(error, str)):
+                return {"compose_errors": lines}
+        return {}
+    values: dict[str, str | int] = {
+        key: detail[key] for key in ("open_directions", "remaining_cycles")
+        if type(detail.get(key)) is int and detail[key] >= 0
+    }
+    if isinstance(plan := detail.get("plan"), dict):
+        for key, rows, item, text in (("goals", "assignments", "feature", "goal"),
+                                      ("deferrals", "deferred", "item", "reason")):
+            if lines := _plan_lines(plan.get(rows), item, text):
+                values[key] = lines
+    if isinstance(obsolete := detail.get("obsolete_directions"), list):
+        if labels := ", ".join(_short(item, 64) for item in obsolete if isinstance(item, str)):
+            values["obsolete_directions"] = labels
+    return values
+
+
 def render(notice: NotifyInput) -> str:
     """Render known event facts; malformed configuration or missing facts use default.
 
-    Detail stays in the outbox; only the explicit summary is displayed at end.
+    Detail stays in the outbox except for the allowlisted Cycle allocation facts.
     Facts cannot override basic fields or add
     arbitrary placeholders. A line marked optional is left out when its facts are
     unavailable. Links follow the text; a first link the template places itself is
@@ -188,7 +233,7 @@ def render(notice: NotifyInput) -> str:
         summary = " ".join(notice.summary.split()) if notice.phase == "end" else ""
         if len(summary) > 200:
             summary = summary[:199] + "…"
-        values = {**facts, **basic, "summary": summary}
+        values = {**facts, **basic, "summary": summary, **_cycle_details(notice)}
         stop_label = data["labels"].get("stop_reason", {}).get(str(facts.get("stop_reason")))
         if stop_label:
             values["stop_reason_label"] = stop_label

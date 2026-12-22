@@ -87,7 +87,7 @@ def team_role_names(executors: ex.Registry, team: dict) -> tuple[str, ...]:
     candidates = team["candidate_roles"]
     return (team["manager_role"], team["evaluator_role"], *candidates, *_internal_roles(executors, candidates),
             *(method[key] for method in team.get("methods", [])
-              for key in ("evaluator_role", "fallback_evaluator_role") if key in method))
+              for key in ("manager_role", "evaluator_role", "fallback_evaluator_role") if key in method))
 
 
 def scope_bindings(bindings: models.Bindings, roles: Collection[str]) -> models.Bindings:
@@ -99,7 +99,10 @@ def scope_bindings(bindings: models.Bindings, roles: Collection[str]) -> models.
 def _method_id(method: Any, where: str) -> str:
     fields = "method_id method_version"
     if where == "teams.spec.methods" and isinstance(method, dict):
-        fields += " evaluator_role" if method.get("method_id") == "spec_outline" else " fallback_evaluator_role"
+        if method.get("method_id") == "spec_outline":
+            fields += " evaluator_role"
+        elif method.get("method_id") == "spec_cycle":
+            fields += " manager_role fallback_evaluator_role"
     method = _object(method, where, fields)
     if (not isinstance(method["method_id"], str) or type(method["method_version"]) is not int
             or method["method_version"] != 1):
@@ -127,6 +130,7 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
            for role in ((evaluator,) if fixed else (manager, evaluator))):
         raise RegistryError(f"{where}: interactive manager and evaluator roles require exactly one executor")
     evaluators = [evaluator]
+    managers = [manager]
 
     cap = team["max_parallel_branches"]
     if type(cap) is not int or not 1 <= cap <= 4:
@@ -142,7 +146,13 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
         if (outline_evaluator != "spec_outline_check"
                 or executors.deterministic_roles.get(outline_evaluator) != "productforge:outline-check:v1"):
             raise RegistryError(f"{where}.methods: spec_outline requires deterministic spec_outline_check v1")
-        fallback = next(method["fallback_evaluator_role"] for method in methods if method["method_id"] == "spec_cycle")
+        cycle = next(method for method in methods if method["method_id"] == "spec_cycle")
+        method_manager = cycle["manager_role"]
+        if (not isinstance(method_manager, str) or method_manager not in executors.roles
+                or len(_role_refs(executors, method_manager)) != 1):
+            raise RegistryError(f"{where}.methods: spec_cycle manager_role requires one interactive executor")
+        managers.append(method_manager)
+        fallback = cycle["fallback_evaluator_role"]
         if fallback != "spec_readiness_gate" or executors.deterministic_roles.get(fallback) != "productforge:readiness-gate:v1":
             raise RegistryError(f"{where}.methods: spec_cycle requires deterministic spec_readiness_gate v1")
         evaluators.extend((outline_evaluator, fallback))
@@ -155,7 +165,7 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
         for role in candidates:
             if role not in _BUILD_HANDLERS:
                 raise RegistryError(f"{where}.candidate_roles: no build v1 handler for {role!r}")
-    graph_roles = (manager, *candidates, *_internal_roles(executors, candidates))
+    graph_roles = (*managers, *candidates, *_internal_roles(executors, candidates))
     _executor_refs(executors, (*evaluators, *graph_roles))
     overlap = {executor_id(ref) for role in evaluators for ref in _role_refs(executors, role)} & {
         executor_id(ref) for role in graph_roles for ref in _role_refs(executors, role)
@@ -292,6 +302,14 @@ def profile_pins(registry: Registry, role_id: str, handler: str, capability: Cap
     }
 
 
+def continuation_limits(team: dict, method_id: str) -> dict[str, int]:
+    limits = dict(team["continuation"])
+    if method_id == "spec_outline":
+        # Outline keeps its deterministic repetition stop; the Team cap is for Cycles.
+        limits["max_repeated_gaps"] = 1
+    return limits
+
+
 def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id: str | None = None,
                  registry: Registry | None = None) -> dict[str, Any]:
     """Pin candidate profiles, launch bindings and policy for the selected Team method."""
@@ -323,7 +341,7 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
         "max_parallel_branches": team["max_parallel_branches"],
         "registry_version": reg.version,
         "method": {key: method[key] for key in ("method_id", "method_version")},
-        "continuation": dict(team["continuation"]),
+        "continuation": continuation_limits(team, method["method_id"]),
         "evaluator_role": evaluator,
         "evaluator_role_digest": _role_digest(reg, evaluator),
     }
@@ -341,6 +359,11 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
         definition.update(fallback_evaluator_role=fallback, fallback_evaluator_role_digest=_role_digest(reg, fallback),
                           fallback_evaluator_executor_id=executor_id(_role_refs(reg.executors, fallback)[0]))
         roles = (*roles, fallback)
+    if method_manager := method.get("manager_role"):
+        definition.update(method_manager_role=method_manager,
+                          method_manager_role_digest=_role_digest(reg, method_manager),
+                          method_manager_executor_id=executor_id(_role_refs(reg.executors, method_manager)[0]))
+        roles = (*roles, method_manager)
     definition["executor_refs"] = _executor_refs(reg.executors, roles)
     definition["role_bindings"] = {role: list(models.resolve(reg.bindings, role)) for role in roles
                                    if role in reg.bindings.roles}

@@ -21,6 +21,7 @@ def test_owner_assignment_is_registered() -> None:
         "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
         "spec_issue_review": ["claude:sonnet-5.6:high"],
         "spec_macro_review": ["claude:opus-5.6:high"],
+        "spec_manager": ["pi:gpt-6.2-sol:high"],
         "build_implement": ["antigravity:hydrogen:high", "antigravity:neon:medium", "pi:gpt-6.2-sol:high",
                             "antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
         "build_manager": ["pi:gpt-6.2-sol:high"],
@@ -104,17 +105,18 @@ def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
     ("spec_feature_fixer", None, ("pf-spec-issues",)),
     ("spec_issue_review", None, ("pf-spec-review",)),
     ("spec_macro_review", None, ("pf-spec-macro-review",)),
-    ("build_implement", "implementer", ("pf-build-implement",)),
-    ("build_manager", "manager", ()),
-    ("build_integrate", "integrator", ("pf-build-implement",)),
-    ("build_review", "reviewer", ("pf-build-review",)),
-    ("build_eval", "evaluator", ()),
+    ("spec_manager", "spec-manager", ()),
+    ("build_implement", "build-implementer", ("pf-build-implement",)),
+    ("build_manager", "build-manager", ()),
+    ("build_integrate", "build-integrator", ("pf-build-implement",)),
+    ("build_review", "build-reviewer", ("pf-build-review",)),
+    ("build_eval", "build-evaluator", ()),
 ])
 def test_worker_soul_precedes_the_skill_brief_for_every_role(tmp_path: Path, role, soul, skills) -> None:
     reg = ex.load_registry()
     config = reg.roles[role]
     assert config.use == skills and "pf-worker" not in config.deny
-    assert config.souls == ("souls/worker.md",) + ((f"souls/build-{soul}.md",) if soul else ())
+    assert config.souls == ("souls/worker.md",) + ((f"souls/{soul}.md",) if soul else ())
     expected = [(reg.op_root / path).read_text(encoding="utf-8").rstrip("\n") for path in config.souls]
     for executor in config.executors:
         launch = ex.resolve(role, executor_ref=executor.ref, registry=reg, root=tmp_path)
