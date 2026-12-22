@@ -38,6 +38,24 @@ reach; check unrelated text only for structural, shared-contract or scope regres
 one preservation result per numbered obligation (`obligation`, `status`, `path`, `line`, `note`)
 with the cited staged evidence. Missing or conflicting evidence cannot support `pass`.
 
+## Full, unsliced, unscoped review only
+
+Before judging, trace each producer-to-consumer handoff and its single authority.
+Keep the inventory in your working notes, not the result. Use the prompt's `directions`
+and `previous` schema; a high or medium finding needs a direction or a concrete owner
+question. Recheck every supplied open direction, including deferrals; the narrower
+follow-up applies only when earlier directions exist. Read the pinned Outline approval
+and named owner answers before marking a direction `obsolete` because they settled or
+superseded it. If text still needs a change, issue a new direction with concrete `changes`.
+No open direction can pass.
+
+Resolve only contradictions within approved intent. Quote exact names, values, and
+empty, omitted, or null forms. Prefer one definition others link to. Do not settle a
+conflict by majority, or state what an external contract says without reading the
+supplied pinned file. Code checks shape, coverage, and citations, not whether a rule
+invents product behavior or faithfully interprets a source. When the approved evidence
+cannot settle a necessary choice, ask the owner instead of deciding it in a direction.
+
 ## Findings and verdict
 
 - Every finding must include `level` (`"detail"` if fixable inside
