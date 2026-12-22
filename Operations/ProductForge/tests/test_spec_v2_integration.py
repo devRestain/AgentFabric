@@ -19,7 +19,7 @@ from temporalio.worker import Replayer, Worker
 
 import productforge.config as pf_config
 from productforge import admission, gate, modes, source_pin, specs, work_activities
-from productforge import spec_v2_activities as activities
+from productforge import integrated_review, spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import MigrateLayoutInput, NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
@@ -75,11 +75,22 @@ class FakeProviders:
                     "summary": "통합 검토를 마쳤습니다.", "verdict": "pass", "findings": [],
                     "digest": "sha256:" + "0" * 64 if self.wrong_digest_echo and turn == 1 else kwargs["expected_digest"],
                 }
+                full_review = "## Integration Directions" in prompt
+                if full_review:
+                    result.update(directions=[], previous=[])
                 if self.integrated_outline_finding:
                     result.update(verdict="fail", findings=[{
                         "requirement": "none", "feature": "", "level": "outline", "severity": "medium",
                         "text": "공유 계약에 세션 규칙이 없습니다.",
                     }])
+                    if full_review:
+                        result["directions"] = [{
+                            "resolves": [1], "rule": "개요 승인에서 세션 규칙을 확정합니다.",
+                            "authority": {"kind": "shared", "path": "spec/contracts.md", "heading": "공유 계약"},
+                            "references": [], "changes": [{"feature": "", "requirement": "none",
+                                                           "path": "spec/contracts.md", "action": "세션 규칙을 명시합니다."}],
+                            "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": False, "question": "",
+                        }]
             result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
         pane = self.hc_cls(boot_status={"app": "fake", "state": "idle"}, on_send=on_send)
@@ -244,6 +255,9 @@ async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, cap
     for name in ("config", "souls", "worker-skills"):
         shutil.copytree(pf_config.operation_root() / name, tmp_path / "Operations/ProductForge" / name)
     copy_core(tmp_path)
+    git(tmp_path, "init", "-b", "main")
+    git(tmp_path, "-c", "user.name=Test Author", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "--allow-empty", "-m", "AgentFabric pin without contract references")
     (tmp_path / "Vaults").mkdir()
     checkout = tmp_path / "Tmp/worktrees/Vaults/Specs/demo"
     checkout.parent.mkdir(parents=True)
@@ -261,8 +275,9 @@ async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, cap
     monkeypatch.setattr(admission, "_spec_target", spec_target)
     # State (run dirs, results) must land in tmp_path too, or stale results from an earlier run are adopted.
     monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
-    monkeypatch.setattr(activities, "repo_root", lambda: tmp_path)
-    monkeypatch.setattr(activities, "run_interactive_node", providers.run)
+    for module in (activities, integrated_review):
+        monkeypatch.setattr(module, "repo_root", lambda: tmp_path)
+        monkeypatch.setattr(module, "run_interactive_node", providers.run)
     repo = tmp_path / "Specs"
     repo.mkdir()
     git(repo, "init", "-b", "main")

@@ -58,8 +58,10 @@ refusal intact. Never repair ownership markers or delete Host State here.
 Before changing an environment used by a live Worker, inspect and coordinate
 its stop at a safe boundary. For a Worker swap, run the running-execution
 query in `SPEC.md` §8 after stopping dispatch and before changing the Worker
-or its environment; stop if the query fails or returns any executions. For
-an authorized sync in this root:
+or its environment; stop if the query fails or returns any executions. For the SPEC Manager and
+integration-record rollout, also reconcile admitted SPEC Work that has not started before swapping
+(the Team definition and Activity history change). Do not roll back to a Worker that cannot parse
+already-written managed Cycle records. For an authorized sync in this root:
 
 ```sh
 UV_PROJECT_ENVIRONMENT="$R/Runtimes/productforge/.venv" \

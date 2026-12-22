@@ -44,7 +44,11 @@ Use the router table in `SPEC.md` §3 before acting. Give the class and observed
 basis in one short Korean line, including the derived mode on start/resume.
 Hand off conversation records to `productforge-interview`, spec dispatch to
 `productforge-spec`, BUILD to `productforge-build`, and park/resume to §4 here.
-For a status question, inspect current records and effects without dispatching. For a slice,
+For a status question, inspect current records and effects without dispatching. For `HALTED`,
+check the latest integrated record and allowance before proposing the owner-confirmed full-mode route
+in `SPEC.md` §§3 and 5. Check project history before proposing a free legacy review;
+a scoped failure does not reset bootstrap eligibility.
+For a slice,
 verify default-branch authority separately from Specs approval and the integration head (see
 `spec-git` step 5). Hold the next slice until the previous candidate's merge or reviewed
 withdrawal is proved. Do not use an old target change contract for lane 0: use §3 only for
@@ -158,7 +162,9 @@ Verify the actual records, SHAs
 and check evidence with the dispatch skill and reconcile
 which follow-ups already happened before acting. Remove only the finished
 wait pane you own (`hc rm "$WF_PANE"`) once results are retained. Re-derive
-mode and follow the workflow-specific collect and outcome steps.
+mode and follow the workflow-specific collect and outcome steps. If a Cycle Work returned or failed
+unfinished, report why (including any Manager errors) and obtain owner confirmation before a new
+Work, even if the last committed Cycle says `continue`.
 
 ### Unavoidable restart
 

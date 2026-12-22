@@ -63,6 +63,42 @@ def test_full_summary_is_korean_and_complete(tmp_path):
     assert "(`cycle`)" in resume and "D-2" in resume
 
 
+def test_status_replays_open_directions_and_shows_latest_goals_deferrals_and_budget(tmp_path):
+    project = make_project(tmp_path)
+    direction(project, 1, "outline_approve")
+    digest = spec_digest(project)
+    feature = "search"
+    path = "spec/features/search.md"
+    item = {"resolves": [1], "rule": "검색 규칙을 한곳에서 정합니다.",
+            "authority": {"kind": "feature", "path": path, "heading": "REQ-100"}, "references": [],
+            "changes": [{"feature": feature, "requirement": "REQ-100", "path": path, "action": "표현을 맞춥니다."}],
+            "check": "일치 여부를 확인합니다.", "needs_owner": False, "question": ""}
+    old = cycle_record(1, digest=digest)
+    old["integrated"].update(verdict="fail", directions=[dict(item, id="I-1-1"), dict(item, id="I-1-2")],
+                             findings=[{"level": "detail", "severity": "medium", "feature": feature,
+                                        "requirement": "REQ-100", "text": "다시 확인합니다."}])
+    latest = cycle_record(2, digest=digest)
+    goal = "저장 결과가 일치합니다. " * 12
+    latest["inputs"]["plan"] = {
+        "assignments": [{"feature": "save-note", "goal": goal, "directions": [], "adjustments": []}],
+        "deferred": [{"item": "I-1-1", "reason": "관련 변경을 다음 사이클에 함께 반영합니다."}],
+        "summary": "저장을 먼저 고칩니다.", "order": ["save-note"],
+        "predecessors": {"save-note": []}, "references": {"save-note": []},
+    }
+    latest["integrated"].update(verdict="fail", directions=[], previous=[
+        {"id": "I-1-1", "status": "partial", "note": "일부 확인했습니다."},
+        {"id": "I-1-2", "status": "obsolete", "note": "경로가 없어졌습니다."},
+    ])
+    for row in (old, latest):
+        write(project, f"cycles/C-{row['cycle']}.md", specs.render_cycle_record(row, date=STAMP))
+    text = section(render(project), "사이클 결과")
+    assert "열린 통합 방향: 1건" in text and "`I-1-1` (일부 반영)" in text
+    assert "종료된 통합 방향 `I-1-2`: 경로가 없어졌습니다." in text
+    assert "`save-note` 목표: 저장 결과가 일치합니다." in text and goal not in text and "…" in text
+    assert "`I-1-1` 보류: 관련 변경을 다음 사이클에 함께 반영합니다." in text
+    assert "남은 사이클 예산: 1회" in text
+
+
 def test_same_inputs_give_same_bytes(tmp_path):
     first = full_project(tmp_path / "one")
     second = full_project(tmp_path / "two")

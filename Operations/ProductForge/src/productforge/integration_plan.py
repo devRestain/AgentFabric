@@ -1,0 +1,496 @@
+"""Pure packets for Cycle preparation, Manager allocation, and ordered feature dispatch."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from itertools import combinations
+import json
+import re
+from typing import Literal, NamedTuple, NotRequired, TypedDict
+
+NUMBER = r"[1-9][0-9]*"
+FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+DIRECTION_ID = rf"I-{NUMBER}-{NUMBER}"
+ADJUST_DIRECTIVE_ID = rf"D-{NUMBER}/D{NUMBER}"
+PREVIOUS_STATUSES = ("resolved", "partial", "unresolved", "obsolete")
+DIRECTIVE_DONE = ("applied", "not_needed")
+DIRECTIVE_STATUSES = (*DIRECTIVE_DONE, "not_applied", "deferred")
+PREREQUISITE_FAILED = "prerequisite_failed"
+WRITER_REFERENCE_FILE_BYTES = 128 * 1024
+WRITER_REFERENCE_TOTAL_BYTES = 1024 * 1024
+
+
+class Citation(TypedDict):
+    path: str  # project-relative path, or the id of a supplied external reference
+    heading: str
+
+
+class Authority(Citation):
+    kind: Literal["feature", "shared", "external"]
+
+
+class Change(TypedDict):
+    feature: str  # empty for shared Outline changes; never assignable by the Manager
+    requirement: str
+    path: str
+    action: str
+
+
+class ReviewDirection(TypedDict):
+    """Reviewer output; Cycle code assigns the id."""
+
+    resolves: list[int]  # one-based finding numbers in the review that created the direction
+    rule: str
+    authority: Authority
+    references: list[Citation]
+    changes: list[Change]
+    check: str
+    needs_owner: bool
+    question: str  # empty when needs_owner is false
+
+
+class Direction(ReviewDirection):
+    """Recorded direction."""
+
+    id: str
+    question_id: NotRequired[str]  # written by the Cycle after review, never by the reviewer
+
+
+class Previous(TypedDict):
+    id: str
+    status: Literal["resolved", "partial", "unresolved", "obsolete"]
+    note: str
+
+
+class DirectionAnswer(TypedDict):
+    question_id: str
+    question: str
+    answer: str
+    adr: str
+    decision: str
+
+
+class AssignedDirection(Direction):
+    affected_features: NotRequired[list[str]]
+    answer: NotRequired[DirectionAnswer]
+
+
+class OpenDirection(AssignedDirection):
+    status: Literal["unresolved", "partial"]
+    note: str
+    outline: bool
+
+
+class Assignment(TypedDict):
+    feature: str
+    goal: str
+    directions: list[str]
+    adjustments: list[str]
+    after: NotRequired[list[str]]
+
+
+class Deferral(TypedDict):
+    item: str
+    reason: str
+
+
+class Plan(TypedDict):
+    assignments: list[Assignment]
+    deferred: list[Deferral]
+    summary: str
+
+
+class RecordedDeferral(Deferral):
+    findings: NotRequired[list[dict]]  # required for a deferred feature; forbidden for I and D items
+
+
+class ReferenceRequest(TypedDict):
+    kind: Literal["feature", "spec", "contract"]
+    path: NotRequired[str]  # project-relative path for spec; reference id for contract
+    feature: NotRequired[str]  # feature selector, or earlier source for an exact spec path
+
+
+class ResolvedReference(TypedDict):
+    commit: str
+    path: str
+    blob: str
+
+
+class ChainStep(NamedTuple):
+    feature: str
+    predecessors: list[str]  # direct blockers only, in chain order
+    references: list[ReferenceRequest]
+
+    @property
+    def after(self) -> str | None:
+        """Return the single ordered graph edge predecessor, not necessarily a blocker."""
+        return next((r["feature"] for r in reversed(self.references) if r["kind"] == "feature"), None)
+
+
+class RecordedPlan(TypedDict):
+    assignments: list[Assignment]
+    deferred: list[RecordedDeferral]
+    summary: str
+    order: list[str]
+    predecessors: dict[str, list[str]]
+    references: dict[str, list[ReferenceRequest]]
+
+
+class ReworkItems(TypedDict):
+    directions: dict[str, OpenDirection]
+    directives: dict[str, str]  # full D-<n>/D<k> id -> restated text
+    own_items: dict[str, list[dict]]
+
+
+def direction_id(cycle: int, position: int) -> str:
+    """Give review promotion and C validation the same id for a one-based direction position."""
+    return f"I-{cycle}-{position}"
+
+
+def _feature_path(path: str) -> str | None:
+    match = re.fullmatch(rf"spec/features/({FEATURE_ID})(?:\.md|/.+)", path)
+    return match[1] if match else None
+
+
+def affected_features(direction: Direction | AssignedDirection, findings: Sequence[dict] = ()) -> list[str]:
+    """Use explicit edits when present, otherwise map a question by the findings it resolves."""
+    if "affected_features" in direction:
+        return direction["affected_features"]
+    if direction["changes"]:
+        return sorted({change["feature"] for change in direction["changes"] if change["feature"]})
+    return sorted({fid for n in direction["resolves"] if findings and (fid := findings[n - 1].get("feature"))})
+
+
+def open_directions(cycles: Iterable[dict]) -> dict[str, OpenDirection]:
+    """Replay C records across approvals for prepare, mode/status, and the next integrated review."""
+    opened: dict[str, OpenDirection] = {}
+    for record in sorted(cycles, key=lambda row: row["cycle"]):
+        review = record["integrated"]
+        if review["verdict"] == "skipped":
+            continue
+        for previous in review.get("previous", []):
+            did, status = previous["id"], previous["status"]
+            if status in ("resolved", "obsolete"):
+                opened.pop(did, None)
+            elif did in opened:
+                opened[did] = {**opened[did], "status": status, "note": previous["note"]}
+        for direction in review.get("directions", []):
+            # Outline-level findings stop their review. Allocation still depends on the remaining edits.
+            outline = any(_feature_path(change["path"]) != change["feature"] for change in direction["changes"])
+            opened[direction["id"]] = {**direction, "status": "unresolved", "note": "", "outline": outline,
+                                       "affected_features": affected_features(direction, review["findings"])}
+    return opened
+
+
+def obsolete_directions(directions: Mapping[str, OpenDirection], paths: Iterable[str]) -> list[Previous]:
+    """Compare open directions to prepare's pinned project paths; return closure rows for review and notices."""
+    names = set(paths)
+    closed: list[Previous] = []
+    for did, direction in directions.items():
+        authority = direction["authority"]
+        cited = {change["path"] for change in direction["changes"]}
+        if authority["kind"] != "external" and authority["path"]:
+            cited.add(authority["path"])
+        if missing := sorted(cited - names):
+            closed.append({"id": did, "status": "obsolete", "note": "경로 삭제: " + ", ".join(missing)})
+    return closed
+
+
+def latest_integrated_record(cycles: Iterable[dict]) -> dict | None:
+    return max((row for row in cycles if row["integrated"]["verdict"] != "skipped"),
+               key=lambda row: row["cycle"], default=None)
+
+
+def is_bootstrap(cycles: Sequence[dict]) -> bool:
+    """Only a failed legacy review in a project not yet using the protocol gets a free round."""
+    latest = latest_integrated_record(cycles)
+    return bool(latest and latest["integrated"]["verdict"] == "fail"
+                and not any("directions" in row["integrated"] or row["inputs"].get("bootstrap")
+                            or row.get("stop_reason") == "invalid_directions" for row in cycles))
+
+
+def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[str] = ()) -> list[dict]:
+    latest = latest_integrated_record(cycles)
+    if latest is None:
+        return []
+    review = latest["integrated"]
+    obsolete = set(obsolete_ids)
+    findings = review["findings"]
+    covered = set()
+    for direction in review.get("directions", []):
+        if direction["id"] not in obsolete:
+            affected = affected_features(direction, findings)
+            covered.update(n for n in direction["resolves"] if findings[n - 1]["feature"] in ("", *affected))
+    return [item for n, item in enumerate(findings, 1) if n not in covered]
+
+
+def attach_direction_answers(directions: dict[str, OpenDirection], questions: Sequence[dict],
+                             decisions: Sequence[dict]) -> None:
+    """Project answered Qs and the latest accepted ADR per Q from the pinned records."""
+    by_question = {q["id"]: q for q in questions}
+    accepted = {row["source_question"]: row for row in decisions if row["status"] == "accepted"}
+    for direction in directions.values():
+        qid = direction.get("question_id", "")
+        question = by_question.get(qid)
+        adr = accepted.get(qid)
+        if question and (question["status"] == "answered" or adr):
+            direction["answer"] = {"question_id": qid, "question": question["text"], "answer": question["answer"] or "",
+                                   "adr": adr["id"] if adr else "", "decision": adr["decision"] if adr else ""}
+
+
+def directive_progress(cycles: Iterable[dict]) -> dict[str, str]:
+    """Replay C-record D statuses for prepare/finalize; completed directives stay completed."""
+    progress: dict[str, str] = {}
+    for record in sorted(cycles, key=lambda row: row["cycle"]):
+        for did, row in record.get("adjustments_status", {}).items():
+            for key, status in row.get("directives", {}).items():
+                item = f"{did}/{key}"
+                if progress.get(item) not in DIRECTIVE_DONE:
+                    progress[item] = status
+    return progress
+
+
+def open_adjust_directives(directions: Iterable[dict], cycles: Iterable[dict]) -> dict[str, str]:
+    """Select unfinished directives from queued owner D records for prepare and the Manager."""
+    progress = directive_progress(cycles)
+    result = {}
+    for record in directions:
+        if record["kind"] == "adjust" and record["status"] == "queued":
+            for directive in record["directives"]:
+                key, _, text = directive.partition(": ")
+                item = f"{record['id']}/{key}"
+                if progress.get(item) not in DIRECTIVE_DONE:
+                    result[item] = text
+    return result
+
+
+def adjustment_completed(direction: dict, progress: Mapping[str, str]) -> bool:
+    """Tell finalize whether every directive in the owner D has a cumulative completed status."""
+    return bool(direction["directives"]) and all(
+        progress.get(f"{direction['id']}/{entry.partition(': ')[0]}") in DIRECTIVE_DONE
+        for entry in direction["directives"]
+    )
+
+
+def _deduplicate(items: Iterable[dict]) -> list[dict]:
+    seen: set[str] = set()
+    result = []
+    for item in items:
+        key = json.dumps(item, sort_keys=True, ensure_ascii=False)
+        if key not in seen:
+            seen.add(key)
+            result.append(item)
+    return result
+
+
+def carry_deferred_own_items(cycles: Sequence[dict], findings: Iterable[dict], *,
+                             opened: Mapping[str, OpenDirection] | None = None) -> list[dict]:
+    """Carry deferred feature items, but let an open direction exclusively carry its own findings."""
+    opened = open_directions(cycles) if opened is None else opened
+    covered = []
+    deferred: dict[str, list[dict]] = {}
+    for record in sorted(cycles, key=lambda row: row["cycle"]):
+        review = record["integrated"]
+        for direction in review.get("directions", []):
+            if direction["id"] not in opened:
+                continue
+            affected = affected_features(opened[direction["id"]], review["findings"])
+            covered.extend(item for n in direction["resolves"] if (item := review["findings"][n - 1])["feature"] in affected)
+        if plan := record["inputs"].get("plan"):
+            for row in plan["assignments"]:
+                deferred.pop(row["feature"], None)
+            for row in plan["deferred"]:
+                if "findings" in row:
+                    deferred[row["item"]] = row["findings"]
+    return _deduplicate(item for item in [*findings, *(item for items in deferred.values() for item in items)]
+                        if item not in covered)
+
+
+def feature_own_items(features: Iterable[str], findings: Iterable[dict], *, ac_gaps: Iterable[str] = (),
+                      answers: Iterable[dict] = ()) -> dict[str, list[dict]]:
+    """Turn prepare's carried findings, AC gaps and unapplied mapped answers into per-feature Manager items."""
+    groups: dict[str, list[dict]] = {feature: [] for feature in features}
+    for item in findings:
+        if item.get("feature") in groups and item.get("level") != "outline":
+            groups[item["feature"]].append(item)
+    for fid in ac_gaps:
+        if fid in groups:
+            groups[fid].append({"feature": fid, "severity": "medium", "level": "detail", "requirement": "none",
+                                "text": "수용 기준 또는 검증 방법이 비어 있습니다."})
+    for answer in answers:
+        fid = answer["feature"]
+        if fid in groups:
+            groups[fid].append({**answer, "severity": "medium", "level": "detail",
+                                "text": f"{answer['question']} 답변을 반영합니다."})
+    return {fid: _deduplicate(items) for fid, items in groups.items() if items}
+
+
+def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], features: Iterable[str],
+                      findings: Iterable[dict], *, ac_gaps: Iterable[str] = (), answers: Iterable[dict] = (),
+                      opened: dict[str, OpenDirection] | None = None) -> ReworkItems:
+    """Assemble the allocation inputs for prepare/compose from records and prepared candidate items."""
+    records = list(cycles)
+    opened = open_directions(records) if opened is None else opened
+    linked = {direction["question_id"] for rec in records for direction in rec["integrated"].get("directions", [])
+              if "question_id" in direction}
+    return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),
+            "own_items": feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened),
+                                           ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))}
+
+
+def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
+                  answered_questions: Iterable[str] = ()) -> list[str]:
+    """Return deterministic refusal messages to the Manager's one corrective turn; empty means valid."""
+    from productforge.schemas import validate_plan_shape
+
+    try:
+        validate_plan_shape(plan)
+    except ValueError as error:
+        return [str(error)]
+
+    errors: list[str] = []
+    directions, directives, own = rework["directions"], rework["directives"], rework["own_items"]
+    known, answered = set(features), set(answered_questions)
+    assigned: set[str] = set()
+    taken: dict[str, set[str]] = defaultdict(set)
+    deferred: set[str] = set()
+    for row in plan["assignments"]:
+        fid = row["feature"]
+        if fid not in known:
+            errors.append(f"{fid}: unknown assigned feature")
+        if fid in assigned:
+            errors.append(f"{fid}: duplicate assignment")
+        assigned.add(fid)
+        if not (row["directions"] or row["adjustments"] or own.get(fid)):
+            errors.append(f"{fid}: assignment has no open rework items")
+        for item in [*row["directions"], *row["adjustments"]]:
+            taken[item].add(fid)
+            if item not in directions and item not in directives:
+                errors.append(f"{fid}: unknown or closed item {item}")
+    for row in plan["assignments"]:
+        fid = row["feature"]
+        for predecessor in row.get("after", []):
+            if predecessor == fid or predecessor not in assigned:
+                errors.append(f"{fid}: after must name another assigned feature, not {predecessor}")
+    for row in plan["deferred"]:
+        item = row["item"]
+        if item in deferred:
+            errors.append(f"{item}: duplicate deferral")
+        if item not in directions and item not in directives and not own.get(item):
+            errors.append(f"{item}: no open item to defer")
+        if item in taken or item in assigned:
+            errors.append(f"{item}: cannot be assigned and deferred")
+        deferred.add(item)
+    for did, direction in sorted(directions.items()):
+        if did in deferred:
+            continue
+        if did not in taken:
+            errors.append(f"{did}: must assign the whole direction or defer it")
+            continue
+        expected = set(affected_features(direction))
+        if direction["outline"]:
+            errors.append(f"{did}: outline direction cannot be assigned")
+        elif not expected:
+            errors.append(f"{did}: direction without affected features cannot be assigned")
+        if direction["needs_owner"] and direction.get("question_id") not in answered:
+            errors.append(f"{did}: owner question must be answered before assignment")
+        if taken[did] != expected:
+            errors.append(f"{did}: assign to exactly these affected features: {', '.join(sorted(expected)) or '(none)'}")
+    for item in sorted(directives.keys() - taken.keys() - deferred):
+        errors.append(f"{item}: must assign the directive or defer it")
+    for fid in sorted(own.keys() - assigned - deferred):
+        errors.append(f"{fid}: must assign the feature or defer its own items")
+    return errors
+
+
+def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Sequence[str]) -> list[ChainStep]:
+    """Give graph composition ordered rows, direct blockers and reference selectors from a checked plan.
+
+    Earlier feature selectors use verified files on pass, otherwise base files;
+    exact spec paths with no earlier owner use the base. Contract paths are ids.
+    """
+    rows = {row["feature"]: row for row in plan["assignments"]}
+    index = {fid: i for i, fid in enumerate(features)}
+    ordered = sorted(rows, key=index.__getitem__)
+    related: dict[str, set[str]] = {fid: set() for fid in rows}
+    users: dict[str, set[str]] = defaultdict(set)
+    references: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    votes: Counter[str] = Counter()
+
+    def relate(a: str, b: str) -> None:
+        if a != b and b in rows:
+            related[a].add(b)
+            related[b].add(a)
+
+    for fid, assignment in rows.items():
+        for adj in assignment["adjustments"]:
+            users[adj.split("/", 1)[0]].add(fid)
+        for did in assignment["directions"]:
+            direction = directions[did]
+            users[did].update(rows.keys() & set(affected_features(direction)))
+            authority = direction["authority"]
+            citations = [("contract" if authority["kind"] == "external" else "spec", authority["path"])]
+            citations.extend(("contract" if re.fullmatch(FEATURE_ID, ref["path"]) else "spec", ref["path"])
+                             for ref in direction["references"])
+            for kind, path in citations:
+                if path:
+                    references[fid].add((kind, path))
+                    if owner := _feature_path(path):
+                        relate(fid, owner)
+    for item, fids in users.items():
+        for a, b in combinations(fids, 2):
+            relate(a, b)
+        if item in directions:
+            authority = directions[item]["authority"]
+            if authority["kind"] == "feature" and (owner := _feature_path(authority["path"])):
+                votes[owner] += 1
+
+    result: list[ChainStep] = []
+    remaining = set(rows)
+    for start in ordered:
+        if start not in remaining:
+            continue
+        component = {start}
+        pending = [start]
+        while pending:
+            new = related[pending.pop()] - component
+            component.update(new)
+            pending.extend(new)
+        remaining.difference_update(component)
+        ranked = sorted(component, key=lambda f: (-votes[f], index[f]))
+        hints: dict[str, set[str]] = {fid: set() for fid in ranked}
+        # A hint cannot connect otherwise unrelated chains. Drop the edge that
+        # would close a hint cycle, deterministically in feature-map order.
+        for fid in sorted(component, key=index.__getitem__):
+            for other in sorted(component.intersection(rows[fid].get("after", [])), key=index.__getitem__):
+                seen = set()
+                stack = [other]
+                while stack:
+                    node = stack.pop()
+                    if node not in seen:
+                        seen.add(node)
+                        stack.extend(hints[node])
+                if fid not in seen:
+                    hints[fid].add(other)
+        earlier: list[str] = []
+        while ranked:
+            fid = next(f for f in ranked if not hints[f].difference(earlier))
+            ranked.remove(fid)
+            refs: list[ReferenceRequest] = [{"kind": "feature", "feature": peer} for peer in earlier]
+            for kind, path in sorted(references[fid]):
+                owner = _feature_path(path)
+                refs.append({"kind": kind, "path": path, **({"feature": owner} if owner in earlier else {})})
+            result.append(ChainStep(fid, [peer for peer in earlier if peer in related[fid]], refs))
+            earlier.append(fid)
+    return result
+
+
+def record_plan(plan: Plan, chains: Iterable[ChainStep], own_items: Mapping[str, list[dict]]) -> RecordedPlan:
+    """Build the C-record/State plan from checked Manager output and compose-time selectors."""
+    steps = list(chains)
+    return {**plan, "order": [row.feature for row in steps],
+            "predecessors": {row.feature: row.predecessors for row in steps},
+            "references": {row.feature: row.references for row in steps},
+            "deferred": [{**row, **({"findings": own_items[row["item"]]} if row["item"] in own_items else {})}
+                         for row in plan["deferred"]]}

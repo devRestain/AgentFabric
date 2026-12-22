@@ -1,7 +1,8 @@
 """Render <project>/STATUS.md deterministically from Specs records (SPEC section 4).
 
 The output is a generated Korean summary. It depends only on the records, the
-spec/ files and the supplied source commit, observation time and PR state.
+spec/ files, the registered Cycle budget and the supplied source commit,
+observation time and PR state.
 Malformed records raise ValueError; unfinished spec/ documents are reported in
 the summary instead.
 """
@@ -13,8 +14,8 @@ from pathlib import Path
 import re
 import sys
 
-from productforge import specs
-from productforge.config import validate_project_id
+from productforge import integration_plan, registry, spec_scope, specs
+from productforge.config import operation_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.modes import derive_mode
 
@@ -190,6 +191,51 @@ def _cycle_lines(cycles: list[dict]) -> list[str]:
     return lines
 
 
+def _short(value: str, limit: int = 100) -> str:
+    text = specs._inline(value)
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _integration_lines(project_dir: Path, cycles: list[dict], mode: dict, directions: list[dict]) -> list[str]:
+    if not cycles:
+        return []
+    latest = cycles[-1]
+    if "slice" in latest["inputs"]:
+        return []
+    opened = integration_plan.open_directions(cycles)
+    review = latest["integrated"]
+    if not (opened or "directions" in review or latest["inputs"].get("plan") or latest["inputs"].get("bootstrap")):
+        return []
+    try:
+        if specs.parse_index(project_dir).get("slice"):
+            return []
+    except ValueError:
+        pass  # The feature table reports a malformed map; retain history until opt-in can be verified.
+    statuses = {"unresolved": "미해결", "partial": "일부 반영"}
+    lines = [f"- 열린 통합 방향: {len(opened)}건"]
+    for did, direction in opened.items():
+        lines.append(f"  - `{did}` ({statuses[direction['status']]}): {_short(direction['rule'])}")
+    for previous in review.get("previous", []):
+        if previous["status"] == "obsolete":
+            lines.append(f"- 종료된 통합 방향 `{previous['id']}`: {_short(previous['note'])}")
+    if approval := mode["outline_approval"]:
+        _, teams = registry._load_teams(operation_root(), None)
+        limit = teams["spec"]["continuation"]["max_segments"]
+        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval, adjustments=[])
+        lines.append(f"- 남은 사이클 예산: {max(0, limit - consumed)}회")
+    for record in reversed(cycles):
+        if plan := record["inputs"].get("plan"):
+            lines.append(f"- 최근 배분: C-{record['cycle']}")
+            for row in plan["assignments"]:
+                lines.append(f"  - `{row['feature']}` 목표: {_short(row['goal'])}")
+            pending = {*opened, *integration_plan.open_adjust_directives(directions, cycles)}
+            for row in plan["deferred"]:
+                if row["item"] in pending or "findings" in row:
+                    lines.append(f"  - `{row['item']}` 보류: {_short(row['reason'])}")
+            break
+    return lines
+
+
 def _question_lines(questions: list[dict]) -> list[str]:
     opened = [item for item in questions if item["status"] == "open"]
     if not opened:
@@ -277,11 +323,14 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
         resume += ["", "아이디어 정리 대화의 재개 지점:", ""]
         resume.extend(f"> {line}".rstrip() for line in note.splitlines())
 
+    cycle_lines = _cycle_lines(cycles)
+    if integration := _integration_lines(project_dir, cycles, mode, directions):
+        cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
     sections = [
         ("현재 단계", stage),
         ("아웃라인 승인", _approval_lines(mode, directions)),
         ("기능 목록", _feature_lines(project_dir, cycles, directions, authority_snapshot=authority_snapshot)),
-        ("사이클 결과", _cycle_lines(cycles)),
+        ("사이클 결과", cycle_lines),
         ("열린 질문", _question_lines(questions)),
         ("대기 중인 조정", _adjustment_lines(mode, directions, cycles)),
         ("결정 기록", _decision_lines(decisions)),

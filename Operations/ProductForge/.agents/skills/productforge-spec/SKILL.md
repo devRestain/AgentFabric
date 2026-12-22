@@ -17,6 +17,9 @@ allocating a new ID. For a new proposal, inspect the exact `spec/`, latest cycle
 owner request and Q/ADR records. Follow `SPEC.md` §3 for proposal and confirmation
 and §5 for scope, including when full mode is authorized. For historical evidence
 order recovery use the retained inputs named in `SPEC.md` §5, not today's map or STATUS.
+For an eligible full-mode continuation confirm the Work, not a feature allocation; show the latest
+review, open rework and budget. Draft `mode: "full"` without `features` or `scope`. Do not draft
+or write a plan record; the Manager's checked allocation belongs to the Work.
 
 Prepare the clean checkout using `spec-git` steps 0–1 and confirm availability
 with `productforge-runtime`. If a stale lock cannot be reclaimed, follow `SPEC.md` §5 and reconcile the old run/panes and checkout with the owner before retrying; do not clear the lock manually.
@@ -128,11 +131,16 @@ For Outline, report `status`,
 `commit`, `failures`, `summary`, `proposals` and any unapplied directions. For
 Cycle, read every `C-<n>.md` bound to this run in cycle order, match the final one
 to the collected result and approval, and report scopes, review/merge results,
-partial adjustments, gate evidence and retained task branches. For each slice compare the
+partial adjustments, gate evidence and retained task branches. Where present, check the bootstrap
+against an unchanged spec tree, the recorded allocations and deferrals against the Cycle results,
+and reported reference pins against the verified producers. On a compose error report the final
+errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
+For each slice compare the
 recorded D blob, source and evidence manifest to the admitted plan and exact digest; require
 real selected passes and supported preservation. Do not publish a stale approval basis. Check that returned
 questions have corresponding committed Q records; do not duplicate them or repair
-contradictory evidence by hand.
+contradictory evidence by hand. After the owner answers an integration question, commit the
+Q and accepted ADR before pinning any new Work. Follow §1 for the unfiltered full continuation.
 
 At the terminal Work boundary, process held directions, then publish each
 completed Outline round or Cycle to the draft PR via `spec-git` step 3. For a
@@ -141,7 +149,7 @@ push their committed history together at the verified head; do not push while th
 Work runs. A rejected, divergent or unreconciled publication stops follow-up;
 report local-only work if publication is not configured. Re-derive mode before
 following `SPEC.md` §§3 and 5. `continue` in an earlier cycle is not a request to
-start another Work; route terminal stops through the derived mode.
+start another Work; reconcile an unfinished Work and follow the confirmation rule in `productforge-mode` §5.
 
 ## 6. Mark ready only on convergence
 

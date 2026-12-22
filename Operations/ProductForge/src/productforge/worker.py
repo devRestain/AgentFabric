@@ -23,10 +23,12 @@ from productforge.spec_feature_nodes import (
     commit_feature_spec_activity,
     update_feature_source_map_activity,
 )
+from productforge.spec_manager import compose_spec_cycle_activity
 from productforge.spec_v2_activities import (
     commit_v2_records_activity,
     commit_v2_spec_activity,
     ensure_feature_worktree_activity,
+    feature_reference_tree_activity,
     integrated_review_activity,
     mark_directions_applied_activity,
     merge_passed_features_activity,
@@ -125,6 +127,7 @@ def create_worker(
         observe_usage,
         write_work_usage,
         compose_graph,
+        compose_spec_cycle_activity,
         write_work_state,
         execute_work_node,
         evaluate,
@@ -140,6 +143,7 @@ def create_worker(
         prepare_cycle_worktrees_activity,
         update_feature_source_map_activity,
         ensure_feature_worktree_activity,
+        feature_reference_tree_activity,
         merge_passed_features_activity,
         write_spec_questions_activity,
         integrated_review_activity,

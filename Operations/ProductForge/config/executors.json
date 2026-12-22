@@ -188,6 +188,14 @@
         ]
       }
     },
+    "spec_manager": {
+      "description": "Allocates a full Cycle's open rework as plan data without executing it.",
+      "souls": ["souls/worker.md", "souls/spec-manager.md"],
+      "skills": {
+        "use": [],
+        "deny": ["@manager", "@repository", "pf-*"]
+      }
+    },
     "spec_method": {
       "kind": "deterministic",
       "description": "Instantiates the registered SPEC method's fixed graph.",

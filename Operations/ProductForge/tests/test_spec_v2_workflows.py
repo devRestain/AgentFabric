@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import subprocess
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import pytest_asyncio
 from operationkit import core, work
 from temporalio import activity, workflow
 from temporalio.client import WorkflowFailureError
+from temporalio.converter import DataConverter
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
@@ -24,8 +26,10 @@ from productforge import config, gate, registry, specs, work_records
 from productforge.activities import compute_spec_snapshot_activity
 from productforge.models import NotifyInput, SpecFeatureInput, WorkRunInput
 from productforge.spec_admission import criterion_rows
-from productforge.spec_cycle_method import _declared_scope_targets, _project_child_scope
+from productforge.spec_cycle_method import _declared_scope_targets, _managed_adjustment_status, _project_child_scope, _review_progress
 from productforge.spec_feature_graph import (
+    SPEC_CYCLE_COMPOSE_ACTIVITY,
+    ComposeSpecCycleInput,
     EnsureFeatureWorktreeInput,
     IntegratedReviewActivityInput,
     MergePassedFeaturesInput,
@@ -34,6 +38,7 @@ from productforge.spec_feature_graph import (
 from productforge.spec_v2_activities import (
     commit_v2_records_activity,
     ensure_feature_worktree_activity,
+    feature_reference_tree_activity,
     mark_directions_applied_activity,
     merge_passed_features_activity,
     prepare_spec_cycle,
@@ -150,7 +155,10 @@ class StubFeatures:
             questions = []
             proposals = []
             result = self.result_by_cycle.get(params.cycle, {}).get(fid, self.result.get(fid, "pass"))
-            if fid not in self.skip_edits:
+            if params.blocked_by:
+                result = "prerequisite_failed"
+                findings = params.carried_findings
+            if fid not in self.skip_edits and not (params.review_only or params.blocked_by):
                 old = (worktree / text_path).read_text(encoding="utf-8")
                 draft = old + f"\n기능 {fid} 초안 (사이클 {params.cycle})\n"
                 put(worktree, text_path, draft)
@@ -171,7 +179,10 @@ class StubFeatures:
                 "findings": findings, "questions": questions, "branch": params.branch,
                 "worktree": params.worktree, "commit": reviewed, "workflow_id": activity.info().workflow_id,
                 "summary": "검토했습니다.", "results_dir": "", "verified_commit": reviewed if result == "pass" else "",
-                "detail_ran": params.run_detail, "detail_summary": "검토했습니다.", "findings_status": [],
+                "detail_ran": params.run_detail and not params.blocked_by,
+                "detail_summary": "검토했습니다.", "findings_status": [],
+                **({"references": params.references} if params.references else {}),
+                **({"directive_status": dict.fromkeys(params.directives, "applied")} if params.directives else {}),
                 "outline_proposals": proposals,
                 "adjustments": {did: "not_needed" if fid in self.skip_edits else "applied" for did in params.adjustments},
                 "review_modes": ["diff" if params.review_baseline and not params.run_detail else "full"],
@@ -182,7 +193,7 @@ class StubFeatures:
 
 
 PARENT_ACTIVITIES = [
-    compute_spec_snapshot_activity, commit_v2_records_activity, ensure_feature_worktree_activity,
+    compute_spec_snapshot_activity, commit_v2_records_activity, ensure_feature_worktree_activity, feature_reference_tree_activity,
     mark_directions_applied_activity, merge_passed_features_activity, prepare_cycle_worktrees_activity,
     readiness_gate_v2_activity, render_status_activity, write_cycle_record_activity, write_spec_questions_activity,
 ]
@@ -207,6 +218,9 @@ class CycleHarness:
         self.notices: list[NotifyInput] = []
         self.integrated_findings: list[dict] = []
         self.integrated_findings_by_cycle: dict[int, list[dict]] = {}
+        self.review_extensions: dict[int, dict] = {}
+        self.manager: list[ComposeSpecCycleInput] = []
+        self.allocations: dict[int, dict] = {}
         self.wrong_digest = False
         self.contract = work_records.load_core(config.operation_root().parents[1])
         self.definition = registry.resolve_team("spec", SPEC_CAPABILITIES, method_id="spec_cycle")
@@ -274,11 +288,17 @@ class CycleHarness:
         findings = self.integrated_findings_by_cycle.get(params.cycle, self.integrated_findings)
         return {"digest": "sha256:" + "0" * 64 if self.wrong_digest else params.digest,
                 "verdict": "fail" if findings else "pass",
-                "findings": findings, "pins": params.pins, "summary": "통합 검토를 마쳤습니다."}
+                "findings": findings, "pins": params.pins, "summary": "통합 검토를 마쳤습니다.",
+                **self.review_extensions.get(params.cycle, {})}
+
+    @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)
+    async def compose(self, params: ComposeSpecCycleInput) -> dict:
+        self.manager.append(params)
+        return self.allocations[params.cycle]
 
     def worker(self) -> Worker:
         return Worker(self.env.client, task_queue=self.queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
-                      activities=[*PARENT_ACTIVITIES, *self.work_activities(), self.notice, self.review, self.child.run],
+                      activities=[*PARENT_ACTIVITIES, *self.work_activities(), self.notice, self.review, self.child.run, self.compose],
                       plugins=[LangGraphPlugin(graphs={})])
 
     def params(self, number: int, *, outline_approval="D-2", scope=None, source=None, segments=1, **kwargs) -> WorkRunInput:
@@ -306,7 +326,7 @@ class CycleHarness:
     async def cycle(self, number: int, **kwargs) -> dict:
         result = await self.env.client.execute_workflow(
             WorkRunWorkflow.run, self.params(number, **kwargs), id=f"{self.queue}-c{number}", task_queue=self.queue)
-        if result["outcome"] != "failed":
+        if "cycle_summary" in result:
             on_disk = specs.parse_cycles(self.repo / "demo")[-1]
             domain = {**result, "questions": result["question_ids"], "summary": result["cycle_summary"]}
             assert all(domain[k] == v for k, v in on_disk.items() if k not in ("date", "digest"))
@@ -359,7 +379,155 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
     started = [event.start_child_workflow_execution_initiated_event_attributes.workflow_id for event in history.events
                if event.HasField("start_child_workflow_execution_initiated_event_attributes")]
     assert len(started) == len(child_ids) and set(started) == child_ids
+    legacy_children = {p.feature: asdict(p) for p in harness.child.inputs}
+    for event in history.events:
+        if event.HasField("start_child_workflow_execution_initiated_event_attributes"):
+            attributes = event.start_child_workflow_execution_initiated_event_attributes
+            [payload] = await DataConverter.default.decode(attributes.input.payloads)
+            expected = legacy_children[payload["feature"]]
+            for key in ("first_scoped_review", "review_only", "goal", "directives", "directions", "references",
+                        "contract_references", "blocked_by"):
+                del expected[key]
+            assert payload == expected
+        if event.HasField("activity_task_scheduled_event_attributes"):
+            attributes = event.activity_task_scheduled_event_attributes
+            if attributes.activity_type.name == "v2_prepare_cycle":
+                [payload] = await DataConverter.default.decode(attributes.input.payloads)
+                assert payload == {"worktree": str(repo), "project": "demo", "cycle": 1, "outline_approval": "D-2",
+                                   "adjustments": [], "features": [], "source": {}, "scope": {}}
     await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
+
+
+def test_managed_directive_status_retains_prior_completion_and_uses_only_merged_reports():
+    plan = {
+        "allocation": {"deferred": [{"item": "D-3/D3", "reason": "다음 사이클"}]},
+        "directive_progress": {"D-3/D1": "not_needed"},
+        "managed_assignments": {"auth": {"adjustments": ["D-3/D2"]}},
+        "owner_adjustments": [{"id": "D-3", "directives": ["D1: 하나", "D2: 둘", "D3: 셋"]}],
+    }
+    features = {"auth": {"detail_ran": True}}
+    outputs = {"auth": {"directive_status": {"D-3/D2": "applied"}}}
+    first = _managed_adjustment_status(plan, features, outputs, set())["D-3"]
+    assert first == {"status": "queued", "features": {"auth": "not_applied"},
+                     "directives": {"D1": "not_needed", "D2": "not_applied", "D3": "deferred"}}
+    second = _managed_adjustment_status(plan, features, outputs, {"auth"})["D-3"]
+    assert second["directives"]["D2"] == "applied"
+    plan["directive_progress"] = {f"D-3/{did}": status for did, status in second["directives"].items()}
+    plan["managed_assignments"] = {"auth": {"adjustments": ["D-3/D3"]}}
+    plan["allocation"]["deferred"] = []
+    outputs["auth"]["directive_status"] = {"D-3/D3": "applied"}
+    final = _managed_adjustment_status(plan, features, outputs, {"auth"})["D-3"]
+    assert final == {"status": "applied", "features": {"auth": "applied"},
+                     "directives": {"D1": "not_needed", "D2": "applied", "D3": "applied"}}
+
+
+def test_managed_review_closes_deferred_resolved_directions_and_keeps_invalid_results_open():
+    old = {"id": "I-1-1", "status": "partial", "note": "기존 기록"}
+    plan = {"rework": {"directions": {old["id"]: old}}, "obsolete_directions": [],
+            "allocation": {"deferred": [{"item": old["id"], "reason": "다음 사이클"}]}}
+    integrated = {"verdict": "pass"}
+    review = {"directions": [], "previous": [{**old, "status": "resolved"}]}
+    assert _review_progress(plan, review, integrated, [], 2) == (set(), False, False)
+    assert integrated == {"verdict": "pass", "directions": [], "previous": review["previous"]}
+    invalid = {"stop_reason": "invalid_directions"}
+    assert _review_progress(plan, invalid, integrated, [], 2) == ({old["id"]}, False, True)
+    assert integrated["directions"] == [] and integrated["previous"] == [old]
+    plan["owner_can_supersede"] = [old["id"]]
+    retired = {**old, "status": "obsolete", "note": "새 개요가 대체했습니다."}
+    reviewed = {"verdict": "pass", "directions": [], "previous": [retired]}
+    integrated = {"verdict": "pass"}
+    assert _review_progress(plan, reviewed, integrated, [], 2) == (set(), False, False)
+    assert integrated == reviewed
+
+    plan["managed_assignments"] = {fid: {"directions": [old["id"]]} for fid in ("auth", "search")}
+    plan["allocation"]["deferred"] = []
+    partial = {**old, "note": "인증 부분을 수정했습니다."}
+    assert _review_progress(plan, {"previous": [partial]}, integrated, ["auth"], 2) == ({old["id"]}, False, False)
+    assert integrated["previous"] == [partial]
+
+
+def managed_direction(*, question=""):
+    return {"resolves": [1], "rule": "빈 값은 빈 목록이다.",
+            "authority": {"kind": "feature", "path": "spec/features/auth/requirements.md", "heading": "기본 요구"},
+            "references": [], "check": "두 기능이 같은 값을 명시한다.",
+            "changes": [{"feature": fid, "requirement": req, "path": f"spec/features/{fid}/requirements.md",
+                         "action": "규칙과 일치시킨다."} for fid, req in [("auth", "REQ-200"), ("search", "REQ-100")]],
+            "needs_owner": bool(question), "question": question}
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("producer_passes", [True, False])
+async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal_env, tmp_path, producer_passes):
+    repo = project(tmp_path, ["search", "auth"], layered=True)
+    harness = CycleHarness(temporal_env, repo, f"managed-chain-{producer_passes}")
+    finding = {"severity": "medium", "level": "detail", "feature": "search", "requirement": "REQ-100",
+               "text": "값이 일치하지 않습니다."}
+    own = {**finding, "severity": "low", "text": "기능 자체 검증도 남았습니다."}
+    harness.integrated_findings_by_cycle = {1: [finding], 2: [finding, own]}
+    harness.review_extensions = {2: {"directions": [managed_direction()]},
+                                 3: {"directions": [], "previous": [{"id": "I-2-1",
+                                       "status": "resolved" if producer_passes else "unresolved", "note": "재검토"}]}}
+    async with harness.worker():
+        await harness.cycle(1)
+        direction(repo, "D-3", "adjust", "queued")
+        harness.allocations[3] = {"plan": {
+            "assignments": [{"feature": fid, "goal": "규칙을 맞춥니다.", "directions": ["I-2-1"],
+                             "adjustments": ["D-3/D1"] if fid == "auth" else []} for fid in ["search", "auth"]],
+            "deferred": [], "summary": "기준 기능부터 수정합니다.",
+        }}
+        if not producer_passes:
+            harness.child.result_by_cycle[3] = {"auth": "budget_exhausted"}
+        result = await harness.cycle(2, mode="full", segments=2, adjustments=["D-3"])
+    assert result["outcome"] == ("complete" if producer_passes else "return_to_director")
+    _, bootstrap, final = specs.parse_cycles(repo / "demo")
+    assert bootstrap["inputs"]["bootstrap"] and bootstrap["inputs"]["adjustments"] == []
+    assert bootstrap["detail"]["skipped"] and bootstrap["integrated"]["directions"][0]["id"] == "I-2-1"
+    [only] = [child for child in harness.child.inputs if child.cycle == 2]
+    assert only.feature == "search" and only.review_only and not only.run_detail and only.carried_findings == [finding]
+    [compose] = harness.manager
+    assert compose.cycle == 3 and compose.remaining_segments == 1
+    assert compose.role_bindings == {"spec_manager": harness.definition["role_bindings"]["spec_manager"]}
+    assert compose.relation_groups == [["auth", "search"]]
+    assert any(set(row) == {harness.definition["method_manager_executor_id"]} for row in harness.usage_requests)
+    producer, consumer = [child for child in harness.child.inputs if child.cycle == 3]
+    assert (producer.feature, consumer.feature) == ("auth", "search")
+    assert producer.directives == ["D-3/D1"] and not consumer.directives and not consumer.adjustments
+    assert final["inputs"]["plan"]["order"] == ["auth", "search"]
+    assert final["inputs"]["adjustments"] == ["D-3"]
+    if producer_passes:
+        sha = final["features"]["auth"]["verified_commit"]
+        path = "spec/features/auth/requirements.md"
+        assert {"commit": sha, "path": path, "blob": git(repo, "rev-parse", f"{sha}:demo/{path}")} in consumer.references
+        assert final["features"]["search"]["references"] == consumer.references and not consumer.blocked_by
+        assert final["merged"] == ["auth", "search"] and final["decision"] == "converged"
+        assert final["adjustments_status"]["D-3"]["directives"] == {"D1": "applied"}
+    else:
+        assert final["features"]["search"]["result"] == "prerequisite_failed"
+        assert final["features"]["search"]["findings"] == consumer.carried_findings == [own]
+        assert consumer.blocked_by == ["auth"] and not consumer.references and not final["merged"]
+        assert final["integrated"]["previous"][0]["status"] == "unresolved" and final["stop_reason"] == "no_progress"
+        assert final["adjustments_status"]["D-3"]["directives"] == {"D1": "not_applied"}
+    [notice] = [n for n in harness.notices if n.node == "cycle_done" and n.round == 3]
+    detail = json.loads(notice.detail)
+    assert detail["plan"] == final["inputs"]["plan"] and detail["open_directions"] == int(not producer_passes)
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(
+        await temporal_env.client.get_workflow_handle(f"{harness.queue}-c2").fetch_history())
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_integrated_direction_writes_q_and_stops_without_manager(temporal_env, tmp_path):
+    repo = project(tmp_path, ["search", "auth"], layered=True)
+    harness = CycleHarness(temporal_env, repo, "managed-owner-question")
+    harness.integrated_findings = [{"severity": "medium", "level": "detail", "feature": "search",
+                                   "requirement": "REQ-100", "text": "어느 값인가요?"}]
+    harness.review_extensions[1] = {"directions": [managed_direction(question="어느 값으로 할까요?")]}
+    async with harness.worker():
+        result = await harness.cycle(1, mode="full", segments=2)
+    assert result["outcome"] == "return_to_director" and result["stop_reason"] == "question"
+    assert result["integrated"]["directions"][0]["question_id"] == "Q-1"
+    [question] = specs.parse_questions(repo / "demo")
+    assert question["blocking"] and question["text"] == "어느 값으로 할까요?"
+    assert not harness.manager and all(p.first_detail and p.run_detail for p in harness.child.inputs)
 
 
 @pytest.mark.asyncio(loop_scope="module")

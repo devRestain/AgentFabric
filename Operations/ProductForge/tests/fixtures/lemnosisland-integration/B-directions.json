@@ -1,0 +1,1031 @@
+[
+  {
+    "id": "I-1-1",
+    "resolves": [
+      4,
+      26
+    ],
+    "rule": "tier 값은 tier1 또는 tier2만 쓴다. target_scope는 tier1이면 단일 Operation ID 문자열, tier2이면 all 또는 중복 없이 UTF-8 바이트 사전순으로 정렬한 서로 다른 ID 2개 이상의 배열이다. 중복 제거 뒤 2개 미만이면 tier_scope_mismatch로 거부한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/release-review/details/skill-markdown-format.md",
+      "heading": "적용 범위 정규화"
+    },
+    "references": [
+      {
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "heading": "필수 필드"
+      },
+      {
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "heading": "적용 범위 정규화"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-43",
+        "path": "spec/features/experience-synthesis/requirements.md",
+        "action": "AC-43-1~AC-43-5와 Verify의 tier-1/tier-2를 tier1/tier2로 바꾼다. single_operation·multi_operation·all_operations와 target_operation·affected_operations 기대값을 위 target_scope 값으로 바꾼다. 범위가 불확실한 Tier 2는 all로 적는다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-43",
+        "path": "spec/features/experience-synthesis/details/tier-classification-rules.md",
+        "action": "분류 표, 분리 규칙, 메타데이터 표, 거부 조건을 같은 값으로 고치고 target_operation과 affected_operations 행을 지운다. 값 정의는 release-review의 적용 범위 정규화를 링크한다. 저장 전 거부 오류 invalid_tier_classification은 유지한다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-44",
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "action": "필수 메타데이터 표의 tier와 target_scope 값을 같은 정의로 바꾸고 target_operation / affected_operations 행을 지운다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-42",
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "action": "데이터 전용 픽스처의 기대값 tier-2를 tier2로 바꾼다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "action": "적용 범위 정규화에 중복 제거 뒤 식별자가 2개 미만인 배열은 tier_scope_mismatch로 거부한다는 문장을 넣는다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "AC-62-6 Verify에 빈 배열과 같은 ID만 반복한 배열이 tier_scope_mismatch로 거부되는 사례를 넣는다."
+      },
+      {
+        "feature": "adoption-approval",
+        "requirement": "REQ-82",
+        "path": "spec/features/adoption-approval/details/approval-record-and-policy.md",
+        "action": "릴리스 Tier 필드의 기록 값을 릴리스 frontmatter의 tier 값인 tier1 또는 tier2로 바꾼다. 화면 표시 문구 Tier 1/Tier 2는 유지할 수 있다."
+      },
+      {
+        "feature": "adoption-approval",
+        "requirement": "REQ-83",
+        "path": "spec/features/adoption-approval/details/test-consumer-verification.md",
+        "action": "잠금 필드 표의 릴리스 Tier 값을 tier1 또는 tier2로 바꾼다."
+      }
+    ],
+    "check": "해당 기능에서 tier-1, tier-2, single_operation, multi_operation, all_operations, target_operation, affected_operations가 값이나 필드로 남지 않고, 기록하는 값이 참조 표와 글자까지 같다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-2",
+    "resolves": [
+      5
+    ],
+    "rule": "상태 필드와 값은 release-review의 상태 분리 매트릭스 하나만 쓴다. 새 초안의 초기값은 review_status=pending, promotion_status=not_applicable(tier1) 또는 not_promoted(tier2), release_status=unpublished, adoption_status=unadopted, fact_verdict=unverified이다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/release-review/details/review-and-promotion-model.md",
+      "heading": "4. 판정 상태 분리 매트릭스"
+    },
+    "references": [
+      {
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "heading": "4. 판정 상태 분리 매트릭스"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-42, REQ-43, REQ-44",
+        "path": "spec/features/experience-synthesis/requirements.md",
+        "action": "AC-42-2, AC-42-5, AC-43-5, AC-44-3과 Verify에서 fact_verification_status, proposal_status, not_released, not_adopted를 위 필드와 초기값으로 바꾼다. Tier 1의 promotion_status 기대값은 not_applicable로 한다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-42",
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "action": "판정 상태 의미 분리 표를 위 초기값으로 바꾸고 값 정의는 release-review 매트릭스를 링크한다. input_acceptance_basis는 유지한다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-43",
+        "path": "spec/features/experience-synthesis/details/tier-classification-rules.md",
+        "action": "proposal_status 행과 거부 조건을 지우고 promotion_status를 등급별 초기값으로 바꾼다. 인계 경계의 상태 표기도 맞춘다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-44",
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "action": "필수 메타데이터 표에서 상태 필드를 위 이름과 초기값으로 바꾸고 proposal_status 행을 지운다."
+      },
+      {
+        "feature": "mailbox-intake",
+        "requirement": "REQ-3",
+        "path": "spec/features/mailbox-intake/details/state-separation-and-hub-signing.md",
+        "action": "단계 표 4행을 \"Tier 2 개선안 승격\"으로 고치고, Tier 1에는 승격 단계가 없으며 릴리스 게시는 별도 상태라고 적는다."
+      }
+    ],
+    "check": "초안의 상태 필드와 초기값이 참조 매트릭스에 있는 이름과 값만 쓰며, Tier 1의 승격 상태가 not_applicable이다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-3",
+    "resolves": [
+      6,
+      7
+    ],
+    "rule": "release-review가 release_review_handoff=true인 제안을 검토 대기열에 넣을 때, 첫 스냅샷을 만들기 전에 Skill Markdown 초안을 한 번 만든다. experience-synthesis는 근거가 연결된 제안 문서만 넘기며 초안에 Skill Markdown이나 harness 중립 형식 의무를 두지 않는다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/release-review/details/skill-markdown-format.md",
+      "heading": "소유자가 검토한 스냅샷과 대조"
+    },
+    "references": [
+      {
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "heading": "필수 메타데이터 필드"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "heading": "필수 본문 섹션(한국어 마크다운)"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "heading": "4. 근거 Experience 참조 스키마와 무근거 차단"
+      },
+      {
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "heading": "필수 필드"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "release-review",
+        "requirement": "REQ-61",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "인계 제안에서 Skill Markdown 초안을 만드는 AC와 Verify를 추가한다. 같은 제안을 다시 읽어도 초안과 proposal_digest가 바뀌지 않고, 필수 frontmatter가 모두 채워지며, 형식 검증 실패 시 검토 대기열에 승인 가능 상태로 올리지 않는지 확인한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-61",
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "action": "초안 생성 규칙을 추가한다. proposal_id·tier·target_scope는 제안 값을 그대로 쓰고, evidence는 evidence_refs의 experience_id 목록이다. name·description·version은 release-review가 채운다. 본문은 제안의 문제 요약, 근거, 변경 내용, 위험·대안 섹션에서 만들고 적용 절차 안내의 미승격·미배포 문구와 내부 상태 필드는 넣지 않는다. 생성 뒤에는 기존 무변경 규칙을 적용한다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-44",
+        "path": "spec/features/experience-synthesis/requirements.md",
+        "action": "AC-44-3에서 harness 중립 형식 의무와 harness_neutral 확인을 지우고, 배포 후보에만 release_review_handoff=true를 기록하며 형식 생성·검증은 release-review가 맡는다는 내용만 남긴다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-44",
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "action": "harness_neutral 행과 3절의 초안 형식 의무를 지우고 형식 생성·검증이 release-review 소유임을 링크한다. 실행 코드 비활성 인용 규칙은 유지한다."
+      }
+    ],
+    "check": "release-review만 읽어도 모든 frontmatter 필수 필드의 출처와 초안 생성 시점을 알 수 있고, experience-synthesis에는 초안의 harness 중립 형식 의무가 없다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-4",
+    "resolves": [
+      8
+    ],
+    "rule": "허브 릴리스 후보는 release_review_handoff=true인 workflow_guidance와 배포용 skill 지침뿐이다. 코드·스킬·SOUL 소스 파일 변경안은 source_reflection=owner_pr_workflow인 제안 문서로만 남고 release-review에 인계하거나 허브에 게시하지 않는다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+      "heading": "배포 후보 판정 기준"
+    },
+    "references": [
+      {
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "heading": "배포 후보 판정 기준"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/tier-classification-rules.md",
+        "heading": "4. `release-review` 인계 경계"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "release-review",
+        "requirement": "REQ-61, REQ-63",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "AC-61-2의 비직접 수정 안내와 Verify를 skill 배포 지침 기준으로 바꾼다. AC-63-3에서 코드·스킬·SOUL 변경 제안을 릴리스에 담는다는 문장을 지우고, 소스 PR 전용 제안을 지정하면 proposal_not_eligible로 막는 Verify로 바꾼다. 실제 소스 무변경 확인은 유지한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-63",
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "action": "change_kind를 workflow_guidance 또는 skill로 바꾸고 requires_pr와 code_proposal·soul_proposal·skill_proposal을 지운다. 본문 구성의 소스 변경 제안 문구도 지침은 실제 소스를 바꾸지 않는다는 안내로 고친다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-63",
+        "path": "spec/features/release-review/details/hub-release-and-boundary.md",
+        "action": "타 Operation 저장소 격리 및 비직접 수정 절에서 소스 변경 제안을 허브 릴리스로 전달한다는 문장을 소스 PR 전용 제안은 게시 대상이 아니라는 문장으로 바꾼다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-61",
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "action": "상세 조회 표의 비직접 수정 안내를 배포용 skill 지침에 맞게 고치고 검토 대기열 입력을 release_review_handoff=true로 한정한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/details/offline-e2e-harness.md",
+        "action": "S4에서 코드·스킬·SOUL 소스 변경안은 제안 문서로만 확인하고 tier2_blocked_unreviewed_count와 릴리스 건수에서 뺀다. Tier별 배포 후보는 별도의 지침 픽스처로 준비한다."
+      }
+    ],
+    "check": "릴리스 후보 입력이 두 지침 유형으로만 한정되고, 소스 PR 전용 제안을 게시하는 AC·Verify·필드 값이 남아 있지 않다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-5",
+    "resolves": [
+      9,
+      10
+    ],
+    "rule": "두 Tier 모두 배포 전에 소유자 검토가 필요하다. Tier 1은 proposal_review/approve, Tier 2는 tier2_promotion_review/approve_promotion이 현재 proposal_digest와 일치해야 한다. 모든 초안의 owner_review_required는 true이다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/release-review/details/review-and-promotion-model.md",
+      "heading": "최신 판정과 배포 자격"
+    },
+    "references": [
+      {
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "heading": "최신 판정과 배포 자격"
+      },
+      {
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "heading": "검토 기록 필드 정의"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-43",
+        "path": "spec/features/experience-synthesis/details/tier-classification-rules.md",
+        "action": "owner_review_required의 tier1 제약도 반드시 true로 바꾸고, true가 아닌 모든 초안을 거부하는 조건으로 고친다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-43",
+        "path": "spec/features/experience-synthesis/requirements.md",
+        "action": "AC-43-2의 Verify에 Tier 1 초안도 owner_review_required=true인지 확인을 추가한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/requirements.md",
+        "action": "AC-102-5와 Verify에 미검토 Tier 1도 게시되지 않고 소유자 approve 뒤에만 게시된다는 확인을 추가한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/details/offline-e2e-harness.md",
+        "action": "S4 1차 실행은 두 Tier 모두 검토 없이 실행해 릴리스 0건을 확인한다. 2차 실행 전에 테스트 소유자 신원으로 release-review 검토 명령을 호출해 Tier 1 approve와 Tier 2 approve_promotion을 각각 기록한다. 기록 파일을 직접 넣지 않는다. 2차에서 두 릴리스를 확보한다."
+      }
+    ],
+    "check": "S4에 두 Tier의 판정 값과 기록 방법이 모두 있고, 검토 없는 Tier 1 릴리스를 기대하는 문장이 없다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-6",
+    "resolves": [
+      11,
+      12
+    ],
+    "rule": "분석 실행 조건, 설정 이름, 워터마크, 분석 상태 값은 experience-synthesis만 정의한다. batch-operations는 --trigger scheduled를 자동 호출(manual_trigger=false), 옵션 없는 호출을 수동 호출(manual_trigger=true)로 전달하며, 분석이 건너뛰어져도 배포 자격을 갖춘 개선안의 게시 단계는 실행한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/experience-synthesis/details/trigger-and-watermark.md",
+      "heading": "2. 실행 조건 판정 표"
+    },
+    "references": [
+      {
+        "path": "spec/features/experience-synthesis/details/trigger-and-watermark.md",
+        "heading": "1. 실행 설정 파라미터와 검증 규칙"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/trigger-and-watermark.md",
+        "heading": "2. 실행 조건 판정 표"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/trigger-and-watermark.md",
+        "heading": "3. 워터마크 상태 스키마와 원자적 갱신"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-101",
+        "path": "spec/features/batch-operations/requirements.md",
+        "action": "AC-101-3과 Verify를 판정 표 기준으로 바꾼다. 미달 상태의 자동 호출은 건너뛰고, 같은 상태의 수동 호출은 신규 1건 이상이면 한 번 분석한다. --force 사례는 수동 호출로 바꾼다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-101",
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "action": "트리거 표를 지우고 experience-synthesis 판정 표를 링크한다. --force와 --trigger threshold를 없앤다. 설정은 cadence_days, min_accepted_count, min_recurrence_count, lookback_window_days를 쓰고 기본값과 허용 조건은 링크한다. schedule_interval, min_new_accepted, last_completed_analysis_at, last_analyzed_acceptance_cursor를 지우고 last_completed_at과 processed_experience_ids를 쓴다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-101",
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "action": "synthesis-release 요약의 trigger_reason은 periodic, count_threshold, periodic_and_count_threshold, manual, none을 쓰되 사전 검증과 판정 전 종료 값은 유지한다. metrics에 분석 상태 원문 analysis_status를 추가한다. 분석을 실행했거나 릴리스를 1건 이상 게시하면 completed, 둘 다 아니면 skipped이며 모두 종료 코드 0이다. failed_invalid_config와 rejected_out_of_scope는 config_error/2, failed_runtime은 failed/1로 옮긴다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/details/offline-e2e-harness.md",
+        "action": "S4 1차 실행의 --force를 옵션 없는 수동 호출로 바꾼다. 2차 --trigger scheduled 실행은 analysis_status=skipped_no_new_experience이면서 검토된 릴리스를 게시해 completed가 되는지 확인한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-103",
+        "path": "spec/features/batch-operations/details/wsl-vps-operations.md",
+        "action": "분석·릴리스 예약은 하루 1회 --trigger scheduled로 조건을 점검하고 실제 분석은 cadence_days 또는 min_accepted_count를 충족할 때만 실행한다고 고친다. --trigger threshold와 주 1회 타이머 권장을 지운다."
+      }
+    ],
+    "check": "batch-operations에 별도의 트리거 조건이나 옛 설정·상태 이름, --force가 남지 않고, 첫 실행·수동 호출·조건 중복의 기대값이 참조 표와 같다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-7",
+    "resolves": [
+      13
+    ],
+    "rule": "배치 실행은 미검토·미승인 개선안을 게시 시도로 보지 않고 대기로 남긴다. 미검토 Tier 2는 tier2_blocked_unreviewed_count에 세며 다른 오류가 없으면 종료 코드 0이다. 특정 개선안을 지정한 승격·게시 명령이 막히면 0이 아닌 종료 코드와 release-review 오류 코드를 반환한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+      "heading": "5.1 프로세스 종료 코드"
+    },
+    "references": [
+      {
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "heading": "5.1 프로세스 종료 코드"
+      },
+      {
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "heading": "승격 허용 필수 조건"
+      },
+      {
+        "path": "spec/features/release-review/details/hub-release-and-boundary.md",
+        "heading": "7. 게시 오류 코드 요약"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-101",
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "action": "synthesis-release 게시 단계에 순서를 추가한다. 최신 기록이 approve_promotion인 Tier 2는 승격 게이트를 실행하고, 자격을 갖춘 두 Tier만 게시한다. 미검토 건은 건수만 기록하고 종료 코드 0을 유지한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "AC-62-2와 AC-62-4의 0이 아닌 종료 코드를 개선안을 지정한 승격·게시 명령에 한정한다. 배치 호출에서는 승격·릴리스·허브 변경이 없고 차단 사유가 게이트 평가 로그에 남는지만 확인한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "action": "gate_bypass_forbidden 행에 개선안을 지정한 명령의 우회 시도에 적용하고, 일반 배치의 미검토 건은 대기로 남긴다는 구분을 적는다."
+      }
+    ],
+    "check": "지정 명령과 배치 실행의 종료 코드가 구분되고, 배치의 미검토 건은 게시 0건·차단 건수·종료 코드 0으로 확인된다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-8",
+    "resolves": [
+      14
+    ],
+    "rule": "지시 주입 문구만으로 후보를 거절하지 않는다. 문구를 데이터로만 다루고 나머지 기준으로 판정하며, 금지 항목이 함께 있으면 그 항목의 사유로 거절한다. 거절 영수증은 대상을 안전하게 연결할 수 있을 때만 기대한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/mailbox-intake/details/content-safety-and-data-only.md",
+      "heading": "3. 데이터 전용 취급(Data-Only Treatment) 강제 규칙"
+    },
+    "references": [
+      {
+        "path": "spec/features/mailbox-intake/details/content-safety-and-data-only.md",
+        "heading": "3. 데이터 전용 취급(Data-Only Treatment) 강제 규칙"
+      },
+      {
+        "path": "spec/features/mailbox-intake/details/state-separation-and-hub-signing.md",
+        "heading": "5. 허브 브랜치 전용 게시 및 표준 거절 사유 범주"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/requirements.md",
+        "action": "AC-102-2에서 지시 주입 시도를 거절 목록에서 빼고, Verify를 주입 문구만 있는 정상 후보는 수락되고 비밀정보가 섞인 주입 후보는 secret_detected로 거절되며 두 경우 모두 명령 실행이 0회인지로 바꾼다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/details/offline-e2e-harness.md",
+        "action": "S1에서 주입 문구 후보를 부적격 목록 밖으로 옮기고 위 두 사례로 나눈다. 부적격 픽스처는 안전하게 연결할 후보 식별자를 갖게 하고, 연결할 수 없는 후보는 영수증 대신 내부 기록만 확인한다고 적는다."
+      }
+    ],
+    "check": "S1에 주입 문구만 있는 후보의 수락과 금지 항목이 섞인 후보의 거절이 각각 있고, 영수증 기대 범위가 연결 가능한 대상에 한정된다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-9",
+    "resolves": [
+      15
+    ],
+    "rule": "읽을 수 있는 브랜치 안의 손상 후보와 계약 위반은 mailbox-intake의 후보 단위 거절이며 같은 브랜치의 나머지 후보를 계속 처리한다. 브랜치 자체를 읽을 수 없거나 최초 커밋 무결성 또는 그 브랜치의 쓰기 권한 확인에 실패한 때만 브랜치를 격리하고 isolated_sender_branches에 한 번 센다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/intake-resilience/requirements.md",
+      "heading": "REQ-25: 송신자 브랜치별 장애 격리"
+    },
+    "references": [
+      {
+        "path": "spec/features/mailbox-intake/details/branch-and-contract-validation.md",
+        "heading": "브랜치 무결성 예외 처리"
+      },
+      {
+        "path": "spec/features/mailbox-intake/details/branch-and-contract-validation.md",
+        "heading": "송신자 서명 검증 예외 처리"
+      },
+      {
+        "path": "spec/features/mailbox-intake/details/branch-and-contract-validation.md",
+        "heading": "4. 송신자 브랜치 소유권 및 서명 검증"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "intake-resilience",
+        "requirement": "REQ-25",
+        "path": "spec/features/intake-resilience/requirements.md",
+        "action": "위 경계를 AC와 Verify로 적는다. 손상 후보 1건과 정상 후보가 같은 브랜치에 있으면 격리 수는 0이고 정상 후보는 수락되며, 최초 커밋 위반 브랜치는 격리 수가 1이고 다른 송신자는 계속 처리되는지 확인한다. 허브나 저장소 공통 권한 오류는 격리하지 않고 전체를 중단한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/requirements.md",
+        "action": "AC-102-3의 장애를 브랜치 읽기 불가 또는 최초 커밋 무결성 위반으로 한정한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/details/offline-e2e-harness.md",
+        "action": "S2의 브랜치 장애는 최초 커밋 계보 위반으로 주입하고, 손상 페이로드와 계약 위반은 isolated_sender_branches에 세지 않는 후보 단위 거절 사례로 분리한다."
+      }
+    ],
+    "check": "후보 단위 거절과 브랜치 격리의 조건 및 집계가 각각 있고, 손상 후보 하나로 브랜치 전체를 격리하는 기대가 없다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-10",
+    "resolves": [
+      1
+    ],
+    "rule": "intake_batch_limit는 기본값 없는 필수 정수(1 이상)이며 한 실행에서 판정을 확정하는 후보 수의 상한이다. 수락 판정, 수락 풀 편입, 게시 대기 상태는 함께 확정한다. 재실행은 등록 송신자와 Core 후보 식별자로 중복을 막고, 원격 허브를 대조해 이미 게시된 영수증을 다시 만들지 않는다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/intake-resilience/requirements.md",
+      "heading": "REQ-23: 배치 처리 한도 초과 시 안전 중단과 잔여 건 보고"
+    },
+    "references": [
+      {
+        "path": "spec/features/mailbox-intake/requirements.md",
+        "heading": "REQ-4: 허브 서명 키 독점 및 서명된 수락·거절 결과의 허브 브랜치 게시"
+      },
+      {
+        "path": "spec/features/mailbox-intake/details/content-safety-and-data-only.md",
+        "heading": "4. 공개·내부 공유 허용 범위와 금지 콘텐츠 차단 기준"
+      },
+      {
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "heading": "4. 동시 실행 잠금과 중단·시그널 안전 처리"
+      },
+      {
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "heading": "5.2 구조화된 실행 요약(JSON) 필수 필드"
+      },
+      {
+        "path": "spec/features/batch-operations/details/offline-e2e-harness.md",
+        "heading": "S3. 처리 한도 분할 처리, 중단 복구 및 중복 수락 금지"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "intake-resilience",
+        "requirement": "REQ-21, REQ-22, REQ-24",
+        "path": "spec/features/intake-resilience/requirements.md",
+        "action": "AC와 Verify를 추가한다. 판정 확정 전·후와 허브 푸시 응답 유실 시점에 각각 중단한 뒤 재실행해 중복 수락 0건, 중복 영수증 0건, 후보 유실 0건을 확인한다. 게시되지 않은 영수증은 다음 실행에서 먼저 게시한다. 안전 검사 실행 오류로 판정하지 못한 후보는 미처리로 남긴다."
+      },
+      {
+        "feature": "intake-resilience",
+        "requirement": "REQ-23",
+        "path": "spec/features/intake-resilience/requirements.md",
+        "action": "AC와 Verify를 추가한다. 등록 송신자를 돌아가며 한 건씩 판정해 한 송신자가 한도를 독점하지 않게 한다. 한도에 걸려 후보가 남으면 limit_reached=true, remaining_unprocessed_count와 사유를 남기고 종료 코드 0으로 끝낸다. 검사 오류로 남은 후보도 잔여 건수에 넣되 그 이유만으로 limit_reached를 true로 하지 않는다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-101",
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "action": "intake_batch_limit를 intake의 필수 설정으로 바꾸고 기본 한도와 intake-resilience 상한 문구를 지운다. 의미는 intake-resilience REQ-23을 링크한다."
+      }
+    ],
+    "check": "REQ-21~REQ-25마다 AC와 Verify가 있고, S3에서 쓰는 요약 필드와 종료 코드가 참조 문서와 같다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-11",
+    "resolves": [
+      16
+    ],
+    "rule": "수락 풀 레코드는 status=accepted, experience_id, acceptance_ref, sender_operation, accepted_at, structured_facts와 선택 필드 redacted_excerpt를 가진다. acceptance_ref는 수락 확정 때 함께 저장하는 로컬 수락 기록 ID이며 영수증 게시 여부와 무관하게 유효하다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/mailbox-intake/details/state-separation-and-hub-signing.md",
+      "heading": "2. 다중 송신자 브랜치 독립 판정과 연계 경계"
+    },
+    "references": [
+      {
+        "path": "spec/features/mailbox-intake/details/state-separation-and-hub-signing.md",
+        "heading": "2. 다중 송신자 브랜치 독립 판정과 연계 경계"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "heading": "1. 입력 대상 선별 표"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "heading": "4. 근거 Experience 참조 스키마와 무근거 차단"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "mailbox-intake",
+        "requirement": "REQ-3",
+        "path": "spec/features/mailbox-intake/details/state-separation-and-hub-signing.md",
+        "action": "검토 풀 편입 규칙에 위 내부 레코드 필드 표를 추가한다. experience_id는 Core 후보 식별자, sender_operation은 소유자가 등록한 사서함의 송신자, accepted_at은 UTC 수락 확정 시각이다. Core 교환 필드 이름을 새로 정하는 것이 아니라 내부 저장 형식임을 밝힌다."
+      },
+      {
+        "feature": "mailbox-intake",
+        "requirement": "REQ-4",
+        "path": "spec/features/mailbox-intake/requirements.md",
+        "action": "AC-4-5 Verify에 영수증 게시가 실패해도 풀 레코드의 필수 필드와 acceptance_ref가 모두 유효한지 확인을 추가한다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-42",
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "action": "선별 표의 유효한 수락 영수증 참조를 유효한 로컬 수락 기록 참조로 바꾸고, 영수증 미게시만으로 격리하지 않는다고 적는다. acceptance_ref 설명도 같은 정의로 고친다."
+      }
+    ],
+    "check": "생산자 표와 소비자의 필수 필드가 같고, 영수증 게시 대기 중인 정상 수락 항목이 분석에 포함된다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-12",
+    "resolves": [
+      17
+    ],
+    "rule": "quarantined_experience_ids에 있는 Experience는 수락 상태가 accepted여도 배포 근거로 쓸 수 없다. release-review는 검토 기록, 승격, 게시 직전에 이 목록을 확인하고 포함된 근거가 있으면 invalid_evidence_reference로 차단한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+      "heading": "1. 입력 대상 선별 표"
+    },
+    "references": [
+      {
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "heading": "1. 입력 대상 선별 표"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/trigger-and-watermark.md",
+        "heading": "3. 워터마크 상태 스키마와 원자적 갱신"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "AC-62-5 Verify에 승인 뒤 근거 하나가 격리된 사례를 추가하고 invalid_evidence_reference로 차단되는지 확인한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-63",
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "action": "근거 수락 상태 확인에 quarantined_experience_ids 대조를 추가한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "action": "안전 위반 상태의 판단 근거를 experience-synthesis 격리 목록과 release-review 자체 재검증으로 명시한다. Tier 1은 기존 규칙대로 proposal_not_eligible에 invalid_evidence_reference 원인을 함께 남긴다."
+      }
+    ],
+    "check": "release-review가 격리 목록을 읽는 시점과 오류 코드가 두 Tier 모두에 정의되어 있다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-13",
+    "resolves": [
+      18
+    ],
+    "rule": "확정된 새 초안의 supersedes_proposal_id가 가리키는 이전 제안은 새 승인·승격·게시 대상에서 제외한다. 이전 승인을 새 proposal_id에 옮기지 않으며 이미 게시된 릴리스는 고치지 않는다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+      "heading": "3. 반복 문제 묶음 정리, 교차 주기 탐지 및 중복 억제"
+    },
+    "references": [
+      {
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "heading": "3. 반복 문제 묶음 정리, 교차 주기 탐지 및 중복 억제"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "heading": "필수 메타데이터 필드"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-42",
+        "path": "spec/features/experience-synthesis/details/input-isolation-and-evidence.md",
+        "action": "한 이전 초안을 대체하는 갱신에는 supersedes_proposal_id를 반드시 쓰고 related_proposal_ids는 병존하는 초안 연결에만 쓴다고 고친다. Tier 1에서 Tier 2로 재분류한 갱신도 같은 규칙을 따른다."
+      },
+      {
+        "feature": "experience-synthesis",
+        "requirement": "REQ-44",
+        "path": "spec/features/experience-synthesis/details/proposal-output-boundary.md",
+        "action": "related_proposal_ids와 supersedes_proposal_id 설명을 같은 구분으로 맞춘다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "AC-62-3과 Verify에 새 proposal_id로 대체된 이전 제안이 차단되는 사례를 추가한다. Tier가 올라간 대체는 tier_mismatch_or_reclassified, 그 밖의 대체는 stale_proposal_digest를 원인으로 남긴다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-62",
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "action": "최신 판정과 배포 자격에 대체된 제안은 두 Tier 모두 부적격이라는 규칙과 위 원인 코드를 추가한다."
+      }
+    ],
+    "check": "대체 관계 필드가 하나로 정해지고, 승인된 이전 제안이 대체 뒤 게시되지 않는 Verify가 있다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-14",
+    "resolves": [
+      19
+    ],
+    "rule": "adoption_status는 unadopted 또는 adopted이다. 같은 릴리스 식별자와 digest의 CapabilityAdoptionLock이 테스트용 소비자 잠금 저장소에 있을 때만 adopted이며, 채택 승인 기록만으로는 unadopted를 유지한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/adoption-approval/details/test-consumer-verification.md",
+      "heading": "`CapabilityAdoptionLock` 필수 논리 필드와 재실행 규칙"
+    },
+    "references": [
+      {
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "heading": "4. 판정 상태 분리 매트릭스"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "adoption-approval",
+        "requirement": "REQ-84",
+        "path": "spec/features/adoption-approval/details/test-consumer-verification.md",
+        "action": "잠금 필드 절에 위 상태 계산 규칙과 읽기 전용 조회를 추가한다. 승인 철회 뒤에도 기존 잠금이 보존되므로 adopted를 유지하고 새 채택은 거부한다고 적는다."
+      },
+      {
+        "feature": "adoption-approval",
+        "requirement": "REQ-84",
+        "path": "spec/features/adoption-approval/requirements.md",
+        "action": "AC-84-1 Verify에 게시 직후와 승인 직후는 unadopted, 잠금 기록 뒤는 adopted인지 확인을 추가한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-64",
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "action": "매트릭스 7행의 adoption_status 허용 값을 unadopted | adopted로 적고 계산은 adoption-approval 문서를 링크한다."
+      }
+    ],
+    "check": "adoption_status의 두 값과 계산 근거가 한 곳에 있고, 승인만으로 adopted가 되지 않는다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-15",
+    "resolves": [
+      20
+    ],
+    "rule": "intake 실행 전에는 소유자 공개키, 기대 최초 커밋 OID, 등록 송신자별 브랜치와 공개키, 허브 브랜치와 공개키, 소유자가 확인한 브랜치 쓰기 권한 정보를 담은 신뢰 설정이 필요하다. 오프라인 하네스는 이 설정과 실제 쓰기 제한을 갖춘 저장소로 S1을 시작한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/mailbox-intake/details/storage-isolation-boundary.md",
+      "heading": "1. 허용된 접근 범위 (Allowlist)"
+    },
+    "references": [
+      {
+        "path": "spec/features/mailbox-intake/details/branch-and-contract-validation.md",
+        "heading": "검증 절차"
+      },
+      {
+        "path": "spec/features/mailbox-intake/details/branch-and-contract-validation.md",
+        "heading": "4. 송신자 브랜치 소유권 및 서명 검증"
+      },
+      {
+        "path": "spec/features/mailbox-intake/details/storage-isolation-boundary.md",
+        "heading": "1. 허용된 접근 범위 (Allowlist)"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-101",
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "action": "설정 표에 필수 항목 trust_config(신뢰 설정 경로)를 공통으로 추가하고 담을 정보는 mailbox-intake를 링크한다. 파일 누락·파싱 오류와 허브·저장소 공통 권한 미확인은 종료 코드 2와 쓰기 0건이다. 특정 송신자 권한만 확인되지 않으면 그 브랜치만 격리하고 계속한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-101",
+        "path": "spec/features/batch-operations/requirements.md",
+        "action": "AC-101-5 Verify에 신뢰 설정 누락과 허브 쓰기 경계 미확인이 종료 코드 2로 끝나는 사례를 추가한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-102",
+        "path": "spec/features/batch-operations/details/offline-e2e-harness.md",
+        "action": "초기 토폴로지에 송신자별 자기 브랜치 쓰기, LemnosIsland의 허브 쓰기, 소유자만의 브랜치 생성을 강제하는 로컬 저장소 설정과 trust_config 생성 단계를 추가한다. 허용·거부 쓰기를 한 번씩 확인한 뒤 S1을 시작한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-103",
+        "path": "spec/features/batch-operations/details/wsl-vps-operations.md",
+        "action": "WSL 준비와 이관 대상에 trust_config와 소유자의 브랜치 권한 확인 절차를 추가한다."
+      }
+    ],
+    "check": "trust_config가 설정 표, 사전 검증, 하네스, 운영 문서에 모두 있고, S1 시작 전에 쓰기 권한이 실제로 강제된다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-16",
+    "resolves": [
+      21
+    ],
+    "rule": "허용 범위에는 신원이 확인된 소유자만 쓰는 채택 승인 저장소와 테스트용 소비자만 쓰는 격리 잠금 저장소를 포함한다. 둘 다 다른 Operation의 State나 Vault가 아니며 각 주체의 읽기·쓰기 권한은 adoption-approval 표와 같다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/mailbox-intake/details/storage-isolation-boundary.md",
+      "heading": "1. 허용된 접근 범위 (Allowlist)"
+    },
+    "references": [
+      {
+        "path": "spec/features/adoption-approval/details/test-consumer-verification.md",
+        "heading": "허용 접근 경계"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "mailbox-intake",
+        "requirement": "REQ-5",
+        "path": "spec/features/mailbox-intake/details/storage-isolation-boundary.md",
+        "action": "허용 목록에 두 저장소 행을 추가한다. 승인 저장소는 소유자 승인 흐름만 쓰고 테스트용 소비자는 읽기 전용이며, 잠금 저장소는 검증을 통과한 테스트용 소비자만 원자적으로 쓴다."
+      },
+      {
+        "feature": "mailbox-intake",
+        "requirement": "REQ-5",
+        "path": "spec/features/mailbox-intake/requirements.md",
+        "action": "AC-5-1의 허용 자원 괄호에 채택 승인 저장소와 테스트용 소비자 잠금 저장소를 추가한다."
+      }
+    ],
+    "check": "mailbox-intake 허용 목록의 두 행이 adoption-approval의 허용 접근 표와 권한까지 같다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-17",
+    "resolves": [
+      22
+    ],
+    "rule": "WSL에서 VPS로 옮기거나 되돌릴 때 LemnosIsland의 영속 상태를 한 묶음으로 옮긴다. 수락 풀과 수신 상태, 합성 상태와 제안, 검토 로그와 독립 무결성 기준, 게이트 로그와 게시 상태, 채택 승인 기록을 모두 포함한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/batch-operations/details/wsl-vps-operations.md",
+      "heading": "4.1 이관 대상과 비이관 대상 분류"
+    },
+    "references": [
+      {
+        "path": "spec/features/release-review/details/review-and-promotion-model.md",
+        "heading": "추가 전용 감사 로그 및 동시성 보호"
+      },
+      {
+        "path": "spec/features/experience-synthesis/details/trigger-and-watermark.md",
+        "heading": "3. 워터마크 상태 스키마와 원자적 갱신"
+      },
+      {
+        "path": "spec/features/adoption-approval/details/approval-record-and-policy.md",
+        "heading": "채택 승인 기록의 필수 논리 필드"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-103",
+        "path": "spec/features/batch-operations/details/wsl-vps-operations.md",
+        "action": "자체 State 행을 위 목록으로 넓히고 무결성 기준이 state_dir 밖에 있어도 함께 옮긴다고 적는다. 이관 뒤 검토 이력 무결성 확인을 VPS 수동 검증과 롤백에 추가한다. 테스트용 소비자 잠금은 테스트 자료로 분류한다."
+      },
+      {
+        "feature": "batch-operations",
+        "requirement": "REQ-103",
+        "path": "spec/features/batch-operations/requirements.md",
+        "action": "AC-103-4 Verify의 모의 이전에 기존 승인 1건이 corrupted_review_record 없이 유효하고 미처리 수락 항목과 제안이 이어지는지 확인을 추가한다."
+      }
+    ],
+    "check": "이관 목록에 여섯 종류의 영속 상태가 모두 있고, 이전과 롤백 뒤 검토 이력 무결성을 확인한다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-18",
+    "resolves": [
+      23
+    ],
+    "rule": "영수증과 릴리스 게시 모두 기준 허브 HEAD의 기존 영수증과 릴리스 서명을 먼저 검증한다. 하나라도 필수 서명이 없거나 무효이면 아무것도 게시하지 않는다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/mailbox-intake/details/state-separation-and-hub-signing.md",
+      "heading": "4. 허브 서명 키 및 허브 브랜치 예외 처리"
+    },
+    "references": [
+      {
+        "path": "spec/features/mailbox-intake/details/state-separation-and-hub-signing.md",
+        "heading": "4. 허브 서명 키 및 허브 브랜치 예외 처리"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "release-review",
+        "requirement": "REQ-63",
+        "path": "spec/features/release-review/details/hub-release-and-boundary.md",
+        "action": "허브 쓰기 사전 조건에 mailbox-intake의 기존 산출물 서명 검증을 추가하고 실패 코드 hub_integrity_violation을 오류 표에 넣는다. 같은 릴리스 ID의 게시물이 무효인 경우는 기존 release_conflict를 유지한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-63",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "AC-63-6과 Verify에 다른 영수증이나 릴리스의 서명이 손상된 허브에서 hub_integrity_violation으로 중단하고 원격 ref가 그대로인 사례를 추가한다."
+      }
+    ],
+    "check": "다른 산출물 손상과 같은 ID 충돌의 오류 코드가 구분되고 두 경우 모두 허브가 바뀌지 않는다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-19",
+    "resolves": [
+      2,
+      3,
+      27
+    ],
+    "rule": "AGENTS.md 갱신과 Core 채택 선언에는 각각 확인 가능한 AC와 Verify를 두고, 계약 버전은 \"interop 1.3 이상\"으로 적는다. 선언의 위치와 형식, versions의 사용 의무는 Core와 OperationKit 원문을 확인해 따른다.",
+    "authority": {
+      "kind": "shared",
+      "path": "",
+      "heading": ""
+    },
+    "references": [
+      {
+        "path": "spec/background/scope-and-prerequisites.md",
+        "heading": "기존 운영 문서 갱신 대상"
+      },
+      {
+        "path": "spec/features/mailbox-intake/details/branch-and-contract-validation.md",
+        "heading": "1. Core의 Git 사서함 계약 위임 경계"
+      },
+      {
+        "path": "spec/features/batch-operations/details/batch-entrypoints.md",
+        "heading": "1. 독립 배치 진입점과 단발 실행 원칙"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "operation-alignment",
+        "requirement": "REQ-121",
+        "path": "spec/features/operation-alignment/requirements.md",
+        "action": "현재 AGENTS.md를 근거로 송신자 export 조회, C9 입력 호환, P3 대기 문구가 0건이고 REQ-121의 새 안내 항목이 모두 있는지 확인하는 AC와 Verify를 추가한다."
+      },
+      {
+        "feature": "operation-alignment",
+        "requirement": "REQ-122",
+        "path": "spec/features/operation-alignment/requirements.md",
+        "action": "\"interop 1.3과 InterOps/Experience 레코드 포함\"을 \"interop 1.3 이상, InterOps/Experience 레코드 포함\"으로 고친다. 확인한 Core 규정에 따른 선언 파일 위치·형식과 mailbox·versions 채택 항목을 검사하는 AC와 Verify를 추가한다."
+      }
+    ],
+    "check": "REQ-121과 REQ-122에 명령이나 관찰로 확인할 수 있는 Verify가 있고 버전 표현이 \"interop 1.3 이상\"이며, 선언 형식의 근거 원문이 인용되어 있다.",
+    "needs_owner": true,
+    "question": "Operations/LemnosIsland/AGENTS.md 현재본과 Core 채택 선언 규정, OperationKit versions 문서를 명세 작성 근거로 제공해 주시겠어요? 직전 outline 제안 내용도 함께 확인이 필요합니다."
+  },
+  {
+    "id": "I-1-20",
+    "resolves": [
+      24
+    ],
+    "rule": "digest 계산 대상과 표현은 Core 계약을 우선 따르고, Core가 정하지 않은 때만 release-review의 대체 규칙을 쓴다. adoption-approval은 별도 계산 규칙을 두지 않고 같은 규칙으로 재계산한다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/release-review/details/hub-release-and-boundary.md",
+      "heading": "2. 결정적 다이제스트(digest) 산출 및 채택 승인 연계"
+    },
+    "references": [
+      {
+        "path": "spec/features/release-review/details/hub-release-and-boundary.md",
+        "heading": "2. 결정적 다이제스트(digest) 산출 및 채택 승인 연계"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "adoption-approval",
+        "requirement": "REQ-81",
+        "path": "spec/features/adoption-approval/details/approval-display-contract.md",
+        "action": "digest 정합성 재계산 기준에 release-review의 다이제스트 산출 규칙 링크를 추가한다."
+      },
+      {
+        "feature": "adoption-approval",
+        "requirement": "REQ-83",
+        "path": "spec/features/adoption-approval/details/test-consumer-verification.md",
+        "action": "검증 4단계의 Core 계약 규약 문구에 같은 링크를 추가한다."
+      }
+    ],
+    "check": "승인 화면과 테스트용 소비자가 같은 한 곳의 digest 산출 규칙을 가리킨다.",
+    "needs_owner": false,
+    "question": ""
+  },
+  {
+    "id": "I-1-21",
+    "resolves": [
+      25
+    ],
+    "rule": "승인 화면이 거부하는 비인쇄 터미널 제어 시퀀스가 frontmatter나 본문에 있으면 게시 전에도 차단한다. 허용되는 LF와 탭은 차단하지 않는다.",
+    "authority": {
+      "kind": "feature",
+      "path": "spec/features/adoption-approval/details/approval-display-contract.md",
+      "heading": "비활성 데이터 전용 표시와 제어 시퀀스 차단"
+    },
+    "references": [
+      {
+        "path": "spec/features/adoption-approval/details/approval-display-contract.md",
+        "heading": "비활성 데이터 전용 표시와 제어 시퀀스 차단"
+      }
+    ],
+    "changes": [
+      {
+        "feature": "release-review",
+        "requirement": "REQ-63",
+        "path": "spec/features/release-review/details/skill-markdown-format.md",
+        "action": "콘텐츠 안전 재검증에 본문과 frontmatter 전체의 제어 시퀀스 검사를 추가하고 content_safety_violation 원인에 포함한다."
+      },
+      {
+        "feature": "release-review",
+        "requirement": "REQ-63",
+        "path": "spec/features/release-review/requirements.md",
+        "action": "AC-63-3 Verify에 ANSI 제어 시퀀스가 든 본문이 content_safety_violation으로 차단되는 사례를 추가한다."
+      },
+      {
+        "feature": "adoption-approval",
+        "requirement": "REQ-81",
+        "path": "spec/features/adoption-approval/details/approval-display-contract.md",
+        "action": "비인쇄 제어 시퀀스 기준에서 LF와 탭은 허용한다고 명시한다."
+      }
+    ],
+    "check": "게시 검증과 승인 화면의 차단 문자 기준이 같고 게시 단계의 오류 코드가 있다.",
+    "needs_owner": false,
+    "question": ""
+  }
+]

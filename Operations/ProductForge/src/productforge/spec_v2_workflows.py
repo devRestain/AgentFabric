@@ -13,6 +13,7 @@ with workflow.unsafe.imports_passed_through():
     from langgraph.checkpoint.memory import InMemorySaver
     from temporalio.langgraph import graph
 
+from productforge.integration_plan import PREREQUISITE_FAILED
 from productforge.models import SPEC_FEATURE_GRAPH_NAME, SpecFeatureInput, SpecFeatureState
 from productforge.spec_feature_graph import FeatureSourceMapInput, feature_notify, feature_start_notice_node
 
@@ -115,21 +116,25 @@ class SpecFeatureWorkflow:
             if params.first_scoped_review:
                 initial_state["first_scoped_review"] = True
 
-        start_node = feature_start_notice_node(initial_state)
-        await feature_notify(
-            initial_state,
-            start_node,
-            round_num=1,
-            phase="start",
-            review=int(start_node == "review"),
-        )
+        for field in ("review_only", "goal", "directions", "directives", "references", "contract_references", "blocked_by"):
+            if value := getattr(params, field):
+                initial_state[field] = value
 
-        # LangGraph in-memory checkpointer only; Temporal owns durability.
-        compiled = graph(SPEC_FEATURE_GRAPH_NAME).compile(checkpointer=InMemorySaver())
-        final_state = await compiled.ainvoke(
-            initial_state,
-            config={"configurable": {"thread_id": wf_id}},
-        )
+        if params.blocked_by:
+            # The parent has already recorded/gated the feature assignment. Do not launch any
+            # provider, or execute anything in the feature worktree, for an unmet prerequisite.
+            final_state = dict(initial_state, status=PREREQUISITE_FAILED, findings=list(params.carried_findings),
+                               summary="선행 기능이 통과하지 못해 이 기능은 실행하지 않았습니다: " + ", ".join(params.blocked_by))
+        else:
+            start_node = feature_start_notice_node(initial_state)
+            await feature_notify(initial_state, start_node, round_num=1, phase="start", review=int(start_node == "review"))
+
+            # LangGraph in-memory checkpointer only; Temporal owns durability.
+            compiled = graph(SPEC_FEATURE_GRAPH_NAME).compile(checkpointer=InMemorySaver())
+            final_state = await compiled.ainvoke(
+                initial_state,
+                config={"configurable": {"thread_id": wf_id}},
+            )
 
         state_status = str(final_state["status"])
         result_status = "pass" if state_status == "ready" else state_status
@@ -173,8 +178,13 @@ class SpecFeatureWorkflow:
             },
         )
 
+        directives = ({item["directive"]: item["status"] for entry in final_state.get("node_log", [])
+                       if entry.get("node") == "detail" for item in entry.get("adjustments", [])
+                       if item["directive"] in params.directives} if params.directives else {})
         return {
             "feature": params.feature,
+            **({"references": params.references} if params.references and not params.blocked_by else {}),
+            **({"directive_status": directives} if directives else {}),
             "status": state_status,
             "result": result_status,
             "reviews": reviews,

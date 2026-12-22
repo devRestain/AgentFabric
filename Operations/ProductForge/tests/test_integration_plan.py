@@ -1,0 +1,436 @@
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pytest
+from operationkit import work
+from temporalio.converter import default
+
+from productforge import config, registry, schemas, specs, work_records as records
+from productforge.integration_plan import (
+    adjustment_completed, carry_deferred_own_items, derive_chains, direction_id, directive_progress,
+    earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, open_adjust_directives, open_directions,
+    open_rework_items, record_plan, validate_plan,
+)
+from productforge.models import SpecFeatureInput, cycle_payload
+from productforge.spec_cycle_method import CAPABILITIES as CYCLE_CAPABILITIES
+from productforge.spec_outline_method import CAPABILITIES as OUTLINE_CAPABILITIES
+from productforge.spec_feature_graph import ComposeSpecCycleInput, IntegratedReviewActivityInput, PrepareCycleInput
+from productforge.spec_references import CONFIG_PATH, load_contract_references
+from productforge.spec_scope import cycle_budget_history
+
+# C records: SpecHub, lemnosisland at eab3f5952933fa2d577148889a398d7f8cbe2580.
+FIXTURES = Path(__file__).parent / "fixtures/lemnosisland-integration"
+FEATURES = ["mailbox-intake", "intake-resilience", "experience-synthesis", "release-review",
+            "adoption-approval", "batch-operations", "operation-alignment"]
+DATE = "2026-12-22T08:00:00Z"
+
+
+def cycle(n):
+    return specs.parse_cycle_text((FIXTURES / f"C-{n}.md").read_text())
+
+
+def assignment(fid, *, directions=(), adjustments=(), after=None):
+    return {"feature": fid, "goal": "정확한 참조와 맞춥니다.", "directions": list(directions),
+            "adjustments": list(adjustments), **({"after": after} if after is not None else {})}
+
+
+def plan(assignments=(), deferred=()):
+    return {"assignments": list(assignments), "deferred": [{"item": item, "reason": "다음 사이클에서 처리합니다."}
+                                                               for item in deferred],
+            "summary": "참조를 정리하고 남은 작업을 나눴습니다."}
+
+
+def direction(*fids, authority=None, n=1):
+    auth = authority or fids[0]
+    return {"id": direction_id(7, n), "resolves": [1], "rule": "규칙", "check": "확인", "references": [],
+            "authority": {"kind": "feature", "path": f"spec/features/{auth}/index.md", "heading": "규칙"},
+            "changes": [{"feature": fid, "path": f"spec/features/{fid}/index.md", "requirement": "REQ-1", "action": "정리"}
+                        for fid in fids], "needs_owner": False, "question": "", "status": "unresolved", "note": "",
+            "outline": False}
+
+
+def compose_graph(steps):
+    """Build the Cycle start/chains/all-join/decision topology, then compile Core records."""
+    contract = records.load_core()
+    pins = records.live_pins(contract)
+    definition = registry.resolve_team("spec", CYCLE_CAPABILITIES | OUTLINE_CAPABILITIES, method_id="spec_cycle")
+    spec = work.admit_draft({"objective": "Verify the allocation.", "target_kind": "team", "target_name": "spec",
+                             "acceptance_criteria": [{"criterion_id": "done", "description": "Verify the result."}]},
+                            work_id="pf.example.b1", work_spec_revision=1, admission_receipt_id="pf.example.b1.admitted",
+                            owner_operation_id="productforge", pins=pins)
+    ids = {"graph_id": "pf.example.b1.r1.s1", "graph_revision": 1}
+    tasks = [f"feature.{step.feature}" for step in steps]
+    nodes = [records.graph_node(**ids, node_id=nid, node_kind=kind, **fields) for nid, kind, fields in [
+        ("prepare", "start", {}), *((nid, "task", {"handler_id": "productforge.spec_feature_loop",
+                                                   "handler_version": "1.0.0"}) for nid in tasks),
+        ("merge", "join", {"join_policy": "all"}), ("snapshot", "decision", {}),
+    ]]
+    links = [(f"feature.{step.after}" if step.after else "prepare", nid) for step, nid in zip(steps, tasks)]
+    non_leaves = {src for src, _ in links}
+    links += [(nid, "merge") for nid in tasks if nid not in non_leaves]
+    links.append(("merge", "snapshot"))
+    edges = [records.graph_edge(**ids, edge_id=f"e{n:03}", source_node_id=src, target_node_id=dst, condition="success")
+             for n, (src, dst) in enumerate(links, 1)]
+    candidate, = [c for c in definition["candidate_executors"] if c["role_id"] == "spec_feature_loop"]
+    assignments = [records.graph_assignment(pins, spec, candidate, **ids, node_id=nid, work_run_id="pf.example.b1.r1",
+                                            selection_authority="operation_fixed") for nid in tasks]
+    graph = records.graph_spec(pins, **ids, start_node_id="prepare", max_steps=len(nodes), nodes=nodes, edges=edges)
+    errors, compiled = work.validate_graph_v3(spec, definition, graph, nodes, edges, assignments, contract.limits)
+    assert not errors, errors
+    return compiled
+
+
+@pytest.mark.parametrize(("variant", "findings", "count"), [("B", 27, 21), ("C", 24, 19), ("D", 27, 23)])
+def test_real_direction_sets_compile(variant, findings, count):
+    directions = json.loads((FIXTURES / f"{variant}-directions.json").read_text())
+    assert len(directions) == count
+    review = {"verdict": "fail", "directions": directions,
+              "findings": [{"level": "detail"}] * findings, "previous": []}
+    schemas.validate_recorded_review(review, 1)
+    opened = open_directions([{"cycle": 1, "integrated": review}])
+    taken = {key: row for key, row in opened.items() if not row["needs_owner"] and not row["outline"]}
+    assignments = [assignment(fid, directions=[key for key, row in taken.items()
+                                                if any(item["feature"] == fid for item in row["changes"])])
+                   for fid in FEATURES]
+    checked = plan([row for row in assignments if row["directions"]], [key for key in opened if key not in taken])
+    assert validate_plan(checked, {"directions": opened, "directives": {}, "own_items": {}}, FEATURES) == []
+    steps = derive_chains(checked, opened, FEATURES)
+    assert len(steps) >= 5
+    assert set(steps[-1].predecessors) <= {s.feature for s in steps[:-1]}
+    compose_graph(steps)
+    # Direction provenance: every named exact reference remains a selector for each assigned feature.
+    for step in steps:
+        expected = {ref["path"] for row in taken.values()
+                    if any(c["feature"] == step.feature for c in row["changes"])
+                    for ref in [row["authority"], *row["references"]] if ref["path"]}
+        assert expected == {r["path"] for r in step.references if "path" in r}
+
+
+def test_c6_adjust_only_conflict_and_parallel_unrelated_feature():
+    finding = cycle(6)["integrated"]["findings"][1]
+    assert finding["feature"] == "intake-resilience" and "contract_violation" in finding["text"]
+    assert "mailbox-intake" in finding["text"] and "D10" in finding["text"]
+    alpha, beta, independent = FEATURES[:3]
+    checked = plan([assignment(beta, adjustments=["D-11/D10"]), assignment(alpha, adjustments=["D-11/D6"]),
+                    assignment(independent, adjustments=["D-12/D1"], after=[beta])])
+    steps = derive_chains(checked, {}, FEATURES)
+    assert [step.feature for step in steps] == [alpha, beta, independent]
+    assert steps[1].predecessors == [alpha] and steps[1].after == alpha
+    assert steps[1].references == [{"kind": "feature", "feature": alpha}]
+    assert steps[2].predecessors == [] and steps[2].after is None
+    compose_graph(steps)
+
+
+def test_hints_and_authority_break_cycles_without_widening_blockers():
+    a, b, c = "alpha", "bravo", "charlie"
+    ab, bc = direction(a, b, authority=b), direction(b, c, authority=b, n=2)
+    dirs = {row["id"]: row for row in (ab, bc)}
+    checked = plan([assignment(a, directions=[ab["id"]]), assignment(b, directions=list(dirs)),
+                    assignment(c, directions=[bc["id"]])])
+    assert [s.feature for s in derive_chains(checked, dirs, [a, b, c])] == [b, a, c]
+    checked["assignments"][2]["after"] = [a]
+    checked["assignments"][1]["after"] = [a]
+    steps = derive_chains(checked, dirs, [a, b, c])
+    assert [s.feature for s in steps] == [a, b, c] and steps[-1].predecessors == [b]
+    assert steps[-1].references[:2] == [{"kind": "feature", "feature": a}, {"kind": "feature", "feature": b}]
+    checked["assignments"][0]["after"] = [b]  # cyclic hints still yield acyclic edges
+    compose_graph(derive_chains(checked, dirs, [a, b, c]))
+
+
+def test_mutual_authority_orders_distinct_directions():
+    a, b = "alpha", "bravo"
+    first, second = direction(a, authority=b), direction(b, authority=a, n=2)
+    checked = plan([assignment(a, directions=[first["id"]]), assignment(b, directions=[second["id"]])])
+    steps = derive_chains(checked, {d["id"]: d for d in (first, second)}, [a, b])
+    assert [step.feature for step in steps] == [a, b]
+    assert steps[0].references == [{"kind": "spec", "path": second["changes"][0]["path"]}]
+    assert steps[1].predecessors == [a] and steps[1].references[-1]["feature"] == a
+    compose_graph(steps)
+
+
+@pytest.fixture
+def valid_plan():
+    d = direction("alpha", "bravo")
+    req = {"directions": {d["id"]: d}, "directives": {"D-1/D1": "수정"},
+           "own_items": {"charlie": [{"feature": "charlie", "severity": "high", "requirement": "REQ-4", "text": "수정"}]}}
+    checked = plan([assignment("alpha", directions=[d["id"]], adjustments=["D-1/D1"]),
+                    assignment("bravo", directions=[d["id"]])], ["charlie"])
+    return checked, req, ["alpha", "bravo", "charlie", "delta"]
+
+
+def test_validate_plan_exact_refusals(valid_plan):
+    checked, req, features = valid_plan
+    assert validate_plan(checked, req, features) == []  # even high own items can be deferred
+    assert validate_plan(plan(deferred=["I-7-1", "D-1/D1", "charlie"]), req, features) == []
+    assert validate_plan(plan(), req, features) == [
+        "I-7-1: must assign the whole direction or defer it", "D-1/D1: must assign the directive or defer it",
+        "charlie: must assign the feature or defer its own items",
+    ]
+    malformed = {**checked, "questions": []}
+    assert validate_plan(malformed, req, features) == [
+        "Schema validation failed at <root>: Additional properties are not allowed ('questions' was unexpected)"]
+
+    checks = [
+        (lambda p: p["assignments"].append(assignment("unknown", adjustments=["D-1/D1"])),
+         ["unknown: unknown assigned feature"]),
+        (lambda p: p["assignments"].append(p["assignments"][0]), ["alpha: duplicate assignment"]),
+        (lambda p: p["assignments"].append(assignment("delta")), ["delta: assignment has no open rework items"]),
+        (lambda p: p["assignments"][0]["adjustments"].append("D-2/D1"), ["alpha: unknown or closed item D-2/D1"]),
+        (lambda p: p["assignments"][0].update(after=["alpha", "delta"]),
+         ["alpha: after must name another assigned feature, not alpha",
+          "alpha: after must name another assigned feature, not delta"]),
+        (lambda p: p["deferred"].extend(p["deferred"]), ["charlie: duplicate deferral"]),
+        (lambda p: p["deferred"].append({"item": "D-2/D1", "reason": "나중에"}), ["D-2/D1: no open item to defer"]),
+        (lambda p: p["deferred"].append({"item": "I-7-1", "reason": "나중에"}),
+         ["I-7-1: cannot be assigned and deferred"]),
+        (lambda p: p["assignments"].pop(), ["I-7-1: assign to exactly these affected features: alpha, bravo"]),
+        (lambda p: p["assignments"].append(assignment("delta", directions=["I-7-1"])),
+         ["I-7-1: assign to exactly these affected features: alpha, bravo"]),
+    ]
+    for mutate, errors in checks:
+        bad = deepcopy(checked)
+        mutate(bad)
+        assert validate_plan(bad, req, features) == errors
+    d = req["directions"]["I-7-1"]
+    d.update(needs_owner=True, question="확인해 주세요", question_id="Q-3")
+    assert validate_plan(checked, req, features) == ["I-7-1: owner question must be answered before assignment"]
+    assert validate_plan(checked, req, features, answered_questions=["Q-3"]) == []
+    d["outline"] = True
+    assert validate_plan(checked, req, features, answered_questions=["Q-3"]) == ["I-7-1: outline direction cannot be assigned"]
+
+
+def test_empty_changes_uses_all_named_finding_features_for_assignment_and_order():
+    alpha, bravo = "alpha", "bravo"
+    packet = {**direction(alpha), "changes": [], "resolves": [1, 2], "needs_owner": True,
+              "question": "어떤 규칙을 사용할까요?", "question_id": "Q-1",
+              "authority": {"kind": "shared", "path": "", "heading": ""}}
+    issues = [{"feature": fid, "level": "detail", "severity": "medium", "requirement": "none", "text": "인계 규칙을 확인합니다."}
+              for fid in (alpha, bravo, "")]
+    cycles = [{"cycle": 7, "integrated": {"verdict": "fail", "directions": [packet], "findings": issues}, "inputs": {}}]
+    rework = open_rework_items(cycles, [], [alpha, bravo], issues)
+    assert rework["directions"]["I-7-1"]["affected_features"] == [alpha, bravo]
+    assert not rework["own_items"] and earlier_review_findings(cycles) == issues[2:]
+    checked = plan([assignment(alpha, directions=["I-7-1"]), assignment(bravo, directions=["I-7-1"])])
+    assert validate_plan(checked, rework, [alpha, bravo]) == ["I-7-1: owner question must be answered before assignment"]
+    assert validate_plan(checked, rework, [alpha, bravo], answered_questions=["Q-1"]) == []
+    assert validate_plan(plan(checked["assignments"][:1]), rework, [alpha, bravo], answered_questions=["Q-1"]) == [
+        "I-7-1: assign to exactly these affected features: alpha, bravo"]
+    assert [(s.feature, s.predecessors) for s in derive_chains(checked, rework["directions"], [alpha, bravo])] == [
+        (alpha, []), (bravo, [alpha])]
+    packet["resolves"] = [3]
+    featureless = open_rework_items(cycles, [], [alpha, bravo], issues)
+    assert featureless["directions"]["I-7-1"]["affected_features"] == []
+    errors = validate_plan(checked, featureless, [alpha, bravo], answered_questions=["Q-1"])
+    assert "I-7-1: direction without affected features cannot be assigned" in errors
+
+
+@pytest.mark.parametrize("bad", [" ", "가" * 401])
+def test_assignment_goal_validation(bad):
+    p = plan([assignment("alpha")])
+    p["assignments"][0]["goal"] = bad
+    with pytest.raises(ValueError, match=r"assignments\.0\.goal"):
+        schemas.validate_node_result(schemas.SPEC_CYCLE_PLAN_SCHEMA, p)
+
+
+def test_open_directions_survive_approval_and_close_on_feedback_or_removed_path():
+    first, second = direction("alpha"), direction("bravo", n=2)
+    history = [{"cycle": 7, "outline_approval": "D-9", "integrated": {
+        "verdict": "fail", "findings": [{"level": "detail"}], "directions": [first, second]}}]
+    history.append({"cycle": 8, "outline_approval": "D-10", "integrated": {"verdict": "fail", "previous": [
+        {"id": first["id"], "status": "resolved", "note": "완료"},
+        {"id": second["id"], "status": "partial", "note": "일부"},
+    ]}})
+    opened = open_directions(history)
+    assert list(opened) == [second["id"]] and opened[second["id"]]["status"] == "partial"
+    closure = obsolete_directions(opened, [first["authority"]["path"]])
+    assert closure == [{"id": second["id"], "status": "obsolete", "note": "경로 삭제: spec/features/bravo/index.md"}]
+    assert open_directions([*history, {"cycle": 9, "integrated": {"verdict": "fail", "previous": closure}}]) == {}
+
+
+def test_real_legacy_record_round_trips_without_new_keys():
+    for n in (1, 5, 6):
+        row = cycle(n)
+        assert "directions" not in row["integrated"] and "plan" not in row["inputs"]
+        assert specs.render_cycle_record(row, date=row["date"]).encode() == (FIXTURES / f"C-{n}.md").read_bytes()
+
+
+def next_record(record, n):
+    row = deepcopy(record)
+    row.update(cycle=n, workflow_id="pf-pf.lemnosisland.b13-r1")
+    row.update(decision="continue", stop_reason="")
+    row["inputs"].update(adjustments=[])
+    row["integrated"].update(directions=[], previous=[])
+    return row
+
+
+def round_trip(row):
+    return specs.parse_cycle_text(specs.render_cycle_record(row, date=DATE))
+
+
+def test_bootstrap_budget_one_work_from_real_c6():
+    c5, c6 = cycle(5), cycle(6)
+    assert is_bootstrap([c5, c6]) and not is_bootstrap([])
+    assert not is_bootstrap([{**c6, "integrated": {**c6["integrated"], "verdict": "pass"}}])
+    c7, c8, c9 = [next_record(c6, n) for n in (7, 8, 9)]
+    c7["inputs"]["bootstrap"] = True
+    assert not is_bootstrap([c6, round_trip(c7)])
+    later_scoped = {**c6, "cycle": 8}
+    assert is_bootstrap([c6, later_scoped])
+    assert not is_bootstrap([c6, round_trip(c7), later_scoped])
+    assert not is_bootstrap([next_record(c6, 7), later_scoped])  # protocol ran without the free review
+    c9.update(decision="stop", stop_reason="invalid_directions")
+    assert not is_bootstrap([round_trip(c9)])
+    for n, expected in enumerate((1, 1, 2, 3), 2):
+        rows = [c5, c6, c7, c8, c9][:n]
+        assert cycle_budget_history(rows, outline_approval="D-9", adjustments=[]) == (expected, [])
+    c7["inputs"]["adjustments"] = ["D-11"]
+    with pytest.raises(ValueError, match="inputs.bootstrap must be true and excludes"):
+        round_trip(c7)
+
+
+def test_deferred_own_items_survive_two_cycles_and_are_not_duplicated():
+    basis = cycle(6)
+    item = basis["integrated"]["findings"][1]
+    fid = item["feature"]
+    c7, c8 = [next_record(basis, n) for n in (7, 8)]
+    own = feature_own_items(FEATURES, [item])
+    c7["inputs"]["plan"] = record_plan(plan(deferred=[fid]), [], own)
+    rework = open_rework_items([basis, round_trip(c7)], [], FEATURES, [item])
+    assert rework["own_items"] == own
+    c8["inputs"]["plan"] = record_plan(plan(deferred=[fid]), [], rework["own_items"])
+    c7, c8 = round_trip(c7), round_trip(c8)
+    assert carry_deferred_own_items([basis, c7, c8], []) == [item]
+    assert carry_deferred_own_items([basis, c7, next_record(basis, 8)], []) == [item]
+    c9 = next_record(basis, 9)
+    allocated = plan([assignment(fid)])
+    assert validate_plan(allocated, rework, FEATURES) == []
+    c9["inputs"]["plan"] = record_plan(allocated, derive_chains(allocated, {}, FEATURES), own)
+    assert carry_deferred_own_items([basis, c7, c8, round_trip(c9)], []) == []
+
+
+def test_direction_carries_covered_finding_instead_of_leaking_through_an_older_deferral():
+    basis = cycle(6)
+    item = basis["integrated"]["findings"][0]
+    fid = item["feature"]
+    c7 = next_record(basis, 7)
+    c7["inputs"]["plan"] = record_plan(plan(deferred=[fid]), [], {fid: [item]})
+    path = f"spec/features/{fid}/requirements.md"
+    c7["integrated"]["directions"] = [{"id": "I-7-1", "resolves": [1], "rule": "인계 계약을 따릅니다.",
+                                       "authority": {"kind": "feature", "path": path, "heading": ""}, "references": [],
+                                       "changes": [{"feature": fid, "path": path, "requirement": "none", "action": "맞춥니다."}],
+                                       "check": "확인합니다.", "needs_owner": False, "question": ""}]
+    uncovered = {**item, "text": "별도의 미해결 항목입니다."}
+    assert carry_deferred_own_items([c7], [item, uncovered]) == [uncovered]
+    assert open_rework_items([c7], [], FEATURES, [item, uncovered])["own_items"] == {fid: [uncovered]}
+
+
+def test_record_plan_round_trips_derived_order_blockers_and_selectors(valid_plan):
+    checked, req, features = valid_plan
+    steps = derive_chains(checked, req["directions"], features)
+    row = next_record(cycle(6), 7)
+    row["inputs"]["plan"] = record_plan(checked, steps, req["own_items"])
+    stored = round_trip(row)["inputs"]["plan"]
+    assert stored["order"] == ["alpha", "bravo"]
+    assert stored["predecessors"] == {"alpha": [], "bravo": ["alpha"]}
+    assert stored["references"]["bravo"] == [
+        {"kind": "feature", "feature": "alpha"},
+        {"kind": "spec", "feature": "alpha", "path": "spec/features/alpha/index.md"},
+    ]
+    row["inputs"]["plan"]["order"].reverse()
+    with pytest.raises(ValueError, match="invalid predecessors"):
+        round_trip(row)
+
+
+def test_split_d_finishes_and_reference_evidence_round_trips():
+    d = {"kind": "adjust", "status": "queued", "id": "D-12", "directives": ["D1: 수정 하나", "D2: 수정 둘"]}
+    first, second = [next_record(cycle(6), n) for n in (7, 8)]
+    first["adjustments_status"] = {"D-12": {"status": "queued", "features": {},
+                                           "directives": {"D1": "applied", "D2": "deferred"}}}
+    second["adjustments_status"] = {"D-12": {"status": "applied", "features": {}, "directives": {"D2": "not_needed"}}}
+    fid = "mailbox-intake"
+    ref = {"path": "spec/features/intake-resilience/index.md", "commit": "a" * 40, "blob": "b" * 40}
+    second["features"][fid].update(result="prerequisite_failed", references=[ref])
+    first, second = round_trip(first), round_trip(second)
+    assert second["features"][fid]["references"] == [ref]
+    assert open_adjust_directives([d], [first]) == {"D-12/D2": "수정 둘"}
+    assert not adjustment_completed(d, directive_progress([first]))
+    assert open_adjust_directives([d], [second, first]) == {}
+    assert adjustment_completed(d, directive_progress([second, first]))
+
+
+def test_review_schema_owns_ids_and_does_not_change_slice_schema():
+    digest = "sha256:" + "a" * 64
+    base = {"summary": "검토를 완료했습니다.", "digest": digest, "verdict": "fail", "findings": [
+        {"level": "detail", "feature": "alpha", "severity": "medium", "requirement": "REQ-1", "text": "수정"}]}
+    stored = direction("alpha")
+    review = {key: value for key, value in stored.items() if key not in {"id", "status", "note", "outline"}}
+    current = {**base, "directions": [review], "previous": [{"id": "I-6-1", "status": "obsolete", "note": "삭제"}]}
+    assert schemas.validate_node_result("integrated_review", current) == current
+    assert schemas.validate_node_result("slice_integrated_review", {**base, "preservation": []})
+    with pytest.raises(ValueError, match="Additional properties"):
+        schemas.validate_node_result("slice_integrated_review", {**current, "preservation": []})
+    for field, bad in [("authority", "external"), ("id", "I-7-1"), ("resolves", [2]), ("needs_owner", True)]:
+        with pytest.raises(ValueError):
+            schemas.validate_node_result("integrated_review", {**current, "directions": [{**review, field: bad}]})
+
+
+def test_config_read_at_contract_pin_and_pointer_shapes():
+    root = config.repo_root()
+    entries = load_contract_references((root / CONFIG_PATH).read_text(), project="lemnosisland")
+    assert len(entries) == 5
+    for entry in entries:
+        path = root / entry["path"]
+        assert path.is_file()
+        if pointer := entry.get("pointer"):
+            subtree = json.loads(path.read_bytes())
+            for part in pointer.split("/")[1:]:
+                subtree = subtree[part.replace("~1", "/").replace("~0", "~")]
+            assert subtree
+    for item in ({"path": "../escape.md"}, {"pointer": "#/wrong"}, {"pointer": "/wrong~2"}, {"repo": "somewhere"}):
+        entry = {**entries[0], **item}
+        with pytest.raises(ValueError, match="spec-references.json"):
+            load_contract_references(json.dumps({"lemnosisland": [entry]}), project="lemnosisland")
+    with pytest.raises(ValueError, match="duplicate reference id"):
+        load_contract_references(json.dumps({"lemnosisland": entries + entries}), project="lemnosisland")
+
+
+@pytest.mark.asyncio
+async def test_empty_new_cycle_fields_omitted_and_manager_packet_temporal_round_trip():
+    prepare = PrepareCycleInput("/test", "demo", 2, "D-1")
+    review = IntegratedReviewActivityInput("wf", "demo", "/test", 2, "sha256:" + "a" * 64, "a" * 40)
+    feature = SpecFeatureInput("demo", "reader", 2, "/test", "branch", "a" * 40)
+    assert "mode" not in cycle_payload(prepare)
+    assert cycle_payload(review).keys().isdisjoint({"directions", "goals", "contract_references"})
+    assert cycle_payload(feature).keys().isdisjoint({"review_only", "directives", "directions", "goal", "references",
+                                                    "contract_references", "blocked_by"})
+    feature.review_only = True
+    assert cycle_payload(feature)["review_only"] is True
+    decoded, = await default().decode(await default().encode([cycle_payload(feature)]), [SpecFeatureInput])
+    assert decoded == feature
+    inputs = ComposeSpecCycleInput("wf", "demo", 8, {"directions": {"I-7-1": direction("reader")},
+                                                       "directives": {}, "own_items": {}},
+                                   [{"feature": "reader", "summary": "요약"}], [["reader"]], {}, 2, "pi:test",
+                                   {"spec_manager": ["pi:test"]})
+    decoded, = await default().decode(await default().encode([inputs]), [ComposeSpecCycleInput])
+    assert decoded == inputs
+
+
+def test_result_validator_sees_the_parsed_result_before_the_schema(tmp_path):
+    from productforge import schemas
+
+    seen = []
+
+    def check(data):
+        seen.append(data)
+        raise ValueError("exact refusal")
+
+    path = tmp_path / "result.json"
+    path.write_text('{"directions": "malformed"}')
+    token = schemas.result_validator.set(check)
+    try:
+        assert schemas.load_and_validate_result("integrated_review", path) == (None, "exact refusal")
+    finally:
+        schemas.result_validator.reset(token)
+    assert seen == [{"directions": "malformed"}]
+    assert "Schema validation failed" in schemas.load_and_validate_result("integrated_review", path)[1]
