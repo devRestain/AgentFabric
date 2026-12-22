@@ -75,11 +75,22 @@ class FakeProviders:
                     "summary": "통합 검토를 마쳤습니다.", "verdict": "pass", "findings": [],
                     "digest": "sha256:" + "0" * 64 if self.wrong_digest_echo and turn == 1 else kwargs["expected_digest"],
                 }
+                full_review = "## Integration Directions" in prompt
+                if full_review:
+                    result.update(directions=[], previous=[])
                 if self.integrated_outline_finding:
                     result.update(verdict="fail", findings=[{
                         "requirement": "none", "feature": "", "level": "outline", "severity": "medium",
                         "text": "공유 계약에 세션 규칙이 없습니다.",
                     }])
+                    if full_review:
+                        result["directions"] = [{
+                            "resolves": [1], "rule": "개요 승인에서 세션 규칙을 확정합니다.",
+                            "authority": {"kind": "shared", "path": "spec/contracts.md", "heading": "공유 계약"},
+                            "references": [], "changes": [{"feature": "", "requirement": "none",
+                                                           "path": "spec/contracts.md", "action": "세션 규칙을 명시합니다."}],
+                            "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": False, "question": "",
+                        }]
             result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
         pane = self.hc_cls(boot_status={"app": "fake", "state": "idle"}, on_send=on_send)

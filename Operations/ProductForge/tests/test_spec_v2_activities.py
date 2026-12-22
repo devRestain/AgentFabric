@@ -181,6 +181,8 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
                     "verdict": "pass",
                     "digest": digest_to_write,
                     "findings": [],
+                    "directions": [],
+                    "previous": [],
                 }
             ),
             encoding="utf-8",
