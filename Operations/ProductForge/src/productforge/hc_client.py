@@ -240,9 +240,10 @@ class HcClient:
             raise RuntimeError(f"hc get {pane} failed (exit={code}): {err or out}")
         return self._parse_json_maybe(out)
 
-    async def prepare_launch(self, launch: pf_executors.Launch) -> None:
-        """Write the role brief and harness files a launch needs (idempotent)."""
+    async def prepare_launch(self, launch: pf_executors.Launch, cwd: Path) -> None:
+        """Write the role brief and harness files a launch needs and trust its folder (idempotent)."""
         pf_executors.materialize(launch)
+        pf_executors.trust_workspace(launch, cwd)
 
     async def run_bg(
         self, name: str, cwd: Path, command: list[str]
@@ -829,7 +830,7 @@ async def run_interactive_node(
         prompt_file.with_suffix(".corrected").unlink(missing_ok=True)
         try:
             if launch is not None:
-                await hc_client.prepare_launch(launch)
+                await hc_client.prepare_launch(launch, cwd_p)
             launch_res = await hc_client.run_bg(pane, cwd_p, resolved_cmd)
         except BaseException:
             _release()

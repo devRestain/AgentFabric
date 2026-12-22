@@ -65,6 +65,11 @@
           "path": "{home}/settings.json",
           "template": "config/harness/pi-settings.json",
           "merge": "json"
+        },
+        {
+          "path": "{home}/trust.json",
+          "template": "config/harness/pi-trust.json",
+          "merge": "json"
         }
       ],
       "links": [

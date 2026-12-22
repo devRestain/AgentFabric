@@ -888,7 +888,9 @@ pin is drift, not a return to local authority.
 - **Worker & provider panes:** ProductForge Worker runs in its own `hc` terminal. Registered
   Activities run provider nodes in fresh interactive panes, never one-shot print modes, with
   commands resolved from the executor registry. Provider panes run with `hc run --bg --no-notify --outlive-parent --name <name> -- <cmd>`
-  (deterministic name ≤32 chars `[a-z0-9_-]`, hashed if longer). Activities reconcile before launch
+  (deterministic name ≤32 chars `[a-z0-9_-]`, hashed if longer). The isolated pi agent directories
+  trust this checkout except `Tmp/worktrees/External` (`config/harness/pi-trust.json`). agy trusts
+  exact folders only, so each agy launch first trusts its own folder. Activities reconcile before launch
   (adopt valid result, else reattach live pane, else launch), pass prompt file + one-line trigger,
   validate one JSON result (`summary` prose, hashes in named fields, one corrective prompt), and
   heartbeat during `hc wait --timeout 20` (`hc get` status `{app, state, kind, msg}`; never
