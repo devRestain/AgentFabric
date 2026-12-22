@@ -10,7 +10,8 @@ from temporalio import workflow
 
 from productforge import registry, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
-from productforge.models import SpecFeatureInput, SpecSnapshotInput
+from productforge.integration_plan import PREREQUISITE_FAILED
+from productforge.models import SpecFeatureInput, SpecSnapshotInput, cycle_payload
 from productforge.spec_feature_graph import (
     CommitV2RecordsInput,
     IntegratedReviewActivityInput,
@@ -26,7 +27,7 @@ from productforge.spec_feature_graph import (
 from productforge.specs import feature_of_spec_path
 from productforge.work_method import Evaluation, NodeHandler, TechnicalStop, effect_id
 
-_FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "scope_violation", "outline_proposal")
+_FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "scope_violation", "outline_proposal", PREREQUISITE_FAILED)
 CAPABILITIES = {"spec_feature_loop": registry.Capability(
     "1.0.0",
     "Run SpecFeatureWorkflow on one pinned feature branch, bounded by the admitted scope and review budget. "
@@ -70,7 +71,7 @@ async def _notice(segment, node: str, step: int, *, phase="end", status="running
 
 
 async def _effect(run, name: str, params, eid: str, *, graph_id=None, options=_MECHANICAL):
-    payload = asdict(params)
+    payload = cycle_payload(params)
     if isinstance(params, PrepareCycleInput) and not params.scope_ref:
         payload.pop("scope_ref")
         payload.pop("slice_plan")
@@ -106,7 +107,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
     scope = plan["scope"]
     wt = segment.results["prepare"]["worktrees"][fid]
     run_detail = fid in (plan["detail_scope"] if scope else plan["detail_reasons"])
-    payload = asdict(SpecFeatureInput(
+    payload = cycle_payload(SpecFeatureInput(
         project=segment.run.admitted["project"], feature=fid, cycle=segment.data["cycle"],
         worktree=wt["worktree"], branch=wt["branch"], base_commit=plan["base_commit"],
         carried_findings=[f for f in plan["carried_findings"] if f.get("feature") == fid or (not scope and not f.get("feature"))],
@@ -347,7 +348,7 @@ class CycleMethod:
             usage_gate = run.usage_gate()
             await run.gate_fixed(executor, usage_gate)
             name = "v2_integrated_review"
-            params = asdict(IntegratedReviewActivityInput(
+            params = cycle_payload(IntegratedReviewActivityInput(
                 **project, workflow_id=workflow.info().workflow_id, cycle=cycle, commit=snapshot["commit"],
                 digest=snapshot["digest"], feature_summary=features, merged=merged, pins=plan["pins"],
                 source=plan["source"], scope=plan["scope"], executor_ref=run.definition["executor_refs"][executor],

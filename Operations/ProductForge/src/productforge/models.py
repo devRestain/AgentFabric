@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, NotRequired, TypedDict
+
+from productforge.integration_plan import Direction, ResolvedReference
+from productforge.spec_references import ContractReferences
 
 OPERATION_ID = "productforge"
 SPEC_FEATURE_GRAPH_NAME = "spec_feature"
 RoleBindings = Mapping[str, Sequence[str]]
+
+
+def cycle_payload(params: Any) -> dict:
+    """Serialize Cycle effects without adding empty integration fields to legacy histories."""
+    payload = asdict(params)
+    for item in fields(params):
+        if item.metadata.get("omit_empty") and not payload[item.name]:
+            del payload[item.name]
+    return payload
 
 
 @dataclass
@@ -156,6 +168,13 @@ class SpecFeatureInput:
     scope: dict[str, Any] = field(default_factory=dict)  # projected child scope plan or {}
     role_bindings: dict[str, list[str]] = field(default_factory=dict)  # Admission selections for internal providers
     first_scoped_review: bool = False  # full selected-feature review without widening writes
+    review_only: bool = field(default=False, metadata={"omit_empty": True})
+    directives: list[str] = field(default_factory=list, metadata={"omit_empty": True})
+    directions: list[Direction] = field(default_factory=list, metadata={"omit_empty": True})
+    goal: str = field(default="", metadata={"omit_empty": True})
+    references: list[ResolvedReference] = field(default_factory=list, metadata={"omit_empty": True})
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})  # assigned subset only
+    blocked_by: list[str] = field(default_factory=list, metadata={"omit_empty": True})
 
 
 class SpecFeatureState(TypedDict):
@@ -209,3 +228,10 @@ class SpecFeatureState(TypedDict):
     scope: NotRequired[dict[str, Any]]
     role_bindings: NotRequired[dict[str, list[str]]]
     first_scoped_review: NotRequired[bool]
+    review_only: NotRequired[bool]
+    directives: NotRequired[list[str]]
+    directions: NotRequired[list[Direction]]
+    goal: NotRequired[str]
+    references: NotRequired[list[ResolvedReference]]
+    contract_references: NotRequired[ContractReferences]
+    blocked_by: NotRequired[list[str]]

@@ -24,6 +24,7 @@ from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
 from productforge.gate import _REQ, _check_question, _check_specs, _files, _text_scalar, spec_digest
+from productforge.integration_plan import DIRECTIVE_STATUSES, PREREQUISITE_FAILED
 
 _FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID}\Z")
@@ -56,21 +57,22 @@ _EMPTY_DIRECTIVES_ALLOWED = {"outline_approve", "park", "resume"}
 _DIRECTION_FIELDS = {"kind", "status", "recorded_by", "date"}
 
 FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope_violation",
-                   "outline_proposal")
+                   "outline_proposal", PREREQUISITE_FAILED)
 INTEGRATED_VERDICTS = ("pass", "fail", "skipped")
 DECISIONS = ("continue", "converged", "stop")
-STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error")
+STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions")
 
 RESULT_LABELS = {
     "pass": "통과", "budget_exhausted": "리뷰 횟수 소진", "needs_human": "답변 필요",
     "conflict": "병합 충돌", "scope_violation": "작업 범위 위반",
-    "outline_proposal": "아웃라인 변경 제안",
+    "outline_proposal": "아웃라인 변경 제안", PREREQUISITE_FAILED: "선행 기능 미통과",
 }
 VERDICT_LABELS = {"pass": "통과", "fail": "실패", "skipped": "건너뜀"}
 DECISION_LABELS = {"continue": "다음 사이클 계속", "converged": "수렴", "stop": "중단"}
 STOP_LABELS = {
     "outline": "아웃라인 수준의 변경 필요", "question": "답변이 필요한 질문",
     "no_progress": "진전 없음", "cycle_budget": "사이클 한도 소진", "error": "실행 오류",
+    "invalid_directions": "통합 지시 검증 실패",
 }
 
 _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "inputs", "detail",
@@ -1351,7 +1353,66 @@ def _digest_or_empty(value: object, where: str) -> None:
              f"{where} must be sha256:<64 hex> or empty")
 
 
+def _validate_recorded_plan(value: object) -> None:
+    from productforge.schemas import validate_plan_shape
+    from productforge.slice_plan import relative_path
+
+    where = "inputs.plan"
+    plan = _mapping(value, ("summary", "assignments", "deferred", "order", "predecessors", "references"), where)
+    _require(isinstance(plan["deferred"], list), f"{where}.deferred must be a list")
+    deferred = []
+    for item in plan["deferred"]:
+        row = _mapping(item, ("item", "reason"), f"{where}.deferred entry", optional=("findings",))
+        _string_fields(row, ("item", "reason"), f"{where}.deferred entry")
+        feature = FEATURE_ID_RE.fullmatch(row["item"])
+        _require(bool(feature) == ("findings" in row), f"{where}.deferred: only a feature id requires findings")
+        if feature:
+            _findings(row["findings"], f"{where}.deferred.findings")
+            _require(row["findings"] and all(f.get("feature") == row["item"] for f in row["findings"]),
+                     f"{where}.deferred.findings must contain the deferred feature's own items")
+        deferred.append({"item": row["item"], "reason": row["reason"]})
+    try:
+        validate_plan_shape({"summary": plan["summary"], "assignments": plan["assignments"], "deferred": deferred})
+    except ValueError as error:
+        raise ValueError(f"cycle record: {where}: {error}") from None
+    order = _strings(plan["order"], f"{where}.order", _FEATURE_ID)
+    assigned = {row["feature"] for row in plan["assignments"]}
+    _require(set(order) == assigned and len(order) == len(assigned) == len(plan["assignments"]),
+             f"{where}.order must list exactly the assigned features once")
+    for name in ("predecessors", "references"):
+        _require(_keyed(plan[name], f"{where}.{name}", _FEATURE_ID).keys() == assigned,
+                 f"{where}.{name} must contain exactly the assigned features")
+    for pos, fid in enumerate(order):
+        earlier = set(order[:pos])
+        deps = _strings(plan["predecessors"][fid], f"{where}.predecessors.{fid}", _FEATURE_ID)
+        _require(set(deps) <= earlier and len(set(deps)) == len(deps), f"{where}.{fid}: invalid predecessors")
+        refs = plan["references"][fid]
+        _require(isinstance(refs, list), f"{where}.references.{fid} must be a list")
+        selectors = set()
+        for ref in refs:
+            row = _mapping(ref, ("kind",), f"{where}.references.{fid}", optional=("path", "feature"))
+            kind = row["kind"]
+            fid_ref = row.get("feature")
+            _require("feature" not in row or (isinstance(fid_ref, str) and fid_ref in earlier),
+                     f"{where}.references.{fid}: reference feature must be earlier")
+            if kind == "feature":
+                _require(row.keys() == {"kind", "feature"}, f"{where}.references.{fid}: invalid feature selector")
+                selectors.add(fid_ref)
+            elif kind == "spec":
+                _require(relative_path(row.get("path")), f"{where}.references.{fid}: invalid project path")
+            else:
+                _require(kind == "contract" and row.keys() == {"kind", "path"} and isinstance(row["path"], str)
+                         and FEATURE_ID_RE.fullmatch(row["path"]), f"{where}.references.{fid}: invalid contract selector")
+        _require(set(deps) <= selectors, f"{where}.references.{fid}: every blocker needs its feature selector")
+
+
 def _validate_input_extensions(inputs: dict) -> None:
+    if "bootstrap" in inputs:
+        _require(inputs["bootstrap"] is True and not inputs["adjustments"] and "slice" not in inputs and "plan" not in inputs,
+                 "inputs.bootstrap must be true and excludes adjustments, slice and plan")
+    if "plan" in inputs:
+        _require("slice" not in inputs, "inputs.plan cannot be used with slice")
+        _validate_recorded_plan(inputs["plan"])
     if "carry_source_questions" in inputs:
         _strings(inputs["carry_source_questions"], "inputs.carry_source_questions", rf"Q-{_ID}")
     if "excluded_findings" in inputs:
@@ -1427,6 +1488,16 @@ def _validate_feature_extensions(feature: dict, where: str) -> None:
                      f"{where}.adjustments values must be applied, not_needed or not_applied")
     if "evidence_requests" in feature:
         _strings(feature["evidence_requests"], f"{where}.evidence_requests")
+    if "references" in feature:
+        from productforge.slice_plan import SHA, relative_path
+
+        refs = feature["references"]
+        _require(isinstance(refs, list), f"{where}.references must be a list")
+        for item in refs:
+            row = _mapping(item, ("commit", "path", "blob"), f"{where}.references entry")
+            _string_fields(row, ("commit", "path", "blob"), f"{where}.references entry")
+            _require(SHA.fullmatch(row["commit"]) and SHA.fullmatch(row["blob"]) and relative_path(row["path"]),
+                     f"{where}.references must pin a relative path at a commit and blob")
 
 
 def _validate_integrated_pins(value: object) -> None:
@@ -1442,10 +1513,14 @@ def _validate_integrated_pins(value: object) -> None:
 def _validate_adjustments_status(value: object) -> None:
     for did, item in _keyed(value, "adjustments_status", rf"D-{_ID}").items():
         where = f"adjustments_status.{did}"
-        state = _mapping(item, ("status", "features"), where)
+        state = _mapping(item, ("status", "features"), where, optional=("directives",))
         _require(state["status"] in ("applied", "queued"), f"{where}.status must be applied or queued")
         features = _keyed(state["features"], f"{where}.features", _FEATURE_ID)
         _string_fields(features, tuple(features), f"{where}.features")
+        if "directives" in state:
+            directives = _keyed(state["directives"], f"{where}.directives", rf"D{_ID}")
+            _require(all(status in DIRECTIVE_STATUSES for status in directives.values()),
+                     f"{where}.directives must use {', '.join(DIRECTIVE_STATUSES)}")
 
 
 def _validate_cycle(record: object) -> dict:
@@ -1463,7 +1538,7 @@ def _validate_cycle(record: object) -> dict:
              and bool(re.fullmatch(rf"D-{_ID}", record["outline_approval"])),
              "outline_approval must be D-<n>")
     inputs = _mapping(record["inputs"], ("carried_from", "findings", "adjustments"), "inputs",
-                      optional=("carry_source_questions", "excluded_findings", "answered", "source", "slice"))
+                      optional=("carry_source_questions", "excluded_findings", "answered", "source", "slice", "plan", "bootstrap"))
     _require(isinstance(inputs["carried_from"], str)
              and bool(re.fullmatch(rf"(C-{_ID})?", inputs["carried_from"])),
              "inputs.carried_from must be C-<n> or empty")
@@ -1482,7 +1557,7 @@ def _validate_cycle(record: object) -> dict:
         where = f"features.{fid}"
         _mapping(feature, ("result", "reviews", "findings", "branch", "commit", "workflow_id"), where,
                  optional=("detail_ran", "verified_commit", "basis", "review_modes", "adjustments",
-                           "evidence_requests"))
+                           "evidence_requests", "references"))
         _require(feature["result"] in FEATURE_RESULTS,
                  f"features.{fid}.result must be one of {', '.join(FEATURE_RESULTS)}")
         _require(type(feature["reviews"]) is int and feature["reviews"] >= 0,
@@ -1492,13 +1567,26 @@ def _validate_cycle(record: object) -> dict:
         _validate_feature_extensions(feature, where)
     _strings(record["merged"], "merged", _FEATURE_ID)
     integrated = _mapping(record["integrated"], ("verdict", "digest", "findings"), "integrated",
-                          optional=("pins",))
+                          optional=("pins", "directions", "previous"))
     _require(integrated["verdict"] in INTEGRATED_VERDICTS,
              f"integrated.verdict must be one of {', '.join(INTEGRATED_VERDICTS)}")
     _digest_or_empty(integrated["digest"], "integrated.digest")
     _findings(integrated["findings"], "integrated.findings", integrated=True)
     if "pins" in integrated:
         _validate_integrated_pins(integrated["pins"])
+    if "directions" in integrated or "previous" in integrated:
+        from productforge.schemas import validate_recorded_review
+
+        try:
+            validate_recorded_review(integrated, record["cycle"])
+        except ValueError as error:
+            raise ValueError(f"cycle record: integrated: {error}") from None
+    if inputs.get("bootstrap"):
+        _require("directions" in integrated and integrated["verdict"] != "skipped",
+                 "a bootstrap must record a full integrated review with directions")
+    if record["stop_reason"] == "invalid_directions":
+        _require(integrated.get("directions") == [] and integrated["verdict"] == "fail",
+                 "invalid_directions requires a failed review with directions: []")
     if "adjustments_status" in record:
         _validate_adjustments_status(record["adjustments_status"])
     gate = _mapping(record["gate"], ("ready", "failures"), "gate")

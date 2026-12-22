@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Literal, NotRequired, TypedDict
 
 from temporalio import workflow
 
@@ -19,7 +19,12 @@ from productforge.graph import (
     NOTIFY_TIMEOUT,
     SPEC_NODE_ACTIVITY_METADATA,
 )
+from productforge.integration_plan import Direction, OpenDirection, Plan, Previous, ReworkItems
 from productforge.models import NotifyInput, SpecFeatureState
+from productforge.spec_references import ContractReferences
+
+
+SPEC_CYCLE_COMPOSE_ACTIVITY = "v2_compose_spec_cycle"
 
 
 # --- Revision 2 Activity input models (pure dataclasses, Temporal-workflow-safe) ---
@@ -130,6 +135,42 @@ class CommitV2RecordsInput:
     round: int
 
 
+class SpecCycleMethodInputs(TypedDict):
+    """Integration addition to existing admitted Cycle method inputs (absent when unconfigured)."""
+
+    contract_references: NotRequired[ContractReferences]
+
+
+class ComposeFeatureSummary(TypedDict):
+    feature: str
+    summary: str
+
+
+@dataclass
+class ComposeSpecCycleInput:
+    """Cycle method → spec Manager: pinned rework, no writable worktree or whole-spec content."""
+
+    workflow_id: str
+    project: str
+    cycle: int
+    rework: ReworkItems
+    feature_summaries: list[ComposeFeatureSummary]  # in feature-map order
+    relation_groups: list[list[str]]
+    file_sizes: dict[str, int]  # project-relative path → bytes
+    remaining_segments: int
+    executor_ref: str
+    role_bindings: dict[str, list[str]]
+    answered_questions: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ComposeSpecCycleOutput:
+    """Spec Manager → Cycle method: a checked plan or corrective errors, never owner questions."""
+
+    plan: Plan | None = None
+    errors: list[str] = field(default_factory=list)
+
+
 @dataclass
 class PrepareCycleInput:
     """Activity input for reading index, prior cycles, directions, and base commit for a cycle."""
@@ -146,6 +187,7 @@ class PrepareCycleInput:
 
     scope_ref: str = ""
     slice_plan: dict[str, Any] = field(default_factory=dict)
+    mode: str = field(default="", metadata={"omit_empty": True})
 
 
 @dataclass
@@ -228,6 +270,23 @@ class IntegratedReviewActivityInput:
     assessment_context: dict[str, Any] = field(default_factory=dict)
     role_bindings: dict[str, list[str]] = field(default_factory=dict)
     slice_context: dict[str, Any] = field(default_factory=dict)
+    directions: dict[str, OpenDirection] = field(default_factory=dict, metadata={"omit_empty": True})
+    goals: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
+
+
+class IntegratedReviewOutput(TypedDict):
+    """Integrated review → Cycle evaluation; legacy and slice packets omit direction extensions."""
+
+    summary: str
+    verdict: Literal["pass", "fail"]
+    digest: str
+    findings: list[dict[str, Any]]
+    pins: dict[str, Any]
+    slice: NotRequired[dict[str, Any]]
+    directions: NotRequired[list[Direction]]
+    previous: NotRequired[list[Previous]]
+    stop_reason: NotRequired[Literal["invalid_directions"]]
 
 
 @dataclass

@@ -11,6 +11,11 @@ from typing import Any
 
 import jsonschema
 
+from productforge.integration_plan import (
+    ADJUST_DIRECTIVE_ID, DIRECTION_ID, FEATURE_ID, NUMBER, PREVIOUS_STATUSES, direction_id,
+)
+from productforge.slice_plan import relative_path
+
 _HASH_ONLY_RE = re.compile(r"\A(?:sha256:)?[0-9a-fA-F]{64}\Z")
 _DIGEST_RE = r"^sha256:[0-9a-f]{64}$"
 _COMMIT_SHA_RE = r"^[0-9a-fA-F]{7,40}$"
@@ -377,7 +382,7 @@ NODE_SCHEMAS["feature_review"] = {
     },
 }
 
-NODE_SCHEMAS["integrated_review"] = {
+_LEGACY_INTEGRATED_REVIEW = {
     "type": "object",
     "required": ["summary", "verdict", "digest", "findings"],
     "additionalProperties": False,
@@ -388,6 +393,118 @@ NODE_SCHEMAS["integrated_review"] = {
         "findings": {"type": "array", "items": _INTEGRATED_FINDING_SCHEMA},
     },
 }
+
+
+def _token(pattern: str) -> dict:
+    return {"type": "string", "pattern": rf"^(?:{pattern})(?![\s\S])"}
+
+
+def _unique_list(items: dict) -> dict:
+    return {"type": "array", "uniqueItems": True, "items": items}
+
+
+_NONBLANK = {"type": "string", "pattern": r"\S"}
+_FID = _token(FEATURE_ID)
+_IID = _token(DIRECTION_ID)
+_ADJUST_DIRECTIVE = _token(ADJUST_DIRECTIVE_ID)
+_PLAN_ASSIGNMENT = _closed_object({
+    "feature": _FID, "goal": {**_NONBLANK, "maxLength": 400},
+    "directions": _unique_list(_IID), "adjustments": _unique_list(_ADJUST_DIRECTIVE),
+    "after": _unique_list(_FID),
+})
+_PLAN_ASSIGNMENT["required"].remove("after")
+_PLAN_DEFERRAL = _closed_object({"item": _token(rf"{DIRECTION_ID}|{ADJUST_DIRECTIVE_ID}|{FEATURE_ID}"),
+                                 "reason": _NONBLANK})
+SPEC_CYCLE_PLAN_SCHEMA = "spec_cycle_plan"
+NODE_SCHEMAS[SPEC_CYCLE_PLAN_SCHEMA] = _closed_object({
+    "assignments": {"type": "array", "items": _PLAN_ASSIGNMENT},
+    "deferred": {"type": "array", "items": _PLAN_DEFERRAL},
+    "summary": _SUMMARY_SCHEMA,
+})
+
+_PATH = {"type": "string", "maxLength": 512}
+_HEADING = {"type": "string"}
+_REVIEW_DIRECTION = _closed_object({
+    "resolves": {**_unique_list({"type": "integer", "minimum": 1}), "minItems": 1},
+    "rule": _NONBLANK,
+    "authority": _closed_object({"kind": {"enum": ["feature", "shared", "external"]},
+                                  "path": _PATH, "heading": _HEADING}),
+    "references": _unique_list(_closed_object({"path": _PATH, "heading": _HEADING})),
+    "changes": {"type": "array", "items": _closed_object({"feature": _token(rf"(?:{FEATURE_ID})?"),
+                                                            "requirement": _NONBLANK, "path": _PATH, "action": _NONBLANK})},
+    "check": _NONBLANK, "needs_owner": {"type": "boolean"}, "question": {"type": "string"},
+})
+_RECORDED_DIRECTION = _closed_object({**_REVIEW_DIRECTION["properties"], "id": _IID,
+                                      "question_id": _token(rf"Q-{NUMBER}")})
+_RECORDED_DIRECTION["required"].remove("question_id")
+_PREVIOUS = _closed_object({"id": _IID, "status": {"enum": list(PREVIOUS_STATUSES)}, "note": {"type": "string"}})
+NODE_SCHEMAS["integrated_review"] = _closed_object({
+    **_LEGACY_INTEGRATED_REVIEW["properties"],
+    "directions": {"type": "array", "items": _REVIEW_DIRECTION},
+    "previous": {"type": "array", "items": _PREVIOUS},
+})
+
+# The existing activity still reads its original prompt/result until the
+# integration-review worker switches it to the direction-producing protocol.
+legacy_integrated_review: ContextVar[bool] = ContextVar("legacy_integrated_review", default=False)
+
+
+def legacy_integrated_review_schema_json() -> str:
+    """Render the pre-direction activity prompt schema without changing its node id."""
+    return json.dumps(_LEGACY_INTEGRATED_REVIEW, indent=2)
+
+
+def _validate_shape(schema: dict, data: object) -> None:
+    try:
+        jsonschema.validate(instance=data, schema=schema)
+    except jsonschema.ValidationError as exc:
+        path = ".".join(str(p) for p in exc.absolute_path) or "<root>"
+        raise ValueError(f"Schema validation failed at {path}: {exc.message}") from exc
+
+
+def validate_plan_shape(plan: object) -> None:
+    """Check the same Manager data packet at pane validation and plan allocation."""
+    _validate_shape(NODE_SCHEMAS[SPEC_CYCLE_PLAN_SCHEMA], plan)
+    _validate_summary(plan["summary"])
+
+
+def _check_direction_fields(directions: list[dict], finding_count: int) -> None:
+    for offset, row in enumerate(directions, 1):
+        where = f"directions[{offset}]"
+        if any(n > finding_count for n in row["resolves"]):
+            raise ValueError(f"{where}: resolves must cite an existing one-based finding number")
+        if row["needs_owner"] != bool(row["question"].strip()) or ("question_id" in row and not row["needs_owner"]):
+            raise ValueError(f"{where}: a question is required exactly when needs_owner is true")
+        if not row["changes"] and not row["needs_owner"]:
+            raise ValueError(f"{where}: a direction without changes must ask the owner")
+        authority = row["authority"]
+        path = authority["path"]
+        if authority["kind"] == "external":
+            valid_authority = bool(re.fullmatch(FEATURE_ID, path))
+        elif not path:
+            valid_authority = row["needs_owner"] and authority["kind"] == "shared" and not authority["heading"]
+        else:
+            is_feature = bool(re.fullmatch(rf"spec/features/{FEATURE_ID}(?:\.md|/.+)", path))
+            valid_authority = relative_path(path) and is_feature == (authority["kind"] == "feature")
+        if not valid_authority:
+            raise ValueError(f"{where}: authority kind does not match its path")
+        if any(not relative_path(citation["path"]) for citation in [*row["references"], *row["changes"]]):
+            raise ValueError(f"{where}: reference and change paths must be safe relative paths or reference ids")
+
+
+def validate_recorded_review(integrated: dict, cycle: int) -> None:
+    """Check optional C-record review extensions, including code-assigned ids."""
+    if "directions" in integrated:
+        rows = integrated["directions"]
+        _validate_shape({"type": "array", "items": _RECORDED_DIRECTION}, rows)
+        _check_direction_fields(rows, len(integrated["findings"]))
+        if [row["id"] for row in rows] != [direction_id(cycle, n) for n in range(1, len(rows) + 1)]:
+            raise ValueError(f"directions: ids must use I-{cycle}-<n> in one-based list order")
+    if "previous" in integrated:
+        rows = integrated["previous"]
+        _validate_shape({"type": "array", "items": _PREVIOUS}, rows)
+        if len({row["id"] for row in rows}) != len(rows):
+            raise ValueError("previous: direction ids must be unique")
 
 
 _BUILD_ID = {"type": "string", "maxLength": 96, "pattern": r"^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*(?![\s\S])"}
@@ -405,9 +522,9 @@ _BUILD_TASK = {
 _BUILD_SUMMARY = {"type": "string", "minLength": 1, "maxLength": 512,
                   "description": "Explain the split and its rationale in two or three plain Korean sentences."}
 NODE_SCHEMAS["slice_integrated_review"] = {
-    **NODE_SCHEMAS["integrated_review"],
-    "required": [*NODE_SCHEMAS["integrated_review"]["required"], "preservation"],
-    "properties": {**NODE_SCHEMAS["integrated_review"]["properties"], "preservation": {
+    **_LEGACY_INTEGRATED_REVIEW,
+    "required": [*_LEGACY_INTEGRATED_REVIEW["required"], "preservation"],
+    "properties": {**_LEGACY_INTEGRATED_REVIEW["properties"], "preservation": {
         "type": "array", "maxItems": 64, "items": _closed_object({
             "obligation": {"type": "integer", "minimum": 1},
             "status": {"enum": ["supported", "failed", "missing"]},
@@ -498,20 +615,13 @@ def validate_node_result(
     schema_name = resolve_schema_name(node)
     if not isinstance(data, dict):
         raise ValueError(f"Expected a JSON object for {node}, got {type(data).__name__}")
-    try:
-        jsonschema.validate(instance=data, schema=NODE_SCHEMAS[schema_name])
-    except jsonschema.ValidationError as exc:
-        path = ".".join(str(p) for p in exc.absolute_path) or "<root>"
-        raise ValueError(f"Schema validation failed at {path}: {exc.message}") from exc
-
-    summary = data["summary"].strip()
-    if not summary:
-        raise ValueError("summary must be non-empty plain prose")
-    if _HASH_ONLY_RE.fullmatch(summary):
-        raise ValueError("summary must be plain prose, not a hash or digest")
-
-    if not re.search(r"[가-힣]", summary):
-        raise ValueError("summary must contain Korean (한국어) plain prose with at least one Hangul syllable")
+    legacy = schema_name == "integrated_review" and legacy_integrated_review.get()
+    _validate_shape(_LEGACY_INTEGRATED_REVIEW if legacy else NODE_SCHEMAS[schema_name], data)
+    _validate_summary(data["summary"])
+    if schema_name == "integrated_review" and not legacy:
+        _check_direction_fields(data["directions"], len(data["findings"]))
+        if len({row["id"] for row in data["previous"]}) != len(data["previous"]):
+            raise ValueError("previous: direction ids must be unique")
 
     # A revision 2 stop must leave an open blocking question, or the mode derived from the
     # records would start the next cycle instead of the owner interview.
@@ -584,6 +694,16 @@ def validate_node_result(
             )
 
     return data
+
+
+def _validate_summary(value: str) -> None:
+    summary = value.strip()
+    if not summary:
+        raise ValueError("summary must be non-empty plain prose")
+    if _HASH_ONLY_RE.fullmatch(summary):
+        raise ValueError("summary must be plain prose, not a hash or digest")
+    if not re.search(r"[가-힣]", summary):
+        raise ValueError("summary must contain Korean (한국어) plain prose with at least one Hangul syllable")
 
 
 _WRITER_SCHEMAS = frozenset({"outline"})

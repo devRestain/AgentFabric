@@ -114,7 +114,8 @@ def test_id_validation() -> None:
     ("find_fix", {"issues": [], "needs_human": False, "questions": []}),
     ("fix", {"needs_human": False, "questions": []}),
     ("feature_review", {"verdict": "pass", "findings": [], "needs_human": False, "questions": []}),
-    ("integrated_review", {"verdict": "pass", "findings": [], "digest": "sha256:" + "a" * 64}),
+    ("integrated_review", {"verdict": "pass", "findings": [], "digest": "sha256:" + "a" * 64,
+                           "directions": [], "previous": []}),
 ])
 @pytest.mark.parametrize("summary,valid", [
     ("검토를 마쳤습니다.", True), ("가" * 300, True), ("가" * 301, False),
@@ -231,6 +232,8 @@ def test_v2_schema_validation_all_nodes() -> None:
                     "text": "공유 계약과 검색 응답 스키마가 불일치합니다.",
                 }
             ],
+            "directions": [],
+            "previous": [],
         },
         expected_digest=digest,
     )["findings"][0]["level"] == "outline"
@@ -263,12 +266,15 @@ def test_v2_schema_validation_all_nodes() -> None:
                         "text": "bad",
                     }
                 ],
+                "directions": [],
+                "previous": [],
             },
         )
     with pytest.raises(ValueError, match="digest mismatch"):
         validate_node_result(
             "integrated_review",
-            {"summary": "다이제스트 불일치입니다.", "verdict": "pass", "digest": digest, "findings": []},
+            {"summary": "다이제스트 불일치입니다.", "verdict": "pass", "digest": digest,
+             "findings": [], "directions": [], "previous": []},
             expected_digest="sha256:" + "0" * 64,
         )
     # needs_human without questions rejected across v2 nodes.

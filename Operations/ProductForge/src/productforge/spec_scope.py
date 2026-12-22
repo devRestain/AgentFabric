@@ -15,7 +15,7 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
     consumed = 0
     attempted = set()
     for rec in sorted(cycles, key=lambda rec: rec["cycle"], reverse=True):
-        if rec["outline_approval"] != outline_approval:
+        if rec["outline_approval"] != outline_approval or rec["inputs"].get("bootstrap"):
             continue
         if rec["decision"] == "converged":
             break

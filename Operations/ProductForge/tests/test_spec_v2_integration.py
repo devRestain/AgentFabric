@@ -19,7 +19,7 @@ from temporalio.worker import Replayer, Worker
 
 import productforge.config as pf_config
 from productforge import admission, gate, modes, source_pin, specs, work_activities
-from productforge import spec_v2_activities as activities
+from productforge import integrated_review, spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import MigrateLayoutInput, NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
@@ -261,8 +261,9 @@ async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, cap
     monkeypatch.setattr(admission, "_spec_target", spec_target)
     # State (run dirs, results) must land in tmp_path too, or stale results from an earlier run are adopted.
     monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
-    monkeypatch.setattr(activities, "repo_root", lambda: tmp_path)
-    monkeypatch.setattr(activities, "run_interactive_node", providers.run)
+    for module in (activities, integrated_review):
+        monkeypatch.setattr(module, "repo_root", lambda: tmp_path)
+        monkeypatch.setattr(module, "run_interactive_node", providers.run)
     repo = tmp_path / "Specs"
     repo.mkdir()
     git(repo, "init", "-b", "main")
