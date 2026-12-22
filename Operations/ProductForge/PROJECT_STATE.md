@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=a64ecb1ee6e754e8995b0002c616be01a29cef71 dirty=true updated=2026-12-22T09:17:11Z
+/checkpoint revision=89f3965164203652fdee98369f7e7418d8edef71 dirty=true updated=2026-12-22T09:57:16Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -240,4 +240,7 @@
 /evidence id=E_INTEGRATION_PAYLOADS class=static result=pass source="src/productforge/spec_cycle_method.py;src/productforge/spec_outline_method.py;compare payloads against AgentFabric main" observed="Compare first Detail focused micro sliced and Outline payloads against main and match fixed graphs and prepared dispatch data apart from the intentional full preparation mode marker"
 /evidence id=E_INTEGRATION_CHECKS class=static result=pass source="make -C Operations/ProductForge sync test;make -C OperationKit test-graphrun;make check;python3 Core/tools/seed.py check ProductForge;python3 Core/tools/project_state.py;git diff --check" observed="Pass 2057 ProductForge tests with one gitleaks skip and 15 graphrun tests and pass root check conformance ledger and diff validation"
 /evidence id=E_INTEGRATION_LIVE class=runtime result=not_run source=https://github.com/devRestain/AgentFabric/issues/94 observed="Leave live LemnosIsland continuation provider calls and Worker rollout to the owner"
-/handoff state=incomplete action="Reconcile admitted and running SPEC Work before owner-authorized rollout then run the live LemnosIsland continuation and submit the Specs cycle record policy separately"
+/accept id=SPEC_REDESIGN.INTEGRATION_V32 state=pass action="Verify owner answer delivery deferral isolation review carry bootstrap eligibility and sliced compatibility after independent review" evidence=E_INTEGRATION_V32
+/evidence id=E_INTEGRATION_V32 class=runtime result=pass source="tests/test_spec_convergence.py;tests/test_integrated_review.py;tests/test_integration_plan.py;tests/test_spec_admission.py;tests/test_slice_admission.py" observed="Reproduce the independent findings and pass offline regressions including answered directions with and without a requirement number and replay all six exact C-6 findings into C-7 before convergence with scripted providers"
+/evidence id=E_INTEGRATION_V32_CHECKS class=static result=pass source="make -C Operations/ProductForge sync test;make -C OperationKit test-graphrun;make check;python3 Core/tools/seed.py check ProductForge;python3 Core/tools/project_state.py;git diff --check" observed="Pass 2067 ProductForge tests with one gitleaks skip and 15 graphrun tests and verify root conformance ledger diff and unchanged fixed dispatch payloads"
+/handoff state=incomplete action="Run the owner-authorized disposable provider probe before rollout then reconcile SPEC Work and run the live LemnosIsland continuation and submit the Specs cycle record policy separately"
