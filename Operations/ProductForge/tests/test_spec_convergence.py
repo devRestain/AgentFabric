@@ -505,7 +505,7 @@ async def test_new_outline_can_replace_unassignable_direction_with_feature_work(
     def revisit():
         prompt = run.review_prompts[2]
         assert 'A newer Outline approval or owner answer can supersede: ["I-1-1"]' in prompt
-        assert "After a newer Outline approval or an owner answer, mark it `obsolete`" in prompt
+        assert "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`" in prompt
         return review([issue], [row(1, "bravo", path)], [judged("I-1-1", "obsolete")])
 
     run.reviews[2] = revisit
@@ -514,3 +514,63 @@ async def test_new_outline_can_replace_unassignable_direction_with_feature_work(
     result = await run.execute(2)
     assert result["outcome"] == "complete" and result["segments"] == 2
     assert not integration_plan.open_directions(run.cycles())
+
+
+async def test_answered_release_question_without_change_paths_converges_in_c8(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "release-question-without-paths", c6=True)
+    fid = "release-review"
+    path = RELEASE
+    notes = [finding(fid, "전체 대상의 빈 배열을 정규화합니다."), finding(fid, "근거 원문은 게시하지 않습니다."),
+             {**finding(fid, "전체 대상 릴리스의 수신자 목록을 정해야 합니다."), "requirement": "REQ-63"}]
+    question = {**row(3, fid, path, question="전체 대상 릴리스의 수신자 목록을 언제 확정할까요?"),
+                "changes": [], "authority": {"kind": "shared", "path": "", "heading": ""},
+                "rule": "와일드카드 없이 소유자가 정한 수신자를 명시합니다.", "check": "수신자 목록을 확인합니다."}
+    run.reviews[7] = lambda: review(notes, [row(1, fid, path), row(2, fid, path), question])
+    assert (await run.execute(7))["stop_reason"] == "question"
+    assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "INTERVIEW"
+
+    # Normalize the live allocation case: take the two ready directions without taking the question.
+    rework = integration_plan.open_rework_items(run.cycles(), [], FEATURES, notes)
+    ready, waiting = ["I-7-1", "I-7-2"], "I-7-3"
+    assert rework["directions"][waiting]["affected_features"] == [fid]
+    assert not rework["own_items"] and not integration_plan.earlier_review_findings(run.cycles())
+    assert integration_plan.validate_plan(allocation((fid, ready), deferred=[waiting]), rework, FEATURES) == []
+    assert integration_plan.validate_plan(allocation((fid, [*ready, waiting])), rework, FEATURES) == [
+        "I-7-3: owner question must be answered before assignment"]
+
+    answer = "소유자 검토 시점에 목록을 확정합니다."
+    q = run.directory / "questions/Q-1.md"
+    q.write_text(q.read_text().replace("status: open", "status: answered").replace("answer: null", f"answer: {answer}"))
+    commit(run.checkout, f"{run.project}/questions")
+
+    def allocate_answer(data):
+        d = data["rework"]["directions"][waiting]
+        assert d["affected_features"] == [fid] and d["changes"] == [] and d["answer"]["answer"] == answer
+        assert not data["rework"]["own_items"]
+        return allocation((fid, [*ready, waiting]))
+
+    seen = set()
+
+    def apply_answer(_wf, feature, node, cwd, task):
+        if feature != fid or not task.get("goal"):
+            return
+        assigned = next(d for d in task["directions"] if d["id"] == waiting)
+        assert assigned["answer"]["answer"] == answer and assigned["affected_features"] == [fid]
+        assert all(assigned[key] == question[key] for key in ("question", "rule", "check", "changes"))
+        detail = cwd / "work/details" / Path(path).name
+        if node == "detail":
+            detail.write_text(detail.read_text() + f"\n{answer}\n")
+        if node == "feature_review":
+            assert detail.read_text().endswith(answer + "\n")
+        seen.add(node)
+
+    def recheck():
+        assert (run.directory / path).read_text().endswith(answer + "\n")
+        assert '"affected_features": ["release-review"]' in run.review_prompts[8]
+        return review(previous=[judged(did, "resolved") for did in [*ready, waiting]])
+
+    run.allocations[8], run.feature, run.reviews[8] = allocate_answer, apply_answer, recheck
+    assert (await run.execute(8))["outcome"] == "complete"
+    final = run.cycles()[-1]
+    assert final["cycle"] == 8 and final["decision"] == "converged" and final["inputs"]["plan"]["order"] == [fid]
+    assert {"detail", "feature_review"} <= seen

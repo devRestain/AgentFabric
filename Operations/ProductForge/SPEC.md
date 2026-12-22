@@ -580,12 +580,13 @@ feature unless exact `scope.verify` bounds the graph.
    - **Allocation:** give the usage-gated Manager those items, feature one-liners, relation groups,
      file sizes and remaining segments, not the full spec. The Manager provides goals, assigns each
      whole direction to all its affected features and covers each adjust directive, or defers items
-     with reasons. Own items attach to the feature, or are deferred together by feature ID. A finding
-     carried by an open direction for one of its changed features is not a separate own item, even
-     if that feature has other assigned work. Deferral keeps work open for the next segment. Code
-     validates coverage, prohibits assigning Outline changes, directions without feature changes or
-     directions awaiting owner answers, and allows one corrective turn. If still invalid, send
-     an error and return the Work without starting the segment.
+     with reasons. Code derives affected features from `changes`, or from the named features of
+     the findings a direction resolves if `changes` is empty. Own items attach to the feature, or
+     are deferred together by feature ID. A finding covered by an open direction for one of its
+     affected features is not a separate own item, even when the feature takes other directions.
+     Deferral keeps work open. Code refuses assignments with shared-file edits, no affected features
+     or an unanswered owner question. It allows one corrective turn; if still invalid, send an
+     error and return the Work without starting the segment.
    - **Verify:** with an exact `scope`, use exactly `scope.verify`. For other features, reuse passing
      merged evidence across approvals only if the REQ band and hash basis still match. If shared
      text changed, the plan must identify impacted features; verify reuse against the prior shared
@@ -633,16 +634,20 @@ feature unless exact `scope.verify` bounds the graph.
    legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
    findings do not get a `previous` status. Code checks coverage and citations against the pinned
    snapshot; preserve findings with an unknown feature as featureless. Do not invent product
-   behavior or uncited external rules. Write an owner question as a blocking Q record after review.
-   Its pinned Q answer and any accepted ADR accompany the direction for Manager, feature and
-   integrated review inputs, independent of the question's REQ band. If the direction packet is still invalid
+   behavior or uncited external rules. List known edit locations in owner-question directions;
+   leave `changes` empty only when the locations are unknown. Write a blocking Q record after
+   review. Its pinned answer and any accepted ADR accompany the direction for Manager, feature and
+   integrated review inputs, independent of the question's REQ band. Once answered, a direction with
+   affected features but no listed edits can be assigned; use the answer and the check to identify
+   necessary edits inside each assigned feature. If the direction packet is still invalid
    after one correction, retain findings, store `directions: []` without applying review status
    updates, and stop with `invalid_directions`.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
    can supersede it, or all assigned participants merged. When code closes a direction because a
    path disappeared, its findings remain eligible for allocation and review. After a newer approval
-   or owner answer, mark unassignable shared-file or no-change directions obsolete and issue a new
+   or owner answer, mark shared-file directions and directions with no affected feature obsolete
+   and issue a new
    direction for every edit still needed, shared files included. Open directions and outstanding
    deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at

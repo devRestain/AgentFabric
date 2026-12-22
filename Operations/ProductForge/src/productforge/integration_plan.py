@@ -71,15 +71,15 @@ class DirectionAnswer(TypedDict):
     decision: str
 
 
-class OpenDirection(Direction):
+class AssignedDirection(Direction):
+    affected_features: NotRequired[list[str]]
+    answer: NotRequired[DirectionAnswer]
+
+
+class OpenDirection(AssignedDirection):
     status: Literal["unresolved", "partial"]
     note: str
     outline: bool
-    answer: NotRequired[DirectionAnswer]
-
-
-class AssignedDirection(Direction):
-    answer: NotRequired[DirectionAnswer]
 
 
 class Assignment(TypedDict):
@@ -153,6 +153,15 @@ def _feature_path(path: str) -> str | None:
     return match[1] if match else None
 
 
+def affected_features(direction: Direction | AssignedDirection, findings: Sequence[dict] = ()) -> list[str]:
+    """Use explicit edits when present, otherwise map a question by the findings it resolves."""
+    if "affected_features" in direction:
+        return direction["affected_features"]
+    if direction["changes"]:
+        return sorted({change["feature"] for change in direction["changes"] if change["feature"]})
+    return sorted({fid for n in direction["resolves"] if findings and (fid := findings[n - 1].get("feature"))})
+
+
 def open_directions(cycles: Iterable[dict]) -> dict[str, OpenDirection]:
     """Replay C records across approvals for prepare, mode/status, and the next integrated review."""
     opened: dict[str, OpenDirection] = {}
@@ -167,9 +176,10 @@ def open_directions(cycles: Iterable[dict]) -> dict[str, OpenDirection]:
             elif did in opened:
                 opened[did] = {**opened[did], "status": status, "note": previous["note"]}
         for direction in review.get("directions", []):
-            outline = any(review["findings"][n - 1]["level"] == "outline" for n in direction["resolves"])
-            outline |= any(_feature_path(change["path"]) != change["feature"] for change in direction["changes"])
-            opened[direction["id"]] = {**direction, "status": "unresolved", "note": "", "outline": outline}
+            # Outline-level findings stop their review. Allocation still depends on the remaining edits.
+            outline = any(_feature_path(change["path"]) != change["feature"] for change in direction["changes"])
+            opened[direction["id"]] = {**direction, "status": "unresolved", "note": "", "outline": outline,
+                                       "affected_features": affected_features(direction, review["findings"])}
     return opened
 
 
@@ -206,9 +216,13 @@ def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[st
         return []
     review = latest["integrated"]
     obsolete = set(obsolete_ids)
-    covered = {n for direction in review.get("directions", []) if direction["id"] not in obsolete
-               for n in direction["resolves"]}
-    return [item for n, item in enumerate(review["findings"], 1) if n not in covered]
+    findings = review["findings"]
+    covered = set()
+    for direction in review.get("directions", []):
+        if direction["id"] not in obsolete:
+            affected = affected_features(direction, findings)
+            covered.update(n for n in direction["resolves"] if findings[n - 1]["feature"] in ("", *affected))
+    return [item for n, item in enumerate(findings, 1) if n not in covered]
 
 
 def attach_direction_answers(directions: dict[str, OpenDirection], questions: Sequence[dict],
@@ -281,8 +295,8 @@ def carry_deferred_own_items(cycles: Sequence[dict], findings: Iterable[dict], *
         for direction in review.get("directions", []):
             if direction["id"] not in opened:
                 continue
-            changed = {change["feature"] for change in direction["changes"] if change["feature"]}
-            covered.extend(item for n in direction["resolves"] if (item := review["findings"][n - 1])["feature"] in changed)
+            affected = affected_features(opened[direction["id"]], review["findings"])
+            covered.extend(item for n in direction["resolves"] if (item := review["findings"][n - 1])["feature"] in affected)
         if plan := record["inputs"].get("plan"):
             for row in plan["assignments"]:
                 deferred.pop(row["feature"], None)
@@ -374,15 +388,15 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
         if did not in taken:
             errors.append(f"{did}: must assign the whole direction or defer it")
             continue
+        expected = set(affected_features(direction))
         if direction["outline"]:
             errors.append(f"{did}: outline direction cannot be assigned")
-        elif not direction["changes"]:
-            errors.append(f"{did}: direction without feature changes cannot be assigned")
+        elif not expected:
+            errors.append(f"{did}: direction without affected features cannot be assigned")
         if direction["needs_owner"] and direction.get("question_id") not in answered:
             errors.append(f"{did}: owner question must be answered before assignment")
-        expected = {change["feature"] for change in direction["changes"]}
         if taken[did] != expected:
-            errors.append(f"{did}: assign to exactly these changed features: {', '.join(sorted(expected)) or '(none)'}")
+            errors.append(f"{did}: assign to exactly these affected features: {', '.join(sorted(expected)) or '(none)'}")
     for item in sorted(directives.keys() - taken.keys() - deferred):
         errors.append(f"{item}: must assign the directive or defer it")
     for fid in sorted(own.keys() - assigned - deferred):
@@ -413,8 +427,8 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
         for adj in assignment["adjustments"]:
             users[adj.split("/", 1)[0]].add(fid)
         for did in assignment["directions"]:
-            users[did].add(fid)
             direction = directions[did]
+            users[did].update(rows.keys() & set(affected_features(direction)))
             authority = direction["authority"]
             citations = [("contract" if authority["kind"] == "external" else "spec", authority["path"])]
             citations.extend(("contract" if re.fullmatch(FEATURE_ID, ref["path"]) else "spec", ref["path"])

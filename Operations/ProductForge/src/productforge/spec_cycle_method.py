@@ -12,7 +12,7 @@ from temporalio import workflow
 from productforge import registry, spec_admission, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
-    DIRECTIVE_DONE, PREREQUISITE_FAILED, adjustment_completed, derive_chains, direction_id, record_plan,
+    DIRECTIVE_DONE, PREREQUISITE_FAILED, adjustment_completed, affected_features, derive_chains, direction_id, record_plan,
 )
 from productforge.models import SpecFeatureInput, SpecSnapshotInput, cycle_payload
 from productforge.spec_feature_graph import (
@@ -335,7 +335,7 @@ def _relation_groups(plan):
     """Give the Manager a board of potential dependencies; actual chains follow its allocations."""
     rework = plan["rework"]
     rows = [{"feature": fid, "goal": "배분 후보", "directions": [did for did, row in rework["directions"].items()
-                                                       if any(change["feature"] == fid for change in row["changes"])],
+                                                       if fid in affected_features(row)],
              "adjustments": []} for fid in plan["all_features"]]
     chains = derive_chains({"assignments": rows, "deferred": [], "summary": "배분 후보"},
                            rework["directions"], plan["all_features"])

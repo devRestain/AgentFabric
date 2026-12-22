@@ -9,7 +9,7 @@ from temporalio.converter import default
 from productforge import config, registry, schemas, specs, work_records as records
 from productforge.integration_plan import (
     adjustment_completed, carry_deferred_own_items, derive_chains, direction_id, directive_progress,
-    feature_own_items, is_bootstrap, obsolete_directions, open_adjust_directives, open_directions,
+    earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, open_adjust_directives, open_directions,
     open_rework_items, record_plan, validate_plan,
 )
 from productforge.models import SpecFeatureInput, cycle_payload
@@ -184,9 +184,9 @@ def test_validate_plan_exact_refusals(valid_plan):
         (lambda p: p["deferred"].append({"item": "D-2/D1", "reason": "나중에"}), ["D-2/D1: no open item to defer"]),
         (lambda p: p["deferred"].append({"item": "I-7-1", "reason": "나중에"}),
          ["I-7-1: cannot be assigned and deferred"]),
-        (lambda p: p["assignments"].pop(), ["I-7-1: assign to exactly these changed features: alpha, bravo"]),
+        (lambda p: p["assignments"].pop(), ["I-7-1: assign to exactly these affected features: alpha, bravo"]),
         (lambda p: p["assignments"].append(assignment("delta", directions=["I-7-1"])),
-         ["I-7-1: assign to exactly these changed features: alpha, bravo"]),
+         ["I-7-1: assign to exactly these affected features: alpha, bravo"]),
     ]
     for mutate, errors in checks:
         bad = deepcopy(checked)
@@ -198,6 +198,31 @@ def test_validate_plan_exact_refusals(valid_plan):
     assert validate_plan(checked, req, features, answered_questions=["Q-3"]) == []
     d["outline"] = True
     assert validate_plan(checked, req, features, answered_questions=["Q-3"]) == ["I-7-1: outline direction cannot be assigned"]
+
+
+def test_empty_changes_uses_all_named_finding_features_for_assignment_and_order():
+    alpha, bravo = "alpha", "bravo"
+    packet = {**direction(alpha), "changes": [], "resolves": [1, 2], "needs_owner": True,
+              "question": "어떤 규칙을 사용할까요?", "question_id": "Q-1",
+              "authority": {"kind": "shared", "path": "", "heading": ""}}
+    issues = [{"feature": fid, "level": "detail", "severity": "medium", "requirement": "none", "text": "인계 규칙을 확인합니다."}
+              for fid in (alpha, bravo, "")]
+    cycles = [{"cycle": 7, "integrated": {"verdict": "fail", "directions": [packet], "findings": issues}, "inputs": {}}]
+    rework = open_rework_items(cycles, [], [alpha, bravo], issues)
+    assert rework["directions"]["I-7-1"]["affected_features"] == [alpha, bravo]
+    assert not rework["own_items"] and earlier_review_findings(cycles) == issues[2:]
+    checked = plan([assignment(alpha, directions=["I-7-1"]), assignment(bravo, directions=["I-7-1"])])
+    assert validate_plan(checked, rework, [alpha, bravo]) == ["I-7-1: owner question must be answered before assignment"]
+    assert validate_plan(checked, rework, [alpha, bravo], answered_questions=["Q-1"]) == []
+    assert validate_plan(plan(checked["assignments"][:1]), rework, [alpha, bravo], answered_questions=["Q-1"]) == [
+        "I-7-1: assign to exactly these affected features: alpha, bravo"]
+    assert [(s.feature, s.predecessors) for s in derive_chains(checked, rework["directions"], [alpha, bravo])] == [
+        (alpha, []), (bravo, [alpha])]
+    packet["resolves"] = [3]
+    featureless = open_rework_items(cycles, [], [alpha, bravo], issues)
+    assert featureless["directions"]["I-7-1"]["affected_features"] == []
+    errors = validate_plan(checked, featureless, [alpha, bravo], answered_questions=["Q-1"])
+    assert "I-7-1: direction without affected features cannot be assigned" in errors
 
 
 @pytest.mark.parametrize("bad", [" ", "가" * 401])

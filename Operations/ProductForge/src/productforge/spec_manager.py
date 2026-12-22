@@ -23,9 +23,10 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
     }
     return (
         "Allocate open rework for this one cycle. Use only the input JSON as data; do not open or review the spec.\n"
-        "Assign each direction to exactly all its changed features, or defer it whole. Do not assign Outline "
-        "directions, directions without feature changes, or directions with an unanswered owner question. "
-        "Assign or defer each adjustment directive. "
+        "Assign each direction to exactly its code-derived `affected_features`, or defer it whole. Do not assign "
+        "directions that change a shared file, have no affected features, or have an unanswered owner question. "
+        "An answered direction can have affected features even when `changes` is empty. Deferring a direction "
+        "does not prevent assigning a feature's other directions. Assign or defer each adjustment directive. "
         "A feature's own items attach automatically when it is assigned; to defer them use the feature ID.\n"
         "Group related interfaces, keep the cited definition owner, and give each feature one short outcome. "
         "A direction's owner answer takes precedence over its rule, and both override the goal. "

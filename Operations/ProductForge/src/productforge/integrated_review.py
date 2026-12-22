@@ -36,11 +36,11 @@ _LAYERED_REVIEW_RULE = (
 
 
 _DIRECTIONS_RULE = """- Before judging, make a working inventory of producer → consumer handoffs: fields, states, errors, ownership, and preservation. Compare both sides and the owning contract. Do not return the inventory.
-- Every `high` or `medium` finding must be cited by at least one `directions[].resolves` (1-based finding positions). Do not give a direction an `id` or `question_id`.
+- Every `high` or `medium` finding must be cited by at least one `directions[].resolves` (1-based finding positions). Do not return a direction's `id`, `question_id`, or code-derived `affected_features`.
 - Write one exact `rule`: field names, permitted values and, where applicable, whether empty string, empty list, omitted field, or `null` is required. Prefer a single definition; have consumers link to it rather than restating it. Never choose by majority. Never claim what an external contract says without reading its supplied file.
 - Resolve coherence within existing product intent; never design missing Detail or invent behavior. If the authority does not settle a necessary choice, use `needs_owner: true` with a concrete `question`; otherwise use `needs_owner: false` and `question: ""`. For a question with no known authority use `{"kind":"shared","path":"","heading":""}`.
 - Use one `authority`: `feature` for a feature file, `shared` for another pinned project file, or `external` with a supplied contract ID as `path`. For `references`, cite pinned project paths or supplied contract IDs. Project paths are project-relative (e.g. `spec/...`); `heading` is exact Markdown heading text without the leading `#` marks, or `""` for a whole file.
-- Each `changes` entry names an existing `spec/` file, its owning `feature` (`""` for a shared outline file), `requirement` (use `"none"` if not tied to a requirement), and concrete `action`. Write a testable `check`. Use `references: []` when none; `changes: []` only for an owner question. Use `directions: []` when none. No omitted fields or `null` in the direction packet.
+- Each `changes` entry names an existing `spec/` file, its owning `feature` (`""` for a shared outline file), `requirement` (use `"none"` if not tied to a requirement), and concrete `action`. Write a testable `check`. For `needs_owner`, still list known places in `changes`; leave it empty only when those places are unknown. Code uses named features of the resolved findings when `changes` is empty. Use `references: []` when none and `directions: []` when none. No omitted fields or `null` in the direction packet.
 """
 _DIRECTION_REVIEW_CORE = ("summary", "verdict", "digest", "findings")
 _ATX_HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(\S.*?)\s*$")
@@ -185,8 +185,9 @@ def _direction_prompt(params: IntegratedReviewActivityInput, contracts: Mapping[
             "On unchanged text raise only contradictions or `high` findings. Return exactly one `previous` row per open ID: "
             "`resolved` (check now passes), `partial` (some progress), `unresolved` (no progress), or `obsolete` "
             "(removed text, or settled or superseded by an answered owner question or newer Outline approval). "
-            "Give a concrete `note`. A direction that changes a shared file, or has no changes, is never assigned. "
-            "After a newer Outline approval or an owner answer, mark it `obsolete`. "
+            "Give a concrete `note`. A direction that changes a shared file or has no `affected_features` is never assigned. "
+            "An answered direction with affected features can be assigned even without listed edits. After a newer "
+            "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`. "
             "If text still needs to change after an obsolete ruling, issue a new direction with concrete `changes` "
             "for every edit still needed, shared files included.\n"
             "Where a direction's `answer` decides what the rule left open, follow the answer.\n"

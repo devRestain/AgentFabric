@@ -287,8 +287,9 @@ facts). Keep each layer to its job:
 - **Managed Detail (`ctx/task.json`):** act only on its goal, assigned directions,
   own items and listed directive IDs (their text is in `ctx/directions.md`). Do not
   change anything unassigned. Where a direction's `answer` settles the rule, use
-  it first, then the rule, verified predecessor text, base text, and goal. Read
-  only the staged `ctx/references/` copies, match
+  it first, then the rule, verified predecessor text, base text, and goal. When
+  an answered direction has no listed edits, use its answer and check to identify
+  necessary edits in your feature only. Read only the staged `ctx/references/` copies, match
   values exactly (including empty, omitted and null), and link to the owning
   specification instead of restating the rule.
 - **Scoped Detail (`focused` / `micro`):** apply only the admitted plan edits

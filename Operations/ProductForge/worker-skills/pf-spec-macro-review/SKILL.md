@@ -46,8 +46,10 @@ and `previous` schema; a high or medium finding needs a direction or a concrete 
 question. Recheck every supplied open direction, including deferrals; the narrower
 follow-up applies only when earlier directions exist. Read the pinned Outline approval
 and named owner answers; an answer takes precedence where it settles a direction's rule.
-After a newer Outline approval or owner answer, close a shared-file or no-change direction
-as `obsolete`; issue a new direction for every edit still needed, shared files included.
+List known edit locations even when asking the owner; leave `changes` empty only when
+locations are unknown. After a newer Outline approval or owner answer, mark shared-file
+directions and directions with no `affected_features` obsolete. Issue a new direction
+for every edit still needed, shared files included.
 Recheck every supplied earlier finding and report it again if it still holds, without
 adding a `previous` status for it. No open direction can pass.
 
