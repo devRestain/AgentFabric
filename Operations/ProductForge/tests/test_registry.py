@@ -101,9 +101,16 @@ def test_invalid_spec_team(op, edit):
         registry.load_registry(op_root=op)
 
 
+@pytest.mark.parametrize("role", ["spec_method", "missing", "build_review", [], "spec_macro_review"])
+def test_spec_cycle_manager_must_be_interactive_single_and_disjoint(op, role):
+    _edit_json(op / "config/registry.json", lambda doc: doc["teams"]["spec"]["methods"][1].update(manager_role=role))
+    with pytest.raises(registry.RegistryError, match="disjoint|manager_role requires one interactive executor"):
+        registry.load_registry(op_root=op)
+
+
 def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
     reg = registry.load_registry(op_root=op)
-    assert reg.teams["spec"]["continuation"] == {"max_segments": 3, "max_repeated_gaps": 1}
+    assert reg.teams["spec"]["continuation"] == {"max_segments": 3, "max_repeated_gaps": 3}
     assert reg.teams["spec"]["max_parallel_branches"] == 4
     with pytest.raises(registry.RegistryError, match="select a registered method"):
         registry.resolve_team("spec", SPEC_CAPABILITIES, registry=reg)
@@ -115,6 +122,14 @@ def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
     assert definitions[1]["fallback_evaluator_executor_id"] == "productforge.readiness-gate.v1"
     assert definitions[1]["executor_refs"]["productforge.readiness-gate.v1"] == "productforge:readiness-gate:v1"
     assert "fallback_evaluator_executor_id" not in definitions[0]
+    assert "method_manager_role" not in definitions[0] and "spec_manager" not in definitions[0]["role_bindings"]
+    assert definitions[0]["continuation"]["max_repeated_gaps"] == 1
+    cycle = definitions[1]
+    assert cycle["method_manager_role"] == "spec_manager"
+    assert cycle["method_manager_executor_id"] == "pi.gpt-6-2-sol.high"
+    assert cycle["role_bindings"][cycle["method_manager_role"]] == [cycle["executor_refs"][cycle["method_manager_executor_id"]]]
+    assert cycle["method_manager_role_digest"].startswith("sha256:")
+    assert not reg.executors.roles["spec_manager"].use
     for ref in definitions:
         assert ref["manager_role"] == "spec_method"
         assert ref["manager_executor_id"] == "productforge.spec-method.v1"
@@ -125,6 +140,13 @@ def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
         candidate = next(row for row in ref["candidate_executors"] if row["executor_id"] == composite)
         assert candidate["role_id"] == "spec_feature_loop"
     assert definitions[0]["definition_digest"] != definitions[1]["definition_digest"]
+    soul = op / "souls/spec-manager.md"
+    soul.write_bytes(soul.read_bytes() + b"\n")
+    reloaded = registry.load_registry(op_root=op)
+    assert registry.resolve_team("spec", SPEC_CAPABILITIES, method_id="spec_outline", registry=reloaded) == definitions[0]
+    changed = registry.resolve_team("spec", SPEC_CAPABILITIES, method_id="spec_cycle", registry=reloaded)
+    assert changed["definition_digest"] != cycle["definition_digest"]
+    assert changed["method_manager_role_digest"] != cycle["method_manager_role_digest"]
     skill = op / "worker-skills/pf-spec-issues/SKILL.md"
     skill.write_bytes(skill.read_bytes() + b"\n")
     changed = registry.resolve_team("spec", SPEC_CAPABILITIES, method_id="spec_cycle", registry=registry.load_registry(op_root=op))

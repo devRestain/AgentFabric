@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from operationkit import core
-from productforge import gate, slice_plan, spec_boundary, spec_scope, specs
+from productforge import gate, integration_plan, registry, slice_plan, spec_boundary, spec_scope, specs
 from productforge.models import OPERATION_ID
 from productforge.source_pin import REGULAR_FILE_MODES, _git
 
@@ -42,7 +42,8 @@ def draft_content(draft: dict, team: dict) -> tuple[dict, str]:
     if "continuation_policy" in draft:
         policy = draft["continuation_policy"]
         if isinstance(policy, dict):
-            content["continuation_policy"] = {"max_repeated_gap_assessments": team["continuation"]["max_repeated_gaps"],
+            limits = registry.continuation_limits(team, method_id)
+            content["continuation_policy"] = {"max_repeated_gap_assessments": limits["max_repeated_gaps"],
                                               "max_profile_invocations": 4096, **policy}
     return content, method_id
 
@@ -63,9 +64,11 @@ def require_criteria(rows, expected: list[dict], method_id: str) -> None:
         raise ValueError(f"{method_id} acceptance_criteria must name exactly {', '.join(ids)}")
 
 
-def segment_cap(method_id: str, mode: str, cycle_limit: int, consumed: int) -> int | None:
+def segment_cap(method_id: str, mode: str, cycle_limit: int, consumed: int, *, bootstrap: bool = False) -> int | None:
     if method_id == "spec_outline":
         return 2
+    if bootstrap:
+        return min(cycle_limit, max(0, cycle_limit - consumed) + 1)
     if consumed >= cycle_limit:
         raise ValueError("Cycle budget exhausted (HALTED); record a new owner direction before retrying")
     return cycle_limit - consumed if mode == "full" else None
@@ -137,6 +140,10 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
             if key in data:
                 _positive(data, key)
     return {**data, "scope": scope}
+
+
+def unfiltered_full_cycle(inputs: dict) -> bool:
+    return inputs["mode"] == "full" and "features" not in inputs and not inputs.get("scope") and "slice" not in inputs
 
 
 class _ProjectTree:
@@ -262,6 +269,15 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         raise ValueError(f"constraints.cycle must be the next record number ({previous + 1})")
     if not known:
         raise ValueError("Cycle requires a feature map with at least one feature")
+    full_cycle = unfiltered_full_cycle(inputs)
+    if not full_cycle and integration_plan.open_directions(cycles):
+        raise ValueError("Open integration directions require mode: full without features")
+    if full_cycle:
+        latest = max((row for row in cycles if row["integrated"]["verdict"] != "skipped"),
+                     key=lambda row: row["cycle"], default=None)
+        if integration_plan.is_bootstrap(latest):
+            # Used for the segment cap here, not persisted in admitted method inputs.
+            inputs["bootstrap"] = True
     # Without an exact Scope, legacy preparation may also select changed or carried features.
     cycle_candidates = list(scope["verify"]) if scope else known
     if plan:
