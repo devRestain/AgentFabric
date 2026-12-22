@@ -267,6 +267,8 @@ class IntegratedReviewActivityInput:
     role_bindings: dict[str, list[str]] = field(default_factory=dict)
     slice_context: dict[str, Any] = field(default_factory=dict)
     directions: dict[str, OpenDirection] = field(default_factory=dict, metadata={"omit_empty": True})
+    earlier_findings: list[dict[str, Any]] = field(default_factory=list, metadata={"omit_empty": True})
+    owner_can_supersede: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     goals: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 

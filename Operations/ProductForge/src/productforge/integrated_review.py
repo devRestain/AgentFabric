@@ -185,15 +185,23 @@ def _direction_prompt(params: IntegratedReviewActivityInput, contracts: Mapping[
             "On unchanged text raise only contradictions or `high` findings. Return exactly one `previous` row per open ID: "
             "`resolved` (check now passes), `partial` (some progress), `unresolved` (no progress), or `obsolete` "
             "(removed text, or settled or superseded by an answered owner question or newer Outline approval). "
-            "Give a concrete `note`. If text still needs to change after an obsolete ruling, issue a new direction with concrete `changes`.\n"
+            "Give a concrete `note`. A direction that changes a shared file, or has no changes, is never assigned. "
+            "After a newer Outline approval or an owner answer, mark it `obsolete`. "
+            "If text still needs to change after an obsolete ruling, issue a new direction for the remaining feature edits with concrete `changes`.\n"
+            "Where a direction's `answer` decides what the rule left open, follow the answer.\n"
             f"- Current Outline approval: `{params.pins.get('outline_approval', '(none)')}` (see pinned intent records).\n"
+            f"- A newer Outline approval or owner answer can supersede: {json.dumps(params.owner_can_supersede)}.\n"
             f"- Answered owner questions: {json.dumps(answers, ensure_ascii=False)}. Read the named pinned records before closing a direction.\n"
             f"\nOpen directions: {json.dumps(params.directions, ensure_ascii=False)}\n"
         )
     else:
         text += "- No earlier directions are open: review the whole spec without a second-review restriction and return `previous: []`.\n"
+    if params.earlier_findings:
+        text += ("\nRecheck each earlier finding below against the current text even if the text is unchanged, and report "
+                 "it again if it still holds. These are findings, not directions; do not add `previous` statuses for them.\n"
+                 f"Earlier findings: {json.dumps(params.earlier_findings, ensure_ascii=False)}\n")
     if params.goals:
-        text += f"\nAssigned goals (context only; rules override goals): {json.dumps(params.goals, ensure_ascii=False)}\n"
+        text += f"\nAssigned goals (context only; owner answers and rules override goals): {json.dumps(params.goals, ensure_ascii=False)}\n"
     if contracts:
         text += (f"\nRead-only external contracts at AgentFabric commit `{params.contract_references['commit']}` "
                  f"(ID → staged file): {json.dumps({key: str(path) for key, path in contracts.items()}, ensure_ascii=False)}\n")
@@ -504,9 +512,8 @@ After writing `{result_path}`, stop immediately and reply "Done.".
             validate_node_result(node, core, expected_digest=params.digest)
         finally:
             legacy_integrated_review.reset(legacy)
-        for n, finding in enumerate(core["findings"], 1):
-            if finding["feature"] and finding["feature"] not in features:
-                raise ValueError(f"findings[{n}].feature: unknown feature {finding['feature']!r}")
+        core["findings"] = [{**finding, "feature": finding["feature"] if finding["feature"] in features else ""}
+                            for finding in core["findings"]]
         return core
 
     def validate_full(raw: dict) -> None:
@@ -516,8 +523,9 @@ After writing `{result_path}`, stop immediately and reply "Done.".
         try:
             core = review_core(raw)
             try:
-                validate_node_result(node, raw, expected_digest=params.digest)
-                _validate_review_directions(raw, review_files, features, set(contracts), set(params.directions))
+                checked = {**raw, **core}
+                validate_node_result(node, checked, expected_digest=params.digest)
+                _validate_review_directions(checked, review_files, features, set(contracts), set(params.directions))
             except ValueError:
                 if not core_path.exists():
                     publish_json(core_path, canonical(core))
@@ -562,6 +570,7 @@ After writing `{result_path}`, stop immediately and reply "Done.".
                     core = review_core(json.loads(core_path.read_bytes()))
                 result = {**core, "directions": [], "verdict": "fail", "stop_reason": "invalid_directions"}
             else:
+                result = {**result, **review_core(result)}
                 if result["directions"] or any(row["status"] in ("partial", "unresolved")
                                                  for row in result["previous"]):
                     result["verdict"] = "fail"

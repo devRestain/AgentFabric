@@ -271,14 +271,11 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     if not known:
         raise ValueError("Cycle requires a feature map with at least one feature")
     full_cycle = unfiltered_full_cycle(inputs)
-    if not full_cycle and integration_plan.open_directions(cycles):
+    if not full_cycle and not plan and integration_plan.open_directions(cycles):
         raise ValueError("Open integration directions require mode: full without features")
-    if full_cycle:
-        latest = max((row for row in cycles if row["integrated"]["verdict"] != "skipped"),
-                     key=lambda row: row["cycle"], default=None)
-        if integration_plan.is_bootstrap(latest):
-            # Used for the segment cap here, not persisted in admitted method inputs.
-            inputs["bootstrap"] = True
+    if full_cycle and integration_plan.is_bootstrap(cycles):
+        # Used for the segment cap here, not persisted in admitted method inputs.
+        inputs["bootstrap"] = True
     # Without an exact Scope, legacy preparation may also select changed or carried features.
     cycle_candidates = list(scope["verify"]) if scope else known
     if plan:

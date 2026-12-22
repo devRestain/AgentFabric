@@ -245,13 +245,17 @@ def round_trip(row):
 
 def test_bootstrap_budget_one_work_from_real_c6():
     c5, c6 = cycle(5), cycle(6)
-    assert is_bootstrap(c6) and not is_bootstrap(None)
-    assert not is_bootstrap({**c6, "integrated": {**c6["integrated"], "verdict": "pass"}})
+    assert is_bootstrap([c5, c6]) and not is_bootstrap([])
+    assert not is_bootstrap([{**c6, "integrated": {**c6["integrated"], "verdict": "pass"}}])
     c7, c8, c9 = [next_record(c6, n) for n in (7, 8, 9)]
     c7["inputs"]["bootstrap"] = True
-    assert not is_bootstrap(round_trip(c7))
+    assert not is_bootstrap([c6, round_trip(c7)])
+    later_scoped = {**c6, "cycle": 8}
+    assert is_bootstrap([c6, later_scoped])
+    assert not is_bootstrap([c6, round_trip(c7), later_scoped])
+    assert not is_bootstrap([next_record(c6, 7), later_scoped])  # protocol ran without the free review
     c9.update(decision="stop", stop_reason="invalid_directions")
-    assert not is_bootstrap(round_trip(c9))
+    assert not is_bootstrap([round_trip(c9)])
     for n, expected in enumerate((1, 1, 2, 3), 2):
         rows = [c5, c6, c7, c8, c9][:n]
         assert cycle_budget_history(rows, outline_approval="D-9", adjustments=[]) == (expected, [])
@@ -278,6 +282,22 @@ def test_deferred_own_items_survive_two_cycles_and_are_not_duplicated():
     assert validate_plan(allocated, rework, FEATURES) == []
     c9["inputs"]["plan"] = record_plan(allocated, derive_chains(allocated, {}, FEATURES), own)
     assert carry_deferred_own_items([basis, c7, c8, round_trip(c9)], []) == []
+
+
+def test_direction_carries_covered_finding_instead_of_leaking_through_an_older_deferral():
+    basis = cycle(6)
+    item = basis["integrated"]["findings"][0]
+    fid = item["feature"]
+    c7 = next_record(basis, 7)
+    c7["inputs"]["plan"] = record_plan(plan(deferred=[fid]), [], {fid: [item]})
+    path = f"spec/features/{fid}/requirements.md"
+    c7["integrated"]["directions"] = [{"id": "I-7-1", "resolves": [1], "rule": "인계 계약을 따릅니다.",
+                                       "authority": {"kind": "feature", "path": path, "heading": ""}, "references": [],
+                                       "changes": [{"feature": fid, "path": path, "requirement": "none", "action": "맞춥니다."}],
+                                       "check": "확인합니다.", "needs_owner": False, "question": ""}]
+    uncovered = {**item, "text": "별도의 미해결 항목입니다."}
+    assert carry_deferred_own_items([c7], [item, uncovered]) == [uncovered]
+    assert open_rework_items([c7], [], FEATURES, [item, uncovered])["own_items"] == {fid: [uncovered]}
 
 
 def test_record_plan_round_trips_derived_order_blockers_and_selectors(valid_plan):

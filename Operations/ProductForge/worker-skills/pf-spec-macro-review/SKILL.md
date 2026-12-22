@@ -45,9 +45,11 @@ Keep the inventory in your working notes, not the result. Use the prompt's `dire
 and `previous` schema; a high or medium finding needs a direction or a concrete owner
 question. Recheck every supplied open direction, including deferrals; the narrower
 follow-up applies only when earlier directions exist. Read the pinned Outline approval
-and named owner answers before marking a direction `obsolete` because they settled or
-superseded it. If text still needs a change, issue a new direction with concrete `changes`.
-No open direction can pass.
+and named owner answers; an answer takes precedence where it settles a direction's rule.
+After a newer Outline approval or owner answer, close a shared-file or no-change direction
+as `obsolete`; issue a new direction for any concrete feature edits still needed.
+Recheck every supplied earlier finding and report it again if it still holds, without
+adding a `previous` status for it. No open direction can pass.
 
 Resolve only contradictions within approved intent. Quote exact names, values, and
 empty, omitted, or null forms. Prefer one definition others link to. Do not settle a

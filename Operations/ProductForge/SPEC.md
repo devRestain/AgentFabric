@@ -474,9 +474,10 @@ An exact `scope` sets the edit and verification boundaries:
   REQ bands) or full structure changes, layered layout migration and its full verification cycle, or a
   layer-separation `adjust` with `features: [<named features>]` (never as `micro` or `focused`).
   The owner may also confirm an unfiltered full-mode Cycle to continue an approved, nonconverged
-  project. While integration directions are open, only `mode: full` without `features` is accepted.
-  Otherwise after approval of a revised or scoped outline, propose a narrow scope unless the owner
-  authorized full verification. Opt-in sliced maps do not use this convergence loop in v1.
+  project. On an unsliced map with open integration directions, only `mode: full` without
+  `features` is accepted. Otherwise after approval of a revised or scoped outline, propose a
+  narrow scope unless the owner authorized full verification. Opt-in sliced maps do not use this
+  loop in v1; earlier directions remain in the records, not in sliced admission or STATUS.
 
 ### Slice execution (`scope_ref`)
 
@@ -567,10 +568,11 @@ feature unless exact `scope.verify` bounds the graph.
    - **First Detail:** when no cycle with an integrated review has completed Detail, unfiltered full
      mode keeps the fixed parallel graph. The free review below takes precedence. Legacy feature-list
      execution retains its existing selection. No Detail writes on the integration branch.
-   - **Later unfiltered full segments:** if the latest integrated record failed and has no `directions`
-     key, run one free review-only bootstrap: verify features without a valid pass, then run the full
-     integrated review. Edit no spec files, attempt no adjustments and consume no cycle allowance.
-     A legacy pass is not a bootstrap. Thereafter the Manager runs only if there is rework: open
+   - **Later unfiltered full segments:** if the latest integrated review failed and no Cycle in the
+     project has used the directions protocol or recorded a bootstrap, run one free review-only
+     bootstrap: verify features without a valid pass, then run the full integrated review. Edit no
+     spec files, attempt no adjustments and consume no cycle allowance. A legacy pass is not a
+     bootstrap, and a later scoped failure cannot restore eligibility. The Manager runs only if there is rework: open
      directions, supplied unfinished adjust directives, carried findings, AC/Verify gaps or unapplied
      answers mapped to features. With no rework use the fixed review-only graph. For any feature in
      these segments without a valid pass or writing assignment, review its own carried items once
@@ -578,9 +580,11 @@ feature unless exact `scope.verify` bounds the graph.
    - **Allocation:** give the usage-gated Manager those items, feature one-liners, relation groups,
      file sizes and remaining segments, not the full spec. The Manager provides goals, assigns each
      whole direction to all its affected features and covers each adjust directive, or defers items
-     with reasons. Own items attach to the feature, or are deferred together by feature ID. Deferral
-     keeps work open for the next segment. Code validates coverage, prohibits assignment of Outline
-     changes or unanswered owner questions, and allows one corrective turn. If still invalid, send
+     with reasons. Own items attach to the feature, or are deferred together by feature ID. A finding
+     carried by an open direction for one of its changed features is not a separate own item, even
+     if that feature has other assigned work. Deferral keeps work open for the next segment. Code
+     validates coverage, prohibits assigning Outline changes, directions without feature changes or
+     directions awaiting owner answers, and allows one corrective turn. If still invalid, send
      an error and return the Work without starting the segment.
    - **Verify:** with an exact `scope`, use exactly `scope.verify`. For other features, reuse passing
      merged evidence across approvals only if the REQ band and hash basis still match. If shared
@@ -618,19 +622,27 @@ feature unless exact `scope.verify` bounds the graph.
    the merged `spec/` digest against pinned approval `D-<n>`, its outline commit/digest and exact
    brief, direction and ADR blobs. Check intent (`## 설계 선택` included) and cross-feature
    conflicts; tag each finding `detail|outline` and give feature/REQ. No Outline pane transcripts or
-   summaries are inputs. In unfiltered full mode, also review when a feature fails. Inventory
-   interfaces, cover every high/medium finding with a direction or owner question, and judge every
+   summaries are inputs. Without an exact `scope` or slice, also review when a feature fails;
+   a feature-list Cycle still records the direction protocol and returns for owner-confirmed
+   unfiltered work if it opens directions. Inventory interfaces, cover each high or medium finding
+   with a direction or owner question, and judge every
    earlier open direction (including deferred ones) as `resolved`, `partial`, `unresolved` or
    `obsolete`. Once earlier directions exist, focus on them, changed text and its interfaces;
-   on unchanged text raise only contradictions or high findings. Code checks coverage and citations
-   against the pinned snapshot. Do not invent product behavior or uncited external rules. Write an
-   owner question as a blocking Q record after the review. If the direction packet is still invalid
+   on unchanged text raise only contradictions or high findings, except for earlier findings supplied
+   for explicit recheck. Pass uncovered findings from the latest integrated review, including all
+   legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
+   findings do not get a `previous` status. Code checks coverage and citations against the pinned
+   snapshot; preserve findings with an unknown feature as featureless. Do not invent product
+   behavior or uncited external rules. Write an owner question as a blocking Q record after review.
+   Its pinned Q answer and any accepted ADR accompany the direction for Manager, feature and
+   integrated review inputs, independent of the question's REQ band. If the direction packet is still invalid
    after one correction, retain findings, store `directions: []` without applying review status
    updates, and stop with `invalid_directions`.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
-   can supersede it, or all assigned participants merged. Issue a new concrete direction if text
-   still needs to change. Open directions and outstanding deferrals prevent convergence.
+   can supersede it, or all assigned participants merged. After a newer approval or owner answer,
+   mark unassignable shared-file or no-change directions obsolete and issue a new direction for any
+   remaining feature edits. Open directions and outstanding deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at
    the same AgentFabric `main` commit. Stage them read-only for review, with JSON Pointer extraction
    where configured; cap at 128 KiB per item and 512 KiB total, fail closed.
@@ -667,9 +679,10 @@ feature unless exact `scope.verify` bounds the graph.
 - **Managed Detail:** use the assigned goal, directions, directive subset and own items. Run `find_fix`
   only without a historical passing baseline. Writers, fixers and reviewers get read-only
   `ctx/task.json` and `ctx/references/`: exact verified files from passed earlier chain members,
-  base files for other references, and only the assigned external excerpts. The rule outranks
-  predecessor text, base text and goal, in that order. Match field values exactly and link to the
-  authority rather than restating it. Reference overflow stops the feature, never truncates (128 KiB
+  base files for other references, and only the assigned external excerpts. Where the owner answer
+  settles a direction, it takes precedence, then the rule, verified predecessor text, base text and
+  goal. Match field values exactly and link to the authority rather than restating it. Omit missing
+  optional citations; a missing authority remains an error. Reference overflow stops the feature, never truncates (128 KiB
   per file and 1 MiB total). Review each direction's check and report unassigned behavior changes
   at least `medium`.
 - **`focused` / outline-approval follow-up mode:** runs targeted edit/Detail and independent review

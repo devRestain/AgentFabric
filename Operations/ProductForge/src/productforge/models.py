@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, NotRequired, TypedDict
 
-from productforge.integration_plan import Direction, ResolvedReference
+from productforge.integration_plan import AssignedDirection, ResolvedReference
 from productforge.spec_references import ContractReferences
 
 OPERATION_ID = "productforge"
@@ -170,7 +170,7 @@ class SpecFeatureInput:
     first_scoped_review: bool = False  # full selected-feature review without widening writes
     review_only: bool = field(default=False, metadata={"omit_empty": True})
     directives: list[str] = field(default_factory=list, metadata={"omit_empty": True})
-    directions: list[Direction] = field(default_factory=list, metadata={"omit_empty": True})
+    directions: list[AssignedDirection] = field(default_factory=list, metadata={"omit_empty": True})
     goal: str = field(default="", metadata={"omit_empty": True})
     references: list[ResolvedReference] = field(default_factory=list, metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})  # assigned subset only
@@ -230,7 +230,7 @@ class SpecFeatureState(TypedDict):
     first_scoped_review: NotRequired[bool]
     review_only: NotRequired[bool]
     directives: NotRequired[list[str]]
-    directions: NotRequired[list[Direction]]
+    directions: NotRequired[list[AssignedDirection]]
     goal: NotRequired[str]
     references: NotRequired[list[ResolvedReference]]
     contract_references: NotRequired[ContractReferences]

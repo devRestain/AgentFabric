@@ -314,6 +314,14 @@ def test_bootstrap_adds_one_unspent_segment_even_from_halted(spec_project, prior
         assert admission.spec_criteria(draft, PROJECT, root=e.root)["continuation_policy"]["max_segments"] == cap - 1
 
 
+def test_scoped_failed_review_cannot_restore_free_bootstrap_after_protocol_use(spec_project):
+    e = spec_project
+    _cycle_commit(e, _integration_record(e, 1, directions=[]))
+    _cycle_commit(e, _integration_record(e, 2))  # scoped failure does not use the direction protocol
+    draft = _draft(e, "spec_cycle", cycle=3)
+    assert admission.spec_criteria(draft, PROJECT, root=e.root)["continuation_policy"]["max_segments"] == 1
+
+
 def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_project):
     e = spec_project
     path = "spec/features/f1.md"
@@ -616,10 +624,10 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         assert params.role_bindings == cycle_bindings
         assert params.digest == gate.spec_digest(e.spec_checkout / PROJECT)
         assert params.commit == git(e.spec_checkout, "rev-parse", "HEAD")
-        findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "medium",
+        findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "low",
                       "text": "검증 기준을 보완합니다."}] if needs_continuation and params.cycle == 1 else [])
         return {"digest": params.digest, "verdict": "fail" if findings else "pass", "pins": params.pins,
-                "findings": findings, "summary": "검토 완료"}
+                "findings": findings, "summary": "검토 완료", "directions": [], "previous": []}
 
     @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)
     async def compose(params: ComposeSpecCycleInput) -> dict:

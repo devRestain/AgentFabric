@@ -28,8 +28,9 @@ read-only review; do not run Git. Follow the mode named by the prompt:
 
 When `ctx/task.json` is present, verify the feature's assigned own items and
 judge each direction's `check` even when the diff is empty. Compare against
-read-only `ctx/references/`: direction rule first, then verified predecessor
-text, base text, and goal. Check exact values (including empty, omitted and
+read-only `ctx/references/`: apply the direction's owner answer where it settles
+an open choice, then the rule, verified predecessor text, base text, and goal.
+Check exact values (including empty, omitted and
 null) and links to the rule's owning spec. Report unassigned behavior changes
 in `ctx/run.diff` at least `medium`. A review-only task ends after one review;
 report failures without expecting a follow-up fix.

@@ -13,8 +13,9 @@ and listed findings. Do not inspect the full index, other features,
 assigned band and plain Korean. Use `needs_human` for blocking questions.
 
 When `ctx/task.json` is present, change only its assigned work and use the
-read-only `ctx/references/` files. Direction rule wins over verified predecessor
-text, then base text, then goal. Match references exactly (empty, omitted and null
+read-only `ctx/references/` files. Follow the direction's owner answer where it
+settles an open choice, then the rule, verified predecessor text, base text, and
+goal. Match references exactly (empty, omitted and null
 are distinct). Link to the owning spec instead of restating its rule.
 
 ## `find_fix` (one call; unscoped runs only)

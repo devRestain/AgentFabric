@@ -138,6 +138,20 @@ def _assignment_references(segment, fid):
     return list(references.values()), {"commit": admitted["commit"], "items": contracts} if contracts else None
 
 
+def _assigned_direction(direction, supplied):
+    """Drop optional citations that no longer have a dispatched blob, not the authority."""
+    return {**{key: value for key, value in direction.items() if key not in ("status", "note", "outline")},
+            "references": [row for row in direction["references"] if row["path"] in supplied]}
+
+
+def _review_extensions(plan, contract_references=None):
+    if plan["scope"] or plan.get("slice"):
+        return {}
+    return {"directions": plan["rework"]["directions"], "earlier_findings": plan.get("earlier_findings", []),
+            "owner_can_supersede": plan["owner_can_supersede"], "goals": {fid: row["goal"] for fid, row in plan.get("managed_assignments", {}).items()},
+            "contract_references": contract_references}
+
+
 def _feature_inputs(segment, nid, _assignment, _eid):
     fid = nid.removeprefix("feature.")
     plan, inputs = segment.data["plan"], segment.run.admitted["context"]["method_inputs"]
@@ -154,9 +168,11 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         blocked = [peer for peer in plan["allocation"]["predecessors"][fid]
                    if not _verified_pass(segment.results[f"feature.{peer}"])]
         references, contracts = ([], None) if blocked else _assignment_references(segment, fid)
+        supplied = {ref["path"] for ref in references}
+        if contracts:
+            supplied.update(item["id"] for item in contracts["items"])
         task = {"goal": row["goal"], "directives": row["adjustments"], "blocked_by": blocked,
-                "directions": [{key: val for key, val in rework["directions"][did].items()
-                                if key not in ("status", "note", "outline")} for did in row["directions"]],
+                "directions": [_assigned_direction(rework["directions"][did], supplied) for did in row["directions"]],
                 "references": references, "contract_references": contracts}
         adjustments = list(dict.fromkeys(item.split("/")[0] for item in row["adjustments"]))
         if not baseline and fid in plan["passing_baselines"]:
@@ -442,6 +458,8 @@ def _cycle_summary(disposition, domain, *, scoped):
         return "사용자 답변이 필요한 차단 질문이 있어 사이클을 멈췄습니다."
     if domain["stop_reason"] == "invalid_directions":
         return "통합 검토의 수정 지시를 검증하지 못해 사이클을 멈췄습니다. 지적 사항은 기록에 남겼습니다."
+    if domain.get("needs_full_cycle"):
+        return "열린 통합 방향을 처리하려면 기능을 제한하지 않은 전체 사이클이 필요합니다."
     if domain.get("open_directions") and domain["stop_reason"] == "no_progress":
         return "통합 지시에서 확인된 진전이 없어 사이클을 멈췄습니다."
     if disposition.reason == "max_segments":
@@ -569,7 +587,7 @@ class CycleMethod:
         pending = [did for did, status in adjustments.items() if status["status"] != "applied"]
         open_ids, no_progress, invalid = set(), False, False
         question_ids = list(written.get("question_ids", []))
-        managed = plan.get("managed")
+        direction_review = False
         executor = run.definition["evaluator_executor_id"]
         required = plan.get("required_feature_passes")
         needed = effective if required is None else required
@@ -598,10 +616,7 @@ class CycleMethod:
                                     "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},
                 slice_context=({"pins": plan["slice"], "manifest": plan["slice_manifest"],
                                 "plan": run.admitted["context"]["method_inputs"]["slice"]["plan"]} if plan.get("slice") else {}),
-                **({"directions": plan["rework"]["directions"],
-                    "goals": {fid: row["goal"] for fid, row in plan.get("managed_assignments", {}).items()},
-                    "contract_references": run.admitted["context"]["method_inputs"].get("contract_references")}
-                   if managed else {}),
+                **_review_extensions(plan, run.admitted["context"]["method_inputs"].get("contract_references")),
             ))
             if not plan.get("slice"):
                 params.pop("slice_context")
@@ -618,7 +633,9 @@ class CycleMethod:
             })])
             integrated = {key: review[key] for key in ("verdict", "digest", "findings", "pins")}
             summary = review["summary"]
-            if managed:
+            # The Activity's directions field identifies the protocol even when it is empty.
+            direction_review = not plan["scope"] and not plan.get("slice") and "directions" in review
+            if direction_review:
                 open_ids, no_progress, invalid = _review_progress(plan, review, integrated, merged, cycle)
                 for row in integrated["directions"]:
                     if not row["needs_owner"]:
@@ -667,7 +684,8 @@ class CycleMethod:
             failures["gate-structure"].append(f"Queued adjustments not fully applied: {', '.join(pending)}")
         if reached_gaps:
             failures["gate-structure"].extend(f"Slice scope gap ({key}): {', '.join(fids)}" for key, fids in reached_gaps.items())
-        if managed:
+        open_count = 0
+        if direction_review:
             closed = {row["id"] for row in integrated.get("previous", []) if row["status"] in ("resolved", "obsolete")}
             if deferred := [row["item"] for row in plan.get("allocation", {}).get("deferred", []) if row["item"] not in closed]:
                 failures["gate-structure"].append(f"Deferred rework: {', '.join(deferred)}")
@@ -686,10 +704,12 @@ class CycleMethod:
         outcomes = {key: "unmet" if messages else "satisfied" for key, messages in failures.items()}
         if skipped:
             outcomes["gate-integrated-review"] = "not_run"
+        needs_full_cycle = bool(open_count and not plan.get("managed"))
         reason = ("invalid_directions" if invalid else "outline" if outline else "question" if blocking else
-                  "no_progress" if reached_gaps or no_progress else "")
+                  "no_progress" if reached_gaps or no_progress or needs_full_cycle else "")
         work_summary = summary if all(value == "satisfied" for value in outcomes.values()) else (
             "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
+            else "열린 통합 방향을 처리하려면 기능을 제한하지 않은 전체 사이클이 필요합니다." if needs_full_cycle
             else "사이클 승인 조건이 남았습니다."
         )
         # The assessment repeats its citation on every criterion. Keep the
@@ -701,7 +721,7 @@ class CycleMethod:
             "integrated": integrated, "integrated_summary": summary, "merged": merged, "adjustments": adjustments,
             "gate": {key: assessment[key] for key in ("ready", "failures")}, "failures": failures,
             "questions": questions, "question_ids": list(dict.fromkeys(question_ids)), "outline_proposals": proposals,
-            **({"open_directions": open_count} if managed else {}),
+            **({"open_directions": open_count, "needs_full_cycle": needs_full_cycle} if direction_review else {}),
             "outstanding_findings": len(feature_findings) + len(integrated["findings"]),
             "effective_feature_results": effective, "stop_reason": reason,
         }, director_stop=bool(reason or reached_gaps), assessment_evidence=[proof])
@@ -762,7 +782,7 @@ class CycleMethod:
         if evaluation.director_stop:
             run.questions.extend(q for q in domain["questions"] if q["blocking"])
         notice_detail = None
-        if plan.get("managed"):
+        if "open_directions" in domain:
             notice_detail = json.dumps({
                 **({"plan": plan["allocation"]} if "allocation" in plan else {}),
                 "open_directions": domain["open_directions"],

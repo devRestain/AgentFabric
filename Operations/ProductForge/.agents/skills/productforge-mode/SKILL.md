@@ -46,7 +46,8 @@ Hand off conversation records to `productforge-interview`, spec dispatch to
 `productforge-spec`, BUILD to `productforge-build`, and park/resume to §4 here.
 For a status question, inspect current records and effects without dispatching. For `HALTED`,
 check the latest integrated record and allowance before proposing the owner-confirmed full-mode route
-in `SPEC.md` §§3 and 5. Distinguish a free legacy review at the start of Work from its internal follow-on segments.
+in `SPEC.md` §§3 and 5. Check project history before proposing a free legacy review;
+a scoped failure does not reset bootstrap eligibility.
 For a slice,
 verify default-branch authority separately from Specs approval and the integration head (see
 `spec-git` step 5). Hold the next slice until the previous candidate's merge or reviewed

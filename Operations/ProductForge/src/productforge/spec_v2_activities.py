@@ -2572,7 +2572,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             raise ValueError("Cycle adjustments must name queued adjust directions")
         cycles = [rec for rec in specs.parse_cycles(project_dir) if rec["cycle"] < params.cycle]
         managed = params.mode == "full" and not (scope or slice_plan or requested_features or index.get("slice"))
-        latest_reviewed = next((rec for rec in reversed(cycles) if rec["integrated"]["verdict"] != "skipped"), None)
         consumed, new_adjustments = spec_scope.cycle_budget_history(
             cycles, outline_approval=params.outline_approval, adjustments=adjustments,
         )
@@ -2806,18 +2805,20 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             excluded_findings = history["excluded_findings"]
 
         management = {}
-        if managed:
+        if not scope and not slice_plan:
+            # The direction protocol also runs on feature-filtered Cycles, which have no Manager.
             answered_questions = {q["id"] for q in questions if q["status"] == "answered"} | {
                 adr["source_question"] for adr in decisions
             }
-            # Only admitted D records can be allocated. Completed directives still count toward
-            # completion of those records, even when their other directives were split across cycles.
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
-            rework = integration_plan.open_rework_items(
+            rework = (integration_plan.open_rework_items(
                 cycles, admitted_adjusts, all_features, carried_findings, ac_gaps=ac_gap_features, answers=answered,
-            )
-            carried_findings = [item for item in integration_plan.carry_deferred_own_items(cycles, carried_findings)
-                                if not item.get("feature") or item["feature"] in all_features]
+            ) if managed else {"directions": integration_plan.open_directions(cycles)})
+            if managed:
+                carried_findings = [item for item in integration_plan.carry_deferred_own_items(
+                    cycles, carried_findings, opened=rework["directions"],
+                ) if not item.get("feature") or item["feature"] in all_features]
+            integration_plan.attach_direction_answers(rework["directions"], questions, decisions)
             intent_paths = ["brief.md", *(f"directions/{did}.md" for did in pins["directions"]),
                             *(f"decisions/{aid}.md" for aid in pins["decisions"]),
                             *(f"questions/{qid}.md" for qid in sorted(answered_questions))]
@@ -2829,19 +2830,22 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             owner_can_supersede = [did for did, row in rework["directions"].items()
                                    if row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
                                        cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
-            management = {"managed": True, "rework": rework, "obsolete_directions": obsolete, "consumed_budget": consumed,
-                          "owner_can_supersede": owner_can_supersede,
-                          "answered_questions": sorted(answered_questions), "reference_inventory": inventory,
-                          "feature_summaries": [{"feature": f["id"], "summary": f["summary"]} for f in index["features"]],
-                          "directive_progress": integration_plan.directive_progress(cycles),
-                          "owner_adjustments": admitted_adjusts,
-                          "passing_baselines": [fid for fid in all_features if any(
-                              row.get("result") == "pass" and fid in rec["merged"]
-                              for rec in cycles if (row := rec["features"].get(fid))
-                          )]}
-            if integration_plan.is_bootstrap(latest_reviewed):
-                management["bootstrap"] = True
-                new_adjustments = []
+            management = {"rework": rework, "obsolete_directions": obsolete, "consumed_budget": consumed,
+                          "owner_can_supersede": owner_can_supersede, "answered_questions": sorted(answered_questions)}
+            if earlier := integration_plan.earlier_review_findings(cycles):
+                management["earlier_findings"] = earlier
+            if managed:
+                management.update(
+                    managed=True, reference_inventory=inventory,
+                    feature_summaries=[{"feature": f["id"], "summary": f["summary"]} for f in index["features"]],
+                    directive_progress=integration_plan.directive_progress(cycles), owner_adjustments=admitted_adjusts,
+                    passing_baselines=[fid for fid in all_features if any(
+                        row.get("result") == "pass" and fid in rec["merged"] for rec in cycles if (row := rec["features"].get(fid))
+                    )],
+                )
+                if integration_plan.is_bootstrap(cycles):
+                    management["bootstrap"] = True
+                    new_adjustments = []
         blocking = _open_blocking_questions_on_disk(project_dir)
         if slice_plan:
             # Only a requirement in an unambiguous mapped band can classify a question as unrelated.

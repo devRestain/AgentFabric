@@ -694,9 +694,9 @@ async def _stage_task_references(ws: NodeWorkspace, ctx: FeatureContext, state: 
     spec_pins = [pin for pin in raw_pins if not (contracts and pin["commit"] == contracts["commit"] and pin["path"] in external)]
     supplied = {pin["path"] for pin in spec_pins} | items.keys()
     for direction in state.get("directions", []):
-        cited = [direction["authority"]["path"], *(ref["path"] for ref in direction["references"])]
-        if missing := sorted({path for path in cited if path} - supplied):
-            raise ReferenceWorkspaceError(f"Missing planned reference: {', '.join(missing)}")
+        authority = direction["authority"]["path"]
+        if authority and authority not in supplied:
+            raise ReferenceWorkspaceError(f"Missing planned authority: {authority}")
 
     total = 0
     for ref in spec_pins:
@@ -1019,7 +1019,8 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
     return (
         "\n## Managed feature task (takes precedence over general role instructions)\n"
         "Read `ctx/task.json`; only the listed work is assigned. `ctx/references/` and `ctx/task.json` are read-only. "
-        "Use the direction rule first, then the verified predecessor text, then base text, and the goal last. "
+        "Use the owner answer first, then the direction rule, verified predecessor text, base text, and the goal last. "
+        "Where a direction's `answer` decides what its rule left open, follow the answer. "
         "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
         "of restating its contract; never link to a workspace copy. Pinned project paths are under `ctx/references/`, "
         "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths."

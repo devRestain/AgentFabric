@@ -8,7 +8,7 @@ import zlib
 import pytest
 from temporalio import activity
 
-from productforge import admission, config, integrated_review, modes, spec_manager, spec_scope, specs, worker
+from productforge import admission, config, integrated_review, integration_plan, modes, spec_manager, spec_scope, specs, worker
 from productforge import spec_feature_nodes, spec_v2_activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
@@ -17,7 +17,7 @@ from productforge.spec_references import CONFIG_PATH
 from productforge.work_workflow import WorkRunWorkflow
 from test_admission import example, git  # noqa: F401 (pytest fixture)
 from test_integrated_review import EXPERIENCE, FEATURES, FIXTURES, RELEASE
-from test_spec_v2_workflows import commit, project, put, temporal_env  # noqa: F401 (pytest fixture)
+from test_spec_v2_workflows import commit, direction, project, put, temporal_env  # noqa: F401 (pytest fixture)
 from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -58,6 +58,7 @@ class Run:
         self.project = name = "lemnosisland" if c6 else "demo"
         self.calls, self.notices, self.manager_inputs, self.feature_tasks, self.panes = [], [], [], [], []
         self.reviews, self.allocations, self.feature = {}, {}, lambda *_: None
+        self.review_prompts = {}
         self.approval = "D-9" if c6 else "D-2"
         copy_core(root)
         git(root, "init", "-b", "main")
@@ -126,6 +127,7 @@ class Run:
                 reply = lambda: self.allocations[number](data)
                 key = (node, number)
             elif node == "integrated_review":
+                self.review_prompts[number] = prompt
                 if c6:
                     staged = config.run_dir(wf, root) / f"integrated-review-{number}/contracts/core-git-mailbox.json"
                     assert staged.is_file() and not staged.stat().st_mode & 0o222
@@ -254,6 +256,8 @@ async def test_c6_bootstrap_and_verified_handoff(example, monkeypatch, fake_hc_c
     assert bootstrap["cycle"] == 7 and bootstrap["inputs"]["bootstrap"] and bootstrap["inputs"]["adjustments"] == []
     assert bootstrap["base_commit"] == bootstrap["final_commit"] == run.base and bootstrap["detail"]["skipped"]
     assert bootstrap["integrated"]["directions"][0]["id"] == "I-7-1"
+    assert len(c6["integrated"]["findings"]) == 6
+    assert all(json.dumps(f["text"], ensure_ascii=False) in run.review_prompts[7] for f in c6["integrated"]["findings"])
     assert spec_scope.cycle_budget_history(records[:-1], outline_approval="D-9", adjustments=[]) == before_budget == (1, [])
     if os.getenv("PF_TEST_C6_SPECS_REPO"):
         assert len(bootstrap["features"]) == 3
@@ -269,22 +273,37 @@ async def test_c6_bootstrap_and_verified_handoff(example, monkeypatch, fake_hc_c
 
 
 @pytest.mark.parametrize("scenario", ["defer", "deferred-resolved", "prerequisite", "no-progress", "budget",
-                                      "question", "bad-manager", "bad-directions"])
+                                      "question", "question-mapped", "bad-manager", "bad-directions"])
 async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, temporal_env, scenario):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, scenario)
     alpha, bravo, charlie = [f"spec/features/{fid}/requirements.md" for fid in ("alpha", "bravo", "charlie")]
     first = row(1, "bravo", bravo, authority=alpha, also=("alpha", alpha, "none"))
     second = row(2, "charlie", charlie)
     own = finding("charlie", "독립 검증 항목을 보존합니다.", "low")
+    blocked_own = finding("bravo", "선행 작업과 별도로 검증을 보완합니다.", "low")
+    featureless = finding("", "공통 설명의 일관성을 재확인합니다.", "low")
+    optional_path = "spec/features/alpha/details/optional.md"
+    optional_link = "\n[참조](details/optional.md)\n"
     first_findings = [finding("bravo")]
     directions = [first]
     if scenario in {"defer", "deferred-resolved"}:
-        first_findings.append(finding("charlie" if scenario == "defer" else "bravo", "다른 규칙도 확인합니다."))
+        first_findings.append(finding("bravo", "BRAVO-CHARLIE 충돌: charlie 값과 맞추세요."))
         if scenario == "defer":
-            first_findings.append(own)
+            second = row(2, "bravo", bravo, authority=charlie, also=("charlie", charlie, "none"))
+            first_findings.extend([own, featureless])
+            put(run.directory, optional_path, "# 참고\n")
+            index = run.directory / "spec/features/alpha/index.md"
+            index.write_text(index.read_text() + optional_link)
+            commit(run.checkout, "demo/spec")
+            first["references"] = [{"path": optional_path, "heading": ""}]
         directions.append(second)
-    if scenario == "question":
-        directions = [{**first, "needs_owner": True, "question": "어느 값을 사용할까요?"}]
+    if scenario == "prerequisite":
+        first_findings.append(blocked_own)
+    if scenario.startswith("question"):
+        if scenario == "question-mapped":
+            first["changes"][-1]["requirement"] = "REQ-200"
+        directions = [{**first, "rule": "값의 형식은 소유자 결정이 필요합니다.",
+                       "needs_owner": True, "question": "어느 값을 사용할까요?"}]
     if scenario == "bad-directions":
         directions = []  # leaves one uncovered medium finding in both provider turns
     run.reviews[1] = lambda: review(first_findings, directions)
@@ -294,21 +313,23 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
         if scenario == "bad-manager":
             return allocation()  # fails coverage in both turns
         if scenario == "budget":
-            return allocation(deferred=["I-1-1", "bravo"])
+            return allocation(deferred=["I-1-1"])
+        if scenario == "defer":
+            assert "bravo" not in data["rework"]["own_items"] and own in data["rework"]["own_items"]["charlie"]
         deferrals = {"defer": ["I-1-2", "charlie"], "deferred-resolved": ["I-1-2"]}.get(scenario, [])
         return allocation(("bravo", ["I-1-1"]), ("alpha", ["I-1-1"]), deferred=deferrals)
 
     def plan3(data):
         if scenario == "budget":
-            assert set(data["rework"]["own_items"]) == {"bravo"}
-            return allocation(deferred=["I-1-1", "bravo"])
+            assert not data["rework"]["own_items"]
+            return allocation(deferred=["I-1-1"])
         if scenario == "defer":
             assert set(data["rework"]["directions"]) == {"I-1-2"}
             assert own in data["rework"]["own_items"]["charlie"]
-            return allocation(("charlie", ["I-1-2"]))
+            return allocation(("bravo", ["I-1-2"]), ("charlie", ["I-1-2"]))
         assert scenario == "prerequisite"
         assert data["rework"]["directions"]["I-1-1"]["status"] == "partial"
-        assert first_findings[0] in data["rework"]["own_items"]["bravo"]
+        assert data["rework"]["own_items"]["bravo"] == [blocked_own]
         return allocation(("alpha", ["I-1-1"]), ("bravo", ["I-1-1"]))
 
     run.allocations.update({2: plan2, 3: plan3})
@@ -319,6 +340,20 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
     run.reviews[2] = lambda: review(previous=previous2)
     run.reviews[3] = lambda: review(previous=[judged("I-1-2" if scenario == "defer" else "I-1-1",
                                                     "unresolved" if scenario == "budget" else "resolved")])
+
+    if scenario == "defer":
+        def remove_optional(wf, fid, node, cwd, task):
+            if ".s2." not in wf or not task.get("goal"):
+                return
+            if fid == "alpha" and node == "detail":
+                (cwd / "work/details/optional.md").unlink()
+                index = cwd / "work/index.md"
+                index.write_text(index.read_text().replace(optional_link, ""))
+            if fid == "bravo":
+                assert [d["id"] for d in task["directions"]] == ["I-1-1"]
+                assert not task["own_items"] and not task["directions"][0]["references"]
+                assert not (cwd / "ctx/references" / optional_path).exists()
+        run.feature = remove_optional
 
     if scenario == "prerequisite":
         def feature(wf, fid, node, _cwd, _task):
@@ -336,9 +371,11 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
         if scenario == "defer":
             plan = rows[1]["inputs"]["plan"]
             assert plan["deferred"][0]["item"] == "I-1-2" and own in plan["deferred"][1]["findings"]
+            assert json.dumps(featureless["text"], ensure_ascii=False) in run.review_prompts[2]
+            assert json.dumps(first_findings[1]["text"], ensure_ascii=False) not in run.review_prompts[2]
         if scenario == "prerequisite":
             child = rows[1]["features"]["bravo"]
-            assert child["result"] == "prerequisite_failed" and child["findings"] == first_findings
+            assert child["result"] == "prerequisite_failed" and child["findings"] == [blocked_own]
             assert not any(fid == "bravo" and ".s2." in wf for wf, fid, _, _ in run.feature_tasks)
     else:
         assert result["outcome"] == "return_to_director" and result["segments"] == len(rows)
@@ -347,11 +384,52 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
             assert run.calls.count(("spec_cycle_plan", 2)) == 2
             assert sum(e.node == "compose" and e.status == "error" and "I-1-1" in text for e, text in run.notices) == 1
             assert not any(".s2." in wf for wf, *_ in run.feature_tasks)
-        elif scenario == "question":
+        elif scenario.startswith("question"):
             assert terminal_mode == "INTERVIEW" and rows[-1]["stop_reason"] == "question"
             qid = rows[-1]["integrated"]["directions"][0]["question_id"]
             [q] = specs.parse_questions(run.directory)
             assert q["id"] == qid and q["blocking"] and q["text"] == directions[0]["question"]
+            assert q["requirement"] == ("REQ-200" if scenario == "question-mapped" else "none")
+            answer = "OWNER-ANSWER-XYZ"
+            path = run.directory / f"questions/{qid}.md"
+            path.write_text(path.read_text().replace("status: open", "status: answered").replace("answer: null", f"answer: {answer}"))
+            put(run.directory, "decisions/ADR-1.md", f"---\nstatus: accepted\ncontext: 인계\ndecision: {answer}\n"
+                f"consequences: 적용\nsource_question: questions/{qid}.md\n---\n# ADR-1: 인계\n")
+            commit(run.checkout, "demo/questions", "demo/decisions")
+            assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "CYCLE"
+            packet = {"question_id": qid, "question": q["text"], "answer": answer, "adr": "ADR-1", "decision": answer}
+
+            def allocate_answer(data):
+                assert data["rework"]["directions"]["I-1-1"]["answer"] == packet
+                assert not data["rework"]["own_items"]
+                return allocation(("alpha", ["I-1-1"]), ("bravo", ["I-1-1"]))
+
+            seen = set()
+
+            def apply_answer(_wf, fid, node, cwd, task):
+                if not task.get("goal"):
+                    return
+                assert task["directions"][0]["answer"] == packet
+                seen.add((fid, node))
+                reqs = cwd / "work/requirements.md"
+                if node == "detail":
+                    reqs.write_text(reqs.read_text() + f"\n{task['directions'][0]['answer']['answer']}\n")
+                if node == "feature_review":
+                    assert answer in reqs.read_text()
+                    if fid == "alpha" and cwd.name.endswith("_r1"):
+                        return dict(run.feature_reply(node), verdict="fail", findings=[{
+                            "severity": "medium", "requirement": "none", "text": "후속 수정을 검증합니다."}])
+
+            def review_answer():
+                assert f'"answer": "{answer}"' in run.review_prompts[2]
+                assert all(answer in (run.directory / path).read_text() for path in (alpha, bravo))
+                return review(previous=[judged("I-1-1", "resolved")])
+
+            run.allocations[2], run.feature, run.reviews[2] = allocate_answer, apply_answer, review_answer
+            result = await run.execute(2, review_budget=2)
+            assert result["outcome"] == "complete" and run.cycles()[-1]["decision"] == "converged"
+            assert {("alpha", "detail"), ("bravo", "detail"), ("alpha", "feature_review"), ("bravo", "feature_review"),
+                    ("alpha", "fix")} <= seen
         else:
             assert terminal_mode == "HALTED" and rows[-1]["stop_reason"] == {
                 "no-progress": "no_progress", "budget": "cycle_budget", "bad-directions": "invalid_directions"}[scenario]
@@ -360,3 +438,49 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
             if scenario == "bad-directions":
                 assert run.calls.count(("integrated_review", 1)) == 2
                 assert rows[-1]["integrated"]["directions"] == [] and rows[-1]["integrated"]["findings"] == first_findings
+
+
+@pytest.mark.parametrize("kind", ["question", "invalid", "rework"])
+async def test_feature_filtered_cycle_records_direction_protocol(example, monkeypatch, fake_hc_cls, temporal_env, kind):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"filtered-{kind}")
+    path = "spec/features/bravo/requirements.md"
+    packet = row(1, "bravo", path, question="어느 값을 사용할까요?" if kind == "question" else "")
+    issue = finding("bravo")
+    run.reviews[1] = lambda: review([issue], [] if kind == "invalid" else [packet])
+    result = await run.execute(1, features=["alpha"], review_budget=1)
+    [record] = run.cycles()
+    assert result["outcome"] == "return_to_director" and record["decision"] == "stop"
+    assert record["stop_reason"] == {"question": "question", "invalid": "invalid_directions", "rework": "no_progress"}[kind]
+    assert not integration_plan.is_bootstrap([record]) and not run.manager_inputs
+    assert record["integrated"]["findings"] == [issue]
+    if kind == "invalid":
+        assert record["integrated"]["directions"] == [] and run.calls.count(("integrated_review", 1)) == 2
+    else:
+        [direction] = record["integrated"]["directions"]
+        assert direction["id"] == "I-1-1" and record["integrated"]["previous"] == []
+        if kind == "question":
+            assert direction["question_id"] == "Q-1" and modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "INTERVIEW"
+
+
+async def test_new_outline_can_replace_unassignable_direction_with_feature_work(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "mixed-direction")
+    path = "spec/features/bravo/requirements.md"
+    mixed = row(1, "bravo", path, also=("", "spec/ontology.md", "none"))
+    issue = finding("bravo")
+    run.reviews[1] = lambda: review([issue], [mixed])
+    assert (await run.execute(1))["stop_reason"] == "outline"
+    direction(run.checkout, "D-3", "outline_approve", "confirmed")
+    run.allocations[2] = lambda _: allocation(deferred=["I-1-1"])
+
+    def revisit():
+        prompt = run.review_prompts[2]
+        assert 'A newer Outline approval or owner answer can supersede: ["I-1-1"]' in prompt
+        assert "After a newer Outline approval or an owner answer, mark it `obsolete`" in prompt
+        return review([issue], [row(1, "bravo", path)], [judged("I-1-1", "obsolete")])
+
+    run.reviews[2] = revisit
+    run.allocations[3] = lambda _: allocation(("bravo", ["I-2-1"]))
+    run.reviews[3] = lambda: review(previous=[judged("I-2-1", "resolved")])
+    result = await run.execute(2)
+    assert result["outcome"] == "complete" and result["segments"] == 2
+    assert not integration_plan.open_directions(run.cycles())

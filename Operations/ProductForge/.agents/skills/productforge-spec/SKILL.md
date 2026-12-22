@@ -139,7 +139,8 @@ For each slice compare the
 recorded D blob, source and evidence manifest to the admitted plan and exact digest; require
 real selected passes and supported preservation. Do not publish a stale approval basis. Check that returned
 questions have corresponding committed Q records; do not duplicate them or repair
-contradictory evidence by hand.
+contradictory evidence by hand. After the owner answers an integration question, commit the
+Q and accepted ADR before pinning any new Work. Follow §1 for the unfiltered full continuation.
 
 At the terminal Work boundary, process held directions, then publish each
 completed Outline round or Cycle to the draft PR via `spec-git` step 3. For a

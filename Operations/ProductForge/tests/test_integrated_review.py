@@ -141,6 +141,20 @@ async def test_owner_question_can_cover_c6_findings_without_a_change(review, fak
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_directions", [False, True])
+async def test_unknown_feature_retains_review_as_featureless_finding(review, fake_hc_cls, invalid_directions):
+    raw = deepcopy(review[-1])
+    raw["findings"][0]["feature"] = "retired-feature"
+    if invalid_directions:
+        raw["directions"] = []
+    hc, run = _run(review, fake_hc_cls, raw, raw)
+    output = await run
+    assert output["findings"] == [{**raw["findings"][0], "feature": ""}, *raw["findings"][1:]]
+    assert output.get("stop_reason") == ("invalid_directions" if invalid_directions else None)
+    assert len(hc.sent) == (2 if invalid_directions else 1)
+
+
+@pytest.mark.asyncio
 async def test_bad_review_digest_is_not_an_invalid_directions_stop(review, fake_hc_cls):
     _, _, _, good = review
     hc, run = _run(review, fake_hc_cls, {**good, "digest": "sha256:" + "0" * 64})
@@ -181,6 +195,8 @@ async def test_prior_coverage_and_open_directions_prevent_convergence(review, fa
     assert "rules override goals" in prompt and params.goals["release-review"] in prompt
     assert "Current Outline approval: `D-2`" in prompt and "assigned or deferred" in prompt
     assert "If text still needs to change after an obsolete ruling" in prompt
+    assert "A direction that changes a shared file, or has no changes, is never assigned" in prompt
+    assert "After a newer Outline approval or an owner answer, mark it `obsolete`" in prompt
     assert '"Q-1": {"path": "questions/Q-1.md", "accepted_decisions": []}' in prompt
     assert '"Q-2": {"path": "questions/Q-2.md", "accepted_decisions": ["decisions/ADR-1.md"]}' in prompt
     assert "Q-3" not in prompt

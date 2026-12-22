@@ -462,7 +462,8 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
     harness = CycleHarness(temporal_env, repo, f"managed-chain-{producer_passes}")
     finding = {"severity": "medium", "level": "detail", "feature": "search", "requirement": "REQ-100",
                "text": "값이 일치하지 않습니다."}
-    harness.integrated_findings_by_cycle = {1: [finding], 2: [finding]}
+    own = {**finding, "severity": "low", "text": "기능 자체 검증도 남았습니다."}
+    harness.integrated_findings_by_cycle = {1: [finding], 2: [finding, own]}
     harness.review_extensions = {2: {"directions": [managed_direction()]},
                                  3: {"directions": [], "previous": [{"id": "I-2-1",
                                        "status": "resolved" if producer_passes else "unresolved", "note": "재검토"}]}}
@@ -502,7 +503,7 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
         assert final["adjustments_status"]["D-3"]["directives"] == {"D1": "applied"}
     else:
         assert final["features"]["search"]["result"] == "prerequisite_failed"
-        assert final["features"]["search"]["findings"] == consumer.carried_findings == [finding]
+        assert final["features"]["search"]["findings"] == consumer.carried_findings == [own]
         assert consumer.blocked_by == ["auth"] and not consumer.references and not final["merged"]
         assert final["integrated"]["previous"][0]["status"] == "unresolved" and final["stop_reason"] == "no_progress"
         assert final["adjustments_status"]["D-3"]["directives"] == {"D1": "not_applied"}
