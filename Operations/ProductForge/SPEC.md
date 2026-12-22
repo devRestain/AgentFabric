@@ -640,9 +640,11 @@ feature unless exact `scope.verify` bounds the graph.
    updates, and stop with `invalid_directions`.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
-   can supersede it, or all assigned participants merged. After a newer approval or owner answer,
-   mark unassignable shared-file or no-change directions obsolete and issue a new direction for any
-   remaining feature edits. Open directions and outstanding deferrals prevent convergence.
+   can supersede it, or all assigned participants merged. When code closes a direction because a
+   path disappeared, its findings remain eligible for allocation and review. After a newer approval
+   or owner answer, mark unassignable shared-file or no-change directions obsolete and issue a new
+   direction for every edit still needed, shared files included. Open directions and outstanding
+   deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at
    the same AgentFabric `main` commit. Stage them read-only for review, with JSON Pointer extraction
    where configured; cap at 128 KiB per item and 512 KiB total, fail closed.

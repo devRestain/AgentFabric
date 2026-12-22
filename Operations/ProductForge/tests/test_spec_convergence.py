@@ -462,6 +462,36 @@ async def test_feature_filtered_cycle_records_direction_protocol(example, monkey
             assert direction["question_id"] == "Q-1" and modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "INTERVIEW"
 
 
+async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "obsolete-path")
+    path = "spec/features/bravo/details/extra.md"
+    index = run.directory / "spec/features/bravo/index.md"
+    before = index.read_text()
+    put(run.directory, path, "# 추가\n\n값을 다시 정합니다.\n")
+    index.write_text(before + "\n[추가](details/extra.md)\n")
+    commit(run.checkout, "demo/spec")
+    authority = "spec/features/alpha/requirements.md"
+    issue = finding("bravo", "bravo와 alpha의 인계 규칙이 여전히 어긋납니다.")
+    run.reviews[1] = lambda: review([issue], [row(1, "bravo", path, authority=authority)])
+    assert (await run.execute(1, features=["alpha", "bravo"]))["outcome"] == "return_to_director"
+    (run.directory / path).unlink()
+    index.write_text(before)
+    commit(run.checkout, "demo/spec")
+
+    run.allocations[2] = lambda _: allocation(("bravo", []))
+    run.reviews[2] = lambda: review()
+    assert (await run.execute(2))["outcome"] == "complete"
+    [manager] = run.manager_inputs
+    assert manager["rework"]["directions"] == {}
+    assert manager["rework"]["own_items"] == {"bravo": [issue]}
+    assert all(any(fid == "bravo" and node == stage and issue in task.get("own_items", [])
+                   for _, fid, node, task in run.feature_tasks) for stage in ("detail", "feature_review"))
+    earlier = run.review_prompts[2].split("Earlier findings: ", 1)[1].splitlines()[0]
+    assert json.loads(earlier) == [issue]
+    final = run.cycles()[-1]
+    assert final["integrated"]["previous"] == [{"id": "I-1-1", "status": "obsolete", "note": f"경로 삭제: {path}"}]
+
+
 async def test_new_outline_can_replace_unassignable_direction_with_feature_work(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "mixed-direction")
     path = "spec/features/bravo/requirements.md"

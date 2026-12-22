@@ -2810,29 +2810,32 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             answered_questions = {q["id"] for q in questions if q["status"] == "answered"} | {
                 adr["source_question"] for adr in decisions
             }
-            admitted_adjusts = [d for d in directions if d["id"] in adjustments]
-            rework = (integration_plan.open_rework_items(
-                cycles, admitted_adjusts, all_features, carried_findings, ac_gaps=ac_gap_features, answers=answered,
-            ) if managed else {"directions": integration_plan.open_directions(cycles)})
-            if managed:
-                carried_findings = [item for item in integration_plan.carry_deferred_own_items(
-                    cycles, carried_findings, opened=rework["directions"],
-                ) if not item.get("feature") or item["feature"] in all_features]
-            integration_plan.attach_direction_answers(rework["directions"], questions, decisions)
             intent_paths = ["brief.md", *(f"directions/{did}.md" for did in pins["directions"]),
                             *(f"decisions/{aid}.md" for aid in pins["decisions"]),
                             *(f"questions/{qid}.md" for qid in sorted(answered_questions))]
             inventory = await _reference_inventory(wt, base_commit, [f"{project}/{path}" for path in ["spec", *intent_paths]],
                                                    prefix=f"{project}/")
-            obsolete = integration_plan.obsolete_directions(rework["directions"], inventory)
-            for row in obsolete:
-                rework["directions"].pop(row["id"])
-            owner_can_supersede = [did for did, row in rework["directions"].items()
+            opened = integration_plan.open_directions(cycles)
+            obsolete = integration_plan.obsolete_directions(opened, inventory)
+            obsolete_ids = {row["id"] for row in obsolete}
+            for did in obsolete_ids:
+                opened.pop(did)
+            integration_plan.attach_direction_answers(opened, questions, decisions)
+            admitted_adjusts = [d for d in directions if d["id"] in adjustments]
+            rework = (integration_plan.open_rework_items(
+                cycles, admitted_adjusts, all_features, carried_findings, ac_gaps=ac_gap_features, answers=answered,
+                opened=opened,
+            ) if managed else {"directions": opened})
+            if managed:
+                carried_findings = [item for item in integration_plan.carry_deferred_own_items(
+                    cycles, carried_findings, opened=opened,
+                ) if not item.get("feature") or item["feature"] in all_features]
+            owner_can_supersede = [did for did, row in opened.items()
                                    if row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
                                        cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
             management = {"rework": rework, "obsolete_directions": obsolete, "consumed_budget": consumed,
                           "owner_can_supersede": owner_can_supersede, "answered_questions": sorted(answered_questions)}
-            if earlier := integration_plan.earlier_review_findings(cycles):
+            if earlier := integration_plan.earlier_review_findings(cycles, obsolete_ids=obsolete_ids):
                 management["earlier_findings"] = earlier
             if managed:
                 management.update(

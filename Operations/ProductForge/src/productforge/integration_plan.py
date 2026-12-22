@@ -200,12 +200,14 @@ def is_bootstrap(cycles: Sequence[dict]) -> bool:
                             or row.get("stop_reason") == "invalid_directions" for row in cycles))
 
 
-def earlier_review_findings(cycles: Sequence[dict]) -> list[dict]:
+def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[str] = ()) -> list[dict]:
     latest = latest_integrated_record(cycles)
     if latest is None:
         return []
     review = latest["integrated"]
-    covered = {n for direction in review.get("directions", []) for n in direction["resolves"]}
+    obsolete = set(obsolete_ids)
+    covered = {n for direction in review.get("directions", []) if direction["id"] not in obsolete
+               for n in direction["resolves"]}
     return [item for n, item in enumerate(review["findings"], 1) if n not in covered]
 
 
@@ -311,10 +313,11 @@ def feature_own_items(features: Iterable[str], findings: Iterable[dict], *, ac_g
 
 
 def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], features: Iterable[str],
-                      findings: Iterable[dict], *, ac_gaps: Iterable[str] = (), answers: Iterable[dict] = ()) -> ReworkItems:
+                      findings: Iterable[dict], *, ac_gaps: Iterable[str] = (), answers: Iterable[dict] = (),
+                      opened: dict[str, OpenDirection] | None = None) -> ReworkItems:
     """Assemble the allocation inputs for prepare/compose from records and prepared candidate items."""
     records = list(cycles)
-    opened = open_directions(records)
+    opened = open_directions(records) if opened is None else opened
     linked = {direction["question_id"] for rec in records for direction in rec["integrated"].get("directions", [])
               if "question_id" in direction}
     return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),

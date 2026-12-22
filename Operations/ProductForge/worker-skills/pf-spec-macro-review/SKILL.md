@@ -47,7 +47,7 @@ question. Recheck every supplied open direction, including deferrals; the narrow
 follow-up applies only when earlier directions exist. Read the pinned Outline approval
 and named owner answers; an answer takes precedence where it settles a direction's rule.
 After a newer Outline approval or owner answer, close a shared-file or no-change direction
-as `obsolete`; issue a new direction for any concrete feature edits still needed.
+as `obsolete`; issue a new direction for every edit still needed, shared files included.
 Recheck every supplied earlier finding and report it again if it still holds, without
 adding a `previous` status for it. No open direction can pass.
 

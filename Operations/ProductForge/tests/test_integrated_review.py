@@ -195,6 +195,7 @@ async def test_prior_coverage_and_open_directions_prevent_convergence(review, fa
     assert "rules override goals" in prompt and params.goals["release-review"] in prompt
     assert "Current Outline approval: `D-2`" in prompt and "assigned or deferred" in prompt
     assert "If text still needs to change after an obsolete ruling" in prompt
+    assert "for every edit still needed, shared files included" in prompt
     assert "A direction that changes a shared file, or has no changes, is never assigned" in prompt
     assert "After a newer Outline approval or an owner answer, mark it `obsolete`" in prompt
     assert '"Q-1": {"path": "questions/Q-1.md", "accepted_decisions": []}' in prompt
