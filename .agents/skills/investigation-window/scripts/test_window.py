@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import window
+
+NOTE = """# 제목
+
+## 결론
+답 [S1]
+
+## 결정 후보
+| 안 | 장점 |
+|---|---|
+
+## 근거
+- [사실] 내용 [S1]
+
+## 반론과 불확실성
+- [모름] 비용
+
+## 출처
+- S1: 문서, https://example.com/a, 2026-12-01, 확인 2026-12-22
+"""
+
+
+class WindowTest(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name) / "windows"
+        self.brief = Path(scratch.name) / "brief.md"
+        self.brief.write_text("질문\n", encoding="utf-8")
+        self.calls: list[tuple[str, ...]] = []
+        self.live: list[dict] = []
+        self.status = {"state": "live", "status": {"state": "done"}, "turn": 1}
+
+        def hc(*args: str) -> dict:
+            self.calls.append(args)
+            if args[0] == "ls":
+                return {"terminals": self.live}
+            return self.status if args[0] == "get" else {"address": "t1"}
+
+        patch = mock.patch.object(window, "_hc", side_effect=hc)
+        self.hc = patch.start()
+        self.addCleanup(patch.stop)
+
+    def open(self, kind: str = "research", note: str = NOTE) -> Path:
+        window.start(self.root, "topic", kind, self.brief)
+        (self.root / "topic/note.md").write_text(note, encoding="utf-8")
+        return self.root / "topic"
+
+    def fails(self, message: str) -> None:
+        with self.assertRaisesRegex(ValueError, message):
+            window.check(self.root, "topic")
+
+    def test_start_confines_the_window_to_its_folder(self) -> None:
+        folder = self.open()
+        run = self.calls[-1]
+        self.assertEqual(run[run.index("--cwd") + 1], str(folder.resolve()))
+        self.assertEqual(run[run.index("--name") + 1], "inv-topic")
+        argv = list(run[run.index("--") + 1:])
+        self.assertTrue({"--restricted", "--safe-mode", "--strict-mcp-config"} <= set(argv))
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Write,Edit,WebSearch,WebFetch")
+        allow = json.loads(argv[argv.index("--settings") + 1])["permissions"]["allow"]
+        self.assertEqual(allow, ["Read(./**)", "Write(./**)", "Edit(./**)", "WebSearch", "WebFetch"])
+        deny = json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"]
+        self.assertTrue({"Write(./brief.md)", "Edit(./brief.md)", "WebFetch(domain:127.0.0.1)", "WebFetch(domain:*.ts.net)"}
+                        <= set(deny))
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+
+    def test_reason_has_no_web(self) -> None:
+        self.assertFalse(set(window.WEB_TOOLS) & set(window.KINDS["reason"]["tools"]))
+        self.assertNotIn("WebFetch", json.dumps(window.command("reason")))
+
+    def test_start_refuses_reuse_bad_ids_empty_briefs_and_a_fourth_window(self) -> None:
+        self.open()
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            window.start(self.root, "topic", "research", self.brief)
+        for bad in ("../x", "A", "a_b", "a" * 27, "topic-w"):
+            with self.assertRaisesRegex(ValueError, "id must be"):
+                window.start(self.root, bad, "research", self.brief)
+        self.live = [{"name": f"inv-{n}", "state": "live"} for n in "abc"] + [{"name": "inv-a-w", "state": "live"}]
+        with self.assertRaisesRegex(ValueError, "already open: inv-a, inv-b, inv-c"):
+            window.start(self.root, "fourth", "research", self.brief)
+        self.live.pop(0)
+        self.brief.write_text(" \n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "empty"):
+            window.start(self.root, "fourth", "research", self.brief)
+        self.assertFalse((self.root / "fourth").exists())
+
+    def test_check_returns_only_the_conclusion_and_candidates(self) -> None:
+        self.open(note=NOTE + "\n## 소유자 발언\n> 원문\n")
+        result = window.check(self.root, "topic")
+        self.assertEqual(result["conclusion"], "답 [S1]")
+        self.assertTrue(result["owner_words"])
+        self.assertEqual(result["sources"], 1)
+        self.assertNotIn("비용", json.dumps(result, ensure_ascii=False))
+
+    def test_check_refuses_an_untraceable_note(self) -> None:
+        folder = self.open()
+        note = folder / "note.md"
+        for old, new, message in (
+            ("## 근거", "## 이유", "headings"),
+            ("답 [S1]\n", "", "empty sections"),
+            ("내용 [S1]", "내용 [S2]", "without a source: S2"),
+            ("https://example.com/a", "example", "without a URL"),
+            ("[사실] ", "", "start every evidence point"),
+            ("- [사실] 내용 [S1]", "- [사실] 내용 [S1]\n- 표시 없음", "start every evidence point"),
+            ("답 [S1]\n", "답 [S1]\n" + "줄\n" * 10, "longer than 10"),
+            ("- S1: 문서", "- S1: 앞, https://example.com/b\n- S1: 문서", "used twice"),
+            ("[S1]", "", "must cite"),
+            ("| 안 | 장점 |\n|---|---|", "- 안", "must be a table"),
+        ):
+            with self.subTest(message=message):
+                note.write_text(NOTE.replace(old, new), encoding="utf-8")
+                self.fails(message)
+
+    def test_check_refuses_other_files_links_and_a_changed_brief(self) -> None:
+        folder = self.open()
+        sketch = folder / "sketch-screen.html"
+        for body in ("<p>", window.SKETCH_HEAD + "<script>x</script>", window.SKETCH_HEAD + "<img src=https://a.example>"):
+            sketch.write_text(body, encoding="utf-8")
+            self.fails("must start with the given head")
+        sketch.write_text(window.SKETCH_HEAD + "</head><p>승인", encoding="utf-8")
+        kept, = window.check(self.root, "topic")["sketches"]
+        self.assertEqual(Path(kept).read_bytes(), sketch.read_bytes())
+        self.assertEqual(Path(kept).parent, self.root.resolve())
+        extra = folder / "run.sh"
+        extra.write_text("x", encoding="utf-8")
+        self.fails("unexpected file")
+        extra.unlink()
+        extra.symlink_to("/etc/passwd")
+        self.fails("unexpected entry")
+        extra.unlink()
+        (folder / "brief.md").write_text("다른 질문\n", encoding="utf-8")
+        self.fails("changed its brief")
+
+    def test_reason_note_may_have_no_sources(self) -> None:
+        self.open("reason", NOTE.replace(" [S1]", "").split("## 출처")[0] + "## 출처\n없음\n")
+        self.assertEqual(window.check(self.root, "topic")["sources"], 0)
+
+    def test_check_keeps_each_version_outside_the_window(self) -> None:
+        folder = self.open()
+        first = window.check(self.root, "topic")
+        (folder / "note.md").write_text(NOTE.replace("답", "다른 답"), encoding="utf-8")
+        second = window.check(self.root, "topic")
+        self.assertNotEqual(first["note"], second["note"])
+        self.assertEqual((first["changed"], second["changed"]), (True, True))
+        self.assertFalse(window.check(self.root, "topic")["changed"])
+        self.assertEqual(Path(first["note"]).read_text(encoding="utf-8"), NOTE)
+        self.assertEqual(Path(first["note"]).parent, self.root.resolve())
+
+    def test_check_reads_windows_newlines_and_nested_fences(self) -> None:
+        folder = self.open()
+        fenced = NOTE.replace("## 반론", "~~~~text\n~~~\n## 가짜\n```\n~~~~\n\n## 반론")
+        (folder / "note.md").write_bytes(fenced.replace("\n", "\r\n").encode())
+        self.assertEqual(window.check(self.root, "topic")["sources"], 1)
+
+    def test_launch_without_an_address_is_reported_as_unknown(self) -> None:
+        self.hc.side_effect = lambda *args: {}
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            window.start(self.root, "topic", "research", self.brief)
+
+    def test_a_failed_launch_frees_the_id(self) -> None:
+        def hc(*args: str) -> dict:
+            if args[0] == "run":
+                raise ValueError("hc run failed")
+            return {"terminals": []}
+
+        self.hc.side_effect = hc
+        with self.assertRaisesRegex(ValueError, "hc run failed"):
+            window.start(self.root, "topic", "research", self.brief)
+        self.assertEqual([path.name for path in self.root.iterdir()], [".lock"])
+
+    def statuses(self, *rows: tuple[str, int]) -> None:
+        mock.patch.object(window.time, "sleep").start()
+        self.addCleanup(mock.patch.stopall)
+        gets = iter({"state": "live", "status": {"state": state}, "turn": turn} for state, turn in rows)
+        self.hc.side_effect = lambda *args: next(gets) if args[0] == "get" else {"reason": "status"}
+
+    def test_wait_ignores_idle_startup(self) -> None:
+        self.open()
+        self.statuses(("idle", 0), ("done", 1))
+        self.assertEqual(window.wait(self.root, "topic")["sources"], 1)
+
+    def test_wait_after_a_follow_up_skips_the_earlier_turn(self) -> None:
+        folder = self.open()
+        self.brief.write_text("추가 질문", encoding="utf-8")
+        self.assertEqual(window.ask(self.root, "topic", self.brief)["after_turn"], 1)
+        self.assertEqual(self.calls[-1], ("send", "inv-topic", "추가 질문"))
+        self.statuses(("done", 1), ("working", 1), ("done", 2))
+        window.wait(self.root, "topic")
+        self.status = {"state": "live", "status": {"state": "working"}, "turn": 2}
+        self.hc.side_effect = lambda *args: self.status
+        with self.assertRaisesRegex(ValueError, "still working"):
+            window.ask(self.root, "topic", self.brief)
+        self.assertTrue(folder.exists())
+
+    def test_wait_reports_a_blocked_ended_or_endless_window(self) -> None:
+        self.open()
+        self.statuses(("blocked", 0))
+        with self.assertRaisesRegex(ValueError, "is blocked"):
+            window.wait(self.root, "topic")
+        self.hc.side_effect = lambda *args: {"state": "finished"}
+        with self.assertRaisesRegex(ValueError, "ended before"):
+            window.wait(self.root, "topic")
+        with mock.patch.object(window, "MAX_WAIT_SECONDS", 0), self.assertRaisesRegex(ValueError, "did not finish"):
+            window.wait(self.root, "topic")
+
+
+if __name__ == "__main__":
+    unittest.main()
