@@ -92,7 +92,8 @@ def _approval_lines(mode: dict, directions: list[dict]) -> list[str]:
     return lines
 
 
-def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
+def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict], *,
+                   authority_snapshot: dict | None) -> list[str]:
     if not (project_dir / "spec" / "index.md").exists():
         return ["아직 아웃라인이 없습니다."]
     try:
@@ -103,8 +104,18 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
             title = specs._title(specs._spec_file(project_dir, "index.md").splitlines()) or title
     except ValueError as error:
         return ["기능 지도를 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.", "", f"- {specs._inline(str(error))}"]
+    sliced = bool(index.get("slice"))
     lines = [f"제목: {specs._inline(title)}", "",
-             "| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |", "|---|---|---|---|---|"]
+             "| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |" + (" 목표 권위 |" if sliced else ""),
+             "|---|---|---|---|---|" + ("---|" if sliced else "")]
+    latest_slice = {}
+    if sliced:
+        for direction in directions:
+            if direction["status"] in {"confirmed", "applied"} and "slice_plan" in direction:
+                for fid in direction["slice_plan"]["transfers"]:
+                    latest_slice[fid] = direction
+    observed = authority_snapshot or {}
+    states = []
     for feature in index["features"]:
         feature_id = feature["id"]
         try:
@@ -121,8 +132,23 @@ def _feature_lines(project_dir: Path, cycles: list[dict]) -> list[str]:
                 outcome = f"C-{cycle['cycle']} 재검증 대기"
         low, high = feature["band"]
         lines.append(f"| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or '아직 검증 전'} | "
-                     f"{_cell(feature['summary'])} |")
-    return lines
+                     f"{_cell(feature['summary'])} |" + (f" `{feature['authority']}` |" if sliced else ""))
+        if sliced:
+            active = observed.get("features", {}).get(feature_id, {})
+            direction = latest_slice.get(feature_id, {})
+            approved = observed.get("specs_approvals", {}).get(direction.get("id"), {})
+            if active.get("authority") == "specs":
+                states.append(f"- `{feature_id}`: 현재 권위 `{active['ref']}` (`{active['activation_commit']}`에서 활성화)")
+            elif active.get("authority") == "target":
+                states.append(f"- `{feature_id}`: 현재 권위 `target` (기본 브랜치 `{observed['commit']}`)")
+            else:
+                states.append(f"- `{feature_id}`: 기본 브랜치의 현재 권위가 확인되지 않았습니다.")
+            if approved and feature_id in direction.get("abandoned", ()) and active.get("authority") == feature["authority"]:
+                states.append(f"- `{feature_id}`: 권위 이전 철회 ({direction['id']})")
+            elif approved and active and active["authority"] != feature["authority"] == direction["slice_plan"]["transfers"][feature_id]:
+                pending = "승격" if feature["authority"] == "specs" else "강등"
+                states.append(f"- `{feature_id}`: {pending} 대기 ({approved['merged_at']})")
+    return lines + (["", *states] if states else [])
 
 
 def _cycle_lines(cycles: list[dict]) -> list[str]:
@@ -211,7 +237,8 @@ def _brief_lines(project_dir: Path) -> tuple[list[str], str]:
     return ["- 아이디어 정리 문서(`brief.md`): 있음"], note
 
 
-def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict | None = None) -> str:
+def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict | None = None,
+           authority_snapshot: dict | None = None) -> str:
     """Return STATUS.md text; pr is {state, draft, approved[, url, merged_at]} or None."""
     project_dir = Path(project_dir)
     if (not isinstance(source_commit, str) or not source_commit
@@ -253,7 +280,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     sections = [
         ("현재 단계", stage),
         ("아웃라인 승인", _approval_lines(mode, directions)),
-        ("기능 목록", _feature_lines(project_dir, cycles)),
+        ("기능 목록", _feature_lines(project_dir, cycles, directions, authority_snapshot=authority_snapshot)),
         ("사이클 결과", _cycle_lines(cycles)),
         ("열린 질문", _question_lines(questions)),
         ("대기 중인 조정", _adjustment_lines(mode, directions, cycles)),
@@ -283,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--pr-draft", choices=["true", "false"])
     command.add_argument("--pr-approved", choices=["true", "false"])
     command.add_argument("--pr-merged-at")
+    command.add_argument("--observe-authority", action="store_true", help="verify slice authority with current GitHub facts")
     command.add_argument("--write", action="store_true", help="write <project>/STATUS.md instead of printing")
     args = parser.parse_args(argv)
     extras = (args.pr_url, args.pr_draft, args.pr_approved, args.pr_merged_at)
@@ -302,7 +330,15 @@ def main(argv: list[str] | None = None) -> int:
         project_dir = args.specs / validate_project_id(args.project)
         if not project_dir.is_dir():
             raise ValueError(f"{args.project}: project directory not found under {args.specs}")
-        text = render(project_dir, source_commit=args.source_commit, observed_at=args.observed_at, pr=pr)
+        authority = None
+        if args.observe_authority:
+            from productforge import admission, config
+
+            head = admission._git_text(args.specs, "rev-parse", "HEAD")
+            if head != args.source_commit or admission._git_text(args.specs, "status", "--porcelain", "--", args.project):
+                raise ValueError("authority observation needs a clean project at the exact source commit")
+            authority = admission.observe_slice_status(config.repo_root(), args.specs, args.project, head, admission._gh)
+        text = render(project_dir, source_commit=args.source_commit, observed_at=args.observed_at, pr=pr, authority_snapshot=authority)
         if args.write:
             target = project_dir / "STATUS.md"
             if target.is_symlink():

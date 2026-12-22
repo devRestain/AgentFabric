@@ -17,6 +17,7 @@ from productforge.work_method import DirectorStop, Disposition, Evaluation, Node
 
 _START = "pf.start"
 _JOIN = "pf.join"
+_AGGREGATE = "pf.slice-check"
 _MAX_REWORK = 2
 _INTEGRATE_ROLE = "build_integrate"
 _SELECTABLE = ("implement", "review")
@@ -56,8 +57,10 @@ def _integrator(definition: dict) -> str:
     return fixed[0]
 
 
-def rules_text(spec: dict, definition: dict) -> str:
+def rules_text(spec: dict, definition: dict, *, slice_build: bool = False) -> str:
     """Render the same build v1 limits and topology checked by validate_build_graph."""
+    slice_rule = ("- Slice scopes must name exact admitted target paths, not directories. We insert the reserved "
+                  f"`{_AGGREGATE}` mechanical check between integrate and your check.\n" if slice_build else "")
     return f"""## Build method v1
 - Use 1–{max_tasks(spec)} implement nodes, each with one independent review node whose `reviews` names that implement node.
 - Connect each implement to its own review with `success`. Set `max_attempts: 1` on each review. Rework requires a `failure` edge from that review back to its implement with `max_traversals` from 1 to {_MAX_REWORK}. No other bounded edges.
@@ -65,7 +68,7 @@ def rules_text(spec: dict, definition: dict) -> str:
 - Use one integrate node, executor `{_integrator(definition)}`, followed by one check node via `success`. Check is mechanical: use `executor_id: null`. Check has no outgoing edges.
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
 - Give implements non-empty edit scopes relative to the target checkout (trailing `/` for directories). Keep overlapping scopes in dependency order. Use only segment criterion ids; the implement tasks must collectively cover all of them.
-- Use a Team candidate for the node's handler. Pick from those whose usage is `allow` if any; otherwise leave limit handling to the interpreter. Never choose an evaluator.
+{slice_rule}- Use a Team candidate for the node's handler. Pick from those whose usage is `allow` if any; otherwise leave limit handling to the interpreter. Never choose an evaluator.
 - If the admitted work is blocked, return `summary` and `questions` with at least one blocking question, instead of a graph.
 """
 
@@ -98,7 +101,8 @@ def _reachable(start: str, forward: dict[str, list[str]]) -> set[str]:
 
 def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], definition: dict,
                          guide: models.Guide, decisions: dict[str, str], target: Path,
-                         target_prefix: str | None = None) -> list[str]:
+                         target_prefix: str | None = None, target_paths: frozenset[str] | None = None,
+                         protect_authority: bool = False) -> list[str]:
     """Return deterministic, verbatim correction messages for schema-checked data."""
     errors = []
     nodes: dict[str, dict] = {}
@@ -123,7 +127,7 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
         if nid in nodes:
             errors.append(f"{nid}: duplicate node_id")
             continue
-        if nid in (_START, _JOIN):
+        if nid in (_START, _JOIN) or ((protect_authority or target_paths is not None) and nid == _AGGREGATE):
             errors.append(f"{nid}: reserved node_id")
         nodes[nid] = node
         grouped[handler].append(nid)
@@ -147,6 +151,8 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
             path = _scope_path(target, raw, target_prefix)
             if path is None:
                 errors.append(f"{nid}: scope {raw!r} must be a relative path inside the target")
+            elif target_paths is not None and (raw not in target_paths or path != target / raw):
+                errors.append(f"{nid}: scope {raw!r} must name an exact admitted slice path without symlinks")
             else:
                 paths.append(path)
         outside = set(task["criterion_ids"]) - criteria
@@ -233,10 +239,13 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
 def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_run_id: str, segment_index: int,
                   definition: dict, guide: models.Guide, decisions: dict[str, str], target: Path,
                   contract: core.AdoptedCore, selection_evidence_reference: dict | None = None,
-                  target_prefix: str | None = None) -> dict:
+                  target_prefix: str | None = None, target_paths: frozenset[str] | None = None,
+                  protect_authority: bool = False) -> dict:
     """Compile schema-checked Manager data, with no writes before both validations pass."""
     errors = validate_build_graph(output, spec=spec, criterion_ids=criterion_ids, definition=definition,
-                                  guide=guide, decisions=decisions, target=target, target_prefix=target_prefix)
+                                  guide=guide, decisions=decisions, target=target, target_prefix=target_prefix,
+                                  target_paths=target_paths, protect_authority=protect_authority)
+    aggregate = protect_authority or target_paths is not None
     if errors:
         raise BuildMethodError(errors)
     pins = records.live_pins(contract)
@@ -277,9 +286,15 @@ def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_ru
         if dst == integrator and src in dependent_reviews:
             # Already a prerequisite of the barrier through a dependent implement.
             continue
+        if src == integrator and aggregate:
+            src = _AGGREGATE
         arcs.append((src, _JOIN if dst == integrator else dst, edge["condition"], edge.get("max_traversals")))
     nodes.append(records.graph_node(**graph_key, node_id=_JOIN, node_kind="join", join_policy="all"))
     arcs.append((_JOIN, integrator, "success", None))
+    if aggregate:
+        nodes.append(records.graph_node(**graph_key, node_id=_AGGREGATE, node_kind="decision",
+                                        handler_id="productforge.slice_check", handler_version=_VERSION, max_attempts=1))
+        arcs.append((integrator, _AGGREGATE, "success", None))
     if len(roots) > 1:
         nodes.append(records.graph_node(**graph_key, node_id=_START, node_kind="start"))
         arcs.extend((_START, nid, "success", None) for nid in sorted(roots))
@@ -319,7 +334,7 @@ def write_tasks(compiled: dict, directory: Path) -> None:
 
 
 _STAGE = {"implement": ("worker", 1), "review": ("task_review", 2), "integrate": ("integrate", 3),
-          "check": ("checks", 4)}
+          "check": ("checks", 4), "slice_check": ("checks", 4)}
 
 
 def _build_state(segment):
@@ -396,8 +411,13 @@ async def _settled(segment, nid: str, eid: str, result: dict, success: bool) -> 
             state["approved"][iid] = {"implementation": state["implementations"][iid], "review": result}
     elif handler == "integrate":
         run.head = result.get("integration_head", "")
+    elif handler == "slice_check":
+        run.checks = result["checks"]
+        if not success:
+            # Do not run Manager shell checks or evaluation Verify on a rejected candidate.
+            segment.halt(DirectorStop(result["summary"]))
     elif handler == "check":
-        run.checks = result.get("checks", [])
+        run.checks = [*run.checks, *result.get("checks", [])] if "slice" in run.admitted["context"] else result.get("checks", [])
     findings = result.get("findings", [])
     if findings:
         run.findings.extend(findings)
@@ -429,6 +449,8 @@ class BuildMethod:
     handlers = {f"productforge.{name}": _handler(name) for name in _STAGE}
 
     async def instantiate(self, run) -> dict:
+        if "slice" in run.admitted["context"] and run.initial_head != run.admitted["target_base"]:
+            raise DirectorStop("Slice BUILD must start at its exact admitted base after taking the lock")
         run.require_profile_budget()
         executor, gate = run.definition["manager_executor_id"], run.usage_gate()
         usage = await run.gate_fixed(executor, gate, all_candidates=True)
@@ -448,6 +470,11 @@ class BuildMethod:
         return result
 
     async def evaluate(self, run, segment, checkpoint: dict) -> Evaluation:
+        if "slice" in run.admitted["context"]:
+            gate_result = segment.results.get(_AGGREGATE, {})
+            proof = gate_result.get("slice_evidence") or {}
+            if not gate_result.get("checks_passed") or proof.get("integration_head") != run.head:
+                raise DirectorStop("Slice BUILD did not pass the aggregate check on the exact integration head")
         run.require_profile_budget()
         executor, gate = run.definition["evaluator_executor_id"], run.usage_gate()
         await run.gate_fixed(executor, gate)

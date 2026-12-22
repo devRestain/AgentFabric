@@ -32,6 +32,12 @@ source pin is given, use only its allowed snapshot paths for current behavior.
   requirements. Report these only as non-blocking notes, never as failing
   findings.
 
+For a slice, use the bound scope, source and per-feature evidence manifests at the exact
+snapshot digest. Judge change, preserved behavior and authority moves only in the approved
+reach; check unrelated text only for structural, shared-contract or scope regressions. Return
+one preservation result per numbered obligation (`obligation`, `status`, `path`, `line`, `note`)
+with the cited staged evidence. Missing or conflicting evidence cannot support `pass`.
+
 ## Findings and verdict
 
 - Every finding must include `level` (`"detail"` if fixable inside

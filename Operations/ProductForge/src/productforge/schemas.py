@@ -211,6 +211,30 @@ NODE_SCHEMAS["outline"] = {
     },
 }
 
+def _closed_object(properties: dict) -> dict:
+    return {"type": "object", "required": list(properties), "properties": properties, "additionalProperties": False}
+
+
+_SLICE_TEXT = {"type": "string", "minLength": 1, "maxLength": 500}
+_SLICE_PATH = {"type": "string", "minLength": 1, "maxLength": 240}
+NODE_SCHEMAS["slice_outline"] = {"oneOf": [NODE_SCHEMAS["outline"], _closed_object({
+    "summary": _SUMMARY_SCHEMA,
+    "investigate": _closed_object({
+        "feature": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 80},
+        "question": _SLICE_TEXT,
+        "paths": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": True, "items": _SLICE_PATH},
+    }),
+})]}
+NODE_SCHEMAS["slice_investigation"] = _closed_object({
+    "summary": _SUMMARY_SCHEMA,
+    "findings": {"type": "array", "maxItems": 12, "items": _closed_object({
+        "behavior": _SLICE_TEXT, "kind": {"enum": ["docs", "code", "tests"]},
+        "path": _SLICE_PATH, "line": {"type": "integer", "minimum": 1},
+    })},
+    "disagreements": {"type": "array", "maxItems": 8, "items": _SLICE_TEXT},
+    "missing": {"type": "array", "maxItems": 8, "items": _SLICE_TEXT},
+})
+
 # --- Per-feature loop nodes (`spec_feature` child; no `files`: the trusted
 # commit Activity decides what the node actually changed) ---
 
@@ -380,6 +404,18 @@ _BUILD_TASK = {
 }
 _BUILD_SUMMARY = {"type": "string", "minLength": 1, "maxLength": 512,
                   "description": "Explain the split and its rationale in two or three plain Korean sentences."}
+NODE_SCHEMAS["slice_integrated_review"] = {
+    **NODE_SCHEMAS["integrated_review"],
+    "required": [*NODE_SCHEMAS["integrated_review"]["required"], "preservation"],
+    "properties": {**NODE_SCHEMAS["integrated_review"]["properties"], "preservation": {
+        "type": "array", "maxItems": 64, "items": _closed_object({
+            "obligation": {"type": "integer", "minimum": 1},
+            "status": {"enum": ["supported", "failed", "missing"]},
+            "path": _SLICE_PATH, "line": {"type": "integer", "minimum": 1}, "note": _SLICE_TEXT,
+        }),
+    }},
+}
+
 NODE_SCHEMAS["build_graph_v1"] = {
     "type": "object", "additionalProperties": False, "required": ["summary"],
     "properties": {
@@ -425,6 +461,10 @@ def resolve_schema_name(node: str) -> str:
     """Map concrete node names (including per-task nodes like `worker-T1`) to a schema key."""
     if node in NODE_SCHEMAS:
         return node
+    if node.startswith("slice_outline-"):
+        return "slice_outline"
+    if node.startswith("slice_investigation-"):
+        return "slice_investigation"
     if node.startswith("outline-") and len(node) > len("outline-"):
         return "outline"
     if node.startswith("detail-") and len(node) > len("detail-"):
@@ -475,7 +515,7 @@ def validate_node_result(
 
     # A revision 2 stop must leave an open blocking question, or the mode derived from the
     # records would start the next cycle instead of the owner interview.
-    if schema_name in ("outline", "detail", "find_fix", "fix", "feature_review") and data.get("needs_human"):
+    if schema_name in ("outline", "slice_outline", "detail", "find_fix", "fix", "feature_review") and data.get("needs_human"):
         questions = data["questions"]
         if not questions:
             raise ValueError(
@@ -537,7 +577,7 @@ def validate_node_result(
         if validator := build_graph_validator.get():
             validator(data)
 
-    if schema_name == "integrated_review" and expected_digest is not None:
+    if schema_name in ("integrated_review", "slice_integrated_review") and expected_digest is not None:
         if data["digest"] != expected_digest:
             raise ValueError(
                 f"{node} digest mismatch: expected {expected_digest!r}, got {data['digest']!r}"
@@ -564,7 +604,7 @@ def _validate_writer_files(
     wt_resolved = worktree.resolve()
     spec_root = (wt_resolved / project / "spec").resolve()
     files = data.get("files", [])
-    if schema_name == "outline" and not data.get("needs_human") and not files:
+    if schema_name in ("outline", "slice_outline") and not (data.get("needs_human") or data.get("investigate") or files):
         raise ValueError(
             f"{schema_name} must list at least one written spec file under {project}/spec/"
         )

@@ -155,6 +155,7 @@ class SpecFeatureInput:
     evidence: list[str] = field(default_factory=list)  # allowed evidence paths under source
     scope: dict[str, Any] = field(default_factory=dict)  # projected child scope plan or {}
     role_bindings: dict[str, list[str]] = field(default_factory=dict)  # Admission selections for internal providers
+    first_scoped_review: bool = False  # full selected-feature review without widening writes
 
 
 class SpecFeatureState(TypedDict):
@@ -207,3 +208,4 @@ class SpecFeatureState(TypedDict):
     node_log: list[dict[str, Any]]
     scope: NotRequired[dict[str, Any]]
     role_bindings: NotRequired[dict[str, list[str]]]
+    first_scoped_review: NotRequired[bool]

@@ -39,6 +39,8 @@ Put each rule in its owner below; link to it instead of restating it.
 | `config/runtime-binding.json` | Temporal endpoint, namespace, task queue, engine and runtime version pins. |
 | `config/core-adoption.json` | Adopted Core profile roles, version ranges and listeners. |
 | `config/registry.json` | Teams: Manager, candidates, evaluator, caps, method and continuation. |
+| `config/slice.json` | Slice feature cap, independent of the Team digest. |
+| `src/productforge/slice_plan.py` | Pinned SlicePlan grammar, selection and cap accounting. |
 | `config/model-guide.md` | Model traits and executor fit. |
 | `src/productforge/usage_policy.py` | Usage policy, including reserve and unmetered providers. |
 | `config/notice-templates.ko.json` | Notice wording. |

@@ -195,6 +195,14 @@ rule: report it and continue. A retry reuses the same `--notice-id`; never
 blindly repeat an unknown delivery or resend under a new ID. A notice failure
 does not change PR state, and its receipt is no decision.
 
+### Slice-writing preflight (S-D20)
+
+At the owner-authorized quiescent window in `SPEC.md` §11, from the ProductForge venv run
+`"$PY" -m productforge.admission slice-contract` after syncing local Specs `main` by step 5.
+Until it succeeds and the ProductForge release is merged, do not write slice records, stage
+source, dispatch or publish slice work. Presence on `_contract`, an unmerged PR or a local edit
+is not sufficient. Ordinary workflows retain their prior rules.
+
 ## 4. Draft and ready state
 
 For READY derived by `productforge-mode`, apply `SPEC.md` §§6–7: inspect the
@@ -202,6 +210,11 @@ latest cycle's decision, gate result and integrated verdict against the digest
 below. Do not reinterpret a failed or absent gate as convergence. Require
 `$PW` clean and match the PR head to the local and remote head before `gh pr ready`.
 Update the PR body with the evidence first (step 3).
+
+For a withdrawal-only restoration, require a successful scoped abandonment Outline and
+verify the exact pushed restoration diff and the withdrawal evidence in `SPEC.md` §7. Ask
+for independent human review of that limited PR, using the same head/ready checks below.
+Do not call it Cycle convergence or use the reviewed restoration as a BUILD input.
 
 ```sh
 "$PY" -m productforge.specs digest "$PW/$PROJECT"
@@ -280,7 +293,11 @@ after confirming it is not held elsewhere. A project with unmerged commits is
 reported, never reset or merged into main. A merge commit has two parents
 (report squash/rebase merges). Do not push a sync-only project branch or open
 an empty PR; the next change publishes it. Return the observed pin to the
-calling skill; BUILD admission is governed by `SPEC.md` §3.
+calling skill; BUILD admission is governed by `SPEC.md` §3. For sliced STATUS on the clean,
+exact project head, use `productforge.status render --observe-authority` with the usual
+arguments. It observes the target default branch and exact approved directions; a missing
+or stale fact stops any authority claim. If not observing, leave authority unknown. Find the
+prior target PR by the exact body marker in `SPEC.md` §7, not by title or newest PR number.
 
 ## `_contract`: repository policy
 
@@ -307,6 +324,12 @@ git -C "$SPECS" diff --name-only "_contract...$T" --
 git -C "$SPECS" -C "$PW" merge --no-ff --no-edit "$T"
 git -C "$SPECS" -C "$PW" diff --check main --
 ```
+
+For the slice contract, update the opted-in map/locator/stub rules, D/C formats, scoped
+readiness, activation and withdrawal handoff in repository policy without migrating other
+projects or changing exact-head approval protection. Include the S-D20 marker specified in
+`SPEC.md` §11 only in that contract change. For an abandonment PR use the §7 restoration
+Outline and independent owner review; it is not a converged deliverable for BUILD.
 
 Run the agreed checks, then apply step 3's guards and push, and open (without
 `--draft`) or update the `_contract` PR to `main`. Only the owner merges; then

@@ -9,5 +9,9 @@ description: Inspect exact BUILD task commits and report evidence-backed review 
   against the cited criteria rather than relying on test names or exit codes alone.
 - Verify the change is tested where the repository has tests. Check the diff for
   unrelated changes, secrets, and debugging leftovers; do not pass with any of these.
+- For a slice, independently check target spec/trace coverage, surviving or deliberately
+  replaced local handles, duplicate normative prose, preservation and the exact path envelope.
+  Treat the reviewed output as a candidate, not activation. A pure fix must not change the
+  active pin. A Manager verdict does not replace the admitted AC/Verify or the aggregate check.
 - For each finding, record the location, the observed defect, the criterion or
   rule it violates and its severity.
