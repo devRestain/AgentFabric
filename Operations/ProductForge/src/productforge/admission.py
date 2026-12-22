@@ -19,7 +19,8 @@ from typing import Any
 import jsonschema
 from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
-from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, specs as spec_format, work_records
+from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, spec_references, work_records
+from productforge import specs as spec_format
 from productforge.acceptance import load_spec_files, parse_acceptance
 from productforge.models import OPERATION_ID as _OWNER
 from productforge.source_pin import _git
@@ -864,7 +865,9 @@ def _spec_fields(content: dict, method_id: str, team: dict, contract: core.Adopt
         parallel_limit=team["max_parallel_branches"],
         slice_cap=_cap(base) if "scope_ref" in data else None,
     )
-    segments = spec_admission.segment_cap(method_id, inputs["mode"], team["continuation"]["max_segments"], consumed)
+    bootstrap = inputs.pop("bootstrap", False)
+    segments = spec_admission.segment_cap(method_id, inputs["mode"], team["continuation"]["max_segments"], consumed,
+                                          bootstrap=bootstrap)
     criteria = spec_admission.criterion_rows(method_id, features)
     if method_id == "spec_cycle":
         work_records.require_cycle_assessment_capacity(contract, criteria, _REVISION, segments or 1)
@@ -949,7 +952,7 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             raise ValueError("invalid draft: " + "; ".join(errors))
 
     policy = content.get("continuation_policy")
-    limits = team["team"]["continuation"]
+    limits = registry.continuation_limits(team["team"], method_id)
     if policy is not None and (policy["max_segments"] > limits["max_segments"]
                                or policy["max_repeated_gap_assessments"] > limits["max_repeated_gaps"]):
         raise ValueError(f"continuation_policy may not exceed {name} Team limits")
@@ -958,6 +961,10 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
 
         spec_admission.cap_policy(content, method_id, inputs["mode"], cap)
         resolution["definition"] = registry.resolve_team(name, SPEC_CAPABILITIES, method_id=method_id, registry=reg)
+        if method_id == "spec_cycle" and spec_admission.unfiltered_full_cycle(inputs):
+            references = spec_references.pin_contract_references(base, project)
+            if references is not None and references["items"]:
+                inputs["contract_references"] = references
         if "slice" in inputs:
             plan = inputs["slice"]["plan"]
             if plan["source"]["repo"].casefold() != _TARGET_REMOTE.casefold():

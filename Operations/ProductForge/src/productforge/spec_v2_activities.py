@@ -15,7 +15,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from operationkit.canonical import canonical
-from productforge import source_pin, spec_boundary, spec_impact, spec_scope
+from productforge import integration_plan, source_pin, spec_boundary, spec_impact, spec_scope
 from productforge.work_records import publish_json
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
@@ -31,13 +31,16 @@ from productforge.git_ops import (
     resolve_commit,
 )
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
+from productforge.integrated_review import run_integrated_review
 from productforge.models import MigrateLayoutInput
 from productforge.schemas import _validate_writer_files, schema_json, validate_node_result
 from productforge.spec_feature_graph import (
+    SPEC_REFERENCE_TREE_ACTIVITY,
     CommitV2RecordsInput,
     CommitV2SpecInput,
     EnsureFeatureWorktreeInput,
     IntegratedReviewActivityInput,
+    IntegratedReviewOutput,
     MarkDirectionsInput,
     MergePassedFeaturesInput,
     OutlineActivityInput,
@@ -67,17 +70,6 @@ _KOREAN_SPEC_RULE = (
     "Keep gate markers in their exact form with Korean content: "
     "`## REQ-<n>: <제목>`, `- AC-<n>-<m>: <기준>`, `  - Verify: <검증 방법>`."
 )
-
-# Every layer check is advisory here, and the rule says where a note can go, because every
-# integrated finding stops or reopens the cycle.
-_LAYERED_REVIEW_RULE = (
-    "In layered features, also look at four layer checks: each AC states one behavior; concrete "
-    "facts sit in details/; each overview (index.md) matches its requirements; L1/L2 read well. "
-    "All four are advisory (readability of L1/L2 is advisory, and so are the other three): report "
-    "them only as a non-blocking note, never as a failing finding. Put that note in "
-    '`"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.'
-)
-
 
 def _attempt() -> int:
     return activity.info().attempt if activity.in_activity() else 1
@@ -2104,313 +2096,8 @@ def _contracts_label(path: str) -> str:
     return "the legacy `## 공유 계약` section of `spec/index.md`"
 
 
-def _selected_requirements_for_scope(
-    project_dir: Path, scope: Mapping[str, Any]
-) -> dict[str, dict[str, Any]]:
-    """Extract selected requirement IDs and verify reasons for scoped integrated review."""
-    req_re = re.compile(r"^##\s+(REQ-[1-9][0-9]*)\b")
-    specs = _load_specs_module()
-    layout = specs.spec_layout(project_dir)
-    edits_by_fid: dict[str, list[dict[str, Any]]] = {}
-    # A layered overview or details edit cannot be placed in one REQ, so all of them stay selected.
-    unplaced: set[str] = set()
-    for edit in scope["edits"]:
-        rel = str(edit["path"]).removeprefix("spec/")
-        fid = specs.feature_of_spec_path(rel)
-        if fid is None:
-            continue
-        if rel == specs.feature_requirements_path(layout, fid):
-            edits_by_fid.setdefault(fid, []).append(dict(edit))
-        else:
-            unplaced.add(fid)
-
-    selected: dict[str, dict[str, Any]] = {}
-    for fid, reason in scope["verify"].items():
-        feat_path = project_dir / "spec" / specs.feature_requirements_path(layout, fid)
-        all_reqs: list[str] = []
-        sections: list[tuple[str, int, int]] = []
-        if feat_path.is_file():
-            lines = feat_path.read_text(encoding="utf-8").splitlines()
-            starts: list[tuple[str, int]] = []
-            for lineno, line in enumerate(lines, start=1):
-                match = req_re.match(line)
-                if match:
-                    req_id = match.group(1)
-                    all_reqs.append(req_id)
-                    starts.append((req_id, lineno))
-            for idx, (req_id, start_ln) in enumerate(starts):
-                end_ln = starts[idx + 1][1] - 1 if idx + 1 < len(starts) else len(lines)
-                sections.append((req_id, start_ln, end_ln))
-
-        edited_reqs: list[str] = []
-        for edit in edits_by_fid.get(fid, []):
-            e_start, e_end = int(edit["start"]), int(edit["end"])
-            for req_id, r_start, r_end in sections:
-                if r_start <= e_end and e_start <= r_end and req_id not in edited_reqs:
-                    edited_reqs.append(req_id)
-
-        selected[fid] = {
-            "reason": reason,
-            "selected_requirements": all_reqs if fid in unplaced else edited_reqs or all_reqs,
-            "all_requirements": all_reqs,
-        }
-    return selected
-
-
-async def run_integrated_review(
-    params: IntegratedReviewActivityInput,
-    *,
-    hc: HcClient | None = None,
-    root: Path | None = None,
-) -> dict[str, Any]:
-    """Run the Opus integrated review (`spec_macro_review`) at the exact integrated `spec/` digest."""
-    project = validate_project_id(params.project)
-    worktree = Path(params.worktree)
-    r_dir = state_run_dir(params.workflow_id, root=root)
-    res_dir = state_results_dir(params.workflow_id, root=root)
-    result_path = res_dir / f"integrated_review_r{params.cycle}.json"
-
-    resolved_root = repo_root() if root is None else root
-    try:
-        scope = _validate_raw_scope(getattr(params, "scope", None))
-        if scope:
-            scope_base = scope["base_commit"]
-            if await resolve_commit(worktree, scope_base) != scope_base:
-                raise ValueError(f"Scope base_commit does not exist in {worktree}: {scope_base}")
-            if not await is_ancestor(worktree, scope_base, params.commit):
-                raise ValueError(
-                    f"Review commit {params.commit} does not descend from scope.base_commit {scope_base}"
-                )
-    except ValueError as exc:
-        _fail_fast(exc)
-        raise  # pragma: no cover
-
-    slice_context = params.slice_context
-    node = "integrated_review"
-    if slice_context:
-        if not scope:
-            raise ValueError("Slice integration review requires a pinned scope")
-        plan, manifest = slice_context["plan"], slice_context["manifest"]
-        source = await asyncio.to_thread(source_pin.slice_source, plan, params.source)
-        pins = slice_context["pins"]
-        if (pins["specs_commit"] != scope["base_commit"] or
-                pins["plan_blob"] != params.pins["directions"].get(pins["direction_id"])):
-            raise ValueError("Slice integration review is not bound to the approved plan")
-        node = "slice_integrated_review"
-        source_snapshot = r_dir / f"slice-review-{params.cycle}" / "evidence"
-        publish_json(result_path.with_suffix(".input.json"), canonical({"commit": params.commit, "digest": params.digest,
-                     "approval": params.pins, "slice": slice_context}))
-        await asyncio.to_thread(source_pin.stage_slice_evidence, source, manifest, source_snapshot)
-        source_view = {"commit": source["commit"], "paths": list(manifest)}
-    else:
-        source, source_snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
-        source_view = source
-    shared_path = _load_specs_module().shared_contracts(worktree / project)["path"]
-    contracts_label = _contracts_label(shared_path)
-    layered = shared_path == "spec/contracts/index.md"
-    if layered:
-        shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`"
-        intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`)"
-        feature_target = "`spec/features/<fid>/`"
-        ontology_target = "`spec/ontology.md`, `spec/index.md`, `spec/map.md`, `spec/choices.md`, or `spec/background/`"
-        layout_line = (
-            "- Layout `layered`: each feature is `spec/features/<fid>/` (`index.md` overview, "
-            "`requirements.md` contract, `details/<name>.md` facts); shared documents also include "
-            "`spec/contracts/` and `spec/background/`.\n"
-        )
-        prose_rule = f"- {_KOREAN_SPEC_RULE}\n- {_LAYERED_REVIEW_RULE}"
-        scoped_prose_rule = prose_rule
-    else:
-        shared_docs = "`spec/index.md`"
-        intent_docs = "`spec/index.md` (including `## 설계 선택`)"
-        feature_target = "`spec/features/<fid>.md`"
-        ontology_target = "`spec/ontology.md`"
-        layout_line = ""
-        prose_rule = f'- {_KOREAN_SPEC_RULE} Report hard-to-read prose as `"low"` severity findings.'
-        scoped_prose_rule = (
-            f'- {_KOREAN_SPEC_RULE} Report hard-to-read prose in the scoped edits as `"low"` severity findings.'
-        )
-    await _assert_review_snapshot(worktree, project, params)
-    pins_json = json.dumps(params.pins, indent=2, ensure_ascii=False)
-    merged_text = ", ".join(params.merged) if params.merged else "(none)"
-    assessment = ("\n## Admitted Work and Closed Graph Checkpoint\n```json\n"
-                  + json.dumps(params.assessment_context, indent=2, ensure_ascii=False) + "\n```\n"
-                  if params.assessment_context else "")
-
-    if scope:
-        scoped_summary = {
-            fid: summary
-            for fid, summary in params.feature_summary.items()
-            if fid in scope["verify"]
-        }
-        feature_summary_json = json.dumps(scoped_summary, indent=2, ensure_ascii=False)
-        selected_reqs = _selected_requirements_for_scope(worktree / project, scope)
-        scoped_target_json = json.dumps(
-            {
-                "mode": scope["mode"],
-                "base_commit": scope["base_commit"],
-                "edits": scope["edits"],
-                "verify": scope["verify"],
-                "selected_requirements": selected_reqs,
-            },
-            indent=2,
-            ensure_ascii=False,
-        )
-        scoped_feature_paths = ", ".join(
-            f"`{project}/spec/features/{fid}/`" if layered else f"`{project}/spec/features/{fid}.md`"
-            for fid in scope["verify"]
-        )
-        prompt = f"""# Task: Scoped Integrated Specification Review ({project}, Cycle {params.cycle}, {scope['mode']})
-
-You are acting as `spec_macro_review` performing a targeted integrated review for `{project}` at its exact SHA-256 digest.
-
-## Scope and Constraints
-- Integration worktree (READ-ONLY): `{worktree}`
-- Inspect ONLY: {shared_docs}, {contracts_label}, `spec/ontology.md`, the scoped feature file(s) ({scoped_feature_paths}), and the pinned `brief.md`, confirmed directions, and accepted ADRs identified below.
-{layout_line}- Scoped mode (`{scope['mode']}`): do NOT conduct new unrelated exploration or raise unscheduled findings on unchanged out-of-scope features.
-- Commit SHA: `{params.commit}`
-- Exact spec digest: `{params.digest}`
-- Features merged this cycle: {merged_text}
-- Do NOT edit any files in `{worktree}`.
-- The ONLY file you may write is the JSON result file at `{result_path}`.
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-
-## Pinned Intent Records
-`outline_approval` identifies the owner's approval. `outline_commit` and `outline_digest` pin the approved outline; `brief`, `directions` and `decisions` pin the exact brief, confirmed directions and accepted ADR blobs for this review. Read the corresponding files, not prior pane transcripts, summaries, or session history.
-```json
-{pins_json}
-```
-{_source_context(source_view, source_snapshot)}{assessment}
-## Scoped Review Target (pinned edits, selected requirements, affected interfaces)
-```json
-{scoped_target_json}
-```
-
-## Cycle Feature Verification Summary (in-scope features)
-```json
-{feature_summary_json}
-```
-
-## What to Check
-- Pinned edits (`edits` above) against the pinned `brief.md`, confirmed directions, accepted ADRs, {intent_docs}, {contracts_label}, and `spec/ontology.md`.
-- Selected requirements (`selected_requirements` above) and affected interfaces (`verify` reasons, {contracts_label}, `spec/ontology.md`) for cross-feature contradictions and shared-contract drift.
-- Blocking regressions and structural readiness-gate integrity (`REQ-<n>` / `AC-<n>-<m>` / `Verify:` completeness) introduced by the scoped edits.
-- Do NOT explore unrelated out-of-scope features or invent unscheduled issues on unaffected text.
-- Tag EVERY finding with `"level"`:
-  - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
-  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or {ontology_target} (stops cycles for owner outline review).
-- Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
-{scoped_prose_rule}
-
-## Deliverables
-Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json("integrated_review")}
-```
-
-- `"digest"` MUST echo this exact string: `"{params.digest}"`.
-- {_KOREAN_SUMMARY_RULE}
-- Use `"verdict": "pass"` ONLY when the pinned edits, selected requirements, and affected interfaces satisfy intent with no blocking regressions, cross-feature conflicts, or open high-severity issues; otherwise `"verdict": "fail"` with concrete `"findings"`.
-After writing `{result_path}`, stop immediately and reply "Done.".
-"""
-    else:
-        feature_summary_json = json.dumps(params.feature_summary, indent=2, ensure_ascii=False)
-        prompt = f"""# Task: Integrated Specification Review ({project}, Cycle {params.cycle})
-
-You are acting as `spec_macro_review` reviewing the integrated specification for `{project}` at its exact SHA-256 digest.
-
-## Scope and Constraints
-- Integration worktree (READ-ONLY): `{worktree}`
-- Project directory to inspect: `{worktree}/{project}/` (`spec/` and only the brief, confirmed directions and accepted ADRs identified below)
-{layout_line}- Commit SHA: `{params.commit}`
-- Exact spec digest: `{params.digest}`
-- Features merged this cycle: {merged_text}
-- Do NOT edit any files in `{worktree}`.
-- The ONLY file you may write is the JSON result file at `{result_path}`.
-- Do NOT run git commands, do NOT launch subagents or extra terminals.
-
-## Pinned Intent Records
-`outline_approval` identifies the owner's approval. `outline_commit` and `outline_digest` pin the approved outline; `brief`, `directions` and `decisions` pin the exact brief, confirmed directions and accepted ADR blobs for this review. Read the corresponding files, not prior pane transcripts, summaries, or session history.
-```json
-{pins_json}
-```
-{_source_context(source, source_snapshot)}{assessment}
-## Cycle Feature Verification Summary
-```json
-{feature_summary_json}
-```
-
-## What to Check
-- Intent satisfaction against the pinned `brief.md`, confirmed directions and accepted ADRs, {intent_docs}, {contracts_label}, and `spec/ontology.md`.
-- Cross-feature contradictions, shared-contract drift, missing cross-feature flows, and REQ/AC/Verify completeness.
-- Tag EVERY finding with `"level"`:
-  - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
-  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({contracts_label}), or {ontology_target} (stops cycles for owner outline review).
-- Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
-{prose_rule}
-
-## Deliverables
-Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
-
-```json
-{schema_json("integrated_review")}
-```
-
-- `"digest"` MUST echo this exact string: `"{params.digest}"`.
-- {_KOREAN_SUMMARY_RULE}
-- Use `"verdict": "pass"` ONLY when intent is satisfied with no cross-feature conflicts or open high-severity issues; otherwise `"verdict": "fail"` with concrete `"findings"`.
-After writing `{result_path}`, stop immediately and reply "Done.".
-"""
-
-    if slice_context:
-        prompt = prompt.replace(schema_json("integrated_review"), schema_json(node))
-        prompt += ("\n## Owner-confirmed slice and evidence membership\n"
-                   "Judge only the approved change and preservation obligations, including reached cross-feature risks. "
-                   "For each preserve entry give exactly one preservation verdict (1-based obligation number) "
-                   "citing its approved staged evidence, with a line and a concrete note. "
-                   "Use fail with a concrete finding for unsupported obligations. Do not execute target commands.\n"
-                   f"{json.dumps(slice_context, ensure_ascii=False)}\n")
-    result = await run_interactive_node(
-        role="spec_macro_review",
-        node=node,
-        prompt=prompt,
-        result_path=result_path,
-        workflow_id=params.workflow_id,
-        round_num=params.cycle,
-        cwd=worktree,
-        run_dir=r_dir,
-        project=project,
-        expected_digest=params.digest,
-        hc=hc,
-        slot=True,
-        slot_root=resolved_root,
-        executor_ref=params.executor_ref,
-        role_bindings=params.role_bindings,
-    )
-    await _assert_review_snapshot(worktree, project, params)
-    if slice_context:
-        result = validate_node_result(node, result, expected_digest=params.digest)
-        await asyncio.to_thread(source_pin.stage_slice_evidence, source, manifest, source_snapshot)
-        preservation = plan["preserve"]
-        by_obligation = {row["obligation"]: row for row in result["preservation"]}
-        if (len(by_obligation) != len(result["preservation"]) or
-                set(by_obligation) != set(range(1, len(preservation) + 1))):
-            raise ValueError("Integrated review must judge exactly the admitted preservation obligations")
-        for number, row in by_obligation.items():
-            path = _preservation_path(preservation[number - 1]["evidence"], source, manifest)
-            if row["path"] != path or not 1 <= row["line"] <= manifest[path]["lines"]:
-                raise ValueError("Integrated review preservation citation is outside the approved evidence")
-        if (any(item["status"] != "supported" for item in by_obligation.values()) and
-                (result["verdict"] != "fail" or not result["findings"])):
-            raise ValueError("Missing or failed preservation evidence cannot pass integration review")
-        if any(row["feature"] and row["feature"] not in _slice_reach(plan) for row in result["findings"]):
-            raise ValueError("Integrated review widened the slice findings")
-    return {**result, "pins": params.pins, **({"slice": slice_context["pins"]} if slice_context else {})}
-
-
 @activity.defn(name="v2_integrated_review")
-async def integrated_review_activity(params: IntegratedReviewActivityInput) -> dict[str, Any]:
+async def integrated_review_activity(params: IntegratedReviewActivityInput) -> IntegratedReviewOutput:
     """Temporal Activity entrypoint for the Opus integrated review."""
     return await run_integrated_review(params)
 
@@ -2521,7 +2208,30 @@ async def render_status_activity(params: RenderStatusInput) -> dict[str, Any]:
 
 @activity.defn(name="v2_commit_records")
 async def commit_v2_records_activity(params: CommitV2RecordsInput) -> dict[str, Any]:
-    """Commit record files outside `<project>/spec/`."""
+    """Commit record files outside `<project>/spec/`, or adopt the exact committed Cycle on retry."""
+    if params.expected_parent:
+        wt = Path(params.worktree)
+        project = validate_project_id(params.project)
+        parent = params.expected_parent
+        if (params.label != "cycle-records" or not re.fullmatch(r"[0-9a-f]{40}", parent)
+                or type(params.round) is not int or params.round < 1):
+            _fail_fast(ValueError("Invalid managed Cycle record commit pin"))
+        record = f"{project}/cycles/C-{params.round}.md"
+        head = await head_commit(wt)
+        if head != parent:
+            code, history, _ = await _run_git(wt, "--no-replace-objects", "log", "-1", "--format=%P%n%s", head, "--")
+            expected = f"{parent}\nspec({project}): cycle-records {params.round}"
+            diff, paths, _ = await _run_git(wt, "--no-replace-objects", "diff", "--name-only", "-z", parent, head, "--")
+            changed = sorted(part.decode("utf-8") for part in paths.split(b"\0") if part)
+            if code or diff or _decode(history) != expected or record not in changed or not all(
+                _is_allowed_record_path(project, path) for path in changed
+            ):
+                _fail_fast(ValueError("Integration HEAD moved before committing the managed Cycle records"))
+            await _require_clean(wt)
+            return {"committed": True, "commit": head, "files": changed}
+        entry = wt / record
+        if entry.resolve() != entry or not entry.is_file():
+            _fail_fast(ValueError("Managed Cycle record is missing or not a regular file"))
     return await commit_v2_record_changes(
         params.worktree,
         params.project,
@@ -2666,28 +2376,6 @@ async def _bands_at(worktree: Path, project: str, commit: str) -> dict[str, tupl
         return None
 
 
-async def _assert_review_snapshot(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> None:
-    """Check the review file view and recorded intent pins before launch and adoption."""
-    try:
-        if await head_commit(worktree) != params.commit:
-            raise ValueError("Integration HEAD no longer matches the review commit")
-        actual_digest = _load_gate_module().spec_digest(worktree / project)
-        if actual_digest != params.digest:
-            raise ValueError("Integration spec digest no longer matches the review digest")
-        pins = params.pins
-        paths = {
-            f"{project}/brief.md": pins["brief"],
-            **{f"{project}/directions/{did}.md": blob for did, blob in pins["directions"].items()},
-            **{f"{project}/decisions/{aid}.md": blob for aid, blob in pins["decisions"].items()},
-        } if pins else {}
-        await _require_clean(worktree, f"{project}/spec", *paths)
-        for path, expected in paths.items():
-            if await _blob_id(worktree, params.commit, path) != expected:
-                raise ValueError(f"{path}: intent blob no longer matches the review pin")
-    except ValueError as exc:
-        _fail_fast(exc)
-
-
 def _legacy_evidence_orders(record: dict, root: Path) -> dict[str, list[str]]:
     """Recover candidate orders from retained prepare inputs, not the mutable source map."""
     def orders(payload: object) -> dict[str, list[str]]:
@@ -2754,6 +2442,41 @@ def _slice_preservation_paths(plan: Mapping[str, Any], source: Mapping[str, Any]
     for item in plan["preserve"]:
         paths.setdefault(item["feature"], []).append(_preservation_path(item["evidence"], source))
     return paths
+
+
+async def _reference_inventory(wt: Path, commit: str, paths: list[str], *, prefix: str = "") -> dict:
+    """Index regular committed blobs without loading reference bodies into workflow history."""
+    if not paths:
+        return {}
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Reference inventory requires an exact commit")
+    code, raw, err = await _run_git(wt, "--no-replace-objects", "ls-tree", "-rlz", commit, "--", *(f":(literal){p}" for p in paths))
+    if code:
+        raise ValueError(f"Reference inventory at {commit[:12]}: {_decode(err)}")
+    found = {}
+    for entry in filter(None, raw.split(b"\0")):
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, blob, size = meta.decode("ascii").split()
+        path = name.decode("utf-8")
+        if kind == "blob" and mode in ("100644", "100755") and path.startswith(prefix):
+            found[path.removeprefix(prefix)] = {"blob": blob, "size": int(size)}
+    return found
+
+
+@activity.defn(name=SPEC_REFERENCE_TREE_ACTIVITY)
+async def feature_reference_tree_activity(params: dict) -> dict:
+    """Resolve a passed child's feature tree or the admitted AgentFabric contract files."""
+    if "contracts" in params:
+        paths = params["contracts"]
+        if any(source_pin.clean_relpath(path) != path for path in paths):
+            _fail_fast(ValueError("Invalid contract reference path"))
+        return {"files": await _reference_inventory(repo_root(), params["commit"], paths)}
+    project = validate_project_id(params["project"])
+    fid = _validate_feature_id(params["feature"])
+    prefix = f"{project}/"
+    path = f"{prefix}spec/features/{fid}"
+    return {"files": await _reference_inventory(Path(params["worktree"]), params["commit"],
+                                                [path, path + ".md"], prefix=prefix)}
 
 
 async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = None) -> dict[str, Any]:
@@ -2848,6 +2571,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if any(did not in queued for did in adjustments):
             raise ValueError("Cycle adjustments must name queued adjust directions")
         cycles = [rec for rec in specs.parse_cycles(project_dir) if rec["cycle"] < params.cycle]
+        managed = params.mode == "full" and not (scope or slice_plan or requested_features or index.get("slice"))
         consumed, new_adjustments = spec_scope.cycle_budget_history(
             cycles, outline_approval=params.outline_approval, adjustments=adjustments,
         )
@@ -2866,9 +2590,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         bands = {feature["id"]: (int(feature["band"][0]), int(feature["band"][1])) for feature in index["features"]}
         questions = specs.parse_questions(project_dir)
         decisions = [adr for adr in specs.parse_decisions(project_dir) if adr["status"] == "accepted"]
-        answered_map, answered = spec_scope.map_answered_questions(
-            history["carry_source_questions"], questions, decisions, bands,
-        )
+        answer_ids = spec_scope.pending_answer_ids(cycles) if managed else history["carry_source_questions"]
+        answered_map, answered = spec_scope.map_answered_questions(answer_ids, questions, decisions, bands)
         ac_gap_features = specs.feature_ac_gaps(project_dir)
 
         outline_commit = await _introduced_at(wt, base_commit, f"{project}/directions/{params.outline_approval}.md") if approve_rec else ""
@@ -2972,6 +2695,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                         or previous_slice.get("evidence", {}).get(fid, {}) != manifests[fid]
                         or rec["outline_approval"] != params.outline_approval):
                     return False
+            if managed:
+                # A pass against a neighbor's older blob must not be reused after that text changes.
+                for ref in rec["features"][fid].get("references", []):
+                    if ref["path"].startswith("spec/") and (
+                        await _blob_id(wt, base_commit, f"{project}/{ref['path']}") != ref["blob"]
+                    ):
+                        return False
             if spec_scope.pass_is_valid(prior, **inputs):
                 return True
             if not prior["basis"] or not evidence[fid]:
@@ -3074,6 +2804,51 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             carried_findings = history["carried_findings"]
             excluded_findings = history["excluded_findings"]
 
+        management = {}
+        if not scope and not slice_plan:
+            # The direction protocol also runs on feature-filtered Cycles, which have no Manager.
+            answered_questions = {q["id"] for q in questions if q["status"] == "answered"} | {
+                adr["source_question"] for adr in decisions
+            }
+            intent_paths = ["brief.md", *(f"directions/{did}.md" for did in pins["directions"]),
+                            *(f"decisions/{aid}.md" for aid in pins["decisions"]),
+                            *(f"questions/{qid}.md" for qid in sorted(answered_questions))]
+            inventory = await _reference_inventory(wt, base_commit, [f"{project}/{path}" for path in ["spec", *intent_paths]],
+                                                   prefix=f"{project}/")
+            opened = integration_plan.open_directions(cycles)
+            obsolete = integration_plan.obsolete_directions(opened, inventory)
+            obsolete_ids = {row["id"] for row in obsolete}
+            for did in obsolete_ids:
+                opened.pop(did)
+            integration_plan.attach_direction_answers(opened, questions, decisions)
+            admitted_adjusts = [d for d in directions if d["id"] in adjustments]
+            rework = (integration_plan.open_rework_items(
+                cycles, admitted_adjusts, all_features, carried_findings, ac_gaps=ac_gap_features, answers=answered,
+                opened=opened,
+            ) if managed else {"directions": opened})
+            if managed:
+                carried_findings = [item for item in integration_plan.carry_deferred_own_items(
+                    cycles, carried_findings, opened=opened,
+                ) if not item.get("feature") or item["feature"] in all_features]
+            owner_can_supersede = [did for did, row in opened.items()
+                                   if row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
+                                       cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
+            management = {"rework": rework, "obsolete_directions": obsolete, "consumed_budget": consumed,
+                          "owner_can_supersede": owner_can_supersede, "answered_questions": sorted(answered_questions)}
+            if earlier := integration_plan.earlier_review_findings(cycles, obsolete_ids=obsolete_ids):
+                management["earlier_findings"] = earlier
+            if managed:
+                management.update(
+                    managed=True, reference_inventory=inventory,
+                    feature_summaries=[{"feature": f["id"], "summary": f["summary"]} for f in index["features"]],
+                    directive_progress=integration_plan.directive_progress(cycles), owner_adjustments=admitted_adjusts,
+                    passing_baselines=[fid for fid in all_features if any(
+                        row.get("result") == "pass" and fid in rec["merged"] for rec in cycles if (row := rec["features"].get(fid))
+                    )],
+                )
+                if integration_plan.is_bootstrap(cycles):
+                    management["bootstrap"] = True
+                    new_adjustments = []
         blocking = _open_blocking_questions_on_disk(project_dir)
         if slice_plan:
             # Only a requirement in an unambiguous mapped band can classify a question as unrelated.
@@ -3087,6 +2862,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             blocking = [qid for qid in blocking if reached_question(qid)]
         return {
             **history,
+            **management,
             "carried_findings": carried_findings,
             "excluded_findings": excluded_findings,
             "base_commit": base_commit,

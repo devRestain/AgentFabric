@@ -9,7 +9,7 @@ import pytest
 from temporalio import activity
 
 from productforge import acceptance, admission, build_activities, config, evaluation, spec_feature_nodes, specs, status, work_activities, worker
-from productforge import spec_v2_activities as activities
+from productforge import integrated_review, spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.work_workflow import WorkRunWorkflow
@@ -112,6 +112,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
     monkeypatch.setattr(worker, "observe_usage", usage)
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
     monkeypatch.setattr(activities, "repo_root", lambda: e.root)
+    monkeypatch.setattr(integrated_review, "repo_root", lambda: e.root)
     monkeypatch.setattr(spec_feature_nodes, "HcClient", fake_hc_cls)
     monkeypatch.setattr(spec_feature_nodes, "run_interactive_node", feature_pane)
     history = []
@@ -212,7 +213,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
             return {"summary": "검토했습니다.", "digest": kwargs["expected_digest"], "verdict": "pass", "findings": [],
                     "preservation": [{"obligation": 1, "status": "supported", "path": LOCATOR["path"], "line": 9, "note": "Save"}]}
 
-        monkeypatch.setattr(activities, "run_interactive_node", review)
+        monkeypatch.setattr(integrated_review, "run_interactive_node", review)
         result = await execute("spec_cycle", cycle=len(history) + 1, scope_ref=f"D-{number + 1}")
         assert result["decision"] == "converged"
         record = specs.parse_cycles(checkout / PROJECT)[-1]

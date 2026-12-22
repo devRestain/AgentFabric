@@ -12,9 +12,16 @@ and listed findings. Do not inspect the full index, other features,
 `background/`, or repository history. Keep exact REQ/AC/Verify markers, the
 assigned band and plain Korean. Use `needs_human` for blocking questions.
 
+When `ctx/task.json` is present, change only its assigned work and use the
+read-only `ctx/references/` files. Follow the direction's owner answer where it
+settles an open choice, then the rule, verified predecessor text, base text, and
+goal. Match references exactly (empty, omitted and null
+are distinct). Link to the owning spec instead of restating its rule.
+
 ## `find_fix` (one call; unscoped runs only)
 
-- Does not run in scoped (`focused` / `micro`) runs (no new issue hunt).
+- Does not run in scoped (`focused` / `micro`) or review-only runs. In a managed
+  task it runs only without a prior passing baseline and addresses only assigned work.
 - Check contradictions, behavior or error-flow gaps, ambiguity, shared-contract
   drift, and unverifiable or malformed AC/Verify. Check carried findings
   against current text first; do not reopen resolved items or settled ADRs.

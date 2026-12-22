@@ -139,7 +139,10 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("CYCLE", "cycle", f"{label} ended with continue")
     if under["stop_reason"] == "question":
         return result("CYCLE", "cycle", f"{label} stopped on questions that are no longer open")
-    return result("HALTED", "report_halt", f"{label} stopped: {under['stop_reason']}")
+    reason = under["stop_reason"]
+    if reason == "invalid_directions":
+        reason += " (integrated review did not produce valid directions; confirm any full-mode retry with the owner)"
+    return result("HALTED", "report_halt", f"{label} stopped: {reason}")
 
 
 def main(argv: list[str] | None = None) -> int:

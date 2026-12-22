@@ -19,10 +19,11 @@ from temporalio.exceptions import ApplicationError
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
-from productforge import admission, branch_locks, config, gate, spec_v2_activities, specs, work_activities as actions, work_records
+from productforge import admission, branch_locks, config, gate, spec_references, spec_v2_activities, specs, work_records
+from productforge import work_activities as actions
 from productforge.hc_client import make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
-from productforge.spec_feature_graph import IntegratedReviewActivityInput
+from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, IntegratedReviewActivityInput
 from productforge.spec_v2_activities import commit_v2_records_activity, commit_v2_spec_activity, render_status_activity
 from productforge.work import _Work
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
@@ -61,7 +62,9 @@ def _commit(checkout):
 
 
 @pytest.fixture
-def spec_project(example):
+def spec_project(example, monkeypatch):
+    # Admission consumes the I2 pinning seam; these fixtures need no AgentFabric main.
+    monkeypatch.setattr(spec_references, "pin_contract_references", lambda *_: None, raising=False)
     copy_core(example.root)
     checkout = example.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
     checkout.parent.mkdir(parents=True)
@@ -111,7 +114,7 @@ def test_specs_admission_resolves_local_project_and_canonical_workspec(spec_proj
     assert [row["criterion_id"] for row in spec["acceptance_criteria"]] == ids
     assert all(row["description"] != "not trusted as the description" for row in spec["acceptance_criteria"])
     assert spec["continuation_policy"]["max_segments"] == segments
-    assert spec["continuation_policy"]["max_repeated_gap_assessments"] == 1
+    assert spec["continuation_policy"]["max_repeated_gap_assessments"] == (3 if method == "spec_cycle" else 1)
     assert spec["input_references"][0]["source_revision"] == e.head
     assert res["project"] == PROJECT and res["specs_repo"] == str(e.specs)
     assert res["target"]["integration_worktree"] == str(e.spec_checkout)
@@ -119,8 +122,10 @@ def test_specs_admission_resolves_local_project_and_canonical_workspec(spec_proj
     assert res["definition"]["manager_executor_id"] == "productforge.spec-method.v1"
     assert res["definition"]["method"] == {"method_id": method, "method_version": 1}
     assert str(e.spec_checkout) not in json.dumps(spec)
+    assert "contract_references" not in res["method_inputs"]
     if method == "spec_cycle":
         assert res["method_inputs"]["outline_approval"] == "D-1"
+        assert res["definition"]["method_manager_role"] == "spec_manager"
 
 
 @pytest.mark.parametrize("case,match", [
@@ -276,6 +281,100 @@ def test_cycle_budget_uses_pinned_history_across_works_and_resets_only_on_first_
     assert partial["workspec"]["continuation_policy"]["max_segments"] == 2
 
 
+def _integration_record(e, n, **review):
+    record = cycle_record(n, decision="stop", stop_reason="no_progress", results={}, digest=gate.spec_digest(e.spec_checkout / PROJECT))
+    record["integrated"].update(verdict="fail", **review)
+    return record
+
+
+def _cycle_commit(e, record):
+    _put(e.spec_checkout, f"cycles/C-{record['cycle']}.md", specs.render_cycle_record(record, date="2026-12-12T12:00:00Z"))
+    e.head = _commit(e.spec_checkout)
+
+
+@pytest.mark.parametrize("prior_count,cap", [(1, 3), (2, 2), (3, 1)])
+def test_bootstrap_adds_one_unspent_segment_even_from_halted(spec_project, prior_count, cap):
+    e = spec_project
+    for n in range(1, prior_count + 1):
+        _cycle_commit(e, _integration_record(e, n))
+    draft = _draft(e, "spec_cycle", cycle=prior_count + 1)
+    assert admission.spec_criteria(draft, PROJECT, root=e.root)["continuation_policy"]["max_segments"] == cap
+    _, admitted = _admit(e, draft)
+    assert admitted["workspec"]["continuation_policy"]["max_segments"] == cap
+    assert "bootstrap" not in admitted["receipt"]["resolution"]["method_inputs"]
+    boot = _integration_record(e, prior_count + 1, directions=[], previous=[])
+    boot["inputs"]["bootstrap"] = True
+    boot["detail"].update(scope=[], skipped=True)
+    _cycle_commit(e, boot)
+    draft = _draft(e, "spec_cycle", cycle=prior_count + 2)
+    if prior_count == 3:
+        with pytest.raises(ValueError, match="budget exhausted"):
+            admission.spec_criteria(draft, PROJECT, root=e.root)
+    else:
+        assert admission.spec_criteria(draft, PROJECT, root=e.root)["continuation_policy"]["max_segments"] == cap - 1
+
+
+def test_scoped_failed_review_cannot_restore_free_bootstrap_after_protocol_use(spec_project):
+    e = spec_project
+    _cycle_commit(e, _integration_record(e, 1, directions=[]))
+    _cycle_commit(e, _integration_record(e, 2))  # scoped failure does not use the direction protocol
+    draft = _draft(e, "spec_cycle", cycle=3)
+    assert admission.spec_criteria(draft, PROJECT, root=e.root)["continuation_policy"]["max_segments"] == 1
+
+
+def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_project):
+    e = spec_project
+    path = "spec/features/f1.md"
+    finding = {"feature": "f1", "level": "detail", "severity": "medium", "requirement": "REQ-1", "text": "명확히 합니다."}
+    record = _integration_record(e, 1, findings=[finding], directions=[{
+        "id": "I-1-1", "resolves": [1], "rule": "기존 규칙을 명확히 합니다.", "check": "확인합니다.", "references": [],
+        "authority": {"kind": "feature", "path": path, "heading": "REQ-1: Demo"},
+        "changes": [{"feature": "f1", "path": path, "requirement": "REQ-1", "action": "표현을 고칩니다."}],
+        "needs_owner": False, "question": "",
+    }], previous=[])
+    _cycle_commit(e, record)
+    for data in ({"features": []}, {"features": ["f1"]}, {"mode": "scoped", "features": ["f1"]},
+                 {"mode": "scoped", "scope": _scope(e, mode="focused")}, {"mode": "micro", "scope": _scope(e)}):
+        with pytest.raises(ValueError, match="Open integration directions require mode: full without features"):
+            _admit(e, _draft(e, "spec_cycle", cycle=2, **data))
+    _, accepted = _admit(e, _draft(e, "spec_cycle", cycle=2))
+    assert accepted["workspec"]["continuation_policy"]["max_segments"] == 2
+
+
+def test_cycle_contract_references_are_pinned_only_for_unfiltered_full(spec_project, monkeypatch):
+    e = spec_project
+    calls = []
+    pin = {"commit": "a" * 40, "items": [{"id": "example", "path": "Core/docs/OPERATION_RULES.md"}]}
+
+    def references(repository, project):
+        calls.append((repository, project))
+        return pin
+
+    monkeypatch.setattr(spec_references, "pin_contract_references", references)
+    for draft in (_draft(e), _draft(e, "spec_cycle", mode="micro", scope=_scope(e)),
+                  _draft(e, "spec_cycle", features=["f1"])):
+        _, admitted = _admit(e, draft)
+        assert "contract_references" not in admitted["receipt"]["resolution"]["method_inputs"]
+    assert not calls
+    _, admitted = _admit(e, _draft(e, "spec_cycle"))
+    assert calls == [(e.root, PROJECT)]
+    assert admitted["receipt"]["resolution"]["method_inputs"]["contract_references"] == pin
+    pin["items"] = []
+    _, admitted = _admit(e, _draft(e, "spec_cycle"))
+    assert "contract_references" not in admitted["receipt"]["resolution"]["method_inputs"]
+
+
+def test_contract_reference_pin_refusal_does_not_publish_a_work(spec_project, monkeypatch):
+    def refuse(*_):
+        raise ValueError("contract reference has no pinned blob")
+
+    e = spec_project
+    monkeypatch.setattr(spec_references, "pin_contract_references", refuse)
+    with pytest.raises(ValueError, match="contract reference has no pinned blob"):
+        _admit(e, _draft(e, "spec_cycle"))
+    assert_no_work(e)
+
+
 @pytest.mark.asyncio
 async def test_spec_admission_still_rechecks_full_definition(spec_project):
     e = spec_project
@@ -292,7 +391,7 @@ def test_fixed_composite_graph_validates_against_live_core(spec_project):
     resolution = admitted["receipt"]["resolution"]
     spec, definition = admitted["workspec"], resolution["definition"]
     assert resolution["role_bindings"]["roles"].keys() == {
-        "spec_draft_full", "spec_feature_fixer", "spec_issue_review", "spec_macro_review",
+        "spec_draft_full", "spec_feature_fixer", "spec_issue_review", "spec_macro_review", "spec_manager",
     }
     contract = work_records.load_core(e.root)
     pins = work_records.live_pins(contract)
@@ -502,6 +601,8 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     # The shared test namespace needs distinct child IDs across both cases.
     work_id, admitted = _admit(e, _draft(e, "spec_cycle"), work_id=f"pf.{PROJECT}.b{2 + needs_continuation}")
     definition = admitted["receipt"]["resolution"]["definition"]
+    cycle_bindings = {role: refs for role, refs in definition["role_bindings"].items()
+                      if role != definition["method_manager_role"]}
     (e.root / "Operations/ProductForge/config/role-bindings.json").unlink()
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
     monkeypatch.setattr(spec_v2_activities, "repo_root", lambda: e.root)
@@ -520,15 +621,21 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     async def review(params: IntegratedReviewActivityInput) -> dict:
         evaluator_calls.append(params)
         assert params.executor_ref == definition["executor_refs"][definition["evaluator_executor_id"]]
-        assert params.role_bindings == definition["role_bindings"]
+        assert params.role_bindings == cycle_bindings
         assert params.digest == gate.spec_digest(e.spec_checkout / PROJECT)
         assert params.commit == git(e.spec_checkout, "rev-parse", "HEAD")
-        findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "medium",
+        findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "low",
                       "text": "검증 기준을 보완합니다."}] if needs_continuation and params.cycle == 1 else [])
         return {"digest": params.digest, "verdict": "fail" if findings else "pass", "pins": params.pins,
-                "findings": findings, "summary": "검토 완료"}
+                "findings": findings, "summary": "검토 완료", "directions": [], "previous": []}
 
-    registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, child.run,
+    @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)
+    async def compose(params: ComposeSpecCycleInput) -> dict:
+        assert params.cycle == 2 and list(params.rework["own_items"]) == ["f1"]
+        return {"plan": {"assignments": [{"feature": "f1", "goal": "검증 기준 보완", "directions": [], "adjustments": []}],
+                         "deferred": [], "summary": "기능 기준을 보완합니다."}, "errors": []}
+
+    registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, compose, child.run,
                   actions.load_work_admission, actions.work_integration_head, actions.work_branch_lock,
                   actions.write_work_state, actions.write_work_usage]
     request = _Work(work_id, 1)
@@ -540,7 +647,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         assert result["outcome"] == "complete" and result["segments"] == (2 if needs_continuation else 1)
         await request.collect(temporal_env.client)
     assert len(evaluator_calls) == result["segments"]
-    assert child.inputs and all(params.role_bindings == definition["role_bindings"] for params in child.inputs)
+    assert child.inputs and all(params.role_bindings == cycle_bindings for params in child.inputs)
     assessment = json.loads((request.directory.parent / result["assessment_ref"]).read_text())
     assert {row["outcome"] for row in assessment["criterion_outcomes"]} == {"satisfied"}
     assert {row["criterion_id"] for row in assessment["criterion_outcomes"]} == set(_CYCLE_IDS)

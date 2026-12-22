@@ -85,6 +85,35 @@ def _slice_contract(e):
     return git(e.specs, "rev-parse", "HEAD")
 
 
+def test_slice_opt_in_ignores_open_directions_in_admission_and_status(spec_project):
+    e = spec_project
+    tip = _target(e)
+    git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
+    _write_opted(e.spec_checkout)
+    _direction_plan(e.spec_checkout, 3, _plan(tip, first=True), state="applied")
+    _direction_plan(e.spec_checkout, 4, _plan(tip))
+    _direction(e.spec_checkout, 5, "outline_approve", "confirmed")
+    record = cycle_record(1, approval="D-5", digest="sha256:" + "a" * 64)
+    record["integrated"] = {"verdict": "fail", "digest": "sha256:" + "a" * 64,
+        "findings": [{"severity": "high", "requirement": "REQ-1", "text": "충돌", "level": "detail", "feature": "search"}],
+        "directions": [{"id": "I-1-1", "resolves": [1], "rule": "이전 규칙", "authority": {"kind": "feature", "path": REQS, "heading": ""},
+                        "references": [], "changes": [{"feature": "search", "path": REQS, "requirement": "REQ-1", "action": "수정"}],
+                        "check": "확인", "needs_owner": False, "question": ""}],
+        "previous": []}
+    _put(e.spec_checkout, "cycles/C-1.md", specs.render_cycle_record(record, date="2026-12-01T00:00:00Z"))
+    e.head = _commit(e.spec_checkout)
+    limits = dict(graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
+    inputs, features, _ = spec_admission.validate_project_inputs(
+        {"mode": "scoped", "cycle": 2, "scope_ref": "D-4"}, "spec_cycle", e.specs, PROJECT, e.head, **limits,
+    )
+    assert inputs["scope_ref"] == "D-4" and features == ["search"]
+    with pytest.raises(ValueError, match="opted-in layered map and scope_ref"):
+        spec_admission.validate_project_inputs({"mode": "full", "cycle": 2}, "spec_cycle", e.specs, PROJECT, e.head, **limits)
+    rendered = status.render(e.spec_checkout / PROJECT, source_commit=e.head, observed_at="2026-12-22T00:00:00Z")
+    assert "I-1-1" not in rendered and "통합 방향과 배분" not in rendered
+    assert specs.parse_cycles(e.spec_checkout / PROJECT)[0]["integrated"]["directions"][0]["id"] == "I-1-1"
+
+
 class SliceGh:
     def __init__(self, tip, approve=None, *, specs_main=None):
         self.tip = tip

@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from productforge import modes
+from productforge import modes, specs
 from productforge.gate import spec_digest
-from test_specs import direction, make_project, question, write, write_cycle
+from test_specs import STAMP, cycle_record, direction, make_project, question, write, write_cycle
 from test_specs_layered import make_layered
 
 
@@ -158,6 +158,15 @@ def test_halted_until_adjusted(project, reason, pr):
     assert_mode(project, "HALTED", "report_halt", pr)
     direction(project, 3, "adjust")
     assert assert_mode(project, "CYCLE", "cycle", pr)["queued_adjustments"] == ["D-3"]
+
+
+def test_halted_invalid_integration_directions_explain_owner_confirmed_retry(project):
+    approved(project)
+    record = cycle_record(1, decision="stop", stop_reason="invalid_directions", digest=spec_digest(project))
+    record["integrated"].update(verdict="fail", directions=[], previous=[])
+    write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
+    mode = assert_mode(project, "HALTED", "report_halt")
+    assert "valid directions" in mode["reasons"][0] and "owner" in mode["reasons"][0]
 
 
 def test_new_approval_leaves_halt_and_convergence(project):

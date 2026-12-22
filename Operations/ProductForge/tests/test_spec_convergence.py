@@ -1,0 +1,577 @@
+"""Run #94 through production admission, Worker registration and Git with scripted provider panes."""
+import json
+import os
+from pathlib import Path
+import shutil
+import zlib
+
+import pytest
+from temporalio import activity
+
+from productforge import admission, config, integrated_review, integration_plan, modes, spec_manager, spec_scope, specs, worker
+from productforge import spec_feature_nodes, spec_v2_activities
+from productforge.hc_client import run_interactive_node
+from productforge.models import NotifyInput, WorkRunInput
+from productforge.notice_templates import render
+from productforge.spec_references import CONFIG_PATH
+from productforge.work_workflow import WorkRunWorkflow
+from test_admission import example, git  # noqa: F401 (pytest fixture)
+from test_integrated_review import EXPERIENCE, FEATURES, FIXTURES, RELEASE
+from test_spec_v2_workflows import commit, direction, project, put, temporal_env  # noqa: F401 (pytest fixture)
+from test_work_records import copy_core
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+C6_HEAD = "eab3f5952933fa2d577148889a398d7f8cbe2580"
+RULE = "`all_operations`에서 `affected_operations`는 생략하거나 `[]`로 둡니다."
+PR = {"state": "open", "draft": True, "approved": False}
+SUMMARY = "현재 스냅샷을 확인했습니다."
+
+
+def row(n, feature, path, *, authority=None, also=None, question="", references=()):
+    changes = [{"feature": fid, "path": file, "requirement": req, "action": "기준과 일치시킵니다."}
+               for fid, file, req in [*([] if also is None else [also]), (feature, path, "REQ-61" if feature == "release-review" else "none")]]
+    return {"resolves": [n], "rule": RULE, "authority": {"kind": "feature", "path": authority or path, "heading": ""},
+            "references": list(references), "changes": changes, "check": "두 기능의 인계 필드가 일치합니다.",
+            "needs_owner": bool(question), "question": question}
+
+
+def allocation(*assignments, deferred=()):
+    return {"assignments": [{"feature": feature, "goal": "인계 값을 일치시킵니다.", "directions": ids, "adjustments": []}
+                            for feature, ids in assignments],
+            "deferred": [{"item": item, "reason": "다음 검토 때 처리합니다."} for item in deferred],
+            "summary": "연결된 작업부터 배분했습니다."}
+
+
+def finding(feature, text="인계 규칙이 어긋납니다.", severity="medium"):
+    return {"feature": feature, "requirement": "none", "level": "detail", "severity": severity, "text": text}
+
+
+def judged(did, status):
+    return {"id": did, "status": status, "note": "통합 상태를 대조했습니다."}
+
+
+class Run:
+    def __init__(self, example, monkeypatch, fake_hc_cls, temporal_env, scenario, *, c6=False):
+        self.env = temporal_env
+        self.queue = f"spec-convergence-{scenario}"
+        self.root = root = example.root
+        self.project = name = "lemnosisland" if c6 else "demo"
+        self.calls, self.notices, self.manager_inputs, self.feature_tasks, self.panes = [], [], [], [], []
+        self.reviews, self.allocations, self.feature = {}, {}, lambda *_: None
+        self.review_prompts = {}
+        self.approval = "D-9" if c6 else "D-2"
+        copy_core(root)
+        git(root, "init", "-b", "main")
+        git(root, "config", "user.name", "Fixture")
+        git(root, "config", "user.email", "test@example.invalid")
+        git(root, "config", "commit.gpgsign", "false")
+        if c6:
+            source = config.repo_root()
+            entries = json.loads((root / CONFIG_PATH).read_bytes())[name]
+            for path in {item["path"] for item in entries}:
+                dest = root / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / path, dest)
+            commit(root, CONFIG_PATH, *(sorted({item["path"] for item in entries})))
+        else:
+            (root / CONFIG_PATH).unlink()
+            git(root, "commit", "--allow-empty", "-m", "AgentFabric pin")
+        checkout = root / "Tmp/worktrees/Vaults/Specs" / name
+        self.checkout, self.directory = checkout, checkout / name
+        checkout.parent.mkdir(parents=True)
+        if c6 and (source_repo := os.getenv("PF_TEST_C6_SPECS_REPO")):
+            # An optional exact-tree run; all effects still go to the independent clone.
+            shutil.rmtree(example.specs)
+            git(root, "clone", "--no-local", "--branch", name, source_repo, str(example.specs))
+            git(example.specs, "checkout", "--detach", C6_HEAD)
+            git(example.specs, "branch", "-f", name, C6_HEAD)
+            git(example.specs, "worktree", "add", str(checkout), name)
+            git(checkout, "config", "user.name", "Fixture")
+            git(checkout, "config", "user.email", "test@example.invalid")
+            git(checkout, "config", "commit.gpgsign", "false")
+            assert (self.directory / "cycles/C-6.md").read_bytes() == (FIXTURES / "C-6.md").read_bytes()
+        else:
+            # Default suite projects the spec tree and remaps historical snapshot pins.
+            mini = project(root, FEATURES if c6 else ["alpha", "bravo", "charlie"], layered=True, approval=self.approval)
+            git(example.specs, "worktree", "add", "-b", name, str(checkout), example.main)
+            shutil.copytree(mini / "demo", self.directory)
+            if c6:
+                for path, text, feature in (
+                    (EXPERIENCE, "# 등급 분류\n\n`affected_operations`는 비워 둘 수 있습니다.\n", "experience-synthesis"),
+                    (RELEASE, "# 배포 형식\n\n`affected_operations`는 `null`이어야 합니다.\n", "release-review"),
+                ):
+                    put(self.directory, path, text)
+                    index = self.directory / f"spec/features/{feature}/index.md"
+                    index.write_text(index.read_text() + f"\n[세부](details/{Path(path).name})\n")
+            projected = commit(checkout, name)
+            if c6:
+                for n in (1, 5, 6):
+                    filename = f"C-{n}.md"
+                    record = specs.parse_cycle_text((FIXTURES / filename).read_text())
+                    record["final_commit"] = projected
+                    put(self.directory, f"cycles/{filename}", specs.render_cycle_record(record, date=record["date"]))
+                commit(checkout, f"{name}/cycles")
+        self.base = git(checkout, "rev-parse", "HEAD")
+
+        for module in (config, integrated_review, spec_v2_activities):
+            monkeypatch.setattr(module, "repo_root", lambda: root)
+        monkeypatch.setattr(spec_feature_nodes, "HcClient", fake_hc_cls)
+
+        async def run_provider(role, node, prompt, result_path, **kwargs):
+            number = kwargs["round_num"]
+            cwd = kwargs["cwd"]
+            wf = kwargs["workflow_id"]
+            if node == "spec_cycle_plan":
+                data = json.loads(prompt.split("Input data JSON:\n")[1])
+                self.manager_inputs.append(data)
+                reply = lambda: self.allocations[number](data)
+                key = (node, number)
+            elif node == "integrated_review":
+                self.review_prompts[number] = prompt
+                if c6:
+                    staged = config.run_dir(wf, root) / f"integrated-review-{number}/contracts/core-git-mailbox.json"
+                    assert staged.is_file() and not staged.stat().st_mode & 0o222
+                    assert "core-git-mailbox" in prompt
+                reply = lambda: dict(self.reviews[number](), digest=kwargs["expected_digest"], summary=SUMMARY)
+                key = (node, number)
+            else:
+                fid = json.loads((cwd / "ctx/feature.json").read_text())["id"]
+                task_path = cwd / "ctx/task.json"
+                task = json.loads(task_path.read_text()) if task_path.exists() else {}
+                self.feature_tasks.append((wf, fid, node, task))
+                reply = lambda: self.feature(wf, fid, node, cwd, task) or self.feature_reply(node)
+                key = (node, fid, wf)
+
+            def sent(_hc, _pane, _message):
+                self.calls.append(key)
+                result_path.write_text(json.dumps(reply(), ensure_ascii=False), encoding="utf-8")
+
+            hc = fake_hc_cls(boot_status={"app": "fake", "state": "idle"}, on_send=sent)
+            self.panes.append((key, hc))
+            kwargs.pop("hc", None)
+            return await run_interactive_node(role, node, prompt, result_path, hc=hc, trust_settle_delay=0, **kwargs)
+
+        monkeypatch.setattr(spec_manager, "run_interactive_node", run_provider)
+        monkeypatch.setattr(integrated_review, "run_interactive_node", run_provider)
+        monkeypatch.setattr(spec_feature_nodes, "run_interactive_node", run_provider)
+
+        @activity.defn(name="notify")
+        async def notify(params: NotifyInput) -> dict:
+            self.notices.append((params, render(params)))
+            return {"outcome": "delivered"}
+
+        @activity.defn(name="observe_usage")
+        async def usage(refs: dict) -> dict:
+            return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
+
+        monkeypatch.setattr(worker, "notify_activity", notify)
+        monkeypatch.setattr(worker, "observe_usage", usage)
+
+    @staticmethod
+    def feature_reply(node):
+        common = {"summary": SUMMARY, "needs_human": False, "questions": []}
+        return {**common, **{"detail": {"outline_proposals": [], "adjustments": []},
+                             "feature_review": {"verdict": "pass", "findings": []},
+                             "find_fix": {"issues": []}, "fix": {"addressed": []}}[node]}
+
+    def cycles(self):
+        return specs.parse_cycles(self.directory)
+
+    async def execute(self, cycle, **constraints):
+        draft = {"objective": "Complete the approved specification.", "target_kind": "team", "target_name": "spec",
+                 "method_contract_ref": {"owner_operation_id": "productforge", "method_id": "spec_cycle", "method_version": 1},
+                 "input_references": [{"kind": "specs", "ref": "Specs@" + git(self.checkout, "rev-parse", "HEAD")}],
+                 "constraints": json.dumps({"mode": "full", "cycle": cycle, **constraints})}
+        fields = admission.spec_criteria(draft, self.project, root=self.root)
+        serial = zlib.crc32(self.queue.encode()) + cycle
+        receipt = admission.admit({**draft, **fields}, self.project, root=self.root, work_id=f"pf.{self.project}.b{serial}")
+        params = WorkRunInput(receipt["work_id"], receipt["revision"])
+        async with worker.create_worker(self.env.client, task_queue=self.queue):
+            result = await self.env.client.execute_workflow(WorkRunWorkflow.run, params, id=receipt["work_id"], task_queue=self.queue)
+        assert result["outcome"] != "failed", result
+        assert not git(self.checkout, "status", "--porcelain")
+        return result
+
+
+def review(findings=(), directions=(), previous=()):
+    return {"verdict": "fail" if findings else "pass", "findings": list(findings),
+            "directions": list(directions), "previous": list(previous)}
+
+
+async def test_c6_bootstrap_and_verified_handoff(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "c6-handoff", c6=True)
+    c6 = run.cycles()[-1]
+    issue = c6["integrated"]["findings"][0]
+    assert issue["requirement"] == "REQ-61" and "affected_operations" in issue["text"]
+    before_budget = spec_scope.cycle_budget_history(run.cycles(), outline_approval="D-9", adjustments=[])
+    packet = row(1, "release-review", RELEASE, authority=EXPERIENCE, also=("experience-synthesis", EXPERIENCE, "none"),
+                 references=[{"path": "core-git-mailbox", "heading": ""}, {"path": "brief.md", "heading": ""}])
+    run.reviews[7] = lambda: review([issue], [packet])
+
+    def allocate(data):
+        assert data["remaining_segments"] == 2 and list(data["rework"]["directions"]) == ["I-7-1"]
+        take = ["experience-synthesis", "release-review"]
+        return allocation(*[(fid, ["I-7-1"]) for fid in take],
+                          *[(fid, []) for fid in data["rework"]["own_items"] if fid not in take])
+
+    run.allocations[8] = allocate
+
+    def feature(_wf, fid, node, cwd, task):
+        if not task.get("goal") or fid not in ("experience-synthesis", "release-review"):
+            return
+        if fid == "experience-synthesis" and node == "detail":
+            target = cwd / "work/details" / Path(EXPERIENCE).name
+            target.write_text(target.read_text() + f"\n{RULE}\n")
+        if fid == "release-review":
+            pinned = cwd / "ctx/references" / EXPERIENCE
+            assert pinned.read_text().endswith(RULE + "\n") and not pinned.stat().st_mode & 0o222
+            assert (cwd / "ctx/references/contracts/core-git-mailbox.json").is_file()
+            assert (cwd / "ctx/references/brief.md").is_file()
+            if node == "detail":
+                target = cwd / "work/details" / Path(RELEASE).name
+                text = target.read_text()
+                text = text.replace("`affected_operations`는 `null`이어야 합니다.", "")
+                text = text.replace("`all_operations`는 `target_operation`과 `affected_operations`를 생략하거나 `null`로 두어야 한다",
+                                    "`all_operations`는 `target_operation`을 생략하거나 `null`로 두며, `affected_operations`는 생략하거나 `[]`로 둔다")
+                text = text.replace("`target_operation`과 `affected_operations`는 생략 또는 `null`만 허용하고",
+                                    "`target_operation`은 생략 또는 `null`, `affected_operations`는 생략 또는 `[]`를 허용하고")
+                text = text.replace("Operation 식별자나 배열이 함께 들어 있으면", "Operation 식별자나 비어 있지 않은 배열이 함께 들어 있으면")
+                target.write_text(text + f"\n{pinned.read_text().splitlines()[-1]}\n")
+                reqs = cwd / "work/requirements.md"
+                reqs.write_text(reqs.read_text().replace("전체 대상 Tier 2(`tier-2`, `all_operations`) 마크다운",
+                                                        "전체 대상 Tier 2(`tier-2`, `all_operations`, `affected_operations` 생략과 `[]` 각각) 마크다운"))
+
+    def integrated_pass():
+        assert (run.directory / EXPERIENCE).read_text().endswith(RULE + "\n")
+        consumer = (run.directory / RELEASE).read_text()
+        assert consumer.endswith(RULE + "\n") and "`affected_operations`는 `null`이어야 합니다." not in consumer
+        assert "`target_operation`과 `affected_operations`는 생략 또는 `null`만 허용" not in consumer
+        return review(previous=[judged("I-7-1", "resolved")])
+
+    run.feature, run.reviews[8] = feature, integrated_pass
+    result = await run.execute(7)
+    assert result["outcome"] == "complete" and result["segments"] == 2
+    records = run.cycles()
+    bootstrap, final = records[-2:]
+    assert bootstrap["cycle"] == 7 and bootstrap["inputs"]["bootstrap"] and bootstrap["inputs"]["adjustments"] == []
+    assert bootstrap["base_commit"] == bootstrap["final_commit"] == run.base and bootstrap["detail"]["skipped"]
+    assert bootstrap["integrated"]["directions"][0]["id"] == "I-7-1"
+    assert len(c6["integrated"]["findings"]) == 6
+    assert all(json.dumps(f["text"], ensure_ascii=False) in run.review_prompts[7] for f in c6["integrated"]["findings"])
+    assert spec_scope.cycle_budget_history(records[:-1], outline_approval="D-9", adjustments=[]) == before_budget == (1, [])
+    if os.getenv("PF_TEST_C6_SPECS_REPO"):
+        assert len(bootstrap["features"]) == 3
+    assert all(row["reviews"] == 1 for row in bootstrap["features"].values())
+    assert all(node == "feature_review" for _, _, node, task in run.feature_tasks if task.get("review_only"))
+    order = final["inputs"]["plan"]["order"]
+    assert order.index("experience-synthesis") < order.index("release-review")
+    producer = final["features"]["experience-synthesis"]["verified_commit"]
+    refs = final["features"]["release-review"]["references"]
+    assert {"commit": producer, "path": EXPERIENCE, "blob": git(run.checkout, "rev-parse", f"{producer}:{run.project}/{EXPERIENCE}")} in refs
+    assert final["decision"] == "converged" and final["integrated"]["verdict"] == "pass" and final["gate"]["ready"]
+    assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "READY"
+
+
+@pytest.mark.parametrize("scenario", ["defer", "deferred-resolved", "prerequisite", "no-progress", "budget",
+                                      "question", "question-mapped", "bad-manager", "bad-directions"])
+async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, temporal_env, scenario):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, scenario)
+    alpha, bravo, charlie = [f"spec/features/{fid}/requirements.md" for fid in ("alpha", "bravo", "charlie")]
+    first = row(1, "bravo", bravo, authority=alpha, also=("alpha", alpha, "none"))
+    second = row(2, "charlie", charlie)
+    own = finding("charlie", "독립 검증 항목을 보존합니다.", "low")
+    blocked_own = finding("bravo", "선행 작업과 별도로 검증을 보완합니다.", "low")
+    featureless = finding("", "공통 설명의 일관성을 재확인합니다.", "low")
+    optional_path = "spec/features/alpha/details/optional.md"
+    optional_link = "\n[참조](details/optional.md)\n"
+    first_findings = [finding("bravo")]
+    directions = [first]
+    if scenario in {"defer", "deferred-resolved"}:
+        first_findings.append(finding("bravo", "BRAVO-CHARLIE 충돌: charlie 값과 맞추세요."))
+        if scenario == "defer":
+            second = row(2, "bravo", bravo, authority=charlie, also=("charlie", charlie, "none"))
+            first_findings.extend([own, featureless])
+            put(run.directory, optional_path, "# 참고\n")
+            index = run.directory / "spec/features/alpha/index.md"
+            index.write_text(index.read_text() + optional_link)
+            commit(run.checkout, "demo/spec")
+            first["references"] = [{"path": optional_path, "heading": ""}]
+        directions.append(second)
+    if scenario == "prerequisite":
+        first_findings.append(blocked_own)
+    if scenario.startswith("question"):
+        if scenario == "question-mapped":
+            first["changes"][-1]["requirement"] = "REQ-200"
+        directions = [{**first, "rule": "값의 형식은 소유자 결정이 필요합니다.",
+                       "needs_owner": True, "question": "어느 값을 사용할까요?"}]
+    if scenario == "bad-directions":
+        directions = []  # leaves one uncovered medium finding in both provider turns
+    run.reviews[1] = lambda: review(first_findings, directions)
+
+    def plan2(data):
+        assert data["rework"]["directions"]["I-1-1"]["status"] == "unresolved"
+        if scenario == "bad-manager":
+            return allocation()  # fails coverage in both turns
+        if scenario == "budget":
+            return allocation(deferred=["I-1-1"])
+        if scenario == "defer":
+            assert "bravo" not in data["rework"]["own_items"] and own in data["rework"]["own_items"]["charlie"]
+        deferrals = {"defer": ["I-1-2", "charlie"], "deferred-resolved": ["I-1-2"]}.get(scenario, [])
+        return allocation(("bravo", ["I-1-1"]), ("alpha", ["I-1-1"]), deferred=deferrals)
+
+    def plan3(data):
+        if scenario == "budget":
+            assert not data["rework"]["own_items"]
+            return allocation(deferred=["I-1-1"])
+        if scenario == "defer":
+            assert set(data["rework"]["directions"]) == {"I-1-2"}
+            assert own in data["rework"]["own_items"]["charlie"]
+            return allocation(("bravo", ["I-1-2"]), ("charlie", ["I-1-2"]))
+        assert scenario == "prerequisite"
+        assert data["rework"]["directions"]["I-1-1"]["status"] == "partial"
+        assert data["rework"]["own_items"]["bravo"] == [blocked_own]
+        return allocation(("alpha", ["I-1-1"]), ("bravo", ["I-1-1"]))
+
+    run.allocations.update({2: plan2, 3: plan3})
+    status2 = {"prerequisite": "partial", "no-progress": "unresolved", "budget": "unresolved"}.get(scenario, "resolved")
+    previous2 = [judged("I-1-1", status2)]
+    if scenario in {"defer", "deferred-resolved"}:
+        previous2.append(judged("I-1-2", "unresolved" if scenario == "defer" else "resolved"))
+    run.reviews[2] = lambda: review(previous=previous2)
+    run.reviews[3] = lambda: review(previous=[judged("I-1-2" if scenario == "defer" else "I-1-1",
+                                                    "unresolved" if scenario == "budget" else "resolved")])
+
+    if scenario == "defer":
+        def remove_optional(wf, fid, node, cwd, task):
+            if ".s2." not in wf or not task.get("goal"):
+                return
+            if fid == "alpha" and node == "detail":
+                (cwd / "work/details/optional.md").unlink()
+                index = cwd / "work/index.md"
+                index.write_text(index.read_text().replace(optional_link, ""))
+            if fid == "bravo":
+                assert [d["id"] for d in task["directions"]] == ["I-1-1"]
+                assert not task["own_items"] and not task["directions"][0]["references"]
+                assert not (cwd / "ctx/references" / optional_path).exists()
+        run.feature = remove_optional
+
+    if scenario == "prerequisite":
+        def feature(wf, fid, node, _cwd, _task):
+            if ".s2." in wf and fid == "alpha" and node == "feature_review":
+                return dict(run.feature_reply(node), verdict="fail", findings=[{"severity": "medium", "requirement": "none",
+                                                                                "text": "선행 검증이 실패했습니다."}])
+        run.feature = feature
+
+    result = await run.execute(1, review_budget=1)
+    rows = run.cycles()
+    terminal_mode = modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"]
+    if scenario in {"defer", "deferred-resolved", "prerequisite"}:
+        assert result["outcome"] == "complete" and terminal_mode == "READY"
+        assert len(rows) == (2 if scenario == "deferred-resolved" else 3)
+        if scenario == "defer":
+            plan = rows[1]["inputs"]["plan"]
+            assert plan["deferred"][0]["item"] == "I-1-2" and own in plan["deferred"][1]["findings"]
+            assert json.dumps(featureless["text"], ensure_ascii=False) in run.review_prompts[2]
+            assert json.dumps(first_findings[1]["text"], ensure_ascii=False) not in run.review_prompts[2]
+        if scenario == "prerequisite":
+            child = rows[1]["features"]["bravo"]
+            assert child["result"] == "prerequisite_failed" and child["findings"] == [blocked_own]
+            assert not any(fid == "bravo" and ".s2." in wf for wf, fid, _, _ in run.feature_tasks)
+    else:
+        assert result["outcome"] == "return_to_director" and result["segments"] == len(rows)
+        if scenario == "bad-manager":
+            assert len(rows) == 1 and rows[-1]["decision"] == "continue" and terminal_mode == "CYCLE"
+            assert run.calls.count(("spec_cycle_plan", 2)) == 2
+            assert sum(e.node == "compose" and e.status == "error" and "I-1-1" in text for e, text in run.notices) == 1
+            assert not any(".s2." in wf for wf, *_ in run.feature_tasks)
+        elif scenario.startswith("question"):
+            assert terminal_mode == "INTERVIEW" and rows[-1]["stop_reason"] == "question"
+            qid = rows[-1]["integrated"]["directions"][0]["question_id"]
+            [q] = specs.parse_questions(run.directory)
+            assert q["id"] == qid and q["blocking"] and q["text"] == directions[0]["question"]
+            assert q["requirement"] == ("REQ-200" if scenario == "question-mapped" else "none")
+            answer = "OWNER-ANSWER-XYZ"
+            path = run.directory / f"questions/{qid}.md"
+            path.write_text(path.read_text().replace("status: open", "status: answered").replace("answer: null", f"answer: {answer}"))
+            put(run.directory, "decisions/ADR-1.md", f"---\nstatus: accepted\ncontext: 인계\ndecision: {answer}\n"
+                f"consequences: 적용\nsource_question: questions/{qid}.md\n---\n# ADR-1: 인계\n")
+            commit(run.checkout, "demo/questions", "demo/decisions")
+            assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "CYCLE"
+            packet = {"question_id": qid, "question": q["text"], "answer": answer, "adr": "ADR-1", "decision": answer}
+
+            def allocate_answer(data):
+                assert data["rework"]["directions"]["I-1-1"]["answer"] == packet
+                assert not data["rework"]["own_items"]
+                return allocation(("alpha", ["I-1-1"]), ("bravo", ["I-1-1"]))
+
+            seen = set()
+
+            def apply_answer(_wf, fid, node, cwd, task):
+                if not task.get("goal"):
+                    return
+                assert task["directions"][0]["answer"] == packet
+                seen.add((fid, node))
+                reqs = cwd / "work/requirements.md"
+                if node == "detail":
+                    reqs.write_text(reqs.read_text() + f"\n{task['directions'][0]['answer']['answer']}\n")
+                if node == "feature_review":
+                    assert answer in reqs.read_text()
+                    if fid == "alpha" and cwd.name.endswith("_r1"):
+                        return dict(run.feature_reply(node), verdict="fail", findings=[{
+                            "severity": "medium", "requirement": "none", "text": "후속 수정을 검증합니다."}])
+
+            def review_answer():
+                assert f'"answer": "{answer}"' in run.review_prompts[2]
+                assert all(answer in (run.directory / path).read_text() for path in (alpha, bravo))
+                return review(previous=[judged("I-1-1", "resolved")])
+
+            run.allocations[2], run.feature, run.reviews[2] = allocate_answer, apply_answer, review_answer
+            result = await run.execute(2, review_budget=2)
+            assert result["outcome"] == "complete" and run.cycles()[-1]["decision"] == "converged"
+            assert {("alpha", "detail"), ("bravo", "detail"), ("alpha", "feature_review"), ("bravo", "feature_review"),
+                    ("alpha", "fix")} <= seen
+        else:
+            assert terminal_mode == "HALTED" and rows[-1]["stop_reason"] == {
+                "no-progress": "no_progress", "budget": "cycle_budget", "bad-directions": "invalid_directions"}[scenario]
+            if scenario == "budget":
+                assert len(rows) == 3 and run.manager_inputs[-1]["remaining_segments"] == 1
+            if scenario == "bad-directions":
+                assert run.calls.count(("integrated_review", 1)) == 2
+                assert rows[-1]["integrated"]["directions"] == [] and rows[-1]["integrated"]["findings"] == first_findings
+
+
+@pytest.mark.parametrize("kind", ["question", "invalid", "rework"])
+async def test_feature_filtered_cycle_records_direction_protocol(example, monkeypatch, fake_hc_cls, temporal_env, kind):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"filtered-{kind}")
+    path = "spec/features/bravo/requirements.md"
+    packet = row(1, "bravo", path, question="어느 값을 사용할까요?" if kind == "question" else "")
+    issue = finding("bravo")
+    run.reviews[1] = lambda: review([issue], [] if kind == "invalid" else [packet])
+    result = await run.execute(1, features=["alpha"], review_budget=1)
+    [record] = run.cycles()
+    assert result["outcome"] == "return_to_director" and record["decision"] == "stop"
+    assert record["stop_reason"] == {"question": "question", "invalid": "invalid_directions", "rework": "no_progress"}[kind]
+    assert not integration_plan.is_bootstrap([record]) and not run.manager_inputs
+    assert record["integrated"]["findings"] == [issue]
+    if kind == "invalid":
+        assert record["integrated"]["directions"] == [] and run.calls.count(("integrated_review", 1)) == 2
+    else:
+        [direction] = record["integrated"]["directions"]
+        assert direction["id"] == "I-1-1" and record["integrated"]["previous"] == []
+        if kind == "question":
+            assert direction["question_id"] == "Q-1" and modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "INTERVIEW"
+
+
+async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "obsolete-path")
+    path = "spec/features/bravo/details/extra.md"
+    index = run.directory / "spec/features/bravo/index.md"
+    before = index.read_text()
+    put(run.directory, path, "# 추가\n\n값을 다시 정합니다.\n")
+    index.write_text(before + "\n[추가](details/extra.md)\n")
+    commit(run.checkout, "demo/spec")
+    authority = "spec/features/alpha/requirements.md"
+    issue = finding("bravo", "bravo와 alpha의 인계 규칙이 여전히 어긋납니다.")
+    run.reviews[1] = lambda: review([issue], [row(1, "bravo", path, authority=authority)])
+    assert (await run.execute(1, features=["alpha", "bravo"]))["outcome"] == "return_to_director"
+    (run.directory / path).unlink()
+    index.write_text(before)
+    commit(run.checkout, "demo/spec")
+
+    run.allocations[2] = lambda _: allocation(("bravo", []))
+    run.reviews[2] = lambda: review()
+    assert (await run.execute(2))["outcome"] == "complete"
+    [manager] = run.manager_inputs
+    assert manager["rework"]["directions"] == {}
+    assert manager["rework"]["own_items"] == {"bravo": [issue]}
+    assert all(any(fid == "bravo" and node == stage and issue in task.get("own_items", [])
+                   for _, fid, node, task in run.feature_tasks) for stage in ("detail", "feature_review"))
+    earlier = run.review_prompts[2].split("Earlier findings: ", 1)[1].splitlines()[0]
+    assert json.loads(earlier) == [issue]
+    final = run.cycles()[-1]
+    assert final["integrated"]["previous"] == [{"id": "I-1-1", "status": "obsolete", "note": f"경로 삭제: {path}"}]
+
+
+async def test_new_outline_can_replace_unassignable_direction_with_feature_work(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "mixed-direction")
+    path = "spec/features/bravo/requirements.md"
+    mixed = row(1, "bravo", path, also=("", "spec/ontology.md", "none"))
+    issue = finding("bravo")
+    run.reviews[1] = lambda: review([issue], [mixed])
+    assert (await run.execute(1))["stop_reason"] == "outline"
+    direction(run.checkout, "D-3", "outline_approve", "confirmed")
+    run.allocations[2] = lambda _: allocation(deferred=["I-1-1"])
+
+    def revisit():
+        prompt = run.review_prompts[2]
+        assert 'A newer Outline approval or owner answer can supersede: ["I-1-1"]' in prompt
+        assert "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`" in prompt
+        return review([issue], [row(1, "bravo", path)], [judged("I-1-1", "obsolete")])
+
+    run.reviews[2] = revisit
+    run.allocations[3] = lambda _: allocation(("bravo", ["I-2-1"]))
+    run.reviews[3] = lambda: review(previous=[judged("I-2-1", "resolved")])
+    result = await run.execute(2)
+    assert result["outcome"] == "complete" and result["segments"] == 2
+    assert not integration_plan.open_directions(run.cycles())
+
+
+async def test_answered_release_question_without_change_paths_converges_in_c8(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "release-question-without-paths", c6=True)
+    fid = "release-review"
+    path = RELEASE
+    notes = [finding(fid, "전체 대상의 빈 배열을 정규화합니다."), finding(fid, "근거 원문은 게시하지 않습니다."),
+             {**finding(fid, "전체 대상 릴리스의 수신자 목록을 정해야 합니다."), "requirement": "REQ-63"}]
+    question = {**row(3, fid, path, question="전체 대상 릴리스의 수신자 목록을 언제 확정할까요?"),
+                "changes": [], "authority": {"kind": "shared", "path": "", "heading": ""},
+                "rule": "와일드카드 없이 소유자가 정한 수신자를 명시합니다.", "check": "수신자 목록을 확인합니다."}
+    run.reviews[7] = lambda: review(notes, [row(1, fid, path), row(2, fid, path), question])
+    assert (await run.execute(7))["stop_reason"] == "question"
+    assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "INTERVIEW"
+
+    # Normalize the live allocation case: take the two ready directions without taking the question.
+    rework = integration_plan.open_rework_items(run.cycles(), [], FEATURES, notes)
+    ready, waiting = ["I-7-1", "I-7-2"], "I-7-3"
+    assert rework["directions"][waiting]["affected_features"] == [fid]
+    assert not rework["own_items"] and not integration_plan.earlier_review_findings(run.cycles())
+    assert integration_plan.validate_plan(allocation((fid, ready), deferred=[waiting]), rework, FEATURES) == []
+    assert integration_plan.validate_plan(allocation((fid, [*ready, waiting])), rework, FEATURES) == [
+        "I-7-3: owner question must be answered before assignment"]
+
+    answer = "소유자 검토 시점에 목록을 확정합니다."
+    qid = rework["directions"][waiting]["question_id"]
+    q = run.directory / f"questions/{qid}.md"
+    q.write_text(q.read_text().replace("status: open", "status: answered").replace("answer: null", f"answer: {answer}"))
+    commit(run.checkout, f"{run.project}/questions")
+
+    def allocate_answer(data):
+        d = data["rework"]["directions"][waiting]
+        assert d["affected_features"] == [fid] and d["changes"] == [] and d["answer"]["answer"] == answer
+        assert not data["rework"]["own_items"]
+        return allocation((fid, [*ready, waiting]))
+
+    seen = set()
+
+    def apply_answer(_wf, feature, node, cwd, task):
+        if feature != fid or not task.get("goal"):
+            return
+        assigned = next(d for d in task["directions"] if d["id"] == waiting)
+        assert assigned["answer"]["answer"] == answer and assigned["affected_features"] == [fid]
+        assert all(assigned[key] == question[key] for key in ("question", "rule", "check", "changes"))
+        detail = cwd / "work/details" / Path(path).name
+        if node == "detail":
+            detail.write_text(detail.read_text() + f"\n{answer}\n")
+        if node == "feature_review":
+            assert detail.read_text().endswith(answer + "\n")
+        seen.add(node)
+
+    def recheck():
+        assert (run.directory / path).read_text().endswith(answer + "\n")
+        assert '"affected_features": ["release-review"]' in run.review_prompts[8]
+        return review(previous=[judged(did, "resolved") for did in [*ready, waiting]])
+
+    run.allocations[8], run.feature, run.reviews[8] = allocate_answer, apply_answer, recheck
+    assert (await run.execute(8))["outcome"] == "complete"
+    final = run.cycles()[-1]
+    assert final["cycle"] == 8 and final["decision"] == "converged" and final["inputs"]["plan"]["order"] == [fid]
+    assert {"detail", "feature_review"} <= seen

@@ -15,7 +15,7 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
     consumed = 0
     attempted = set()
     for rec in sorted(cycles, key=lambda rec: rec["cycle"], reverse=True):
-        if rec["outline_approval"] != outline_approval:
+        if rec["outline_approval"] != outline_approval or rec["inputs"].get("bootstrap"):
             continue
         if rec["decision"] == "converged":
             break
@@ -82,6 +82,29 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
         "detail_done_before": any(not rec["detail"].get("skipped", False) for rec in integrated_cycles),
         "carry_source_questions": list(carry["questions"]) if carry is not None else [],
     }
+
+
+def managed_scopes(plan: Mapping, assigned: Mapping[str, dict]) -> dict:
+    """Only the Manager's assignments may edit; any missing current pass still needs a review."""
+    valid = set(plan["valid_passed_features"])
+    return {
+        "detail_scope": [fid for fid in plan["all_features"] if fid in assigned],
+        "detail_reasons": {fid: [row["goal"]] for fid, row in assigned.items()},
+        "verify_scope": [fid for fid in plan["all_features"] if fid in assigned or fid not in valid],
+    }
+
+
+def pending_answer_ids(cycles: Sequence[dict]) -> list[str]:
+    """Carry historical questions until a passing Detail reflects their observed answers."""
+    raised: dict[str, None] = {}
+    applied = set()
+    for rec in cycles:
+        raised.update(dict.fromkeys(rec["questions"]))
+        for answer in rec["inputs"].get("answered", []):
+            fid = answer["feature"]
+            if fid in rec["merged"] and rec["features"][fid].get("detail_ran"):
+                applied.add(answer["question"])
+    return [qid for qid in raised if qid not in applied]
 
 
 def map_answered_questions(question_ids: Iterable[str], questions: Iterable[dict], decisions: Iterable[dict],

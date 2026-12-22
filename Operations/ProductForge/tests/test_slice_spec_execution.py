@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from productforge import source_pin, spec_cycle_method, spec_v2_activities as activities
+from productforge import integrated_review, source_pin, spec_cycle_method, spec_v2_activities as activities
 from productforge.gate import spec_digest
 from productforge.spec_cycle_method import _feature_inputs
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput, ReadinessGateV2Input
@@ -217,7 +217,7 @@ async def test_integration_review_requires_preservation_on_exact_evidence(tmp_pa
         return {"summary": "확인했습니다.", "digest": digest, "verdict": "pass", "findings": [], "preservation": [
             {"obligation": 1, "status": verdict, "path": fname, "line": 1, "note": "proof"}]}
 
-    monkeypatch.setattr(activities, "run_interactive_node", pane)
+    monkeypatch.setattr(integrated_review, "run_interactive_node", pane)
     inputs = IntegratedReviewActivityInput("slice-review", "demo", str(wt), 1, digest, base,
               scope=scope, pins=prepared["pins"], source=source,
               slice_context={"plan": plan, "pins": prepared["slice"], "manifest": prepared["slice_manifest"]})

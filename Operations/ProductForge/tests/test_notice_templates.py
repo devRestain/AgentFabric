@@ -157,7 +157,8 @@ def test_every_tracked_template_has_an_event_sample() -> None:
     waiting = {selected_key(sample_notice(node="work_wait", phase=phase, status=status))
                for phase, status in WAIT_EVENTS}
     experience = {selected_key(experience_notice(status)) for status in ("config", "capture", "delivery")}
-    groups = (first, second, third, waiting, experience, {"default"})
+    compose = {selected_key(v2_notice("compose", "end", "error"))}
+    groups = (first, second, third, waiting, experience, compose, {"default"})
     assert templates == set().union(*groups)
     assert len(templates) == sum(map(len, groups))
 
@@ -268,6 +269,33 @@ def test_stop_reason_is_translated_or_omitted(reason, shown, caplog) -> None:
     text = nt.render(notice)
     assert text.startswith("⏸️ 시범 사이클 중단\n")
     assert (f"중단 사유: {shown}" in text) if shown else ("중단 사유" not in text)
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("status", ["continue", "converged", "stop", "needs_human", "running"])
+def test_cycle_end_displays_bounded_allocation_and_budget(status, caplog):
+    base = v2_notice("cycle_done", "end", status)
+    detail = {
+        "plan": {"assignments": [{"feature": "reader", "goal": "일치 " * 100}],
+                 "deferred": [{"item": "I-6-2", "reason": "관련 기능을 함께 수정합니다.", "findings": ["hidden"]}]},
+        "open_directions": 1, "remaining_cycles": 0, "obsolete_directions": ["I-6-1"],
+    }
+    text = nt.render(replace(base, detail=json.dumps(detail)))
+    assert text.startswith(nt.render(base) + "\n")
+    assert "열린 통합 방향: 1건" in text and "남은 사이클 예산: 0회" in text
+    assert "기능별 목표: reader: 일치" in text and "…" in text
+    assert "보류: I-6-2: 관련 기능을 함께 수정합니다." in text and "hidden" not in text
+    assert "종료된 통합 방향: I-6-1" in text
+    assert nt.render(replace(base, detail="{garbled")) == nt.render(base)
+    assert not caplog.records
+
+
+def test_manager_refusal_notice_does_not_require_detail(caplog):
+    base = v2_notice("compose", "end", "error")
+    no_detail = nt.render(base)
+    assert not nt.is_muted(base) and "사이클을 시작하지 않았습니다." in no_detail
+    text = nt.render(replace(base, detail=json.dumps({"errors": ["I-6-1: must assign or defer"]})))
+    assert text == no_detail + "\n- I-6-1: must assign or defer"
     assert not caplog.records
 
 

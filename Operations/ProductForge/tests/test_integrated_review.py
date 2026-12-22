@@ -1,0 +1,233 @@
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pytest
+
+from productforge import gate, schemas, specs
+from productforge.config import results_dir, run_dir
+from productforge.hc_client import PaneOutputError
+from productforge.integrated_review import _validate_review_directions, run_integrated_review
+from productforge.spec_feature_graph import IntegratedReviewActivityInput
+from productforge.spec_references import pin_contract_references
+from test_spec_references import config, repository  # noqa: F401 -- imported pytest fixture
+from test_spec_v2_workflows import commit, git, project, put
+
+FIXTURES = Path(__file__).parent / "fixtures/lemnosisland-integration"
+FEATURES = ["mailbox-intake", "intake-resilience", "experience-synthesis", "release-review",
+            "adoption-approval", "batch-operations", "operation-alignment"]
+EXPERIENCE = "spec/features/experience-synthesis/details/tier-classification-rules.md"
+RELEASE = "spec/features/release-review/details/skill-markdown-format.md"
+INTAKE = "spec/features/mailbox-intake/details/branch-and-contract-validation.md"
+RESILIENCE = "spec/features/intake-resilience/details/branch-fault-isolation.md"
+EXPERIENCE_HEADING = "3. 필수 분류 메타데이터 및 저장 전 검증"
+INTAKE_HEADING = "송신자 서명 및 단일 부모 이력 검증 예외 처리"
+
+
+def _direction(numbers, authority, heading, feature, path, requirement):
+    return {
+        "resolves": numbers, "rule": "발행자가 정한 값을 그대로 사용합니다.",
+        "authority": {"kind": "feature", "path": authority, "heading": heading},
+        "references": [], "changes": [{"feature": feature, "path": path, "requirement": requirement,
+                                       "action": "기준을 링크하고 인계 검증을 맞춥니다."}],
+        "check": "생산자와 소비자가 같은 표본에서 같은 결과를 냅니다.",
+        "needs_owner": False, "question": "",
+    }
+
+
+@pytest.fixture
+def review(repository):
+    # Real C-6 findings plus a minimal citation fixture (only paths and headings,
+    # not the SpecHub tree or its digest). Include a fake heading inside a fence.
+    root = repository
+    checkout = project(root.parent, FEATURES, layered=True)
+    for path, text in {
+        EXPERIENCE: f"# 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
+        RELEASE: "# 배포용 Skill Markdown 본문 구성 및 검증 기준\n",
+        INTAKE: f"# 브랜치 무결성·서명·Core 계약 검증 기준\n\n### {INTAKE_HEADING}\n",
+        RESILIENCE: "# 송신자 브랜치별 장애 격리\n",
+    }.items():
+        put(checkout, f"demo/{path}", text)
+    sha = commit(checkout, "demo/spec")
+    params = IntegratedReviewActivityInput("wf-integrated-check", "demo", str(checkout), 7,
+                                           gate.spec_digest(checkout / "demo"), sha, merged=["release-review"])
+    record = specs.parse_cycle_text((FIXTURES / "C-6.md").read_text())
+    output = {**record["integrated"], "digest": params.digest, "summary": "통합 충돌을 확인했습니다.", "previous": [],
+              "directions": [_direction([1], EXPERIENCE, EXPERIENCE_HEADING, "release-review", RELEASE, "REQ-61"),
+                             _direction([2, 3, 4], INTAKE, INTAKE_HEADING, "intake-resilience", RESILIENCE, "REQ-25")]}
+    del output["pins"]
+    return root, checkout, params, output
+
+
+def _run(review, fake_hc_cls, *replies):
+    root, _, params, _ = review
+    result_path = results_dir(params.workflow_id, root=root) / f"integrated_review_r{params.cycle}.json"
+
+    def on_send(hc, _pane, _message):
+        reply = replies[min(len(hc.sent) - 1, len(replies) - 1)]
+        result_path.write_text(reply if isinstance(reply, str) else json.dumps(reply), encoding="utf-8")
+
+    hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"}, on_send=on_send)
+    return hc, run_integrated_review(params, hc=hc, root=root)
+
+
+def _prompt(review):
+    root, _, params, _ = review
+    return (run_dir(params.workflow_id, root=root) / "prompts" / f"integrated_review_r{params.cycle}.md").read_text()
+
+
+@pytest.mark.asyncio
+async def test_full_review_corrects_exact_errors_and_stages_read_only_contract(review, fake_hc_cls):
+    root, checkout, params, good = review
+    put(root, "contracts.json", '{"exact": ["contract_violation"]}')
+    config(root, [{"id": "core-mailbox", "path": "contracts.json", "pointer": "/exact"}])
+    params.contract_references = pin_contract_references(root, "demo")
+    good["directions"][1]["references"] = [{"path": "core-mailbox", "heading": ""}]
+    invalid = deepcopy(good)
+    invalid["directions"][0]["authority"]["heading"] = "존재하지 않는 절"
+    invalid["directions"][0]["references"] = [{"path": "invented-contract", "heading": ""},
+                                               {"path": "spec/absent.md", "heading": ""}]
+    invalid["directions"][0]["changes"][0]["feature"] = "mailbox-intake"
+    invalid["directions"][1]["resolves"] = [2, 3]
+    hc, run = _run(review, fake_hc_cls, invalid, good)
+    result = await run
+    assert result == {**good, "pins": {}}
+    assert len(hc.launched) == 1 and len(hc.sent) == 2
+    correction = hc.sent[1]
+    assert "directions[1].authority.heading: no heading '존재하지 않는 절'" in correction
+    assert "unsupplied external contract ID 'invented-contract'" in correction
+    assert "no pinned project file 'spec/absent.md'" in correction
+    assert "expected 'release-review'" in correction and "findings[4]: medium" in correction
+    prompt = _prompt(review)
+    assert "working inventory" in prompt and "Never choose by majority" in prompt
+    assert "without a second-review restriction" in prompt and "on unchanged text raise only" not in prompt
+    result_path = run_dir(params.workflow_id, root=root) / "integrated-review-7/contracts/core-mailbox.json"
+    assert str(result_path) in prompt and not result_path.is_relative_to(checkout)
+    assert json.loads(result_path.read_bytes()) == ["contract_violation"]
+    assert result_path.stat().st_mode & 0o777 == 0o444
+    assert not git(checkout, "status", "--porcelain")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last", ["invalid-directions", "invalid-json"])
+async def test_exhausted_correction_keeps_the_review_core(review, fake_hc_cls, last):
+    _, _, _, good = review
+    bad = deepcopy(good)
+    bad["directions"][0]["needs_owner"] = True  # missing question is a frozen-schema error
+    corrected = {**bad, "findings": [{**good["findings"][0], "text": "수정 시도를 다시 확인했습니다."},
+                                    *good["findings"][1:]]}
+    hc, run = _run(review, fake_hc_cls, bad, corrected if last == "invalid-directions" else "{")
+    output = await run
+    assert len(hc.sent) == 2 and len(hc.launched) == 1
+    assert "a question is required exactly when needs_owner is true" in hc.sent[1]
+    assert output["findings"] == (corrected if last == "invalid-directions" else good)["findings"]
+    assert output["directions"] == []
+    assert output["stop_reason"] == "invalid_directions" and output["verdict"] == "fail"
+    assert "previous" not in output
+    assert schemas.result_validator.get() is None
+
+
+@pytest.mark.asyncio
+async def test_owner_question_can_cover_c6_findings_without_a_change(review, fake_hc_cls):
+    _, _, _, valid = review
+    valid["directions"] = [{**valid["directions"][0], "resolves": [1, 2, 3, 4],
+                            "authority": {"kind": "shared", "path": "", "heading": ""},
+                            "changes": [], "needs_owner": True, "question": "인계 규칙을 어디에서 확정할까요?"}]
+    valid["verdict"] = "pass"
+    hc, run = _run(review, fake_hc_cls, valid)
+    output = await run
+    assert len(hc.sent) == 1
+    assert output == {**valid, "verdict": "fail", "pins": {}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_directions", [False, True])
+async def test_unknown_feature_retains_review_as_featureless_finding(review, fake_hc_cls, invalid_directions):
+    raw = deepcopy(review[-1])
+    raw["findings"][0]["feature"] = "retired-feature"
+    if invalid_directions:
+        raw["directions"] = []
+    hc, run = _run(review, fake_hc_cls, raw, raw)
+    output = await run
+    assert output["findings"] == [{**raw["findings"][0], "feature": ""}, *raw["findings"][1:]]
+    assert output.get("stop_reason") == ("invalid_directions" if invalid_directions else None)
+    assert len(hc.sent) == (2 if invalid_directions else 1)
+
+
+@pytest.mark.asyncio
+async def test_bad_review_digest_is_not_an_invalid_directions_stop(review, fake_hc_cls):
+    _, _, _, good = review
+    hc, run = _run(review, fake_hc_cls, {**good, "digest": "sha256:" + "0" * 64})
+    with pytest.raises(PaneOutputError, match="digest mismatch"):
+        await run
+    assert len(hc.sent) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("statuses", "verdict"), [("resolved obsolete", "pass"), ("partial unresolved", "fail")])
+async def test_prior_coverage_and_open_directions_prevent_convergence(review, fake_hc_cls, statuses, verdict):
+    _, checkout, params, good = review
+    header = "---\nblocking: true\nrequirement: REQ-61\nraised_by: spec_macro_review\n"
+    put(checkout, "demo/questions/Q-1.md", header + "status: answered\nanswer: 기준 문서를 따릅니다.\n---\n어떤 기준인가요?\n")
+    for n in (2, 3):
+        put(checkout, f"demo/questions/Q-{n}.md", header + "status: open\nanswer: null\n---\n어떤 기준인가요?\n")
+    put(checkout, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 인계\ndecision: 승인\n"
+        "consequences: 적용\nsource_question: questions/Q-2.md\n---\n# ADR-1: 인계\n")
+    params.commit = commit(checkout, "demo/questions", "demo/decisions")
+    params.pins = {"outline_approval": "D-2", "brief": git(checkout, "rev-parse", "HEAD:demo/brief.md"),
+                   "decisions": {"ADR-1": git(checkout, "rev-parse", "HEAD:demo/decisions/ADR-1.md")},
+                   "directions": {"D-2": git(checkout, "rev-parse", "HEAD:demo/directions/D-2.md")}}
+    params.goals = {"release-review": "인계 형식을 맞춥니다."}
+    params.directions = {f"I-6-{n}": {**row, "id": f"I-6-{n}", "status": "unresolved", "outline": False, "note": ""}
+                         for n, row in enumerate(good["directions"], 1)}
+    new = {**good, "verdict": "pass", "directions": [], "findings": [], "previous": [
+        {"id": did, "status": status, "note": "현재 경계에서 대조했습니다."}
+        for did, status in zip(params.directions, statuses.split(), strict=True)
+    ]}
+    wrong = {**new, "previous": [new["previous"][0], {**new["previous"][1], "id": "I-5-1"}]}
+    hc, run = _run(review, fake_hc_cls, wrong, new)
+    result = await run
+    assert len(hc.sent) == 2 and "missing open directions: I-6-2" in hc.sent[1]
+    assert "unexpected direction IDs: I-5-1" in hc.sent[1]
+    assert result["previous"] == new["previous"] and result["verdict"] == verdict
+    prompt = _prompt(review)
+    assert "On unchanged text raise only" in prompt and "Open directions:" in prompt
+    assert "rules override goals" in prompt and params.goals["release-review"] in prompt
+    assert "Current Outline approval: `D-2`" in prompt and "assigned or deferred" in prompt
+    assert "If text still needs to change after an obsolete ruling" in prompt
+    assert "for every edit still needed, shared files included" in prompt
+    assert "A direction that changes a shared file or has no `affected_features` is never assigned" in prompt
+    assert "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`" in prompt
+    assert "For `needs_owner`, still list known places in `changes`" in prompt
+    assert '"Q-1": {"path": "questions/Q-1.md", "accepted_decisions": []}' in prompt
+    assert '"Q-2": {"path": "questions/Q-2.md", "accepted_decisions": ["decisions/ADR-1.md"]}' in prompt
+    assert "Q-3" not in prompt
+
+
+@pytest.mark.parametrize(("variant", "finding_count"), [("B", 27), ("C", 24), ("D", 27)])
+def test_normalized_experiment_packets(variant, finding_count):
+    recorded = json.loads((FIXTURES / f"{variant}-directions.json").read_bytes())
+    directions = [{key: value for key, value in row.items() if key != "id"} for row in recorded]
+    files = {}
+    external = {"core-git-mailbox", "operationkit-mailbox"}
+    covered = {n for row in directions for n in row["resolves"]}
+    # Path/heading-only fixture made from the experiment citations. Use the unchanged
+    # direction packets, with finding positions/severity sufficient for the coverage check.
+    for row in directions:
+        for change in row["changes"]:
+            files.setdefault(change["path"], b"")
+        for citation in [row["authority"], *row["references"]]:
+            path = citation["path"]
+            if path and path not in external:
+                files[path] = files.get(path, b"") + f"## {citation['heading']}\n".encode()
+    packet = {"summary": "통합 충돌을 확인했습니다.", "digest": "sha256:" + "a" * 64,
+              "verdict": "fail", "previous": [], "directions": directions, "findings": [
+                  {"feature": "", "level": "outline", "requirement": "none", "text": "검토 사항",
+                   "severity": "medium" if n in covered else "low"} for n in range(1, finding_count + 1)
+              ]}
+    schemas.validate_node_result("integrated_review", packet)
+    _validate_review_directions(packet, files, set(FEATURES), external, set())
+    path = directions[0]["changes"][0]["path"]
+    del files[path]
+    with pytest.raises(ValueError, match="no reviewed spec file"):
+        _validate_review_directions(packet, files, set(FEATURES), external, set())
