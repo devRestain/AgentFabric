@@ -539,7 +539,8 @@ async def test_answered_release_question_without_change_paths_converges_in_c8(ex
         "I-7-3: owner question must be answered before assignment"]
 
     answer = "소유자 검토 시점에 목록을 확정합니다."
-    q = run.directory / "questions/Q-1.md"
+    qid = rework["directions"][waiting]["question_id"]
+    q = run.directory / f"questions/{qid}.md"
     q.write_text(q.read_text().replace("status: open", "status: answered").replace("answer: null", f"answer: {answer}"))
     commit(run.checkout, f"{run.project}/questions")
 
