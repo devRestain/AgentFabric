@@ -195,7 +195,7 @@ async def run_child(env: WorkflowEnvironment, repo: Path, script: Script, **chan
         base_commit=git(repo, "rev-parse", "HEAD"),
         role_bindings={"spec_draft_full": ["antigravity:neon:xhigh"],
                        "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
-                       "spec_issue_review": ["claude:sonnet-5.5:high"]},
+                       "spec_issue_review": ["claude:sonnet-5.6:high"]},
         **changes,
     )
     tq = f"tq-feature-{_counter['n']}"

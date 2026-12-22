@@ -26,5 +26,5 @@
 | pi:gpt-6.2-sol:high | ordinary-feature, test-heavy, small-edit | - | medium | 정확한 코드 수정과 테스트에 강함 |
 | antigravity:neon:xhigh | design-judgment, cross-cutting | small-edit | low | 넓은 맥락과 설계가 필요한 큰 작업 |
 | pi:gpt-6.2-sol:xhigh | risky-change, cross-cutting, design-judgment | small-edit, docs-text | medium | 틀리면 비싼 변경, 정밀한 추론 |
-| claude:sonnet-5.5:high | review-light | review-deep | high | 작업 검토의 기본 |
-| claude:sonnet-5.5:xhigh | review-deep | review-light | high | 크거나 위험한 diff 검토 |
+| claude:sonnet-5.6:high | review-light | review-deep | high | 작업 검토의 기본 |
+| claude:sonnet-5.6:xhigh | review-deep | review-light | high | 크거나 위험한 diff 검토 |

@@ -78,7 +78,7 @@ executor list with `bindings set`. For example:
 
 ```sh
 "$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors bindings set \
-  build_eval claude:opus-5.5:xhigh --and spec_macro_review claude:opus-5.5:xhigh
+  build_eval claude:opus-5.6:xhigh --and spec_macro_review claude:opus-5.6:xhigh
 "$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors bindings check
 ```
 

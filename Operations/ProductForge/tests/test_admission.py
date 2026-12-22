@@ -152,7 +152,7 @@ def test_admit_and_verify_pinned_record(example):
 def test_reload_scopes_alias_validation_to_admitted_team(example, removed_alias):
     # A pre-fix receipt recorded all roles. It must still load after pruning
     # a SPEC-only alias, but removing a BUILD candidate's alias fails closed.
-    _, whole = registry.rebind_roles(example.op, {"spec_feature_fixer": ["pi:sonnet-5.5:high"]})
+    _, whole = registry.rebind_roles(example.op, {"spec_feature_fixer": ["pi:sonnet-5.6:high"]})
     admit(example)
     resolution = admission.show(SAMPLE_ID, root=example.root)["receipt"]["resolution"]
     legacy = dict(resolution, role_bindings={"version": 1, "roles": dict(whole.roles)},
@@ -163,7 +163,7 @@ def test_reload_scopes_alias_validation_to_admitted_team(example, removed_alias)
     if removed_alias == "used":
         del definitions["harnesses"]["antigravity"]["models"]["hydrogen"]
     else:
-        del definitions["harnesses"]["pi"]["models"]["sonnet-5.5"]
+        del definitions["harnesses"]["pi"]["models"]["sonnet-5.6"]
     path.write_bytes(canonical(definitions))
     if removed_alias == "used":
         for saved in (resolution, legacy):

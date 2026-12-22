@@ -24,7 +24,7 @@ from test_work_records import WORK_ID, copy_core
 NOW = datetime(2026, 12, 14, 10, tzinfo=UTC)
 HEAD = "b" * 40
 ROLE = "build_eval"
-EXECUTOR = "claude.opus-5-5.high"
+EXECUTOR = "claude.opus-5-6.high"
 FENCE = "pf.fence.fixture"
 SENSITIVE = "owner-secret/customer-title https://private.example"
 ORIGIN = Origin("opaque.repo", "productforge", "opaque.principal", "opaque.instance")
