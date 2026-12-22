@@ -48,12 +48,12 @@ from temporalio import activity
 
 from productforge import executors as pf_executors
 from productforge import provider_slots as pf_slots
-from productforge import source_pin
-from productforge import specs
+from productforge import source_pin, spec_references, specs
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import head_commit
 from productforge.hc_client import HcClient, cleanup_pane, make_pane_name, run_interactive_node
+from productforge.integration_plan import WRITER_REFERENCE_FILE_BYTES, WRITER_REFERENCE_TOTAL_BYTES
 from productforge.models import SpecFeatureState
 from productforge.schemas import load_and_validate_result, schema_json
 from productforge.spec_feature_graph import (
@@ -72,6 +72,7 @@ from productforge.spec_v2_activities import (
     _attempt,
     _decode,
     _fail_fast,
+    _ls_tree_entry,
     _normalize_questions,
     _parse_porcelain_z,
     _run_git,
@@ -437,7 +438,7 @@ async def load_context(state: SpecFeatureState) -> FeatureContext:
     )
 
 
-async def structure_findings(ctx: FeatureContext, base: str) -> list[dict[str, Any]]:
+async def structure_findings(ctx: FeatureContext, base: str, references=()) -> list[dict[str, Any]]:
     """Outline structure failures that the committed layered feature adds to the spec tree at `base`.
 
     The whole tree is checked, so a broken link in a document outside the feature (which no
@@ -454,6 +455,20 @@ async def structure_findings(ctx: FeatureContext, base: str) -> list[dict[str, A
         if content is None:
             raise RuntimeError(f"git show failed for {directory}/{name} at {base[:12]}")
         before[name] = content
+    overlays = {}
+    for ref in references:
+        path = ref["path"]
+        fid = specs.feature_of_spec_path(path.removeprefix("spec/")) if path.startswith("spec/") else None
+        if not fid or fid == ctx.fid or ref["commit"] == base:
+            continue
+        content = await _git_show(ctx.worktree, ref["commit"], f"{ctx.project}/{path}")
+        if content is None:
+            raise ValueError(f"Missing verified reference: {path}")
+        overlays.setdefault(fid, {})[path.removeprefix("spec/")] = content
+    for fid, files in overlays.items():
+        peer_prefix = specs.feature_paths_prefix(ctx.layout, fid)
+        before = {name: raw for name, raw in before.items() if not name.startswith(peer_prefix)}
+        before.update(files)
     prefix = specs.feature_paths_prefix(ctx.layout, ctx.fid)
     after = {name: raw for name, raw in before.items() if not name.startswith(prefix)}
     after.update({prefix + name: raw for name, raw in ctx.tree.items()})
@@ -487,7 +502,7 @@ def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def format_adjust_context(
-    project_dir: Path, direction_ids: list[str]
+    project_dir: Path, direction_ids: list[str], *, only: set[str] | None = None,
 ) -> tuple[str, dict[str, list[str]]]:
     """Adjust directions (full text) and the directive ids each must report on."""
     if not direction_ids:
@@ -501,16 +516,22 @@ def format_adjust_context(
             raise ValueError(f"Direction {d_id!r} not found in {project_dir / 'directions'}")
         if item.get("kind") != "adjust":
             raise ValueError(f"Direction {d_id!r} has kind {item.get('kind')!r}, expected 'adjust'")
-        lines = [f"### {d_id}", "User words:", str(item.get("user_words", "")).strip(), "Directives:"]
+        lines = ([f"### {d_id}", "User words:", str(item.get("user_words", "")).strip(), "Directives:"]
+                 if only is None else [f"### {d_id}: assigned directives only"])
         ids: list[str] = []
         for idx, raw in enumerate(item.get("directives", []), start=1):
             match = re.match(r"^(D[1-9][0-9]*):\s*(.*)$", str(raw).strip())
             label, body = (match.group(1), match.group(2).strip()) if match else (f"D{idx}", str(raw))
-            ids.append(f"{d_id}/{label}")
-            lines.append(f"- {d_id}/{label}: {body}")
-        directive_ids[d_id] = ids
-        sections.append("\n".join(lines))
-    return "\n\n".join(sections), directive_ids
+            item_id = f"{d_id}/{label}"
+            if only is None or item_id in only:
+                ids.append(item_id)
+                lines.append(f"- {item_id}: {body}")
+        if ids or only is None:
+            directive_ids[d_id] = ids
+            sections.append("\n".join(lines))
+    if only is not None and only != {item for ids in directive_ids.values() for item in ids}:
+        raise ValueError("Assigned directive missing from its owner record")
+    return "\n\n".join(sections) or "(none)", directive_ids
 
 
 def format_decisions_context(
@@ -630,7 +651,7 @@ def _build_workspace(
         target = ws.root / "ctx" / rel
         target.parent.mkdir(exist_ok=True)
         target.write_text(text, encoding="utf-8")
-        if target.parent.name == "contracts":
+        if target.parent.name == "contracts" or rel == "task.json":
             target.chmod(0o444)
     if with_source:
         (ws.root / "source").mkdir()
@@ -643,6 +664,71 @@ def _source_files(ws: NodeWorkspace) -> list[str]:
     return sorted(
         path.relative_to(base).as_posix() for path in base.rglob("*") if path.is_file() and not path.is_symlink()
     )
+
+
+class ReferenceWorkspaceError(ValueError):
+    """The planned evidence cannot be shown intact within the feature's bounds."""
+
+
+async def _stage_task_references(ws: NodeWorkspace, ctx: FeatureContext, state: SpecFeatureState) -> None:
+    if not (state.get("goal") or state.get("review_only")):
+        return
+    root = ws.root / "ctx/references"
+    root.mkdir()
+    contracts = state.get("contract_references")
+    items = {item["id"]: item for item in contracts["items"]} if contracts else {}
+    external_paths = {item["path"] for item in items.values()}
+    raw_pins = state.get("references", [])
+    external = {pin["path"] for pin in raw_pins if contracts and pin["commit"] == contracts["commit"]
+                and pin["path"] in external_paths}
+    if external != external_paths:
+        raise ReferenceWorkspaceError("Missing pinned contract reference")
+    spec_pins = [pin for pin in raw_pins if not (contracts and pin["commit"] == contracts["commit"] and pin["path"] in external)]
+    supplied = {pin["path"] for pin in spec_pins} | items.keys()
+    for direction in state.get("directions", []):
+        cited = [direction["authority"]["path"], *(ref["path"] for ref in direction["references"])]
+        if missing := sorted({path for path in cited if path} - supplied):
+            raise ReferenceWorkspaceError(f"Missing planned reference: {', '.join(missing)}")
+
+    total = 0
+    for ref in spec_pins:
+        path, commit = ref["path"], ref["commit"]
+        if (source_pin.clean_relpath(path) != path or not path.startswith("spec/") or ".git" in path.split("/")
+                or not _FULL_SHA_RE.fullmatch(commit)):
+            raise ReferenceWorkspaceError(f"Invalid pinned spec reference: {path}")
+        rel = f"{ctx.project}/{path}"
+        entry = await _ls_tree_entry(ctx.worktree, commit, rel)
+        if not entry or entry[0] not in _REGULAR_GIT_MODES or entry[1] != "blob" or entry[2] != ref["blob"]:
+            raise ReferenceWorkspaceError(f"Reference does not match its pinned Git blob: {path}")
+        code, size, _ = await _run_git(ctx.worktree, "cat-file", "-s", entry[2])
+        if code:
+            raise ReferenceWorkspaceError(f"Reference blob could not be read: {path}")
+        total += int(size)
+        if int(size) > WRITER_REFERENCE_FILE_BYTES or total > WRITER_REFERENCE_TOTAL_BYTES:
+            raise ReferenceWorkspaceError(f"Assigned references exceed 128 KiB per file or 1 MiB total: {path}")
+        raw = await _git_show(ctx.worktree, commit, rel)
+        if raw is None:
+            raise ReferenceWorkspaceError(f"Reference blob could not be read: {path}")
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+        target.chmod(0o444)
+    if contracts:
+        from productforge.config import repo_root
+
+        try:
+            staged = await asyncio.to_thread(spec_references.stage_contract_references, repo_root(), contracts, root / "contracts")
+        except ValueError as exc:
+            raise ReferenceWorkspaceError(str(exc)) from exc
+        total += sum(path.stat().st_size for path in staged.values())
+        if total > WRITER_REFERENCE_TOTAL_BYTES:
+            raise ReferenceWorkspaceError("Assigned references exceed 1 MiB total")
+
+
+def _reference_failure(state: SpecFeatureState, exc: ReferenceWorkspaceError) -> dict:
+    return {"status": "scope_violation", "verdict": "fail", "reviews": state["reviews"], "verified_commit": "",
+            "summary": "배정된 참조를 정확히 준비할 수 없어 이 기능을 중단했습니다.",
+            "findings": [*state.get("carried_findings", []), {"severity": "high", "requirement": "none", "text": str(exc)}]}
 
 
 async def prepare_workspace(
@@ -665,6 +751,7 @@ async def prepare_workspace(
             with_source=bool(source),
             layered=ctx.layered,
         )
+        await _stage_task_references(ws, ctx, state)
         if source:
             try:
                 await asyncio.to_thread(
@@ -870,7 +957,8 @@ def separation_note(project_dir: Path, state: SpecFeatureState) -> str:
     )
     if not applied:
         return _NO_SEPARATION_NOTE
-    text, _ = format_adjust_context(project_dir, merge_unique([item.split("/")[0] for item in applied]))
+    text, _ = format_adjust_context(project_dir, merge_unique([item.split("/")[0] for item in applied]),
+                                    only=set(applied) if state.get("goal") else None)
     return (
         f"Detail applied these owner `adjust` directives in this run: {', '.join(applied)}. Only if "
         "one of THOSE asks to separate layers (L3/L4) may you move existing text, within what it "
@@ -903,6 +991,29 @@ Write ONLY ONE valid JSON object (no markdown fences, no commentary) to
   `"raised_by": "{summary_role}"`.
 After writing the file(s), stop immediately and reply "Done.".
 """
+
+
+def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
+    if state.get("review_only"):
+        return ("\n## Review-only task\nRead `ctx/task.json` and check its carried own items even if the diff is empty. "
+                "Perform one independent review; no edits or fix loop will follow.\n")
+    if not state.get("goal"):
+        return ""
+    judgement = (
+        " Judge each assigned direction's `check` against the references even when the diff is empty. "
+        "Compare `ctx/run.diff` with the assignment; report any unassigned behavior change at least `medium`."
+        if review else
+        " Change nothing outside the assigned directions, directives and own items. Undo an unassigned edit if review found one."
+    )
+    return (
+        "\n## Managed feature task (takes precedence over general role instructions)\n"
+        "Read `ctx/task.json`; only the listed work is assigned. `ctx/references/` and `ctx/task.json` are read-only. "
+        "Use the direction rule first, then the verified predecessor text, then base text, and the goal last. "
+        "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
+        "of restating its contract; never link to a workspace copy. The staged spec paths are under `ctx/references/spec/`, "
+        "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths."
+        f"{judgement}\n"
+    )
 
 
 def build_detail_prompt(
@@ -987,7 +1098,15 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
 
     reasons = [item for item in state.get("detail_reasons", []) if item]
     reason_text = "\n".join(f"- {item}" for item in reasons) or "- (none given)"
-    if state.get("first_detail"):
+    if state.get("goal"):
+        task = ("## Task: perform the assigned rework\n"
+                "Use only the directions, adjust directives and own items in `ctx/task.json` (directive text is in "
+                "`ctx/directions.md`). Verify own items against the current files; for every own item report "
+                "`applied`, `already_resolved`, `obsolete` or `deferred` in `findings_status`. "
+                "Accepted decisions are binding context only, not additional work:\n" + decisions_text)
+        if ctx.layered:
+            task += _LAYER_SEPARATION_RULE
+    elif state.get("first_detail"):
         skeleton = "`requirements.md`" if ctx.layered else "The file"
         facts_home = (
             "in this feature's\n`details/<name>.md` files"
@@ -1050,7 +1169,7 @@ isolated feature loop.
   write it: return it in `"outline_proposals"` (one sentence each).
 
 {_LAYER_RULES + chr(10) if ctx.layered else ""}{task}
-
+{_task_rules(state)}
 {adjust_block}{decisions_block}{source_section(state, ws, evidence)}
 {_language_rules()}
 
@@ -1096,7 +1215,7 @@ reviewer judges your result.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
-{layer_block}{structure_block}## What to check
+{_task_rules(state)}{layer_block}{structure_block}## What to check
 - Contradictions, missing flows, ambiguous behavior, boundary/error gaps, and untestable
   `AC-<n>-<m>` / `Verify:` criteria in the {subject}.
 - Compliance with `ctx/contracts.md`, the terms of `ctx/ontology.md` and this feature's band.
@@ -1258,7 +1377,7 @@ You are acting as `spec_issue_review`, the INDEPENDENT judge of {judged}. You ne
 {_overview(ws, ctx, writable=False, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
 {layer_block}{_REVIEW_DIFF if mode == "diff" else _REVIEW_FULL}
-{diff_line}
+{diff_line}{_task_rules(state, review=True)}
 ## {items_label}
 ```json
 {_json(items)}
@@ -1325,7 +1444,7 @@ look for new issues, do not improve anything else, and keep every change minimal
 that carries a `replacement` may be applied as given when it is right.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')), scoped=bool(scoped_mode))}
-{layer_block}{scope_block}
+{layer_block}{scope_block}{_task_rules(state)}
 ## Open reviewer findings (the only work)
 ```json
 {_json(findings)}
@@ -1477,6 +1596,17 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
         files["ontology.md"] = ctx.ontology_text
     for name, text in ctx.contract_details.items():
         files[f"contracts/{name}"] = text
+    if state.get("goal") or state.get("review_only"):
+        directives = list(state.get("directives", []))
+        files["task.json"] = _json({"goal": state.get("goal", ""), "review_only": bool(state.get("review_only")),
+                                    "directions": state.get("directions", []), "directives": directives,
+                                    "own_items": state.get("carried_findings", []), "base_commit": state["base_commit"],
+                                    "references": state.get("references", []),
+                                    **({"contract_references": state["contract_references"]} if state.get("contract_references") else {})})
+        if directives:
+            files["directions.md"], _ = format_adjust_context(
+                ctx.worktree / ctx.project, list(state.get("adjustments", [])), only=set(directives),
+            )
     return files
 
 
@@ -1504,7 +1634,8 @@ async def run_feature_detail(
     try:
         ctx = await load_context(state)
         project_dir = ctx.worktree / ctx.project
-        adjust_text, directive_ids = format_adjust_context(project_dir, list(state.get("adjustments", [])))
+        adjust_text, directive_ids = format_adjust_context(project_dir, list(state.get("adjustments", [])),
+                                                          only=set(state.get("directives", [])) if state.get("goal") else None)
         decisions_text = format_decisions_context(project_dir, list(state.get("decisions", [])), ctx.band)
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
@@ -1550,7 +1681,10 @@ async def run_feature_detail(
             "decisions.md": decisions_text,
             "findings.json": _json(carried),
         }
-    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    try:
+        evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    except ReferenceWorkspaceError as exc:
+        return _reference_failure(state, exc)
     prompt = build_detail_prompt(
         ctx=ctx,
         ws=ws,
@@ -1624,8 +1758,8 @@ async def run_feature_find_fix(
 ) -> dict[str, Any]:
     """Find issues once and fix them in the same call (`spec_feature_fixer`)."""
     try:
-        if is_scoped(state):
-            raise ValueError("find_fix is not permitted in scoped runs")
+        if is_scoped(state) or state.get("review_only") or (state.get("goal") and state.get("review_baseline")):
+            raise ValueError("find_fix is not permitted for this feature task")
         ctx = await load_context(state)
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
@@ -1634,7 +1768,7 @@ async def run_feature_find_fix(
     except ValueError as exc:
         _fail_fast(exc)
         raise
-    structure = await structure_findings(ctx, str(state["base_commit"]))
+    structure = await structure_findings(ctx, str(state["base_commit"]), state.get("references", ()))
     hc_client = hc or HcClient()
     ws = node_workspace(state["workflow_id"], "find_fix", 1, root=root)
     carried = feature_carried(list(state.get("carried_findings", [])), ctx.fid)
@@ -1643,7 +1777,10 @@ async def run_feature_find_fix(
         "decisions.md": decisions_text,
         "findings.json": _json([*structure, *carried]),
     }
-    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    try:
+        evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    except ReferenceWorkspaceError as exc:
+        return _reference_failure(state, exc)
     prompt = build_find_fix_prompt(
         ctx=ctx,
         ws=ws,
@@ -1804,8 +1941,12 @@ async def run_feature_review(
         }
         if mode == "diff":
             files["review.diff"] = diff_text
-    if ctx.layered:
-        # The AC layer check covers only what this run added or changed, in every review mode.
+    if review_num == 1 and (state.get("goal") or state.get("review_only")):
+        items = [*state.get("carried_findings", []), *items]
+        items_label = "Assigned own items and reported issues (verify each against the current files)"
+        files["findings.json"] = _json(items)
+    if ctx.layered or state.get("goal"):
+        # The layer and assignment checks cover only what this run added or changed.
         this_run = await _build_review_diff(ctx, str(state["base_commit"]))
         if this_run is None:
             _fail_fast(ValueError(f"Run base commit {state['base_commit']!r} cannot be diffed"))
@@ -1821,7 +1962,10 @@ async def run_feature_review(
     if executor_ref is None:
         executor_ref = pf_executors.select(pf_executors.load_registry().roles[role]).ref
     await bind_review_pin(ws, pin, harness=executor_ref.split(":", 1)[0], hc=hc_client, root=root)
-    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    try:
+        evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    except ReferenceWorkspaceError as exc:
+        return _reference_failure(state, exc)
     prompt = build_review_prompt(
         ctx=ctx,
         ws=ws,
@@ -1840,7 +1984,7 @@ async def run_feature_review(
         review_only=review_only,
     )
     res = await _run_node(state, ctx, ws, node="feature_review", prompt=prompt, hc=hc_client, root=root)
-    structure = await structure_findings(ctx, str(state["base_commit"]))
+    structure = await structure_findings(ctx, str(state["base_commit"]), state.get("references", ()))
     verdict = "fail" if structure else str(res["verdict"])
     findings = [*res["findings"], *structure]
     summary = (
@@ -1935,6 +2079,8 @@ async def run_feature_fix(
     """Fix only the open reviewer findings (`spec_feature_fixer`)."""
     fix_round = max(1, int(state["reviews"]))
     try:
+        if state.get("review_only"):
+            raise ValueError("fix is not permitted in a review-only task")
         ctx = await load_context(state)
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
@@ -1971,7 +2117,10 @@ async def run_feature_fix(
                 "edits": scoped_edits,
             }
         )
-    evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    try:
+        evidence = await prepare_workspace(ws, ctx, state, files=files, hc=hc_client)
+    except ReferenceWorkspaceError as exc:
+        return _reference_failure(state, exc)
     prompt = build_fix_prompt(
         ctx=ctx,
         ws=ws,

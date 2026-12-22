@@ -469,6 +469,8 @@ def has_feature_edits(state: Mapping[str, Any]) -> bool:
 
 def can_enter_fix(state: Mapping[str, Any]) -> bool:
     """True when a failed review may route to `fix`."""
+    if state.get("review_only"):
+        return False
     mode = scope_mode(state)
     if not mode:
         return True
@@ -479,6 +481,8 @@ def can_enter_fix(state: Mapping[str, Any]) -> bool:
 
 def _effective_review_budget(state: Mapping[str, Any]) -> int:
     budget = int(state["review_budget"])
+    if state.get("review_only"):
+        return 1
     mode = scope_mode(state)
     if not mode:
         return budget
@@ -487,16 +491,22 @@ def _effective_review_budget(state: Mapping[str, Any]) -> int:
     return budget
 
 
+def _skip_find_fix(state: SpecFeatureState) -> bool:
+    return is_scoped(state) or bool(state.get("goal") and state.get("review_baseline"))
+
+
 def _steps(state: SpecFeatureState) -> int:
-    if is_scoped(state):
-        return 3 if (state.get("run_detail") and has_feature_edits(state)) else 2
+    if state.get("review_only"):
+        return 2
+    if _skip_find_fix(state):
+        return 3 if state.get("run_detail") and (state.get("goal") or has_feature_edits(state)) else 2
     return 4 if state.get("run_detail") else 3
 
 
 def _step(state: SpecFeatureState, node: str) -> int:
-    if is_scoped(state):
+    if _skip_find_fix(state) or state.get("review_only"):
         steps = _steps(state)
-        if state.get("run_detail") and has_feature_edits(state):
+        if not state.get("review_only") and state.get("run_detail") and (state.get("goal") or has_feature_edits(state)):
             return {
                 "feature_detail": 1,
                 "review": 2,
@@ -666,9 +676,11 @@ def _stop_status(state: SpecFeatureState, *, proposals: bool = False) -> str:
 
 def route_start(state: SpecFeatureState) -> str:
     """Route from START: legacy uses detail/find_fix; scoped skips find_fix and review-only starts at review."""
+    if state.get("review_only"):
+        return "review"
     if is_scoped(state):
         return "detail" if (state.get("run_detail") and has_feature_edits(state)) else "review"
-    return "detail" if state.get("run_detail") else "find_fix"
+    return "detail" if state.get("run_detail") else "review" if _skip_find_fix(state) else "find_fix"
 
 
 def feature_start_notice_node(state: SpecFeatureState) -> str:
@@ -692,7 +704,7 @@ async def after_detail(state: SpecFeatureState) -> str:
     )
     if status != "running":
         return "finalize"
-    if is_scoped(state):
+    if _skip_find_fix(state):
         await feature_notify(state, "review", round_num=1, phase="start", review=1)
         return "review"
     await feature_notify(state, "find_fix", round_num=1, phase="start", review=0)
@@ -860,13 +872,16 @@ def build_spec_feature_graph(
         route_start,
         {"detail": "detail", "find_fix": "find_fix", "review": "review"},
     )
-    g.add_edge("detail", "commit_detail")
+    def after_writer(state: SpecFeatureState) -> str:
+        return "finalize" if state.get("status") == "scope_violation" else "commit"
+
+    g.add_conditional_edges("detail", after_writer, {"commit": "commit_detail", "finalize": "finalize"})
     g.add_conditional_edges(
         "commit_detail",
         after_detail,
         {"find_fix": "find_fix", "review": "review", "finalize": "finalize"},
     )
-    g.add_edge("find_fix", "commit_find_fix")
+    g.add_conditional_edges("find_fix", after_writer, {"commit": "commit_find_fix", "finalize": "finalize"})
     g.add_conditional_edges(
         "commit_find_fix",
         after_find_fix,
@@ -877,7 +892,7 @@ def build_spec_feature_graph(
         after_review,
         {"fix": "fix", "finalize": "finalize"},
     )
-    g.add_edge("fix", "commit_fix")
+    g.add_conditional_edges("fix", after_writer, {"commit": "commit_fix", "finalize": "finalize"})
     g.add_conditional_edges(
         "commit_fix",
         after_fix,

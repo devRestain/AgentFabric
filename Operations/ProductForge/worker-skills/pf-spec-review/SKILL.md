@@ -26,6 +26,14 @@ read-only review; do not run Git. Follow the mode named by the prompt:
   blockers only (never expect edits outside admitted ranges); in review-only or
   `micro` runs, no follow-up `fix` runs and failures never broaden scope.
 
+When `ctx/task.json` is present, verify the feature's assigned own items and
+judge each direction's `check` even when the diff is empty. Compare against
+read-only `ctx/references/`: direction rule first, then verified predecessor
+text, base text, and goal. Check exact values (including empty, omitted and
+null) and links to the rule's owning spec. Report unassigned behavior changes
+in `ctx/run.diff` at least `medium`. A review-only task ends after one review;
+report failures without expecting a follow-up fix.
+
 For a first scoped slice review, a full read of the selected feature is allowed, but keep
 write, dependency and findings scope fixed. A target change contract is not a cumulative norm;
 check the change and each reached preservation against pinned evidence. A promotion requires the
