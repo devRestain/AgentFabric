@@ -269,7 +269,8 @@ def _decision_lines(decisions: list[dict]) -> list[str]:
         return ["아직 결정 기록이 없습니다."]
     labels = {"proposed": "제안", "accepted": "확정", "superseded": "대체됨"}
     return [f"- {item['id']} ({labels[item['status']]}, {item['source_question']}에서)"
-            + (f": {specs._inline(item['title'])}" if item["title"] else "") for item in decisions]
+            + (f": {specs._inline(item['title'])}" if item["title"] else "")
+            + f": {specs._inline(item['text'])}" for item in decisions]
 
 
 def _brief_lines(project_dir: Path) -> tuple[list[str], str]:

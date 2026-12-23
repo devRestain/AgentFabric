@@ -1,6 +1,6 @@
 ---
 name: productforge-interview
-description: Conduct intake, outline review, adjustment and blocking-question conversations, and write the resulting ProductForge owner records.
+description: Explore an idea or an open product question with the owner, conduct intake, outline review, adjustment and blocking-question conversations, and write the resulting ProductForge owner records.
 ---
 
 # ProductForge Interview
@@ -26,9 +26,75 @@ and regenerate and commit `STATUS.md`. Re-derive mode via `productforge-mode`
 §1. For words received during SPEC Work, follow `productforge-spec` §4
 before writing in the checkout.
 
-## 2. Intake brief
+## 2. Exploration
 
-Use intake as routed by `SPEC.md` §3. Confirm the project ID (§4) and prepare
+Use this for intake and whenever the owner wants to think something through. It
+starts no Work and changes no `spec/` file. Match the depth to the question: a
+small one needs only steps 1, 5 and 6.
+
+**Hold first.** When the project already has an outline and the topic could change
+the spec, open one Q with `blocking: true` whose text starts with `탐색 보류:` and
+names the topic, before discussing options. Only the finishing step below answers
+it. It keeps the project in `INTERVIEW`, so no Cycle, publication or BUILD proceeds on
+a spec the owner is reconsidering. If the spec PR is ready for review, return it to
+draft (`spec-git`) and confirm that it is. While Work runs or the project is parked, talk and take notes in
+the conversation, and write records only when `productforge-spec` §4 or the owner's
+`resume` allows it.
+
+1. **Walk the real use.** Take one recent or concrete occasion and fill a table
+   in the owner's words: how they learn of it, where and on which device they
+   read, decide and confirm, and what happens when they are late, mistaken or
+   offline. Compare it with the current spec and point out every empty cell.
+2. **Imagine the failure.** Ask why this would be unused in six months, and what
+   would be hard to undo. Name the assumption that matters most and is least
+   supported.
+3. **Widen the options.** Give two to four real alternatives, including doing
+   less. Before leaning on an option the owner already prefers, get an
+   independent proposal or critique when the choice is costly to reverse.
+4. **Investigate only what could change the choice.** Follow the
+   `investigation-window` skill with
+   `ROOT=$R/States/Operations/productforge/investigations`. Read answers that
+   exist in local files yourself.
+5. **Compare and recommend.** Show a table of the options with advantages,
+   disadvantages and conflicts with recorded decisions, then your recommendation
+   and what would change it. When behavior is hard to picture, show the message
+   or screen as text, a Mermaid diagram or a window's sketch.
+6. **Settle one point at a time.** Record it as below before moving on.
+
+Record in `SPEC.md` §4 formats, so nothing depends on the conversation:
+
+- **Open point:** a Q with `blocking: false`, `raised_by: blacksmith` and the REQ
+  it concerns, or `none`. Set aside points stay open Qs.
+- **Decision:** restate it in one sentence and wait for the owner's confirmation.
+  Then answer the Q and write its ADR as in §5. Both the answer and `decision`
+  must be complete sentences that are clear without the conversation, because
+  later readers receive only them.
+- **Body of the ADR:** `## 사용자 원문` (verbatim), `## 제외한 선택지` (each with
+  its reason), `## 근거` (source URLs, and the checked note's file name and digest),
+  `## 다시 검토할 조건`. Omit a heading that has nothing to say.
+- **Changed mind:** answer a new Q with an ADR whose `context` names the one it
+  replaces, and set that one to `superseded`. Never rewrite an accepted decision.
+- Lasting preferences about how to work are decisions too. Permission to run
+  something is not; it ends with that run.
+
+Commit each decision when it is made (§1). When the owner calls the exploration
+finished, list the new Q and ADR IDs and agree on one route:
+
+| Result | Route |
+|---|---|
+| No outline yet | Carry it into the brief (§3) |
+| Nothing in the spec changes | None |
+| The merged spec changes | `productforge-mode` §3 |
+| Something the owner sees in the Outline changes | One `outline_revise` that cites the ADRs (§4) |
+| Only detail changes | One `adjust` that cites the ADRs (§4) |
+
+Record the direction first, then answer the holding Q in the same commit with the
+route and the direction ID, or with the owner's confirmation that nothing changes.
+An accepted ADR that changes behavior always needs a direction.
+
+## 3. Intake brief
+
+Use intake as routed by `SPEC.md` §3 and explore as in §2. Confirm the project ID (`SPEC.md` §4) and prepare
 its checkout with `spec-git`. If a brief exists, resume from `## 대화 재개 지점`.
 Discuss goal, users, core flows, must/should/won't, constraints, excluded scope
 and open points until the owner says it is enough. Keep the brief current
@@ -40,7 +106,7 @@ verbatim under `## 사용자 원문`, distinguish agreements from open questions
 and leave a usable resume point. Apply §1 and hand off Outline proposals to
 `productforge-spec` §1.
 
-## 3. Outline review and directions
+## 4. Outline review and directions
 
 For outline review, summarize what changed, starting with `spec/index.md`,
 design choices and their alternatives/reasons, the feature map, and shared
@@ -86,12 +152,12 @@ not an `adjust`.
 Apply §1. Continue the conversation for a draft; for confirmed revisions,
 approvals or queued adjusts, hand off to `productforge-spec` §1.
 
-## 4. Blocking-question interview
+## 5. Question interview
 
 Inspect open Qs, cited REQ/ACs, relevant spec files and earlier decisions and
-cycle evidence. Use the questions actually committed by spec workflows, or
-questions recorded by `productforge-build`. Leave unresolved questions open
-with `answer: null`.
+cycle evidence. Use only recorded questions: from spec workflows, from
+`productforge-build` or from exploration (§2). Leave unresolved questions open
+with `answer: null`. A `탐색 보류:` question belongs to §2.
 
 For an explicitly accepted answer, keep the question body and provenance
 unchanged; update only `status: answered` and `answer`. Use a one-line scalar;

@@ -26,7 +26,8 @@ Put each rule in its owner below; link to it instead of restating it.
 | `director/blacksmith/{blacksmith,config.json,guard.ts}` | Director launch, harness settings and guard, respectively. |
 | `souls/*.md` | Unattended role identity and stance; `souls/worker.md` owns shared worker limits. |
 | `.agents/skills/productforge-mode/` | Mode derivation, routing, change-level intake, park/resume, and the sole wake option A and restart-reconciliation procedure. |
-| `.agents/skills/productforge-interview/` | Owner-conversation records procedure. |
+| `.agents/skills/productforge-interview/` | Exploration with the owner and the owner-conversation records procedure. |
+| Root `investigation-window` skill | Opening, checking and closing investigation windows; ProductForge owns only where they live and how a conclusion is adopted (`SPEC.md` §4). |
 | `.agents/skills/productforge-spec/` | SPEC draft and Admission, WorkRun start/collection, and Specs PR publication sequence. |
 | `.agents/skills/productforge-build/` | BUILD draft, Admission, run start/collection, implementation PR and returned questions. |
 | `.agents/skills/productforge-runtime/` | Temporal, Worker, executor files and TypeSafe key operations. |

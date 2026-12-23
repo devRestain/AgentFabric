@@ -87,6 +87,9 @@ else
     require_file "$file"
     args+=(--skill "$file")
   done
+  window="$af_root/.agents/skills/investigation-window/SKILL.md"
+  require_file "$window"
+  args+=(--skill "$window")
   for file in "$director/guard.ts" "$director/SOUL.md" "$skills/productforge-mode/SKILL.md"; do
     require_file "$file"
   done

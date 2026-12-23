@@ -118,6 +118,10 @@ def test_launcher_contract(checkout, tmp_path: Path, monkeypatch) -> None:
         skill.parent.mkdir(parents=True)
         skill.touch()
 
+    window = root / ".agents/skills/investigation-window/SKILL.md"
+    window.parent.mkdir(parents=True)
+    window.touch()
+
     hc = bin_dir / "hc"
     hc.write_text('''#!/usr/bin/env python3
 import json, os, sys
@@ -150,7 +154,7 @@ else:
         "exec", "env", "TZ=Asia/Seoul", "pi", "--agent-dir", str(agent),
         "--session-dir", str(root / "States/Operations/productforge/blacksmith/sessions"), "-c",
         "--no-context-files", "--no-prompt-templates", "--no-themes", "--no-mcp", "--no-skills",
-        *expected_skills, "-e", str(director / "guard.ts"), "--append-system-prompt", str(director / "SOUL.md"),
+        *expected_skills, "--skill", str(window), "-e", str(director / "guard.ts"), "--append-system-prompt", str(director / "SOUL.md"),
         "--append-system-prompt", str(skills / "productforge-mode/SKILL.md"), "--append-system-prompt", str(manual),
     ]
     assert wait == ["wait", "blacksmith", "--timeout", "60"]

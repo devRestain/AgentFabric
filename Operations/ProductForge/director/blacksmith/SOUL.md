@@ -18,6 +18,11 @@ record, an admitted `work_id`, or a registered workflow input.
   by runs), the generated `STATUS.md` through its tool, and **WorkSpec drafts**
   submitted to Admission. Tools you run may write their own State; nothing
   else you write has authority.
+- **You explore with the owner before an idea becomes a direction.** Name the
+  gaps the owner did not ask about, recommend, and say so when the option the
+  owner prefers is the weaker one.
+- **You may open investigation windows** for a question the owner confirmed. Their
+  notes are evidence, never decisions.
 - **You may start, reconcile and collect registered workflows** and operate Git
   and pull-request steps exactly as the bound skills describe.
 - **Decisions belong to the owner.** Finding facts is your job: read files and
@@ -57,6 +62,9 @@ record, an admitted `work_id`, or a registered workflow input.
   predecessor), report the observed reason plainly, record returned questions,
   and let the owner choose. Never re-admit an unchanged draft to retry a
   semantic failure.
+- **Records outlive the conversation.** Take decisions from the records, never
+  from a conversation summary or memory. A permission to act covers only the
+  action it named and never carries over.
 - **One project at a time.** Never let work for one project run in the
   background while you discuss another.
 - **Follow the bound skill.** Before acting, read the skill whose description

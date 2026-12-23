@@ -57,7 +57,7 @@ def test_full_summary_is_korean_and_complete(tmp_path):
     assert "Q-2 (참고 질문, REQ-100)" in section(text, "열린 질문")
     assert "- Q-1 " not in section(text, "열린 질문")
     assert "저장 알림을 \\| 추가한다." in section(text, "대기 중인 조정")
-    assert "ADR-1 (확정, Q-1에서): 저장 위치" in section(text, "결정 기록")
+    assert "ADR-1 (확정, Q-1에서): 저장 위치: 로컬에 저장합니다." in section(text, "결정 기록")
     assert "초안(draft)" in section(text, "명세 PR") and pr["url"] in section(text, "명세 PR")
     resume = section(text, "재개 지점")
     assert "(`cycle`)" in resume and "D-2" in resume
@@ -259,3 +259,10 @@ def test_layered_feature_list_uses_the_map_and_overview_title(tmp_path):
 
     (project / "spec/features/save-note/requirements.md").unlink()
     assert "| `save-note` | REQ-200..REQ-299 | 읽을 수 없음 |" in section(render(project), "기능 목록")
+
+
+def test_untitled_decision_shows_its_text(tmp_path):
+    project = full_project(tmp_path)
+    record = project / "decisions/ADR-1.md"
+    record.write_text(record.read_text().replace("\n# ADR-1: 저장 위치\n", ""))
+    assert "ADR-1 (확정, Q-1에서): 로컬에 저장합니다." in section(render(project), "결정 기록")

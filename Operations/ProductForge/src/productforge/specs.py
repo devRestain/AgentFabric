@@ -1239,6 +1239,14 @@ def write_question(project_dir: Path, question: dict, n: int) -> Path:
     return path
 
 
+def _plain(value: str) -> str:
+    """Drop YAML quoting; prose that merely starts with a quote stays as it is."""
+    try:
+        return _text_scalar(value)
+    except ValueError:
+        return value
+
+
 def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dict:
     """Read an ADR's front matter, which may use indented block scalars."""
     location = f"decisions/{name}"
@@ -1262,9 +1270,12 @@ def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dic
     values = {}
     for field in _ADR_FIELDS:
         parts = fields.get(field, [])
-        if parts and re.fullmatch(r"[|>][+-]?", parts[0]):
+        block = bool(parts and re.fullmatch(r"[|>][+-]?", parts[0]))
+        if block:
             parts = parts[1:]
         value = " ".join(part for part in parts if part).strip()
+        if field == "decision":
+            text = value if block else _plain(value)
         if value.strip("\"' ") in ("", "null", "~"):
             raise ValueError(f"{location}: missing non-empty {field}")
         values[field] = value
@@ -1279,7 +1290,7 @@ def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dic
                   if (match := re.fullmatch(r"# (\S.*?)\s*", line))), "")
     return {"id": f"ADR-{n}", "n": n, "status": status, "source_question": question[1][:-3],
             "title": re.sub(rf"\AADR-{n}\s*[:—-]\s*", "", title),
-            "context": values["context"], "decision": values["decision"],
+            "context": values["context"], "decision": values["decision"], "text": text,
             "consequences": values["consequences"]}
 
 
