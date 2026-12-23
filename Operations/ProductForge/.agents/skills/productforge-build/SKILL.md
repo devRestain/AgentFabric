@@ -112,7 +112,7 @@ and write the open Q in the [SPEC.md §4 format](../../../SPEC.md#record-formats
 with the returned requirement, originator, blocking flag and exact text. Run
 `work collect` again to observe and report the mapping; do not write a separate
 mapping file. Use `spec-git` step 2 to commit the records, then re-derive mode
-and hand off any blocking questions to `productforge-interview` §4.
+and hand off any blocking questions to `productforge-interview` §5.
 
 Once an implementation PR is observed, use the existing PR-link notice:
 

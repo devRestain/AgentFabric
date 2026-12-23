@@ -506,12 +506,12 @@ async def test_outline_blocking_question_and_owner_adr_reach_next_outline(harnes
         assert first["question_ids"] == ["Q-1"] and harness.mode() == "INTERVIEW"
         question = harness.project / "questions/Q-1.md"
         question.write_text(question.read_text().replace("status: open", "status: answered").replace("answer: null", "answer: 사용자입니다"))
-        put(harness.repo, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 답변\ndecision: 사용자입니다\n"
+        put(harness.repo, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 답변\ndecision: 읽는 사람은 사용자 한 명입니다.\n"
             "consequences: 반영\nsource_question: questions/Q-1.md\n---\n# ADR-1: 사용자\n")
         commit(harness.repo, "demo/questions/Q-1.md", "demo/decisions/ADR-1.md")
         harness.providers.outline_question = False
         assert (await harness.outline(2))["status"] == "outlined"
-    assert "Owner answer: 사용자입니다" in harness.providers.calls[-1]["prompt"]
+    assert "Owner answer: 사용자입니다\nDecision: 읽는 사람은 사용자 한 명입니다." in harness.providers.calls[-1]["prompt"]
 
 
 @pytest.mark.parametrize("layout", ["split", "layered"])

@@ -243,7 +243,8 @@ def _format_decisions_context(project_dir: Path) -> str:
             f"### {decision['id']} (`{project_dir.name}/decisions/{decision['id']}.md`, "
             f"answers {question['id']}, {question['requirement']})\n"
             f"Question: {question['text']}\n"
-            f"Owner answer: {question['answer'] or '(see the decision record)'}"
+            f"Owner answer: {question['answer'] or '(see the decision record)'}\n"
+            f"Decision: {decision['text']}"
         )
     return "\n\n".join(sections) or "(none)"
 
