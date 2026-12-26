@@ -11,7 +11,10 @@ const errors = JSON.parse(readFileSync(0, 'utf8')).map((diagram) => {
     parse(diagram);
     return null;
   } catch (error) {
-    if (!(error instanceof PeleError)) throw error;
+    if (!(error instanceof PeleError)) {
+      process.stderr.write(String(error));
+      process.exit(3); // mermaid.py: a parser crash, not an install problem
+    }
     return { line: error.line || 1, message: error.message.replace(/\s+/g, ' ') };
   }
 });

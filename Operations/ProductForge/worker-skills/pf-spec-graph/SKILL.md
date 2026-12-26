@@ -48,7 +48,8 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 1. Ground every REQ in the owner items it serves. Cover every linked `기능` row with a REQ in its feature. Without slices, also cover every decision and situation row. Other uncovered rows are for review, not automatic failures. Report missing authority or coverage instead of inventing it.
 2. Before writing any AC, walk each hand-off between requirements and features: what is passed, its values, its failure cases, and who owns
    it. Write those decisions as facts first. When the task supplies an outline of existing facts, search it and reuse one that already
-   decides the matter.
+   decides the matter. Define a shared name in your own `facts.md` unless an earlier feature or a shared file already defines it, and
+   report the choice in your result. Unclear ownership of a name is not an Outline proposal; code reports duplicate definitions.
 3. Write each AC as one behaviour and one observation. Where it needs a shared value, list, code, order or exception, link the fact in that
    sentence and do not repeat the value, even in Verify or in an example. Give a command-checkable or observable Verify with an expected result; make each command's exit status observable in multi-command checks. Describe boundaries relative to the fact: "한도까지는 받아들이고 한 번 더 요청하면 거절한다".
 4. Read each supplied external contract rule by rule. Add an `external.md` row for a rule the product states, narrows or departs from; that row is

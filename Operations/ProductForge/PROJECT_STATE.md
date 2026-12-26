@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=d445f25 dirty=true updated=2026-12-26T20:19:43Z
+/checkpoint revision=6af6ff5 dirty=true updated=2026-12-26T20:54:21Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -278,4 +278,6 @@
 /accept id=SPEC_REDESIGN.FINAL_REVIEW state=pass action="Verify question inbox rulings independent final review and readiness accounting offline" evidence=E_FINAL_REVIEW_STATIC
 /evidence id=E_FINAL_REVIEW_STATIC class=static result=pass source="tests/test_final_review.py;tests/test_spec_convergence.py;tests/test_spec_v2_workflows.py;tests/test_modes.py;make check" observed="Pass the ProductForge suite and root checks and verify staged final review inputs packet joining and scoped and repeated final failures with disposable Git and scripted panes"
 /accept id=SPEC_REDESIGN.FINAL_REVIEW_LIVE state=not_run action="Observe the deployed final review and owner accepted SpecHub contract" evidence=none
+/accept id=SPEC_REDESIGN.LOOP_FIXES state=pass action="Verify that abandoned shared drafts refused pages changed decision records unusable final reviews and every reviewer pane are handled offline" evidence=E_LOOP_FIXES
+/evidence id=E_LOOP_FIXES class=static result=pass source="tests/test_spec_shared.py;tests/test_spec_convergence.py;tests/test_owner_page.py;tests/test_modes.py;tests/test_status.py;tests/test_spec_admission.py;make check" observed="Pass 2053 tests and root checks in one full run then pass its three outdated expectations after updating them and move three features to shared facts under one adjust with scripted panes on a test server"
 /handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract then verify deployment before continuing the LemnosIsland Outline"

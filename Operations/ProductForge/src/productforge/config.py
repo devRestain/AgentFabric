@@ -84,6 +84,11 @@ def run_dir(workflow_id: str, root: Path | None = None) -> Path:
     return state_root(root) / "runs" / wf
 
 
+def final_run_id(workflow_id: str) -> str:
+    """Name the separate run directory of a workflow's final reviews."""
+    return f"{workflow_id}.final"
+
+
 def prompts_dir(workflow_id: str, root: Path | None = None) -> Path:
     """Return States/Operations/productforge/runs/<workflow_id>/prompts/."""
     return run_dir(workflow_id, root=root) / "prompts"

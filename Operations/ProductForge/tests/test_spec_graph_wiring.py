@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from productforge import config, gate, spec_feature_nodes, spec_references
+from productforge import config, gate, spec_feature_nodes, spec_references, specs
 from productforge.spec_feature_graph import (MergePassedFeaturesInput, OutlineCheckInput, PrepareCycleInput,
                                             ReadinessGateV2Input)
 from productforge.spec_v2_activities import (merge_passed_features_activity, outline_check_activity,
@@ -43,6 +43,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     root, pin = pin_repository(tmp_path)
     monkeypatch.setattr(config, "repo_root", lambda: root)
     repo = project(tmp_path, ["auth", "search"])
+    monkeypatch.setattr(specs, "owner_page_failures", lambda *_: [])  # The page form has its own tests.
     good = add_external(repo)
     path = "demo/spec/features/auth/requirements.md"
     text = (repo / path).read_text()

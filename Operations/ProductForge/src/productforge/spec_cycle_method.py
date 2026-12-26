@@ -508,6 +508,9 @@ def _cycle_summary(disposition, domain, *, scoped, sliced=False):
         return domain["integrated_summary"] or "모든 기능 검증과 통합 검토를 통과했습니다."
     if disposition.outcome == "continue":
         return f"통과한 기능 {merged}개를 반영했고 남은 항목을 다음 사이클에서 이어갑니다."
+    if domain["stop_reason"] == "error":
+        return ("최종 검토 담당이 두 번 모두 확인할 수 있는 결과를 내지 못해 멈췄습니다. 명세가 통과하지 못했다는 뜻은 아니며, "
+                "이번 사이클은 한도에서 빼지 않습니다. 사이클을 다시 실행해 주세요.")
     if domain["stop_reason"] == "outline":
         return "개요 수준 수정이 필요해 사이클을 멈추고 개요 검토로 전환합니다."
     if domain["stop_reason"] == "question":
@@ -798,7 +801,7 @@ class CycleMethod:
             open_count = len(open_ids) + len(integrated["directions"])
             if open_count and not failures["gate-integrated-review"]:
                 failures["gate-integrated-review"].append("Integration directions remain open.")
-        final, final_stop, failed_final = None, False, False
+        final, final_stop, failed_final, unusable = None, False, False, ""
         if not skipped and not any(failures.values()):
             replaced = {id for did, row in adjustments.items() if row["status"] == "applied"
                         for id in plan.get("decided_replacements", {}).get(did, ())}
@@ -809,6 +812,9 @@ class CycleMethod:
             final = await call_reviewer(dict(final_review=True, full_read=inputs.get("final_scope") == "full",
                                             decided=decided, contract_references=inputs.get("contract_references"),
                                             **plan.get("final_base", {})), ".final")
+            if final.get("stop_reason") == "error":
+                final, unusable = None, final["summary"]
+        if final:
             if final["digest"] != snapshot["digest"]:
                 raise TechnicalStop("Final review did not check the merged spec snapshot")
             final["directions"] = [{**row, "id": direction_id(cycle, n)} for n, row in enumerate(
@@ -826,7 +832,7 @@ class CycleMethod:
         outcomes = {key: "unmet" if messages else "satisfied" for key, messages in failures.items()}
         if skipped:
             outcomes["gate-integrated-review"] = "not_run"
-        failures["gate-final-review"] = ([final["summary"]] if failed_final else [] if final else
+        failures["gate-final-review"] = ([unusable or final["summary"]] if unusable or failed_final else [] if final else
                                           ["다른 승인 조건이 남아 최종 검토를 하지 않았습니다."])
         outcomes["gate-final-review"] = "unmet" if failed_final else "satisfied" if final else "not_run"
         assessment["ready"] = all(value == "satisfied" for value in outcomes.values())
@@ -836,12 +842,13 @@ class CycleMethod:
                       gate_failures=len(assessment["failures"]))
         allowance = run.definition["ordinary_cycle_allowance"]
         used = plan["consumed_budget"] + spec_scope.charges_cycle_allowance(
-            bootstrap=bool(plan.get("bootstrap")), first_failed_final=failed_final and not plan.get("failed_final_before"))
+            bootstrap=bool(plan.get("bootstrap")), first_failed_final=failed_final and not plan.get("failed_final_before"),
+            technical=bool(unusable))
         budget_exhausted = plan.get("managed") and used >= allowance and not assessment["ready"]
-        reason = ("invalid_directions" if invalid else "final_review" if final_stop else "outline" if outline else "question" if blocking
+        reason = ("error" if unusable else "invalid_directions" if invalid else "final_review" if final_stop else "outline" if outline else "question" if blocking
                   else "no_progress" if reached_gaps or (no_progress and not failed_final) else "cycle_budget" if budget_exhausted else "")
         work_summary = summary if all(value == "satisfied" for value in outcomes.values()) else (
-            final["summary"] if failed_final else "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
+            unusable or final["summary"] if unusable or failed_final else "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
             else "사이클 승인 조건이 남았습니다."
         )
         # The assessment repeats its citation on every criterion. Keep the

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -20,12 +21,14 @@ ROLE = "spec_feature_fixer"
 NODE = "shared_repair"
 
 
-def shared_worktree_path(repo: str | Path, project: str, cycle: int) -> tuple[str, Path]:
+def shared_worktree_path(repo: str | Path, project: str, cycle: int, workflow_id: str) -> tuple[str, Path]:
     from productforge.spec_v2_activities import feature_worktree_path
 
-    # A suffix outside the feature-branch grammar, even for a feature named shared.
+    # A suffix outside the feature-branch grammar, even for a feature named shared. The effect ID keeps
+    # retries on one draft, while a new Work with the same cycle number never inherits an abandoned one.
     branch, path = feature_worktree_path(repo, project, "shared", cycle)
-    return branch + "-repair", path.with_name(path.name + "-repair")
+    suffix = "-repair-" + sha256(workflow_id.encode()).hexdigest()[:8]
+    return branch + suffix, path.with_name(path.name + suffix)
 
 
 def _draft_paths(worktree: Path) -> set[str]:
@@ -77,7 +80,7 @@ def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str
 
 async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = None, hc: HcClient | None = None) -> dict:
     base = config.repo_root() if root is None else root
-    branch, path = shared_worktree_path(params.specs_repo, params.project, params.cycle)
+    branch, path = shared_worktree_path(params.specs_repo, params.project, params.cycle, params.workflow_id)
     task = await ensure_task_worktree(params.specs_repo, branch, path, params.base_commit)
     worktree = Path(task["worktree"])
     if await merge_head(worktree) is not None:
