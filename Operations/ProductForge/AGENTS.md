@@ -3,7 +3,16 @@
 ## Definition and ownership boundary
 
 - `productforge` turns specifications into verified, integrated software for AgentFabric Operations and external programs. This directory is its source and authoring boundary. Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) and the adopted roles in `config/core-adoption.json`.
-- ProductForge owns the separate specifications repository `Vaults/Specs`, run State under `States/Operations/productforge/`, its outbound notices and its Experience sender. Host owns the shared Temporal service and notice transport. LemnosIsland owns the Experience hub and admission. The target owner retains authority over target source, State and releases.
+- Related locations, and the only writer of each. Listing one grants no permission.
+
+  | Location | Holds | Written by |
+  |---|---|---|
+  | `Operations/ProductForge/` | Source | Reviewed changes through `branch-flow` |
+  | `States/Operations/productforge/` | Runs, Work records, credentials, investigation notes | The running ProductForge and its tools |
+  | `Runtimes/productforge/` | Virtual environment and harness files | `productforge-runtime` and `blacksmith-profile` procedures |
+  | `Vaults/Specs/` | Specifications of every project, a separate Git repository | SPEC Work and owner records through `spec-git` |
+
+- ProductForge also owns its outbound notices and its Experience sender. Host owns the shared Temporal service and notice transport. LemnosIsland owns the Experience hub and admission. The target owner retains authority over target source, State and releases.
 
 ## Document ownership
 
