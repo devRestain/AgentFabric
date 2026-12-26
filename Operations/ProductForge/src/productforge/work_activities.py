@@ -102,7 +102,15 @@ def _spec_context(resolution: dict, spec: dict, criteria: list[str]) -> dict:
     return result
 
 
-def _target_context(resolution: dict, prefix: str | None, integration_head: str | None = None) -> dict:
+def _target_prefixes(resolution: dict) -> tuple[str, ...]:
+    """The folders admitted for this Work; receipts without page scope cover only the Operation."""
+    target = resolution["target"]
+    if target["kind"] != "agentfabric":
+        return ()
+    return target["integration_branch"], *resolution.get("page_roots", ())
+
+
+def _target_context(resolution: dict, prefixes: tuple[str, ...], integration_head: str | None = None) -> dict:
     target, base = resolution["target"], resolution["input_pins"]["target"]["commit"]
     commit = integration_head or base
     repo = Path(target["repo"])
@@ -112,17 +120,20 @@ def _target_context(resolution: dict, prefix: str | None, integration_head: str 
     def git(*args: str) -> bytes:
         return _git(repo, "--no-replace-objects", *args, check=True).stdout
 
-    entries = git("ls-tree", "--name-only", "-z", commit if prefix is None else f"{commit}:{prefix}").split(b"\0")
-    paths = [f"{prefix}/{name.decode('utf-8', errors='replace')}" if prefix else name.decode("utf-8", errors="replace")
-             for name in entries if name]
+    folders = [f"{prefix}/" for prefix in prefixes]  # a folder that does not exist yet lists nothing
+    entries = git("ls-tree", "--name-only", "-z", commit, *(["--", *folders] if folders else [])).split(b"\0")
+    paths = [name.decode("utf-8", errors="replace") for name in entries if name]
     guidance = {}
-    for name in ["AGENTS.md", *([f"{prefix}/AGENTS.md"] if prefix else [])]:
+    names = ["AGENTS.md", *(f"{prefix}/AGENTS.md" for prefix in prefixes)]
+    if any(prefix.startswith("Sites/") for prefix in prefixes):
+        names.append("Sites/AGENTS.md")
+    for name in names:
         entry = git("ls-tree", "--full-tree", commit, "--", name)
         if entry.startswith((b"100644 blob ", b"100755 blob ")):
             blob = git("show", f"{commit}:{name}")
             guidance[name] = blob[:6000].decode("utf-8", errors="replace") + ("\n[excerpt]" if len(blob) > 6000 else "")
     return {"kind": target["kind"], "commit": commit, "admitted_base": base,
-            "scope_root": prefix or ".", "integration_branch": target["integration_branch"],
+            "scope_roots": list(prefixes) or ["."], "integration_branch": target["integration_branch"],
             "top_level_paths": paths[:200], "omitted_top_level_paths": max(0, len(paths) - 200), "agents_excerpts": guidance}
 
 
@@ -186,18 +197,18 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
         contract = work_records.load_core(base)
         criteria = _stage_criteria(params, spec, contract)
         target = resolution["target"]
-        prefix = target["integration_branch"] if target["kind"] == "agentfabric" else None
         spec_context = await asyncio.to_thread(_spec_context, resolution, spec, criteria)
+        prefixes = _target_prefixes(resolution)
         target_paths = None
         if spec_context.get("slice") is not None:
             handoff = spec_context["slice"]
             if params.integration_head is None or (params.segment_index == 1 and params.integration_head != handoff["base_commit"]):
                 raise ValueError("Slice BUILD must start at its exact admitted base after taking the lock")
             if not handoff["pure_fix"]:
-                target_paths = build_activities.slice_paths(handoff["plan"], prefix)
+                target_paths = build_activities.slice_paths(handoff["plan"], target["integration_branch"])
         if params.integration_head is not None:
             await build_activities.assert_integration(target, params.integration_head)
-        target_context = await asyncio.to_thread(_target_context, resolution, prefix, params.integration_head)
+        target_context = await asyncio.to_thread(_target_context, resolution, prefixes, params.integration_head)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return _return([str(error)])
 
@@ -230,7 +241,7 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
             compiled = build_method.compile_graph(
                 output, spec=spec, criterion_ids=criteria, work_run_id=params.work_run_id, segment_index=params.segment_index,
                 definition=definition, guide=reg.model_guide, decisions=decisions, target=Path(target["integration_worktree"]),
-                target_prefix=prefix, contract=contract, selection_evidence_reference=evidence, target_paths=target_paths,
+                target_prefixes=prefixes, contract=contract, selection_evidence_reference=evidence, target_paths=target_paths,
                 protect_authority=spec_context.get("slice") is not None,
             )
             previous = output
@@ -607,8 +618,11 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
                                                    approved=params["approved"], executor_ref=executor_ref, role_bindings=role_bindings,
                                                    directive=directive, lock_owner=params["lock_owner"], hc=hc, root=root)
     if handler == "check":
-        commands = [(row["node_id"], _read_task(params, row, root)["check"]) for row in params["implement_nodes"]]
-        return await build_activities.run_checks(target, params["integration_head"], [*commands, (node["node_id"], task["check"])])
+        tasks = [(row["node_id"], _read_task(params, row, root)) for row in params["implement_nodes"]]
+        commands = [*((node_id, each["check"]) for node_id, each in tasks), (node["node_id"], task["check"])]
+        if any(path.startswith("Sites/") for _, each in tasks for path in each["scope"]):
+            commands.append((node["node_id"], "make -C Sites check"))
+        return await build_activities.run_checks(target, params["integration_head"], commands)
     if handler == "review":
         impl = params["reviewed_node"]
         if task["reviews"] != impl["node_id"]:
@@ -640,7 +654,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             requirement_sections=context["requirements"], directive=directive, executor_ref=executor_ref,
             role_bindings=role_bindings, rework_findings=params["rework_findings"],
         ), root=root, hc=hc, **slice_kwargs)
-        if handoff is not None and "changed_paths" in result:
+        if handoff is not None and not handoff["pure_fix"] and "changed_paths" in result:
             result["scope_violations"] = sorted(set(result["scope_violations"]) | (set(result["changed_paths"]) - paths))
         if previous and "start_commit" in result:
             result["start_commit"] = previous["start_commit"]  # review the cumulative diff
