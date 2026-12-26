@@ -189,10 +189,33 @@ class WindowTest(unittest.TestCase):
         (folder / "note.md").write_bytes(fenced.replace("\n", "\r\n").encode())
         self.assertEqual(window.check(self.root, "topic")["sources"], 1)
 
-    def test_launch_without_an_address_is_reported_as_unknown(self) -> None:
-        self.hc.side_effect = lambda *args: {}
-        with self.assertRaisesRegex(ValueError, "unknown"):
-            window.start(self.root, "topic", "research", self.brief, self.context)
+    def test_an_unclear_launch_is_reconciled_or_kept(self) -> None:
+        folder = self.root.resolve() / "topic"
+        rows = iter([[], [{"address": "t9", "cwd": str(folder)}]])
+        self.hc.side_effect = lambda *args: {"terminals": next(rows)} if args[0] == "ls" else {}
+        self.assertEqual(window.start(self.root, "topic", "research", self.brief, self.context)["address"], "t9")
+
+        def unreachable(*args: str) -> dict:
+            if args[0] == "ls" and not (self.root / "second").exists():
+                return {"terminals": []}
+            raise ValueError(f"hc {args[0]} failed: no answer")
+
+        self.hc.side_effect = unreachable
+        with self.assertRaisesRegex(ValueError, "hc ls failed"):
+            window.start(self.root, "second", "research", self.brief, self.context)
+        self.assertTrue((self.root / "second.json").exists())
+
+    def test_close_reports_a_window_that_stays_alive(self) -> None:
+        self.open()
+        plain = self.hc.side_effect
+        self.hc.side_effect = lambda *args: {} if args[0] == "kill" else plain(*args)
+        with mock.patch.object(window.time, "sleep"), self.assertRaisesRegex(ValueError, "still running"):
+            window.close(self.root, "topic")
+
+    def test_an_index_may_need_no_files(self) -> None:
+        (self.context / "facts.md").unlink()
+        (self.context / "INDEX.md").write_text(INDEX.replace("facts.md", "없음: 확인함"), encoding="utf-8")
+        self.assertEqual(set(window._context(self.context)), {"INDEX.md"})
 
     def test_a_failed_launch_frees_the_id(self) -> None:
         def hc(*args: str) -> dict:

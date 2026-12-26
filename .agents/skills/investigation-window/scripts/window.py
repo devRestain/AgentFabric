@@ -36,7 +36,7 @@ KINDS = {
 }
 CONTEXT_ROWS = ("환경", "구현", "결정", "계약", "소유자")
 # A reminder, not a boundary: every research query can leave the machine.
-PRIVATE_RE = re.compile(r"/home/|/Users/|[\w-]+\.ts\.net|[\w.+-]+@[\w-]+\.\w|fd7a:115c:a1e0:|"
+PRIVATE_RE = re.compile(r"/home/|/Users/|[\w-]+\.ts\.net|[\w.+-]+@[\w-]+\.\w|(?i:fd7a:115c:a1e0:)|"
                         r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))"
                         r"(?:\.\d{1,3}){2}\b")
 HEADINGS = ("결론", "결정 후보", "전제와 빠진 정보", "근거", "반론과 불확실성", "출처")
@@ -91,20 +91,21 @@ def command(kind: str, session: str) -> list[str]:
 def _context(source: Path) -> dict[str, bytes]:
     """Read the context folder; INDEX.md must account for every checklist row and file."""
     files = {}
-    for path in sorted(source.iterdir()):
+    paths = sorted(source.iterdir())
+    if len(paths) > MAX_CONTEXT_FILES or sum(path.lstat().st_size for path in paths) > MAX_CONTEXT_BYTES:
+        raise ValueError(f"context is limited to {MAX_CONTEXT_FILES} files and {MAX_CONTEXT_BYTES} bytes")
+    for path in paths:
         if not stat.S_ISREG(path.lstat().st_mode) or path.suffix != ".md":
             raise ValueError(f"context holds only .md files: {path.name}")
         files[path.name] = path.read_bytes()
     if "INDEX.md" not in files:
         raise ValueError("context/INDEX.md is missing")
-    if len(files) > MAX_CONTEXT_FILES or sum(map(len, files.values())) > MAX_CONTEXT_BYTES:
-        raise ValueError(f"context is limited to {MAX_CONTEXT_FILES} files and {MAX_CONTEXT_BYTES} bytes")
     index = files["INDEX.md"].decode("utf-8")
     rows = {cells[0]: cells[1:] for line in index.splitlines()
             if line.startswith("|") and len(cells := [cell.strip() for cell in line.strip().strip("|").split("|")]) == 4 and cells[0] != "점검" and cells[0].strip("-: ")}
     if missing := [name for name in CONTEXT_ROWS if not all(rows.get(name, [""]))]:
         raise ValueError("context/INDEX.md needs a filled row for: " + ", ".join(missing))
-    named = {name.strip(" `") for name in ",".join(row[0] for row in rows.values() if not row[0].startswith("없음:")).split(",")}
+    named = {name.strip(" `") for row in rows.values() if not row[0].startswith("없음:") for name in row[0].split(",")}
     if wrong := sorted(named ^ (set(files) - {"INDEX.md"})):
         raise ValueError("context/INDEX.md rows and files differ: " + ", ".join(wrong))
     if "## 확인하지 못한 것" not in index:
@@ -150,14 +151,16 @@ def _load(record_path: Path) -> dict:
 
 
 def _save(record_path: Path, record: dict) -> None:
-    record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    part = record_path.with_suffix(".part")
+    part.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(part, record_path)  # a waiting reader never sees half a record
 
 
 def _launch(window_id: str, folder: Path, argv: list[str]) -> str:
     name = f"inv-{window_id}"
     started = _hc("run", "--bg", "--no-notify", "--json", "--name", name, "--cwd", str(folder), "--", *argv)
     if not started.get("address"):
-        raise ValueError(f"the launch result is unknown; look for {name} in hc ls before trying again")
+        raise ValueError(f"hc did not report the address of {name}")
     return started["address"]
 
 
@@ -184,12 +187,18 @@ def start(root: Path, window_id: str, kind: str, brief: Path, context: Path) -> 
                 (folder / "context" / name).write_bytes(data)
             # Kept beside the folder, where the window cannot write.
             _save(record_path, record)
-            record["address"] = _launch(window_id, folder, [*record["argv"], "--", FIRST_TASK])
-        except (OSError, ValueError) as error:
-            if "unknown" not in str(error):  # nothing started, so the id stays free
-                shutil.rmtree(folder, ignore_errors=True)
-                record_path.unlink(missing_ok=True)
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
             raise
+        try:
+            record["address"] = _launch(window_id, folder, [*record["argv"], "--", FIRST_TASK])
+        except ValueError:
+            started = [row for row in _hc("ls").get("terminals", []) if row.get("cwd") == str(folder)]
+            if not started:  # hc answers and shows nothing, so the id stays free
+                shutil.rmtree(folder)
+                record_path.unlink()
+                raise
+            record["address"] = started[0]["address"]
         _save(record_path, record)
     return {"window": f"inv-{window_id}", "address": record["address"], "folder": str(folder), "also_open": others}
 
@@ -248,6 +257,8 @@ def _end(record_path: Path, record: dict) -> None:
             if record["address"] not in _live():
                 break
             time.sleep(0.5)
+        else:
+            raise ValueError(f"inv-{record['id']} is still running at {record['address']}")
     _forget(record)
     _save(record_path, record | {"keep": False})
 
