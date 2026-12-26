@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 import mimetypes
 import os
-import re
 import stat
 from pathlib import Path
 from urllib.parse import unquote
 
 
-_OWNER = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)*")
 STATIC_TYPES = {".html", ".js", ".css", ".svg", ".png", ".ico", ".json", ".woff2"}
 SITES_TYPES = STATIC_TYPES | {".mjs", ".webmanifest"}
 
@@ -63,60 +60,6 @@ def static_file(root: Path, request_path: str, *, sites: bool = False) -> tuple[
         return _read(root, parts), _content_type(name)
     except (OSError, ValueError, UnicodeError):
         return None
-
-
-class PublishedSite:
-    """Remove once KnowledgeOS no longer imports this manifest reader."""
-
-    def __init__(self, root: Path, manifest: Path | None = None):
-        self.root = Path(root).absolute()
-        manifest = Path(manifest) if manifest is not None else self.root / "export-manifest.json"
-        if manifest.is_symlink():
-            raise ValueError("export manifest must not be a symlink")
-        document = json.loads(manifest.read_bytes())
-        self.files: dict[str, str] = {}
-        self._admit_files(document)
-        operations = document.get("operations", [])
-        if not isinstance(operations, list) or any(
-                not isinstance(owner, str) or not _OWNER.fullmatch(owner) or owner == "agentfabric"
-                for owner in operations) or len(set(operations)) != len(operations):
-            raise ValueError("invalid registered site owners")
-        for owner in operations:
-            child = json.loads(_read(self.root, (owner, "export-manifest.json")))
-            self._admit_files(child, owner=owner)
-
-    def _admit_files(self, document: object, *, owner: str | None = None) -> None:
-        if not isinstance(document, dict) or document.get("version") != 1 or not isinstance(document.get("files"), dict):
-            raise ValueError("invalid export manifest")
-        for name, record in document["files"].items():
-            parts = _parts(name)
-            if not isinstance(record, dict):
-                raise ValueError("invalid export record")
-            publisher = record.get("owner")
-            if not isinstance(publisher, str) or not _OWNER.fullmatch(publisher):
-                raise ValueError("invalid export owner")
-            if owner is not None and publisher != owner:
-                raise ValueError("Operation manifest cannot publish another owner's assets")
-            if publisher != "agentfabric" and (len(parts) < 2 or parts[0] != publisher):
-                raise ValueError("export path is outside its owner's site")
-            if publisher == "agentfabric" and len(parts) > 1 and parts[0] not in ("assets", "source"):
-                raise ValueError("hub assets must not claim another owner's namespace")
-            if name in self.files:
-                raise ValueError("duplicate public asset path")
-            self.files[name] = publisher
-
-    def read(self, request_path: str, *, owner: str | None = None) -> tuple[bytes, str] | None:
-        try:
-            name = unquote(request_path.removeprefix("/"), errors="strict")
-            if not name or name.endswith("/"):
-                name += "index.html"
-            parts = _parts(name)
-            publisher = self.files.get(name)
-            if publisher is None or owner is not None and publisher != owner:
-                return None
-            return _read(self.root, parts), _content_type(name)
-        except (OSError, ValueError, UnicodeError):
-            return None
 
 
 def main() -> None:
