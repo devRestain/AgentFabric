@@ -176,6 +176,13 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     git(repo, "update-ref", "refs/remotes/origin/demo", f"{head}^")
     assert status.main(args) == 1 and not capsys.readouterr().out
 
+    question(checkout / "demo", status="answered", answer="로컬")
+    adr = decision(checkout / "demo")
+    adr.write_text(adr.read_text().replace("status: accepted", "status: |\n  accepted"))
+    changed_head = commit(checkout, "demo")
+    body = status.render_pr_body(repo, "demo", changed_head)
+    assert "승인 요청 조건: 미충족" in body and "승인된 결정 기록이 바뀌었습니다" in body
+
 
 def test_same_inputs_give_same_bytes(tmp_path):
     first = full_project(tmp_path / "one")

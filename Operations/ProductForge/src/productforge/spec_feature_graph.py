@@ -311,7 +311,7 @@ class IntegratedReviewOutput(TypedDict):
     previous: NotRequired[list[Previous]]
     inbox_rulings: NotRequired[list[dict[str, Any]]]  # packet positions, not recorded I-IDs
     removed_directions: NotRequired[list[str]]
-    stop_reason: NotRequired[Literal["invalid_directions"]]
+    stop_reason: NotRequired[Literal["invalid_directions", "error"]]
     base_commit: NotRequired[str]
     changed_nodes: NotRequired[list[str]]
     items: NotRequired[list[dict[str, Any]]]

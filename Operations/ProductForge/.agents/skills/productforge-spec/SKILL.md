@@ -137,7 +137,7 @@ partial adjustments, gate evidence and retained task branches. Where present, ch
 against an unchanged spec tree, the recorded allocations and deferrals against the Cycle results,
 and reported reference pins against the verified producers. Report the final verdict separately,
 including its scope and any item gaps. A pending inbox is not a question for the owner. On a
-`final_review` stop leave the PR draft and use the halt route in `productforge-mode`.
+final-review stop (`final_review` or `error`, see `SPEC.md` §5), leave the PR draft and use the halt route in `productforge-mode`.
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
 For each slice compare the

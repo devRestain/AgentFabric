@@ -205,6 +205,11 @@ def _load_teams(op: Path, path: Path | None) -> tuple[int, dict[str, dict[str, A
     return version, teams
 
 
+def spec_cycle_allowance() -> int:
+    _, teams = _load_teams(operation_root(), None)
+    return teams["spec"]["continuation"]["max_segments"]
+
+
 def _load_guide(op: Path, text: str | None = None) -> tuple[models.Guide, str]:
     path = op / "config/model-guide.md"
     try:

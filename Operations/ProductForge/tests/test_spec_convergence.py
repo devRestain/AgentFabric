@@ -161,6 +161,9 @@ class Run:
 
             def sent(_hc, _pane, _message):
                 self.calls.append(key)
+                if node.removesuffix("-retry") == "final_review" and self.final_reviews.get(number, {}) is None:
+                    _hc.panes[_pane]["state"] = "finished"
+                    return
                 result_path.write_text(json.dumps(reply(), ensure_ascii=False), encoding="utf-8")
 
             hc = fake_hc_cls(boot_status={"app": "fake", "state": "idle"}, on_send=sent)
@@ -696,13 +699,16 @@ async def test_first_final_failure_reenters_loop_and_second_stops(example, monke
     assert spec_scope.cycle_budget_history([first, last], outline_approval=first["outline_approval"], adjustments=[]) == (1, [])
 
 
-async def test_unusable_final_is_retried_once_then_stops_without_a_charge(example, monkeypatch, fake_hc_cls, temporal_env):
-    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "unusable-final")
+@pytest.mark.parametrize("missing", [False, True], ids=["invalid-packet", "finished-no-result"])
+async def test_unusable_final_is_retried_once_then_stops_without_a_charge(example, monkeypatch, fake_hc_cls, temporal_env, missing):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"unusable-final-{missing}")
     run.reviews.update({1: review, 2: review})
-    run.final_reviews[1] = {"items": [{"id": "page:nope", "status": "met", "evidence": ["REQ-100"], "note": "없는 행"}]}
+    invalid = {"items": [{"id": "page:nope", "status": "met", "evidence": ["REQ-100"], "note": "없는 행"}]}
+    run.final_reviews[1] = None if missing else invalid
     result = await run.execute(1)
     [stopped] = run.cycles()
-    assert {"final_review", "final_review-retry"} <= {key[0] for key in run.calls}
+    final_panes = [key for key, _pane in run.panes if key[0].startswith("final_review")]
+    assert final_panes == [("final_review", 1), ("final_review-retry", 1)]
     assert result["outcome"] == "return_to_director" and stopped["stop_reason"] == "error" and "final" not in stopped
     assert "명세가 통과하지 못했다는 뜻은 아니며" in stopped["summary"]
     assert spec_scope.cycle_budget_history([stopped], outline_approval="D-2", adjustments=[]) == (0, [])
