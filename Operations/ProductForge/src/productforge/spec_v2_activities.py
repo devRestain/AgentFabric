@@ -857,115 +857,17 @@ def _source_context(source: dict[str, Any], snapshot: Path | None) -> str:
     )
 
 
-_OUTLINE_AUTHORING_RULES = """### A. Write for two readers, in layers
-The owner reads from the top and stops as soon as they understand enough; machines read
-everything by following links. Every document has one layer and one job:
-- L1 `spec/index.md` — the owner's overview. Must be readable in about three minutes.
-- L2 `spec/features/<fid>/index.md`, `spec/choices.md`, `spec/ontology.md`,
-  `spec/contracts/index.md`, `spec/background/<name>.md` — one topic each, still friendly prose.
-- L3 `spec/map.md`, `spec/features/<fid>/requirements.md` — machine contract: feature map,
-  REQ bands, REQ/AC/Verify.
-- L4 `spec/features/<fid>/details/<name>.md`, `spec/contracts/<name>.md`,
-  deeper `spec/background/<name>.md` — concrete facts: values, formats, paths, commits,
-  source evidence.
-A fact lives in the lowest layer that needs it; upper layers summarize it in plain words and
-link down. Never copy the same fact into two layers.
+_OUTLINE_AUTHORING_RULES = "Follow the bound `pf-spec-author` and `pf-spec-graph` skills."
 
-### B. L1 `spec/index.md` (the most important document; write it last, rewrite it freely)
-- Purpose: let the owner judge the whole product at a glance and decide whether the direction
-  is right. Everything else is one click away.
-- Content, in this order, as short sections with plain Korean headings:
-  1. 한두 문단: 무엇을 만드는지, 누구를 위해, 왜 필요한지.
-  2. 무엇을 하고 무엇을 하지 않는지: 각 3–6개의 짧은 항목.
-  3. 쓰는 사람의 입장에서 본 주요 흐름: 3–5단계, 단계마다 한 문장.
-  4. 기능 묶음: 기능을 3–6개 묶음으로 나누고, 묶음마다 한두 문장과 각 기능 개요(L2)로 가는
-     링크. 기능 ID 대신 사람이 읽는 이름을 링크 글자로 쓴다.
-  5. 더 읽을거리: 설계 선택, 용어, 공유 규칙, 기계용 기능 지도로 가는 링크를 각각 한 줄 설명과 함께.
-- Target length: about 2,000–4,000 Korean characters. This is an editorial goal: when it grows,
-  move detail down a layer; never squeeze it into denser sentences.
-- FORBIDDEN in L1 (move to L3/L4 and link instead): commit hashes and versions, REQ/AC IDs and
-  REQ bands, ADR/D/Q/C record numbers, contract or section numbers, file paths and code
-  identifiers, model or tool names that are not the product's own proper nouns, numeric defaults
-  and limits, exhaustive lists, tables wider than three columns, test names, `[목표 동작]`-style
-  status markers. Proper nouns of the product and its domain are allowed.
-- Style: friendly, concrete, and abstract enough to stay true when details change. One idea per
-  sentence. Prefer full sentences with a subject and a verb over noun-phrase chains. Avoid
-  parenthetical asides, slash-joined alternatives and stacked modifiers. If a sentence needs
-  more than one comma-separated condition, split it or move the conditions down a layer.
-  Explain an unfamiliar term in a few words on first use or link to the ontology.
-  A longer, clearer L1 is better than a shorter, denser one: never meet the length target by packing sentences.
-- **Korean examples for L1 (over-condensed vs friendly):**
-  - *Bad (packed noun phrases, slashes, parentheticals, forbidden IDs/limits):*
-    "ProductForge는 Temporal/LangGraph 기반 SPEC v2(`REQ-101..120`, `ADR-4`)
-    파이프라인으로, 미승인·검증 실패 시 `spec_outline` 메서드(Neon xhigh) 및
-    `spec_cycle` 메서드(최대 4병렬, `review_budget=5`)에서 범위 확대 없이
-    (`no widening`) `spec/features/*.md`를 검증·병합한다."
-  - *Good (friendly, one idea per sentence, machine facts moved down):*
-    "ProductForge는 사용자의 아이디어를 실제 코드로 옮기기 전에 먼저 탄탄한
-    설계서로 다듬어 줍니다. 초안 작성과 검증은 도우미들이 나누어 맡고,
-    사용자는 핵심 방향과 최종 승인만 결정하면 됩니다. 검증이 통과하지 못해도
-    처음 정한 범위를 임의로 넓히지 않고, 고쳐야 할 부분을 알려 준 뒤
-    기다립니다."
-
-### C. L2 overviews
-- `features/<fid>/index.md`: 3–8 short paragraphs or bullets: what the feature does for the
-  user, when it runs, what it receives and produces in plain words, what it deliberately does
-  not do, and which other features it relies on (linked by their overview). End with a link to
-  `requirements.md` and, when present, the main details documents with one line each.
-  Target 800–2,000 characters. The same FORBIDDEN list as L1 applies, except that it may name
-  other features by their readable names.
-- `choices.md`: 0–7 non-blocking writer-made choices: the choice, the alternative, a one-line
-  reason and the affected features (readable names linking to their overviews). `없음` when none.
-- `contracts/index.md`, section `## 공유 계약`: cross-feature rules only, one sentence per rule:
-  `- **<규칙 이름>**: <규칙 한 문장>. 소유: <fid>. 관련: <fid>, <fid>.` With absolute words
-  ("모든", "항상", "절대", "만"), state the exception or say the owner feature defines it. Put a
-  rule's concrete conditions, formats and examples in `contracts/<name>.md` and link it.
-- `ontology.md`: only terms used by several features or liable to misreading, one sentence each.
-- `background/<name>.md`: source documents, baseline commits, evidence priorities, detailed flows
-  and other shared context that the owner does not need for the first read. Link from L1's
-  "더 읽을거리" or from another background document.
-
-### D. L3 machine contract
-- `map.md`: the feature map table only, plus at most one sentence of explanation.
-- `features/<fid>/requirements.md`: `## REQ-<n>: <제목>` with `- AC-<n>-<m>:` and
-  `  - Verify:` lines. Each AC states one observable behavior.
-- New or not-yet-detailed features: one intent line under each REQ, no AC bullets yet, preferably
-  at most 8 REQs.
-- Never shrink, summarize or delete existing AC/Verify. Never move text out of `requirements.md`,
-  even when an AC is long or holds values, formats, paths or citations inline: splitting it needs
-  an owner-confirmed adjust direction in a later cycle.
-
-### E. L4 details (written by Detail only; Outline never creates them)
-- Never create `details/` or any file in it. Leave existing `details/<name>.md` files and the links
-  to them in place.
-- Moving existing text is allowed only among `index.md` documents, `contracts/` and `background/`:
-  where these rules say to move a fact down, move it into `contracts/` or `background/`. Moved text
-  stays byte-identical or strictly more precise; it never drops a condition or exception.
-
-### F. Leave implementation facts to Detail
-- Apart from required links, Outline writes no implementation paths, versions, pins, model names,
-  numeric defaults, exhaustive lists or test names unless the owner chose the exact value in the
-  brief, directions or an accepted ADR; then place the value in L3/L4, not L1/L2.
-
-### G. Final self-check before reporting (do it; it is cheap)
-Re-read L1 from top to bottom as the owner would. Remove or move down every FORBIDDEN item.
-Split every sentence that carries more than one idea. Check that every feature group links to
-its feature overviews and that "더 읽을거리" links the lower documents. Then check that no fact
-was lost: everything removed from an upper layer exists in a lower one.
-"""
 
 def _outline_format_rules(project: str) -> str:
-    """Mechanical rules of `spec/`, as `specs.outline_check` enforces them."""
-    return f"""- {_KOREAN_SPEC_RULE}
-- The only paths allowed under `{project}/spec/` are `index.md`, `map.md`, `choices.md`, `ontology.md`, `contracts/index.md`, `contracts/<name>.md`, `background/<name>.md`, `features/<fid>/index.md`, `features/<fid>/requirements.md` and `features/<fid>/details/<name>.md`. `<name>` is kebab-case like a feature ID; `contracts/`, `background/` and `details/` have no subdirectories.
-- Every Markdown file starts with a `# <제목>` line, is reachable from `index.md` through relative links, and links only inside `spec/`.
-- `index.md`: link `map.md`, `choices.md`, `ontology.md`, `contracts/index.md` and every `features/<fid>/index.md`. It has no `## 기능 지도`, `## 공유 계약` or `## REQ-` heading.
-- `map.md`: exactly one `## 기능 지도` section with exactly one Markdown table with header columns `기능 | 파일 | REQ 대역 | 설명` in that exact order, one row per feature: `` | `<fid>` | [features/<fid>/index.md](features/<fid>/index.md) | REQ-<lo>..REQ-<hi> | <한 줄 설명> | ``.
-- Feature IDs match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and are unique; REQ bands are pairwise disjoint (`1 <= lo <= hi`).
-- `choices.md`: a non-empty `## 설계 선택` section. `ontology.md`: non-empty `## 용어` and `## 관계`. `contracts/index.md`: a non-empty `## 공유 계약`.
-- Every feature in the map has `features/<fid>/index.md`, which links `requirements.md`, and `features/<fid>/requirements.md`. Every `features/<fid>/` directory is in the map.
-- Each `requirements.md` has AT LEAST ONE `## REQ-<n>: <제목>` heading strictly inside the feature's REQ band; `## REQ-` headings appear in no other file.
-- Cite ADRs (`ADR-<n>`) and questions (`Q-<n>`) by ID as plain text only, and only in L3/L4 documents.
+    """Mechanical rules of the specification tree."""
+    return f"""- Allowed paths under `{project}/spec/`: `index.md`, `map.md`, `choices.md`, `ontology.md`, `external.md`, `contracts/index.md`, `contracts/<name>.md`, `background/<name>.md`, `features/<fid>/index.md`, `features/<fid>/requirements.md`, `features/<fid>/facts.md` and `features/<fid>/details/<name>.md`. `<fid>` and `<name>` match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; `contracts/`, `background/` and `details/` stay flat.
+- Start each Markdown file with `# <제목>`. Reach every file from `index.md` through relative links within `spec/`.
+- `index.md` links `map.md`, `choices.md`, `ontology.md` and `contracts/index.md`; put `## 기능 지도` and `## 공유 계약` only in their respective files.
+- `map.md`: one `## 기능 지도` section, one table with columns `기능 | 파일 | REQ 대역 | 설명` in order (fifth column `목표 권위` for slices). Each unique feature occupies one row with a link like `[features/<fid>/index.md](features/<fid>/index.md)` and a disjoint `REQ-<lo>..REQ-<hi>` band (`1 <= lo <= hi`).
+- `choices.md`: non-empty `## 설계 선택`. `ontology.md`: non-empty `## 용어` and `## 관계`. `contracts/index.md`: non-empty `## 공유 계약`.
+- Map every feature directory; each mapped `index.md` links its `requirements.md`. Only `requirements.md` may have `## REQ-` headings; it needs at least one unless it is a valid slice pointer stub.
 """
 
 
