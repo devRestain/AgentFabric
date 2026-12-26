@@ -309,6 +309,8 @@ def continuation_limits(team: dict, method_id: str) -> dict[str, int]:
     if method_id == "spec_outline":
         # Outline keeps its deterministic repetition stop; the Team cap is for Cycles.
         limits["max_repeated_gaps"] = 1
+    elif method_id == "spec_cycle":
+        limits["max_segments"] += 2  # Free bootstrap and one first failed final review.
     return limits
 
 

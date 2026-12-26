@@ -281,7 +281,7 @@ async def test_worker_restart_mid_cycle_adopts_results_and_never_duplicates_pane
     assert git(rig.repo, "status", "--porcelain") == ""
 
 
-async def test_new_full_write_cycle_then_narrow_followup_with_carry_and_answered_adr(make_rig):
+async def test_full_cycle_carries_rejected_feature_question_without_opening_owner_q(make_rig):
     features = ["auth", "search", "billing", "help"]
     rig = make_rig(features)
     rig.behavior.reviews["search"] = [fail("검색 조건이 모호합니다.")]  # never converges: budget of 2 reviews
@@ -292,35 +292,26 @@ async def test_new_full_write_cycle_then_narrow_followup_with_carry_and_answered
         assert rig.sends("detail") == set(features)
         assert first["detail"]["scope"] == features and first["merged"] == ["auth", "help"]
         assert first["features"]["search"]["result"] == "budget_exhausted" and first["features"]["search"]["reviews"] == 2
-        assert first["features"]["billing"]["result"] == "needs_human" and first["question_ids"] == ["Q-1"]
+        assert first["features"]["billing"]["result"] == "needs_human" and first["question_ids"] == []
+        [item] = first["inbox"]
+        [ruling] = first["inbox_rulings"]
+        assert item["feature"] == "billing" and ruling["id"] == item["id"] and ruling["direction"] == ""
         assert "search 기본" not in (rig.repo / "demo/spec/features/search/requirements.md").read_text()
         assert git(rig.repo, "rev-parse", first["features"]["search"]["branch"])  # failed draft kept, never merged
         main_search = (rig.repo / "demo/spec/features/search/requirements.md").read_text()
         assert "detail 보강" not in main_search and "detail 보강" not in (rig.repo / "demo/spec/features/billing/requirements.md").read_text()
 
-        # The owner answers billing's question; its ADR is accepted.
-        qpath = rig.repo / "demo/questions/Q-1.md"
-        qpath.write_text(qpath.read_text().replace("status: open", "status: answered").replace("answer: null", "answer: 매월 청구"))
-        put(rig.repo, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 청구 주기 미정\ndecision: 매월 정산한다\n"
-            "consequences: 연간 결제는 제외\nsource_question: questions/Q-1.md\n---\n# ADR-1: 청구 주기\n")
-        commit(rig.repo, "demo/questions", "demo/decisions")
         rig.reset()
         rig.behavior.reviews.clear()
         rig.behavior.questions.clear()
         second = await rig.harness.cycle(2, review_budget=2)
-    # Narrow follow-up: Detail only for the carried feature and the ADR-mapped feature, never for the rest.
+    # Detail sees the rejected question as its own item; unchanged passes are reused.
     assert rig.sends("detail") == {"search", "billing"}
     assert second["detail"]["scope"] == ["search", "billing"]
-    assert second["detail"]["reasons"]["billing"] == ["ADR-1 반영"]
-    assert "ADR-1 반영" not in second["detail"]["reasons"]["search"]
-    assert second["inputs"]["carried_from"] == "C-1"
-    assert second["inputs"]["answered"] == [{"question": "Q-1", "requirement": "REQ-300", "feature": "billing", "adr": "ADR-1"}]
-    # features that already passed and are unchanged are not verified again
+    assert second["inputs"]["carried_from"] == "C-1" and not second["inputs"]["answered"]
+    assert any(row["feature"] == "billing" and ruling["reason"] in row["text"] for row in second["inputs"]["findings"])
     assert rig.sends("find_fix") == {"search", "billing"} == rig.sends("feature_review")
-    # the isolated billing Detail got the ADR text itself, not a path it cannot open
-    prompt = rig.behavior.prompts[("billing", "detail", 1)]
-    assert "Decision: 매월 정산한다" in prompt and "Consequences: 연간 결제는 제외" in prompt
-    assert "Owner answer: 매월 청구" in prompt and "decisions/ADR-1.md" not in prompt
+    assert "inbox" not in second and not specs.parse_questions(rig.repo / "demo")
     assert second["merged"] == ["search", "billing"]
     assert second["features"]["billing"]["basis"].startswith("sha256:")
 
@@ -527,7 +518,7 @@ async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pas
     assert second["outcome"] == "return_to_director" and second["segments"] == 1
     [evaluation] = rig.harness.records[second["work_id"]]["RunEvaluation"]
     assert evaluation["evaluator_id"] == "productforge.readiness-gate.v1"
-    assert evaluation["not_run_criterion_ids"] == ["gate-integrated-review"]
+    assert evaluation["not_run_criterion_ids"] == ["gate-final-review", "gate-integrated-review"]
     assert evaluation["failed_criterion_ids"] == ["gate-structure"]
     assert "feature-auth-pass" in evaluation["passed_criterion_ids"]
 

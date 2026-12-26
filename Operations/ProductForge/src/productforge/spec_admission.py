@@ -20,6 +20,7 @@ _CRITERIA = {
         "gate-no-blocking-question": "No open blocking question.",
         "gate-verify-acs": "Every requirement has acceptance criteria with a command-checkable or observable Verify.",
         "gate-integrated-review": "The integrated review passed at the exact Specs digest checked by the gate.",
+        "gate-final-review": "An independent final review passed at the exact Specs digest checked by the gate.",
         "gate-structure": "The outline passes the structure check, has current confirmed approval, and no project-wide readiness blocker remains.",
     },
 }
@@ -64,14 +65,13 @@ def require_criteria(rows, expected: list[dict], method_id: str) -> None:
         raise ValueError(f"{method_id} acceptance_criteria must name exactly {', '.join(ids)}")
 
 
-def segment_cap(method_id: str, mode: str, cycle_limit: int, consumed: int, *, bootstrap: bool = False) -> int | None:
+def segment_cap(method_id: str, mode: str, cycle_limit: int, consumed: int, *, bootstrap: bool = False,
+                final_retry: bool = False) -> int | None:
     if method_id == "spec_outline":
         return 2
-    if bootstrap:
-        return min(cycle_limit, max(0, cycle_limit - consumed) + 1)
-    if consumed >= cycle_limit:
+    if consumed >= cycle_limit and not bootstrap:
         raise ValueError("Cycle budget exhausted (HALTED); record a new owner direction before retrying")
-    return cycle_limit - consumed if mode == "full" else None
+    return max(0, cycle_limit - consumed) + bootstrap + final_retry if mode == "full" else None
 
 
 def cap_policy(content: dict, method_id: str, mode: str, cap: int | None) -> None:
@@ -105,7 +105,7 @@ def _ids(data: dict, key: str, pattern: re.Pattern) -> list[str]:
 def _inputs(method_id: str, data: dict, pin: str) -> dict:
     outline = method_id == "spec_outline"
     expected = {"round", "directions"} if outline else {
-        "cycle", "outline_approval", "adjustments", "review_budget", "issue_cap", "max_parallel",
+        "cycle", "outline_approval", "adjustments", "review_budget", "issue_cap", "max_parallel", "final_scope",
     }
     if not isinstance(data, dict) or data.keys() - (expected | {"mode", "scope", "scope_ref"}):
         raise ValueError(f"constraints contain fields not allowed by {method_id}")
@@ -128,6 +128,8 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
         _ids(data, "directions", _D_ID)
     else:
         _ids(data, "adjustments", _D_ID)
+        if "final_scope" in data and data["final_scope"] != "full":
+            raise ValueError('constraints.final_scope must be "full" when supplied')
         if mode != "full" and not (scope or has_ref):
             raise ValueError("scoped Cycle requires scope")
         for key in ("review_budget", "issue_cap"):
@@ -257,8 +259,8 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     if not known:
         raise ValueError("Cycle requires a feature map with at least one feature")
     full_cycle = unfiltered_full_cycle(inputs)
-    if not full_cycle and not plan and integration_plan.open_directions(cycles):
-        raise ValueError("Open integration directions require mode: full")
+    if not full_cycle and not plan and (integration_plan.open_directions(cycles) or integration_plan.pending_inbox(cycles)):
+        raise ValueError("Open integration directions or inbox entries require mode: full")
     if full_cycle and integration_plan.is_bootstrap(cycles):
         # Used for the segment cap here, not persisted in admitted method inputs.
         inputs["bootstrap"] = True
@@ -289,7 +291,10 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
             raise ValueError(f"Feature {fid!r} cannot be represented as a Core graph node and criterion ID")
     if "max_parallel" in inputs:
         _positive(inputs, "max_parallel", parallel_limit)
+    slice_id = plan["slice_id"] if plan else ""
+    if full_cycle and approval["id"] not in spec_scope.first_failed_finals(cycles):
+        inputs["final_retry"] = True  # Admission-only reservation.
     consumed, _ = spec_scope.cycle_budget_history(
-        cycles, outline_approval=approval["id"], adjustments=inputs.get("adjustments", []),
+        cycles, outline_approval=approval["id"], adjustments=inputs.get("adjustments", []), slice_id=slice_id,
     )
     return {**inputs, "outline_approval": approval["id"]}, cycle_candidates, consumed

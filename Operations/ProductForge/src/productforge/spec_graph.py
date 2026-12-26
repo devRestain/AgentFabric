@@ -57,6 +57,7 @@ class Bundle:
     features: tuple[str, ...]
     files: dict[str, str]
     chars: int
+    ids: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -840,9 +841,13 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
         features = tuple(sorted({(head.nodes.get(id) or old.nodes[id]).feature for id in ids} - {""}))
         files = {"outline.md": summary}
 
+        index: dict[str, list[str]] = defaultdict(list)
+
         def add_file(folder: str, node: Node) -> None:
             name, text = node_document(node)
-            files[f"{folder}/{name}"] = text
+            path = f"{folder}/{name}"
+            files[path] = text
+            index[node.id].append(path)
 
         context = []
         for id in neighbours(old, head, ids):
@@ -855,8 +860,6 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
                         if targets & ids and text not in excerpts:
                             excerpts.add(text)
                             context.append(f"{side}:\n\n{text}")
-            if id not in head.nodes:
-                add_file("nodes", node)
         if context:
             files["neighbours.md"] = "\n".join(context)
         for id in sorted(ids):
@@ -865,9 +868,13 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
             if id in head.nodes:
                 add_file("changed", head.nodes[id])
         chars = sum(len(text) for path, text in files.items() if not path.startswith("nodes/"))
-        for id in sorted(head.nodes.keys() - ids):
-            add_file("nodes", head.nodes[id])
-        return Bundle(features, files, chars)
+        for id in sorted((head.nodes.keys() | old.nodes.keys()) - ids):
+            add_file("nodes" if id in head.nodes else "before", head.nodes.get(id) or old.nodes[id])
+        files["nodes.tsv"] = "".join(
+            "\t".join((id, *sorted(index[id]), ", ".join(neighbours(old, head, (id,))))) + "\n"
+            for id in sorted(index)
+        )
+        return Bundle(features, files, chars, tuple(sorted(ids)))
 
     whole = stage(selected)
     if whole.chars <= max_chars:

@@ -78,7 +78,7 @@ boundary rules are default; owner may change):
 | 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or active BUILD Work for that `Specs@<sha>`. | Admit and run BUILD Work (§5), or reconcile the existing Work. |
 | 5 | `APPROVED` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, and no active build request/run. | Spec approved at `Specs@<sha>`. Wait for an explicit owner build request or approved-spec change request; never auto-starts `BUILD`. |
 | 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
-| 7 | `READY` | Latest cycle ended `converged` at the current `spec/` digest, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
+| 7 | `READY` | Latest cycle ended `converged` with a passing final review at the current `spec/` digest, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
 | 8 | `HALTED` | Current outline is approved and latest cycle ended `stop` for a non-question, non-outline reason (no progress, cycle budget exhausted, invalid integration directions, or execution error), with no newer queued `adjust`. | Report findings and kept task branches. Await owner direction (`adjust`, `outline_revise` or `park`), or an owner-confirmed full-mode continuation while budget remains or the latest integrated record qualifies for the free review (§5). |
 | 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed, the `spec/` digest changed after convergence, or an `adjust` is queued. | Reconcile active Work first; its segments continue internally (§5). New Cycle Work requires owner confirmation for a new proposal or following an unfinished returned or failed Work, regardless of the derived mode. |
 | 10 | `INTAKE` | No `spec/index.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose Outline Work. |
@@ -264,6 +264,16 @@ approved Specs workflow. Effective authority and transfers for continued targets
     `question_id` for an owner question) and `integrated.previous` (earlier IDs, statuses and notes).
     `adjustments_status` records each supplied D's `status: applied|queued`, `features` (per-feature
     status) and, for a managed plan, `directives` (`D<k>` → `applied|not_needed|not_applied|deferred`).
+  - Direction `decided` records a choice made without changing the page. An applied `adjust`
+    naming the resolved I-ID supersedes the choice; the original stays in history.
+  - `inbox` contains `{id, feature, kind, text}` (`question|outline_proposal`). `inbox_rulings`
+    contains `{id, direction, reason}` for each: a recorded I-ID and empty reason, or an empty
+    direction and a rejection reason. Without rulings, the inbox is pending.
+  - `inputs.contract_commit` pins the AgentFabric commit of external selections, when used.
+    `final` records `base_commit` (empty for a full read), `changed_nodes`, `verdict`, `digest`,
+    `summary`, `items`, `findings` and `directions`. Items have `id`, `status` (`met|partial|missing`),
+    `evidence` and `note`. Final direction IDs continue the integrated sequence; `resolves`
+    positions are local to each stored review. Replay combines both without changing the integrated result.
 - **`questions/Q-<n>.md` & `decisions/ADR-<n>.md`:** unchanged formats (`blocking`, `requirement`,
   `raised_by`, `status`, `answer`; `status`, `context`, `decision`, `consequences`,
   `source_question`). Answered questions become ADRs cited by the spec while keeping `Q-<n>.md`.
@@ -322,6 +332,7 @@ Definite failures can take failure edges; an unknown outcome stays unresolved, n
   and current Cycle approval from the pin; if supplied, their IDs must match the pinned records.
   Cycle `adjustments` names only queued directions. Optional `review_budget`, `issue_cap` and
   `max_parallel` are Cycle bounds, not permission to widen scope or bypass the Team cap.
+  Cycle `final_scope: "full"` records an explicit owner request for a full final read, not a wider edit scope.
 - Admission canonicalizes the method-specific criteria below and refuses any other criterion set
   or more than Core's 64 criteria. Cycle also refuses if the complete assessment would exceed
   Core's record byte limit. `productforge.admission criteria` previews the draft fields at the
@@ -517,7 +528,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    merged prefix, not an unrelated advance. If the branch tip differs, record `conflict` and refuse.
    Failed/conflicted, out-of-scope, question-blocked and outline-proposal drafts are kept, not
    merged; cycle records name their branches (worktree paths derive from them). Serialize returned
-   questions before gating. Mark `adjust` applied only if every recipient Detail reports
+   questions before gating for focused, micro and v1 sliced Cycles. Unfiltered full Cycles instead
+   send questions and Outline proposals to integrated review as an inbox. Features that submit them
+   do not pass. Mark `adjust` applied only if every recipient Detail reports
    `applied` or `not_needed` with reasons and every recipient passes and merges. Managed plans
    record that evidence cumulatively per directive; the D remains queued until every directive
    is done. Snapshot the merged commit and its exact `spec/` digest.
@@ -546,7 +559,10 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    affected features but no listed edits can be assigned; use the answer and the check to identify
    necessary edits inside each assigned feature. If the direction packet is still invalid
    after one correction, retain findings, store `directions: []` without applying review status
-   updates, and stop with `invalid_directions`.
+   updates or inbox rulings, and stop with `invalid_directions`. Carry pending entries with the same
+   IDs to the next review. A covered row points to a new direction; a rejection and its reason go
+   back to that feature as an own item. Only a direction needing a change to the owner page writes
+   a blocking Q. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
    can supersede it, or all assigned participants merged. When code closes a direction because a
@@ -556,18 +572,37 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    Admission pins the external excerpts configured for the project, reading config and sources at
    the same AgentFabric `main` commit. Stage them read-only for review, with JSON Pointer extraction
    where configured; cap at 128 KiB per item and 512 KiB total, fail closed.
-6. **Readiness evaluation:** the deterministic gate applies §6 to the same snapshot even if
+6. **Readiness and final review:** the deterministic precheck applies §6 items 1–5 to the same snapshot even if
    integrated review was skipped. Cycle admits `gate-no-blocking-question`, `gate-verify-acs`,
-   `gate-integrated-review`, `gate-structure` and `feature-<fid>-pass` for each reserved feature,
+   `gate-integrated-review`, `gate-structure`, `gate-final-review` and `feature-<fid>-pass` for each reserved feature,
    using the same feature set as the graph bound above. Project-wide blockers (including any
    missing pass outside a scoped Work, open high-severity issues, unapplied supplied adjustments
    and outline stops) keep `gate-structure` unmet. The review verdict is evidence for
    `gate-integrated-review`, not authority to bypass the gate. If review did not run,
-   `productforge.readiness-gate.v1` is the independent evaluator of record.
+   `productforge.readiness-gate.v1` is the independent evaluator of record. `gate-final-review`
+   is `not_run` until all other criteria pass. Then use the same admitted Opus executor in a fresh
+   pane, outside the project checkout, with no earlier findings, integration directions, cycle records
+   or verdicts. Supply the whole outline, owner intent records, pinned external contracts and the
+   resolved `decided` choices under the current approval. Compare to the last passing final review
+   of this project, or read every node if none has passed or the owner requested a full read. Judge
+   current page items with changed requirements or dependencies, including changed page rows, or all
+   items in a full read. Check the result's citations and bind it to the exact checked digest.
+   Both reviews use one graph bundle: changed and deleted nodes with old text, direct-neighbour
+   excerpts and indexed node files for further layers. A repeated integrated review compares to the
+   last integrated review's reviewed commit. Changed external text and accepted ADRs also count.
+   `config/spec-review.json` sets the primary packet threshold at 100,000 characters by default,
+   between the graph experiment's roughly 76,000-character rewrite and 150,000-character original
+   bodies; change review used about 38–42k incremental tokens versus 55k for the full read. Over the
+   threshold group by feature and shared nodes, retain the same outline, and join judgments and
+   findings in code. A single feature group is indivisible. The bound review skills own reading and ruling procedure.
 7. **Disposition (in order):** all criteria satisfied without an outline/question stop →
    `complete` (`converged`); invalid directions, outline finding/proposal or blocking question →
    `return_to_director` (`stop`, route by §3). Scoped and micro Cycles admit no continuation and
-   stop after one incomplete segment. An unfiltered full Cycle stops `no_progress` when it assigned
+   stop after one incomplete segment. After a failed final review they stop `final_review`, with
+   a proposal for a full Cycle on unsliced work. In the full loop, repair the first failure in the
+   same loop if assignable and not blocked by an owner choice. Stop `final_review` if there is no
+   assignable repair or owner question, or on a second failed final under the approval.
+   An unfiltered full Cycle stops `no_progress` when it assigned
    at least one direction (including a shared-only attempt) and none of the previously open directions is judged resolved, partial or
    obsolete in this review. Otherwise record `RemainingWork` and continue with cycle n+1 inside the
    same Work, without a Director wake. Consuming the ordinary cycle allowance stops as `cycle_budget`
@@ -576,8 +611,10 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    direction progress rule does not depend on whether the unmet criterion IDs change.
    The allowance is three non-converged cycles per Outline approval, since convergence or the first
    Cycle that takes or defers a newly queued `adjust` directive. List that D in `inputs.adjustments`
-   only on the first attempt. Admission caps full Work to the remaining allowance plus an eligible
-   free bootstrap, within the Work cap. Reattempting a partially applied D does not reset the allowance.
+   only on the first attempt. The first failed final review per approval (per slice ID across
+   page-neutral approvals) does not consume ordinary allowance but still counts adjust attempts.
+   Admission reserves one extra segment for each eligible exemption: that failure and the free
+   bootstrap. STATUS shows ordinary allowance only. A partially applied D does not reset it again.
 8. **Post-step:** every cycle commits `cycles/C-<n>.md`, applied adjustment records and `STATUS.md`
    outside `spec/`, and sends the cycle-end notice. The terminal result carries the final cycle's
    domain fields and record commit; earlier cycles remain in their committed records. The
@@ -770,7 +807,7 @@ its pinned owner-local records; it never invokes collection or changes Work Stat
 
 ## 6. Spec readiness gate
 
-A spec converges and may be marked ready for review only when all five hold (missing/malformed
+A spec converges and may be marked ready for review only when all six hold (missing/malformed
 files fail closed):
 
 1. No open blocking question (`questions/Q-<n>.md` with `blocking: true`, `status: open`).
@@ -779,6 +816,7 @@ files fail closed):
 4. The integrated review (`spec_macro_review`) passed at the exact `spec/` digest checked by
    the gate.
 5. Structure: the spec tree and graph pass §4's checks, and the current outline has a confirmed `outline_approve`.
+6. The fresh final review passed at that same digest after items 1–5 passed (§5).
 
 For a slice, only the admitted mapped feature obligations need current passes; a preservation-only
 invariant needs supported evidence, not a synthetic feature pass. Only a question positively

@@ -206,7 +206,7 @@ is not sufficient. Ordinary workflows retain their prior rules.
 ## 4. Draft and ready state
 
 For READY derived by `productforge-mode`, apply `SPEC.md` §§6–7: inspect the
-latest cycle's decision, gate result and integrated verdict against the digest
+latest cycle's decision, gate result, integrated verdict and passing final review against the digest
 below. Do not reinterpret a failed or absent gate as convergence. Require
 `$PW` clean and match the PR head to the local and remote head before `gh pr ready`.
 Generate and publish the ready PR body with `productforge.status pr-body` before

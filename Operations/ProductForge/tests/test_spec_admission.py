@@ -36,7 +36,7 @@ from test_work_records import copy_core
 from test_work_workflow import temporal_env
 
 _OUTLINE_IDS = ["outline-check", "directions-applied"]
-_CYCLE_GATES = ["gate-no-blocking-question", "gate-verify-acs", "gate-integrated-review", "gate-structure"]
+_CYCLE_GATES = ["gate-no-blocking-question", "gate-verify-acs", "gate-integrated-review", "gate-final-review", "gate-structure"]
 _CYCLE_IDS = [*_CYCLE_GATES, "feature-f1-pass"]
 
 
@@ -89,7 +89,7 @@ def _draft(e, method="spec_outline", **overrides):
               "acceptance_criteria": [{"criterion_id": cid} for cid in reversed(_OUTLINE_IDS if outline else _CYCLE_IDS)],
               "constraints": json.dumps(data)}
     if outline or data["mode"] == "full":
-        result["continuation_policy"] = {"max_segments": 2 if outline else 3}
+        result["continuation_policy"] = {"max_segments": 2 if outline else 5}
     return result
 
 
@@ -101,7 +101,7 @@ def _admit(e, draft, *, work_id=None):
     return row["work_id"], admitted
 
 
-@pytest.mark.parametrize("method,ids,segments", [("spec_outline", _OUTLINE_IDS, 2), ("spec_cycle", _CYCLE_IDS, 3)])
+@pytest.mark.parametrize("method,ids,segments", [("spec_outline", _OUTLINE_IDS, 2), ("spec_cycle", _CYCLE_IDS, 4)])
 def test_specs_admission_resolves_local_project_and_canonical_workspec(spec_project, method, ids, segments):
     e = spec_project
     draft = _draft(e, method)
@@ -241,13 +241,13 @@ def test_cycle_criteria_and_graph_bounds_use_same_reserved_features(spec_project
     with pytest.raises(ValueError, match="exactly"):
         _admit(e, draft)
     _admit(e, {**draft, **preview})
-    _feature_map(e.spec_checkout, 60)
+    _feature_map(e.spec_checkout, 59)
     e.head = _commit(e.spec_checkout)
     with pytest.raises(ValueError, match="CompletionAssessment.*Core.*byte limit"):
         admission.spec_criteria(_draft(e, "spec_cycle"), PROJECT, root=e.root)
     _feature_map(e.spec_checkout, 61)
     e.head = _commit(e.spec_checkout)
-    # Every full feature and all four gates must fit in the criteria cap.
+    # Every full feature and all five gates must fit in the criteria cap.
     with pytest.raises(ValueError, match="64-criteria limit"):
         _admit(e, _draft(e, "spec_cycle"))
     _admit(e, _draft(e, "spec_cycle", mode="micro", scope=_scope(e)))
@@ -276,22 +276,22 @@ def test_cycle_budget_uses_pinned_history_across_works_and_resets_only_on_first_
         e.head = _commit(e.spec_checkout)
 
     append_cycle(1)
-    assert admission.spec_criteria(_draft(e, "spec_cycle", cycle=2), PROJECT, root=e.root)["continuation_policy"] == {"max_segments": 2}
+    assert admission.spec_criteria(_draft(e, "spec_cycle", cycle=2), PROJECT, root=e.root)["continuation_policy"] == {"max_segments": 3}
     append_cycle(2)
     draft = _draft(e, "spec_cycle", cycle=3)
     _, admitted = _admit(e, draft)
-    assert admitted["draft"]["continuation_policy"]["max_segments"] == 3
-    assert admitted["workspec"]["continuation_policy"]["max_segments"] == 1
+    assert admitted["draft"]["continuation_policy"]["max_segments"] == 5
+    assert admitted["workspec"]["continuation_policy"]["max_segments"] == 2
     append_cycle(3, stop_reason="cycle_budget")
     for mode in ("full", "micro"):
         data = {} if mode == "full" else {"scope": _scope(e)}
         with pytest.raises(ValueError, match="budget exhausted.*HALTED.*owner direction"):
             _admit(e, _draft(e, "spec_cycle", cycle=4, mode=mode, **data))
     _, reset = _admit(e, _draft(e, "spec_cycle", cycle=4, adjustments=["D-2"]))
-    assert reset["workspec"]["continuation_policy"]["max_segments"] == 3
+    assert reset["workspec"]["continuation_policy"]["max_segments"] == 4
     append_cycle(4, ["D-2"])
     _, partial = _admit(e, _draft(e, "spec_cycle", cycle=5, adjustments=["D-2"]))
-    assert partial["workspec"]["continuation_policy"]["max_segments"] == 2
+    assert partial["workspec"]["continuation_policy"]["max_segments"] == 3
 
 
 def _integration_record(e, n, **review):
@@ -305,7 +305,7 @@ def _cycle_commit(e, record):
     e.head = _commit(e.spec_checkout)
 
 
-@pytest.mark.parametrize("prior_count,cap", [(1, 3), (2, 2), (3, 1)])
+@pytest.mark.parametrize("prior_count,cap", [(1, 4), (2, 3), (3, 2)])
 def test_bootstrap_adds_one_unspent_segment_even_from_halted(spec_project, prior_count, cap):
     e = spec_project
     for n in range(1, prior_count + 1):
@@ -332,7 +332,7 @@ def test_scoped_failed_review_cannot_restore_free_bootstrap_after_protocol_use(s
     _cycle_commit(e, _integration_record(e, 1, directions=[]))
     _cycle_commit(e, _integration_record(e, 2))  # scoped failure does not use the direction protocol
     draft = _draft(e, "spec_cycle", cycle=3)
-    assert admission.spec_criteria(draft, PROJECT, root=e.root)["continuation_policy"]["max_segments"] == 1
+    assert admission.spec_criteria(draft, PROJECT, root=e.root)["continuation_policy"]["max_segments"] == 2
 
 
 def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_project):
@@ -347,10 +347,10 @@ def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_proje
     }], previous=[])
     _cycle_commit(e, record)
     for data in ({"mode": "scoped", "scope": _scope(e, mode="focused")}, {"mode": "micro", "scope": _scope(e)}):
-        with pytest.raises(ValueError, match="Open integration directions require mode: full"):
+        with pytest.raises(ValueError, match="Open integration directions or inbox entries require mode: full"):
             _admit(e, _draft(e, "spec_cycle", cycle=2, **data))
     _, accepted = _admit(e, _draft(e, "spec_cycle", cycle=2))
-    assert accepted["workspec"]["continuation_policy"]["max_segments"] == 2
+    assert accepted["workspec"]["continuation_policy"]["max_segments"] == 3
 
 
 def test_contract_references_are_pinned_for_outline_and_all_cycle_modes(spec_project, monkeypatch):
@@ -639,6 +639,10 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
         assert params.role_bindings == cycle_bindings
         assert params.digest == gate.spec_digest(e.spec_checkout / PROJECT)
         assert params.commit == git(e.spec_checkout, "rev-parse", "HEAD")
+        if params.final_review:
+            from stub_spec_review import final_pass
+
+            return final_pass(params.digest, base_commit=params.base_commit)
         findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "low",
                       "text": "검증 기준을 보완합니다."}] if needs_continuation and params.cycle == 1 else [])
         return {"digest": params.digest, "verdict": "fail" if findings else "pass", "pins": params.pins,
@@ -661,7 +665,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
                                                              id=request.workflow_id, task_queue=queue)
         assert result["outcome"] == "complete" and result["segments"] == (2 if needs_continuation else 1)
         await request.collect(temporal_env.client)
-    assert len(evaluator_calls) == result["segments"]
+    assert len(evaluator_calls) == result["segments"] + 1 and evaluator_calls[-1].final_review
     assert child.inputs and all(params.role_bindings == cycle_bindings for params in child.inputs)
     assessment = json.loads((request.directory.parent / result["assessment_ref"]).read_text())
     assert {row["outcome"] for row in assessment["criterion_outcomes"]} == {"satisfied"}

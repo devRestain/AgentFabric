@@ -57,7 +57,7 @@ FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope
                    "outline_proposal", PREREQUISITE_FAILED)
 INTEGRATED_VERDICTS = ("pass", "fail", "skipped")
 DECISIONS = ("continue", "converged", "stop")
-STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions")
+STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions", "final_review")
 
 RESULT_LABELS = {
     "pass": "통과", "budget_exhausted": "리뷰 횟수 소진", "needs_human": "답변 필요",
@@ -70,6 +70,7 @@ STOP_LABELS = {
     "outline": "아웃라인 수준의 변경 필요", "question": "답변이 필요한 질문",
     "no_progress": "진전 없음", "cycle_budget": "사이클 한도 소진", "error": "실행 오류",
     "invalid_directions": "통합 지시 검증 실패",
+    "final_review": "최종 검토 미통과",
 }
 
 _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "inputs", "detail",
@@ -1409,7 +1410,11 @@ def _validate_cycle(record: object) -> dict:
              and bool(re.fullmatch(rf"D-{_ID}", record["outline_approval"])),
              "outline_approval must be D-<n>")
     inputs = _mapping(record["inputs"], ("carried_from", "findings", "adjustments"), "inputs",
-                      optional=("carry_source_questions", "excluded_findings", "answered", "source", "slice", "plan", "bootstrap"))
+                      optional=("carry_source_questions", "excluded_findings", "answered", "source", "slice", "plan", "bootstrap",
+                                "contract_commit"))
+    if "contract_commit" in inputs:
+        _require(isinstance(inputs["contract_commit"], str) and bool(re.fullmatch(r"[0-9a-f]{40}", inputs["contract_commit"])),
+                 "inputs.contract_commit must be 40 lowercase hex digits")
     _require(isinstance(inputs["carried_from"], str)
              and bool(re.fullmatch(rf"(C-{_ID})?", inputs["carried_from"])),
              "inputs.carried_from must be C-<n> or empty")

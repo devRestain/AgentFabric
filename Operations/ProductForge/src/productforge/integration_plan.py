@@ -251,6 +251,43 @@ def obsolete_directions(directions: Mapping[str, OpenDirection], paths: Iterable
     return closed
 
 
+def replaced_choices(adjustments: Iterable[dict]) -> set[str]:
+    return {match[0] for row in adjustments if row["kind"] == "adjust" for text in row["directives"]
+            for match in re.finditer(rf"(?<![\w-]){DIRECTION_ID}(?![\w-])", text)}
+
+
+def pending_inbox(cycles: Iterable[dict]) -> list[InboxItem]:
+    pending = {}
+    for record in sorted(cycles, key=lambda row: row["cycle"]):
+        pending.update((row["id"], row) for row in record.get("inbox", ()))
+        for row in record.get("inbox_rulings", ()):
+            pending.pop(row["id"], None)
+    return list(pending.values())
+
+
+def cycle_inbox(cycle: int, pending: Sequence[InboxItem], outputs: Mapping[str, dict]) -> list[InboxItem]:
+    rows = list(pending)
+    seen = {(row["feature"], row["kind"], row["text"]) for row in rows}
+    number = 0
+    for fid, result in outputs.items():
+        for kind, texts in (("question", (q["text"] for q in result["questions"])),
+                            ("outline_proposal", result["outline_proposals"])):
+            for text in texts:
+                key = (fid, kind, text)
+                if key not in seen:
+                    seen.add(key)
+                    number += 1
+                    rows.append({"id": f"C{cycle}-inbox-{number}", "feature": fid, "kind": kind, "text": text})
+    return rows
+
+
+def rejected_inbox(cycle: dict) -> list[dict]:
+    reasons = {row["id"]: row["reason"] for row in cycle.get("inbox_rulings", ()) if not row["direction"]}
+    return [{"feature": row["feature"], "level": "detail", "severity": "medium", "requirement": "none",
+             "text": f"{row['text']} — 통합 검토 답변: {reasons[row['id']]}"}
+            for row in cycle.get("inbox", ()) if row["id"] in reasons]
+
+
 def latest_integrated_record(cycles: Iterable[dict]) -> dict | None:
     return max((row for row in cycles if row["integrated"]["verdict"] != "skipped"),
                key=lambda row: row["cycle"], default=None)

@@ -1682,8 +1682,9 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         cycles = [rec for rec in specs.parse_cycles(project_dir) if rec["cycle"] < params.cycle]
         managed = params.mode == "full" and not (scope or index.get("slice"))
         bootstrap = managed and integration_plan.is_bootstrap(cycles)
+        slice_id = slice_plan["slice_id"] if slice_plan else ""
         consumed, new_adjustments = spec_scope.cycle_budget_history(
-            cycles, outline_approval=params.outline_approval, adjustments=adjustments,
+            cycles, outline_approval=params.outline_approval, adjustments=adjustments, slice_id=slice_id,
         )
         history = spec_scope.summarize_prior_cycles(
             all_features, cycles, outline_approval=params.outline_approval, current_cycle=params.cycle,
@@ -1696,6 +1697,16 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             )
 
         previous_tip = await cycle_tip(cycles[-1]) if cycles else ""
+        integrated_base = integration_plan.latest_integrated_record(cycles)
+        final_base = next((row for row in reversed(cycles) if row.get("final", {}).get("verdict") == "pass"), None)
+
+        async def review_base(record):
+            if record is None:
+                return {}
+            return {"base_commit": await cycle_tip(record), "base_contract_commit": record["inputs"].get("contract_commit", "")}
+
+        from productforge.status import decided_directions
+
         changed = set(await _diff_changed_features(wt, project, previous_tip, base_commit))
         bands = {feature["id"]: (int(feature["band"][0]), int(feature["band"][1])) for feature in index["features"]}
         questions = specs.parse_questions(project_dir)
@@ -1971,6 +1982,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "outline_approved": outline_approved,
             "existing_open_blocking_questions": blocking,
             "consumed_budget": consumed,
+            "integrated_base": await review_base(integrated_base),
+            "final_base": await review_base(final_base),
+            "failed_final_before": (slice_id or params.outline_approval) in spec_scope.first_failed_finals(cycles),
+            "decided": decided_directions(cycles, params.outline_approval, directions),
+            "decided_replacements": {row["id"]: sorted(integration_plan.replaced_choices([row]))
+                                     for row in directions if row["id"] in adjustments},
+            "pending_inbox": integration_plan.pending_inbox(cycles),
             **({"required_feature_passes": required, "reached_features": sorted(reach), "slice": slice_context,
                 "slice_manifest": manifest} if slice_plan else {}),
             "source": source,

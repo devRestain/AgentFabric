@@ -5,7 +5,8 @@ from productforge import modes, spec_admission, specs
 from productforge.gate import spec_digest
 from productforge.spec_feature_graph import MarkDirectionsInput
 from productforge.spec_v2_activities import mark_directions_applied_activity
-from test_specs import direction, make_project, write_cycle
+from stub_spec_review import final_pass
+from test_specs import STAMP, cycle_record, direction, make_project, write
 from test_spec_v2_workflows import commit, project
 
 
@@ -52,6 +53,9 @@ async def test_replacement_applies_both_in_one_step_after_cycle_success(tmp_path
         assert await mark_directions_applied_activity(params) == {"updated": ["D-3", "D-4"]}
     assert all(file.read_bytes() == content.replace(b"status: queued", b"status: applied")
                for file, content in before.items())
-    write_cycle(path, approval="D-2", decision="converged", digest=spec_digest(path), results={"search": "pass"})
+    digest = spec_digest(path)
+    record = cycle_record(approval="D-2", decision="converged", digest=digest, results={"search": "pass"})
+    record["final"] = final_pass(digest)
+    write(path, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
     mode = modes.derive_mode(repo, "demo")
     assert mode["mode"] == "READY" and mode["queued_adjustments"] == []

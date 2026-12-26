@@ -445,6 +445,18 @@ NODE_SCHEMAS["integrated_review"] = _closed_object({
     **_LEGACY_INTEGRATED_REVIEW["properties"],
     "directions": {"type": "array", "items": _REVIEW_DIRECTION},
     "previous": {"type": "array", "items": _PREVIOUS},
+    "inbox_rulings": {"type": "array", "items": _closed_object({
+        "id": _NONBLANK, "direction": {"type": "integer", "minimum": 0}, "reason": {"type": "string"},
+    })},
+})
+NODE_SCHEMAS["integrated_review"]["required"].remove("inbox_rulings")
+NODE_SCHEMAS["final_review"] = _closed_object({
+    **_LEGACY_INTEGRATED_REVIEW["properties"],
+    "directions": {"type": "array", "items": _REVIEW_DIRECTION},
+    "items": {"type": "array", "items": _closed_object({
+        "id": _NONBLANK, "status": {"enum": ["met", "partial", "missing"]},
+        "evidence": _unique_list(_NONBLANK), "note": _NONBLANK,
+    })},
 })
 
 # The existing activity still reads its original prompt/result until the
@@ -584,6 +596,8 @@ def resolve_schema_name(node: str) -> str:
     """Map concrete node names (including per-task nodes like `worker-T1`) to a schema key."""
     if node in NODE_SCHEMAS:
         return node
+    if match := re.fullmatch(r"(integrated_review|slice_integrated_review|final_review)-part-[0-9]+", node):
+        return match[1]
     if node.startswith("slice_outline-"):
         return "slice_outline"
     if node.startswith("slice_investigation-"):
@@ -626,9 +640,9 @@ def validate_node_result(
     legacy = schema_name == "integrated_review" and legacy_integrated_review.get()
     _validate_shape(_LEGACY_INTEGRATED_REVIEW if legacy else NODE_SCHEMAS[schema_name], data)
     _validate_summary(data["summary"])
-    if schema_name == "integrated_review" and not legacy:
+    if schema_name == "final_review" or (schema_name == "integrated_review" and not legacy):
         _check_direction_fields(data["directions"], len(data["findings"]))
-        if len({row["id"] for row in data["previous"]}) != len(data["previous"]):
+        if len({row["id"] for row in data.get("previous", [])}) != len(data.get("previous", [])):
             raise ValueError("previous: direction ids must be unique")
 
     # A revision 2 stop must leave an open blocking question, or the mode derived from the
@@ -695,7 +709,7 @@ def validate_node_result(
         if validator := build_graph_validator.get():
             validator(data)
 
-    if schema_name in ("integrated_review", "slice_integrated_review") and expected_digest is not None:
+    if schema_name in ("integrated_review", "slice_integrated_review", "final_review") and expected_digest is not None:
         if data["digest"] != expected_digest:
             raise ValueError(
                 f"{node} digest mismatch: expected {expected_digest!r}, got {data['digest']!r}"

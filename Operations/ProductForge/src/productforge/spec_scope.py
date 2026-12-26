@@ -8,25 +8,39 @@ from hashlib import sha256
 import json
 import re
 
-from productforge.integration_plan import review_packet
+from productforge.integration_plan import rejected_inbox, review_packet
 
 
-def charges_cycle_allowance(*, bootstrap: bool) -> bool:
-    """One charge decision for the current segment; final-review exemption belongs here."""
-    return not bootstrap
+def charges_cycle_allowance(*, bootstrap: bool, first_failed_final: bool = False) -> bool:
+    return not (bootstrap or first_failed_final)
+
+
+def _final_budget_key(record: dict) -> str:
+    return record["inputs"].get("slice", {}).get("slice_id") or record["outline_approval"]
+
+
+def first_failed_finals(cycles: Iterable[dict]) -> dict[str, int]:
+    first = {}
+    for record in sorted(cycles, key=lambda row: row["cycle"]):
+        if record.get("final", {}).get("verdict") == "fail":
+            first.setdefault(_final_budget_key(record), record["cycle"])
+    return first
 
 
 def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
-                         adjustments: Sequence[str]) -> tuple[int, list[str]]:
+                         adjustments: Sequence[str], slice_id: str = "") -> tuple[int, list[str]]:
     """Return consumed cycles and first attempts at queued adjustments since convergence."""
+    cycles = list(cycles)
+    first = first_failed_finals(cycles)
     consumed = 0
     attempted = set()
     for rec in sorted(cycles, key=lambda rec: rec["cycle"], reverse=True):
-        if rec["outline_approval"] != outline_approval:
+        if rec["outline_approval"] != outline_approval or _final_budget_key(rec) != (slice_id or outline_approval):
             continue
         if rec["decision"] == "converged":
             break
-        if not attempted and charges_cycle_allowance(bootstrap=rec["inputs"].get("bootstrap", False)):
+        if not attempted and charges_cycle_allowance(bootstrap=rec["inputs"].get("bootstrap", False),
+                                                     first_failed_final=first.get(_final_budget_key(rec)) == rec["cycle"]):
             consumed += 1
         attempted.update(rec["inputs"]["adjustments"])
     new = [did for did in adjustments if did not in attempted]
@@ -78,7 +92,7 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
             if state is not None and state["result"] != "pass":
                 for finding in state["findings"]:
                     carry_finding(fid, finding)
-        for finding in review_packet(carry)["findings"]:
+        for finding in [*review_packet(carry)["findings"], *rejected_inbox(carry)]:
             carry_finding(finding["feature"], finding)
 
     return {

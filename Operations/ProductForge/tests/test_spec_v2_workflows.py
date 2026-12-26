@@ -193,6 +193,8 @@ class CycleHarness:
         self.queue = queue
         self.child = StubFeatures()
         self.reviews: list[IntegratedReviewActivityInput] = []
+        self.finals: list[IntegratedReviewActivityInput] = []
+        self.final_results: dict[int, dict] = {}
         self.notices: list[NotifyInput] = []
         self.integrated_findings: list[dict] = []
         self.integrated_findings_by_cycle: dict[int, list[dict]] = {}
@@ -261,13 +263,21 @@ class CycleHarness:
 
     @activity.defn(name="v2_integrated_review")
     async def review(self, params: IntegratedReviewActivityInput) -> dict:
-        self.reviews.append(params)
+        from stub_spec_review import final_pass
+
         assert params.digest == gate.spec_digest(self.repo / "demo")
+        if params.final_review:
+            self.finals.append(params)
+            return {**final_pass(params.digest, base_commit="" if params.full_read else params.base_commit),
+                    **self.final_results.get(params.cycle, {})}
+        self.reviews.append(params)
         findings = self.integrated_findings_by_cycle.get(params.cycle, self.integrated_findings)
         return {"digest": "sha256:" + "0" * 64 if self.wrong_digest else params.digest,
-                "verdict": "fail" if findings else "pass",
+                "verdict": "fail" if findings or params.inbox else "pass",
                 "findings": findings, "pins": params.pins, "summary": "통합 검토를 마쳤습니다.",
-                **self.review_extensions.get(params.cycle, {})}
+                **({"directions": [], "previous": [], "inbox_rulings": [
+                    {"id": row["id"], "direction": 0, "reason": "승인된 방식을 명세에서 확인해 주세요."} for row in params.inbox
+                ]} if params.inbox else {}), **self.review_extensions.get(params.cycle, {})}
 
     @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)
     async def compose(self, params: ComposeSpecCycleInput) -> dict:
@@ -310,6 +320,23 @@ class CycleHarness:
             assert all(domain[k] == v for k, v in on_disk.items() if k not in ("date", "digest"))
             assert git(self.repo, "status", "--porcelain") == ""
         return result
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_focused_final_failure_returns_after_one_review_without_widening(temporal_env, tmp_path):
+    repo = project(tmp_path, ["search"])
+    harness = CycleHarness(temporal_env, repo, "focused-final-failure")
+    async with harness.worker():
+        first = await harness.cycle(1)
+        harness.final_results[2] = {"verdict": "fail", "summary": "검색 동작의 근거가 부족합니다."}
+        scope = {"base_commit": git(repo, "rev-parse", "HEAD"), "mode": "focused", "edits": [],
+                 "verify": {"search": "검색이 현재 기준을 충족하는지 확인합니다."}}
+        second = await harness.cycle(2, scope=scope, final_scope="full")
+    assert first["decision"] == "converged"
+    assert second["segments"] == 1 and second["stop_reason"] == "final_review"
+    assert second["integrated"]["verdict"] == "pass" and not second["gate"]["ready"]
+    assert "전체 사이클을 승인해 주세요" in second["cycle_summary"]
+    assert [call.cycle for call in harness.finals] == [1, 2] and harness.finals[1].full_read
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -554,7 +581,9 @@ async def test_selective_merge_refuses_moved_tip_and_keeps_partial_adjustment_qu
         "pass", "budget_exhausted", "needs_human", "outline_proposal", "scope_violation", "conflict"]
     assert "tip moved after verification" in result["features"]["mobile"]["findings"][0]["text"].lower()
     assert result["detail"]["changed_features"] == ["auth"]
-    assert result["stop_reason"] == "outline" and result["question_ids"] == ["Q-1"]
+    assert result["question_ids"] == [] and result["integrated"]["verdict"] == "fail"
+    assert {row["kind"] for row in result["inbox"]} == {"question", "outline_proposal"}
+    assert all(not row["direction"] for row in result["inbox_rulings"])
     assert result["adjustments_status"]["D-3"]["status"] == "queued"
     assert result["adjustments_status"]["D-3"]["features"]["auth"] == "applied"
     assert specs.parse_directions(repo / "demo")[-1]["status"] == "queued"
@@ -628,7 +657,9 @@ async def test_cycle_segments_follow_remaining_work_and_stop_bounds(temporal_env
     assert (result["outcome"], result["stop_reason"], result["segments"]) == (outcome, stop_reason, cycles)
     records = harness.records[result["work_id"]]
     assert [row["trigger_kind"] for row in records["GraphSegment"]] == ["initial"] + ["remaining_work"] * (cycles - 1)
-    assert records["GraphSegment"][1]["target_criterion_ids"] == ["gate-integrated-review" if case == "budget" else "feature-search-pass"]
+    assert set(records["GraphSegment"][1]["target_criterion_ids"]) == {
+        "gate-final-review", "gate-integrated-review" if case == "budget" else "feature-search-pass",
+    }
     assert [p.feature for p in harness.child.inputs if p.cycle > 1] == ["search"] * (cycles - 1)
     persisted = specs.parse_cycles(repo / "demo")
     assert [row["decision"] for row in persisted] == ["continue"] * (cycles - 1) + [result["decision"]]
@@ -653,7 +684,7 @@ async def test_new_feature_pass_changes_the_gap_and_allows_third_cycle(temporal_
     assert first["unmet_criterion_ids"] == ["feature-auth-pass", "feature-search-pass"]
     assert second["unmet_criterion_ids"] == ["feature-auth-pass"]
     assert first["gap_signature"] != second["gap_signature"]
-    assert records["GraphSegment"][2]["target_criterion_ids"] == ["feature-auth-pass"]
+    assert records["GraphSegment"][2]["target_criterion_ids"] == ["feature-auth-pass", "gate-final-review"]
     assert [p.feature for p in harness.child.inputs if p.cycle == 3] == ["auth"]
 
 
@@ -679,7 +710,7 @@ async def test_composite_waits_for_all_internal_executors_and_honors_stricter_ca
     async with harness.worker():
         result = await harness.cycle(1, max_parallel=1)
     assert result["outcome"] == "complete" and harness.child.peak == 1
-    assert [set(refs) for refs in harness.usage_requests] == [internal] * 4 + [{evaluator}]
+    assert [set(refs) for refs in harness.usage_requests] == [internal] * 4 + [{evaluator}] * 2
     history = await temporal_env.client.get_workflow_handle("cycle-usage-waits-c1").fetch_history()
     assert sum(e.HasField("timer_started_event_attributes") for e in history.events) >= 2
 

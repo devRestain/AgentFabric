@@ -189,17 +189,15 @@ def _cycle_lines(cycles: list[dict]) -> list[str]:
     return lines
 
 
-def decided_directions(cycles: list[dict], approval: str | None) -> dict[str, str]:
+def decided_directions(cycles: list[dict], approval: str | None, directions=()) -> dict[str, str]:
     """Choices recorded and judged resolved under the current Outline approval."""
     candidates: dict[str, str] = {}
     resolved: dict[str, str] = {}
     for cycle in cycles:
-        if cycle["outline_approval"] != approval:
-            continue
         review = cycle["integrated"]
         for row in review.get("previous", []):
             did = row["id"]
-            if row["status"] == "resolved" and did in candidates:
+            if row["status"] == "resolved" and did in candidates and cycle["outline_approval"] == approval:
                 resolved[did] = candidates[did]
             elif row["status"] == "obsolete":
                 resolved.pop(did, None)
@@ -207,18 +205,20 @@ def decided_directions(cycles: list[dict], approval: str | None) -> dict[str, st
             for row in packet.get("directions", []):
                 if choice := row.get("decided"):
                     candidates[row["id"]] = choice
-    return resolved
+    replaced = integration_plan.replaced_choices(row for row in directions if row["status"] == "applied")
+    return {did: choice for did, choice in resolved.items() if did not in replaced}
 
 
-def _decided_lines(cycles: list[dict], approval: str | None) -> list[str]:
-    return [f"- {did}: {specs._inline(choice)}" for did, choice in decided_directions(cycles, approval).items()]
+def _decided_lines(cycles: list[dict], approval: str | None, directions) -> list[str]:
+    return [f"- {did}: {specs._inline(choice)}" for did, choice in decided_directions(cycles, approval, directions).items()]
 
 
 def _final_lines(cycle: dict) -> list[str]:
     final = cycle.get("final")
     if not final:
         return []
-    result = f"- C-{cycle['cycle']}: {specs.VERDICT_LABELS[final['verdict']]}"
+    scope = "전체 읽기" if not final["base_commit"] else "변경 검토"
+    result = f"- C-{cycle['cycle']}: {specs.VERDICT_LABELS[final['verdict']]} ({scope}, 대상 노드 {len(final['changed_nodes'])}개)"
     summary = specs._inline(final["summary"])
     return [result + (f". {summary}" if summary else "")]
 
@@ -361,7 +361,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     if integration := _integration_lines(project_dir, cycles, mode, directions):
         cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
     last_final = next((cycle for cycle in reversed(cycles) if cycle.get("final")), None)
-    decided = _decided_lines(cycles, mode["outline_approval"])
+    decided = _decided_lines(cycles, mode["outline_approval"], directions)
     sections = [
         ("현재 단계", stage),
         ("아웃라인 승인", _approval_lines(mode, directions)),
@@ -391,7 +391,8 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
     tree = _ProjectTree(repo, project, head)
     page = tree.blob("spec/index.md")
     text = specs._decode("spec/index.md", page)
-    approval = specs.current_outline_approval(project_directions(tree))
+    directions = project_directions(tree)
+    approval = specs.current_outline_approval(directions)
     cycles = [specs._parse_cycle_file(n, name, blob) for n, name, blob in sorted(tree.records("cycles", "C"))]
     if not cycles or approval is None or cycles[-1]["outline_approval"] != approval["id"]:
         raise ValueError("현재 제품 개요를 승인한 뒤 실행한 상세 검증 기록이 없습니다.")
@@ -412,22 +413,26 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
                 name = f"{item.table}: {item.name}" if item else row["id"]
                 evidence = ", ".join(row["evidence"])
                 sections.append(f"| {_cell(name)} | {labels[row['status']]} | {_cell(evidence)} | {_cell(row['note'])} |")
-    if decided := _decided_lines(cycles, approval["id"]):
+    if decided := _decided_lines(cycles, approval["id"], directions):
         sections.extend(["", "## 대신 정한 것", "", *decided])
     findings = [*latest["integrated"]["findings"], *(final["findings"] if final else [])]
     findings.extend(finding for feature in latest["features"].values() for finding in feature["findings"])
     lows = list(dict.fromkeys(specs._inline(finding["text"]) for finding in findings if finding["severity"] == "low"))
     if lows:
         sections.extend(["", "## 남은 가벼운 지적", "", *(f"- {text}" for text in lows)])
+    ready = latest["gate"]["ready"] and final and final["verdict"] == "pass"
     sections.extend(["", "## 확인한 것", "", f"- 제품 개요 승인: {approval['id']}",
                      f"- 상세 검증 기록: C-{latest['cycle']}",
                      f"- 통합 검토: {specs.VERDICT_LABELS[latest['integrated']['verdict']]}",
-                     f"- 승인 요청 조건: {'충족' if latest['gate']['ready'] else '미충족'}"])
+                     f"- 승인 요청 조건: {'충족' if ready else '미충족'}"])
     sections.extend(f"  - {specs._inline(failure)}" for failure in latest["gate"]["failures"])
     if final:
         sections.extend(f"- 최종 검토 {line.removeprefix('- ')}" for line in _final_lines(latest))
-    sections.extend(["", "내용이 맞으면 병합해 주세요. 소유자가 병합하면 명세가 승인됩니다. "
-                     "GitHub에서 Create a merge commit을 선택하고, squash나 rebase로 병합하지 마세요."])
+    if ready:
+        sections.extend(["", "내용이 맞으면 병합해 주세요. 소유자가 병합하면 명세가 승인됩니다. "
+                         "GitHub에서 Create a merge commit을 선택하고, squash나 rebase로 병합하지 마세요."])
+    else:
+        sections.extend(["", "아직 승인 조건이 남아 있습니다. 초안으로 두고 남은 검토를 마치세요."])
     return "\n".join(sections) + "\n"
 
 

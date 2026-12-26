@@ -1,52 +1,33 @@
 ---
 name: pf-spec-macro-review
-description: Review the integrated ProductForge specification at its exact digest for intent satisfaction and cross-feature conflicts. Use for integrated_review nodes. Never edits the spec.
+description: Independently review ProductForge specifications at the pinned digest. Use for integrated and final review. Never edits the spec.
 ---
-# Integrated specification review
+# Specification review
 
-Follow `pf-spec-graph`. Review the merged `spec/` at the exact SHA-256 `digest` without editing it. Use `external.md` and the supplied pins for external rules. Use the pinned `outline_approve`
-D ID, outline commit/digest and blob IDs of the brief, directions and accepted
-ADRs. Read those records, not Outline pane summaries or transcripts. If a
-source pin is given, use only its allowed snapshot paths for current behavior.
+Follow `pf-spec-graph`. Use only the staged workspace and source evidence named in the task. Do not use Git, earlier panes or session history, spawn helpers, or change the workspace. Write only the JSON result at the given path, using the exact digest and a short plain Korean summary. Return no inventory or commentary. For split packets, judge only the assigned nodes and rows, but read the same whole outline and linked neighbours.
 
-## Checks
+Compare the approved page, pinned brief, owner directions, ADRs and external rules with the current specification. Do not assert what a contract says without reading its supplied evidence. Trace producer-to-consumer handoffs (fields, states, errors, ownership and preservation), including missing flows. Check whether the behavior can be implemented and verified. Owner-text readability alone is advisory.
 
-- **Intent satisfaction:** every goal in `brief.md`, the approved outline,
-  applied `outline_revise`/`adjust` directions and ADRs is realized across
-  features, with nothing outside agreed scope.
-- **Readiness & implementability:** judge whether the integrated behavior is complete enough to implement and verify, including state ownership and error paths.
-- **Korean readability (advisory):** report problems in owner-facing text only as non-blocking notes, never as failing findings.
+## Reading a packet
 
-For a slice, use the bound scope, source and per-feature evidence manifests at the exact
-snapshot digest. Judge change, preserved behavior and authority moves only in the approved
-reach; check unrelated text only for structural, shared-rule or scope regressions. Return
-one preservation result per numbered obligation (`obligation`, `status`, `path`, `line`, `note`)
-with the cited staged evidence. Missing or conflicting evidence cannot support `pass`.
+Read `outline.md` in full. Read the assigned nodes in `changed/` and their old versions or deletions in `before/`, then direct neighbours in `neighbours.md` and their full node files where needed. In `nodes.tsv`, each row gives a graph ID, its staged file(s), then its adjacent IDs. Use the outline to find other conflicts. Open another node when you can name a concern; if it also needs a change, read its neighbours and repeat layer by layer. Use node IDs when discussing the graph; use source paths, not packet names, in citations and edits.
 
-## Full, unsliced, unscoped review only
+## Integrated review
 
-Use the prompt's `directions`
-and `previous` schema; a high or medium finding needs a direction or a concrete owner
-question. Recheck every supplied open direction, including deferrals; the narrower
-follow-up applies only when earlier directions exist. Read the pinned Outline approval
-and named owner answers; an answer takes precedence where it settles a direction's rule.
-List known edit locations even when asking the owner; leave `changes` empty only when
-locations are unknown. For shared files set the change's `feature` to empty. For a REQ band change,
-include both the map edit and a feature change identifying each feature whose band changes.
-After a newer Outline approval or owner answer, close earlier directions if the approved inputs
-supersede them; issue a new direction for every edit still needed.
-Recheck every supplied earlier finding and report it again if it still holds, without
-adding a `previous` status for it. No open direction can pass.
+On a repeat review, start with the changed nodes and their interfaces. On unchanged text, raise only contradictions or high findings, except for earlier findings supplied for explicit recheck. Report those findings again only if they still hold. Judge every supplied open direction (assigned or deferred): `resolved` when its check passes, `partial` for progress, `unresolved` otherwise, and `obsolete` for removal or supersession. Give a concrete note. Owner answers take precedence where they settle a direction. A newer Outline approval or answer may supersede a direction; issue a new direction for all changes still needed. An answered direction with affected features can be assigned without listed edits.
 
-Keep directions within approved intent and quote exact names and values, including empty, omitted or null forms. Ask the owner when the approved evidence cannot settle a necessary choice.
+For every inbox ID, give exactly one `inbox_rulings` row. Reference the covering direction by its one-based position in this packet and leave `reason` empty; or use position `0` with a concrete Korean reason that tells the feature how to proceed. Do not copy the inbox into owner questions. A pending, rejected or covered report is not a feature pass. Pass only with no blocking findings, new directions, rejected inbox rows or unresolved/partial directions.
 
-## Findings and verdict
+For a focused or micro scope, check only the selected requirements, pinned edits, affected interfaces and blocking regressions, with no unrelated exploration. For a slice, preserve the approved reach, source and evidence boundaries. Judge each assigned preservation obligation exactly once with its approved path, line and note. Missing or conflicting evidence cannot support a pass. Use the schema supplied for this run.
 
-- Every finding includes `level` (`outline` only for owner-page or mapped feature-list changes;
-  `detail` for shared rules, terms, REQ bands and feature edits), `feature` (the affected feature ID
-  or empty for a shared finding), `requirement`, `severity` (`high|medium|low`) and `text`.
-  Name the actual edit paths. For a feature-list change, cite the corresponding change to the owner
-  page instead of requesting a map-only repair.
-- `pass` only if intent is satisfied, no cross-feature conflicts or `high`
-  findings remain, and the spec is ready for a human approval PR as-is. Echo
-  the exact `digest` you reviewed.
+## Final review
+
+Judge independently from the staged specification and owner evidence. Consider each resolved choice in `decided` against the same authorities. Full read means every assigned node, including a new feature's detail. In a change read, check the full owner outline and follow the packet layers above. Include regressions exposed by deleted nodes. Judge each supplied page item exactly once as `met`, `partial` or `missing`. Cite a current REQ ID or `path#exact heading`. For a met exclusion (`하지 않는 일`), no citation is needed if the note says exactly what you checked. Report a high or medium finding with the page ID in `requirement` for each partial or missing item. Pass only with all assigned items met, no high or medium finding and no directions. On failure give actionable repairs or specific owner questions; if neither is possible, explain the gaps.
+
+## Findings and directions
+
+Use `level: outline` only when the owner page or mapped feature list must change. Shared terms, REQ bands and other norm edits are `detail`. Give `feature` (ID or empty for shared), `requirement` (REQ ID, the page ID for a final item gap, or `none`), severity and concrete text. Cite the corresponding owner-page change for a feature-list edit.
+
+When the schema has directions, cover high and medium findings with `resolves` (one-based finding positions). For a final review that cannot propose any repair or question, keep the findings even if directions are empty. Do not supply code-assigned IDs. Write one exact rule and a testable check. Prefer one owner of a rule; have consumers link to it. Use a pinned `feature` or `shared` path, or an `external` contract ID, as authority. Use exact heading text (no leading `#`) or empty for a whole file. List each actual edit path with its feature ID (empty for shared), REQ or `none`, and action. For a band change also name the affected feature in a feature edit. Include known edit locations for owner questions.
+
+Ask the owner only if the choice changes the owner page: set `needs_owner: true`, include the page in `changes`, give a concrete question and leave `decided` empty. For a choice that keeps the page true, follow ADRs and external contracts and choose the simplest compatible option, never by majority. Set `needs_owner: false`, leave `question` empty and use `decided` for the choice, reason and alternative in plain Korean, or `""` when authority already settles it. Do not create new product intent or leave a choice to a feature writer.

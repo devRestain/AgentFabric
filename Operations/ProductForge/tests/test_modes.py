@@ -131,7 +131,13 @@ def test_first_and_continued_cycle(project, pr):
 @pytest.mark.parametrize("pr", [NONE, DRAFT])
 def test_converged_current_digest_is_ready(project, pr):
     approved(project)
-    write_cycle(project, 1, decision="converged", digest=spec_digest(project))
+    from stub_spec_review import final_pass
+
+    digest = spec_digest(project)
+    write_cycle(project, 1, decision="converged", digest=digest)
+    assert_mode(project, "CYCLE", "cycle", pr)
+    record = dict(cycle_record(1, decision="converged", digest=digest), final=final_pass(digest))
+    write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
     assert_mode(project, "READY", "mark_ready", pr)
     write(project, "STATUS.md", "records outside spec/ keep the digest\n")
     assert_mode(project, "READY", "mark_ready", pr)
@@ -143,7 +149,11 @@ def test_converged_current_digest_is_ready(project, pr):
 def test_latest_cycle_wins_numerically(project):
     approved(project)
     write_cycle(project, 9, decision="stop", stop_reason="error")
-    write_cycle(project, 10, decision="converged", digest=spec_digest(project))
+    from stub_spec_review import final_pass
+
+    digest = spec_digest(project)
+    record = dict(cycle_record(10, decision="converged", digest=digest), final=final_pass(digest))
+    write(project, "cycles/C-10.md", specs.render_cycle_record(record, date=STAMP))
     assert assert_mode(project, "READY", "mark_ready")["cycle"] == 10
 
 

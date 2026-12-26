@@ -864,7 +864,7 @@ def _spec_fields(content: dict, method_id: str, team: dict, contract: core.Adopt
     )
     bootstrap = inputs.pop("bootstrap", False)
     segments = spec_admission.segment_cap(method_id, inputs["mode"], team["continuation"]["max_segments"], consumed,
-                                          bootstrap=bootstrap)
+                                          bootstrap=bootstrap, final_retry=inputs.pop("final_retry", False))
     criteria = spec_admission.criterion_rows(method_id, features)
     if method_id == "spec_cycle":
         work_records.require_cycle_assessment_capacity(contract, criteria, _REVISION, segments or 1)

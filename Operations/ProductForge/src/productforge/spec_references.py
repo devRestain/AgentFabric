@@ -137,10 +137,10 @@ def _reference_files(repository: Path, references: ContractReferences) -> dict[s
     return files
 
 
-def pin_contract_references(repository: Path, project: str) -> ContractReferences | None:
-    """Read configuration and verify every selected item at one AgentFabric main commit."""
+def pin_contract_references(repository: Path, project: str, *, commit: str = "") -> ContractReferences | None:
+    """Read and verify selections at the given AgentFabric commit or admitted main."""
     validate_project_id(project)
-    commit = _git(repository, "rev-parse", "--verify", f"{SOURCE_REF}^{{commit}}").decode("ascii").strip()
+    commit = commit or _git(repository, "rev-parse", "--verify", f"{SOURCE_REF}^{{commit}}").decode("ascii").strip()
     config = _blob(repository, commit, CONFIG_PATH)
     if config is None or not (items := load_contract_references(config.decode("utf-8"), project=project)):
         return None

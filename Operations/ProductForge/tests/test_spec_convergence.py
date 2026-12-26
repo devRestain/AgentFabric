@@ -32,7 +32,7 @@ def row(n, feature, path, *, authority=None, also=None, question="", references=
                for fid, file, req in [*([] if also is None else [also]), (feature, path, "REQ-61" if feature == "release-review" else "none")]]
     return {"resolves": [n], "rule": RULE, "authority": {"kind": "feature", "path": authority or path, "heading": ""},
             "references": list(references), "changes": changes, "check": "두 기능의 인계 필드가 일치합니다.",
-            "needs_owner": bool(question), "question": question}
+            "needs_owner": bool(question), "question": question, "decided": ""}
 
 
 def allocation(*assignments, deferred=()):
@@ -60,6 +60,7 @@ class Run:
         self.reviews, self.allocations, self.feature = {}, {}, lambda *_: None
         self.shared = lambda *_: {"summary": SUMMARY}
         self.review_prompts = {}
+        self.final_reviews = {}
         self.approval = "D-9" if c6 else "D-2"
         copy_core(root)
         git(root, "init", "-b", "main")
@@ -138,6 +139,12 @@ class Run:
                     assert staged.is_file() and not staged.stat().st_mode & 0o222
                     assert "core-git-mailbox" in prompt
                 reply = lambda: dict(self.reviews[number](), digest=kwargs["expected_digest"], summary=SUMMARY)
+                key = (node, number)
+            elif node == "final_review":
+                from stub_spec_review import final_pass, review_data
+
+                reply = lambda: {**final_pass(kwargs["expected_digest"], data=review_data(prompt), cwd=cwd),
+                                 **self.final_reviews.get(number, {})}
                 key = (node, number)
             elif node == "shared_repair":
                 data = json.loads(prompt.split("Task data:\n")[1])
@@ -374,6 +381,8 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
     if scenario.startswith("question"):
         if scenario == "question-mapped":
             first["changes"][-1]["requirement"] = "REQ-200"
+        first["changes"].append({"feature": "", "path": "spec/index.md", "requirement": "none",
+                                 "action": "제품 개요에 소유자가 고른 값을 적습니다."})
         directions = [{**first, "rule": "값의 형식은 소유자 결정이 필요합니다.",
                        "needs_owner": True, "question": "어느 값을 사용할까요?"}]
     if scenario == "bad-directions":
@@ -457,7 +466,7 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
             assert sum(e.node == "compose" and e.status == "error" and "I-1-1" in text for e, text in run.notices) == 1
             assert not any(".s2." in wf for wf, *_ in run.feature_tasks)
         elif scenario.startswith("question"):
-            assert terminal_mode == "INTERVIEW" and rows[-1]["stop_reason"] == "question"
+            assert terminal_mode == "INTERVIEW" and rows[-1]["stop_reason"] == "outline"
             qid = rows[-1]["integrated"]["directions"][0]["question_id"]
             [q] = specs.parse_questions(run.directory)
             assert q["id"] == qid and q["blocking"] and q["text"] == directions[0]["question"]
@@ -468,40 +477,7 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
             put(run.directory, "decisions/ADR-1.md", f"---\nstatus: accepted\ncontext: 인계\ndecision: {answer}\n"
                 f"consequences: 적용\nsource_question: questions/{qid}.md\n---\n# ADR-1: 인계\n")
             commit(run.checkout, "demo/questions", "demo/decisions")
-            assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "CYCLE"
-            packet = {"question_id": qid, "question": q["text"], "answer": answer, "adr": "ADR-1", "decision": answer}
-
-            def allocate_answer(data):
-                assert data["rework"]["directions"]["I-1-1"]["answer"] == packet
-                assert not data["rework"]["own_items"]
-                return allocation(("alpha", ["I-1-1"]), ("bravo", ["I-1-1"]))
-
-            seen = set()
-
-            def apply_answer(_wf, fid, node, cwd, task):
-                if not task.get("goal"):
-                    return
-                assert task["directions"][0]["answer"] == packet
-                seen.add((fid, node))
-                reqs = cwd / "work/requirements.md"
-                if node == "detail":
-                    reqs.write_text(reqs.read_text() + f"\n{task['directions'][0]['answer']['answer']}\n")
-                if node == "feature_review":
-                    assert answer in reqs.read_text()
-                    if fid == "alpha" and cwd.name.endswith("_r1"):
-                        return dict(run.feature_reply(node), verdict="fail", findings=[{
-                            "severity": "medium", "requirement": "none", "text": "후속 수정을 검증합니다."}])
-
-            def review_answer():
-                assert f'"answer": "{answer}"' in run.review_prompts[2]
-                assert all(answer in (run.directory / path).read_text() for path in (alpha, bravo))
-                return review(previous=[judged("I-1-1", "resolved")])
-
-            run.allocations[2], run.feature, run.reviews[2] = allocate_answer, apply_answer, review_answer
-            result = await run.execute(2, review_budget=2)
-            assert result["outcome"] == "complete" and run.cycles()[-1]["decision"] == "converged"
-            assert {("alpha", "detail"), ("bravo", "detail"), ("alpha", "feature_review"), ("bravo", "feature_review"),
-                    ("alpha", "fix")} <= seen
+            assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "OUTLINE_REVIEW"
         else:
             assert terminal_mode == "HALTED" and rows[-1]["stop_reason"] == {
                 "no-progress": "no_progress", "budget": "cycle_budget", "bad-directions": "invalid_directions"}[scenario]
@@ -536,7 +512,9 @@ async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(ex
     assert manager["rework"]["own_items"] == {"bravo": [issue]}
     assert all(any(fid == "bravo" and node == stage and issue in task.get("own_items", [])
                    for _, fid, node, task in run.feature_tasks) for stage in ("detail", "feature_review"))
-    earlier = run.review_prompts[2].split("Earlier findings: ", 1)[1].splitlines()[0]
+    from stub_spec_review import review_data
+
+    earlier = json.dumps(review_data(run.review_prompts[2])["earlier_findings"], ensure_ascii=False)
     assert json.loads(earlier) == [issue]
     final = run.cycles()[-1]
     assert final["integrated"]["previous"] == [{"id": "I-1-1", "status": "obsolete", "note": f"경로 삭제: {path}"}]
@@ -633,8 +611,17 @@ async def test_answered_release_question_without_change_paths_converges_in_c8(ex
     question = {**row(3, fid, path, question="전체 대상 릴리스의 수신자 목록을 언제 확정할까요?"),
                 "changes": [], "authority": {"kind": "shared", "path": "", "heading": ""},
                 "rule": "와일드카드 없이 소유자가 정한 수신자를 명시합니다.", "check": "수신자 목록을 확인합니다."}
-    run.reviews[7] = lambda: review(notes, [row(1, fid, path), row(2, fid, path), question])
-    assert (await run.execute(7))["stop_reason"] == "question"
+    # Replay an already recorded pre-page-only question, not a new one.
+    qnum = max((q["n"] for q in specs.parse_questions(run.directory)), default=0) + 1
+    qpath = specs.write_question(run.directory, {"text": question["question"], "blocking": True,
+                                "requirement": "none", "raised_by": "spec_macro_review"}, qnum)
+    old = run.cycles()[-1]
+    old.update(cycle=7, base_commit=run.base, final_commit=run.base, decision="stop", stop_reason="question", questions=[qpath.stem])
+    old["integrated"].update(findings=notes, verdict="fail", directions=[
+        dict(row(1, fid, path), id="I-7-1"), dict(row(2, fid, path), id="I-7-2"),
+        dict(question, id="I-7-3", question_id=qpath.stem)], previous=[])
+    put(run.directory, "cycles/C-7.md", specs.render_cycle_record(old, date=old["date"]))
+    commit(run.checkout, f"{run.project}/cycles", f"{run.project}/questions")
     assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "INTERVIEW"
 
     # Normalize the live allocation case: take the two ready directions without taking the question.
@@ -675,7 +662,9 @@ async def test_answered_release_question_without_change_paths_converges_in_c8(ex
 
     def recheck():
         assert (run.directory / path).read_text().endswith(answer + "\n")
-        assert '"affected_features": ["release-review"]' in run.review_prompts[8]
+        from stub_spec_review import review_data
+
+        assert review_data(run.review_prompts[8])["open_directions"]["I-7-3"]["affected_features"] == ["release-review"]
         return review(previous=[judged(did, "resolved") for did in [*ready, waiting]])
 
     run.allocations[8], run.feature, run.reviews[8] = allocate_answer, apply_answer, recheck
@@ -683,3 +672,20 @@ async def test_answered_release_question_without_change_paths_converges_in_c8(ex
     final = run.cycles()[-1]
     assert final["cycle"] == 8 and final["decision"] == "converged" and final["inputs"]["plan"]["order"] == [fid]
     assert {"detail", "feature_review"} <= seen
+
+
+async def test_first_final_failure_reenters_loop_and_second_stops(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "second-final")
+    path = "spec/features/alpha/requirements.md"
+    repair = row(1, "alpha", path)
+    run.reviews.update({1: review, 2: lambda: review(previous=[judged("I-1-1", "resolved")])})
+    run.allocations[2] = lambda data: allocation(("alpha", ["I-1-1"]))
+    for cycle in (1, 2):
+        run.final_reviews[cycle] = {"verdict": "fail", "findings": [finding("alpha")], "directions": [repair]}
+    result = await run.execute(1)
+    first, last = run.cycles()
+    assert first["decision"] == "continue" and first["integrated"]["verdict"] == "pass"
+    assert first["final"]["directions"][0]["id"] == "I-1-1" and not first["gate"]["ready"]
+    assert last["stop_reason"] == result["stop_reason"] == "final_review" and not last["gate"]["ready"]
+    assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "HALTED"
+    assert spec_scope.cycle_budget_history([first, last], outline_approval=first["outline_approval"], adjustments=[]) == (1, [])
