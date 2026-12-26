@@ -18,6 +18,9 @@ def check(root: Path) -> list[str]:
     def read(path: str):
         return static_file(root, path, sites=True)
 
+    if read("/") is None:
+        failures.append("/: cannot serve index.html")
+
     for file in sorted(root.rglob("*")):
         suffix = file.suffix
         if file.is_symlink():
