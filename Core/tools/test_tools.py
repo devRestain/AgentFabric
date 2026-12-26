@@ -113,7 +113,8 @@ class ToolsTest(unittest.TestCase):
     def tool(self, name: str, *arguments: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, str(self.root / "Core/tools" / name), *arguments],
-            cwd=self.root, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+            cwd=self.root,
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_CEILING_DIRECTORIES=str(self.root.parent)),
             capture_output=True, text=True, timeout=60)
 
     def assert_passes(self, result: subprocess.CompletedProcess):
