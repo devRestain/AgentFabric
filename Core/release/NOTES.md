@@ -1,5 +1,9 @@
 # Core release notes
 
+## Core 1.14.0 — `kernel` 1.3.0
+
+`host_layout.operation_paths` adds the optional `pages` location, `Sites/<operation_id>`. The seeded Operation `AGENTS.md` lists related locations and the only writer of each. Records and existing paths are unchanged.
+
 ## Core 1.13.0 — `kernel` 1.2.0
 
 Retire the unused legacy `sites` profile and its registration, linkage and
