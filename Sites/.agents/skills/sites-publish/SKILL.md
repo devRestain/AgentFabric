@@ -18,7 +18,8 @@ make -C Sites serve PORT=<unused-worktree-port>
 ```
 
 Check the hub and changed pages, including assets and narrow layouts when a
-browser is available. Use loopback and stop the preview after the check. The
+browser is available; the check does not read URLs inside JavaScript. Publish a page
+before the hub links to it, and remove the link before the page. Use loopback and stop the preview after the check. The
 server reads files on request; ordinary file changes do not require a restart.
 The standalone equivalent is `PYTHONPATH=OperationKit/src python3 -B -m
 operationkit.sites --root Sites --host 127.0.0.1 --port <port>`;
