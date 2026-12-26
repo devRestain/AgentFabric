@@ -68,9 +68,9 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
         self.assertEqual(argv[argv.index("--tools") + 1], "Read,Write,Edit,WebSearch,WebFetch")
         allow = json.loads(argv[argv.index("--settings") + 1])["permissions"]["allow"]
-        self.assertEqual(allow, ["Read(./**)", "Write(./**)", "Edit(./**)", "WebSearch", "WebFetch"])
+        self.assertEqual(allow, ["Read(./**)", "Edit(./**)", "WebSearch", "WebFetch"])
         deny = json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"]
-        self.assertTrue({"Write(./brief.md)", "Edit(./brief.md)", "WebFetch(domain:127.0.0.1)", "WebFetch(domain:*.ts.net)"}
+        self.assertTrue({"Edit(./brief.md)", "WebFetch(domain:127.0.0.1)", "WebFetch(domain:*.ts.net)"}
                         <= set(deny))
         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
 

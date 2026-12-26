@@ -60,8 +60,9 @@ def _paths(root: Path, window_id: str) -> tuple[Path, Path]:
 
 def settings(kind: str) -> dict:
     """Deny by default; file rules cover only the window's working directory."""
-    allow = [f"{tool}(./**)" if tool in FILE_TOOLS else tool for tool in KINDS[kind]["tools"]]
-    deny = ["Write(./brief.md)", "Edit(./brief.md)"]
+    # Claude Code checks Write calls against Edit rules and ignores Write(path) rules.
+    allow = ["Read(./**)", "Edit(./**)", *(tool for tool in KINDS[kind]["tools"] if tool not in FILE_TOOLS)]
+    deny = ["Edit(./brief.md)"]
     if "WebFetch" in KINDS[kind]["tools"]:
         deny += [f"WebFetch(domain:{host})" for host in LOCAL_HOSTS]
     return {"permissions": {"defaultMode": "dontAsk", "allow": allow, "deny": deny}, "includeGitInstructions": False}
