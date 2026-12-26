@@ -92,7 +92,7 @@ class Run:
             assert (self.directory / "cycles/C-6.md").read_bytes() == (FIXTURES / "C-6.md").read_bytes()
         else:
             # Default suite projects the spec tree and remaps historical snapshot pins.
-            mini = project(root, FEATURES if c6 else ["alpha", "bravo", "charlie"], layered=True, approval=self.approval)
+            mini = project(root, FEATURES if c6 else ["alpha", "bravo", "charlie"], approval=self.approval)
             git(example.specs, "worktree", "add", "-b", name, str(checkout), example.main)
             shutil.copytree(mini / "demo", self.directory)
             if c6:

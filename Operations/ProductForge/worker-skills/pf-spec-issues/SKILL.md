@@ -5,9 +5,9 @@ description: Find and fix issues in one feature specification, then fix only ope
 # Fixing a feature specification
 
 Edit only your feature's files under `work/` (`index.md`, `requirements.md`, and
-`details/<name>.md` in layered; `work/<fid>.md` in legacy/split). Read `ctx/`
+`details/<name>.md`). Read `ctx/`
 for the shared-contract section (`ctx/contracts.md`, plus `ctx/contracts/*.md`
-when present in layered), ontology, REQ band, mapped ADRs and question answers,
+when present), ontology, REQ band, mapped ADRs and question answers,
 and listed findings. Do not inspect the full index, other features,
 `background/`, or repository history. Keep exact REQ/AC/Verify markers, the
 assigned band and plain Korean. Use `needs_human` for blocking questions.

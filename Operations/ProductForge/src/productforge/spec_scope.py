@@ -167,25 +167,14 @@ def compute_detail_scope(*, all_features: Iterable[str], requested: Iterable[str
     return list(reasons), reasons
 
 
-def feature_basis_text(layout: str, files: Iterable[tuple[str, bytes]]) -> str:
+def feature_basis_text(files: Iterable[tuple[str, bytes]]) -> str:
     """Build the canonical `feature_text` input for `basis_digest` from feature files."""
-    if layout not in ("legacy", "split", "layered"):
-        raise ValueError(f"unknown spec layout: {layout!r}")
-    file_list = list(files)
-    if layout != "layered":
-        if len(file_list) != 1:
-            raise ValueError(f"{layout} feature basis requires exactly 1 file, got {len(file_list)}")
-        return file_list[0][1].decode("utf-8")
-    entries = sorted([path, content.decode("utf-8")] for path, content in file_list)
+    entries = sorted([path, content.decode("utf-8")] for path, content in files)
     return "layered-feature-v1\n" + json.dumps(entries, ensure_ascii=False, separators=(",", ":"))
 
 
-def contracts_basis_text(layout: str, shared_text: str, files: Iterable[tuple[str, bytes]]) -> str:
+def contracts_basis_text(shared_text: str, files: Iterable[tuple[str, bytes]]) -> str:
     """Build the canonical `contracts_text` input for `basis_digest` from shared contracts."""
-    if layout not in ("legacy", "split", "layered"):
-        raise ValueError(f"unknown spec layout: {layout!r}")
-    if layout != "layered":
-        return shared_text
     entries = sorted(
         [path, content.decode("utf-8")]
         for path, content in files

@@ -2,13 +2,13 @@
 
 import hashlib
 from pathlib import Path
-from shutil import copytree
+from shutil import copytree, rmtree
 import tempfile
 import unittest
 
 from productforge.gate import check_v2, spec_digest
-from test_specs import CONTRACT_LINK, CONTRACTS, ONTOLOGY, make_project, question, replace, write
-from test_specs_layered import make_layered
+from spec_tree import spec_tree, write_spec
+from test_specs import make_project, question, replace, write
 
 
 VALID_SPEC = """# Example
@@ -19,31 +19,13 @@ VALID_SPEC = """# Example
 """
 
 
-INDEX = """# 예시
-
-[용어와 관계](ontology.md)
-
-## 기능 지도
-
-| 기능 | 파일 | REQ 대역 | 설명 |
-|---|---|---|---|
-| `behavior` | [features/behavior.md](features/behavior.md) | REQ-1..REQ-9 | 문서를 저장합니다. |
-
-## 공유 계약
-
-문서는 같은 식별자 형식을 씁니다.
-"""
-
-
 class GateGrammarTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.project = self.root / "example"
-        self.write("spec/features/behavior.md", VALID_SPEC)
-        self.write("spec/index.md", INDEX)
-        self.write("spec/ontology.md", ONTOLOGY)
+        write_spec(self.project, spec_tree({"behavior": (1, 9, VALID_SPEC)}))
 
     def write(self, name, text):
         path = self.project / name
@@ -77,22 +59,11 @@ Where should documents be saved?
     def test_ready_without_questions_directory(self):
         self.assertEqual(self.run_gate(), {"ready": True, "failures": [], "digest": spec_digest(self.project)})
 
-    def test_split_layout_uses_same_gate_conditions_as_legacy(self):
-        legacy = self.run_gate()
-        self.assertEqual(legacy, {"ready": True, "failures": [], "digest": spec_digest(self.project)})
-        legacy_failure = self.run_gate(high=1)
-        self.assertEqual(legacy_failure["failures"], ["1 open high-severity issue(s)"])
-
-        index = INDEX.split("## 공유 계약", 1)[0].replace("[용어와 관계](ontology.md)",
-                                                       f"[용어와 관계](ontology.md)\n{CONTRACT_LINK}")
-        self.write("spec/index.md", index)
-        self.write("spec/contracts.md", CONTRACTS)
-        split = self.run_gate()
-        self.assertEqual(split, {"ready": True, "failures": [], "digest": spec_digest(self.project)})
-        self.assertNotEqual(split["digest"], legacy["digest"])
-        self.assertEqual(self.run_gate(high=1)["failures"], legacy_failure["failures"])
-        self.write("spec/index.md", index.replace(CONTRACT_LINK, ""))
-        self.assert_failure("spec/index.md: must link to contracts.md")
+    def test_one_failure_is_reported_alone(self):
+        self.assertEqual(self.run_gate(high=1)["failures"], ["1 open high-severity issue(s)"])
+        path = self.project / "spec/index.md"
+        self.write("spec/index.md", path.read_text(encoding="utf-8").replace("[공유 계약](contracts/index.md)", ""))
+        self.assert_failure("spec/index.md: must link to contracts/index.md")
 
     def test_digest_format_and_repeatability(self):
         digest = spec_digest(self.project)
@@ -116,7 +87,7 @@ Where should documents be saved?
 
     def test_digest_changes_for_content_path_addition_and_deletion(self):
         initial = spec_digest(self.project)
-        path = self.write("spec/features/behavior.md", VALID_SPEC + "\n")
+        path = self.write("spec/features/behavior/requirements.md", VALID_SPEC + "\n")
         changed = spec_digest(self.project)
         self.assertNotEqual(initial, changed)
         renamed = path.with_name("renamed.md")
@@ -137,7 +108,7 @@ Where should documents be saved?
 
     def test_digest_preserves_line_endings_while_parser_accepts_crlf(self):
         before = spec_digest(self.project)
-        self.write("spec/features/behavior.md", VALID_SPEC.replace("\n", "\r\n"))
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC.replace("\n", "\r\n"))
         self.assertNotEqual(before, spec_digest(self.project))
         path = self.question(blocking="false")
         path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
@@ -199,31 +170,30 @@ Where should documents be saved?
         self.assert_failure("questions/Q-1.md")
 
     def test_requirement_without_ac(self):
-        self.write("spec/features/behavior.md", "## REQ-1: Save work\n")
+        self.write("spec/features/behavior/requirements.md", "## REQ-1: Save work\n")
         self.assert_failure("REQ-1: no acceptance criteria")
 
     def test_ac_without_verify(self):
-        self.write("spec/features/behavior.md", VALID_SPEC.split("  - Verify:")[0])
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC.split("  - Verify:")[0])
         self.assert_failure("AC-1-1: missing non-empty Verify")
 
     def test_each_ac_requires_its_own_verify(self):
-        self.write("spec/features/behavior.md", VALID_SPEC + "- AC-1-2: Saved files are listed.\n")
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC + "- AC-1-2: Saved files are listed.\n")
         self.assert_failure("AC-1-2: missing non-empty Verify")
 
     def test_empty_verify_and_empty_code_are_rejected(self):
         for value in ("", "   ", "``", "` `"):
             with self.subTest(value=value):
-                self.write("spec/features/behavior.md", VALID_SPEC.split("  - Verify:")[0] + "  - Verify: " + value + "\n")
+                self.write("spec/features/behavior/requirements.md", VALID_SPEC.split("  - Verify:")[0] + "  - Verify: " + value + "\n")
                 self.assert_failure("Verify")
 
     def test_observable_verification_is_sufficient(self):
-        self.write("spec/features/behavior.md", VALID_SPEC.split("  - Verify:")[0] + "  - Verify: The saved title appears in the document list.\n")
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC.split("  - Verify:")[0] + "  - Verify: The saved title appears in the document list.\n")
         self.assertTrue(self.run_gate()["ready"])
 
     def test_criteria_across_multiple_requirements_and_files(self):
-        row = "| `second` | [features/second.md](features/second.md) | REQ-10..REQ-19 | 문서를 나열합니다. |"
-        self.write("spec/index.md", INDEX.replace("\n\n## 공유 계약", f"\n{row}\n\n## 공유 계약"))
-        self.write("spec/features/second.md", VALID_SPEC.replace("REQ-1", "REQ-10").replace("AC-1-1", "AC-10-1"))
+        second = VALID_SPEC.replace("REQ-1", "REQ-10").replace("AC-1-1", "AC-10-1")
+        write_spec(self.project, spec_tree({"behavior": (1, 9, VALID_SPEC), "second": (10, 19, second)}))
         self.assertTrue(self.run_gate()["ready"])
 
     def test_duplicate_requirement_and_ac_are_rejected(self):
@@ -232,9 +202,9 @@ Where should documents be saved?
         self.assertTrue(any("duplicate AC-1-1" in failure for failure in result["failures"]))
 
     def test_wrong_parent_and_orphan_criteria_are_rejected(self):
-        self.write("spec/features/behavior.md", VALID_SPEC.replace("AC-1-1", "AC-2-1"))
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC.replace("AC-1-1", "AC-2-1"))
         self.assert_failure("no matching parent REQ")
-        self.write("spec/features/behavior.md", "- AC-1-1: Save it.\n  - Verify: File exists.\n")
+        self.write("spec/features/behavior/requirements.md", "- AC-1-1: Save it.\n  - Verify: File exists.\n")
         self.assert_failure("no matching parent REQ")
 
     def test_malformed_markdown_records_are_rejected(self):
@@ -245,31 +215,30 @@ Where should documents be saved?
             ("  - Verify:", "- Verify:", "malformed Verify"),
         ]:
             with self.subTest(new=new):
-                self.write("spec/features/behavior.md", VALID_SPEC.replace(old, new))
+                self.write("spec/features/behavior/requirements.md", VALID_SPEC.replace(old, new))
                 self.assert_failure(expected)
 
     def test_duplicate_verify_is_rejected(self):
-        self.write("spec/features/behavior.md", VALID_SPEC + "  - Verify: Also shown on screen.\n")
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC + "  - Verify: Also shown on screen.\n")
         self.assert_failure("duplicate Verify")
 
     def test_code_examples_cannot_satisfy_gate(self):
         for fence in ("```", "~~~~"):
             with self.subTest(fence=fence):
-                self.write("spec/features/behavior.md", f"{fence}markdown\n{VALID_SPEC}{fence}\n")
+                self.write("spec/features/behavior/requirements.md", f"{fence}markdown\n{VALID_SPEC}{fence}\n")
                 self.assert_failure("no requirements found")
 
     def test_unclosed_code_fence_is_ambiguous(self):
-        self.write("spec/features/behavior.md", VALID_SPEC + "```\n")
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC + "```\n")
         self.assert_failure("unclosed code fence")
 
     def test_verify_in_code_example_does_not_verify_ac(self):
-        self.write("spec/features/behavior.md", VALID_SPEC.split("  - Verify:")[0] + "```\n  - Verify: example only\n```\n")
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC.split("  - Verify:")[0] + "```\n  - Verify: example only\n```\n")
         self.assert_failure("missing non-empty Verify")
 
     def test_empty_spec_directory_and_missing_directory(self):
-        for path in ("spec/features/behavior.md", "spec/index.md", "spec/ontology.md"):
-            (self.project / path).unlink()
-        (self.project / "spec/features").rmdir()
+        rmtree(self.project / "spec")
+        (self.project / "spec").mkdir()
         self.assertEqual(spec_digest(self.project), "sha256:" + hashlib.sha256(b"").hexdigest())
         self.assert_failure("no requirements found")
         (self.project / "spec").rmdir()
@@ -278,11 +247,11 @@ Where should documents be saved?
         self.assert_failure("missing directory", integrated=None)
 
     def test_invalid_utf8_spec_is_rejected(self):
-        self.write("spec/features/behavior.md", b"\xff")
+        self.write("spec/features/behavior/requirements.md", b"\xff")
         self.assert_failure("Markdown must be UTF-8")
 
     def test_symlink_file_and_directory_are_rejected(self):
-        for name, target in (("link.md", "features/behavior.md"), ("linked-dir", ".")):
+        for name, target in (("link.md", "index.md"), ("linked-dir", ".")):
             with self.subTest(name=name):
                 link = self.project / "spec" / name
                 link.symlink_to(target)
@@ -318,12 +287,12 @@ Where should documents be saved?
 
     def test_spec_change_invalidates_integrated_review(self):
         integrated = {"verdict": "pass", "digest": spec_digest(self.project)}
-        self.write("spec/features/behavior.md", VALID_SPEC + "\nDetails added after review.\n")
+        self.write("spec/features/behavior/requirements.md", VALID_SPEC + "\nDetails added after review.\n")
         self.assert_failure("digest does not match", integrated=integrated)
 
     def test_multiple_failures_are_reported_together(self):
         self.question()
-        self.write("spec/features/behavior.md", "# Example\n\n## REQ-1: Save work\n"
+        self.write("spec/features/behavior/requirements.md", "# Example\n\n## REQ-1: Save work\n"
                    "- AC-1-1: Save it.\n\n## REQ-2: List work\n")
         result = self.run_gate(high=2, integrated={"verdict": "fail", "digest": "stale"})
         for expected in ("open blocking question", "REQ-2: no acceptance", "AC-1-1: missing", "2 open high-severity", "verdict must be pass", "digest does not match"):
@@ -377,19 +346,25 @@ class GateV2Tests(unittest.TestCase):
         self.assert_failure("open blocking question (none)")
 
     def test_feature_without_a_requirement(self):
-        write(self.project, "spec/features/save-note.md", "# 메모 저장\n")
-        self.assert_failure("spec/features/save-note.md: needs at least one")
+        write(self.project, "spec/features/save-note/requirements.md", "# 메모 저장\n")
+        self.assert_failure("spec/features/save-note/requirements.md: needs at least one")
 
     def test_criteria_and_verify(self):
-        replace(self.project, "spec/features/search.md", "  - Verify: 목록 길이가 0입니다.", "")
+        replace(self.project, "spec/features/search/requirements.md", "  - Verify: 목록 길이가 0입니다.", "")
         self.assert_failure("AC-101-1: missing non-empty Verify")
-        replace(self.project, "spec/features/search.md", "- AC-101-1: 없으면 빈 목록이 나옵니다.", "")
+        replace(self.project, "spec/features/search/requirements.md", "- AC-101-1: 없으면 빈 목록이 나옵니다.", "")
         self.assert_failure("REQ-101: no acceptance criteria")
+
+    def test_digest_covers_every_spec_file_and_grammar_applies_to_details(self):
+        before = spec_digest(self.project)
+        write(self.project, "spec/features/search/details/order.md", "# 순서\n\n- AC-100-9: 숨은 기준\n")
+        self.assertNotEqual(spec_digest(self.project), before)
+        self.assert_failure("details/order.md:3: AC-100-9 has no matching parent REQ")
 
     def test_every_feature_must_pass(self):
         self.assert_failure("feature save-note: not passed (no result)", feature_results={"search": "pass"})
-        self.assert_failure("feature search: not passed (conflict)",
-                            feature_results={"search": "conflict", "save-note": "pass"})
+        result = self.run_gate(feature_results={"search": "conflict", "save-note": "pass"})
+        self.assertEqual(result["failures"], ["feature search: not passed (conflict)"])
         self.assert_failure("feature results", feature_results=None)
         self.assertTrue(self.run_gate(feature_results={"search": "pass", "save-note": "pass",
                                                        "retired": "conflict"})["ready"])
@@ -404,23 +379,23 @@ class GateV2Tests(unittest.TestCase):
         self.assert_failure("integrated review is missing", integrated=None)
         self.assert_failure("verdict must be pass", integrated={"verdict": "skipped", "digest": digest})
         self.assert_failure("digest does not match", integrated={"verdict": "pass", "digest": ""})
-        write(self.project, "spec/features/search.md",
-              (self.project / "spec/features/search.md").read_text() + "\n추가 설명\n")
+        write(self.project, "spec/features/search/requirements.md",
+              (self.project / "spec/features/search/requirements.md").read_text() + "\n추가 설명\n")
         self.assert_failure("digest does not match", integrated={"verdict": "pass", "digest": digest})
 
     def test_structure_and_outline_approval(self):
         for value in (False, None, "yes"):
             self.assert_failure("outline_approve", outline_approved=value)
-        replace(self.project, "spec/features/search.md", "save-note.md", "gone.md")
+        replace(self.project, "spec/features/search/requirements.md", "../save-note/index.md", "../save-note/gone.md")
         self.assert_failure("broken link")
-        replace(self.project, "spec/features/search.md", "## REQ-101:", "## REQ-250:")
+        replace(self.project, "spec/features/search/requirements.md", "## REQ-101:", "## REQ-250:")
         self.assert_failure("outside the band")
-        write(self.project, "spec/orphan.md", "# 고아\n")
+        write(self.project, "spec/background/orphan.md", "# 고아\n")
         self.assert_failure("not reachable")
 
     def test_missing_inputs_fail_closed(self):
-        (self.project / "spec/index.md").unlink()
-        self.assert_failure("spec/index.md: missing")
+        (self.project / "spec/map.md").unlink()
+        self.assert_failure("spec/map.md: missing")
         self.assert_failure("valid feature map")
         result = check_v2(self.root / "absent", integrated={"verdict": "pass", "digest": ""},
                           feature_results={}, open_high_issues=0, outline_approved=True)
@@ -430,30 +405,6 @@ class GateV2Tests(unittest.TestCase):
         result = check_v2(self.root / "linked", integrated=None, feature_results={},
                           open_high_issues=0, outline_approved=True)
         self.assertTrue(any("symbolic link" in failure for failure in result["failures"]))
-
-
-class GateLayeredTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.project = make_layered(Path(self.temporary.name))
-
-    def run_gate(self, **results):
-        return check_v2(self.project, open_high_issues=0, outline_approved=True,
-                        integrated={"verdict": "pass", "digest": spec_digest(self.project)},
-                        feature_results={"search": "pass", "save-note": "pass", **results})
-
-    def test_features_come_from_the_map(self):
-        self.assertEqual(self.run_gate(), {"ready": True, "failures": [], "digest": spec_digest(self.project)})
-        self.assertEqual(self.run_gate(search="conflict")["failures"], ["feature search: not passed (conflict)"])
-
-    def test_digest_covers_every_spec_file_and_grammar_applies_to_details(self):
-        before = spec_digest(self.project)
-        write(self.project, "spec/features/search/details/order.md", "# 순서\n\n- AC-100-9: 숨은 기준\n")
-        self.assertNotEqual(spec_digest(self.project), before)
-        failures = self.run_gate()["failures"]
-        self.assertTrue(any("details/order.md:3: AC-100-9 has no matching parent REQ" in item
-                            for item in failures), failures)
 
 
 if __name__ == "__main__":

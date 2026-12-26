@@ -49,9 +49,9 @@ from productforge.spec_v2_activities import (
     write_cycle_record_activity,
     write_spec_questions_activity,
 )
-from productforge.spec_outline_method import _check_failures
 from productforge.work_methods import SPEC_CAPABILITIES
 from productforge.work_workflow import WorkRunWorkflow
+from spec_tree import spec_tree, write_spec
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -79,30 +79,17 @@ def direction(directory: Path, did: str, kind: str, status: str) -> None:
     commit(directory, path)
 
 
-def project(root: Path, features: list[str], *, legacy: bool = False, approval: str = "D-2",
-            layered: bool = False) -> Path:
+def project(root: Path, features: list[str], *, approval: str = "D-2") -> Path:
     repo = root / "Specs"
     repo.mkdir()
     git(repo, "init", "-b", "demo")
     git(repo, "config", "user.name", "Test Author")
     git(repo, "config", "user.email", "test@example.invalid")
     git(repo, "config", "commit.gpgsign", "false")
-    rows = []
-    for i, fid in enumerate(features, 1):
-        req = i * 100
-        rows.append(f"| `{fid}` | [features/{fid}.md](features/{fid}.md) | REQ-{req}..REQ-{req + 99} | 기능 |")
-        put(repo, f"demo/spec/features/{fid}.md", f"# 기능\n\n## REQ-{req}: 기본 요구\n- AC-{req}-1: 정상입니다.\n  - Verify: 테스트\n")
-    contracts = "\n## 공유 계약\n\n오류 형식을 통일합니다.\n"
-    put(repo, "demo/spec/index.md", "# 데모\n\n[용어](ontology.md)\n"
-        + ("" if legacy else "[공유 계약](contracts.md)\n")
-        + "\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
-        + "\n".join(rows) + "\n" + (contracts if legacy else ""))
-    if not legacy:
-        put(repo, "demo/spec/contracts.md", "# 공통 규칙\n" + contracts)
-    put(repo, "demo/spec/ontology.md", "# 용어집\n\n## 용어\n기능: 한 가지 일\n\n## 관계\n기능을 조합합니다.\n")
+    write_spec(repo / "demo", spec_tree({
+        fid: (i * 100, i * 100 + 99, f"# 기능\n\n## REQ-{i * 100}: 기본 요구\n- AC-{i * 100}-1: 정상입니다.\n  - Verify: 테스트\n")
+        for i, fid in enumerate(features, 1)}))
     put(repo, "demo/brief.md", "# 목표\n\n간단한 데모입니다.\n")
-    if layered:
-        specs.migrate_to_layered(repo / "demo")
     commit(repo, "demo/spec", "demo/brief.md")
     if approval:
         direction(repo, approval, "outline_approve", "confirmed")
@@ -149,8 +136,7 @@ class StubFeatures:
             if fid in self.crash:
                 raise ApplicationError("fixture child failed", non_retryable=True)
             worktree = Path(params.worktree)
-            layout = specs.spec_layout(worktree / params.project)
-            text_path = f"{params.project}/spec/{specs.feature_requirements_path(layout, fid)}"
+            text_path = f"{params.project}/spec/{specs.feature_requirements_path(fid)}"
             findings = []
             questions = []
             proposals = []
@@ -337,7 +323,7 @@ class CycleHarness:
 @pytest.mark.asyncio(loop_scope="module")
 async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_order(temporal_env, tmp_path):
     features = ["hotel", "golf", "fox", "echo", "delta", "charlie", "beta", "alpha"]
-    repo = project(tmp_path, features, legacy=True)
+    repo = project(tmp_path, features)
     approval_commit = git(repo, "rev-parse", "HEAD")
     approval_digest = gate.spec_digest(repo / "demo")
     harness = CycleHarness(temporal_env, repo, "cycle-eight")
@@ -458,7 +444,7 @@ def managed_direction(*, question=""):
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("producer_passes", [True, False])
 async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal_env, tmp_path, producer_passes):
-    repo = project(tmp_path, ["search", "auth"], layered=True)
+    repo = project(tmp_path, ["search", "auth"])
     harness = CycleHarness(temporal_env, repo, f"managed-chain-{producer_passes}")
     finding = {"severity": "medium", "level": "detail", "feature": "search", "requirement": "REQ-100",
                "text": "값이 일치하지 않습니다."}
@@ -516,7 +502,7 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_integrated_direction_writes_q_and_stops_without_manager(temporal_env, tmp_path):
-    repo = project(tmp_path, ["search", "auth"], layered=True)
+    repo = project(tmp_path, ["search", "auth"])
     harness = CycleHarness(temporal_env, repo, "managed-owner-question")
     harness.integrated_findings = [{"severity": "medium", "level": "detail", "feature": "search",
                                    "requirement": "REQ-100", "text": "어느 값인가요?"}]
@@ -544,7 +530,7 @@ async def test_later_empty_detail_still_verifies_changed_and_unpassed_and_reject
         old = specs.parse_cycles(repo / "demo")[-1]
         old["features"]["billing"]["findings"] = []
         put(repo, "demo/cycles/C-1.md", specs.render_cycle_record(old, date=old["date"]))
-        search = "demo/spec/features/search.md"
+        search = "demo/spec/features/search/requirements.md"
         put(repo, search, (repo / search).read_text() + "\n개요를 수정했습니다.\n")
         commit(repo, search, "demo/cycles/C-1.md")
         harness.child.inputs.clear()
@@ -581,7 +567,7 @@ async def test_selective_merge_refuses_moved_tip_and_keeps_partial_adjustment_qu
     assert result["adjustments_status"]["D-3"]["features"]["auth"] == "applied"
     assert specs.parse_directions(repo / "demo")[-1]["status"] == "queued"
     for fid in features[1:]:
-        assert "초안" not in (repo / f"demo/spec/features/{fid}.md").read_text()
+        assert "초안" not in (repo / f"demo/spec/features/{fid}/requirements.md").read_text()
         assert git(repo, "rev-parse", result["features"][fid]["branch"])
     prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "D-2", ["D-3"]))
     assert prep["new_adjustments"] == []
@@ -594,7 +580,7 @@ async def test_changed_shared_basis_reverifies_every_pass_without_detail_and_app
     harness.child.skip_edits.update(["auth", "search"])
     async with harness.worker():
         first = await harness.cycle(1)
-        shared = "demo/spec/contracts.md"
+        shared = "demo/spec/contracts/index.md"
         put(repo, shared, (repo / shared).read_text() + "\n공통 입력 검사를 추가합니다.\n")
         commit(repo, shared)
         harness.child.inputs.clear()
@@ -786,7 +772,7 @@ def legacy_cycle(repo: Path, cycle: int, approval: str, *, features: dict | None
 
 @pytest.mark.asyncio
 async def test_prepare_carries_c2_findings_and_answered_qs_into_new_d9_sequence(tmp_path):
-    repo = project(tmp_path, ["auth", "search", "billing", "help"], legacy=True, approval="D-4")
+    repo = project(tmp_path, ["auth", "search", "billing", "help"], approval="D-4")
     legacy_cycle(repo, 1, "D-4")
     direction(repo, "D-6", "outline_approve", "confirmed")
     finding = {"requirement": "REQ-200", "severity": "medium", "text": "검색 조건 수정", "evidence": "src/a:4"}
@@ -828,7 +814,7 @@ async def test_prepare_carries_c2_findings_and_answered_qs_into_new_d9_sequence(
 
 @pytest.mark.asyncio
 async def test_legacy_pass_recovers_introduction_commit_and_invalidates_on_ontology_change(tmp_path):
-    repo = project(tmp_path, ["auth"], legacy=True)
+    repo = project(tmp_path, ["auth"])
     legacy_cycle(repo, 1, "D-2", merged=["auth"], features={"auth": {
         "result": "pass", "reviews": 1, "findings": [], "branch": "wt/demo/auth-c1", "commit": "",
         "workflow_id": "pf-demo-old-1-f-auth",
@@ -855,7 +841,7 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
     for fid, req in (("auth", 100), ("billing", 200), ("search", 300)):
         task = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(str(repo), "demo", fid, 1, base))
         worktree = Path(task["worktree"])
-        rel = f"demo/spec/features/{fid}.md"
+        rel = f"demo/spec/features/{fid}/requirements.md"
         put(worktree, rel, f"# 다른 제목\n\n## REQ-{req}: 검토한 변경\n")
         verified = commit(worktree, rel)
         candidates.append({"feature": fid, "branch": task["branch"], "verified_commit": verified})
@@ -871,15 +857,15 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
     assert first == second and first["merged"] == ["auth"]
     assert first["bases"]["auth"].startswith("sha256:")
     assert "tip moved after verification" in first["conflicts"]["billing"][0].lower()
-    assert first["conflicts"]["search"] == ["demo/spec/features/search.md"]
+    assert first["conflicts"]["search"] == ["demo/spec/features/search/requirements.md"]
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "rev-parse", "HEAD^2") == candidates[0]["verified_commit"]
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_layered_cycle_records_directory_basis_and_reverifies_changed_documents(
+async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
         temporal_env, tmp_path):
-    repo = project(tmp_path, ["auth", "search"], layered=True)
+    repo = project(tmp_path, ["auth", "search"])
     requirements = "demo/spec/features/auth/requirements.md"
     token = "demo/spec/features/auth/details/token.md"
     errors = "demo/spec/contracts/errors.md"
@@ -891,7 +877,7 @@ async def test_layered_cycle_records_directory_basis_and_reverifies_changed_docu
     commit(repo, "demo/spec")
     direction(repo, "D-3", "outline_approve", "confirmed")
     assert specs.outline_check(repo / "demo") == []
-    harness = CycleHarness(temporal_env, repo, "cycle-layered")
+    harness = CycleHarness(temporal_env, repo, "cycle-documents")
     harness.child.skip_edits.add("search")
     async with harness.worker():
         first = await harness.cycle(1, outline_approval="D-3")
@@ -917,11 +903,11 @@ async def test_layered_cycle_records_directory_basis_and_reverifies_changed_docu
     assert fourth["detail"]["changed_features"] == [] and fourth["merged"] == ["auth", "search"]
 
 
-def test_scope_edits_reach_their_feature_in_either_path_form():
+def test_scope_edits_reach_the_feature_that_owns_the_path():
     def edit(path: str) -> dict:
         return {"path": path, "start": 1, "end": 1, "issue": "수정"}
 
-    paths = ["spec/features/auth.md", "spec/features/search/requirements.md",
+    paths = ["spec/features/auth/index.md", "spec/features/search/requirements.md",
              "spec/features/search/details/rank.md", "spec/features/search-more/index.md", "spec/index.md"]
     scope = {"mode": "focused", "base_commit": "0" * 40, "edits": [edit(path) for path in paths],
              "verify": {"auth": "확인", "billing": "확인"}}
@@ -929,47 +915,3 @@ def test_scope_edits_reach_their_feature_in_either_path_form():
     assert [e["path"] for e in _project_child_scope(scope, "search")["edits"]] == paths[1:3]
     assert _declared_scope_targets(scope) == (
         {"auth", "search", "search-more"}, {"auth", "search", "search-more", "billing"})
-
-
-def test_check_failures_enforces_bidirectional_layout_and_extra_failures():
-    assert _check_failures({"failures": [], "layout": "layered"}, "layered") == []
-    assert _check_failures({"failures": [], "layout": "legacy"}, "legacy") == []
-    assert _check_failures({"failures": [], "layout": "split"}, "split") == []
-
-    # Layered round ending flat fails even when mechanical check had other failures.
-    flat_from_layered = _check_failures(
-        {"failures": ["spec/ontology.md: missing"], "layout": "legacy"}, "layered"
-    )
-    assert len(flat_from_layered) == 2
-    assert any("writes the layered layout" in f for f in flat_from_layered)
-
-    # Established flat round ending in any OTHER layout without layout_migration fails (N5).
-    for flat in ("legacy", "split"):
-        layered_from_flat = _check_failures(
-            {"failures": ["spec/choices.md: missing"], "layout": "layered"}, flat
-        )
-        assert len(layered_from_flat) == 2
-        assert any(f"keeps the {flat} layout without layout_migration" in f for f in layered_from_flat)
-
-    legacy_to_split = _check_failures({"failures": [], "layout": "split"}, "legacy")
-    assert len(legacy_to_split) == 1
-    assert "keeps the legacy layout without layout_migration" in legacy_to_split[0]
-    assert "spec/contracts.md" in legacy_to_split[0]
-
-    split_to_legacy = _check_failures({"failures": [], "layout": "legacy"}, "split")
-    assert len(split_to_legacy) == 1
-    assert "keeps the split layout without layout_migration" in split_to_legacy[0]
-    assert "spec/contracts.md" in split_to_legacy[0]
-
-    # Without a recognized layout, preserve the mechanical failures verbatim.
-    assert _check_failures({"failures": ["spec/ontology.md: missing"]}, "") == [
-        "spec/ontology.md: missing"
-    ]
-    assert _check_failures({"failures": []}, "") == []
-    assert _check_failures({"failures": []}, "legacy") == []
-
-    # Extra migration-preservation failures are appended deterministically.
-    with_extra = _check_failures(
-        {"failures": [], "layout": "layered"}, "layered", ["spec/ontology.md: changed"]
-    )
-    assert with_extra == ["spec/ontology.md: changed"]
