@@ -229,7 +229,9 @@ def test_every_revision_2_event_renders_its_own_korean_template(node, phase, sta
     assert not caplog.records
 
 
-def test_any_revision_2_status_and_verdict_renders_without_optional_facts(caplog) -> None:
+def test_any_revision_2_status_and_verdict_renders_without_optional_facts(caplog, monkeypatch) -> None:
+    templates = nt.load_templates()
+    monkeypatch.setattr(nt, "load_templates", lambda: templates)  # rendering rereads the file every time
     for node in V2_NODES:
         for phase in ("start", "end"):
             for status in V2_STATUSES:
