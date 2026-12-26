@@ -25,8 +25,9 @@ from productforge.models import MigrateLayoutInput, NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput
 from productforge.work_workflow import WorkRunWorkflow
+from stub_feature_workflow import StubFeatureWorkflow
 from test_spec_v2_workflows import (  # pytest loads these modules from the same tests/ directory
-    PARENT_ACTIVITIES, StubFeatureWorkflow, StubFeatures, commit, direction, git, legacy_cycle, project, put,
+    PARENT_ACTIVITIES, StubFeatures, commit, direction, git, legacy_cycle, project, put,
     temporal_env,
 )
 from test_work_records import copy_core
