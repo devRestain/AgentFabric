@@ -178,7 +178,7 @@ Outline owns shared files and feature skeletons; Cycle writers edit only their a
 
 Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner-decision or situation rows; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and pinned external names; (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner rows are review notes.
 
-`v2_outline_check` runs a, b, c and f; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Cycle preparation disallows pass reuse for features with graph findings and returns graph problems outside feature scope to the Director.
+`v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Cycle preparation disallows pass reuse for features with graph findings and returns graph problems outside feature scope to the Director.
 
 A feature's graph pass basis is its directory plus the text of directly linked facts, external rules, shared contract and ontology sections, and accepted ADRs. An external rule that points at a feature's node also counts for that feature.
 

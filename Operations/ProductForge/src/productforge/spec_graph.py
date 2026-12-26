@@ -4,9 +4,10 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+import hashlib
 import posixpath
 import re
-from urllib.parse import quote, unquote
+from urllib.parse import unquote
 
 Files = Mapping[str, bytes]
 
@@ -816,6 +817,15 @@ def outline(graph: Graph) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+def node_document(node: Node) -> tuple[str, str]:
+    """A short file name and the text of a staged node; the first line identifies it."""
+    name = node.id.replace("/", "-")
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,80}", name):  # page rows and headings can exceed the file name limit
+        name = f"{node.kind}-{hashlib.sha256(node.id.encode()).hexdigest()[:12]}"
+    path = node.path if node.kind == "adr" else f"spec/{node.path}"
+    return f"{name}.md", f"<!-- {node.id} — {path}:{node.line} -->\n\n{node.text}"
+
+
 def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: int) -> list[Bundle]:
     old = base or Graph({}, {}, {}, (), {})
     selected = set(ids) & (old.nodes.keys() | head.nodes.keys())
@@ -824,6 +834,11 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
     def stage(ids: set[str]) -> Bundle:
         features = tuple(sorted({(head.nodes.get(id) or old.nodes[id]).feature for id in ids} - {""}))
         files = {"outline.md": summary}
+
+        def add_file(folder: str, node: Node) -> None:
+            name, text = node_document(node)
+            files[f"{folder}/{name}"] = text
+
         context = []
         for id in neighbours(old, head, ids):
             node = head.nodes.get(id) or old.nodes[id]
@@ -836,18 +851,17 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
                             excerpts.add(text)
                             context.append(f"{side}:\n\n{text}")
             if id not in head.nodes:
-                files[f"nodes/{quote(id, safe='')}.md"] = node.text
+                add_file("nodes", node)
         if context:
             files["neighbours.md"] = "\n".join(context)
         for id in sorted(ids):
-            name = quote(id, safe="") + ".md"
             if id in old.nodes:
-                files[f"before/{name}"] = old.nodes[id].text
+                add_file("before", old.nodes[id])
             if id in head.nodes:
-                files[f"changed/{name}"] = head.nodes[id].text
+                add_file("changed", head.nodes[id])
         chars = sum(len(text) for path, text in files.items() if not path.startswith("nodes/"))
         for id in sorted(head.nodes.keys() - ids):
-            files[f"nodes/{quote(id, safe='')}.md"] = head.nodes[id].text
+            add_file("nodes", head.nodes[id])
         return Bundle(features, files, chars)
 
     whole = stage(selected)

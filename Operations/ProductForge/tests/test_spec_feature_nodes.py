@@ -1242,12 +1242,13 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
     assert read_tree(ws.work_dir) == {**TREE, "requirements.md": path.read_text()}
     linked = read_tree(ws.root / "ctx/nodes")
-    assert len(linked) == 7
-    for prefix, text in (("ADR-1.md", "decision: 로컬"), ("REQ-100.md", "## REQ-100: 인증"),
-                         ("choices.md", "비공개 설계 메모"), ("contracts%2Findex.md", "오류 형식"),
-                         ("contracts%2Ferrors.md", "오류 상세 규칙"), ("page%3Asearch", "검색합니다")):
-        assert text in next(value for name, value in linked.items() if name.startswith(prefix))
-    ontology = next(text for name, text in linked.items() if name.startswith("ontology.md"))
+    assert len(linked) == 6 and not any("page:" in text for text in linked.values())
+    assert {"ADR-1.md", "REQ-100.md"} <= linked.keys()
+    for node_id, text in (("ADR-1 ", "decision: 로컬"), ("REQ-100 ", "## REQ-100: 인증"),
+                          ("choices.md#", "비공개 설계 메모"), ("contracts/index.md#", "오류 형식"),
+                          ("contracts/errors.md#", "오류 상세 규칙")):
+        assert text in next(value for value in linked.values() if value.startswith(f"<!-- {node_id}"))
+    ontology = next(text for text in linked.values() if text.startswith("<!-- ontology.md#"))
     assert "항목: 단위" in ontology and "항목은 목록에 속한다" not in ontology
     assert all((ws.root / "ctx/nodes" / name).stat().st_mode & 0o777 == 0o444 for name in linked)
     shared = ws.root / "ctx/contracts/index.md"

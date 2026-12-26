@@ -1,10 +1,11 @@
 """The graph checks structure and prepares selective review without a checkout."""
+from dataclasses import replace
 from textwrap import dedent
 
 import pytest
 
-from productforge.spec_graph import (build, bundle, changed, check, feature_basis,
-                                     neighbours, outline, page_items)
+from productforge.spec_graph import (Node, build, bundle, changed, check, feature_basis,
+                                     neighbours, node_document, outline, page_items)
 
 
 def md(text):
@@ -417,8 +418,8 @@ def test_m3_deletions_and_removed_edges_stage_old_text(spec):
     assert changed(base, head)["loan/F-1"] == "deleted"
     assert neighbours(base, head, ["loan/F-1"]) == ["REQ-1", "REQ-11", "page:대여 기간"]
     packet, = bundle(base, head, ["loan/F-1", "REQ-11"], max_chars=20_000)
-    assert not any(path == "changed/loan%2FF-1.md" for path in packet.files)
-    assert "반납 예정일" in packet.files["before/loan%2FF-1.md"]
+    assert not any(path == "changed/loan-F-1.md" for path in packet.files)
+    assert "반납 예정일" in packet.files["before/loan-F-1.md"]
     assert "대여 기간" in packet.files["before/REQ-11.md"]
     assert "기한에 맞춰" in packet.files["changed/REQ-11.md"]
     assert "`due_at`" in packet.files["neighbours.md"]
@@ -455,3 +456,10 @@ def test_feature_basis_tracks_own_bytes_and_only_linked_shared_nodes(spec):
         assert feature_basis(build(modified, adrs=ADR), "notice") != before
     assert feature_basis(build(spec), "notice") != before
     assert feature_basis(build(dict(reversed(list(spec.items()))), adrs=ADR), "notice") == before
+
+
+def test_staged_node_names_fit_the_file_system():
+    long = Node("page:" + "책을 돌려받지 못했을 때 " * 6, "page", "loan", "index.md", 9, "제목", "본문", frozenset())
+    names = [node_document(node)[0] for node in (long, replace(long, id="REQ-1", kind="req"), replace(long, id="loan/F-1", kind="fact"))]
+    assert len(names[0].encode()) < 40 and names[1:] == ["REQ-1.md", "loan-F-1.md"]
+    assert node_document(long)[1].startswith(f"<!-- {long.id} — spec/index.md:9 -->")

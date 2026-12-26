@@ -1336,7 +1336,9 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
         problems, _ = graph.check()
         if params.contract_references and "external.md" not in files:
             failures.append("spec/external.md:1: Add a document for the admitted external contracts.")
-        failures.extend(spec_graph_inputs.location(p) for p in problems if p.rule in {"a", "b", "c", "f"})
+        # Feature writers repair missing fact links in their own files; only Outline can repair the others.
+        failures.extend(spec_graph_inputs.location(p) for p in problems
+                        if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
     except (OSError, ValueError) as error:
         failures = [str(error)]
     return {"passed": not failures, "failures": failures,

@@ -92,7 +92,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     unreachable = commit(repo, page, external)
     assert (await outline(unreachable))["failures"] == ["spec/external.md: not reachable from spec/index.md"]
     put(repo, page, before_page + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n")
-    # Rule d belongs to full-graph readiness, not Outline. The decision row is not yet covered.
+    # Outline leaves rule d in feature files to that feature. The decision row is not yet covered.
     fact = "demo/spec/features/auth/facts.md"
     put(repo, fact, "# 사실\n\n### F-1\n**승인 시간.** 아침에 승인합니다.\n별명: `start_at`\n")
     put(repo, path, text + "\n[승인](facts.md#f-1)합니다.\n\n`start_at`을 기록합니다.\n")
@@ -104,6 +104,10 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     assert not result["ready"]
     assert any("Link to auth/F-1" in p for p in result["criterion_failures"]["gate-structure"])
     assert any("Name this owner item" in p for p in result["criterion_failures"]["gate-structure"])
+    ontology = "demo/spec/ontology.md"
+    put(repo, ontology, (repo / ontology).read_text() + "\n`start_at`은 승인 시각입니다.\n")
+    shared = (await outline(commit(repo, ontology)))["failures"]
+    assert len(shared) == 2 and any("spec/ontology.md:" in p and "Link to auth/F-1" in p for p in shared)
 
 
 @pytest.mark.asyncio

@@ -32,7 +32,6 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 from temporalio import activity
 
@@ -352,9 +351,9 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
     if specs.CONTRACTS_PATH in view:
         graph_files[specs.CONTRACTS_PATH] = view[specs.CONTRACTS_PATH].decode("utf-8")
     for node in spec_graph.feature_dependencies(graph, fid, for_basis=False):
-        filename = quote(node.id, safe="") + ".md"
-        path = node.path if node.kind == "adr" else f"spec/{node.path}"
-        graph_files[f"nodes/{filename}"] = f"<!-- {node.id} — {path}:{node.line} -->\n\n{node.text}"
+        if node.kind != "page":  # the outline already contains the whole page
+            name, text = spec_graph.node_document(node)
+            graph_files[f"nodes/{name}"] = text
     feature_text = tree["requirements.md"].decode("utf-8")
     return FeatureContext(project, fid, wt, head, tuple(entry["band"]), entry["summary"], feature_text,
                           list(dict.fromkeys(_REQ_HEADING.findall(feature_text))), tree, graph_files,
